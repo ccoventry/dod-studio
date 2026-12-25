@@ -57,6 +57,7 @@ import { escapeHtml as esc } from './html.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { createTakeDelete, renderingTakeFolders, progressLine, DELETE_TAKE_OWNER } from './take_delete.js';
 import { themedConfirm, isAnyDialogOpen } from './themed_confirm.js';
+import { askRenderRecovery, RECOVERY_ANSWER } from './render_recovery_prompt.js';
 import { createRenderSelection } from './render_selection.js';
 import { createRenderJobsRestore } from './render_jobs_restore.js';
 import { startCodecHint, startFinishCodecHints } from './codec_hint.js';
@@ -626,51 +627,51 @@ async function refreshExportPoolFree(getExportDirs) {
 // ── Startup crash-recovery prompt ────────────────────────────────────────────
 
 /** `showRenderTab` runs on the Recover click, so the status line it sets is
- *  on screen while the batch comes back. */
+ *  on screen while the batch comes back. The dialog has to be answered
+ *  before the rest of Studio can be used (render_recovery_prompt.js). */
 export async function checkRenderRecoveryOnStartup(showRenderTab) {
   const summary = await checkRenderAutosave();
   if (!summary) return;
-
-  const modal = document.querySelector('#render-recovery-modal');
-  if (!modal) return;
   // One start-up prompt at a time: a dialog already on screen is answered
   // first, or this one opens on top of it.
   while (isAnyDialogOpen()) await new Promise((resolve) => { setTimeout(resolve, STARTUP_PROMPT_POLL_MS); });
-  document.querySelector('#render-recovery-source').textContent = summary.source_folder || STRINGS.RENDER.UNKNOWN_SOURCE_FOLDER;
-  document.querySelector('#render-recovery-completed').textContent = String(summary.completed_count);
-  document.querySelector('#render-recovery-pending').textContent = String(summary.pending_count);
-  modal.style.display = 'flex';
+  const answer = await askRenderRecovery(summary);
+  if (answer === RECOVERY_ANSWER.RECOVER) await recoverInterruptedBatch(summary, showRenderTab);
+  else if (answer === RECOVERY_ANSWER.DISCARD) await discardInterruptedBatch();
+}
 
-  // Both buttons close the dialog on the click: the reply can take seconds
-  // at start-up (#853), and the status line shows the recovery meanwhile.
-  document.querySelector('#render-recovery-recover-btn').addEventListener('click', async () => {
-    modal.style.display = 'none';
-    const statusEl = document.querySelector('#render-status');
-    setRenderStatus(statusEl, STRINGS.RENDER.STATUS_RECOVERING);
-    if (showRenderTab) showRenderTab();
-    // A scan started meanwhile owns the status line; leave its text alone.
-    const stillRecovering = () => statusEl?.textContent === STRINGS.RENDER.STATUS_RECOVERING;
-    try {
-      jobs = await recoverRenderBatch();
-      renderJobsTable();
-      if (stillRecovering()) {
-        const queued = jobs.filter((j) => j.status === JOB_STATUS.QUEUED).length;
-        setRenderStatus(statusEl, STRINGS.RENDER.recoveredStatus(queued));
-      }
-      showToast(STRINGS.RENDER.recoveredJobsToast(summary.completed_count, summary.pending_count), 'info');
-    } catch (err) {
-      console.error('Error recovering render batch:', err);
-      if (stillRecovering()) setRenderStatus(statusEl, STRINGS.RENDER.STATUS_WAITING);
-      showToast(STRINGS.RENDER.recoverFailed(err), 'error');
+// The dialog closes on the click: the reply can take seconds at start-up
+// (#853), and the status line shows the recovery meanwhile.
+async function recoverInterruptedBatch(summary, showRenderTab) {
+  const statusEl = document.querySelector('#render-status');
+  setRenderStatus(statusEl, STRINGS.RENDER.STATUS_RECOVERING);
+  if (showRenderTab) showRenderTab();
+  // A scan started meanwhile owns the status line; leave its text alone.
+  const stillRecovering = () => statusEl?.textContent === STRINGS.RENDER.STATUS_RECOVERING;
+  try {
+    jobs = await recoverRenderBatch();
+    renderJobsTable();
+    if (stillRecovering()) {
+      const queued = jobs.filter((j) => j.status === JOB_STATUS.QUEUED).length;
+      setRenderStatus(statusEl, STRINGS.RENDER.recoveredStatus(queued));
     }
-  }, { once: true });
+    showToast(STRINGS.RENDER.recoveredJobsToast(summary.completed_count, summary.pending_count), 'info');
+  } catch (err) {
+    console.error('Error recovering render batch:', err);
+    if (stillRecovering()) setRenderStatus(statusEl, STRINGS.RENDER.STATUS_WAITING);
+    showToast(STRINGS.RENDER.recoverFailed(err), 'error');
+  }
+}
 
-  document.querySelector('#render-recovery-discard-btn').addEventListener('click', () => {
-    modal.style.display = 'none';
-    discardRenderAutosave().catch((err) => {
-      console.error('Error discarding render autosave:', err);
-    });
-  }, { once: true });
+// Discard removes the recovery file and nothing else. Studio goes on either
+// way; a file it couldn't remove is offered again at the next start.
+async function discardInterruptedBatch() {
+  try {
+    await discardRenderAutosave();
+  } catch (err) {
+    console.error('Error discarding render autosave:', err);
+    showToast(STRINGS.RENDER.discardFailed(err), 'error', 10000);
+  }
 }
 
 /** The output files of this session's finished render jobs, in table order,

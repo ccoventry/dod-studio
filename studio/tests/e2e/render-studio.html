@@ -127,11 +127,13 @@
   </div>
 
   <div id="render-recovery-modal" class="modal" style="display: none;">
-    <span id="render-recovery-source"></span>
-    <span id="render-recovery-completed"></span>
-    <span id="render-recovery-pending"></span>
-    <button id="render-recovery-recover-btn">Recover</button>
-    <button id="render-recovery-discard-btn">Discard</button>
+    <div class="modal-content" role="dialog" aria-modal="true" aria-label="Render Batch Interrupted">
+      <span id="render-recovery-source"></span>
+      <span id="render-recovery-completed"></span>
+      <span id="render-recovery-pending"></span>
+      <button id="render-recovery-recover-btn">Recover</button>
+      <button id="render-recovery-discard-btn">Discard</button>
+    </div>
   </div>
 
   <script type="module">

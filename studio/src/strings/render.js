@@ -359,6 +359,8 @@ export const RENDER_STRINGS = {
       ? `The FFmpeg picked in Configuration > Paths isn't there (${picked}); using ${using}. Pick it again there.`
       : `The FFmpeg picked in Configuration > Paths isn't there (${picked}) and no other FFmpeg was found. Pick it again there.`,
     recoverFailed: (err) => `Failed to recover render batch: ${err}`,
+    // Discard's file is still there, so the next start asks again.
+    discardFailed: (err) => `Couldn't discard the interrupted render batch, so Studio offers it again at the next start: ${err}`,
     STATUS_RECOVERING: 'Status: Recovering the render batch…',
     recoveredStatus: (queued) => `Status: Render batch recovered — ${counted(queued, 'take', 'takes')} queued`,
     // #954: the batch line counts only this batch's rows.
@@ -542,12 +544,18 @@ export const RENDER_STRINGS = {
   // ── Render batch crash-recovery modal ────────────────────────────────────
   RENDER_RECOVERY_MODAL: {
     TITLE: '🎬 Render Batch Interrupted',
+    // The dialog's name for a screen reader, the title without its emoji.
+    DIALOG_LABEL: 'Render Batch Interrupted',
     BODY: "The last render batch didn't finish cleanly (app closed or crashed mid-batch).",
     SOURCE_LABEL: 'Source:',
     COMPLETED_LABEL: '✅ Completed:',
     PENDING_LABEL: '⏳ Pending:',
+    // Only the two buttons answer it (render_recovery_prompt.js).
+    CHOOSE: 'Recover the batch or discard it to go on. If you close Studio without choosing, it asks again at the next start.',
     RECOVER_BUTTON: '🔄 Recover Render Batch',
+    RECOVER_BUTTON_LABEL: 'Recover Render Batch',
     DISCARD_BUTTON: '🗑 Discard',
+    DISCARD_BUTTON_LABEL: 'Discard the interrupted batch',
   },
   // ── Closing while renders or a combine run (render_close_prompt.js, #1439, #1496) ──
   RENDER_CLOSE_MODAL: {
