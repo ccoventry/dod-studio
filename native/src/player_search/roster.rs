@@ -58,7 +58,7 @@ const ENTRY_TRACK_TIME_AT: usize = 76;
 /// The LOADING entry's type; every other entry is playback.
 const LOADING_ENTRY: i32 = 0;
 /// More entries than any demo has: a directory claiming more is not one.
-const MAX_DIRECTORY_ENTRIES: usize = 1024;
+const MAX_DIRECTORY_ENTRIES: usize = dem::demo_parser::MAX_DIRECTORY_ENTRIES as usize;
 
 /// POV or HLTV, as the rest of the app names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

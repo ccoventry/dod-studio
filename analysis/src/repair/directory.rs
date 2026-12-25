@@ -29,8 +29,9 @@ const ENTRY_SIZE: usize = 92;
 /// Where an entry keeps the offset of its frames, and their length.
 const ENTRY_OFFSET_AT: usize = 84;
 const ENTRY_LENGTH_AT: usize = 88;
-/// More entries than this is not a directory (`goldsrc-hooks`' limit).
-const MAX_ENTRIES: u32 = 1024;
+/// More entries than this is not a directory: the parser's limit, and the
+/// hook's.
+const MAX_ENTRIES: u32 = dem::demo_parser::MAX_DIRECTORY_ENTRIES;
 
 /// Whether the demo in `bytes` has a demo's header and a directory that
 /// doesn't read.
