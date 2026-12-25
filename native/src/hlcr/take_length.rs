@@ -374,6 +374,7 @@ mod tests {
             kill_offsets_secs: Vec::new(),
             sped_up: Vec::new(),
             lead_secs: None,
+            kills: Vec::new(),
         }
     }
 

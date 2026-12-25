@@ -259,6 +259,17 @@ pub(super) fn step(seek: &mut Pending) -> Result<bool, String> {
     Ok(false)
 }
 
+/// [`recording_start`] of the demo in the player.
+pub(super) fn recording_starts() -> Option<f64> {
+    let (player, _) = find().ok()?;
+    // Safety: `find` handed the player out and refused any build but the
+    // checked ones.
+    unsafe {
+        let get_start: TimeFn = slot(player, SLOT_GET_START_TIME);
+        recording_start_in(player, get_start(player))
+    }
+}
+
 /// [`recording_start`] in `player`'s world, or `None` with no world.
 ///
 /// # Safety
