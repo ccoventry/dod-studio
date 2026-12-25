@@ -6,7 +6,11 @@
 // (rescan_carry.js), Repair or Split Maps does (split_carry.js), or the whole
 // demo is added beside the damaged one (queue_covered_demos.js).
 
-import { CUT_FRAME_TOLERANCE, KILL_TIME_TOLERANCE_SECONDS } from './highlight_time.js';
+import { CUT_FRAME_TOLERANCE, KILL_TIME_TOLERANCE_SECONDS, hasKillClock } from './kill_clock.js';
+
+/** No kill is made this early in a demo: a time below it is a clock that
+ *  doesn't run, which a file with a single kill can't show otherwise. */
+const FIRST_KILL_SECONDS = 1;
 
 export function highlightsSetAside(demo) {
   return demo?.setAside || [];
@@ -31,14 +35,18 @@ export function keepSetAside(demo, highlights) {
  * another moment, easily. `key` is of the file the work goes to, or of the one
  * that was split or repaired. Proof is that key on two kills or more, or a
  * kill at the same tick, give or take what a cut moves it by, or at the same
- * time, which Repair keeps where it moves the ticks. The rest stays set aside.
+ * time, which Repair keeps where it moves the ticks, when the file's clock
+ * runs (#920). The rest stays set aside.
  */
 export function withinRecording(found, key) {
-  const isSameKill = ([tick, secs], [otherTick, otherSecs]) => Math.abs(otherTick - tick) <= CUT_FRAME_TOLERANCE
-    || Math.abs(otherSecs - secs) <= KILL_TIME_TOLERANCE_SECONDS;
-  const isWithin = ({ from, to, exact }) => exact || !from.source_key || !key
-    || (from.source_key === key && (from.kills || []).length > 1)
-    || (from.kills || []).some((kill) => (to.kills || []).some((other) => isSameKill(kill, other)));
+  const isSameKill = (hasClock, [tick, secs], [otherTick, otherSecs]) => Math.abs(otherTick - tick) <= CUT_FRAME_TOLERANCE
+    || (hasClock && secs >= FIRST_KILL_SECONDS && Math.abs(otherSecs - secs) <= KILL_TIME_TOLERANCE_SECONDS);
+  const isWithin = ({ from, to, piece, exact }) => {
+    if (exact || !from.source_key || !key) return true;
+    if (from.source_key === key && (from.kills || []).length > 1) return true;
+    const hasClock = hasKillClock(piece);
+    return (from.kills || []).some((kill) => (to.kills || []).some((other) => isSameKill(hasClock, kill, other)));
+  };
   return {
     carried: found.carried.filter(isWithin),
     uncarried: [...found.uncarried, ...found.carried.filter((c) => !isWithin(c)).map(({ from }) => ({ from }))],

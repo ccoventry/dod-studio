@@ -220,6 +220,24 @@ describe('carrying work across a rescan', () => {
       expect(moves(repaired.slice(0, 1), 'k-other', full.slice(0, 1))).toBe(true);
     });
 
+    it('goes to a highlight that has only some of its kills', () => {
+      const cutInTwo = { ...demo([hl(full.slice(0, 2)), hl(full.slice(2))]), file_key: 'k-whole' };
+      expect(matchSetAside(aside(full, 'k-other'), cutInTwo).setAside).toEqual([]);
+    });
+
+    // #920: a file on a bad USB stick had every kill at 0.0009 s.
+    it('goes by the tick alone in a demo whose clock is stuck', () => {
+      const kill = (tick, secs) => [[tick, secs, 'K98']];
+      const other = hl([[90000, 0.0009, 'BAR']]);
+      [0.0009, 700].forEach((secs) => {
+        const stuck = (tick) => ({ ...demo([hl(kill(tick, secs)), { ...other, kills: [[90000, secs, 'BAR']] }]), file_key: 'k-whole' });
+        expect(matchSetAside(aside(kill(30000, secs), 'k-other'), stuck(15000)).setAside).toHaveLength(1);
+        expect(matchSetAside(aside(kill(30000, secs), 'k-other'), stuck(30002)).setAside).toEqual([]);
+      });
+      // A single kill, which can't show that the clock is stuck.
+      expect(moves(kill(30000, 0.0009), 'k-other', kill(15000, 0.0009))).toBe(false);
+    });
+
     it('a single kill needs its tick or time, also at the same size and start: a damaged copy can lack that moment', () => {
       const [one] = full;
       expect(moves([one], 'k-whole', [one])).toBe(true);

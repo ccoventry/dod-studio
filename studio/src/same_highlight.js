@@ -41,7 +41,7 @@
 
 import { hasWork } from './split_carry.js';
 import { fileNameOf } from './path_display.js';
-import { CUT_FRAME_TOLERANCE, KILL_TIME_TOLERANCE_SECONDS } from './highlight_time.js';
+import { CUT_FRAME_TOLERANCE, KILL_TIME_TOLERANCE_SECONDS, hasKillClock } from './kill_clock.js';
 
 /** Kills two demos must share before they count as one recording, unless
  *  one is named as the other's Split Maps piece or is a short cut of it
@@ -207,38 +207,6 @@ export function killsContainedAt(inner, outer) {
     if (fits) return at;
   }
   return -1;
-}
-
-/** Share of a demo's kill ticks that may carry a time another tick also
- *  carries (within KILL_TIME_TOLERANCE_SECONDS: matching can't tell them
- *  apart either) before the demo counts as having no clock. A real clock
- *  gives every tick its own time. */
-const SHARED_TIME_SHARE = 0.5;
-
-/**
- * False when `demo`'s kill clock doesn't tick: half or more of its kills at
- * different ticks carry a time another of them carries too, to within the
- * matching tolerance (a damaged or re-saved demo, #920; one whose few
- * values differ by a hair is as stuck as one with a single value, #1590).
- * Kills at one tick (a grenade's two) count once. True for a demo with
- * fewer than two kill ticks, which has nothing to contradict it. A demo of
- * four or fewer kill ticks with one such pair counts as stuck, on purpose:
- * its highlights are then reviewed twice, never hidden. Over 158 real demos
- * (7 recorders, 10,763 kill ticks) no pair of ticks sat that close.
- */
-export function hasKillClock(demo) {
-  const timeOfTick = new Map();
-  (demo?.streaks || []).forEach((s) => (s.kills || []).forEach((kill) => {
-    timeOfTick.set(kill?.[0], Number(kill?.[1]));
-  }));
-  if (timeOfTick.size < 2) return true;
-  const times = [...timeOfTick.values()].sort((a, b) => a - b);
-  const near = (a, b) => b - a <= KILL_TIME_TOLERANCE_SECONDS;
-  let shared = 0;
-  times.forEach((time, i) => {
-    if ((i > 0 && near(times[i - 1], time)) || (i < times.length - 1 && near(time, times[i + 1]))) shared += 1;
-  });
-  return shared < times.length * SHARED_TIME_SHARE;
 }
 
 /** Every highlight with what matching needs, indexed by each kill. */

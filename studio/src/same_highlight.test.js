@@ -4,9 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   recordingKind, isSplitPieceOf, splitPieceStems, isPieceNameOfMap, splitPieceTable, mapsWithPieces, killsContainedAt, findSameHighlights,
-  hasKillClock, answeredDifferently,
+  answeredDifferently,
 } from './same_highlight.js';
-import { KILL_TIME_TOLERANCE_SECONDS } from './highlight_time.js';
+import { KILL_TIME_TOLERANCE_SECONDS, hasKillClock } from './kill_clock.js';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
