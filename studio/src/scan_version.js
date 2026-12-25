@@ -16,7 +16,8 @@ export const HIGHLIGHTS_VERSION = 4;
  * has every field a scan now fills: file_key, map_name (#441), teams (#445),
  * signon_maps (#217), no_camera_data (#920), damage (#15), and per highlight `spectated`
  * (#247), `viewdemo_times` (#434), `headshots` (#1128) and `flag_tags`
- * (#1132).
+ * (#1132). Not `file_tail` (#1972): it says nothing about the highlights, and
+ * a scan that skips the demo as unchanged fills it in (demo_identity.js).
  */
 export function scanIsCurrent(demo) {
   if (!demo) return false;

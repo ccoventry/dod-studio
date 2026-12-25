@@ -1,0 +1,38 @@
+// demo_identity.js
+// What tells a demo's file from another: its key (`file_key`, the size and a
+// hash of the first 64 KB) and how it ends (`file_tail`, a hash of the last
+// 64 KB, #1972). A copy damaged after its start has the key and another end.
+// The backend reads and compares them (native::moved_demos::KnownDemo); a row
+// from a project saved before ends were has no `file_tail`, and goes by its
+// key alone.
+
+/** A row as the backend's file checks take it. `path` is the file to look
+ *  at, the row's own unless another is given. */
+export function knownDemo(demo, path = demo.path) {
+  return { path, file_key: demo.file_key || '', file_tail: demo.file_tail || undefined };
+}
+
+/** Whether both demos' ends are known and differ: not one file, whatever
+ *  their keys say. */
+export function endsDiffer(a, b) {
+  return Boolean(a.file_tail && b.file_tail && a.file_tail !== b.file_tail);
+}
+
+/**
+ * Puts the ends a scan read for queued demos that had none saved
+ * (`ScanOutcome::file_tails`) on their rows. A row that left the queue, was
+ * pointed elsewhere or got one meanwhile is left as it is. Returns how many
+ * rows took one. The project isn't marked unsaved for it: an end not saved is
+ * read again by the next scan.
+ */
+export function fillFileTails(demos, tails) {
+  const byPath = new Map((tails || []).map((t) => [t.path, t]));
+  let filled = 0;
+  demos.forEach((demo) => {
+    const known = byPath.get(demo.path);
+    if (!known?.file_tail || demo.file_tail || demo.file_key !== known.file_key) return;
+    demo.file_tail = known.file_tail;
+    filled += 1;
+  });
+  return filled;
+}

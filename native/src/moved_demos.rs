@@ -1,11 +1,13 @@
 //! Finding a project's demos that are no longer at their saved path (#21):
-//! the same file somewhere else, told by its key (size and first 64 KB), so a
-//! renamed file is found and another file of the same name is not taken.
+//! the same file somewhere else, told by its key (size and first 64 KB) and
+//! how it ends, so a renamed file is found, and another file of the same name
+//! or a copy damaged after its start (#1972) is not taken.
 //!
 //! Suggests, never applies: the page asks before it points a row at a file.
 //!
-//! What is read: folder listings, the size of each `.dem`, and the first
-//! 64 KB of only those whose size is a missing demo's. A file in the cloud
+//! What is read: folder listings, the size of each `.dem`, the first 64 KB of
+//! only those whose size is a missing demo's, and the last 64 KB of only those
+//! that start as one. A file in the cloud
 //! ([`CloudCheck`]: online only on OneDrive or Dropbox, or on Google Drive's
 //! streaming drive) is never opened, since reading any of it may download all
 //! of it; the answer says one was left out instead.
@@ -18,22 +20,44 @@ use serde::{Deserialize, Serialize};
 
 use crate::log_markdown;
 use crate::messages::moved_demos::{
-    LocateEnd, cache_followed_line, locate_reads_line, locate_search_line, same_place_line,
+    LocateEnd, cache_followed_line, ends_differ_line, locate_reads_line, locate_search_line,
+    same_place_line,
 };
 use crate::sys::cloud_file::CloudCheck;
 use crate::sys::file_presence::FilePresence;
 use crate::sys::folder_walk::{Found, Kind, Step, Walker};
 use crate::utils::demo_hasher::{
-    FileKey, RecordingKeys, demo_key_text, is_same_recording, recording_keys,
+    DemoEnd, FileKey, RecordingKeys, demo_key_text, ends_as, is_same_recording, recording_keys,
 };
 
 /// A demo in the queue: where its row says it is, and the key (size and
 /// first 64 KB, as text) it was scanned with; empty from a project saved
 /// before keys were (#456).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct KnownDemo {
     pub path: String,
     pub file_key: String,
+    /// How the file it was scanned from ends ([`DemoEnd::text`]). `None` from
+    /// a project saved before ends were (#1972): the key alone decides.
+    #[serde(default)]
+    pub file_tail: Option<String>,
+}
+
+impl KnownDemo {
+    /// Whether the file at `path` is the one this demo was scanned from, in
+    /// either protocol (#1553). Reads its first 64 KB, and its last 64 KB
+    /// when the start fits and an end is saved.
+    pub fn compare(&self, path: &Path) -> FileMatch {
+        match is_same_recording(path, &self.file_key) {
+            None => FileMatch::Unreadable,
+            Some(false) => FileMatch::Different,
+            Some(true) => match ends_as(path, self.file_tail.as_deref()) {
+                None => FileMatch::Unreadable,
+                Some(false) => FileMatch::DifferentEnd,
+                Some(true) => FileMatch::Same,
+            },
+        }
+    }
 }
 
 /// A project demo that is no longer at its saved path, and the file that
@@ -82,46 +106,50 @@ pub struct LocateRequest {
 pub enum FileMatch {
     Same,
     Different,
+    /// Its size and first 64 KB are the demo's, but it ends differently: most
+    /// likely a damaged copy of it (#1972).
+    #[serde(rename = "different_end")]
+    DifferentEnd,
     /// It isn't there, or can't be read.
     Unreadable,
 }
 
-/// Whether each file is the recording with the key beside it, in either
-/// protocol (#1553). Reads the first 64 KB of every one, in the cloud or not:
-/// the user picked these.
+/// Whether each file is the demo with the key and end beside it
+/// ([`KnownDemo::compare`]). Reads every one, in the cloud or not: the user
+/// picked these.
 pub fn match_files(files: &[KnownDemo]) -> Vec<FileMatch> {
     let mut presence = FilePresence::new();
     files
         .iter()
         .map(|f| {
             let path = Path::new(&f.path);
-            match presence
-                .is_file(path)
-                .then(|| is_same_recording(path, &f.file_key))
-                .flatten()
-            {
-                None => FileMatch::Unreadable,
-                Some(true) => FileMatch::Same,
-                Some(false) => FileMatch::Different,
+            if presence.is_file(path) {
+                f.compare(path)
+            } else {
+                FileMatch::Unreadable
             }
         })
         .collect()
 }
 
 /// A row the queue now reads from another file of the same recording: the
-/// path it had, the one it has now, and the key it was scanned with (#1973).
+/// path it had, the one it has now, and the key and end it was scanned with
+/// (#1973).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RelocatedDemo {
     pub from: String,
     pub to: String,
     pub file_key: String,
+    #[serde(default)]
+    pub file_tail: Option<String>,
 }
 
 /// Moves each relocated demo's analyzer cache entry to its new path, so the
 /// match grouping, which reads the cache by path, places it without a parse
 /// (#1973). Only for a demo whose new file has the very key it was scanned
-/// with: the entry describes that file, and a key that matches only in the
-/// other protocol (#1553) is a different file. Logs one line with the counts.
+/// with, and its end: the entry describes that file, a key that matches only
+/// in the other protocol (#1553) is a different file, and so is a damaged copy
+/// picked by hand all the same (#1972). Logs one line with the counts.
 /// Returns how many demos have an entry at their new path now.
 pub fn follow_cache_entries(demos: &[RelocatedDemo]) -> usize {
     let started = Instant::now();
@@ -141,6 +169,7 @@ fn follow_cache_entries_in(root: &Path, demos: &[RelocatedDemo]) -> usize {
         let to = Path::new(&d.to);
         if !d.file_key.is_empty()
             && demo_key_text(to).as_deref() == Some(d.file_key.as_str())
+            && ends_as(to, d.file_tail.as_deref()) == Some(true)
             && analysis::cache::follow_moved_demo(root, Path::new(&d.from), to)
         {
             followed += 1;
@@ -184,7 +213,7 @@ pub enum LocateProgress {
 }
 
 /// For every demo of the request whose file is gone, looks for a `.dem` that
-/// is the same recording: at the same place under the folder one was located in
+/// is the same demo (key and end): at the same place under the folder one was located in
 /// (`moved`), then through `search_dirs`, recursively and bounded.
 ///
 /// The search is breadth-first across all of `search_dirs` together, in the
@@ -220,6 +249,9 @@ pub fn locate_missing_demos(
             located.files_left_unread,
         ));
     }
+    if located.ends_differ > 0 {
+        log_markdown(&ends_differ_line(located.ends_differ));
+    }
     cloud.log_drives_met();
     located.missing
 }
@@ -239,6 +271,8 @@ struct Located {
     files_read: usize,
     /// Files in the cloud left unread.
     files_left_unread: usize,
+    /// Files that start as a missing demo but end differently, not offered.
+    ends_differ: usize,
 }
 
 /// `dir` as a folder that means the same whatever the current folder is: a
@@ -290,6 +324,7 @@ fn locate_within(
     Located {
         files_read: search.files_read,
         files_left_unread: search.files_left_unread,
+        ends_differ: search.ends_differ.len(),
         missing: search.into_answer(&gone),
     }
 }
@@ -300,9 +335,26 @@ struct Wanted<'a> {
     index: usize,
     path: &'a str,
     key: &'a str,
+    /// How it ends; `None` when that was not saved.
+    tail: Option<&'a str>,
     size: u64,
     /// The file at the same place under the new folder.
     at_same_place: Option<PathBuf>,
+}
+
+/// A file the folder search found that is some missing demo.
+#[derive(Clone)]
+struct FoundFile {
+    path: PathBuf,
+    /// Read only when a demo it may be has its end saved.
+    end: Option<DemoEnd>,
+}
+
+impl FoundFile {
+    /// Whether it ends as a demo saved with `tail` does.
+    fn ends_as(&self, tail: Option<&str>) -> bool {
+        tail.is_none_or(|t| self.end.as_ref().is_some_and(|end| end.is(t)))
+    }
 }
 
 struct Search<'a> {
@@ -312,7 +364,10 @@ struct Search<'a> {
     used: HashSet<String>,
     /// The files the folder search found, nearest first, by recording: the
     /// name [`Search::recording`] gives each key.
-    found: HashMap<String, Vec<PathBuf>>,
+    found: HashMap<String, Vec<FoundFile>>,
+    /// Whether the files found are enough for every demo looked for, each
+    /// its own.
+    has_all: bool,
     /// Both keys of each recording read, to the one name they share.
     recordings: HashMap<String, String>,
     /// What each file of a wanted size turned out to be, `None` for one left
@@ -323,6 +378,9 @@ struct Search<'a> {
     online_only: HashSet<u64>,
     files_left_unread: usize,
     files_read: usize,
+    /// Files that start as a demo looked for and end differently (#1972), by
+    /// [`same_path_key`]: one can be met at the same place and in a folder.
+    ends_differ: HashSet<String>,
     stopped_early: bool,
 }
 
@@ -336,6 +394,7 @@ impl<'a> Search<'a> {
                     index,
                     path: &d.path,
                     key: &d.file_key,
+                    tail: d.file_tail.as_deref(),
                     size: FileKey::from_text(&d.file_key)?.size,
                     at_same_place: None,
                 })
@@ -345,11 +404,13 @@ impl<'a> Search<'a> {
             wanted,
             used: taken.iter().map(|p| same_path_key(p)).collect(),
             found: HashMap::new(),
+            has_all: false,
             recordings: HashMap::new(),
             read: HashMap::new(),
             online_only: HashSet::new(),
             files_left_unread: 0,
             files_read: 0,
+            ends_differ: HashSet::new(),
             stopped_early: false,
         }
     }
@@ -407,7 +468,9 @@ impl<'a> Search<'a> {
         let total = self.wanted.len();
         for i in 0..total {
             on_progress(LocateProgress::SamePlace { done: i, total });
-            let (key, size) = (self.wanted[i].key, self.wanted[i].size);
+            let Wanted {
+                key, tail, size, ..
+            } = self.wanted[i];
             let Some(place) = roots.place_of(self.wanted[i].path) else {
                 continue;
             };
@@ -416,9 +479,18 @@ impl<'a> Search<'a> {
                 continue;
             }
             let keys = self.read_keys(&place, around.in_cloud, |s| s == size);
-            if keys.is_some_and(|k| k.are_of(key)) {
-                self.used.insert(id);
-                self.wanted[i].at_same_place = Some(place);
+            if !keys.is_some_and(|k| k.are_of(key)) {
+                continue;
+            }
+            match ends_as(&place, tail) {
+                Some(true) => {
+                    self.used.insert(id);
+                    self.wanted[i].at_same_place = Some(place);
+                }
+                Some(false) => {
+                    self.ends_differ.insert(id);
+                }
+                None => {}
             }
         }
         on_progress(LocateProgress::SamePlace { done: total, total });
@@ -437,18 +509,6 @@ impl<'a> Search<'a> {
         self.wanted.iter().filter(|w| w.at_same_place.is_none())
     }
 
-    /// Whether the files found are enough for every demo looked for, each
-    /// its own.
-    fn has_all(&self) -> bool {
-        let mut needed: HashMap<&str, usize> = HashMap::new();
-        for w in self.open() {
-            *needed.entry(self.recording(w.key)).or_default() += 1;
-        }
-        needed
-            .iter()
-            .all(|(key, n)| self.found.get(*key).is_some_and(|files| files.len() >= *n))
-    }
-
     fn look_at_file(&mut self, found: &Found, in_cloud: &mut dyn FnMut(&Path) -> bool) {
         if !found.is_demo()
             || self
@@ -458,18 +518,36 @@ impl<'a> Search<'a> {
             return;
         }
         let sizes: HashSet<u64> = self.open().map(|w| w.size).collect();
-        if let Some(keys) = self.read_keys(&found.path, in_cloud, |s| sizes.contains(&s))
-            && self.open().any(|w| keys.are_of(w.key))
-        {
-            let recording = keys.shared_name().to_owned();
-            for key in keys.texts() {
-                self.recordings.insert(key.to_owned(), recording.clone());
-            }
-            self.found
-                .entry(recording)
-                .or_default()
-                .push(found.path.clone());
+        let Some(keys) = self.read_keys(&found.path, in_cloud, |s| sizes.contains(&s)) else {
+            return;
+        };
+        let tails: Vec<Option<&str>> = self
+            .open()
+            .filter(|w| keys.are_of(w.key))
+            .map(|w| w.tail)
+            .collect();
+        if tails.is_empty() {
+            return;
         }
+        let file = FoundFile {
+            path: found.path.clone(),
+            end: tails
+                .iter()
+                .any(Option::is_some)
+                .then(|| DemoEnd::of(&found.path))
+                .flatten(),
+        };
+        if !tails.iter().any(|tail| file.ends_as(*tail)) {
+            self.ends_differ
+                .insert(same_path_key(&found.path.to_string_lossy()));
+            return;
+        }
+        let recording = keys.shared_name().to_owned();
+        for key in keys.texts() {
+            self.recordings.insert(key.to_owned(), recording.clone());
+        }
+        self.found.entry(recording).or_default().push(file);
+        self.has_all = self.assign().len() == self.open().count();
     }
 
     fn look_through(&mut self, dirs: &[PathBuf], limits: LocateLimits, around: &mut Surroundings) {
@@ -500,7 +578,7 @@ impl<'a> Search<'a> {
                 // is listed before "match.dem", which is the better answer.
                 let parent = found.path.parent().unwrap_or(&found.path);
                 if parent != folder {
-                    if self.has_all() {
+                    if self.has_all {
                         return Step::Stop;
                     }
                     folder = parent.to_path_buf();
@@ -521,7 +599,7 @@ impl<'a> Search<'a> {
                     }
                 }
             });
-        self.stopped_early = !self.has_all() && (out_of_time || !outcome.complete);
+        self.stopped_early = !self.has_all && (out_of_time || !outcome.complete);
         let end = match (self.stopped_early, out_of_time) {
             (false, _) => LocateEnd::Finished,
             (true, true) => LocateEnd::TimeCap,
@@ -539,22 +617,24 @@ impl<'a> Search<'a> {
 
     /// Which found file goes to which demo, by its place in the list of
     /// missing demos: one with the demo's own name first, then the nearest.
+    /// Demos whose end is saved choose first: one without takes any file of
+    /// its recording, and could take the only one another can use.
     fn assign(&self) -> HashMap<usize, PathBuf> {
         let mut left = self.found.clone();
         let mut given = HashMap::new();
-        for by_name in [true, false] {
-            for w in self.open() {
+        for (end_saved, by_name) in [(true, true), (true, false), (false, true), (false, false)] {
+            for w in self.open().filter(|w| w.tail.is_some() == end_saved) {
                 if given.contains_key(&w.index) {
                     continue;
                 }
                 let Some(files) = left.get_mut(self.recording(w.key)) else {
                     continue;
                 };
-                let pick = files
-                    .iter()
-                    .position(|f| !by_name || same_name(f, Path::new(w.path)));
+                let pick = files.iter().position(|f| {
+                    f.ends_as(w.tail) && (!by_name || same_name(&f.path, Path::new(w.path)))
+                });
                 if let Some(at) = pick {
-                    given.insert(w.index, files.remove(at));
+                    given.insert(w.index, files.remove(at).path);
                 }
             }
         }

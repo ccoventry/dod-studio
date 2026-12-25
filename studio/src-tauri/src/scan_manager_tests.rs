@@ -292,15 +292,17 @@ fn a_known_unchanged_demo_is_skipped_and_a_changed_one_is_not() {
         KnownDemo {
             path: a.to_string_lossy().to_uppercase().replace('\\', "/"),
             file_key: demo_file_key(&a).unwrap(),
+            file_tail: None,
         },
         // Changed on disk since it was queued: scanned again.
         KnownDemo {
             path: b.to_string_lossy().into_owned(),
             file_key: key_b_before,
+            file_tail: None,
         },
     ];
     let mut reported = Vec::new();
-    let (keep, keys, unchanged, copies) = skip_known(
+    let sorted = skip_known(
         vec![a, b.clone(), c.clone()],
         &known,
         &|| false,
@@ -311,10 +313,50 @@ fn a_known_unchanged_demo_is_skipped_and_a_changed_one_is_not() {
     // Each key read is reported, so the queue's line moves while a big
     // folder's keys are read.
     assert_eq!(reported, [(1, 3), (2, 3), (3, 3)]);
-    assert_eq!(unchanged, 1);
-    assert_eq!(keep, vec![b.clone(), c.clone()]);
-    assert_eq!(keys, vec![demo_file_key(&b), demo_file_key(&c)]);
-    assert!(copies.is_empty());
+    assert_eq!(sorted.unchanged.len(), 1);
+    assert_eq!(sorted.to_scan, vec![b.clone(), c.clone()]);
+    assert_eq!(sorted.keys, vec![demo_file_key(&b), demo_file_key(&c)]);
+    assert!(sorted.copies.is_empty());
+    // Another size, which the analyzer cache tells by itself.
+    assert!(sorted.replaced.is_empty());
+}
+
+/// #1972: a copy damaged after its start put over a queued demo is scanned
+/// again, past the cache; from a project with no saved end it is unchanged.
+#[test]
+fn a_queued_demo_that_ends_differently_now_is_scanned_again() {
+    let scratch = Scratch::new("skip_known_end");
+    let a = scratch.path().join("a.dem");
+    let mut bytes = vec![7u8; 100_000];
+    std::fs::write(&a, &bytes).unwrap();
+    let queued = KnownDemo {
+        path: a.to_string_lossy().into_owned(),
+        file_key: demo_file_key(&a).unwrap(),
+        file_tail: DemoEnd::of(&a).map(|end| end.text().to_owned()),
+    };
+    let sort = |known: &KnownDemo| {
+        skip_known(
+            vec![a.clone()],
+            std::slice::from_ref(known),
+            &|| false,
+            &mut |_, _| {},
+        )
+        .unwrap()
+    };
+    assert_eq!(sort(&queued).unchanged.len(), 1);
+
+    bytes[99_999] ^= 1;
+    std::fs::write(&a, &bytes).unwrap();
+    let sorted = sort(&queued);
+    assert!(sorted.unchanged.is_empty());
+    assert_eq!(sorted.to_scan, vec![a.clone()]);
+    assert_eq!(sorted.replaced, vec![a.clone()]);
+
+    let older = KnownDemo {
+        file_tail: None,
+        ..queued
+    };
+    assert_eq!(sort(&older).unchanged.len(), 1);
 }
 
 /// Cancel during the "checking which demos are already queued" step ends it
@@ -355,9 +397,10 @@ fn identical_copies_are_skipped_before_parsing() {
     let known = vec![KnownDemo {
         path: queued.to_string_lossy().into_owned(),
         file_key: demo_file_key(&queued).unwrap(),
+        file_tail: None,
     }];
 
-    let (keep, _, unchanged, copies) = skip_known(
+    let sorted = skip_known(
         vec![
             // "fresh - Copy.dem" sorts first (' ' < '.'), as the scan's
             // list is.
@@ -372,10 +415,10 @@ fn identical_copies_are_skipped_before_parsing() {
     )
     .unwrap();
 
-    assert_eq!(keep, vec![fresh.clone()]);
-    assert_eq!(unchanged, 1);
+    assert_eq!(sorted.to_scan, vec![fresh.clone()]);
+    assert_eq!(sorted.unchanged.len(), 1);
     assert_eq!(
-        copies,
+        sorted.copies,
         vec![
             ScanCopy {
                 path: copy.to_string_lossy().into_owned(),
@@ -431,7 +474,19 @@ fn a_scanned_demo_carries_the_current_highlights_version() {
         None,
         std::sync::Arc::new(Vec::new()),
     );
-    let demo = serialized_demo(&path, "ci_fixture.dem".into(), None, highlights, &analysis);
+    let identity = FileIdentity {
+        key: Some("1-00".into()),
+        tail: Some("aa".into()),
+    };
+    let demo = serialized_demo(
+        &path,
+        "ci_fixture.dem".into(),
+        identity,
+        highlights,
+        &analysis,
+    );
+    assert_eq!(demo.file_key.as_deref(), Some("1-00"));
+    assert_eq!(demo.file_tail.as_deref(), Some("aa"));
     assert_eq!(
         demo.highlights_version,
         ::analysis::highlights::HIGHLIGHTS_VERSION
@@ -488,14 +543,14 @@ fn a_demo_converted_in_place_from_protocol_47_is_not_changed() {
     let known = vec![KnownDemo {
         path: demo.to_string_lossy().into_owned(),
         file_key: demo_file_key(&demo).unwrap(),
+        file_tail: None,
     }];
     std::fs::write(&demo, &p48).unwrap();
     assert_ne!(demo_file_key(&demo).unwrap(), known[0].file_key);
     assert!(crate::changed_demos::changed_demos_with_progress(&known, |_, _| {}).is_empty());
-    let (keep, _, unchanged, _) =
-        skip_known(vec![demo.clone()], &known, &|| false, &mut |_, _| {}).unwrap();
-    assert!(keep.is_empty());
-    assert_eq!(unchanged, 1);
+    let sorted = skip_known(vec![demo.clone()], &known, &|| false, &mut |_, _| {}).unwrap();
+    assert!(sorted.to_scan.is_empty());
+    assert_eq!(sorted.unchanged.len(), 1);
 }
 
 /// A folder scanned for the first time after an in-place convert lists the
@@ -518,14 +573,15 @@ fn a_kept_original_is_a_copy_of_its_converted_demo() {
     std::fs::write(&kept, &p47).unwrap();
     let lone = scratch.path().join("lone_p47.dem");
     std::fs::write(&lone, &p47[..p47.len() - 1]).unwrap();
-    let (keep, _, _, copies) = skip_known(
+    let sorted = skip_known(
         vec![demo.clone(), kept.clone(), lone.clone()],
         &[],
         &|| false,
         &mut |_, _| {},
     )
     .unwrap();
-    assert_eq!(keep, vec![demo.clone(), lone]);
+    let copies = &sorted.copies;
+    assert_eq!(sorted.to_scan, vec![demo.clone(), lone]);
     assert_eq!(copies.len(), 1);
     assert_eq!(copies[0].path, kept.to_string_lossy());
     assert_eq!(copies[0].same_as, demo.to_string_lossy());

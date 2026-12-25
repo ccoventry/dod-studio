@@ -32,6 +32,7 @@ import { clockRound } from './time_format.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
 import { confirmInTurn } from './themed_confirm_turn.js';
 import { demoJobOf } from './queue_demo_jobs.js';
+import { knownDemo } from './demo_identity.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -129,7 +130,7 @@ export function createQueueCoveredDemos({
     const found = await disk.exist(paths);
     if (!Array.isArray(found)) return null;
     const there = demos.filter((_, i) => found[i]);
-    const notAsScanned = await disk.notAsScanned(there.map((d) => ({ path: d.path, file_key: d.file_key || '' })));
+    const notAsScanned = await disk.notAsScanned(there.map((d) => knownDemo(d)));
     if (!Array.isArray(notAsScanned)) return null;
     const changed = new Set(notAsScanned);
     return {

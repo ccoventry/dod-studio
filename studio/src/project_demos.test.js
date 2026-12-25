@@ -251,6 +251,45 @@ describe('Locate…', () => {
     expect(offerOthers).not.toHaveBeenCalled();
   });
 
+  // #1972: the size and start of the demo, another end.
+  describe('a copy that ends differently', () => {
+    const pickDamaged = async (use) => {
+      const a = { ...missingRow('a.dem'), file_tail: 'e1' };
+      const [offerOthers, onRelocated] = [vi.fn(async () => {}), vi.fn(async () => {})];
+      const app = setUp([a], { offerOthers, onRelocated });
+      pickPath.mockResolvedValueOnce('E:/new/a.dem');
+      matchDemoFiles.mockResolvedValueOnce(['different_end']);
+      themedConfirm.mockResolvedValueOnce(use);
+      await app.locateDemoByHand(a);
+      return { a, offerOthers, onRelocated };
+    };
+
+    it('is used on a yes, and not called changed after', async () => {
+      const { a, offerOthers, onRelocated } = await pickDamaged(true);
+      expect(matchDemoFiles).toHaveBeenCalledWith([{ path: 'E:/new/a.dem', file_key: 'k-a.dem', file_tail: 'e1' }]);
+      expect(themedConfirm.mock.calls[0][0]).toContain('it ends differently');
+      expect(a).toMatchObject({ path: 'E:/new/a.dem', missing: false });
+      expect(a.file_tail).toBeUndefined();
+      expect(offerOthers).toHaveBeenCalled();
+      // The move still names the demo's own end, so the analyzer cache entry
+      // of the whole demo doesn't follow it to the copy.
+      expect(onRelocated.mock.calls[0][0][0]).toMatchObject({ to: 'E:/new/a.dem', file_tail: 'e1' });
+    });
+
+    it('is left on a no', async () => {
+      const { a, offerOthers } = await pickDamaged(false);
+      expect(a).toMatchObject({ path: 'C:/old/a.dem', missing: true, file_tail: 'e1' });
+      expect(offerOthers).not.toHaveBeenCalled();
+    });
+
+    it('found by a search and damaged since is not used', async () => {
+      const a = { ...missingRow('a.dem', 'E:/a.dem'), file_tail: 'e1' };
+      matchDemoFiles.mockResolvedValueOnce(['different_end']);
+      expect(await setUp([a]).relocateFound([a])).toEqual({ used: [], gone: ['a.dem'] });
+      expect(a.path).toBe('C:/old/a.dem');
+    });
+  });
+
   it("refuses another row's own file", async () => {
     const [a, b] = [missingRow('a.dem'), row('b.dem')];
     const app = setUp([a, b]);

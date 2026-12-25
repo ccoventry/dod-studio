@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_support::Scratch;
-use crate::utils::demo_hasher::demo_key_text;
+use crate::utils::demo_hasher::{DemoEnd, demo_key_text};
 
 fn request(demos: &[KnownDemo], dirs: &[PathBuf]) -> LocateRequest {
     LocateRequest {
@@ -53,7 +53,27 @@ fn demo_at(path: &Path, content: &[u8]) -> KnownDemo {
     KnownDemo {
         path: path.to_string_lossy().into_owned(),
         file_key: demo_key_text(path).unwrap(),
+        file_tail: DemoEnd::of(path).map(|end| end.text().to_owned()),
     }
+}
+
+/// `row` as a project saved before a demo's end was (#1972) has it.
+fn with_no_end(row: KnownDemo) -> KnownDemo {
+    KnownDemo {
+        file_tail: None,
+        ..row
+    }
+}
+
+/// A demo longer than its key reads, and copies of it with the same size and
+/// start: one whose last byte is wrong, one cut short and padded with zeros.
+fn whole_and_damaged() -> (Vec<u8>, [Vec<u8>; 2]) {
+    let whole: Vec<u8> = (0..200_000).map(|i| (i * 7 % 251) as u8).collect();
+    let mut last_byte = whole.clone();
+    last_byte[199_999] ^= 1;
+    let mut padded = whole.clone();
+    padded[150_000..].fill(0);
+    (whole, [last_byte, padded])
 }
 
 /// A row for the demo `content` that is not at `path`.
@@ -94,10 +114,12 @@ fn a_moved_demo_is_found_by_its_key_in_a_subfolder() {
         KnownDemo {
             path: moved.to_string_lossy().into_owned(),
             file_key: key,
+            file_tail: None,
         },
         KnownDemo {
             path: kept.to_string_lossy().into_owned(),
             file_key: demo_key_text(&kept).unwrap(),
+            file_tail: None,
         },
     ];
     let mut searched = Vec::new();
@@ -140,6 +162,7 @@ fn a_nearby_move_is_found_even_behind_a_big_folder() {
     let demos = vec![KnownDemo {
         path: moved.to_string_lossy().into_owned(),
         file_key: key,
+        file_tail: None,
     }];
     // 30 entries: the big tree has 84, the project folder 1, then its
     // subfolder 1. Depth-first from `big` spent them all first.
@@ -178,6 +201,7 @@ fn search_levels_down(name: &str, levels: usize) -> MissingDemo {
     let demos = vec![KnownDemo {
         path: original.to_string_lossy().into_owned(),
         file_key: key,
+        file_tail: None,
     }];
     let mut found = locate_limited(
         &demos,
@@ -212,6 +236,7 @@ fn the_time_budget_stops_the_search_and_says_so() {
     let demos = vec![KnownDemo {
         path: original.to_string_lossy().into_owned(),
         file_key: key,
+        file_tail: None,
     }];
     // The clock starts past the budget: nothing is read.
     let found = locate_limited(
@@ -242,6 +267,7 @@ fn a_missing_demo_with_no_key_or_no_match_is_reported_without_a_candidate() {
         KnownDemo {
             path: gone.to_string_lossy().into_owned(),
             file_key: String::new(),
+            file_tail: None,
         },
         KnownDemo {
             path: scratch
@@ -250,6 +276,7 @@ fn a_missing_demo_with_no_key_or_no_match_is_reported_without_a_candidate() {
                 .to_string_lossy()
                 .into_owned(),
             file_key: "999-0000000000000000".to_string(),
+            file_tail: None,
         },
     ];
     let mut searched = Vec::new();
@@ -270,6 +297,7 @@ fn nothing_missing_means_no_search_to_report() {
     let demos = vec![KnownDemo {
         path: here.to_string_lossy().into_owned(),
         file_key: demo_key_text(&here).unwrap(),
+        file_tail: None,
     }];
     let mut searched = Vec::new();
     let found = locate(&demos, &[scratch.path().to_path_buf()], &mut |n| {
@@ -505,6 +533,118 @@ fn a_file_is_the_same_different_or_unreadable() {
     );
 }
 
+/// #1972: the same size and first 64 KB, and another end.
+#[test]
+fn a_damaged_copy_is_not_offered_and_a_whole_one_beside_it_is() {
+    let scratch = Scratch::new("locate_damaged");
+    let (old, new) = (scratch.path().join("old"), scratch.path().join("new"));
+    let (whole, damaged) = whole_and_damaged();
+    let row = gone_from(&scratch, &old.join("match.dem"), &whole);
+    for bytes in &damaged {
+        // Under the demo's own name, which a whole copy would win with.
+        demo_at(&new.join("match.dem"), bytes);
+        let ask = request(std::slice::from_ref(&row), std::slice::from_ref(&new));
+        let located = locate_with_cloud(&ask, &mut |_| false);
+        assert_eq!(candidates(&located.missing), vec![None]);
+        assert_eq!(located.ends_differ, 1);
+    }
+    demo_at(&new.join("sub").join("renamed.dem"), &whole);
+    let found = locate(&[row], std::slice::from_ref(&new), &mut |_| {});
+    assert_eq!(
+        candidates(&found),
+        vec![text(&new.join("sub").join("renamed.dem"))]
+    );
+}
+
+#[test]
+fn a_damaged_copy_at_the_same_place_is_not_offered_and_is_counted_once() {
+    let scratch = Scratch::new("locate_damaged_place");
+    let (old, new) = (scratch.path().join("old"), scratch.path().join("new"));
+    let (whole, [damaged, _]) = whole_and_damaged();
+    demo_at(&new.join("b.dem"), &damaged);
+    let others = [gone_from(&scratch, &old.join("b.dem"), &whole)];
+    let mut ask = after_locating(&old.join("a.dem"), &new.join("a.dem"), &others);
+    ask.search_dirs = vec![new.clone()];
+    let located = locate_with_cloud(&ask, &mut |_| false);
+    assert_eq!(candidates(&located.missing), vec![None]);
+    assert_eq!(located.ends_differ, 1);
+}
+
+/// A project saved before ends were keeps the rule it had.
+#[test]
+fn a_row_with_no_saved_end_goes_by_its_key_alone() {
+    let scratch = Scratch::new("locate_no_end");
+    let (old, new) = (scratch.path().join("old"), scratch.path().join("new"));
+    let (whole, [damaged, _]) = whole_and_damaged();
+    let row = with_no_end(gone_from(&scratch, &old.join("match.dem"), &whole));
+    let copy = demo_at(&new.join("match.dem"), &damaged);
+    let found = locate(
+        std::slice::from_ref(&row),
+        std::slice::from_ref(&new),
+        &mut |_| {},
+    );
+    assert_eq!(candidates(&found), vec![text(&new.join("match.dem"))]);
+    let picked = KnownDemo {
+        path: copy.path,
+        ..row
+    };
+    assert_eq!(match_files(&[picked]), vec![FileMatch::Same]);
+}
+
+/// The row from an older project takes either file; the other row only the
+/// whole one, so it must not lose it to the first.
+#[test]
+fn a_row_with_a_saved_end_chooses_before_one_without() {
+    let scratch = Scratch::new("locate_end_first");
+    let (old, new) = (scratch.path().join("old"), scratch.path().join("new"));
+    let (whole, [damaged, _]) = whole_and_damaged();
+    let rows = [
+        with_no_end(gone_from(&scratch, &old.join("a.dem"), &whole)),
+        gone_from(&scratch, &old.join("x.dem"), &whole),
+    ];
+    demo_at(&new.join("a.dem"), &whole);
+    demo_at(&new.join("b.dem"), &damaged);
+    let found = locate(&rows, std::slice::from_ref(&new), &mut |_| {});
+    assert_eq!(
+        candidates(&found),
+        vec![text(&new.join("b.dem")), text(&new.join("a.dem"))]
+    );
+}
+
+#[test]
+fn a_picked_damaged_copy_is_told_from_the_demo_and_from_another() {
+    let scratch = Scratch::new("match_damaged");
+    let (whole, damaged) = whole_and_damaged();
+    let row = demo_at(&scratch.path().join("whole.dem"), &whole);
+    assert_eq!(row.compare(Path::new(&row.path)), FileMatch::Same);
+    for bytes in &damaged {
+        let copy = scratch.path().join("copy.dem");
+        std::fs::write(&copy, bytes).unwrap();
+        assert_eq!(row.compare(&copy), FileMatch::DifferentEnd);
+    }
+    let other = demo_at(&scratch.path().join("other.dem"), b"HLDEMO other");
+    assert_eq!(row.compare(Path::new(&other.path)), FileMatch::Different);
+}
+
+/// The page compares these words, and sends rows with no `file_tail`.
+#[test]
+fn what_the_page_sends_and_reads_keeps_its_spelling() {
+    let words = serde_json::to_value([
+        FileMatch::Same,
+        FileMatch::Different,
+        FileMatch::DifferentEnd,
+        FileMatch::Unreadable,
+    ])
+    .unwrap();
+    assert_eq!(
+        words,
+        serde_json::json!(["same", "different", "different_end", "unreadable"])
+    );
+    let row: KnownDemo =
+        serde_json::from_str(r#"{"path":"D:/demos/a.dem","file_key":"1-00"}"#).unwrap();
+    assert_eq!(row.file_tail, None);
+}
+
 #[test]
 fn only_files_of_a_missing_demos_size_are_read() {
     let scratch = Scratch::new("locate_reads");
@@ -737,6 +877,7 @@ fn moved_with_entry(root: &Path, old: &Path, new: &Path, content: &[u8]) -> Relo
         from: demo.path,
         to: new.to_string_lossy().into_owned(),
         file_key: demo.file_key,
+        file_tail: demo.file_tail,
     }
 }
 
@@ -755,6 +896,19 @@ fn a_relocated_demos_cache_entry_follows_it_when_its_key_matches() {
         &root,
         &scratch.path().join("y.dem")
     ));
+}
+
+/// A damaged copy picked by hand all the same: the entry is of the whole demo.
+#[test]
+fn a_relocated_demo_whose_file_ends_differently_keeps_no_entry() {
+    let scratch = Scratch::new("follow_cache_end");
+    let root = scratch.path().join("cache");
+    let new = scratch.path().join("y.dem");
+    let (whole, [damaged, _]) = whole_and_damaged();
+    let moved = moved_with_entry(&root, &scratch.path().join("x.dem"), &new, &whole);
+    std::fs::write(&new, &damaged).unwrap();
+    assert_eq!(follow_cache_entries_in(&root, &[moved]), 0);
+    assert!(!analysis::cache::is_fresh(&root, &new));
 }
 
 #[test]

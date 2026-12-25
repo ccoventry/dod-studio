@@ -1,0 +1,43 @@
+import { describe, it, expect } from 'vitest';
+import { knownDemo, endsDiffer, fillFileTails } from './demo_identity.js';
+
+const row = (more = {}) => ({ path: 'D:/demos/a.dem', name: 'a.dem', file_key: '10-aa', file_tail: 'e1', ...more });
+
+describe('knownDemo', () => {
+  it('hands on the key and end, for the row or for another file', () => {
+    expect(knownDemo(row())).toEqual({ path: 'D:/demos/a.dem', file_key: '10-aa', file_tail: 'e1' });
+    expect(knownDemo(row(), 'E:/b.dem').path).toBe('E:/b.dem');
+  });
+
+  it('sends no end for a row from an older project', () => {
+    expect(JSON.parse(JSON.stringify(knownDemo({ path: 'D:/a.dem' })))).toEqual({ path: 'D:/a.dem', file_key: '' });
+  });
+});
+
+describe('endsDiffer', () => {
+  it('only when both are known', () => {
+    expect(endsDiffer(row(), row({ file_tail: 'e2' }))).toBe(true);
+    expect(endsDiffer(row(), row())).toBe(false);
+    expect(endsDiffer(row(), row({ file_tail: undefined }))).toBe(false);
+  });
+});
+
+describe('fillFileTails', () => {
+  const end = (more = {}) => ({ path: 'D:/demos/a.dem', file_key: '10-aa', file_tail: 'e9', ...more });
+
+  it('fills a row that has none', () => {
+    const demo = row({ file_tail: undefined });
+    expect(fillFileTails([demo], [end()])).toBe(1);
+    expect(demo.file_tail).toBe('e9');
+  });
+
+  it('leaves a row that has one, points elsewhere or was scanned again meanwhile', () => {
+    const demos = [row(), row({ file_tail: null, path: 'E:/a.dem' }), row({ file_tail: null, file_key: '11-bb' })];
+    expect(fillFileTails(demos, [end()])).toBe(0);
+    expect(demos.map((d) => d.file_tail)).toEqual(['e1', null, null]);
+  });
+
+  it('takes a scan with none to give', () => {
+    expect(fillFileTails([row({ file_tail: null })], undefined)).toBe(0);
+  });
+});

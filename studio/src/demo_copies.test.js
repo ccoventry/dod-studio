@@ -21,6 +21,17 @@ describe('splitIdenticalCopies', () => {
     expect(copies).toEqual([{ demo: second, sameAs: first }]);
   });
 
+  it('keeps a demo that ends differently from the one with its key, unless an end is not known', () => {
+    const withEnd = (path, file_tail) => ({ ...demo(path, '10-aa'), file_tail });
+    const queued = [withEnd('C:\\demos\\a.dem', 'e1')];
+    const damaged = withEnd('C:\\demos\\damaged.dem', 'e2');
+    const itsCopy = withEnd('C:\\demos\\damaged copy.dem', 'e2');
+    const { keep, copies } = splitIdenticalCopies(queued, [damaged, itsCopy]);
+    expect(keep).toEqual([damaged]);
+    expect(copies).toEqual([{ demo: itsCopy, sameAs: damaged }]);
+    expect(splitIdenticalCopies([demo('C:\\demos\\old.dem', '10-aa')], [damaged]).keep).toEqual([]);
+  });
+
   it('keeps a rescan of a queued path, and demos with no key', () => {
     const queued = [demo('C:\\demos\\a.dem', '10-aa')];
     const rescan = demo('C:\\demos\\a.dem', '10-aa');

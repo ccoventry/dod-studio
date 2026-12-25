@@ -129,6 +129,18 @@ describe('a scan and copies of one recording', () => {
     expect(h.logs.some((l) => l.includes('1 identical copy of a demo'))).toBe(true);
   });
 
+  it('fills in how an unchanged demo from an older project ends, with no unsaved mark (#1972)', async () => {
+    const full = demoOf('full', [1, 2]);
+    h.outcome = {
+      demos: [], unchanged: 1, copies: [], cancelled: false,
+      file_tails: [{ path: full.path, file_key: full.file_key, file_tail: 'e1' }],
+    };
+    const t = make([full], vi.fn());
+    await t.scan.triggerAutoScan([full.path]);
+    expect(t.demos[0].file_tail).toBe('e1');
+    expect(t.order).not.toContain('mark');
+  });
+
   it('forgets what a repair of each demo it read came to, added or read again, as the file may not be the one tried (#1974)', async () => {
     const [full, short] = [demoOf('full', [1, 2]), demoOf('short', [1])];
     h.outcome = { demos: [demoOf('full', [1, 2]), short], unchanged: 3, copies: [], cancelled: false };

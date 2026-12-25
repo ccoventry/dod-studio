@@ -260,6 +260,10 @@ export const WORKSPACE_STRINGS = {
     locateMismatchMessage: (name, picked) =>
       `${picked} isn't the ${name} that was scanned (its size or start is different), so this row's highlights won't line up with it.\n\nReplace the row with ${picked}? It's scanned fresh with its own highlights, and this row's statuses and notes are dropped.`,
     LOCATE_MISMATCH_CONFIRM: 'Replace with this demo',
+    LOCATE_OTHER_END_TITLE: 'This copy may be damaged',
+    locateOtherEndMessage: (name, picked) =>
+      `${picked} has the size and start of the ${name} that was scanned, but it ends differently. It may be a damaged copy, or one cut short.\n\nUse it anyway? This row's highlights, statuses and notes stay, but a highlight in a damaged part won't capture right.`,
+    LOCATE_OTHER_END_CONFIRM: 'Use it anyway',
     locateAlreadyQueued: (name) => `That file is already in the queue as ${name}. Pick this demo's own file, or remove one of the two rows first.`,
     missingDemosToast: (names, searchStopped = false) => {
       const shown = names.slice(0, 3).join(', ');
@@ -322,7 +326,7 @@ export const WORKSPACE_STRINGS = {
     identicalCopyFolder: (folder) => `in ${folder}`,
     // #21: demos whose file changed on disk after they were scanned.
     CHANGED_DEMOS_TITLE: 'Demos have changed',
-    CHANGED_DEMOS_MESSAGE: "These demos aren't the files they were scanned from (their size or start is different), so their highlights won't line up. Capture didn't start.",
+    CHANGED_DEMOS_MESSAGE: "These demos aren't the files they were scanned from (their size, start or end is different), so their highlights won't line up. Capture didn't start.",
     CHANGED_DEMOS_QUESTION: "Rescan them now? Their highlights are replaced by the new scan; marks, notes, status and kill ranges go with any highlight found again.",
     CHANGED_DEMOS_RESCAN: 'Rescan',
     // Opening a project with demos an older DoD Studio scanned (scan_version.js).
