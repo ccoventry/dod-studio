@@ -50,7 +50,7 @@ use dod::Weapon;
 use native::maps::bsp::Bsp;
 use native::maps::bsp_entities::parse_entities;
 use sight::{Sight, SightMap};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// The 2026-11 rule's window either side of the kill.
@@ -91,6 +91,11 @@ const WALL_GAP: u32 = 16;
 const DOOR_GAP: u32 = 6;
 /// From this many of the 9 body points on, the victim is in plain view.
 const IN_VIEW: usize = 6;
+/// A brush that broke less than this before a kill still counts: the kill's own
+/// bullet may have gone through it.
+const BROKEN_FOR: f32 = 0.25;
+/// `MAX_PACKET_ENTITIES`.
+const FULL_SNAPSHOT: usize = 256;
 /// How far from a kill `--explain` lists holes.
 const EXPLAIN_MS: f32 = 200.0;
 
@@ -212,11 +217,16 @@ struct Raw {
     deaths: Vec<Death>,
     /// Each brush entity's submodel in the map, by its number in the demo.
     submodels: HashMap<u16, u32>,
+    /// The most entities a snapshot had; at `FULL_SNAPSHOT` it leaves some out.
+    most_entities: usize,
+    /// The brush entities missing at the end, and how many things broke.
+    gone: Vec<u32>,
+    broken: usize,
 }
 
 /// Walks the demo for what the analyzer does not keep: every hole, and both
 /// players' stance at each death.
-fn read_raw(bytes: &[u8]) -> Option<Raw> {
+fn read_raw(bytes: &[u8], hltv: bool) -> Option<Raw> {
     let demo = dem::open_demo_from_bytes(bytes).ok()?;
     let mut raw = Raw {
         max_players: 32,
@@ -224,10 +234,18 @@ fn read_raw(bytes: &[u8]) -> Option<Raw> {
         holes: Vec::new(),
         deaths: Vec::new(),
         submodels: HashMap::new(),
+        most_entities: 0,
+        gone: Vec::new(),
+        broken: 0,
     };
     let mut things: EntityReplay<Thing> = EntityReplay::new(33..=4095);
     // Model index to the map's submodel, from the demo's own list.
     let mut submodels: HashMap<i32, u32> = HashMap::new();
+    // The brush entities the last snapshot had, since when each earlier one is
+    // missing, and what broke: when, its middle and its size.
+    let mut there: HashSet<u32> = HashSet::new();
+    let mut gone: HashMap<u32, f32> = HashMap::new();
+    let mut broken: Vec<(f32, [f32; 3], [f32; 3])> = Vec::new();
     let mut players: EntityReplay<Pose> = EntityReplay::default();
     let mut recorder: ClientDataReplay<Pose> = ClientDataReplay::default();
     let mut past: VecDeque<(f32, Vec<(u16, Pose)>)> = VecDeque::new();
@@ -254,6 +272,7 @@ fn read_raw(bytes: &[u8]) -> Option<Raw> {
                             raw.recorder = u16::from(info.player_index) + 1;
                             players.reset(1..=raw.max_players);
                             things.reset(raw.max_players + 1..=4095);
+                            (there, gone, broken) = Default::default();
                         }
                         EngineMessage::SvcResourceList(list) => {
                             for r in list.resources.iter().filter(|r| r.type_.to_u8() == 2) {
@@ -275,11 +294,36 @@ fn read_raw(bytes: &[u8]) -> Option<Raw> {
                                     entity: word(6) as u16,
                                 });
                             }
+                            if let TempEntity::TeBreakModel(p) = &temp.entity
+                                && p.len() >= 12
+                            {
+                                let word = |i: usize| i16::from_le_bytes([p[i], p[i + 1]]);
+                                let at =
+                                    |words: [usize; 3]| words.map(|i| f32::from(word(i)) / 8.0);
+                                broken.push((frame.time, at([0, 2, 4]), at([6, 8, 10])));
+                            }
                         }
                         _ => {}
                     }
                     players.apply(engine);
-                    things.apply(engine);
+                    if things.apply(engine) {
+                        let entities = things.entities().len() + players.entities().len();
+                        raw.most_entities = raw.most_entities.max(entities);
+                        let all = things.entities().iter();
+                        let now: HashSet<u32> = all
+                            .filter_map(|(_, t)| submodels.get(&t.model).copied())
+                            .collect();
+                        gone.retain(|model, _| !now.contains(model));
+                        if entities >= FULL_SNAPSHOT {
+                            // What no longer fits is left out, not gone.
+                            there.extend(now);
+                        } else {
+                            for model in there.difference(&now) {
+                                gone.entry(*model).or_insert(frame.time);
+                            }
+                            there = now;
+                        }
+                    }
                     recorder.apply(engine);
                 }
                 NetMessage::UserMessage(user) => {
@@ -308,7 +352,7 @@ fn read_raw(bytes: &[u8]) -> Option<Raw> {
                         raw.submodels.extend(
                             numbers.filter_map(|(e, t)| Some((*e, *submodels.get(&t.model)?))),
                         );
-                        let live = things.entities().iter().filter_map(|(_, t)| {
+                        let placed = things.entities().iter().filter_map(|(_, t)| {
                             let placed = Placed {
                                 origin: t.origin,
                                 yaw: t.yaw,
@@ -318,7 +362,19 @@ fn read_raw(bytes: &[u8]) -> Option<Raw> {
                             Some((*submodels.get(&t.model)?, placed))
                         });
                         raw.deaths.push(Death {
-                            live: live.collect(),
+                            live: Live {
+                                placed: placed.collect(),
+                                gone: gone
+                                    .iter()
+                                    .filter(|(_, since)| hltv && frame.time - **since >= BROKEN_FOR)
+                                    .map(|(model, _)| *model)
+                                    .collect(),
+                                broken: broken
+                                    .iter()
+                                    .filter(|(at, ..)| frame.time - at >= BROKEN_FOR)
+                                    .map(|(_, middle, size)| (*middle, *size))
+                                    .collect(),
+                            },
                             last_packet,
                             before: before.collect(),
                             frame: index,
@@ -343,6 +399,9 @@ fn read_raw(bytes: &[u8]) -> Option<Raw> {
             past.pop_front();
         }
     }
+    raw.gone = gone.into_keys().collect();
+    raw.gone.sort_unstable();
+    raw.broken = broken.len();
     Some(raw)
 }
 
@@ -428,8 +487,14 @@ struct Verdict {
     hole: Option<[f32; 3]>,
 }
 
-fn verdict(map: &CrossMap, holes: &[Hole], raw: &Raw, death: &Death) -> Option<Verdict> {
-    let (killer, victim, live) = (death.killer?, death.victim?, &death.live);
+fn verdict(
+    map: &CrossMap,
+    holes: &[Hole],
+    raw: &Raw,
+    death: &Death,
+    live: &Live,
+) -> Option<Verdict> {
+    let (killer, victim) = (death.killer?, death.victim?);
     let eyes = killer.eyes();
     // Whether it is a wall, the gap and the hole.
     let mut best: Option<(bool, u32, [f32; 3])> = None;
@@ -661,6 +726,9 @@ struct Totals {
     /// Rule kills with a brush entity on the line to the victim that the demo
     /// did not send then: a broken crate still stands in the map.
     unsent: usize,
+    /// Rule kills the map check reads differently once what is broken is left
+    /// out.
+    shot_out: usize,
     /// Rule kills whose holes this tool did not find again.
     lost: usize,
     /// (known answer, rule) to clips.
@@ -724,9 +792,20 @@ impl Run {
         let Ok(bytes) = std::fs::read(path) else {
             return eprintln!("{}: can't be read", path.display());
         };
-        let (Ok(analysis), Some(raw)) = (Analysis::try_from_bytes(&bytes), read_raw(&bytes)) else {
+        let Ok(analysis) = Analysis::try_from_bytes(&bytes) else {
             return eprintln!("{}: does not parse", path.display());
         };
+        let hltv = analysis.demo_info.demo_type == "HLTV";
+        let Some(raw) = read_raw(&bytes, hltv) else {
+            return eprintln!("{}: does not parse", path.display());
+        };
+        println!(
+            "brushes {}: {} things broke, missing at the end {:?}, most entities {}",
+            path.file_stem().unwrap().to_string_lossy(),
+            raw.broken,
+            raw.gone,
+            raw.most_entities,
+        );
         let map_name = analysis.demo_info.map_name.clone();
         if !self.maps.contains_key(&map_name) {
             let map = find_map(&map_name, path, &self.map_folders);
@@ -737,7 +816,6 @@ impl Run {
         }
         let map = self.maps[&map_name].as_ref();
         let cross_map = map.map(|m| CrossMap::new(&m.bsp, &m.entities));
-        let hltv = analysis.demo_info.demo_type == "HLTV";
         let totals = &mut self.totals[usize::from(hltv)];
         totals.demos += 1;
         *totals.max_players.entry(raw.max_players).or_default() += 1;
@@ -860,8 +938,32 @@ impl Run {
             totals.lost += usize::from(kill.wallshot && shot.is_none());
             let judged = cross_map
                 .as_ref()
-                .zip(shot)
-                .and_then(|(map, shot)| verdict(map, &shot, &raw, death));
+                .zip(shot.as_ref())
+                .and_then(|(map, shot)| verdict(map, shot, &raw, death, &death.live));
+            // The same with everything standing, as the check had it before.
+            let whole = Live {
+                placed: death.live.placed.clone(),
+                ..Live::default()
+            };
+            let before = cross_map
+                .as_ref()
+                .zip(shot.as_ref())
+                .and_then(|(map, shot)| verdict(map, shot, &raw, death, &whole));
+            if let Some((was, now)) = before.zip(judged.as_ref())
+                && (was.class, was.gap, was.shown) != (now.class, now.gap, now.shown)
+            {
+                totals.shot_out += 1;
+                println!(
+                    "shot out {stem} {:.2}: {} gap {} shown {} was {} gap {} shown {}",
+                    kill.time.viewdemo_offset.as_secs_f32(),
+                    now.class,
+                    now.gap,
+                    now.shown,
+                    was.class,
+                    was.gap,
+                    was.shown,
+                );
+            }
             let sight = map.map(|m| sight_of_body(m, &killer, &victim));
             let path_sight = map.zip(holes).map(|(m, (_, v))| {
                 // A step short of the hole, which sits on the victim's box.
@@ -879,8 +981,9 @@ impl Run {
             let known = known.get(&index).copied();
             if let Some((map, _)) = cross_map.as_ref().zip(judged.as_ref()) {
                 let line = map.crossings(&death.live, killer.eyes(), victim.origin);
-                let unsent =
-                    |c: &crossing::Crossing| c.model != 0 && !death.live.contains_key(&c.model);
+                let unsent = |c: &crossing::Crossing| {
+                    c.model != 0 && !death.live.placed.contains_key(&c.model)
+                };
                 totals.unsent += usize::from(line.iter().any(unsent));
             }
             if let Some(v) = &judged {
@@ -1120,6 +1223,7 @@ impl Run {
                 "  with a brush the demo did not send on the line: {}",
                 t.unsent
             );
+            println!("  read differently without what is broken: {}", t.shot_out);
             println!("  units off the bullet's line to a clear view, rule kills:");
             for ((seen, edge), n) in &t.edges {
                 println!("    {seen:?} {edge:?}: {n}");

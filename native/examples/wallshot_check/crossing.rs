@@ -7,11 +7,12 @@
 //! or drawn see-through, and how far to the side it ends (`gap`).
 //!
 //! Brush entities are traced where the demo has them at the kill, so an open
-//! door is open; one the demo does not send then stays where the map puts it.
+//! door is open. One the demo does not send then stays where the map puts it,
+//! unless it is broken (`Live`): a shot-out shutter still stands in the map.
 
 use native::maps::bsp::{Bsp, CONTENTS_SOLID, Model};
 use native::maps::bsp_entities::MapEntity;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Brush entities that stop a bullet.
 const SOLID_BRUSH_CLASSES: &[&str] = &[
@@ -78,14 +79,32 @@ pub struct Placed {
     pub amt: i32,
 }
 
-/// The brush entities a demo's snapshot has, by submodel.
-pub type Live = HashMap<u32, Placed>;
+/// How far a broken thing's middle and size may be from the map's: the server
+/// has a brush 1 larger to each side, and sends eighths.
+const BREAK_REACH: f32 = 3.0;
+/// `CBreakable`s: what `TE_BREAKMODEL` can be about.
+const BREAKABLE_CLASSES: [&str; 2] = ["func_breakable", "func_pushable"];
+
+/// The brush entities as a demo has them at a kill.
+#[derive(Clone, Debug, Default)]
+pub struct Live {
+    /// The ones its snapshot has, by submodel.
+    pub placed: HashMap<u32, Placed>,
+    /// In an HLTV demo, which is sent every entity: the ones it had before and
+    /// has no longer.
+    pub gone: HashSet<u32>,
+    /// The middle and size of each thing that broke before. A player's demo
+    /// also lacks what is out of view, so there only this tells.
+    pub broken: Vec<(Point, Point)>,
+}
 
 struct Brush {
     model: u32,
     class: String,
     material: Option<i32>,
     placed: Placed,
+    /// Its corners in the map file, without its origin.
+    bounds: Option<(Point, Point)>,
 }
 
 /// One solid on a line, in units from the line's start.
@@ -176,8 +195,10 @@ impl<'a> CrossMap<'a> {
                 *axis = word.parse().unwrap_or(0.0);
             }
             let (mode, amt) = e.render();
+            let model = e.brush_submodel()?;
             Some(Brush {
-                model: e.brush_submodel()?,
+                model,
+                bounds: bounds(bsp, model),
                 class: e.classname().to_string(),
                 material: e.get("material").and_then(|m| m.trim().parse().ok()),
                 placed: Placed {
@@ -199,7 +220,26 @@ impl<'a> CrossMap<'a> {
     }
 
     fn placed(brush: &Brush, live: &Live) -> Placed {
-        live.get(&brush.model).copied().unwrap_or(brush.placed)
+        let sent = live.placed.get(&brush.model).copied();
+        sent.unwrap_or(brush.placed)
+    }
+
+    /// Whether the brush is still there, not shot out.
+    fn stands(brush: &Brush, live: &Live) -> bool {
+        if live.placed.contains_key(&brush.model) {
+            return true;
+        }
+        let Some((low, high)) = brush.bounds else {
+            return !live.gone.contains(&brush.model);
+        };
+        let middle = [0, 1, 2].map(|i| (low[i] + high[i]) / 2.0 + brush.placed.origin[i]);
+        let near = |a: Point, b: Point| sub(a, b).iter().all(|x| x.abs() <= BREAK_REACH);
+        let broke = BREAKABLE_CLASSES.contains(&brush.class.as_str())
+            && live
+                .broken
+                .iter()
+                .any(|(at, size)| near(*at, middle) && near(*size, sub(high, low)));
+        !broke && !live.gone.contains(&brush.model)
     }
 
     /// Every solid on the line from `a` to `b`, nearest first.
@@ -214,7 +254,7 @@ impl<'a> CrossMap<'a> {
             kind: Kind::Solid,
             model: 0,
         }));
-        for brush in &self.brushes {
+        for brush in self.brushes.iter().filter(|b| Self::stands(b, live)) {
             let Some(model) = self.bsp.models.get(brush.model as usize) else {
                 continue;
             };
@@ -344,7 +384,7 @@ impl<'a> CrossMap<'a> {
             placed.mode,
             placed.amt,
             texture.unwrap_or("?"),
-            if live.contains_key(&brush.model) {
+            if live.placed.contains_key(&brush.model) {
                 ""
             } else {
                 " not sent"
@@ -413,6 +453,32 @@ impl<'a> CrossMap<'a> {
         self.solid_parts(n.children[near], a, mid, (part.0, cut), depth + 1, out);
         self.solid_parts(n.children[1 - near], mid, b, (cut, part.1), depth + 1, out);
     }
+}
+
+/// The corners of a submodel, from its faces.
+fn bounds(bsp: &Bsp, model: u32) -> Option<(Point, Point)> {
+    let model = bsp.models.get(model as usize)?;
+    let first = usize::try_from(model.first_face).ok()?;
+    let faces = bsp.faces.get(first..)?.iter();
+    let faces = faces.take(usize::try_from(model.num_faces).ok()?);
+    let edges = faces.flat_map(|f| {
+        let first = f.first_edge as usize;
+        first..first + f.num_edges as usize
+    });
+    let corners = edges.filter_map(|e| {
+        let edge = *bsp.surfedges.get(e)?;
+        let [a, b] = *bsp.edges.get(edge.unsigned_abs() as usize)?;
+        bsp.vertices
+            .get(usize::from(if edge < 0 { b } else { a }))
+            .copied()
+    });
+    corners.fold(None, |found, p| {
+        let (low, high) = found.unwrap_or((p, p));
+        Some((
+            [0, 1, 2].map(|i| p[i].min(low[i])),
+            [0, 1, 2].map(|i| p[i].max(high[i])),
+        ))
+    })
 }
 
 /// Neighbouring parts put together; the tree cuts one wall into several.
