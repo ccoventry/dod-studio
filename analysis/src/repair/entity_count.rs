@@ -10,7 +10,7 @@
 //! end of the heap block: an access violation, or heap corruption that faults
 //! a few seconds later. All three `_v10` builds died that way.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use dem::bit::BitSliceCast;
 use dem::types::{Demo, EngineMessage, FrameData, MessageData, NetMessage};
@@ -23,6 +23,7 @@ struct Disagreement {
     entry: usize,
     frame: usize,
     message: usize,
+    declared: usize,
     carried: usize,
 }
 
@@ -34,8 +35,10 @@ pub(crate) struct CountWalk {
     pub disagreements: usize,
     /// Delta packets the engine throws away (`CL_FlushEntityPacket`).
     pub flushed: usize,
-    /// Where the disagreeing packets' messages are: entry, frame, message.
-    pub disagreeing: BTreeSet<(usize, usize, usize)>,
+    /// Where the disagreeing packets' messages are (entry, frame, message),
+    /// and whether each carries more than it declares: `hw.dll` writes past the
+    /// end of such a packet.
+    pub disagreeing: BTreeMap<(usize, usize, usize), bool>,
 }
 
 /// The carried size for one message, with its declared count, or `None` for
@@ -87,6 +90,7 @@ fn find_disagreements(demo: &Demo) -> (Vec<Disagreement>, CountWalk) {
                         entry: entry_index,
                         frame: frame_index,
                         message,
+                        declared,
                         carried,
                     });
                 }
@@ -96,7 +100,7 @@ fn find_disagreements(demo: &Demo) -> (Vec<Disagreement>, CountWalk) {
     walk.disagreements = found.len();
     walk.disagreeing = found
         .iter()
-        .map(|d| (d.entry, d.frame, d.message))
+        .map(|d| ((d.entry, d.frame, d.message), d.carried > d.declared))
         .collect();
     walk.flushed = carry.flushed;
     (found, walk)

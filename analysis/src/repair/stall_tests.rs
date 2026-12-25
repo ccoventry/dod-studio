@@ -299,6 +299,81 @@ fn a_stall_long_enough_to_wrap_the_names_is_found_and_repaired() {
     assert_eq!(repaired(&mut demo), []);
 }
 
+/// The packet 256 after the held one names itself, and the ones after that
+/// look recent: 0 to 62 back, whether the packet they lead to arrived or not.
+#[test]
+fn a_stall_longer_than_a_name_holds_what_it_declares_whatever_was_lost() {
+    for (last, lost) in [
+        (HELD + 310, HELD + 64),
+        (HELD + 330, HELD + 256),
+        (HELD + 400, HELD + 320),
+    ] {
+        let mut demo = stall(last, &[lost], greetz1);
+        assert_eq!(repaired(&mut demo), [], "{lost} lost, up to {last}");
+    }
+}
+
+/// Nothing arrived for more packets than a name may lead back: `playdemo`
+/// throws the first updates after it away, repaired or not.
+#[test]
+fn a_stall_that_lost_every_packet_keeps_the_names_nothing_can_replace() {
+    let lost: Vec<u32> = (HELD + 1..=HELD + 70).collect();
+    let mut demo = stall(HELD + 90, &lost, greetz1);
+    let before = StallCheck::of(&demo);
+    let old_names = names(&demo);
+    assert!(before.stop_secs.is_some());
+    assert_eq!(restate_old_names(&mut demo), 20);
+    let after = StallCheck::of(&demo);
+    assert_eq!(after.refusals(&before), []);
+    assert_eq!(names(&demo), old_names);
+}
+
+/// A new map starts its numbers over, and no name there leads to a packet of
+/// the map before, near as its number is.
+#[test]
+fn names_after_numbers_start_over_lead_to_no_packet_of_the_map_before() {
+    let lost: Vec<u32> = (HELD + 31..=HELD + 100).collect();
+    let mut demo = stall(HELD + 110, &lost, greetz1);
+    let old_names = names(&demo);
+    let frames = &mut demo.directory.entries[1].frames;
+    let mut map_before = frames[0].clone();
+    if let FrameData::NetworkMessage(packet) = &mut map_before.frame_data {
+        packet.1.sequence_info.incoming_sequence = (HELD + 64) as i32;
+    }
+    frames.insert(0, map_before);
+    assert!(restate_old_names(&mut demo) > 0);
+    assert_eq!(names(&demo), old_names);
+}
+
+/// Client data alone says nothing: a repair's own filler frames carry old names
+/// in theirs.
+#[test]
+fn client_data_keeps_its_name_beside_an_update_that_keeps_its_own() {
+    let mut demo = stall(HELD + 84, &[HELD + 64], greetz1);
+    let frames = &mut demo.directory.entries[1].frames;
+    let last = frames
+        .iter_mut()
+        .rev()
+        .find_map(|f| match &mut f.frame_data {
+            FrameData::NetworkMessage(packet) => match packet.1.messages_mut() {
+                MessageData::Parsed(messages) if !messages.is_empty() => Some(messages),
+                _ => None,
+            },
+            _ => None,
+        });
+    for message in last.expect("an update") {
+        if let NetMessage::EngineMessage(message) = message
+            && let EngineMessage::SvcDeltaPacketEntities(update) = &mut **message
+        {
+            update.delta_sequence = nbit_num!((HELD + 83) & 0xff, 8);
+        }
+    }
+    let old = names(&demo).split_off(names(&demo).len() - 2);
+    assert!(restate_old_names(&mut demo) > 0);
+    let new = names(&demo).split_off(names(&demo).len() - 2);
+    assert_eq!(new, old);
+}
+
 #[test]
 fn an_hltv_demo_is_never_taken_for_stalled() {
     let mut demo = stall(HELD + 84, &[HELD + 64], greetz1);
@@ -310,6 +385,9 @@ fn an_hltv_demo_is_never_taken_for_stalled() {
         messages.push(NetMessage::EngineMessage(Box::new(hltv)));
     }
     assert_eq!(stall_stop_secs(&demo), None);
+    let old = names(&demo);
+    assert_eq!(restate_old_names(&mut demo), 0);
+    assert_eq!(names(&demo), old);
 }
 
 /// The scan reads it off the file, for Studio's queue to carry.
@@ -326,18 +404,23 @@ fn an_analysis_says_where_a_stall_stops_the_demo() {
 /// A result may have the original's faults, none of its own.
 #[test]
 fn a_stalls_repair_is_refused_for_what_it_makes_worse() {
-    let check = |frames, discarded_packets, disagreeing: &[usize], stop_secs| StallCheck {
+    let check = |frames, discarded_packets, disagreeing: &[(usize, bool)], stop_secs| StallCheck {
         checks: RepairChecks {
             frames,
             discarded_packets,
             ..Default::default()
         },
-        disagreeing: disagreeing.iter().map(|frame| (1, *frame, 0)).collect(),
+        disagreeing: disagreeing
+            .iter()
+            .map(|(frame, holds_more)| ((1, *frame, 0), *holds_more))
+            .collect(),
         stop_secs,
     };
-    let before = check(10, 3, &[4, 5, 6], Some(1.0));
+    let old = [(4, false), (5, true), (6, true)];
+    let before = check(10, 3, &old, Some(1.0));
     let refused = |after: StallCheck| after.refusals(&before);
-    assert_eq!(refused(check(10, 3, &[4, 5, 6], None)), []);
+    assert_eq!(refused(check(10, 3, &old, None)), []);
+    assert_eq!(refused(check(10, 3, &[(5, false)], None)), []);
     assert_eq!(refused(check(10, 0, &[], None)), []);
     assert_eq!(
         refused(check(9, 0, &[], None)),
@@ -352,7 +435,12 @@ fn a_stalls_repair_is_refused_for_what_it_makes_worse() {
     );
     // Fewer than before, and one of them new.
     assert_eq!(
-        refused(check(10, 0, &[4, 7], None)),
+        refused(check(10, 0, &[(4, false), (7, false)], None)),
+        [Refusal::CountsDisagree { count: 1 }]
+    );
+    // It declared more than it held, and now holds more than it declares.
+    assert_eq!(
+        refused(check(10, 0, &[(4, true)], None)),
         [Refusal::CountsDisagree { count: 1 }]
     );
     assert_eq!(

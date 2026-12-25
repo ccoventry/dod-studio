@@ -40,7 +40,7 @@ pub use directory::{lost_directory, lost_directory_with};
 pub(crate) use frame_walk::{frames_end, only_zeros_from};
 pub use snapshot::JoinReport;
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use crate::server_frames::stall_stop_secs;
 use bridge::{BridgeError, BridgeHooks, Bridged};
@@ -288,9 +288,9 @@ pub fn no_hooks<R>(run: impl FnOnce(RepairHooks) -> R) -> R {
     })
 }
 
-/// Repairs the demo in `bytes`: cuts out every hole, rebuilds each join (or,
-/// with no hole, puts a connection stall's updates right), and checks the
-/// result. Never returns a result that fails a check
+/// Repairs the demo in `bytes`: cuts out every hole, puts a connection stall's
+/// updates right, rebuilds each join, and checks the result. With no hole, only
+/// the stall is left to repair. Never returns a result that fails a check
 /// ([`RepairOutcome::Refused`] says which). Pure: reads nothing, writes
 /// nothing.
 ///
@@ -443,8 +443,9 @@ fn repair_stall(
 #[derive(Clone, Debug, Default)]
 struct StallCheck {
     checks: RepairChecks,
-    /// Where the updates are whose count isn't what the engine carries.
-    disagreeing: BTreeSet<(usize, usize, usize)>,
+    /// The updates whose count isn't what the engine carries, as
+    /// [`entity_count::CountWalk`] has them.
+    disagreeing: BTreeMap<(usize, usize, usize), bool>,
     /// Where a connection stall stops `viewdemo` ([`stall_stop_secs`]).
     stop_secs: Option<f32>,
 }
@@ -461,8 +462,8 @@ impl StallCheck {
 
     /// Every check the result fails against the original, `before`. The
     /// original can hold faults of its own, which are not this repair's, but
-    /// no update may get a wrong count that had a right one: `hw.dll` writes
-    /// past the end of a packet that holds more than it declares.
+    /// no update may get a wrong count that had a right one, or hold more than
+    /// it declares where it held less.
     fn refusals(&self, before: &Self) -> Vec<Refusal> {
         let mut reasons = Vec::new();
         if self.checks.frames != before.checks.frames {
@@ -476,7 +477,11 @@ impl StallCheck {
         if discarded > 0 {
             reasons.push(Refusal::PacketsDiscarded { count: discarded });
         }
-        let new_disagreements = self.disagreeing.difference(&before.disagreeing).count();
+        let is_new = |(place, holds_more): &(&_, &bool)| match before.disagreeing.get(place) {
+            None => true,
+            Some(held_more) => **holds_more && !held_more,
+        };
+        let new_disagreements = self.disagreeing.iter().filter(is_new).count();
         if new_disagreements > 0 {
             reasons.push(Refusal::CountsDisagree {
                 count: new_disagreements,
