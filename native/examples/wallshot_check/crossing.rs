@@ -12,7 +12,7 @@
 
 use native::maps::bsp::{Bsp, CONTENTS_SOLID, Model};
 use native::maps::bsp_entities::MapEntity;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 /// Brush entities that stop a bullet.
 const SOLID_BRUSH_CLASSES: &[&str] = &[
@@ -90,12 +90,18 @@ const BREAKABLE_CLASSES: [&str; 2] = ["func_breakable", "func_pushable"];
 pub struct Live {
     /// The ones its snapshot has, by submodel.
     pub placed: HashMap<u32, Placed>,
-    /// In an HLTV demo, which is sent every entity: the ones it had before and
-    /// has no longer.
-    pub gone: HashSet<u32>,
-    /// The middle and size of each thing that broke before. A player's demo
-    /// also lacks what is out of view, so there only this tells.
-    pub broken: Vec<(Point, Point)>,
+    /// An HLTV demo is sent every entity, so what its snapshot lacks and had
+    /// before is gone, and so is any breakable it lacks: that one may have
+    /// broken before the recording began.
+    pub sent_all: bool,
+    /// When a snapshot last had each one.
+    pub last_seen: HashMap<u32, f32>,
+    /// When something broke, its middle and its size. A player's demo also
+    /// lacks what is out of view, so there only this tells.
+    pub broken: Vec<(f32, Point, Point)>,
+    /// What went missing after this still stands: the kill's own bullet may
+    /// have broken it.
+    pub since: f32,
 }
 
 struct Brush {
@@ -226,20 +232,35 @@ impl<'a> CrossMap<'a> {
 
     /// Whether the brush is still there, not shot out.
     fn stands(brush: &Brush, live: &Live) -> bool {
-        if live.placed.contains_key(&brush.model) {
+        let seen = live.last_seen.get(&brush.model).copied();
+        if live.placed.contains_key(&brush.model) || seen.is_some_and(|at| at > live.since) {
             return true;
         }
-        let Some((low, high)) = brush.bounds else {
-            return !live.gone.contains(&brush.model);
+        let breakable = BREAKABLE_CLASSES.contains(&brush.class.as_str());
+        if live.sent_all {
+            return seen.is_none() && !breakable;
+        }
+        let Some((low, high)) = brush.bounds.filter(|_| breakable) else {
+            return true;
         };
         let middle = [0, 1, 2].map(|i| (low[i] + high[i]) / 2.0 + brush.placed.origin[i]);
         let near = |a: Point, b: Point| sub(a, b).iter().all(|x| x.abs() <= BREAK_REACH);
-        let broke = BREAKABLE_CLASSES.contains(&brush.class.as_str())
-            && live
-                .broken
-                .iter()
-                .any(|(at, size)| near(*at, middle) && near(*size, sub(high, low)));
-        !broke && !live.gone.contains(&brush.model)
+        // Seen again after it broke, it is whole again.
+        !live.broken.iter().any(|(at, spot, size)| {
+            *at <= live.since
+                && seen.is_none_or(|seen| *at >= seen)
+                && near(*spot, middle)
+                && near(*size, sub(high, low))
+        })
+    }
+
+    /// How many brush entities of each class are not there.
+    pub fn missing(&self, live: &Live) -> BTreeMap<&str, usize> {
+        let mut found = BTreeMap::new();
+        for brush in self.brushes.iter().filter(|b| !Self::stands(b, live)) {
+            *found.entry(brush.class.as_str()).or_default() += 1;
+        }
+        found
     }
 
     /// Every solid on the line from `a` to `b`, nearest first.

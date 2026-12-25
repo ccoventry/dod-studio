@@ -360,32 +360,56 @@ fn a_shot_out_shutter_is_no_wall() {
     let whole = Live::default();
     assert_eq!(gap("func_breakable", &whole), Some(48));
     // The server has it 1 larger to each side.
-    let break_of = |at: Point| Live {
-        broken: vec![(at, [6.0, 82.0, 93.0])],
+    let break_of = |at: f32, spot: Point| Live {
+        broken: vec![(at, spot, [6.0, 82.0, 93.0])],
+        since: 50.0,
         ..Live::default()
     };
-    let broken = break_of([108.0, 0.0, 44.5]);
+    let spot = [108.0, 0.0, 44.5];
+    let broken = break_of(20.0, spot);
     assert_eq!(gap("func_breakable", &broken), Some(1));
-    assert_eq!(
-        gap("func_breakable", &break_of([108.0, 60.0, 44.5])),
-        Some(48)
-    );
     assert_eq!(gap("func_wall", &broken), Some(48));
-    let gone = Live {
-        gone: HashSet::from([1]),
-        ..Live::default()
+    let other = break_of(20.0, [108.0, 60.0, 44.5]);
+    assert_eq!(gap("func_breakable", &other), Some(48));
+    // The kill's own bullet may have broken it.
+    assert_eq!(gap("func_breakable", &break_of(50.1, spot)), Some(48));
+    // Sent in the packet before the break, or whole again after it.
+    let seen = |at: f32| Live {
+        last_seen: HashMap::from([(1, at)]),
+        ..broken.clone()
     };
-    assert_eq!(gap("func_breakable", &gone), Some(1));
-    // Sent again, it is back.
-    let placed = Placed {
-        origin: [0.0; 3],
-        yaw: 0.0,
-        mode: 0,
-        amt: 0,
+    assert_eq!(gap("func_breakable", &seen(19.9)), Some(1));
+    assert_eq!(gap("func_breakable", &seen(30.0)), Some(48));
+}
+
+#[test]
+fn an_hltv_demo_lacks_only_what_is_gone() {
+    let sill = block([100.0, -200.0, -100.0], [116.0, 200.0, -1.0], BRICK);
+    let shutter = block([106.0, -40.0, -1.0], [110.0, 40.0, 90.0], BRICK);
+    let bsp = map_of(&[vec![sill], vec![shutter]]);
+    let missing = |class: &str, seen: Option<f32>, placed: bool| {
+        let text = format!("{{\n\"model\" \"*1\"\n\"classname\" \"{class}\"\n}}\n");
+        let entities = parse_entity_text(&text).expect("the entities");
+        let place = Placed {
+            origin: [0.0; 3],
+            yaw: 0.0,
+            mode: 0,
+            amt: 0,
+        };
+        let live = Live {
+            placed: placed.then_some((1, place)).into_iter().collect(),
+            sent_all: true,
+            last_seen: seen.map(|at| (1, at)).into_iter().collect(),
+            since: 50.0,
+            ..Live::default()
+        };
+        !CrossMap::new(&bsp, &entities).missing(&live).is_empty()
     };
-    let back = Live {
-        placed: HashMap::from([(1, placed)]),
-        ..broken
-    };
-    assert_eq!(gap("func_breakable", &back), Some(48));
+    assert!(!missing("func_breakable", Some(60.0), true));
+    assert!(missing("func_breakable", Some(20.0), false));
+    assert!(!missing("func_breakable", Some(50.1), false));
+    assert!(missing("func_breakable", None, false));
+    assert!(missing("func_wall", Some(20.0), false));
+    // Never sent and nothing that breaks: it stays where the map puts it.
+    assert!(!missing("func_wall", None, false));
 }
