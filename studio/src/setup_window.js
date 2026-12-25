@@ -55,6 +55,8 @@ export function createSetupWindow(deps) {
   const S = STRINGS.SETUP;
 
   let index = 0;
+  // The step drawn last: another one starts at its top, a redraw stays put.
+  let drawnIndex = null;
   // The demo folder Finish scans. Starts as the movie copy's dod folder.
   let demoFolder = null;
 
@@ -66,6 +68,7 @@ export function createSetupWindow(deps) {
     if (!modal) return;
     index = typeof step === 'number' ? step : Math.max(0, SETUP_STEPS.indexOf(step));
     demoFolder = null;
+    drawnIndex = null;
     modal.style.display = 'flex';
     render();
   }
@@ -258,6 +261,8 @@ export function createSetupWindow(deps) {
     else if (key === 'ffmpeg') contentEl.innerHTML = ffmpegStep(snap);
     else if (key === 'captures' || key === 'renders') contentEl.innerHTML = folderStep(key, snap);
     else contentEl.innerHTML = demosStep(snap, checklist.steps[index].done);
+    if (drawnIndex !== index) contentEl.scrollTop = 0;
+    drawnIndex = index;
 
     const on = (id, fn) => contentEl.querySelector(`#${id}`)?.addEventListener('click', fn);
     on('setup-hl-browse', () => deps.pickHl());

@@ -3953,7 +3953,12 @@ input[type="checkbox"].hd-box-pattern {
 .setup-steps li.now::before { background: var(--info); }
 .setup-steps li.now { color: var(--text-strong); }
 
+/* The step scrolls between the header and the footer when the window is too
+   low for it. Its min-height lets it shrink below its text, which was then
+   drawn under the footer's buttons (#2408's PC run, at 800x600). */
 .setup-content {
+  flex: 1 1 auto;
+  overflow-y: auto;
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
