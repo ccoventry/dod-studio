@@ -340,15 +340,17 @@ fn obs_of(span_secs: f64, video_secs: f64) -> TakeEvidence {
 
 #[test]
 fn an_obs_take_exactly_the_slack_short_is_captured() {
-    // A tenth of the length, and never less than half a second.
-    for (span, video) in [(10.0, 9.0), (30.0, 27.0), (3.0, 2.5)] {
+    // A flat half second, whatever the clip's length (the owner, Dec 25).
+    for (span, video) in [(10.0, 9.5), (30.0, 29.5), (3.0, 2.5)] {
         assert_eq!(notes(&obs_of(span, video)), vec![], "{video} s of {span} s");
     }
 }
 
 #[test]
 fn an_obs_take_past_the_slack_is_not_captured() {
-    for (span, video) in [(10.0, 8.99), (30.0, 26.99), (3.0, 2.49)] {
+    // A long clip gets no more room than a short one: 30 s less 0.51 s was
+    // within a tenth of it.
+    for (span, video) in [(10.0, 9.49), (30.0, 29.49), (3.0, 2.49)] {
         assert_eq!(
             refusal(&obs_of(span, video)),
             Some(Refusal::ObsVideoShort {
@@ -359,15 +361,91 @@ fn an_obs_take_past_the_slack_is_not_captured() {
         );
     }
     assert_eq!(
-        refusal(&obs_of(10.0, 8.99)).map(Refusal::kind),
+        refusal(&obs_of(10.0, 9.49)).map(Refusal::kind),
         Some(RefusalKind::Partial)
     );
 }
 
 #[test]
-fn an_obs_take_longer_than_the_slack_is_captured_with_a_note() {
-    assert_eq!(notes(&obs_of(10.0, 11.0)), vec![]);
-    assert_eq!(notes(&obs_of(10.0, 11.01)), vec![Note::LongerThanGame]);
+fn an_obs_take_up_to_two_seconds_longer_is_captured_with_nothing_to_say() {
+    // The PC run's longest good take ran 0.977 s over (the owner, Dec 25).
+    for (span, video) in [(10.0, 10.977), (10.0, 12.0), (30.0, 32.0)] {
+        assert_eq!(notes(&obs_of(span, video)), vec![], "{video} s of {span} s");
+    }
+}
+
+#[test]
+fn an_obs_take_more_than_two_seconds_longer_is_captured_with_a_note() {
+    for (span, video) in [(10.0, 12.01), (30.0, 32.01), (3.0, 5.01)] {
+        assert_eq!(
+            notes(&obs_of(span, video)),
+            vec![Note::LongerThanGame],
+            "{video} s of {span} s"
+        );
+    }
+}
+
+#[test]
+fn a_refused_obs_take_says_why_with_both_lengths() {
+    let verdict = judge(&obs_of(11.04, 8.56));
+    assert_eq!(
+        verdict.not_captured_reason().as_deref(),
+        Some("The OBS file is 2.5 s shorter than what the game recorded: 8.56 s of 11.04 s")
+    );
+}
+
+#[test]
+fn a_captured_take_has_no_not_captured_reason() {
+    assert_eq!(judge(&obs_of(10.0, 9.5)).not_captured_reason(), None);
+    assert_eq!(judge(&whole_movie()).not_captured_reason(), None);
+}
+
+#[test]
+fn every_refusal_the_judge_gives_has_a_reason_line() {
+    // One take per refusal `judge` can reach with the owner's picks; each
+    // says why in words of its own.
+    let mut cut = whole_movie();
+    cut.cut_short = Some(CutShortBy::GameClosed);
+    let mut failed = whole_movie();
+    failed.game = Some(summary(0, 5.0, 5.0));
+    let mut not_reached = nothing_shows_it_was_reached();
+    not_reached.reach = Reach::NotReached;
+    let mut skipped = nothing_shows_it_was_reached();
+    skipped.reach = Reach::SkippedByGame;
+    let mut stops_early = movie(Measure::Known(500), Sound::Finished(Some(10.0)));
+    stops_early.game = None;
+    let takes = [
+        not_reached,
+        skipped,
+        movie(Measure::Missing, Sound::Off),
+        cut,
+        failed,
+        movie(Measure::Missing, Sound::Finished(Some(10.0))),
+        movie(Measure::Known(997), Sound::Finished(Some(10.0))),
+        movie(Measure::Known(1000), Sound::Unfinished),
+        movie(Measure::Known(1000), Sound::Finished(Some(9.74))),
+        stops_early,
+        with_obs(|f| f.start = ObsStart::NotRecorded),
+        with_obs(|f| f.start = ObsStart::Late { ms: 120 }),
+        with_obs(|f| f.salvaged = true),
+        with_obs(|f| f.stopped = false),
+        with_obs(|f| f.has_audio = false),
+        obs_of(10.0, 9.49),
+        agr(AgrFile::HeaderOnly, Sound::Finished(None)),
+    ];
+    let mut lines = Vec::new();
+    for take in &takes {
+        let verdict = judge(take);
+        let line = verdict
+            .not_captured_reason()
+            .unwrap_or_else(|| panic!("captured: {take:?}"));
+        assert!(!line.is_empty());
+        lines.push(line);
+    }
+    let mut unique = lines.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), lines.len(), "{lines:#?}");
 }
 
 #[test]
@@ -387,11 +465,11 @@ fn an_obs_take_is_held_to_the_plans_video_seconds_of_the_span() {
         });
         evidence
     };
-    assert_eq!(notes(&sped_up(10.0)), vec![]);
+    assert_eq!(notes(&sped_up(9.5)), vec![]);
     assert_eq!(
-        refusal(&sped_up(8.99)),
+        refusal(&sped_up(9.49)),
         Some(Refusal::ObsVideoShort {
-            video_secs: 8.99,
+            video_secs: 9.49,
             expected_secs: 10.0
         })
     );
@@ -402,11 +480,11 @@ fn an_obs_take_with_no_plan_is_held_to_the_span_alone() {
     let mut evidence = obs_of(10.0, 10.0);
     evidence.plan = None;
     assert_eq!(notes(&evidence), vec![]);
-    evidence.files = obs_of(10.0, 8.99).files;
+    evidence.files = obs_of(10.0, 9.49).files;
     assert_eq!(
         refusal(&evidence),
         Some(Refusal::ObsVideoShort {
-            video_secs: 8.99,
+            video_secs: 9.49,
             expected_secs: 10.0
         })
     );
@@ -651,15 +729,38 @@ fn refusing_a_longer_file_refuses_it_as_partial() {
         longer_file: Pick::NotCaptured,
         ..CHOICES
     };
-    for evidence in [
-        movie(Measure::Known(1003), Sound::Finished(Some(10.0))),
-        movie(Measure::Known(1000), Sound::Finished(Some(10.26))),
-        obs_of(10.0, 11.01),
+    for (evidence, longer) in [
+        (
+            movie(Measure::Known(1003), Sound::Finished(Some(10.0))),
+            Longer::Frames {
+                file_frames: 1003,
+                game_frames: 1000,
+            },
+        ),
+        (
+            movie(Measure::Known(1000), Sound::Finished(Some(10.26))),
+            Longer::Sound {
+                sound_secs: 10.26,
+                game_secs: 10.0,
+            },
+        ),
+        (
+            obs_of(10.0, 12.01),
+            Longer::ObsVideo {
+                video_secs: 12.01,
+                expected_secs: 10.0,
+            },
+        ),
     ] {
         assert_eq!(
             refusal_with(&evidence, choices),
-            Some(Refusal::LongerThanGame)
+            Some(Refusal::LongerThanGame(longer))
         );
     }
-    assert_eq!(Refusal::LongerThanGame.kind(), RefusalKind::Partial);
+    assert_eq!(refusal_with(&obs_of(10.0, 12.0), choices), None);
+    let longer = Longer::Frames {
+        file_frames: 1003,
+        game_frames: 1000,
+    };
+    assert_eq!(Refusal::LongerThanGame(longer).kind(), RefusalKind::Partial);
 }

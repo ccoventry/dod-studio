@@ -16,7 +16,10 @@
 //! - **OBS:** the recording started on time, was not salvaged, was stopped,
 //!   and runs the game's span through the plan's `video_secs` (which carries
 //!   the lead-in OBS records ahead of the clip once a plan holds one, #2357)
-//!   to within [`obs_slack_secs`], with an audio stream.
+//!   to within [`OBS_SHORT_SLACK_SECS`] on the short side, with an audio
+//!   stream. Past it on the long side the take stays Captured, with
+//!   [`Note::LongerThanGame`] once it runs more than [`OBS_LONGER_NOTE_SECS`]
+//!   over.
 //! - **AGR:** the game started and stopped the clip, the `.agr` holds
 //!   frames, and the sound is finished.
 //! - **Cut short** (Cancel, the game closing, the drive gone, ...): never
@@ -29,15 +32,21 @@
 //!
 //! This is the judge alone: evidence in, verdict out, no disk reads. Reading
 //! the evidence for a take and keeping the verdict are the plan's later
-//! steps.
+//! steps. Each refusal carries the numbers it was refused on, and
+//! [`TakeVerdict::not_captured_reason`] turns it into the plain line that
+//! says why (`messages::take_verdict`): the owner's condition (Dec 25) is
+//! that a clip never shows as not Captured without it.
 
 use crate::capture_engine::ClipSummary;
 use crate::capture_engine::clip_verdict::{self, ClipFailure, ClipVerdict, ShortClip};
 use crate::hlcr::take_length::{self, MeasuredAgainst, ShortTake};
 use crate::hlcr::take_plan::TakePlan;
 
-// The owner's choices (#1674's plan, section 5). Each is a pick waiting for
-// the owner to confirm; change it here and the tests below say what moved.
+// The owner's choices (#1674's plan, section 5). The OBS slacks
+// ([`OBS_SHORT_SLACK_SECS`], [`OBS_LONGER_NOTE_SECS`]) and keeping a longer
+// OBS file Captured were confirmed by the owner on Dec 25; the rest are
+// picks waiting for the owner to confirm. Change one here and the tests
+// below say what moved.
 //
 // Tolerances kept from today's rules, which decide the verdict too but live
 // with the rule they belong to: the hook's Short warning allows
@@ -57,19 +66,26 @@ pub const FRAME_SLACK: u64 = 2;
 /// move together.
 pub const TIME_SLACK_SECS: f64 = clip_verdict::SHORT_TOLERANCE_SECS;
 
-/// How far an OBS video may run short of (or past) what it should, as a
-/// share of that length, and never less than [`OBS_SLACK_MIN_SECS`]. OBS
-/// records on wall clock, starting on the clip's `AUDIO_SYNC` and stopping
-/// on the `STOP_RECORD` echo, while the length it is held to is on the demo
-/// clock: the lead-in alone measured σ ≈ 0.14 s, 0.866-1.194 s for 1.0 s
-/// (`docs/obs_alternate_capture.md`), and OBS's stop latency comes on top.
-/// So it is no tighter than the Render tab's own length slack
-/// (`take_plan::length_mismatch`), and the batch never refuses a take the
-/// Render tab calls fine. The owner's to confirm once it is measured on
-/// real takes (#2387's test step).
-pub const OBS_SLACK_SHARE: f64 = take_length::SHORT_SHARE;
-/// The least [`OBS_SLACK_SHARE`] allows: the Render tab's `take_length::SHORT_MIN_SECONDS`.
-pub const OBS_SLACK_MIN_SECS: f64 = take_length::SHORT_MIN_SECONDS;
+/// How many seconds short of what it should run an OBS video may be and
+/// still be Captured: a flat half second, whatever the clip's length. The
+/// owner's call (Dec 25), replacing a tenth of the length with this as its
+/// least. OBS records on wall clock, starting on the clip's `AUDIO_SYNC` and
+/// stopping on the `STOP_RECORD` echo, while the length it is held to is on
+/// the demo clock: the lead-in alone measured σ ≈ 0.14 s, 0.866-1.194 s for
+/// 1.0 s (`docs/obs_alternate_capture.md`), and OBS's stop latency comes on
+/// top. On a clip longer than 5 s this is tighter than the Render tab's own
+/// length slack (`take_length::SHORT_SHARE`, `take_plan::length_mismatch`):
+/// the owner chose that on the condition that Studio always says why such a
+/// clip isn't counted, with both lengths ([`Refusal::ObsVideoShort`],
+/// [`TakeVerdict::not_captured_reason`]).
+pub const OBS_SHORT_SLACK_SECS: f64 = 0.5;
+
+/// How many seconds past what it should run an OBS video may be before its
+/// Captured verdict carries [`Note::LongerThanGame`]. The owner's call
+/// (Dec 25): the PC run's longest good take ran 0.977 s over, so only a file
+/// more than this much longer is worth a note. A longer file stays Captured
+/// either way ([`Choices::longer_file`]).
+pub const OBS_LONGER_NOTE_SECS: f64 = 2.0;
 
 /// The owner's picks today: every one keeps the take Captured.
 pub const CHOICES: Choices = Choices {
@@ -257,7 +273,8 @@ pub enum Outcome {
 pub enum Note {
     /// No sound: the game's sound export was off (#2300).
     NoSound,
-    /// The file runs longer than the game recorded.
+    /// The file runs longer than the game recorded: past the slack, which
+    /// for an OBS file is [`OBS_LONGER_NOTE_SECS`].
     LongerThanGame,
 }
 
@@ -296,8 +313,8 @@ pub enum Refusal {
     ObsSalvaged,
     ObsNotStopped,
     ObsNoAudio,
-    /// The video runs more than [`obs_slack_secs`] short of the game's span
-    /// in video seconds, the plan's lead-in included.
+    /// The video runs more than [`OBS_SHORT_SLACK_SECS`] short of the game's
+    /// span in video seconds, the plan's lead-in included.
     ObsVideoShort {
         video_secs: f64,
         expected_secs: f64,
@@ -309,7 +326,22 @@ pub enum Refusal {
     /// Only when [`Choices::no_sound`] is [`Pick::NotCaptured`].
     NoSound,
     /// Only when [`Choices::longer_file`] is [`Pick::NotCaptured`].
-    LongerThanGame,
+    LongerThanGame(Longer),
+}
+
+/// What ran longer than the game recorded, and by how much: the numbers a
+/// [`Refusal::LongerThanGame`] was refused on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Longer {
+    /// The video holds more than [`FRAME_SLACK`] frames more than the hook
+    /// counted.
+    Frames { file_frames: u64, game_frames: u32 },
+    /// The sound runs more than [`TIME_SLACK_SECS`] past the game's record,
+    /// both in video seconds.
+    Sound { sound_secs: f64, game_secs: f64 },
+    /// An OBS video runs more than [`OBS_LONGER_NOTE_SECS`] past the game's
+    /// span in video seconds, the plan's lead-in included.
+    ObsVideo { video_secs: f64, expected_secs: f64 },
 }
 
 /// Which of Last Batch's groups a refusal falls in.
@@ -346,14 +378,30 @@ impl Refusal {
             | Refusal::ObsVideoShort { .. }
             | Refusal::ShorterThanPlanned(_)
             | Refusal::NoSound
-            | Refusal::LongerThanGame => RefusalKind::Partial,
+            | Refusal::LongerThanGame(_) => RefusalKind::Partial,
         }
+    }
+
+    /// Why the take isn't Captured, as one plain line with the numbers it
+    /// was refused on (`messages::take_verdict::not_captured`).
+    pub fn reason(self) -> String {
+        crate::messages::take_verdict::not_captured(self)
     }
 }
 
 impl TakeVerdict {
     pub fn is_captured(&self) -> bool {
         matches!(self.outcome, Outcome::Captured(_))
+    }
+
+    /// The line that says why the take isn't Captured ([`Refusal::reason`]),
+    /// or `None` for a Captured take. Wherever a clip shows as not Captured,
+    /// this line shows with it (the owner's condition, Dec 25).
+    pub fn not_captured_reason(&self) -> Option<String> {
+        match self.outcome {
+            Outcome::NotCaptured(refusal) => Some(refusal.reason()),
+            Outcome::Captured(_) => None,
+        }
     }
 }
 
@@ -504,15 +552,23 @@ fn pick(
     }
 }
 
-/// A file `longer` than the game's record, by more than the slack.
-fn longer_file(longer: bool, choices: &Choices, notes: &mut Vec<Note>) -> Result<(), Refusal> {
-    if !longer || notes.contains(&Note::LongerThanGame) {
+/// A file longer than the game's record by more than the slack, when
+/// `longer` holds by how much.
+fn longer_file(
+    longer: Option<Longer>,
+    choices: &Choices,
+    notes: &mut Vec<Note>,
+) -> Result<(), Refusal> {
+    let Some(longer) = longer else {
+        return Ok(());
+    };
+    if notes.contains(&Note::LongerThanGame) {
         return Ok(());
     }
     pick(
         choices.longer_file,
         Some(Note::LongerThanGame),
-        Refusal::LongerThanGame,
+        Refusal::LongerThanGame(longer),
         notes,
     )
 }
@@ -526,12 +582,6 @@ fn longer_file(longer: bool, choices: &Choices, notes: &mut Vec<Note>) -> Result
 fn span_video_secs(game: &ClipSummary, plan: Option<&TakePlan>) -> Option<f64> {
     let span = game.stop? - game.start?;
     (span > 0.0 && span.is_finite()).then(|| plan.map_or(span, |plan| plan.video_secs(span)))
-}
-
-/// How far an OBS video may be off `expected_secs`: [`OBS_SLACK_SHARE`] of
-/// it, and never less than [`OBS_SLACK_MIN_SECS`].
-pub fn obs_slack_secs(expected_secs: f64) -> f64 {
-    (expected_secs * OBS_SLACK_SHARE).max(OBS_SLACK_MIN_SECS)
 }
 
 fn check_movie(
@@ -556,11 +606,12 @@ fn check_movie(
                 game_frames,
             });
         }
-        longer_file(
-            file_frames > u64::from(game_frames) + FRAME_SLACK,
-            choices,
-            notes,
-        )?;
+        let longer =
+            (file_frames > u64::from(game_frames) + FRAME_SLACK).then_some(Longer::Frames {
+                file_frames,
+                game_frames,
+            });
+        longer_file(longer, choices, notes)?;
     }
     // Without the hook's frames, its summary says nothing about the video:
     // it is held to its own sound, else the plan (#1105, #2300).
@@ -578,7 +629,11 @@ fn check_movie(
                 game_secs,
             });
         }
-        longer_file(sound_secs - game_secs > TIME_SLACK_SECS, choices, notes)?;
+        let longer = (sound_secs - game_secs > TIME_SLACK_SECS).then_some(Longer::Sound {
+            sound_secs,
+            game_secs,
+        });
+        longer_file(longer, choices, notes)?;
     }
     if movie.sound == Sound::Off {
         pick(
@@ -636,14 +691,18 @@ fn check_obs(
     // isn't judged here, as before #1674; the Render tab still checks it.
     let expected = game.and_then(|g| span_video_secs(g, plan));
     if let (Measure::Known(video_secs), Some(expected_secs)) = (obs.video, expected) {
-        let slack = obs_slack_secs(expected_secs);
-        if expected_secs - video_secs > slack {
+        if expected_secs - video_secs > OBS_SHORT_SLACK_SECS {
             return Err(Refusal::ObsVideoShort {
                 video_secs,
                 expected_secs,
             });
         }
-        longer_file(video_secs - expected_secs > slack, choices, notes)?;
+        let longer =
+            (video_secs - expected_secs > OBS_LONGER_NOTE_SECS).then_some(Longer::ObsVideo {
+                video_secs,
+                expected_secs,
+            });
+        longer_file(longer, choices, notes)?;
     }
     Ok(())
 }

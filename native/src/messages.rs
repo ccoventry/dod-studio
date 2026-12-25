@@ -54,6 +54,7 @@ pub mod schedule;
 pub mod source_copies;
 pub mod take_delete;
 pub mod take_tidy;
+pub mod take_verdict;
 pub mod tool_versions;
 pub mod trimmed_copies;
 pub mod viewdemo_clock;
