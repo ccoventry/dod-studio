@@ -1820,10 +1820,11 @@ export async function hdStatus(gamePath) {
 
 /** Downloads the upscaler and style models, plus DoD Studio's own Python
  *  when the PC has none the build can use; progress arrives as
- *  `hd_setup_progress` events. Rejects with "cancelled" after `hdCancel`,
- *  which the caller treats as an outcome, not an error. */
-export async function hdSetupTools() {
-  return invoke("hd_setup_tools")
+ *  `hd_setup_progress` events. `job` (download_progress.js `downloadJobId`)
+ *  is what `hdCancel` stops it by (#1712). Rejects with "cancelled" after
+ *  `hdCancel`, which the caller treats as an outcome, not an error. */
+export async function hdSetupTools(job) {
+  return invoke("hd_setup_tools", { job })
     .catch((err) => {
       console.error("IPC Execution Error (hd_setup_tools):", err);
       if (err !== "cancelled") showToast(STRINGS.IPC.hdSetupFailed(err), 'error');
@@ -1832,10 +1833,11 @@ export async function hdSetupTools() {
 }
 
 /** Runs the HD build scripts for `request` ({ styles, types }); progress
- *  arrives as `hd_build_progress` events. Rejects with "cancelled" after
- *  `hdCancel`. */
-export async function hdBuild(gamePath, request) {
-  return invoke("hd_build", { gamePath, request })
+ *  arrives as `hd_build_progress` events. `job` (download_progress.js
+ *  `downloadJobId`) is what `hdCancel` stops it by. Rejects with "cancelled"
+ *  after `hdCancel`. */
+export async function hdBuild(gamePath, request, job) {
+  return invoke("hd_build", { gamePath, request, job })
     .catch((err) => {
       console.error("IPC Execution Error (hd_build):", err);
       if (err !== "cancelled") showToast(STRINGS.IPC.hdBuildFailed(err), 'error');
@@ -1895,9 +1897,10 @@ export async function blenderCancel() {
     });
 }
 
-/** Stops a running download or build. */
-export async function hdCancel() {
-  return invoke("hd_cancel")
+/** Stops the download or build `job`, even one whose start has not reached
+ *  the backend yet. */
+export async function hdCancel(job) {
+  return invoke("hd_cancel", { job })
     .catch((err) => {
       console.error("IPC Execution Error (hd_cancel):", err);
       throw err;
