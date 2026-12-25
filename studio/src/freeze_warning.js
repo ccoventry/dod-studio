@@ -18,6 +18,7 @@
 // written by the backend (native capture_engine/markers.rs).
 
 import { STRINGS } from './strings.js';
+import { onBatchStart } from './batch_start.js';
 
 let started = false;
 
@@ -39,19 +40,14 @@ export function startFreezeWarning({ el, listen, toast = () => {} }) {
   // The capture pane's setup can run again; one set of listeners is enough.
   if (started) return;
   started = true;
-  let batchRunning = false;
   let shownFrozen = false;
 
-  listen('capture_status', (event) => {
-    const running = !!event.payload?.running;
-    if (running && !batchRunning) {
-      shownFrozen = false;
-      if (el) {
-        el.hidden = true;
-        el.textContent = '';
-      }
+  onBatchStart(listen, () => {
+    shownFrozen = false;
+    if (el) {
+      el.hidden = true;
+      el.textContent = '';
     }
-    batchRunning = running;
   }).catch((err) => console.error('Failed to register the freeze warning status listener:', err));
 
   listen('capture_game_freeze', (event) => {
