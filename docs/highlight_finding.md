@@ -100,26 +100,36 @@ of these bullets clip an edge, and the holes on a window and on a wall often bot
 world.
 
 **With the map (a side script, not in the app).** The map's `.bsp` says what the solid at the hole is and how
-far to the side it ends. Of the 865 HLTV kills, 437 pass within 2 units of an edge. On 32 of them from nine
-demos, judged from in-game pictures before the script's answer was opened:
+far to the side it ends. The script calls a kill a wall when that is 16 units or more (6 for a door), a
+corner when it is less, and leaves out a victim in plain view and a hole on glass or a railing. Of the 865
+HLTV kills, 102 are a wall, 547 a corner, 101 in plain view, 39 see-through, and for 76 the map has nothing
+at the hole.
 
-| The script said | Wall | Corner or door frame | See-through | Open |
-|---|---|---|---|---|
-| Solid, 16 units or more from its edge (8) | 6 | 1 | 0 | 1 |
-| Solid, nearer to its edge (18) | 1 | 12 | 1 | 4 |
-| See-through only (6) | 2 | 0 | 4 | 0 |
+Twice, kills from the HLTV demos were judged from in-game pictures before the script's answer was opened.
+The first 32 set the 16 units and showed three faults, since fixed: a crouched killer's eyes were 10 units
+too low (they are 18 above the origin, see `goldsrc_spectator_camera.md`), the way to an edge read wrong when
+the bullet met the wall at an angle, and a hole on the front of a solid, left by another bullet, counted as
+one through it. The fixed script then ran on 29 kills it had never been scored on (2026-12-25):
 
-11 of the 32 verdicts were close calls. The 16 was chosen after seeing these, so it still needs kills it
-hasn't seen, and it doesn't fit everything: 6 of the noted kills through a wall or an object end 2 to 12
-units from its edge, none of the 6 real ones of #449 is 16 or more from one, and one of its wrong hits is
-64 from it, on a wall with a window's texture. The noted kills through a door are all 8 or more from its
-edge, and the noted corners all 4 or less.
+| The fixed script said | Pictures: wall | Pictures: corner or door frame |
+|---|---|---|
+| Wall (17) | 16 | 1 |
+| Corner (12) | 2 | 10 |
 
-Three faults in the script were found after that and are fixed, but it has not run again: a crouched
-killer's eyes were 10 units too low (they are 18 above the origin, see `goldsrc_spectator_camera.md`), the
-way to an edge read wrong when the bullet met the wall at an angle, and a hole on the front of a solid, left
-by another bullet, counted as one through it. Two of the five "open" kills above are of that last kind,
-one of them the one at 16 units or more.
+5 of the 29 verdicts were close calls. What this leaves open:
+
+- **Only walls and corners were drawn**, 4 units or more from an edge, so these 29 don't test the
+  see-through and plain-view answers. On the first 32 no kill judged see-through or open is a wall any more,
+  but the faults were found on those.
+- **The wall that looked like a corner** is 49 units from an edge by the map and about 8 in the picture. On a
+  made-up map the script says the same when more wall stands right behind a corner. Not yet looked at on the
+  real map.
+- **12 to 15 units is a toss-up**: of the 7 kills there in both sets, 3 were judged a wall and 4 a corner. Only
+  11 of the 865 fall there.
+- **Known kills.** The noted kills through a door are all 8 units or more from its edge and the noted corners
+  all 4 or less. 6 of the 36 other noted ones end 2 to 11 units from an edge, so they read as corners. Of the
+  26 kills of #449, none of the real ones is a wall by the script, and one judged not to be is, 64 units from
+  the edge: a window that new pictures show open. Not explained yet.
 
 ## Alternatives checked
 
