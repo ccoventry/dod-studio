@@ -364,6 +364,11 @@ fn tag_kill(k: &KillMoment, map: Option<&SightMap>) -> Tagged {
             },
             "exposed_s": exposed_for,
             "aim_error": aim_error.map(|e| (e * 10.0).round() / 10.0),
+            "burst": k.burst_start.as_ref().map(|(rounds, v)| json!({
+                "rounds": rounds, "lead": (v.shot_lead*1000.0).round(), "fov": v.fov,
+                "turn250": (v.turn_250ms*10.0).round()/10.0, "turn600": (v.turn_600ms*10.0).round()/10.0,
+                "turn1200": v.turn_1200ms.round(), "peak": v.peak_turn_speed.round(),
+            })),
             "view": k.view.as_ref().map(|v| json!({
                 "turn250": (v.turn_250ms*10.0).round()/10.0, "turn600": (v.turn_600ms*10.0).round()/10.0,
                 "turn1200": v.turn_1200ms.round(), "fov": v.fov, "side": v.side_move, "fwd": v.forward_move, "from": v.shot_from,

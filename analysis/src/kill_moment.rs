@@ -27,7 +27,10 @@ use dem::types::{Delta, EngineMessage, FrameData};
 use dod::{UserMessage, Weapon};
 
 /// How much history is kept, in seconds of demo time.
-const HISTORY: f32 = 1.6;
+const HISTORY: f32 = 3.5;
+/// Rounds of one gun no further apart than this are one burst, in seconds. A
+/// BAR, STG44 or MP40 held down fires every 0.09 to 0.13 s.
+const BURST_GAP: f32 = 0.2;
 /// How long before a death message its shot can be.
 pub const SHOT_WINDOW: f32 = 0.6;
 /// The instants before the shot at which both players' positions are kept.
@@ -201,6 +204,11 @@ pub struct KillMoment {
     pub samples: Vec<PoseSample>,
     /// Only for a kill by the recording player of a POV demo.
     pub view: Option<ShooterView>,
+    /// An automatic's kill by the recorder whose burst had earlier rounds: how
+    /// many, and the view at the burst's first round (`shot_lead` counts from
+    /// there).
+    #[serde(default)]
+    pub burst_start: Option<(u32, ShooterView)>,
     /// Seconds left on the match clock, from the last `TimeLeft`.
     #[serde(default)]
     pub match_time_left: Option<f32>,
@@ -250,6 +258,21 @@ impl MomentTracker {
         while self.presses.front().is_some_and(|t| frame_time - *t > 4.0) {
             self.presses.pop_front();
         }
+    }
+
+    /// The first round of the burst that `shot` ends, and how many rounds came
+    /// before `shot` in it; `None` when `shot` is the first.
+    fn burst_start(&self, shot: f32) -> Option<(u32, f32)> {
+        let mut first = shot;
+        let mut rounds = 0;
+        for t in self.shots.iter().rev().filter(|t| **t < shot - 0.001) {
+            if first - *t > BURST_GAP {
+                break;
+            }
+            first = *t;
+            rounds += 1;
+        }
+        (rounds > 0).then_some((rounds, first))
     }
 
     fn position_at(&self, t: f32, index: u16) -> Option<[f32; 3]> {
@@ -478,6 +501,12 @@ pub fn use_kill_moment_updates(state: &mut AnalyzerState, event: &AnalyzerEvent)
             let view = by_recorder
                 .then(|| state.moments.view_at_shot(shot_time, shot_from))
                 .flatten();
+            let burst_start = (shot_from == "clip" && is_automatic(&death.weapon))
+                .then(|| state.moments.burst_start(shot_time))
+                .flatten()
+                .and_then(|(rounds, first)| {
+                    Some((rounds, state.moments.view_at_shot(first, "clip")?))
+                });
             let samples = SAMPLE_OFFSETS
                 .iter()
                 .map(|before| {
@@ -522,6 +551,7 @@ pub fn use_kill_moment_updates(state: &mut AnalyzerState, event: &AnalyzerEvent)
                 victim_is_recorder: Some(death.victim_client_index) == recorder,
                 samples,
                 view,
+                burst_start,
                 match_time_left: state
                     .moments
                     .time_left
@@ -605,6 +635,16 @@ mod tests {
         assert!(v.peak_turn_speed > 400.0, "{v:?}");
         assert!(v.settled_for < 0.05, "{v:?}");
         assert!(!v.scoped);
+    }
+
+    #[test]
+    fn a_burst_starts_at_its_first_round() {
+        let mut m = MomentTracker::default();
+        m.shots.extend([1.0, 2.0, 2.1, 2.2, 2.32]);
+        assert_eq!(m.burst_start(2.32), Some((3, 2.0)));
+        assert_eq!(m.burst_start(2.1), Some((1, 2.0)));
+        assert_eq!(m.burst_start(2.0), None);
+        assert_eq!(m.burst_start(1.0), None);
     }
 
     #[test]
