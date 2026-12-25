@@ -116,7 +116,7 @@ pub struct CrossMap<'a> {
 
 pub type Point = [f32; 3];
 
-fn dot(a: Point, b: Point) -> f32 {
+pub fn dot(a: Point, b: Point) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 

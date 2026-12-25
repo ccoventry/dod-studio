@@ -1,7 +1,9 @@
 //! `--look`: text pictures of the solid a known clip's bullet went through, to
 //! see why the check reads its edge where it does.
 
-use super::crossing::{CrossMap, Crossing, Kind, Live, Point, across, moved, toward};
+use super::crossing::{
+    CrossMap, Crossing, GAP_STEPS, Kind, Live, Point, across, dot, moved, toward,
+};
 
 /// Units between two characters, and how many there are to either side.
 const CELL: f32 = 4.0;
@@ -25,7 +27,7 @@ fn grid(title: &str, cell: impl Fn(f32, f32) -> char) {
 /// The three pictures of the solid at `hole`. `X` is the bullet's own line.
 pub fn look(map: &CrossMap, live: &Live, eyes: Point, hole: Point) {
     let Some(found) = map.crossed(live, eyes, hole) else {
-        return println!("  look: nothing there");
+        return println!("  look: nothing there, eyes {eyes:.1?}, hole {hole:.1?}");
     };
     let Crossing { from, to, .. } = found.crossing;
     let (way, length) = toward(eyes, hole);
@@ -52,15 +54,44 @@ pub fn look(map: &CrossMap, live: &Live, eyes: Point, hole: Point) {
         }
     }
     let hiding = |a: Point, b: Point| {
-        let hides = |c: &Crossing| matches!(c.kind, Kind::Solid | Kind::Unseen);
         let mut on = map.crossings(live, a, b);
-        on.retain(hides);
+        on.retain(|c| matches!(c.kind, Kind::Solid | Kind::Unseen));
         on
     };
+    // Each way to the side, what the check's own steps meet until one is open.
+    for normal in map.sides(live, eyes, way, &found.crossing) {
+        let (right, up) = across(normal);
+        for turn in 0..16 {
+            let angle = turn as f32 / 16.0 * std::f32::consts::TAU;
+            let along = moved(right.map(|x| x * angle.cos()), up, angle.sin());
+            let mut met: Vec<String> = Vec::new();
+            let mut open = None;
+            for step in GAP_STEPS {
+                let shift = |by: f32| moved(moved(eyes, way, by), along, step as f32);
+                let on = hiding(shift(from - 4.0), shift(to + 4.0));
+                if on.is_empty() {
+                    open = Some(step);
+                    break;
+                }
+                let what =
+                    |c: &Crossing| format!("*{} {:.0}-{:.0} {:?}", c.model, c.from, c.to, c.kind);
+                let on: Vec<String> = on.iter().map(what).collect();
+                let on = on.join(" and ");
+                if met.last().is_none_or(|last| !last.ends_with(&on)) {
+                    met.push(format!("from {step}: {on}"));
+                }
+            }
+            println!("  along {along:.2?}: open at {open:?}, {}", met.join("; "));
+        }
+    }
+    let [near, _] = map.sides(live, eyes, way, &found.crossing);
+    let entry = moved(eyes, way, from);
     grid(
-        "beside the bullet, along its way: # solid as long, + less than half of it, u undrawn, . open",
+        "beside the bullet, along the near side: # solid as long, + less than half of it, u undrawn, . open or see-through",
         |x, y| {
-            let shift = |by: f32| moved(moved(moved(eyes, way, by), right, x), up, y);
+            let off = moved(right.map(|r| r * x), up, y);
+            let off = moved(off, way, -dot(off, near) / dot(way, near));
+            let shift = |by: f32| moved(moved(eyes, way, by), off, 1.0);
             let on = hiding(shift(from - 4.0), shift(to + 4.0));
             let long: f32 = on.iter().map(|c| c.to - c.from).sum();
             match on.first() {
@@ -72,27 +103,29 @@ pub fn look(map: &CrossMap, live: &Live, eyes: Point, hole: Point) {
         },
     );
     grid(
-        "as the killer sees it: # this solid's front, < nearer, 1-9 tens of units behind, . further",
+        "as the killer sees it, by the near side's plane: # on it, < before it, 1-9 tens of units behind it, . further or see-through",
         |x, y| {
-            let at = moved(moved(moved(eyes, way, from), right, x), up, y);
+            let at = moved(moved(entry, right, x), up, y);
             let (way, _) = toward(eyes, at);
-            let first = hiding(eyes, moved(eyes, way, from + BEHIND));
-            match first.first().map(|c| c.from - from) {
+            let plane = dot(moved(entry, eyes, -1.0), near) / dot(way, near);
+            let mut on = hiding(eyes, moved(eyes, way, from + BEHIND));
+            on.retain(|c| c.kind == Kind::Solid);
+            match on.first().map(|c| c.from - plane) {
                 None => '.',
-                Some(by) if by < -10.0 => '<',
-                Some(by) if by < 10.0 => '#',
-                Some(by) => char::from_digit((by / 10.0) as u32, 10).unwrap_or('.'),
+                Some(by) if by < -5.0 => '<',
+                Some(by) if by < 5.0 => '#',
+                Some(by) => char::from_digit((by / 10.0) as u32 + 1, 10).unwrap_or('.'),
             }
         },
     );
     let middle = moved(eyes, way, (from + to) / 2.0);
-    let ahead = [way[0], way[1], 0.0];
+    let (ahead, _) = toward([0.0; 3], [way[0], way[1], 0.0]);
     grid(
-        "from above at the bullet's height, its way up the page: # solid, u undrawn, . open",
+        "from above at the bullet's height, its way up the page: # solid, u undrawn, . open or see-through",
         |x, y| {
             let at = moved(moved(middle, ahead, y), right, x);
             let on = hiding(at, moved(at, [0.0, 0.0, 1.0], 0.1));
-            match on.first() {
+            match on.iter().find(|c| c.kind == Kind::Solid).or(on.first()) {
                 None => '.',
                 Some(c) if c.kind == Kind::Unseen => 'u',
                 Some(_) => '#',
