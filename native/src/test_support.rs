@@ -90,11 +90,18 @@ static TAG_OWNERS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new())
 /// empties it under the other: a failure only when the two happen to run at
 /// once (a planned-kills test's "the golden batch builds: NotFound", found in
 /// #2413's CI). Failing on the second ask, whenever it comes, makes a shared
-/// tag fail every run, naming both tests. libtest names each test's thread
-/// after the test; a thread with no name (one a test spawned) is not checked.
-/// One test may ask for its own tag again, as a loop does.
+/// tag fail every run, naming both tests. Only a test's own thread is
+/// checked: libtest names it after the test's path, which holds `::` since
+/// every test sits in a module. Any other thread a test starts is not
+/// checked, whether it has no name (`std::thread::spawn`, `thread::scope`) or
+/// one of its own (`worker`, tokio's `tokio-rt-worker`), since that name is
+/// no test's. One test may ask for its own tag again, as a loop does.
 fn claim(tag: &str) {
-    let Some(test) = std::thread::current().name().map(str::to_owned) else {
+    let Some(test) = std::thread::current()
+        .name()
+        .filter(|name| name.contains("::"))
+        .map(str::to_owned)
+    else {
         return;
     };
     let owner = lock_or_recover(&TAG_OWNERS)
@@ -317,12 +324,40 @@ mod tests {
                 .unwrap()
                 .join()
         };
-        assert!(ask("first_test").is_ok());
-        let failure = ask("second_test").expect_err("a second test on one tag should fail");
+        assert!(ask("tests::first_test").is_ok());
+        let failure = ask("tests::second_test").expect_err("a second test on one tag should fail");
         let message = failure.downcast::<String>().unwrap();
         assert!(
-            message.contains("`first_test`") && message.contains("`second_test`"),
+            message.contains("`tests::first_test`") && message.contains("`tests::second_test`"),
             "{message}"
+        );
+    }
+
+    #[test]
+    fn a_tag_asked_again_from_a_named_helper_thread_is_not_refused() {
+        // A thread a test names itself (`worker`, tokio's `tokio-rt-worker`)
+        // is no test, so it must not be taken for a second one.
+        let _dir = Scratch::new("test_support_named_helper");
+        let helper = std::thread::Builder::new()
+            .name("worker".to_string())
+            .spawn(|| drop(Scratch::new("test_support_named_helper")))
+            .unwrap()
+            .join();
+        assert!(
+            helper.is_ok(),
+            "a named helper thread was refused the test's tag"
+        );
+    }
+
+    #[test]
+    fn a_tag_asked_again_from_an_unnamed_thread_is_not_refused() {
+        // `std::thread::spawn` and `thread::scope` threads have no name.
+        let _dir = Scratch::new("test_support_unnamed_helper");
+        let helper =
+            std::thread::spawn(|| drop(Scratch::new("test_support_unnamed_helper"))).join();
+        assert!(
+            helper.is_ok(),
+            "an unnamed thread was refused the test's tag"
         );
     }
 
