@@ -16,7 +16,7 @@
 
 import { demoSplitStatus, filesExist } from './ipc_bridge.js';
 import { createCachedCheck } from './cached_check.js';
-import { fileNameOf } from './path_display.js';
+import { fileNameOf, samePath } from './path_display.js';
 import { SHORT_MAP_SECONDS } from './split_pane.js';
 
 /** How long an answer is reused before the folder is looked at again. */
@@ -35,20 +35,24 @@ export const RECHECK_AFTER_MS = 3000;
  *   a split, which is harmless. Two checks of one demo at once share a call.
  *   `rememberPieces(path, pieces)`: the full paths of the pieces a kept
  *   Repair & Split of `path` wrote; `check` answers them, split, while every
- *   one is there, before asking the backend. One remembered while a check
+ *   one is there next to `path`, before asking the backend. One remembered while a check
  *   is under way is not lost to that check's older answer: it asks again.
  */
 export function createSplitStatusCheck({ ask, exist = null, now = () => Date.now() }) {
   const kept = new Map(); // demo path -> the pieces its kept Repair & Split wrote
-  const keptAnswer = async (pieces) => {
-    if (!pieces || !exist) return null;
+  // A row pointed at another file while its Repair & Split ran (Locate…, an
+  // identical copy) has its pieces in the old folder, where Add its maps
+  // doesn't look (queue_split.js piecesNextTo): native answers for it.
+  const nextTo = (path, pieces) => pieces.every((p) => samePath(pathNextTo(path, fileNameOf(p)), p));
+  const keptAnswer = async (path, pieces) => {
+    if (!pieces || !exist || !nextTo(path, pieces)) return null;
     const found = await exist(pieces);
     const all = Array.isArray(found) && found.length === pieces.length && found.every((f) => f === true);
     return all ? { split: true, files: pieces.map((p) => fileNameOf(p)) } : null;
   };
   const answer = async (path, maps) => {
     const pieces = kept.get(path);
-    const remembered = await keptAnswer(pieces);
+    const remembered = await keptAnswer(path, pieces);
     const result = remembered ?? (await ask(path, maps));
     // Pieces remembered meanwhile are newer than what this check read.
     return kept.get(path) === pieces ? result : answer(path, maps);
@@ -60,7 +64,7 @@ export function createSplitStatusCheck({ ask, exist = null, now = () => Date.now
     rememberPieces(path, pieces) {
       if (!pieces?.length) return;
       kept.set(path, [...pieces]);
-      cached.remember(path, { split: true, files: pieces.map((p) => fileNameOf(p)) });
+      if (nextTo(path, pieces)) cached.remember(path, { split: true, files: pieces.map((p) => fileNameOf(p)) });
     },
   };
 }

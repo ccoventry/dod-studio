@@ -142,4 +142,18 @@ describe('createSplitStatusCheck, the pieces a kept Repair & Split wrote (#1735)
     expect(await check).toEqual({ split: true, files: NAMES });
     expect(status.last(DEMO)).toEqual({ split: true, files: NAMES });
   });
+
+  // A row pointed at a file in another folder while its Repair & Split ran
+  // (Locate…, an identical copy): Add its maps looks for pieces next to it.
+  it('asks the backend when the pieces are not next to the path checked', async () => {
+    const clock = { ms: 0 };
+    const ask = vi.fn(async () => NOT_SPLIT);
+    const exist = vi.fn(async (paths) => paths.map(() => true));
+    const status = createSplitStatusCheck({ ask, exist, now: () => clock.ms });
+    status.rememberPieces('D:/b/m.dem', ['C:/a/m_repaired-2_split1_x.dem', 'C:/a/m_repaired-2_split2_y.dem']);
+    expect(status.last('D:/b/m.dem')).toBeNull();
+    clock.ms = RECHECK_AFTER_MS + 1;
+    expect(await status.check('D:/b/m.dem', MAPS)).toEqual(NOT_SPLIT);
+    expect(ask).toHaveBeenCalledWith('D:/b/m.dem', MAPS);
+  });
 });
