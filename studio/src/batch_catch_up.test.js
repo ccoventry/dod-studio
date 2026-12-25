@@ -91,8 +91,8 @@ describe('applyCaughtUpBatch', () => {
 
   it('says how many were marked each way', () => {
     const say = STRINGS.BATCH_CATCH_UP.caughtUp;
-    expect(say(129, 342, 129, 35)).toContain('94 highlight(s) marked Captured. 35 highlight(s) marked Rendered');
-    expect(say(2, 2, 2)).toContain('2 highlight(s) marked Captured.');
+    expect(say(129, 342, 129, 35)).toContain('94 highlights marked Captured. 35 highlights marked Rendered');
+    expect(say(2, 2, 2)).toContain('2 highlights marked Captured.');
     expect(say(2, 2, 2)).not.toContain('Rendered');
   });
 

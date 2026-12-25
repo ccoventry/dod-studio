@@ -4,7 +4,7 @@
 // checklist card (setup_card.js) both read one answer from here, so they
 // never disagree about what is done. No DOM, no IPC.
 
-import { fileNameOf } from './path_display.js';
+import { fileNameOf, driveLabel } from './path_display.js';
 import { BYTES_PER_MB, BYTES_PER_GB, BYTES_PER_TB } from './byte_size.js';
 
 /** The steps in the order the Setup window walks them. */
@@ -125,16 +125,6 @@ export function shouldOpenSetupAtLaunch(checklist, setupDismissed) {
 export function stepIndex(key) {
   const i = SETUP_STEPS.indexOf(key);
   return i === -1 ? 0 : i;
-}
-
-/** "D:" for a drive path, "\\server\share" for a UNC path, else ''. */
-export function driveLabel(path) {
-  const p = (path || '').trim();
-  const drive = p.match(/^([A-Za-z]):/);
-  if (drive) return `${drive[1].toUpperCase()}:`;
-  const unc = p.match(/^[\\/]{2}([^\\/]+)[\\/]([^\\/]+)/);
-  if (unc) return `\\\\${unc[1]}\\${unc[2]}`;
-  return '';
 }
 
 /** Bytes as "412 GB" or "1.6 TB"; under a gigabyte in MB. */

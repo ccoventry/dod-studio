@@ -51,7 +51,7 @@ test('the end-of-batch toast counts highlights marked per clip as well as at the
   const blocks = [0, 1].map((i) => ({ take_key: `${sessionId}/b${i}`, take_folder: `D:\cap\b${i}`, source_streak_indices: [i], captured: true, renderable: true }));
   await page.evaluate(([n, p]) => window.__mockEmit(n, p), ['capture_takes_verified', { session_id: sessionId, outcome: 'complete', total_count: 2, captured_count: 2, renderable_count: 2, capture_fps: 240, blocks }]);
 
-  await expect(page.locator('.toast, [class*="toast"]').filter({ hasText: '2 highlight(s) marked Captured' })).toHaveCount(1);
+  await expect(page.locator('.toast, [class*="toast"]').filter({ hasText: '2 highlights marked Captured' })).toHaveCount(1);
 });
 
 // #2228: a demo damaged before its map starts never loads in the game, so
