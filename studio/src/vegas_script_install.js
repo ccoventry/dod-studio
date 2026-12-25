@@ -225,11 +225,11 @@ export function startVegasScriptInstall({
     button?.focus?.();
   }
 
-  /** Opens the window; `alsoTick` ids start ticked too (the new-script
-   *  notice's, which defaultTicks leaves out once any script is installed). */
-  async function open(alsoTick = []) {
+  /** Opens the window; ids waiting in `toTick` (the new-script notice's,
+   *  from `pointTo`, which defaultTicks leaves out once any script is
+   *  installed) are ticked after the read. */
+  async function open() {
     if (busy) return;
-    alsoTick.forEach((id) => toTick.add(id));
     show(true);
     setStatus(S.READING);
     scripts = [];
