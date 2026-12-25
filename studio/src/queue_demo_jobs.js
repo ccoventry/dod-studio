@@ -157,12 +157,13 @@ function busyProjectText(jobs) {
  * While any Split or Repair runs, or a Split all or Repair all run is under
  * way, says so with a warning toast and returns true for the caller to stop;
  * otherwise returns false and does nothing (#2262). A job running names its
- * demo; between two demos of a run, the run is named. A job that ends after another project was opened (or a New
- * Session started) would scan its pieces or repaired copy into that project
- * and carry the old project's highlight work onto them, so nothing replaces
- * the project until every job has ended. Ask it right before the project is
- * replaced, and again after any prompt or picker the replace awaits, since
- * Split all or Repair all may start a job meanwhile.
+ * demo; between two demos of a run, the run is named. A job that ends after
+ * another project was opened (or a New Session started) would scan its
+ * pieces or repaired copy into that project and carry the old project's
+ * highlight work onto them, so nothing replaces the project until every job
+ * has ended. Ask it right before the project is replaced, and again after
+ * any prompt or picker the replace awaits, since Split all or Repair all may
+ * start a job meanwhile.
  */
 export function refuseDuringDemoJobs() {
   const W = STRINGS.WORKSPACE;
