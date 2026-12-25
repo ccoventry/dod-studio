@@ -46,6 +46,43 @@ describe('damagedRepairHint', () => {
   });
 });
 
+// The text around the hint waits for the check, and hears what a try came to (#1974).
+describe('damagedRepairHint before the check answers, and after a try', () => {
+  const demo = (path) => ({ path, damage: { read_up_to_secs: 300.4 }, signon_maps: ['dod_anzio'] });
+
+  it("says 'checking' until the check answers, then what it offers", async () => {
+    let answer;
+    const asked = new Promise((r) => { answer = r; });
+    let known = null;
+    const check = { last: () => known, lastMaps: () => null, lastCutOff: () => false, checkMaps: () => asked };
+    const offers = [];
+    damagedRepairHint(demo('C:/demos/wait.dem'), { repair: vi.fn() }, { status, repairable: check, onOffer: (o) => offers.push(o) });
+    expect(offers).toEqual(['checking']);
+    known = true;
+    answer(null);
+    await asked;
+    await Promise.resolve();
+    expect(offers).toEqual(['checking', 'offered']);
+  });
+
+  it('offers Repair when the check fails, as before the answer', async () => {
+    const check = { last: () => null, lastMaps: () => null, lastCutOff: () => false, checkMaps: () => Promise.resolve(null) };
+    const offers = [];
+    damagedRepairHint(demo('C:/demos/fail.dem'), { repair: vi.fn() }, { status, repairable: check, onOffer: (o) => offers.push(o) });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(offers).toEqual(['checking', 'offered']);
+  });
+
+  it('passes on what the last repair of the demo came to', () => {
+    const tried = { verdict: 'failed', error: 'locked' };
+    const check = { ...repairable(false), lastTry: () => tried };
+    const heard = [];
+    damagedRepairHint(demo('C:/demos/tried.dem'), { repair: vi.fn() }, { status, repairable: check, onOffer: (o, t) => heard.push([o, t]) });
+    expect(heard).toEqual([['offered', tried]]);
+  });
+});
+
 describe('startRepair, Repair all over the row job runner (#2065 on #1983)', () => {
   it("gives each handler answer's JOB outcome", async () => {
     expect(await startRepair({ path: 'C:/d/a.dem' }, async () => true)).toBe(JOB.DONE);

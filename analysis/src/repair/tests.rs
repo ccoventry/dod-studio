@@ -72,6 +72,71 @@ fn a_demo_with_a_hole_is_repaired_and_keeps_the_frames_around_it() {
     }
 }
 
+/// The entity deltas of `bytes` that build on a packet the file doesn't have,
+/// as [`crate::integrity`] finds them.
+fn deltas_on_missing_packets(bytes: &[u8]) -> usize {
+    use crate::integrity::{DeltaKind, check_delta_continuity};
+    let demo = dem::open_demo_from_bytes(bytes).expect("parses");
+    check_delta_continuity(&demo)
+        .broken
+        .iter()
+        .filter(|b| b.kind == DeltaKind::PacketEntities)
+        .count()
+}
+
+/// A hole of more than 3,000 packets: its ramp was capped there and skipped
+/// packets the ones after them built on, so the engine decoded those from a
+/// snapshot of long before. `viewdemo` stops at `m3_h1-1`'s third hole, which
+/// is that long.
+#[test]
+fn a_long_hole_is_bridged_by_packets_that_build_on_ones_the_file_has() {
+    let original = crate::tests_fixture::fixture();
+    assert_eq!(deltas_on_missing_packets(&original), 0);
+    let outcome = repair(&damaged_fixture(original.len() / 4, 4_000_000)).expect("repairs");
+    let RepairOutcome::Repaired { bytes, report } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert_eq!(report.joins.len(), 1, "{report:?}");
+    assert!(report.joins[0].ramp_frames > 3_000, "{report:?}");
+    assert_eq!(report.checks.discarded_packets, 0, "{report:?}");
+    assert_eq!(deltas_on_missing_packets(&bytes), 0);
+}
+
+/// Where in the file the `incoming_sequence` of the first network frame at or
+/// after `from` is: 436 bytes into its body, after the 9-byte frame header.
+fn sequence_at_or_after(bytes: &[u8], from: usize) -> usize {
+    let end = frame_walk::frames_end(bytes);
+    let (starts, _) = frame_walk::frame_starts(bytes, frame_walk::DEMO_HEADER_SIZE, end);
+    let frame = starts
+        .into_iter()
+        .find(|at| *at >= from && matches!(bytes[*at], 0 | 1));
+    frame.expect("a network frame") + 9 + 436
+}
+
+/// One flipped bit in the packet number of a frame after a hole reads as a
+/// jump of up to 2^21 packets or as a step back. Such a demo repairs, with no
+/// packet the engine throws away and no jump in time at the hole.
+#[test]
+fn a_flipped_packet_number_after_a_hole_still_repairs() {
+    let original = crate::tests_fixture::fixture();
+    let (at, len) = (original.len() / 2, 300_000);
+    for (past, bit) in [(200_000, 21), (200_000, 14), (0, 21), (0, 12)] {
+        let mut bytes = damaged_fixture(at, len);
+        let sequence = sequence_at_or_after(&original, at + len + past);
+        bytes[sequence + bit / 8] ^= 1 << (bit % 8);
+        let outcome = repair(&bytes).unwrap_or_else(|e| panic!("bit {bit}: {e}"));
+        let RepairOutcome::Repaired { bytes, report } = outcome else {
+            panic!("bit {bit}, {past} on: {outcome:?}");
+        };
+        assert_eq!(report.checks.discarded_packets, 0, "bit {bit}: {report:?}");
+        let longest_step = server_clock(&bytes)
+            .windows(2)
+            .map(|w| w[1].0 - w[0].0)
+            .fold(0.0f32, f32::max);
+        assert!(longest_step < 1.0, "bit {bit}, {past} on: {longest_step} s");
+    }
+}
+
 /// Each network frame's `svc_time` (the server clock), in order.
 fn server_clock(bytes: &[u8]) -> Vec<(f32, f32)> {
     use dem::types::{EngineMessage, MessageData, NetMessage};
