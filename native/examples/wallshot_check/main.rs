@@ -65,7 +65,10 @@ const CLIP_REACH_SECS: f32 = 1.5;
 /// How long before a kill the players' places are looked at too.
 const BEFORE_SECS: [f32; 5] = [0.0, 0.1, 0.2, 0.3, 0.5];
 /// Up to this long before the kill, the packet before it counts.
-const PACKET_REACH_MS: f32 = 45.0;
+const PACKET_REACH_MS: f32 = 75.0;
+/// The rule before 2026-12-25 looked at the kill's packet and the one before
+/// it, when that was at most this much older.
+const PACKET_REACH_BEFORE_MS: f32 = 45.0;
 /// How far from a kill `--explain` lists holes.
 const EXPLAIN_MS: f32 = 200.0;
 
@@ -113,6 +116,8 @@ struct Hole {
 }
 
 struct Death {
+    /// The packet before the kill's: its frame and time.
+    last_packet: Option<(usize, f32)>,
     frame: usize,
     secs: f32,
     killer_entity: u16,
@@ -144,10 +149,12 @@ fn read_raw(bytes: &[u8]) -> Option<Raw> {
     let mut recorder: ClientDataReplay<Pose> = ClientDataReplay::default();
     let mut past: VecDeque<(f32, Vec<(u16, Pose)>)> = VecDeque::new();
     let frames = demo.directory.entries.iter().flat_map(|e| &e.frames);
+    let (mut packet, mut last_packet) = (None, None);
     for (index, frame) in frames.enumerate() {
         let FrameData::NetworkMessage(bt) = &frame.frame_data else {
             continue;
         };
+        last_packet = packet.replace((index, frame.time)).or(last_packet);
         let sequence = bt.1.sequence_info.incoming_sequence;
         players.begin_frame(sequence);
         recorder.begin_frame(sequence);
@@ -202,6 +209,7 @@ fn read_raw(bytes: &[u8]) -> Option<Raw> {
                             Some((at(killer, secs)?, at(victim, secs)?))
                         });
                         raw.deaths.push(Death {
+                            last_packet,
                             before: before.collect(),
                             frame: index,
                             secs: frame.time,
@@ -395,6 +403,11 @@ struct Totals {
     /// Kills with the rule's holes on another frame, by how many ms after the
     /// kill (negative: before it). Up to 45 ms before, in the packet before, the rule counts them.
     other_frame: BTreeMap<i64, usize>,
+    /// The same within 100 ms, by gun.
+    other_frame_by_gun: BTreeMap<String, BTreeMap<i64, usize>>,
+    /// Kills the longer look-back marks and the last rule did not (true), and
+    /// the other way round, by `Seen`.
+    changed: BTreeMap<(bool, Seen), usize>,
     /// Holes between the two players on the kill's frame, by how far off the
     /// line, in steps of 10 units.
     off_line: BTreeMap<u32, usize>,
@@ -593,6 +606,11 @@ impl Run {
                     if both_holes(&on, &raw, death, BODY_REACH).is_some() {
                         let ms = ((on[0].secs - death.secs) * 1000.0).round() as i64;
                         *totals.other_frame.entry(ms).or_default() += 1;
+                        if ms.abs() <= 100 {
+                            let gun = format!("{:?}", kill.weapon);
+                            let by_ms = totals.other_frame_by_gun.entry(gun).or_default();
+                            *by_ms.entry(ms).or_default() += 1;
+                        }
                     }
                 }
             }
@@ -617,6 +635,31 @@ impl Run {
             };
             let why = why_not(&near, &raw, death);
             let around = map.map(|m| seen_around(m, death));
+            let shown_on = |frame: usize| {
+                let on: Vec<Hole> = near.iter().filter(|h| h.frame == frame).copied().collect();
+                let ms = on.first().map(|h| ((h.secs - death.secs) * 1000.0).round());
+                both_holes(&on, &raw, death, BODY_REACH).and(ms)
+            };
+            let before = holes.is_some()
+                || death.last_packet.is_some_and(|(frame, secs)| {
+                    (death.secs - secs) * 1000.0 <= PACKET_REACH_BEFORE_MS
+                        && shown_on(frame).is_some()
+                });
+            if before != kill.wallshot {
+                let seen = around.as_ref().map(|(seen, _)| *seen);
+                if let Some(seen) = seen {
+                    *totals.changed.entry((kill.wallshot, seen)).or_default() += 1;
+                }
+                let mut frames: Vec<usize> = near.iter().map(|h| h.frame).collect();
+                frames.dedup();
+                let ms: Vec<f32> = frames.into_iter().filter_map(shown_on).collect();
+                println!(
+                    "changed {stem} {at:.2} {:?} ({whose}): now {}, seen {seen:?}, both holes at {ms:?} ms, known {}",
+                    kill.weapon,
+                    kill.wallshot,
+                    known.unwrap_or("-"),
+                );
+            }
             // The bullet's own line where the holes give it, else to the middle.
             let line_end = holes.map_or(victim.origin, |(_, v)| v.at);
             let line = map.map(|m| {
@@ -733,6 +776,14 @@ impl Run {
             println!(
                 "  rule's holes on another frame, ms from the kill: {:?}",
                 t.other_frame
+            );
+            println!("  the same within 100 ms, by gun:");
+            for (gun, by) in &t.other_frame_by_gun {
+                println!("    {gun}: {by:?}");
+            }
+            println!(
+                "  changed by the longer look-back, by (now, seen): {:?}",
+                t.changed
             );
             println!(
                 "  holes between the players, units off the line: {:?}",
