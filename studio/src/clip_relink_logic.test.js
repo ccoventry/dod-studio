@@ -101,6 +101,16 @@ describe('a render a later render replaced (#1442 review)', () => {
   });
 });
 
+describe('the still-not-found list\'s log lines (#1866)', () => {
+  it('count the videos listed with the word for many', () => {
+    expect(STRINGS.RENDER.findMovedForgetLog(1, 2)).toBe('[clip-relink] still-not-found list closed: forgot 1 of 2 videos');
+  });
+
+  it('count one video listed again with the word for one', () => {
+    expect(STRINGS.RENDER.findMovedUnforgetLog(1)).toBe('[clip-relink] forget undone: 1 video listed again');
+  });
+});
+
 describe('the result toast', () => {
   it('says how many files in the cloud were left unread, and what to do', () => {
     const summary = relinkResultSummary({ moved: 0, notFound: 1, superseded: 0 }, 2, { cloud_files_skipped: 3 });
