@@ -374,6 +374,22 @@ fn only_a_changed_demo_is_left_whole() {
 }
 
 #[test]
+fn next_out_of_a_changed_demo_lands_on_the_next_demo_or_ends_the_review() {
+    let changed = |queue: Vec<Highlight>| {
+        let mut review = review_of(queue, Phase::Waiting);
+        fail(&mut review, crate::demo_check::CHANGED.into());
+        Some(review)
+    };
+    let queue = ["a", "a", "a", "b"].map(|demo| highlight(demo, None));
+    let mut guard = changed(queue.to_vec());
+    advance(&mut guard);
+    assert_eq!(guard.as_ref().expect("the review goes on").at, 3);
+    let mut guard = changed(queue[..3].to_vec());
+    advance(&mut guard);
+    assert!(guard.is_none(), "no later demo: the review is over");
+}
+
+#[test]
 fn from_here_on_the_header_starts_at_the_first_highlight_after_it() {
     let text = format!("{QUEUE_HEADER}\tfrom=400.5\nd.dem\t1\tp\t5\t1\t1\t-\t");
     let (_, options) = parse_queue(&text).unwrap();

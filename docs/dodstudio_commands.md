@@ -488,7 +488,8 @@ those off, on the window's Review tab, which it opens. When the queue's header a
 `gap` seconds plays at `speed`. The header's `check=<size>:<modified>:<path>`,
 one per demo, is that file as Studio last saw it: a demo to load that no longer
 matches, as in `ds_capture_batch`, isn't played, the Review tab says why, and
-`next` goes to the next demo's first highlight (#1978).
+`next` goes to the next demo's first highlight, `back` to the last one before
+this demo (#1978).
 `start "<queue file>"` begins (Studio
 sends it over the game's pipe); `yes`, `maybe` (#661: look again later) and
 `no` answer with the Review tab's kill range and note and move on; `replay`, `next` (skip without answering),

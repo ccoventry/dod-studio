@@ -550,7 +550,8 @@ fn go_to(review: &mut Review, at: usize) {
     }
     if demo_check::changed(&demo, review.handed.get(&demo).copied()) {
         // Answered mid-highlight (#1141), the last demo still plays, maybe
-        // sped up, and no load is coming to end it: stop it here.
+        // sped up, and no load is coming to end it: stop it here. Either call
+        // fails only with no demo player running, so with nothing to stop.
         if sped(review) {
             let _ = crate::demo_seek::set_time_scale(1.0);
             review.speed = None;
@@ -1141,6 +1142,8 @@ fn back() {
     };
     match back_place(&review.places, review.at, demo_changed(review)) {
         Some(at) => go_to(review, at),
+        // A changed demo's Back leaves the demo, from any of its highlights.
+        None if review.at > 0 => say("this is the first demo"),
         None => say("this is the first highlight"),
     }
 }
