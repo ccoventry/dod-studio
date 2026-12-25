@@ -11,6 +11,8 @@ struct Reader {
     table: Option<FrameTable>,
     history: PacketHistory,
     stored: Vec<u32>,
+    /// What the table holds with nothing repointed.
+    own: Vec<u32>,
 }
 
 impl Reader {
@@ -30,6 +32,8 @@ impl Reader {
     fn read(&mut self, sequence: u32) {
         let number = self.stored.len() as u32 + 1;
         self.before(sequence)[low_byte(sequence)] = number;
+        self.own.resize(256, 0);
+        self.own[low_byte(sequence)] = number;
         self.stored.push(sequence);
     }
 
@@ -87,8 +91,8 @@ fn a_loss_longer_than_the_server_remembers_leads_to_the_last_packet_before_it() 
 }
 
 /// Packets come and go as in a bad connection; every old name must lead to
-/// the newest recorded packet at or before the slot's, and every other name to
-/// its own packet when that was recorded.
+/// the newest recorded packet at or before the slot's, and every other name
+/// where it leads with no fix, even when its packet was never recorded.
 #[test]
 fn every_name_leads_to_the_nearest_recorded_packet_whatever_is_lost() {
     for burst in [0, 20, 63, 64, 100, 150, 300] {
@@ -97,6 +101,7 @@ fn every_name_leads_to_the_nearest_recorded_packet_whatever_is_lost() {
         let mut reader = Reader::default();
         for sequence in 1000..9000u32 {
             random = random.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            reader.own.resize(256, 0);
             let in_burst = sequence % 1000 < burst;
             if in_burst || (random >> 16).is_multiple_of(10) {
                 continue;
@@ -115,9 +120,9 @@ fn every_name_leads_to_the_nearest_recorded_packet_whatever_is_lost() {
                     number => Some(reader.stored[number as usize - 1]),
                 };
                 let what = format!("{sequence}, {back} back, burst {burst}");
-                if back < SERVER_FRAMES && nearest != Some(sequence - back) {
-                    // Never recorded, so the server never names it.
-                    assert!(base.is_none_or(|base| base < sequence - back), "{what}");
+                if back < SERVER_FRAMES {
+                    let own = reader.own[low_byte(sequence - back)];
+                    assert_eq!(table[low_byte(sequence - back)], own, "{what}");
                 } else {
                     assert_eq!(base, nearest, "{what}");
                 }

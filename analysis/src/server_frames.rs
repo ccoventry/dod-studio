@@ -37,8 +37,9 @@
 //! hasn't changed since is still missing, which `goldsrc-hooks`'
 //! `demo_old_updates` then keeps from stopping the demo.
 //!
-//! A recorded packet less than 64 back is always found under its own name. An
-//! HLTV demo's names are left alone: the proxy that wrote it finds the packet it builds on by
+//! A name less than 64 back always leads where `Core.dll` itself has it, so a
+//! demo with no older name builds exactly as before. An HLTV demo's names are
+//! left alone: the proxy that wrote it finds the packet it builds on by
 //! its whole number, and sends a full update when it no longer has it
 //! (`World::WriteFrame`), so a name there is always right.
 
@@ -58,13 +59,25 @@ pub type FrameTable = [u32; 256];
 
 /// The packets the demo player has read, newest last, so an old name can be
 /// led to the one the server used.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct PacketHistory {
     /// Each packet's sequence number and the demo player's own number for it.
     read: VecDeque<(u32, u32)>,
-    /// The packet handed over last, and what its table entry held then: a
-    /// packet without entities is never stored, and leaves it as it was.
-    handed_over: Option<(u32, u32)>,
+    /// The table as the demo player alone would have it: what every name less
+    /// than 64 back keeps.
+    own: FrameTable,
+    /// The packet handed over last; `None` before the first.
+    handed_over: Option<u32>,
+}
+
+impl Default for PacketHistory {
+    fn default() -> Self {
+        Self {
+            read: VecDeque::new(),
+            own: [0; 256],
+            handed_over: None,
+        }
+    }
 }
 
 impl PacketHistory {
@@ -74,6 +87,7 @@ impl PacketHistory {
     /// packet, in order, before its messages are read.
     pub fn repoint(&mut self, table: &mut FrameTable, sequence: u32) {
         self.note_stored(table);
+        *table = self.own;
         let mut candidates = self.read.iter().rev().peekable();
         // 64 back is the slot `sequence` itself went into: the server compared
         // the packet with itself and listed nothing, so the one before it is
@@ -91,24 +105,28 @@ impl PacketHistory {
                 table[low_byte(sequence.wrapping_sub(back))] = number;
             }
         }
-        self.handed_over = Some((sequence, table[low_byte(sequence)]));
+        self.handed_over = Some(sequence);
     }
 
     /// Notes the packet handed over last, now that the demo player has stored
-    /// it. The packets read before are forgotten once the demo player has
-    /// cleared its table (the next demo) or started its numbers over without
-    /// clearing it (a new map after an intermission).
+    /// it (one without entities it never stores). The packets read before are
+    /// forgotten once the demo player has cleared its table (the next demo) or
+    /// started its numbers over without clearing it (a new map after an
+    /// intermission).
     fn note_stored(&mut self, table: &FrameTable) {
-        let Some((sequence, before)) = self.handed_over else {
+        let Some(sequence) = self.handed_over else {
+            self.own = *table;
             return;
         };
         let number = table[low_byte(sequence)];
-        let was_stored = number != before && number != 0;
+        let was_stored = number != self.own[low_byte(sequence)] && number != 0;
         if self.read.back().is_some_and(|&(last_sequence, last)| {
             table[low_byte(last_sequence)] < last || (was_stored && number <= last)
         }) {
             self.read.clear();
+            self.own = *table;
         }
+        self.own[low_byte(sequence)] = number;
         if !was_stored {
             return;
         }
