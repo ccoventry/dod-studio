@@ -17,7 +17,8 @@ pub const HINTS_FOLLOW_AH_LISTS_RENAMED: &str = "[settings] Told the user once: 
 pub const HINTS_FOLLOW_AH: &str = "[settings] Told the user once: ds_hud_hide_hints is now ds_hud_hide_mg_hint (MG prompt only), and ds_hud_hints_follow_ah 1 with _ah 0 hides a demo's hints (#1819)";
 
 /// The settings file at `path` exists but couldn't be loaded (`why`), so
-/// Studio starts with a fresh install's settings (#1820). `copy` is where the
+/// Studio starts with a fresh install's settings (#1820), except that it does
+/// not finish clips by itself (#440). `copy` is where the
 /// next save copies the file first, when it does; else that save replaces it.
 pub fn file_unreadable_reset(path: &Path, why: impl Display, copy: Option<&Path>) -> String {
     let keep = match copy {
@@ -29,7 +30,7 @@ pub fn file_unreadable_reset(path: &Path, why: impl Display, copy: Option<&Path>
             .to_string(),
     };
     format!(
-        "⚠️ **Settings** — {} couldn't be read ({why}), so Studio started with a new install's settings; {keep}.",
+        "⚠️ **Settings** — {} couldn't be read ({why}), so Studio started with a new install's settings, but leaves finishing clips off; {keep}.",
         path.display()
     )
 }

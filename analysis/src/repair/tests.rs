@@ -4,12 +4,12 @@
 use super::*;
 use dem::types::FrameData;
 
-fn repair(bytes: &[u8]) -> Result<RepairOutcome, RepairError> {
+pub(super) fn repair(bytes: &[u8]) -> Result<RepairOutcome, RepairError> {
     no_hooks(|hooks| repair_demo(bytes, hooks))
 }
 
 /// Every playback frame's (time, ordinal), in order.
-fn playback_frames(bytes: &[u8]) -> Vec<(f32, i32)> {
+pub(super) fn playback_frames(bytes: &[u8]) -> Vec<(f32, i32)> {
     let demo = dem::open_demo_from_bytes(bytes).expect("parses");
     demo.directory
         .entries

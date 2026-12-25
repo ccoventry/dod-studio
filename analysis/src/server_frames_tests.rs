@@ -269,6 +269,14 @@ fn a_recording_with_old_names_builds_as_the_original_did() {
             .all(|(b, _)| b.is_some_and(|b| b.declared == b.held))
     );
     assert_eq!(built, build_all(ViewdemoWorld::repointed(), &original));
+    for mut world in [ViewdemoWorld::stock(), ViewdemoWorld::repointed()] {
+        for (sequence, message) in &original {
+            world.begin_packet(*sequence);
+            world.build(*sequence, message);
+        }
+        let kept = world.packets.iter().filter(|p| !p.is_empty()).count();
+        assert!(kept <= 256 + 65, "{kept} packets kept");
+    }
 
     let mut old_names = original.clone();
     let mut renamed = 0;

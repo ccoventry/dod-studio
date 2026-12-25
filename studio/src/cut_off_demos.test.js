@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ demosWithoutDirectory: vi.fn(), logFrontendEvent: vi.fn(), demoRepairable: vi.fn(), demoSplitStatus: vi.fn(), cancelDemoRepair: vi.fn() }));
 vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn() }));
 
-const { confirmCutOffDemos, setCutOffRepair, picksLostByRepair, demoToPreview, cancelCutOffRepairs, copiesInQueue, cutOffStopLine } = await import('./cut_off_demos.js');
+const { confirmCutOffDemos, setCutOffRepair, picksLostByRepair, demoToPreview, cancelCutOffRepairs, copiesInQueue, cutOffStopLine, stalledAmong } = await import('./cut_off_demos.js');
 const { runRepairJob } = await import('./queue_repair_hint.js');
 const { STRINGS } = await import('./strings.js');
 const { durationTextMs } = await import('./time_format.js');
@@ -355,5 +355,71 @@ describe('demoToPreview (#1983)', () => {
     expect(demoToPreview(demo, { go: true, repaired: new Map([[CUT, copy]]) })).toBe(copy);
     expect(demoToPreview(demo, { go: true, repaired: new Map() })).toBe(demo);
     expect(demoToPreview(demo, { go: true, repaired: new Map([[CUT, null]]) })).toBe(null);
+  });
+});
+
+describe('a connection stall that stops a demo outside DoD Studio (#2297)', () => {
+  const STALL = { path: 'C:/demos/stalled.dem', stall_stop_secs: 335.53, damage: null };
+  const demos = [...QUEUE, STALL];
+  const ask = async (paths, { found = [], answer = 'anyway', repair = vi.fn(), preview = false } = {}) => {
+    const confirm = vi.fn().mockResolvedValue(answer);
+    const log = vi.fn();
+    const out = await confirmCutOffDemos(paths, { preview, demos, find: vi.fn().mockResolvedValue(found), confirm, log, repair });
+    return { out, confirm, lines: log.mock.calls.map(([line]) => line) };
+  };
+
+  it('gets the same offer as a cut-off demo, saying where it stops and that Studio plays through it', async () => {
+    const { out, confirm, lines } = await ask([WHOLE, STALL.path]);
+    expect(out.go).toBe(true);
+    const [message, options] = confirm.mock.calls[0];
+    expect(options.title).toBe('1 demo stops partway outside DoD Studio');
+    expect(message).toBe("The connection stalled during the recording, and the game by itself stops there. DoD Studio plays through it, so its highlights capture as usual. Repairing is optional, and makes the demo playable outside DoD Studio too.");
+    expect(options.choices).toEqual([{ id: 'repair', label: 'Repair first' }, { id: 'anyway', label: 'Start anyway' }]);
+    expect(options.details).toEqual([{ primary: 'stalled.dem', secondary: 'Outside DoD Studio, it stops at 5:35' }]);
+    expect(lines).toEqual(['[repair] before a capture batch: outside DoD Studio, a connection stall stops stalled.dem at 5:35 (plays through it here); went ahead anyway']);
+  });
+
+  it('is repaired by Repair first, and one that is not says so without a cut', async () => {
+    const copy = { path: 'C:/demos/stalled_repaired.dem' };
+    const repaired = await ask([STALL.path], { answer: 'repair', repair: vi.fn().mockResolvedValue(copy) });
+    expect([...repaired.out.repaired]).toEqual([[STALL.path, copy]]);
+    expect(repaired.lines.at(-1)).toMatch(/repaired 1 of 1 demo in /);
+    const not = await ask([STALL.path], { answer: 'repair', repair: vi.fn().mockResolvedValue(false) });
+    expect(not.out.go).toBe(true);
+    expect(not.lines).toContain('[repair] before a capture batch: not repaired, captured as it is: stalled.dem');
+  });
+
+  it('shares one question with a cut-off demo', async () => {
+    const { confirm, lines } = await ask([CUT, STALL.path], { found: cutOff(CUT) });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    const [message, options] = confirm.mock.calls[0];
+    expect(options.title).toBe('2 demos can be repaired first');
+    expect(message).toMatch(/as usual \(a cut-off demo's up to the cut\)/);
+    expect(message.includes('missing the end')).toBe(false);
+    expect(options.details.map((d) => d.primary)).toEqual(['cut_match.dem', 'stalled.dem']);
+    expect(lines).toHaveLength(2);
+  });
+
+  it('still says which demo lacks its end when it shares the question', async () => {
+    const { confirm } = await ask([CUT, STALL.path], { found: [{ path: CUT, missing_end: true }] });
+    const [message, options] = confirm.mock.calls[0];
+    expect(message).toMatch(/1 of these files is missing the end of the recording/);
+    expect(options.details[0].secondary).toBe('Plays up to the cut, the rest is missing');
+    expect(options.details[1].secondary).toMatch(/^Outside DoD Studio, it stops at /);
+  });
+
+  it('asks in preview words before a preview', async () => {
+    const { confirm } = await ask([STALL.path], { preview: true });
+    const [message, options] = confirm.mock.calls[0];
+    expect(options.title).toBe('This demo stops partway outside DoD Studio');
+    expect(message).toMatch(/highlights preview as usual/);
+    expect(options.choices[1]).toEqual({ id: 'anyway', label: 'Launch anyway' });
+  });
+
+  it('lists only stalled demos that play now and are not damaged or cut off', () => {
+    const at = (path, more) => ({ path, stall_stop_secs: 10, ...more });
+    const all = [at('a.dem'), at('b.dem', { damage: { read_up_to_secs: 5 } }), at('c.dem'), at('d.dem', { stall_stop_secs: null }), at('e.dem')];
+    expect(stalledAmong(['a.dem', 'b.dem', 'c.dem', 'd.dem', null], all, ['c.dem'])).toEqual([{ path: 'a.dem', clock: '0:10' }]);
+    expect(stalledAmong(['a.dem'], undefined)).toEqual([]);
   });
 });
