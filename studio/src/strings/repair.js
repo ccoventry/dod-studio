@@ -68,7 +68,7 @@ const missingEnd = (missing = 1, count = 1) => {
   if (missing === 0) return '';
   const one = missing === 1;
   const file = count === 1 ? 'The file' : missing === count ? 'These files' : `${missing} of these files`;
-  return ` ${file} ${one ? 'is' : 'are'} missing the end of the recording, so ${one ? 'its' : 'their'} last highlights may be missing. If you can still copy or download the full demo${one ? '' : 's'}, add ${one ? 'it' : 'them'} to the queue again to bring them back. Repair can't.`;
+  return ` ${file} ${one ? 'is' : 'are'} missing the end of the recording, so ${one ? 'its' : 'their'} last highlights may be missing. If you can still copy or download the full demo${one ? '' : 's'}, add ${one ? 'it' : 'them'} to the queue again to bring them back. Repair can't bring back a missing end.`;
 };
 // The same where there is room for a short line only: the hover texts.
 const missingEndShort = (missing) => (missing ? " The end of the recording is missing: Repair can't bring it back, but a full copy of the demo can." : '');

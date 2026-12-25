@@ -67,7 +67,7 @@ describe('confirmCutOffDemos (#1983)', () => {
       await result;
       return [confirm.mock.calls[0][0], confirm.mock.calls[0][1].details.map((d) => d.secondary)];
     };
-    const one = " The file is missing the end of the recording, so its last highlights may be missing. If you can still copy or download the full demo, add it to the queue again to bring them back. Repair can't.";
+    const one = " The file is missing the end of the recording, so its last highlights may be missing. If you can still copy or download the full demo, add it to the queue again to bring them back. Repair can't bring back a missing end.";
     expect(R.MISSING_END).toBe(one);
     expect(await ask([CUT], { missing: [CUT] })).toEqual([R.cutOffBatchMessage(1) + one, ['Plays up to the cut']]);
     expect(await ask([CUT, CUT2], { missing: [CUT2] })).toEqual([
@@ -75,7 +75,7 @@ describe('confirmCutOffDemos (#1983)', () => {
       ['Plays up to the cut', 'Plays up to the cut, the rest is missing'],
     ]);
     const [both] = await ask([CUT, CUT2], { missing: [CUT, CUT2] });
-    expect(both).toBe(`${R.cutOffBatchMessage(2)} These files are missing the end of the recording, so their last highlights may be missing. If you can still copy or download the full demos, add them to the queue again to bring them back. Repair can't.`);
+    expect(both).toBe(`${R.cutOffBatchMessage(2)} These files are missing the end of the recording, so their last highlights may be missing. If you can still copy or download the full demos, add them to the queue again to bring them back. Repair can't bring back a missing end.`);
     expect(await ask([CUT], { missing: [CUT], preview: true })).toEqual([R.cutOffPreviewMessage() + one, ['Plays up to the cut']]);
   });
 

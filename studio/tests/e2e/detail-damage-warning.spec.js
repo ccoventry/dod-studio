@@ -87,7 +87,7 @@ test('a demo cut off before its end says it plays up to the cut, offers Repair w
 
 test('an interrupted copy says its end is missing and a full copy can bring it back', async ({ page }) => {
   await show(page, 'shortcut');
-  await expect(warning(page)).toContainText("cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console. The file is missing the end of the recording, so its last highlights may be missing. If you can still copy or download the full demo, add it to the queue again to bring them back. Repair can't.");
+  await expect(warning(page)).toContainText("cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console. The file is missing the end of the recording, so its last highlights may be missing. If you can still copy or download the full demo, add it to the queue again to bring them back. Repair can't bring back a missing end.");
   await expect(repairBtn(page)).toHaveAttribute('title', /The end of the recording is missing: Repair can't bring it back, but a full copy of the demo can\.$/);
   await show(page, 'cut');
   await expect(warning(page)).toContainText('cut off at 6:50');
