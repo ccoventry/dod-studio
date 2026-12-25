@@ -84,22 +84,46 @@ const FILE_EXTENSIONS: [&str; 45] = [
     "zip",
 ];
 
-/// Where the game's log and Studio's name a demo as the game does, and what
-/// ends the name there: the lines of `demo_locate.rs`, `fast_load.rs`,
-/// `demo_list_folders.rs` and `demo_damage/viewdemo.rs` in goldsrc-hooks, and
-/// console lines. The name ends with the line at the latest. A longer start
-/// comes before a shorter one that it holds.
-const GAME_DEMO_LINES: [(&str, &[&str]); 10] = [
-    ("demo_locate: can't find ", &["; tried "]),
-    ("demo_locate: ", &[" opens "]),
-    ("fast_load: ", &[" loaded in "]),
-    ("demo_list_folders: opened ", &[]),
-    ("viewdemo \"", &["\\\"", "\""]),
-    ("viewdemo \\\"", &["\\\""]),
-    ("playdemo \"", &["\\\"", "\""]),
-    ("playdemo \\\"", &["\\\""]),
-    ("viewdemo ", &[": ", " -- ", ";", "\\\"", "\""]),
-    ("playdemo ", &[": ", " -- ", ";", "\\\"", "\""]),
+/// A line that names a demo as the game does.
+struct DemoLine {
+    /// What stands right before the name.
+    start: &'static str,
+    /// What ends the name.
+    ends: &'static [&'static str],
+    /// The line names a demo only when one of `ends` follows. Otherwise the
+    /// name ends with the line at the latest.
+    needs_end: bool,
+}
+
+const fn demo_line(
+    start: &'static str,
+    ends: &'static [&'static str],
+    needs_end: bool,
+) -> DemoLine {
+    DemoLine {
+        start,
+        ends,
+        needs_end,
+    }
+}
+
+/// Where the game's log and Studio's name a demo as the game does: the lines
+/// of `demo_locate.rs`, `fast_load.rs`, `demo_list_folders.rs`,
+/// `review_ask.rs` and `demo_damage/viewdemo.rs` in goldsrc-hooks, and console
+/// lines. A longer start comes before a shorter one that it holds.
+const GAME_DEMO_LINES: [DemoLine; 12] = [
+    demo_line("demo_locate: can't find ", &["; tried "], false),
+    demo_line("demo_locate: ", &[" opens "], true),
+    demo_line("fast_load: ", &[" loaded in "], true),
+    demo_line("demo_list_folders: opened ", &[], false),
+    demo_line("demo_list_folders: ", &[" not loaded -- "], true),
+    demo_line("can't find ", &[" in the game's folders", ": "], true),
+    demo_line("viewdemo \"", &["\\\"", "\""], false),
+    demo_line("viewdemo \\\"", &["\\\""], false),
+    demo_line("playdemo \"", &["\\\"", "\""], false),
+    demo_line("playdemo \\\"", &["\\\""], false),
+    demo_line("viewdemo ", &[": ", " -- ", ";", "\\\"", "\""], false),
+    demo_line("playdemo ", &[": ", " -- ", ";", "\\\"", "\""], false),
 ];
 
 /// The words that can stand between two paths: after a file's name and one of
@@ -168,20 +192,19 @@ fn cut_line(line: &str, out: &mut String) {
 /// Where the last name of the demo at the start of `rest` begins, when `text`
 /// before it is one of [`GAME_DEMO_LINES`] and the demo is in a folder.
 fn game_demo_name_at(text: &str, rest: &str) -> Option<usize> {
-    let (_, ends) = GAME_DEMO_LINES
+    let line = GAME_DEMO_LINES
         .iter()
-        .find(|(start, _)| text.ends_with(start))?;
+        .find(|line| text.ends_with(line.start))?;
     let line_end = rest.find(['\r', '\n']).unwrap_or(rest.len());
-    let end = ends
+    let end = line
+        .ends
         .iter()
         .filter_map(|end| rest[..line_end].find(end))
         .min();
-    // A line that goes on some other way names no demo.
-    let end = match end {
-        Some(end) => end,
-        None if ends.contains(&" opens ") || ends.contains(&" loaded in ") => return None,
-        None => line_end,
-    };
+    if line.needs_end && end.is_none() {
+        return None;
+    }
+    let end = end.unwrap_or(line_end);
     let demo = rest[..end].trim_end_matches(['/', '\\']);
     demo.rfind(['/', '\\']).map(|at| at + 1)
 }
@@ -338,6 +361,19 @@ fn is_one_path(text: &str) -> bool {
             .contains(ends_any_path)
 }
 
+/// The console commands that take a file.
+const FILE_COMMANDS: [&str; 5] = ["exec", "play", "spk", "playdemo", "viewdemo"];
+
+/// Whether quoted text is a command with a path in it and not a path alone:
+/// `exec movies/hd.cfg`, or a program's options.
+fn is_a_command(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    let has_file_command = words.clone().next().is_some_and(|first| {
+        FILE_COMMANDS.contains(&first) || first.starts_with("ds_") || first.starts_with("mirv_")
+    });
+    has_file_command || words.any(|word| word.starts_with(['-', '+']))
+}
+
 /// Whether a closing mark with `after` behind it closes: one right before a
 /// separator or a letter is part of a name (`Jane's clips`).
 fn closes_here(after: &str) -> bool {
@@ -346,12 +382,14 @@ fn closes_here(after: &str) -> bool {
 
 /// The lead of a relative path in quotes, whose first folder may have spaces
 /// in its name (`"Jane Doe\clips\a.mp4"`). Written with `/` it must end with a
-/// file's name and not start with a count (`"3/40 in a.dem"`).
+/// file's name, and not start with a count (`"3/40 in a.dem"`) or be a command
+/// ([`is_a_command`]).
 fn quoted_relative_lead(whole: &str) -> Option<Lead> {
     let first = whole.find(['\\', '/'])?;
     let is_path = whole[first..].starts_with('\\')
         || (file_name(whole) == FileName::Whole
-            && !whole[..first].ends_with(|c: char| c.is_ascii_digit()));
+            && !whole[..first].ends_with(|c: char| c.is_ascii_digit())
+            && !is_a_command(whole));
     (first > 0 && is_path && !whole.contains(ends_any_path)).then_some(Lead {
         len: 0,
         names_without_a_file: None,
@@ -1012,11 +1050,45 @@ mod tests {
         for text in [
             "fast_load: 12/40 packets a frame",
             "demo_locate: scrim opens nothing",
+            "can't find kills/deaths",
             "viewdemo scrim",
             "viewdemo opened the window -- kills/deaths",
         ] {
             assert_eq!(cut_folder_paths(text), text);
         }
+    }
+
+    #[test]
+    fn a_demo_the_game_could_not_open_loses_its_folders() {
+        check(&[
+            (
+                "demo_list_folders: demos/jane doe/2026/scrim not loaded -- this game's list",
+                "demo_list_folders: scrim not loaded -- this game's list",
+            ),
+            (
+                "review ask: can't find demos/jane doe/scrim in the game's folders, so",
+                "review ask: can't find scrim in the game's folders, so",
+            ),
+            (
+                "can't find demos/jane doe/scrim: no such file",
+                "can't find scrim: no such file",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn a_quoted_command_keeps_its_words() {
+        check(&[
+            (
+                r#"Studio ran "exec movies/hd.cfg""#,
+                r#"Studio ran "exec hd.cfg""#,
+            ),
+            ("dropped: `exec movies/hd.cfg`", "dropped: `exec hd.cfg`"),
+            (
+                r#""-game dod +exec movies/jane/a.cfg""#,
+                r#""-game dod +exec a.cfg""#,
+            ),
+        ]);
     }
 
     #[test]

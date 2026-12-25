@@ -4,7 +4,7 @@
 //! Studio writes no password of its own to a log, OBS's included. One gets in
 //! with a command the user wrote: an Initial or Scheduled Command that a
 //! warning quotes, or one the game runs from a menu or a button and the hook
-//! logs (#1955 hides those where they are logged). This is the net under
+//! logs (#1955). This is the net under
 //! that, for any way a log may quote a setting (`sv_password abc`, `setinfo
 //! "_pw" "abc"`, `"rcon_password": "abc"`). A name the settings view hides
 //! ([`is_secret_name`]) keeps its name in the log, and its value becomes
