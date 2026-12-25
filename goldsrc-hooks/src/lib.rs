@@ -361,6 +361,7 @@ mod debug;
 mod debug_texture;
 mod decals;
 mod demo_bar_progress;
+mod demo_check;
 mod demo_console_keys;
 mod demo_damage;
 mod demo_directory_reset;
