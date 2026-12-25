@@ -151,19 +151,21 @@ read: every name 64 or more back leads to the newest recorded packet that was
 in that slot or before it (`analysis::server_frames`). When the slot's own
 packet was lost, what changed in it is lost too: a player can be off by that
 packet's movement, and an entity that entered in it is missing until an update
-lists it. The hook then lowers the packet's entity count to what it holds
-(`World::AddFrame`'s argument), since blank entities are what stops playback;
-`ds_debug_status` counts these. An entity that left in the lost packet stays,
-and the highest-numbered one is dropped in its place for those packets.
+lists it, or, if it changed since, is built from only the fields that changed,
+as in the stock game. When one is missing the hook lowers the packet's entity
+count to what it holds (`World::AddFrame`'s argument), since blank entities are
+what stops playback; `ds_debug_status` counts these. An entity that left in the
+lost packet stays, and the highest-numbered one is dropped in its place for
+those packets.
 
-Names less than 64 back are never touched, and neither is an HLTV demo: the
-proxy that wrote it finds the packet it builds on by its whole number, and
-sends a full update when it no longer has it (`World::WriteFrame`), so its
-names are always right. The hook keeps its own list of the packets read, and
-starts it over when the demo player clears its table (the next demo) or
-restarts its numbers. Studio's repaired copies do hold old names without a
-stall: the frames that fill a hole carry client data (the recorder's weapon,
-health and view) that names one packet for the whole hole
+A recorded packet less than 64 back is always found under its own name, and an
+HLTV demo is left alone: the proxy that wrote it finds the packet it builds on
+by its whole number, and sends a full update when it no longer has it
+(`World::WriteFrame`), so its names are always right. The hook keeps its own
+list of the packets read, and starts it over when the demo player clears its
+table (the next demo) or restarts its numbers. Studio's repaired copies do hold
+old names without a stall: the frames that fill a hole carry client data (the
+recorder's weapon, health and view) that names one packet for the whole hole
 (`analysis/src/repair/snapshot.rs`), and the fix builds those on the packet the
 game's own ring of 64 would. `analysis/examples/old_base_probe.rs` lists a
 demo's old names and what each update holds with and without the fix.

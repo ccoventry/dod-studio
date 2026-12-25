@@ -622,8 +622,9 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
         env_flag("GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET", true),
         Ordering::Relaxed,
     );
-    // Changes nothing in a demo whose updates name packets the server still
-    // had, so on unless asked not to.
+    // Changes only a demo recorded through such a stall, one with a packet
+    // short of entities, and Studio's repaired copies, so on unless asked not
+    // to.
     demo_old_updates::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_DEMO_OLD_UPDATES", true),
         Ordering::Relaxed,

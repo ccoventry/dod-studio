@@ -29,8 +29,8 @@ assemble as documented; only the binary can prove what they rely on:
      the next demo of a session starts with none of the last one's packets.
  10. The `AddFrame` call is in the function exactly once and branches land on
      its first byte or nowhere; `esi` is still the server there.
- 11. An entity update sets the frame's entity pointer, size (`count * 0x154`)
-     and count at the offsets `Frame` gives them.
+ 11. Both entity updates set the frame's entity pointer, size (the count times
+     0x154) and count at the offsets `Frame` gives them.
 
 Every build's facts come out of `demo_old_updates.rs` rather than being
 restated here, for the reason in `verify_deathmsg_offsets.py`.
@@ -256,23 +256,26 @@ def verify(dll) -> int:
         check(not inbound, "no branch or relocated dword points inside its first instruction"
               + "".join(f"\n       +{s:#x} -> +{t:#x}" for s, t in inbound))
         between = [text(i) for i in md.disasm(image[end:call], base + end)]
-        # The loop for user messages ends in returns of its own, each after a
-        # `pop esi` that the call isn't reached through.
-        moved = [line for line in between if re.match(r"(mov|lea|xor|add|sub) esi\b", line)]
+        moved = [line for line in between if re.match(r"(mov|lea|xor|add|sub|pop|xchg|inc|dec) esi\b", line)]
         check(not moved, f"nothing between the span and it changes esi {moved}")
         check(stores and call + len(add_frame) <= stores[0][0] <= call + len(add_frame) + 8,
               "its result is what the table stores")
 
     # -- 11. the frame -----------------------------------------------------------
-    sizes = uses(image, base, md, 0x18E0)
+    # The size is the count times 0x154: one `imul`, or 17 * 5 * 4 in shifts.
+    def is_count_times_entity(near):
+        shifts = re.search(rb"\xc1.\x04.*\x8d..*\xc1.\x02", near, re.S)
+        return b"\x54\x01\x00\x00" in near or shifts
+
     parsers = []
-    for rva, line in sizes:
+    for rva, line in uses(image, base, md, 0x18E0):
         near = image[rva - 0x40 : rva + 0x40]
-        if (line.startswith("mov dword ptr [esi + 0x18e0], e") or line.startswith("mov dword ptr [edi + 0x18e0], e")
-                or line.startswith("mov dword ptr [ebx + 0x18e0], e")):
-            if (0x18E4).to_bytes(4, "little") in near and (0x18DC).to_bytes(4, "little") in near:
-                parsers.append(rva)
-    check(len(parsers) >= 2, f"both entity updates set the frame's count, size and entities {[hex(r) for r in parsers]}")
+        if (re.fullmatch(r"mov dword ptr \[e(si|di|bx) \+ 0x18e0\], e\w\w", line)
+                and all(o.to_bytes(4, "little") in near for o in (0x18DC, 0x18E4))
+                and is_count_times_entity(near)):
+            parsers.append(rva)
+    check(len(parsers) >= 2,
+          f"both entity updates set the frame's count, entities, and size as count * 0x154 {[hex(r) for r in parsers]}")
 
     print("\nDETOURS VERIFIED" if ok else "\nMISMATCH -- do not ship")
     return 0 if ok else 1

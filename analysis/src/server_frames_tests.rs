@@ -102,6 +102,7 @@ fn every_name_leads_to_the_nearest_recorded_packet_whatever_is_lost() {
                 continue;
             }
             let table = *reader.before(sequence);
+            let table = *reader.before(sequence);
             for back in 1..=0xff {
                 let in_slot = match back % SERVER_FRAMES {
                     _ if back < SERVER_FRAMES => back,
@@ -110,14 +111,17 @@ fn every_name_leads_to_the_nearest_recorded_packet_whatever_is_lost() {
                 };
                 let at = reader.stored.partition_point(|s| *s <= sequence - in_slot);
                 let nearest = at.checked_sub(1).map(|at| reader.stored[at]);
-                if back < SERVER_FRAMES && nearest != Some(sequence - back) {
-                    continue; // Never recorded, so the server never names it.
-                }
                 let base = match table[low_byte(sequence.wrapping_sub(back))] {
                     0 => None,
                     number => Some(reader.stored[number as usize - 1]),
                 };
-                assert_eq!(base, nearest, "{sequence}, {back} back, burst {burst}");
+                let what = format!("{sequence}, {back} back, burst {burst}");
+                if back < SERVER_FRAMES && nearest != Some(sequence - back) {
+                    // Never recorded, so the server never names it.
+                    assert!(base.is_none_or(|base| base < sequence - back), "{what}");
+                } else {
+                    assert_eq!(base, nearest, "{what}");
+                }
             }
             reader.read(sequence);
         }

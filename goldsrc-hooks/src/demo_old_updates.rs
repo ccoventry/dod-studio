@@ -24,9 +24,12 @@
 //!   lost (`analysis::server_frames::PacketHistory`). Both lookups then find
 //!   the right one, unchanged.
 //! - Just before `AddFrame`, [`before_add_frame`] lowers the entity count to
-//!   the entities the packet holds when it ends in blank ones. An entity that
-//!   entered in a lost packet is in neither the update nor the packet standing
-//!   in; it is then missing until an update lists it, and the demo plays on.
+//!   the entities the packet holds when it ends in blank ones, and the demo
+//!   plays on. That happens when an entity entered in a lost packet and hasn't
+//!   changed since: neither the update nor the packet standing in has it, and
+//!   it is missing until an update lists it. (One that did change is listed,
+//!   and built from only the fields that changed, as in the stock game: it can
+//!   show in the wrong place for a moment.)
 //!
 //! The first stub (the second pushes `this->m_Frame` in place of the first
 //! two arguments, with `mov ecx, [esi+0x140]` as its stolen bytes):
@@ -53,12 +56,13 @@
 //! a full update when it no longer has it, so its names are always right. A
 //! POV demo under `dem_forcehltv 1` isn't one, and is fixed too.
 //!
-//! It is on by default, like `demo_directory_reset`: a name less than 64 back
-//! keeps its packet, and a count that is met stays as it is, so a recording
-//! without such a stall plays as before. Studio's repaired copies are the
-//! exception: the frames that fill a hole (`analysis::repair`) carry client
-//! data that names one packet for the whole hole, and now build it on the
-//! packet the game's own ring of 64 would.
+//! It is on by default, like `demo_directory_reset`: a recorded packet less
+//! than 64 back is found under its own name, and a count that is met stays as
+//! it is, so a recording without such a stall plays as before. Two kinds of
+//! file differ without one: a damaged demo with a packet short of entities
+//! plays on where it stopped, and in Studio's repaired copies the frames that
+//! fill a hole (`analysis::repair`), whose client data names one packet for the
+//! whole hole, build it on the packet the game's own ring of 64 would.
 //! `GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0` turns it off for a session.
 //!
 //! ## When it installs
@@ -252,7 +256,8 @@ unsafe extern "C" fn before_add_frame(is_hltv: *const u8, frame: *mut Frame) {
         while held > 0 && (*frame.entities.add(held - 1)).number == 0 {
             held -= 1;
         }
-        // A packet of nothing but blanks is not one `Core.dll` can store.
+        // Nothing but blanks: the packet it was built on isn't in the demo,
+        // and it is left as `Core.dll` builds it.
         if held > 0 && held < declared {
             frame.entity_count = held as u32;
             frame.entities_size = (held * size_of::<Entity>()) as u32;
@@ -389,7 +394,8 @@ fn install_at(base: usize) -> Result<(&'static str, usize, usize), String> {
         let detour = unsafe {
             crate::detour::install(add_frame, STOLEN_LEN, &count)?;
             crate::detour::install(target, STOLEN_LEN, &packet)
-        }?;
+        }
+        .map_err(|why| format!("{why} (packets short of entities are still completed)"))?;
         // Never undone (see `detour::Detour`): a `Core.dll` unloaded under it
         // takes the jump with it, and the stub page stays, unreachable.
         return Ok((build.name, target, detour.stub_address()));
@@ -558,13 +564,13 @@ mod tests {
                 page as usize
             }
         }
-        /// The registers a run left: ebx, ecx, edx, edi, ebp, and whether the
-        /// zero flag was set. `esi` holds the server, `esp` is checked by
-        /// getting back at all.
-        fn run(stub: usize, server: usize, zero: bool) -> [u32; 6] {
+        /// The registers a run left: eax, esi (the server), ebx, ecx, edx, edi,
+        /// ebp, and whether the zero flag was set. `esp` is checked by getting
+        /// back at all.
+        fn run(stub: usize, server: usize, zero: bool) -> [u32; 8] {
             let resume = RETURN.load(Ordering::Relaxed);
             assert_ne!(resume, 0);
-            let mut out = [0u32; 6];
+            let mut out = [0u32; 8];
             // cmp al, 1; then the registers; then the stub, whose last jump
             // lands on `ret`.
             // Safety: the stub ends at a `ret`, and every register it or the
@@ -588,12 +594,14 @@ mod tests {
                     "push edx",
                     "push ecx",
                     "push ebx",
+                    "push esi",
+                    "push eax",
                     "mov esi, esp",
-                    "mov edi, [esp+28]",
-                    "mov ecx, 6",
+                    "mov edi, [esp+36]",
+                    "mov ecx, 8",
                     "cld",
                     "rep movsd",
-                    "add esp, 32",
+                    "add esp, 40",
                     "popad",
                     in("eax") u32::from(zero),
                     in("ecx") server,
@@ -601,7 +609,7 @@ mod tests {
                     in("edi") out.as_mut_ptr(),
                 );
             }
-            out[5] = (out[5] >> 6) & 1;
+            out[7] = (out[7] >> 6) & 1;
             out
         }
         static RETURN: AtomicUsize = AtomicUsize::new(0);
@@ -622,10 +630,14 @@ mod tests {
             for zero in [false, true] {
                 let after = run(packet, at, zero);
                 let name = build.name;
+                let zero = u32::from(zero);
+                let server_at = at as u32;
                 assert_eq!(got(), [is_hltv, table, sequence], "{name}");
                 assert_eq!(
                     after,
-                    [0x1111, 0x2222, 0x3333, 0x5555, 0x4444, u32::from(zero)],
+                    [
+                        zero, server_at, 0x1111, 0x2222, 0x3333, 0x5555, 0x4444, zero
+                    ],
                     "{name}"
                 );
                 // Safety: ours; read through a pointer because the stub wrote
@@ -635,11 +647,13 @@ mod tests {
 
                 server[0x140 / 4] = 0x7777;
                 std::hint::black_box(&mut server);
-                let after = run(add_frame, at, zero);
+                let after = run(add_frame, at, zero != 0);
                 assert_eq!(got(), [is_hltv, at + FRAME as usize, 0], "{name}");
                 assert_eq!(
                     after,
-                    [0x1111, 0x7777, 0x3333, 0x5555, 0x4444, u32::from(zero)],
+                    [
+                        zero, server_at, 0x1111, 0x7777, 0x3333, 0x5555, 0x4444, zero
+                    ],
                     "{name}"
                 );
             }

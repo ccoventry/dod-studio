@@ -33,12 +33,12 @@
 //! `Core.dll`'s table lead there. When that packet never reached the
 //! recorder, the newest recorded one before it stands in. The update lists
 //! what changed after the lost packet, not what changed in it: a player can
-//! be off by that packet's movement, and an entity that entered in it is
-//! still missing, which `goldsrc-hooks`' `demo_old_updates` then keeps from
-//! stopping the demo.
+//! be off by that packet's movement, and an entity that entered in it and
+//! hasn't changed since is still missing, which `goldsrc-hooks`'
+//! `demo_old_updates` then keeps from stopping the demo.
 //!
-//! Names less than 64 back are the server's own and are never touched. Nor is
-//! an HLTV demo's: the proxy that wrote it finds the packet it builds on by
+//! A recorded packet less than 64 back is always found under its own name. An
+//! HLTV demo's names are left alone: the proxy that wrote it finds the packet it builds on by
 //! its whole number, and sends a full update when it no longer has it
 //! (`World::WriteFrame`), so a name there is always right.
 
