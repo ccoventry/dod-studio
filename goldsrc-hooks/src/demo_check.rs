@@ -9,7 +9,8 @@
 //!
 //! The stamp is the file's size and modified time, not its contents: this
 //! runs on the game's main thread, between two demos. A file replaced by one
-//! of the same size with the same modified time isn't noticed.
+//! of the same size and time isn't noticed. The size has to match exactly, the
+//! time only as far as a drive keeps it ([`same_time`]).
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,6 +18,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Why a changed demo isn't played. Short: the Review tab shows it after the
 /// highlight's player and kills.
 pub(crate) const CHANGED: &str = "the file changed after Studio checked it";
+
+/// What the batch file's line with a demo's [`DemoStamp`] starts with. Must
+/// match `native::patch::handed_demos::BATCH_CHECK`.
+pub(crate) const BATCH_LINE: &str = "//check\t";
+
+const SECOND_NS: u128 = 1_000_000_000;
+/// The step FAT32 keeps a modified time in, the coarsest of any drive.
+const TIME_STEP_NS: u128 = 2 * SECOND_NS;
+/// The step the clocks of two time zones, or of summer and winter, differ by.
+const ZONE_STEP_NS: u128 = 15 * 60 * SECOND_NS;
+/// More than any two time zones differ by.
+const ZONE_MOST_NS: u128 = 27 * 60 * 60 * SECOND_NS;
 
 /// A file's size and modified time. Studio writes it as `<size>:<modified>`
 /// (`native::patch::handed_demos::stamp_text`, which must match), the time in
@@ -56,13 +69,25 @@ fn since_1970_ns(at: SystemTime) -> i128 {
     }
 }
 
+/// Whether two modified times of one path can be one file's: a synced drive
+/// may round a file's time once the sync is done, and FAT32 keeps local time,
+/// so a change of the PC's clock to summer time or another time zone moves
+/// the time of every file on it by whole quarter hours.
+fn same_time(a: i128, b: i128) -> bool {
+    let apart = a.abs_diff(b);
+    let past_a_step = apart % ZONE_STEP_NS;
+    apart <= ZONE_MOST_NS && past_a_step.min(ZONE_STEP_NS - past_a_step) <= TIME_STEP_NS
+}
+
 /// Whether the file at `demo` is another one than `handed`, Studio's stamp.
 /// Only a stamp that can be read and differs says so: with none from an older
 /// Studio, or a file Windows says nothing about, the demo is left to
 /// `viewdemo`, as before there were stamps.
 pub(crate) fn changed(demo: &str, handed: Option<DemoStamp>) -> bool {
     match (handed, DemoStamp::of(Path::new(demo))) {
-        (Some(handed), Some(now)) => handed != now,
+        (Some(handed), Some(now)) => {
+            handed.size != now.size || !same_time(handed.modified_ns, now.modified_ns)
+        }
         _ => false,
     }
 }
@@ -100,7 +125,7 @@ mod tests {
                 ..now
             },
             DemoStamp {
-                modified_ns: now.modified_ns - 1,
+                modified_ns: now.modified_ns - 10 * SECOND_NS as i128,
                 ..now
             },
         );
@@ -109,5 +134,30 @@ mod tests {
         // An older Studio's file, and a demo that isn't there.
         assert!(!changed(demo, None));
         assert!(!changed("no such demo.dem", Some(now)));
+    }
+
+    #[test]
+    fn a_time_the_drive_rounded_or_a_clock_change_moved_is_the_same_files() {
+        let second = SECOND_NS as i128;
+        let at = 1_766_620_801 * second + 123_456_700;
+        let same = [
+            at,
+            // Cut to milliseconds, to seconds, and to FAT32's two seconds.
+            at - 456_700,
+            at - 123_456_700,
+            at - 123_456_700 - second,
+            // Summer time, a half-hour zone, and FAT32's rounding on top.
+            at + 3600 * second,
+            at - 3600 * second,
+            at + 1800 * second - 123_456_700,
+        ];
+        for time in same {
+            assert!(same_time(at, time) && same_time(time, at), "{}", time - at);
+        }
+        for seconds in [3, -10, 37 * 60, 3600 + 5, 7 * 24 * 3600] {
+            assert!(!same_time(at, at + seconds * second), "{seconds} s");
+        }
+        // A file dated 1601 against one from now.
+        assert!(!same_time(-11_644_473_600 * second, at));
     }
 }

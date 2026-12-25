@@ -342,16 +342,35 @@ fn a_demo_changed_since_studio_checked_it_is_not_loaded() {
     let demo = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
     let mut h = highlight(demo, None);
     h.player = "m00cat".to_string();
-    let mut review = review_of(vec![h], Phase::Waiting);
+    // Answered in a fast-forwarded gap, at a speed of the keys' choosing.
+    let mut phase = playing();
+    if let Phase::Playing { fast, .. } = &mut phase {
+        *fast = true;
+    }
+    let mut review = review_of(vec![h], phase);
     review.loaded = None;
+    review.speed = Some(2.0);
     let stamp = crate::demo_check::DemoStamp::parse("1:1").unwrap();
     review.handed.insert(demo.to_string(), stamp);
     go_to(&mut review, 0);
     assert!(!RAN.with(|ran| ran.borrow().iter().any(|l| l.contains("viewdemo"))));
+    assert!(!sped(&review), "nothing plays on sped up behind the tab");
     // Why, on one line of the Review tab.
     let line = detail(&review.queue[0], &review.phase);
     assert!(line.contains(crate::demo_check::CHANGED), "{line}");
     assert!(line.chars().count() <= 85, "{line}");
+}
+
+/// None of a changed demo's highlights can play, so one Next or Back leaves
+/// it; a highlight that failed on its own is passed alone.
+#[test]
+fn only_a_changed_demo_is_left_whole() {
+    let mut review = review_of(vec![highlight("a", None)], Phase::Waiting);
+    assert!(!demo_changed(&review));
+    review.phase = Phase::Failed("the demo stopped".into());
+    assert!(!demo_changed(&review));
+    fail(&mut review, crate::demo_check::CHANGED.into());
+    assert!(demo_changed(&review));
 }
 
 #[test]

@@ -28,6 +28,81 @@ fn a_batch_demo_stopped_while_fast_load_is_off_names_it_as_the_cause() {
     assert!(!why.contains("cloud drive"), "{why}");
 }
 
+thread_local! {
+    /// The lines the batch ran on this test's thread ([`run`]).
+    static RAN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Called by [`run`] in test builds: keeps the line for this thread's test,
+/// and takes it as the engine would.
+pub(super) fn record_run(line: &str) -> bool {
+    RAN.with(|ran| ran.borrow_mut().push(line.to_string()));
+    true
+}
+
+/// The demos (`viewdemo` lines) and `end` lines run since the last call.
+fn taken_loads_and_ends() -> Vec<String> {
+    let ran = RAN.with(|ran| std::mem::take(&mut *ran.borrow_mut()));
+    ran.into_iter()
+        .filter(|l| l.contains("viewdemo") || l.starts_with("the end"))
+        .collect()
+}
+
+/// A demo saved over while the batch ran is another recording: it is never
+/// opened, and the batch goes on, or ends as after any last demo.
+#[test]
+fn a_batch_skips_a_changed_demo_and_goes_on() {
+    // A file that is there, with a stamp it can't have.
+    let there = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let dod = crate::texture_hires::game_dir();
+    let in_dod = |name: &str| dod.join(name).to_string_lossy().into_owned();
+    let demo = |demo: String, handed: Option<&str>| DemoPlan {
+        demo,
+        handed: handed.and_then(DemoStamp::parse),
+        ..DemoPlan::default()
+    };
+    let batch = |demos: Vec<DemoPlan>| {
+        Some(Batch {
+            plan: Plan {
+                demos,
+                end: vec!["the end".to_string()],
+            },
+            at: 0,
+            phase: Phase::Playing {
+                cursor: Cursor { next: 0 },
+                beat: Instant::now(),
+            },
+            started: Instant::now(),
+            skipped: Vec::new(),
+        })
+    };
+
+    let mut guard = batch(vec![
+        demo(in_dod("a.dem"), None),
+        demo(there.to_string(), Some("1:1")),
+        demo(in_dod("c.dem"), Some("1:1")),
+    ]);
+    go_to(&mut guard, 1);
+    let running = guard.as_ref().expect("the batch goes on");
+    assert_eq!(running.at, 2);
+    assert_eq!(
+        running.skipped,
+        [format!("demo 2 of 3 skipped: {}", demo_check::CHANGED)]
+    );
+    let ran = taken_loads_and_ends();
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert!(ran[0].contains("c.dem"), "{ran:?}");
+
+    // The last demo changed: the batch ends as after any other.
+    let mut guard = batch(vec![
+        demo(in_dod("a.dem"), None),
+        demo(there.to_string(), Some("1:1")),
+    ]);
+    go_to(&mut guard, 1);
+    assert!(guard.is_none());
+    assert_eq!(taken_loads_and_ends(), ["the end"]);
+}
+
 /// A hook DLL older than the check line skips it with the other comments, so
 /// it plays the same batch.
 #[test]
@@ -48,7 +123,7 @@ fn a_demos_check_line_gives_its_file_as_studio_saw_it() {
     let first = DemoStamp::parse("52428800:1766620800123456700");
     assert!(first.is_some());
     assert_eq!(handed, [first, None, None]);
-    assert!(CHECK.starts_with("//"));
+    assert!(demo_check::BATCH_LINE.starts_with("//"));
 }
 
 #[test]

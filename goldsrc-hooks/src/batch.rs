@@ -76,9 +76,6 @@ pub const NAME: &str = console_name!("capture_batch");
 
 /// The batch file's first line.
 pub(crate) const HEADER: &str = "dodstudio-batch 1";
-/// What the comment with a demo's [`DemoStamp`] starts with. Must match
-/// `native::patch::handed_demos::BATCH_CHECK`.
-pub(crate) const CHECK: &str = "//check\t";
 
 const USAGE: &str =
     "start \"<batch file>\" | away | hold | go | recording | stop (bare: where it is)";
@@ -178,7 +175,7 @@ pub(crate) fn parse(text: &str) -> Result<Plan, String> {
     for (i, line) in lines.enumerate() {
         let number = i + 2;
         let trimmed = line.trim();
-        if let Some(stamp) = trimmed.strip_prefix(CHECK) {
+        if let Some(stamp) = trimmed.strip_prefix(demo_check::BATCH_LINE) {
             if let Some(demo) = plan.demos.last_mut() {
                 demo.handed = DemoStamp::parse(stamp);
             }
@@ -513,6 +510,9 @@ fn trace(line: &str) {
 }
 
 fn run(line: &str) -> bool {
+    #[cfg(test)]
+    let ok = tests::record_run(line);
+    #[cfg(not(test))]
     let ok =
         std::ffi::CString::new(format!("{line}\n")).is_ok_and(|l| crate::engine::client_cmd(&l));
     if !ok {

@@ -10,16 +10,20 @@
 //! a capture batch skips a changed demo and goes on, a review says why it
 //! can't play it.
 //!
+//! A trimmed or converted copy gets no stamp. Only Studio writes in the
+//! folders those are kept in, each named after the demo it is of, and one
+//! made again there is the same recording with a new time.
+//!
 //! A hook DLL older than this plays both files as it always did: it skips
 //! the batch file's line as a comment, and the queue's option as one it
 //! doesn't know.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::patch::entity_counts::since_1970_ns;
 
 /// What a batch file's line with the demo's stamp starts with, right after
-/// the `demo` line (goldsrc-hooks `batch::CHECK`).
+/// the `demo` line (goldsrc-hooks `demo_check::BATCH_LINE`).
 const BATCH_CHECK: &str = "//check\t";
 
 /// The review queue's header option with one demo's stamp and path
@@ -35,10 +39,30 @@ fn stamp_text(demo: &Path) -> Option<String> {
     Some(format!("{}:{modified_ns}", file.len()))
 }
 
+/// The folders Studio keeps trimmed and converted copies in
+/// ([`crate::patch::copy_cache`]).
+fn kept_copies() -> [PathBuf; 2] {
+    [
+        crate::patch::trimmed_copies::copies_root(),
+        crate::patch::protocol48_copies::copies_root(),
+    ]
+}
+
+/// A check of each demo for [`batch_with`] and [`review_with`]: its
+/// [`stamp_text`], none for a copy in one of `kept`.
+fn stamp_outside(kept: [PathBuf; 2]) -> impl Fn(&Path) -> Option<String> {
+    move |demo| {
+        if kept.iter().any(|root| demo.starts_with(root)) {
+            return None;
+        }
+        stamp_text(demo)
+    }
+}
+
 /// The batch file `text` (`runtime_batch`) with each demo's file as it is
 /// now. Call it once the copies the batch plays from are made.
 pub fn batch_with_checks(text: &str) -> String {
-    batch_with(text, stamp_text)
+    batch_with(text, stamp_outside(kept_copies()))
 }
 
 /// [`batch_with_checks`], asking `stamp` about each demo.
@@ -59,7 +83,7 @@ fn batch_with(text: &str, stamp: impl Fn(&Path) -> Option<String>) -> String {
 /// The review queue `text` (`review_queue::format_queue`) with each demo's
 /// file as it is now on its header line.
 pub fn review_with_checks(text: &str) -> String {
-    review_with(text, stamp_text)
+    review_with(text, stamp_outside(kept_copies()))
 }
 
 /// [`review_with_checks`], asking `stamp` about each demo once.
@@ -137,6 +161,23 @@ mod tests {
         assert_eq!(stamp_text(&dir.join("gone.dem")), None);
     }
 
+    #[test]
+    fn a_copy_studio_keeps_gets_no_stamp() {
+        let dir = Scratch::new("handed_demo_kept");
+        let kept = ["trimmed", "converted"].map(|name| dir.join(name));
+        let stamp = stamp_outside(kept.clone());
+        let write = |folder: &Path| {
+            std::fs::create_dir_all(folder.join("key")).unwrap();
+            let demo = folder.join("key").join("a.dem");
+            std::fs::write(&demo, b"HLDEMO").unwrap();
+            demo
+        };
+        for root in &kept {
+            assert_eq!(stamp(&write(root)), None);
+        }
+        assert!(stamp(&write(&dir.join("demos"))).is_some());
+    }
+
     /// Each side writes or reads these on its own (the hook DLL shares no
     /// crate with Studio).
     #[test]
@@ -147,8 +188,8 @@ mod tests {
                 .join(file);
             std::fs::read_to_string(path).unwrap()
         };
-        assert!(source("batch.rs").contains(&format!(
-            "const CHECK: &str = \"{}\";",
+        assert!(source("demo_check.rs").contains(&format!(
+            "const BATCH_LINE: &str = \"{}\";",
             BATCH_CHECK.escape_default()
         )));
         assert!(

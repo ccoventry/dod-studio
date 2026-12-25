@@ -87,6 +87,7 @@ use crate::review_load::{
     LOAD_TIMEOUT_TAB, LoadNow, SETTLE_FRAMES, SLOW_LOAD, STOP_LOAD_LINE, load_now, load_since,
     load_timeout_label, slow_detail, slow_status, viewdemo_line, with_fast_load,
 };
+use crate::review_progress::{back_place, next_place};
 use crate::review_queue_file::{parse_checks, parse_queue};
 
 pub const NAME: &str = console_name!("demo_review");
@@ -548,6 +549,13 @@ fn go_to(review: &mut Review, at: usize) {
         return;
     }
     if demo_check::changed(&demo, review.handed.get(&demo).copied()) {
+        // Answered mid-highlight (#1141), the last demo still plays, maybe
+        // sped up, and no load is coming to end it: stop it here.
+        if sped(review) {
+            let _ = crate::demo_seek::set_time_scale(1.0);
+            review.speed = None;
+        }
+        let _ = crate::demo_seek::set_paused(true);
         fail(review, demo_check::CHANGED.into());
         return;
     }
@@ -577,12 +585,21 @@ fn sped(review: &Review) -> bool {
     matches!(review.phase, Phase::Playing { fast: true, .. }) || review.speed.is_some()
 }
 
+/// Whether the current highlight failed because its demo's file changed:
+/// no highlight of that demo can play, so Next and Back leave the demo.
+fn demo_changed(review: &Review) -> bool {
+    matches!(&review.phase, Phase::Failed(why) if why == demo_check::CHANGED)
+}
+
 /// Moves on from the current highlight, or ends the review after the last.
 fn advance(guard: &mut Option<Review>) {
     let Some(review) = guard.as_mut() else { return };
-    if review.at + 1 < review.queue.len() {
-        let next = review.at + 1;
-        go_to(review, next);
+    if let Some(next) = next_place(&review.places, review.at, demo_changed(review)) {
+        if next == review.at + 1 {
+            go_to(review, next);
+        } else {
+            pass_over_to(review, next);
+        }
     } else {
         let answered = review.queue.iter().filter(|h| h.verdict.is_some()).count();
         let total = review.queue.len();
@@ -1118,13 +1135,13 @@ fn replay() {
 
 fn back() {
     let mut guard = lock();
-    match guard.as_mut() {
-        Some(review) if review.at > 0 => {
-            let at = review.at - 1;
-            go_to(review, at);
-        }
-        Some(_) => say("this is the first highlight"),
-        None => say("no review running"),
+    let Some(review) = guard.as_mut() else {
+        say("no review running");
+        return;
+    };
+    match back_place(&review.places, review.at, demo_changed(review)) {
+        Some(at) => go_to(review, at),
+        None => say("this is the first highlight"),
     }
 }
 
@@ -1170,6 +1187,11 @@ fn jump_to_demo(
         say(none);
         return;
     };
+    pass_over_to(review, to);
+}
+
+/// Moves to highlight `to`, saying how many it leaves unanswered on the way.
+fn pass_over_to(review: &mut Review, to: usize) {
     let skipped = crate::review_progress::passed_over(&review.queue, review.at, to);
     let demo = review.places.get(to).map_or(String::new(), |p| {
         format!("demo {} of {}, ", p.demo, p.demos)
