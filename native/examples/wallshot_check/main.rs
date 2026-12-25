@@ -217,6 +217,9 @@ struct Raw {
     submodels: HashMap<u16, u32>,
     /// The brush entities as they are when the demo ends.
     end: Live,
+    /// The most entities a snapshot had: a server that stops at 256 leaves
+    /// some out.
+    most_entities: usize,
 }
 
 /// Walks the demo for what the analyzer does not keep: every hole, and both
@@ -230,6 +233,7 @@ fn read_raw(bytes: &[u8], hltv: bool) -> Option<Raw> {
         deaths: Vec::new(),
         submodels: HashMap::new(),
         end: Live::default(),
+        most_entities: 0,
     };
     let mut things: EntityReplay<Thing> = EntityReplay::new(33..=4095);
     // Model index to the map's submodel, from the demo's own list.
@@ -299,6 +303,8 @@ fn read_raw(bytes: &[u8], hltv: bool) -> Option<Raw> {
                     }
                     players.apply(engine);
                     if things.apply(engine) {
+                        let entities = things.entities().len() + players.entities().len();
+                        raw.most_entities = raw.most_entities.max(entities);
                         let models = things.entities().iter().map(|(_, t)| t.model);
                         let models = models.filter_map(|m| submodels.get(&m).copied());
                         // The clock starts again after the loading frames.
@@ -785,10 +791,11 @@ impl Run {
         let map = self.maps[&map_name].as_ref();
         let cross_map = map.map(|m| CrossMap::new(&m.bsp, &m.entities));
         println!(
-            "brushes {}: {} things broke, gone at the end {:?}",
+            "brushes {}: {} things broke, gone at the end by (class, ever sent) {:?}, most entities {}",
             path.file_stem().unwrap().to_string_lossy(),
             raw.end.broken.len(),
             cross_map.as_ref().map(|m| m.missing(&raw.end)),
+            raw.most_entities,
         );
         let totals = &mut self.totals[usize::from(hltv)];
         totals.demos += 1;

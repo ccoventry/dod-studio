@@ -82,6 +82,8 @@ pub struct Placed {
 /// How far a broken thing's middle and size may be from the map's: the server
 /// has a brush 1 larger to each side, and sends eighths.
 const BREAK_REACH: f32 = 3.0;
+/// How long after the message a broken thing may still be sent, in seconds.
+const BREAK_LAG: f32 = 0.25;
 /// `CBreakable`s: what `TE_BREAKMODEL` can be about.
 const BREAKABLE_CLASSES: [&str; 2] = ["func_breakable", "func_pushable"];
 
@@ -248,17 +250,19 @@ impl<'a> CrossMap<'a> {
         // Seen again after it broke, it is whole again.
         !live.broken.iter().any(|(at, spot, size)| {
             *at <= live.since
-                && seen.is_none_or(|seen| *at >= seen)
+                && seen.is_none_or(|seen| *at >= seen - BREAK_LAG)
                 && near(*spot, middle)
                 && near(*size, sub(high, low))
         })
     }
 
-    /// How many brush entities of each class are not there.
-    pub fn missing(&self, live: &Live) -> BTreeMap<&str, usize> {
+    /// How many brush entities of each class are not there, by whether the demo
+    /// ever sent them.
+    pub fn missing(&self, live: &Live) -> BTreeMap<(&str, bool), usize> {
         let mut found = BTreeMap::new();
         for brush in self.brushes.iter().filter(|b| !Self::stands(b, live)) {
-            *found.entry(brush.class.as_str()).or_default() += 1;
+            let sent = live.last_seen.contains_key(&brush.model);
+            *found.entry((brush.class.as_str(), sent)).or_default() += 1;
         }
         found
     }
