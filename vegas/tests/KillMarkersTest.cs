@@ -136,6 +136,13 @@ public static class KillMarkersTest
             Shown(EntryPoint.MarksFor(Clip(0, 5, 0, 2, AT_END), FRAME)));
         Check("but not in a clip cut before it", "", Shown(EntryPoint.MarksFor(Clip(0, 9, 0, 1, AT_END), FRAME)));
         Check("nor one past the video's end", "", Shown(EntryPoint.MarksFor(Clip(0, 20, 0, 1, "v1//10.400,,K98"), FRAME)));
+        // VEGAS's length a frame short of the saved one, at full and quarter speed.
+        foreach (double rate in new double[] { 1, 0.25 })
+        {
+            EntryPoint.Span shorter = Clip(0, 10 / rate, 0, rate, AT_END);
+            shorter.VideoLength = 10 - FRAME;
+            Check("a video a frame short, at speed " + rate, 1, EntryPoint.MarksFor(shorter, FRAME).Count);
+        }
         // 3 to 5 s of the video, drawn out to 8 s.
         EntryPoint.Span part = Clip(0, 8, 3, 1, FOUR);
         part.PartStart = 3;
@@ -261,6 +268,20 @@ public static class KillMarkersTest
         string[] both = { "HS kill 1 of 4@2", "HS kill 1 of 4@3", "Kill 2 of 4@4", "Kill 2 of 4@5" };
         plan = PlanOf(overlapping, both, Clip(0, 10, 0, 1, FOUR));
         Check("an overlapping clip keeps its markers", "0,2", Removed(plan));
+
+        // The first piece slipped 6 frames later into the video since, so it
+        // plays the kill just ahead of the cut too.
+        plan = PlanOf(second, new string[] { "HS kill 1 of 4@2", "Kill 2 of 4@4" }, Clip(0, 4, 0.1, 1, FOUR));
+        Check("a slipped piece leaves the next piece's marker", "0", Removed(plan));
+        Check("and adds its own ahead of it", "HS kill 1 of 4@1.900|Kill 2 of 4@3.900", Shown(plan.Add));
+
+        // A second capture 5 frames later on another track, nothing moved.
+        EntryPoint.Span[] later = { Clip(5 * FRAME, 10, 0, 1, ONE) };
+        string[] captures = { "Kill 1 of 1@2", "Kill 1 of 1@" + Three(2 + 5 * FRAME) };
+        Check("a capture a few frames later keeps its marker", "0", Removed(PlanOf(later, captures, Clip(0, 10, 0, 1, ONE))));
+        // The selected one moved off by 8 frames: its old marker goes, though
+        // the other clip has that kill near it.
+        Check("a moved clip's old marker goes", "0", Removed(PlanOf(later, captures, Clip(-8 * FRAME, 10, 0, 1, ONE))));
 
         // A HUD pass right on top, not selected: the same kills, put back.
         EntryPoint.Span[] hud = { Clip(0, 10, 0, 1, FOUR) };

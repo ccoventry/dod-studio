@@ -92,9 +92,9 @@ public class EntryPoint
     // its kill times was cut by another program that kept them.
     const double LENGTH_SLACK = 0.5;
 
-    // A kill saved this many frames past the video's end is still one on its
-    // very end. A later one isn't in this video.
-    const double PAST_END_FRAMES = 2.0;
+    // A kill saved this many seconds past the video's end, in the video's own
+    // time, is still one on its very end. A later one isn't in this video.
+    const double PAST_END = 0.05;
 
     // How many file names the end box lists before "and N more".
     const int NAMES_SHOWN = 5;
@@ -137,7 +137,8 @@ public class EntryPoint
         public Converter<double, double> Velocity;
         // The whole video's length, when VEGAS says.
         public double? VideoLength;
-        // The part of the video a subclip holds; null for a whole file.
+        // The part of the video a subclip holds; null for a whole file, and
+        // for a subclip VEGAS can't say it for.
         public double? PartStart;
         public double? PartEnd;
         // The clip's kills; null when they can't be read.
@@ -333,6 +334,11 @@ public class EntryPoint
             string path = MediaPath(ev);
             Span span = SpanOf(ev, path);
             spans.Add(span);
+            if (ev.ActiveTake.Media is Subclip && span.PartStart == null)
+            {
+                skipped.Add(Found.Unreadable, path);
+                continue;
+            }
             if (!read.ContainsKey(span.File))
             {
                 KillList list;
@@ -354,18 +360,13 @@ public class EntryPoint
     static Span SpanOf(VideoEvent ev, string path)
     {
         Media media = ev.ActiveTake.Media;
-        Subclip subclip = media as Subclip;
         Span span = new Span();
         span.File = PathKey(path);
         span.Start = Seconds(ev.Start);
         span.Length = Seconds(ev.Length);
         span.Rate = ev.PlaybackRate > 0 ? ev.PlaybackRate : 1;
-        span.MediaStart = MediaStart(Seconds(ev.ActiveTake.Offset), span.Rate, subclip == null ? 0 : Seconds(subclip.Start));
-        if (subclip != null)
-        {
-            span.PartStart = Seconds(subclip.Start);
-            span.PartEnd = span.PartStart + Seconds(subclip.Length);
-        }
+        ReadPart(span, media as Subclip);
+        span.MediaStart = MediaStart(Seconds(ev.ActiveTake.Offset), span.Rate, span.PartStart ?? 0);
         span.VideoLength = LengthOf(FileOf(media));
         foreach (Envelope envelope in ev.Envelopes)
         {
@@ -374,6 +375,19 @@ public class EntryPoint
             span.Velocity = delegate(double seconds) { return velocity.ValueAt(Timecode.FromSeconds(seconds)); };
         }
         return span;
+    }
+
+    /// The part of its video a subclip holds, left out when VEGAS has none.
+    static void ReadPart(Span span, Subclip subclip)
+    {
+        if (subclip == null) return;
+        try
+        {
+            double start = Seconds(subclip.Start);
+            span.PartEnd = start + Seconds(subclip.Length);
+            span.PartStart = start;
+        }
+        catch (Exception) { /* left out: its file is offline */ }
     }
 
     /// A file's length, or null when VEGAS has none for it (it is offline).
@@ -443,15 +457,13 @@ public class EntryPoint
         foreach (Span span in others ?? new List<Span>()) if (span.Kills != null && !span.Unplaceable) othersMarks.AddRange(MarksFor(span, frame));
 
         Dictionary<string, bool> weapons = WeaponNames(spans);
+        Dictionary<int, bool> anothers = AnothersMarks(othersMarks, marks, old, weapons, frame);
         Dictionary<long, bool> taken = new Dictionary<long, bool>();
         for (int i = 0; i < old.Count; i++)
         {
             string label = LabelWithoutWeapon(old[i].Label, weapons);
             bool own = label != null && Replaces(old[i].At, label, spans, others != null, frame);
-            // Another clip's: that clip has this kill here, and this run
-            // wouldn't put it back.
-            bool anothers = own && HasMark(othersMarks, label, old[i].At, frame) && !HasMark(marks, label, old[i].At, frame);
-            if (own && !anothers)
+            if (own && !anothers.ContainsKey(i))
             {
                 plan.Remove.Add(i);
                 continue;
@@ -497,7 +509,7 @@ public class EntryPoint
         double step = frame * span.Rate;
         if (span.VideoLength != null)
         {
-            if (seconds > span.VideoLength + PAST_END_FRAMES * step) return null;
+            if (seconds > span.VideoLength + PAST_END) return null;
             seconds = Math.Max(0, Math.Min(seconds, span.VideoLength.Value - step));
         }
         // Not known for a whole file, and then neither is true.
@@ -559,11 +571,38 @@ public class EntryPoint
         return spans.Exists(delegate(Span span) { return span.Kills == null && Covers(span, at, frame); });
     }
 
-    /// Whether one of `marks` is the marker `label` at `at`: as near as a
-    /// marker lands to its kill.
-    static bool HasMark(List<Mark> marks, string label, double at, double frame)
+    /// Which of the `old` markers belong to the clips left alone, whose
+    /// markers `others` are: for each of those, the nearest old one with its
+    /// label, unless that is as near to one of `marks`, this run's own. A kill
+    /// both have in the same place shares a marker, which this run puts back.
+    static Dictionary<int, bool> AnothersMarks(List<Mark> others, List<Mark> marks, List<OldMark> old, Dictionary<string, bool> weapons, double frame)
     {
-        return marks.Exists(delegate(Mark mark) { return Math.Abs(mark.At - at) <= (SAME_KILL_FRAMES + FREE_FRAME_TRIES) * frame && LabelOf(mark, false) == label; });
+        Dictionary<int, bool> found = new Dictionary<int, bool>();
+        foreach (Mark other in others)
+        {
+            string label = LabelOf(other, false);
+            if (Nearest(marks, label, other.At) <= SAME_KILL_FRAMES * frame + ROUNDING) continue;
+            int nearest = -1;
+            // As far as a marker lands from its kill.
+            double off = (SAME_KILL_FRAMES + FREE_FRAME_TRIES) * frame + ROUNDING;
+            for (int i = 0; i < old.Count; i++)
+            {
+                double away = Math.Abs(old[i].At - other.At);
+                if (away >= off || LabelWithoutWeapon(old[i].Label, weapons) != label) continue;
+                nearest = i;
+                off = away;
+            }
+            if (nearest >= 0 && off < Nearest(marks, label, old[nearest].At)) found[nearest] = true;
+        }
+        return found;
+    }
+
+    /// How far from `at` the nearest of `marks` with this label is.
+    static double Nearest(List<Mark> marks, string label, double at)
+    {
+        double nearest = double.MaxValue;
+        foreach (Mark mark in marks) if (LabelOf(mark, false) == label) nearest = Math.Min(nearest, Math.Abs(mark.At - at));
+        return nearest;
     }
 
     static bool Covers(Span span, double at, double frame)
