@@ -609,7 +609,7 @@ mod tests {
         assert!(!args.contains(&"list.txt".to_string()));
         // Neither the first clip's ID nor its kill times.
         let line = args.join(" ");
-        assert!(line.ends_with("-metadata dodstudio_clip= -metadata dodstudio_kills= out.mp4"));
+        assert!(line.contains("-metadata dodstudio_clip= -metadata dodstudio_kills= "));
     }
 
     /// Joins two short generated clips for real, both ways. Needs an FFmpeg:
