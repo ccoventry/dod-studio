@@ -9,6 +9,9 @@
 //     every tag on a copy_scan_dump scan, and the kills behind the rare ones
 //   node studio/scripts/tag_survey.mjs tune <project.dodstudio> <pattern> <probe.jsonl>
 //     the marked kills beside every other kill, from highlight_probe
+//   node studio/scripts/tag_survey.mjs clips <clips.csv> <scan.json> [probe.jsonl]
+//     what the tags and the probe say of the kills listed as `demo,m:ss,what`,
+//     within 4 s of each time (a demo not in the scan is named)
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { highlightTags } from '../src/highlight_tags.js';
@@ -175,9 +178,40 @@ function tuneCommand() {
   }
 }
 
-const commands = { demos: demosCommand, tags: tagsCommand, tune: tuneCommand };
+function clipsCommand() {
+  const scan = new Map(readJson(pattern).demos.map((d) => [d.name.toLowerCase().replace(/\.dem$/, ''), d]));
+  const probes = new Map(second
+    ? readFileSync(second, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).map((p) => [fileName(p.path).toLowerCase().replace(/\.dem$/, ''), p])
+    : []);
+  for (const line of readFileSync(input, 'utf8').split(/\r?\n/).filter((l) => /^[^#,]+,\d+:\d\d,/.test(l))) {
+    const [name, time, what] = line.split(',');
+    const [m, sec] = time.split(':').map(Number);
+    const at = m * 60 + sec;
+    const key = name.toLowerCase().replace(/\.dem$/, '');
+    console.log(`\n${name} ${time} ${what}`);
+    if (!scan.has(key)) { console.log('  not in the scan'); continue; }
+    for (const s of scan.get(key).streaks) {
+      s.kills.forEach(([tick, abs, weapon], i) => {
+        const t = s.viewdemo_times?.[i] ?? abs;
+        if (Math.abs(t - at) > 4) return;
+        const shot = s.shots?.[i];
+        const near = { ...s, start_index: Math.max(0, i - 1), end_index: Math.min(s.kills.length - 1, i + 1) };
+        const facts = shot ? `zoomed ${shot.zoomed}, quiet ${shot.quiet_before}/${shot.quiet_after} s, ${shot.distance ?? '?'} units` : 'no shot facts';
+        console.log(`  ${clock(t)} ${weapon} tick ${tick}: ${facts}; its tags: ${highlightTags({ ...s, start_index: i, end_index: i }).map((x) => x.label).join(', ') || 'none'}; with its neighbours: ${highlightTags(near).map((x) => x.label).join(', ') || 'none'}`);
+        const k = (probes.get(key)?.lives || []).flatMap((l) => l.kill_list).find((x) => Math.abs(x.t - t) <= 0.06);
+        const v = k?.detail.view;
+        if (v) {
+          const zoom = v.fov > 1 && v.fov < 89 ? 90 / v.fov : 1;
+          console.log(`    turn on screen ${Math.round(v.turn250 * zoom)} in 0.25 s, ${Math.round(v.turn600 * zoom)} in 0.6 s, peak ${Math.round(v.peak * zoom)}/s, off by ${k.detail.aim_error ?? '?'}, ${v.speed} units/s, sight ${k.detail.sight}`);
+        }
+      });
+    }
+  }
+}
+
+const commands = { clips: clipsCommand, demos: demosCommand, tags: tagsCommand, tune: tuneCommand };
 if (!commands[command] || !input) {
-  console.error('usage: tag_survey.mjs demos <project> <pattern> <list.txt> | tags <scan.json> | tune <project> <pattern> <probe.jsonl>');
+  console.error('usage: tag_survey.mjs demos <project> <pattern> <list.txt> | tags <scan.json> | tune <project> <pattern> <probe.jsonl> | clips <clips.csv> <scan.json> [probe.jsonl]');
   process.exit(1);
 }
 commands[command]();
