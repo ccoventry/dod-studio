@@ -125,16 +125,16 @@ test('a damaged demo with more than one map greys out Split now and offers Repai
 
 /** A damaged two-map demo, with `repairable` as demo_repairable's answer and
  *  `verdict` as the repair's. */
-async function openTwoMaps(page, { repairable, verdict = 'not_damaged' }) {
+async function openTwoMaps(page, { repairable, verdict = 'not_damaged', missing_end = false }) {
   const both = report('monday-wsod25_r07_m1_h2.dem', DAMAGE);
   both.state.signon_maps = ['dod_anzio', 'dod_pandemic_aim'];
-  await page.evaluate(({ both, repairable, verdict }) => {
+  await page.evaluate(({ both, repairable, verdict, missing_end }) => {
     window.__mockInvokeHandlers.analyze_demo_full = () => both;
     window.__mockInvokeHandlers.browse_directory = () => ({ path: 'C:/demos', dirs: [], demos: [] });
     window.__mockInvokeHandlers.demo_split_status = () => ({ split: false, files: [] });
-    window.__mockInvokeHandlers.demo_repairable = () => ({ repairable, maps: both.state.signon_maps });
+    window.__mockInvokeHandlers.demo_repairable = () => ({ repairable, maps: both.state.signon_maps, missing_end });
     window.__mockInvokeHandlers.repair_demo_cmd = () => ({ verdict, holes: [], reasons: [] });
-  }, { both, repairable, verdict });
+  }, { both, repairable, verdict, missing_end });
   await page.evaluate(() => window.__openDemo('C:/demos/monday-wsod25_r07_m1_h2.dem'));
 }
 
@@ -147,6 +147,11 @@ test('damage the repair finds no break in keeps its notice, offers no Repair, an
   const split = page.locator('#analyzer-multimap-banner .analyzer-multimap-split');
   await expect(split).toBeDisabled();
   await expect(split).toHaveAttribute('title', "The damage stops a split, and Repair can't cut it out.");
+});
+
+test('a file that lacks its end says so once the repair check answers', async ({ page }) => {
+  await openTwoMaps(page, { repairable: true, missing_end: true });
+  await expect(page.locator('#analyzer-damage-banner')).toContainText('its last highlights may be missing');
 });
 
 test("a Repair that finds nothing to cut out turns the notice and Split now's reason", async ({ page }) => {

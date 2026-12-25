@@ -121,7 +121,8 @@ export function cutOffStopLine(cut, preview) {
   return null;
 }
 
-/** The paths of `paths` cut off before their end, each once; an empty list
+/** The demos of `paths` cut off before their end, each once, `[{ path,
+ *  missing_end }]` (demosWithoutDirectory); an empty list
  *  when there are none or the check itself fails, which never blocks a
  *  launch (a file that is gone is the missing-demo check's) but is logged as
  *  not run before `kind` ('batch' or 'preview'). */
@@ -231,18 +232,25 @@ export async function confirmCutOffDemos(paths, { preview = false, demos, onRepa
   const none = { go: true, repaired: new Map() };
   // A repair job that ends from here on, while the ask is open, counts.
   const since = jobsEnded();
-  const found = await cutOff(paths, find, log, preview ? 'preview' : 'batch');
-  if (found.length === 0) return none;
+  const cutOffDemos = await cutOff(paths, find, log, preview ? 'preview' : 'batch');
+  if (cutOffDemos.length === 0) return none;
+  const found = cutOffDemos.map((d) => d.path);
+  // Those a fuller copy existed of, which a new copy brings back.
+  const missing = cutOffDemos.filter((d) => d.missing_end).length;
   const R = STRINGS.REPAIR;
   const names = found.map((p) => fileNameOf(p));
   const choices = [
     ...(repair ? [{ id: 'repair', label: R.CUT_OFF_REPAIR_FIRST }] : []),
     { id: 'anyway', label: preview ? R.CUT_OFF_LAUNCH_ANYWAY : R.CUT_OFF_START_ANYWAY },
   ];
-  const answer = await confirm(preview ? R.CUT_OFF_PREVIEW_MESSAGE : R.cutOffBatchMessage(found.length), {
+  const answer = await confirm(preview ? R.cutOffPreviewMessage(missing) : R.cutOffBatchMessage(found.length, missing), {
     title: preview ? R.CUT_OFF_PREVIEW_TITLE : R.cutOffBatchTitle(found.length),
     choices,
-    details: names.map((name) => ({ primary: name, secondary: R.CUT_OFF_DETAIL })),
+    details: cutOffDemos.map((d, i) => ({
+      primary: names[i],
+      // One demo's message has said it already.
+      secondary: d.missing_end && found.length > 1 ? R.CUT_OFF_DETAIL_MISSING : R.CUT_OFF_DETAIL,
+    })),
   });
   log(R.cutOffAskedLog(preview, names, answer));
   if (answer === 'anyway') return none;
