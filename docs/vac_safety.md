@@ -183,4 +183,5 @@ Option 1 is built (see above); 2 to 4 are not.
    but it would also stop someone who knowingly keeps only one install for
    demo work and never plays online.
 4. **A one-time notice on first launch** explaining the separate-copy rule,
-   stored in settings once acknowledged.
+   stored in settings once acknowledged. Setup's first step now says not to
+   join a server (above), but nothing there is acknowledged or stored.
