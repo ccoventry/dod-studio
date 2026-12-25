@@ -496,10 +496,17 @@ fn a_demo_converted_in_place_from_protocol_47_is_not_changed() {
     std::fs::write(&demo, &p48).unwrap();
     assert_ne!(demo_file_key(&demo).unwrap(), known[0].file_key);
     assert!(crate::changed_demos::changed_demos_with_progress(&known, |_, _| {}).is_empty());
-    let (keep, _, unchanged, _) =
-        skip_known(vec![demo.clone()], &known, &|| false, &mut |_, _| {}).unwrap();
+    // Nor is a copy of the converted file, whose key isn't the saved one.
+    let copy = scratch.path().join("a.dem");
+    std::fs::write(&copy, &p48).unwrap();
+    let list = vec![copy.clone(), demo.clone()];
+    let (keep, _, unchanged, copies) = skip_known(list, &known, &|| false, &mut |_, _| {}).unwrap();
     assert!(keep.is_empty());
     assert_eq!(unchanged, 1);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0].path, copy.to_string_lossy());
+    assert_eq!(copies[0].same_as, demo.to_string_lossy());
+    assert!(copies[0].queued && !copies[0].kept_original);
 }
 
 /// A folder scanned for the first time after an in-place convert lists the

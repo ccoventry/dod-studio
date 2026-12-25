@@ -75,15 +75,21 @@ describe('a scan and copies of one recording', () => {
     expect(h.known.map((k) => k.file_key)).toEqual([now.file_key, '']);
   });
 
-  it('offers a picked copy of a row that was scanned again, or read by its old key, in that row\'s place', async () => {
+  it('offers a picked copy of a row that was scanned again, or kept its old key, in that row\'s place', async () => {
     const [old, fresh, now] = [demoOf('old', [1]), demoOf('old', [1]), demoOf('now', [2])];
-    const copy = (n, row) => ({ path: `C:/new/${n}.dem`, same_as: row.path, queued: false });
-    h.outcome = { demos: [fresh], unchanged: 1, copies: [copy('a', old), copy('b', now)], cancelled: false };
+    const copy = (n, row, queued) => ({ path: `C:/new/${n}.dem`, same_as: row.path, queued });
+    h.outcome = { demos: [fresh], unchanged: 1, copies: [copy('a', old, false), copy('b', now, true)], cancelled: false };
     const t = make([old, now]);
     await t.scan.triggerAutoScan([fresh.path, 'C:/new/a.dem', 'C:/new/b.dem'], { pickedFiles: true });
     const [[copies]] = t.offerIdenticalCopies.mock.calls;
     expect(copies.map((c) => [c.sameAs, c.queued])).toEqual([[fresh, true], [now, true]]);
     expect(t.demos).toEqual([fresh, now]);
+    // Cancelled before the row's changed file was read: its old scan is of
+    // another recording, so nothing is offered in its place.
+    h.outcome = { demos: [], unchanged: 0, copies: [copy('a', old, false)], cancelled: true };
+    const cancelled = make([old]);
+    await cancelled.scan.triggerAutoScan([old.path, 'C:/new/a.dem'], { pickedFiles: true });
+    expect(cancelled.offerIdenticalCopies.mock.calls.flatMap(([copies]) => copies)).toEqual([]);
   });
 
   it('counts no demo it left out as added before a cancel', async () => {

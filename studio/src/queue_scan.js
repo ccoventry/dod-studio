@@ -272,8 +272,9 @@ export function createQueueScan({
       // picked on its own it would add nothing without a word: say why.
       const { kept: keptOriginals, rest: identical } = splitKeptOriginals(unparsedCopies);
       identical.forEach((c) => {
-        // A queued demo scanned again is about to be swapped for its new scan.
-        const sameAs = [...newlyScanned, ...getDemos()].find((d) => samePath(d.path, c.same_as));
+        // `queued`: a row whose file is unchanged. A changed one counts only by
+        // its new scan, which a cancel or a failed read leaves out.
+        const sameAs = (c.queued ? getDemos() : newlyScanned).find((d) => samePath(d.path, c.same_as));
         if (sameAs) copies.push({ demo: { path: c.path, name: fileNameOf(c.path) }, sameAs });
       });
       copies.forEach((c) => { c.queued = getDemos().some((d) => samePath(d.path, c.sameAs.path)); });
