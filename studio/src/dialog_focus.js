@@ -2,9 +2,10 @@
 // Keeps the keyboard in a dialog while it is open. The app's dialogs are plain
 // elements over the page, so opening one leaves the focus on the control
 // beneath, where Enter or Space presses it again behind the dialog and Tab
-// walks the page. themed_confirm.js's box, the unsaved-changes prompt and the
-// Clear All / Remove Tracked Demo question (queue_actions.js) use
-// takeDialogFocus and returnDialogFocus; keepTabInside is for any dialog that
+// walks the page. themed_confirm.js's box, the unsaved-changes prompt, the
+// Clear All / Remove Tracked Demo question (queue_actions.js) and the
+// moved-demos list (moved_demos_dialog.js) use takeDialogFocus and
+// returnDialogFocus; keepTabInside is for any dialog that
 // handles its own keys (analyzer_demo_choice_dialog.js).
 
 /** The dialogs holding the keyboard, in the order they opened: each `modal`
@@ -86,7 +87,8 @@ function trapTab(e) {
   // A dialog drawn over these that keeps its own Tab (keepTabInside).
   const holder = active?.closest?.('.modal');
   if (holder && holder !== modal && drawnAt(holder) > drawnAt(modal)) return;
-  const items = [...modal.querySelectorAll('button:not(:disabled)')].filter(isShown);
+  // Tick boxes too: the moved-demos list's (moved_demos_dialog.js).
+  const items = [...modal.querySelectorAll('button:not(:disabled), input:not(:disabled)')].filter(isShown);
   // On the box or in a list long enough to scroll, both ahead of the buttons:
   // the browser's own next stop is inside the dialog.
   if (items.length && !e.shiftKey && modal.contains(active) && !items.includes(active)) return;

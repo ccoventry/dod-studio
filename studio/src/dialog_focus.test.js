@@ -91,6 +91,7 @@ globalThis.window = {
 globalThis.getComputedStyle = (el) => ({ zIndex: el.zIndex ?? (el === confirmModal ? '1100' : '1070') });
 const { initThemedConfirm, isThemedConfirmOpen, themedConfirm } = await import('./themed_confirm.js');
 const { createProjectSession } = await import('./project_session.js');
+const { takeDialogFocus, returnDialogFocus } = await import('./dialog_focus.js');
 initThemedConfirm();
 const session = createProjectSession({ getDemos: () => [] });
 
@@ -259,6 +260,26 @@ describe('Tab while a dialog is open', () => {
     themedConfirm('Delete 3 takes?');
     cancel.fire('click');
     expect(tab()).toBe(false);
+  });
+});
+
+describe('Tab in a dialog with tick boxes (the moved-demos list, part of #2273)', () => {
+  const tab = (shiftKey = false) => key('keydown', 'Tab', { shiftKey });
+  // querySelectorAll finds only the kinds of control the selector names.
+  const tick = Object.assign(fakeElement(), { tag: 'input' });
+  const use = Object.assign(fakeElement(), { tag: 'button' });
+  const box = fakeElement({ focusable: false });
+  const list = fakeElement({ box, controls: [tick, use] });
+  list.querySelectorAll = (sel) => [tick, use].filter((c) => sel.includes(c.tag));
+  list.zIndex = '999';
+
+  it('goes round to the first tick box, and back from it to the last button', () => {
+    takeDialogFocus(list, use);
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(tick);
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(use);
+    returnDialogFocus(list);
   });
 });
 

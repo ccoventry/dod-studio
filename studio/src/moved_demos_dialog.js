@@ -10,6 +10,7 @@
 // must not open on top of it. It stays under every other dialog (styles.css),
 // so one that opens by itself meanwhile is answered first.
 
+import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
 import { isDialogOpenBesides } from './themed_confirm.js';
@@ -71,9 +72,12 @@ export function askMovedDemos(entries, {
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-modal', 'true');
   modal.setAttribute('aria-labelledby', 'moved-demos-title');
+  modal.setAttribute('aria-describedby', 'moved-demos-message');
   const content = element('div', 'modal-content moved-demos-content');
   const heading = element('h2', '', title);
   heading.id = 'moved-demos-title';
+  const explanation = element('p', '', message);
+  explanation.id = 'moved-demos-message';
   const list = element('div', 'moved-demos-list');
   const rows = entries.map((entry) => tickRow(entry, tickedAtStart));
   list.append(...rows.map((r) => r.label));
@@ -88,7 +92,7 @@ export function askMovedDemos(entries, {
   cancel.type = 'button';
   const buttons = element('div', 'moved-demos-buttons');
   buttons.append(use, cancel);
-  content.append(heading, element('p', '', message), all.label, list, buttons);
+  content.append(heading, explanation, all.label, list, buttons);
   modal.append(content);
 
   const ticked = () => rows.flatMap((r, i) => (r.box.checked ? [i] : []));
@@ -106,13 +110,17 @@ export function askMovedDemos(entries, {
   });
   sync();
   document.body.append(modal);
-  // Nothing ticked yet: the use button is greyed out and can't take focus.
-  (use.disabled ? cancel : use).focus();
+  // Tab stays inside until it closes (dialog_focus.js), which also leaves the
+  // focus with a dialog drawn over this one. Nothing ticked yet: the use
+  // button is greyed out and can't take focus.
+  takeDialogFocus(modal, use.disabled ? cancel : use);
 
   return new Promise((resolve) => {
     const close = (answer) => {
       closeOpen = null;
       window.removeEventListener('keydown', onKey, true);
+      modal.style.display = 'none';
+      returnDialogFocus(modal);
       modal.remove();
       resolve(answer);
     };

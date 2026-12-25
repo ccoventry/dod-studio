@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<!--
+  Harness for moved_demos_dialog.js's keyboard: a button that opens the list
+  of two moved demos and shows the answer. See tests/e2e/README.md.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>moved_demos_dialog.js test harness</title>
+</head>
+<body>
+  <button id="open-btn">Open the list</button>
+  <div id="result"></div>
+
+  <script type="module">
+    import { askMovedDemos } from '/src/moved_demos_dialog.js';
+
+    document.querySelector('#open-btn').addEventListener('click', async () => {
+      const answer = await askMovedDemos(
+        [{ primary: 'a.dem', secondary: 'now in D:\\demos' }, { primary: 'b.dem', secondary: 'now in D:\\demos' }],
+        { title: 'Demos found elsewhere', message: 'These demos were found in another folder.', cancelLabel: 'Not now' },
+      );
+      document.querySelector('#result').textContent = JSON.stringify(answer);
+    });
+    window.__harnessReady = true;
+  </script>
+</body>
+</html>
