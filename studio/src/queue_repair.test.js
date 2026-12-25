@@ -22,7 +22,7 @@ const { createQueueRepair } = await import('./queue_repair.js');
 const { repairDemo } = await import('./ipc_bridge.js');
 const { listen } = await import('@tauri-apps/api/event');
 const { repairThenSplit } = await import('./repair_split.js');
-const { DEMO_JOB, demoJobOf } = await import('./queue_demo_jobs.js');
+const { DEMO_JOB, demoJobOf, holdDemoJobsForRescan } = await import('./queue_demo_jobs.js');
 const { noteRepairFailed, noteRepairResult } = await import('./repair_status.js');
 
 const damaged = { path: 'C:/demos/damaged.dem', name: 'damaged.dem', streaks: [] };
@@ -82,10 +82,26 @@ describe('repairing a queued demo', () => {
     repairThenSplit.mockReturnValueOnce(job.promise);
     const repair = queueRepair().repairAndSplitQueuedDemo(damaged);
     await vi.waitFor(() => expect(repairThenSplit).toHaveBeenCalled());
-    expect(demoJobOf(damaged)).toBe(DEMO_JOB.REPAIR);
+    expect(demoJobOf(damaged)).toBe(DEMO_JOB.REPAIR_SPLIT);
     job.fail(new Error('test'));
     expect(await repair).toBe(false);
     expect(demoJobOf(damaged)).toBeNull();
+  });
+});
+
+describe('while Rescan Recent Sessions opens other sessions (#2262)', () => {
+  it('a Repair, from the row or the game\'s damaged-demo notice, and a Repair & Split start nothing', async () => {
+    const release = holdDemoJobsForRescan();
+    try {
+      const q = queueRepair();
+      expect(await q.repairQueuedDemo(damaged)).toBe(false);
+      expect(await q.repairAndSplitQueuedDemo(damaged)).toBe(false);
+      expect(repairDemo).not.toHaveBeenCalled();
+      expect(repairThenSplit).not.toHaveBeenCalled();
+      expect(demoJobOf(damaged)).toBeNull();
+    } finally {
+      release();
+    }
   });
 });
 

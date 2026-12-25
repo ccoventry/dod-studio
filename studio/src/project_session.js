@@ -34,6 +34,7 @@ import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { unsavedTargetLine } from './unsaved_target.js';
 import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
 import { closeMovedDemosDialog } from './moved_demos_dialog.js';
+import { refuseDuringDemoJobs } from './queue_demo_jobs.js';
 
 /** How long the toasts that say where a backup went, or what a newer file's
  *  save means, stay up: long enough to read a whole path. */
@@ -54,7 +55,8 @@ const UPDATE_TOAST_MS = 12000;
  *   loaded `.json` project to `.dodstudio` and resolves its new path or null
  *   (project_convert.js, #528); onProjectRenamed(oldPath, newPath) is told
  *   when it did. refuseDuringBatch() from batch_guard.js says why a project
- *   can't be replaced now and returns true. onStatusChange() redraws the
+ *   can't be replaced now and returns true; a queued demo's Split or Repair
+ *   holds it too (queue_demo_jobs.js, #2262). onStatusChange() redraws the
  *   tables after highlights' status changed without a click (#1345).
  *   getDemoGroups()/setDemoGroups(raw): the demo groups' decisions
  *   (demo_groups.js, #1646). offerCopies() from queue_covered_demos.js asks
@@ -319,15 +321,26 @@ export function createProjectSession({
 
   document.querySelector('#save-project-btn')?.addEventListener('click', () => saveProjectSession());
 
+  /** Whether something running holds this project open: a capture batch
+   *  (batch_guard.js), or a queued demo's Split or Repair, which would scan
+   *  what it wrote into the next project and carry this one's work onto it
+   *  (#2262, queue_demo_jobs.js). The one that holds it says so with a
+   *  toast; true means stop. */
+  function refuseReplace() {
+    return refuseDuringBatch() || refuseDuringDemoJobs();
+  }
+
   // Loading replaces currentScannedDemos/takeIndex wholesale — same
   // data-loss risk as closing the window, so it gets the same prompt
   // before that happens, reusing the same modal. False on Cancel; 'save'
   // already wrote the file inside the modal's Save button handler, and
   // 'discard' loads over it either way.
   async function confirmReplaceProject() {
-    if (refuseDuringBatch()) return false;
+    if (refuseReplace()) return false;
     if (!needsSavePrompt()) return true;
-    return !!(await requestUnsavedChangesConfirmation());
+    if (!(await requestUnsavedChangesConfirmation())) return false;
+    // Split all or Repair all may have started a job while the prompt was up.
+    return !refuseDuringDemoJobs();
   }
 
   // Set from Load Session's click or Open Recent until the unsaved-changes
@@ -362,7 +375,9 @@ export function createProjectSession({
       choosing = false;
       loadProjectBtn.disabled = false;
     }
-    if (selected) await loadProjectFile(selected);
+    // Asked again: Split all or Repair all may have started a job while the
+    // dialog was up.
+    if (selected && !refuseDuringDemoJobs()) await loadProjectFile(selected);
   });
 
   /** Opens the project at `path` as Load Session would once its file is
@@ -564,10 +579,12 @@ export function createProjectSession({
   // queue it started from (#938): it asked before it began, and what's open
   // now is a session it chose not to save.
   async function newSession({ quiet = false } = {}) {
-    if (!quiet && refuseDuringBatch()) return;
+    if (!quiet && refuseReplace()) return;
     if (!quiet && needsSavePrompt()) {
       const outcome = await requestUnsavedChangesConfirmation();
       if (!outcome) return; // Cancel — abort, keep current state
+      // Split all or Repair all may have started a job while the prompt was up.
+      if (refuseDuringDemoJobs()) return;
     }
     closeMovedDemosDialog();
     replaceDemos([]);

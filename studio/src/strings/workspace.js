@@ -133,6 +133,18 @@ export const WORKSPACE_STRINGS = {
     removeWhileSplitRefused: (name) => `"${name}" stays in the queue while it is being split. Remove it once the split ends.`,
     removeWhileRepairRefused: (name) => `"${name}" stays in the queue while it is being repaired. Remove it once the repair ends.`,
     removeWhileJobsRefused: (count) => `${count} demos stay in the queue while they are being split or repaired. Remove them once that ends.`,
+    // Open Project, Open Recent, an open from Explorer and New Session
+    // refused while a queued demo's job runs (#2262, queue_demo_jobs.js).
+    projectWhileSplitRefused: (name) => `"${name}" is being split: this project stays open until the split ends.`,
+    projectWhileRepairRefused: (name) => `"${name}" is being repaired: this project stays open until the repair ends.`,
+    projectWhileRepairSplitRefused: (name) => `"${name}" is being repaired and split: this project stays open until that ends.`,
+    projectWhileJobsRefused: (count) => `${counted(count, 'demo is', 'demos are')} being split or repaired: this project stays open until that ends.`,
+    // The same, between two demos of a Split all or Repair all run.
+    projectWhileSplitAllRefused: 'Split all is running: this project stays open until it ends.',
+    projectWhileRepairAllRefused: 'Repair all is running: this project stays open until it ends.',
+    // A Split or Repair asked for while Rescan Recent Sessions opens other
+    // sessions (#2262): it would end in another session.
+    demoJobWhileRescanRefused: (name) => `"${name}" can't be split or repaired while Rescan Recent Sessions runs. Try again once it ends.`,
     removeDemoConfirm: (name) => `Remove "${name}" from the queue? It has tracked work (a Pending/Captured/Rendered status, a note, or an edited kill range) that will be lost.`,
     trackedBadgeTooltip: (reasons) => `Tracked — has ${reasons.join(', ')}. Protected from Clear Untracked in Workspace mode.`,
     rowDeleteLog: (name, trackedNote) => `[queue] Row delete: removed "${name}"${trackedNote}`,

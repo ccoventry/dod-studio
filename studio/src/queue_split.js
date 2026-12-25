@@ -21,7 +21,7 @@ import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { fileNameOf, samePath } from './path_display.js';
-import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
+import { DEMO_JOB, beginDemoJob, isDemoJobRunning, refuseDemoJobDuringRescan } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 /**
@@ -64,6 +64,8 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   // job registry is the one record of both, matched by pathKey.
   async function splitQueuedDemo(demo, { update } = {}) {
     if (isDemoJobRunning(demo, DEMO_JOB.SPLIT)) return false;
+    // Rescan Recent Sessions would open another session before it ended (#2262).
+    if (refuseDemoJobDuringRescan(demo.path)) return false;
     // Its events name the file it started on, whatever the row points at since.
     const startedOn = demo.path;
     const endJob = beginDemoJob(startedOn, DEMO_JOB.SPLIT);
