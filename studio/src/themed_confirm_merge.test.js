@@ -136,7 +136,7 @@ describe('a question more callers add to while it is open (#2130)', () => {
     await settle();
     add(['b.dem', 'c.dem']);
     await settle();
-    expect(logs).toEqual(['[dialog] "Copies" now lists 3 item(s), added by 2 scans']);
+    expect(logs).toEqual(['[dialog] "Copies" now lists 3 items, added by 2 scans']);
     dismissThemedConfirm(true);
     await first;
   });
@@ -150,7 +150,7 @@ describe('a question more callers add to while it is open (#2130)', () => {
     dismissThemedConfirm(false);
     await other;
     await vi.waitFor(() => expect(drawn).toHaveLength(2));
-    expect(logs).toEqual(['[dialog] "Copies" asked again with 1 item(s), after another dialog took its place']);
+    expect(logs).toEqual(['[dialog] "Copies" asked again with 1 item, after another dialog took its place']);
     dismissThemedConfirm(true);
     await asked;
   });
