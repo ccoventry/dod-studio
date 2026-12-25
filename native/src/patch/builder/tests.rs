@@ -71,6 +71,7 @@ fn test_build_batch_queue_merging() {
             steam_id: None,
             recorded_this_demo: false,
             status: Default::default(),
+            headshots: Vec::new(),
         },
         CaptureStreak {
             // 0.4s after the first ends: inside the 0.5s take separation.
@@ -95,6 +96,7 @@ fn test_build_batch_queue_merging() {
             steam_id: None,
             recorded_this_demo: false,
             status: Default::default(),
+            headshots: Vec::new(),
         },
         CaptureStreak {
             start_tick: 2000,
@@ -118,6 +120,7 @@ fn test_build_batch_queue_merging() {
             steam_id: None,
             recorded_this_demo: false,
             status: Default::default(),
+            headshots: Vec::new(),
         },
     ];
 
@@ -299,6 +302,7 @@ fn the_helper_cfg_fast_forwards_at_the_configured_speed() {
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     };
     build_batch_queue(vec![streak], &config, &std::collections::HashMap::new()).unwrap();
 
@@ -419,6 +423,7 @@ fn every_injected_command_fits_a_console_command_frame_and_passes_the_demo_filte
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     }];
 
     let (jobs, _) =
@@ -685,6 +690,7 @@ pub(super) fn streak_with_kills(
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     }
 }
 
@@ -2429,6 +2435,7 @@ fn an_hltv_highlight_points_the_camera_at_its_player() {
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     };
 
     let (jobs, _) = build_batch_queue(
@@ -2497,6 +2504,7 @@ fn the_batch_estimate_bills_each_highlight_and_never_under_counts_a_merge() {
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     };
     // Two seconds each at 100 ticks a second.
     let streaks = vec![streak(1000, 1200), streak(1100, 1300)];
@@ -2597,6 +2605,7 @@ fn a_direct_to_video_take_is_billed_as_compressed_video_not_raw_frames() {
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     };
     let bill = |config: &PatcherConfig| block_byte_estimate(config, &streak, 100.0);
     let frames = bill(&config);
@@ -2677,6 +2686,7 @@ fn an_obs_take_is_billed_by_its_quality_setting_not_as_raw_frames() {
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     };
     let secs = config.calculate_total_capture_duration(2.0);
     let billed = block_byte_estimate(&config, &streak, 100.0);
@@ -2727,6 +2737,7 @@ fn a_block_that_records_no_time_is_priced_at_nothing() {
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     };
     assert_eq!(config.calculate_total_capture_duration(0.0), 0.0);
     assert_eq!(block_byte_estimate(&config, &streak, 100.0), 0);
