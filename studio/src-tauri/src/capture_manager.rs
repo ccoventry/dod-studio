@@ -1031,21 +1031,13 @@ pub(crate) fn record_capture_settings(manifest: &CaptureManifest, blocks: &[Veri
             planned.and_then(|b| b.plan.clone()),
             block.clip_verdict,
         );
-        // One step to the history's other writers: a render that starts or
-        // ends now must not save back a copy without the rate (#14).
-        let written = native::hlcr::take_meta::with_history_lock(|| {
-            let meta = native::hlcr::take_meta::SessionMeta {
-                // A take rendered while the batch ran (#861) already has a
-                // history; writing the settings keeps it.
-                renders: native::hlcr::take_meta::read_history(folder),
-                plan,
-                // Everything else the batch captured with (part of #1085).
-                settings: manifest.settings.clone(),
-                ..meta.clone()
-            };
-            native::hlcr::take_meta::write(folder, &meta)
-        });
-        if let Err(e) = written {
+        let meta = native::hlcr::take_meta::SessionMeta {
+            plan,
+            // Everything else the batch captured with (part of #1085).
+            settings: manifest.settings.clone(),
+            ..meta.clone()
+        };
+        if let Err(e) = native::hlcr::take_meta::write_keeping_renders(folder, meta) {
             log_markdown(
                 &crate::messages::capture::take_verify_settings_not_recorded(folder.display(), e),
             );

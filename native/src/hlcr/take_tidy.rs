@@ -362,14 +362,14 @@ pub fn tidy_folders(
 /// Keeps the record of one folder holding only `dodstudio_take.json`, reads
 /// it back, then deletes the file and the folder; for an empty folder whose
 /// record is kept already (`is_leftover`), only removes the folder. Whether
-/// a record was written now. Checked again here, under the history lock so
+/// a record was written now. Checked again here, under the file lock so
 /// no render history write slips in between the read and the delete.
 fn tidy_folder(folder: &Path, root: &Path, protected: &[PathBuf]) -> Result<bool, TidyError> {
     if is_protected(folder, protected) {
         return Err(TidyError::Destinations(folder.to_path_buf()));
     }
     check_may_go(folder, root)?;
-    let kept_now = take_meta::with_history_lock(|| {
+    let kept_now = take_meta::with_file_lock(|| {
         let listing = list(folder).map_err(|_| TidyError::CantBeListed(folder.to_path_buf()))?;
         check_own_block(folder)?;
         // Keyed as every reader asks: a `take0000`'s record is its block's.

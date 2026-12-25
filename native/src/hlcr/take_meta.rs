@@ -168,7 +168,20 @@ pub struct RenderAttempt {
     pub error: Option<String>,
 }
 
-/// Writes a take's capture settings into its block folder.
+/// Writes a take's capture settings into its block folder at the batch's end,
+/// keeping the renders its file already lists: a take can be rendered while
+/// the batch runs (#861). One step to the file's other writers and readers.
+pub fn write_keeping_renders(block_folder: &Path, meta: SessionMeta) -> std::io::Result<()> {
+    with_file_lock(|| {
+        let renders = read_unlocked(block_folder)
+            .map(|on_disk| on_disk.renders)
+            .unwrap_or_default();
+        write(block_folder, &SessionMeta { renders, ..meta })
+    })
+}
+
+/// Writes a take's capture settings into its block folder. The caller holds
+/// the file lock ([`with_file_lock`]).
 ///
 /// Best-effort by design: a capture that succeeded must not be reported as
 /// failed because a metadata file could not be written, so callers log the
@@ -221,7 +234,16 @@ pub fn note_plan(
 ///
 /// A take whose folder Studio removed (#1527) answers from the record kept in
 /// app data, so its history and capture rate outlive the folder.
+///
+/// Waits for a write in progress: a write empties the file first, and a
+/// render that starts at the batch's end reads it just as the end writes it.
+/// Never call it inside [`with_file_lock`].
 pub fn read_for_take(take_folder: &Path) -> Option<SessionMeta> {
+    with_file_lock(|| read_unlocked(take_folder))
+}
+
+/// [`read_for_take`] for a caller that holds the file lock.
+fn read_unlocked(take_folder: &Path) -> Option<SessionMeta> {
     read_on_disk(take_folder).or_else(|| super::take_record::read_for_take(take_folder))
 }
 
@@ -250,10 +272,12 @@ pub fn read_exact(dirs: &[&Path]) -> Result<Option<SessionMeta>, PathBuf> {
     Ok(found)
 }
 
-/// Holds off every history write while `f` runs, so what `f` reads is not
-/// overtaken by a render ending at the same moment.
-pub fn with_history_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = lock_or_recover(&HISTORY_WRITE);
+/// Holds off every other read and write of a take's file while `f` runs, so
+/// what `f` reads is whole and not overtaken by a render ending at the same
+/// moment. `f` must not call what takes the lock itself: [`read_for_take`]
+/// and all that reads through it, or a history write.
+pub fn with_file_lock<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = lock_or_recover(&TAKE_FILES);
     f()
 }
 
@@ -276,9 +300,9 @@ fn read_on_disk(take_folder: &Path) -> Option<SessionMeta> {
 
 // ── Render history (#438) ────────────────────────────────────────────────────
 
-/// Serialises history writes: a take's colour and HUD streams render as two
-/// jobs at once, and both update the same file.
-static HISTORY_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Serialises the reads and writes of the takes' files: a take's colour and
+/// HUD streams render as two jobs at once, and both update the same file.
+static TAKE_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Where a take's history is saved.
 enum HistoryTarget {
@@ -333,7 +357,7 @@ fn update_history(
 
 /// Applies `change` to a take's record, new when it has none, and saves it.
 fn update_file(take_folder: &Path, change: impl FnOnce(&mut SessionMeta)) -> std::io::Result<()> {
-    let _guard = lock_or_recover(&HISTORY_WRITE);
+    let _guard = lock_or_recover(&TAKE_FILES);
     let Some((target, mut meta)) = history_file(take_folder) else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -625,6 +649,40 @@ mod tests {
         assert_eq!(meta.plan, Some(plan));
         assert_eq!(meta.renders.len(), 1);
         assert_eq!(recorded_fps(&take), None);
+    }
+
+    /// A render that starts while the batch's end writes the file reads it
+    /// whole, not the half that is there.
+    #[test]
+    fn a_read_waits_for_a_write_in_progress() {
+        let (_root, block, take) =
+            block_with_take("read_waits", "session_w", "dodstudio_chain_01_b0");
+        let whole = SessionMeta::new("session_w".to_string(), 120);
+        let json = serde_json::to_vec(&whole).unwrap();
+        let (writing, half_written) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                with_file_lock(|| {
+                    std::fs::write(block.join(TAKE_FILE), &json[..json.len() / 2]).unwrap();
+                    writing.send(()).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    std::fs::write(block.join(TAKE_FILE), &json).unwrap();
+                });
+            });
+            half_written.recv().unwrap();
+            assert_eq!(render_fps(&take, 300), (120, true));
+        });
+    }
+
+    #[test]
+    fn the_batchs_end_keeps_the_renders_made_while_it_ran() {
+        let (_root, block, take) =
+            block_with_take("keeps_renders", "session_k", "dodstudio_chain_01_b0");
+        record_render_start(&take, &attempt_at(5, "all")).expect("start");
+        write_keeping_renders(&block, SessionMeta::new("session_k".to_string(), 120)).unwrap();
+        let meta = read_for_take(&take).expect("a record");
+        assert_eq!(meta.renders.len(), 1);
+        assert_eq!(meta.capture_fps, 120);
     }
 
     /// A `note_plan` that comes after the batch's end (its last clip) changes

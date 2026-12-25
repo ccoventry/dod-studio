@@ -74,6 +74,11 @@ pub fn kill_times_kept_for_obs(kept: usize, videos: usize) -> String {
     format!("[kill-times] this OBS batch left {videos}, {kept} with kill times kept")
 }
 
+/// One of an OBS batch's videos has no kill times, and why.
+pub fn no_kill_times_for_obs(video: impl Display, why: NoKillTimes) -> String {
+    format!("[kill-times] none for {video}: {}", no_kill_times(why))
+}
+
 /// A patched OBS batch: OBS's start isn't exact enough to place its kills.
 pub fn kill_times_dropped_for_patched_obs(clips: usize) -> String {
     let clips = match clips {

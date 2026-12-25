@@ -17,7 +17,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::clip_id::{fingerprint, mov_tags};
-use super::kill_times;
+use super::kill_times::{self, NoKillTimes};
 use super::take_meta::RenderAttempt;
 use crate::hlcr::config::RenderCodec;
 use crate::patch::CaptureMode;
@@ -56,8 +56,9 @@ fn keep_for_render_in(
 /// (`CaptureMode::to_str_id`) just captured into the block folders `blocks`,
 /// when OBS recorded them: such a file can go straight onto a timeline from
 /// its take folder, with no render to carry them. Does nothing for the other
-/// modes, whose takes are always rendered first. A list that can't be written
-/// is logged: the capture stands.
+/// modes, whose takes are always rendered first. The log says how many got
+/// them, and why one didn't. A list that can't be written is logged: the
+/// capture stands.
 pub fn keep_for_batch<'a>(blocks: impl Iterator<Item = &'a Path>, capture_mode: &str) {
     if capture_mode != CaptureMode::Obs.to_str_id() {
         return;
@@ -65,8 +66,21 @@ pub fn keep_for_batch<'a>(blocks: impl Iterator<Item = &'a Path>, capture_mode: 
     let list = list_dir();
     // A take already rendered and removed has no video to list.
     let listed: Vec<bool> = blocks
-        .filter(|block| obs_video(block).is_some())
-        .map(|block| log_failure(block, keep_for_obs_take_in(&list, block)).unwrap_or(false))
+        .filter_map(|block| Some((block, obs_video(block)?)))
+        .map(|(block, video)| {
+            match log_failure(&video, keep_for_obs_take_in(&list, block, &video)) {
+                Some(Ok(())) => true,
+                // A patched batch said so for all its clips when it started.
+                Some(Err(NoKillTimes::NotSaved)) | None => false,
+                Some(Err(why)) => {
+                    crate::log_markdown(&crate::messages::render::no_kill_times_for_obs(
+                        video.display(),
+                        why,
+                    ));
+                    false
+                }
+            }
+        })
         .collect();
     if !listed.is_empty() {
         crate::log_markdown(&crate::messages::render::kill_times_kept_for_obs(
@@ -86,18 +100,18 @@ fn log_failure<T>(video: &Path, kept: io::Result<T>) -> Option<T> {
     .ok()
 }
 
-/// Keeps the kill times of the OBS video under `block` in the folder `list`.
-/// A Skip copy of it is found by the same file (the same bytes, the same
-/// hash). Does nothing, and says so, for a take with no video or none to give.
-fn keep_for_obs_take_in(list: &Path, block: &Path) -> io::Result<bool> {
-    let Ok(text) = kill_times::for_take(block, None) else {
-        return Ok(false);
-    };
-    let Some(video) = obs_video(block) else {
-        return Ok(false);
-    };
-    save(list, &fingerprint::content_hash(&video)?, &text)?;
-    Ok(true)
+/// Keeps the kill times of `video`, the OBS video under `block`, in the folder
+/// `list`, or says why it gets none. A Skip copy of it is found by the same
+/// file (the same bytes, the same hash).
+fn keep_for_obs_take_in(
+    list: &Path,
+    block: &Path,
+    video: &Path,
+) -> io::Result<Result<(), NoKillTimes>> {
+    match kill_times::for_take(block, None) {
+        Ok(text) => save(list, &fingerprint::content_hash(video)?, &text).map(Ok),
+        Err(why) => Ok(Err(why)),
+    }
 }
 
 /// The video under `block`, where OBS mode folds each recording into
@@ -138,6 +152,7 @@ mod tests {
     use super::*;
     use crate::hlcr::take_meta::{self, RenderOutcome, SessionMeta};
     use crate::hlcr::take_plan::{PlannedKill, TakePlan};
+    use crate::obs::take_state::{self, ObsTakeState};
     use crate::test_support::Scratch;
 
     #[test]
@@ -210,7 +225,8 @@ mod tests {
             format!("{}.txt", fingerprint::content_hash(&video).unwrap()),
             "v1//3.000,hs,K98".to_string(),
         );
-        assert!(keep_for_obs_take_in(&list, &block).unwrap());
+        assert_eq!(obs_video(&block).as_ref(), Some(&video));
+        assert_eq!(keep_for_obs_take_in(&list, &block, &video).unwrap(), Ok(()));
         assert_eq!(only_list(&list), expected);
 
         let copy = dir.path().join("copy.mp4");
@@ -238,13 +254,26 @@ mod tests {
     }
 
     #[test]
-    fn a_take_with_no_kill_times_or_no_video_makes_no_list() {
+    fn a_take_with_no_kill_times_makes_no_list_and_says_why() {
         let dir = Scratch::new("kill_list_nothing");
         let (block, list) = (dir.path().join("block"), dir.path().join("list"));
-        std::fs::create_dir_all(&block).unwrap();
-        assert!(!keep_for_obs_take_in(&list, &block).unwrap());
-        std::fs::remove_file(obs_take(&block)).unwrap();
-        assert!(!keep_for_obs_take_in(&list, &block).unwrap());
+        let video = obs_take(&block);
+        let late = ObsTakeState {
+            started_late_ms: Some(300),
+            ..ObsTakeState::default()
+        };
+        take_state::save(&block, late);
+        assert_eq!(
+            keep_for_obs_take_in(&list, &block, &video).unwrap(),
+            Err(NoKillTimes::LeadOff)
+        );
+        std::fs::remove_file(block.join(take_meta::TAKE_FILE)).unwrap();
+        assert_eq!(
+            keep_for_obs_take_in(&list, &block, &video).unwrap(),
+            Err(NoKillTimes::NotSaved)
+        );
         assert!(!list.exists());
+        std::fs::remove_file(&video).unwrap();
+        assert_eq!(obs_video(&block), None);
     }
 }

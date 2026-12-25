@@ -45,10 +45,11 @@ pub struct ObsTakeState {
     /// OBS started recording this many ms after the clip's first frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_late_ms: Option<u64>,
-    /// How many ms OBS recorded ahead of the clip's first frame, kept only
-    /// when that is clearly not the second a clip is given ([`LEAD_IN`]). A
-    /// clip near its demo's start is planned with less, so what this means is
-    /// the plan's to say (`hlcr::kill_times`).
+    /// The most OBS can have recorded ahead of the clip's first frame, in ms
+    /// (`client::RecordStarted::earliest`), kept only when that is clearly
+    /// not the second a clip is given ([`LEAD_IN`]). A clip near its demo's
+    /// start is planned with less, so what this means is the plan's to say
+    /// (`hlcr::kill_times`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_ms: Option<u64>,
     /// The take was salvaged from what OBS left after its stop failed
@@ -87,7 +88,7 @@ pub(super) fn odd_lead_ms(obs_started: Instant, clip_started: Instant) -> Option
 
 /// The state kept for the take in `take_folder` (its block folder, or the
 /// `take0000` in it): `None` for a whole one with an ordinary lead-in, or a
-/// take OBS didn't record.
+/// take of another capture mode.
 pub fn read_for_take(take_folder: &Path) -> Option<ObsTakeState> {
     [Some(take_folder), take_folder.parent()]
         .into_iter()
