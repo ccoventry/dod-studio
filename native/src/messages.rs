@@ -27,6 +27,7 @@ pub mod downloads;
 pub mod engine_build;
 pub mod game_cfgs_line;
 pub mod game_folder;
+pub mod game_freeze;
 pub mod game_remote;
 pub mod game_requests;
 pub mod game_reuse;
