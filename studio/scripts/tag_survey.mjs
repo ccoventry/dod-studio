@@ -9,6 +9,9 @@
 //     every tag on a copy_scan_dump scan, and the kills behind the rare ones
 //   node studio/scripts/tag_survey.mjs tune <project.dodstudio> <pattern> <probe.jsonl>
 //     the marked kills beside every other kill, from highlight_probe
+//   node studio/scripts/tag_survey.mjs combine <project.dodstudio> <pattern> <probe.jsonl>
+//     whether several signs together tell a marked kill, each recording scored
+//     by a rule fitted without it, and the unmarked kills that look most alike
 //   node studio/scripts/tag_survey.mjs clips <clips.csv> <scan.json> [probe.jsonl]
 //     what the tags and the probe say of the kills listed as `demo,m:ss,what`,
 //     within 4 s of each time (a demo not in the scan is named)
@@ -178,6 +181,90 @@ function tuneCommand() {
   }
 }
 
+/** The recording a demo is of: a split piece counts with its original. */
+const recordingOf = (name) => String(name).toLowerCase().replace(/\.dem$/, '').replace(/_split\d+_.*$/, '').replace(/_test$/, '');
+
+const FEATURES = {
+  hidden: (k) => (k.sight === 'World' || k.sight === 'Object' ? 1 : 0),
+  'behind the map': (k) => (k.sight === 'World' ? 1 : 0),
+  'hidden all second': (k) => (k.seen && !k.seen.includes('C') ? 1 : 0),
+  'log metres': (k) => Math.log(1 + (k.distance ?? 15)),
+  'speed/100': (k) => (k.speed ?? 0) / 100,
+  'log aim off': (k) => Math.log(1 + (k.aim ?? 1.5)),
+  'log turn': (k) => Math.log(1 + (k.turn ?? 3)),
+  'shots before': (k) => Math.min(k.before ?? 0, 15) / 5,
+  automatic: (k) => (k.kind === 'automatic' ? 1 : 0),
+  'in the air': (k) => (k.ground ? 0 : 1),
+  'hidden x speed': (k) => (k.sight === 'Clear' ? 0 : (k.speed ?? 0) / 100),
+};
+
+/** Ridge logistic regression by gradient descent on standardised features;
+ *  the two groups weigh the same, however many kills each has. */
+function fit(rows) {
+  const n = rows[0].x.length;
+  const mean = Array.from({ length: n }, (_, j) => rows.reduce((a, r) => a + r.x[j], 0) / rows.length);
+  const spread = mean.map((m, j) => Math.sqrt(rows.reduce((a, r) => a + (r.x[j] - m) ** 2, 0) / rows.length) || 1);
+  const z = rows.map((r) => r.x.map((v, j) => (v - mean[j]) / spread[j]));
+  const positives = rows.filter((r) => r.y).length;
+  const weight = rows.map((r) => 0.5 / (r.y ? positives : rows.length - positives));
+  let w = Array(n).fill(0);
+  let b = 0;
+  for (let step = 0; step < 300; step += 1) {
+    const g = w.map((v) => v * 0.05);
+    let gb = 0;
+    z.forEach((x, i) => {
+      const e = weight[i] * (1 / (1 + Math.exp(-(b + x.reduce((a, v, j) => a + v * w[j], 0)))) - rows[i].y);
+      gb += e;
+      x.forEach((v, j) => { g[j] += e * v; });
+    });
+    w = w.map((v, j) => v - 1.5 * g[j]);
+    b -= 1.5 * gb;
+  }
+  return { w, score: (x) => b + x.reduce((a, v, j) => a + ((v - mean[j]) / spread[j]) * w[j], 0) };
+}
+
+function combineCommand() {
+  const { kills } = labelledKills();
+  const seen = new Set();
+  const all = kills.map((k) => ({ ...k, recording: recordingOf(k.demo) }))
+    // A demo and its split piece hold the same kill: keep a marked one first.
+    .sort((a, b) => (b.label === 'random') - (a.label === 'random'))
+    .filter((k) => { const id = `${k.recording} ${k.t.toFixed(1)} ${k.weapon}`; if (seen.has(id)) return false; seen.add(id); return true; })
+    // A marked highlight of several kills doesn't say which was the one.
+    .filter((k) => k.label !== 'random' || k.alone);
+  const rows = all.map((k) => ({ k, y: k.label === 'random' ? 1 : 0, x: Object.values(FEATURES).map((f) => f(k)) }));
+  const marked = rows.filter((r) => r.y).length;
+  const recordings = [...new Set(all.map((k) => k.recording))];
+  console.log(`${rows.length} kills in ${recordings.length} recordings, ${marked} marked and alone in their highlight`);
+
+  // Twelve groups of recordings, each scored by a fit on the other eleven.
+  const groupOf = new Map(recordings.sort().map((name, i) => [name, i % 12]));
+  for (let g = 0; g < 12; g += 1) {
+    const model = fit(rows.filter((r) => groupOf.get(r.k.recording) !== g));
+    rows.filter((r) => groupOf.get(r.k.recording) === g).forEach((r) => { r.score = model.score(r.x); });
+  }
+  const whole = fit(rows);
+  console.log(`weights: ${Object.keys(FEATURES).map((name, j) => `${name} ${whole.w[j].toFixed(2)}`).join(', ')}`);
+  const table = (name, sorted) => console.log(`${name}: ${[10, 20, 30, 50, 100, 200].map((n) => `top ${n} holds ${sorted.slice(0, n).filter((r) => r.y).length}`).join(', ')}`);
+  // On a tie the unmarked kill goes first, so ties never flatter a rule.
+  rows.sort((a, b) => a.y - b.y);
+  const byScore = [...rows].sort((a, b) => b.score - a.score);
+  table('all signs, on recordings it did not see', byScore);
+  const plain = (name, value) => table(name, [...rows].sort((a, b) => value(b.k) - value(a.k)));
+  plain('hidden, then farthest', (k) => FEATURES.hidden(k) * 1000 + (k.distance ?? 0));
+  plain('hidden, then fastest', (k) => FEATURES.hidden(k) * 1000 + (k.speed ?? 0));
+  let above = 0;
+  const others = rows.length - marked;
+  const area = byScore.reduce((a, r) => { if (r.y) return a + (others - above); above += 1; return a; }, 0) / (marked * others);
+  console.log(`a marked kill scores above another ${Math.round(area * 100)}% of the time (50% is guessing)`);
+
+  const show = (r) => `  ${r.k.demo} ${clock(r.k.t)} ${r.k.weapon}: ${r.k.sight ?? '?'}, ${r.k.speed} units/s, ${r.k.distance === null ? '?' : Math.round(r.k.distance)} m, off by ${r.k.aim === null ? '?' : Math.round(r.k.aim * 10) / 10}, ${r.k.label}`;
+  console.log('\nunmarked kills that look most like them, to judge by eye:');
+  byScore.filter((r) => !r.y).slice(0, 12).forEach((r) => console.log(show(r)));
+  console.log('\nmarked kills that look least like the rest of them:');
+  byScore.filter((r) => r.y).slice(-8).forEach((r) => console.log(show(r)));
+}
+
 function clipsCommand() {
   const scan = new Map(readJson(pattern).demos.map((d) => [d.name.toLowerCase().replace(/\.dem$/, ''), d]));
   const probes = new Map(second
@@ -209,9 +296,9 @@ function clipsCommand() {
   }
 }
 
-const commands = { clips: clipsCommand, demos: demosCommand, tags: tagsCommand, tune: tuneCommand };
+const commands = { clips: clipsCommand, combine: combineCommand, demos: demosCommand, tags: tagsCommand, tune: tuneCommand };
 if (!commands[command] || !input) {
-  console.error('usage: tag_survey.mjs demos <project> <pattern> <list.txt> | tags <scan.json> | tune <project> <pattern> <probe.jsonl> | clips <clips.csv> <scan.json> [probe.jsonl]');
+  console.error('usage: tag_survey.mjs demos <project> <pattern> <list.txt> | tags <scan.json> | tune <project> <pattern> <probe.jsonl> | combine <project> <pattern> <probe.jsonl> | clips <clips.csv> <scan.json> [probe.jsonl]');
   process.exit(1);
 }
 commands[command]();
