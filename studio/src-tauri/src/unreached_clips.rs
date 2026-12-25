@@ -172,6 +172,7 @@ mod tests {
                 no_video: false,
                 obs_salvaged: false,
                 obs_not_recorded: false,
+                freeze_secs: Vec::new(),
             })
             .collect()
     }

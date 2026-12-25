@@ -124,6 +124,15 @@ pub fn take_verify_clip_short(
     )
 }
 
+/// An OBS clip the game froze in and came back while it recorded (#2388):
+/// the take holds a still picture for `secs`.
+pub fn take_verify_recorded_across_freeze(take_key: &str, secs: f64) -> String {
+    format!(
+        "⚠️ [take-verify] {take_key} was recorded across a {:.0} s freeze: OBS went on recording, so the video holds a still picture for that time. Counted as captured; cut the still out before using it.",
+        secs.round()
+    )
+}
+
 /// What a short take's video length was measured against, for the lines
 /// below: its audio, or the plan for a take with no sound (#2300).
 fn short_take_lengths(short: &ShortTake) -> String {

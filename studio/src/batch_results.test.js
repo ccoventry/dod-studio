@@ -56,6 +56,21 @@ describe('resultsOf', () => {
     expect(rows.map((r) => r.status)).toEqual(['failed', 'short_plan', 'missing']);
   });
 
+  it('shows an OBS take recorded across a freeze as captured, with the freeze, ahead of a short warning (#2388)', () => {
+    const short = { short: { recorded_secs: 15, planned_secs: 16, kills_outside: 0 } };
+    const { rows, totals } = resultsOf({
+      blocks: [
+        block({ captured: true, renderable: true, freeze_secs: [] }),
+        block({ captured: true, renderable: true, freeze_secs: [40.2], clip_verdict: short }),
+        block({ captured: false, cut_short: true, freeze_secs: [] }),
+      ],
+    }, dispatch());
+    expect(rows.map((r) => r.status)).toEqual(['ok', 'frozen', 'cut_short']);
+    expect(rows.map((r) => r.freezeSecs)).toEqual([null, [40.2], null]);
+    expect(totals.captured).toBe(2);
+    expect(totals.renderable).toBe(2);
+  });
+
   it('shows a clip a cancelled batch never reached as not reached, not missing (#1434)', () => {
     const { rows } = resultsOf({
       ended_by: 'cancel',
@@ -160,6 +175,11 @@ describe('takes Studio deleted since the check (#2272)', () => {
     expect(rowAfterDelete({ status: 'short_plan', captured: true, usable: true }, true).status).toBe('short_plan');
   });
 
+  it("keeps a frozen clip's warning when its rendered take goes, and drops it when an unrendered one does (#2388)", () => {
+    expect(rowAfterDelete({ status: 'frozen', captured: true, usable: true }, true).status).toBe('frozen');
+    expect(rowAfterDelete({ status: 'frozen', captured: true, usable: true }, false).status).toBe('deleted');
+  });
+
   it('keeps the status of a row that held no captured take', () => {
     expect(rowAfterDelete({ status: 'cut_short', captured: false, usable: false }, false))
       .toMatchObject({ status: 'cut_short', deleted: true });
@@ -212,5 +232,17 @@ describe('takes Studio deleted since the check (#2272)', () => {
     const { results, changed } = withDeletedTakes(checked(), deletedTakeKeys([{ take_folder: 'D:/cap/s2/b0' }]));
     expect(changed).toBe(0);
     expect(results.totals.bytes).toBe(175);
+  });
+});
+
+describe('recordedAcrossFreeze (#2388)', () => {
+  const text = STRINGS.BATCH_RESULTS.recordedAcrossFreeze;
+
+  it("says one freeze's length in whole seconds", () => {
+    expect(text([40.4])).toBe('Captured, but recorded across a 40 s freeze: the video holds a still picture for that time');
+  });
+
+  it('counts several freezes and adds up their lengths', () => {
+    expect(text([25.4, 30.4])).toBe('Captured, but recorded across 2 freezes, 56 s in all: the video holds a still picture for that time');
   });
 });

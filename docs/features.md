@@ -238,7 +238,7 @@ While the game runs, the app reads its markers and turns them into status lines 
 - the game closes on its own ("closed manually or crashed");
 - in OBS mode, markers stop arriving for too long, or OBS disconnects.
 
-A game that draws no frame for 20 s gets a warning line and one toast (#2388); the batch keeps waiting.
+A game that draws no frame for 20 s gets a warning line and one toast (#2388); the batch keeps waiting. In OBS mode a clip recorded across such a freeze holds a still picture for as long as it lasted (OBS records the window on the wall clock): it stays Captured, and Last Batch says so with the freeze's length. HLAE's modes and AGR record a frame only when the game draws one, so their takes come out whole and get no mark.
 
 On failure or cancel the copied demos, junctions and scratch files are removed. Takes are never deleted.
 
