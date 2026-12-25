@@ -12,9 +12,9 @@
 //! folder name becomes `<user>`.
 //! Crash dumps are binary and masked instead ([`super::mask`]).
 //!
-//! Only path forms are replaced here; [`super::user_name`] takes the name out
-//! of file names. Player names and SteamIDs stay: they are public in every
-//! demo (#934's decisions). Folder paths stay too; only the name goes.
+//! Only path forms are replaced here; [`super::user_name`] takes out the rest
+//! of the user's own name. Other player names and SteamIDs stay: they are
+//! public in every demo (#934's decisions). Folder paths stay too; only the name goes.
 
 use super::identity::{ENCODED_SEPARATORS, Identity, USERS_FOLDER, flattened, percent_encoded};
 
@@ -653,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_outside_a_folder_path_is_left_for_the_file_names_pass() {
+    fn a_name_outside_a_folder_path_is_left_for_the_next_pass() {
         let line =
             r"[hooks] spray: built name_teamwork.png; clip wh_ply3_m1_h1_Name_r10_6k_10.0.avi";
         assert_eq!(scrub(line), line);

@@ -7,7 +7,7 @@ use super::identity::Identity;
 use super::mask::{mask_bytes, mask_text};
 use super::scrub::scrub_text;
 use super::secrets::hide_secret_values;
-use super::user_name::hide_in_names;
+use super::user_name::hide_user_name;
 
 /// Pieces a path to a profile is made of, whole driveless paths, and
 /// multi-byte characters of 2, 3 and 4 bytes to put around and between
@@ -109,14 +109,14 @@ fn random_text(rng: &mut Lcg) -> String {
 }
 
 #[test]
-fn the_scrub_and_the_file_names_pass_never_panic_on_multi_byte_text() {
+fn the_scrub_and_the_user_name_pass_never_panic_on_multi_byte_text() {
     let mut rng = Lcg(1621);
     let identities = identities();
     for _ in 0..20_000 {
         let text = random_text(&mut rng);
         for identity in &identities {
             scrub_text(&text, identity);
-            hide_in_names(&text, identity);
+            hide_user_name(&text, identity);
         }
     }
 }

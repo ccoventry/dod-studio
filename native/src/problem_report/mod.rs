@@ -8,7 +8,7 @@
 //! - [`identity`]: the profile folder and the other names that give the
 //!   Windows account away.
 //! - [`scrub`]: the Windows user name out of every attached text file.
-//! - [`user_name`]: that name out of file names in the logs.
+//! - [`user_name`]: that name wherever else a log holds it.
 //! - [`mask`]: the account, the PC and the Steam sign-in masked in a crash
 //!   dump, and the PC and the Steam sign-in in the text files too.
 //! - [`secrets`]: a password's value blanked in the logs.

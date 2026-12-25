@@ -133,7 +133,7 @@ const SENTENCE_AFTER_THE_COMMAND: &str = "can't ";
 
 /// The words that can stand between two paths: after a file's name and one of
 /// these, the next `\` belongs to another path (`a.dem and dod\maps\x.bsp`).
-pub(super) const LINKING_WORDS: [&str; 16] = [
+const LINKING_WORDS: [&str; 16] = [
     "and", "as", "at", "by", "for", "from", "in", "into", "is", "of", "on", "or", "over", "to",
     "was", "with",
 ];

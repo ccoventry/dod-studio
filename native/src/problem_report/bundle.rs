@@ -125,10 +125,12 @@ pub(super) fn prepared_report_text(text: &str, identity: &Identity) -> String {
     mask::mask_text(scrub::scrub_text(text, identity), identity)
 }
 
-/// The text of a log as it goes in: the user name taken out of paths and file
-/// names, a password's value blanked, the PC name and Steam sign-ins masked (#2156), and a
+/// The text of a log as it goes in: the user name taken out, a password's
+/// value blanked, the PC name and Steam sign-ins masked (#2156), and a
 /// first line saying how much of the start was left out, when any was. The
-/// folder paths are cut last: what comes before finds a name by its path.
+/// folder paths are cut after the passes that find a name by its path, and
+/// before the one that puts a `<user>` inside other names, where the cut
+/// would read its `<` as the end of the path.
 fn prepared_log(
     bytes: &[u8],
     left_out: u64,
@@ -137,10 +139,11 @@ fn prepared_log(
 ) -> Vec<u8> {
     let scrubbed = scrub::scrub_text(&String::from_utf8_lossy(bytes), identity);
     let masked = mask::mask_text(secrets::hide_secret_values(&scrubbed), identity);
-    let mut text = user_name::hide_in_names(&masked, identity);
-    if folder_paths == FolderPaths::Cut {
-        text = cut_paths::cut_folder_paths(&text);
-    }
+    let shortened = match folder_paths {
+        FolderPaths::Kept => masked,
+        FolderPaths::Cut => cut_paths::cut_folder_paths(&masked),
+    };
+    let text = user_name::hide_user_name(&shortened, identity);
     if left_out == 0 {
         return text.into_bytes();
     }
@@ -435,7 +438,8 @@ mod tests {
         let log = dir.path().join("hooks.log");
         std::fs::write(
             &log,
-            "spray: built Name_star.png: 64x64\nD:\\Pictures\\name\\my name.png and Name\n",
+            "spray: built Name_star.png: 64x64\nD:\\Pictures\\name\\my name.png and Name\n\
+             asked for `name_demos/anzio final/scrim.dem`\n",
         )
         .unwrap();
         let files = [report_file(log, ReportFileKind::HookLog, None)];
@@ -449,13 +453,15 @@ mod tests {
         write_report_zip(&bundle, &saved, &mut |_| {}).unwrap();
         assert_eq!(
             read(&saved, "logs/hooks.log"),
-            "spray: built <user>_star.png: 64x64\nD:\\Pictures\\<user>\\my <user>.png and Name\n"
+            "spray: built <user>_star.png: 64x64\nD:\\Pictures\\<user>\\my <user>.png and <user>\n\
+             asked for `<user>_demos/anzio final/scrim.dem`\n"
         );
         let sent = dir.path().join("sent.zip");
         write_sent_zip(&bundle, &sent, &mut |_| {}).unwrap();
         assert_eq!(
             read(&sent, "logs/hooks.log"),
-            "spray: built <user>_star.png: 64x64\nmy <user>.png and Name\n"
+            "spray: built <user>_star.png: 64x64\nmy <user>.png and <user>\n\
+             asked for `scrim.dem`\n"
         );
         // The user's own words go as they wrote them.
         assert_eq!(read(&sent, "report.txt"), "Name_star.png is missing");
