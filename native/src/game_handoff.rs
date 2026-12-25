@@ -116,6 +116,11 @@ enum Ready {
     Echo {
         token: String,
         seen: Option<Instant>,
+        /// Which marker sources have brought the echo yet: the console log
+        /// and the events pipe, each read in the game's own order
+        /// ([`GameHandoff::read_marker`]).
+        on_log: bool,
+        on_pipe: bool,
     },
 }
 
@@ -127,6 +132,14 @@ pub enum Handoff {
     JustSent(u32),
     Sent,
     Failed(String),
+}
+
+/// Whose a marker is, by [`GameHandoff::read_marker`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whose {
+    ThisBatch,
+    /// Left in the open game by an earlier batch (#725).
+    EarlierBatch,
 }
 
 pub struct GameHandoff {
@@ -164,7 +177,12 @@ impl GameHandoff {
         let token = echo_token();
         early.push(format!("echo [dod-studio] {RAN_EARLY_LINES} {token}"));
         Self {
-            ready: Ready::Echo { token, seen: None },
+            ready: Ready::Echo {
+                token,
+                seen: None,
+                on_log: false,
+                on_pipe: false,
+            },
             ..Self::with_early(early, lines)
         }
     }
@@ -178,7 +196,7 @@ impl GameHandoff {
         if !self.waits_on_echo() {
             return None;
         }
-        let Ready::Echo { token, seen } = &mut self.ready else {
+        let Ready::Echo { token, seen, .. } = &mut self.ready else {
             return None;
         };
         if echoed_token(label) != Some(token.as_str()) {
@@ -186,6 +204,42 @@ impl GameHandoff {
         }
         *seen = Some(Instant::now());
         self.answered.map(|(_, at)| at.elapsed())
+    }
+
+    /// Reads one marker in its source's order and says whose it is: an
+    /// earlier batch's, left in the open game (#725), when its source has
+    /// not yet brought this handoff's own echo; this batch's from the echo
+    /// on, which it notes for that source. A launched game's markers are all
+    /// its batch's: neither source holds anything older.
+    ///
+    /// The game runs pipe lines in order and each source brings its lines
+    /// in the game's order, so everything this batch's start makes the game
+    /// say comes after the echo, and anything before it was queued before
+    /// this batch's early lines ran. A game that froze during a Cancel sums
+    /// the cancelled clip up only after that batch's Studio has gone, and
+    /// the hook keeps that line for the next reader: taken as the next
+    /// batch's, it fails that batch's whole take of the same clip number.
+    /// Each source counts on its own: the log can bring the echo before the
+    /// pipe connects and replays its backlog, older lines first.
+    pub fn read_marker(&mut self, label: &str, via_pipe: bool) -> Whose {
+        let Ready::Echo {
+            token,
+            on_log,
+            on_pipe,
+            ..
+        } = &mut self.ready
+        else {
+            return Whose::ThisBatch;
+        };
+        let came = if via_pipe { on_pipe } else { on_log };
+        if echoed_token(label) == Some(token.as_str()) {
+            *came = true;
+        }
+        if *came {
+            Whose::ThisBatch
+        } else {
+            Whose::EarlierBatch
+        }
     }
 
     /// Whether the start waits on the game's echo, which the caller looks
@@ -411,6 +465,50 @@ mod tests {
         assert!(is_early_lines_echo("RAN_EARLY_LINES 1766500000000-3"));
         for label in ["DEMO_START 1 1 1", "BATCH_COMPLETE", "BREADCRUMB - Tick 5"] {
             assert!(!is_early_lines_echo(label), "{label}");
+        }
+    }
+
+    /// What an open game says before this handoff's echo is an earlier
+    /// batch's, on each source until that source brings the echo; the echo
+    /// itself and what follows it are this batch's (#725).
+    #[test]
+    fn an_open_games_lines_before_the_echo_are_an_earlier_batchs() {
+        let mut handoff = GameHandoff::after_echo(Vec::new(), vec!["b".into()]);
+        let own = handoff.echo_line_for_tests();
+        let own = own.strip_prefix("echo [dod-studio] ").unwrap().to_string();
+        let left = "CLIP_SUMMARY\tclip=2\tdemo=1/1\tdemo_clip=2/3\tframes=510\t\
+                    markers=AUDIO_SYNC,START_RECORD";
+        for via_pipe in [true, false] {
+            assert_eq!(handoff.read_marker(left, via_pipe), Whose::EarlierBatch);
+            assert_eq!(
+                handoff.read_marker(&format!("{RAN_EARLY_LINES} 1-0"), via_pipe),
+                Whose::EarlierBatch
+            );
+        }
+        // The log brings the echo first; the pipe's backlog is still old.
+        assert_eq!(handoff.read_marker(&own, false), Whose::ThisBatch);
+        assert_eq!(
+            handoff.read_marker("DEMO_START 1 1 3", false),
+            Whose::ThisBatch
+        );
+        assert_eq!(handoff.read_marker(left, true), Whose::EarlierBatch);
+        assert_eq!(handoff.read_marker(&own, true), Whose::ThisBatch);
+        let whole = "CLIP_SUMMARY\tclip=2\tdemo=1/1\tdemo_clip=2/3\tframes=1846\t\
+                     markers=AUDIO_SYNC,START_RECORD,STOP_RECORD";
+        for via_pipe in [true, false] {
+            assert_eq!(handoff.read_marker(whole, via_pipe), Whose::ThisBatch);
+        }
+    }
+
+    /// A launched game holds nothing of an earlier batch.
+    #[test]
+    fn a_launched_games_lines_are_all_its_batchs() {
+        let mut handoff = GameHandoff::with_early(Vec::new(), vec!["b".into()]);
+        for via_pipe in [true, false] {
+            assert_eq!(
+                handoff.read_marker("CLIP_SUMMARY\tclip=1", via_pipe),
+                Whose::ThisBatch
+            );
         }
     }
 

@@ -471,7 +471,14 @@ fn stop_markers(
     feed: &MarkerFeed,
     drop_poller: Option<crate::obs::DropPoller>,
 ) {
-    let late = markers::late_markers(&feed.marker_rx, markers::LATE_MARKERS);
+    let mut late = markers::late_markers(&feed.marker_rx, markers::LATE_MARKERS);
+    let read = late.len();
+    late.retain(|marker| watch.read_marker(marker) == crate::game_handoff::Whose::ThisBatch);
+    if late.len() < read {
+        crate::log_markdown(&crate::messages::earlier_batch_lines_left_out(
+            read - late.len(),
+        ));
+    }
     let mut session = watch.obs_session.take();
     send_late_markers(tx, session.as_mut(), &late);
     if watch.game_closed {

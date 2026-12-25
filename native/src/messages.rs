@@ -796,6 +796,16 @@ pub fn open_game_ran_early_lines(millis: u128) -> String {
     format!("[HLAE] The open game ran the batch's early lines in {millis} ms")
 }
 
+/// #725: lines the open game sent before it ran this batch's early lines,
+/// which an earlier batch left (a clip a frozen game summed up after a
+/// Cancel), so this batch did not take them for its own.
+pub fn earlier_batch_lines_left_out(count: usize) -> String {
+    let lines = if count == 1 { "line" } else { "lines" };
+    format!(
+        "[HLAE] Left out {count} {lines} the open game sent before it ran this batch's early lines: they are an earlier batch's"
+    )
+}
+
 /// #2121: the open game never said it ran the early lines, so the batch
 /// started once the wait for it ran out.
 pub fn open_game_never_echoed(waited: impl Display) -> String {

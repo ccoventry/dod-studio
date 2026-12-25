@@ -525,7 +525,12 @@ impl<'a> BatchWatch<'a> {
     /// too coarse to act on them — hence the shorter sleep chosen
     /// for OBS mode (`poll_interval`).
     fn drain_markers(&mut self) {
+        let mut left = 0usize;
         for marker in self.io.marker_rx.try_iter() {
+            if self.read_marker(&marker) == crate::game_handoff::Whose::EarlierBatch {
+                left += 1;
+                continue;
+            }
             // The open game's word that it ran the early lines (#2121) is
             // the handoff's, not the batch's. One a cancelled batch left
             // unread is nobody's: counted as this batch's first marker, it
@@ -552,6 +557,24 @@ impl<'a> BatchWatch<'a> {
                 let _ = self.io.tx.send(event);
             }
         }
+        if left > 0 {
+            log_markdown(&messages::earlier_batch_lines_left_out(left));
+        }
+    }
+
+    /// Whose `marker` is: one an earlier batch left in the game that is
+    /// already open (#725) came before its source brought this batch's
+    /// early-lines echo, and this batch leaves it out
+    /// ([`GameHandoff::read_marker`]).
+    pub(super) fn read_marker(
+        &mut self,
+        marker: &crate::obs::Marker,
+    ) -> crate::game_handoff::Whose {
+        self.handoff
+            .as_mut()
+            .map_or(crate::game_handoff::Whose::ThisBatch, |handoff| {
+                handoff.read_marker(&marker.label, marker.via_pipe)
+            })
     }
 
     /// OBS's start for the clip the game waits on has run (#1109): let it

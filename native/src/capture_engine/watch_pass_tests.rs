@@ -249,6 +249,56 @@ fn still_waits(watch: &BatchWatch) -> bool {
         .is_some_and(GameHandoff::waits_on_echo)
 }
 
+/// The marker the events pipe brings for `line`.
+fn piped(line: &str) -> crate::obs::Marker {
+    crate::obs::Marker {
+        via_pipe: true,
+        ..echoed(line)
+    }
+}
+
+/// #725: a game that froze during a Cancel sums up the cancelled clip only
+/// after that batch's Studio has gone, and the hook sends it to the next
+/// reader. The next batch leaves it out, with all else that came before its
+/// own echo, so its clip 2, recorded whole, isn't failed by the old one's
+/// summary; what comes after the echo is the batch's.
+#[test]
+fn an_earlier_batchs_clip_summary_is_not_this_batchs() {
+    let rig = Rig::new("watch_pass_earlier_batch");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = waiting_on_echo(&rig, &procs);
+    let own = watch
+        .handoff
+        .as_ref()
+        .map(GameHandoff::echo_line_for_tests)
+        .unwrap();
+    for line in [
+        "[dod-studio] CLIP_SUMMARY\tclip=2\tdemo=1/1\tdemo_clip=2/3\tstart=60.000\t\
+         frames=510\tmarkers=AUDIO_SYNC,START_RECORD",
+        "[dod-studio] STOP_RECORD - Tick 900",
+        own.as_str(),
+        "[dod-studio] DEMO_START 1 1 3",
+        "[dod-studio] CLIP_SUMMARY\tclip=2\tdemo=1/1\tdemo_clip=2/3\tstart=60.000\t\
+         stop=121.500\tframes=1846\tmarkers=AUDIO_SYNC,START_RECORD,STOP_RECORD",
+    ] {
+        rig.markers.send(piped(line)).unwrap();
+    }
+    assert!(watch.pass().is_continue());
+    assert!(matches!(
+        rig.events.try_recv(),
+        Ok(EngineEvent::DemoLoading(1, 1, 3))
+    ));
+    match rig.events.try_recv() {
+        Ok(EngineEvent::ClipReported(clip)) => {
+            assert_eq!(clip.frames, Some(1846));
+            assert!(clip.saw("STOP_RECORD"));
+        }
+        other => panic!("expected the batch's own clip 2, got {other:?}"),
+    }
+    assert!(rig.events.try_recv().is_err());
+}
+
 /// The open game's echo lets the start go and is no marker of the batch's: it
 /// leaves the marker clock alone, and the marker after it still counts
 /// (#2121).
