@@ -82,18 +82,21 @@ let currentEnsureDemoFiles = async () => true;
 // local_copies.js's offer: Launch Preview asks before it plays a demo from
 // Google Drive (#1993).
 let currentOfferLocalCopies = async () => true;
+// review_mode.js's: a review running in the game refuses a preview, and says so.
+let currentRefusePreview = () => false;
 // queue_same_highlights.js's lookups (#1584): the highlight another copy of
 // the recording holds in this one's place, and the answers on the other copy.
 let currentSame = NO_SAME_HIGHLIGHTS;
 
 // The first argument (every demo) names the highlights a take is shared with
 // (capture_history.js).
-export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getProjectTeams, getTakeIndex, ensureDemoFiles, offerLocalCopies, isReviewing = () => false, sameHighlights } = {}) {
+export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getProjectTeams, getTakeIndex, ensureDemoFiles, offerLocalCopies, refusePreview, sameHighlights } = {}) {
   currentOnSelectionChange = onSelectionChange || null;
   currentOnDirty = onDirty || null;
   if (getProjectTeams) currentGetProjectTeams = getProjectTeams;
   if (ensureDemoFiles) currentEnsureDemoFiles = ensureDemoFiles;
   if (offerLocalCopies) currentOfferLocalCopies = offerLocalCopies;
+  if (refusePreview) currentRefusePreview = refusePreview;
   if (sameHighlights) currentSame = sameHighlights;
   captureHistory = getTakeIndex
     ? createCaptureHistory({ getTakeIndex, getDemos: getAllDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer })
@@ -268,10 +271,7 @@ window.addEventListener("DOMContentLoaded", () => {
       if (!currentDemo || !currentDemo.streaks) return;
       // The game refuses a preview while a review runs (#880), after Studio
       // had said it was sent: nothing is asked, copied or sent.
-      if (isReviewing()) {
-        showToast(STRINGS.REVIEW.refusedToast('viewdemo'), 'warning', 8000);
-        return;
-      }
+      if (currentRefusePreview()) return;
       // A group previews one part: the one holding the first ticked
       // highlight, else the first (#1646); a preview plays one demo file.
       const parts = liveParts();

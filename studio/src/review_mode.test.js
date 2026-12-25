@@ -309,6 +309,23 @@ describe('isReviewing (#1963)', () => {
     expect(t.mode.isReviewOf('a.dem')).toBe(false);
   });
 
+  it('refuses Launch Preview with a Stop once the game has the review, until it ends', async () => {
+    const t = await start(async () => ({ ok: true, touched: false, dropped: new Set() }));
+    await vi.waitFor(() => expect(t.isSent()).toBe(true));
+    // The game has no review yet to refuse it with.
+    expect(t.mode.refusePreview()).toBe(false);
+    t.sent();
+    await t.done;
+    showToast.mockClear();
+    expect(t.mode.refusePreview()).toBe(true);
+    expect(showToast).toHaveBeenCalledTimes(1);
+    const [message, , , { action }] = showToast.mock.calls[0];
+    expect(message).toBe(STRINGS.REVIEW.refusedToast('viewdemo'));
+    expect(action.label).toBe(STRINGS.REVIEW.STOP);
+    t.onEvent({ payload: { kind: 'ended', reason: 'stopped' } });
+    expect(t.mode.refusePreview()).toBe(false);
+  });
+
   it('isReviewOf names the demos of a review the game asked for from its start (#1993)', async () => {
     const t = await start(() => new Promise(() => {}), { fromGame: true });
     expect(t.mode.isReviewOf('a.dem')).toBe(true);

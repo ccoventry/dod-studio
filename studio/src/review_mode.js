@@ -67,15 +67,17 @@ async function gameRunning() {
  *  - getGamePath(): the hl.exe path as set in Configuration now.
  *  - leaveOutMissingWads(paths, gamePath): missing_wads.js's, resolving to the paths
  *    whose map is missing a WAD file (#1592), said and logged there
- * Returns `{ startReview, isReviewing, isReviewOf }`: review_from_game.js starts the
+ * Returns `{ startReview, isReviewing, isReviewOf, refusePreview }`: review_from_game.js starts the
  * game's own requests with the first (#1142); the second says whether the
  * game may still send answers for highlights in the queue, or a review that
  * was clicked is on its way to it (#1963); the third whether one of those
- * names the demo file at a path, whose row then can't move to another (#1993).
+ * names the demo file at a path, whose row then can't move to another (#1993);
+ * the fourth whether a review running in the game refuses Launch Preview,
+ * which it then says, with Stop.
  */
 export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
   const btn = document.querySelector('#review-highlights-btn');
-  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false, isReviewOf: () => false };
+  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false, isReviewOf: () => false, refusePreview: () => false };
   let answers = 0;
   let running = false;
   // Reviews being started: their highlights are picked, but the game doesn't have them yet.
@@ -118,6 +120,10 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
   hltvSelect?.addEventListener('mousedown', fillHltvSelect);
   hltvSelect?.addEventListener('focus', fillHltvSelect);
 
+  const toastRefused = (command) => showToast(STRINGS.REVIEW.refusedToast(command), 'warning', 8000, {
+    action: { label: STRINGS.REVIEW.STOP, onClick: stopFromToast },
+  });
+
   listen('review_event', (event) => {
     const e = event.payload || {};
     if (e.kind === 'answer') {
@@ -147,9 +153,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
     } else if (e.kind === 'refused') {
       // Launch Preview or a seek sent during a review (#880): the game
       // refused it, so say why and offer the way out.
-      showToast(STRINGS.REVIEW.refusedToast(e.command), 'warning', 8000, {
-        action: { label: STRINGS.REVIEW.STOP, onClick: stopFromToast },
-      });
+      toastRefused(e.command);
     }
   }).catch((err) => console.error('[review] could not listen for answers:', err));
 
@@ -274,5 +278,9 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
   });
 
   const isReviewOf = (path) => (running && reviewedPaths.includes(path)) || [...onTheWay].some((r) => r.paths.includes(path));
-  return { startReview, isReviewing: () => running || starting > 0, isReviewOf };
+  const refusePreview = () => {
+    if (running) toastRefused('viewdemo');
+    return running;
+  };
+  return { startReview, isReviewing: () => running || starting > 0, isReviewOf, refusePreview };
 }

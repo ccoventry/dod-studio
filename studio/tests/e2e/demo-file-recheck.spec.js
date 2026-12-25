@@ -92,6 +92,24 @@ test.describe('a demo file that changes while Studio is open', () => {
     expect(await invoked(page, 'launch_demo_preview')).toBe(0);
   });
 
+  test('Launch Preview during a review asks and sends nothing', async ({ page }) => {
+    await gotoHarness(page);
+    await row(page, 'harrington.dem').click();
+    await page.evaluate(() => {
+      window.__reviewRuns = true;
+      window.__offers = 0;
+      window.__offer = async () => { window.__offers += 1; return true; };
+    });
+    await page.click('#btn-launch-preview');
+    await expect(page.locator('#btn-launch-preview')).toBeEnabled();
+    expect(await page.evaluate(() => window.__offers)).toBe(0);
+    expect(await invoked(page, 'check_engine_processes')).toBe(0);
+    // Over: the same press goes on.
+    await page.evaluate(() => { window.__reviewRuns = false; });
+    await page.click('#btn-launch-preview');
+    await expect.poll(() => page.evaluate(() => window.__offers)).toBe(1);
+  });
+
   test('Launch Preview asks about a Google Drive demo first, and previews the copy it got (#1993)', async ({ page }) => {
     await gotoHarness(page);
     await page.evaluate(() => { window.__mockInvokeHandlers.steam_state = () => 'ready'; });
