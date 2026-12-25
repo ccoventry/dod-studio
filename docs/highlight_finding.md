@@ -124,16 +124,22 @@ this leaves open:
   see-through and plain-view answers. None lies 9 to 11, 16 to 19 or 33 to 47 units in, and they were drawn by
   distance, so 16 of 17 is not a rate for all 102. On the first 32, where the faults were found, 6 of its 7
   walls are now right and no kill judged see-through or open is one.
-- **The wall that looked like a corner** is 49 units from an edge by the map and about 8 in the picture. On a
-  made-up map the script says the same when more wall stands right behind a corner. Not yet looked at on the
-  real map.
+- **The wall that looked like a corner** is a wall on the map: the corner in the picture is about 8 units away,
+  but 7 units behind it the same block goes on, to 49 units. The table keeps the blind verdict. The sure
+  corner among the first 32 that the script calls a wall is one too: the opening ends 20 units above the hole.
 - **12 to 15 units is a toss-up**: of the 7 kills there in both sets, 3 were judged a wall and 4 a corner. The
   judge drew the line at about 12, and 2 of the 3 are one player's shots through the same board. Only 11 of
   the 865 fall there.
 - **Known kills.** The noted kills through a door are all 8 units or more from its edge and the noted corners
   all 4 or less. 6 of the 36 other noted ones end 2 to 11 units from an edge, so they read as corners. Of the
   26 kills of #449, none of the 6 real ones the rule marks is a wall by the script, and one judged not to be
-  is, 64 units from the edge: a window that new pictures show open. Not explained yet.
+  is, 64 units from the edge. That bullet hit the sill about 1 unit below an open window, whose wooden
+  shutters had been shot out: the map still has them, so the script counted them as wall.
+- **Shot-out things.** The script now leaves out what broke at least 0.25 s before the kill. In the benchmark
+  demo a breakable leaves the snapshot in the packet that carries the server's break message
+  (`TE_BREAKMODEL`, with its place and size). A player's demo also lacks what is out of view, so there only
+  that message counts; in an HLTV demo a missing entity does too. This has not run on real maps yet, and the
+  numbers above are from before it.
 
 ## Alternatives checked
 
