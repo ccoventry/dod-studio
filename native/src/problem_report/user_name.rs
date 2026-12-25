@@ -10,19 +10,21 @@
 //!
 //! What stays:
 //! - a name that is everyone's ([`NAMES_NO_ONE`]);
-//! - outside a file's name, one that the logs use as a word of their own
-//!   ([`is_ordinary`]);
+//! - one that the logs use as a word of their own ([`is_ordinary`]), but for
+//!   where it is a file's or a folder's: in a word with a file's ending, next
+//!   to a path's separator, or before a copy's ` (2)`;
 //! - a name with letters run on to it (`janet`), but for a file's name, where
 //!   it goes from the start or the end (`janespray.png`);
-//! - a map's (`dod_charlie`).
+//! - a map's (`dod_charlie`), a setting's or a weapon's (`cl_bob`,
+//!   `weapon_colt`), and the logs' own phrases ([`OWN_PHRASES`]).
 
 use super::cut_paths::FILE_EXTENSIONS;
-use super::identity::{ENCODED_SEPARATORS, Identity, flattened, percent_encoded};
-use super::scrub::{OTHER_USER_PLACEHOLDER, match_word};
+use super::identity::{Identity, flattened, percent_encoded};
+use super::scrub::{OTHER_USER_PLACEHOLDER, ends_with_encoded_separator, match_word};
 
 /// User names that say nothing about who it is, and that the logs use as
 /// words of their own: hiding one would only garble the log.
-const NAMES_NO_ONE: [&str; 31] = [
+const NAMES_NO_ONE: [&str; 34] = [
     "admin",
     "administrator",
     "capture",
@@ -41,6 +43,7 @@ const NAMES_NO_ONE: [&str; 31] = [
     "hlae",
     "home",
     "laptop",
+    "local",
     "main",
     "movie",
     "network",
@@ -51,19 +54,44 @@ const NAMES_NO_ONE: [&str; 31] = [
     "public",
     "steam",
     "studio",
+    "system",
     "test",
     "user",
+    "video",
     "windows",
 ];
 
 /// Names that the logs' sentences, dates and settings hold as words
 /// (`Studio will open a.dem`, `fps_max 100`): replacing those would say what
 /// the name is.
-const WORDS_OF_THE_LOGS: [&str; 9] = [
-    "chase", "grant", "jan", "mark", "max", "may", "miles", "rate", "will",
+const WORDS_OF_THE_LOGS: [&str; 11] = [
+    "can", "chase", "grant", "jan", "mark", "max", "may", "miles", "min", "rate", "will",
 ];
 
-/// The shortest name hidden outside a file's name.
+/// What stands right before and after a name in the logs' own phrases, where
+/// it is no user's (`x-ray`, `the death cam`, `joe_dirt/bowl.wav`).
+const OWN_PHRASES: [(&str, &str, &str); 4] = [
+    ("bob", "live ", ""),
+    ("cam", "death ", ""),
+    ("joe", "", "_dirt"),
+    ("ray", "x-", ""),
+];
+
+/// What the game's settings and weapons and the hook's commands start with:
+/// a name later in such a word is part of it (`cl_bob`, `weapon_colt`).
+const GAME_PREFIXES: [&str; 10] = [
+    "ammo_", "cl_", "ds_", "fps_", "gl_", "hud_", "mirv_", "mp_", "sv_", "weapon_",
+];
+
+/// The kinds of file the game keeps under a map's name.
+const MAP_FILES: [&str; 7] = ["bmp", "bsp", "cfg", "res", "tga", "txt", "wad"];
+
+/// Stands for the user name until every pass has run. The cut of the folder
+/// paths would read the `<` of [`OTHER_USER_PLACEHOLDER`] as the end of a
+/// path, so this is a word like any other.
+const STAND_IN: &str = "DodStudioHidUserName";
+
+/// The shortest name hidden wherever it stands.
 const MIN_LEN_ANYWHERE: usize = 3;
 
 /// The shortest name hidden where letters run on after or before it
@@ -85,8 +113,18 @@ struct Spelling {
 }
 
 /// `text` with the user name in it replaced by [`OTHER_USER_PLACEHOLDER`]
-/// (see the module's comment).
-pub fn hide_user_name(text: &str, identity: &Identity) -> String {
+/// (see the module's comment). `cut` shortens the folder paths in between:
+/// a folder is known by the separators around it, which the cut removes.
+pub fn hide_user_name(
+    text: &str,
+    identity: &Identity,
+    cut: impl FnOnce(String) -> String,
+) -> String {
+    cut(mark_user_name(text, identity)).replace(STAND_IN, OTHER_USER_PLACEHOLDER)
+}
+
+/// `text` with the user name in it replaced by [`STAND_IN`].
+fn mark_user_name(text: &str, identity: &Identity) -> String {
     let spellings = spellings(identity);
     if spellings.is_empty() {
         return text.to_string();
@@ -101,7 +139,7 @@ pub fn hide_user_name(text: &str, identity: &Identity) -> String {
         });
         if let Some(len) = found {
             out.push_str(&text[copied_to..at]);
-            out.push_str(OTHER_USER_PLACEHOLDER);
+            out.push_str(STAND_IN);
             at += len;
             copied_to = at;
             continue;
@@ -175,13 +213,68 @@ fn is_the_user_name(text: &str, start: usize, end: usize, spelling: &Spelling) -
     if !(starts && ends) {
         return extension.is_some() && !spelling.is_ordinary && spelling.len >= MIN_RUN_ON_LEN;
     }
-    if names_a_map(before) && extension.is_none_or(|e| e.eq_ignore_ascii_case("bsp")) {
+    if is_the_logs_own(before, name, after, extension) {
         return false;
     }
     !spelling.is_ordinary
         || extension.is_some()
-        || before.ends_with('\\')
-        || after.starts_with('\\')
+        || is_a_folder(before, after)
+        || names_a_copy(after)
+}
+
+/// Whether the name is part of a map's, a setting's or a weapon's name, or of
+/// one of the logs' own phrases or words (`won't`). `extension` is the one
+/// its word ends with.
+fn is_the_logs_own(before: &str, name: &str, after: &str, extension: Option<&str>) -> bool {
+    let is_one_of = |list: &[&str], text: &str| list.iter().any(|e| e.eq_ignore_ascii_case(text));
+    if names_a_map(before) && extension.is_none_or(|e| is_one_of(&MAP_FILES, e)) {
+        return true;
+    }
+    if extension.is_none() && starts_like_the_games(word_start(before)) {
+        return true;
+    }
+    let is_a_negation = after
+        .strip_prefix("'t")
+        .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric));
+    is_a_negation
+        || OWN_PHRASES.iter().any(|(own, start, end)| {
+            own.eq_ignore_ascii_case(name) && before.ends_with(start) && after.starts_with(end)
+        })
+}
+
+/// Whether a word that starts with `start` is one of the game's
+/// ([`GAME_PREFIXES`]).
+fn starts_like_the_games(start: &str) -> bool {
+    GAME_PREFIXES.iter().any(|prefix| {
+        start
+            .get(..prefix.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+    })
+}
+
+/// Whether the name is a folder's, or starts or ends it: next to a `\\` or an
+/// encoded separator, between two `/`, before a `/` in a file's path, or after
+/// one in a path from a drive (`40 MB/s` has a `/` too).
+fn is_a_folder(before: &str, after: &str) -> bool {
+    if before.ends_with('\\') || after.starts_with('\\') {
+        return true;
+    }
+    if ends_with_encoded_separator(before) {
+        return true;
+    }
+    let follows = before.ends_with('/');
+    let leads = after.starts_with('/');
+    (follows && (leads || word_start(before).contains(":/")))
+        || (leads && file_extension(path_end(after)).is_some())
+}
+
+/// Whether what follows the name is how Windows names a copy (`jane (2).png`,
+/// `jane - Copy.png`).
+fn names_a_copy(after: &str) -> bool {
+    let is_numbered = after
+        .strip_prefix(" (")
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+    is_numbered || after.starts_with(" - Copy")
 }
 
 /// Whether `before` ends with a map's prefix that starts its word.
@@ -205,13 +298,8 @@ fn starts_a_part(before: &str, name: &str) -> bool {
     if last.is_numeric() && name.starts_with(char::is_numeric) {
         return false;
     }
-    let after_encoded = before
-        .len()
-        .checked_sub(3)
-        .and_then(|at| before.get(at..))
-        .is_some_and(|t| ENCODED_SEPARATORS.iter().any(|e| t.eq_ignore_ascii_case(e)));
     !last.is_alphabetic()
-        || after_encoded
+        || ends_with_encoded_separator(before)
         || (last.is_lowercase() && name.starts_with(char::is_uppercase))
 }
 
@@ -227,17 +315,47 @@ fn ends_a_part(name: &str, after: &str) -> bool {
     })
 }
 
-/// The rest of the word `after` goes on with, up to a blank or anything that
-/// stands around a name in a log more often than in it.
+/// Whether `c` can be inside a word of a file's name. A bracket or a comma
+/// can too, but in a log it stands around the name more often.
+fn is_in_a_word(c: char) -> bool {
+    c.is_alphanumeric() || "_-.~%+$#&!@".contains(c)
+}
+
+fn is_in_a_path(c: char) -> bool {
+    is_in_a_word(c) || matches!(c, '/' | '\\' | ':')
+}
+
+/// The rest of the word that `after` goes on with.
 fn word_end(after: &str) -> &str {
-    let is_in_a_word = |c: char| c.is_alphanumeric() || "_-.~%+$#&!@".contains(c);
-    let len: usize = after
+    lead_of(after, is_in_a_word)
+}
+
+/// The rest of the path without blanks that `after` goes on with.
+fn path_end(after: &str) -> &str {
+    lead_of(after, is_in_a_path)
+}
+
+/// The characters `text` starts with that `belongs` takes.
+fn lead_of(text: &str, belongs: fn(char) -> bool) -> &str {
+    let len: usize = text
         .chars()
         .take(MAX_WORD_LEN)
-        .take_while(|&c| is_in_a_word(c))
+        .take_while(|&c| belongs(c))
         .map(char::len_utf8)
         .sum();
-    &after[..len]
+    &text[..len]
+}
+
+/// The start of the word or the path without blanks that `before` ends in.
+fn word_start(before: &str) -> &str {
+    let len: usize = before
+        .chars()
+        .rev()
+        .take(MAX_WORD_LEN)
+        .take_while(|&c| is_in_a_path(c))
+        .map(char::len_utf8)
+        .sum();
+    &before[before.len() - len..]
 }
 
 /// The known kind of file the rest of a word ends with (`png` in
@@ -252,6 +370,7 @@ fn file_extension(rest_of_word: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::cut_paths::cut_folder_paths;
     use super::*;
 
     fn hide(text: &str) -> String {
@@ -259,7 +378,11 @@ mod tests {
     }
 
     fn hide_for(name: &str, text: &str) -> String {
-        hide_user_name(text, &Identity::from_profile(&format!(r"D:\Users\{name}")))
+        hide_user_name(
+            text,
+            &Identity::from_profile(&format!(r"D:\Users\{name}")),
+            |text| text,
+        )
     }
 
     #[test]
@@ -366,13 +489,61 @@ mod tests {
     }
 
     #[test]
+    fn a_word_of_the_logs_goes_from_a_folder_before_the_cut_takes_its_separators() {
+        for (text, kept, sent) in [
+            (
+                r"Folder `D:\Videos\max` is not a folder",
+                r"Folder `D:\Videos\<user>` is not a folder",
+                "Folder `<user>` is not a folder",
+            ),
+            (
+                r"Take folder `D:\Videos\max clips` saved",
+                r"Take folder `D:\Videos\<user> clips` saved",
+                "Take folder `<user> clips` saved",
+            ),
+            (
+                "Saved D:/max/a.mp4, demos/max/a.dem, max/a.dem to D:/max",
+                "Saved D:/<user>/a.mp4, demos/<user>/a.dem, <user>/a.dem to D:/<user>",
+                "Saved a.mp4, a.dem, a.dem to <user>",
+            ),
+            (
+                "built max (2).png, max - Copy.png, x%5Cmax%5Cy",
+                "built <user> (2).png, <user> - Copy.png, x%5C<user>%5Cy",
+                "built <user> (2).png, <user> - Copy.png, x%5C<user>%5Cy",
+            ),
+        ] {
+            assert_eq!(hide_for("max", text), kept, "{text}");
+            let identity = Identity::from_profile(r"D:\Users\max");
+            let cut = |text: String| cut_folder_paths(&text);
+            assert_eq!(hide_user_name(text, &identity, cut), sent, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_logs_own_phrases_and_the_games_names_stay() {
+        for (name, text) in [
+            ("Don", "the clips don't all fit"),
+            ("Won", "these demos won't play"),
+            ("Bob", "cl_bob 0, ds_view_follow_cl_bob 1, live bob 7"),
+            ("Ray", "x-ray: slot 7 not installed"),
+            ("Cam", "player 7's death cam is over"),
+            ("Joe", "joe_dirt/bowl.wav"),
+            ("Colt", "weapon_colt, ammo_colt"),
+            ("Min", "no progress for 7 min"),
+        ] {
+            assert_eq!(hide_for(name, text), text);
+        }
+        assert_eq!(hide_for("Don", "don killed Don"), "<user> killed <user>");
+    }
+
+    #[test]
     fn a_map_keeps_its_name() {
         assert_eq!(
             hide_for(
                 "Charlie",
-                "dod_charlie, dod/maps/dod_charlie.bsp, dod_charlie.png"
+                "dod_charlie, dod/maps/dod_charlie.bsp, dod_charlie.cfg, dod_charlie.dem"
             ),
-            "dod_charlie, dod/maps/dod_charlie.bsp, dod_<user>.png"
+            "dod_charlie, dod/maps/dod_charlie.bsp, dod_charlie.cfg, dod_<user>.dem"
         );
     }
 
@@ -392,7 +563,7 @@ mod tests {
             ("JANESO~1.PNG", "<user>.PNG"),
             ("x_jsomeone.dem", "x_<user>.dem"),
         ] {
-            assert_eq!(hide_user_name(text, &identity), want, "{text}");
+            assert_eq!(hide_user_name(text, &identity, |text| text), want, "{text}");
         }
     }
 

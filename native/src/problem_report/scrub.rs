@@ -129,7 +129,7 @@ enum FolderLead {
 }
 
 /// Whether `before` ends with `%5C` or `%2F`.
-fn ends_with_encoded_separator(before: &str) -> bool {
+pub(super) fn ends_with_encoded_separator(before: &str) -> bool {
     let tail = before
         .len()
         .checked_sub(3)

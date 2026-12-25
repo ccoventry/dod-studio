@@ -128,9 +128,7 @@ pub(super) fn prepared_report_text(text: &str, identity: &Identity) -> String {
 /// The text of a log as it goes in: the user name taken out, a password's
 /// value blanked, the PC name and Steam sign-ins masked (#2156), and a
 /// first line saying how much of the start was left out, when any was. The
-/// folder paths are cut after the passes that find a name by its path, and
-/// before the one that puts a `<user>` inside other names, where the cut
-/// would read its `<` as the end of the path.
+/// folder paths are cut last: what comes before finds a name by its path.
 fn prepared_log(
     bytes: &[u8],
     left_out: u64,
@@ -139,11 +137,10 @@ fn prepared_log(
 ) -> Vec<u8> {
     let scrubbed = scrub::scrub_text(&String::from_utf8_lossy(bytes), identity);
     let masked = mask::mask_text(secrets::hide_secret_values(&scrubbed), identity);
-    let shortened = match folder_paths {
-        FolderPaths::Kept => masked,
-        FolderPaths::Cut => cut_paths::cut_folder_paths(&masked),
-    };
-    let text = user_name::hide_user_name(&shortened, identity);
+    let text = user_name::hide_user_name(&masked, identity, |marked| match folder_paths {
+        FolderPaths::Kept => marked,
+        FolderPaths::Cut => cut_paths::cut_folder_paths(&marked),
+    });
     if left_out == 0 {
         return text.into_bytes();
     }

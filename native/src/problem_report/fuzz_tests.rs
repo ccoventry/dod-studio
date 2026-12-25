@@ -116,7 +116,7 @@ fn the_scrub_and_the_user_name_pass_never_panic_on_multi_byte_text() {
         let text = random_text(&mut rng);
         for identity in &identities {
             scrub_text(&text, identity);
-            hide_user_name(&text, identity);
+            hide_user_name(&text, identity, |text| cut_folder_paths(&text));
         }
     }
 }
