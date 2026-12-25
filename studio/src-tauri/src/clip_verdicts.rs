@@ -3,6 +3,8 @@
 //! `check_takes`) first asks the disk; this then adds what only the batch's
 //! own reports know:
 //!
+//! - The batch ended while a clip recorded (#1081, `mark_cut_short`, which
+//!   `check_takes` runs first): that clip is cut short, with what ended it.
 //! - OBS started recording a clip after its first frame (#1109): the take is
 //!   missing its opening, so it isn't captured.
 //! - A clip's OBS recording did not start (#2271): the clip played on
@@ -25,10 +27,10 @@ use std::path::Path;
 
 use native::capture_engine::ClipSummary;
 use native::capture_engine::GameFreeze;
-use native::capture_engine::clip_verdict::{self, ClipVerdict};
+use native::capture_engine::clip_verdict::{self, ClipVerdict, demo_ordinals, recording_order};
 use native::log_markdown;
 
-use crate::capture_manager::{CaptureManifest, Records, VerifiedBlock, recording_block};
+use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock};
 
 /// What the batch's listener heard about its clips while it ran.
 #[derive(Debug, Default)]
@@ -49,7 +51,7 @@ pub(crate) struct ClipEvidence {
 
 /// A freeze the game came back from while a clip recorded (#2388): the
 /// markers' count when frames came back, which finds the clip
-/// (`capture_manager::recording_block`), and how long the game drew none.
+/// ([`recording_block`]), and how long the game drew none.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ClipFreeze {
     pub records: Records,
@@ -253,6 +255,65 @@ fn mark_skipped_demos(
             ));
         }
     }
+}
+
+/// The position in `manifest.blocks` of the clip `records` says is
+/// recording, if one is (more starts than stops). It is the block of the
+/// demo playing whose `record_start_tick` is the tick the last
+/// `START_RECORD` named. Without a demo, the first block from position
+/// `stopped` in recording order with that tick: a demo the hook's batch
+/// skipped sends no markers, so the recording clip can sit further on than
+/// the count says (#861's `resolve_block` does the same). With no tick, or
+/// none matching, the block at `stopped`. Without markers both counts are 0
+/// and there is none. The clip the batch's end cut short (#1081), and the
+/// one a freeze held still (#2388, `clip_verdicts`).
+pub(crate) fn recording_block(manifest: &CaptureManifest, records: Records) -> Option<usize> {
+    if !records.recording() {
+        return None;
+    }
+    let order = recording_order(&manifest.blocks);
+    let demo = demo_ordinals(&manifest.blocks);
+    let by_tick = records.last_start_tick().and_then(|tick| {
+        let starts_at = |i: usize| i64::from(manifest.blocks[i].record_start_tick) == tick;
+        match records.last_start_demo() {
+            Some(d) => order.iter().find(|&&i| demo[i] == d && starts_at(i)),
+            None => order
+                .iter()
+                .skip(records.stopped())
+                .find(|&&i| starts_at(i)),
+        }
+    });
+    by_tick.or_else(|| order.get(records.stopped())).copied()
+}
+
+/// Marks the clip the batch's end cut short (#1081), with what ended it:
+/// the one still recording ([`recording_block`]).
+pub(crate) fn mark_cut_short(
+    manifest: &CaptureManifest,
+    verified: &mut [VerifiedBlock],
+    records: Records,
+    cut_by: CutBy,
+) {
+    let Some(block) = recording_block(manifest, records).and_then(|i| verified.get_mut(i)) else {
+        return;
+    };
+    // A cut clip's take is short too: the batch's end is the reason it gives,
+    // also for a take with no video yet (#2082) or one salvaged after OBS's
+    // stop failed (#2066): the end is why.
+    block.cut_short = block.captured || block.cut_short || block.no_video || block.obs_salvaged;
+    block.no_video = false;
+    block.obs_salvaged = false;
+    if block.cut_short {
+        block.cut_by = Some(cut_by);
+        // The session's last stop succeeded, so the take's own state reads
+        // whole: the Render tab and take cleanup only see the disk (#2115).
+        if manifest.capture_mode == native::patch::CaptureMode::Obs.to_str_id() {
+            native::obs::take_state::note_cut_by_batch_end(Path::new(&block.take_folder));
+        }
+    }
+    block.short_take = None;
+    block.captured = false;
+    block.renderable = false;
 }
 
 /// Whether a take of this batch records a game freeze as a still picture

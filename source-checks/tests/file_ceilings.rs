@@ -63,11 +63,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // marking is in clip_verdicts.rs. Raised to 2332 by #2388: the listener's
     // arm for the hook's freeze warning and `freeze_payload`, the event's
     // shape, with its test (the parsing is native's markers/game_freeze.rs,
-    // the warning freeze_warning.js). Raised to 2350 by #2388's Last Batch
-    // mark: `VerifiedBlock::freeze_secs`, `Records::recording` and
-    // `recording_block`, split out of `mark_cut_short` so the freeze finds
-    // its clip the same way (the marking is in clip_verdicts.rs).
-    ("studio/src-tauri/src/capture_manager.rs", 2350),
+    // the warning freeze_warning.js).
+    ("studio/src-tauri/src/capture_manager.rs", 2332),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022

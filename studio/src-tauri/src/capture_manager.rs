@@ -25,7 +25,6 @@ use std::sync::{Arc, Mutex};
 /// real parallelism here.
 const PATCH_CONCURRENCY: usize = 4;
 
-use native::capture_engine::clip_verdict::{demo_ordinals, recording_order};
 use native::capture_engine::{EngineEvent, spawn_capture_engine};
 use native::log_markdown;
 use native::patch::{
@@ -36,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 
 use crate::capture_batch_end::{BatchEnd, PreGameEnd};
-use crate::clip_verdicts::ClipEvidence;
+use crate::clip_verdicts::{ClipEvidence, mark_cut_short};
 use crate::game_process_manager::saved_settings;
 
 /// Every patch job's stage, folded into the one status line a batch shows
@@ -761,6 +760,11 @@ impl Records {
         self.last_start_tick
     }
 
+    /// How many `STOP_RECORD`s the markers counted.
+    pub(crate) fn stopped(&self) -> usize {
+        self.stopped
+    }
+
     /// `DEMO_START`: a clip the last demo left recording (it ended or stopped
     /// playing mid-clip, and the hook's batch skipped on) is over, so a
     /// Cancel later in the batch can't count it as still recording.
@@ -788,62 +792,6 @@ impl Records {
     fn reached_game(&self) -> bool {
         self.demo.is_some() || self.started > 0
     }
-}
-
-/// The position in `manifest.blocks` of the clip `records` says is
-/// recording, if one is (more starts than stops). It is the block of the
-/// demo playing whose `record_start_tick` is the tick the last
-/// `START_RECORD` named. Without a demo, the first block from position
-/// `stopped` in recording order with that tick: a demo the hook's batch
-/// skipped sends no markers, so the recording clip can sit further on than
-/// the count says (#861's `resolve_block` does the same). With no tick, or
-/// none matching, the block at `stopped`. Without markers both counts are 0
-/// and there is none. The clip the batch's end cut short (#1081), and the
-/// one a freeze held still (#2388, `clip_verdicts`).
-pub(crate) fn recording_block(manifest: &CaptureManifest, records: Records) -> Option<usize> {
-    if !records.recording() {
-        return None;
-    }
-    let order = recording_order(&manifest.blocks);
-    let demo = demo_ordinals(&manifest.blocks);
-    let by_tick = records.last_start_tick.and_then(|tick| {
-        let starts_at = |i: usize| i64::from(manifest.blocks[i].record_start_tick) == tick;
-        match records.last_start_demo {
-            Some(d) => order.iter().find(|&&i| demo[i] == d && starts_at(i)),
-            None => order.iter().skip(records.stopped).find(|&&i| starts_at(i)),
-        }
-    });
-    by_tick.or_else(|| order.get(records.stopped)).copied()
-}
-
-/// Marks the clip the batch's end cut short (#1081), with what ended it:
-/// the one still recording ([`recording_block`]).
-pub(crate) fn mark_cut_short(
-    manifest: &CaptureManifest,
-    verified: &mut [VerifiedBlock],
-    records: Records,
-    cut_by: CutBy,
-) {
-    let Some(block) = recording_block(manifest, records).and_then(|i| verified.get_mut(i)) else {
-        return;
-    };
-    // A cut clip's take is short too: the batch's end is the reason it gives,
-    // also for a take with no video yet (#2082) or one salvaged after OBS's
-    // stop failed (#2066): the end is why.
-    block.cut_short = block.captured || block.cut_short || block.no_video || block.obs_salvaged;
-    block.no_video = false;
-    block.obs_salvaged = false;
-    if block.cut_short {
-        block.cut_by = Some(cut_by);
-        // The session's last stop succeeded, so the take's own state reads
-        // whole: the Render tab and take cleanup only see the disk (#2115).
-        if manifest.capture_mode == native::patch::CaptureMode::Obs.to_str_id() {
-            native::obs::take_state::note_cut_by_batch_end(Path::new(&block.take_folder));
-        }
-    }
-    block.short_take = None;
-    block.captured = false;
-    block.renderable = false;
 }
 
 /// One OBS drop-rate report as the `capture_obs_drop_rate` event (#172):

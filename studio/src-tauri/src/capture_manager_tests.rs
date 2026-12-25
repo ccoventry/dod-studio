@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::Scratch;
+use native::capture_engine::clip_verdict::recording_order;
 use native::patch::PatchStage;
 
 /// A freeze and its end reach the Capture page's warning as `frozen` and the

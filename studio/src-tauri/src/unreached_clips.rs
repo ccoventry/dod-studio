@@ -8,7 +8,7 @@
 //! should be on disk and isn't.
 //!
 //! Where the batch stopped comes from the hook's markers, as
-//! `capture_manager::mark_cut_short` reads them: the demo playing (the last
+//! `clip_verdicts::mark_cut_short` reads them: the demo playing (the last
 //! `DEMO_START`) and the last clip it started (`START_RECORD`'s demo and
 //! tick). Every clip of an earlier demo was reached, so a demo the hook's
 //! batch skipped (it sends no markers for it) was reached and stays missing, an
