@@ -5,12 +5,12 @@
 // IPC of its own. Step 1 explains how to make a movie copy of the dod folder,
 // and its Make a movie copy… button opens movie_copy_ui.js's dialog (#939).
 import { STRINGS } from './strings.js';
+import { driveLabel } from './path_display.js';
 import { escapeHtml } from './html.js';
 import { languageFileNote, languageFileButton, isListedFolder, gameFolderOptions } from './game_folder.js';
 import {
   SETUP_STEPS,
   defaultDemoFolder,
-  driveLabel,
   formatBytes,
   EXE_NAMES,
   usesPlayFolder,

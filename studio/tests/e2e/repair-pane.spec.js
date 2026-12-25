@@ -106,3 +106,49 @@ test('Repair Checked repairs only the ticked demos, and says when a repair was n
   await expect(page.locator('#repair-body tr').nth(0).locator('.repair-result'))
     .toHaveText('Not saved: the repaired demo failed a check (3 entity counts disagree with what the game holds).');
 });
+
+// What a repair from the tab came to is Highlight Details' and the queue's
+// too (repair_status.js, #1974), as it is from every other Repair.
+test("a row's Repair remembers what it came to for the rest of Studio, and a repair already running changes nothing", async ({ page }) => {
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.repair_demo_cmd = ({ path }) => (path.includes('h1')
+      ? { verdict: 'refused', written: null, holes: [], seconds_lost: 0, percent_kept: 0, ends_at_last_hole: false, reasons: ['3 entity counts disagree'] }
+      : Promise.reject({ message: `${path}: cannot read the file: access denied`, already_running: false }));
+  });
+  await find(page);
+  const rows = page.locator('#repair-body tr');
+  await rows.nth(0).locator('.repair-row-btn').click();
+  await expect(rows.nth(0).locator('.repair-result')).toContainText('Not saved');
+  await rows.nth(1).locator('.repair-row-btn').click();
+  // Shown as its text, as before the error carried a flag.
+  await expect(rows.nth(1).locator('.repair-result')).toHaveText(`Repair failed: ${TWO}: cannot read the file: access denied`);
+  const tries = await page.evaluate(async ([one, two]) => {
+    const { repairableStatus } = await import('/src/repair_status.js');
+    return [repairableStatus.lastTry(one), repairableStatus.lastTry(two)];
+  }, [ONE, TWO]);
+  expect(tries).toEqual([
+    { verdict: 'refused', reasons: ['3 entity counts disagree'] },
+    { verdict: 'failed', error: 'monday-wsod25_r07_m3_h2.dem: cannot read the file: access denied' },
+  ]);
+  // Turned away because another repair of it runs: nothing was tried.
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.repair_demo_cmd = ({ path }) => Promise.reject({ message: `${path} is already being repaired`, already_running: true });
+  });
+  await rows.nth(0).locator('.repair-row-btn').click();
+  await expect(rows.nth(0).locator('.repair-result')).toHaveText(`Repair failed: ${ONE} is already being repaired`);
+  const after = await page.evaluate(async (one) => (await import('/src/repair_status.js')).repairableStatus.lastTry(one), ONE);
+  expect(after).toEqual({ verdict: 'refused', reasons: ['3 entity counts disagree'] });
+});
+
+test("a row's Repair that finds nothing to cut out is remembered, so the queue stops offering Repair", async ({ page }) => {
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.repair_demo_cmd = () => ({
+      verdict: 'not_damaged', written: null, holes: [], seconds_lost: 0, percent_kept: 100, ends_at_last_hole: false, reasons: [],
+    });
+  });
+  await find(page);
+  await page.locator('#repair-body tr').nth(0).locator('.repair-row-btn').click();
+  await expect(page.locator('#repair-body tr').nth(0).locator('.repair-result')).toContainText('Not damaged');
+  const answer = await page.evaluate(async (one) => (await import('/src/repair_status.js')).repairableStatus.last(one), ONE);
+  expect(answer).toBe(false);
+});

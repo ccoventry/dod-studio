@@ -773,6 +773,7 @@ fn on_disk(manifest: &CaptureManifest) -> Vec<VerifiedBlock> {
             skipped_by_game: None,
             no_video: false,
             obs_salvaged: false,
+            obs_not_recorded: false,
         })
         .collect()
 }
@@ -831,6 +832,42 @@ fn the_clip_a_cancel_cut_short_is_not_captured() {
     mark_cut_short(&manifest, &mut blocks, counts(5, 4), CutBy::Cancel);
     assert!(!blocks[3].captured && !blocks[3].cut_short);
     assert_eq!(blocks[3].cut_by, None);
+}
+
+/// #2115: the OBS clip the batch's end cut is written to its take's state,
+/// so the Render tab's Scan marks it partial and take cleanup keeps it
+/// however its render went; the whole clip before it, and a cut take of
+/// another capture mode, get no state file.
+#[test]
+fn an_obs_clip_the_batch_end_cut_says_so_on_disk() {
+    use native::obs::take_state::{FILE, PartialTake, partial_take};
+    let scratch = Scratch::new("obs_cut_by_batch_end");
+    for mode in ["obs", "frames"] {
+        let mut manifest = cut_short_manifest(&[("a", 0), ("a", 1)]);
+        manifest.capture_mode = mode.into();
+        for block in &mut manifest.blocks {
+            block.take_folder = scratch.path().join(mode).join(&block.take_folder);
+            let all = block.take_folder.join("take0000").join("all");
+            std::fs::create_dir_all(&all).unwrap();
+            std::fs::write(all.join("video.mp4"), b"x").unwrap();
+        }
+        let mut blocks = on_disk(&manifest);
+        mark_cut_short(&manifest, &mut blocks, counts(2, 1), CutBy::Cancel);
+        assert!(blocks[1].cut_short && !blocks[0].cut_short);
+        let take = |i: usize| manifest.blocks[i].take_folder.join("take0000");
+        assert_eq!(partial_take(&take(0)), None, "{mode}");
+        if mode == "obs" {
+            assert_eq!(partial_take(&take(1)), Some(PartialTake::CutByBatchEnd));
+            assert_eq!(
+                native::hlcr::take_cleanup::kept_after_finish(&take(1), |_| true),
+                Some(native::hlcr::take_cleanup::KeptAfterFinish::Partial(
+                    PartialTake::CutByBatchEnd
+                ))
+            );
+        } else {
+            assert!(!manifest.blocks[1].take_folder.join(FILE).exists());
+        }
+    }
 }
 
 /// The game closing mid-clip cuts it short like a Cancel, and the row
@@ -976,11 +1013,57 @@ fn a_take_that_stopped_writing_early_is_not_captured() {
         verified[1].short_take,
         Some(native::hlcr::take_length::ShortTake {
             video_secs: 0.5,
-            audio_secs: 3.0
+            expected_secs: 3.0,
+            against: native::hlcr::take_length::MeasuredAgainst::Sound,
         })
     );
     // An OBS take's length isn't read: it isn't judged.
     assert!(verified[2].captured && !verified[2].cut_short);
+}
+
+/// #2300: a take HLAE wrote with the game's sound export off has no wav.
+/// It is still captured and renderable (it renders with a silent track),
+/// and with no sound to measure, a short one is held to the block's plan.
+#[test]
+fn a_take_with_no_sound_is_captured_and_held_to_its_plan() {
+    let scratch = Scratch::new("silent_take_2300");
+    let whole = scratch.path().join("chain_01_b0");
+    let short = scratch.path().join("chain_01_b1");
+    let unplanned = scratch.path().join("chain_01_b2");
+    // 10 fps: 3.0 s of video each, against plans of 3 s, 10 s and none.
+    for folder in [&whole, &short, &unplanned] {
+        bmp_take(folder, 30, 0);
+        std::fs::remove_file(folder.join("take0000").join("sound.wav")).unwrap();
+    }
+    let mut manifest = cut_short_manifest(&[("chain_01", 0), ("chain_01", 1), ("chain_01", 2)]);
+    manifest.capture_fps = 10;
+    let plan = |secs| native::hlcr::take_plan::TakePlan {
+        length_secs: secs,
+        kill_offsets_secs: vec![],
+        sped_up: vec![],
+    };
+    for (block, (folder, planned)) in manifest.blocks.iter_mut().zip([
+        (&whole, Some(plan(3.0))),
+        (&short, Some(plan(10.0))),
+        (&unplanned, None),
+    ]) {
+        block.take_folder = folder.to_path_buf();
+        block.plan = planned;
+    }
+
+    let verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    assert!(verified[0].captured && verified[0].renderable && !verified[0].cut_short);
+    assert!(!verified[1].captured && !verified[1].renderable && verified[1].cut_short);
+    assert_eq!(
+        verified[1].short_take,
+        Some(native::hlcr::take_length::ShortTake {
+            video_secs: 3.0,
+            expected_secs: 10.0,
+            against: native::hlcr::take_length::MeasuredAgainst::Plan,
+        })
+    );
+    // No plan to hold it to: not judged.
+    assert!(verified[2].captured && verified[2].renderable && !verified[2].cut_short);
 }
 
 /// A clip Cancel cut short is short too; the reason it gives is Cancel.
@@ -993,7 +1076,8 @@ fn a_short_take_cancel_cut_gives_cancel_as_the_reason() {
     blocks[1].cut_short = true;
     blocks[1].short_take = Some(native::hlcr::take_length::ShortTake {
         video_secs: 1.0,
-        audio_secs: 9.0,
+        expected_secs: 9.0,
+        against: native::hlcr::take_length::MeasuredAgainst::Sound,
     });
     mark_cut_short(&manifest, &mut blocks, counts(2, 1), CutBy::Cancel);
     assert!(blocks[1].cut_short && !blocks[1].captured);
@@ -1004,7 +1088,8 @@ fn a_short_take_cancel_cut_gives_cancel_as_the_reason() {
     blocks[0].cut_short = true;
     blocks[0].short_take = Some(native::hlcr::take_length::ShortTake {
         video_secs: 1.0,
-        audio_secs: 9.0,
+        expected_secs: 9.0,
+        against: native::hlcr::take_length::MeasuredAgainst::Sound,
     });
     mark_cut_short(&manifest, &mut blocks, counts(2, 1), CutBy::Cancel);
     assert!(blocks[0].cut_short && blocks[0].short_take.is_some());
@@ -1191,4 +1276,69 @@ fn a_batch_ended_before_the_game_is_a_cancel_or_an_error() {
     assert!(event.get("cancelled").is_none());
     assert_eq!(failed.outcome(), "error");
     assert_ne!(failed.outcome(), "planned");
+}
+
+/// A manager as the last batch left it: an OBS batch whose start reached
+/// the game, cancelled for a stop reason.
+fn manager_after_an_obs_batch() -> CaptureManager {
+    let manager = CaptureManager::new();
+    manager
+        .batch_start
+        .set(native::game_handoff::StartState::Sent);
+    let mut config = PatcherConfig::default();
+    config.capture_mode = native::patch::CaptureMode::Obs;
+    *lock_or_recover(&manager.last_config) = Some(config);
+    manager
+        .stop_cause
+        .set(native::capture_engine::StopReason::Room {
+            clip: 1,
+            why: "no room".into(),
+        });
+    manager
+        .cancel_token
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    manager
+}
+
+/// #2264: a close just after Start reads the new batch, not the last one:
+/// the claim itself resets the start state and the config, before any await
+/// of the batch start, so the close prompt reads `Preparing` and no OBS mode.
+#[test]
+fn a_claimed_batch_reads_as_preparing_with_no_config_before_any_await() {
+    let manager = manager_after_an_obs_batch();
+    claim_batch(&manager).unwrap();
+    assert!(manager.is_running());
+    assert_eq!(
+        manager.batch_start.get(),
+        native::game_handoff::StartState::Preparing
+    );
+    assert!(lock_or_recover(&manager.last_config).is_none());
+    assert!(
+        !manager
+            .cancel_token
+            .load(std::sync::atomic::Ordering::Relaxed)
+    );
+    assert_eq!(manager.stop_cause.get(), None);
+}
+
+/// A Start refused while a batch runs leaves that batch's state as it is.
+#[test]
+fn a_refused_claim_leaves_the_running_batch_alone() {
+    let manager = manager_after_an_obs_batch();
+    *lock_or_recover(&manager.is_running) = true;
+    assert_eq!(
+        claim_batch(&manager).unwrap_err(),
+        crate::messages::CAPTURE_BATCH_ALREADY_RUNNING
+    );
+    assert_eq!(
+        manager.batch_start.get(),
+        native::game_handoff::StartState::Sent
+    );
+    assert!(lock_or_recover(&manager.last_config).is_some());
+    assert!(
+        manager
+            .cancel_token
+            .load(std::sync::atomic::Ordering::Relaxed)
+    );
+    assert!(manager.stop_cause.get().is_some());
 }

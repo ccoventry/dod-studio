@@ -134,6 +134,9 @@ pub struct ObsSession {
     /// Take folders whose stop failed and that were salvaged (#2066), not
     /// yet handed over by `take_salvaged`.
     salvaged: Vec<PathBuf>,
+    /// Take folders of the blocks whose start did not happen (#2271), not
+    /// yet handed over by `take_unrecorded`.
+    unrecorded: Vec<PathBuf>,
 }
 
 impl ObsSession {
@@ -220,6 +223,7 @@ impl ObsSession {
                 recorded: Vec::new(),
                 skipped: Vec::new(),
                 salvaged: Vec::new(),
+                unrecorded: Vec::new(),
             },
             preflight,
         ))
@@ -242,6 +246,14 @@ impl ObsSession {
     /// `STOP_RECORD` reaches anything else.
     pub fn take_salvaged(&mut self) -> Vec<PathBuf> {
         std::mem::take(&mut self.salvaged)
+    }
+
+    /// The take folders of the blocks whose start did not happen since the
+    /// last call (#2271): nothing was recorded for their clips, which play
+    /// on unrecorded or end the batch, so whatever their folders hold is not
+    /// their recording. Asked after every `on_marker`, like `take_salvaged`.
+    pub fn take_unrecorded(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.unrecorded)
     }
 
     /// Feeds one console-log marker in.
@@ -275,6 +287,8 @@ impl ObsSession {
                 recording: true,
                 started_late_ms: Some(late_ms),
                 salvaged: false,
+                not_recorded: false,
+                cut_by_batch_end: false,
             },
         );
         log_markdown(&crate::messages::obs_started_late(
@@ -306,6 +320,7 @@ impl ObsSession {
         if let Err(e) = std::fs::create_dir_all(&dest) {
             self.skipped
                 .push(format!("could not create {}: {e}", dest.display()));
+            self.note_unrecorded(take_folder);
             return;
         }
 
@@ -327,6 +342,11 @@ impl ObsSession {
             Ok(started) => started,
             Err(e) => {
                 self.note_start_failure(&e);
+                // A Cancel during the start is the user's: the clip reads as
+                // not reached, as before #2271, not as one OBS didn't record.
+                if !matches!(e, ObsError::Cancelled) {
+                    self.note_unrecorded(take_folder);
+                }
                 return;
             }
         };
@@ -349,6 +369,8 @@ impl ObsSession {
                 recording: true,
                 started_late_ms: None,
                 salvaged: false,
+                not_recorded: false,
+                cut_by_batch_end: false,
             },
         );
         self.active = Some(dest);
@@ -360,6 +382,20 @@ impl ObsSession {
             let mut guard = lock_or_recover(&self.client);
             guard.as_mut().and_then(|c| c.output_frame_stats())
         };
+    }
+
+    /// Hands `take_folder`'s clip over as unrecorded (#2271) and says so in
+    /// its block folder, best-effort, for a catch-up after Studio closed
+    /// mid-batch, which has only the disk (`take_state`).
+    fn note_unrecorded(&mut self, take_folder: PathBuf) {
+        take_state::save(
+            &take_folder,
+            ObsTakeState {
+                not_recorded: true,
+                ..ObsTakeState::default()
+            },
+        );
+        self.unrecorded.push(take_folder);
     }
 
     // Split out so `begin_block` can run it twice around a reconnect without
@@ -392,6 +428,8 @@ impl ObsSession {
             recording: false,
             started_late_ms: self.active_late_ms.take(),
             salvaged: false,
+            not_recorded: false,
+            cut_by_batch_end: false,
         };
         let seconds = self
             .active_since
@@ -593,6 +631,7 @@ impl ObsSession {
             recorded: Vec::new(),
             skipped: Vec::new(),
             salvaged: Vec::new(),
+            unrecorded: Vec::new(),
         }
     }
 
@@ -668,6 +707,19 @@ impl ObsSession {
 
 #[cfg(test)]
 impl ObsSession {
+    /// A session about to record `take_folders` in order, with no OBS
+    /// connection and nothing recording.
+    pub(crate) fn planned_for_test(take_folders: Vec<PathBuf>) -> Self {
+        ObsSession {
+            take_folders,
+            next_block: 0,
+            active: None,
+            active_since: None,
+            obs_started: None,
+            ..Self::recording_for_test(Path::new("unused"), std::time::Instant::now())
+        }
+    }
+
     /// A session recording into `dest` since `obs_started`, with no OBS
     /// connection: its stop fails, as it does once OBS's recording ended.
     pub(crate) fn recording_for_test(dest: &Path, obs_started: std::time::Instant) -> Self {
@@ -689,6 +741,7 @@ impl ObsSession {
             recorded: Vec::new(),
             skipped: Vec::new(),
             salvaged: Vec::new(),
+            unrecorded: Vec::new(),
         }
     }
 }
@@ -898,10 +951,7 @@ mod tests {
     ) -> (ObsSession, FakeObs) {
         let obs = super::super::fake_obs::serve(reply);
         let client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
-        let mut session = session_recording(Path::new("unused"), std::time::Instant::now());
-        session.active = None;
-        session.next_block = 0;
-        session.take_folders = vec![root.join("chain_01_b0")];
+        let mut session = ObsSession::planned_for_test(vec![root.join("chain_01_b0")]);
         session.client = Arc::new(Mutex::new(Some(client)));
         (session, obs)
     }
@@ -941,6 +991,75 @@ mod tests {
             session.go_ahead_line(WAITED),
             crate::messages::obs_not_recording_game_plays_on(9)
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #2271's case: a block whose take folder can't be made records
+    /// nothing, so its clip is handed over as unrecorded, once.
+    #[test]
+    fn a_block_whose_take_folder_cannot_be_made_is_reported_unrecorded() {
+        let root = scratch("unmakeable_take");
+        let block = root.join("chain_01_b0");
+        std::fs::create_dir_all(&block).unwrap();
+        // A file where the stream folder's parent goes.
+        std::fs::write(block.join(TAKE_FOLDER), b"x").unwrap();
+        let mut session = ObsSession::planned_for_test(vec![block.clone()]);
+
+        session.begin_block();
+
+        assert!(!session.has_active_block());
+        assert_eq!(session.take_unrecorded(), std::slice::from_ref(&block));
+        assert!(session.take_unrecorded().is_empty());
+        // Said on disk too, for a catch-up after Studio closed mid-batch.
+        assert_eq!(take_state::read(&block), Some(not_recorded()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn not_recorded() -> ObsTakeState {
+        ObsTakeState {
+            not_recorded: true,
+            ..ObsTakeState::default()
+        }
+    }
+
+    /// #2271: a block whose start OBS refused is handed over as unrecorded
+    /// too.
+    #[test]
+    fn a_block_whose_start_failed_is_reported_unrecorded() {
+        let root = scratch("unrecorded_start");
+        let (mut session, _obs) = session_starting_against(&root, |kind, _| match kind {
+            "GetRecordStatus" => Reply::ok(serde_json::json!({ "outputActive": false })),
+            "SetRecordDirectory" => Reply::err("refused"),
+            _ => Reply::ok(serde_json::json!({})),
+        });
+
+        session.begin_block();
+
+        assert_eq!(session.take_unrecorded(), [root.join("chain_01_b0")]);
+        assert_eq!(
+            take_state::read(&root.join("chain_01_b0")),
+            Some(not_recorded())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Review of #2271: a Cancel during the start's wait is the user's, so
+    /// the clip is not handed over as one OBS did not record: it reads as
+    /// not reached, as before.
+    #[test]
+    fn a_cancelled_start_is_not_reported_unrecorded() {
+        let root = scratch("cancelled_start_unrecorded");
+        let (mut session, _obs) = session_starting_against(&root, |kind, _| match kind {
+            "GetRecordStatus" => Reply::ok(serde_json::json!({ "outputActive": true })),
+            _ => Reply::ok(serde_json::json!({})),
+        });
+        session.cancel = Arc::new(AtomicBool::new(true));
+
+        session.begin_block();
+
+        assert!(!session.has_active_block());
+        assert!(session.take_unrecorded().is_empty());
+        assert_eq!(take_state::read(&root.join("chain_01_b0")), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1035,6 +1154,8 @@ mod tests {
                 recording: true,
                 started_late_ms: Some(120),
                 salvaged: false,
+                not_recorded: false,
+                cut_by_batch_end: false,
             })
         );
         // The stop ends the recording and keeps the late start.
@@ -1046,6 +1167,8 @@ mod tests {
                 recording: false,
                 started_late_ms: Some(120),
                 salvaged: false,
+                not_recorded: false,
+                cut_by_batch_end: false,
             })
         );
 
@@ -1060,6 +1183,8 @@ mod tests {
                 recording: true,
                 started_late_ms: None,
                 salvaged: false,
+                not_recorded: false,
+                cut_by_batch_end: false,
             },
         );
         let _obs = stops_cleanly(&mut session, &dest);
@@ -1097,6 +1222,8 @@ mod tests {
                 recording: false,
                 started_late_ms: Some(80),
                 salvaged: true,
+                not_recorded: false,
+                cut_by_batch_end: false,
             })
         );
 
@@ -1147,6 +1274,8 @@ mod tests {
                 recording: true,
                 started_late_ms: None,
                 salvaged: false,
+                not_recorded: false,
+                cut_by_batch_end: false,
             },
         );
         let seen = Arc::new(Mutex::new(None));
@@ -1174,6 +1303,8 @@ mod tests {
                 recording: false,
                 started_late_ms: None,
                 salvaged: true,
+                not_recorded: false,
+                cut_by_batch_end: false,
             }),
             "once it failed"
         );

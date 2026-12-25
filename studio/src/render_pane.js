@@ -64,6 +64,7 @@ import { warnNvencSessions, startNvencSessionWarning } from './nvenc_sessions.js
 import { startTakePreview } from './take_preview.js';
 import { startTakeChecks } from './take_checks.js';
 import { fillNameCell } from './partial_take.js';
+import { appendNoSoundMark } from './no_sound_take.js';
 import { renderSizeText } from './byte_size.js';
 
 /** How often the crash-recovery prompt looks again while another dialog is open. */
@@ -372,6 +373,7 @@ function updateJobRow(row, j, rowState = {}) {
   row.dataset.signature = signature;
 
   fillNameCell(row.querySelector('.rj-name'), j);
+  appendNoSoundMark(row.querySelector('.rj-name'), j);
   row.querySelector('.rj-stream').textContent = j.stream;
   row.querySelector('.rj-frames').textContent = j.frames;
   row.querySelector('.rj-date').textContent = j.date;
@@ -1090,9 +1092,9 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
       const queued = jobs.filter((j) => j.status === JOB_STATUS.QUEUED).length;
       if (!queued) return;
       cancelQueuedBtn.disabled = true;
-      logFrontendEvent(`[render] Cancel Queued clicked with ${queued} queued row(s)`);
+      logFrontendEvent(STRINGS.RENDER.cancelQueuedClickedLog(queued));
       cancelQueuedRenderJobs()
-        .then((n) => logFrontendEvent(`[render] Cancel Queued: ${n} row(s) cancelled`))
+        .then((n) => logFrontendEvent(STRINGS.RENDER.cancelQueuedDoneLog(n)))
         .catch((err) => {
           console.error('IPC Execution Error (cancelQueuedRenderJobs):', err);
           logFrontendEvent(`[render] Cancel Queued failed: ${err}`);

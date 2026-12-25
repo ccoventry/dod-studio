@@ -126,6 +126,18 @@ body {
   color: var(--text-strong);
 }
 
+/* Alt + the letter opens the menu (app_menu.js, #2060): the letter shows
+   while Alt is held, as in Windows' own menu bars. The label is a flex item,
+   so it is a block box that ::first-letter applies to. An open menu's items
+   show theirs too while Alt is held, and for as long as the menu is open
+   once the keys opened or worked it (`.menu-keys`), as a Windows menu opened
+   from the keyboard does; one opened and used with the mouse shows none. */
+body.alt-held .menu-dropdown-btn > .menu-label::first-letter,
+body.alt-held .menu-dropdown-panel .menu-dropdown-item > .menu-label::first-letter,
+.menu-dropdown.menu-keys .menu-dropdown-item > .menu-label::first-letter {
+  text-decoration: underline;
+}
+
 /* The menu bar's update button (#868), beside Help: seen without opening a
    menu, quiet enough to leave while you work. */
 .update-chip {
@@ -197,7 +209,9 @@ body {
   white-space: nowrap;
 }
 
-.menu-dropdown-item:hover {
+.menu-dropdown-item:hover,
+.menu-dropdown-item:focus-visible,
+.menu-submenu.submenu-open {
   background: var(--primary-accent);
   color: var(--text-strong);
 }
@@ -207,11 +221,13 @@ body {
   font-size: 11px;
 }
 
-.menu-dropdown-item:hover .menu-shortcut-hint {
+.menu-dropdown-item:hover .menu-shortcut-hint,
+.menu-dropdown-item:focus-visible .menu-shortcut-hint {
   color: var(--text-bright);
 }
 
-/* File → Open Recent (#935): a submenu that opens beside its row on hover. */
+/* File → Open Recent (#935): a submenu that opens beside its row on hover,
+   or from the keys (app_menu.js, #2060). */
 .menu-submenu {
   position: relative;
   cursor: default;
@@ -234,8 +250,13 @@ body {
   padding: 4px;
 }
 
+/* Opened from the keys (app_menu.js, #2060), the submenu stays open until
+   Left or Esc takes the focus back to its row, or the mouse moves onto
+   another item: the row itself takes the focus then, so a :focus-within on
+   the row would keep it open. */
 .menu-submenu:hover .menu-submenu-panel,
-.menu-submenu:focus-within .menu-submenu-panel {
+.menu-submenu.submenu-open .menu-submenu-panel,
+.menu-submenu-panel:focus-within {
   display: flex;
 }
 
@@ -283,6 +304,11 @@ html.picking-path * {
 .recent-project-item {
   justify-content: flex-start;
   gap: 10px;
+}
+
+/* The row's digit, its key in the open submenu (#2060). */
+.recent-project-number {
+  color: var(--text-muted);
 }
 
 .recent-project-folder {
@@ -1609,6 +1635,12 @@ button.danger-btn {
   justify-content: center;
 }
 
+/* A dialog's box takes the focus as it opens (dialog_focus.js) only to keep
+   it off the page beneath; the box itself is nothing to press. */
+.modal-content:focus {
+  outline: none;
+}
+
 /* A confirmation opens on top of whichever modal asked for it (#356). With
    every .modal at 1000, DOM order decides, and a modal declared after this
    one would cover the confirm it opens. */
@@ -1627,6 +1659,12 @@ button.danger-btn {
    question included. Under a themed confirm, which its Save may open. */
 #unsaved-changes-modal {
   z-index: 1070;
+}
+
+/* The question before tracked demos leave the queue. The Needs attention
+   window asks it too, and is declared after it. */
+#clear-all-modal {
+  z-index: 1055;
 }
 
 /* The list of moved demos (moved_demos_dialog.js): under every other dialog,
@@ -4582,8 +4620,10 @@ button.setup-skip:hover:not(:disabled) {
   opacity: 0.6;
 }
 
-/* A partial OBS take (#2110): the mark beside its name. */
-.rj-partial {
+/* A partial OBS take (#2110), or a take with no sound (#2300): the mark
+   beside its name. */
+.rj-partial,
+.rj-no-sound {
   color: var(--warn-amber);
   font-size: 0.8em;
   font-weight: 600;

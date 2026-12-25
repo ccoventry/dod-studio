@@ -6,10 +6,11 @@ vi.mock('@tauri-apps/api/event', () => ({
 }));
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn(), repairDemo: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
-vi.mock('./repair_status.js', () => ({ noteRepairResult: vi.fn() }));
+vi.mock('./repair_status.js', () => ({ noteRepairResult: vi.fn(), noteRepairFailed: vi.fn() }));
 
 const { showToast } = await import('./toast.js');
 const { logFrontendEvent } = await import('./ipc_bridge.js');
+const { noteRepairFailed } = await import('./repair_status.js');
 const {
   DAMAGED_EVENT, damagedToastText, isWorkingCopy, repairFromNotice, shouldShow, startDamagedDemoToasts,
 } = await import('./damaged_demo_toast.js');
@@ -132,5 +133,7 @@ describe("The game's damaged-demo notice (#1373)", () => {
     expect(verdict).toBe('failed');
     expect(showToast.mock.calls.at(-1)[1]).toBe('error');
     expect(progress.shown.at(-1)[0]).toBe('end');
+    // Highlight Details then says it failed rather than offering Repair as new (#1974).
+    expect(noteRepairFailed).toHaveBeenCalledWith(notice().demo, expect.any(Error));
   });
 });

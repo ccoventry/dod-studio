@@ -43,6 +43,14 @@ paths).
 A test that boots `index.html` and is not about the first-run Setup window
 saves `setup_dismissed: true`, or that window covers the page.
 
+## A script refused a connection
+
+On the Windows CI runners the connection for one of a page's scripts is refused
+now and then, and a page missing one module never starts. The shared fixture
+makes `page.goto` and `page.reload` load the page again when that happens, and
+says so in the log (`refused_loads.js`, #1801). A test that fails also logs which
+of its page's requests failed or got no answer.
+
 ## What this covers
 
 Frontend/DOM behavior only: does the right HTML render for a given

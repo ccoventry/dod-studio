@@ -17,6 +17,9 @@ const FRAME_HEADER_SIZE: usize = 9;
 /// then the message length.
 const NETMSG_INFO_SIZE: usize = 464;
 const NETWORK_HEADER_ALIGNMENT: usize = 468;
+/// Where in a network frame's body its `incoming_sequence` is: the first of
+/// the seven sequence numbers that end the fixed part.
+const INCOMING_SEQUENCE_POS: usize = 436;
 /// No real message is longer than this; a longer length is a damaged header.
 const MAX_PAYLOAD: usize = 2_097_152;
 /// A frame of a fixed-size type (anything but a network message) this long has
@@ -106,10 +109,20 @@ pub(crate) fn frame_type(bytes: &[u8], at: usize) -> Option<u8> {
     (t <= 9 || t == LAST_IN_SEGMENT).then_some(t)
 }
 
+/// The `incoming_sequence` of the frame at `at`, when it is a network frame.
+pub(crate) fn incoming_sequence(bytes: &[u8], at: usize) -> Option<i32> {
+    matches!(bytes.get(at), Some(0 | 1))
+        .then(|| u32_at(bytes, at + FRAME_HEADER_SIZE + INCOMING_SEQUENCE_POS))
+        .flatten()
+        .map(|sequence| sequence as i32)
+}
+
 /// The end of the frame starting at `at`, or `None` when no frame starts
-/// there or it runs past `end`.
+/// there or it runs past `end`. A header of nine zero bytes is no frame: it
+/// is where a copy stopped after the file was given its full size, and read
+/// as frames the zeros ran to the end of the file (#2059).
 pub(crate) fn frame_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
-    if at + FRAME_HEADER_SIZE > end {
+    if at + FRAME_HEADER_SIZE > end || dem::demo_parser::is_zero_frame_header(bytes.get(at..)?) {
         return None;
     }
     let t = frame_type(bytes, at)?;
@@ -138,12 +151,20 @@ pub(crate) fn frame_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
     (next <= end).then_some(next)
 }
 
+/// Whether `bytes` holds nothing but zeros from `at` to its end: what a copy
+/// that stopped after the file was given its full size leaves (#2059).
+pub(crate) fn only_zeros_from(bytes: &[u8], at: usize) -> bool {
+    bytes
+        .get(at..)
+        .is_some_and(|rest| rest.iter().all(|&b| b == 0))
+}
+
 /// Whether the frame at `at` is one the file's end at `end` cut short: what
-/// is left is less than a frame header, or the header has a frame's type and
+/// is left is less than a frame header or only zeros, or the header has a frame's type and
 /// time and its body runs past `end`. A gap's rubble is not (#1983): its
 /// header does not read, or its body ends before `end`.
 pub(crate) fn cut_short_at(bytes: &[u8], at: usize, end: usize) -> bool {
-    if end.saturating_sub(at) < FRAME_HEADER_SIZE {
+    if end.saturating_sub(at) < FRAME_HEADER_SIZE || only_zeros_from(bytes, at) {
         return true;
     }
     let (Some(t), Some(_)) = (frame_type(bytes, at), frame_time(bytes, at)) else {
@@ -213,14 +234,33 @@ pub(crate) fn frame_starts(bytes: &[u8], start: usize, end: usize) -> (Vec<usize
     (starts, pos)
 }
 
+/// Where the header says the directory is, 0 in a recording that never
+/// finished.
+fn directory_offset(bytes: &[u8]) -> Option<usize> {
+    u32_at(bytes, DIRECTORY_OFFSET_POS).map(|offset| offset as usize)
+}
+
+/// Where the zeros start in a copy that stopped after the file was given its
+/// full size, its directory (if the recording had finished) among them
+/// (#2059). `None` for any other file.
+fn stopped_copy_end(bytes: &[u8]) -> Option<usize> {
+    dem::demo_parser::zeros_from_a_stopped_copy(bytes, directory_offset(bytes)?)
+        .map(|zeros_from| zeros_from.max(DEMO_HEADER_SIZE))
+}
+
 /// Where the frames end: at the directory when the header names one inside
 /// the file, else at the end of the file (an unfinalised demo, or a directory
-/// lost with the end of the file).
+/// lost with the end of the file). The frames of a copy that stopped at full
+/// size end where its zeros start ([`stopped_copy_end`]), as if the file had
+/// been cut off there, as the analyzer's tolerant parse reads it. Otherwise
+/// the frame the copy stopped in keeps its header and reads with a body of
+/// zeros, which the repair took for a join (#2059).
 pub(crate) fn frames_end(bytes: &[u8]) -> usize {
-    match u32_at(bytes, DIRECTORY_OFFSET_POS) {
-        Some(dir) if dir as usize > DEMO_HEADER_SIZE && dir as usize <= bytes.len() => dir as usize,
-        _ => bytes.len(),
-    }
+    stopped_copy_end(bytes)
+        .or_else(|| {
+            directory_offset(bytes).filter(|&at| at > DEMO_HEADER_SIZE && at <= bytes.len())
+        })
+        .unwrap_or(bytes.len())
 }
 
 /// End of the signon (directory entry 0). It finishes on a `NextSection`
@@ -291,6 +331,17 @@ mod tests {
         let bytes = client_data(1.0);
         assert_eq!(frame_end(&bytes, 0, bytes.len() - 1), None);
         assert_eq!(frame_end(&bytes, 0, bytes.len()), Some(bytes.len()));
+    }
+
+    /// Zeros where a copy stopped read as a network frame at 0 s with an
+    /// empty body (#2059).
+    #[test]
+    fn a_header_of_zeros_is_not_a_frame() {
+        let mut bytes = client_data(1.0);
+        let good = bytes.len();
+        bytes.resize(good + 4096, 0);
+        let run = walk(&bytes, 0, bytes.len(), usize::MAX);
+        assert_eq!((run.frames, run.cut), (1, good));
     }
 
     #[test]

@@ -6,13 +6,13 @@ import { STRINGS } from './strings.js';
 
 describe('scanCompleteToast', () => {
   it('says how many demos were found', () => {
-    expect(STRINGS.MAIN.scanCompleteToast(12)).toBe('Scan complete (12 demo(s) found)');
+    expect(STRINGS.MAIN.scanCompleteToast(12)).toBe('Scan complete (12 demos found)');
   });
 
   it('mentions unchanged demos only when there are some (#456)', () => {
-    expect(STRINGS.MAIN.scanCompleteToast(3, 0)).toBe('Scan complete (3 demo(s) found)');
+    expect(STRINGS.MAIN.scanCompleteToast(3, 0)).toBe('Scan complete (3 demos found)');
     expect(STRINGS.MAIN.scanCompleteToast(3, 40)).toBe(
-      'Scan complete (3 new or changed demo(s) found, 40 already in the queue and unchanged)'
+      'Scan complete (3 new or changed demos found, 40 already in the queue and unchanged)'
     );
   });
 });
@@ -37,7 +37,7 @@ describe('scanCancelledToast', () => {
   });
 
   it('counts the demos parsed before the cancel', () => {
-    expect(STRINGS.MAIN.scanCancelledToast(4)).toBe('Scan cancelled (4 demo(s) added before cancel)');
+    expect(STRINGS.MAIN.scanCancelledToast(4)).toBe('Scan cancelled (4 demos added before cancel)');
   });
 });
 
@@ -47,7 +47,7 @@ describe('skippedDemosToast', () => {
 
   it('names up to three demos with their reasons', () => {
     expect(STRINGS.MAIN.skippedDemosToast(skipped(2))).toBe(
-      '2 demo(s) could not be read and were skipped: d1.dem (too short); d2.dem (too short)'
+      '2 demos could not be read and were skipped: d1.dem (too short); d2.dem (too short)'
     );
   });
 
@@ -55,7 +55,7 @@ describe('skippedDemosToast', () => {
     const text = STRINGS.MAIN.skippedDemosToast(skipped(5));
     expect(text).toContain('d3.dem (too short); and 2 more');
     expect(text).not.toContain('d4.dem');
-    expect(text.startsWith('5 demo(s)')).toBe(true);
+    expect(text.startsWith('5 demos')).toBe(true);
   });
 
   it('has no "and N more" at exactly three', () => {
@@ -80,7 +80,7 @@ describe('bannedCommandsWarning', () => {
 describe('takesFoundMissing (#1081)', () => {
   it('does not call a clip Cancel cut short missing', () => {
     expect(STRINGS.CAPTURE.takesFoundMissing(0, 1, { cutShort: 1 })).toBe(
-      '0/1 takes found on disk — 1 cut short by Cancel (partial take, not captured).',
+      '0/1 take found on disk — 1 cut short by Cancel (partial take, not captured).',
     );
     expect(STRINGS.CAPTURE.takesFoundMissing(1, 3, { missing: 1, cutShort: 1 })).toBe(
       '1/3 takes found on disk — 1 missing, 1 cut short by Cancel (partial take, not captured).',
@@ -97,7 +97,7 @@ describe('takesFoundMissing (#1081)', () => {
       '1/2 takes found on disk — 1 cut short when the game closed (partial take, not captured).',
     );
     expect(STRINGS.CAPTURE.takesFoundMissing(0, 1, { cutShort: 1, cutBy: 'stopped' })).toBe(
-      '0/1 takes found on disk — 1 cut short when the batch stopped (partial take, not captured).',
+      '0/1 take found on disk — 1 cut short when the batch stopped (partial take, not captured).',
     );
     expect(STRINGS.BATCH_RESULTS.cutShortBy('game_closed')).toBe('Cut short: the game closed (partial take, not captured)');
     expect(STRINGS.BATCH_RESULTS.cutShortBy(null)).toBe(STRINGS.BATCH_RESULTS.STATUS.cut_short);

@@ -87,7 +87,7 @@ async function exportEdl(jobs, ffmpegPath, project) {
  */
 async function finishExport({ path, clips, skipped, project }) {
   const manifest = await saveManifest(path, clips, project);
-  logFrontendEvent(`Exported VEGAS EDL: ${clips.length} clips, ${skipped} left out`);
+  logFrontendEvent(STRINGS.RENDER.exportEdlLog(clips.length, skipped));
   showToast(STRINGS.RENDER.exportEdlDone(clips.length, skipped, nameplateCount(manifest)), 'success');
 }
 
