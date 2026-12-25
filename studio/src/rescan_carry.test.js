@@ -196,7 +196,7 @@ describe('carrying work across a rescan', () => {
 
   // #1972: a row can hold the work of two demos that were at its path in turn.
   it('gives set-aside work to a file only within one recording: its size and start, or a kill at the same tick', () => {
-    const full = [[100, 10, 'K98'], [300, 12, 'K98'], [500, 14, 'K98']];
+    const full = [[100, 10, 'K98'], [300, 12, 'K98'], [600, 15, 'K98']];
     const at = (kills, source_key) => matchSetAside(
       { ...demo([]), setAside: [hl(kills, { notes: 'n', source_key })] },
       { ...demo([hl(full)]), file_key: 'k-whole' },
