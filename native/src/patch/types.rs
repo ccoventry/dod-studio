@@ -285,7 +285,7 @@ pub struct CaptureBlock {
     /// `builder::live_routes`). It starts at the planned drive; Studio points
     /// it at another capture drive only when the clip can never fit there or
     /// the batch holds for its room, and `take_folder` follows. `None` when
-    /// the block writes through its drive's `_route_<N>`.
+    /// the block writes through its drive's capture link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_link: Option<std::path::PathBuf>,
 }

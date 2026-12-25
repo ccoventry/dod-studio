@@ -213,7 +213,7 @@ pub(super) fn build_golden_batch(
         config,
         &std::collections::HashMap::new(),
         |_| Some(CAPTURE_DRIVE_FREE),
-        RouteLinks::Make,
+        RouteLinks::Make(OtherBatches::NoneRunning),
     )
     .expect("the golden batch builds")
 }
@@ -386,7 +386,7 @@ fn a_watch_plans_the_captures_batch_without_room_and_leaves_no_junction() {
         &config,
         &std::collections::HashMap::new(),
         |_| Some(0),
-        RouteLinks::Make,
+        RouteLinks::Make(OtherBatches::NoneRunning),
     );
     assert!(refused.is_err(), "a capture with no room is refused");
 
@@ -411,9 +411,9 @@ fn a_watch_plans_the_captures_batch_without_room_and_leaves_no_junction() {
     assert!(!route.exists());
 }
 
-/// #2350: Watch in Game records nothing, so it makes no `_route_<N>` link,
-/// and a real `_route_0` with a file in it and an empty real `_route_1`
-/// neither stop it nor are touched. (It used to be refused with a capture
+/// #2350: Watch in Game records nothing, so it makes no capture link, and
+/// a real folder with drive 0's link name and a file in it and an empty one
+/// with drive 1's are neither used nor touched. (It used to be refused with a capture
 /// batch's message, and its clean-up deleted the empty folder.)
 #[test]
 fn a_watch_plans_past_a_real_route_folder_and_leaves_it() {
@@ -434,9 +434,9 @@ fn a_watch_plans_past_a_real_route_folder_and_leaves_it() {
     assert!(empty.is_dir(), "an empty real folder stays too");
 }
 
-/// #2350: an OBS-mode batch records through no `_route_<N>` link (the game
-/// only echoes a marker, and OBS writes its own file), so a real `_route_0`
-/// with a file in it doesn't stop it and stays as it was.
+/// #2350: an OBS-mode batch records through no capture link (the game only
+/// echoes a marker, and OBS writes its own file), so a real folder with
+/// drive 0's link name and a file in it stays as it was.
 #[test]
 fn an_obs_batch_builds_past_a_real_route_folder_and_leaves_it() {
     let root = Scratch::new("batch_obs_real_route");
@@ -450,4 +450,44 @@ fn an_obs_batch_builds_past_a_real_route_folder_and_leaves_it() {
 
     assert_eq!(std::fs::read(&take).unwrap(), b"take");
     assert!(!crate::sys::junction::is_junction(&route));
+}
+
+/// #2350: with a real folder holding a take at drive 0's link name, a
+/// capture batch's helper cfg records every clip through the next name,
+/// which links to the drive's session folder, and the folder and its take
+/// stay as they were.
+#[test]
+fn a_batch_records_through_the_next_name_past_a_real_folder() {
+    let root = Scratch::new("batch_next_link_name");
+    let config = config(&root, CaptureMode::DirectToVideo);
+    let real = root.join("game").join(drive_route(0));
+    std::fs::create_dir_all(&real).unwrap();
+    let take = real.join("take.avi");
+    std::fs::write(&take, b"take").unwrap();
+
+    let (jobs, _) = build_golden_batch(&payload(), &config);
+
+    let next = super::route_links::capture_link_name(0, 2);
+    let cfg = std::fs::read_to_string(root.join("game").join("dod").join("dodstudio_helper.cfg"))
+        .unwrap();
+    for block in jobs.iter().flat_map(|j| j.blocks.iter()) {
+        assert!(
+            cfg.contains(&format!(
+                "mirv_movie_filename {next}/{}_b{}\"",
+                block.demo_name, block.block_index
+            )),
+            "{cfg}"
+        );
+    }
+    assert!(!cfg.contains(&format!("{}/", drive_route(0))), "{cfg}");
+    let link = root.join("game").join(&next);
+    let session = root.join("takes").join("session_golden");
+    std::fs::write(session.join("probe"), b"x").unwrap();
+    assert!(
+        link.join("probe").is_file(),
+        "the next name links to the session"
+    );
+    assert_eq!(std::fs::read(&take).unwrap(), b"take");
+    assert!(!crate::sys::junction::is_junction(&real));
+    crate::sys::junction::remove(&link).unwrap();
 }

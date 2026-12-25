@@ -1,4 +1,8 @@
+#[cfg(windows)]
+use super::route_links::capture_link_name;
 use super::*;
+#[cfg(windows)]
+use crate::sys::folder_link::link_junction;
 use crate::test_support::Scratch;
 
 #[test]
@@ -793,7 +797,7 @@ fn the_movie_modes_record_aliases_are_unchanged_by_agr_mode() {
                 4,
                 &drive_route(1)
             ),
-            "alias dodstudio_chain_01_route_4 \"mirv_movie_filename _route_1/dodstudio_chain_01_b4\"\n",
+            "alias dodstudio_chain_01_route_4 \"mirv_movie_filename _dodstudio_capture_link_1/dodstudio_chain_01_b4\"\n",
             "{mode:?}"
         );
     }
@@ -809,7 +813,7 @@ fn agr_mode_starts_the_agr_and_its_sound_on_one_frame_at_the_agr_fps() {
         route_alias_line(&config, "dodstudio_chain_01", 4, &drive_route(1)),
         format!(
             "alias dodstudio_chain_01_route_4 \"host_framerate {}; mirv_movie_filename \
-             _route_1/dodstudio_chain_01_b4; mirv_agr start {}; mirv_recordmovie_start\"\n",
+             _dodstudio_capture_link_1/dodstudio_chain_01_b4; mirv_agr start {}; mirv_recordmovie_start\"\n",
             1.0f32 / 30.0,
             agr_route_path(&drive_route(1), "dodstudio_chain_01", 4)
         )
@@ -914,7 +918,10 @@ fn the_agr_path_survives_goldsrcs_tokenizer_as_one_argument() {
             "{path}"
         );
         assert!(!path.contains("//"), "{path}");
-        assert!(path.starts_with(&format!("_route_{drive}/")), "{path}");
+        assert!(
+            path.starts_with(&format!("{}/", drive_route(drive))),
+            "{path}"
+        );
         assert!(path.ends_with(".agr"), "{path}");
     }
 }
@@ -1009,14 +1016,16 @@ fn an_agr_batch_routes_each_block_into_its_own_take_folder_and_makes_it() {
     );
     for block in &blocks {
         // The alias's relative path, resolved through the junction, is
-        // exactly the planned take folder: `_route_0` links to
+        // exactly the planned take folder: drive 0's capture link points at
         // `<drive>/<session_id>`.
         let rel = agr_route_path(
             &drive_route(block.drive_index),
             &block.demo_name,
             block.block_index,
         );
-        let via_junction = rel.strip_prefix("_route_0/").expect("drive 0");
+        let via_junction = rel
+            .strip_prefix(&format!("{}/", drive_route(0)))
+            .expect("drive 0");
         assert_eq!(
             drive.join("session_agr").join(via_junction),
             block
@@ -3025,9 +3034,30 @@ fn an_after_command_past_the_demo_end_is_left_out_and_explained() {
     assert!(schedule::past_demo_end_note(&near, t, &window, last).is_none());
 }
 
+/// Picks and makes drive 0's capture link for `config`, as a batch that
+/// routes a clip to drive 0 does.
+#[cfg(windows)]
+fn make_drive_0_link(config: &PatcherConfig, others: OtherBatches) -> std::io::Result<()> {
+    let links = pick_capture_links(config, &game_root(config), others);
+    make_capture_links(links, &std::collections::HashSet::from([0]))
+}
+
+/// Whether `link` is a junction that reaches `folder`: a file written in
+/// `folder` shows through it.
+#[cfg(windows)]
+fn reaches(link: &std::path::Path, folder: &std::path::Path) -> bool {
+    let probe = format!("probe_{}", std::process::id());
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::write(folder.join(&probe), b"x").unwrap();
+    let seen = crate::sys::junction::is_junction(link) && link.join(&probe).is_file();
+    std::fs::remove_file(folder.join(&probe)).unwrap();
+    seen
+}
+
 /// A game path and a capture folder both typed with forward slashes still
-/// get their `_route_N` link: the link side was never made absolute, so
-/// `mklink` read its `/` pieces as switches (#1846).
+/// get their capture link: the link side was never made absolute, so
+/// `mklink` read its `/` pieces as switches (#1846). Built again, the link
+/// is known for this batch's in spite of the slashes, and kept.
 #[cfg(windows)]
 #[test]
 fn route_links_are_made_when_the_game_path_is_typed_with_forward_slashes() {
@@ -3040,50 +3070,35 @@ fn route_links_are_made_when_the_game_path_is_typed_with_forward_slashes() {
         session_id: "session_1".into(),
         ..PatcherConfig::default()
     };
-    make_route_junctions(&config, &std::collections::HashSet::from([0])).unwrap();
-    let take = root.join("caps").join("session_1").join("take.avi");
-    std::fs::write(&take, b"x").unwrap();
-    let route = root.join("game").join("_route_0");
-    assert!(route.join("take.avi").is_file());
-    std::fs::remove_dir(&route).unwrap();
+    make_drive_0_link(&config, OtherBatches::NoneRunning).unwrap();
+    make_drive_0_link(&config, OtherBatches::MayBeRunning).unwrap();
+    let route = root.join("game").join(drive_route(0));
+    assert!(reaches(&route, &root.join("caps").join("session_1")));
+    assert!(!root.join("game").join(capture_link_name(0, 2)).exists());
+    crate::sys::junction::remove(&route).unwrap();
 }
 
-/// #1915: a `_route_N` link that can't be made (here its game folder is
-/// missing) still lets the build go on, and says so in the activity log
-/// instead of showing up only as takes that never arrive.
+/// #2350: a capture link that can't be made (here its game folder is
+/// missing) stops the build with an error naming the link and its folder,
+/// instead of showing up only as takes that never arrive (#1915). No other
+/// name would fare better.
 #[cfg(windows)]
 #[test]
-fn a_route_link_that_fails_is_logged() {
+fn a_capture_link_that_cant_be_made_stops_the_build() {
     let root = Scratch::new("route_link_fails");
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or_default();
-    // A folder name no earlier run left in the log.
-    let caps = root.join(format!("caps_{}_{nanos}", std::process::id()));
+    let caps = root.join("caps");
     let config = PatcherConfig {
         game_path: root.join("no_game").join("hl.exe").display().to_string(),
         capture_directories: vec![caps.clone()],
         session_id: "session_1".into(),
         ..PatcherConfig::default()
     };
-    make_route_junctions(&config, &std::collections::HashSet::from([0])).unwrap();
-    let route = root.join("no_game").join("_route_0");
-    // Every day's file, so a line written just before midnight is found.
-    let log: String = std::fs::read_dir(crate::activity_log_dir())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("activity_"))
-        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
-        .collect();
+    let err = make_drive_0_link(&config, OtherBatches::NoneRunning).unwrap_err();
+    let route = root.join("no_game").join(drive_route(0));
+    let text = err.to_string();
     assert!(
-        log.lines()
-            .any(|line| line.contains(&caps.display().to_string())
-                && line.contains(&route.display().to_string())),
-        "no line about {} in {}",
-        route.display(),
-        crate::activity_log_dir().display()
+        text.contains(&route.display().to_string()) && text.contains("session_1"),
+        "the error names the link and its folder: {text}"
     );
 }
 
@@ -3099,94 +3114,219 @@ fn route_config(root: &std::path::Path) -> PatcherConfig {
     }
 }
 
-/// #2350: a real `_route_0` folder with a file in it (here a take the game
-/// wrote when no link was there) stops the build with an error naming it,
-/// and the folder and its file are left as they were.
+/// #2350: a real folder with files at the capture link's name (here a take
+/// the game wrote when no link was there) is left exactly as it was, and
+/// the drive's link takes the next name, to this batch's session folder.
 #[cfg(windows)]
 #[test]
-fn a_real_route_folder_with_a_file_stops_the_build_and_keeps_the_file() {
+fn a_real_folder_with_files_at_the_links_name_is_left_and_the_next_name_used() {
     let root = Scratch::new("route_real_folder");
     let config = route_config(&root);
-    let route = root.join("game").join("_route_0");
-    std::fs::create_dir_all(&route).unwrap();
-    let take = route.join("take.avi");
+    let real = root.join("game").join(drive_route(0));
+    std::fs::create_dir_all(&real).unwrap();
+    let take = real.join("take.avi");
     std::fs::write(&take, b"take").unwrap();
 
-    let err = make_route_junctions(&config, &std::collections::HashSet::from([0])).unwrap_err();
+    make_drive_0_link(&config, OtherBatches::NoneRunning).unwrap();
 
-    assert!(
-        err.to_string().contains(&route.display().to_string()),
-        "the error names the folder: {err}"
-    );
     assert_eq!(std::fs::read(&take).unwrap(), b"take");
-    assert!(!crate::sys::junction::is_junction(&route));
+    assert_eq!(std::fs::read_dir(&real).unwrap().count(), 1);
+    assert!(!crate::sys::junction::is_junction(&real));
+    let next = root.join("game").join(capture_link_name(0, 2));
+    assert!(reaches(&next, &root.join("caps").join("session_1")));
+    crate::sys::junction::remove(&next).unwrap();
 }
 
-/// #2350: an empty real `_route_0` folder stops the build too, and is not
-/// removed: it is still not Studio's link.
+/// #2350: an empty real folder at the capture link's name is left too (it
+/// is still not Studio's link), and the next name is used.
 #[cfg(windows)]
 #[test]
-fn an_empty_real_route_folder_stops_the_build_and_stays() {
+fn an_empty_real_folder_at_the_links_name_is_left_and_the_next_name_used() {
     let root = Scratch::new("route_empty_folder");
     let config = route_config(&root);
-    let route = root.join("game").join("_route_0");
-    std::fs::create_dir_all(&route).unwrap();
+    let real = root.join("game").join(drive_route(0));
+    std::fs::create_dir_all(&real).unwrap();
 
-    assert!(make_route_junctions(&config, &std::collections::HashSet::from([0])).is_err());
-    assert!(route.is_dir());
+    make_drive_0_link(&config, OtherBatches::NoneRunning).unwrap();
+
+    assert!(real.is_dir() && !crate::sys::junction::is_junction(&real));
+    let next = root.join("game").join(capture_link_name(0, 2));
+    assert!(reaches(&next, &root.join("caps").join("session_1")));
+    crate::sys::junction::remove(&next).unwrap();
 }
 
-/// A `_route_0` junction an earlier batch left is replaced by one to this
-/// batch's session folder, and the old target's takes stay.
+/// A capture link already pointing at this batch's session folder is used
+/// as it is, and no second name is taken.
 #[cfg(windows)]
 #[test]
-fn a_stale_route_junction_is_replaced() {
+fn a_capture_link_to_this_batchs_session_is_kept() {
+    let root = Scratch::new("route_right_link");
+    let config = route_config(&root);
+    let session = root.join("caps").join("session_1");
+    std::fs::create_dir_all(&session).unwrap();
+    let route = root.join("game").join(drive_route(0));
+    link_junction(&route, &session).unwrap();
+
+    make_drive_0_link(&config, OtherBatches::MayBeRunning).unwrap();
+
+    assert!(reaches(&route, &session));
+    assert!(!root.join("game").join(capture_link_name(0, 2)).exists());
+    crate::sys::junction::remove(&route).unwrap();
+}
+
+/// A capture link an earlier batch left is pointed at this batch's session
+/// folder while no game runs, and the old target's takes stay.
+#[cfg(windows)]
+#[test]
+fn an_earlier_batchs_capture_link_is_repointed() {
     let root = Scratch::new("route_stale_link");
     let config = route_config(&root);
     let old_session = root.join("caps").join("old_session");
     std::fs::create_dir_all(&old_session).unwrap();
     std::fs::write(old_session.join("old_take.avi"), b"x").unwrap();
-    let route = root.join("game").join("_route_0");
+    let route = root.join("game").join(drive_route(0));
     crate::sys::junction::create(&route, &old_session).unwrap();
 
-    make_route_junctions(&config, &std::collections::HashSet::from([0])).unwrap();
+    make_drive_0_link(&config, OtherBatches::NoneRunning).unwrap();
 
-    let new_session = root.join("caps").join("session_1");
-    std::fs::write(new_session.join("take.avi"), b"x").unwrap();
-    assert!(
-        route.join("take.avi").is_file(),
-        "the link points at the new session"
-    );
+    assert!(reaches(&route, &root.join("caps").join("session_1")));
     assert!(old_session.join("old_take.avi").is_file());
+    assert!(!root.join("game").join(capture_link_name(0, 2)).exists());
     crate::sys::junction::remove(&route).unwrap();
 }
 
-/// A `_route_0` junction whose target is gone (a crashed batch's, whose
-/// session folder was removed since) is still a junction: it is replaced,
-/// not taken for a real folder, which would stop every batch.
+/// A capture link whose target is gone (a crashed batch's, whose session
+/// folder was removed since) is still a link: it is repointed, not taken
+/// for a real folder.
 #[cfg(windows)]
 #[test]
-fn a_route_junction_whose_target_is_gone_is_replaced() {
+fn a_capture_link_whose_target_is_gone_is_repointed() {
     let root = Scratch::new("route_dangling_link");
     let config = route_config(&root);
     let old = root.join("caps").join("old");
     std::fs::create_dir_all(&old).unwrap();
-    let route = root.join("game").join("_route_0");
+    let route = root.join("game").join(drive_route(0));
     crate::sys::junction::create(&route, &old).unwrap();
     std::fs::remove_dir_all(&old).unwrap();
 
-    make_route_junctions(&config, &std::collections::HashSet::from([0])).unwrap();
+    make_drive_0_link(&config, OtherBatches::NoneRunning).unwrap();
 
-    std::fs::write(root.join("caps").join("session_1").join("take.avi"), b"x").unwrap();
-    assert!(
-        route.join("take.avi").is_file(),
-        "the link points at the new session"
-    );
+    assert!(reaches(&route, &root.join("caps").join("session_1")));
     crate::sys::junction::remove(&route).unwrap();
 }
 
+/// While a game runs, a capture link to another folder may be another
+/// Studio's batch recording through it: it is left pointing where it
+/// points, and the drive's link takes the next name.
+#[cfg(windows)]
+#[test]
+fn a_link_elsewhere_while_a_game_runs_is_left_and_the_next_name_used() {
+    let root = Scratch::new("route_other_batch");
+    let config = route_config(&root);
+    let other_session = root.join("caps").join("other_session");
+    std::fs::create_dir_all(&other_session).unwrap();
+    let route = root.join("game").join(drive_route(0));
+    crate::sys::junction::create(&route, &other_session).unwrap();
+
+    make_drive_0_link(&config, OtherBatches::MayBeRunning).unwrap();
+
+    assert!(reaches(&route, &other_session), "the other batch's link");
+    let next = root.join("game").join(capture_link_name(0, 2));
+    assert!(reaches(&next, &root.join("caps").join("session_1")));
+    crate::sys::junction::remove(&route).unwrap();
+    crate::sys::junction::remove(&next).unwrap();
+}
+
+/// #2350: when every name a drive's link may take is a real folder, the
+/// build stops with an error naming the capture folder, and every folder
+/// stays as it was.
+#[cfg(windows)]
+#[test]
+fn every_name_taken_by_a_real_folder_stops_the_build_and_leaves_them() {
+    let root = Scratch::new("route_names_taken");
+    let config = route_config(&root);
+    let taken: Vec<_> = (1..=10)
+        .map(|attempt| root.join("game").join(capture_link_name(0, attempt)))
+        .collect();
+    for folder in &taken {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("take.avi"), b"take").unwrap();
+    }
+
+    let err = make_drive_0_link(&config, OtherBatches::NoneRunning).unwrap_err();
+
+    assert!(
+        err.to_string()
+            .contains(&root.join("caps").display().to_string()),
+        "the error names the capture folder: {err}"
+    );
+    for folder in &taken {
+        assert!(!crate::sys::junction::is_junction(folder));
+        assert_eq!(std::fs::read(folder.join("take.avi")).unwrap(), b"take");
+    }
+    assert!(!root.join("game").join(capture_link_name(0, 11)).exists());
+}
+
+/// A drive no clip is routed to needs no link: its names all being taken
+/// doesn't stop the build.
+#[cfg(windows)]
+#[test]
+fn a_drive_with_every_name_taken_but_no_clip_doesnt_stop_the_build() {
+    let root = Scratch::new("route_names_taken_unused");
+    let mut config = route_config(&root);
+    config.capture_directories.push(root.join("caps_2"));
+    for attempt in 1..=10 {
+        std::fs::create_dir_all(root.join("game").join(capture_link_name(1, attempt))).unwrap();
+    }
+    make_drive_0_link(&config, OtherBatches::NoneRunning).unwrap();
+    crate::sys::junction::remove(&root.join("game").join(drive_route(0))).unwrap();
+}
+
+/// An older Studio's `_route_N` link is unlinked when a batch is built (what
+/// it points at stays), and a real `_route_N` folder is left as it is.
+#[cfg(windows)]
+#[test]
+fn an_old_route_link_is_unlinked_and_an_old_real_folder_left() {
+    let root = Scratch::new("route_old_names");
+    let config = route_config(&root);
+    let old_target = root.join("caps").join("old_session");
+    std::fs::create_dir_all(&old_target).unwrap();
+    std::fs::write(old_target.join("take.avi"), b"take").unwrap();
+    let old_link = root.join("game").join("_route_0");
+    crate::sys::junction::create(&old_link, &old_target).unwrap();
+    let old_real = root.join("game").join("_route_1");
+    std::fs::create_dir_all(&old_real).unwrap();
+    std::fs::write(old_real.join("take.avi"), b"take").unwrap();
+
+    make_drive_0_link(&config, OtherBatches::NoneRunning).unwrap();
+
+    assert!(std::fs::symlink_metadata(&old_link).is_err(), "unlinked");
+    assert_eq!(std::fs::read(old_target.join("take.avi")).unwrap(), b"take");
+    assert_eq!(std::fs::read(old_real.join("take.avi")).unwrap(), b"take");
+    crate::sys::junction::remove(&root.join("game").join(drive_route(0))).unwrap();
+}
+
+/// While a game runs, an older Studio's `_route_N` link may be that
+/// Studio's batch's, so it is left.
+#[cfg(windows)]
+#[test]
+fn an_old_route_link_stays_while_a_game_runs() {
+    let root = Scratch::new("route_old_link_game_runs");
+    let config = route_config(&root);
+    let old_target = root.join("caps").join("old_session");
+    std::fs::create_dir_all(&old_target).unwrap();
+    let old_link = root.join("game").join("_route_0");
+    crate::sys::junction::create(&old_link, &old_target).unwrap();
+
+    make_drive_0_link(&config, OtherBatches::MayBeRunning).unwrap();
+
+    assert!(reaches(&old_link, &old_target));
+    crate::sys::junction::remove(&old_link).unwrap();
+    crate::sys::junction::remove(&root.join("game").join(drive_route(0))).unwrap();
+}
+
 /// A session folder that can't be made (here the capture directory is a
-/// file) stops the build with an error naming it, and no `_route_0` is
+/// file) stops the build with an error naming it, and no capture link is
 /// made: a link to a folder that isn't there would lose that drive's takes
 /// with nothing in the log.
 #[cfg(windows)]
@@ -3196,7 +3336,7 @@ fn a_session_folder_that_cant_be_made_stops_the_build() {
     let config = route_config(&root);
     std::fs::write(root.join("caps"), b"not a folder").unwrap();
 
-    let err = make_route_junctions(&config, &std::collections::HashSet::from([0])).unwrap_err();
+    let err = make_drive_0_link(&config, OtherBatches::NoneRunning).unwrap_err();
 
     let session = std::path::absolute(root.join("caps"))
         .unwrap()
@@ -3205,29 +3345,62 @@ fn a_session_folder_that_cant_be_made_stops_the_build() {
         err.to_string().contains(&session.display().to_string()),
         "the error names the folder: {err}"
     );
-    assert!(std::fs::symlink_metadata(root.join("game").join("_route_0")).is_err());
+    assert!(std::fs::symlink_metadata(root.join("game").join(drive_route(0))).is_err());
 }
 
-/// #2350: the workspace's guard leaves a real `_route_N` folder, with takes
-/// in it or empty, alone when the batch ends, and still unlinks a junction,
-/// one whose target is gone too.
+/// The batch's end unlinks only its own capture links: those pointing at
+/// one of its session folders. Another batch's link (to its own session)
+/// and a real folder with a link's name are not listed.
+#[cfg(windows)]
+#[test]
+fn the_batch_end_finds_only_its_own_capture_links() {
+    let root = Scratch::new("route_own_links");
+    let mut config = route_config(&root);
+    config.capture_directories.push(root.join("caps_2"));
+    let game = root.join("game");
+    let own_0 = game.join(capture_link_name(0, 2));
+    let own_1 = game.join(drive_route(1));
+    for (link, caps) in [(&own_0, "caps"), (&own_1, "caps_2")] {
+        let session = root.join(caps).join("session_1");
+        std::fs::create_dir_all(&session).unwrap();
+        link_junction(link, &session).unwrap();
+    }
+    let other_session = root.join("caps").join("session_2");
+    std::fs::create_dir_all(&other_session).unwrap();
+    let other = game.join(capture_link_name(0, 3));
+    crate::sys::junction::create(&other, &other_session).unwrap();
+    std::fs::create_dir_all(game.join(drive_route(0))).unwrap();
+
+    let mut found = batch_capture_links(&config, &game);
+    found.sort();
+    let mut expected = vec![own_0.clone(), own_1.clone()];
+    expected.sort();
+    assert_eq!(found, expected);
+    for link in [own_0, own_1, other] {
+        crate::sys::junction::remove(&link).unwrap();
+    }
+}
+
+/// #2350: the workspace's guard leaves a real folder with a link's name,
+/// with takes in it or empty, alone when the batch ends, and still unlinks
+/// a junction, one whose target is gone too.
 #[cfg(windows)]
 #[test]
 fn the_workspace_guard_leaves_a_real_route_folder_alone() {
     let root = Scratch::new("route_guard_real_folder");
     let game = root.join("game");
-    let real = game.join("_route_0");
+    let real = game.join(drive_route(0));
     std::fs::create_dir_all(&real).unwrap();
     std::fs::write(real.join("take.avi"), b"take").unwrap();
     let target = root.join("caps");
     std::fs::create_dir_all(&target).unwrap();
-    let link = game.join("_route_1");
+    let link = game.join(drive_route(1));
     crate::sys::junction::create(&link, &target).unwrap();
-    let empty = game.join("_route_2");
+    let empty = game.join(drive_route(2));
     std::fs::create_dir_all(&empty).unwrap();
     let gone = root.join("gone");
     std::fs::create_dir_all(&gone).unwrap();
-    let dangling = game.join("_route_3");
+    let dangling = game.join(drive_route(3));
     crate::sys::junction::create(&dangling, &gone).unwrap();
     std::fs::remove_dir_all(&gone).unwrap();
 
