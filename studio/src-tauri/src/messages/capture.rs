@@ -194,6 +194,25 @@ pub fn batch_not_started_line(status: impl Display) -> String {
     format!("⚠️ **Batch not started** — {status}")
 }
 
+/// Every capture batch needs DoD Studio's hook DLL, and none was found
+/// (`capture_guards::require_hook_dll`). `file` and `folder` name where it
+/// was looked for. `dev_build` (a build made from the source tree, which
+/// uses Configuration's override) picks the fix: build the DLL there,
+/// reinstall otherwise.
+pub fn hook_dll_missing(file: impl Display, folder: impl Display, dev_build: bool) -> String {
+    let fix = if dev_build {
+        "Build it with cargo build -p goldsrc-hooks --release --target i686-pc-windows-msvc --lib, then pick it in Configuration > Paths > GoldSrc Hooks DLL."
+    } else {
+        "Run the DoD Studio installer again to put it back, or, if your antivirus moved it to quarantine and your installer came from the Releases page, restore it there."
+    };
+    format!(
+        "DoD Studio's hook DLL, {file}, isn't in {folder}, and DoD Studio doesn't capture without it: clips would miss its fixes to the game. {fix}"
+    )
+}
+
+/// The folder `hook_dll_missing` names when Studio can't tell its own.
+pub const HOOK_DLL_FOLDER_UNKNOWN: &str = "DoD Studio's install folder";
+
 /// A seeking batch fell back to patching the demos.
 pub fn batch_patched_instead_of_seeking(why: impl Display) -> String {
     format!("ℹ️ **This batch is patched instead of seeking between clips** — {why}")
@@ -748,5 +767,25 @@ mod tests {
                 .starts_with("None of the batch's 4 clips has a planned size, so")
         );
         assert_eq!(room_unplanned_clips("x"), "[render-while-capturing] x");
+    }
+
+    /// A batch without the hook DLL names the file, the folder and the fix
+    /// for the kind of build.
+    #[test]
+    fn the_missing_hook_dll_refusal_names_the_file_the_folder_and_the_fix() {
+        let installed = hook_dll_missing(
+            "dodstudio_goldsrc_hooks.dll",
+            "C:/Studio/goldsrc-hooks",
+            false,
+        );
+        assert_eq!(
+            installed,
+            "DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:/Studio/goldsrc-hooks, and DoD Studio doesn't capture without it: clips would miss its fixes to the game. Run the DoD Studio installer again to put it back, or, if your antivirus moved it to quarantine and your installer came from the Releases page, restore it there."
+        );
+        let dev = hook_dll_missing("dodstudio_goldsrc_hooks.dll", "D:/repo/target", true);
+        assert!(dev.contains("isn't in D:/repo/target"));
+        assert!(dev.ends_with(
+            "Build it with cargo build -p goldsrc-hooks --release --target i686-pc-windows-msvc --lib, then pick it in Configuration > Paths > GoldSrc Hooks DLL."
+        ));
     }
 }
