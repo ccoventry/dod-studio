@@ -377,6 +377,7 @@ fn fresh_install_defaults_and_missing_fields_match() {
         assert!(s.review_fast_forward);
         assert_eq!(s.review_fast_forward_gap, 8);
         assert!(s.pick_folders.is_empty());
+        assert_eq!(s.local_copy_folder, "");
     }
 
     let saved: AppSettings = serde_json::from_str(

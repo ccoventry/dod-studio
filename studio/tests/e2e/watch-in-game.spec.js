@@ -235,3 +235,54 @@ test.describe('in the app shell', () => {
     expect(await invocations(page, 'watch_in_game')).toEqual([]);
   });
 });
+
+// #1993: a demo on Google Drive is asked about first; the answer can point the
+// highlight at a copy on this PC.
+const COPY = 'C:\\Games\\Half-Life\\dod\\test.dem';
+const useCopy = (page) => page.evaluate((path) => {
+  window.__offer = async (demo) => {
+    demo.streaks.forEach((s) => { s.source_demo = path; });
+    return true;
+  };
+}, COPY);
+
+test('Watch in Game and Test Capture play the copy a Google Drive demo got', async ({ page }) => {
+  await gotoHarness(page, { gameOpen: true });
+  await useCopy(page);
+  await testButtons(page).first().click();
+  await expect(page.locator('#watch-progress-text')).toHaveText(/^Test Capture landed/);
+  const [{ payload: batch }] = await invocations(page, 'start_capture_batch');
+  expect(batch.streaks[0].source_demo).toBe(COPY);
+  await expect(watchButtons(page).first()).toBeEnabled();
+  await watchButtons(page).first().click();
+  await expect.poll(() => invocations(page, 'watch_in_game').then((c) => c.length)).toBe(1);
+  const [{ payload: watched }] = await invocations(page, 'watch_in_game');
+  expect(watched.streaks[0].source_demo).toBe(COPY);
+  expect(await page.evaluate(() => window.__offered)).toEqual(['C:\\demos\\test.dem', COPY]);
+});
+
+test('cancelled at the Google Drive question, both start nothing and the buttons come back', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => { window.__offer = async () => false; });
+  for (const buttons of [watchButtons(page), testButtons(page)]) {
+    await buttons.first().click();
+    await expect(page.locator('#watch-progress')).toBeHidden();
+    await expect(buttons.first()).toBeEnabled();
+  }
+  expect(await page.evaluate(() => window.__offered)).toHaveLength(2);
+  expect(await invocations(page, 'watch_in_game')).toEqual([]);
+  expect(await invocations(page, 'start_capture_batch')).toEqual([]);
+});
+
+test('a double-click asks once and warns of nothing', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => { window.__offer = () => new Promise((resolve) => { window.__answer = resolve; }); });
+  await watchButtons(page).first().dblclick();
+  await expect(watchButtons(page).first()).toBeDisabled();
+  await expect(testButtons(page).nth(1)).toBeDisabled();
+  await expect(page.locator('#watch-progress-text')).toHaveText('Checking where the demo is…');
+  expect(await page.evaluate(() => window.__offered)).toHaveLength(1);
+  await expect(page.locator('.toast')).toHaveCount(0);
+  await page.evaluate(() => window.__answer(true));
+  await expect.poll(() => invocations(page, 'watch_in_game').then((c) => c.length)).toBe(1);
+});
