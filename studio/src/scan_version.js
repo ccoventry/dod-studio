@@ -18,6 +18,9 @@ export const HIGHLIGHTS_VERSION = 4;
  * signon_maps (#217), no_camera_data (#920), damage (#15), and per highlight `spectated`
  * (#247), `viewdemo_times` (#434), `headshots` (#1128) and `flag_tags`
  * (#1132). `lost_directory` (#2059) only where it matters (`directoryUnknown`).
+ * `stall_stop_secs` (#2297) is left out: about one demo in 400 has one, and a
+ * rescan of every project is too much to ask for the offer to repair it. A demo
+ * gets it with its next scan.
  */
 export function scanIsCurrent(demo) {
   if (!demo) return false;
