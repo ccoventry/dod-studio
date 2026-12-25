@@ -62,6 +62,17 @@ describe('splitIdenticalCopies beside a demo cut off before its end', () => {
     }
   });
 
+  it('goes by what a queued demo scanned again is now, in any order', () => {
+    const [row, copy] = [demo('C:/d/match.dem', ''), demo('C:/d/a copy.dem', '10-aa')];
+    const fresh = demo(row.path, '10-aa');
+    for (const scanned of [[copy, fresh], [fresh, copy]]) {
+      expect(splitIdenticalCopies([row], scanned)).toEqual({ keep: [fresh], copies: [{ demo: copy, sameAs: fresh }] });
+    }
+    // Another demo recorded over the row's file: the old one is no copy of it.
+    const [other, old] = [demo('C:/d/a.dem', '20-bb'), demo('C:/d/a_old.dem', '10-aa')];
+    expect(splitIdenticalCopies([demo('C:/d/a.dem', '10-aa')], [old, other])).toEqual({ keep: [old, other], copies: [] });
+  });
+
   it('still skips another cut-off copy, and any copy of a demo with only a gap', () => {
     const [a, b] = [cut('C:/d/a.dem'), cut('C:/d/b.dem')];
     expect(splitIdenticalCopies([a], [b]).copies).toEqual([{ demo: b, sameAs: a }]);

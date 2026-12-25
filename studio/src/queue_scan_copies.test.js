@@ -75,6 +75,17 @@ describe('a scan and copies of one recording', () => {
     expect(h.known.map((k) => k.file_key)).toEqual([now.file_key, '']);
   });
 
+  it('offers a picked copy of a row that was scanned again, or read by its old key, in that row\'s place', async () => {
+    const [old, fresh, now] = [demoOf('old', [1]), demoOf('old', [1]), demoOf('now', [2])];
+    const copy = (n, row) => ({ path: `C:/new/${n}.dem`, same_as: row.path, queued: false });
+    h.outcome = { demos: [fresh], unchanged: 1, copies: [copy('a', old), copy('b', now)], cancelled: false };
+    const t = make([old, now]);
+    await t.scan.triggerAutoScan([fresh.path, 'C:/new/a.dem', 'C:/new/b.dem'], { pickedFiles: true });
+    const [[copies]] = t.offerIdenticalCopies.mock.calls;
+    expect(copies.map((c) => [c.sameAs, c.queued])).toEqual([[fresh, true], [now, true]]);
+    expect(t.demos).toEqual([fresh, now]);
+  });
+
   it('counts no demo it left out as added before a cancel', async () => {
     const [full, short] = [demoOf('full', [1, 2]), demoOf('short', [1])];
     h.outcome = { demos: [short], unchanged: 0, copies: [], cancelled: true };

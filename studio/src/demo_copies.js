@@ -24,7 +24,9 @@ const isFuller = (demo, original) => (scannedCutOff(original)
 export function splitIdenticalCopies(queued, scanned) {
   const queuedPaths = new Set(queued.map((d) => d.path));
   const byKey = new Map();
-  queued.forEach((d) => {
+  // A queued demo scanned again counts as its file is now.
+  const rescans = new Map(scanned.map((d) => [d.path, d]));
+  queued.map((d) => rescans.get(d.path) ?? d).forEach((d) => {
     // Of queued demos with one key, a whole one before a cut-off one.
     if (d.file_key && (!byKey.has(d.file_key) || isFuller(d, byKey.get(d.file_key)))) byKey.set(d.file_key, d);
   });

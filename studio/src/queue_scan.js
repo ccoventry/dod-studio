@@ -272,13 +272,11 @@ export function createQueueScan({
       // picked on its own it would add nothing without a word: say why.
       const { kept: keptOriginals, rest: identical } = splitKeptOriginals(unparsedCopies);
       identical.forEach((c) => {
-        const sameAs = c.queued
-          ? getDemos().find((d) => samePath(d.path, c.same_as))
-          : newlyScanned.find((d) => samePath(d.path, c.same_as));
-        if (sameAs) copies.push({ demo: { path: c.path, name: fileNameOf(c.path) }, sameAs, queued: Boolean(c.queued) });
+        // A queued demo scanned again is about to be swapped for its new scan.
+        const sameAs = [...newlyScanned, ...getDemos()].find((d) => samePath(d.path, c.same_as));
+        if (sameAs) copies.push({ demo: { path: c.path, name: fileNameOf(c.path) }, sameAs });
       });
-      // The frontend fallback's copies are all of queued demos.
-      copies.forEach((c) => { if (c.queued === undefined) c.queued = getDemos().includes(c.sameAs); });
+      copies.forEach((c) => { c.queued = getDemos().some((d) => samePath(d.path, c.sameAs.path)); });
 
       // Merge: replace any existing demo with the same path, append new ones.
       // (Prior behavior replaced the whole master list with the result of

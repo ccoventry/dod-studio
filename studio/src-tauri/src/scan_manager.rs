@@ -169,8 +169,9 @@ pub struct ScanOutcome {
 pub struct ScanCopy {
     pub path: String,
     pub same_as: String,
-    /// `same_as` was already in the queue; otherwise it's the copy this scan
-    /// kept.
+    /// `path` matched a demo already in the queue, by its saved key; otherwise
+    /// `same_as` is the copy this scan kept, which can be a queued demo's file
+    /// too.
     pub queued: bool,
     /// `path` is the protocol-47 original an in-place convert kept beside
     /// `same_as` (#1553): the same recording, not an identical file, so the
@@ -577,8 +578,8 @@ fn demo_file_key(path: &Path) -> Option<String> {
 /// have whose key matches a queued demo, or another file in this scan. Of
 /// several new files that are one demo, the one with the shortest name is
 /// kept ("match.dem" over "match - Copy.dem" and "match (2).dem"), whatever
-/// order the scan found them in, but one that lost its directory only when
-/// all did: an interrupted copy can have the key of the whole demo (#2059).
+/// order the scan found them in, but a queued demo's file before a new one, and
+/// one that lost its directory only when all did: an interrupted copy can have the key of the whole demo (#2059).
 /// For the same reason a file with a directory is not the queued demo, nor a
 /// copy of it, when that one was scanned without (`KnownDemo::cut_off`): the
 /// whole demo, copied again, is scanned. A queued demo sent with no key (an
@@ -597,14 +598,6 @@ fn skip_known(
 ) -> Option<(Vec<PathBuf>, Vec<Option<String>>, u32, Vec<ScanCopy>)> {
     let known_by_path: std::collections::HashMap<String, &KnownDemo> =
         known.iter().map(|k| (same_path_key(&k.path), k)).collect();
-    // Of queued demos with one key, a whole one before a cut-off one.
-    let (cut_off_ones, whole_ones): (Vec<_>, Vec<_>) = known.iter().partition(|k| k.cut_off);
-    let queued_by_key: std::collections::HashMap<&str, &KnownDemo> = cut_off_ones
-        .into_iter()
-        .chain(whole_ones)
-        .filter(|k| !k.file_key.is_empty())
-        .map(|k| (k.file_key.as_str(), k))
-        .collect();
     let cut_off = |path: &Path| lost_directory_in(path).unwrap_or(false);
     // A file that can't be read is no fuller copy.
     let is_fuller = |path: &Path, queued: &KnownDemo| {
@@ -618,19 +611,45 @@ fn skip_known(
             .to_lowercase();
         (name.chars().count(), name)
     };
-
+    // A queued demo converted in place from protocol 47 (#1553), or put back
+    // by Undo, is the same recording: its highlights still hold.
+    let is_unchanged = |path: &Path, key: Option<&str>, q: &KnownDemo| {
+        !q.file_key.is_empty()
+            && (key == Some(q.file_key.as_str())
+                || native::utils::demo_hasher::is_same_recording(path, &q.file_key) == Some(true))
+            && !is_fuller(path, q)
+    };
     let total = list.len() as u32;
     let mut entries: Vec<(PathBuf, Option<String>)> = Vec::with_capacity(list.len());
+    // The queued demos to scan again: a file with the old key is no copy of one.
+    let mut replaced = std::collections::HashSet::new();
     for (i, path) in list.into_iter().enumerate() {
         if cancelled() {
             return None;
         }
         let key = demo_file_key(&path);
         on_key(i as u32 + 1, total);
+        let path_key = same_path_key(&path.to_string_lossy());
+        if known_by_path
+            .get(&path_key)
+            .is_some_and(|q| !is_unchanged(&path, key.as_deref(), q))
+        {
+            replaced.insert(path_key);
+        }
         entries.push((path, key));
     }
-    // The copy to keep for each key that no queued demo has. A queued file
-    // being scanned again comes before a new one: it is scanned anyway.
+    // Of queued demos with one key, a whole one before a cut-off one.
+    let (cut_off_ones, whole_ones): (Vec<_>, Vec<_>) = known
+        .iter()
+        .filter(|k| !k.file_key.is_empty() && !replaced.contains(&same_path_key(&k.path)))
+        .partition(|k| k.cut_off);
+    let queued_by_key: std::collections::HashMap<&str, &KnownDemo> = cut_off_ones
+        .into_iter()
+        .chain(whole_ones)
+        .map(|k| (k.file_key.as_str(), k))
+        .collect();
+    // The copy to keep for each key, for new files that are no queued demo's.
+    // A queued file comes before a new one.
     let keeper_rank = |path: &Path| {
         let is_new = !known_by_path.contains_key(&same_path_key(&path.to_string_lossy()));
         (cut_off(path), is_new, name_rank(path))
@@ -639,9 +658,6 @@ fn skip_known(
         std::collections::HashMap::new();
     for (path, key) in &entries {
         let Some(key) = key.as_deref() else { continue };
-        if queued_by_key.contains_key(key) {
-            continue;
-        }
         keeper_by_key
             .entry(key)
             .and_modify(|best| {
@@ -659,21 +675,7 @@ fn skip_known(
     for (path, key) in &entries {
         let path_text = path.to_string_lossy().into_owned();
         let queued = known_by_path.get(&same_path_key(&path_text)).copied();
-        // A queued demo converted in place from protocol 47 (#1553), or put
-        // back by Undo, is the same recording: its highlights still hold.
-        let same_recording = || {
-            queued.is_some_and(|q| {
-                !q.file_key.is_empty()
-                    && native::utils::demo_hasher::is_same_recording(path, &q.file_key)
-                        == Some(true)
-            })
-        };
-        let same_file = || {
-            key.as_deref()
-                .is_some_and(|k| queued.is_some_and(|q| q.file_key == k))
-                || same_recording()
-        };
-        if same_file() && !queued.is_some_and(|q| is_fuller(path, q)) {
+        if queued.is_some() && !replaced.contains(&same_path_key(&path_text)) {
             unchanged += 1;
             continue;
         }

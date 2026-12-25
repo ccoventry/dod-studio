@@ -564,13 +564,17 @@ fn a_whole_demo_copied_over_or_beside_its_cut_off_copy_is_scanned() {
         let paths = paths.iter().map(|p| p.to_path_buf()).collect();
         let (keep, _, unchanged, copies) =
             skip_known(paths, known, &|| false, &mut |_, _| {}).unwrap();
-        (keep, unchanged, copies.len())
+        let copies: Vec<_> = copies
+            .into_iter()
+            .map(|c| (PathBuf::from(c.path), PathBuf::from(c.same_as), c.queued))
+            .collect();
+        (keep, unchanged, copies)
     };
     // Beside it: scanned, and the cut-off one is unchanged.
     let cut = known(&queued, true);
     assert_eq!(
         scan(&[&queued, &beside], std::slice::from_ref(&cut)),
-        (vec![beside.clone()], 1, 0)
+        (vec![beside.clone()], 1, vec![])
     );
     // Once both are queued, another whole copy is a copy.
     let another = scratch.path().join("another.dem");
@@ -579,12 +583,23 @@ fn a_whole_demo_copied_over_or_beside_its_cut_off_copy_is_scanned() {
         [cut.clone(), known(&beside, false)],
         [known(&beside, false), cut.clone()],
     ] {
-        assert_eq!(scan(&[&beside, &another], &both), (vec![], 1, 1));
+        let copy = (another.clone(), beside.clone(), true);
+        assert_eq!(scan(&[&beside, &another], &both), (vec![], 1, vec![copy]));
     }
     // New files with one key: the whole one is kept, whatever the names.
     let longer = scratch.path().join("the whole demo.dem");
     std::fs::write(&longer, &whole).unwrap();
-    assert_eq!(scan(&[&queued, &longer], &[]), (vec![longer], 0, 1));
+    let copy = (queued.clone(), longer.clone(), false);
+    assert_eq!(
+        scan(&[&queued, &longer], &[]),
+        (vec![longer.clone()], 0, vec![copy])
+    );
+    // One of them is enough beside a queued cut-off one.
+    let copy = (longer.clone(), another.clone(), false);
+    assert_eq!(
+        scan(&[&longer, &another], std::slice::from_ref(&cut)),
+        (vec![another.clone()], 0, vec![copy])
+    );
     // Its row scanned by an older Studio (no key): scanned, never a copy.
     let outdated = KnownDemo {
         file_key: String::new(),
@@ -593,7 +608,10 @@ fn a_whole_demo_copied_over_or_beside_its_cut_off_copy_is_scanned() {
     for list in [&[&queued][..], &[&beside, &queued]] {
         let known = [known(&beside, false), outdated.clone()];
         let unchanged = list.len() as u32 - 1;
-        assert_eq!(scan(list, &known), (vec![queued.clone()], unchanged, 0));
+        assert_eq!(
+            scan(list, &known),
+            (vec![queued.clone()], unchanged, vec![])
+        );
     }
     // New files with the key of an outdated row's file: only that file is
     // scanned, whatever the names, and the whole one too when it is cut off.
@@ -608,15 +626,39 @@ fn a_whole_demo_copied_over_or_beside_its_cut_off_copy_is_scanned() {
     let list = [&new[0], &beside, &new[1]];
     assert_eq!(
         scan(&list, &[old_row(&beside)]),
-        (vec![beside.clone()], 0, 2)
+        (
+            vec![beside.clone()],
+            0,
+            new.iter()
+                .map(|n| (n.clone(), beside.clone(), false))
+                .collect()
+        )
     );
     let list = [&new[0], &queued, &new[1]];
     assert_eq!(
         scan(&list, &[old_row(&queued)]),
-        (vec![new[0].clone(), queued.clone()], 0, 1)
+        (
+            vec![new[0].clone(), queued.clone()],
+            0,
+            vec![(new[1].clone(), new[0].clone(), false)]
+        )
     );
     // Over it: scanned again.
     std::fs::write(&queued, &whole).unwrap();
-    assert_eq!(scan(&[&queued], &[cut]), (vec![queued.clone()], 0, 0));
-    assert_eq!(scan(&[&queued], &[known(&queued, false)]), (vec![], 1, 0));
+    let copy = (new[0].clone(), queued.clone(), false);
+    assert_eq!(
+        scan(&[&new[0], &queued], &[cut]),
+        (vec![queued.clone()], 0, vec![copy])
+    );
+    let now = known(&queued, false);
+    assert_eq!(
+        scan(&[&queued], std::slice::from_ref(&now)),
+        (vec![], 1, vec![])
+    );
+    // Another demo put over it: a file with the old one's key is a new demo.
+    std::fs::write(&queued, &whole[..whole.len() / 3]).unwrap();
+    assert_eq!(
+        scan(&[&new[0], &queued], &[now]),
+        (vec![new[0].clone(), queued.clone()], 0, vec![])
+    );
 }

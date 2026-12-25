@@ -359,8 +359,8 @@ export function createProjectDemos({
   //   or one of a queued demo whose own file is missing, is offered in that
   //   row's place: same file, so the row keeps its highlights, statuses and
   //   notes. Several copies of one row: the shortest name is offered.
-  // - Copies of each other within this scan: the scan kept one (the shortest
-  //   name). Picked by hand, they're listed in a dialog; from a folder, a toast.
+  // - Copies of each other within this scan, none queued: the scan kept one
+  //   (the shortest name). Picked by hand, they're listed in a dialog; from a folder, a toast.
   async function offerIdenticalCopies(copies, pickedFiles) {
     const byName = (a, b) => fileNameOf(a.demo.path).length - fileNameOf(b.demo.path).length
       || fileNameOf(a.demo.path).localeCompare(fileNameOf(b.demo.path));
