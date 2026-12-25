@@ -12,17 +12,19 @@ const R = STRINGS.REPAIR;
 const CUT = 'C:/demos/cut_match.dem';
 const CUT2 = 'C:/demos/cut_two.dem';
 const WHOLE = 'C:/demos/whole.dem';
+// The check's answer for demos cut off by a crash: nothing more to find.
+const cutOff = (...paths) => paths.map((path) => ({ path, missing_end: false }));
 const QUEUE = [{ path: CUT }, { path: CUT2 }, { path: WHOLE }];
 
 // The options every call shares: the check finds `found`, the user answers
 // `answer`, and the clock moves 1.5 s per read.
-function run(paths, { found = [CUT], answer = 'anyway', repair = vi.fn(), preview = false } = {}) {
+function run(paths, { found = [CUT], answer = 'anyway', repair = vi.fn(), preview = false, missing = [] } = {}) {
   const confirm = vi.fn().mockResolvedValue(answer);
   const log = vi.fn();
   const onRepair = vi.fn();
   let t = 0;
   const now = () => (t += 1500);
-  const result = confirmCutOffDemos(paths, { preview, demos: QUEUE, find: vi.fn().mockResolvedValue(found), confirm, log, repair, onRepair, now });
+  const result = confirmCutOffDemos(paths, { preview, demos: QUEUE, find: vi.fn().mockResolvedValue(cutOff(...found).map((d) => ({ ...d, missing_end: missing.includes(d.path) }))), confirm, log, repair, onRepair, now });
   return { result, confirm, log, onRepair, repair };
 }
 
@@ -50,13 +52,31 @@ describe('confirmCutOffDemos (#1983)', () => {
   });
 
   it('never says the game plays none of it or that its clips come out empty', () => {
-    const offers = [R.cutOffBatchMessage(1), R.cutOffBatchMessage(2), R.CUT_OFF_PREVIEW_MESSAGE, R.CUT_OFF_DETAIL];
-    const details = [R.cutOffTitle('6:50'), R.queueButtonTitleCutOff('6:50'), R.detailDamaged('6:50', 'cut_off'), STRINGS.ANALYZER.cutOffDemoNotice('6:50')];
+    const offers = [R.cutOffBatchMessage(1), R.cutOffBatchMessage(2), R.cutOffBatchMessage(3, 2), R.cutOffPreviewMessage(), R.cutOffPreviewMessage(1), R.CUT_OFF_DETAIL, R.CUT_OFF_DETAIL_MISSING];
+    const details = [R.cutOffTitle('6:50'), R.queueButtonTitleCutOff('6:50'), R.detailDamaged('6:50', 'cut_off'), R.MISSING_END, R.cutOffTitle('6:50', true), STRINGS.ANALYZER.cutOffDemoNotice('6:50')];
     for (const text of [...offers, ...details]) {
       expect(text).not.toMatch(/none of it|can't play|no frames|always/);
       // Words for someone who doesn't know the file format or the console.
       expect(text).not.toMatch(/directory|viewdemo|playdemo/);
     }
+  });
+
+  it('says a full copy can bring back the end a finished recording lost, and Repair cannot', async () => {
+    const ask = async (found, options) => {
+      const { result, confirm } = run(found, { found, answer: false, ...options });
+      await result;
+      return [confirm.mock.calls[0][0], confirm.mock.calls[0][1].details.map((d) => d.secondary)];
+    };
+    const one = " The file is missing the end of the recording, so its last highlights may be missing. If you can still copy or download the full demo, add it to the queue again to bring them back. Repair can't bring back a missing end.";
+    expect(R.MISSING_END).toBe(one);
+    expect(await ask([CUT], { missing: [CUT] })).toEqual([R.cutOffBatchMessage(1) + one, ['Plays up to the cut']]);
+    expect(await ask([CUT, CUT2], { missing: [CUT2] })).toEqual([
+      R.cutOffBatchMessage(2) + one.replace('The file is', '1 of these files is'),
+      ['Plays up to the cut', 'Plays up to the cut, the rest is missing'],
+    ]);
+    const [both] = await ask([CUT, CUT2], { missing: [CUT, CUT2] });
+    expect(both).toBe(`${R.cutOffBatchMessage(2)} These files are missing the end of the recording, so their last highlights may be missing. If you can still copy or download the full demos, add them to the queue again to bring them back. Repair can't bring back a missing end.`);
+    expect(await ask([CUT], { missing: [CUT], preview: true })).toEqual([R.cutOffPreviewMessage() + one, ['Plays up to the cut']]);
   });
 
   it('Start anyway goes ahead with nothing repaired, and logs the answer', async () => {
@@ -104,13 +124,13 @@ describe('confirmCutOffDemos (#1983)', () => {
     setCutOffRepair(cutOffRepair);
     const confirm = vi.fn().mockResolvedValue('repair');
     // The row's job ends only once Repair first has reached it.
-    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT]), confirm, log: vi.fn(), onRepair: () => release() });
+    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue(cutOff(CUT)), confirm, log: vi.fn(), onRepair: () => release() });
     expect(await rowJob).toBe(copy);
     expect(rowRepair).toHaveBeenCalledTimes(1);
     expect(cutOffRepair).not.toHaveBeenCalled();
     expect([...out.repaired]).toEqual([[CUT, copy]]);
     // Once it ended, Repair first starts its own job with the row's handler.
-    await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT]), confirm, log: vi.fn() });
+    await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue(cutOff(CUT)), confirm, log: vi.fn() });
     expect(cutOffRepair).toHaveBeenCalledTimes(1);
     expect(cutOffRepair.mock.calls[0][0].path).toBe(CUT);
     expect(typeof cutOffRepair.mock.calls[0][1]).toBe('function');
@@ -121,7 +141,7 @@ describe('confirmCutOffDemos (#1983)', () => {
     const { result, confirm, log } = run([CUT], { preview: true });
     expect((await result).go).toBe(true);
     const [message, options] = confirm.mock.calls[0];
-    expect(message).toBe(R.CUT_OFF_PREVIEW_MESSAGE);
+    expect(message).toBe(R.cutOffPreviewMessage());
     expect(message).toBe('It plays up to the cut, so highlights before that preview as usual. Repairing is optional, and makes the demo playable outside DoD Studio too.');
     expect(options.title).toBe(R.CUT_OFF_PREVIEW_TITLE);
     expect(options.choices.map((c) => c.label)).toEqual(['Repair first', 'Launch anyway']);
@@ -130,7 +150,7 @@ describe('confirmCutOffDemos (#1983)', () => {
 
   it('offers only Start anyway when no repair is wired', async () => {
     const confirm = vi.fn().mockResolvedValue('anyway');
-    await confirmCutOffDemos([CUT], { find: vi.fn().mockResolvedValue([CUT]), confirm, log: vi.fn(), repair: null });
+    await confirmCutOffDemos([CUT], { find: vi.fn().mockResolvedValue(cutOff(CUT)), confirm, log: vi.fn(), repair: null });
     expect(confirm.mock.calls[0][1].choices.map((c) => c.id)).toEqual(['anyway']);
   });
 
@@ -162,7 +182,7 @@ describe('confirmCutOffDemos (#1983)', () => {
     // Repair all repairs CUT (start to end) while the ask is open; the answer comes after.
     const confirm = vi.fn(async () => { await runRepairJob({ path: CUT }, rowRepair); return 'repair'; });
     const log = vi.fn();
-    const out = await confirmCutOffDemos([CUT, CUT2], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT, CUT2]), confirm, log, repair });
+    const out = await confirmCutOffDemos([CUT, CUT2], { demos: QUEUE, find: vi.fn().mockResolvedValue(cutOff(CUT, CUT2)), confirm, log, repair });
     expect(rowRepair).toHaveBeenCalledTimes(1);
     expect(repair).toHaveBeenCalledTimes(1);
     expect(repair.mock.calls[0][0].path).toBe(CUT2);
@@ -173,7 +193,7 @@ describe('confirmCutOffDemos (#1983)', () => {
   it('a Repair & Split that ended while the ask was open stops it, as one it waited on does (#2046)', async () => {
     const confirm = vi.fn(async () => { await runRepairJob({ path: CUT }, async () => true, null, 'repairSplit'); return 'repair'; });
     const repair = vi.fn();
-    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT]), confirm, log: vi.fn(), repair });
+    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue(cutOff(CUT)), confirm, log: vi.fn(), repair });
     expect(repair).not.toHaveBeenCalled();
     expect(out).toMatchObject({ go: false, tried: true, cancelled: false, split: ['cut_match.dem'] });
   });
@@ -182,7 +202,7 @@ describe('confirmCutOffDemos (#1983)', () => {
     await runRepairJob({ path: CUT }, async () => false);
     const repair = vi.fn(async () => ({ path: 'C:/demos/cut_match_repaired.dem' }));
     const confirm = vi.fn().mockResolvedValue('repair');
-    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT]), confirm, log: vi.fn(), repair });
+    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue(cutOff(CUT)), confirm, log: vi.fn(), repair });
     expect(repair).toHaveBeenCalledTimes(1);
     expect(out.go).toBe(true);
   });
@@ -194,7 +214,7 @@ describe('confirmCutOffDemos (#1983)', () => {
     const repair = vi.fn();
     const confirm = vi.fn().mockResolvedValue('repair');
     const log = vi.fn();
-    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT]), confirm, log, repair, onRepair: () => release() });
+    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue(cutOff(CUT)), confirm, log, repair, onRepair: () => release() });
     await rowJob;
     expect(repair).not.toHaveBeenCalled();
     expect(out).toMatchObject({ go: false, tried: true, cancelled: false, split: ['cut_match.dem'] });
@@ -268,6 +288,10 @@ describe('confirmCutOffDemos (#1983)', () => {
     const words = "Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.";
     for (const text of [R.cutOffTitle('6:50'), R.detailDamaged('6:50', 'cut_off'), STRINGS.ANALYZER.cutOffDemoNotice('6:50')]) expect(text).toBe(words);
     expect(R.queueButtonTitleCutOff('6:50').startsWith(words)).toBe(true);
+    // With the end of the recording missing, a hover says it in one line, last.
+    const short = " The end of the recording is missing: Repair can't bring it back, but a full copy of the demo can.";
+    expect(R.cutOffTitle('6:50', true)).toBe(words + short);
+    for (const title of [R.queueButtonTitleCutOff, R.queueButtonTitle]) expect(title('6:50', true)).toBe(title('6:50') + short);
   });
 
   it('does not list a Repair & Split that threw as split: nothing was split', async () => {
@@ -276,7 +300,7 @@ describe('confirmCutOffDemos (#1983)', () => {
     const rowJob = runRepairJob({ path: CUT }, async () => { await gate; throw new Error('x'); }, null, 'repairSplit');
     rowJob.catch(() => { /* the throw is the point: runRepairJob rejects and the test must not leave it unhandled */ });
     const repair = vi.fn().mockResolvedValue(false);
-    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT]), confirm: vi.fn().mockResolvedValue('repair'), log: vi.fn(), repair, onRepair: () => release() });
+    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue(cutOff(CUT)), confirm: vi.fn().mockResolvedValue('repair'), log: vi.fn(), repair, onRepair: () => release() });
     expect(out.split).toEqual([]);
   });
 
@@ -366,13 +390,22 @@ describe('a connection stall that stops a demo outside DoD Studio (#2297)', () =
   });
 
   it('shares one question with a cut-off demo', async () => {
-    const { confirm, lines } = await ask([CUT, STALL.path], { found: [CUT] });
+    const { confirm, lines } = await ask([CUT, STALL.path], { found: cutOff(CUT) });
     expect(confirm).toHaveBeenCalledTimes(1);
     const [message, options] = confirm.mock.calls[0];
     expect(options.title).toBe('2 demos can be repaired first');
     expect(message).toMatch(/as usual \(a cut-off demo's up to the cut\)/);
+    expect(message.includes('missing the end')).toBe(false);
     expect(options.details.map((d) => d.primary)).toEqual(['cut_match.dem', 'stalled.dem']);
     expect(lines).toHaveLength(2);
+  });
+
+  it('still says which demo lacks its end when it shares the question', async () => {
+    const { confirm } = await ask([CUT, STALL.path], { found: [{ path: CUT, missing_end: true }] });
+    const [message, options] = confirm.mock.calls[0];
+    expect(message).toMatch(/1 of these files is missing the end of the recording/);
+    expect(options.details[0].secondary).toBe('Plays up to the cut, the rest is missing');
+    expect(options.details[1].secondary).toMatch(/^Outside DoD Studio, it stops at /);
   });
 
   it('asks in preview words before a preview', async () => {

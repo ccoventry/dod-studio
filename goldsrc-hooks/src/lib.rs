@@ -336,6 +336,9 @@
 //! starting value, but the launch line is the better route: it is visible in
 //! the command that started the session.
 
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
+
 mod anim_fix;
 mod batch;
 mod batch_end;
@@ -364,6 +367,7 @@ mod debug;
 mod debug_texture;
 mod decals;
 mod demo_bar_progress;
+mod demo_check;
 mod demo_console_keys;
 mod demo_damage;
 mod demo_directory_reset;

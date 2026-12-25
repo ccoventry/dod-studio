@@ -36,7 +36,7 @@ mod old_names;
 mod snapshot;
 mod view_range;
 
-pub use directory::{lost_directory, lost_directory_with};
+pub use directory::{lost_directory, lost_directory_with, missing_end, missing_end_with};
 pub(crate) use frame_walk::{frames_end, only_zeros_from};
 pub use snapshot::JoinReport;
 
@@ -514,6 +514,10 @@ pub struct FirstHole {
     /// gap, even in a file that also lost its directory, whose repair cuts the
     /// gap out and brings back what follows it (#1983).
     pub cut_at_hole: bool,
+    /// The file lacks the end of a recording that was finished
+    /// ([`missing_end`]), whatever this hole is: a repair can't bring it back,
+    /// but a fuller copy of the demo can.
+    pub missing_end: bool,
 }
 
 /// The first hole in `bytes`, from the frame headers alone (no message is
@@ -537,6 +541,7 @@ pub fn find_first_hole(bytes: &[u8]) -> Option<FirstHole> {
         bytes_unread: end.saturating_sub(run.cut) as u64,
         no_directory,
         cut_at_hole: no_directory && frame_walk::cut_short_at(bytes, run.cut, end),
+        missing_end: no_directory && missing_end(bytes),
     })
 }
 

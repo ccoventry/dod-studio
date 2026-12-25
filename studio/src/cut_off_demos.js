@@ -126,7 +126,8 @@ export function cutOffStopLine(cut, preview) {
   return null;
 }
 
-/** The paths of `paths` cut off before their end, each once; an empty list
+/** The demos of `paths` cut off before their end, each once, `[{ path,
+ *  missing_end }]` (demosWithoutDirectory); an empty list
  *  when there are none or the check itself fails, which never blocks a
  *  launch (a file that is gone is the missing-demo check's) but is logged as
  *  not run before `kind` ('batch' or 'preview'). */
@@ -251,12 +252,15 @@ export async function confirmCutOffDemos(paths, { preview = false, demos, onRepa
   const none = { go: true, repaired: new Map() };
   // A repair job that ends from here on, while the ask is open, counts.
   const since = jobsEnded();
-  const cut = await cutOff(paths, find, log, preview ? 'preview' : 'batch');
+  const cutOffDemos = await cutOff(paths, find, log, preview ? 'preview' : 'batch');
+  const cut = cutOffDemos.map((d) => d.path);
   const stalled = stalledAmong(paths, demos, cut);
   const found = [...cut, ...stalled.map(({ path }) => path)];
   if (found.length === 0) return none;
+  // Those a fuller copy existed of, which a new copy brings back.
+  const missing = cutOffDemos.filter((d) => d.missing_end).length;
   const R = STRINGS.REPAIR;
-  const offer = R.repairFirstOffer(cut.length, stalled.length, preview);
+  const offer = R.repairFirstOffer(cut.length, stalled.length, preview, missing);
   const choices = [
     ...(repair ? [{ id: 'repair', label: R.CUT_OFF_REPAIR_FIRST }] : []),
     { id: 'anyway', label: preview ? R.CUT_OFF_LAUNCH_ANYWAY : R.CUT_OFF_START_ANYWAY },
@@ -265,7 +269,11 @@ export async function confirmCutOffDemos(paths, { preview = false, demos, onRepa
     title: offer.title,
     choices,
     details: [
-      ...cut.map((path) => ({ primary: fileNameOf(path), secondary: R.CUT_OFF_DETAIL })),
+      ...cutOffDemos.map((d) => ({
+        primary: fileNameOf(d.path),
+        // One demo's message has said it already.
+        secondary: d.missing_end && found.length > 1 ? R.CUT_OFF_DETAIL_MISSING : R.CUT_OFF_DETAIL,
+      })),
       ...stalled.map(({ path, clock }) => ({ primary: fileNameOf(path), secondary: R.stallDetail(clock) })),
     ],
   });

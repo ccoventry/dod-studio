@@ -9,12 +9,17 @@ describe('breaksAtCell', () => {
     const cut = breaksAtCell({ after_secs: 410.2, bytes_unread: 20, no_directory: true, cut_at_hole: true }, size);
     expect(cut.text).toBe('6:50, cut off (20 B unread)');
     expect(cut.title).toBe("Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.");
+    const short = breaksAtCell({ after_secs: 410.2, bytes_unread: 20, no_directory: true, cut_at_hole: true, missing_end: true }, size);
+    expect(short.title).toBe(STRINGS.REPAIR.cutOffTitle('6:50', true));
     const gap = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: false, cut_at_hole: false }, size);
     expect(gap.text).toBe('0:39 (300 B unread)');
-    expect(gap.title).toBe(STRINGS.REPAIR.BREAKS_TITLE);
+    expect(gap.title).toBe(STRINGS.REPAIR.breaksTitle());
     // A gap in a file that was also cut off later is a gap where it breaks.
     const both = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: true, cut_at_hole: false }, size);
     expect(both.text).toBe('0:39 (300 B unread)');
+    const bothShort = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: true, cut_at_hole: false, missing_end: true }, size);
+    expect(bothShort.title).toBe(STRINGS.REPAIR.breaksTitle(true));
+    expect(bothShort.title).toContain('a full copy of the demo can');
   });
 });
 

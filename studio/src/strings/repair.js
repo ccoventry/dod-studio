@@ -59,6 +59,20 @@ const cutOffOrTried = (clock, tried) => {
   return `${cutOffPlays(clock)}${after}`;
 };
 
+// A file that lacks the end of a recording that was finished (native's
+// `missing_end`), so a fuller file existed: what a new copy can do that Repair
+// can't. "If": the original may be gone. Not said of a game that crashed while
+// recording, where nothing more was ever written. Of `missing` demos among the
+// `count` a line is about, "" for none.
+const missingEnd = (missing = 1, count = 1) => {
+  if (missing === 0) return '';
+  const one = missing === 1;
+  const file = count === 1 ? 'The file' : missing === count ? 'These files' : `${missing} of these files`;
+  return ` ${file} ${one ? 'is' : 'are'} missing the end of the recording, so ${one ? 'its' : 'their'} last highlights may be missing. If you can still copy or download the full demo${one ? '' : 's'}, add ${one ? 'it' : 'them'} to the queue again to bring them back. Repair can't bring back a missing end.`;
+};
+// The same where there is room for a short line only: the hover texts.
+const missingEndShort = (missing) => (missing ? " The end of the recording is missing: Repair can't bring it back, but a full copy of the demo can." : '');
+
 // The offer before a batch or a preview (#1983), in the owner's words: Studio
 // plays a demo cut off before its end up to the cut, repaired or not.
 const cutOffOffer = (one, does) => `${one ? 'It plays' : 'They play'} up to the cut, so highlights before that ${does} as usual. Repairing is optional, and makes the ${one ? 'demo' : 'demos'} playable outside DoD Studio too.`;
@@ -134,11 +148,11 @@ export const REPAIR_STRINGS = {
     COL_BREAKS: 'Breaks at',
     COL_SIZE: 'Size',
     COL_RESULT: 'Repair',
-    BREAKS_TITLE: 'Where the first gap starts, in time since the recording started. Everything after it is unreadable until repaired.',
+    breaksTitle: (missing = false) => 'Where the first gap starts, in time since the recording started. Everything after it is unreadable until repaired.' + missingEndShort(missing),
     breaksAt: (clock, rest) => `${clock} (${rest} unread)`,
     // A file cut off before its end (#1983): told apart from a gap.
     cutOffAt: (clock, rest) => `${clock}, cut off (${rest} unread)`,
-    cutOffTitle: cutOffDemo,
+    cutOffTitle: (clock, missing = false) => `${cutOffDemo(clock)}${missingEndShort(missing)}`,
     scanning: (done, total, demo) => `Checking demos: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
     found: (n) => (n === 0 ? 'No damaged demo here.' : `${n} damaged demo${n === 1 ? '' : 's'}.`),
     cancelledFound: (n) => `Cancelled: ${n} damaged demo${n === 1 ? '' : 's'} found before it stopped.`,
@@ -176,27 +190,32 @@ export const REPAIR_STRINGS = {
     SHOW_IN_FOLDER: 'Show in folder',
     // The Master Queue's row button (queue_repair.js).
     QUEUE_BUTTON: 'Damaged · Repair',
-    queueButtonTitle: (clock) => `This demo is damaged at ${clock} on the playback clock: it plays, and its highlights cover it, up to there. Repair may recover some of what comes after. If Repair can fix it, the repaired copy (saved next to it as <name>_repaired.dem) takes its place in the queue, keeping the highlights' marks, notes and status.`,
-    queueButtonTitleCutOff: (clock) => `${cutOffDemo(clock)} If Repair can fix it, the repaired copy (saved next to it as <name>_repaired.dem) takes its place in the queue, keeping the highlights' marks, notes and status.`,
+    queueButtonTitle: (clock, missing = false) => `This demo is damaged at ${clock} on the playback clock: it plays, and its highlights cover it, up to there. Repair may recover some of what comes after. If Repair can fix it, the repaired copy (saved next to it as <name>_repaired.dem) takes its place in the queue, keeping the highlights' marks, notes and status.${missingEndShort(missing)}`,
+    queueButtonTitleCutOff: (clock, missing = false) => `${cutOffDemo(clock)} If Repair can fix it, the repaired copy (saved next to it as <name>_repaired.dem) takes its place in the queue, keeping the highlights' marks, notes and status.${missingEndShort(missing)}`,
     // Before a batch or a preview (cut_off_demos.js, #1983): an offer to
     // repair first, never a refusal.
     cutOffBatchTitle: (count) => `${count} demo${count === 1 ? ' was' : 's were'} cut off before ${count === 1 ? 'its' : 'their'} end`,
-    cutOffBatchMessage: (count) => cutOffOffer(count === 1, 'capture'),
+    cutOffBatchMessage: (count, missing = 0) => cutOffOffer(count === 1, 'capture') + missingEnd(missing, count),
     CUT_OFF_PREVIEW_TITLE: 'This demo was cut off before its end',
-    CUT_OFF_PREVIEW_MESSAGE: cutOffOffer(true, 'preview'),
+    cutOffPreviewMessage: (missing = 0) => cutOffOffer(true, 'preview') + missingEnd(missing),
     CUT_OFF_DETAIL: 'Plays up to the cut',
+    // Under a demo in a list where some, or all, lack their end.
+    CUT_OFF_DETAIL_MISSING: 'Plays up to the cut, the rest is missing',
+    // After the damage line of Highlight Details and the Demo Analyzer.
+    MISSING_END: missingEnd(),
     stallDetail: (clock) => `Outside DoD Studio, it stops at ${clock}`,
     // The offer's `{ title, message }` for `cut` cut-off demos and `stalled`
-    // ones with a connection stall (#2297).
-    repairFirstOffer: (cut, stalled, preview) => {
+    // ones with a connection stall (#2297). `missing` of the cut-off ones lack
+    // the end of a finished recording.
+    repairFirstOffer: (cut, stalled, preview, missing = 0) => {
       const R = REPAIR_STRINGS.REPAIR;
       const does = preview ? 'preview' : 'capture';
       if (stalled === 0) {
         return preview
-          ? { title: R.CUT_OFF_PREVIEW_TITLE, message: R.CUT_OFF_PREVIEW_MESSAGE }
-          : { title: R.cutOffBatchTitle(cut), message: R.cutOffBatchMessage(cut) };
+          ? { title: R.CUT_OFF_PREVIEW_TITLE, message: R.cutOffPreviewMessage(missing) }
+          : { title: R.cutOffBatchTitle(cut), message: R.cutOffBatchMessage(cut, missing) };
       }
-      if (cut > 0) return { title: `${cut + stalled} demos can be repaired first`, message: mixedOffer(does) };
+      if (cut > 0) return { title: `${cut + stalled} demos can be repaired first`, message: mixedOffer(does) + missingEnd(missing, cut + stalled) };
       const title = preview ? 'This demo stops partway outside DoD Studio' : `${counted(stalled, 'demo stops', 'demos stop')} partway outside DoD Studio`;
       return { title, message: stallOffer(stalled === 1, does) };
     },
