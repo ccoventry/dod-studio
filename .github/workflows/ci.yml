@@ -442,9 +442,13 @@ jobs:
   # standard library only, and a skip there still means a lost import. The
   # versions are the wheels the app downloads for its own Python
   # (native/src/hd/python.rs, read by hd_tools_pins.py), so the scripts are
-  # tested with what ships. pip's prebuilt wheels, no cache: the download takes
-  # seconds. Not a required check: a red run shows on the PR without blocking
-  # the merge train.
+  # tested with what ships. Python 3.12 too, not the runner's newer one: the
+  # app's own copy is the 3.12 embeddable build (PYTHON_ZIP_URL there), the one
+  # every user without their own numpy and SciPy runs, so a script using
+  # anything newer fails here as it would there; and the pinned cp312 wheels
+  # stay installable when the runner image moves on. pip's prebuilt wheels, no
+  # cache: the download takes seconds. Not a required check: a red run shows
+  # on the PR without blocking the merge train.
   hd-tools-tests:
     name: HD texture tools tests
     needs: changes
@@ -454,14 +458,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # A venv: the runner's python3 is the system's, which pip may refuse to
-      # install into (PEP 668).
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # A venv, so the packages stay out of the toolcache's Python.
       - name: Install numpy, Pillow and SciPy
         shell: bash
         run: |
-          python3 --version
-          python3 -m venv "$RUNNER_TEMP/hd-venv"
-          pins="$(python3 .github/scripts/hd_tools_pins.py)"
+          python --version
+          python -m venv "$RUNNER_TEMP/hd-venv"
+          pins="$(python .github/scripts/hd_tools_pins.py)"
           echo "$pins"
           # shellcheck disable=SC2086 # one argument per pin
           "$RUNNER_TEMP/hd-venv/bin/python" -m pip install --quiet --only-binary=:all: $pins
