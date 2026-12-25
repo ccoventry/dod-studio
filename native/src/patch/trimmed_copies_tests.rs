@@ -455,7 +455,9 @@ fn a_whole_demo_still_open_for_writing_is_refused_until_it_is_closed() {
 }
 
 /// A download that set its size first, then filled in under the same
-/// modified time: the same name before and after.
+/// modified time: the same name before and after. Half written, it reads as
+/// a demo cut off where its zeros start (#2059), which plays up to there from
+/// a copy, and its count is of that part only, so not kept.
 #[test]
 fn a_demo_whose_tail_is_not_written_yet_keeps_no_count() {
     let p = Played::new("tail_unwritten");
@@ -463,7 +465,8 @@ fn a_demo_whose_tail_is_not_written_yet_keeps_no_count() {
     let mut half_written = whole.clone();
     half_written[whole.len() / 2..].fill(0);
     p.write(&half_written, at);
-    assert_eq!(p.prepare(256).0, Err(TrimError::NoFrames));
+    let played = p.prepare(256).0;
+    assert!(matches!(played, Ok(Playable::Copy { .. })), "{played:?}");
     assert!(p.keeps_nothing());
     p.write(&whole, at);
     assert_eq!(p.prepare(256), (Ok(Playable::Original), true));
@@ -477,6 +480,29 @@ fn a_damaged_demo_within_the_limit_plays_and_is_read_every_time() {
     assert_eq!(p.prepare(FIXTURE_COUNT), (Ok(Playable::Original), true));
     assert!(p.keeps_nothing());
     assert_eq!(p.prepare(FIXTURE_COUNT), (Ok(Playable::Original), true));
+}
+
+/// A copy that stopped at full size (#2059): the game would read its zeros for
+/// minutes, so it gets a copy without them, which a second play finds there.
+#[test]
+fn a_demo_that_ends_in_zeros_plays_from_a_copy_without_them() {
+    let p = Played::new("zero_tail");
+    let mut bytes = std::fs::read(&p.demo).unwrap();
+    let half = bytes.len() / 2;
+    bytes[half..].fill(0);
+    std::fs::write(&p.demo, &bytes).unwrap();
+    let (played, _, originals) = p.prepare_listing(FIXTURE_COUNT);
+    let Ok(Playable::Copy { path, made: true }) = played else {
+        panic!("{played:?}");
+    };
+    let copy = std::fs::read(&path).unwrap();
+    assert!(copy.len() <= half && bytes.starts_with(&copy));
+    std::fs::remove_file(&p.demo).unwrap();
+    assert_eq!(originals.check_settled(), Ok(()), "only the copy plays");
+    std::fs::write(&p.demo, &bytes).unwrap();
+    let again = p.prepare(FIXTURE_COUNT).0;
+    assert_eq!(again, Ok(Playable::Copy { path, made: false }));
+    assert!(p.prepare(11).0.is_err(), "over the limit: still refused");
 }
 
 #[test]
