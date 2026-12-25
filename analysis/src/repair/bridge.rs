@@ -606,26 +606,33 @@ fn timed_frames(bytes: &[u8], seg: Segment) -> Vec<TimedFrame> {
     frames
 }
 
-/// The time and ordinal of the last playback frame kept, for the closing
-/// `NextSection`: (0, 0) when no playback frame is kept.
+/// The time and ordinal of the last playback frame kept whose time is in
+/// line with the end of the recording, for the closing `NextSection`:
+/// (0, 0) when no playback frame is kept. In a cut-off file the last frame
+/// can be one the damage reached, stamped far ahead, so as at a hole
+/// ([`time_at_end`]) the median of the last few frames says where the
+/// recording ends, and the closing frame takes the last one within
+/// [`EDGE_TIME_SLACK_SECS`] of it.
 fn closing_clock(bytes: &[u8], e0: usize, segments: &[Segment]) -> (f32, i32) {
     segments
         .iter()
         .rev()
         .filter(|s| s.stop > e0)
         .find_map(|s| {
-            timed_frames(
+            let frames = timed_frames(
                 bytes,
                 Segment {
                     start: s.start.max(e0),
                     stop: s.stop,
                 },
-            )
-            .pop()
+            );
+            let last: Vec<&TimedFrame> = frames.iter().rev().take(EDGE_FRAMES * 3).collect();
+            let end = median_time(&last)?;
+            last.into_iter()
+                .find(|f| (f.time - end).abs() <= EDGE_TIME_SLACK_SECS)
+                .map(|f| (f.time, dod::le::i32_at(bytes, f.start + 5).unwrap_or(0)))
         })
-        .map_or((0.0, 0), |f| {
-            (f.time, dod::le::i32_at(bytes, f.start + 5).unwrap_or(0))
-        })
+        .unwrap_or((0.0, 0))
 }
 
 /// Splices `segments` behind the original file header and wraps them in a

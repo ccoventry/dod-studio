@@ -1093,3 +1093,29 @@ fn a_repaired_demo_closes_on_its_last_frames_clock() {
         );
     }
 }
+
+/// A cut-off file whose last whole frame is one the damage reached, stamped
+/// far ahead: the repair's closing frame takes the clock of the frames
+/// around it, not that one's, or Repair & Split would read the last map as
+/// hours long (#2368).
+#[test]
+fn a_cut_off_demo_closes_on_the_recordings_clock_not_a_damaged_last_frame() {
+    let (mut cut, k) = cut_fixture(20);
+    let end = frame_walk::frames_end(&cut);
+    let (starts, _) = frame_walk::frame_starts(&cut, frame_walk::DEMO_HEADER_SIZE, end);
+    let (damaged, before) = (starts[k - 1], starts[k - 2]);
+    let recording_ends = frame_walk::frame_time(&cut, before).expect("a time");
+    cut[damaged + 1..damaged + 5].copy_from_slice(&50_000f32.to_le_bytes());
+    let outcome = repair(&cut).expect("repairs");
+    let RepairOutcome::Repaired { bytes, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    let demo = dem::open_demo_from_bytes(&bytes).expect("parses");
+    let closing = demo.directory.entries[1].frames.last().expect("frames");
+    assert!(matches!(closing.frame_data, FrameData::NextSection));
+    assert!(
+        (closing.time - recording_ends).abs() < 1.0,
+        "closes at {} after frames at {recording_ends}",
+        closing.time
+    );
+}

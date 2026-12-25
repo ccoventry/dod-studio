@@ -208,12 +208,83 @@ fn a_closing_frame_at_0_s_does_not_end_the_last_map() {
 #[test]
 fn a_map_ends_at_its_closing_frame_unless_that_is_stamped_earlier() {
     // The engine's: a moment after the last frame.
-    assert_eq!(map_end(300.5, true, Some(300.25)), 300.5);
-    // A repair's from before #2368.
-    assert_eq!(map_end(0.0, true, Some(212.5)), 212.5);
+    assert_eq!(map_end(300.5, true, Some(300.25), 0.0), 300.5);
+    // A repair's from before #2368, for a single map and for a later one.
+    assert_eq!(map_end(0.0, true, Some(212.5), 0.0), 212.5);
+    assert_eq!(map_end(0.0, true, Some(546.0), 390.0), 546.0);
     // A map that ends before the next one's signon, not on a closing frame.
-    assert_eq!(map_end(100.0, false, Some(120.0)), 100.0);
-    assert_eq!(map_end(0.0, true, None), 0.0);
+    assert_eq!(map_end(100.0, false, Some(120.0), 0.0), 100.0);
+    assert_eq!(map_end(0.0, true, None, 0.0), 0.0);
+}
+
+#[test]
+fn a_right_closing_frame_is_kept_when_the_frame_before_is_stamped_far_ahead() {
+    // A frame header the damage reached, stamped far ahead of the rest.
+    assert_eq!(map_end(300.5, true, Some(50_000.0), 0.0), 300.5);
+    assert_eq!(map_end(546.0, true, Some(50_000.0), 390.0), 546.0);
+}
+
+/// Where each frame of the entry whose frames start at `at` begins, up to
+/// and including its closing `NextSection`, walked by the frames' headers
+/// as [`quick_segments`] walks them.
+fn frame_starts(bytes: &[u8], mut at: usize) -> Vec<usize> {
+    let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let mut starts = Vec::new();
+    loop {
+        starts.push(at);
+        let kind = bytes[at];
+        let body = at + 9;
+        at = match kind {
+            0 | 1 => body + 468 + i32_at(body + 464),
+            2 | 5 => body,
+            3 => body + 64,
+            4 => body + 32,
+            6 => body + 84,
+            7 => body + 8,
+            8 => body + 8 + i32_at(body + 4) + 16,
+            9 => body + 4 + i32_at(body),
+            _ => panic!("frame type {kind} at {at}"),
+        };
+        if kind == 5 {
+            return starts;
+        }
+    }
+}
+
+/// `bytes` with the frame before its playback entry's closing
+/// `NextSection` stamped `time`, the closing frame left as the engine wrote
+/// it.
+fn with_frame_before_closing_at(mut bytes: Vec<u8>, time: f32) -> Vec<u8> {
+    let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let playback = i32_at(540) + 4 + 92;
+    let starts = frame_starts(&bytes, i32_at(playback + 84));
+    let [.., before, closing] = starts[..] else {
+        panic!("{} playback frames", starts.len());
+    };
+    assert_eq!(
+        bytes[closing], 5,
+        "the playback entry ends with a NextSection"
+    );
+    bytes[before + 1..before + 5].copy_from_slice(&time.to_le_bytes());
+    bytes
+}
+
+/// A time bit-flip alone doesn't stop the walk, so such a demo isn't called
+/// damaged and goes straight to Split: its right closing frame still ends
+/// the last map.
+#[test]
+fn a_frame_before_the_closing_one_stamped_far_ahead_does_not_end_the_last_map() {
+    let bytes = ci_fixture();
+    let plain = segments(&dem::open_demo_from_bytes(&bytes).unwrap());
+    let flipped = with_frame_before_closing_at(bytes, 50_000.0);
+    let full = segments(&dem::open_demo_from_bytes(&flipped).unwrap());
+    assert_eq!(
+        full.last().unwrap().end_seconds,
+        plain.last().unwrap().end_seconds,
+        "{plain:?} {full:?}"
+    );
+    assert!(full.last().unwrap().end_seconds < 1000.0, "{full:?}");
+    assert_eq!(quick_segments(&flipped), Some(full));
 }
 
 /// The directory's track times, summed, read from the file's bytes.

@@ -206,14 +206,17 @@ fn last_playback_entry(types: impl Iterator<Item = i32>) -> usize {
     last.unwrap_or(count.saturating_sub(1))
 }
 
-/// When a map ends: its last frame's time, or the time of the frame before
-/// it when the last one is a closing `NextSection` stamped earlier. The
-/// engine stamps its closing frame a moment after the frame before it, but a
-/// repair made before #2368 stamped its own 0 s, which gave the last map a
-/// length of 0 and Repair & Split left that map out as too short.
-fn map_end(last: f32, closing: bool, before: Option<f32>) -> f32 {
+/// When a map that starts at `start` ends: its last frame's time, or the
+/// time of the frame before it when the last one is a closing `NextSection`
+/// stamped at or before the map's start. The engine stamps its closing frame
+/// a moment after the frame before it, but a repair made before #2368
+/// stamped its own 0 s, which gave the last map a length of 0 and Repair &
+/// Split left that map out as too short. A closing frame past the start is
+/// kept even when the frame before carries a later time: that one may be a
+/// frame the damage reached, stamped far ahead.
+fn map_end(last: f32, closing: bool, before: Option<f32>, start: f32) -> f32 {
     match before {
-        Some(before) if closing && before > last => before,
+        Some(before) if closing && last <= start && before > last => before,
         _ => last,
     }
 }
@@ -243,13 +246,14 @@ pub fn segments(demo: &Demo) -> Vec<MapSegment> {
             .get(ei)
             .and_then(|e| e.frames.get(fi).or_else(|| e.frames.last()).map(|f| f.time))
     };
-    let end_time = |(ei, fi): (usize, usize)| {
+    let end_time = |(ei, fi): (usize, usize), start: f32| {
         let frames = &demo.directory.entries.get(ei)?.frames;
         let at = fi.min(frames.len().checked_sub(1)?);
         Some(map_end(
             frames[at].time,
             matches!(frames[at].frame_data, FrameData::NextSection),
             at.checked_sub(1).map(|b| frames[b].time),
+            start,
         ))
     };
     starts
@@ -270,6 +274,11 @@ pub fn segments(demo: &Demo) -> Vec<MapSegment> {
                 )
             };
             let end = end_of(i);
+            let start = if i == 0 {
+                0.0
+            } else {
+                frame_time((ei, fi)).unwrap_or(0.0)
+            };
             let frames = if i == 0 {
                 first.frames.len() + if end.0 >= 1 { end.1 } else { 0 }
             } else {
@@ -279,12 +288,8 @@ pub fn segments(demo: &Demo) -> Vec<MapSegment> {
                 index: i,
                 map,
                 map_checksum: crc,
-                start_seconds: if i == 0 {
-                    0.0
-                } else {
-                    frame_time((ei, fi)).unwrap_or(0.0)
-                },
-                end_seconds: end_time((end.0, end.1.saturating_sub(1))).unwrap_or(0.0),
+                start_seconds: start,
+                end_seconds: end_time((end.0, end.1.saturating_sub(1)), start).unwrap_or(0.0),
                 frames,
             }
         })
@@ -607,13 +612,14 @@ fn segments_from_frames(
             .get(ei)
             .and_then(|e| e.get(fi).or_else(|| e.last()).map(|f| f.time))
     };
-    let end_time = |(ei, fi): (usize, usize)| {
+    let end_time = |(ei, fi): (usize, usize), start: f32| {
         let frames = entries.get(ei)?;
         let at = fi.min(frames.len().checked_sub(1)?);
         Some(map_end(
             frames[at].time,
             frames[at].closing,
             at.checked_sub(1).map(|b| frames[b].time),
+            start,
         ))
     };
     starts
@@ -626,6 +632,11 @@ fn segments_from_frames(
                 entries[ei][fi].signon.clone().unwrap_or_default()
             };
             let end = end_of(i);
+            let start = if i == 0 {
+                0.0
+            } else {
+                frame_time((ei, fi)).unwrap_or(0.0)
+            };
             let frames = if i == 0 {
                 entries.first().map_or(0, Vec::len) + if end.0 >= 1 { end.1 } else { 0 }
             } else {
@@ -635,12 +646,8 @@ fn segments_from_frames(
                 index: i,
                 map,
                 map_checksum: crc,
-                start_seconds: if i == 0 {
-                    0.0
-                } else {
-                    frame_time((ei, fi)).unwrap_or(0.0)
-                },
-                end_seconds: end_time((end.0, end.1.saturating_sub(1))).unwrap_or(0.0),
+                start_seconds: start,
+                end_seconds: end_time((end.0, end.1.saturating_sub(1)), start).unwrap_or(0.0),
                 frames,
             }
         })
