@@ -51,11 +51,20 @@ export function isBatchStillRunningInGame() {
 // How many answers from the backend are being marked now, the offer to
 // capture the rest included.
 let applying = 0;
+// Every batch is marked, and the offer to capture the rest is up or its batch starts.
+let offeringRest = false;
 
 /** Whether a batch from before Studio closed may still name highlights of
  *  the open queue by id: its demos must stay in it until it is done (#1963). */
 export function isCatchUpPending() {
   return waitingForGame || applying > 0;
+}
+
+/** Whether clips of a batch from before Studio closed are still to be marked:
+ *  a row must keep its demo's file until then, but not for the offer to
+ *  capture the rest, which starts a batch of its own (#1993). */
+export function isCatchUpMarking() {
+  return waitingForGame || (applying > 0 && !offeringRest);
 }
 
 /**
@@ -249,8 +258,10 @@ export function createBatchCatchUp({
         const result = await applyBatch(batch);
         if (result && result.captured < result.total) unfinished = { batch, result };
       }
+      offeringRest = true;
       if (unfinished) await resume.offer(unfinished.batch, unfinished.result);
     } finally {
+      offeringRest = false;
       applying -= 1;
     }
   }

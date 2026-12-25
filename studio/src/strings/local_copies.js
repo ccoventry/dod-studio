@@ -46,7 +46,7 @@ export const LOCAL_COPIES_STRINGS = {
     cancelledToast: (finished) => (finished > 0
       ? `Stopped. The project uses the ${plural(finished, 'copy that was', `${finished} copies that were`)} finished. Nothing was started.`
       : 'Stopped. Nothing was started.'),
-    STILL_STOPPING: "Google Drive isn't answering, so the copy stops as soon as it does. Nothing was started.",
+    STILL_STOPPING: "The copy hasn't stopped yet: Google Drive or the disk isn't answering. It ends by itself. Nothing was started.",
     failedToast: (failed) => {
       const named = failed.slice(0, NAMED).map(({ why }) => `${why.replace(/\.$/, '')}.`).join(' ');
       const more = failed.length > NAMED ? ` And ${failed.length - NAMED} more: the activity log (View Logs) has them.` : '';

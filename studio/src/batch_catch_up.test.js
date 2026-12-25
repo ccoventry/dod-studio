@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { capturedTakes, applyCaughtUpBatch, createBatchCatchUp, isBatchStillRunningInGame, isCatchUpPending } from './batch_catch_up.js';
+import { capturedTakes, applyCaughtUpBatch, createBatchCatchUp, isBatchStillRunningInGame, isCatchUpMarking, isCatchUpPending } from './batch_catch_up.js';
 import { streakUid } from './take_index.js';
 import { captureOf, capturesToSave } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
@@ -379,6 +379,18 @@ describe('createBatchCatchUp', () => {
     expect(isCatchUpPending()).toBe(true);
     await marked;
     expect(isCatchUpPending()).toBe(false);
+  });
+
+  it('has nothing left to mark once it offers to capture the rest (#1993)', async () => {
+    const marking = [];
+    const note = () => { marking.push(isCatchUpMarking()); };
+    const d = demos();
+    const io = fakeIo({ catchUp: vi.fn(async () => ({ batches: [batch(d)], waiting_for_game: false })) });
+    const c = createBatchCatchUp({ resume: { ...fakeResume(), offer: vi.fn(async () => note()) }, getDemos: () => d, getTakeIndex: () => ({}),
+      getSessionPath: () => null, onStatusChange: note, io });
+    await c.start();
+    expect(marking).toEqual([true, false]);
+    expect(isCatchUpMarking()).toBe(false);
   });
 
   it('is not pending after a check that failed', async () => {

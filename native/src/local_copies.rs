@@ -556,6 +556,7 @@ impl CopyJob<'_> {
         // On the disk before it gets a demo's name, so a power cut can't
         // leave a demo of the right size with nothing in it.
         partial.file.sync_all().map_err(write_error)?;
+        self.check_cancel()?;
         if copied != bytes || stamp_of(source).map_err(read_error)? != before {
             return Err(CopyError::Changed(source.to_path_buf()));
         }

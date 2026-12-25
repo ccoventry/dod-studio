@@ -10,7 +10,7 @@ import { renderDetailView, initDetailPane, updateStreakVisuals } from './detail_
 import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
 import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting, configCheckRequest } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
-import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpPending } from './batch_catch_up.js';
+import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpMarking, isCatchUpPending } from './batch_catch_up.js';
 import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
 import { initFinishClips } from './finish_clips.js';
 import { createObsCaptureTest } from './obs_capture_test.js';
@@ -313,7 +313,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Demos on Google Drive, copied to this PC before the game plays them (#1993): local_copies.js.
   const localCopies = createLocalCopies({ getDemos: queue.getDemos, useLocalCopies: projectDemos.useLocalCopies,
     getGame: () => ({ hlPath: readHlPath(), gameFolder: getGameFolder() }), persist: () => persistAppSettings(),
-    isHeld: batchGuard.isHeld, isInUse: (path) => isCatchUpPending() || reviewMode.isReviewOf(path) });
+    isHeld: batchGuard.isHeld, isInUse: (path) => isCatchUpMarking() || reviewMode.isReviewOf(path) });
 
   // Demos that recorded more than one map (#217): queue_split.js.
   const { splitQueuedDemo, captureDemosReady } = createQueueSplit({
