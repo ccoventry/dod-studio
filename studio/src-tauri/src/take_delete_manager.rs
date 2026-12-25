@@ -66,6 +66,7 @@ pub(crate) struct DeletedTake {
     /// The block folder it belonged to (`take_record::block_folder_of`), which
     /// a batch's take check names a take by. Sent only when no take is left
     /// in it (`block_is_done`): one that keeps another take still has a clip.
+    /// Take cleanup sends it only when the folder itself went.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub block_folder: Option<String>,
     pub take_key: String,
