@@ -473,9 +473,10 @@ fn a_video_names_a_take_only_by_studios_default_name() {
 }
 
 /// #2316 review: past the take's name, Studio's default name puts the
-/// stream, after a wav's name for a wav other than `sound.wav` in the take;
-/// anything else may be a take whose name starts with this one's
-/// (`take0000_old` beside `take0000`), so it is no take's.
+/// stream, after the name of the wav Studio renders the take with when that
+/// isn't `sound.wav` (`scanner::chosen_wav`); anything else may be a take
+/// whose name starts with this one's (`take0000_old` beside `take0000`), so
+/// it is no take's.
 #[test]
 fn a_default_name_names_a_take_only_with_its_stream_or_its_wav_next() {
     let take = |t: &str| VideoNames::Take(t.to_string());
