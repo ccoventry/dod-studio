@@ -60,8 +60,11 @@ const CEILINGS: &[(&str, usize)] = &[
     // no sound is held to (the logic is in take_length.rs). Raised to 2314 by
     // #2271's review: `VerifiedBlock::obs_not_recorded` and its fill, so Last
     // Batch shows a clip OBS didn't record as Missing, not "not reached"; the
-    // marking is in clip_verdicts.rs.
-    ("studio/src-tauri/src/capture_manager.rs", 2314),
+    // marking is in clip_verdicts.rs. Raised to 2332 by #2388: the listener's
+    // arm for the hook's freeze warning and `freeze_payload`, the event's
+    // shape, with its test (the parsing is native's markers/game_freeze.rs,
+    // the warning freeze_warning.js).
+    ("studio/src-tauri/src/capture_manager.rs", 2332),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022

@@ -679,6 +679,12 @@ export const CAPTURE_CONFIG_STRINGS = {
   KILLFEED_LAYOUT: {
     LINE_TITLE: "The hook DLL said so while the batch ran: clips captured while this shows have the game's own kill-feed layout, not the even one. The activity log has the hook's own words.",
   },
+  // ── freeze_warning.js: the game drew no frame mid-batch (#2388) ────────
+  GAME_FREEZE: {
+    frozen: (seconds) => `The game hasn't drawn a frame for ${seconds} s and may be frozen. The batch is waiting; Cancel Batch ends it.`,
+    resumed: (seconds) => `The game froze and came back after ${seconds} s without a frame; the batch went on.`,
+    LINE_TITLE: "The hook DLL said so while the batch ran. Studio doesn't close the game for it. The hook log's HANG: block says where the game was stuck, and the activity log has the times.",
+  },
   // ── skipped_demos_line.js: demos the game's batch skipped (#2025) ──────
   SKIPPED_DEMOS: {
     line: (demo, why) => (demo ? `The game skipped ${demo}: ${why}` : `The game's batch: ${why}`),

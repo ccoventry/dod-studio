@@ -852,6 +852,19 @@ fn obs_drop_rate_payload(report: &native::obs::ObsDropReport) -> serde_json::Val
     })
 }
 
+/// A freeze the hook reported, or its end, as the `capture_game_freeze`
+/// event (#2388): whether the game is frozen now, and the seconds without a
+/// frame to one decimal (`freeze_warning.js`).
+fn freeze_payload(freeze: native::capture_engine::GameFreeze) -> serde_json::Value {
+    use native::capture_engine::GameFreeze;
+    let (frozen, stalled) = match freeze {
+        GameFreeze::Frozen(stalled) => (true, stalled),
+        GameFreeze::Resumed(stalled) => (false, stalled),
+    };
+    let seconds = (stalled.as_secs_f64() * 10.0).round() / 10.0;
+    serde_json::json!({ "frozen": frozen, "seconds": seconds })
+}
+
 /// Ends a batch that stopped before its game started (#1888): closes the
 /// manifest file `written` holds with `end`'s outcome, so the next start
 /// doesn't check it on disk (#545), clears the running flag and shows the
@@ -2117,6 +2130,11 @@ pub async fn start_capture_batch_impl(
                         EngineEvent::BatchProblem(problem) => {
                             let payload = clip_evidence.note_skipped(&problem, &demo_names);
                             let _ = app_emitter.emit("capture_demo_skipped", payload);
+                        }
+                        // Once per freeze and once at its end (#2388): no
+                        // throttle. A warning only (freeze_warning.js).
+                        EngineEvent::GameFreeze(freeze) => {
+                            let _ = app_emitter.emit("capture_game_freeze", freeze_payload(freeze));
                         }
                         // Once, before the game starts (#1547): each line a
                         // warning toast (map_builds.js).

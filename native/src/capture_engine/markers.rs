@@ -4,10 +4,12 @@
 
 mod batch_problem;
 mod clip_summary;
+mod game_freeze;
 mod killfeed_layout;
 
 pub use batch_problem::BatchProblem;
 pub use clip_summary::ClipSummary;
+pub use game_freeze::GameFreeze;
 
 use super::EngineEvent;
 use crate::log_markdown;
@@ -41,6 +43,14 @@ pub(super) fn marker_event(marker: &crate::obs::Marker) -> Option<EngineEvent> {
     {
         log_markdown(&problem.log_line());
         return Some(EngineEvent::BatchProblem(problem));
+    }
+    // The game drew no frame for a while, or came back (#2388): the hook
+    // only logged it before.
+    if marker.kind == MarkerKind::Other
+        && let Some(freeze) = game_freeze::parse(&marker.label)
+    {
+        log_markdown(&freeze.log_line());
+        return Some(EngineEvent::GameFreeze(freeze));
     }
     if marker.kind == MarkerKind::Other
         && batch_problem::unknown_batch_label(&marker.label, &KNOWN_BATCH_LABELS)
@@ -304,6 +314,22 @@ mod tests {
             !activity_log().contains("does not read: `BATCH_WAITING_FOR_RECORDING`"),
             "the go-ahead wait is a known line"
         );
+    }
+
+    /// #2388: the hook's word that the game froze, and that it came back,
+    /// reaches the listener with its seconds.
+    #[test]
+    fn a_freeze_and_its_end_reach_the_listener() {
+        use super::GameFreeze;
+        use std::time::Duration;
+        assert!(matches!(
+            event("[dod-studio] GAME_FROZEN\t20.5"),
+            Some(EngineEvent::GameFreeze(GameFreeze::Frozen(d))) if d == Duration::from_millis(20_500)
+        ));
+        assert!(matches!(
+            event("[dod-studio] GAME_RESUMED\t41.0"),
+            Some(EngineEvent::GameFreeze(GameFreeze::Resumed(d))) if d == Duration::from_secs(41)
+        ));
     }
 
     /// #1081: a `STOP_RECORD` the game ran just before Cancel reaches the
