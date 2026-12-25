@@ -64,8 +64,8 @@ pub struct TakeDeleteFailure {
 pub(crate) struct DeletedTake {
     pub take_folder: String,
     /// The block folder it belonged to (`take_record::block_folder_of`), which
-    /// a batch's take check names a take by. Sent only when the whole block
-    /// went: a block that keeps another take is still on disk.
+    /// a batch's take check names a take by. Sent only when no take is left
+    /// in it (`block_is_done`): one that keeps another take still has a clip.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub block_folder: Option<String>,
     pub take_key: String,
@@ -75,15 +75,10 @@ pub(crate) struct DeletedTake {
 }
 
 impl DeletedTake {
-    /// `removes_block`: the delete took the whole block folder
-    /// (`TakeDeletion::removes_block`).
-    pub(crate) fn new(
-        take_folder: &str,
-        take_key: &str,
-        rendered: bool,
-        removes_block: bool,
-    ) -> Self {
-        let block_folder = removes_block.then(|| {
+    /// `block_done`: the block folder went with it, or stayed with no take in
+    /// it.
+    pub(crate) fn new(take_folder: &str, take_key: &str, rendered: bool, block_done: bool) -> Self {
+        let block_folder = block_done.then(|| {
             native::hlcr::take_record::block_folder_of(Path::new(take_folder)).map_or_else(
                 || take_folder.to_string(),
                 |b| b.to_string_lossy().into_owned(),
@@ -96,6 +91,15 @@ impl DeletedTake {
             rendered,
         }
     }
+}
+
+/// Whether a take that just went was the last of its block folder. The plan
+/// alone can't say: two takes of one block picked together are both planned
+/// while the other is there, and a file Studio didn't write keeps the folder.
+fn block_is_done(plan: &TakeDeletion) -> bool {
+    plan.removes_block
+        || native::hlcr::take_record::block_folder_of(&plan.take_folder)
+            .is_none_or(|block| !native::hlcr::scanner::is_renderable_take(block))
 }
 
 /// Sends `takes_deleted` for takes Studio just deleted (Delete Take, take
@@ -343,7 +347,7 @@ pub async fn delete_take_folders(
                         folder,
                         &plan.take_key,
                         rendered,
-                        plan.removes_block,
+                        block_is_done(plan),
                     ));
                     tidied.add(plan);
                     if remove_emptied_session(plan, |s| session_in_use(&app, s)) {
@@ -376,6 +380,7 @@ pub async fn delete_take_folders(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::Scratch;
 
     #[test]
     fn a_take_is_refused_while_either_of_its_jobs_is_rendering() {
@@ -433,6 +438,31 @@ mod tests {
     fn a_take_without_a_take_number_folder_is_its_own_block() {
         let take = DeletedTake::new("D:/cap/s1/b0", "b0", true, true);
         assert_eq!(take.block_folder.as_deref(), Some("D:/cap/s1/b0"));
+    }
+
+    /// Two takes of one block deleted together: the block is done with the
+    /// second, though neither plan takes the folder.
+    #[test]
+    fn a_block_is_done_once_its_last_take_went() {
+        let scratch = Scratch::new("block_done");
+        let block = scratch.join("clip_b0");
+        let other = block.join("take0001");
+        std::fs::create_dir_all(other.join("all")).unwrap();
+        std::fs::write(other.join("all").join("00000.bmp"), b"bmp").unwrap();
+        std::fs::write(other.join("sound.wav"), b"wav").unwrap();
+        std::fs::write(block.join("notes.txt"), b"kept").unwrap();
+        let plan = TakeDeletion {
+            take_folder: block.join("take0000"),
+            take_key: "s1/clip_b0".to_string(),
+            recycle: Vec::new(),
+            size_bytes: 0,
+            removes_block: false,
+            record: None,
+            session_folder: None,
+        };
+        assert!(!block_is_done(&plan));
+        std::fs::remove_dir_all(&other).unwrap();
+        assert!(block_is_done(&plan));
     }
 
     /// #2272: a block that keeps another take is still on disk, so the take
