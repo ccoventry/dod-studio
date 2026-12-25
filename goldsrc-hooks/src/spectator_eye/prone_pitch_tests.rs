@@ -1421,13 +1421,16 @@ fn with_no_end_in_view_a_short_ex_interp_holds_the_pitch_sent() {
 }
 
 #[test]
-fn an_engine_cap_unlike_the_measured_one_moves_a_crawl_s_start_by_the_difference() {
+fn an_engine_cap_unlike_the_measured_one_moves_a_crawl_s_start_by_no_more_than_the_difference() {
     // The line at a short `ex_interp` starts from where the module takes the
     // engine to have carried on to (`PAST_NEWEST`), so the camera's start
-    // rests on that measurement. Were the engine's cap another, the first
-    // frame of the crawl would step by about the difference times the last
-    // step, and no more: a look turning 3 view degrees a snapshot into a
-    // crawl, with its end in view.
+    // rests on that measurement. This bounds how much: were the engine's cap
+    // another, the first frame of the crawl would step by no more than the
+    // difference times the last step, for a look turning 3 view degrees a
+    // snapshot into a crawl, with its end in view. It is only an upper bound
+    // (past 1.2 the frame can fall after the engine has already stopped), so
+    // the measured value itself is guarded by the direct test,
+    // `past_the_newest_entry_the_engine_is_taken_to_carry_on_to_1_2_times_the_step`.
     let turning = 3.0_f32;
     let scene = |interp: f64, cap: f64| Scene {
         gap: |_| 0.0,
