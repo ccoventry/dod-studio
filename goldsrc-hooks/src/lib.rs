@@ -330,7 +330,7 @@
 //! starting value, but the launch line is the better route: it is visible in
 //! the command that started the session.
 
-// Every `allow` says why it is there, so none outlives its reason unseen (#2034).
+// Every `allow` says why it is there (#2034).
 #![warn(clippy::allow_attributes_without_reason)]
 
 mod anim_fix;

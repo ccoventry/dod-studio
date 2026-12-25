@@ -471,10 +471,6 @@ mod hook {
     /// The `"%d/%d"` player count under a flag: its top-left corner where
     /// the row's zoom puts it, on a whole pixel, and the text `count_scale`
     /// times its size from there (see the module's "The player count").
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "a detour: must match the engine function's signature"
-    )]
     unsafe extern "thiscall" fn row_text(
         this: *mut c_void,
         x: i32,

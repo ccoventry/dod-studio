@@ -724,10 +724,6 @@ unsafe fn start(
 }
 
 /// Stands in for `S_StartStaticSound` at its two `svc_` call sites.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "a detour: must match S_StartStaticSound's signature"
-)]
 unsafe extern "C" fn start_static(
     entnum: i32,
     channel: i32,
@@ -755,10 +751,6 @@ unsafe extern "C" fn start_static(
 }
 
 /// Stands in for `S_StartDynamicSound` at `svc_sound`'s call site.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "a detour: must match S_StartDynamicSound's signature"
-)]
 unsafe extern "C" fn start_dynamic(
     entnum: i32,
     channel: i32,
