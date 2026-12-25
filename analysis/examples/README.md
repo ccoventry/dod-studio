@@ -98,6 +98,7 @@ that panics the parser cannot take down the run:
 | `entity0_encoding` | How a real `svc_packetentities` encodes entity 0 (world). |
 | `index_encoding_survey` | Every entity-index encoding used across a demo's packets. |
 | `flush_predict` | Predicts offline every entity packet the engine will throw away. |
+| `old_base_probe` | Finds updates that name a packet the server no longer had, and what `viewdemo` builds from them, as it ships and with the hook's fix (`server_frames`). |
 | `delta_rewrite_probe` | Can entity fields be rewritten and survive re-serialisation? |
 | `delta_seq_probe` | Do the tail's deltas reference snapshots the client no longer has? |
 | `reencode_diff` | Does a full re-encode change content, not just bit choices? |
