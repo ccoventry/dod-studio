@@ -64,8 +64,8 @@ pub type FrameTable = [u32; 256];
 pub struct PacketHistory {
     /// Each packet's sequence number and the demo player's own number for it.
     read: VecDeque<(u32, u32)>,
-    /// The table as the demo player alone would have it: what every name less
-    /// than 64 back keeps.
+    /// The table as the demo player alone would have it: what every name 1
+    /// to 63 back keeps.
     own: FrameTable,
     /// The packet handed over last, and where its own name led: `None` before
     /// the first.
@@ -83,8 +83,8 @@ impl Default for PacketHistory {
 }
 
 impl PacketHistory {
-    /// Makes every name 64 or more packets behind `sequence` in `table` lead
-    /// to the packet the server really had in that slot when it built
+    /// Makes every name 64 or more packets behind `sequence` in `table`, and
+    /// its own (256 behind), lead to the packet the server really had in that slot when it built
     /// `sequence`, or the newest one recorded before that. Call it for every
     /// packet, in order, before its messages are read.
     pub fn repoint(&mut self, table: &mut FrameTable, sequence: u32) {
