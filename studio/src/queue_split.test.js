@@ -84,11 +84,11 @@ describe('captureDemosReady', () => {
 
 describe('splitting a queued demo', () => {
   it('shows the progress of the split of the file it started on, and of no other', async () => {
-    const two = demo('two.dem', ['dod_armory', 'dod_anzio'], false);
+    const two = demo('progress.dem', ['dod_armory', 'dod_anzio'], false);
     const startedOn = two.path;
     // The row can point at another file before the split starts.
     listen.mockImplementationOnce(async () => {
-      two.path = 'D:/moved/two.dem';
+      two.path = 'D:/moved/progress.dem';
       return () => {};
     });
     const show = vi.fn();
@@ -105,7 +105,7 @@ describe('splitting a queued demo', () => {
     const progress = { fraction: 0.5, stage: 'writing' };
     onEvent({ payload: { path: 'C:/demos/other.dem', progress } });
     expect(update).not.toHaveBeenCalled();
-    onEvent({ payload: { path: 'c:\\demos\\TWO.dem', progress } });
+    onEvent({ payload: { path: 'c:\\demos\\PROGRESS.dem', progress } });
     expect(update).toHaveBeenCalledWith(progress);
     expect(show).toHaveBeenCalledTimes(1);
     fail(new Error('test'));
