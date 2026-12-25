@@ -32,22 +32,56 @@ fn require_agr_rate(config: &PatcherConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// Start Capture Batch's, Test Capture's and the OBS capture test's first
+/// check (`hook_dll_check.js`): the refusal `start_capture_batch` would give
+/// for a batch with these two paths, logged as that one is, or nothing when
+/// the hook DLL is found. It runs ahead of the frontend's slow steps (a
+/// Google Drive copy, Repair first, closing a running game, starting OBS or
+/// Steam), which a batch refused here never needed. The paths go through
+/// `allowed_hook_dll` as `config_from_payload` passes them, so the lookup is
+/// the batch's own; `require_hook_dll` in the batch start stays the guard.
+#[tauri::command(async)]
+pub fn capture_hook_dll_missing(
+    hlae_path: String,
+    goldsrc_hooks_dll_path: Option<String>,
+) -> Option<String> {
+    let cfg = PatcherConfig {
+        hlae_path,
+        goldsrc_hooks_dll_path: crate::updater_manager::allowed_hook_dll(goldsrc_hooks_dll_path),
+        ..PatcherConfig::default()
+    };
+    require_hook_dll(&cfg).err()
+}
+
 /// Every capture batch needs DoD Studio's hook DLL: without it the game
 /// still plays the batch, but its clips miss the hook's fixes, so the batch
 /// is refused before it claims the run or starts the game. Start Capture
-/// Batch, Test Capture and the OBS capture test all start here; Watch in
-/// Game refuses in its own plan (`watch_in_game.rs`).
+/// Batch, Test Capture and the OBS capture test all start here, and check it
+/// first through `capture_hook_dll_missing`; Watch in Game and Launch Preview
+/// refuse in their own plans, worded the same (`hook_dll_missing_for`).
 fn require_hook_dll(config: &PatcherConfig) -> Result<(), String> {
     if config.goldsrc_hooks_dll().is_some() {
         return Ok(());
     }
-    let text = hook_dll_missing_text(
+    let text = hook_dll_missing_for(config, crate::messages::capture::hook_dll_missing);
+    log_markdown(&crate::messages::capture::batch_not_started_line(&text));
+    Err(text)
+}
+
+/// The text for `config`'s hook DLL found nowhere, worded by `text` (the
+/// feature's own message, given the file, the folder and whether this is a
+/// build made from the source tree). Start Capture Batch, Watch in Game and
+/// Launch Preview all refuse a missing hook DLL through this.
+pub(crate) fn hook_dll_missing_for(
+    config: &PatcherConfig,
+    text: impl Fn(String, String, bool) -> String,
+) -> String {
+    hook_dll_missing_text(
         config.goldsrc_hooks_dll_path.as_deref(),
         native::shared::paths::default_goldsrc_hooks_dll_path(),
         crate::updater_manager::hook_dll_override_allowed(),
-    );
-    log_markdown(&crate::messages::capture::batch_not_started_line(&text));
-    Err(text)
+        text,
+    )
 }
 
 /// The refusal's text for a hook DLL found nowhere. It names the override's
@@ -58,6 +92,7 @@ fn hook_dll_missing_text(
     override_path: Option<&str>,
     bundled: Option<PathBuf>,
     dev_build: bool,
+    text: impl Fn(String, String, bool) -> String,
 ) -> String {
     let looked_for = override_path
         .map(str::trim)
@@ -72,7 +107,7 @@ fn hook_dll_missing_text(
         || crate::messages::capture::HOOK_DLL_FOLDER_UNKNOWN.to_string(),
         |f| f.display().to_string(),
     );
-    crate::messages::capture::hook_dll_missing(file, folder, dev_build)
+    text(file, folder, dev_build)
 }
 
 #[cfg(test)]
@@ -104,6 +139,16 @@ mod tests {
         ] {
             assert!(require_agr_rate(&config(mode, 0)).is_ok());
         }
+    }
+
+    /// Start Capture Batch's wording of a missing hook DLL.
+    fn capture_text(override_path: Option<&str>, bundled: Option<PathBuf>, dev: bool) -> String {
+        hook_dll_missing_text(
+            override_path,
+            bundled,
+            dev,
+            crate::messages::capture::hook_dll_missing,
+        )
     }
 
     /// A made-up install folder; nothing is read from it.
@@ -146,7 +191,7 @@ mod tests {
 
     #[test]
     fn an_installed_build_names_its_own_folder_and_says_reinstall() {
-        let text = hook_dll_missing_text(None, Some(install()), false);
+        let text = capture_text(None, Some(install()), false);
         assert_eq!(
             text,
             crate::messages::capture::hook_dll_missing(
@@ -160,7 +205,7 @@ mod tests {
 
     #[test]
     fn a_dev_build_names_the_override_and_says_build_it() {
-        let text = hook_dll_missing_text(
+        let text = capture_text(
             Some("D:/builds/test-910/dodstudio_goldsrc_hooks_910.dll"),
             Some(install()),
             true,
@@ -171,7 +216,7 @@ mod tests {
         );
         assert!(text.contains("cargo build -p goldsrc-hooks"), "{text}");
         // A blank override names the install's spot instead.
-        let blank = hook_dll_missing_text(Some("  "), Some(install()), true);
+        let blank = capture_text(Some("  "), Some(install()), true);
         assert!(
             blank.contains("isn't in C:/Program Files/DoD Studio/goldsrc-hooks"),
             "{blank}"
@@ -180,11 +225,56 @@ mod tests {
 
     #[test]
     fn no_install_folder_still_names_the_file() {
-        let text = hook_dll_missing_text(None, None, false);
+        let text = capture_text(None, None, false);
         assert!(text.contains(HOOK_DLL_NAME), "{text}");
         assert!(
             text.contains(crate::messages::capture::HOOK_DLL_FOLDER_UNKNOWN),
             "{text}"
         );
+    }
+
+    /// The early check Start Capture Batch, Test Capture and the OBS test
+    /// make gives the batch guard's own text, and nothing once the file is
+    /// there (#2409's review).
+    #[test]
+    fn the_early_check_gives_the_batch_guards_text() {
+        let dir = crate::test_support::Scratch::new("capture_guards_early");
+        let hlae = dir.path().join("HLAE.exe").display().to_string();
+        let dll = dir.path().join(HOOK_DLL_NAME).display().to_string();
+        let cfg = PatcherConfig {
+            hlae_path: hlae.clone(),
+            goldsrc_hooks_dll_path: crate::updater_manager::allowed_hook_dll(Some(dll.clone())),
+            ..PatcherConfig::default()
+        };
+        let early = capture_hook_dll_missing(hlae.clone(), Some(dll.clone()));
+        assert_eq!(early, require_hook_dll(&cfg).err());
+        assert!(early.unwrap().contains(HOOK_DLL_NAME));
+
+        std::fs::write(&dll, b"dll").unwrap();
+        assert_eq!(capture_hook_dll_missing(hlae, Some(dll)), None);
+    }
+
+    /// Watch in Game and Launch Preview name the same file and folder as
+    /// Start Capture Batch, each with its own clause (#2409's review).
+    #[test]
+    fn watch_in_game_and_launch_preview_name_the_file_and_folder_too() {
+        let dir = crate::test_support::Scratch::new("capture_guards_siblings");
+        let cfg = PatcherConfig {
+            hlae_path: dir.path().join("HLAE.exe").display().to_string(),
+            goldsrc_hooks_dll_path: Some(dir.path().join(HOOK_DLL_NAME).display().to_string()),
+            ..PatcherConfig::default()
+        };
+        let folder = dir.path().display().to_string();
+        let watch = hook_dll_missing_for(&cfg, crate::messages::watch_in_game::needs_hook_dll);
+        let preview =
+            hook_dll_missing_for(&cfg, crate::messages::preview_start::preview_needs_hook_dll);
+        for text in [&watch, &preview] {
+            assert!(
+                text.contains(&format!("{HOOK_DLL_NAME}, isn't in {folder}")),
+                "{text}"
+            );
+        }
+        assert!(watch.contains("Watch in Game needs it"), "{watch}");
+        assert!(preview.contains("Launch Preview needs it"), "{preview}");
     }
 }

@@ -58,7 +58,10 @@ impl PreviewError {
 /// or placed when there is none (#2269).
 fn needs_hook_dll(patcher_config: &PatcherConfig) -> Result<PathBuf, PreviewError> {
     patcher_config.goldsrc_hooks_dll().ok_or_else(|| {
-        PreviewError::refused(crate::messages::preview_start::PREVIEW_NEEDS_HOOK_DLL.to_string())
+        PreviewError::refused(crate::capture_guards::hook_dll_missing_for(
+            patcher_config,
+            crate::messages::preview_start::preview_needs_hook_dll,
+        ))
     })
 }
 
@@ -332,9 +335,20 @@ mod tests {
         let dir = crate::test_support::Scratch::new("preview_no_dll");
         let err = needs_hook_dll(&config(&dir, &dir.join("missing.dll"))).unwrap_err();
         assert!(err.refused);
-        assert_eq!(
-            err.message,
-            crate::messages::preview_start::PREVIEW_NEEDS_HOOK_DLL
+        // It names the file and folder it was looked for in, and the fix
+        // (#2409's review), as Start Capture Batch's refusal does.
+        assert!(
+            err.message.starts_with(&format!(
+                "DoD Studio's hook DLL, missing.dll, isn't in {}",
+                dir.display()
+            )),
+            "{}",
+            err.message
+        );
+        assert!(
+            err.message.contains("Launch Preview needs it"),
+            "{}",
+            err.message
         );
     }
 

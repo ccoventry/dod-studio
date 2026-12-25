@@ -22,6 +22,7 @@ import {
 import { batchSettingsPayload, isCaptureRunning, isCaptureStarting, getCommandsState } from './capture_pane.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { ensureSteamReady } from './steam_guard.js';
+import { hookDllRefusal } from './hook_dll_check.js';
 import { setTestCaptureBatch } from './obs_test_flag.js';
 import { confirmMissingWads } from './missing_wads.js';
 import { confirmOpenGameMapBuilds } from './map_build_confirm.js';
@@ -245,6 +246,15 @@ export function createWatchInGame({ getState, offerLocalCopies = async () => tru
     const OUTCOME = STRINGS.WATCH_IN_GAME.TEST_OUTCOME;
     let outcome = OUTCOME.NOT_STARTED;
     try {
+      // Before the map check, Force Relaunch and Steam, none of which a batch
+      // refused for its hook DLL needs (#2409).
+      const noHookDll = await hookDllRefusal(payload);
+      if (noHookDll) {
+        const text = STRINGS.WATCH_IN_GAME.testFailed(noHookDll);
+        endLine(text);
+        showToast(text, 'error', 8000);
+        return;
+      }
       const open = await gameIsOpen();
       if (!(await mapsReady(streak, payload.game_path, open))) {
         endLine(STRINGS.WATCH_IN_GAME.MAPS_NOT_STARTED);

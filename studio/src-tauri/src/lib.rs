@@ -508,6 +508,7 @@ pub fn run() {
             updater_manager::is_debug_build,
             updater_manager::local_git_branch,
             updater_manager::hook_dll_override_allowed,
+            capture_guards::capture_hook_dll_missing,
             hook_dll_list::list_hook_dlls,
             open_files::take_open_files,
             dem_open_with::dem_open_with_status,

@@ -161,14 +161,25 @@ struct Planned {
     config: native::patch::PatcherConfig,
 }
 
+/// The hook runs a watch's batch, so a watch without the hook DLL is
+/// refused, naming the file, the folder and the fix as Start Capture Batch
+/// does (`capture_guards::hook_dll_missing_for`).
+fn needs_hook_dll(config: &native::patch::PatcherConfig) -> Result<(), String> {
+    if config.goldsrc_hooks_dll().is_some() {
+        return Ok(());
+    }
+    Err(crate::capture_guards::hook_dll_missing_for(
+        config,
+        text::needs_hook_dll,
+    ))
+}
+
 /// The payload's highlight planned as a capture and written as a watch's
 /// batch file. Its demo plays from a trimmed or converted copy when the game
 /// needs one, made as Launch Preview makes it (#207, #1549).
 fn plan(app: &tauri::AppHandle, payload: &CapturePayload) -> Result<Planned, String> {
     let mut config = crate::capture_manager::config_from_payload(payload);
-    if config.goldsrc_hooks_dll().is_none() {
-        return Err(text::NEEDS_HOOK_DLL.to_string());
-    }
+    needs_hook_dll(&config)?;
     // The hook plays the watch, whatever Seek Between Clips says.
     config.hook_runs_batch = true;
     config.render_while_capturing = false;
@@ -665,6 +676,28 @@ mod tests {
 
     /// The tests that move [`CURRENT`] run one at a time.
     static CURRENT_TESTS: Mutex<()> = Mutex::new(());
+
+    /// No hook DLL: the watch is refused, naming the file and the folder it
+    /// was looked for in (#2409's review), and goes ahead once it's there.
+    #[test]
+    fn a_watch_without_the_hook_dll_names_the_file_and_folder() {
+        let dir = crate::test_support::Scratch::new("watch_no_hook_dll");
+        let dll = dir.path().join(native::patch::batch_reuse::HOOK_DLL_NAME);
+        let config = native::patch::PatcherConfig {
+            hlae_path: dir.path().join("HLAE.exe").display().to_string(),
+            goldsrc_hooks_dll_path: Some(dll.display().to_string()),
+            ..native::patch::PatcherConfig::default()
+        };
+        let err = needs_hook_dll(&config).unwrap_err();
+        assert!(
+            err.starts_with("DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in "),
+            "{err}"
+        );
+        assert!(err.contains(&dir.path().display().to_string()), "{err}");
+        assert!(err.contains("Watch in Game needs it"), "{err}");
+        std::fs::write(&dll, b"dll").unwrap();
+        assert!(needs_hook_dll(&config).is_ok());
+    }
 
     #[test]
     fn a_capture_or_review_start_ends_a_watch() {

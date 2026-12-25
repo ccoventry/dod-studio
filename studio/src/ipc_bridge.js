@@ -885,6 +885,17 @@ export async function runningGameForBatch(request, captureMode, hookRunsBatch) {
     });
 }
 
+/** The refusal a capture batch with these paths would get for a missing hook
+ *  DLL, or null when it's found (capture_guards.rs, #2409). Resolves null
+ *  when the check itself fails: the batch's own guard still refuses. */
+export async function hookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("capture_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (capture_hook_dll_missing):", err);
+      return null;
+    });
+}
+
 /** Closes game `pid` and resolves once it has gone (#666). */
 export async function closeRunningGame(pid) {
   return invoke("close_running_game", { pid })

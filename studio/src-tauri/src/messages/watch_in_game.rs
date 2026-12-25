@@ -34,9 +34,16 @@ pub fn send_failed(e: impl Display) -> String {
     format!("Could not send the highlight to the game: {e}")
 }
 
-/// Watch in Game needs the hook DLL: the hook runs its batch.
-pub const NEEDS_HOOK_DLL: &str =
-    "Watch in Game needs DoD Studio's hook DLL, which plays the highlight in the game.";
+/// Watch in Game needs the hook DLL: the hook runs its batch. Where it was
+/// looked for and the fix are Start Capture Batch's (`hook_dll_missing_for`).
+pub fn needs_hook_dll(file: impl Display, folder: impl Display, dev_build: bool) -> String {
+    super::capture::hook_dll_missing_for(
+        "Watch in Game needs it to play the highlight in the game",
+        file,
+        folder,
+        dev_build,
+    )
+}
 
 /// Watch in Game plays one highlight at a time.
 pub const ONE_HIGHLIGHT: &str = "Watch in Game plays one highlight at a time.";
@@ -176,4 +183,31 @@ pub fn earlier_test_captures_removed(count: usize, folder: impl Display) -> Stri
 /// An earlier test capture could not be removed.
 pub fn earlier_test_capture_not_removed(folder: impl Display, e: impl Display) -> String {
     format!("[test capture] could not remove the earlier test capture {folder}: {e}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The missing hook DLL names the file, the folder and the fix for the
+    /// kind of build, as Start Capture Batch's refusal does.
+    #[test]
+    fn the_missing_hook_dll_names_the_file_the_folder_and_the_fix() {
+        let installed = needs_hook_dll(
+            "dodstudio_goldsrc_hooks.dll",
+            "C:/Studio/goldsrc-hooks",
+            false,
+        );
+        assert!(
+            installed.starts_with("DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:/Studio/goldsrc-hooks, and Watch in Game needs it to play the highlight in the game."),
+            "{installed}"
+        );
+        assert!(installed.contains("installer again"), "{installed}");
+        let dev = needs_hook_dll("dodstudio_goldsrc_hooks.dll", "D:/repo/target", true);
+        assert!(
+            dev.contains("dodstudio_goldsrc_hooks.dll, isn't in D:/repo/target"),
+            "{dev}"
+        );
+        assert!(dev.contains("cargo build -p goldsrc-hooks"), "{dev}");
+    }
 }

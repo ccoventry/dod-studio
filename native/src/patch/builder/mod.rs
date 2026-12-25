@@ -261,7 +261,10 @@ pub const START_BEHIND_ARG: &str = "-dodstudio_start_behind";
 /// and movie.cfg have run (#705), and `GameHandoff`'s settle wait covers the
 /// delay. Every chain job carries `init_commands` and `sys_autodir` itself
 /// ([`final_init_commands`]). Without the DLL nothing else covers the first
-/// two, so the primer stays.
+/// two, so the primer stays. Studio's batches always have the hook DLL: one
+/// without it is refused before launch (studio's
+/// `capture_guards::require_hook_dll`, #2409), so `false` here is only the
+/// path for a config with no hook DLL, which Studio no longer starts.
 pub fn plays_primer(hook_dll: bool) -> bool {
     !hook_dll
 }
