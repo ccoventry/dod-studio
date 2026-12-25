@@ -38,8 +38,13 @@
 //! (`pipe_security`). Off with `GOLDSRC_HOOKS_REMOTE=0`, like the command
 //! pipe: both are Studio talking to the game.
 
-// The pipe itself is 32-bit only; a host build compiles the rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(
+        dead_code,
+        reason = "the pipe itself is 32-bit only; a host build compiles the rest for the tests"
+    )
+)]
 
 use std::ffi::{CStr, c_char};
 use std::sync::OnceLock;
