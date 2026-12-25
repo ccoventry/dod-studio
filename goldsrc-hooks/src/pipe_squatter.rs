@@ -66,7 +66,7 @@ impl Spinner {
         let thread = {
             let (stop, got_in, tries) = (stop.clone(), got_in.clone(), tries.clone());
             let name = name.to_string();
-            std::thread::spawn(move || {
+            crate::threads::spawn("pipe_squatter", move || {
                 while !stop.load(Ordering::Acquire) {
                     tries.fetch_add(1, Ordering::Relaxed);
                     if take(&name, open_mode).is_some() {
@@ -75,6 +75,7 @@ impl Spinner {
                     }
                 }
             })
+            .expect("the squatter's thread starts")
         };
         Self {
             stop,
@@ -94,7 +95,7 @@ impl Spinner {
     pub fn stop(mut self) -> Result<u64, u64> {
         self.stop.store(true, Ordering::Release);
         if let Some(thread) = self.thread.take() {
-            thread.join().expect("the squatter's thread");
+            thread.join().expect("the squatter's thread ends");
         }
         let tries = self.tries.load(Ordering::Relaxed);
         if self.got_in() { Err(tries) } else { Ok(tries) }
