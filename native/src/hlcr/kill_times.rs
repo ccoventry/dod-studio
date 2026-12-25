@@ -88,7 +88,7 @@ const RETIMING_FILTERS: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoKillTimes {
     /// The take's file holds no kills with their times: captured before they
-    /// were saved, or in OBS mode by a batch that couldn't hold the game for
+    /// were saved, called short at the batch's end, or in OBS mode by a batch that couldn't hold the game for
     /// OBS's start (`builder::planned_kills::drop_unplaceable`).
     NotSaved,
     /// The video is not as long as its plan, so the kills aren't where the
@@ -135,21 +135,9 @@ pub fn for_take(take_folder: &Path, fps: Option<u32>) -> Result<String, NoKillTi
     let recorded = super::scanner::take_frame_count(take_folder)
         .zip(fps.filter(|&fps| fps > 0).map(f64::from));
     match recorded {
-        Some((frames, fps)) => text(&with_late_ramp_ends(plan, fps), Some(frames as f64 / fps)),
+        Some((frames, fps)) => text(&plan.as_recorded_at(fps), Some(frames as f64 / fps)),
         None => text(&plan, None),
     }
-}
-
-/// `plan` as HLAE records it at `fps`: each fast-forwarded gap plays one
-/// frame too many at its speed. The command that ends it runs on the first
-/// frame past its time, and a frame of a gap at 4x is four frames of demo
-/// time. Measured at 60 fps and 4x: every gap takes 0.05 s off the video, so
-/// after three of them a kill sits 0.15 s earlier than the plan has it.
-fn with_late_ramp_ends(mut plan: TakePlan, fps: f64) -> TakePlan {
-    for gap in &mut plan.sped_up {
-        gap.to_secs += gap.speed / fps;
-    }
-    plan
 }
 
 /// Whether the lead-in OBS recorded isn't the one a take is planned with. A
@@ -334,29 +322,6 @@ mod tests {
         }];
         p.lead_secs = 1.0;
         assert_eq!(text(&p, None).unwrap(), "v1//6.000,,/15.000,,");
-    }
-
-    /// Without it the kills after three gaps sat 0.15 s too late, and a good
-    /// take with five would be turned away as too short.
-    #[test]
-    fn a_frame_too_many_in_each_gap_moves_the_kills_after_it() {
-        let gap = |from_secs: f64| SpedUp {
-            from_secs,
-            to_secs: from_secs + 12.0,
-            speed: 4.0,
-        };
-        let mut p = plan(110.0, vec![kill(5.0, false, ""), kill(105.0, false, "")]);
-        p.sped_up = [10.0, 30.0, 50.0, 70.0, 85.0].map(gap).to_vec();
-        let recorded = with_late_ramp_ends(p.clone(), 60.0);
-        assert_eq!(p.video_length_secs(), 65.0);
-        assert!((recorded.video_length_secs() - 64.75).abs() < 1e-9);
-        assert_eq!(
-            text(&recorded, Some(64.73)).unwrap(),
-            "v1/64.730/5.000,,/59.750,,"
-        );
-        // Twice the frames, half as much.
-        let finer = with_late_ramp_ends(p, 120.0);
-        assert!((finer.video_length_secs() - 64.875).abs() < 1e-9);
     }
 
     #[test]

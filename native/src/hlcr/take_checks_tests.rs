@@ -313,6 +313,23 @@ fn a_take_without_a_plan_gets_one_unknown_note_never_a_warning() {
     assert_eq!((found[0].warn, found[0].cause), (false, Cause::Unknown));
 }
 
+/// The last kill at the plan's very end, after three fast-forwarded gaps: HLAE
+/// records each a little shorter, which is no kill missed.
+#[test]
+fn a_kill_at_the_end_of_a_take_with_sped_up_gaps_is_inside_it() {
+    let mut planned = plan(70.0, &[70.0]);
+    planned.sped_up = [5.0, 25.0, 45.0]
+        .map(|from_secs| take_plan::SpedUp {
+            from_secs,
+            to_secs: from_secs + 12.0,
+            speed: 4.0,
+        })
+        .to_vec();
+    // 43 s planned, 42.84 s recorded.
+    let found = plan_findings(Some(&planned), Some(60.0), Some(2570), None);
+    assert!(found.is_empty(), "{found:?}");
+}
+
 #[test]
 fn nothing_measured_means_no_plan_findings() {
     assert!(plan_findings(Some(&plan(19.0, &[30.0])), None, None, None).is_empty());

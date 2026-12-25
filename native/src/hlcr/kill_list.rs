@@ -65,29 +65,44 @@ pub fn keep_for_batch<'a>(blocks: impl Iterator<Item = &'a Path>, capture_mode: 
     }
     let list = list_dir();
     // A take already rendered and removed has no video to list.
-    let listed: Vec<bool> = blocks
+    let videos: Vec<ObsVideo> = blocks
         .filter_map(|block| Some((block, obs_video(block)?)))
         .map(|(block, video)| {
-            match log_failure(&video, keep_for_obs_take_in(&list, block, &video)) {
-                Some(Ok(())) => true,
-                // A patched batch said so for all its clips when it started.
-                Some(Err(NoKillTimes::NotSaved)) | None => false,
-                Some(Err(why)) => {
-                    crate::log_markdown(&crate::messages::render::no_kill_times_for_obs(
-                        video.display(),
-                        why,
-                    ));
-                    false
-                }
-            }
+            let kept = log_failure(&video, keep_for_obs_take_in(&list, block, &video));
+            ObsVideo { video, kept }
         })
         .collect();
-    if !listed.is_empty() {
-        crate::log_markdown(&crate::messages::render::kill_times_kept_for_obs(
-            listed.iter().filter(|&&kept| kept).count(),
-            listed.len(),
-        ));
+    for line in batch_lines(&videos) {
+        crate::log_markdown(&line);
     }
+}
+
+/// One of an OBS batch's videos, and whether its kill times were kept: `None`
+/// when they couldn't be written, which the log has already.
+struct ObsVideo {
+    video: PathBuf,
+    kept: Option<Result<(), NoKillTimes>>,
+}
+
+/// What the log says of an OBS batch's videos: a line for each that has no
+/// kill times, and the count. When no take has any saved, only the count: a
+/// patched batch, which said why when it started.
+fn batch_lines(videos: &[ObsVideo]) -> Vec<String> {
+    use crate::messages::render::{kill_times_kept_for_obs, no_kill_times_for_obs};
+    if videos.is_empty() {
+        return Vec::new();
+    }
+    let none_saved = videos
+        .iter()
+        .all(|v| v.kept == Some(Err(NoKillTimes::NotSaved)));
+    let mut lines: Vec<String> = videos
+        .iter()
+        .filter(|_| !none_saved)
+        .filter_map(|v| Some(no_kill_times_for_obs(v.video.display(), v.kept?.err()?)))
+        .collect();
+    let kept = videos.iter().filter(|v| v.kept == Some(Ok(()))).count();
+    lines.push(kill_times_kept_for_obs(kept, videos.len()));
+    lines
 }
 
 fn log_failure<T>(video: &Path, kept: io::Result<T>) -> Option<T> {
@@ -251,6 +266,32 @@ mod tests {
         render.custom_codec_args = "-c:v ffv1".to_string();
         keep_for_render_in(&list, &block, &render, "abc").unwrap();
         assert_eq!(only_list(&list).0, "abc.txt");
+    }
+
+    #[test]
+    fn an_obs_batch_says_which_videos_have_none_and_why() {
+        let lines = |kept: &[Option<Result<(), NoKillTimes>>]| {
+            let videos: Vec<ObsVideo> = kept
+                .iter()
+                .enumerate()
+                .map(|(i, &kept)| ObsVideo {
+                    video: PathBuf::from(format!("b{i}.mp4")),
+                    kept,
+                })
+                .collect();
+            batch_lines(&videos)
+        };
+        let (late, short) = (
+            Some(Err(NoKillTimes::LeadOff)),
+            Some(Err(NoKillTimes::NotSaved)),
+        );
+        let said = lines(&[Some(Ok(())), late, short, None]);
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert!(said[0].contains("b1.mp4: OBS may have started"), "{said:?}");
+        assert!(said[1].contains("b2.mp4: the take has none"), "{said:?}");
+        assert!(said[2].contains("4 videos, 1 with"), "{said:?}");
+        assert_eq!(lines(&[short, short]).len(), 1, "a patched batch");
+        assert!(lines(&[]).is_empty());
     }
 
     #[test]
