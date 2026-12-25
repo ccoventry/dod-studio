@@ -16,7 +16,7 @@ import { SHORT_MAP_SECONDS } from './split_pane.js';
 import { splitProgressView } from './split_progress.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
 import { durationTextMs } from './time_format.js';
-import { applyCarriedWork, carryReport, matchSplitHighlights } from './split_carry.js';
+import { applyCarriedWork, carryReport, firstMapPieceAdded, matchSplitHighlights } from './split_carry.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
@@ -114,8 +114,7 @@ export function createQueueSplit({
         // ask to group the parts again (#2263), as Repair & Split's does
         // (queue_repair.js); later maps' pieces are rows of their own.
         beforeGrouping: (added) => {
-          const first = written.find((w) => w.index === 0);
-          const piece = first && added.find((d) => samePath(d.path, first.path));
+          const piece = firstMapPieceAdded(written, added);
           if (piece) replaceInGroup(demo, piece);
         },
       });

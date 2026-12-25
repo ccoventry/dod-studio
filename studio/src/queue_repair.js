@@ -12,7 +12,7 @@ import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
 import { repairProgressView, repairResultText } from './repair_view.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
-import { applyCarriedWork, carryReport, matchSplitHighlights } from './split_carry.js';
+import { applyCarriedWork, carryReport, firstMapPieceAdded, matchSplitHighlights } from './split_carry.js';
 import { repairThenSplit } from './repair_split.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { repairCarryReport } from './repair_carry.js';
@@ -188,8 +188,7 @@ export function createQueueRepair({
         // place in its group, as a repair's demo does (#2081); later maps'
         // pieces are rows of their own.
         beforeGrouping: (added) => {
-          const first = written.find((w) => w.index === 0);
-          const piece = first && added.find((d) => samePath(d.path, first.path));
+          const piece = firstMapPieceAdded(written, added);
           if (piece) replaceInGroup(demo, piece);
         },
       });

@@ -10,8 +10,8 @@ vi.mock('./ipc_bridge.js', () => ({
   logFrontendEvent: vi.fn(), splitDemoAuto: async () => h.written, demoSplitStatus: vi.fn(), demoRepairable: vi.fn(),
 }));
 vi.mock('./split_pane.js', () => ({ SHORT_MAP_SECONDS: 60 }));
-vi.mock('./split_carry.js', () => ({
-  matchSplitHighlights: () => ({ carried: [] }), applyCarriedWork: () => [], carryReport: () => ({ log: [], toast: null }),
+vi.mock('./split_carry.js', async (orig) => ({
+  ...(await orig()), matchSplitHighlights: () => ({ carried: [] }), applyCarriedWork: () => [], carryReport: () => ({ log: [], toast: null }),
 }));
 vi.mock('./take_index.js', () => ({ renameUidsInTakeIndex: vi.fn() }));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
