@@ -736,7 +736,8 @@ fold the file. Anything else is somebody's own recording and is left alone.
 
 That folded take is not the clip as planned: nobody stopped it at the clip's end. So the session
 writes `dodstudio_obs_take.json` into the block folder while OBS records (`obs::take_state`), and
-removes it at the stop; a late start (#1109) is kept in it after the stop. The next start's catch-up
+removes it at the stop; a late start (#1109), or a lead-in clearly off its second (for the kill
+times, #2067), is kept in it after the stop. The next start's catch-up
 (#20) reads it and counts neither take as captured.
 
 Two smaller ones found on the way:

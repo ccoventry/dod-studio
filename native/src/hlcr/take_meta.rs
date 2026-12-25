@@ -627,6 +627,36 @@ mod tests {
         assert_eq!(recorded_fps(&take), None);
     }
 
+    /// A `note_plan` that comes after the batch's end (its last clip) changes
+    /// nothing: not the rate, and not a plan whose kills the end took out.
+    #[test]
+    fn a_plan_noted_after_the_batchs_end_leaves_its_record_as_it_is() {
+        let (_root, block, _take) =
+            block_with_take("noted_late", "session_y", "dodstudio_chain_01_b0");
+        let ended = super::super::take_plan::TakePlan {
+            length_secs: 10.0,
+            kill_offsets_secs: vec![2.0],
+            sped_up: Vec::new(),
+            lead_secs: 0.0,
+            kills: Vec::new(),
+        };
+        let noted = super::super::take_plan::TakePlan {
+            kills: vec![super::super::take_plan::PlannedKill {
+                at_secs: 2.0,
+                headshot: false,
+                weapon: String::new(),
+            }],
+            ..ended.clone()
+        };
+        let mut record = SessionMeta::new("session_y".to_string(), 300);
+        record.plan = Some(ended.clone());
+        write(&block, &record).expect("the batch's end");
+        note_plan(&block, Some(noted), None);
+        let meta = read_for_take(&block).expect("a record");
+        assert_eq!(meta.plan, Some(ended));
+        assert_eq!(meta.capture_fps, 300);
+    }
+
     /// A started attempt is written as `started`, and one an older build
     /// wrote as `interrupted` reads as the same thing.
     #[test]

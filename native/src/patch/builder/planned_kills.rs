@@ -47,8 +47,8 @@ pub(super) fn planned_kills<'a>(
 
 /// Takes the kills out of the plan of a `block` a patched batch records in
 /// OBS mode. Only the hook's batch holds the game until OBS records (#1109):
-/// without that, a slow OBS start eats into the lead-in by an amount nobody
-/// measures, and every kill would sit that much too late. A block of another
+/// without that, OBS starts somewhere in the lead-in or after it, and the
+/// planned second is seldom what the video has. A block of another
 /// mode has no lead-in and keeps its kills. Returns whether it took any.
 pub fn drop_unplaceable(block: &mut CaptureBlock) -> bool {
     match &mut block.plan {

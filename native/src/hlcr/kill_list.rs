@@ -63,13 +63,17 @@ pub fn keep_for_batch<'a>(blocks: impl Iterator<Item = &'a Path>, capture_mode: 
         return;
     }
     let list = list_dir();
+    // A take already rendered and removed has no video to list.
     let listed: Vec<bool> = blocks
+        .filter(|block| obs_video(block).is_some())
         .map(|block| log_failure(block, keep_for_obs_take_in(&list, block)).unwrap_or(false))
         .collect();
-    crate::log_markdown(&crate::messages::render::kill_times_kept_for_obs(
-        listed.iter().filter(|&&kept| kept).count(),
-        listed.len(),
-    ));
+    if !listed.is_empty() {
+        crate::log_markdown(&crate::messages::render::kill_times_kept_for_obs(
+            listed.iter().filter(|&&kept| kept).count(),
+            listed.len(),
+        ));
+    }
 }
 
 fn log_failure<T>(video: &Path, kept: io::Result<T>) -> Option<T> {

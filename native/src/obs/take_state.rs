@@ -16,9 +16,10 @@
 //! - **salvaged**: OBS's `StopRecord` failed at the clip's end (its
 //!   recording had already ended, or the connection dropped), and the take
 //!   is whatever OBS wrote before that (#2066): cut off, not the whole clip.
-//! - **lead short**: OBS started inside the clip's lead-in, so the clip is
-//!   whole but its video holds less ahead of it than planned
-//!   ([`lead_ms`](ObsTakeState::lead_ms)): its kill times would be off.
+//! - **lead off**: OBS started well inside the clip's lead-in, or well ahead
+//!   of it, so the clip is whole but its video holds less or more ahead of
+//!   it than planned ([`lead_ms`](ObsTakeState::lead_ms)): its kill times
+//!   would be off.
 //! - **cut by the batch's end**: the batch ended (Cancel, the game closing,
 //!   an error) while OBS recorded this clip (#2115). The session's last stop
 //!   succeeds, so only the batch knows; its take check writes this once it
@@ -42,9 +43,8 @@ pub struct ObsTakeState {
     /// OBS started recording this many ms after the clip's first frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_late_ms: Option<u64>,
-    /// How many ms of lead-in OBS recorded ahead of the clip's first frame,
-    /// kept only when that is clearly less than the second a clip is given
-    /// ([`short_lead_ms`]). A clip near its demo's start is planned with
+    /// How many ms OBS recorded ahead of the clip's first frame, kept only
+    /// when that is clearly not the second a clip is given ([`odd_lead_ms`]). A clip near its demo's start is planned with
     /// less, so what this means is the plan's to say (`hlcr::kill_times`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_ms: Option<u64>,
@@ -68,22 +68,23 @@ const LEAD_IN: Duration = Duration::from_secs(1);
 pub const LEAD_SLACK: Duration = Duration::from_millis(250);
 
 /// The lead-in in ms of a recording OBS started at `obs_started` for a clip
-/// whose first frame came at `clip_started`, when it is short of
-/// [`LEAD_IN`] by more than [`LEAD_SLACK`]; `None` for a whole one.
-pub(super) fn short_lead_ms(obs_started: Instant, clip_started: Instant) -> Option<u64> {
+/// whose first frame came at `clip_started`, when it is off [`LEAD_IN`] by
+/// more than [`LEAD_SLACK`] either way; `None` for an ordinary one. A long
+/// one is the game waiting on a go-ahead that came late: a still picture at
+/// the head of the video.
+pub(super) fn odd_lead_ms(obs_started: Instant, clip_started: Instant) -> Option<u64> {
     let lead = clip_started.saturating_duration_since(obs_started);
-    (lead + LEAD_SLACK < LEAD_IN).then_some(lead.as_millis() as u64)
+    (lead.abs_diff(LEAD_IN) > LEAD_SLACK).then_some(lead.as_millis() as u64)
 }
 
-/// The short lead-in kept for the take in `take_folder` (its block folder, or
-/// the `take0000` in it), 0 for a late start; `None` for a whole one, or a
+/// The state kept for the take in `take_folder` (its block folder, or the
+/// `take0000` in it): `None` for a whole one with an ordinary lead-in, or a
 /// take OBS didn't record.
-pub fn kept_lead_ms(take_folder: &Path) -> Option<u64> {
-    let state = [Some(take_folder), take_folder.parent()]
+pub fn read_for_take(take_folder: &Path) -> Option<ObsTakeState> {
+    [Some(take_folder), take_folder.parent()]
         .into_iter()
         .flatten()
-        .find_map(read)?;
-    state.lead_ms.or(state.started_late_ms.map(|_| 0))
+        .find_map(read)
 }
 
 /// Writes `state` into `block_folder`, or removes the file when there is
@@ -241,36 +242,32 @@ mod tests {
     use crate::test_support::Scratch;
 
     #[test]
-    fn only_a_lead_in_clearly_under_a_second_is_kept() {
+    fn only_a_lead_in_clearly_off_a_second_is_kept() {
         let obs = Instant::now();
-        for (lead, kept) in [(1010, None), (760, None), (740, Some(740)), (0, Some(0))] {
+        for lead in [760, 1010, 1240] {
             let clip = obs + Duration::from_millis(lead);
-            assert_eq!(short_lead_ms(obs, clip), kept, "{lead} ms");
+            assert_eq!(odd_lead_ms(obs, clip), None, "{lead} ms");
+        }
+        for lead in [0, 740, 1500, 21_000] {
+            let clip = obs + Duration::from_millis(lead);
+            assert_eq!(odd_lead_ms(obs, clip), Some(lead), "{lead} ms");
         }
     }
 
     #[test]
-    fn a_short_lead_in_is_read_from_the_block_and_its_take_folder() {
+    fn an_odd_lead_in_is_read_from_the_block_and_its_take_folder() {
         let block = Scratch::new("obs_take_lead");
         let take = block.path().join("take0000");
         std::fs::create_dir_all(&take).unwrap();
-        assert_eq!(kept_lead_ms(&take), None);
+        assert_eq!(read_for_take(&take), None);
         let short = ObsTakeState {
             lead_ms: Some(400),
             ..ObsTakeState::default()
         };
         save(block.path(), short);
-        assert_eq!(kept_lead_ms(block.path()), Some(400));
-        assert_eq!(kept_lead_ms(&take), Some(400));
+        assert_eq!(read_for_take(block.path()), Some(short));
+        assert_eq!(read_for_take(&take), Some(short));
         assert_eq!(partial_take(&take), None, "the clip itself is whole");
-        save(
-            block.path(),
-            ObsTakeState {
-                started_late_ms: Some(80),
-                ..ObsTakeState::default()
-            },
-        );
-        assert_eq!(kept_lead_ms(&take), Some(0));
     }
 
     #[test]

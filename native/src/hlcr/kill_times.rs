@@ -25,7 +25,7 @@ use super::take_settings::CaptureSettings;
 use crate::capture_engine::clip_verdict::SHORT_TOLERANCE_SECS;
 use crate::game_config::cfg_scan::commands_in;
 use crate::game_config::console_line::name_and_value;
-use crate::obs::take_state::{self, LEAD_SLACK};
+use crate::obs::take_state::{self, LEAD_SLACK, ObsTakeState};
 
 /// The metadata key a render writes its kill times under, beside
 /// `clip_id::METADATA_KEY`.
@@ -37,12 +37,13 @@ const VERSION: &str = "v1";
 /// How a headshot is written.
 const HEADSHOT: &str = "hs";
 
-/// The engine's own speed setting. A take recorded while it wasn't 1 runs at
-/// another rate than the plan counts, for as long as it was set.
-const SPEED_CVAR: &str = "sys_timescale";
+/// The engine's own speed setting and the demo player's. A take recorded
+/// while one wasn't 1 runs at another rate than the plan counts, for as long
+/// as it was set.
+const SPEED_SETTINGS: &[&str] = &["sys_timescale", "dem_speed"];
 
-/// FFmpeg options and filters that cut, delay or retime a video. A Custom
-/// render with one of them no longer has its kills where the take has them.
+/// FFmpeg options that cut, delay or retime a video. A Custom render with one
+/// of them no longer has its kills where the take has them.
 const RETIMING_OPTIONS: &[&str] = &[
     "-ss",
     "-sseof",
@@ -50,15 +51,26 @@ const RETIMING_OPTIONS: &[&str] = &[
     "-to",
     "-itsoffset",
     "-itsscale",
+    "-output_ts_offset",
     "-frames",
     "-vframes",
     "-fs",
 ];
+/// The options whose value is a chain of filters.
+const FILTER_OPTIONS: &[&str] = &[
+    "-vf",
+    "-filter",
+    "-filter_complex",
+    "-lavfi",
+    "-bsf",
+    "-vbsf",
+];
+/// The filters in one that do the same.
 const RETIMING_FILTERS: &[&str] = &[
     "setpts",
+    "setts",
     "trim",
     "tpad",
-    "atempo",
     "minterpolate",
     "framestep",
     "select",
@@ -69,6 +81,7 @@ const RETIMING_FILTERS: &[&str] = &[
     "decimate",
     "tinterlace",
     "telecine",
+    "zoompan",
 ];
 
 /// Why a take's video gets no kill times.
@@ -81,12 +94,12 @@ pub enum NoKillTimes {
     /// The video is not as long as its plan, so the kills aren't where the
     /// plan puts them.
     LengthOff,
-    /// OBS started inside the clip's lead-in, so the video holds less of it
-    /// than planned (`take_state::kept_lead_ms`).
-    LeadShort,
+    /// OBS's start left the video with more or less ahead of the clip than
+    /// planned (`ObsTakeState::lead_ms`).
+    LeadOff,
     /// Every kill falls outside the video.
     NoneInVideo,
-    /// The take's own commands changed the game's speed ([`SPEED_CVAR`]).
+    /// The take's own commands changed the game's speed ([`SPEED_SETTINGS`]).
     SpeedChanged,
     /// The Custom codec's arguments cut or retime the video.
     Retimed,
@@ -116,8 +129,8 @@ pub fn for_take(take_folder: &Path, fps: Option<u32>) -> Result<String, NoKillTi
         return Err(NoKillTimes::SpeedChanged);
     }
     let plan = meta.plan.ok_or(NoKillTimes::NotSaved)?;
-    if take_state::kept_lead_ms(take_folder).is_some_and(|ms| lead_is_short(&plan, ms)) {
-        return Err(NoKillTimes::LeadShort);
+    if take_state::read_for_take(take_folder).is_some_and(|state| lead_is_off(&plan, &state)) {
+        return Err(NoKillTimes::LeadOff);
     }
     let recorded_secs = super::scanner::take_frame_count(take_folder)
         .zip(fps.filter(|&fps| fps > 0))
@@ -125,10 +138,14 @@ pub fn for_take(take_folder: &Path, fps: Option<u32>) -> Result<String, NoKillTi
     text(&plan, recorded_secs)
 }
 
-/// Whether a take planned as `plan` lacks part of its lead-in, `lead_ms` of
-/// it recorded. A clip near its demo's start is planned with a short one.
-fn lead_is_short(plan: &TakePlan, lead_ms: u64) -> bool {
-    plan.lead_secs - lead_ms as f64 / 1000.0 > LEAD_SLACK.as_secs_f64()
+/// Whether the lead-in OBS recorded isn't the one a take is planned with. A
+/// clip near its demo's start is planned with a short one.
+fn lead_is_off(plan: &TakePlan, state: &ObsTakeState) -> bool {
+    let off_by = |ms: u64| (plan.lead_secs - ms as f64 / 1000.0).abs();
+    state.started_late_ms.is_some()
+        || state
+            .lead_ms
+            .is_some_and(|ms| off_by(ms) > LEAD_SLACK.as_secs_f64())
 }
 
 /// The text for a video of `plan` that is `recorded_secs` long, `None` when
@@ -196,33 +213,53 @@ fn field(weapon: &str) -> String {
         .to_string()
 }
 
-/// Whether the take's Initial or Scheduled Commands change [`SPEED_CVAR`]:
-/// any command that names it, an alias's body included, but a plain
-/// `sys_timescale 1`. A config they `exec` isn't read.
+/// Whether the take's Initial or Scheduled Commands change one of
+/// [`SPEED_SETTINGS`]: any command that names one, an alias's body included,
+/// but a plain `sys_timescale 1`. A config they `exec` isn't read.
 fn changes_speed(settings: &CaptureSettings) -> bool {
     settings
         .lines
         .iter()
         .chain(settings.commands.iter().map(|c| &c.command))
         .flat_map(|line| commands_in(line))
-        .filter(|command| command.to_ascii_lowercase().contains(SPEED_CVAR))
+        .filter(|command| {
+            let command = command.to_ascii_lowercase();
+            SPEED_SETTINGS.iter().any(|name| command.contains(name))
+        })
         .any(|command| !sets_normal_speed(&command))
 }
 
-/// Whether `command` is `sys_timescale 1`, its words quoted or not.
+/// Whether `command` sets one of [`SPEED_SETTINGS`] to 1, its words quoted or
+/// not.
 fn sets_normal_speed(command: &str) -> bool {
     name_and_value(command).is_some_and(|(name, value)| {
-        name.eq_ignore_ascii_case(SPEED_CVAR) && value.parse::<f32>() == Ok(1.0)
+        let names_one = SPEED_SETTINGS.iter().any(|s| name.eq_ignore_ascii_case(s));
+        names_one && value.parse::<f32>() == Ok(1.0)
     })
 }
 
-/// Whether a Custom codec's arguments cut or retime the video.
+/// Whether a Custom codec's arguments cut or retime the video: one of
+/// [`RETIMING_OPTIONS`], or one of [`RETIMING_FILTERS`] in a filter chain.
 fn retimes(custom_args: &str) -> bool {
-    custom_args.split_whitespace().any(|word| {
-        // An option can name its stream: `-frames:v`.
-        let option = word.split(':').next().unwrap_or(word);
-        RETIMING_OPTIONS.contains(&option) || RETIMING_FILTERS.iter().any(|f| word.contains(f))
-    })
+    // An option can name its stream: `-frames:v`.
+    let is_one_of =
+        |word: &str, options: &[&str]| options.contains(&word.split(':').next().unwrap_or(word));
+    let words: Vec<&str> = custom_args.split_whitespace().collect();
+    words.iter().any(|word| is_one_of(word, RETIMING_OPTIONS))
+        || words
+            .windows(2)
+            .filter(|pair| is_one_of(pair[0], FILTER_OPTIONS))
+            .any(|pair| names_retiming_filter(pair[1]))
+}
+
+/// Whether a filter chain (`[in]setpts@slow=2*PTS,scale=640:-1`) has one of
+/// [`RETIMING_FILTERS`].
+fn names_retiming_filter(chain: &str) -> bool {
+    chain
+        .split([',', ';', '[', ']'])
+        .map(|filter| filter.trim_matches(['"', '\'']))
+        .filter_map(|filter| filter.split(['=', '@']).next())
+        .any(|name| RETIMING_FILTERS.contains(&name))
 }
 
 #[cfg(test)]
@@ -305,14 +342,26 @@ mod tests {
     }
 
     #[test]
-    fn a_take_obs_started_inside_its_lead_in_gets_none() {
+    fn a_take_whose_lead_in_is_not_the_planned_one_gets_none() {
+        let recorded = |lead_ms| ObsTakeState {
+            lead_ms,
+            ..ObsTakeState::default()
+        };
         let mut p = plan(10.0, vec![kill(2.0, false, "")]);
         p.lead_secs = 1.0;
-        assert!(lead_is_short(&p, 600));
-        assert!(!lead_is_short(&p, 800));
+        for off in [0, 600, 1500, 21_000] {
+            assert!(lead_is_off(&p, &recorded(Some(off))), "{off} ms");
+        }
+        assert!(!lead_is_off(&p, &recorded(Some(1200))));
+        assert!(!lead_is_off(&p, &recorded(None)));
         p.lead_secs = 0.4;
-        assert!(!lead_is_short(&p, 400), "planned short");
-        assert!(lead_is_short(&p, 0));
+        assert!(!lead_is_off(&p, &recorded(Some(400))), "planned short");
+        p.lead_secs = 0.2;
+        let late = ObsTakeState {
+            started_late_ms: Some(80),
+            ..ObsTakeState::default()
+        };
+        assert!(lead_is_off(&p, &late), "a late start always");
     }
 
     #[test]
@@ -323,10 +372,20 @@ mod tests {
             "-frames:v 100",
             "-t 3",
             "-vf scale=1280:-1,tpad=start_duration=1",
+            "-filter:v \"[in]setpts@slow=2*PTS\"",
+            "-c:v libx264 -bsf:v setts=ts=TS*2",
+            "-output_ts_offset 2",
+            "-vf zoompan=d=2",
         ] {
             assert!(retimes(args), "{args}");
         }
-        for args in ["-c:v ffv1 -level 3", "-c:v libx265 -tag:v hvc1 -crf 12", ""] {
+        for args in [
+            "-c:v ffv1 -level 3",
+            "-c:v libx265 -tag:v hvc1 -crf 12",
+            "-flags +loop -c:v libx264",
+            "-vf lut3d=D:/luts/trim_select.cube,format=yuv422p",
+            "",
+        ] {
             assert!(!retimes(args), "{args}");
         }
         let dir = Scratch::new("kill_times_custom");
@@ -376,7 +435,7 @@ mod tests {
         };
         for (line, expected) in [
             (
-                "sys_timescale 1; \"sys_timescale\" \"1.0\"",
+                "sys_timescale 1; \"sys_timescale\" \"1.0\"; dem_speed 1",
                 Ok("v1//2.000,hs,K98".to_string()),
             ),
             (
@@ -385,6 +444,10 @@ mod tests {
             ),
             (
                 "alias slowmo \"sys_timescale 0.5; cl_bob 0\"",
+                Err(NoKillTimes::SpeedChanged),
+            ),
+            (
+                "alias slow \"dem_speed 0.5\"",
                 Err(NoKillTimes::SpeedChanged),
             ),
             ("\"sys_timescale\" \"0.5\"", Err(NoKillTimes::SpeedChanged)),

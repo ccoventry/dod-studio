@@ -627,12 +627,14 @@ impl RenderJob {
         let (fps_used, fps_from_take) = super::take_meta::render_fps(&take_folder, config.fps);
         let is_hud = clip.clip_type == ClipType::HudOnly;
         let is_source_copy = config.target_codec == RenderCodec::SourceCopy;
+        // A HUD pass never uses them (`encode_settings`).
+        let custom_args = config.custom_args().filter(|_| !is_hud);
         Self {
             job_id,
             clip,
             tx,
             cancel,
-            kill_times: kill_times::for_render(&take_folder, fps_used, config.custom_args()),
+            kill_times: kill_times::for_render(&take_folder, fps_used, custom_args),
             config,
             take_folder,
             fps_used,

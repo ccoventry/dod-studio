@@ -117,8 +117,8 @@ pub struct ObsSession {
     /// How late OBS started the recording in progress, once its
     /// `START_RECORD` said so: kept in the take's state file at the stop.
     active_late_ms: Option<u64>,
-    /// The recording in progress's lead-in when it is short
-    /// (`take_state::short_lead_ms`), kept in the state file the same way.
+    /// The recording in progress's lead-in when it is an odd one
+    /// (`take_state::odd_lead_ms`), kept in the state file the same way.
     active_lead_ms: Option<u64>,
     /// Scene that was active before the batch switched away, to restore.
     previous_scene: Option<String>,
@@ -270,7 +270,7 @@ impl ObsSession {
     fn check_start(&mut self, clip_started: std::time::Instant) -> Option<LateStart> {
         let obs_started = self.obs_started.take()?;
         let Some(late) = started_late(obs_started, clip_started) else {
-            self.active_lead_ms = take_state::short_lead_ms(obs_started, clip_started);
+            self.active_lead_ms = take_state::odd_lead_ms(obs_started, clip_started);
             return None;
         };
         let take_folder = take_folder_of(self.active.as_ref()?);

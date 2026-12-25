@@ -66,16 +66,22 @@ pub fn kill_times_not_kept(video: impl Display, error: impl Display) -> String {
 
 /// How many of an OBS batch's videos had their kill times kept in app data,
 /// for clips edited straight from their take folders.
-pub fn kill_times_kept_for_obs(kept: usize, captured: usize) -> String {
-    format!(
-        "[kill-times] kept the kill times of {kept} of the {captured} videos OBS recorded in this batch"
-    )
+pub fn kill_times_kept_for_obs(kept: usize, videos: usize) -> String {
+    let videos = match videos {
+        1 => "1 video".to_string(),
+        n => format!("{n} videos"),
+    };
+    format!("[kill-times] this OBS batch left {videos}, {kept} with kill times kept")
 }
 
 /// A patched OBS batch: OBS's start isn't exact enough to place its kills.
 pub fn kill_times_dropped_for_patched_obs(clips: usize) -> String {
+    let clips = match clips {
+        1 => "1 clip gets".to_string(),
+        n => format!("{n} clips get"),
+    };
     format!(
-        "[kill-times] {clips} clips get no kill times: without Seek Between Clips the game doesn't wait for OBS to record"
+        "[kill-times] {clips} no kill times: without Seek Between Clips the game doesn't wait for OBS to record"
     )
 }
 
@@ -90,9 +96,11 @@ fn no_kill_times(why: NoKillTimes) -> &'static str {
     match why {
         NoKillTimes::NotSaved => "the take has none saved",
         NoKillTimes::LengthOff => "the take is not as long as planned",
-        NoKillTimes::LeadShort => "OBS started recording it late",
+        NoKillTimes::LeadOff => "OBS started recording it earlier or later than planned",
         NoKillTimes::NoneInVideo => "every kill falls outside the take",
-        NoKillTimes::SpeedChanged => "the take's commands change the game's speed (sys_timescale)",
+        NoKillTimes::SpeedChanged => {
+            "the take's commands change the game's speed (sys_timescale or dem_speed)"
+        }
         NoKillTimes::Retimed => "the Custom codec's arguments cut or retime the video",
     }
 }
@@ -544,6 +552,20 @@ mod tests {
             fps_from_render_settings("D:/t"),
             "Render Settings' Source FPS (the take doesn't say what it was captured at; D:/t)"
         );
+    }
+
+    #[test]
+    fn an_obs_batch_counts_its_videos_and_clips_in_words_that_fit() {
+        assert_eq!(
+            kill_times_kept_for_obs(1, 1),
+            "[kill-times] this OBS batch left 1 video, 1 with kill times kept"
+        );
+        assert_eq!(
+            kill_times_kept_for_obs(1, 2),
+            "[kill-times] this OBS batch left 2 videos, 1 with kill times kept"
+        );
+        assert!(kill_times_dropped_for_patched_obs(1).contains(" 1 clip gets no kill times"));
+        assert!(kill_times_dropped_for_patched_obs(2).contains(" 2 clips get no kill times"));
     }
 
     #[test]

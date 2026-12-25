@@ -1022,16 +1022,11 @@ pub(crate) fn record_capture_settings(manifest: &CaptureManifest, blocks: &[Veri
         let folder = Path::new(&block.take_folder);
         // What the plan held for this block, so the take's length and
         // kills can be checked against it (#1084).
-        let mut plan = manifest
-            .blocks
-            .iter()
-            .find(|b| b.take_folder == folder)
-            .and_then(|b| b.plan.clone());
-        if let Some(plan) = plan.as_mut().filter(|_| block.clip_verdict.is_some()) {
-            // A clip that came up short may have started late, and then
-            // every kill sits that much too late in it (#2067).
-            plan.kills.clear();
-        }
+        let planned = manifest.blocks.iter().find(|b| b.take_folder == folder);
+        let plan = crate::clip_verdicts::plan_to_record(
+            planned.and_then(|b| b.plan.clone()),
+            block.clip_verdict,
+        );
         // One step to the history's other writers: a render that starts or
         // ends now must not save back a copy without the rate (#14).
         let written = native::hlcr::take_meta::with_history_lock(|| {
@@ -2110,7 +2105,12 @@ pub async fn start_capture_batch_impl(
                             }
                             clip_evidence.salvaged.push(folder);
                         }
-                        EngineEvent::ClipReported(clip) => clip_evidence.reports.push(clip),
+                        EngineEvent::ClipReported(clip) => {
+                            if let Some(room) = &room {
+                                room.clip_reported(&clip);
+                            }
+                            clip_evidence.reports.push(clip);
+                        }
                         // Once per skipped demo (#2025): no throttle. The
                         // activity log's line is native's (markers.rs).
                         EngineEvent::BatchProblem(problem) => {
