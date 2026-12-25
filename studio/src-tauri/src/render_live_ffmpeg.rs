@@ -105,6 +105,30 @@ pub(crate) fn path_for_setting(setting: &Option<String>) -> String {
     choose(setting).path
 }
 
+/// Whether a render with `path` for its FFmpeg finds a file to start: `path`
+/// itself, or for a bare name one on PATH or beside Studio's own exe, where
+/// Windows looks as well.
+fn can_start(path: &str) -> bool {
+    let name = std::path::Path::new(path);
+    let beside_studio = || {
+        name.components().count() == 1
+            && std::env::current_exe()
+                .is_ok_and(|exe| exe.with_file_name(name).with_extension("exe").is_file())
+    };
+    resolve_absolute(path).is_some() || beside_studio()
+}
+
+/// Whether renders would find an FFmpeg with `ffmpeg_path` in Configuration >
+/// Paths. "Finish clips automatically" (#440) asks before it queues a batch's
+/// takes: with none, every one of them would fail.
+#[tauri::command]
+pub async fn render_ffmpeg_found(ffmpeg_path: Option<String>) -> Result<bool, String> {
+    crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
+        can_start(&choose(&ffmpeg_path).path)
+    }))
+    .await
+}
+
 /// Whether `choice` is a missing pick not yet said, given the last one said:
 /// once per distinct choice, not once per Start (Render While Capturing
 /// starts a batch per clip). A working pick forgets it, so breaking again
@@ -394,6 +418,21 @@ mod tests {
         live.saved(&Some(GONE.to_string()));
         let change = follower.apply(&mut config).expect("a change");
         assert_eq!(change.now.missing.as_deref(), Some(GONE));
+    }
+
+    /// The finish step's question: a file that is there, by its path or by a
+    /// bare name beside Studio's exe, and neither a missing path nor a name
+    /// found nowhere.
+    #[test]
+    fn a_render_can_start_only_an_ffmpeg_that_is_there() {
+        assert!(can_start(&existing_file()));
+        assert!(!can_start(GONE));
+        assert!(!can_start("dodstudio-no-such-program"));
+        #[cfg(windows)]
+        {
+            let exe = std::env::current_exe().unwrap();
+            assert!(can_start(&exe.file_stem().unwrap().to_string_lossy()));
+        }
     }
 
     #[test]

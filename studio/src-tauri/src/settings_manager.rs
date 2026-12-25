@@ -279,8 +279,9 @@ pub struct AppSettings {
     /// "When a batch finishes" (#440): `true` queues and starts a Render
     /// Studio job for every take the batch verified, so each clip ends up as
     /// one video with audio in the export folder without a Render tab visit.
-    /// Off by default, and for every settings file written before it existed,
-    /// so nobody's machine starts encoding after a batch without being asked.
+    /// On for a fresh install, so a first batch ends in videos, not only
+    /// takes. Off for every settings file written before it existed, so an
+    /// update never starts encoding on a PC that didn't before.
     #[serde(default)]
     pub finish_clips_after_batch: bool,
     /// The codec each capture mode's clips are finished with, as a
@@ -648,7 +649,8 @@ impl Default for AppSettings {
             notify_updates: default_notify_updates(),
             update_channel: default_update_channel(),
             auto_check_updates: default_auto_check_updates(),
-            finish_clips_after_batch: false,
+            // On for a fresh install only: see the field.
+            finish_clips_after_batch: true,
             finish_codec_obs: default_finish_codec_obs(),
             finish_codec_video: default_finish_codec_render_tab(),
             finish_codec_frames: default_finish_codec_render_tab(),

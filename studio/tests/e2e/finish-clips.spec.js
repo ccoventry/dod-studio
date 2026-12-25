@@ -128,6 +128,55 @@ test('a cancelled batch is not finished', async ({ page }) => {
   expect(await invocations(page, 'queue_render_batch')).toEqual([]);
 });
 
+test('a first batch with no FFmpeg or export folder says so, stays up, and opens the Render tab', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.render_ffmpeg_found = () => false;
+    window.__testExportDirs = [];
+  });
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.fill('#ffmpeg-override-path-input', 'Z:\\gone\\ffmpeg.exe');
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+
+  const toast = page.locator('#toast-container .toast-warning');
+  await expect(toast).toContainText('Studio needs FFmpeg and an export folder.');
+  await expect(toast.locator('.toast-close')).toBeVisible(); // sticky: a batch often ends with nobody there
+  await expect(page.locator('#batch-status')).toHaveText(
+    'No videos made yet: Studio needs FFmpeg and an export folder. The takes are kept.',
+  );
+  expect(await invocations(page, 'render_ffmpeg_found')).toEqual([{ ffmpegPath: 'Z:\\gone\\ffmpeg.exe' }]);
+  expect(await invocations(page, 'queue_render_batch')).toEqual([]);
+
+  // The folder is set, FFmpeg still isn't: one toast, with what is left.
+  await page.evaluate(() => { window.__testExportDirs = ['E:\\exports']; });
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(toast).toHaveCount(1);
+  await expect(toast).toContainText('Studio needs FFmpeg.');
+  await toast.getByRole('button', { name: 'Open Render tab' }).click();
+  await expect(toast).toHaveCount(0);
+});
+
+test('once FFmpeg and the export folder are set, the next batch finishes and the warning goes', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => { window.__mockInvokeHandlers.render_ffmpeg_found = () => false; });
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(page.locator('#toast-container .toast-warning')).toHaveCount(1);
+
+  await page.evaluate(() => { window.__mockInvokeHandlers.render_ffmpeg_found = () => true; });
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect.poll(() => invocations(page, 'start_queued_render')).toHaveLength(1);
+  await expect(page.locator('#toast-container .toast-warning')).toHaveCount(0);
+});
+
+test('an OBS batch kept as captured finishes without FFmpeg, which it doesn\'t use', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => { window.__mockInvokeHandlers.render_ffmpeg_found = () => false; });
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate((v) => window.__requestFinish(v, 'obs'), verified());
+  await expect.poll(() => invocations(page, 'queue_render_batch')).toHaveLength(1);
+});
+
 test('changing a finish setting saves settings', async ({ page }) => {
   await gotoHarness(page);
   await page.selectOption('#config-finish-codec-frames', 'prores');

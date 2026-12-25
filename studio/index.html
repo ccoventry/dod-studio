@@ -872,7 +872,8 @@
                   <label for="config-finish-clips" data-str="FINISH.WHEN_LABEL" data-str-title="FINISH.WHEN_TITLE">When a batch finishes:</label>
                   <select id="config-finish-clips" data-str-title="FINISH.WHEN_TITLE">
                     <option value="off" data-str="FINISH.WHEN_LEAVE">Leave the takes for the Render tab</option>
-                    <option value="finish" data-str="FINISH.WHEN_FINISH">Finish clips automatically</option>
+                    <!-- What a fresh install starts with (settings_manager.rs). -->
+                    <option value="finish" selected data-str="FINISH.WHEN_FINISH">Finish clips automatically</option>
                   </select>
                 </div>
               </div>

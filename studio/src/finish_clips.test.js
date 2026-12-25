@@ -127,7 +127,7 @@ describe('finishProgress', () => {
 });
 
 describe('finishSkipReason', () => {
-  const ok = { enabled: true, outcome: 'complete', folders: ['D:\\a'], exportDirs: ['E:\\out'] };
+  const ok = { enabled: true, outcome: 'complete', folders: ['D:\\a'] };
 
   it('finishes a completed batch when switched on', () => {
     expect(finishSkipReason(ok)).toBeNull();
@@ -145,9 +145,8 @@ describe('finishSkipReason', () => {
     expect(finishSkipReason({ ...ok, outcome: 'stopped' })).toBe('stopped');
   });
 
-  it('needs at least one renderable take and an export folder', () => {
+  it('needs at least one renderable take', () => {
     expect(finishSkipReason({ ...ok, folders: [] })).toBe('nothing');
-    expect(finishSkipReason({ ...ok, exportDirs: [] })).toBe('no_export_dir');
   });
 
   it('stays out of a batch that rendered while capturing, cancelled or not', () => {

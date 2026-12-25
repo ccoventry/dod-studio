@@ -149,6 +149,21 @@ describe('finish step (#440)', () => {
   });
 });
 
+describe('what finishing clips still needs (#440)', () => {
+  it('names only what is missing, and where each is set', () => {
+    const both = STRINGS.FINISH.needsToast({ ffmpeg: true, folder: true });
+    expect(both).toContain('Studio needs FFmpeg and an export folder.');
+    expect(both).toContain('Configuration → Paths');
+    expect(both).toContain('Configuration → Render Settings');
+    expect(both).toContain('Scan for Takes and Start Render Batch in the Render tab');
+    expect(STRINGS.FINISH.needsToast({ ffmpeg: true, folder: false })).not.toContain('Render Settings');
+    expect(STRINGS.FINISH.needsToast({ ffmpeg: false, folder: true })).not.toContain('ffmpeg.exe');
+    expect(STRINGS.FINISH.needsStatus({ ffmpeg: false, folder: true })).toBe(
+      'No videos made yet: Studio needs an export folder. The takes are kept.',
+    );
+  });
+});
+
 describe('scanCapToast (#531)', () => {
   it('names the bound that stopped the walk', () => {
     expect(STRINGS.MAIN.scanCapToast({ depth: true, entries: false, max_depth: 6, max_entries: 50000 })).toBe(

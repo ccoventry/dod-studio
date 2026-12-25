@@ -512,6 +512,34 @@ fn a_fresh_install_starts_with_no_initial_commands_and_the_flush_off() {
     assert!(!restored.decal_flush);
 }
 
+/// A fresh install finishes its clips by itself, and keeps the choice once
+/// saved. A settings file from an install that already exists has it on only
+/// if someone turned it on: not when it was saved off, not when it is from
+/// before the setting (#440), and not when another value in it can't be read.
+#[test]
+fn only_a_fresh_install_starts_with_finish_clips_on() {
+    let mut fresh = AppSettings::default();
+    let _ = fresh.migrate();
+    assert!(fresh.finish_clips_after_batch);
+    let json = serde_json::to_string(&fresh).unwrap();
+    let restored = crate::settings_keep::read(&json).expect("a fresh install's file");
+    assert!(restored.finish_clips_after_batch);
+
+    let saved = |extra: &str| -> bool {
+        let mut file = crate::settings_keep::read(&format!(
+            r#"{{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+                "language": "en", "pre_roll_seconds": 5.0, "post_roll_seconds": 1.0{extra}}}"#
+        ))
+        .expect("a settings file");
+        let _ = file.migrate();
+        file.finish_clips_after_batch
+    };
+    assert!(!saved(""));
+    assert!(!saved(r#", "finish_clips_after_batch": false"#));
+    assert!(!saved(r#", "capture_fps": "a newer build's value""#));
+    assert!(saved(r#", "finish_clips_after_batch": true"#));
+}
+
 /// #1820 changes fresh installs only: a file saved with the old first-run
 /// lines and the flush on keeps them, and a file from before the flush
 /// setting existed keeps the flush on it captured with.
