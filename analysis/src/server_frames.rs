@@ -47,7 +47,7 @@
 use std::collections::VecDeque;
 
 use dem::bit::BitSliceCast;
-use dem::types::EngineMessage;
+use dem::types::{Demo, EngineMessage, FrameData, MessageData, NetMessage};
 
 /// How many packets the server keeps for a client (`SV_UPDATE_BACKUP`). A
 /// server for one player keeps 8; a stall there is left as it is.
@@ -91,11 +91,8 @@ impl PacketHistory {
         self.note_stored(table);
         *table = self.own;
         let mut candidates = self.read.iter().rev().peekable();
-        // 64 back is the slot `sequence` itself went into: the server compared
-        // the packet with itself and listed nothing, so the one before it is
-        // nearest, as for 65 back.
         for in_slot in 0..SERVER_FRAMES {
-            let least_back = in_slot.max(1);
+            let least_back = slot_packets_back(SERVER_FRAMES + in_slot);
             while candidates
                 .next_if(|(read, _)| sequence.wrapping_sub(*read) < least_back)
                 .is_some()
@@ -153,6 +150,18 @@ impl PacketHistory {
 /// A sequence number's place in a [`FrameTable`].
 fn low_byte(sequence: u32) -> usize {
     (sequence & 0xff) as usize
+}
+
+/// How many packets back the packet a name `back` packets behind leads to was
+/// sent, at the latest: the newest one in the same slot of the server's ring.
+/// 64 back is the slot the naming packet itself went into: the server compared
+/// it with itself and listed nothing, so the packet before it is nearest.
+pub(crate) fn slot_packets_back(back: u32) -> u32 {
+    if back < SERVER_FRAMES {
+        back
+    } else {
+        (back % SERVER_FRAMES).max(1)
+    }
 }
 
 /// How many packets back from `sequence` an update's name is (0 to 255).
@@ -239,13 +248,85 @@ impl ViewdemoWorld {
             _ => return None,
         };
         let held = entities.len();
-        self.table[low_byte(sequence)] = self.packets.len() as u32;
+        let number = self.packets.len() as u32;
+        let replaced = std::mem::replace(&mut self.table[low_byte(sequence)], number);
+        let replaced = match &self.history {
+            Some(history) => history.own[low_byte(sequence)],
+            None => replaced,
+        };
+        // No name leads to it any more: a long demo's packets don't pile up.
+        if !self.table.contains(&replaced) {
+            self.packets[replaced as usize] = Vec::new();
+        }
         self.packets.push(entities);
         Some(Built {
             declared: declared as usize,
             held,
         })
     }
+}
+
+/// Every network packet of `demo` with its sequence number and messages.
+pub(crate) fn packets(demo: &Demo) -> impl Iterator<Item = (u32, &[NetMessage])> {
+    let frames = demo.directory.entries.iter().flat_map(|e| &e.frames);
+    frames.filter_map(|frame| match &frame.frame_data {
+        FrameData::NetworkMessage(packet) => match &packet.1.messages {
+            MessageData::Parsed(messages) => Some((
+                packet.1.sequence_info.incoming_sequence as u32,
+                messages.as_slice(),
+            )),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// Where `viewdemo` stops in a POV demo without `goldsrc-hooks`' fix, on its
+/// clock (the last `SvcTime`, seconds): the first update that comes up short of
+/// the entities it declares, once one has named a packet the server no longer
+/// had, or has come after a gap as long as that and named a packet from before
+/// the gap. That one needn't be the short one: a stall of 256 packets or more
+/// wraps the one-byte names, and an update in it can look recent. `None` when
+/// none does, which is nearly every demo, and for an HLTV demo, whose names are
+/// always right.
+pub fn stall_stop_secs(demo: &Demo) -> Option<f32> {
+    if crate::demo_info::is_hltv_demo(demo) {
+        return None;
+    }
+    let mut world = ViewdemoWorld::stock();
+    let mut clock = 0.0;
+    let mut has_stalled = false;
+    let mut last_stored = None;
+    for (sequence, messages) in packets(demo) {
+        for message in messages {
+            let NetMessage::EngineMessage(message) = message else {
+                continue;
+            };
+            match &**message {
+                EngineMessage::SvcTime(time) => clock = time.time,
+                EngineMessage::SvcDeltaPacketEntities(update) => {
+                    let name = update.delta_sequence.to_u8();
+                    // After a hole the name is of a packet in the hole: that is
+                    // damage, not a stall.
+                    let is_after_a_drop = last_stored.is_some_and(|last| {
+                        sequence > last
+                            && sequence - last >= SERVER_FRAMES
+                            && packets_back(last, name) < SERVER_FRAMES
+                    });
+                    has_stalled |= packets_back(sequence, name) >= SERVER_FRAMES || is_after_a_drop;
+                }
+                _ => {}
+            }
+            let Some(built) = world.build(sequence, message) else {
+                continue;
+            };
+            last_stored = Some(sequence);
+            if has_stalled && built.held < built.declared {
+                return Some(clock);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
