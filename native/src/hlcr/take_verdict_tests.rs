@@ -17,12 +17,15 @@ fn summary(frames: u32, start: f64, stop: f64) -> ClipSummary {
     }
 }
 
+/// A plan `length_secs` long with no kills, and every other field at its
+/// default: read from JSON rather than written as a literal, so it holds no
+/// lead-in (#2357) whether or not plans have that field yet.
 fn plan(length_secs: f64) -> TakePlan {
-    TakePlan {
-        length_secs,
-        kill_offsets_secs: vec![],
-        sped_up: vec![],
-    }
+    serde_json::from_value(serde_json::json!({
+        "length_secs": length_secs,
+        "kill_offsets_secs": [],
+    }))
+    .expect("a plan")
 }
 
 /// A whole 10 s movie take at 100 fps: 1000 frames, the hook's 1000, 10 s
@@ -45,7 +48,8 @@ fn whole_movie() -> TakeEvidence {
     movie(Measure::Known(1000), Sound::Finished(Some(10.0)))
 }
 
-/// A whole OBS take: the game's 10 s span plus a 1 s lead-in, with audio.
+/// A whole OBS take of the game's 10 s span, with audio. Its plan holds no
+/// lead-in, so the video is held to the span alone.
 fn obs(video_secs: f64) -> (TakeEvidence, ObsFiles) {
     let files = ObsFiles {
         start: ObsStart::OnTime,
@@ -53,7 +57,6 @@ fn obs(video_secs: f64) -> (TakeEvidence, ObsFiles) {
         stopped: true,
         video: Measure::Known(video_secs),
         has_audio: true,
-        lead_secs: 1.0,
     };
     let evidence = TakeEvidence {
         files: TakeFiles::Obs(files),
@@ -63,7 +66,7 @@ fn obs(video_secs: f64) -> (TakeEvidence, ObsFiles) {
 }
 
 fn with_obs(change: impl FnOnce(&mut ObsFiles)) -> TakeEvidence {
-    let (evidence, mut files) = obs(11.0);
+    let (evidence, mut files) = obs(10.0);
     change(&mut files);
     TakeEvidence {
         files: TakeFiles::Obs(files),
@@ -298,9 +301,17 @@ fn a_cut_clip_with_nothing_on_disk_is_missing() {
     assert_eq!(refusal(&evidence), Some(Refusal::NothingOnDisk));
 }
 
+/// Nothing on disk and nothing from the game: no sign the batch got to it.
+fn nothing_shows_it_was_reached() -> TakeEvidence {
+    TakeEvidence {
+        game: None,
+        ..movie(Measure::Missing, Sound::Off)
+    }
+}
+
 #[test]
 fn clips_the_batch_never_reached_or_the_game_skipped_say_so() {
-    let mut evidence = whole_movie();
+    let mut evidence = nothing_shows_it_was_reached();
     evidence.reach = Reach::NotReached;
     assert_eq!(
         refusal(&evidence).map(Refusal::kind),
@@ -314,33 +325,91 @@ fn clips_the_batch_never_reached_or_the_game_skipped_say_so() {
 }
 
 #[test]
-fn an_obs_take_with_its_lead_in_is_captured() {
-    assert_eq!(notes(&obs(11.0).0), vec![]);
+fn a_whole_obs_take_is_captured() {
+    assert_eq!(notes(&obs(10.0).0), vec![]);
+}
+
+/// An OBS take of a `span_secs` clip (from 5 s on the demo clock), planned
+/// as long, with a `video_secs` video.
+fn obs_of(span_secs: f64, video_secs: f64) -> TakeEvidence {
+    let (mut evidence, _) = obs(video_secs);
+    evidence.game = Some(summary(1000, 5.0, 5.0 + span_secs));
+    evidence.plan = Some(plan(span_secs));
+    evidence
 }
 
 #[test]
-fn an_obs_take_exactly_the_time_slack_short_of_span_and_lead_in_is_captured() {
-    assert!(judge(&obs(10.75).0).is_captured());
+fn an_obs_take_exactly_the_slack_short_is_captured() {
+    // A tenth of the length, and never less than half a second.
+    for (span, video) in [(10.0, 9.0), (30.0, 27.0), (3.0, 2.5)] {
+        assert_eq!(notes(&obs_of(span, video)), vec![], "{video} s of {span} s");
+    }
 }
 
 #[test]
 fn an_obs_take_past_the_slack_is_not_captured() {
+    for (span, video) in [(10.0, 8.99), (30.0, 26.99), (3.0, 2.49)] {
+        assert_eq!(
+            refusal(&obs_of(span, video)),
+            Some(Refusal::ObsVideoShort {
+                video_secs: video,
+                expected_secs: span
+            }),
+            "{video} s of {span} s"
+        );
+    }
     assert_eq!(
-        refusal(&obs(10.74).0),
+        refusal(&obs_of(10.0, 8.99)).map(Refusal::kind),
+        Some(RefusalKind::Partial)
+    );
+}
+
+#[test]
+fn an_obs_take_longer_than_the_slack_is_captured_with_a_note() {
+    assert_eq!(notes(&obs_of(10.0, 11.0)), vec![]);
+    assert_eq!(notes(&obs_of(10.0, 11.01)), vec![Note::LongerThanGame]);
+}
+
+#[test]
+fn an_obs_take_is_held_to_the_plans_video_seconds_of_the_span() {
+    // 14 s of demo time with 8 s played at 2x: 10 s of video, the plan's
+    // `video_secs`, which is also where a plan's lead-in comes from (#2357):
+    // nothing is added on top of it.
+    let sped_up = |video_secs: f64| {
+        let mut evidence = obs_of(14.0, video_secs);
+        evidence.plan = Some(TakePlan {
+            sped_up: vec![SpedUp {
+                from_secs: 2.0,
+                to_secs: 10.0,
+                speed: 2.0,
+            }],
+            ..plan(14.0)
+        });
+        evidence
+    };
+    assert_eq!(notes(&sped_up(10.0)), vec![]);
+    assert_eq!(
+        refusal(&sped_up(8.99)),
         Some(Refusal::ObsVideoShort {
-            video_secs: 10.74,
-            expected_secs: 11.0
+            video_secs: 8.99,
+            expected_secs: 10.0
         })
     );
 }
 
 #[test]
-fn an_obs_take_is_held_to_the_span_alone_when_its_lead_in_is_unknown() {
-    let evidence = with_obs(|files| {
-        files.video = Measure::Known(10.0);
-        files.lead_secs = 0.0;
-    });
+fn an_obs_take_with_no_plan_is_held_to_the_span_alone() {
+    let mut evidence = obs_of(10.0, 10.0);
+    evidence.plan = None;
     assert_eq!(notes(&evidence), vec![]);
+    evidence.files = obs_of(10.0, 8.99).files;
+    assert_eq!(
+        refusal(&evidence),
+        Some(Refusal::ObsVideoShort {
+            video_secs: 8.99,
+            expected_secs: 10.0
+        })
+    );
 }
 
 #[test]
@@ -421,4 +490,176 @@ fn an_agr_take_with_no_sound_is_captured_with_a_note() {
         notes(&agr(AgrFile::HasFrames, Sound::Off)),
         vec![Note::NoSound]
     );
+}
+
+/// A whole take's summary with its times but no frame count: a hook from
+/// before the count, or a `frames=` that didn't parse.
+fn without_frames(mut evidence: TakeEvidence) -> TakeEvidence {
+    evidence.game = Some(ClipSummary {
+        frames: None,
+        ..summary(1000, 5.0, 15.0)
+    });
+    evidence
+}
+
+#[test]
+fn without_the_hooks_frames_a_video_short_of_its_sound_is_not_captured() {
+    let evidence = without_frames(movie(Measure::Known(500), Sound::Finished(Some(10.0))));
+    let Some(Refusal::VideoStopsEarly(short)) = refusal(&evidence) else {
+        panic!("expected the video to stop early");
+    };
+    assert_eq!(short.against, MeasuredAgainst::Sound);
+}
+
+#[test]
+fn without_the_hooks_frames_or_sound_the_video_is_held_to_the_plan() {
+    let evidence = without_frames(movie(Measure::Known(500), Sound::Off));
+    let Some(Refusal::VideoStopsEarly(short)) = refusal(&evidence) else {
+        panic!("expected the video to stop early");
+    };
+    assert_eq!(short.against, MeasuredAgainst::Plan);
+}
+
+#[test]
+fn a_skipped_demos_clip_cut_short_keeps_its_partial_take() {
+    let mut evidence = whole_movie();
+    evidence.reach = Reach::SkippedByGame;
+    evidence.cut_short = Some(CutShortBy::Stopped);
+    assert_eq!(
+        refusal(&evidence),
+        Some(Refusal::CutShort(CutShortBy::Stopped))
+    );
+}
+
+#[test]
+fn a_clip_marked_not_reached_with_a_take_on_disk_is_judged_on_it() {
+    let mut evidence = whole_movie();
+    evidence.reach = Reach::NotReached;
+    assert_eq!(notes(&evidence), vec![]);
+    evidence.files = movie(Measure::Known(997), Sound::Finished(Some(10.0))).files;
+    assert_eq!(
+        refusal(&evidence),
+        Some(Refusal::FewerFrames {
+            file_frames: 997,
+            game_frames: 1000
+        })
+    );
+}
+
+#[test]
+fn an_obs_clip_that_never_started_recording_is_missing_even_when_marked_not_reached() {
+    let mut evidence = with_obs(|files| {
+        files.start = ObsStart::NotRecorded;
+        files.video = Measure::Missing;
+    });
+    evidence.game = None;
+    evidence.reach = Reach::NotReached;
+    assert_eq!(refusal(&evidence), Some(Refusal::ObsNotRecorded));
+}
+
+#[test]
+fn an_obs_take_that_started_late_then_was_cut_short_reads_late() {
+    let mut evidence = with_obs(|files| files.start = ObsStart::Late { ms: 300 });
+    evidence.cut_short = Some(CutShortBy::Cancel);
+    assert_eq!(
+        refusal(&evidence),
+        Some(Refusal::ObsStartedLate { ms: 300 })
+    );
+}
+
+#[test]
+fn a_salvaged_obs_take_the_game_never_stopped_reads_salvaged() {
+    let mut evidence = with_obs(|files| files.salvaged = true);
+    if let Some(game) = evidence.game.as_mut() {
+        game.markers = vec!["START_RECORD".to_string()];
+    }
+    assert_eq!(refusal(&evidence), Some(Refusal::ObsSalvaged));
+    assert_eq!(
+        refusal(&evidence).map(Refusal::kind),
+        Some(RefusalKind::Partial)
+    );
+}
+
+#[test]
+fn a_salvaged_obs_take_cut_short_reads_cut_short() {
+    let mut evidence = with_obs(|files| files.salvaged = true);
+    evidence.cut_short = Some(CutShortBy::Cancel);
+    assert_eq!(
+        refusal(&evidence),
+        Some(Refusal::CutShort(CutShortBy::Cancel))
+    );
+}
+
+fn refusal_with(evidence: &TakeEvidence, choices: Choices) -> Option<Refusal> {
+    match judge_with(evidence, &choices).outcome {
+        Outcome::NotCaptured(refusal) => Some(refusal),
+        Outcome::Captured(_) => None,
+    }
+}
+
+#[test]
+fn judge_uses_the_owners_picks() {
+    let mut shorter = whole_movie();
+    shorter.plan = Some(plan(12.0));
+    for evidence in [
+        whole_movie(),
+        shorter,
+        movie(Measure::Known(1000), Sound::Off),
+        movie(Measure::Known(1003), Sound::Finished(Some(10.0))),
+    ] {
+        assert_eq!(judge(&evidence), judge_with(&evidence, &CHOICES));
+    }
+}
+
+#[test]
+fn refusing_a_take_shorter_than_planned_refuses_it_as_partial() {
+    let mut evidence = whole_movie();
+    evidence.plan = Some(plan(12.0));
+    let choices = Choices {
+        plan_short: Pick::NotCaptured,
+        ..CHOICES
+    };
+    let Some(Refusal::ShorterThanPlanned(short)) = refusal_with(&evidence, choices) else {
+        panic!("expected the plan-short refusal");
+    };
+    assert_eq!((short.recorded_secs, short.planned_secs), (10.0, 12.0));
+    assert_eq!(
+        Refusal::ShorterThanPlanned(short).kind(),
+        RefusalKind::Partial
+    );
+    assert_eq!(judge_with(&evidence, &choices).plan_short, None);
+}
+
+#[test]
+fn refusing_a_take_with_no_sound_refuses_it_as_partial() {
+    let choices = Choices {
+        no_sound: Pick::NotCaptured,
+        ..CHOICES
+    };
+    for evidence in [
+        movie(Measure::Known(1000), Sound::Off),
+        agr(AgrFile::HasFrames, Sound::Off),
+    ] {
+        assert_eq!(refusal_with(&evidence, choices), Some(Refusal::NoSound));
+    }
+    assert_eq!(Refusal::NoSound.kind(), RefusalKind::Partial);
+}
+
+#[test]
+fn refusing_a_longer_file_refuses_it_as_partial() {
+    let choices = Choices {
+        longer_file: Pick::NotCaptured,
+        ..CHOICES
+    };
+    for evidence in [
+        movie(Measure::Known(1003), Sound::Finished(Some(10.0))),
+        movie(Measure::Known(1000), Sound::Finished(Some(10.26))),
+        obs_of(10.0, 11.01),
+    ] {
+        assert_eq!(
+            refusal_with(&evidence, choices),
+            Some(Refusal::LongerThanGame)
+        );
+    }
+    assert_eq!(Refusal::LongerThanGame.kind(), RefusalKind::Partial);
 }

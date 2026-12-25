@@ -9,12 +9,14 @@
 //! - **Frame sequence and direct-to-video:** the game started and stopped
 //!   the clip; the video holds the hook's frame count to within
 //!   [`FRAME_SLACK`] (#2077); `sound.wav` is finished and runs the hook's
-//!   length to within [`TIME_SLACK_SECS`]. Without the hook's summary (an
-//!   older hook, a catch-up that only read the console markers) the video is
-//!   held to its own sound, else to the plan, as `take_length` always has.
+//!   length to within [`TIME_SLACK_SECS`]. Without the hook's frame count
+//!   (an older hook, a catch-up that only read the console markers) the
+//!   video is held to its own sound, else to the plan, as `take_length`
+//!   always has.
 //! - **OBS:** the recording started on time, was not salvaged, was stopped,
-//!   and runs the game's span plus the lead-in OBS records ahead of it
-//!   (#2357) to within [`TIME_SLACK_SECS`], with an audio stream.
+//!   and runs the game's span through the plan's `video_secs` (which carries
+//!   the lead-in OBS records ahead of the clip once a plan holds one, #2357)
+//!   to within [`obs_slack_secs`], with an audio stream.
 //! - **AGR:** the game started and stopped the clip, the `.agr` holds
 //!   frames, and the sound is finished.
 //! - **Cut short** (Cancel, the game closing, the drive gone, ...): never
@@ -36,29 +38,61 @@ use crate::hlcr::take_plan::TakePlan;
 
 // The owner's choices (#1674's plan, section 5). Each is a pick waiting for
 // the owner to confirm; change it here and the tests below say what moved.
+//
+// Tolerances kept from today's rules, which decide the verdict too but live
+// with the rule they belong to: the hook's Short warning allows
+// `clip_verdict::SHORT_TOLERANCE_SECS` short of the plan and
+// `take_plan::KILL_MARGIN_SECS` around each kill; without the hook's frame
+// count, the video is held to its sound or plan with `take_length`'s
+// `SHORT_SHARE` / `SHORT_MIN_SECONDS`.
 
 /// How many frames fewer than the hook counted a take's video may hold and
 /// still be whole. HLAE's take moves by a frame run to run (`goldsrc-hooks`'
 /// `clip_log::take_frames`, #2077), so one frame at either end is allowed.
 pub const FRAME_SLACK: u64 = 2;
 
-/// How many seconds short of the game's record a take's sound or OBS video
-/// may run and still be whole: a demo frame or two late at either end, as
-/// `clip_verdict::SHORT_TOLERANCE_SECS` allows the plan.
-pub const TIME_SLACK_SECS: f64 = 0.25;
+/// How many seconds short of the game's record a take's sound may run and
+/// still be whole: a demo frame or two late at either end. That is the
+/// hook's Short tolerance against the plan, so the two are one value and
+/// move together.
+pub const TIME_SLACK_SECS: f64 = clip_verdict::SHORT_TOLERANCE_SECS;
 
-/// A clip the game recorded shorter than planned (the hook's Short): its file
-/// matches what the game recorded, so it stays Captured, with the warning.
-pub const PLAN_SHORT: Pick = Pick::Captured;
+/// How far an OBS video may run short of (or past) what it should, as a
+/// share of that length, and never less than [`OBS_SLACK_MIN_SECS`]. OBS
+/// records on wall clock, starting on the clip's `AUDIO_SYNC` and stopping
+/// on the `STOP_RECORD` echo, while the length it is held to is on the demo
+/// clock: the lead-in alone measured σ ≈ 0.14 s, 0.866-1.194 s for 1.0 s
+/// (`docs/obs_alternate_capture.md`), and OBS's stop latency comes on top.
+/// So it is no tighter than the Render tab's own length slack
+/// (`take_plan::length_mismatch`), and the batch never refuses a take the
+/// Render tab calls fine. The owner's to confirm once it is measured on
+/// real takes (#2387's test step).
+pub const OBS_SLACK_SHARE: f64 = take_length::SHORT_SHARE;
+pub const OBS_SLACK_MIN_SECS: f64 = take_length::SHORT_MIN_SECONDS;
 
-/// A take with no sound because the game's sound export was off (#2300):
-/// Captured, with [`Note::NoSound`].
-pub const NO_SOUND: Pick = Pick::Captured;
+/// The owner's picks today: every one keeps the take Captured.
+pub const CHOICES: Choices = Choices {
+    plan_short: Pick::Captured,
+    no_sound: Pick::Captured,
+    longer_file: Pick::Captured,
+};
 
-/// A file longer than the game's record: Captured, with
-/// [`Note::LongerThanGame`]; the Render tab warns about its length as it
-/// always has.
-pub const LONGER_FILE: Pick = Pick::Captured;
+/// The owner's picks on takes whose file matches the game but something
+/// else is off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Choices {
+    /// A clip the game recorded shorter than planned (the hook's Short): its
+    /// file matches what the game recorded, so Captured keeps it, with the
+    /// warning.
+    pub plan_short: Pick,
+    /// A take with no sound because the game's sound export was off (#2300):
+    /// Captured keeps it, with [`Note::NoSound`].
+    pub no_sound: Pick,
+    /// A file longer than the game's record: Captured keeps it, with
+    /// [`Note::LongerThanGame`]; the Render tab warns about its length as it
+    /// always has.
+    pub longer_file: Pick,
+}
 
 /// What one of the owner's choices makes of a take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,7 +118,13 @@ pub struct TakeEvidence {
     pub files: TakeFiles,
 }
 
-/// Whether the batch got to the take's clip.
+/// Whether the batch got to the take's clip. Not reached and skipped are
+/// taken only when nothing shows the clip was reached: a take on disk, the
+/// hook's summary, the batch's end cutting it, or an OBS recording that
+/// failed to start, started late or was salvaged all show it was, as
+/// `unreached_clips::shows_it_was_reached` counts today, and such a take is
+/// judged on what it holds (a skipped demo's clip cut short keeps its
+/// partial take).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reach {
     Reached,
@@ -163,9 +203,6 @@ pub struct ObsFiles {
     pub video: Measure<f64>,
     /// The video holds an audio stream.
     pub has_audio: bool,
-    /// The seconds OBS records ahead of the clip's start (#2359); 0 when not
-    /// known, which holds the video to the clip alone.
-    pub lead_secs: f64,
 }
 
 /// How OBS's recording of a clip started.
@@ -258,26 +295,28 @@ pub enum Refusal {
     ObsSalvaged,
     ObsNotStopped,
     ObsNoAudio,
-    /// The video runs more than [`TIME_SLACK_SECS`] short of the game's span
-    /// plus the lead-in.
+    /// The video runs more than [`obs_slack_secs`] short of the game's span
+    /// in video seconds, the plan's lead-in included.
     ObsVideoShort {
         video_secs: f64,
         expected_secs: f64,
     },
     /// The `.agr` holds no frames.
     AgrEmpty,
-    /// Only when [`PLAN_SHORT`] is [`Pick::NotCaptured`].
+    /// Only when [`Choices::plan_short`] is [`Pick::NotCaptured`].
     ShorterThanPlanned(ShortClip),
-    /// Only when [`NO_SOUND`] is [`Pick::NotCaptured`].
+    /// Only when [`Choices::no_sound`] is [`Pick::NotCaptured`].
     NoSound,
-    /// Only when [`LONGER_FILE`] is [`Pick::NotCaptured`].
+    /// Only when [`Choices::longer_file`] is [`Pick::NotCaptured`].
     LongerThanGame,
 }
 
 /// Which of Last Batch's groups a refusal falls in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefusalKind {
-    /// Something was recorded, but not all of what the game recorded.
+    /// Something was recorded, but it isn't just what the game recorded
+    /// and planned: part of it is missing (its sound included), or it runs
+    /// past the game's record.
     Partial,
     /// Nothing usable was recorded.
     Failed,
@@ -293,10 +332,20 @@ impl Refusal {
             Refusal::NotReached => RefusalKind::NotReached,
             Refusal::SkippedByGame => RefusalKind::Skipped,
             Refusal::NothingOnDisk | Refusal::ObsNotRecorded => RefusalKind::Missing,
-            Refusal::GameFailed(_) | Refusal::NoVideo | Refusal::AgrEmpty | Refusal::NoSound => {
-                RefusalKind::Failed
-            }
-            _ => RefusalKind::Partial,
+            Refusal::GameFailed(_) | Refusal::NoVideo | Refusal::AgrEmpty => RefusalKind::Failed,
+            Refusal::CutShort(_)
+            | Refusal::FewerFrames { .. }
+            | Refusal::SoundUnfinished
+            | Refusal::SoundShort { .. }
+            | Refusal::VideoStopsEarly(_)
+            | Refusal::ObsStartedLate { .. }
+            | Refusal::ObsSalvaged
+            | Refusal::ObsNotStopped
+            | Refusal::ObsNoAudio
+            | Refusal::ObsVideoShort { .. }
+            | Refusal::ShorterThanPlanned(_)
+            | Refusal::NoSound
+            | Refusal::LongerThanGame => RefusalKind::Partial,
         }
     }
 }
@@ -330,12 +379,20 @@ impl TakeFiles {
     }
 }
 
-/// The verdict on the take `evidence` describes. One reason per refusal,
-/// checked in this order: whether the batch got to it, an OBS recording that
-/// never started, the batch's end cutting it short (a take with nothing on
-/// disk is missing, not cut), the game's own failure, an empty folder, then
-/// the mode's own checks.
+/// The verdict on the take `evidence` describes, with the owner's picks in
+/// [`CHOICES`]. One reason per refusal, checked in today's order
+/// (`take_state::partial`, Last Batch's): whether the batch got to it (only
+/// when nothing shows it did), an OBS recording that never started, then one
+/// that started late, the batch's end cutting it short (a take with nothing
+/// on disk is missing, not cut), an OBS recording salvaged after its stop
+/// failed, the game's own failure, an empty folder, then the mode's own
+/// checks.
 pub fn judge(evidence: &TakeEvidence) -> TakeVerdict {
+    judge_with(evidence, &CHOICES)
+}
+
+/// [`judge`] with `choices` in place of the owner's picks.
+pub fn judge_with(evidence: &TakeEvidence, choices: &Choices) -> TakeVerdict {
     let hook = evidence.game.as_ref().and_then(|game| {
         clip_verdict::judge(game, evidence.plan.as_ref(), evidence.files.video_fps())
     });
@@ -344,7 +401,7 @@ pub fn judge(evidence: &TakeEvidence) -> TakeVerdict {
         Some(ClipVerdict::Short(short)) => (None, Some(short)),
         None => (None, None),
     };
-    match refusal_or_notes(evidence, failure, plan_short) {
+    match refusal_or_notes(evidence, failure, plan_short, choices) {
         Ok(notes) => TakeVerdict {
             outcome: Outcome::Captured(notes),
             plan_short,
@@ -356,20 +413,40 @@ pub fn judge(evidence: &TakeEvidence) -> TakeVerdict {
     }
 }
 
+/// Whether anything shows the batch got to the clip, whatever its
+/// [`Reach`] says.
+fn shows_it_was_reached(evidence: &TakeEvidence) -> bool {
+    let obs_started = matches!(
+        &evidence.files,
+        TakeFiles::Obs(obs) if obs.start != ObsStart::OnTime || obs.salvaged
+    );
+    !evidence.files.is_empty()
+        || evidence.game.is_some()
+        || evidence.cut_short.is_some()
+        || obs_started
+}
+
 fn refusal_or_notes(
     evidence: &TakeEvidence,
     failure: Option<ClipFailure>,
     plan_short: Option<ShortClip>,
+    choices: &Choices,
 ) -> Result<Vec<Note>, Refusal> {
-    match evidence.reach {
-        Reach::NotReached => return Err(Refusal::NotReached),
-        Reach::SkippedByGame => return Err(Refusal::SkippedByGame),
-        Reach::Reached => {}
+    if !shows_it_was_reached(evidence) {
+        match evidence.reach {
+            Reach::NotReached => return Err(Refusal::NotReached),
+            Reach::SkippedByGame => return Err(Refusal::SkippedByGame),
+            Reach::Reached => {}
+        }
     }
-    if let TakeFiles::Obs(obs) = &evidence.files
-        && obs.start == ObsStart::NotRecorded
-    {
-        return Err(Refusal::ObsNotRecorded);
+    let obs = match &evidence.files {
+        TakeFiles::Obs(obs) => Some(obs),
+        _ => None,
+    };
+    match obs.map(|obs| obs.start) {
+        Some(ObsStart::NotRecorded) => return Err(Refusal::ObsNotRecorded),
+        Some(ObsStart::Late { ms }) => return Err(Refusal::ObsStartedLate { ms }),
+        Some(ObsStart::OnTime) | None => {}
     }
     let empty = evidence.files.is_empty();
     if let Some(by) = evidence.cut_short {
@@ -378,6 +455,9 @@ fn refusal_or_notes(
         } else {
             Refusal::CutShort(by)
         });
+    }
+    if obs.is_some_and(|obs| obs.salvaged) {
+        return Err(Refusal::ObsSalvaged);
     }
     if let Some(failure) = failure {
         return Err(Refusal::GameFailed(failure));
@@ -390,14 +470,14 @@ fn refusal_or_notes(
     let plan = evidence.plan.as_ref();
     match &evidence.files {
         TakeFiles::FrameSequence(movie) | TakeFiles::DirectToVideo(movie) => {
-            check_movie(movie, game, plan, &mut notes)?
+            check_movie(movie, game, plan, choices, &mut notes)?
         }
-        TakeFiles::Obs(obs) => check_obs(obs, game, plan, &mut notes)?,
-        TakeFiles::Agr(agr) => check_agr(agr, &mut notes)?,
+        TakeFiles::Obs(obs) => check_obs(obs, game, plan, choices, &mut notes)?,
+        TakeFiles::Agr(agr) => check_agr(agr, choices, &mut notes)?,
     }
     if let Some(short) = plan_short {
         pick(
-            PLAN_SHORT,
+            choices.plan_short,
             None,
             Refusal::ShorterThanPlanned(short),
             &mut notes,
@@ -424,12 +504,12 @@ fn pick(
 }
 
 /// A file `longer` than the game's record, by more than the slack.
-fn longer_file(longer: bool, notes: &mut Vec<Note>) -> Result<(), Refusal> {
+fn longer_file(longer: bool, choices: &Choices, notes: &mut Vec<Note>) -> Result<(), Refusal> {
     if !longer || notes.contains(&Note::LongerThanGame) {
         return Ok(());
     }
     pick(
-        LONGER_FILE,
+        choices.longer_file,
         Some(Note::LongerThanGame),
         Refusal::LongerThanGame,
         notes,
@@ -437,17 +517,27 @@ fn longer_file(longer: bool, notes: &mut Vec<Note>) -> Result<(), Refusal> {
 }
 
 /// The game's span in video seconds: stop less start on the demo clock,
-/// less what the plan's sped-up stretches save. `None` without both times,
-/// or with a stop no later than its start (a patched demo's clock, #2227).
+/// through the plan's `video_secs`, which takes off what its sped-up
+/// stretches save and adds the lead-in an OBS plan holds (#2357), so the
+/// lead is counted once, from the plan. Without a plan, the span alone.
+/// `None` without both times, or with a stop no later than its start (a
+/// patched demo's clock, #2227).
 fn span_video_secs(game: &ClipSummary, plan: Option<&TakePlan>) -> Option<f64> {
     let span = game.stop? - game.start?;
     (span > 0.0 && span.is_finite()).then(|| plan.map_or(span, |plan| plan.video_secs(span)))
+}
+
+/// How far an OBS video may be off `expected_secs`: [`OBS_SLACK_SHARE`] of
+/// it, and never less than [`OBS_SLACK_MIN_SECS`].
+pub fn obs_slack_secs(expected_secs: f64) -> f64 {
+    (expected_secs * OBS_SLACK_SHARE).max(OBS_SLACK_MIN_SECS)
 }
 
 fn check_movie(
     movie: &MovieFiles,
     game: Option<&ClipSummary>,
     plan: Option<&TakePlan>,
+    choices: &Choices,
     notes: &mut Vec<Note>,
 ) -> Result<(), Refusal> {
     if movie.video == Measure::Missing {
@@ -465,27 +555,37 @@ fn check_movie(
                 game_frames,
             });
         }
-        longer_file(file_frames > u64::from(game_frames) + FRAME_SLACK, notes)?;
+        longer_file(
+            file_frames > u64::from(game_frames) + FRAME_SLACK,
+            choices,
+            notes,
+        )?;
+    }
+    // Without the hook's frames, its summary says nothing about the video:
+    // it is held to its own sound, else the plan (#1105, #2300).
+    if game_frames.is_none() {
+        video_against_sound_or_plan(movie, plan)?;
     }
     let game_secs = match game_frames {
         Some(frames) if movie.capture_fps > 0 => Some(f64::from(frames) / fps),
         _ => game.and_then(|g| span_video_secs(g, plan)),
     };
-    match (game_secs, movie.sound) {
-        (Some(game_secs), Sound::Finished(Some(sound_secs))) => {
-            if game_secs - sound_secs > TIME_SLACK_SECS {
-                return Err(Refusal::SoundShort {
-                    sound_secs,
-                    game_secs,
-                });
-            }
-            longer_file(sound_secs - game_secs > TIME_SLACK_SECS, notes)?;
+    if let (Some(game_secs), Sound::Finished(Some(sound_secs))) = (game_secs, movie.sound) {
+        if game_secs - sound_secs > TIME_SLACK_SECS {
+            return Err(Refusal::SoundShort {
+                sound_secs,
+                game_secs,
+            });
         }
-        (None, _) => video_against_sound_or_plan(movie, plan)?,
-        _ => {}
+        longer_file(sound_secs - game_secs > TIME_SLACK_SECS, choices, notes)?;
     }
     if movie.sound == Sound::Off {
-        pick(NO_SOUND, Some(Note::NoSound), Refusal::NoSound, notes)?;
+        pick(
+            choices.no_sound,
+            Some(Note::NoSound),
+            Refusal::NoSound,
+            notes,
+        )?;
     }
     Ok(())
 }
@@ -516,18 +616,15 @@ fn video_against_sound_or_plan(movie: &MovieFiles, plan: Option<&TakePlan>) -> R
     Ok(())
 }
 
+/// An OBS take that started on time and wasn't salvaged (checked before the
+/// batch's end and the game's failure).
 fn check_obs(
     obs: &ObsFiles,
     game: Option<&ClipSummary>,
     plan: Option<&TakePlan>,
+    choices: &Choices,
     notes: &mut Vec<Note>,
 ) -> Result<(), Refusal> {
-    if let ObsStart::Late { ms } = obs.start {
-        return Err(Refusal::ObsStartedLate { ms });
-    }
-    if obs.salvaged {
-        return Err(Refusal::ObsSalvaged);
-    }
     if !obs.stopped {
         return Err(Refusal::ObsNotStopped);
     }
@@ -536,27 +633,32 @@ fn check_obs(
     }
     // No span (a patched demo's clock, #2227, or no summary): the length
     // isn't judged here, as before #1674; the Render tab still checks it.
-    let span = game.and_then(|g| span_video_secs(g, plan));
-    if let (Measure::Known(video_secs), Some(span)) = (obs.video, span) {
-        let expected_secs = obs.lead_secs.max(0.0) + span;
-        if expected_secs - video_secs > TIME_SLACK_SECS {
+    let expected = game.and_then(|g| span_video_secs(g, plan));
+    if let (Measure::Known(video_secs), Some(expected_secs)) = (obs.video, expected) {
+        let slack = obs_slack_secs(expected_secs);
+        if expected_secs - video_secs > slack {
             return Err(Refusal::ObsVideoShort {
                 video_secs,
                 expected_secs,
             });
         }
-        longer_file(video_secs - expected_secs > TIME_SLACK_SECS, notes)?;
+        longer_file(video_secs - expected_secs > slack, choices, notes)?;
     }
     Ok(())
 }
 
-fn check_agr(agr: &AgrFiles, notes: &mut Vec<Note>) -> Result<(), Refusal> {
+fn check_agr(agr: &AgrFiles, choices: &Choices, notes: &mut Vec<Note>) -> Result<(), Refusal> {
     if agr.agr != AgrFile::HasFrames {
         return Err(Refusal::AgrEmpty);
     }
     match agr.sound {
         Sound::Unfinished => Err(Refusal::SoundUnfinished),
-        Sound::Off => pick(NO_SOUND, Some(Note::NoSound), Refusal::NoSound, notes),
+        Sound::Off => pick(
+            choices.no_sound,
+            Some(Note::NoSound),
+            Refusal::NoSound,
+            notes,
+        ),
         Sound::Finished(_) => Ok(()),
     }
 }
