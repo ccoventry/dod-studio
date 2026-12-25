@@ -92,6 +92,10 @@ public class EntryPoint
     // its kill times was cut by another program that kept them.
     const double LENGTH_SLACK = 0.5;
 
+    // A kill saved this many frames past the video's end is still one on its
+    // very end. A later one isn't in this video.
+    const double PAST_END_FRAMES = 2.0;
+
     // How many file names the end box lists before "and N more".
     const int NAMES_SHOWN = 5;
 
@@ -111,8 +115,8 @@ public class EntryPoint
     internal class KillList
     {
         public List<Kill> Kills = new List<Kill>();
-        // How long the video was when they were written; 0 when they don't say.
-        public double VideoLength;
+        // How long the video was when they were written, when they say.
+        public double? VideoLength;
     }
 
     /// What reading a video's kill times came to, or why it can't be marked.
@@ -131,10 +135,16 @@ public class EntryPoint
         // The velocity curve's value (1 = 100%) at a time from the event's
         // start; null without a curve.
         public Converter<double, double> Velocity;
-        // The whole video's length; 0 when VEGAS doesn't say.
-        public double VideoLength;
-        // The clip's kills; null when it has none to place.
+        // The whole video's length, when VEGAS says.
+        public double? VideoLength;
+        // The part of the video a subclip holds; null for a whole file.
+        public double? PartStart;
+        public double? PartEnd;
+        // The clip's kills; null when they can't be read.
         public List<Kill> Kills;
+        // Its kills are known, but not where they play: it is played
+        // backwards, or another program cut it.
+        public bool Unplaceable;
     }
 
     /// A marker already on the timeline.
@@ -160,7 +170,7 @@ public class EntryPoint
         public List<Mark> Add = new List<Mark>();
         // Places in the list of old markers.
         public List<int> Remove = new List<int>();
-        // An earlier run's markers left over clips that can't be marked now.
+        // An earlier run's markers left over clips whose kills can't be read now.
         public int Kept;
         // Clips that get a marker, and clips whose every kill is trimmed off.
         public int Clips;
@@ -214,15 +224,22 @@ public class EntryPoint
     internal static void Run(Vegas vegas, string killFolder, Converter<string, Choice> ask, Action<string> show)
     {
         Project project = vegas.Project;
-        bool selectedOnly;
-        List<VideoEvent> events = ClipsToDo(project, out selectedOnly);
-        if (events.Count == 0)
+        List<VideoEvent> clips = VideoClips(project);
+        if (clips.Count == 0)
         {
             show("There are no video clips on the timeline.");
             return;
         }
+        // The selected clips, or every one when none is selected. The others
+        // are read too, so their markers can be told from the selected ones'.
+        List<VideoEvent> toDo = clips.FindAll(delegate(VideoEvent ev) { return ev.Selected; });
+        bool selectedOnly = toDo.Count > 0;
+        List<VideoEvent> others = selectedOnly ? clips.FindAll(delegate(VideoEvent ev) { return !ev.Selected; }) : new List<VideoEvent>();
+        if (!selectedOnly) toDo = clips;
         SkippedFiles skipped = new SkippedFiles();
-        List<Span> spans = SpansOf(events, killFolder, skipped);
+        List<Span> spans = SpansOf(toDo, killFolder, skipped);
+        List<Span> otherSpans = SpansOf(others, killFolder, new SkippedFiles());
+        List<string> files = clips.ConvertAll<string>(MediaPath);
         double frame = 1.0 / Math.Max(1.0, project.Video.FrameRate);
         List<Marker> markers = new List<Marker>();
         List<OldMark> old = new List<OldMark>();
@@ -234,10 +251,10 @@ public class EntryPoint
             markers.Add(marker);
             old.Add(mark);
         }
-        Plan plan = PlanFor(spans, old, selectedOnly, frame);
+        Plan plan = PlanFor(spans, selectedOnly ? otherSpans : null, old, frame);
         if (plan.Add.Count + plan.Remove.Count == 0)
         {
-            show(Summary(plan, skipped));
+            show(Summary(plan, skipped, files));
             return;
         }
         Choice choice = ask(StartText(plan, skipped, selectedOnly));
@@ -248,13 +265,13 @@ public class EntryPoint
             foreach (int place in plan.Remove) project.Markers.Remove(markers[place]);
             foreach (Mark mark in plan.Add) project.Markers.Add(new Marker(Timecode.FromSeconds(mark.At), LabelOf(mark, choice.Weapon)));
         }
-        show(Summary(plan, skipped));
+        show(Summary(plan, skipped, files));
     }
 
     // ---- What is on the timeline ----------------------------------------
 
-    /// The selected clips, or every one when none is selected.
-    static List<VideoEvent> ClipsToDo(Project project, out bool selectedOnly)
+    /// Every event that plays a video file.
+    static List<VideoEvent> VideoClips(Project project)
     {
         List<VideoEvent> all = new List<VideoEvent>();
         foreach (Track track in project.Tracks)
@@ -266,9 +283,7 @@ public class EntryPoint
                 if (video != null && IsVideoFile(MediaPath(video))) all.Add(video);
             }
         }
-        List<VideoEvent> selected = all.FindAll(delegate(VideoEvent video) { return video.Selected; });
-        selectedOnly = selected.Count > 0;
-        return selectedOnly ? selected : all;
+        return all;
     }
 
     /// The file an event plays, or null for generated media and empty events.
@@ -306,11 +321,12 @@ public class EntryPoint
         return time.ToMilliseconds() / 1000.0;
     }
 
-    /// Every event's span, each file read once. A clip that can't be marked
-    /// has no kills, and its file is noted in `skipped`.
+    /// Every event's span, each file read once. The file of a clip that can't
+    /// be marked is noted in `skipped`.
     static List<Span> SpansOf(List<VideoEvent> events, string killFolder, SkippedFiles skipped)
     {
         Dictionary<string, KillList> read = new Dictionary<string, KillList>();
+        Dictionary<string, bool> recut = new Dictionary<string, bool>();
         List<Span> spans = new List<Span>();
         foreach (VideoEvent ev in events)
         {
@@ -321,13 +337,16 @@ public class EntryPoint
             {
                 KillList list;
                 Found found = ReadKills(path, killFolder, out list);
-                if (found == Found.Kills && WasRecut(list, span.VideoLength)) found = Found.Recut;
+                recut[span.File] = found == Found.Kills && WasRecut(list, span.VideoLength);
+                if (recut[span.File]) found = Found.Recut;
                 if (found != Found.Kills) skipped.Add(found, path);
-                read[span.File] = found == Found.Kills ? list : null;
+                read[span.File] = list;
             }
             if (read[span.File] == null) continue;
-            if (IsReversed(ev.ActiveTake.Media)) skipped.Add(Found.Subclip, path);
-            else span.Kills = read[span.File].Kills;
+            span.Kills = read[span.File].Kills;
+            bool reversed = IsReversed(ev.ActiveTake.Media);
+            if (reversed) skipped.Add(Found.Subclip, path);
+            span.Unplaceable = reversed || recut[span.File];
         }
         return spans;
     }
@@ -342,7 +361,12 @@ public class EntryPoint
         span.Length = Seconds(ev.Length);
         span.Rate = ev.PlaybackRate > 0 ? ev.PlaybackRate : 1;
         span.MediaStart = MediaStart(Seconds(ev.ActiveTake.Offset), span.Rate, subclip == null ? 0 : Seconds(subclip.Start));
-        try { span.VideoLength = Seconds(FileOf(media).Length); } catch (Exception) { /* offline media: 0, not known */ }
+        if (subclip != null)
+        {
+            span.PartStart = Seconds(subclip.Start);
+            span.PartEnd = span.PartStart + Seconds(subclip.Length);
+        }
+        span.VideoLength = LengthOf(FileOf(media));
         foreach (Envelope envelope in ev.Envelopes)
         {
             if (envelope.Type != EnvelopeType.Velocity) continue;
@@ -350,6 +374,20 @@ public class EntryPoint
             span.Velocity = delegate(double seconds) { return velocity.ValueAt(Timecode.FromSeconds(seconds)); };
         }
         return span;
+    }
+
+    /// A file's length, or null when VEGAS has none for it (it is offline).
+    static double? LengthOf(Media file)
+    {
+        try
+        {
+            double seconds = Seconds(file.Length);
+            return seconds > 0 ? seconds : (double?)null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     /// Where in the video an event starts. VEGAS gives a take's offset in the
@@ -372,23 +410,25 @@ public class EntryPoint
 
     /// Whether the video isn't the one its kill times were written for:
     /// another program cut it and kept them.
-    internal static bool WasRecut(KillList list, double videoLength)
+    internal static bool WasRecut(KillList list, double? videoLength)
     {
-        return list.VideoLength > 0 && videoLength > 0 && Math.Abs(list.VideoLength - videoLength) > LENGTH_SLACK;
+        // False when either isn't known.
+        return Math.Abs((list.VideoLength - videoLength) ?? 0) > LENGTH_SLACK;
     }
 
     // ---- What to change --------------------------------------------------
 
     /// What a run does to the timeline: a marker for each kill that plays in
-    /// `spans`, and which of the markers there now go.
-    internal static Plan PlanFor(List<Span> spans, List<OldMark> old, bool selectedOnly, double frame)
+    /// `spans`, and which of the markers there now go. `others` has the clips
+    /// left alone, when only the selected ones are done; else null.
+    internal static Plan PlanFor(List<Span> spans, List<Span> others, List<OldMark> old, double frame)
     {
         Plan plan = new Plan();
         List<Mark> marks = new List<Mark>();
         Dictionary<string, bool> marked = new Dictionary<string, bool>();
         foreach (Span span in spans)
         {
-            if (span.Kills == null) continue;
+            if (span.Kills == null || span.Unplaceable) continue;
             List<Mark> own = MarksFor(span, frame);
             marks.AddRange(own);
             marked[span.File] = own.Count > 0 || (marked.ContainsKey(span.File) && marked[span.File]);
@@ -399,17 +439,24 @@ public class EntryPoint
             else plan.AllTrimmed++;
         }
 
+        List<Mark> othersMarks = new List<Mark>();
+        foreach (Span span in others ?? new List<Span>()) if (span.Kills != null && !span.Unplaceable) othersMarks.AddRange(MarksFor(span, frame));
+
         Dictionary<string, bool> weapons = WeaponNames(spans);
         Dictionary<long, bool> taken = new Dictionary<long, bool>();
         for (int i = 0; i < old.Count; i++)
         {
             string label = LabelWithoutWeapon(old[i].Label, weapons);
-            if (label != null && Replaces(old[i].At, label, spans, selectedOnly, frame))
+            bool own = label != null && Replaces(old[i].At, label, spans, others != null, frame);
+            // Another clip's: that clip has this kill here, and this run
+            // wouldn't put it back.
+            bool anothers = own && HasMark(othersMarks, label, old[i].At, frame) && !HasMark(marks, label, old[i].At, frame);
+            if (own && !anothers)
             {
                 plan.Remove.Add(i);
                 continue;
             }
-            if (label != null && IsOverUnmarked(old[i].At, spans, frame)) plan.Kept++;
+            if (label != null && IsOverUnread(old[i].At, spans, frame)) plan.Kept++;
             taken[FrameOf(old[i].At, frame)] = true;
         }
 
@@ -429,10 +476,8 @@ public class EntryPoint
         List<Mark> marks = new List<Mark>();
         for (int i = 0; i < span.Kills.Count; i++)
         {
-            double seconds = span.Kills[i].Seconds;
-            // A kill on the video's very end shows on its last frame.
-            if (span.VideoLength > 0) seconds = Math.Min(seconds, Math.Max(0, span.VideoLength - frame * span.Rate));
-            double? at = TimeInEvent(span, seconds, frame);
+            double? seconds = PlaceInVideo(span, span.Kills[i].Seconds, frame);
+            double? at = seconds == null ? null : TimeInEvent(span, seconds.Value, frame);
             if (at == null) continue;
             Mark mark = new Mark();
             mark.At = span.Start + at.Value;
@@ -442,6 +487,22 @@ public class EntryPoint
             marks.Add(mark);
         }
         return marks;
+    }
+
+    /// Where in its video the kill at `seconds` shows, or null when the span's
+    /// media doesn't hold it: past the video's end, or outside a subclip. A
+    /// kill on the video's very end shows on its last frame.
+    static double? PlaceInVideo(Span span, double seconds, double frame)
+    {
+        double step = frame * span.Rate;
+        if (span.VideoLength != null)
+        {
+            if (seconds > span.VideoLength + PAST_END_FRAMES * step) return null;
+            seconds = Math.Max(0, Math.Min(seconds, span.VideoLength.Value - step));
+        }
+        // Not known for a whole file, and then neither is true.
+        bool outside = seconds < span.PartStart - ROUNDING || seconds >= span.PartEnd - ROUNDING;
+        return outside ? (double?)null : seconds;
     }
 
     internal static string LabelOf(Mark mark, bool weapon)
@@ -481,7 +542,7 @@ public class EntryPoint
     /// Whether this script's marker `label` at `at` goes: one that a clip
     /// being marked could have. With clips selected the clip has to lie under
     /// it. With none selected, every other one goes too, but for one over a
-    /// clip that can't be marked now, which may be that clip's own (its list
+    /// clip whose kills can't be read now, which may be that clip's own (its list
     /// is on another PC, or its drive is unplugged).
     internal static bool Replaces(double at, string label, List<Span> spans, bool selectedOnly, double frame)
     {
@@ -489,13 +550,20 @@ public class EntryPoint
         {
             if (span.Kills != null && (!selectedOnly || Covers(span, at, frame)) && CouldHave(span, label)) return true;
         }
-        return !selectedOnly && !IsOverUnmarked(at, spans, frame);
+        return !selectedOnly && !IsOverUnread(at, spans, frame);
     }
 
-    /// Whether `at` is over a clip that can't be marked now.
-    static bool IsOverUnmarked(double at, List<Span> spans, double frame)
+    /// Whether `at` is over a clip whose kills can't be read now.
+    static bool IsOverUnread(double at, List<Span> spans, double frame)
     {
         return spans.Exists(delegate(Span span) { return span.Kills == null && Covers(span, at, frame); });
+    }
+
+    /// Whether one of `marks` is the marker `label` at `at`: as near as a
+    /// marker lands to its kill.
+    static bool HasMark(List<Mark> marks, string label, double at, double frame)
+    {
+        return marks.Exists(delegate(Mark mark) { return Math.Abs(mark.At - at) <= (SAME_KILL_FRAMES + FREE_FRAME_TRIES) * frame && LabelOf(mark, false) == label; });
     }
 
     static bool Covers(Span span, double at, double frame)
@@ -618,7 +686,9 @@ public class EntryPoint
         string[] parts = text.Trim().Split('/');
         if (parts[0] != LIST_VERSION) return Found.NewerFormat;
         KillList read = new KillList();
-        if (parts.Length < 3 || (parts[1].Length > 0 && !TryNumber(parts[1], out read.VideoLength))) return Found.Damaged;
+        double length = 0;
+        if (parts.Length < 3 || (parts[1].Length > 0 && !TryNumber(parts[1], out length))) return Found.Damaged;
+        if (parts[1].Length > 0) read.VideoLength = length;
         for (int i = 2; i < parts.Length; i++)
         {
             string[] fields = parts[i].Split(',');
@@ -795,14 +865,14 @@ public class EntryPoint
     {
         StringBuilder text = new StringBuilder();
         if (plan.Add.Count > 0) text.Append(Count(plan.Add.Count, "kill marker") + " to add on " + Count(plan.Clips, selectedOnly ? "selected clip" : "clip") + ".");
-        else text.Append("No kill plays in these clips.");
+        else text.Append("No kill markers to add.");
         if (plan.Remove.Count > 0) text.Append("\n" + Count(plan.Remove.Count, "marker") + " from an earlier run will be " + (plan.Add.Count > 0 ? "replaced." : "removed."));
         if (skipped.Total() > 0) text.Append("\n" + Count(skipped.Total(), "clip") + " can't be marked: the end box says why.");
         return text.ToString();
     }
 
-    /// The end box's text.
-    internal static string Summary(Plan plan, SkippedFiles skipped)
+    /// The end box's text. `files` has every clip's file on the timeline.
+    internal static string Summary(Plan plan, SkippedFiles skipped, List<string> files)
     {
         StringBuilder text = new StringBuilder();
         if (plan.Add.Count > 0) text.AppendLine("Added " + Count(plan.Add.Count, "kill marker") + " on " + Count(plan.Clips, "clip") + ".");
@@ -810,41 +880,43 @@ public class EntryPoint
         if (plan.Remove.Count > 0) text.AppendLine((plan.Add.Count > 0 ? "Replaced " : "Removed ") + Count(plan.Remove.Count, "marker") + " from an earlier run.");
         if (plan.Shared > 0) text.AppendLine(Count(plan.Shared, "kill") + " shown on more than one track got one marker each.");
         if (plan.AllTrimmed > 0) text.AppendLine(Count(plan.AllTrimmed, "clip") + (plan.AllTrimmed == 1 ? " has" : " have") + " every kill trimmed off.");
-        if (plan.Kept > 0) text.AppendLine("Left " + Count(plan.Kept, "marker") + " from an earlier run over clips that can't be marked now.");
-        AppendSkipped(text, skipped.For(Found.NoTimes), "with no kill times saved", "A clip captured before DoD Studio saved kill times has none: capture it again. For an AVI, an MKV or an OBS video they are only on the PC it was captured on.");
-        AppendSkipped(text, skipped.For(Found.Recut), "cut by another program after DoD Studio made it", "");
-        AppendSkipped(text, skipped.For(Found.Subclip), "played backwards (a reversed subclip)", "");
-        AppendSkipped(text, skipped.For(Found.NewerFormat), "from a newer DoD Studio than this script", "Add Scripts to VEGAS on DoD Studio's Render tab updates the script.");
-        AppendSkipped(text, skipped.For(Found.Damaged), "with damaged kill times", "");
-        AppendSkipped(text, skipped.For(Found.Unreadable), "that couldn't be opened", "");
+        if (plan.Kept > 0) text.AppendLine("Left " + Count(plan.Kept, "marker") + " from an earlier run over clips whose kill times can't be read now.");
+        AppendSkipped(text, files, skipped.For(Found.NoTimes), "with no kill times saved", "A clip captured before DoD Studio saved kill times has none: capture it again. For an AVI, an MKV or an OBS video they are only on the PC it was captured on.");
+        AppendSkipped(text, files, skipped.For(Found.Recut), "cut by another program after DoD Studio made it", "");
+        AppendSkipped(text, files, skipped.For(Found.Subclip), "played backwards (a reversed subclip)", "");
+        AppendSkipped(text, files, skipped.For(Found.NewerFormat), "from a newer DoD Studio than this script", "Add Scripts to VEGAS on DoD Studio's Render tab updates the script.");
+        AppendSkipped(text, files, skipped.For(Found.Damaged), "with damaged kill times", "");
+        AppendSkipped(text, files, skipped.For(Found.Unreadable), "that couldn't be opened", "");
         return text.ToString().TrimEnd();
     }
 
     /// "Skipped 2 clips <what>: a.mov, b.mov. <advice>", when there are any.
-    static void AppendSkipped(StringBuilder text, List<string> files, string what, string advice)
+    static void AppendSkipped(StringBuilder text, List<string> files, List<string> skipped, string what, string advice)
     {
-        if (files.Count == 0) return;
-        text.AppendLine().AppendLine(("Skipped " + Count(files.Count, "clip") + " " + what + ": " + Names(files) + ". " + advice).TrimEnd());
+        if (skipped.Count == 0) return;
+        text.AppendLine().AppendLine(("Skipped " + Count(skipped.Count, "clip") + " " + what + ": " + Names(skipped, files) + ". " + advice).TrimEnd());
     }
 
-    /// The files' names, the first few. Names that repeat (OBS calls every
-    /// video video.mp4) have as many of their folders as tell them apart.
-    internal static string Names(List<string> files)
+    /// The names of `files`, the first few. One that another file `among` the
+    /// clips has too (OBS calls every video video.mp4) comes with as many of
+    /// its folders as tell them apart.
+    internal static string Names(List<string> files, List<string> among)
     {
         List<string> names = new List<string>();
-        foreach (string file in files.GetRange(0, Math.Min(NAMES_SHOWN, files.Count))) names.Add(ShortestOwnName(file, files));
+        foreach (string file in files.GetRange(0, Math.Min(NAMES_SHOWN, files.Count))) names.Add(OwnName(file, among));
         string text = string.Join(", ", names.ToArray());
         return files.Count > NAMES_SHOWN ? text + " and " + (files.Count - NAMES_SHOWN) + " more" : text;
     }
 
-    static string ShortestOwnName(string file, List<string> files)
+    static string OwnName(string file, List<string> among)
     {
         string[] parts = file.Replace('/', '\\').Split('\\');
+        string key = PathKey(file);
         for (int count = 1; count < parts.Length; count++)
         {
             string name = string.Join("\\", parts, parts.Length - count, count);
-            int same = files.FindAll(delegate(string f) { return ("\\" + f.Replace('/', '\\')).EndsWith("\\" + name, StringComparison.OrdinalIgnoreCase); }).Count;
-            if (same <= 1) return name;
+            string ending = "\\" + name.ToLowerInvariant();
+            if (!among.Exists(delegate(string other) { return PathKey(other) != key && PathKey(other).EndsWith(ending, StringComparison.Ordinal); })) return name;
         }
         return file;
     }

@@ -71,7 +71,7 @@ public static class KillMarkersTest
     {
         EntryPoint.KillList list;
         Check("a list is read", EntryPoint.Found.Kills, EntryPoint.ParseKills(FOUR + "\r\n", out list));
-        Check("the video's length", "10.000", Three(list.VideoLength));
+        Check("the video's length", "10.000", Three(list.VideoLength.Value));
         Check("a list has each kill", 4, list.Kills.Count);
         Check("its time", "9.500", Three(list.Kills[3].Seconds));
         Check("a headshot", true, list.Kills[0].Headshot);
@@ -79,7 +79,7 @@ public static class KillMarkersTest
         Check("its weapon", "MP40", list.Kills[1].Weapon);
         Check("no weapon", "", list.Kills[2].Weapon);
         Check("a field more is fine", EntryPoint.Found.Kills, EntryPoint.ParseKills("v1//2.000,hs,K98,later", out list));
-        Check("no length", 0.0, list.VideoLength);
+        Check("no length", null, list.VideoLength);
         Check("a later format is a newer Studio's", EntryPoint.Found.NewerFormat, EntryPoint.ParseKills("v2/2.000,hs,K98", out list));
         foreach (string broken in new string[] { "v1", "v1/10.000", "v1//two,hs,K98", "v1/ten/2.000,hs,K98", "v1//2.000", "v1//-2.000,,", "v1//NaN,," })
             Check("damaged: " + broken, EntryPoint.Found.Damaged, EntryPoint.ParseKills(broken, out list));
@@ -87,8 +87,8 @@ public static class KillMarkersTest
         EntryPoint.ParseKills(FOUR, out list);
         Check("the video as it was", false, EntryPoint.WasRecut(list, 10.02));
         Check("cut by another program", true, EntryPoint.WasRecut(list, 7));
-        Check("VEGAS doesn't say how long", false, EntryPoint.WasRecut(list, 0));
-        list.VideoLength = 0;
+        Check("VEGAS doesn't say how long", false, EntryPoint.WasRecut(list, null));
+        list.VideoLength = null;
         Check("the list doesn't say how long", false, EntryPoint.WasRecut(list, 7));
     }
 
@@ -135,6 +135,12 @@ public static class KillMarkersTest
         Check("and at double speed", "Kill 1 of 1@" + Three(5 - FRAME),
             Shown(EntryPoint.MarksFor(Clip(0, 5, 0, 2, AT_END), FRAME)));
         Check("but not in a clip cut before it", "", Shown(EntryPoint.MarksFor(Clip(0, 9, 0, 1, AT_END), FRAME)));
+        Check("nor one past the video's end", "", Shown(EntryPoint.MarksFor(Clip(0, 20, 0, 1, "v1//10.400,,K98"), FRAME)));
+        // 3 to 5 s of the video, drawn out to 8 s.
+        EntryPoint.Span part = Clip(0, 8, 3, 1, FOUR);
+        part.PartStart = 3;
+        part.PartEnd = 5;
+        Check("a subclip has only the kills in it", "Kill 2 of 4@1.000", Shown(EntryPoint.MarksFor(part, FRAME)));
         // A 4x clip split a hair after a kill: exactly one of the pieces has it.
         const string AT_SPLIT = "v1/10.000/4.000,,K98";
         for (int i = -4; i <= 4; i++)
@@ -175,7 +181,7 @@ public static class KillMarkersTest
 
     // ---- The plan -------------------------------------------------------
 
-    static EntryPoint.Plan PlanOf(bool selectedOnly, string[] old, params EntryPoint.Span[] spans)
+    static EntryPoint.Plan PlanOf(EntryPoint.Span[] others, string[] old, params EntryPoint.Span[] spans)
     {
         List<EntryPoint.OldMark> marks = new List<EntryPoint.OldMark>();
         foreach (string text in old)
@@ -185,7 +191,7 @@ public static class KillMarkersTest
             mark.At = double.Parse(text.Substring(text.LastIndexOf('@') + 1), CultureInfo.InvariantCulture);
             marks.Add(mark);
         }
-        return EntryPoint.PlanFor(new List<EntryPoint.Span>(spans), marks, selectedOnly, FRAME);
+        return EntryPoint.PlanFor(new List<EntryPoint.Span>(spans), others == null ? null : new List<EntryPoint.Span>(others), marks, FRAME);
     }
 
     static string Removed(EntryPoint.Plan plan)
@@ -199,37 +205,72 @@ public static class KillMarkersTest
     {
         string[] none = new string[0];
         EntryPoint.Span clip = Clip(0, 10, 0, 1, FOUR);
-        EntryPoint.Plan plan = PlanOf(false, none, clip, Clip(0, 10, 0, 1, FOUR), Clip(0, 10, 0, 1, FOUR));
+        EntryPoint.Plan plan = PlanOf(null, none, clip, Clip(0, 10, 0, 1, FOUR), Clip(0, 10, 0, 1, FOUR));
         Check("a clip on three tracks is marked once", 4, plan.Add.Count);
         Check("its kills are counted once", 4, plan.Shared);
         Check("as one clip", 1, plan.Clips);
         Check("two kills at once are a frame apart", "HS kill 1 of 2@2.000|HS kill 2 of 2@2.017",
-            Shown(PlanOf(false, none, Clip(0, 10, 0, 1, "v1//2.000,hs,/2.000,hs,")).Add));
+            Shown(PlanOf(null, none, Clip(0, 10, 0, 1, "v1//2.000,hs,/2.000,hs,")).Add));
 
         string[] before = { "HS kill 1 of 4@2", "Kill 2 of 4, MP40@4", "Beat@6", "HS kill 3 of 4, sync here@7", "Kill 4 of 4@40" };
-        plan = PlanOf(false, before, clip);
+        plan = PlanOf(null, before, clip);
         Check("a rerun takes its own markers, wherever they are", "0,1,4", Removed(plan));
         Check("and steps past the user's", "HS kill 1 of 4@2.000|Kill 2 of 4@4.000|HS kill 3 of 4@6.017|Kill 4 of 4@9.500", Shown(plan.Add));
 
         // The clip moved to 20 s, under an hour of overlay that has no kills.
         EntryPoint.Span overlay = Clip(0, 3600, 0, 1, null);
-        plan = PlanOf(false, new string[] { "HS kill 1 of 4@2", "Kill 1 of 3@50" }, Clip(20, 10, 0, 1, FOUR), overlay);
+        plan = PlanOf(null, new string[] { "HS kill 1 of 4@2", "Kill 1 of 3@50" }, Clip(20, 10, 0, 1, FOUR), overlay);
         Check("an overlay doesn't keep a moved clip's old marker", "0", Removed(plan));
         Check("but one no clip here could have stays", 1, plan.Kept);
-        plan = PlanOf(false, new string[] { "Kill 1 of 3@50" }, overlay);
+        plan = PlanOf(null, new string[] { "Kill 1 of 3@50" }, overlay);
         Check("a clip that can't be read keeps its markers", 1, plan.Kept);
 
-        plan = PlanOf(false, new string[] { "HS kill 1 of 4@2" }, Clip(0, 0.5, 0, 1, FOUR));
+        plan = PlanOf(null, new string[] { "HS kill 1 of 4@2" }, Clip(0, 0.5, 0, 1, FOUR));
         Check("every kill trimmed off: the old markers go", "0", Removed(plan));
         Check("and it says so", 1, plan.AllTrimmed);
         Check("and none is added", 0, plan.Add.Count);
-        plan = PlanOf(false, none, Clip(0, 0.5, 0, 1, FOUR), Clip(10, 3, 0, 1, FOUR));
+        plan = PlanOf(null, none, Clip(0, 0.5, 0, 1, FOUR), Clip(10, 3, 0, 1, FOUR));
         Check("a clip in pieces isn't trimmed off while one has a kill", 0, plan.AllTrimmed);
 
-        // Selected: the clip with one kill; the four-kill one overlaps it.
-        plan = PlanOf(true, new string[] { "Kill 1 of 1@2", "HS kill 1 of 4@3", "Kill 1 of 1@50" }, Clip(0, 10, 0, 1, ONE));
+        // Reversed after a run: its kills are known, not where they play.
+        EntryPoint.Span reversed = Clip(0, 10, 0, 1, FOUR);
+        reversed.Unplaceable = true;
+        plan = PlanOf(null, new string[] { "HS kill 1 of 4@2" }, reversed);
+        Check("a reversed clip's old markers go", "0", Removed(plan));
+        Check("and it gets none", 0, plan.Add.Count);
+        Selected();
+    }
+
+    /// Runs on selected clips: the first argument has the clips left alone.
+    static void Selected()
+    {
+        EntryPoint.Span[] apart = { Clip(100, 10, 0, 1, FOUR) };
+        EntryPoint.Plan plan = PlanOf(apart, new string[] { "Kill 1 of 1@2", "HS kill 1 of 4@3", "Kill 1 of 1@50" }, Clip(0, 10, 0, 1, ONE));
         Check("with clips selected, only their own markers go", "0", Removed(plan));
-        Check("and the other clip's isn't called left over", 0, plan.Kept);
+        Check("and the others aren't called left over", 0, plan.Kept);
+
+        // Cut on the second kill, the first piece selected.
+        EntryPoint.Span first = Clip(0, 4, 0, 1, FOUR);
+        EntryPoint.Span[] second = { Clip(4, 6, 4, 1, FOUR) };
+        plan = PlanOf(second, new string[] { "HS kill 1 of 4@2", "Kill 2 of 4@4", "HS kill 3 of 4@6" }, first);
+        Check("the marker on a cut is the next piece's", "0", Removed(plan));
+        Check("and the piece gets its own back", "HS kill 1 of 4@2.000", Shown(plan.Add));
+
+        // Two clips with four kills each, the second a second later.
+        EntryPoint.Span[] overlapping = { Clip(1, 10, 0, 1, FOUR) };
+        string[] both = { "HS kill 1 of 4@2", "HS kill 1 of 4@3", "Kill 2 of 4@4", "Kill 2 of 4@5" };
+        plan = PlanOf(overlapping, both, Clip(0, 10, 0, 1, FOUR));
+        Check("an overlapping clip keeps its markers", "0,2", Removed(plan));
+
+        // A HUD pass right on top, not selected: the same kills, put back.
+        EntryPoint.Span[] hud = { Clip(0, 10, 0, 1, FOUR) };
+        plan = PlanOf(hud, new string[] { "HS kill 1 of 4@2" }, Clip(0, 10, 0, 1, FOUR));
+        Check("a kill both have is replaced", "0", Removed(plan));
+
+        // Both kills on the clip's last frame: the second marker sits past it.
+        EntryPoint.Span last = Clip(0, 10, 0, 1, "v1/10.000/10.000,,/10.000,,");
+        plan = PlanOf(new EntryPoint.Span[0], new string[] { "Kill 1 of 2@" + Three(10 - FRAME), "Kill 2 of 2@10" }, last);
+        Check("two kills on the last frame don't double", "0,1", Removed(plan));
     }
 
     static void Frames()
@@ -357,28 +398,29 @@ public static class KillMarkersTest
 
     static void Boxes()
     {
+        List<string> files = new List<string>(new string[] { "D:\\raw\\b0\\take0000\\all\\video.mp4", "D:\\raw\\b1\\take0000\\all\\video.mp4", "D:\\clips\\a.mov" });
         EntryPoint.SkippedFiles skipped = new EntryPoint.SkippedFiles();
-        EntryPoint.Plan plan = PlanOf(false, new string[] { "Kill 2 of 4@4", "Kill 2 of 9@5" }, Clip(0, 10, 0, 1, FOUR));
+        EntryPoint.Plan plan = PlanOf(null, new string[] { "Kill 2 of 4@4", "Kill 2 of 9@5" }, Clip(0, 10, 0, 1, FOUR));
         Check("the start window", "4 kill markers to add on 1 clip.\n2 markers from an earlier run will be replaced.", EntryPoint.StartText(plan, skipped, false));
         skipped.Add(EntryPoint.Found.NoTimes, "D:\\clips\\old.mov");
         skipped.Add(EntryPoint.Found.NoTimes, "D:/clips/OLD.mov");
         Check("the start window with a skip", true, EntryPoint.StartText(plan, skipped, true).EndsWith("\n1 clip can't be marked: the end box says why."));
-        string text = EntryPoint.Summary(plan, skipped);
+        string text = EntryPoint.Summary(plan, skipped, files);
         Check("what was added", true, text.StartsWith("Added 4 kill markers on 1 clip."));
         Check("what was replaced", true, text.Contains("Replaced 2 markers from an earlier run."));
         Check("what was skipped, by name", true, text.Contains("Skipped 1 clip with no kill times saved: old.mov. A clip captured"));
 
-        plan = PlanOf(false, new string[] { "Kill 2 of 4@4" }, Clip(0, 0.5, 0, 1, FOUR));
-        Check("the start window with only old markers to clear", "No kill plays in these clips.\n1 marker from an earlier run will be removed.", EntryPoint.StartText(plan, new EntryPoint.SkippedFiles(), false));
-        text = EntryPoint.Summary(plan, new EntryPoint.SkippedFiles());
+        plan = PlanOf(null, new string[] { "Kill 2 of 4@4" }, Clip(0, 0.5, 0, 1, FOUR));
+        Check("the start window with only old markers to clear", "No kill markers to add.\n1 marker from an earlier run will be removed.", EntryPoint.StartText(plan, new EntryPoint.SkippedFiles(), false));
+        text = EntryPoint.Summary(plan, new EntryPoint.SkippedFiles(), files);
         Check("nothing added", true, text.StartsWith("No kill markers were added."));
         Check("old ones removed", true, text.Contains("Removed 1 marker from an earlier run."));
         Check("every kill trimmed off", true, text.Contains("1 clip has every kill trimmed off."));
 
-        List<string> files = new List<string>(new string[] { "D:\\raw\\b0\\take0000\\all\\video.mp4", "D:\\raw\\b1\\take0000\\all\\video.mp4", "D:\\clips\\a.mov" });
-        Check("names that repeat show their folders", "b0\\take0000\\all\\video.mp4, b1\\take0000\\all\\video.mp4, a.mov", EntryPoint.Names(files));
+        Check("names that repeat show their folders", "b0\\take0000\\all\\video.mp4, b1\\take0000\\all\\video.mp4, a.mov", EntryPoint.Names(files, files));
+        Check("one of them alone still does", "b1\\take0000\\all\\video.mp4", EntryPoint.Names(files.GetRange(1, 1), files));
         foreach (string name in new string[] { "b", "c", "d", "e" }) files.Add("D:\\" + name + ".mov");
-        Check("a long list is cut", true, EntryPoint.Names(files).EndsWith("a.mov, b.mov, c.mov and 2 more"));
+        Check("a long list is cut", true, EntryPoint.Names(files, files).EndsWith("a.mov, b.mov, c.mov and 2 more"));
     }
 
     public static int Main()

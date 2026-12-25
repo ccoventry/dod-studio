@@ -18,7 +18,7 @@ The script never saves the project. Ctrl+Z undoes the whole run in one step.
 - **Trimmed clips** get markers only for the kills still in them, and each kill keeps its number in the whole clip: a clip cut down to its last two kills shows `3 of 4` and `4 of 4`.
 - **Slow motion** (Ctrl-drag, a playback rate or a velocity curve) is followed: the marker sits where the kill plays. A curve that plays a kill more than once, back and forth, gets a marker the first time.
 - **A looped clip** (dragged out past its end) is marked on its first pass only. A kill that plays only after the clip starts over gets no marker.
-- **Subclips** are marked like their file. A reversed one is skipped.
+- **Subclips** are marked for the kills in their part of the video. A reversed one is skipped.
 - **A HUD video over its clip**, or a second capture of the same highlight right on top of it, doesn't double the markers.
 - **Two kills on the same frame** (one bullet, two kills) get markers one frame apart, since VEGAS keeps one marker a frame. A kill where you already have a marker goes on the next frame too.
 
@@ -28,7 +28,7 @@ Markers belong to the timeline, not to the clip. After moving, trimming or retim
 
 A new run first removes the markers an earlier run made, so nothing doubles. It tells them by their exact label (`Kill 2 of 4`, `HS kill 2 of 4`, with or without a weapon's name after a comma) and touches no other marker, so a marker of yours typed exactly like one of those counts as the script's. To keep one through the next run, add a note to its label: `HS kill 2 of 4, sync here` stays.
 
-With nothing selected, a run also clears markers left where clips used to be, so do that after moving clips. With clips selected, it replaces only markers over those clips that those clips could have. Markers over a clip whose kill times can't be read now (its drive is unplugged) stay, and the end box counts them, unless one of the clips being marked could have the same label.
+With nothing selected, a run also clears markers left where clips used to be, so do that after moving clips. With clips selected, it replaces only those clips' markers. Markers over a clip whose kill times can't be read now (its drive is unplugged) stay, and the end box counts them, unless one of the clips being marked could have the same label.
 
 ## Which clips have kill times
 
@@ -41,7 +41,7 @@ With nothing selected, a run also clears markers left where clips used to be, so
 A clip is skipped when:
 
 - **it has no kill times saved.** It was captured before Studio saved them, it isn't a Studio clip, or it is an AVI, an MKV or an OBS video from another PC. Capture an old clip again to get them. A few takes never get any, because their kills can't be placed for sure: [`capture_to_vegas_path.md`](capture_to_vegas_path.md) lists them.
-- **another program changed it.** A clip cut or re-encoded outside Studio is a different video: most programs drop the kill times, and when one keeps them the script tells by the video's length. Trim in VEGAS instead.
+- **another program changed it.** A clip cut or re-encoded outside Studio is a different video: most programs drop the kill times. When one keeps them, the script tells by the video's length, but not for an OBS clip, or when less than half a second was cut: then the markers are wrong. Trim in VEGAS instead.
 - **the file couldn't be opened**, for example on an unplugged drive.
 - **it is played backwards** (VEGAS's Reverse).
 
