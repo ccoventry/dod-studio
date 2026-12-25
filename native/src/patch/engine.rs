@@ -540,7 +540,7 @@ impl StreamPatcher {
                 source_demo.display(),
                 frame_counter,
                 first_tick,
-                first_cmd,
+                crate::game_config::command_mask::masked(first_cmd),
             ));
         }
 

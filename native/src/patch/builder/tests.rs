@@ -3023,6 +3023,18 @@ fn an_after_command_past_the_demo_end_is_left_out_and_explained() {
     };
     let t = schedule::custom_command_tick(&near, &window, &last.frame_times, last.demo_fps);
     assert!(schedule::past_demo_end_note(&near, t, &window, last).is_none());
+
+    // A password's value stays out of the note (#1955).
+    let secret = crate::patch::CustomCommand {
+        command: "rcon_password hunter2".to_string(),
+        ..config.custom_commands[0].clone()
+    };
+    let note = schedule::past_demo_end_note(&secret, tick, &window, last)
+        .expect("the same offset is past the end");
+    assert!(
+        note.contains("`rcon_password <hidden>`") && !note.contains("hunter2"),
+        "{note}"
+    );
 }
 
 /// A game path and a capture folder both typed with forward slashes still

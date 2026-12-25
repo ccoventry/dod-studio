@@ -334,7 +334,7 @@ pub fn refuse_from_studio(frame: &mut StudioLines, line: &str) -> bool {
     unsafe {
         crate::debug::report(&format!(
             "review_lock: refused \"{}\" from Studio during a review",
-            line.escape_debug()
+            crate::command_mask::masked(line).escape_debug()
         ))
     };
     // Unread, a queued line would reach the next reader, maybe a later

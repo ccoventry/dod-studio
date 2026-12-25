@@ -499,7 +499,10 @@ fn run(line: &str) -> bool {
     let ok =
         std::ffi::CString::new(format!("{line}\n")).is_ok_and(|l| crate::engine::client_cmd(&l));
     if !ok {
-        trace(&format!("the engine refused: {line}"));
+        trace(&format!(
+            "the engine refused: {}",
+            crate::command_mask::masked(line)
+        ));
     }
     ok
 }

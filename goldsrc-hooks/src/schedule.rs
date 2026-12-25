@@ -232,7 +232,7 @@ pub fn poll() {
             entry.at,
             (clock.now - entry.at) * 1000.0,
             if ok { "" } else { " -- the engine refused it" },
-            entry.command
+            crate::command_mask::masked(&entry.command)
         ));
     }
 }

@@ -134,7 +134,7 @@ mod hook {
             client_cmd(line.as_ptr());
             crate::debug::report(&format!(
                 "engine_buttons: a window's button ran \"{}\"",
-                String::from_utf8_lossy(command).escape_debug()
+                crate::command_mask::masked(&String::from_utf8_lossy(command)).escape_debug()
             ));
         }
     }

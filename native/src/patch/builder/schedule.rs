@@ -235,7 +235,7 @@ pub(super) fn past_demo_end_note(
         "⚠️ **Scheduled command not written:** `{}` was set {:.1}s {} the highlight at frame {}, \
          which is past the end of `{}` (it ends at frame {}). The highlights match the file; \
          shorten the offset to have it run.",
-        custom.command,
+        crate::game_config::command_mask::masked(&custom.command),
         custom.offset,
         how,
         anchor,
@@ -285,7 +285,7 @@ fn note_if_runs_during_fast_forward(
         )
     };
     crate::log_markdown(&crate::messages::schedule::runs_during_fast_forward(
-        &custom.command,
+        crate::game_config::command_mask::masked(&custom.command),
         relation_label(&custom.relation).to_lowercase(),
         custom.offset,
         if matches!(custom.relation, CommandRelation::Before) {
