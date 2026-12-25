@@ -223,11 +223,12 @@ pub struct AnalyzerState {
     /// Working state for the wallshots' `BulletPath`s; never serialized.
     #[serde(skip)]
     brushes: bullet_path::BrushTracker,
-    /// The submodels of the brush entities an HLTV demo ever sent (#621): it is
-    /// sent them all, so a breakable that isn't here broke before it began.
-    /// `None` in a player's demo, which lacks what was out of view too.
+    /// The submodels of the brush entities an HLTV demo sent, each with the
+    /// frame that first had it (#621): it is sent them all, so a breakable it
+    /// hadn't sent yet was broken. `None` in a player's demo, which lacks what
+    /// was out of view too.
     #[serde(default)]
-    pub sent_brushes: Option<Vec<u32>>,
+    pub sent_brushes: Option<Vec<(u32, usize)>>,
     /// Flag layout, ownership, captures and capture attempts (#192).
     #[serde(default)]
     pub objectives: Objectives,

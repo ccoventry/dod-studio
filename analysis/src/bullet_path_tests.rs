@@ -9,8 +9,9 @@ use dem::{nbit_num, nbit_str};
 const DOOR: u16 = 40;
 const SHUTTER: u16 = 41;
 const CRATE: u16 = 42;
+const LATE: u16 = 43;
 
-/// The demo's own list: model 10 is `*1`, 11 `*2`, 12 `*3` and 9 no brush.
+/// The demo's own list: models 10 to 13 are `*1` to `*4`, and 9 is no brush.
 fn resources() -> EngineMessage {
     let model = |index: usize, name: &str| Resource {
         type_: nbit_num!(MODEL, 4),
@@ -27,6 +28,7 @@ fn resources() -> EngineMessage {
         (10, "*1\0"),
         (11, "*2\0"),
         (12, "*3\0"),
+        (13, "*4\0"),
     ];
     EngineMessage::SvcResourceList(SvcResourceList {
         resource_count: nbit_num!(names.len(), 12),
@@ -57,14 +59,14 @@ fn started(is_hltv: bool) -> BrushTracker {
     tracker.apply(&resources());
     let still = |model: i32| thing(model, [0.0; 3], 0.0);
     let all = [(DOOR, still(10)), (SHUTTER, still(11)), (CRATE, still(12))];
-    tracker.begin_frame(1, 10.0);
+    tracker.begin_frame(1, 10.0, 1);
     tracker.apply(&full(&all));
     tracker
 }
 
 /// Packet `sequence` at `now`, with what changed since the one before.
 fn packet(tracker: &mut BrushTracker, sequence: i32, now: f32, change: &[(u16, Option<Delta>)]) {
-    tracker.begin_frame(sequence, now);
+    tracker.begin_frame(sequence, now, sequence as usize);
     tracker.apply(&changes(sequence - 1, change));
 }
 
@@ -148,7 +150,7 @@ fn a_players_demo_loses_only_what_the_server_says_broke() {
     packet(&mut tracker, 3, 25.0, &[]);
     assert!(gone_models(&tracker).is_empty());
     // The message comes before the snapshot that lacks it.
-    tracker.begin_frame(4, 30.0);
+    tracker.begin_frame(4, 30.0, 4);
     tracker.apply(&break_message(middle, size));
     tracker.apply(&changes(3, &[(SHUTTER, None)]));
     assert!(gone_models(&tracker).is_empty());
@@ -168,7 +170,7 @@ fn a_players_demo_loses_only_what_the_server_says_broke() {
 fn a_break_message_after_the_snapshot_counts_too() {
     let mut tracker = started(false);
     packet(&mut tracker, 2, 20.0, &[(DOOR, None), (SHUTTER, None)]);
-    tracker.begin_frame(3, 20.1);
+    tracker.begin_frame(3, 20.1, 3);
     tracker.apply(&break_message([0.0; 3], [1.0; 3]));
     packet(&mut tracker, 4, 21.0, &[]);
     // Either could be it: the map tells by the size.
@@ -190,14 +192,22 @@ fn what_broke_before_the_clock_restarts_stays_broken() {
 }
 
 #[test]
-fn an_hltv_demo_keeps_which_brushes_it_was_sent() {
+fn an_hltv_demo_keeps_when_each_brush_was_first_sent() {
     for is_hltv in [true, false] {
+        let mut tracker = started(is_hltv);
+        // The crate leaves and comes back: the first time counts.
+        packet(&mut tracker, 2, 20.0, &[(CRATE, None)]);
+        let back = thing(12, [0.0; 3], 0.0);
+        let late = thing(13, [0.0; 3], 0.0);
+        let change = [(CRATE, Some(back)), (LATE, Some(late))];
+        packet(&mut tracker, 3, 30.0, &change);
         let mut state = AnalyzerState {
-            brushes: started(is_hltv),
+            brushes: tracker,
             ..AnalyzerState::default()
         };
         use_brush_updates(&mut state, &AnalyzerEvent::Finalization);
-        assert_eq!(state.sent_brushes, is_hltv.then(|| vec![1, 2, 3]));
+        let sent = is_hltv.then(|| vec![(1, 1), (2, 1), (3, 1), (4, 3)]);
+        assert_eq!(state.sent_brushes, sent);
     }
 }
 
@@ -206,6 +216,6 @@ fn a_new_map_forgets_the_old_ones_brushes() {
     let mut tracker = started(true);
     packet(&mut tracker, 2, 20.0, &[(SHUTTER, None)]);
     tracker.apply(&server_info(12));
-    tracker.begin_frame(1, 30.0);
+    tracker.begin_frame(1, 30.0, 1);
     assert!(tracker.gone().is_empty() && tracker.sent.is_empty() && tracker.is_hltv);
 }

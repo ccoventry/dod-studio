@@ -11,14 +11,14 @@
 //!   the map has them.
 //! - **Broken things.** A shot-out shutter still stands in the map. An HLTV
 //!   demo is sent every entity, so one that was sent and isn't any more is
-//!   gone. A player's demo also lacks what is out of view, so there it takes
+//!   gone, and a breakable it hasn't sent yet had broken before. A player's demo also lacks what is out of view, so there it takes
 //!   the server's `TE_BREAKMODEL`, with the middle and size of what broke.
 
 use crate::entity_replay::{EntityFields, EntityReplay, field_f32};
 use crate::{AnalyzerEvent, AnalyzerState};
 use dem::bit::BitSliceCast;
 use dem::types::{Delta, EngineMessage, FrameData, TempEntity};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 /// Eyes above the origin (`docs/goldsrc_spectator_camera.md`).
 const EYES_STANDING: f32 = 22.0;
@@ -39,7 +39,7 @@ const LAST_ENTITY: u16 = 4095;
 /// A model's `type_` in the resource list.
 const MODEL: u8 = 2;
 
-/// A brush entity away from where the map file has it: a door that opened.
+/// Where a brush entity away from the map's zero was: an open door, say.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MovedBrush {
     /// Its submodel in the map, the 5 of `*5`.
@@ -72,7 +72,8 @@ pub struct BulletPath {
     /// The holes on the way to the victim, each where the bullet left
     /// something solid.
     pub holes: Vec<[f32; 3]>,
-    /// The brush entities that weren't where the map has them.
+    /// The brush entities away from the map's zero: the doors that had moved,
+    /// and any drawn around an origin of its own.
     pub moved: Vec<MovedBrush>,
     /// The ones that were shot out before.
     pub gone: Vec<GoneBrush>,
@@ -159,12 +160,13 @@ pub(crate) struct BrushTracker {
     submodels: Vec<u32>,
     /// The brush entities of the latest snapshot: entity and submodel.
     there: Vec<(u16, u32)>,
-    /// The submodels any snapshot had.
-    sent: BTreeSet<u32>,
+    /// The submodels any snapshot had, and the frame of the first.
+    sent: BTreeMap<u32, usize>,
     /// The brushes that left the snapshot, and since when.
     left: Vec<(f32, u32)>,
     breaks: Vec<Break>,
     now: f32,
+    frame: usize,
 }
 
 impl Default for BrushTracker {
@@ -180,14 +182,16 @@ impl BrushTracker {
             things: EntityReplay::new(33..=LAST_ENTITY),
             submodels: Vec::new(),
             there: Vec::new(),
-            sent: BTreeSet::new(),
+            sent: BTreeMap::new(),
             left: Vec::new(),
             breaks: Vec::new(),
             now: 0.0,
+            frame: 0,
         }
     }
 
-    fn begin_frame(&mut self, sequence: i32, now: f32) {
+    fn begin_frame(&mut self, sequence: i32, now: f32, frame: usize) {
+        self.frame = frame;
         self.things.begin_frame(sequence);
         // The clock starts again after the loading frames: what happened
         // before that is long ago.
@@ -255,7 +259,7 @@ impl BrushTracker {
         let before = std::mem::replace(&mut self.there, there);
         let is_new = |brush: &&(u16, u32)| before.binary_search(brush).is_err();
         for (_, model) in self.there.iter().filter(is_new) {
-            self.sent.insert(*model);
+            self.sent.entry(*model).or_insert(self.frame);
             // Sent again, it is whole again.
             self.left.retain(|(_, left)| left != model);
             for broke in &mut self.breaks {
@@ -350,7 +354,7 @@ pub fn use_brush_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
             if let FrameData::NetworkMessage(bt) = &frame.frame_data {
                 let sequence = bt.1.sequence_info.incoming_sequence;
                 let now = state.current_time.real_offset.as_secs_f32();
-                state.brushes.begin_frame(sequence, now);
+                state.brushes.begin_frame(sequence, now, state.frame_index);
             }
         }
         AnalyzerEvent::EngineMessage(message) => state.brushes.apply(message),
@@ -358,7 +362,7 @@ pub fn use_brush_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
             let tracker = &state.brushes;
             let sent = tracker
                 .is_hltv
-                .then(|| tracker.sent.iter().copied().collect());
+                .then(|| tracker.sent.iter().map(|(m, at)| (*m, *at)).collect());
             state.sent_brushes = sent;
         }
         _ => {}

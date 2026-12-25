@@ -16,3 +16,9 @@ pub fn not_a_hldemo(path: impl Display) -> String {
 pub fn no_usable_map_name(path: impl Display) -> String {
     format!("{path}: header carries no usable map name")
 }
+
+/// A demo's own map can't be used, so its highlights get no wall tags (#621).
+/// `why` is `MapStatus::summary` or what reading the file said.
+pub fn no_wallshot_tags(why: impl Display) -> String {
+    format!("Demos of this map get no Wallshot or Corner shot tags: {why}")
+}

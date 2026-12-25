@@ -210,8 +210,8 @@ impl WallMap {
     }
 
     /// The map as `path`'s demo had it at the kill. `sent` is what an HLTV
-    /// demo ever sent (`AnalyzerState::sent_brushes`): it is sent every
-    /// entity, so a breakable it never sent broke before the recording began.
+    /// demo had sent by then: it is sent every entity, so a breakable it hadn't
+    /// sent was broken.
     pub fn at(&self, path: &BulletPath, sent: Option<&[u32]>) -> Scene<'_> {
         let stands = |brush: &&Brush| {
             let is_breakable = BREAKABLE_CLASSES.contains(&brush.class.as_str());
@@ -383,9 +383,7 @@ impl Scene<'_> {
 
     /// The model's face at `p` that looks along `normal`.
     fn face_at(&self, model: &Model, p: Point, normal: Point) -> Option<usize> {
-        let first = usize::try_from(model.first_face).ok()?;
-        let faces = first..first + usize::try_from(model.num_faces).ok()?;
-        faces
+        face_range(self.bsp, model)?
             .filter(|f| {
                 self.bsp
                     .face_normal(*f)
@@ -441,28 +439,23 @@ impl Scene<'_> {
 
 /// The corners of a submodel, from its faces.
 fn bounds(bsp: &Bsp, model: u32) -> Option<(Point, Point)> {
-    let model = bsp.models.get(model as usize)?;
+    let faces = face_range(bsp, bsp.models.get(model as usize)?)?;
+    let corners = faces.map(|f| bsp.face_bounds(f));
+    let both = corners.reduce(|(low, high), (a, b)| {
+        (
+            [0, 1, 2].map(|i| low[i].min(a[i])),
+            [0, 1, 2].map(|i| high[i].max(b[i])),
+        )
+    });
+    both.filter(|(low, high)| low.iter().zip(high).all(|(a, b)| a <= b))
+}
+
+/// The model's faces, as far as the file has them.
+fn face_range(bsp: &Bsp, model: &Model) -> Option<std::ops::Range<usize>> {
     let first = usize::try_from(model.first_face).ok()?;
-    let faces = bsp.faces.get(first..)?.iter();
-    let faces = faces.take(usize::try_from(model.num_faces).ok()?);
-    let edges = faces.flat_map(|f| {
-        let first = f.first_edge as usize;
-        first..first + f.num_edges as usize
-    });
-    let corners = edges.filter_map(|e| {
-        let edge = *bsp.surfedges.get(e)?;
-        let [a, b] = *bsp.edges.get(edge.unsigned_abs() as usize)?;
-        bsp.vertices
-            .get(usize::from(if edge < 0 { b } else { a }))
-            .copied()
-    });
-    corners.fold(None, |found, p| {
-        let (low, high) = found.unwrap_or((p, p));
-        Some((
-            [0, 1, 2].map(|i| p[i].min(low[i])),
-            [0, 1, 2].map(|i| p[i].max(high[i])),
-        ))
-    })
+    let count = usize::try_from(model.num_faces).ok()?;
+    let end = first.saturating_add(count).min(bsp.faces.len());
+    Some(first.min(end)..end)
 }
 
 /// Neighbouring parts put together; the tree cuts one wall into several.

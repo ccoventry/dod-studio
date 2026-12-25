@@ -9,12 +9,13 @@ use super::bsp::Bsp;
 use super::bsp_entities::parse_entities;
 use super::build_plan::status_for_launch;
 use super::crossing::{Crossed, Scene, WallMap};
-use super::map_check::{MapStatus, map_reference};
+use super::map_check::{MapReference, MapStatus, map_reference};
 use super::map_wads::launch_map_file;
 use analysis::{Analysis, BulletPath, KillPosition};
+use lock_recover::lock_or_recover;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// The gap from which a solid is a wall and not a corner. The kills judged in
 /// game on 2026-12-24 were corners up to 13 units from an edge.
@@ -89,30 +90,36 @@ fn judge(scene: &Scene, path: &BulletPath, victim: [f32; 3]) -> Option<Through> 
 }
 
 impl WallMap {
-    /// Reads a map file. `None` when it can't be read.
-    fn from_file(file: &Path) -> Option<Self> {
-        let bytes = std::fs::read(file).ok()?;
-        let entities = parse_entities(&bytes).ok()?;
-        Some(Self::new(Bsp::parse(&bytes).ok()?, &entities))
+    /// Reads a map file.
+    fn from_file(file: &Path) -> Result<Self, String> {
+        let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+        let entities = parse_entities(&bytes)?;
+        let bsp = Bsp::parse(&bytes).map_err(|e| e.to_string())?;
+        Ok(Self::new(bsp, &entities))
     }
 
     /// What the killing bullet of `kill` went through first.
     pub fn through(&self, analysis: &Analysis, kill: &KillPosition) -> Option<Through> {
         let path = kill.wallshot.as_deref()?;
-        let scene = self.at(path, analysis.state.sent_brushes.as_deref());
+        let by_now = |sent: &Vec<(u32, usize)>| {
+            let earlier = sent.iter().filter(|(_, at)| *at <= kill.time.frame_index);
+            earlier.map(|(model, _)| *model).collect::<Vec<u32>>()
+        };
+        let sent = analysis.state.sent_brushes.as_ref().map(by_now);
+        let scene = self.at(path, sent.as_deref());
         judge(&scene, path, kill.victim_origin?)
     }
 }
 
-/// Each map and build read so far, `None` for one that isn't there.
-type ReadMaps = HashMap<(String, u32), Option<Arc<WallMap>>>;
+/// One map and build, `None` for one that can't be used.
+type ReadMap = Arc<OnceLock<Option<Arc<WallMap>>>>;
 
 /// The maps of a game install, each read once however many demos want it.
 #[derive(Default)]
 pub struct WallMaps {
     /// The folder of the game's exe; `None` finds no map.
     game_root: Option<PathBuf>,
-    read: Mutex<ReadMaps>,
+    read: Mutex<HashMap<(String, u32), ReadMap>>,
 }
 
 impl WallMaps {
@@ -133,17 +140,26 @@ impl WallMaps {
         kills.find(|k| k.wallshot.is_some())?;
         let reference = map_reference(demo).ok()?;
         let key = (reference.map_name.clone(), reference.expected_checksum?);
-        // Held while a map is read: the other threads would read the same one.
-        let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
-        let map = read.entry(key).or_insert_with(|| {
-            let status = status_for_launch(&reference, root);
-            let is_that_build =
-                matches!(status, MapStatus::Ok { .. } | MapStatus::FromLibrary { .. });
-            let file = launch_map_file(&reference, &status, root).filter(|_| is_that_build)?;
-            WallMap::from_file(&file).map(Arc::new)
+        // Only the demos of one map wait while it is read.
+        let map = Arc::clone(lock_or_recover(&self.read).entry(key).or_default());
+        let read = map.get_or_init(|| match read_map(&reference, root) {
+            Ok(map) => Some(Arc::new(map)),
+            Err(why) => {
+                crate::log_markdown(&crate::messages::map_check::no_wallshot_tags(why));
+                None
+            }
         });
-        map.clone()
+        read.clone()
     }
+}
+
+/// The map `reference` names, in the build it wants, or why it can't be used.
+fn read_map(reference: &MapReference, root: &Path) -> Result<WallMap, String> {
+    let status = status_for_launch(reference, root);
+    let is_that_build = matches!(status, MapStatus::Ok { .. } | MapStatus::FromLibrary { .. });
+    let file = launch_map_file(reference, &status, root).filter(|_| is_that_build);
+    let file = file.ok_or_else(|| status.summary(&reference.map_name))?;
+    WallMap::from_file(&file).map_err(|e| crate::messages::labeled(file.display(), e))
 }
 
 #[cfg(test)]

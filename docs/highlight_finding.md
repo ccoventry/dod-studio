@@ -20,8 +20,9 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
   bullet that went through something solid first ("Wallshots", below). A POV demo lists its recorder's, an HLTV demo
   everyone's (#247's D18). `native::patch::scanner::capture_streaks` turns them into the Highlights
   page's rows.
-- **Picking:** the owner reviews the rows and marks each Keep, Maybe or Skip. Nothing ranks or tags
-  lives beyond the headshot and flag chips; the Highlight Finder (#621) is parked.
+- **Picking:** the owner reviews the rows and marks each Keep, Maybe or Skip. Nothing ranks
+  lives; the tags on a highlight's card (#621, `studio/src/highlight_tags.js`) only describe it. The rest
+  of the Highlight Finder (#621) is parked.
 
 ## What the 2026-12-17 review measured
 
@@ -102,10 +103,10 @@ of these bullets clip an edge, and the holes on a window and on a wall often bot
 world.
 
 **With the map.** The map's `.bsp` says what the solid at the hole is and how far to the side it ends. The
-numbers below are from a side script (branch `rnd/wallshot-check-621`) that the app's check was taken from. It calls a kill a wall when that is 16 units or more (6 for a door), a
-corner when it is less, and leaves out a victim in plain view and a hole on glass or a railing. Of the 865
-HLTV kills, 102 are a wall, 547 a corner, 101 in plain view, 39 see-through, and for 76 the map has nothing
-at the hole.
+numbers below are from a side script (branch `rnd/wallshot-check-621`) that the app's check was taken from.
+Both call a kill a wall when that is 16 units or more (6 for a door), a corner when it is less, and leave out
+a victim in plain view and a hole on glass or a railing. Of the 865 HLTV kills, 101 are a wall, 546 a corner,
+103 in plain view, 39 see-through, and for 76 the map has nothing at the hole.
 
 Twice, kills from the HLTV demos were judged from in-game pictures before the script's answer was opened.
 The first 32 set the 16 units and showed three faults, since fixed: a crouched killer's eyes were 10 units
@@ -124,7 +125,7 @@ this leaves open:
 
 - **Only walls and corners were drawn**, 4 units or more from an edge, so these 29 don't test the
   see-through and plain-view answers. None lies 9 to 11, 16 to 19 or 33 to 47 units in, and they were drawn by
-  distance, so 16 of 17 is not a rate for all 102. On the first 32, where the faults were found, 6 of its 7
+  distance, so 16 of 17 is not a rate for all 101. On the first 32, where the faults were found, 6 of its 7
   walls are now right and no kill judged see-through or open is one.
 - **The wall that looked like a corner** is a wall on the map: the corner in the picture is about 8 units away,
   but from there the same block goes on 7 units deeper, to 49 units. The table keeps the blind verdict. The sure
@@ -136,13 +137,15 @@ this leaves open:
   all 4 or less. 6 of the 36 other noted ones end 2 to 11 units from an edge, so they read as corners. Of the
   26 kills of #449, none of the 6 real ones the rule marks is a wall by the script, and one judged not to be
   is, 64 units from the edge. That bullet hit the sill about 1 unit below an open window, whose wooden
-  shutters had been shot out: the map still has them, so the script counted them as wall.
-- **Shot-out things.** The script now leaves out what broke at least 0.25 s before the kill. In the benchmark
-  demo a breakable leaves the snapshot in the packet that carries the server's break message
-  (`TE_BREAKMODEL`, with its place and size). A player's demo also lacks what is out of view, so there only
-  that message counts, and a break out of the player's range is missed. An HLTV demo should be sent
-  everything, so there a missing breakable counts as gone. This has not run on real maps yet, and the
-  numbers above are from before it.
+  shutters had been shot out: the map still has them, so the script counted them as wall. Since then it reads
+  as a corner.
+- **Shot-out things** are left out when they broke at least 0.25 s before the kill. A player's demo also lacks
+  what is out of view, so there only the server's break message (`TE_BREAKMODEL`, with its place and size)
+  counts, for a brush that leaves the snapshot within 0.25 s of it: a break out of the player's range is
+  missed. An HLTV demo is sent everything, so there a breakable it has stopped sending, or not sent yet, is
+  gone. On the same 28 HLTV demos (2026-12-25) that changed what the map shows around 14 of the 865 kills: one
+  went from wall to corner (the one above) and two from corner to plain view. None of the 61 judged kills
+  changed kind. In all 28 every breakable missing at the end had been sent before, so "not sent yet" is untested.
 
 ## Alternatives checked
 

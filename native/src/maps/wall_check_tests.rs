@@ -156,6 +156,22 @@ fn a_demo_is_judged_by_its_own_build_of_the_map_alone() {
     let map = maps.of(&demo, &analysis).expect("the map");
     assert_eq!(map.through(&analysis, &kill), Some(Through::Wall));
 
+    // The map's breakable shutter in place of the wall: HLTV demos are sent
+    // every entity, so before it is sent it is broken.
+    let frame = kill.time.frame_index;
+    let judged = |first_sent: Option<usize>| {
+        let away = block([900.0, 0.0, 0.0], [901.0, 1.0, 1.0], BRICK);
+        let text = "{\n\"model\" \"*1\"\n\"classname\" \"func_breakable\"\n\"material\" \"1\"\n}\n";
+        let entities = parse_entity_text(text).expect("the entities");
+        let map = WallMap::new(map_of(&[vec![away], vec![wall_to(200.0)]]), &entities);
+        let mut analysis = Analysis::default();
+        analysis.state.sent_brushes = Some(first_sent.iter().map(|at| (1, *at)).collect());
+        map.through(&analysis, &kill)
+    };
+    assert_eq!(judged(Some(frame - 1)), Some(Through::Wall));
+    assert_eq!(judged(Some(frame + 1)), None, "sent only later");
+    assert_eq!(judged(None), None, "never sent");
+
     let other = write_demo(&root, "other.dem", build + 1);
     assert!(maps.of(&other, &analysis).is_none(), "another build");
     assert!(

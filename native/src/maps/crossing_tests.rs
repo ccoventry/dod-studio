@@ -284,3 +284,16 @@ fn an_hltv_demo_lacks_only_what_is_gone() {
     assert_eq!(sill_gap("func_breakable", &whole(), Some(&[])), Some(1));
     assert_eq!(sill_gap("func_wall", &whole(), Some(&[])), Some(48));
 }
+
+#[test]
+fn a_model_that_claims_more_faces_than_the_file_has_is_read_to_the_end() {
+    let shutter = block([106.0, -40.0, -1.0], [110.0, 40.0, 90.0], BRICK);
+    let mut bsp = map_of(&[vec![wall()], vec![shutter]]);
+    let (low, high) = bounds(&bsp, 1).expect("its corners");
+    assert_eq!((low, high), ([106.0, -40.0, -1.0], [110.0, 40.0, 90.0]));
+    bsp.models[1].num_faces = i32::MAX;
+    assert_eq!(bounds(&bsp, 1), Some((low, high)));
+    assert_eq!(face_range(&bsp, &bsp.models[1]), Some(6..12));
+    bsp.models[1].first_face = i32::MAX;
+    assert_eq!(bounds(&bsp, 1), None);
+}

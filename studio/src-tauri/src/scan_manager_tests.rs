@@ -453,6 +453,33 @@ fn a_scanned_demo_carries_the_current_highlights_version() {
 }
 
 #[test]
+fn a_scanned_highlight_carries_each_kills_facts() {
+    let path = fixture_path();
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let analysis = ::analysis::Analysis::try_from_bytes(&bytes).unwrap();
+    let found = ::analysis::highlights::highlights(&analysis);
+    let highlight = found.shown().next().expect("a highlight");
+    let kills: Vec<_> = highlight.kills.iter().map(|k| k.frame_index).collect();
+    let streak: SerializedStreak = serde_json::from_value(serde_json::json!({
+        "start_tick": kills[0], "end_tick": kills[0], "source_demo": "a.dem",
+        "target_player": null, "kill_count": kills.len(), "timeline_string": "",
+        "duration_string": "", "player_index": highlight.slot.unwrap(),
+        "kills": kills.iter().map(|tick| (*tick, 1.0, "K98")).collect::<Vec<_>>(),
+        "start_index": 0, "end_index": kills.len() - 1, "total_demo_frames": 1,
+        "demo_fps": 100.0, "viewdemo_times": [],
+    }))
+    .unwrap();
+    assert!(streak.through.is_empty(), "an older project's");
+    let frames = std::sync::Arc::new(Vec::new());
+    let highlights = (100.0, vec![streak.into()], true, None, 0, None, frames);
+    let maps = WallMaps::default();
+    let demo = serialized_demo(&path, "a.dem".into(), None, highlights, &analysis, &maps);
+    // One entry per kill: an empty list would read as an older scan's.
+    assert_eq!(demo.streaks[0].shots.len(), kills.len());
+    assert_eq!(demo.streaks[0].through, vec![None; kills.len()]);
+}
+
+#[test]
 fn a_demo_from_an_older_project_has_highlights_version_0() {
     let old = r#"{"path":"D:/demos/a.dem","name":"a.dem","tickrate":100.0,"is_pov":true,
         "local_player_index":null,"playback_frames":10,"streaks":[]}"#;
