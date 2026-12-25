@@ -84,7 +84,7 @@ public class EntryPoint
         SetSize(640, 360);
         vegas.Project.Video.FrameRate = FPS;
         vegas.Project.Video.FieldOrder = VideoFieldOrder.ProgressiveScan;
-        SetPreview(VideoRenderQuality.Best, true, VideoPreviewSize.Full);
+        Try(delegate { SetPreview(VideoRenderQuality.Best, true, VideoPreviewSize.Full); });
         Scene("plain", Plain);
         Scene("changed", Changed);
         Scene("others", Others);
@@ -291,6 +291,7 @@ public class EntryPoint
     {
         // Asked for first: a file without one mustn't leave an empty event.
         MediaStream stream = media.GetVideoStreamByIndex(0);
+        if (stream == null) throw new Exception("no video stream");
         VideoEvent ev = track.AddVideoEvent(Timecode.FromSeconds(start), Timecode.FromSeconds(length));
         Take take = ev.AddTake(stream);
         ev.ResampleMode = VideoResampleMode.Disable;
