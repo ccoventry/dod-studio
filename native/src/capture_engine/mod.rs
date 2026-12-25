@@ -25,6 +25,8 @@ mod watch;
 mod workspace;
 
 pub use game::batch_game_pid;
+/// For the open game's sort, which lets the freeze lines through (#2404).
+pub(crate) use markers::is_game_freeze;
 pub use markers::{BatchProblem, ClipSummary, GameFreeze};
 use std::path::PathBuf;
 use std::sync::{

@@ -369,6 +369,16 @@ impl GameHandoff {
     /// and the echo comes. When the pipe gives up the log does too: what the
     /// log holds then is what the pipe skipped as already delivered
     /// ([`crate::obs::MarkerGate`]), so it must not stay held.
+    ///
+    /// The hook's word that the game froze or came back (#2388,
+    /// [`crate::capture_engine::is_game_freeze`]) is no line of the command
+    /// order: its watchdog thread sends it, to the live reader only, whenever
+    /// the game stops or starts drawing. So it is never held, counted as left
+    /// out or the start of a source's grace (a `GAME_FROZEN` while the game
+    /// is frozen past the start would otherwise let the earlier batch's
+    /// summary back in), and it goes on in the place it arrived among the
+    /// lines that go on, where Last Batch's freeze mark (#2406) reads which
+    /// clip it fell in.
     pub fn sort(&mut self, read: impl IntoIterator<Item = Marker>) -> Sorted {
         let mut sorted = Sorted::default();
         let after_start = self.sent.map(|_| Instant::now());
@@ -400,6 +410,10 @@ impl GameHandoff {
             }
         }
         for marker in read {
+            if crate::capture_engine::is_game_freeze(&marker.label) {
+                sorted.markers.push(marker);
+                continue;
+            }
             let own_echo = echoed_token(&marker.label) == Some(token.as_str());
             if !marker.via_pipe {
                 log.read(marker, own_echo, after_start, &mut sorted);
