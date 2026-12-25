@@ -12,7 +12,7 @@ use dod::le::u32_at;
 pub(crate) const DEMO_HEADER_SIZE: usize = 544;
 /// Where the header keeps the directory's offset.
 pub(crate) const DIRECTORY_OFFSET_POS: usize = 540;
-const FRAME_HEADER_SIZE: usize = 9;
+pub(super) const FRAME_HEADER_SIZE: usize = 9;
 /// A network frame's fixed part: the 464-byte `demo_info`, the sequence info,
 /// then the message length.
 const NETMSG_INFO_SIZE: usize = 464;

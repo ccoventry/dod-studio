@@ -126,7 +126,7 @@ export async function writeProjectFile(path, contents) {
 }
 
 /**
- * Resolves `{ demos, unchanged }`. `known` is `[{ path, file_key }]` for demos
+ * Resolves `{ demos, unchanged }`. `known` is `[{ path, file_key, cut_off }]` for demos
  * already in the queue: the backend skips each one whose file is unchanged on
  * disk and counts it in `unchanged` instead of parsing it again.
  * `includeSubfolders` false reads only each folder's own demos (#531).
@@ -1818,10 +1818,11 @@ export async function hdStatus(gamePath) {
 
 /** Downloads the upscaler and style models, plus DoD Studio's own Python
  *  when the PC has none the build can use; progress arrives as
- *  `hd_setup_progress` events. Rejects with "cancelled" after `hdCancel`,
- *  which the caller treats as an outcome, not an error. */
-export async function hdSetupTools() {
-  return invoke("hd_setup_tools")
+ *  `hd_setup_progress` events. `job` (download_progress.js `downloadJobId`)
+ *  is what `hdCancel` stops it by (#1712). Rejects with "cancelled" after
+ *  `hdCancel`, which the caller treats as an outcome, not an error. */
+export async function hdSetupTools(job) {
+  return invoke("hd_setup_tools", { job })
     .catch((err) => {
       console.error("IPC Execution Error (hd_setup_tools):", err);
       if (err !== "cancelled") showToast(STRINGS.IPC.hdSetupFailed(err), 'error');
@@ -1830,10 +1831,11 @@ export async function hdSetupTools() {
 }
 
 /** Runs the HD build scripts for `request` ({ styles, types }); progress
- *  arrives as `hd_build_progress` events. Rejects with "cancelled" after
- *  `hdCancel`. */
-export async function hdBuild(gamePath, request) {
-  return invoke("hd_build", { gamePath, request })
+ *  arrives as `hd_build_progress` events. `job` (download_progress.js
+ *  `downloadJobId`) is what `hdCancel` stops it by. Rejects with "cancelled"
+ *  after `hdCancel`. */
+export async function hdBuild(gamePath, request, job) {
+  return invoke("hd_build", { gamePath, request, job })
     .catch((err) => {
       console.error("IPC Execution Error (hd_build):", err);
       if (err !== "cancelled") showToast(STRINGS.IPC.hdBuildFailed(err), 'error');
@@ -1893,9 +1895,10 @@ export async function blenderCancel() {
     });
 }
 
-/** Stops a running download or build. */
-export async function hdCancel() {
-  return invoke("hd_cancel")
+/** Stops the download or build `job`, even one whose start has not reached
+ *  the backend yet. */
+export async function hdCancel(job) {
+  return invoke("hd_cancel", { job })
     .catch((err) => {
       console.error("IPC Execution Error (hd_cancel):", err);
       throw err;
@@ -2174,9 +2177,10 @@ export async function cancelDemoRepair(path) {
 
 // Whether a repair of the demo at `path` has a break to cut out, and every
 // map it recorded, read past the damage (#15): `{ repairable, maps,
-// no_directory, cut_at_hole }`: `no_directory` true for a file cut off
+// no_directory, cut_at_hole, missing_end }`: `no_directory` true for a file cut off
 // before its end, `cut_at_hole` when that cut is also its first hole, not a
-// gap ahead of it (#1983).
+// gap ahead of it (#1983), `missing_end` when it took the end of a recording
+// that was finished, which a new copy of the demo can bring back.
 export async function demoRepairable(path) {
   return invoke("demo_repairable", { path })
     .catch((err) => {
@@ -2187,7 +2191,7 @@ export async function demoRepairable(path) {
 
 // Of `paths`, the demos cut off before their end (#1983): no directory, so
 // the console's playdemo refuses them until they are repaired (viewdemo
-// plays each up to its cut).
+// plays each up to its cut): `[{ path, missing_end }]`, as above.
 export async function demosWithoutDirectory(paths) {
   return invoke("demos_without_directory", { paths })
     .catch((err) => {
