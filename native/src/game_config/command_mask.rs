@@ -203,9 +203,12 @@ fn push_masked(out: &mut String, command: &str) -> bool {
         // Masked as the engine joins it, quotes removed (`alias go "echo hi;"
         // rcon_password q` sets the password), else as typed.
         let start = args[first - 1].end;
-        let body: Vec<&str> = args[first..]
+        let body: Vec<Cow<str>> = args[first..]
             .iter()
-            .map(|arg| &command[arg.inner.clone()])
+            .map(|arg| {
+                masked_quoted(command, arg)
+                    .map_or(Cow::Borrowed(&command[arg.inner.clone()]), Cow::Owned)
+            })
             .collect();
         if let Cow::Owned(joined) = masked(&body.join(" ")) {
             out.push_str(&command[..start]);
