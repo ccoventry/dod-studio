@@ -264,8 +264,9 @@ fn is_a_folder(before: &str, name: &str, after: &str) -> bool {
         let path = word_start(parent);
         let is_in_a_known_path =
             path.contains(":/") || path.ends_with(':') || path.contains("..") || path.contains('%');
-        let is_a_whole_word =
-            name.chars().count() >= MIN_LEN_ANYWHERE && name.contains(char::is_alphabetic);
+        // What tells `demos/40` from `3/40` is the word before the `/`.
+        let is_a_whole_word = path.contains(char::is_alphabetic)
+            || (name.chars().count() >= MIN_LEN_ANYWHERE && name.contains(char::is_alphabetic));
         let is_a_pair = WORDS_OF_THE_LOGS
             .iter()
             .any(|word| word.eq_ignore_ascii_case(path));
@@ -494,8 +495,13 @@ mod tests {
             ("max", "min/max, max/min", "min/max, max/min"),
             (
                 "40",
-                "3/40 done, %USERPROFILE%/40",
-                "3/40 done, %USERPROFILE%/<user>",
+                "3/40 done, %USERPROFILE%/40, `demos/40`",
+                "3/40 done, %USERPROFILE%/<user>, `demos/<user>`",
+            ),
+            (
+                "jo",
+                "demos/jo vs bob opens `D:/My Videos/jo`",
+                "demos/<user> vs bob opens `D:/My Videos/<user>`",
             ),
             ("abe", "key 0abe12, abe.png", "key 0abe12, <user>.png"),
             (
