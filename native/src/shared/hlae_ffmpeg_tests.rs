@@ -993,3 +993,43 @@ fn a_non_ascii_path_links_as_utf16_that_reads_back() {
         other => panic!("{:?}", other),
     }
 }
+
+// Part of #2273: a bare name was tried in the working folder before PATH.
+// Cargo runs tests from the crate's folder, which holds `Cargo.toml`.
+#[test]
+fn a_bare_name_is_looked_for_on_path_not_in_the_working_folder() {
+    assert!(
+        Path::new("Cargo.toml").is_file(),
+        "tests run from the crate's folder"
+    );
+    assert_eq!(resolve_absolute("Cargo.toml"), None);
+}
+
+// Part of #2273: starting `ffmpeg` on Windows runs only `ffmpeg.exe`.
+#[test]
+fn on_windows_a_name_with_no_extension_is_found_only_as_its_exe() {
+    let plain = scratch("path_plain");
+    std::fs::write(plain.join("ffmpeg"), b"").expect("ffmpeg");
+    let with_exe = scratch("path_exe");
+    let exe = a_real_ffmpeg(&with_exe);
+    let path = std::env::join_paths([plain.to_path_buf(), with_exe.to_path_buf()]).expect("PATH");
+
+    let found = search_path_in("ffmpeg", &path, true).expect("ffmpeg.exe");
+    assert_eq!(found.file_name(), exe.file_name());
+    assert_eq!(
+        search_path_in("ffmpeg.exe", &path, true)
+            .as_deref()
+            .and_then(Path::file_name),
+        exe.file_name()
+    );
+    // Elsewhere the plain file is the program.
+    assert_eq!(
+        search_path_in("ffmpeg", &path, false)
+            .as_deref()
+            .and_then(Path::file_name),
+        Some(std::ffi::OsStr::new("ffmpeg"))
+    );
+
+    let only_plain = std::env::join_paths([plain.to_path_buf()]).expect("PATH");
+    assert_eq!(search_path_in("ffmpeg", &only_plain, true), None);
+}

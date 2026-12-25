@@ -482,6 +482,15 @@ pub fn resolve_absolute(configured: &str) -> Option<PathBuf> {
     }
 
     let direct = Path::new(trimmed);
+    // A bare name is looked up on PATH only, as starting it does: a file of
+    // that name in the working folder is not the one that would run.
+    let mut parts = direct.components();
+    if matches!(
+        (parts.next(), parts.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    ) {
+        return search_path(trimmed);
+    }
     if direct.is_file() {
         return Some(
             std::fs::canonicalize(direct)
@@ -490,33 +499,36 @@ pub fn resolve_absolute(configured: &str) -> Option<PathBuf> {
                 .unwrap_or_else(|| direct.to_path_buf()),
         );
     }
-    if direct.components().count() > 1 {
-        // A path was given and it is not there. Searching PATH for its file
-        // name would silently substitute a different binary.
-        return None;
-    }
-
-    search_path(trimmed)
+    // A path was given and it is not there. Searching PATH for its file name
+    // would silently substitute a different binary.
+    None
 }
 
 fn search_path(name: &str) -> Option<PathBuf> {
-    let candidates: Vec<String> = if cfg!(windows) && !name.to_ascii_lowercase().ends_with(".exe") {
-        vec![format!("{}.exe", name), name.to_string()]
+    search_path_in(name, &std::env::var_os("PATH")?, cfg!(windows))
+}
+
+/// The first file `name` names in the folders of `path` (a PATH value).
+///
+/// `windows`: a name with no extension is the `.exe` of that name, the only
+/// file Windows starts for it; a file named plain `ffmpeg` beside it is not
+/// "found", since starting `ffmpeg` would not run it.
+fn search_path_in(name: &str, path: &std::ffi::OsStr, windows: bool) -> Option<PathBuf> {
+    let candidate = if windows && Path::new(name).extension().is_none() {
+        format!("{name}.exe")
     } else {
-        vec![name.to_string()]
+        name.to_string()
     };
 
-    for dir in std::env::split_paths(&std::env::var_os("PATH")?) {
-        for candidate in &candidates {
-            let full = dir.join(candidate);
-            if full.is_file() {
-                return Some(
-                    std::fs::canonicalize(&full)
-                        .ok()
-                        .map(|p| strip_extended_prefix(&p))
-                        .unwrap_or(full),
-                );
-            }
+    for dir in std::env::split_paths(path) {
+        let full = dir.join(&candidate);
+        if full.is_file() {
+            return Some(
+                std::fs::canonicalize(&full)
+                    .ok()
+                    .map(|p| strip_extended_prefix(&p))
+                    .unwrap_or(full),
+            );
         }
     }
     None
