@@ -1,6 +1,8 @@
 // strings/shared.js: the app's text for dialogs, widgets and progress lines used by several areas.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { counted } from '../plural.js';
+
 export const SHARED_STRINGS = {
   // ── Clear All / Clear Selected / Remove Tracked Demo modal ───────────────
   CLEAR_ALL_MODAL: {
@@ -16,8 +18,8 @@ export const SHARED_STRINGS = {
     CANCEL_BUTTON: 'Cancel',
     // One question more callers add to (themed_confirm_merge.js, #2130):
     // `name` is the question's title.
-    mergedLog: (name, count, callers) => `[dialog] "${name}" now lists ${count} item(s), added by ${callers} scans`,
-    mergedAskedAgainLog: (name, count) => `[dialog] "${name}" asked again with ${count} item(s), after another dialog took its place`,
+    mergedLog: (name, count, callers) => `[dialog] "${name}" now lists ${counted(count, 'item', 'items')}, added by ${callers} scans`,
+    mergedAskedAgainLog: (name, count) => `[dialog] "${name}" asked again with ${counted(count, 'item', 'items')}, after another dialog took its place`,
     mergedDroppedLog: (name) => `[dialog] "${name}" not asked: nothing it listed is in the queue any more`,
   },
   // ── Unsaved-changes prompt on window close ─────────────
@@ -59,8 +61,8 @@ export const SHARED_STRINGS = {
     timeLeft: (seconds) => (seconds >= 90 ? ` · about ${Math.round(seconds / 60)} min left` : ` · about ${Math.max(1, seconds)} s left`),
     // The Master Queue scan's start and end in the activity log, with its
     // times, so how long a rescan takes can be measured (#926).
-    startLog: (paths) => `[scan] started: ${paths} path(s) to read`,
-    endLog: (outcome, elapsed, read, unchanged) => `[scan] ${outcome} after ${elapsed}: ${read} demo(s) read, ${unchanged} unchanged`,
+    startLog: (paths) => `[scan] started: ${counted(paths, 'path', 'paths')} to read`,
+    endLog: (outcome, elapsed, read, unchanged) => `[scan] ${outcome} after ${elapsed}: ${counted(read, 'demo', 'demos')} read, ${unchanged} unchanged`,
     endLogSplit: (cached, notCached, elapsed) => ` (${cached} from the analyzer cache, ${notCached} not${notCached > 0 ? `: those took ${elapsed}` : ''})`,
     failedLog: (elapsed, err) => `[scan] failed after ${elapsed}: ${err}`,
   },

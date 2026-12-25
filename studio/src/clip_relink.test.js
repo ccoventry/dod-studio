@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { recordRender, rendersOf } from './take_renders.js';
+import { recordRender, rendersOf, projectRenderedVideos } from './take_renders.js';
 import { createClipRelink } from './clip_relink.js';
 
 const KEY = 's/b0';
@@ -26,6 +26,9 @@ function setUp({ report, relinkError = null, folder = 'E:/sorted' } = {}) {
     cancel: vi.fn(async () => {}),
     log: vi.fn(),
     toast: vi.fn(),
+    ask: vi.fn(async () => []),
+    isDialogOpen: vi.fn(() => false),
+    wait: vi.fn(async () => {}),
     progress: { show: vi.fn(), hide: vi.fn() },
   };
   const markDirty = vi.fn();
@@ -52,8 +55,8 @@ describe('Find Moved Videos', () => {
     ], null);
     expect(rendersOf(index, KEY)[1].output_path).toBe('E:/sorted/renamed.mov');
     expect(markDirty).toHaveBeenCalledTimes(1);
-    expect(io.log.mock.calls[0][0]).toContain('1 of 2 video(s) found in a new place');
-    expect(io.toast).toHaveBeenCalledWith('Found 1 moved video and pointed the project at it.', 'success');
+    expect(io.log.mock.calls[0][0]).toContain('1 of 2 videos found in a new place');
+    expect(io.toast.mock.calls[0]).toEqual(['Found 1 moved video and pointed the project at it.', 'success']);
     expect(unlisten).toHaveBeenCalled();
   });
 
@@ -73,10 +76,157 @@ describe('Find Moved Videos', () => {
     const [text, kind, , options] = io.toast.mock.calls[0];
     expect(text).toBe('No moved videos found. 1 of 2 still not found.');
     expect(kind).toBe('info');
-    expect(options.action.label).toBe('Look in a folder…');
+    expect(options.actions.map((a) => a.label)).toEqual(['Show them…', 'Look in a folder…']);
+    // The list is reached only from here: the toast stays until closed.
+    expect(options.sticky).toBe(true);
     await relink.pickAndRun();
     expect(io.pickFolder).toHaveBeenCalled();
     expect(io.relink).toHaveBeenLastCalledWith(expect.any(Array), 'E:/sorted');
+  });
+
+  it('lists the videos still not found, none ticked, with where each was last (#1866)', async () => {
+    const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
+    const { io, markDirty, relink } = setUp({ report });
+    await relink.run();
+    markDirty.mockClear();
+    const show = io.toast.mock.calls[0][3].actions[0];
+    expect(await show.onClick()).toBe(0);
+    const [entries, options] = io.ask.mock.calls[0];
+    expect(entries).toEqual([{ primary: 'clip_2.mov', secondary: 'last in D:/exports', title: 'D:/exports/clip_2.mov' }]);
+    expect(options).toMatchObject({ title: 'Videos still not found', cancelLabel: 'Close', tickedAtStart: false });
+    expect(options.message).toContain('it was last on D:.');
+    expect(options.useLabel(1, 1)).toBe('Forget it');
+    expect(markDirty).not.toHaveBeenCalled();
+    expect(io.log).toHaveBeenLastCalledWith('[clip-relink] still-not-found list closed: forgot 0 of 1 video');
+  });
+
+  it('forgets the ticked ones: unsaved, said, and the next scan no longer looks for them (#1866)', async () => {
+    const report = { clips: [{ path: null, found_by: 'missing' }, { path: null, found_by: 'missing' }], search_complete: true };
+    const { index, io, markDirty, relink } = setUp({ report });
+    await relink.run();
+    io.ask.mockResolvedValueOnce([1]);
+    expect(await io.toast.mock.calls[0][3].actions[0].onClick()).toBe(1);
+    expect(markDirty).toHaveBeenCalledTimes(1);
+    const [forgotText, forgotKind, , forgotOptions] = io.toast.mock.calls.at(-1);
+    expect(forgotText).toBe('Forgot 1 video: Find Moved Videos, Export Project to VEGAS and Export VEGAS Relink List… leave it out. Save the project to keep this.');
+    expect(forgotKind).toBe('success');
+    expect(forgotOptions.action.label).toBe('Undo');
+    expect(rendersOf(index, KEY)).toHaveLength(2);
+    expect(projectRenderedVideos(index).map((v) => v.started_unix_ms)).toEqual([1]);
+    io.relink.mockResolvedValueOnce({ clips: [{ path: null, found_by: 'missing' }], search_complete: true });
+    await relink.run();
+    expect(io.relink.mock.calls[1][0].map((c) => c.started_unix_ms)).toEqual([1]);
+    expect(io.toast.mock.calls.at(-1)[0]).toBe('No moved videos found. 1 of 1 still not found.');
+  });
+
+  it('the forget toast\'s Undo lists the videos again and marks the project unsaved again (#1866)', async () => {
+    const report = { clips: [{ path: null, found_by: 'missing' }, { path: null, found_by: 'missing' }], search_complete: true };
+    const { index, io, markDirty, relink } = setUp({ report });
+    await relink.run();
+    io.ask.mockResolvedValueOnce([0, 1]);
+    expect(await io.toast.mock.calls[0][3].actions[0].onClick()).toBe(2);
+    expect(projectRenderedVideos(index)).toEqual([]);
+    io.toast.mock.calls.at(-1)[3].action.onClick();
+    expect(projectRenderedVideos(index).map((v) => v.started_unix_ms)).toEqual([1, 2]);
+    expect(markDirty).toHaveBeenCalledTimes(2);
+    expect(io.toast.mock.calls.at(-1)).toEqual(['Undone: Find Moved Videos, Export Project to VEGAS and Export VEGAS Relink List… count those 2 videos again.', 'success']);
+    expect(io.log).toHaveBeenLastCalledWith('[clip-relink] forget undone: 2 videos listed again');
+  });
+
+  it('Undo changes nothing once another project is open, and says so (#1866)', async () => {
+    const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
+    const { index, io, markDirty, relink, swap } = setUp({ report });
+    await relink.run();
+    io.ask.mockResolvedValueOnce([0]);
+    await io.toast.mock.calls[0][3].actions[0].onClick();
+    swap({});
+    markDirty.mockClear();
+    io.toast.mock.calls.at(-1)[3].action.onClick();
+    expect(projectRenderedVideos(index).map((v) => v.started_unix_ms)).toEqual([1]);
+    expect(markDirty).not.toHaveBeenCalled();
+    expect(io.toast.mock.calls.at(-1)).toEqual(['Nothing was undone: that was for a project that is no longer open.', 'info']);
+  });
+
+  it('Show them… lists nothing once another project is open, and says so (#1866)', async () => {
+    const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
+    const { io, relink, swap } = setUp({ report });
+    await relink.run();
+    swap({});
+    expect(await io.toast.mock.calls[0][3].actions[0].onClick()).toBe(0);
+    expect(io.ask).not.toHaveBeenCalled();
+    expect(io.toast.mock.calls.at(-1)).toEqual(['That list was for a project that is no longer open. Use Find Moved Videos again for this one.', 'info']);
+  });
+
+  it('an older result\'s Show them… lists nothing once Find Moved Videos ran again (#1866)', async () => {
+    const report = { clips: [{ path: null, found_by: 'missing' }, { path: null, found_by: 'missing' }], search_complete: true };
+    const { io, relink } = setUp({ report });
+    await relink.run();
+    const firstShow = io.toast.mock.calls[0][3].actions[0];
+    io.relink.mockResolvedValueOnce(ALL_FOUND);
+    await relink.run();
+    expect(await firstShow.onClick()).toBe(0);
+    expect(io.ask).not.toHaveBeenCalled();
+    expect(io.toast.mock.calls.at(-1)).toEqual(['That list is out of date: Find Moved Videos ran again since. Use the newest result.', 'info']);
+  });
+
+  it('Show them… lists nothing while another scan runs (#1866)', async () => {
+    const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
+    const { io, relink } = setUp({ report });
+    await relink.run();
+    const firstShow = io.toast.mock.calls[0][3].actions[0];
+    let finish;
+    io.relink.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const second = relink.run();
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+    expect(await firstShow.onClick()).toBe(0);
+    expect(io.ask).not.toHaveBeenCalled();
+    expect(io.toast.mock.calls.at(-1)[0]).toBe('Find Moved Videos is still looking. When it is done, its result offers the list.');
+    finish(ALL_FOUND);
+    await second;
+  });
+
+  it('waits for another open dialog to close before it lists them, so it doesn\'t answer that one (#1866)', async () => {
+    const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
+    const { io, relink } = setUp({ report });
+    await relink.run();
+    io.isDialogOpen.mockReturnValueOnce(true).mockReturnValueOnce(true);
+    io.wait.mockImplementation(async () => { expect(io.ask).not.toHaveBeenCalled(); });
+    await io.toast.mock.calls[0][3].actions[0].onClick();
+    expect(io.wait).toHaveBeenCalledTimes(2);
+    expect(io.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists nothing when another project opens while it waits for a dialog (#1866)', async () => {
+    const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
+    const { io, relink, swap } = setUp({ report });
+    await relink.run();
+    io.isDialogOpen.mockReturnValue(true);
+    io.wait.mockImplementationOnce(async () => { swap({}); });
+    expect(await io.toast.mock.calls[0][3].actions[0].onClick()).toBe(0);
+    expect(io.ask).not.toHaveBeenCalled();
+    expect(io.toast.mock.calls.at(-1)[0]).toBe('That list was for a project that is no longer open. Use Find Moved Videos again for this one.');
+  });
+
+  it('takes the last result toast down when the next scan starts', async () => {
+    const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
+    const { io, relink } = setUp({ report });
+    const shown = { remove: vi.fn() };
+    io.toast.mockReturnValueOnce(shown);
+    await relink.run();
+    expect(shown.remove).not.toHaveBeenCalled();
+    await relink.run();
+    expect(shown.remove).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets nothing when another project opened while the list was up (#1866)', async () => {
+    const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
+    const { index, io, markDirty, relink, swap } = setUp({ report });
+    await relink.run();
+    markDirty.mockClear();
+    io.ask.mockImplementationOnce(async () => { swap({}); return [0]; });
+    expect(await io.toast.mock.calls[0][3].actions[0].onClick()).toBe(0);
+    expect(markDirty).not.toHaveBeenCalled();
+    expect(projectRenderedVideos(index)).toHaveLength(2);
   });
 
   it('leaves the advice about files in the cloud up long enough to read', async () => {

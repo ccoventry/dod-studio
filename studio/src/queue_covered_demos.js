@@ -13,7 +13,9 @@
 // the project stays while something may still send work for its highlights
 // by id: a running batch, one being caught up on, or a review in the game.
 // So does one just added once its scan is over and the question about its
-// saved marks was open: it is a row like any other by then.
+// saved marks was open: it is a row like any other by then. And so does one
+// being split or repaired, whose job takes its row out itself and would scan
+// its pieces or repaired copy back in after a remove (#2137).
 //
 // The files are looked at first: a copy that is gone or was replaced on disk
 // holds nothing, whatever its row says. The queue can change during that look,
@@ -29,6 +31,7 @@ import { highlightStartSeconds } from './highlight_time.js';
 import { clockRound } from './time_format.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
 import { confirmInTurn } from './themed_confirm_turn.js';
+import { demoJobOf } from './queue_demo_jobs.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -149,11 +152,13 @@ export function createQueueCoveredDemos({
       return { plans: [], gone: new Set() };
     }
     const queued = new Set(getDemos());
+    const busy = look.usable.filter((d) => queued.has(d) && demoJobOf(d));
+    if (busy.length > 0) log(S.busyStayLog(busy.map((d) => d.path)));
     const plans = findCoveredDemos(look.usable.filter((d) => queued.has(d)), {
       holders,
       gone: look.gone,
       added,
-      mayLeave: (d) => (added?.has(d) ? !(late && isHeld()) : !isHeld() && !kept.has(d.file_key)),
+      mayLeave: (d) => !demoJobOf(d) && (added?.has(d) ? !(late && isHeld()) : !isHeld() && !kept.has(d.file_key)),
     });
     return { plans, gone: look.gone };
   }
