@@ -58,12 +58,12 @@ const CEILINGS: &[(&str, usize)] = &[
     // the new batch, and its refusal and reset have a test. Raised to 2307 by
     // #2300: the short-take check passes each block's plan, which a take with
     // no sound is held to (the logic is in take_length.rs). Raised to 2314 by
-    // #2067: a patched batch drops the kill times it can't place from its
-    // jobs and its manifest, and each captured OBS take keeps its own (the
-    // rules are in planned_kills.rs and kill_list.rs). Raised to 2320 by
     // #2271's review: `VerifiedBlock::obs_not_recorded` and its fill, so Last
     // Batch shows a clip OBS didn't record as Missing, not "not reached"; the
-    // marking is in clip_verdicts.rs.
+    // marking is in clip_verdicts.rs. Raised to 2320 by #2067: a patched batch
+    // drops the kill times it can't place from its jobs and its manifest, and
+    // each captured OBS take keeps its own (the rules are in planned_kills.rs
+    // and kill_list.rs).
     ("studio/src-tauri/src/capture_manager.rs", 2320),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
