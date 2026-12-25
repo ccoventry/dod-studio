@@ -595,6 +595,26 @@ fn a_whole_demo_copied_over_or_beside_its_cut_off_copy_is_scanned() {
         let unchanged = list.len() as u32 - 1;
         assert_eq!(scan(list, &known), (vec![queued.clone()], unchanged, 0));
     }
+    // New files with the key of an outdated row's file: only that file is
+    // scanned, whatever the names, and the whole one too when it is cut off.
+    let new = [scratch.path().join("a.dem"), scratch.path().join("b.dem")];
+    for path in &new {
+        std::fs::write(path, &whole).unwrap();
+    }
+    let old_row = |path: &Path| KnownDemo {
+        file_key: String::new(),
+        ..known(path, false)
+    };
+    let list = [&new[0], &beside, &new[1]];
+    assert_eq!(
+        scan(&list, &[old_row(&beside)]),
+        (vec![beside.clone()], 0, 2)
+    );
+    let list = [&new[0], &queued, &new[1]];
+    assert_eq!(
+        scan(&list, &[old_row(&queued)]),
+        (vec![new[0].clone(), queued.clone()], 0, 1)
+    );
     // Over it: scanned again.
     std::fs::write(&queued, &whole).unwrap();
     assert_eq!(scan(&[&queued], &[cut]), (vec![queued.clone()], 0, 0));

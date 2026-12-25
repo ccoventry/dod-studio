@@ -629,20 +629,23 @@ fn skip_known(
         on_key(i as u32 + 1, total);
         entries.push((path, key));
     }
-    // The copy to keep for each key that no queued demo has.
+    // The copy to keep for each key that no queued demo has. A queued file
+    // being scanned again comes before a new one: it is scanned anyway.
+    let keeper_rank = |path: &Path| {
+        let is_new = !known_by_path.contains_key(&same_path_key(&path.to_string_lossy()));
+        (cut_off(path), is_new, name_rank(path))
+    };
     let mut keeper_by_key: std::collections::HashMap<&str, &Path> =
         std::collections::HashMap::new();
     for (path, key) in &entries {
         let Some(key) = key.as_deref() else { continue };
-        if known_by_path.contains_key(&same_path_key(&path.to_string_lossy()))
-            || queued_by_key.contains_key(key)
-        {
+        if queued_by_key.contains_key(key) {
             continue;
         }
         keeper_by_key
             .entry(key)
             .and_modify(|best| {
-                if (cut_off(path), name_rank(path)) < (cut_off(best), name_rank(best)) {
+                if keeper_rank(path) < keeper_rank(best) {
                     *best = path;
                 }
             })
