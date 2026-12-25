@@ -492,8 +492,12 @@ mod tests {
 
     /// Readers come and go while another process tries all along to make
     /// the pipe's name (#2265): the name is never free for it, and every
-    /// reader still gets its lines. In a process of its own, where the real
-    /// name and this module's counters are its alone. 32-bit only, like the
+    /// reader still gets its lines. The squatter ends at least one try after
+    /// each reader has gone and its line is sent, before the next reader
+    /// opens the pipe, the span in which the server's write fails and it
+    /// frees its instance, so its tries reach every reader's turn however the
+    /// threads are scheduled. In a process of its own, where the real name
+    /// and this module's counters are its alone. 32-bit only, like the
     /// server.
     #[cfg(target_arch = "x86")]
     #[test]
@@ -538,6 +542,8 @@ mod tests {
             // lets that reader go and keeps the line for this one.
             let line = format!("[dod-studio] NEXT_CLIP {reader} 1 1 2");
             send(&line);
+            // While the server's write fails and it frees the instance.
+            squatter.wait_for_a_try();
             let mut lines = open();
             for expected in [HELLO, line.as_str()] {
                 assert_eq!(
@@ -548,11 +554,10 @@ mod tests {
                 );
             }
         }
-        let tries = squatter.stop();
-        assert!(
-            tries.is_ok_and(|tries| tries > 0),
-            "the squatter made the name between readers ({tries:?} tries)"
-        );
+        match squatter.stop() {
+            Ok(tries) => assert!(tries > READERS as u64, "{tries} tries"),
+            Err(tries) => panic!("the squatter made the name between readers ({tries} tries)"),
+        }
     }
 
     /// A name another program made first leaves the pipe unserved, and the

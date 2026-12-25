@@ -386,8 +386,12 @@ mod tests {
 
     /// Clients come and go while another process tries all along to make
     /// the pipe's name (#2265): the name is never free for it, and every
-    /// client is still read. In a process of its own, where the real name is
-    /// its alone. 32-bit only, like the server.
+    /// client is still read. The squatter ends at least one try after each
+    /// client is read and before the next one opens the pipe, the span in
+    /// which the server frees its instance and listens again, so its tries
+    /// reach every client's turn however the threads are scheduled. In a
+    /// process of its own, where the real name is its alone. 32-bit only,
+    /// like the server.
     #[cfg(target_arch = "x86")]
     #[test]
     fn the_name_stays_held_between_clients() {
@@ -432,11 +436,11 @@ mod tests {
                 "client {client}; the squatter made the name: {}",
                 squatter.got_in()
             );
+            squatter.wait_for_a_try();
         }
-        let tries = squatter.stop();
-        assert!(
-            tries.is_ok_and(|tries| tries > 0),
-            "the squatter made the name between clients ({tries:?} tries)"
-        );
+        match squatter.stop() {
+            Ok(tries) => assert!(tries > CLIENTS as u64, "{tries} tries"),
+            Err(tries) => panic!("the squatter made the name between clients ({tries} tries)"),
+        }
     }
 }
