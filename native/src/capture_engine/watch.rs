@@ -595,6 +595,16 @@ impl<'a> BatchWatch<'a> {
         sorted.markers
     }
 
+    /// The freeze lines an open game's sources still hold behind lines with
+    /// no echo yet, for the stop to send on
+    /// ([`GameHandoff::take_held_freezes`]).
+    pub(super) fn take_held_freezes(&mut self) -> Vec<crate::obs::Marker> {
+        self.handoff
+            .as_mut()
+            .map(GameHandoff::take_held_freezes)
+            .unwrap_or_default()
+    }
+
     /// Logs how many lines an open game's sources still held, with no echo
     /// yet, when the batch stopped ([`GameHandoff::still_held`]): the stop
     /// drops them.

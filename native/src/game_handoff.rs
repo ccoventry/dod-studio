@@ -176,9 +176,11 @@ impl Sorting {
     ///
     /// A freeze line (`freeze`) is no line of the command order, so it is
     /// never left out or the start of the grace. It goes on at once when the
-    /// source holds nothing; behind held lines it waits in its place, so a
-    /// give-up later lets it go after them, and the echo lets it go ahead of
-    /// itself while it drops the rest.
+    /// source has held no line since the start went; behind such a line it
+    /// waits in its place, so a give-up later lets it go after it, and the
+    /// echo lets it go ahead of itself while it drops the rest. Lines held
+    /// from before the start are no clip lines of this batch's, so it need
+    /// not wait behind them, and they start no grace that would let it go.
     fn read(
         &mut self,
         marker: Marker,
@@ -192,7 +194,7 @@ impl Sorting {
                 sorted.markers.push(marker);
                 false
             }
-            Self::Holding { held, .. } if freeze && held.is_empty() => {
+            Self::Holding { since: None, .. } if freeze => {
                 sorted.markers.push(marker);
                 false
             }
@@ -239,6 +241,18 @@ impl Sorting {
                     .filter(|m| crate::capture_engine::is_game_freeze(&m.label)),
             );
         }
+    }
+
+    /// Takes the freeze lines it holds, in order, and leaves the rest held.
+    fn take_freezes(&mut self) -> Vec<Marker> {
+        let Self::Holding { held, .. } = self else {
+            return Vec::new();
+        };
+        let (freezes, rest) = std::mem::take(held)
+            .into_iter()
+            .partition(|m| crate::capture_engine::is_game_freeze(&m.label));
+        *held = rest;
+        freezes
     }
 
     /// Opens a source still holding, its held lines going on as this batch's.
@@ -405,10 +419,13 @@ impl GameHandoff {
     /// game is frozen past the start would otherwise let the earlier batch's
     /// summary back in). It goes on in the place it arrived among the lines
     /// that go on, where Last Batch's freeze mark (#2406) reads which clip it
-    /// fell in: at once when its source holds nothing; behind held lines it
-    /// waits in its place, so a give-up lets it go after them, and the echo
-    /// lets it go ahead of itself while it drops the rest. That holds the
-    /// warning back by the grace at most, and only while lines are held.
+    /// fell in: at once when its source has held nothing since the start
+    /// went; behind a line held since then it waits in its place, so a
+    /// give-up lets it go after it, and the echo lets it go ahead of itself
+    /// while it drops the rest. That line started the source's grace, so the
+    /// warning waits for the grace at most, and only while it runs. Lines
+    /// held from before the start hold it back not at all: the game says
+    /// nothing of this batch's clips before the start reaches it.
     pub fn sort(&mut self, read: impl IntoIterator<Item = Marker>) -> Sorted {
         let mut sorted = Sorted::default();
         let after_start = self.sent.map(|_| Instant::now());
@@ -454,11 +471,27 @@ impl GameHandoff {
     /// How many lines the sources still hold, which a stop drops: the batch
     /// is over, and inside the grace it recorded no clip whose end could be
     /// in them. A freeze line held behind them is not counted: it is no line
-    /// of an earlier batch's.
+    /// of an earlier batch's, and the stop sends it on
+    /// ([`Self::take_held_freezes`]).
     pub fn still_held(&self) -> usize {
         match &self.ready {
             Ready::Echo { log, pipe, .. } => log.held_count() + pipe.held_count(),
             Ready::Settle => 0,
+        }
+    }
+
+    /// The freeze lines the sources still hold, each source's in order, the
+    /// log's first, for a stop to send on: the game's word on this batch, not
+    /// an earlier batch's lines, so the stop doesn't drop them with what is
+    /// held ahead of them. What [`Self::still_held`] counts stays held.
+    pub fn take_held_freezes(&mut self) -> Vec<Marker> {
+        match &mut self.ready {
+            Ready::Echo { log, pipe, .. } => {
+                let mut freezes = log.take_freezes();
+                freezes.extend(pipe.take_freezes());
+                freezes
+            }
+            Ready::Settle => Vec::new(),
         }
     }
 
@@ -975,14 +1008,16 @@ mod tests {
     }
 
     /// Finding 16 (b): with nothing held a freeze line goes on at once; held
-    /// behind an earlier batch's line it is not counted, and the echo lets it
-    /// go ahead of itself while it leaves the earlier line out.
+    /// behind a line read after the start it is not counted, and the echo
+    /// lets it go ahead of itself while it leaves the held line out.
     #[test]
     fn the_echo_lets_a_held_freeze_line_go_and_drops_the_rest() {
         let (mut handoff, own) = open_game();
         let sorted = handoff.sort([marker(FROZEN, true)]);
         assert_eq!(labels(&sorted), [FROZEN], "with nothing held it goes on");
         assert_eq!(handoff.still_held(), 0);
+        // So that the old summary, read after the start, starts the grace.
+        handoff.sent_for_tests(Duration::ZERO);
         let sorted = handoff.sort([marker(LEFT, true), marker(RESUMED, true)]);
         assert!(sorted.markers.is_empty(), "behind the old summary it waits");
         assert_eq!(handoff.still_held(), 1, "only the old summary");
@@ -994,6 +1029,50 @@ mod tests {
         let sorted = handoff.sort([marker(LEFT, true), marker(FROZEN, true), marker(&own, true)]);
         assert_eq!(labels(&sorted), [FROZEN, own.as_str()], "in one sort too");
         assert_eq!(sorted.left_out, 1);
+    }
+
+    /// Finding 19 of #2402's fifth re-check: the pipe holds a line from
+    /// before the start (the old summary this PR is for), the start goes
+    /// without the echo and the game freezes. Nothing would ever let a
+    /// freeze line held behind that line go: the echo can't come while the
+    /// game is frozen, and a line from before the start starts no grace. So
+    /// the freeze line goes on at once, the old summary stays held through
+    /// the freeze, and the echo after the thaw still leaves it out.
+    #[test]
+    fn a_freeze_line_does_not_wait_behind_a_line_from_before_the_start() {
+        let (mut handoff, own) = open_game();
+        let sorted = handoff.sort([marker(LEFT, true)]);
+        assert!(sorted.markers.is_empty(), "the old summary is held");
+        handoff.sent_for_tests(SETTLE);
+        let sorted = handoff.sort([marker(FROZEN, true)]);
+        assert_eq!(labels(&sorted), [FROZEN], "the warning goes on at once");
+        assert_eq!(handoff.still_held(), 1, "only the old summary");
+        handoff.first_lines_for_tests(2 * ECHO_GRACE);
+        let sorted = handoff.sort([]);
+        assert!(sorted.markers.is_empty() && sorted.never_echoed.is_empty());
+        let sorted = handoff.sort([marker(RESUMED, true), marker(&own, true)]);
+        assert_eq!(labels(&sorted), [RESUMED, own.as_str()]);
+        assert_eq!(sorted.left_out, 1);
+    }
+
+    /// Finding 20 of #2402's fifth re-check: a stop takes the freeze lines
+    /// still held behind this batch's first lines, to send them on, and
+    /// leaves those lines held, to be counted and dropped.
+    #[test]
+    fn a_stop_takes_the_held_freeze_lines_and_leaves_the_rest() {
+        let (mut handoff, _) = open_game();
+        handoff.sent_for_tests(Duration::ZERO);
+        let sorted = handoff.sort([marker("DEMO_START 1 1 3", true)]);
+        assert!(sorted.markers.is_empty());
+        let sorted = handoff.sort([marker(FROZEN, true)]);
+        assert!(sorted.markers.is_empty(), "behind a held line it waits");
+        let freezes = handoff.take_held_freezes();
+        let freezes: Vec<&str> = freezes.iter().map(|m| m.label.as_str()).collect();
+        assert_eq!(freezes, [FROZEN]);
+        assert_eq!(handoff.still_held(), 1, "DEMO_START is still held");
+        assert!(handoff.take_held_freezes().is_empty(), "taken once");
+        let mut launched = GameHandoff::with_early(Vec::new(), Vec::new());
+        assert!(launched.take_held_freezes().is_empty());
     }
 
     /// A launched game holds nothing of an earlier batch.

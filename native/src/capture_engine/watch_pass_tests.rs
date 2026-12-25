@@ -607,6 +607,35 @@ fn the_late_markers_leave_out_an_earlier_batchs_summary() {
     assert!(rig.events.try_recv().is_err());
 }
 
+/// Finding 20 of #2402's fifth re-check: a stop inside a source's grace
+/// drops the lines it holds, but the freeze line held behind them is the
+/// game's word on this batch, so it still reaches the listener.
+#[test]
+fn a_stop_sends_a_freeze_line_held_behind_dropped_lines() {
+    let rig = Rig::new("watch_pass_late_held_freeze");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = waiting_on_echo(&rig, &procs);
+    start_sent(&mut watch, Duration::ZERO);
+    for line in [
+        "[dod-studio] DEMO_START 1 1 3",
+        "[dod-studio] GAME_FROZEN\t20.0",
+    ] {
+        rig.markers.send(piped(line)).unwrap();
+    }
+    let session = super::super::send_this_batchs_late_markers(&rig.tx, &mut watch, &rig.marker_rx);
+    assert!(session.is_none());
+    assert!(matches!(
+        rig.events.try_recv(),
+        Ok(EngineEvent::GameFreeze(
+            crate::capture_engine::GameFreeze::Frozen(_)
+        ))
+    ));
+    assert!(rig.events.try_recv().is_err(), "DEMO_START was dropped");
+    let handoff = watch.handoff.as_ref().unwrap();
+    assert_eq!(handoff.still_held(), 1);
+}
+
 /// The open game's echo lets the start go and is no marker of the batch's: it
 /// leaves the marker clock alone, and the marker after it still counts
 /// (#2121).

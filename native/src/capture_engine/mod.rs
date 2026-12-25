@@ -492,14 +492,18 @@ fn stop_markers(
 /// still holds inside its grace is not sent, only counted in the activity
 /// log: the batch is over, and that soon after the first line the source
 /// brought once the start went it recorded no clip whose end could be in
-/// it. Gives back the OBS session.
+/// it. The freeze lines held among it are the game's word on this batch,
+/// no earlier batch's lines, so they go on last
+/// ([`crate::game_handoff::GameHandoff::take_held_freezes`]). Gives back
+/// the OBS session.
 fn send_this_batchs_late_markers(
     tx: &Sender<EngineEvent>,
     watch: &mut watch::BatchWatch,
     marker_rx: &std::sync::mpsc::Receiver<crate::obs::Marker>,
 ) -> Option<crate::obs::ObsSession> {
     let late = markers::late_markers(marker_rx, markers::LATE_MARKERS);
-    let late = watch.leave_out_earlier(late);
+    let mut late = watch.leave_out_earlier(late);
+    late.extend(watch.take_held_freezes());
     watch.log_held_lines_dropped();
     let mut session = watch.obs_session.take();
     send_late_markers(tx, session.as_mut(), &late);
