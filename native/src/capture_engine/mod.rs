@@ -471,16 +471,7 @@ fn stop_markers(
     feed: &MarkerFeed,
     drop_poller: Option<crate::obs::DropPoller>,
 ) {
-    let mut late = markers::late_markers(&feed.marker_rx, markers::LATE_MARKERS);
-    let read = late.len();
-    late.retain(|marker| watch.read_marker(marker) == crate::game_handoff::Whose::ThisBatch);
-    if late.len() < read {
-        crate::log_markdown(&crate::messages::earlier_batch_lines_left_out(
-            read - late.len(),
-        ));
-    }
-    let mut session = watch.obs_session.take();
-    send_late_markers(tx, session.as_mut(), &late);
+    let session = send_this_batchs_late_markers(tx, watch, &feed.marker_rx);
     if watch.game_closed {
         let _ = tx.send(EngineEvent::GameClosed);
     }
@@ -488,6 +479,23 @@ fn stop_markers(
         obs_capture::finish(session, &feed.marker_rx, &feed.tail_cancel, drop_poller, tx);
     }
     feed.tail_cancel.store(true, Ordering::Relaxed);
+}
+
+/// Reads the late markers and sends this batch's ([`send_late_markers`]),
+/// leaving out what an open game's earlier batch left (#725). What a source
+/// still holds inside its grace is not sent: the batch is over, and that
+/// soon after its start it recorded no clip whose end could be in it. Gives
+/// back the OBS session.
+fn send_this_batchs_late_markers(
+    tx: &Sender<EngineEvent>,
+    watch: &mut watch::BatchWatch,
+    marker_rx: &std::sync::mpsc::Receiver<crate::obs::Marker>,
+) -> Option<crate::obs::ObsSession> {
+    let late = markers::late_markers(marker_rx, markers::LATE_MARKERS);
+    let late = watch.leave_out_earlier(late);
+    let mut session = watch.obs_session.take();
+    send_late_markers(tx, session.as_mut(), &late);
+    session
 }
 
 /// Sends each late marker's event, in order. In OBS mode the session is fed

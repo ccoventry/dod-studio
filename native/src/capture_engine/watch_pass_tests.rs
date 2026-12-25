@@ -299,6 +299,118 @@ fn an_earlier_batchs_clip_summary_is_not_this_batchs() {
     assert!(rig.events.try_recv().is_err());
 }
 
+/// The start of `watch`'s batch went `ago`.
+fn start_sent(watch: &mut BatchWatch, ago: Duration) {
+    watch
+        .handoff
+        .as_mut()
+        .expect("a batch in an open game")
+        .sent_for_tests(ago);
+}
+
+/// #2402's review, finding 1 (a): an open game that never echoes still gets
+/// its batch after the settle (#2121), and the batch runs: once the grace
+/// after its start is over, what the game sent goes on, held lines first,
+/// without a new marker to bring them, and BATCH_COMPLETE ends the batch.
+#[test]
+fn an_open_game_that_never_echoes_still_runs_its_batch() {
+    let rig = Rig::new("watch_pass_never_echoed");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = waiting_on_echo(&rig, &procs);
+    watch.start_time = Instant::now() - Duration::from_secs(20);
+    start_sent(&mut watch, Duration::ZERO);
+    rig.markers
+        .send(piped("[dod-studio] DEMO_START 1 1 3"))
+        .unwrap();
+    assert!(watch.pass().is_continue());
+    assert!(rig.events.try_recv().is_err(), "held inside the grace");
+
+    start_sent(&mut watch, crate::game_handoff::ECHO_GRACE);
+    assert!(watch.pass().is_continue());
+    assert!(matches!(
+        rig.events.try_recv(),
+        Ok(EngineEvent::DemoLoading(1, 1, 3))
+    ));
+    assert!(watch.clock.last_marker_at.is_some());
+    rig.markers
+        .send(piped("[dod-studio] BATCH_COMPLETE"))
+        .unwrap();
+    assert!(watch.pass().is_break());
+    assert_eq!(watch.failure_reason, None);
+}
+
+/// Finding 1 (b): the log brings the echo and the pipe never does (a
+/// review's reader took the pipe's copy): the pipe's markers reach the
+/// listener once the grace after the start is over.
+#[test]
+fn a_pipe_that_lost_the_echo_is_heard_after_the_grace() {
+    let rig = Rig::new("watch_pass_pipe_lost_echo");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = waiting_on_echo(&rig, &procs);
+    let own = watch
+        .handoff
+        .as_ref()
+        .map(GameHandoff::echo_line_for_tests)
+        .unwrap();
+    rig.markers.send(echoed(&own)).unwrap();
+    assert!(watch.pass().is_continue());
+    assert!(!still_waits(&watch));
+    start_sent(&mut watch, Duration::ZERO);
+    rig.markers
+        .send(piped("[dod-studio] DEMO_START 1 1 3"))
+        .unwrap();
+    assert!(watch.pass().is_continue());
+    assert!(rig.events.try_recv().is_err(), "held inside the grace");
+
+    start_sent(&mut watch, crate::game_handoff::ECHO_GRACE);
+    rig.markers
+        .send(piped("[dod-studio] NEXT_CLIP 1 1 1 3"))
+        .unwrap();
+    assert!(watch.pass().is_continue());
+    assert!(matches!(
+        rig.events.try_recv(),
+        Ok(EngineEvent::DemoLoading(1, 1, 3))
+    ));
+    assert!(matches!(
+        rig.events.try_recv(),
+        Ok(EngineEvent::FastForwardToClip(1, 1, 1, 3))
+    ));
+    assert!(rig.events.try_recv().is_err());
+}
+
+/// Finding 3: a Cancel while the handoff waits on its echo reads the late
+/// markers through the same sort, so an earlier batch's summary in them is
+/// left out and the clip this batch finished still reaches the listener.
+#[test]
+fn the_late_markers_leave_out_an_earlier_batchs_summary() {
+    let rig = Rig::new("watch_pass_late_earlier");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = waiting_on_echo(&rig, &procs);
+    let own = watch
+        .handoff
+        .as_ref()
+        .map(GameHandoff::echo_line_for_tests)
+        .unwrap();
+    for line in [
+        "[dod-studio] CLIP_SUMMARY\tclip=2\tdemo=1/1\tdemo_clip=2/3\tstart=60.000\t\
+         frames=510\tmarkers=AUDIO_SYNC,START_RECORD",
+        own.as_str(),
+        "[dod-studio] STOP_RECORD - Tick 900",
+    ] {
+        rig.markers.send(piped(line)).unwrap();
+    }
+    let session = super::super::send_this_batchs_late_markers(&rig.tx, &mut watch, &rig.marker_rx);
+    assert!(session.is_none());
+    assert!(matches!(
+        rig.events.try_recv(),
+        Ok(EngineEvent::ClipRecorded(Some(900)))
+    ));
+    assert!(rig.events.try_recv().is_err());
+}
+
 /// The open game's echo lets the start go and is no marker of the batch's: it
 /// leaves the marker clock alone, and the marker after it still counts
 /// (#2121).

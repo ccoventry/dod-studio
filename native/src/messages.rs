@@ -806,6 +806,28 @@ pub fn earlier_batch_lines_left_out(count: usize) -> String {
     )
 }
 
+/// #725: a marker source of the open game (`true` for the events pipe, with
+/// how many lines it held) never brought this batch's early-lines echo within
+/// `grace` of the start, so its lines go on as this batch's unsorted.
+pub fn open_game_echo_never_came(sources: &[(bool, usize)], grace: impl Display) -> String {
+    let names: Vec<&str> = sources
+        .iter()
+        .map(|&(pipe, _)| {
+            if pipe {
+                "the events pipe"
+            } else {
+                "the console log"
+            }
+        })
+        .collect();
+    let held: usize = sources.iter().map(|&(_, held)| held).sum();
+    let lines = if held == 1 { "line" } else { "lines" };
+    format!(
+        "[HLAE] The open game's early-lines echo never came on {} within {grace} of the batch's start, so what comes from there is taken as this batch's ({held} {lines} held till now)",
+        names.join(" or ")
+    )
+}
+
 /// #2121: the open game never said it ran the early lines, so the batch
 /// started once the wait for it ran out.
 pub fn open_game_never_echoed(waited: impl Display) -> String {

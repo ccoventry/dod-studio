@@ -14,6 +14,7 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::obs::Marker;
 use crate::sys::game_remote::{Sent, send_console_commands};
 
 /// Where a batch's start in the game stands, for Studio's close prompt
@@ -85,6 +86,24 @@ const PIPE_WAIT: Duration = Duration::from_secs(120);
 /// and this long at most when the echo never comes.
 const SETTLE: Duration = Duration::from_secs(5);
 
+/// How long after the start went an open game's marker source may still
+/// bring this handoff's echo before what it brings is taken as this batch's
+/// unsorted ([`GameHandoff::sort`]). The 5 s of [`SETTLE`], the most the start
+/// itself waits for an echo: an open game runs the early lines within a few
+/// frames (#2121), and the start went after the echo or after 5 s without
+/// it, so a source still without the echo 5 s later has lost it, not just
+/// been slow. The pipe connecting after the log brought the echo (its reader
+/// retries every 250 ms, and a review's reader lets go at once on the stop)
+/// fits many times over. Waiting only holds back the batch's first markers,
+/// far inside the 240 s a demo has to start; a shorter wait would let an
+/// earlier batch's summary in again behind a slow echo.
+pub(crate) const ECHO_GRACE: Duration = SETTLE;
+
+/// [`ECHO_GRACE`] as the activity log writes it.
+pub fn echo_grace_text() -> String {
+    format!("{} s", ECHO_GRACE.as_secs())
+}
+
 /// The label a game that is already open echoes once it has run the early
 /// lines (#2121), followed by the handoff's own token.
 const RAN_EARLY_LINES: &str = "RAN_EARLY_LINES";
@@ -103,7 +122,7 @@ fn echoed_token(label: &str) -> Option<&str> {
 }
 
 /// What the start lines wait for once the pipe has taken the early ones.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 enum Ready {
     /// A game just launched: [`SETTLE`], for its start-up and configs.
     Settle,
@@ -116,12 +135,76 @@ enum Ready {
     Echo {
         token: String,
         seen: Option<Instant>,
-        /// Which marker sources have brought the echo yet: the console log
-        /// and the events pipe, each read in the game's own order
-        /// ([`GameHandoff::read_marker`]).
-        on_log: bool,
-        on_pipe: bool,
+        /// Where each marker source stands, the console log and the events
+        /// pipe, each read in the game's own order ([`GameHandoff::sort`]).
+        log: Sorting,
+        pipe: Sorting,
     },
+}
+
+/// Where one marker source of an open game stands (#725).
+#[derive(Debug)]
+enum Sorting {
+    /// It hasn't brought this handoff's echo: what it brings may be an
+    /// earlier batch's, so it is held until the echo says, or the grace runs
+    /// out ([`ECHO_GRACE`]).
+    Holding(Vec<Marker>),
+    /// It brought the echo, or never did in time: what it brings is this
+    /// batch's.
+    Open,
+}
+
+impl Sorting {
+    /// Reads one marker into `sorted`, or holds it. True when it is the echo
+    /// that opens this source.
+    fn read(&mut self, marker: Marker, own_echo: bool, sorted: &mut Sorted) -> bool {
+        match self {
+            Self::Open => {
+                sorted.markers.push(marker);
+                false
+            }
+            Self::Holding(held) if own_echo => {
+                sorted.left_out += held.len();
+                *self = Self::Open;
+                sorted.markers.push(marker);
+                true
+            }
+            Self::Holding(held) => {
+                held.push(marker);
+                false
+            }
+        }
+    }
+
+    /// Opens a source still holding, dropping what it held, which came before
+    /// the echo: how many it dropped.
+    fn drop_held(&mut self) -> usize {
+        match std::mem::replace(self, Self::Open) {
+            Self::Holding(held) => held.len(),
+            Self::Open => 0,
+        }
+    }
+
+    /// Opens a source still holding, its held lines going on as this batch's.
+    fn give_up(&mut self) -> Option<Vec<Marker>> {
+        match std::mem::replace(self, Self::Open) {
+            Self::Holding(held) => Some(held),
+            Self::Open => None,
+        }
+    }
+}
+
+/// What [`GameHandoff::sort`] made of the markers read since its last look.
+#[derive(Debug, Default)]
+pub struct Sorted {
+    /// This batch's, in each source's order.
+    pub markers: Vec<Marker>,
+    /// How many came before their source's echo: an earlier batch's.
+    pub left_out: usize,
+    /// The sources that never brought the echo within [`ECHO_GRACE`] of the
+    /// start (true for the events pipe), with how many lines each had held,
+    /// which went on as this batch's.
+    pub never_echoed: Vec<(bool, usize)>,
 }
 
 /// One look's outcome.
@@ -134,14 +217,6 @@ pub enum Handoff {
     Failed(String),
 }
 
-/// Whose a marker is, by [`GameHandoff::read_marker`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Whose {
-    ThisBatch,
-    /// Left in the open game by an earlier batch (#725).
-    EarlierBatch,
-}
-
 pub struct GameHandoff {
     pub lines: Vec<String>,
     /// Sent the moment the pipe answers, before [`SETTLE`]: what should not
@@ -150,7 +225,8 @@ pub struct GameHandoff {
     ready: Ready,
     started: Instant,
     answered: Option<(u32, Instant)>,
-    sent: bool,
+    /// When the start lines went.
+    sent: Option<Instant>,
 }
 
 impl GameHandoff {
@@ -166,7 +242,7 @@ impl GameHandoff {
             ready: Ready::Settle,
             started: Instant::now(),
             answered: None,
-            sent: false,
+            sent: None,
         }
     }
 
@@ -180,8 +256,8 @@ impl GameHandoff {
             ready: Ready::Echo {
                 token,
                 seen: None,
-                on_log: false,
-                on_pipe: false,
+                log: Sorting::Holding(Vec::new()),
+                pipe: Sorting::Holding(Vec::new()),
             },
             ..Self::with_early(early, lines)
         }
@@ -206,11 +282,12 @@ impl GameHandoff {
         self.answered.map(|(_, at)| at.elapsed())
     }
 
-    /// Reads one marker in its source's order and says whose it is: an
-    /// earlier batch's, left in the open game (#725), when its source has
-    /// not yet brought this handoff's own echo; this batch's from the echo
-    /// on, which it notes for that source. A launched game's markers are all
-    /// its batch's: neither source holds anything older.
+    /// Sorts the markers read since the last look, each source in its own
+    /// order, and gives this batch's. In a game that is already open (#725)
+    /// a source's lines before this handoff's own echo are an earlier
+    /// batch's: they are held until that source brings the echo, which drops
+    /// them and opens the source. A launched game's markers are all its
+    /// batch's: neither source holds anything older.
     ///
     /// The game runs pipe lines in order and each source brings its lines
     /// in the game's order, so everything this batch's start makes the game
@@ -220,32 +297,49 @@ impl GameHandoff {
     /// the hook keeps that line for the next reader: taken as the next
     /// batch's, it fails that batch's whole take of the same clip number.
     /// Each source counts on its own: the log can bring the echo before the
-    /// pipe connects and replays its backlog, older lines first.
-    pub fn read_marker(&mut self, label: &str, via_pipe: bool) -> Whose {
+    /// pipe connects and replays its backlog, older lines first. The pipe's
+    /// echo opens the log too: the log stops once the pipe has the stream
+    /// ([`crate::obs::MarkerGate`]), so what it holds then came before the
+    /// echo, which it hadn't brought.
+    ///
+    /// A source can lose the echo (a review's reader takes it when the batch
+    /// stops that review, or the hook's queue is full), and a game may never
+    /// echo at all. So once [`ECHO_GRACE`] has passed since the start went, a
+    /// source still holding gives up: its held lines go on, in order, as this
+    /// batch's, as they did before the sort, and so does all it brings after.
+    pub fn sort(&mut self, read: impl IntoIterator<Item = Marker>) -> Sorted {
+        let mut sorted = Sorted::default();
+        let grace_over = self.sent.is_some_and(|at| at.elapsed() >= ECHO_GRACE);
         let Ready::Echo {
-            token,
-            on_log,
-            on_pipe,
-            ..
+            token, log, pipe, ..
         } = &mut self.ready
         else {
-            return Whose::ThisBatch;
+            sorted.markers.extend(read);
+            return sorted;
         };
-        let came = if via_pipe { on_pipe } else { on_log };
-        if echoed_token(label) == Some(token.as_str()) {
-            *came = true;
+        if grace_over {
+            for (via_pipe, source) in [(false, &mut *log), (true, &mut *pipe)] {
+                if let Some(held) = source.give_up() {
+                    sorted.never_echoed.push((via_pipe, held.len()));
+                    sorted.markers.extend(held);
+                }
+            }
         }
-        if *came {
-            Whose::ThisBatch
-        } else {
-            Whose::EarlierBatch
+        for marker in read {
+            let own_echo = echoed_token(&marker.label) == Some(token.as_str());
+            if !marker.via_pipe {
+                log.read(marker, own_echo, &mut sorted);
+            } else if pipe.read(marker, own_echo, &mut sorted) {
+                sorted.left_out += log.drop_held();
+            }
         }
+        sorted
     }
 
     /// Whether the start waits on the game's echo, which the caller looks
     /// for more often than its usual pass.
     pub fn waits_on_echo(&self) -> bool {
-        !self.sent && matches!(self.ready, Ready::Echo { seen: None, .. })
+        self.sent.is_none() && matches!(self.ready, Ready::Echo { seen: None, .. })
     }
 
     /// How long ago the early lines went to an open game that hasn't echoed
@@ -264,6 +358,12 @@ impl GameHandoff {
         self.early.last().cloned().unwrap_or_default()
     }
 
+    /// As if the start had gone `ago`, for a test with no game to send it to.
+    #[cfg(test)]
+    pub(crate) fn sent_for_tests(&mut self, ago: Duration) {
+        self.sent = Some(Instant::now() - ago);
+    }
+
     /// Whether the start lines may go, the early ones having gone at `at`.
     fn ready_since(&self, at: Instant) -> bool {
         match &self.ready {
@@ -274,7 +374,7 @@ impl GameHandoff {
 
     /// One look, from the capture loop; never blocks longer than one pipe write.
     pub fn poll(&mut self, game_pids: &[u32]) -> Handoff {
-        if self.sent {
+        if self.sent.is_some() {
             return Handoff::Sent;
         }
         if let Some((pid, at)) = self.answered {
@@ -283,7 +383,7 @@ impl GameHandoff {
             }
             return match send_console_commands(pid, &self.lines) {
                 Ok(Sent::Delivered) => {
-                    self.sent = true;
+                    self.sent = Some(Instant::now());
                     Handoff::JustSent(pid)
                 }
                 Ok(Sent::NotListening) => Handoff::Failed(format!(
@@ -468,48 +568,128 @@ mod tests {
         }
     }
 
+    /// The marker a source brings for `label`.
+    fn marker(label: &str, via_pipe: bool) -> Marker {
+        Marker {
+            via_pipe,
+            ..crate::obs::log_tail::parse_marker(&format!("[dod-studio] {label}"))
+                .expect("a tagged line")
+        }
+    }
+
+    /// The labels of what a sort gave as this batch's.
+    fn labels(sorted: &Sorted) -> Vec<&str> {
+        sorted.markers.iter().map(|m| m.label.as_str()).collect()
+    }
+
+    /// An open game's handoff, with its own echo's label.
+    fn open_game() -> (GameHandoff, String) {
+        let handoff = GameHandoff::after_echo(Vec::new(), vec!["b".into()]);
+        let own = handoff.echo_line_for_tests();
+        let own = own.strip_prefix("echo [dod-studio] ").unwrap().to_string();
+        (handoff, own)
+    }
+
+    const LEFT: &str = "CLIP_SUMMARY\tclip=2\tdemo=1/1\tdemo_clip=2/3\tframes=510\t\
+                        markers=AUDIO_SYNC,START_RECORD";
+    const WHOLE: &str = "CLIP_SUMMARY\tclip=2\tdemo=1/1\tdemo_clip=2/3\tframes=1846\t\
+                         markers=AUDIO_SYNC,START_RECORD,STOP_RECORD";
+
     /// What an open game says before this handoff's echo is an earlier
     /// batch's, on each source until that source brings the echo; the echo
     /// itself and what follows it are this batch's (#725).
     #[test]
     fn an_open_games_lines_before_the_echo_are_an_earlier_batchs() {
-        let mut handoff = GameHandoff::after_echo(Vec::new(), vec!["b".into()]);
-        let own = handoff.echo_line_for_tests();
-        let own = own.strip_prefix("echo [dod-studio] ").unwrap().to_string();
-        let left = "CLIP_SUMMARY\tclip=2\tdemo=1/1\tdemo_clip=2/3\tframes=510\t\
-                    markers=AUDIO_SYNC,START_RECORD";
-        for via_pipe in [true, false] {
-            assert_eq!(handoff.read_marker(left, via_pipe), Whose::EarlierBatch);
-            assert_eq!(
-                handoff.read_marker(&format!("{RAN_EARLY_LINES} 1-0"), via_pipe),
-                Whose::EarlierBatch
-            );
-        }
-        // The log brings the echo first; the pipe's backlog is still old.
-        assert_eq!(handoff.read_marker(&own, false), Whose::ThisBatch);
-        assert_eq!(
-            handoff.read_marker("DEMO_START 1 1 3", false),
-            Whose::ThisBatch
-        );
-        assert_eq!(handoff.read_marker(left, true), Whose::EarlierBatch);
-        assert_eq!(handoff.read_marker(&own, true), Whose::ThisBatch);
-        let whole = "CLIP_SUMMARY\tclip=2\tdemo=1/1\tdemo_clip=2/3\tframes=1846\t\
-                     markers=AUDIO_SYNC,START_RECORD,STOP_RECORD";
-        for via_pipe in [true, false] {
-            assert_eq!(handoff.read_marker(whole, via_pipe), Whose::ThisBatch);
-        }
+        let (mut handoff, own) = open_game();
+        let other = format!("{RAN_EARLY_LINES} 1-0");
+        let sorted = handoff.sort([
+            marker(LEFT, true),
+            marker(&other, true),
+            marker(&other, false),
+            // The log brings the echo first; the pipe's backlog is still old.
+            marker(&own, false),
+            marker("DEMO_START 1 1 3", false),
+        ]);
+        assert_eq!(labels(&sorted), [own.as_str(), "DEMO_START 1 1 3"]);
+        assert_eq!(sorted.left_out, 1, "the log's other echo");
+        let sorted = handoff.sort([marker(&own, true), marker(WHOLE, true)]);
+        assert_eq!(labels(&sorted), [own.as_str(), WHOLE]);
+        assert_eq!(sorted.left_out, 2, "the pipe's old summary and echo");
+        assert!(sorted.never_echoed.is_empty());
+    }
+
+    /// The pipe's echo drops what the log held too: the log stops once the
+    /// pipe has the stream, so it held only lines from before the echo.
+    #[test]
+    fn the_pipes_echo_drops_what_the_log_held() {
+        let (mut handoff, own) = open_game();
+        let sorted = handoff.sort([
+            marker("STOP_RECORD - Tick 900", false),
+            marker(LEFT, true),
+            marker(&own, true),
+            marker("DEMO_START 1 1 3", true),
+        ]);
+        assert_eq!(labels(&sorted), [own.as_str(), "DEMO_START 1 1 3"]);
+        assert_eq!(sorted.left_out, 2);
+        handoff.sent = Some(Instant::now() - ECHO_GRACE);
+        let sorted = handoff.sort([]);
+        assert!(sorted.markers.is_empty() && sorted.never_echoed.is_empty());
+    }
+
+    /// Finding 1 (a) of #2402's review: a game that never echoes still gets
+    /// its batch after the settle, and once the grace after the start is
+    /// over its lines go on as the batch's, held ones first, in order.
+    #[test]
+    fn a_game_that_never_echoes_gets_its_lines_after_the_grace() {
+        let (mut handoff, _) = open_game();
+        handoff.sent = Some(Instant::now());
+        let sorted = handoff.sort([marker("DEMO_START 1 1 3", true)]);
+        assert!(sorted.markers.is_empty(), "inside the grace it holds");
+        handoff.sent = Some(Instant::now() - ECHO_GRACE);
+        let sorted = handoff.sort([marker("BATCH_COMPLETE", true)]);
+        assert_eq!(labels(&sorted), ["DEMO_START 1 1 3", "BATCH_COMPLETE"]);
+        assert_eq!(sorted.left_out, 0);
+        assert_eq!(sorted.never_echoed, [(false, 0), (true, 1)]);
+        let sorted = handoff.sort([marker("NEXT_CLIP 1 1 1 3", false)]);
+        assert_eq!(labels(&sorted), ["NEXT_CLIP 1 1 1 3"]);
+        assert!(sorted.never_echoed.is_empty(), "said once");
+    }
+
+    /// Finding 1 (b): the log brings the echo and the pipe never does (a
+    /// review's reader took it): the pipe's lines go on after the grace.
+    #[test]
+    fn a_pipe_that_never_brings_the_echo_goes_on_after_the_grace() {
+        let (mut handoff, own) = open_game();
+        let sorted = handoff.sort([marker(&own, false)]);
+        assert_eq!(labels(&sorted), [own.as_str()]);
+        handoff.sent = Some(Instant::now());
+        let sorted = handoff.sort([marker("DEMO_START 1 1 3", true)]);
+        assert!(sorted.markers.is_empty());
+        handoff.sent = Some(Instant::now() - ECHO_GRACE);
+        let sorted = handoff.sort([marker("NEXT_CLIP 1 1 1 3", true)]);
+        assert_eq!(labels(&sorted), ["DEMO_START 1 1 3", "NEXT_CLIP 1 1 1 3"]);
+        assert_eq!(sorted.never_echoed, [(true, 1)]);
+    }
+
+    /// Finding 1 (d): an echo that comes after the start went, inside the
+    /// grace, still drops what its source brought before it.
+    #[test]
+    fn a_late_echo_inside_the_grace_still_drops_what_came_before() {
+        let (mut handoff, own) = open_game();
+        handoff.sent = Some(Instant::now() - ECHO_GRACE + Duration::from_secs(1));
+        let sorted = handoff.sort([marker(LEFT, true), marker(&own, true), marker(WHOLE, true)]);
+        assert_eq!(labels(&sorted), [own.as_str(), WHOLE]);
+        assert_eq!(sorted.left_out, 1);
+        assert!(sorted.never_echoed.is_empty());
     }
 
     /// A launched game holds nothing of an earlier batch.
     #[test]
     fn a_launched_games_lines_are_all_its_batchs() {
         let mut handoff = GameHandoff::with_early(Vec::new(), vec!["b".into()]);
-        for via_pipe in [true, false] {
-            assert_eq!(
-                handoff.read_marker("CLIP_SUMMARY\tclip=1", via_pipe),
-                Whose::ThisBatch
-            );
-        }
+        let sorted = handoff.sort([marker(LEFT, true), marker("DEMO_START 1 1 3", false)]);
+        assert_eq!(labels(&sorted), [LEFT, "DEMO_START 1 1 3"]);
+        assert_eq!(sorted.left_out, 0);
     }
 
     #[test]

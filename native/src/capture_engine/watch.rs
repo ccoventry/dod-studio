@@ -525,12 +525,10 @@ impl<'a> BatchWatch<'a> {
     /// too coarse to act on them — hence the shorter sleep chosen
     /// for OBS mode (`poll_interval`).
     fn drain_markers(&mut self) {
-        let mut left = 0usize;
-        for marker in self.io.marker_rx.try_iter() {
-            if self.read_marker(&marker) == crate::game_handoff::Whose::EarlierBatch {
-                left += 1;
-                continue;
-            }
+        // Every pass, with or without new markers: an open game's source
+        // that never brought the echo is let go by time (#725).
+        let read: Vec<_> = self.io.marker_rx.try_iter().collect();
+        for marker in self.leave_out_earlier(read) {
             // The open game's word that it ran the early lines (#2121) is
             // the handoff's, not the batch's. One a cancelled batch left
             // unread is nobody's: counted as this batch's first marker, it
@@ -557,24 +555,32 @@ impl<'a> BatchWatch<'a> {
                 let _ = self.io.tx.send(event);
             }
         }
-        if left > 0 {
-            log_markdown(&messages::earlier_batch_lines_left_out(left));
-        }
     }
 
-    /// Whose `marker` is: one an earlier batch left in the game that is
-    /// already open (#725) came before its source brought this batch's
-    /// early-lines echo, and this batch leaves it out
-    /// ([`GameHandoff::read_marker`]).
-    pub(super) fn read_marker(
+    /// This batch's markers of those `read`, in order: in the game that is
+    /// already open (#725) what came before a source's own copy of this
+    /// batch's early-lines echo is an earlier batch's and is left out, and
+    /// what a source brings before its echo is held till then
+    /// ([`GameHandoff::sort`]). The activity log says how many were left out,
+    /// and which source never brought the echo in time.
+    pub(super) fn leave_out_earlier(
         &mut self,
-        marker: &crate::obs::Marker,
-    ) -> crate::game_handoff::Whose {
-        self.handoff
-            .as_mut()
-            .map_or(crate::game_handoff::Whose::ThisBatch, |handoff| {
-                handoff.read_marker(&marker.label, marker.via_pipe)
-            })
+        read: Vec<crate::obs::Marker>,
+    ) -> Vec<crate::obs::Marker> {
+        let Some(handoff) = self.handoff.as_mut() else {
+            return read;
+        };
+        let sorted = handoff.sort(read);
+        if sorted.left_out > 0 {
+            log_markdown(&messages::earlier_batch_lines_left_out(sorted.left_out));
+        }
+        if !sorted.never_echoed.is_empty() {
+            log_markdown(&messages::open_game_echo_never_came(
+                &sorted.never_echoed,
+                crate::game_handoff::echo_grace_text(),
+            ));
+        }
+        sorted.markers
     }
 
     /// OBS's start for the clip the game waits on has run (#1109): let it
