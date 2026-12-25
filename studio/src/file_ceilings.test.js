@@ -28,7 +28,7 @@ const CEILINGS = {
   'detail_pane.js': 809, // +12: Launch Preview offers Repair first for a demo cut off before its end and previews the repaired copy, its import and the check, its logic in cut_off_demos.js (#1983); +3: the Try column's import, heading and cell, Watch in Game and Test Capture (#2113), the cell and its wiring in watch_in_game_cell.js; +25: a demo group's parts listed as one (#1646 part 2); +3: the damaged-demo warning's import and call (#1668), its logic in detail_damage_warning_logic.js; +16: a typed note redraws its row's same-highlight parts and the header box (#1590), the redraw itself in same_highlight_rows.js
   // Every frontend call into the backend goes through it, one thin wrapper per
   // command (#2172: its size, 2313, plus 3%).
-  'ipc_bridge.js': 2428, // +46: the seven calls behind Send to DoD Studio, less the progress listening saveProblemReport now shares with them (#2147)
+  'ipc_bridge.js': 2432, // +50: the seven calls behind Send to DoD Studio, less the progress listening saveProblemReport now shares with them (#2147)
   // Over the 600-line prompt when it came in (#2172), at their size plus 3%.
   'strings/capture_config.js': 1014,
   // Over the prompt once #1866's Find Moved Videos list (its toasts, labels and
