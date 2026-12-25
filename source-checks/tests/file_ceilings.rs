@@ -63,8 +63,11 @@ const CEILINGS: &[(&str, usize)] = &[
     // marking is in clip_verdicts.rs. Raised to 2320 by #2067: a patched batch
     // drops the kill times it can't place from its jobs and its manifest, and
     // each captured OBS take keeps its own (the rules are in planned_kills.rs
-    // and kill_list.rs).
-    ("studio/src-tauri/src/capture_manager.rs", 2320),
+    // and kill_list.rs). Raised to 2338 by #2388: the listener's
+    // arm for the hook's freeze warning and `freeze_payload`, the event's
+    // shape, with its test (the parsing is native's markers/game_freeze.rs,
+    // the warning freeze_warning.js).
+    ("studio/src-tauri/src/capture_manager.rs", 2338),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
@@ -104,7 +107,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // review_keys.rs lowered from 1096 to 928 by #1601, which moved its
     // 32-bit draw to review_keys_draw.rs.
     ("goldsrc-hooks/src/review_keys.rs", 928),
-    ("goldsrc-hooks/src/batch.rs", 1099),
+    // Raised to 1100 by #2265: the notes on the held pause and the lead-in
+    // wait say the events pipe can also be missing because another program
+    // took its name.
+    ("goldsrc-hooks/src/batch.rs", 1100),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
