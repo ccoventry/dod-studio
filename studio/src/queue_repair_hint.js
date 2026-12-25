@@ -36,7 +36,9 @@ const R = STRINGS.REPAIR;
  * for this demo started or was joined), so the text around it can stop saying
  * "Repair" when there is nothing to press, and 'cut_off' in place of
  * 'offered' for a file cut off before its end, which plays up to the cut
- * while the console's playdemo refuses it until it is repaired (#1983).
+ * while the console's playdemo refuses it until it is repaired (#1983);
+ * 'missing_end' for one a fuller copy existed of, which a new copy can bring
+ * back and a repair can't.
  *
  * One job runs per demo path (`jobs` below): every hint built for that path,
  * the row's and Highlight Details', shows its bar, and a redraw during the job
@@ -68,9 +70,10 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
     // A file cut off before its end has lost its directory: it plays up to
     // the cut, but the console's playdemo refuses it until repaired (#1983).
     const cutOff = offered && repairable.lastCutOff?.(demo.path) === true;
-    repairBtn.title = cutOff ? R.queueButtonTitleCutOff(clock) : R.queueButtonTitle(clock);
+    const missingEnd = cutOff && repairable.lastMissingEnd?.(demo.path) === true;
+    repairBtn.title = cutOff ? R.queueButtonTitleCutOff(clock, missingEnd) : R.queueButtonTitle(clock);
     hint.hidden = done || !offered;
-    onOffer(done ? 'split' : cutOff ? 'cut_off' : offered ? 'offered' : 'cannot');
+    onOffer(done ? 'split' : missingEnd ? 'missing_end' : cutOff ? 'cut_off' : offered ? 'offered' : 'cannot');
   };
   // A job's end can change the answer (a repair that found nothing to cut out).
   hint.refresh = () => { canRepair = repairable.last(demo.path); show(); };

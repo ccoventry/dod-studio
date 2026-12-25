@@ -85,6 +85,15 @@ test('a demo cut off before its end says it plays up to the cut, offers Repair w
   await expect.poll(() => page.evaluate(() => window.__repaired)).toEqual(['cut.dem']);
 });
 
+test('an interrupted copy says its end is missing and a new copy can bring it back', async ({ page }) => {
+  await show(page, 'shortcut');
+  await expect(warning(page)).toContainText('cut off at 6:50. It plays up to there.');
+  await expect(warning(page)).toContainText("The file is missing the end of the recording, so highlights after that may be missing. If you can still copy or download the full demo again, that brings them back. Repair can't.");
+  await expect(repairBtn(page)).toHaveAttribute('title', /The end of the recording is missing: copy or download the demo again if you can\. If Repair can fix it/);
+  await show(page, 'cut');
+  await expect(warning(page)).not.toContainText('missing');
+});
+
 test('a gap in a file that was also cut off later is a gap: Repair to see them, and no cut-off words (#1983)', async ({ page }) => {
   await show(page, 'gapcut');
   await expect(warning(page)).toContainText("Damaged at 3:00: highlights after this aren't listed. Repair to see them.");

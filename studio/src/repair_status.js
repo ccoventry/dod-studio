@@ -80,11 +80,12 @@ export function repairMaps(own, scanned) {
  *   ask(path) resolves native's `{ repairable, maps }`; now() the clock in
  *   ms (tests); log(line) where a damaged demo found unrepairable, or with
  *   maps past its damage, is said, once per path each.
- * @returns {{ last(path), check(path), remember(path, answer), lastMaps(path), checkMaps(path, own), lastCutOff(path) }}
+ * @returns {{ last(path), check(path), remember(path, answer), lastMaps(path), checkMaps(path, own), lastCutOff(path), lastMissingEnd(path) }}
  *   `last`/`check`/`remember` as cached_check.js's, the answer a boolean
  *   (null while unknown); `lastMaps`/`checkMaps` the scan's map list (null
  *   while unknown) from the same call; `lastCutOff` whether the same call
- *   found the file cut off before its end (#1983). `checkMaps` logs, once per path, when
+ *   found the file cut off before its end (#1983), `lastMissingEnd` whether a
+ *   fuller copy of it existed. `checkMaps` logs, once per path, when
  *   the list turns `own`'s one map into several, since that adds Repair &
  *   Split.
  */
@@ -106,6 +107,7 @@ export function createRepairableCheck({ ask, now, log = () => {} }) {
         repairable: answer.repairable,
         maps: Array.isArray(answer.maps) ? answer.maps : [],
         cutOff: answer.cut_at_hole === true,
+        missingEnd: answer.missing_end === true,
       };
     },
   });
@@ -119,11 +121,15 @@ export function createRepairableCheck({ ask, now, log = () => {} }) {
       repairable,
       maps: inner.last(path)?.maps ?? [],
       cutOff: repairable !== false && inner.last(path)?.cutOff === true,
+      missingEnd: repairable !== false && inner.last(path)?.missingEnd === true,
     }),
     lastMaps: (path) => inner.last(path)?.maps ?? null,
     // Cut off before its end, with no directory (#1983): the console's
     // playdemo refuses it until it is repaired. False while unknown.
     lastCutOff: (path) => inner.last(path)?.cutOff === true,
+    // That cut took the end of a finished recording, which a new copy of the
+    // demo can bring back. False while unknown.
+    lastMissingEnd: (path) => inner.last(path)?.missingEnd === true,
     checkMaps: (path, own = []) => inner.check(path).then((answer) => {
       const maps = answer?.maps ?? null;
       const mine = Array.isArray(own) ? own : [];

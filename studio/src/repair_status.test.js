@@ -174,10 +174,13 @@ describe('lastCutOff', () => {
   });
 
   it('forgets it when a repair finds nothing to repair', async () => {
-    const { status } = checker({ repairable: true, maps: [], no_directory: true, cut_at_hole: true });
+    const { status } = checker({ repairable: true, maps: [], no_directory: true, cut_at_hole: true, missing_end: true });
+    expect(status.lastMissingEnd(DAMAGED.path)).toBe(false);
     await status.check(DAMAGED.path);
+    expect(status.lastMissingEnd(DAMAGED.path)).toBe(true);
     noteRepairResult(DAMAGED.path, { verdict: 'not_damaged' }, status);
     expect(status.lastCutOff(DAMAGED.path)).toBe(false);
+    expect(status.lastMissingEnd(DAMAGED.path)).toBe(false);
   });
 });
 

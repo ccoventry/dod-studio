@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use analysis::repair::{
     FirstHole, Refusal, RepairHooks, RepairOutcome, RepairReport, find_first_hole,
-    lost_directory_with, repair_demo,
+    lost_directory_with, missing_end_with, repair_demo,
 };
 
 use crate::walk::scan_dir;
@@ -172,10 +172,31 @@ pub fn is_repairable(bytes: &[u8]) -> bool {
 /// # Errors
 /// When the file can't be opened or a read of it fails: no answer either way.
 pub fn lost_directory_in(path: &Path) -> std::io::Result<bool> {
+    checked_in(path, |len, read_at| lost_directory_with(len, read_at))
+}
+
+/// Whether the demo at `path` is a finished recording that lacks its end
+/// ([`analysis::repair::missing_end_with`]), which a new copy or download of it
+/// can bring back. Reads as little as [`lost_directory_in`].
+///
+/// # Errors
+/// As [`lost_directory_in`].
+pub fn missing_end_in(path: &Path) -> std::io::Result<bool> {
+    checked_in(path, |len, read_at| missing_end_with(len, read_at))
+}
+
+/// Reads part of a file at an offset, for [`checked_in`].
+type ReadAt<'a> = dyn FnMut(u64, &mut [u8]) -> std::io::Result<()> + 'a;
+
+/// What `check(file length, read_at)` says of the file at `path`.
+fn checked_in(
+    path: &Path,
+    check: impl FnOnce(u64, &mut ReadAt<'_>) -> std::io::Result<bool>,
+) -> std::io::Result<bool> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = fs::File::open(path)?;
     let len = file.metadata()?.len();
-    lost_directory_with(len, &mut |at, buf| {
+    check(len, &mut |at, buf| {
         file.seek(SeekFrom::Start(at))?;
         file.read_exact(buf)
     })
@@ -347,6 +368,8 @@ mod tests {
         fs::write(dir.join("fine.dem"), fixture()).unwrap();
         assert!(lost_directory_in(&demo).unwrap());
         assert!(!lost_directory_in(&dir.join("fine.dem")).unwrap());
+        assert!(missing_end_in(&demo).unwrap());
+        assert!(!missing_end_in(&dir.join("fine.dem")).unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
 

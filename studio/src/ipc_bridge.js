@@ -2172,9 +2172,10 @@ export async function cancelDemoRepair(path) {
 
 // Whether a repair of the demo at `path` has a break to cut out, and every
 // map it recorded, read past the damage (#15): `{ repairable, maps,
-// no_directory, cut_at_hole }`: `no_directory` true for a file cut off
+// no_directory, cut_at_hole, missing_end }`: `no_directory` true for a file cut off
 // before its end, `cut_at_hole` when that cut is also its first hole, not a
-// gap ahead of it (#1983).
+// gap ahead of it (#1983), `missing_end` when it took the end of a recording
+// that was finished, which a new copy of the demo can bring back.
 export async function demoRepairable(path) {
   return invoke("demo_repairable", { path })
     .catch((err) => {
@@ -2185,7 +2186,7 @@ export async function demoRepairable(path) {
 
 // Of `paths`, the demos cut off before their end (#1983): no directory, so
 // the console's playdemo refuses them until they are repaired (viewdemo
-// plays each up to its cut).
+// plays each up to its cut): `[{ path, missing_end }]`, as above.
 export async function demosWithoutDirectory(paths) {
   return invoke("demos_without_directory", { paths })
     .catch((err) => {

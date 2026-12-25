@@ -58,7 +58,7 @@ export function breaksAtCell(hole, size) {
   const clock = clockFloor(hole?.after_secs || 0);
   const rest = size(hole?.bytes_unread || 0);
   return hole?.cut_at_hole
-    ? { text: R.cutOffAt(clock, rest), title: R.cutOffTitle(clock) }
+    ? { text: R.cutOffAt(clock, rest), title: R.cutOffTitle(clock, hole.missing_end) }
     : { text: R.breaksAt(clock, rest), title: R.BREAKS_TITLE };
 }
 

@@ -22,12 +22,12 @@ const R = STRINGS.REPAIR;
 const pending = () => new Promise(() => {});
 const status = { last: () => null, check: pending };
 // The repair check's answer already in: repairable, cut off or not.
-const repairable = (cutOff) => ({ last: () => true, lastMaps: () => null, lastCutOff: () => cutOff, checkMaps: pending });
+const repairable = (cutOff, missingEnd) => ({ last: () => true, lastMaps: () => null, lastCutOff: () => cutOff, lastMissingEnd: () => missingEnd, checkMaps: pending });
 
-function hint(path, cutOff) {
+function hint(path, cutOff, missingEnd = false) {
   const offers = [];
   const demo = { path, damage: { read_up_to_secs: 410.2 }, signon_maps: ['dod_anzio'] };
-  const el = damagedRepairHint(demo, { repair: vi.fn() }, { status, repairable: repairable(cutOff), onOffer: (o) => offers.push(o) });
+  const el = damagedRepairHint(demo, { repair: vi.fn() }, { status, repairable: repairable(cutOff, missingEnd), onOffer: (o) => offers.push(o) });
   return { el, offers };
 }
 
@@ -37,6 +37,12 @@ describe('damagedRepairHint', () => {
     expect(el.hidden).toBe(false);
     expect(el.children[0].title).toBe(R.queueButtonTitleCutOff('6:50'));
     expect(offers).toEqual(['cut_off']);
+  });
+
+  it('says the end of the recording is missing when a fuller copy existed', () => {
+    const { el, offers } = hint('C:/demos/short.dem', true, true);
+    expect(el.children[0].title).toBe(R.queueButtonTitleCutOff('6:50', true));
+    expect(offers).toEqual(['missing_end']);
   });
 
   it('keeps the gap wording for a demo with a gap', () => {
