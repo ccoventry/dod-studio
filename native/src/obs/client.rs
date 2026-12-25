@@ -76,6 +76,9 @@ const RECORD_SETTLE_POLL: Duration = Duration::from_millis(50);
 pub struct RecordStarted {
     /// When the start was read, as `start_record` describes.
     pub at: Instant,
+    /// The earliest OBS can have started: `at`, or when only a status check
+    /// found it running, the moment it was asked.
+    pub earliest: Instant,
     /// How long the start waited for OBS's last recording to finish
     /// stopping, when it was still finishing.
     pub waited_for_previous: Option<Duration>,
@@ -972,9 +975,14 @@ impl ObsClient {
     ) -> Result<RecordStarted, ObsError> {
         let waited_for_previous = self.wait_for_previous_stop(cancel, settle)?;
         self.set_record_directory(dir)?;
-        let started = |at| RecordStarted {
-            at,
-            waited_for_previous,
+        let asked = Instant::now();
+        let started = |by_event| {
+            let at = Instant::now();
+            RecordStarted {
+                at,
+                earliest: if by_event { at } else { asked },
+                waited_for_previous,
+            }
         };
         for (attempt, wait) in [RECORD_START_FIRST_WAIT, RECORD_START_TIMEOUT]
             .into_iter()
@@ -985,16 +993,16 @@ impl ObsClient {
                 if attempt == 0 || e.is_transport() || !self.is_recording().unwrap_or(false) {
                     return Err(e);
                 }
-                return Ok(started(Instant::now()));
+                return Ok(started(false));
             }
             if self
                 .wait_for_record_state("OBS_WEBSOCKET_OUTPUT_STARTED", wait)
                 .is_some()
             {
-                return Ok(started(Instant::now()));
+                return Ok(started(true));
             }
             match self.is_recording() {
-                Ok(true) => return Ok(started(Instant::now())),
+                Ok(true) => return Ok(started(false)),
                 Ok(false) => {}
                 Err(_) => {
                     return Err(ObsError::Transport(
@@ -1357,9 +1365,11 @@ mod tests {
             _ => Reply::ok(json!({})),
         });
         let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
-        client
+        let started = client
             .start_record(DIR, &AtomicBool::new(false))
             .expect("the slow start counts");
+        // No event said when: it can be as old as the first ask.
+        assert!(started.at - started.earliest >= RECORD_START_FIRST_WAIT);
         assert_eq!(obs.sent("StartRecord"), 2);
     }
 
@@ -1507,6 +1517,7 @@ mod tests {
             .start_record(DIR, &AtomicBool::new(false))
             .expect("the folder is set after the wait, so it is taken");
         assert!(started.waited_for_previous.is_some());
+        assert_eq!(started.earliest, started.at, "OBS's event said when");
         assert_eq!(obs.sent("SetRecordDirectory"), 1);
         assert_eq!(obs.sent("StartRecord"), 1);
     }

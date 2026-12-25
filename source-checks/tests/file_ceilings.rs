@@ -137,7 +137,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ("native/src/obs/client.rs", 1271),
     // Raised to 1201 by #2300: a take with no sound passes the input checks
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
-    // Raised to 1210 by #2067: the job carries its take's kill times and logs
+    // Raised to 1212 by #2067: the job carries its take's kill times and logs
     // them (the rules are in kill_times.rs).
     ("native/src/hlcr/renderer.rs", 1212),
     ("native/src/maps/bsp.rs", 1139),

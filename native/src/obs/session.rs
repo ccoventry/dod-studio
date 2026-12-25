@@ -113,7 +113,7 @@ pub struct ObsSession {
     active_since: Option<std::time::Instant>,
     /// When OBS said the recording in progress started, until the clip's
     /// `START_RECORD` marker is held against it.
-    obs_started: Option<std::time::Instant>,
+    obs_started: Option<RecordStarted>,
     /// How late OBS started the recording in progress, once its
     /// `START_RECORD` said so: kept in the take's state file at the stop.
     active_late_ms: Option<u64>,
@@ -269,8 +269,8 @@ impl ObsSession {
     /// hook DLL without the wait, a patched batch, or a wait that timed out.
     fn check_start(&mut self, clip_started: std::time::Instant) -> Option<LateStart> {
         let obs_started = self.obs_started.take()?;
-        let Some(late) = started_late(obs_started, clip_started) else {
-            self.active_lead_ms = take_state::odd_lead_ms(obs_started, clip_started);
+        let Some(late) = started_late(obs_started.at, clip_started) else {
+            self.active_lead_ms = take_state::odd_lead_ms(obs_started.earliest, clip_started);
             return None;
         };
         let take_folder = take_folder_of(self.active.as_ref()?);
@@ -348,7 +348,7 @@ impl ObsSession {
                 waited.as_millis(),
             ));
         }
-        self.obs_started = Some(started.at);
+        self.obs_started = Some(started);
         self.active_late_ms = None;
         self.active_lead_ms = None;
         // Until the stop: a catch-up after Studio closed mid-clip finds it
@@ -415,8 +415,8 @@ impl ObsSession {
 
         let path = match self.try_stop() {
             Ok(p) => {
-                // Studio has seen this recording end: only a late start is
-                // left to say.
+                // Studio has seen this recording end: only a late start or an
+                // odd lead-in is left to say.
                 take_state::save(&take_folder_of(&dest), stopped);
                 p
             }
@@ -696,7 +696,11 @@ impl ObsSession {
             next_block: 1,
             active: Some(dest.to_path_buf()),
             active_since: Some(obs_started),
-            obs_started: Some(obs_started),
+            obs_started: Some(RecordStarted {
+                at: obs_started,
+                earliest: obs_started,
+                waited_for_previous: None,
+            }),
             active_late_ms: None,
             active_lead_ms: None,
             previous_scene: None,

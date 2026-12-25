@@ -44,8 +44,9 @@ pub struct ObsTakeState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_late_ms: Option<u64>,
     /// How many ms OBS recorded ahead of the clip's first frame, kept only
-    /// when that is clearly not the second a clip is given ([`odd_lead_ms`]). A clip near its demo's start is planned with
-    /// less, so what this means is the plan's to say (`hlcr::kill_times`).
+    /// when that is clearly not the second a clip is given ([`LEAD_IN`]). A
+    /// clip near its demo's start is planned with less, so what this means is
+    /// the plan's to say (`hlcr::kill_times`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_ms: Option<u64>,
     /// The take was salvaged from what OBS left after its stop failed
@@ -60,7 +61,7 @@ pub struct ObsTakeState {
 
 /// The lead-in a clip's recording has: the second from its `AUDIO_SYNC`, on
 /// which OBS starts, to its `START_RECORD` (`obs::TRIGGER_MARKER`).
-const LEAD_IN: Duration = Duration::from_secs(1);
+pub const LEAD_IN: Duration = Duration::from_secs(1);
 
 /// How far a lead-in may be off and still count as whole: both moments are
 /// when Studio read them, each up to a few tens of ms after it happened

@@ -25,7 +25,7 @@ use super::take_settings::CaptureSettings;
 use crate::capture_engine::clip_verdict::SHORT_TOLERANCE_SECS;
 use crate::game_config::cfg_scan::commands_in;
 use crate::game_config::console_line::name_and_value;
-use crate::obs::take_state::{self, LEAD_SLACK, ObsTakeState};
+use crate::obs::take_state::{self, LEAD_IN, LEAD_SLACK, ObsTakeState};
 
 /// The metadata key a render writes its kill times under, beside
 /// `clip_id::METADATA_KEY`.
@@ -129,7 +129,7 @@ pub fn for_take(take_folder: &Path, fps: Option<u32>) -> Result<String, NoKillTi
         return Err(NoKillTimes::SpeedChanged);
     }
     let plan = meta.plan.ok_or(NoKillTimes::NotSaved)?;
-    if take_state::read_for_take(take_folder).is_some_and(|state| lead_is_off(&plan, &state)) {
+    if lead_is_off(&plan, take_state::read_for_take(take_folder).as_ref()) {
         return Err(NoKillTimes::LeadOff);
     }
     let recorded_secs = super::scanner::take_frame_count(take_folder)
@@ -139,13 +139,19 @@ pub fn for_take(take_folder: &Path, fps: Option<u32>) -> Result<String, NoKillTi
 }
 
 /// Whether the lead-in OBS recorded isn't the one a take is planned with. A
-/// clip near its demo's start is planned with a short one.
-fn lead_is_off(plan: &TakePlan, state: &ObsTakeState) -> bool {
-    let off_by = |ms: u64| (plan.lead_secs - ms as f64 / 1000.0).abs();
-    state.started_late_ms.is_some()
-        || state
-            .lead_ms
-            .is_some_and(|ms| off_by(ms) > LEAD_SLACK.as_secs_f64())
+/// clip near its demo's start is planned with a short one. The session keeps
+/// none for about a second ([`LEAD_IN`]), so none is a second here; a plan
+/// without a lead-in isn't OBS's.
+fn lead_is_off(plan: &TakePlan, state: Option<&ObsTakeState>) -> bool {
+    if state.is_some_and(|s| s.started_late_ms.is_some()) {
+        return true;
+    }
+    let recorded_secs = match state.and_then(|s| s.lead_ms) {
+        Some(ms) => ms as f64 / 1000.0,
+        None if plan.lead_secs > 0.0 => LEAD_IN.as_secs_f64(),
+        None => return false,
+    };
+    (plan.lead_secs - recorded_secs).abs() > LEAD_SLACK.as_secs_f64()
 }
 
 /// The text for a video of `plan` that is `recorded_secs` long, `None` when
@@ -350,18 +356,25 @@ mod tests {
         let mut p = plan(10.0, vec![kill(2.0, false, "")]);
         p.lead_secs = 1.0;
         for off in [0, 600, 1500, 21_000] {
-            assert!(lead_is_off(&p, &recorded(Some(off))), "{off} ms");
+            assert!(lead_is_off(&p, Some(&recorded(Some(off)))), "{off} ms");
         }
-        assert!(!lead_is_off(&p, &recorded(Some(1200))));
-        assert!(!lead_is_off(&p, &recorded(None)));
+        assert!(!lead_is_off(&p, Some(&recorded(Some(1200)))));
+        assert!(!lead_is_off(&p, Some(&recorded(None))));
+        assert!(!lead_is_off(&p, None), "an ordinary take keeps no state");
         p.lead_secs = 0.4;
-        assert!(!lead_is_off(&p, &recorded(Some(400))), "planned short");
+        assert!(
+            !lead_is_off(&p, Some(&recorded(Some(400)))),
+            "planned short"
+        );
+        assert!(lead_is_off(&p, None), "planned short, and got a second");
         p.lead_secs = 0.2;
         let late = ObsTakeState {
             started_late_ms: Some(80),
             ..ObsTakeState::default()
         };
-        assert!(lead_is_off(&p, &late), "a late start always");
+        assert!(lead_is_off(&p, Some(&late)), "a late start always");
+        p.lead_secs = 0.0;
+        assert!(!lead_is_off(&p, None), "not an OBS take");
     }
 
     #[test]

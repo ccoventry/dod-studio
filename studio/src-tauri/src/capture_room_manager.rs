@@ -771,13 +771,18 @@ impl CaptureRoom {
             ));
             // The batch's end writes the take's whole file; its render starts
             // before that and needs the plan for the kill times (#2067).
+            // Copied out first: the write waits on the drive, and a clip being
+            // moved to another one waits on the manifest.
             let reports = room.lock().reports.clone();
-            if let Some(manifest) = lock_or_recover(&room.manifest).as_ref() {
-                native::hlcr::take_meta::note_plan(
-                    &block.folder,
-                    crate::clip_verdicts::plan_so_far(manifest, &reports, &block.folder),
-                    manifest.settings.clone(),
-                );
+            let planned = lock_or_recover(&room.manifest)
+                .as_ref()
+                .filter(|m| m.session_id == room.session_id)
+                .map(|m| {
+                    let plan = crate::clip_verdicts::plan_so_far(m, &reports, &block.folder);
+                    (plan, m.settings.clone())
+                });
+            if let Some((plan, settings)) = planned {
+                native::hlcr::take_meta::note_plan(&block.folder, plan, settings);
             }
             let _ = room.app.emit(
                 "capture_clip_ready",

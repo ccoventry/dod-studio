@@ -1890,3 +1890,43 @@ async fn a_take_with_no_sound_is_scanned_and_renders_with_a_sound_track() {
     );
     assert!(report.contains("Duration: 00:00:00.5"), "{report}");
 }
+
+/// A HUD video is never made with the Custom codec's arguments, so one that
+/// cuts the video there takes the kill times off the clip's render alone.
+#[test]
+fn custom_arguments_that_cut_the_video_leave_a_huds_kill_times() {
+    use crate::hlcr::kill_times::NoKillTimes;
+    use crate::hlcr::take_meta::{self, SessionMeta};
+    use crate::hlcr::take_plan::{PlannedKill, TakePlan};
+
+    let root = scratch("hud_custom_kill_times");
+    let mut meta = SessionMeta::new("s", 300);
+    meta.plan = Some(TakePlan {
+        length_secs: 10.0,
+        kill_offsets_secs: vec![2.0],
+        sped_up: Vec::new(),
+        lead_secs: 0.0,
+        kills: vec![PlannedKill {
+            at_secs: 2.0,
+            headshot: false,
+            weapon: "K98".to_string(),
+        }],
+    });
+    take_meta::write(&root, &meta).unwrap();
+    let kill_times = |clip_type| {
+        let clip = ClipData {
+            clip_type,
+            ..take_clip(&root)
+        };
+        let config = RenderConfig {
+            target_codec: RenderCodec::Custom,
+            custom_codec_args: "-ss 2 -c:v ffv1".to_string(),
+            ..source_copy_config(&root)
+        };
+        let (tx, _rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        RenderJob::new("0".to_string(), clip, config, tx, cancel).kill_times
+    };
+    assert_eq!(kill_times(ClipType::Single), Err(NoKillTimes::Retimed));
+    assert_eq!(kill_times(ClipType::HudOnly), Ok("v1//2.000,,K98".into()));
+}
