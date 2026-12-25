@@ -13,9 +13,10 @@ discard's. The two kinds are a send or emit, the forms the standards name (a cha
 `remove_dir(`, `remove_dir_all(`), read from the statement's own call chain, not from what its
 brackets hold (a spawned closure that sends is not a send). Any other call named for a send
 (`.send_to(` on a socket, `send_when_ready(`) is a write whose result is an outcome, so it is
-counted. A statement runs from `let _ =` to its `;`, so a call split over lines is read whole. The script cannot tell our own file from the user's, so every removal is dropped; the review
-of each PR judges that. `let _ = x;` with nothing called (a warning silencer, section 7 of the
-standards) is counted, and the total of those is printed too.
+counted. A statement runs from `let _ =` to its `;`, so a call split over lines is read whole. The
+script cannot tell our own file from the user's, so every removal is dropped; the review of each PR
+judges that. `let _ = x;` with nothing called (a warning silencer, section 7 of the standards) is
+counted, and the total of those is printed too.
 
 Non-test code is what source-checks' `non_test_line_numbers` keeps (source-checks/tests/source_tree):
 no `tests.rs`, `*_tests.rs` or file under a `tests/` or `examples/` folder, and no top-level module
