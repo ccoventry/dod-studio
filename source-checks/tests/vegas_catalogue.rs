@@ -4,13 +4,14 @@
 //! title and description in the frontend's strings; no script in `vegas/`
 //! is left out of the catalogue; no old name could ever send a current
 //! script to the Recycle Bin (#1928); every name stays inside VEGAS's menu
-//! folder; and the app's text names no script by an earlier name. Reads
-//! sources only.
+//! folder; the kill marker script knows Studio's weapon names; and the app's
+//! text names no script by an earlier name. Reads sources only.
 
 #[path = "../../native/src/vegas/catalogue.rs"]
 mod catalogue;
 use catalogue::{CATALOGUE, icon_name, is_bare_script_name};
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 fn repo() -> PathBuf {
@@ -98,6 +99,32 @@ fn every_script_has_its_title_and_description_in_the_strings() {
             script.id
         );
     }
+}
+
+/// The quoted texts of `block`, in order.
+fn quoted(block: &str) -> Vec<&str> {
+    block.split('"').skip(1).step_by(2).collect()
+}
+
+#[test]
+fn the_kill_marker_script_knows_every_weapon_name() {
+    let script = read("vegas/[DoD Studio] Kill Markers.cs");
+    let list = script
+        .split_once("string[] WEAPONS =")
+        .and_then(|(_, rest)| rest.split_once("};"))
+        .expect("the script's WEAPONS list")
+        .0;
+    let known: BTreeSet<&str> = quoted(list).into_iter().collect();
+    let english = read("localizations/dod_studio_english.txt");
+    let shown: BTreeSet<&str> = english
+        .lines()
+        .map(quoted)
+        .filter(|texts| texts.first().is_some_and(|key| key.starts_with("weapon.")))
+        .filter_map(|texts| texts.get(1).copied())
+        .collect();
+    assert!(!shown.is_empty(), "no weapon names in the English file");
+    // A name it lacks makes a rerun take its own marker for the user's.
+    assert_eq!(known, shown);
 }
 
 #[test]

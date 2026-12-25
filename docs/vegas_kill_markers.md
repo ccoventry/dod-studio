@@ -8,15 +8,17 @@ There is no list to export. Studio saves where the kills are with each clip it m
 
 1. Add the script to VEGAS once: Render tab > **Add Scripts to VEGAS…** ([`vegas_scripts.md`](vegas_scripts.md)).
 2. In VEGAS, put your clips on the timeline and edit as usual. To mark only some clips, select them; with none selected the script does every clip.
-3. Tools > Scripting > **[DoD Studio] Kill Markers**. A small window says how many kills it found. Tick **Add the weapon** for labels like `HS kill 2 of 4, K98`; it starts off.
-4. Click **Add markers**. The box at the end says how many were added, and names each clip that was skipped and why.
+3. Tools > Scripting > **[DoD Studio] Kill Markers**. A small window says what it will do. Tick **Add the weapon** for labels like `HS kill 2 of 4, K98`; it starts off.
+4. Click **OK**. The box at the end says how many markers were added, and which clips were skipped and why (the first five names for each reason).
 
 The script never saves the project. Ctrl+Z undoes the whole run in one step.
 
 ## Where the markers go
 
 - **Trimmed clips** get markers only for the kills still in them, and each kill keeps its number in the whole clip: a clip cut down to its last two kills shows `3 of 4` and `4 of 4`.
-- **Slow motion** (Ctrl-drag, a playback rate or a velocity curve) is followed: the marker sits where the kill plays. A clip that plays a kill more than once, back and forth or in a loop, gets a marker the first time.
+- **Slow motion** (Ctrl-drag, a playback rate or a velocity curve) is followed: the marker sits where the kill plays. A curve that plays a kill more than once, back and forth, gets a marker the first time.
+- **A looped clip** (dragged out past its end) is marked on its first pass only. A kill that plays only after the clip starts over gets no marker.
+- **Subclips** are marked like their file. A reversed one is skipped.
 - **A HUD video over its clip**, or a second capture of the same highlight right on top of it, doesn't double the markers.
 - **Two kills on the same frame** (one bullet, two kills) get markers one frame apart, since VEGAS keeps one marker a frame. A kill where you already have a marker goes on the next frame too.
 
@@ -24,9 +26,9 @@ Markers belong to the timeline, not to the clip. After moving, trimming or retim
 
 ## Running it again
 
-A new run first removes the markers an earlier run made, so nothing doubles. It tells them by their label (`Kill 2 of 4`, `HS kill 2 of 4`, with or without a weapon after a comma) and touches no other marker. To keep one of them through the next run, change its label.
+A new run first removes the markers an earlier run made, so nothing doubles. It tells them by their exact label (`Kill 2 of 4`, `HS kill 2 of 4`, with or without a weapon's name after a comma) and touches no other marker, so a marker of yours typed exactly like one of those counts as the script's. To keep one through the next run, add a note to its label: `HS kill 2 of 4, sync here` stays.
 
-With clips selected, only the markers over those clips are replaced. After moving clips, run it with nothing selected: that also clears the markers left where the clips were. Markers over a clip whose kill times can't be read now (its drive is unplugged) are kept.
+With nothing selected, a run also clears markers left where clips used to be, so do that after moving clips. With clips selected, it replaces only markers over those clips that those clips could have. Markers over a clip whose kill times can't be read now (its drive is unplugged) stay, and the end box counts them, unless one of the clips being marked could have the same label.
 
 ## Which clips have kill times
 
@@ -36,12 +38,12 @@ With clips selected, only the markers over those clips are replaced. After movin
 | AVI or other render | in Studio's data on the PC that made it, found by the video's content, so renaming or moving the clip is fine | no |
 | Video OBS recorded for Studio | the same, in Studio's data | no |
 
-A clip is skipped, and named in the end box, when:
+A clip is skipped when:
 
-- **it has no kill times saved.** It was captured before Studio saved them, it isn't a Studio clip, or it is an AVI, an MKV or an OBS video from another PC. Capture an old clip again to get them. A few takes never get any: one whose length didn't match its plan, one whose own commands change the game's speed (`sys_timescale`), and an OBS take from a batch that doesn't use Seek Between Clips, whose start isn't exact enough.
-- **another program changed it.** A clip re-encoded or cut outside Studio is a different video. Combine and trim in VEGAS instead.
+- **it has no kill times saved.** It was captured before Studio saved them, it isn't a Studio clip, or it is an AVI, an MKV or an OBS video from another PC. Capture an old clip again to get them. A few takes never get any, because their kills can't be placed for sure: [`capture_to_vegas_path.md`](capture_to_vegas_path.md) lists them.
+- **another program changed it.** A clip cut or re-encoded outside Studio is a different video: most programs drop the kill times, and when one keeps them the script tells by the video's length. Trim in VEGAS instead.
 - **the file couldn't be opened**, for example on an unplugged drive.
-- **it is a subclip played backwards** (Reverse).
+- **it is played backwards** (VEGAS's Reverse).
 
 ## For contributors
 
