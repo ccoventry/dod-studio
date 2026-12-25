@@ -67,9 +67,9 @@ NO_TEST_CLAUSE = re.compile(r"(?:^|,)\s*no test:\s*(.*)$", re.IGNORECASE)
 # MERGE STEP (#2036): the session merging the PR that brings this rule in sets this, in a last
 # commit just before the merge, to the first 00:00 UTC after the planned merge, and the same date
 # in docs/pr_rules.md and tools/agent-kit/README.md (test_review_findings checks that they agree).
-# If the merge slips past that midnight, it moves to the next one first. Until then it is the
-# placeholder 2099-01-01, so no comment is held to the clause.
-FIXED_IN_TEST_SINCE = datetime(2099, 1, 1, tzinfo=timezone.utc)
+# If the merge slips past that midnight, it moves to the next one first. Set to 2026-12-26 for
+# #2396's merge (before it, the placeholder 2099-01-01 held no comment to the clause).
+FIXED_IN_TEST_SINCE = datetime(2026, 12, 26, tzinfo=timezone.utc)
 OUTCOME_HELP = ("`Fixed in <commit>: <what>, test <name>`, `Fixed in <commit>: <what>, no test: <reason>`,"
                 " `Filed #<n>` or `No effect: <reason>`")
 # The standing lists, never closed and never a new issue: a low or nit unrelated find is filed on
