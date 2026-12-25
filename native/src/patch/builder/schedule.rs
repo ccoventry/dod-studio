@@ -244,8 +244,9 @@ pub(super) fn past_demo_end_note(
     ))
 }
 
-/// Logs a note when a Scheduled Command at `target_tick` lands outside the
-/// block's real-time window.
+/// The note to log when a Scheduled Command at `target_tick` lands outside
+/// the block's real-time window; `None` when it lands inside. The command is
+/// named with a password's value hidden (#1955).
 ///
 /// Playback runs at `host_framerate 0.05`, uncapped and with nothing drawn
 /// (`r_norefresh 1`, #724), until the pre-roll drops it back to real time at
@@ -254,18 +255,18 @@ pub(super) fn past_demo_end_note(
 /// the engine is racing through frames with its audio buffers in a bad state
 /// — so anything about sound, timing or rendering does something other than
 /// what it looks like it does, and nothing in the captured video explains why.
-fn note_if_runs_during_fast_forward(
+pub(super) fn fast_forward_note(
     config: &PatcherConfig,
     custom: &crate::patch::CustomCommand,
     target_tick: i32,
     window: &ClipWindow,
-) {
+) -> Option<String> {
     if !runs_during_fast_forward(
         target_tick,
         window.speed_drop_tick,
         window.post_roll_end_tick,
     ) {
-        return;
+        return None;
     }
     let (where_, fix) = if target_tick < window.speed_drop_tick {
         (
@@ -284,7 +285,7 @@ fn note_if_runs_during_fast_forward(
             ),
         )
     };
-    crate::log_markdown(&crate::messages::schedule::runs_during_fast_forward(
+    Some(crate::messages::schedule::runs_during_fast_forward(
         crate::game_config::command_mask::masked(&custom.command),
         relation_label(&custom.relation).to_lowercase(),
         custom.offset,
@@ -297,7 +298,7 @@ fn note_if_runs_during_fast_forward(
         where_,
         fast_forward_host_framerate(config),
         fix,
-    ));
+    ))
 }
 
 /// What a chain job's schedule needs to know about the job itself.
@@ -416,7 +417,9 @@ impl<'a> JobSchedule<'a> {
                 target_tick
             );
             self.push_echos(target_tick, &marker);
-            note_if_runs_during_fast_forward(config, custom, target_tick, window);
+            if let Some(note) = fast_forward_note(config, custom, target_tick, window) {
+                crate::log_markdown(&note);
+            }
             self.push(target_tick, custom.command.clone());
         }
     }

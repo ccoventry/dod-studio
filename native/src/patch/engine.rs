@@ -530,18 +530,8 @@ impl StreamPatcher {
         // it gets here; this is the record if anything slips past.
         // Breadcrumbs are left out: they're spread to the header's frame
         // count, which can run a little past the frames actually walked.
-        let unwritten: Vec<&(i32, String)> = scheduled_queue
-            .iter()
-            .filter(|(_, cmd)| !cmd.contains("BREADCRUMB"))
-            .collect();
-        if let Some((first_tick, first_cmd)) = unwritten.first() {
-            crate::log_markdown(&crate::messages::demo_commands_past_end(
-                unwritten.len(),
-                source_demo.display(),
-                frame_counter,
-                first_tick,
-                crate::game_config::command_mask::masked(first_cmd),
-            ));
+        if let Some(note) = unwritten_note(&scheduled_queue, source_demo, frame_counter) {
+            crate::log_markdown(&note);
         }
 
         // [STEP 4] Directory Offset Rewrite (EOF Handling)
@@ -617,6 +607,28 @@ impl StreamPatcher {
         }
         Ok(())
     }
+}
+
+/// The activity log's note for the commands still queued when the demo's
+/// frames ran out, breadcrumbs left out; `None` when there are none. The first
+/// one is named with a password's value hidden (#1955).
+fn unwritten_note<'a>(
+    queue: impl IntoIterator<Item = &'a (i32, String)>,
+    demo: &std::path::Path,
+    frames: i32,
+) -> Option<String> {
+    let unwritten: Vec<&(i32, String)> = queue
+        .into_iter()
+        .filter(|(_, cmd)| !cmd.contains("BREADCRUMB"))
+        .collect();
+    let (first_tick, first_cmd) = unwritten.first()?;
+    Some(crate::messages::demo_commands_past_end(
+        unwritten.len(),
+        demo.display(),
+        frames,
+        first_tick,
+        crate::game_config::command_mask::masked(first_cmd),
+    ))
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

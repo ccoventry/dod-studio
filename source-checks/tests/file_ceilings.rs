@@ -103,7 +103,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // review_keys.rs lowered from 1096 to 928 by #1601, which moved its
     // 32-bit draw to review_keys_draw.rs.
     ("goldsrc-hooks/src/review_keys.rs", 928),
-    ("goldsrc-hooks/src/batch.rs", 1099),
+    // Raised from 1099 to 1100 by #1955: `refused_line`, the refused
+    // command's log line with a password's value hidden, so a test pins it.
+    ("goldsrc-hooks/src/batch.rs", 1100),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
