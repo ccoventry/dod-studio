@@ -9,15 +9,17 @@
 //! - a line holds one command per `;` or line break outside quotes;
 //! - a command named like a password ([`is_secret_name`]: `rcon_password`,
 //!   `sv_password`, `rcon`) keeps its name and loses its arguments;
-//! - so does `setinfo` with a key named like one (`setinfo _pw x`);
+//! - so does `setinfo` with a key named like one (`setinfo _pw x`, or a
+//!   quoted key whose first word is one);
 //! - `connect` and `listen` keep their address and lose the rest
 //!   (`connect 1.2.3.4:27015 password x`), as the connect guard shows them;
+//!   a quoted address keeps its first word (`connect "1.2.3.4 password x"`);
 //! - a quoted argument holding a space or `;` is a command line of its own
 //!   (an `alias` or `bind` body, or a quoted name such as
 //!   `"rcon_password x"`) and is masked by the same rule;
 //! - so is an unquoted `alias` or `bind` body (from the third argument on,
-//!   which the engine joins into one) and the line `cmd` forwards (from the
-//!   second).
+//!   which the engine joins into one, quotes removed) and the line `cmd`
+//!   forwards (from the second).
 //!
 //! It errs towards hiding, like the name rule it builds on.
 
@@ -110,13 +112,15 @@ fn secret_name_at(command: &str, args: &[Arg]) -> Option<usize> {
     if name.eq_ignore_ascii_case("connect") || name.eq_ignore_ascii_case("listen") {
         return Some(1);
     }
-    let key = args.get(1)?;
-    (name.eq_ignore_ascii_case("setinfo") && is_secret_name(&command[key.inner.clone()]))
-        .then_some(1)
+    // A quoted key is judged by its first word (`setinfo "_pw abc" x`).
+    let key = command[args.get(1)?.inner.clone()]
+        .split_whitespace()
+        .next()?;
+    (name.eq_ignore_ascii_case("setinfo") && is_secret_name(key)).then_some(1)
 }
 
-/// Where the command line inside `command` starts, for a command whose
-/// unquoted arguments the engine joins into one: an `alias` or `bind` body
+/// The argument the command line inside `command` starts at, for a command
+/// whose arguments the engine joins into one: an `alias` or `bind` body
 /// (from the third argument), or the line `cmd` forwards (from the second).
 /// None when there is none, or when it is one quoted argument, which
 /// [`masked_quoted`] reads.
@@ -132,7 +136,7 @@ fn joined_line_from(command: &str, args: &[Arg]) -> Option<usize> {
     let rest = args.get(first..)?;
     match rest {
         [] | [Arg { quoted: true, .. }] => None,
-        _ => Some(args[first - 1].end),
+        _ => Some(first),
     }
 }
 
@@ -149,30 +153,66 @@ fn masked_quoted(command: &str, arg: &Arg) -> Option<String> {
     }
 }
 
+/// The text a log shows inside `connect`'s or `listen`'s quoted address when
+/// more follows its first word there (`connect "1.2.3.4 password x"`): that
+/// word, then [`HIDDEN`].
+fn masked_address(command: &str, args: &[Arg]) -> Option<String> {
+    let name = &command[args.first()?.inner.clone()];
+    let address = args.get(1).filter(|arg| arg.quoted)?;
+    if !name.eq_ignore_ascii_case("connect") && !name.eq_ignore_ascii_case("listen") {
+        return None;
+    }
+    let inner = &command[address.inner.clone()];
+    let word = inner.len() - inner.trim_start().len();
+    let word_end = inner[word..].find(char::is_whitespace).map(|n| word + n)?;
+    (!inner[word_end..].trim().is_empty()).then(|| format!("{} {HIDDEN}", &inner[..word_end]))
+}
+
 /// Appends `command` (one, no `;`) masked to `out`; says whether it hid
 /// anything.
 fn push_masked(out: &mut String, command: &str) -> bool {
     let args = args_of(command);
     if let Some(at) = secret_name_at(command, &args) {
-        if args.len() <= at + 1 {
-            let hidden = args.get(at).and_then(|name| {
-                masked_quoted(command, name).map(|hidden| (name.inner.clone(), hidden))
-            });
-            let Some((inner, hidden)) = hidden else {
-                out.push_str(command);
-                return false;
-            };
-            out.push_str(&command[..inner.start]);
-            out.push_str(&hidden);
-            out.push_str(&command[inner.end..]);
-            return true;
+        let Some(last) = args.get(at) else {
+            out.push_str(command);
+            return false;
+        };
+        let hidden = masked_address(command, &args).or_else(|| masked_quoted(command, last));
+        let more = args.len() > at + 1;
+        if hidden.is_none() && !more {
+            out.push_str(command);
+            return false;
         }
-        out.push_str(&command[..args[at].end]);
-        out.push(' ');
-        out.push_str(HIDDEN);
+        match hidden {
+            Some(hidden) => {
+                out.push_str(&command[..last.inner.start]);
+                out.push_str(&hidden);
+                out.push_str(&command[last.inner.end..last.end]);
+            }
+            None => out.push_str(&command[..last.end]),
+        }
+        if more {
+            out.push(' ');
+            out.push_str(HIDDEN);
+        } else {
+            out.push_str(&command[last.end..]);
+        }
         return true;
     }
-    if let Some(start) = joined_line_from(command, &args) {
+    if let Some(first) = joined_line_from(command, &args) {
+        // Masked as the engine joins it, quotes removed (`alias go "echo hi;"
+        // rcon_password q` sets the password), else as typed.
+        let start = args[first - 1].end;
+        let body: Vec<&str> = args[first..]
+            .iter()
+            .map(|arg| &command[arg.inner.clone()])
+            .collect();
+        if let Cow::Owned(joined) = masked(&body.join(" ")) {
+            out.push_str(&command[..start]);
+            out.push(' ');
+            out.push_str(&joined);
+            return true;
+        }
         let rest = masked(&command[start..]);
         out.push_str(&command[..start]);
         out.push_str(&rest);

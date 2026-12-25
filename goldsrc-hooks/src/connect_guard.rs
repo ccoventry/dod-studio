@@ -492,12 +492,17 @@ fn command_tokens() -> Vec<String> {
 /// then [`HIDDEN`](crate::command_mask::HIDDEN) for anything typed after it.
 /// A person can type more than the address (`connect 1.2.3.4:27015 password
 /// x`), and [`join_tokens`] glues it all on with nothing between, where no
-/// mask can find it (#1955). None when there are no tokens.
+/// mask can find it (#1955). A quoted argument is one token, spaces and all
+/// (`connect "1.2.3.4:27015 password x"`): its first word is the address.
+/// None when there are no tokens.
 fn shown_argument<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
     let tokens: Vec<&str> = tokens.iter().map(AsRef::as_ref).collect();
     let (host, mut rest) = tokens.split_first()?;
-    let mut shown = (*host).to_string();
-    if let [":", port, after @ ..] = rest
+    let mut words = host.split_whitespace();
+    let mut shown = words.next().unwrap_or_default().to_string();
+    let typed_after = words.next().is_some();
+    if !typed_after
+        && let [":", port, after @ ..] = rest
         && !port.is_empty()
         && port.bytes().all(|b| b.is_ascii_digit())
     {
@@ -505,7 +510,7 @@ fn shown_argument<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
         shown.push_str(port);
         rest = after;
     }
-    if !rest.is_empty() {
+    if typed_after || !rest.is_empty() {
         shown.push(' ');
         shown.push_str(crate::command_mask::HIDDEN);
     }
@@ -682,6 +687,11 @@ mod tests {
         );
         assert_eq!(shown_argument(&["local"]).as_deref(), Some("local"));
         assert_eq!(shown_argument::<&str>(&[]), None);
+        // A quoted argument arrives as one token, `:` and spaces included.
+        assert_eq!(
+            shown_argument(&["1.2.3.4:27015 password x"]).as_deref(),
+            Some("1.2.3.4:27015 <hidden>")
+        );
     }
 
     #[test]
