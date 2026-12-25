@@ -33,7 +33,7 @@ use crate::utils::demo_hasher::{
 /// A demo in the queue: where its row says it is, and the key (size and
 /// first 64 KB, as text) it was scanned with; empty from a project saved
 /// before keys were (#456).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KnownDemo {
     pub path: String,
     pub file_key: String,
@@ -75,6 +75,10 @@ pub struct MissingDemo {
     /// be the one, and was not read to find out.
     #[serde(default)]
     pub online_only: bool,
+    /// No `candidate`, but a file with this demo's size and start that ends
+    /// differently was found: most likely a damaged copy (#1972).
+    #[serde(default)]
+    pub ends_differ: bool,
 }
 
 /// A demo that was just located by hand: its old path and its new one.
@@ -213,8 +217,8 @@ pub enum LocateProgress {
 }
 
 /// For every demo of the request whose file is gone, looks for a `.dem` that
-/// is the same demo (key and end): at the same place under the folder one was located in
-/// (`moved`), then through `search_dirs`, recursively and bounded.
+/// is the same demo (key and end): at the same place under the folder one was
+/// located in (`moved`), then through `search_dirs`, recursively and bounded.
 ///
 /// The search is breadth-first across all of `search_dirs` together, in the
 /// order given: every folder's own files, then every first-level subfolder,
@@ -343,7 +347,6 @@ struct Wanted<'a> {
 }
 
 /// A file the folder search found that is some missing demo.
-#[derive(Clone)]
 struct FoundFile {
     path: PathBuf,
     /// Read only when a demo it may be has its end saved.
@@ -365,9 +368,8 @@ struct Search<'a> {
     /// The files the folder search found, nearest first, by recording: the
     /// name [`Search::recording`] gives each key.
     found: HashMap<String, Vec<FoundFile>>,
-    /// Whether the files found are enough for every demo looked for, each
-    /// its own.
-    has_all: bool,
+    /// How many files `found` holds.
+    files_found: usize,
     /// Both keys of each recording read, to the one name they share.
     recordings: HashMap<String, String>,
     /// What each file of a wanted size turned out to be, `None` for one left
@@ -381,6 +383,8 @@ struct Search<'a> {
     /// Files that start as a demo looked for and end differently (#1972), by
     /// [`same_path_key`]: one can be met at the same place and in a folder.
     ends_differ: HashSet<String>,
+    /// The demos they start as, by their place in the list of missing demos.
+    ends_differ_from: HashSet<usize>,
     stopped_early: bool,
 }
 
@@ -404,13 +408,14 @@ impl<'a> Search<'a> {
             wanted,
             used: taken.iter().map(|p| same_path_key(p)).collect(),
             found: HashMap::new(),
-            has_all: false,
+            files_found: 0,
             recordings: HashMap::new(),
             read: HashMap::new(),
             online_only: HashSet::new(),
             files_left_unread: 0,
             files_read: 0,
             ends_differ: HashSet::new(),
+            ends_differ_from: HashSet::new(),
             stopped_early: false,
         }
     }
@@ -489,6 +494,7 @@ impl<'a> Search<'a> {
                 }
                 Some(false) => {
                     self.ends_differ.insert(id);
+                    self.ends_differ_from.insert(self.wanted[i].index);
                 }
                 None => {}
             }
@@ -521,11 +527,11 @@ impl<'a> Search<'a> {
         let Some(keys) = self.read_keys(&found.path, in_cloud, |s| sizes.contains(&s)) else {
             return;
         };
-        let tails: Vec<Option<&str>> = self
+        let (starts_as, tails): (Vec<usize>, Vec<Option<&str>>) = self
             .open()
             .filter(|w| keys.are_of(w.key))
-            .map(|w| w.tail)
-            .collect();
+            .map(|w| (w.index, w.tail))
+            .unzip();
         if tails.is_empty() {
             return;
         }
@@ -538,8 +544,13 @@ impl<'a> Search<'a> {
                 .flatten(),
         };
         if !tails.iter().any(|tail| file.ends_as(*tail)) {
-            self.ends_differ
-                .insert(same_path_key(&found.path.to_string_lossy()));
+            // One whose end can't be read is no candidate either, but nothing
+            // says that it is damaged.
+            if file.end.is_some() {
+                self.ends_differ
+                    .insert(same_path_key(&found.path.to_string_lossy()));
+                self.ends_differ_from.extend(starts_as);
+            }
             return;
         }
         let recording = keys.shared_name().to_owned();
@@ -547,7 +558,15 @@ impl<'a> Search<'a> {
             self.recordings.insert(key.to_owned(), recording.clone());
         }
         self.found.entry(recording).or_default().push(file);
-        self.has_all = self.assign().len() == self.open().count();
+        self.files_found += 1;
+    }
+
+    /// Whether the files found are enough for all of the `looked_for` demos,
+    /// each its own. Works the assignment out only once there are as many
+    /// files as demos: a search for thousands of them asks this at every
+    /// folder, within its time budget.
+    fn has_all(&self, looked_for: usize) -> bool {
+        self.files_found >= looked_for && self.assign().len() == looked_for
     }
 
     fn look_through(&mut self, dirs: &[PathBuf], limits: LocateLimits, around: &mut Surroundings) {
@@ -565,6 +584,9 @@ impl<'a> Search<'a> {
             .collect();
         let mut deepest = 0;
         let mut out_of_time = false;
+        let mut has_all = false;
+        // `files_found` when `has_all` was last asked.
+        let mut asked_at = 0;
         let mut folder = PathBuf::new();
         let outcome = Walker::new()
             .breadth_first()
@@ -578,7 +600,11 @@ impl<'a> Search<'a> {
                 // is listed before "match.dem", which is the better answer.
                 let parent = found.path.parent().unwrap_or(&found.path);
                 if parent != folder {
-                    if self.has_all {
+                    if self.files_found != asked_at {
+                        asked_at = self.files_found;
+                        has_all = self.has_all(looked_for);
+                    }
+                    if has_all {
                         return Step::Stop;
                     }
                     folder = parent.to_path_buf();
@@ -599,7 +625,7 @@ impl<'a> Search<'a> {
                     }
                 }
             });
-        self.stopped_early = !self.has_all && (out_of_time || !outcome.complete);
+        self.stopped_early = (out_of_time || !outcome.complete) && !self.has_all(looked_for);
         let end = match (self.stopped_early, out_of_time) {
             (false, _) => LocateEnd::Finished,
             (true, true) => LocateEnd::TimeCap,
@@ -619,8 +645,12 @@ impl<'a> Search<'a> {
     /// missing demos: one with the demo's own name first, then the nearest.
     /// Demos whose end is saved choose first: one without takes any file of
     /// its recording, and could take the only one another can use.
-    fn assign(&self) -> HashMap<usize, PathBuf> {
-        let mut left = self.found.clone();
+    fn assign(&self) -> HashMap<usize, &Path> {
+        let mut left: HashMap<&str, Vec<&FoundFile>> = self
+            .found
+            .iter()
+            .map(|(recording, files)| (recording.as_str(), files.iter().collect()))
+            .collect();
         let mut given = HashMap::new();
         for (end_saved, by_name) in [(true, true), (true, false), (false, true), (false, false)] {
             for w in self.open().filter(|w| w.tail.is_some() == end_saved) {
@@ -634,7 +664,7 @@ impl<'a> Search<'a> {
                     f.ends_as(w.tail) && (!by_name || same_name(&f.path, Path::new(w.path)))
                 });
                 if let Some(at) = pick {
-                    given.insert(w.index, files.remove(at).path);
+                    given.insert(w.index, files.remove(at).path.as_path());
                 }
             }
         }
@@ -642,7 +672,11 @@ impl<'a> Search<'a> {
     }
 
     fn into_answer(self, gone: &[&KnownDemo]) -> Vec<MissingDemo> {
-        let mut candidates = self.assign();
+        let mut candidates: HashMap<usize, PathBuf> = self
+            .assign()
+            .into_iter()
+            .map(|(index, path)| (index, path.to_path_buf()))
+            .collect();
         let mut sizes = HashMap::new();
         for w in self.wanted {
             sizes.insert(w.index, w.size);
@@ -661,6 +695,7 @@ impl<'a> Search<'a> {
                     search_stopped_early: self.stopped_early && candidate.is_none(),
                     online_only: candidate.is_none()
                         && sizes.get(&i).is_some_and(|s| self.online_only.contains(s)),
+                    ends_differ: candidate.is_none() && self.ends_differ_from.contains(&i),
                     candidate,
                 }
             })

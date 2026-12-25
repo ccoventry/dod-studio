@@ -2,11 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // A scan the user started leaves out demos that are copies of others
 // (#1963); one that needs its rows (a split's pieces, a rescan) never does.
-const h = vi.hoisted(() => ({ outcome: null, ends: [], logs: [] }));
+const h = vi.hoisted(() => ({ outcome: null, known: null, ends: [], logs: [] }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
 vi.mock('./ipc_bridge.js', () => ({
-  scanDirectory: async () => h.outcome, cancelScan: vi.fn(), logFrontendEvent: (line) => h.logs.push(line),
+  scanDirectory: async (_id, _paths, known) => { h.known = known; return h.outcome; }, cancelScan: vi.fn(), logFrontendEvent: (line) => h.logs.push(line),
 }));
 vi.mock('./master_pane.js', () => ({ renderMasterList: vi.fn() }));
 vi.mock('./map_warnings.js', () => ({ refreshMapWarnings: vi.fn() }));
@@ -139,6 +139,17 @@ describe('a scan and copies of one recording', () => {
     await t.scan.triggerAutoScan([full.path]);
     expect(t.demos[0].file_tail).toBe('e1');
     expect(t.order).not.toContain('mark');
+    expect(h.logs).toContain('[scan] noted how 1 demo of an older project ends, to tell damaged copies from it');
+  });
+
+  it('tells the scan of rows an older Studio scanned too, to be read again (#1972)', async () => {
+    const [full, older] = [demoOf('full', [1, 2]), demoOf('older', [1])];
+    const keyless = { ...demoOf('keyless', [1]), file_key: undefined };
+    older.highlights_version = 1;
+    h.outcome = { demos: [], unchanged: 1, copies: [], cancelled: false };
+    await make([full, older, keyless], vi.fn()).scan.triggerAutoScan([full.path]);
+    expect(h.known.map((k) => k.path)).toEqual([full.path, older.path]);
+    expect(h.known[1].outdated).toBe(true);
   });
 
   it('forgets what a repair of each demo it read came to, added or read again, as the file may not be the one tried (#1974)', async () => {

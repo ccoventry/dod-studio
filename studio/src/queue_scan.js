@@ -13,7 +13,7 @@ import { refreshMapWarnings } from './map_warnings.js';
 import { refreshTeamsPane } from './teams_pane.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { scanIsCurrent } from './scan_version.js';
-import { fillFileTails, knownDemo } from './demo_identity.js';
+import { fillFileTails, queuedDemo } from './demo_identity.js';
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { splitIdenticalCopies, splitKeptOriginals } from './demo_copies.js';
@@ -252,16 +252,18 @@ export function createQueueScan({
     try {
       // Demos already queued and unchanged on disk are skipped, not
       // re-parsed; ones an older Studio scanned (older highlight detection,
-      // or a field a scan now fills missing: scan_version.js) are scanned.
+      // or a field a scan now fills missing: scan_version.js) are scanned,
+      // past the analyzer cache when their file is another one now.
       const known = getDemos()
-        .filter(scanIsCurrent)
-        .map((d) => knownDemo(d));
+        .filter((d) => d.file_key)
+        .map((d) => queuedDemo(d, !scanIsCurrent(d)));
       const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), includeSubfolders());
       const {
         demos: scanned, unchanged, copies: unparsedCopies = [], cancelled = false,
       } = outcome;
       const addedNothingCancelled = cancelled && scanned.length === 0;
-      fillFileTails(getDemos(), outcome.file_tails);
+      const endsFilled = fillFileTails(getDemos(), outcome.file_tails);
+      if (endsFilled > 0) logFrontendEvent(STRINGS.SCAN_PROGRESS.endsFilledLog(endsFilled));
       // An identical copy under another name would be a second row for the
       // same demo, capturing every highlight twice (#21). The scan skips them
       // by key before parsing (`unparsedCopies`, each naming the queued or

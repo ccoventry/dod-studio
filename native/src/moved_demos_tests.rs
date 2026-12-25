@@ -547,6 +547,8 @@ fn a_damaged_copy_is_not_offered_and_a_whole_one_beside_it_is() {
         let located = locate_with_cloud(&ask, &mut |_| false);
         assert_eq!(candidates(&located.missing), vec![None]);
         assert_eq!(located.ends_differ, 1);
+        // For the page, which says why it isn't offered.
+        assert!(located.missing[0].ends_differ);
     }
     demo_at(&new.join("sub").join("renamed.dem"), &whole);
     let found = locate(&[row], std::slice::from_ref(&new), &mut |_| {});
@@ -554,6 +556,36 @@ fn a_damaged_copy_is_not_offered_and_a_whole_one_beside_it_is() {
         candidates(&found),
         vec![text(&new.join("sub").join("renamed.dem"))]
     );
+    assert!(!found[0].ends_differ, "the whole one is what counts");
+}
+
+/// Each demo of a folder that moved finds its own file, and the search ends
+/// once it has them all, without reading the folders after.
+#[test]
+fn a_whole_folder_of_moved_demos_is_found_and_the_search_ends_there() {
+    let scratch = Scratch::new("locate_many");
+    let (old, new) = (scratch.path().join("old"), scratch.path().join("new"));
+    let content = |i: usize| format!("HLDEMO demo number {i:04}");
+    let rows: Vec<KnownDemo> = (0..200)
+        .map(|i| {
+            gone_from(
+                &scratch,
+                &old.join(format!("{i}.dem")),
+                content(i).as_bytes(),
+            )
+        })
+        .collect();
+    for i in 0..200 {
+        demo_at(&new.join(format!("{i}.dem")), content(i).as_bytes());
+    }
+    // Copies the search would read next, had it not enough.
+    demo_at(&new.join("sub").join("0.dem"), content(0).as_bytes());
+    let located = locate_with_cloud(&request(&rows, std::slice::from_ref(&new)), &mut |_| false);
+    let expected: Vec<_> = (0..200)
+        .map(|i| text(&new.join(format!("{i}.dem"))))
+        .collect();
+    assert_eq!(candidates(&located.missing), expected);
+    assert_eq!(located.files_read, 200);
 }
 
 #[test]
@@ -568,6 +600,7 @@ fn a_damaged_copy_at_the_same_place_is_not_offered_and_is_counted_once() {
     let located = locate_with_cloud(&ask, &mut |_| false);
     assert_eq!(candidates(&located.missing), vec![None]);
     assert_eq!(located.ends_differ, 1);
+    assert!(located.missing[0].ends_differ);
 }
 
 /// A project saved before ends were keeps the rule it had.

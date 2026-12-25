@@ -120,6 +120,13 @@ impl DemoEnd {
     }
 }
 
+/// The key and the end of the demo at `path` as one text, for a name that
+/// also tells a damaged copy from the demo. `None` when it can't be read.
+pub fn key_and_end_text(path: &Path) -> Option<String> {
+    let end = DemoEnd::of(path)?;
+    Some(format!("{}-{}", demo_key_text(path)?, end.text()))
+}
+
 /// Whether the demo at `path` ends as `saved` says. Nothing saved (a project
 /// from before #1972) is a yes, without a read. `None` when it can't be read.
 pub fn ends_as(path: &Path, saved: Option<&str>) -> Option<bool> {
@@ -135,6 +142,9 @@ fn end_text(end: &[u8]) -> String {
 
 /// The last `KEY_BYTES` of `path`, less what [`read_head`] reads (nothing,
 /// then, of a file no longer than that), or `None` when it can't be read.
+/// Not `hl_demo_auditor`'s `tail_hash`, whose window overlaps the key's in a
+/// file under 128 KB: a conversion changes bytes there, and an end holds only
+/// what the key doesn't. The two hashes are never compared.
 fn read_end(path: &Path) -> Option<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     let key_bytes = hl_demo_auditor::KEY_BYTES;

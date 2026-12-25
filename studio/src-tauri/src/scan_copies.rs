@@ -4,7 +4,7 @@
 //! key and another end, and is a demo of its own (#1972).
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use native::moved_demos::KnownDemo;
 use native::utils::demo_hasher::DemoEnd;
@@ -17,65 +17,112 @@ pub struct CopyOf {
     pub queued: bool,
 }
 
-/// The copies among `new_files` (each with its key's text, none at a queued
-/// demo's path), by path. Of several new files that are one demo, the one with
-/// the shortest name is no copy: the scan keeps it ("match.dem" over "match -
-/// Copy.dem" and "match (2).dem"), whatever order they come in.
+/// A scan's new files, none at a queued demo's path, as they are keyed.
 ///
 /// Reads the last 64 KB of only the files whose key is a queued demo's or
-/// another file's. One whose end can't be read is no copy, so its scan says
-/// what is wrong with it. A queued demo with no saved end goes by its key.
-pub fn find_copies<'f>(
-    known: &[KnownDemo],
-    new_files: &[(&'f Path, &'f str)],
-) -> HashMap<&'f Path, CopyOf> {
-    let mut queued: HashMap<&str, Vec<&KnownDemo>> = HashMap::new();
-    for demo in known.iter().filter(|k| !k.file_key.is_empty()) {
-        queued.entry(&demo.file_key).or_default().push(demo);
+/// another file's, as each is added, so the scan's progress and Cancel cover
+/// those reads too (#1992).
+pub struct NewFiles<'k> {
+    /// The queue's demos by key.
+    queued: HashMap<&'k str, Vec<&'k KnownDemo>>,
+    files: Vec<NewFile>,
+    /// The place in `files` of the first with each key.
+    first: HashMap<String, usize>,
+}
+
+struct NewFile {
+    path: PathBuf,
+    key: String,
+    /// Whether a queued demo or another file has its key: only then is it
+    /// compared, by its end.
+    has_twin: bool,
+    end: Option<DemoEnd>,
+}
+
+impl NewFile {
+    fn compare(&mut self) {
+        if !self.has_twin {
+            self.has_twin = true;
+            self.end = DemoEnd::of(&self.path);
+        }
     }
-    let mut files_with: HashMap<&str, usize> = HashMap::new();
-    for &(_, key) in new_files {
-        *files_with.entry(key).or_default() += 1;
+}
+
+impl<'k> NewFiles<'k> {
+    /// No files yet, to be added beside the queue's demos.
+    pub fn beside(demos: impl Iterator<Item = &'k KnownDemo>) -> Self {
+        let mut queued: HashMap<&str, Vec<&KnownDemo>> = HashMap::new();
+        for demo in demos.filter(|demo| !demo.file_key.is_empty()) {
+            queued.entry(&demo.file_key).or_default().push(demo);
+        }
+        Self {
+            queued,
+            files: Vec::new(),
+            first: HashMap::new(),
+        }
     }
 
-    let mut copies = HashMap::new();
-    let mut same: HashMap<(&str, String), Vec<&'f Path>> = HashMap::new();
-    for &(path, key) in new_files {
-        let twins = queued.get(key).map_or(&[][..], Vec::as_slice);
-        if twins.is_empty() && files_with[key] == 1 {
-            continue;
-        }
-        let end = DemoEnd::of(path);
-        if let Some(twin) = queued_twin(twins, end.as_ref()) {
-            let same_as = twin.path.clone();
-            copies.insert(
-                path,
-                CopyOf {
-                    same_as,
-                    queued: true,
-                },
-            );
-        } else if let Some(end) = end {
-            same.entry((key, end.text().to_owned()))
-                .or_default()
-                .push(path);
-        }
-    }
-    for files in same.into_values() {
-        let Some(&keeper) = files.iter().min_by_key(|path| name_rank(path)) else {
-            continue;
+    /// Adds the file at `path`, whose key's text is `key`.
+    pub fn add(&mut self, path: &Path, key: &str) {
+        let mut file = NewFile {
+            path: path.to_path_buf(),
+            key: key.to_owned(),
+            has_twin: false,
+            end: None,
         };
-        for path in files.into_iter().filter(|path| *path != keeper) {
-            copies.insert(
-                path,
-                CopyOf {
-                    same_as: keeper.to_string_lossy().into_owned(),
-                    queued: false,
-                },
-            );
+        let at = self.files.len();
+        let first = *self.first.entry(file.key.clone()).or_insert(at);
+        if first < at {
+            self.files[first].compare();
         }
+        if first < at || self.queued.contains_key(key) {
+            file.compare();
+        }
+        self.files.push(file);
     }
-    copies
+
+    /// The copies among the files, by path. Of several that are one demo, the
+    /// one with the shortest name is no copy: the scan keeps it ("match.dem"
+    /// over "match - Copy.dem" and "match (2).dem"), whatever order they came
+    /// in. One whose end can't be read is no copy, so its scan says what is
+    /// wrong with it. A queued demo with no saved end goes by its key.
+    pub fn into_copies(self) -> HashMap<PathBuf, CopyOf> {
+        let mut copies = HashMap::new();
+        let mut same: HashMap<(String, String), Vec<PathBuf>> = HashMap::new();
+        for file in self.files.into_iter().filter(|file| file.has_twin) {
+            let twins = self.queued.get(file.key.as_str());
+            let twins = twins.map_or(&[][..], Vec::as_slice);
+            if let Some(twin) = queued_twin(twins, file.end.as_ref()) {
+                let same_as = twin.path.clone();
+                copies.insert(
+                    file.path,
+                    CopyOf {
+                        same_as,
+                        queued: true,
+                    },
+                );
+            } else if let Some(end) = file.end {
+                same.entry((file.key, end.text().to_owned()))
+                    .or_default()
+                    .push(file.path);
+            }
+        }
+        for files in same.into_values() {
+            let Some(keeper) = files.iter().min_by_key(|path| name_rank(path)).cloned() else {
+                continue;
+            };
+            for path in files.into_iter().filter(|path| *path != keeper) {
+                copies.insert(
+                    path,
+                    CopyOf {
+                        same_as: keeper.to_string_lossy().into_owned(),
+                        queued: false,
+                    },
+                );
+            }
+        }
+        copies
+    }
 }
 
 /// The one of `twins`, queued demos with a file's key, that ends as the file
@@ -102,36 +149,11 @@ fn name_rank(path: &Path) -> (usize, String) {
     (name.chars().count(), name)
 }
 
-/// The queue's demos in `unchanged` that have no saved end, each with it now,
-/// for their rows (#1972). Only one whose file is the one its analyzer cache
-/// entry under `cache_root` was made from (size and modified time): any other
-/// may have been damaged since it was scanned, and that end would be saved as
-/// the right one. Reads the last 64 KB of those.
-pub fn ends_to_save(cache_root: &Path, unchanged: &[KnownDemo]) -> Vec<KnownDemo> {
-    use analysis::cache::{has_older_entry, is_fresh};
-    unchanged
-        .iter()
-        .filter(|demo| demo.file_tail.is_none())
-        .filter(|demo| {
-            let path = Path::new(&demo.path);
-            is_fresh(cache_root, path) || has_older_entry(cache_root, path)
-        })
-        .filter_map(|demo| {
-            let end = DemoEnd::of(Path::new(&demo.path))?;
-            Some(KnownDemo {
-                file_tail: Some(end.text().to_owned()),
-                ..demo.clone()
-            })
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::Scratch;
     use native::utils::demo_hasher::demo_key_text;
-    use std::path::PathBuf;
 
     fn whole() -> Vec<u8> {
         (0..100_000).map(|i| (i * 7 % 251) as u8).collect()
@@ -160,14 +182,15 @@ mod tests {
     }
 
     fn copies_of(known: &[KnownDemo], files: &[(PathBuf, String)]) -> Vec<(String, String, bool)> {
-        let new: Vec<(&Path, &str)> = files
-            .iter()
-            .map(|(path, key)| (path.as_path(), key.as_str()))
-            .collect();
+        let mut new = NewFiles::beside(known.iter());
+        for (path, key) in files {
+            new.add(path, key);
+        }
         let name = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
-        let mut found: Vec<_> = find_copies(known, &new)
+        let mut found: Vec<_> = new
+            .into_copies()
             .into_iter()
-            .map(|(path, of)| (name(path), name(Path::new(&of.same_as)), of.queued))
+            .map(|(path, of)| (name(&path), name(Path::new(&of.same_as)), of.queued))
             .collect();
         found.sort();
         found
@@ -207,30 +230,5 @@ mod tests {
             copies_of(&[], &files),
             [("match - Copy.dem".into(), "match.dem".into(), false)]
         );
-    }
-
-    #[test]
-    fn an_end_is_saved_only_for_a_file_the_cache_vouches_for() {
-        use analysis::cache::{DemoRead, FileInfo, store};
-        let dir = Scratch::new("ends_to_save");
-        let root = dir.path().join("cache");
-        let (cached, _) = file(&dir, "cached.dem", &whole());
-        let (unread, _) = file(&dir, "unread.dem", &whole());
-        let info = FileInfo::of(&cached).unwrap();
-        store(
-            &root,
-            &cached,
-            &DemoRead::now(&cached, &info).unwrap(),
-            &analysis::Analysis::default(),
-        )
-        .unwrap();
-        let no_end = |path: &Path| KnownDemo {
-            file_tail: None,
-            ..queued(path)
-        };
-        let saved = ends_to_save(&root, &[no_end(&cached), no_end(&unread), queued(&cached)]);
-        assert_eq!(saved.len(), 1);
-        assert_eq!(saved[0].path, cached.to_string_lossy());
-        assert_eq!(saved[0].file_tail, queued(&cached).file_tail);
     }
 }

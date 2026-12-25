@@ -208,14 +208,16 @@ describe('lookForMoved', () => {
     expect(locateMissingDemos.mock.calls[0][2]).toMatchObject(options);
   });
 
-  it('marks a row whose file may be in the cloud, or beyond where the search stopped', async () => {
-    const [a, b] = [missingRow('a.dem'), missingRow('b.dem')];
+  it('marks a row whose file may be in the cloud, beyond where the search stopped, or damaged', async () => {
+    const [a, b, c] = [missingRow('a.dem'), missingRow('b.dem'), missingRow('c.dem')];
     locateMissingDemos.mockResolvedValueOnce([
       { path: a.path, candidate: null, online_only: true }, { path: b.path, candidate: null, search_stopped_early: true },
+      { path: c.path, candidate: null, ends_differ: true },
     ]);
-    await setUp([a, b]).lookForMoved([a, b]);
+    await setUp([a, b, c]).lookForMoved([a, b, c]);
     expect([a.onlineOnly, a.searchStopped]).toEqual([true, false]);
     expect([b.onlineOnly, b.searchStopped]).toEqual([false, true]);
+    expect([a, b, c].map((d) => d.damagedFound)).toEqual([false, false, true]);
   });
 
   it('a search that failed clears no missing state', async () => {

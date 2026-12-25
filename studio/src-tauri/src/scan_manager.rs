@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::capture_manager::SerializedStreak;
+use crate::scan_known::{EndBeforeParse, QueuedDemo, QueuedFile, modified_unix_secs};
 use native::log_markdown;
 use native::moved_demos::{KnownDemo, same_path_key};
 use native::patch::CaptureStreak;
 use native::sys::folder_walk::{Kind, Step, Walker};
-use native::utils::demo_hasher::{DemoEnd, FileKey, ends_as, is_same_recording};
 use serde::{Deserialize, Serialize};
 
 /// Same shape as `capture_manager`'s `PATCH_CONCURRENCY`, for
@@ -129,7 +129,7 @@ pub struct ScanOutcome {
     #[serde(default)]
     pub copies: Vec<ScanCopy>,
     /// Of the unchanged demos, those whose row has no `file_tail` yet, each
-    /// with it (`scan_copies::ends_to_save`, #1972).
+    /// with it (`scan_known::QueuedDemo::look_at`, #1972).
     #[serde(default)]
     pub file_tails: Vec<KnownDemo>,
     /// Cancel stopped the scan; `demos` holds what was parsed before it,
@@ -256,11 +256,7 @@ fn serialized_demo(
         file_key: identity.key,
         file_tail: identity.tail,
         map_name: Some(analysis.demo_info.map_name.clone()).filter(|m| !m.is_empty()),
-        modified_unix_secs: std::fs::metadata(file)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs()),
+        modified_unix_secs: modified_unix_secs(file),
         peak_packet_entities: analysis.demo_info.peak_packet_entities,
         no_camera_data: Some(analysis.demo_info.no_camera_data),
         recorder_id: recorder.as_ref().map(|p| p.id.clone()),
@@ -576,7 +572,8 @@ pub(crate) fn count_progress_due(
 /// Auditor finds duplicates with (`native::utils::demo_hasher`), and the same
 /// `<size>-<hash>` text form #196's `source_key` uses. Reads 64 KB, not the
 /// whole demo, so checking a folder of 50 costs milliseconds. How the file
-/// ends (`DemoEnd`) is asked beside it, of the files whose key fits (#1972).
+/// ends (`DemoEnd`) is asked beside it, of the files whose key fits (#1972:
+/// `scan_known`, `scan_copies`).
 fn demo_file_key(path: &Path) -> Option<String> {
     native::utils::demo_hasher::demo_key_text(path)
 }
@@ -587,49 +584,36 @@ struct SortedFiles {
     /// The files still to scan, in order, and their keys.
     to_scan: Vec<PathBuf>,
     keys: Vec<Option<String>>,
-    /// The queued demos skipped, their files unchanged.
-    unchanged: Vec<KnownDemo>,
+    /// How many queued demos were skipped, their files unchanged.
+    unchanged: u32,
+    /// Those of them whose rows have no end yet, with it.
+    file_tails: Vec<KnownDemo>,
     copies: Vec<ScanCopy>,
     /// Of `to_scan`, the queued demos whose file is another of the same size
     /// now, which the analyzer cache may not tell from the one it read.
     replaced: Vec<PathBuf>,
 }
 
-/// Whether the file at `path`, whose own key is `key`, is still the one
-/// `queued` was scanned from. A demo converted in place from protocol 47
-/// (#1553), or put back by Undo, is: its highlights still hold.
-fn is_unchanged(queued: &KnownDemo, path: &Path, key: Option<&str>) -> bool {
-    !queued.file_key.is_empty()
-        && (key == Some(queued.file_key.as_str())
-            || is_same_recording(path, &queued.file_key) == Some(true))
-        && ends_as(path, queued.file_tail.as_deref()) == Some(true)
-}
-
-/// Whether `key` is of a file as big as the one `queued` was scanned from.
-fn same_size(queued: &KnownDemo, key: Option<&str>) -> bool {
-    let size = |text: &str| FileKey::from_text(text).map(|key| key.size);
-    size(&queued.file_key).is_some() && size(&queued.file_key) == key.and_then(size)
-}
-
 /// Sorts `list` into the files still to scan, those skipped because `known`
-/// has the same path with the same key and end, and the identical copies
-/// skipped: files at a path `known` doesn't have that are a queued demo, or
-/// another file in this scan (`scan_copies::find_copies`). Only a file's key
-/// (size and first 64 KB) is read and, where it fits, the last 64 KB, never
-/// the demo. That read still takes seconds over a folder of hundreds of demos
-/// on a cold disk, so `on_key(done, total)` reports each one. `cancelled` is
-/// asked before each file is keyed (#1992): a stop ends the step after the
-/// file being read and returns `None`, so a Cancel Scan click never waits for
-/// the whole folder (only for that one key read; the checks after the last
-/// key, which read some files' ends, are not interrupted).
+/// has the same path with the same key and end (`scan_known`), and the
+/// identical copies skipped: files at a path `known` doesn't have that are a
+/// queued demo, or another file in this scan (`scan_copies`). Only a file's
+/// key (size and first 64 KB) is read and, where it fits, the last 64 KB,
+/// never the demo. That still takes seconds over a folder of hundreds of
+/// demos on a cold disk, so `on_key(done, total)` reports each file once both
+/// were read. `cancelled` is asked before each file is looked at (#1992): a
+/// stop ends the step after the file being read and returns `None`, so a
+/// Cancel Scan click never waits for the whole folder.
 fn skip_known(
     list: Vec<PathBuf>,
-    known: &[KnownDemo],
+    known: &[QueuedDemo],
     cancelled: &dyn Fn() -> bool,
     on_key: &mut dyn FnMut(u32, u32),
 ) -> Option<SortedFiles> {
-    let known_by_path: std::collections::HashMap<String, &KnownDemo> =
-        known.iter().map(|k| (same_path_key(&k.path), k)).collect();
+    let known_by_path: std::collections::HashMap<String, &QueuedDemo> = known
+        .iter()
+        .map(|k| (same_path_key(&k.demo.path), k))
+        .collect();
     let queued_at = |path: &Path| {
         known_by_path
             .get(&same_path_key(&path.to_string_lossy()))
@@ -637,41 +621,51 @@ fn skip_known(
     };
 
     let total = list.len() as u32;
-    let mut entries: Vec<(PathBuf, Option<String>)> = Vec::with_capacity(list.len());
+    let mut entries: Vec<(PathBuf, Option<String>, Option<QueuedFile>)> =
+        Vec::with_capacity(list.len());
+    let mut new_files = crate::scan_copies::NewFiles::beside(known.iter().map(|k| &k.demo));
     for (i, path) in list.into_iter().enumerate() {
         if cancelled() {
             return None;
         }
         let key = demo_file_key(&path);
+        // A queued path that changed on disk is a rescan, never a copy.
+        let queued = queued_at(&path).map(|queued| queued.look_at(&path, key.as_deref()));
+        if let (None, Some(key)) = (&queued, &key) {
+            new_files.add(&path, key);
+        }
         on_key(i as u32 + 1, total);
-        entries.push((path, key));
+        entries.push((path, key, queued));
     }
-    // A queued path that changed on disk is a rescan, never a copy.
-    let new_files: Vec<(&Path, &str)> = entries
-        .iter()
-        .filter(|(path, _)| queued_at(path).is_none())
-        .filter_map(|(path, key)| Some((path.as_path(), key.as_deref()?)))
-        .collect();
-    let mut identical = crate::scan_copies::find_copies(known, &new_files);
+    let mut identical = new_files.into_copies();
 
     let mut sorted = SortedFiles::default();
-    for (path, key) in &entries {
-        if let Some(queued) = queued_at(path) {
-            if is_unchanged(queued, path, key.as_deref()) {
-                sorted.unchanged.push(queued.clone());
+    for (path, key, queued) in entries {
+        match queued {
+            Some(QueuedFile::Unchanged { end_to_save }) => {
+                sorted.unchanged += 1;
+                if let (Some(end), Some(queued)) = (end_to_save, queued_at(&path)) {
+                    sorted.file_tails.push(KnownDemo {
+                        file_tail: Some(end),
+                        ..queued.demo.clone()
+                    });
+                }
                 continue;
             }
-            if same_size(queued, key.as_deref()) {
-                sorted.replaced.push(path.clone());
+            Some(QueuedFile::Scan { past_cache }) => {
+                if past_cache {
+                    sorted.replaced.push(path.clone());
+                }
+                sorted.to_scan.push(path);
+                sorted.keys.push(key);
+                continue;
             }
-            sorted.to_scan.push(path.clone());
-            sorted.keys.push(key.clone());
-            continue;
+            None => {}
         }
         let path_text = path.to_string_lossy().into_owned();
         // The original an in-place convert kept beside its converted demo
         // (#1553) is that recording again: a copy, never a second demo.
-        if let Some(p) = native::patch::protocol47_files::kept::converted_partner(path) {
+        if let Some(p) = native::patch::protocol47_files::kept::converted_partner(&path) {
             let same_as = p.to_string_lossy().into_owned();
             let queued = known_by_path.contains_key(&same_path_key(&same_as));
             sorted.copies.push(ScanCopy {
@@ -691,8 +685,8 @@ fn skip_known(
             });
             continue;
         }
-        sorted.to_scan.push(path.clone());
-        sorted.keys.push(key.clone());
+        sorted.to_scan.push(path);
+        sorted.keys.push(key);
     }
     Some(sorted)
 }
@@ -779,7 +773,7 @@ pub async fn scan_directory_impl(
     is_scanning: Arc<std::sync::atomic::AtomicBool>,
     stop_requested: Arc<std::sync::atomic::AtomicU64>,
     paths: Vec<String>,
-    known: Vec<KnownDemo>,
+    known: Vec<QueuedDemo>,
     workers: usize,
     include_subfolders: bool,
 ) -> Result<ScanOutcome, String> {
@@ -900,6 +894,7 @@ pub async fn scan_directory_impl(
             to_scan: list,
             keys: file_keys,
             unchanged,
+            file_tails,
             copies,
             replaced,
         } = sorted;
@@ -912,8 +907,6 @@ pub async fn scan_directory_impl(
         if !replaced.is_empty() {
             log_markdown(&crate::messages::scan::replaced_demos(replaced.len()));
         }
-        let file_tails = crate::scan_copies::ends_to_save(&cache_root, &unchanged);
-        let unchanged = unchanged.len() as u32;
 
         let total_files = list.len() as u32;
 
@@ -1046,7 +1039,7 @@ pub async fn scan_directory_impl(
                                 );
                             }
                         }
-                        let tail = DemoEnd::of(file).map(|end| end.text().to_owned());
+                        let end = EndBeforeParse::read(file);
                         let scanned = scan_demo_for_highlights_with_analysis(file);
                         if let Err(reason) = &scanned {
                             log_markdown(&crate::messages::scan::skipped_demo(
@@ -1070,7 +1063,7 @@ pub async fn scan_directory_impl(
                                 file_name.clone(),
                                 FileIdentity {
                                     key: file_keys[idx].clone(),
-                                    tail,
+                                    tail: end.after_parse(file),
                                 },
                                 highlights,
                                 &analysis,

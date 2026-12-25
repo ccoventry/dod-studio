@@ -138,9 +138,10 @@ pub fn copies_root() -> PathBuf {
 }
 
 /// Where `demo`'s copy goes under `root`, or `None` when the demo can't be
-/// read for its key.
+/// read. Named after its key and its end, so a copy of a damaged file isn't
+/// played for the whole one (#1972).
 pub fn copy_path(root: &Path, demo: &Path) -> Option<PathBuf> {
-    let key = crate::utils::demo_hasher::demo_key_text(demo)?;
+    let key = crate::utils::demo_hasher::key_and_end_text(demo)?;
     let stem = demo.file_stem()?.to_string_lossy();
     Some(root.join(format!("v{COPY_VERSION}-{key}")).join(format!(
         "{}{CONVERTED_SUFFIX}.dem",
@@ -435,8 +436,16 @@ mod tests {
         let first = copy_path(&root, &old).unwrap();
         let mut bytes = std::fs::read(&old).unwrap();
         bytes.extend_from_slice(b"more");
-        std::fs::write(&old, bytes).unwrap();
-        assert_ne!(copy_path(&root, &old).unwrap(), first);
+        std::fs::write(&old, &bytes).unwrap();
+        let longer = copy_path(&root, &old).unwrap();
+        assert_ne!(longer, first);
+        // The same size and start, damaged at its end.
+        bytes.resize(100_000, 0);
+        std::fs::write(&old, &bytes).unwrap();
+        let whole = copy_path(&root, &old).unwrap();
+        bytes[99_999] = 1;
+        std::fs::write(&old, &bytes).unwrap();
+        assert_ne!(copy_path(&root, &old).unwrap(), whole);
     }
 
     #[test]

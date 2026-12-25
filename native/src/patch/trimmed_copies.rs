@@ -10,8 +10,8 @@
 //!
 //! Copies live in Studio's own local folder, `%LOCALAPPDATA%\dod-studio\
 //! trimmed_demos\<key>\<stem>_trimmed.dem`, never in the game's folders. The
-//! key is the demo's size-and-header key (`utils::demo_hasher`), the trim's
-//! target and [`TRIM_VERSION`], so a copy is made once per demo and reused by
+//! key is the demo's size-and-header key and its end (`utils::demo_hasher`),
+//! the trim's target and [`TRIM_VERSION`], so a copy is made once per demo and reused by
 //! every later batch, preview and review, and a different file under the same name
 //! gets its own. Beside each copy, a marker names the map `.bsp` it was made
 //! with ([`map_tag`]): when the map changes (or appears, or goes), the copy
@@ -36,6 +36,7 @@ use crate::patch::entity_trim::{
     MapProps, Outcome, Step, Tier, TrimError, TrimRequest, Trimmed, target_for, trim_demo,
 };
 use crate::patch::settled_demo::{CheckedDemos, check_settled};
+use crate::utils::demo_hasher::key_and_end_text;
 
 /// Under `%LOCALAPPDATA%\dod-studio`.
 pub const COPIES_DIR: &str = "trimmed_demos";
@@ -119,9 +120,10 @@ fn progress_of(known_over: bool, step: Step) -> Progress {
 }
 
 /// Where `demo`'s trimmed copy for `limit` goes under `root`, or `None` when
-/// the demo can't be read for its key.
+/// the demo can't be read. Named after its key and its end, so a copy of a
+/// damaged file isn't played for the whole one (#1972).
 pub fn copy_path(root: &Path, demo: &Path, limit: u32) -> Option<PathBuf> {
-    let key = crate::utils::demo_hasher::demo_key_text(demo)?;
+    let key = key_and_end_text(demo)?;
     let stem = demo.file_stem()?.to_string_lossy();
     Some(
         root.join(format!("v{TRIM_VERSION}-{}-{key}", target_for(limit)))

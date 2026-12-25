@@ -36,6 +36,11 @@ export const MISSING_DEMOS_STRINGS = {
 
     // How many of the demos still missing may be files in the cloud.
     onlineOnlyNote: (n) => `${n === 1 ? 'A file that may be a missing demo is' : `Files that may be ${n} of the missing demos are`} ${inCloud(n)}`,
+    // How many of the demos still missing have a file with their size and start
+    // that ends differently, which is never offered (#1972).
+    damagedFoundNote: (n) => (n === 1
+      ? "The file found for a missing demo ends differently, so it looks like a damaged copy and isn't offered. Use Locate… to pick it anyway."
+      : `The files found for ${n} missing demos end differently, so they look like damaged copies and aren't offered. Use Locate… to pick one anyway.`),
     // How many the search that stopped early didn't find.
     searchStoppedNote: (n) => `The search stopped early, so ${n === 1 ? 'a copy' : 'copies'} may be in folders it did not reach. Use Locate… to pick the file${n === 1 ? '' : 's'}.`,
     // What a look found. `name` is set when it was one row's own Look again.

@@ -32,8 +32,17 @@ pub fn locate_search_line(
 /// What was read to tell the files apart, and what was left unread because
 /// reading it could have downloaded it.
 pub fn locate_reads_line(read: usize, left_unread: usize) -> String {
+    let files = |n: usize| {
+        if n == 1 {
+            "1 file".to_string()
+        } else {
+            format!("{n} files")
+        }
+    };
     format!(
-        "[project] read the first 64 KB of {read} file(s) to tell them apart; {left_unread} file(s) in the cloud left unread"
+        "[project] read the start of {}, and the end where the start fits, to tell them apart; {} in the cloud left unread",
+        files(read),
+        files(left_unread)
     )
 }
 
@@ -77,7 +86,7 @@ mod tests {
         );
         assert_eq!(
             locate_reads_line(3, 1),
-            "[project] read the first 64 KB of 3 file(s) to tell them apart; 1 file(s) in the cloud left unread"
+            "[project] read the start of 3 files, and the end where the start fits, to tell them apart; 1 file in the cloud left unread"
         );
         assert_eq!(
             ends_differ_line(1),

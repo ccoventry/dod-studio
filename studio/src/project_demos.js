@@ -103,6 +103,8 @@ export function createProjectDemos({
       set('searchStopped', !m.candidate && m.search_stopped_early === true);
       // A file of its size was left unread: reading it could download it.
       set('onlineOnly', !m.candidate && m.online_only === true);
+      // What was found for it ends differently: a damaged copy, most likely.
+      set('damagedFound', !m.candidate && m.ends_differ === true);
       return m.demo;
     });
   }
@@ -169,8 +171,8 @@ export function createProjectDemos({
 
   // A loaded project's demos may have moved or been deleted since it was
   // saved (#21). Look for each missing one by its file key (size + first
-  // 64 KB) and end near the project and its old folders, and ask before using a
-  // match. Anything still missing is named in a toast. Also run by Start
+  // 64 KB) and end near the project and its old folders, and ask before using
+  // a match. Anything still missing is named in a toast. Also run by Start
   // Capture Batch over the demos with a highlight picked (no project path
   // then). Resolves to how many of `demos` are still missing, null when the
   // check itself failed. `onSearch(missing)` is called when the folder search
@@ -221,8 +223,10 @@ export function createProjectDemos({
     const notFound = missing.filter((m) => !m.candidate && stillMissing.includes(m.demo));
     if (notFound.length > 0) {
       const online = notFound.filter((m) => m.online_only).length;
+      const damaged = notFound.filter((m) => m.ends_differ).length;
       toastToRead(STRINGS.MAIN.missingDemosToast(notFound.map((m) => fileNameOf(m.path)), notFound.some((m) => m.search_stopped_early))
-        + (online > 0 ? ` ${M.onlineOnlyNote(online)}` : ''), 'warning');
+        + (online > 0 ? ` ${M.onlineOnlyNote(online)}` : '')
+        + (damaged > 0 ? ` ${M.damagedFoundNote(damaged)}` : ''), 'warning');
     }
     if (leftFound.length > 0) {
       showToast(STRINGS.MAIN.leftMissingToast(leftFound.map((d) => fileNameOf(d.path))), 'warning', 15000, {
@@ -480,7 +484,8 @@ export function createProjectDemos({
 
   // A missing demo's Locate button (#21): pick the file by hand. When the
   // demo has a saved file key and the pick doesn't match it, or ends
-  // differently, ask first; when it is used, the other missing demos are looked for near it (#1964).
+  // differently, ask first; when it is used, the other missing demos are
+  // looked for near it (#1964).
   async function locateDemoByHand(demo) {
     const from = demo.path;
     const name = demo.name || fileNameOf(from);

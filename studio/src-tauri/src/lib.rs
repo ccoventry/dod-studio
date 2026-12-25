@@ -84,6 +84,7 @@ mod salvaged_obs_takes;
 mod scan_cmd;
 mod scan_copies;
 mod scan_events;
+mod scan_known;
 mod scan_manager;
 mod setting_values_cmd;
 mod settings_backup;

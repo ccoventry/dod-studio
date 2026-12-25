@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { knownDemo, endsDiffer, fillFileTails } from './demo_identity.js';
+import { knownDemo, queuedDemo, endsDiffer, fillFileTails } from './demo_identity.js';
 
 const row = (more = {}) => ({ path: 'D:/demos/a.dem', name: 'a.dem', file_key: '10-aa', file_tail: 'e1', ...more });
 
@@ -19,6 +19,13 @@ describe('endsDiffer', () => {
     expect(endsDiffer(row(), row({ file_tail: 'e2' }))).toBe(true);
     expect(endsDiffer(row(), row())).toBe(false);
     expect(endsDiffer(row(), row({ file_tail: undefined }))).toBe(false);
+  });
+});
+
+describe('queuedDemo', () => {
+  it("adds when the row's file was from, for a scan to fill in its end by, and whether to read it again", () => {
+    expect(queuedDemo(row({ modified_unix_secs: 5 }), false)).toEqual({ ...knownDemo(row()), modified_unix_secs: 5, outdated: false });
+    expect(queuedDemo(row({ modified_unix_secs: null }), true)).toEqual({ ...knownDemo(row()), modified_unix_secs: undefined, outdated: true });
   });
 });
 

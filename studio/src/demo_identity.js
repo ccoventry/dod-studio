@@ -12,6 +12,13 @@ export function knownDemo(demo, path = demo.path) {
   return { path, file_key: demo.file_key || '', file_tail: demo.file_tail || undefined };
 }
 
+/** A queued row as a scan takes it, to skip it while its file is unchanged.
+ *  `outdated`: an older Studio scanned it, so it is read again whatever its
+ *  file is. */
+export function queuedDemo(demo, outdated) {
+  return { ...knownDemo(demo), modified_unix_secs: demo.modified_unix_secs ?? undefined, outdated };
+}
+
 /** Whether both demos' ends are known and differ: not one file, whatever
  *  their keys say. */
 export function endsDiffer(a, b) {
