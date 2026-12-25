@@ -22,7 +22,9 @@
 //!
 //! `solifotw-greetz1` stops at 5:35:53 this way: eight updates (88001 to
 //! 88019) name packet 87935, whose slot had held 87999 since. They declare 54
-//! entities, and built on 87935 they give 47.
+//! entities; built on 87935 they hold 47, and on 87998 (87999 was lost) 54.
+//! Of 438 POV files from 35 recorders, 8 hold such updates and only this one
+//! comes up short (`docs/goldsrc_viewdemo.md` §2).
 //!
 //! ## The way back
 //!

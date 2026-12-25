@@ -165,6 +165,10 @@
 //!   starts from 0, not the last demo's count (#1983). Every engine build,
 //!   7561 included. On by default;
 //!   `GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0` turns it off.
+//! - `demo_old_updates`: `viewdemo` plays through a long stall in a recorder's
+//!   connection, where the server named a packet it no longer had and
+//!   `Core.dll` built on it: the game stopped with "Server disconnected"
+//!   (#2297). On by default; `GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0` turns it off.
 //! - `spectator_chase_pvs`: an HLTV demo's chase cameras draw the players and
 //!   models around them, which the engine culled from the map's origin
 //!   (issue #918), with `ds_spec_fix_chase_culling` (on by default, a fault
@@ -364,6 +368,7 @@ mod demo_directory_reset;
 mod demo_file;
 mod demo_list_folders;
 mod demo_locate;
+mod demo_old_updates;
 mod demo_other_drives;
 mod demo_player_file;
 mod demo_reload;
@@ -613,6 +618,12 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
     // directory, so on unless asked not to.
     demo_directory_reset::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET", true),
+        Ordering::Relaxed,
+    );
+    // Changes nothing in a demo whose updates name packets the server still
+    // had, so on unless asked not to.
+    demo_old_updates::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_DEMO_OLD_UPDATES", true),
         Ordering::Relaxed,
     );
     // `ds_spec_fix_chase_culling` decides; see the comment above.

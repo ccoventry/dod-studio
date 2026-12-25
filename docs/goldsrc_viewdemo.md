@@ -118,6 +118,40 @@ outputs and three others -- found every entry's offset and length equal to the
 real segment boundaries. Studio's Launch Preview sends `viewdemo` the
 original demo over the hook DLL's pipe (#434).
 
+### Updates that name a packet the server no longer had (#2297)
+
+`svc_deltapacketentities` and `svc_clientdata` name the packet they build on
+by the low byte of its sequence number. The server takes that packet from a
+ring of its last 64 for the client, by the low six bits, and never checks its
+age (`SV_CreatePacketEntities`, `SV_WriteClientdataToMessage` in ReHLDS). When
+the recorder's acknowledgements stall for 64 packets or more (about half a
+second), the slot has been written again: the update is built on the newer
+packet, and names the old one.
+
+`playdemo` throws away an update that names a packet 63 or more back
+(`CL_FlushEntityPacket`), as the live game did. `Core.dll`'s `Server` keeps
+the last 256 packets by low byte (`m_SeqNrMap`), finds the old one and builds
+on it. When that gives fewer entities than the update declares, the demo
+player sends the game that many blank ones, and playback stops with "Server
+disconnected" (`Illegible server message - svc_bad` under `dem_forcehltv 1`),
+wherever a play or a seek step lands on such an update; a jump clean over
+them gets past.
+
+Measured (2026-12-24, both builds) on `solifotw-greetz1`, which stopped at
+5:35:53: eight updates (88001 to 88019) name packet 87935, 66 to 84 back, whose
+slot had held 87999 since. They list 5 entities and declare 54; built on 87935
+they hold 47, and on 87998 (87999 never reached the recorder) all 54. Of 438
+POV files from 35 recorders, 8 from 6 recorders hold such updates, and only
+that one comes up short: the others play on, with players where the older
+packet had them for a moment.
+
+`goldsrc-hooks/src/demo_old_updates.rs` puts it right before each packet is
+read: every name 64 or more back leads to the newest recorded packet that was
+in that slot or before it (`analysis::server_frames`). Names less than 64 back
+are never touched, and neither is an HLTV demo, whose proxy keeps every
+packet it sent. `analysis/examples/old_base_probe.rs` lists a demo's old names
+and what each update holds with and without the fix.
+
 ## 3. The camera: still DoD's client
 
 `viewdemo` does not compute the view for an HLTV demo, so it does not get
