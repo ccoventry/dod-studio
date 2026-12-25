@@ -60,7 +60,8 @@ pub struct TakePlan {
     /// Seconds of demo time the video holds before the recording's first
     /// frame: OBS mode's lead-in from the clip's `AUDIO_SYNC` (#2357). 0 for
     /// HLAE and AGR, which start on `START_RECORD`, and in every plan written
-    /// before it, so an older OBS take is still measured without one.
+    /// before it; an older OBS take gets the one its capture used when it is
+    /// checked ([`with_old_obs_lead`]).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub lead_secs: f64,
 }
@@ -103,6 +104,33 @@ impl TakePlan {
     pub fn video_length_secs(&self) -> f64 {
         self.video_secs(self.length_secs)
     }
+}
+
+/// The longest lead-in OBS mode records ahead of a take's first frame: its
+/// `AUDIO_SYNC` lands this far ahead of the record start, or the whole
+/// pre-roll's length ahead when that is shorter (the builder's
+/// `SOUND_FLUSH_LEAD_SECONDS`, which a builder test holds this to).
+pub const OBS_LEAD_SECS: f64 = 1.0;
+
+/// `plan` as the length and kill checks read it, for a take its saved
+/// settings say was captured in `mode` (`CaptureMode::to_str_id`) with
+/// `pre_roll_secs` of pre-roll. OBS mode has started every take's recording
+/// on its `AUDIO_SYNC` since before plans were saved, but a plan written
+/// before #2357 has no lead-in, so its good take reads about a second long:
+/// such a plan gets the lead its capture used, the pre-roll up to
+/// [`OBS_LEAD_SECS`]. A plan with a lead of its own, and every other mode's,
+/// is unchanged. A take whose `AUDIO_SYNC` was clamped at the demo's start
+/// holds less lead than that, so its video may still be a little off the
+/// plan; a take really cut short is still well short of it.
+pub fn with_old_obs_lead(mut plan: TakePlan, mode: &str, pre_roll_secs: f64) -> TakePlan {
+    if mode == crate::patch::CaptureMode::Obs.to_str_id()
+        && plan.lead_secs == 0.0
+        && pre_roll_secs.is_finite()
+        && pre_roll_secs > 0.0
+    {
+        plan.lead_secs = pre_roll_secs.min(OBS_LEAD_SECS);
+    }
+    plan
 }
 
 /// The plan for a block that records frames `start_frame` to `stop_frame`,
@@ -402,6 +430,37 @@ mod tests {
             serde_json::from_str::<TakePlan>(&text).unwrap(),
             obs_led_in()
         );
+    }
+
+    #[test]
+    fn an_old_obs_plan_gets_the_lead_in_its_pre_roll_gave() {
+        let p = with_old_obs_lead(plan(10.0, &[2.0, 8.0]), "obs", 4.0);
+        assert_eq!(p, obs_led_in());
+        let p = with_old_obs_lead(plan(10.0, &[]), "obs", 0.5);
+        assert!((p.lead_secs - 0.5).abs() < 1e-9);
+        assert_eq!(
+            with_old_obs_lead(plan(10.0, &[]), "obs", 0.0).lead_secs,
+            0.0
+        );
+        assert_eq!(
+            with_old_obs_lead(plan(10.0, &[]), "obs", f64::NAN).lead_secs,
+            0.0
+        );
+    }
+
+    #[test]
+    fn a_plan_with_its_own_lead_or_of_another_mode_is_unchanged() {
+        let own = TakePlan {
+            lead_secs: 0.4,
+            ..plan(10.0, &[])
+        };
+        assert_eq!(with_old_obs_lead(own.clone(), "obs", 4.0), own);
+        for mode in ["frame_sequence", "direct_to_video", "agr", ""] {
+            assert_eq!(
+                with_old_obs_lead(plan(10.0, &[2.0]), mode, 4.0),
+                plan(10.0, &[2.0])
+            );
+        }
     }
 
     #[test]

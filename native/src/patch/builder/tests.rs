@@ -1554,6 +1554,37 @@ fn test_an_obs_plan_holds_the_lead_in_from_its_audio_sync() {
 }
 
 #[test]
+fn test_an_old_obs_plan_is_given_the_lead_in_the_builder_gives_its_take() {
+    // An OBS take captured before plans held a lead-in is checked with the
+    // pre-roll up to `OBS_LEAD_SECS` (#2357): the lead this batch's own
+    // AUDIO_SYNC gives, at a usual pre-roll and one under a second.
+    use crate::hlcr::take_plan::{OBS_LEAD_SECS, with_old_obs_lead};
+    assert_eq!(OBS_LEAD_SECS, f64::from(timing::SOUND_FLUSH_LEAD_SECONDS));
+    for pre_roll in [4.0_f32, 0.5] {
+        let mut config = mock_config();
+        config.record_start_lead = 5.0;
+        config.record_stop_trail = 5.0;
+        config.pre_roll_seconds = pre_roll;
+        config.capture_mode = crate::patch::CaptureMode::Obs;
+        let streaks = vec![scanned_streak()];
+        let (jobs, _) =
+            build_batch_queue(streaks.clone(), &config, &std::collections::HashMap::new()).unwrap();
+        let plan = jobs[1].blocks[0].plan.clone().expect("a plan");
+        let lead = batch_lead_in_secs(&jobs, &streaks);
+        let old = crate::hlcr::take_plan::TakePlan {
+            lead_secs: 0.0,
+            ..plan.clone()
+        };
+        let given = with_old_obs_lead(old, "obs", f64::from(config.pre_roll_seconds));
+        assert!(
+            (given.lead_secs - lead).abs() < 0.002,
+            "pre-roll {pre_roll}: given {given:?}, batch {lead}"
+        );
+        assert!((given.video_length_secs() - plan.video_length_secs()).abs() < 0.002);
+    }
+}
+
+#[test]
 fn test_a_frame_sequence_plan_has_no_lead_in() {
     // HLAE starts on START_RECORD: its video is the window, AUDIO_SYNC or not.
     let mut config = mock_config();

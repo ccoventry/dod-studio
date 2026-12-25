@@ -352,6 +352,125 @@ fn results_made_for_another_plan_are_not_reused() {
     assert_eq!(read_cached(take, "all"), None);
 }
 
+/// #2357: a take captured before plans held OBS's lead-in, its file beside
+/// it holding a 10 s plan without one, the capture's mode and a 4 s
+/// pre-roll, at 120 fps.
+fn old_take(name: &str, mode: &str) -> Scratch {
+    let take = Scratch::new(name);
+    let meta = take_meta::SessionMeta {
+        plan: Some(plan(10.0, &[2.0, 8.0])),
+        settings: Some(crate::hlcr::take_settings::CaptureSettings {
+            mode: mode.to_string(),
+            fps: 120,
+            before: 4.0,
+            ..Default::default()
+        }),
+        ..take_meta::SessionMeta::new("s", 120)
+    };
+    take_meta::write(take.path(), &meta).unwrap();
+    take
+}
+
+/// The plan findings for the take in `folder` with `frames` frames at 120 fps.
+fn old_take_findings(folder: &Path, frames: u64) -> Vec<Finding> {
+    let (plan, _) = recorded_plan(folder);
+    plan_findings(plan.as_ref(), Some(120.0), Some(frames), None)
+}
+
+#[test]
+fn an_old_obs_take_holding_the_usual_lead_in_reads_ok() {
+    let take = old_take("take_checks_old_obs_ok", "obs");
+    // 10 s of record window and the second from AUDIO_SYNC: 1323 frames, as
+    // the PC run's takes had. Against the plan as written it was a warning.
+    let (plan, fps) = recorded_plan(take.path());
+    assert_eq!(fps, Some(120.0));
+    assert!((plan.unwrap().lead_secs - 1.0).abs() < 1e-9);
+    assert!(old_take_findings(take.path(), 1323).is_empty());
+    assert_eq!(
+        kinds(&plan_findings(
+            Some(&plan_as_written()),
+            Some(120.0),
+            Some(1323),
+            None
+        )),
+        vec![Check::Length]
+    );
+}
+
+#[test]
+fn a_truly_short_old_obs_take_is_still_flagged() {
+    let take = old_take("take_checks_old_obs_short", "obs");
+    // Step 6's take: cut to 7.7 s, which also loses the kill at 8 s (9 s
+    // into the video).
+    let found = old_take_findings(take.path(), 924);
+    assert_eq!(
+        kinds(&found),
+        vec![Check::Length, Check::KillOutside],
+        "{found:?}"
+    );
+    assert_eq!(found[0].planned_frames, Some(1320));
+    assert_eq!(found[0].frames, Some(924));
+    assert!(found[0].warn);
+}
+
+#[test]
+fn an_old_take_of_another_mode_is_unchanged() {
+    for mode in ["frame_sequence", "direct_to_video"] {
+        let take = old_take(&format!("take_checks_old_{mode}"), mode);
+        assert_eq!(recorded_plan(take.path()).0, Some(plan_as_written()));
+        assert!(old_take_findings(take.path(), 1200).is_empty());
+        let found = old_take_findings(take.path(), 1323);
+        assert_eq!(kinds(&found), vec![Check::Length], "{mode}: {found:?}");
+        assert_eq!(found[0].planned_frames, Some(1200));
+    }
+}
+
+#[test]
+fn an_old_take_without_saved_settings_keeps_its_plan() {
+    let take = Scratch::new("take_checks_old_no_settings");
+    let meta = take_meta::SessionMeta {
+        plan: Some(plan_as_written()),
+        ..take_meta::SessionMeta::new("s", 120)
+    };
+    take_meta::write(take.path(), &meta).unwrap();
+    assert_eq!(recorded_plan(take.path()).0, Some(plan_as_written()));
+}
+
+#[test]
+fn an_old_obs_takes_results_cached_before_the_lead_in_are_made_again() {
+    let take = old_take("take_checks_old_obs_cache", "obs");
+    let take = take.path();
+    std::fs::create_dir_all(take.join("all")).unwrap();
+    std::fs::write(take.join("all").join("video.mp4"), b"video").unwrap();
+    let media = take_frames::stream_media(&take.join("all")).unwrap();
+    // What an earlier build cached: the plan as written and its warning.
+    let checks = TakeChecks {
+        version: CHECKS_VERSION,
+        stream: "all".to_string(),
+        source: take_frames::source_stamp(&media),
+        sound: None,
+        duration_secs: Some(11.025),
+        frames: Some(1323),
+        plan: Some(plan_as_written()),
+        peak_db: None,
+        rms_db: None,
+        findings: plan_findings(Some(&plan_as_written()), Some(120.0), Some(1323), None),
+    };
+    let dir = take_frames::cache_dir(take, "all");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(CHECKS_FILE),
+        serde_json::to_string(&checks).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(read_cached(take, "all"), None);
+}
+
+/// The plan `old_take` writes, as it is on disk.
+fn plan_as_written() -> TakePlan {
+    plan(10.0, &[2.0, 8.0])
+}
+
 #[test]
 fn progress_lines_give_seconds_done() {
     assert_eq!(progress_secs("out_time_us=1500000"), Some(1.5));
