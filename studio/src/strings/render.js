@@ -93,6 +93,29 @@ export const RENDER_STRINGS = {
     FIND_MOVED_PICK_ACTION: 'Look in a folder…',
     FIND_MOVED_PICK_TITLE: 'Folder to look for the videos in',
     findMovedFailed: (err) => `Couldn't look for the project's videos: ${err}`,
+    // #1866: the videos still not found, to see why, and to forget the ones deleted on purpose.
+    FIND_MOVED_SHOW_ACTION: 'Show them…',
+    FIND_MOVED_MISSING_TITLE: 'Videos still not found',
+    findMovedMissingMessage: (n, drives) => {
+      const where = drives.map(({ drive, count }) => (drives.length === 1 ? drive : `${drive} (${count})`)).join(', ');
+      const last = where ? `; ${n === 1 ? 'it was' : 'they were'} last on ${where}` : '';
+      return `${n === 1 ? 'This video' : `These ${n} videos`} rendered for the project ${n === 1 ? 'was' : 'were'} not found${last}. If a drive is unplugged, plug it in and use Find Moved Videos again. Tick the ones you deleted on purpose and forget them, so the project stops counting them as missing.`;
+    },
+    findMovedLastIn: (folder) => `last in ${folder}`,
+    findMovedForgetLabel: (ticked, total) => {
+      if (ticked < total) return ticked === 0 ? 'Forget ticked' : `Forget ${ticked} of ${total}`;
+      return total === 1 ? 'Forget it' : `Forget all ${total}`;
+    },
+    FIND_MOVED_MISSING_CLOSE: 'Close',
+    findMovedForgotten: (n) => `Forgot ${n} video${n === 1 ? '' : 's'}: Find Moved Videos, Export Project to VEGAS and Export VEGAS Relink List… leave ${n === 1 ? 'it' : 'them'} out. Save the project to keep this.`,
+    findMovedForgetLog: (forgot, listed) => `[clip-relink] still-not-found list closed: forgot ${forgot} of ${counted(listed, 'video', 'videos')}`,
+    FIND_MOVED_UNDO_ACTION: 'Undo',
+    findMovedUnforgotten: (n) => `Undone: Find Moved Videos, Export Project to VEGAS and Export VEGAS Relink List… count ${n === 1 ? 'that video' : `those ${n} videos`} again.`,
+    findMovedUnforgetLog: (n) => `[clip-relink] forget undone: ${counted(n, 'video', 'videos')} listed again`,
+    FIND_MOVED_LIST_CLOSED: 'That list was for a project that is no longer open. Use Find Moved Videos again for this one.',
+    FIND_MOVED_UNDO_CLOSED: 'Nothing was undone: that was for a project that is no longer open.',
+    FIND_MOVED_LIST_STALE: 'That list is out of date: Find Moved Videos ran again since. Use the newest result.',
+    FIND_MOVED_LIST_BUSY: 'Find Moved Videos is still looking. When it is done, its result offers the list.',
     // #429, #1514: the nameplate and relink scripts into VEGAS's script menu.
     VEGAS_SCRIPT_BUTTON: 'Add Scripts to VEGAS',
     VEGAS_SCRIPT_TITLE: 'Copy the VEGAS scripts (nameplates, and relinking moved clips) into Documents\\Vegas Script Menu (made if it is not there), replacing older copies of them. Then in VEGAS Pro use Tools > Scripting > Rescan Script Menu Folder.',
@@ -292,6 +315,9 @@ export const RENDER_STRINGS = {
     PARTIAL_TAKE_UNREADABLE: "Partial take: its OBS state file can't be read, so whether it is the whole clip can't be told.",
     PARTIAL_TAKE_OTHER: 'Partial take: not the whole clip.',
     PARTIAL_TAKE_KEPT: `Take cleanup ("After a clip is finished") never removes it by itself: use Delete Take if you don't want it.`,
+    // A take with no sound (#2300): the mark beside its name and its tooltip.
+    NO_SOUND_LABEL: 'No sound',
+    NO_SOUND_TITLE: "This take has no sound: the game's sound export (mirv_movie_export_sound) was off when it was captured. It renders with a silent sound track.",
     // Take checks (#1084): the chip under each take's picture, its tooltip
     // and the list on the contact sheet.
     TAKE_CHECK_OK: 'OK',
