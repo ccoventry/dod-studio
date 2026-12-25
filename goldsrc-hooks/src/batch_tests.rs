@@ -28,6 +28,29 @@ fn a_batch_demo_stopped_while_fast_load_is_off_names_it_as_the_cause() {
     assert!(!why.contains("cloud drive"), "{why}");
 }
 
+/// A hook DLL older than the check line skips it with the other comments, so
+/// it plays the same batch.
+#[test]
+fn a_demos_check_line_gives_its_file_as_studio_saw_it() {
+    let plan = parse(&file(&[
+        "//check\t1:1",
+        "demo\tC:/demos/a.dem",
+        "//check\t52428800:1766620800123456700",
+        "next\t320",
+        "demo\tC:/demos/b.dem",
+        "//check\tnot a stamp",
+        "next\t10",
+        "demo\tC:/demos/c.dem",
+        "next\t10",
+    ]))
+    .unwrap();
+    let handed: Vec<_> = plan.demos.iter().map(|d| d.handed).collect();
+    let first = DemoStamp::parse("52428800:1766620800123456700");
+    assert!(first.is_some());
+    assert_eq!(handed, [first, None, None]);
+    assert!(CHECK.starts_with("//"));
+}
+
 #[test]
 fn a_batch_file_parses_into_sorted_demo_sections() {
     let plan = parse(&file(&[

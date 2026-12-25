@@ -259,11 +259,14 @@ pub async fn start_highlight_review(
         crate::messages::review::SENDING_TO_GAME,
     );
     let queue = native::shared::paths::get_appdata_dir().join(QUEUE_FILE);
-    std::fs::write(
-        &queue,
-        format_queue(&highlights, fast_forward_gap, start_from),
-    )
-    .map_err(crate::messages::could_not_write_review_queue)?;
+    // With each demo's file as it is now: a long review opens the last ones
+    // hours from here (#1978).
+    let text = native::patch::handed_demos::review_with_checks(&format_queue(
+        &highlights,
+        fast_forward_gap,
+        start_from,
+    ));
+    std::fs::write(&queue, text).map_err(crate::messages::could_not_write_review_queue)?;
     let line = review_lines(&queue, settings.players.use_in_game);
     let originals = std::sync::Arc::new(originals);
     let sent = {
