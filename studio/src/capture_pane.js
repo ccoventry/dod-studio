@@ -702,7 +702,7 @@ export function batchSettingsPayload(state) {
 
   // capture_directories is the physical BMP/patched-demo output pool. In
   // native/src: patch/builder/alloc.rs picks each block's folder from it,
-  // patch/builder/workspace.rs links a `_route_N` junction to its session
+  // patch/builder/route_links.rs links a capture link junction to its session
   // folder (the path helper_cfg.rs's cfg captures through), and the batch
   // links a `dod_pool_N` junction per entry (capture_engine/workspace.rs).
   // Output directories only, NEVER state.scanPaths (the demo *source* files):
