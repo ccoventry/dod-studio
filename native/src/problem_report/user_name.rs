@@ -218,7 +218,7 @@ fn is_the_user_name(text: &str, start: usize, end: usize, spelling: &Spelling) -
     }
     !spelling.is_ordinary
         || extension.is_some()
-        || is_a_folder(before, after)
+        || is_a_folder(before, name, after)
         || names_a_copy(after)
 }
 
@@ -252,28 +252,38 @@ fn starts_like_the_games(start: &str) -> bool {
     })
 }
 
-/// Whether the name is a folder's, or starts or ends it: next to a `\\` or an
-/// encoded separator, between two `/`, before a `/` in a file's path, or after
-/// one in a path from a drive (`40 MB/s` has a `/` too).
-fn is_a_folder(before: &str, after: &str) -> bool {
-    if before.ends_with('\\') || after.starts_with('\\') {
+/// Whether the name is next to a path's separator. A `/` stands between other
+/// words too: after one in `min/max`, or after a number in `40 MB/s` and
+/// `3/40`, it is no path's.
+fn is_a_folder(before: &str, name: &str, after: &str) -> bool {
+    if before.ends_with('\\') || after.starts_with('\\') || ends_with_encoded_separator(before) {
         return true;
     }
-    if ends_with_encoded_separator(before) {
-        return true;
-    }
-    let follows = before.ends_with('/');
     let leads = after.starts_with('/');
-    (follows && (leads || word_start(before).contains(":/")))
-        || (leads && file_extension(path_end(after)).is_some())
+    let follows = before.strip_suffix('/').is_some_and(|parent| {
+        let path = word_start(parent);
+        let is_in_a_known_path =
+            path.contains(":/") || path.ends_with(':') || path.contains("..") || path.contains('%');
+        let is_a_whole_word =
+            name.chars().count() >= MIN_LEN_ANYWHERE && name.contains(char::is_alphabetic);
+        let is_a_pair = WORDS_OF_THE_LOGS
+            .iter()
+            .any(|word| word.eq_ignore_ascii_case(path));
+        leads || is_in_a_known_path || (is_a_whole_word && !is_a_pair)
+    });
+    follows || (leads && file_extension(path_end(after)).is_some())
 }
 
-/// Whether what follows the name is how Windows names a copy (`jane (2).png`,
-/// `jane - Copy.png`).
+/// Whether what follows the name is how Windows or a browser names a copy
+/// (`jane (2).png`, `jane(2).png`, `jane - Copy.png`).
 fn names_a_copy(after: &str) -> bool {
     let is_numbered = after
-        .strip_prefix(" (")
-        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+        .trim_start_matches(' ')
+        .strip_prefix('(')
+        .and_then(|rest| rest.split_once(')'))
+        .is_some_and(|(number, _)| {
+            !number.is_empty() && number.len() <= 3 && number.bytes().all(|b| b.is_ascii_digit())
+        });
     is_numbered || after.starts_with(" - Copy")
 }
 
@@ -476,7 +486,17 @@ mod tests {
                 "Studio will open a.dem, not will_1.dem",
                 "Studio will open a.dem, not <user>_1.dem",
             ),
-            ("mb", "40 MB/s, mb.png", "40 MB/s, <user>.png"),
+            (
+                "mb",
+                "40 MB/s, 40 MB (12 files), mb.png",
+                "40 MB/s, 40 MB (12 files), <user>.png",
+            ),
+            ("max", "min/max, max/min", "min/max, max/min"),
+            (
+                "40",
+                "3/40 done, %USERPROFILE%/40",
+                "3/40 done, %USERPROFILE%/<user>",
+            ),
             ("abe", "key 0abe12, abe.png", "key 0abe12, <user>.png"),
             (
                 "1234",
@@ -507,9 +527,19 @@ mod tests {
                 "Saved a.mp4, a.dem, a.dem to <user>",
             ),
             (
-                "built max (2).png, max - Copy.png, x%5Cmax%5Cy",
-                "built <user> (2).png, <user> - Copy.png, x%5C<user>%5Cy",
-                "built <user> (2).png, <user> - Copy.png, x%5C<user>%5Cy",
+                "built max (2).png, max(2).png, max - Copy.png, x%5Cmax%5Cy",
+                "built <user> (2).png, <user>(2).png, <user> - Copy.png, x%5C<user>%5Cy",
+                "built <user> (2).png, <user>(2).png, <user> - Copy.png, x%5C<user>%5Cy",
+            ),
+            (
+                "demo_locate: demos/max vs bob opens x",
+                "demo_locate: demos/<user> vs bob opens x",
+                "demo_locate: <user> vs bob opens x",
+            ),
+            (
+                "Folder `D:/My Videos/max` is not a folder",
+                "Folder `D:/My Videos/<user>` is not a folder",
+                "Folder `<user>` is not a folder",
             ),
         ] {
             assert_eq!(hide_for("max", text), kept, "{text}");
