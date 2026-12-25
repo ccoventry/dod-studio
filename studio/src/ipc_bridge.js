@@ -653,6 +653,17 @@ export async function checkHlaeFfmpeg(hlaePath, ffmpegPath, hlPath = '') {
     });
 }
 
+/** Whether renders would find an FFmpeg with this override path (null: none
+ *  picked). True when the look itself fails: the render then says why. */
+export async function renderFfmpegFound(ffmpegPath) {
+  return invoke('render_ffmpeg_found', { ffmpegPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (render_ffmpeg_found):", err);
+      logFrontendEvent(STRINGS.FINISH_NEEDS.lookFailedLog(err));
+      return true;
+    });
+}
+
 /**
  * Writes HLAE's `ffmpeg.ini` so it can find the FFmpeg the app already uses.
  * Never overwrites an existing one — the backend refuses and says why.

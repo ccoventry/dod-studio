@@ -62,6 +62,7 @@ mod open_files;
 mod overview_manager;
 mod packet_limit_manager;
 mod panic_log;
+mod patched_route;
 mod pick_paths;
 mod player_index_cmd;
 mod player_search_cmd;
@@ -316,6 +317,7 @@ pub fn run() {
             players_tab::take_pov_own_spray_notice,
             settings_cmd::take_hints_follow_ah_notice,
             executable_paths_cmd::link_hlae_ffmpeg,
+            render_live_ffmpeg::render_ffmpeg_found,
             analyzer_cmd::analyze_demo_full,
             analyzer_cmd::get_weapon_display_names,
             analyzer_cmd::load_map_overview,

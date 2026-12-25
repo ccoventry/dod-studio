@@ -31,7 +31,8 @@ pub struct KeptFields {
     /// Whether the player has been told about `unread` (#1623).
     told: bool,
     /// The settings file couldn't be read at all, so these are a fresh
-    /// install's settings, until the player has been told (#1820).
+    /// install's settings, finishing clips aside, until the player has been
+    /// told (#1820).
     reset: bool,
 }
 
@@ -110,14 +111,15 @@ fn as_written<T: serde::Serialize>(value: &T) -> Result<Value, serde_json::Error
     serde_json::from_str(&serde_json::to_string(value)?)
 }
 
-/// The defaults, with each saved value laid over them that still parses.
+/// The defaults (`defaults_for_existing_install`), with each saved value laid
+/// over them that still parses.
 /// A value that doesn't is left as the default; inside an object (the
 /// Players table) only the field that fails is. A field the file doesn't
 /// have then gets its serde default, as the strict parse gives it, not
 /// `Default`'s (a fresh install's, which starts the decal flush off, #1820,
 /// where a file from before that setting keeps it on).
 fn read_leniently(raw: &Map<String, Value>) -> Option<(AppSettings, Vec<Unread>)> {
-    let mut root = as_written(&AppSettings::default()).ok()?;
+    let mut root = as_written(&crate::settings_load::defaults_for_existing_install()).ok()?;
     let mut unread = Vec::new();
     overlay(&mut root, "", raw, &mut unread);
     let absent: Vec<String> = root
