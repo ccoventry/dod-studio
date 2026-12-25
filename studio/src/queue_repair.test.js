@@ -24,6 +24,7 @@ const { listen } = await import('@tauri-apps/api/event');
 const { repairThenSplit } = await import('./repair_split.js');
 const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf } = await import('./queue_demo_jobs.js');
 const { noteRepairFailed, noteRepairResult } = await import('./repair_status.js');
+const { showToast } = await import('./toast.js');
 
 const damaged = { path: 'C:/demos/damaged.dem', name: 'damaged.dem', streaks: [] };
 
@@ -107,6 +108,9 @@ describe('repairing a queued demo', () => {
       expect(await queueRepair().repairQueuedDemo(damaged)).toBe(false);
       expect(repairDemo).not.toHaveBeenCalled();
       expect(logFrontendEvent).toHaveBeenCalledWith(expect.stringContaining('damaged.dem not repaired'));
+      // The notice has no bar showing the split, so the refusal toasts too.
+      expect(showToast).toHaveBeenCalledWith(
+        "damaged.dem isn't repaired: it is being split or its maps are being added. Try again once that ends.", 'info', 8000);
       expect(demoJobOf(damaged)).toBe(DEMO_JOB.SPLIT);
     } finally {
       endSplit();

@@ -270,6 +270,8 @@ export const REPAIR_STRINGS = {
     // A repair refused while a Split or Add its maps of the same demo runs
     // (queue_repair_hint.js, queue_repair.js).
     queueRepairBusySplitLog: (name) => `[repair] queue: ${name} not repaired: it is being split or its maps are being added to the queue. Try again once that ends.`,
+    // Its toast, for the game's damaged-demo notice, which has no bar to show the running job.
+    queueRepairBusySplitToast: (name) => `${name} isn't repaired: it is being split or its maps are being added. Try again once that ends.`,
     queueKeptLog: (name, elapsed) => `[repair] queue: ${name} kept in the queue after ${elapsed}, the scan of its repair was cancelled or failed`,
     // The Demo Analyzer's damaged-demo notice (analyzer_damage.js).
     ANALYZER_BUTTON: 'Repair now',
