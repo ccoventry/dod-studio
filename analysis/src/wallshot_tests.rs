@@ -5,7 +5,7 @@ use crate::Analysis;
 use crate::entity_replay::tests::full;
 use crate::position::tests::{at, death, snapshot, state_with};
 use crate::travel::tests::server_info;
-use dem::types::{Frame, FrameData, SvcTempEntity};
+use dem::types::{Frame, FrameData, MessageData, NetMessage, SvcHltv, SvcTempEntity};
 use dod::{DeathMsg, Team, Weapon};
 
 const MAX_PLAYERS: u16 = 12;
@@ -304,6 +304,28 @@ fn an_hltv_demo_and_the_fastest_guns_look_back_45_ms() {
 }
 
 #[test]
+fn a_demos_kind_is_known_before_its_first_kill() {
+    let mut demo = dem::open_demo_from_bytes(&crate::tests_fixture::fixture()).unwrap();
+    assert!(!crate::initial_state(&demo).wallshots.is_hltv);
+    let mut frames = demo
+        .directory
+        .entries
+        .iter_mut()
+        .flat_map(|e| &mut e.frames);
+    let messages = frames.find_map(|f| match &mut f.frame_data {
+        FrameData::NetworkMessage(data) => match &mut data.1.messages {
+            MessageData::Parsed(messages) => Some(messages),
+            _ => None,
+        },
+        _ => None,
+    });
+    let hltv = EngineMessage::SvcHltv(SvcHltv { mode: 0 });
+    let message = NetMessage::EngineMessage(Box::new(hltv));
+    messages.unwrap().push(message);
+    assert!(crate::initial_state(&demo).wallshots.is_hltv);
+}
+
+#[test]
 fn the_newest_packet_with_a_hole_on_the_victim_decides() {
     // Through a wall first, then the killing shot in the open.
     let mut state = standing();
@@ -340,6 +362,11 @@ fn old_packets_are_not_kept() {
             next_packet(&mut state, ms);
         }
         assert_eq!(state.wallshots.packets.len(), most, "{ms} ms apart");
+        send_both_holes(&mut state);
+        next_packet(&mut state, ms);
+        kill_with(&mut state, VICTIM as u8, Weapon::K98);
+        settle_frame(&mut state);
+        assert_eq!(wallshots(&state), [true], "{ms} ms apart");
     }
 }
 
@@ -350,6 +377,7 @@ fn any_of_the_holes_on_the_victim_can_show_the_wall() {
     let wall = hole(900.0, 0.0, 15.0, 0);
     assert!(!judged(&[beside, wall]));
     assert!(judged(&[beside, wall, into_the_victim()]));
+    assert!(judged(&[into_the_victim(), wall, beside]));
 }
 
 #[test]
