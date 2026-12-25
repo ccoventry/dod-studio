@@ -127,37 +127,25 @@ mod server {
     use windows_sys::Win32::Foundation::{
         ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
     };
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND, ReadFile,
-    };
-    use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{PIPE_ACCESS_INBOUND, ReadFile};
+    use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe};
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
     use super::*;
 
-    /// The pipe's one instance, or `INVALID_HANDLE_VALUE`, also when anything
-    /// else made the name first (`FILE_FLAG_FIRST_PIPE_INSTANCE`): then
-    /// nothing is served rather than shared (#2265). A client can open it from
+    /// The pipe's one instance, with the default security descriptor, or
+    /// `INVALID_HANDLE_VALUE`, also when anything else made the name first:
+    /// then nothing is served rather than shared
+    /// ([`crate::pipe_server::make_one_instance`]). A client can open it from
     /// here on, before [`next_message`] waits for one.
     pub(super) fn make_pipe(name: &str) -> HANDLE {
-        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-        // Safety: a NUL-terminated name and plain flags; the default
-        // security descriptor.
-        unsafe {
-            CreateNamedPipeW(
-                wide.as_ptr(),
-                PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                1,
-                0,
-                4096,
-                0,
-                std::ptr::null(),
-            )
-        }
+        crate::pipe_server::make_one_instance(&crate::pipe_server::OneInstance {
+            name,
+            access: PIPE_ACCESS_INBOUND,
+            out_buffer_bytes: 0,
+            in_buffer_bytes: 4096,
+            security: None,
+        })
     }
 
     /// Waits for `pipe`'s client and reads until it lets go; empty when there
