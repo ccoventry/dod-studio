@@ -71,6 +71,7 @@ fn test_build_batch_queue_merging() {
             steam_id: None,
             recorded_this_demo: false,
             status: Default::default(),
+            headshots: Vec::new(),
         },
         CaptureStreak {
             // 0.4s after the first ends: inside the 0.5s take separation.
@@ -95,6 +96,7 @@ fn test_build_batch_queue_merging() {
             steam_id: None,
             recorded_this_demo: false,
             status: Default::default(),
+            headshots: Vec::new(),
         },
         CaptureStreak {
             start_tick: 2000,
@@ -118,6 +120,7 @@ fn test_build_batch_queue_merging() {
             steam_id: None,
             recorded_this_demo: false,
             status: Default::default(),
+            headshots: Vec::new(),
         },
     ];
 
@@ -299,6 +302,7 @@ fn the_helper_cfg_fast_forwards_at_the_configured_speed() {
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     };
     build_batch_queue(vec![streak], &config, &std::collections::HashMap::new()).unwrap();
 
@@ -419,6 +423,7 @@ fn every_injected_command_fits_a_console_command_frame_and_passes_the_demo_filte
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     }];
 
     let (jobs, _) =
@@ -685,6 +690,7 @@ pub(super) fn streak_with_kills(
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     }
 }
 
@@ -1517,6 +1523,268 @@ fn test_a_plan_is_the_window_the_hook_batch_records() {
     );
 }
 
+/// The seconds between the hook batch's `AUDIO_SYNC` echo and its
+/// `sys_record_start`: the lead-in an OBS recording holds (#2357).
+fn batch_lead_in_secs(jobs: &[PatchJob], streaks: &[CaptureStreak]) -> f64 {
+    let text = crate::patch::runtime_batch::batch_file(jobs, streaks, false).unwrap();
+    let at = |found: &dyn Fn(&str) -> bool| -> f64 {
+        text.lines()
+            .find(|l| found(l))
+            .and_then(|l| l.split('\t').nth(1))
+            .and_then(|t| t.parse().ok())
+            .unwrap_or_else(|| panic!("not found in {text}"))
+    };
+    at(&|l| l.ends_with("sys_record_start")) - at(&|l| l.contains("AUDIO_SYNC - Tick"))
+}
+
+#[test]
+fn test_an_obs_plan_holds_the_lead_in_from_its_audio_sync() {
+    // OBS starts recording on AUDIO_SYNC, a second ahead of the record
+    // start, so the take's video is that much longer than the window and
+    // the plan says so; the length check called good takes a second long.
+    let mut config = mock_config();
+    config.record_start_lead = 5.0;
+    config.record_stop_trail = 5.0;
+    config.capture_mode = crate::patch::CaptureMode::Obs;
+    let streaks = vec![scanned_streak()];
+    let (jobs, _) =
+        build_batch_queue(streaks.clone(), &config, &std::collections::HashMap::new()).unwrap();
+    let plan = jobs[1].blocks[0].plan.clone().expect("a plan");
+    let lead = batch_lead_in_secs(&jobs, &streaks);
+    assert!((lead - 1.0).abs() < 0.01, "batch lead-in {lead}");
+    assert!(
+        (plan.lead_secs.unwrap() - lead).abs() < 0.002,
+        "plan {plan:?}, batch {lead}"
+    );
+    assert!((plan.video_length_secs() - (plan.length_secs + lead)).abs() < 0.002);
+}
+
+#[test]
+fn test_an_old_obs_plan_is_given_the_lead_in_the_builder_gives_its_take() {
+    // An OBS take captured before plans held a lead-in is checked with the
+    // pre-roll up to `OBS_LEAD_SECS` (#2357): the lead this batch's own
+    // AUDIO_SYNC gives, at a usual pre-roll and one under a second.
+    use crate::hlcr::take_plan::{OBS_LEAD_SECS, with_old_obs_lead};
+    assert_eq!(OBS_LEAD_SECS, f64::from(timing::SOUND_FLUSH_LEAD_SECONDS));
+    for pre_roll in [4.0_f32, 0.5] {
+        let mut config = mock_config();
+        config.record_start_lead = 5.0;
+        config.record_stop_trail = 5.0;
+        config.pre_roll_seconds = pre_roll;
+        config.capture_mode = crate::patch::CaptureMode::Obs;
+        let streaks = vec![scanned_streak()];
+        let (jobs, _) =
+            build_batch_queue(streaks.clone(), &config, &std::collections::HashMap::new()).unwrap();
+        let plan = jobs[1].blocks[0].plan.clone().expect("a plan");
+        let lead = batch_lead_in_secs(&jobs, &streaks);
+        let old = crate::hlcr::take_plan::TakePlan {
+            lead_secs: None,
+            ..plan.clone()
+        };
+        let given = with_old_obs_lead(old, "obs", f64::from(config.pre_roll_seconds));
+        assert!(
+            (given.lead_secs.unwrap() - lead).abs() < 0.002,
+            "pre-roll {pre_roll}: given {given:?}, batch {lead}"
+        );
+        assert!((given.video_length_secs() - plan.video_length_secs()).abs() < 0.002);
+    }
+}
+
+#[test]
+fn test_a_frame_sequence_plan_has_no_lead_in() {
+    // HLAE starts on START_RECORD: its video is the window, AUDIO_SYNC or not.
+    let mut config = mock_config();
+    config.record_start_lead = 5.0;
+    config.record_stop_trail = 5.0;
+    let (jobs, _) = build_batch_queue(
+        vec![scanned_streak()],
+        &config,
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    let plan = jobs[1].blocks[0].plan.clone().expect("a plan");
+    assert_eq!(plan.lead_secs, None, "{plan:?}");
+}
+
+#[test]
+fn test_an_obs_take_clamped_at_the_demo_start_records_a_lead_of_zero() {
+    // A first kill 2 s into the demo: the 5 s start lead and the sound flush
+    // both clamp to its first frame, so OBS starts recording on the record
+    // start and the video holds no lead-in. The plan says so, a lead of
+    // zero, which must survive the take's file and not be read as a plan
+    // written before #2357, given a second it doesn't have and warned short.
+    let mut config = mock_config();
+    config.capture_mode = crate::patch::CaptureMode::Obs;
+    config.record_start_lead = 5.0;
+    config.record_stop_trail = 5.0;
+    config.pre_roll_seconds = 4.0;
+    let mut streak = streak_with_kills(200, 200, &[200]);
+    streak.viewdemo_times = vec![2.0];
+    let (jobs, _) =
+        build_batch_queue(vec![streak], &config, &std::collections::HashMap::new()).unwrap();
+    let block = &jobs[1].blocks[0];
+    assert_eq!(block.record_start_tick, 0, "clamped to the demo's start");
+    let plan = block.plan.clone().expect("a plan");
+    assert_eq!(plan.lead_secs, Some(0.0), "{plan:?}");
+
+    let take = Scratch::new("builder_obs_take_clamped_at_demo_start");
+    let meta = crate::hlcr::take_meta::SessionMeta {
+        plan: Some(plan.clone()),
+        settings: Some(crate::hlcr::take_settings::CaptureSettings {
+            mode: crate::patch::CaptureMode::Obs.to_str_id().to_string(),
+            fps: 120,
+            before: config.pre_roll_seconds,
+            ..Default::default()
+        }),
+        ..crate::hlcr::take_meta::SessionMeta::new("s", 120)
+    };
+    crate::hlcr::take_meta::write(take.path(), &meta).unwrap();
+    let (checked, _) = crate::hlcr::take_checks::recorded_plan(take.path());
+    let checked = checked.expect("the plan read back");
+    // The take is the 7 s record window, no more: no Length finding at its
+    // span (a second more is past the 0.7 s slack).
+    let frames = (plan.length_secs * 120.0).round() as u64;
+    assert_eq!(frames, 840, "{plan:?}");
+    let found =
+        crate::hlcr::take_checks::plan_findings(Some(&checked), Some(120.0), Some(frames), None);
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(checked, plan);
+}
+
+/// Each take's lead-in in the hook batch, in order: the seconds from each
+/// `AUDIO_SYNC` echo to the `sys_record_start` after it (#2357).
+fn batch_lead_ins_secs(jobs: &[PatchJob], streaks: &[CaptureStreak]) -> Vec<f64> {
+    let text = crate::patch::runtime_batch::batch_file(jobs, streaks, false).unwrap();
+    let mut sync = None;
+    let mut leads = Vec::new();
+    for line in text.lines() {
+        let Some(at) = line.split('\t').nth(1).and_then(|t| t.parse::<f64>().ok()) else {
+            continue;
+        };
+        if line.contains("AUDIO_SYNC - Tick") {
+            sync = Some(at);
+        } else if line.ends_with("sys_record_start") {
+            let from = sync
+                .take()
+                .unwrap_or_else(|| panic!("no AUDIO_SYNC before {line}"));
+            leads.push(at - from);
+        }
+    }
+    leads
+}
+
+/// The lead-in every block's plan holds, in block order.
+fn plan_leads_secs(job: &PatchJob) -> Vec<f64> {
+    job.blocks
+        .iter()
+        .map(|b| {
+            b.plan
+                .as_ref()
+                .expect("a plan")
+                .lead_secs
+                .expect("an OBS lead")
+        })
+        .collect()
+}
+
+#[test]
+fn test_a_chained_obs_take_holds_the_lead_in_from_its_own_audio_sync() {
+    // A chained take has no speed drop and no sound flush, but OBS still
+    // starts it on its own AUDIO_SYNC (#1169), so its plan holds that lead.
+    // Setup as obs_mode_starts_a_chained_clip_on_its_own_audio_sync.
+    let mut config = mock_config();
+    config.capture_mode = crate::patch::CaptureMode::Obs;
+    config.pre_roll_seconds = 2.0;
+    config.post_roll_seconds = 0.6;
+    let mut first = streak_with_kills(1000, 1200, &[1000, 1200]);
+    first.viewdemo_times = vec![10.0, 12.0];
+    let mut second = streak_with_kills(1450, 1650, &[1450, 1650]);
+    second.viewdemo_times = vec![14.5, 16.5];
+    let streaks = vec![first, second];
+    let (jobs, _) =
+        build_batch_queue(streaks.clone(), &config, &std::collections::HashMap::new()).unwrap();
+    let job = &jobs[1];
+    assert_eq!(job.blocks.len(), 2, "two takes");
+    assert_eq!(
+        ticks_for(job, "sys_sound").len(),
+        1,
+        "the second is chained"
+    );
+    let planned = plan_leads_secs(job);
+    let scheduled = batch_lead_ins_secs(&jobs, &streaks);
+    assert_eq!(scheduled.len(), 2, "{scheduled:?}");
+    for (plan, batch) in planned.iter().zip(&scheduled) {
+        assert!((plan - 1.0).abs() < 0.01, "plans {planned:?}");
+        assert!(
+            (plan - batch).abs() < 0.002,
+            "plans {planned:?}, batch {scheduled:?}"
+        );
+    }
+}
+
+#[test]
+fn test_a_pre_roll_under_a_second_gives_its_own_shorter_lead_in() {
+    // The sound flush, and so OBS's start, is min(pre-roll, 1 s) ahead of
+    // the record start (#1109): a 0.4 s pre-roll leads in by 0.4 s.
+    let mut config = mock_config();
+    config.capture_mode = crate::patch::CaptureMode::Obs;
+    config.record_start_lead = 5.0;
+    config.record_stop_trail = 5.0;
+    config.pre_roll_seconds = 0.4;
+    let streaks = vec![scanned_streak()];
+    let (jobs, _) =
+        build_batch_queue(streaks.clone(), &config, &std::collections::HashMap::new()).unwrap();
+    let planned = plan_leads_secs(&jobs[1]);
+    let scheduled = batch_lead_ins_secs(&jobs, &streaks);
+    assert_eq!(planned.len(), 1);
+    assert!((planned[0] - 0.4).abs() < 0.01, "plan {planned:?}");
+    assert!(
+        (planned[0] - scheduled[0]).abs() < 0.002,
+        "plan {planned:?}, batch {scheduled:?}"
+    );
+}
+
+#[test]
+fn test_a_sound_flush_clamped_at_the_demos_start_gives_a_shorter_lead_in() {
+    // A kill 2.5 s in with a 2 s start lead: the record start is 0.5 s in,
+    // so the flush a second ahead of it is clamped to the demo's first tick
+    // and the take leads in by 0.5 s, not 1 s.
+    let mut config = mock_config();
+    config.capture_mode = crate::patch::CaptureMode::Obs;
+    config.record_start_lead = 2.0;
+    let mut streak = streak_with_kills(250, 450, &[250, 450]);
+    streak.viewdemo_times = vec![2.5, 4.5];
+    let streaks = vec![streak];
+    let (jobs, _) =
+        build_batch_queue(streaks.clone(), &config, &std::collections::HashMap::new()).unwrap();
+    let job = &jobs[1];
+    let syncs = audio_sync_ticks(job);
+    assert_eq!(syncs, vec![0], "the flush is clamped to the demo's start");
+    // The hook batch runs both on load (everything up to the first
+    // fast-forward does), so the video starts at the demo's start either
+    // way: 0.5 s ahead of the window, as planned.
+    let planned = plan_leads_secs(job);
+    assert_eq!(planned.len(), 1);
+    assert!((planned[0] - 0.5).abs() < 0.01, "plan {planned:?}");
+    // The video the plan expects is what the batch records: from the
+    // demo's start (record start on load) to the record stop, 4.5 s.
+    let text = crate::patch::runtime_batch::batch_file(&jobs, &streaks, false).unwrap();
+    let at = |command: &str| -> f64 {
+        text.lines()
+            .find(|l| l.ends_with(command))
+            .and_then(|l| l.split('\t').nth(1))
+            .and_then(|t| t.parse().ok())
+            .unwrap_or_else(|| panic!("no {command} in {text}"))
+    };
+    let recorded = at("sys_record_stop") - at("sys_record_start");
+    assert!((recorded - 4.5).abs() < 0.002, "batch {text}");
+    let plan = job.blocks[0].plan.as_ref().expect("a plan");
+    assert!(
+        (plan.video_length_secs() - recorded).abs() < 0.002,
+        "plan {plan:?}, batch {recorded}"
+    );
+}
+
 #[test]
 fn test_a_highlight_without_viewdemo_times_has_blocks_without_a_plan() {
     let config = mock_config();
@@ -2167,6 +2435,7 @@ fn an_hltv_highlight_points_the_camera_at_its_player() {
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     };
 
     let (jobs, _) = build_batch_queue(
@@ -2235,6 +2504,7 @@ fn the_batch_estimate_bills_each_highlight_and_never_under_counts_a_merge() {
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     };
     // Two seconds each at 100 ticks a second.
     let streaks = vec![streak(1000, 1200), streak(1100, 1300)];
@@ -2335,6 +2605,7 @@ fn a_direct_to_video_take_is_billed_as_compressed_video_not_raw_frames() {
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     };
     let bill = |config: &PatcherConfig| block_byte_estimate(config, &streak, 100.0);
     let frames = bill(&config);
@@ -2415,6 +2686,7 @@ fn an_obs_take_is_billed_by_its_quality_setting_not_as_raw_frames() {
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     };
     let secs = config.calculate_total_capture_duration(2.0);
     let billed = block_byte_estimate(&config, &streak, 100.0);
@@ -2465,6 +2737,7 @@ fn a_block_that_records_no_time_is_priced_at_nothing() {
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     };
     assert_eq!(config.calculate_total_capture_duration(0.0), 0.0);
     assert_eq!(block_byte_estimate(&config, &streak, 100.0), 0);
@@ -2612,6 +2885,31 @@ fn a_patched_batch_plans_its_takes_at_real_time() {
     let plan = jobs[1].blocks[0].plan.as_ref().expect("a plan");
     assert!(plan.sped_up.is_empty());
     assert!((plan.video_length_secs() - plan.length_secs).abs() < 1e-9);
+}
+
+#[test]
+fn a_patched_obs_batch_keeps_its_takes_lead_in() {
+    // Seek Between Clips off: the gaps are kept at real time, but OBS still
+    // starts each take on its AUDIO_SYNC, so the plan keeps its lead (#2357).
+    let mut config = mock_config();
+    fast_forward_gaps(&mut config);
+    config.capture_mode = crate::patch::CaptureMode::Obs;
+    config.record_start_lead = 5.0;
+    config.record_stop_trail = 5.0;
+    let (mut jobs, _) = build_batch_queue(
+        vec![scanned_streak()],
+        &config,
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    let before = jobs[1].blocks[0].plan.clone().expect("a plan");
+    assert!(!before.sped_up.is_empty(), "{before:?}");
+    assert_eq!(kill_gaps::keep_gaps(&mut jobs), 1);
+    let plan = jobs[1].blocks[0].plan.as_ref().expect("a plan");
+    assert!(plan.sped_up.is_empty(), "{plan:?}");
+    assert!((plan.lead_secs.unwrap() - 1.0).abs() < 0.01, "{plan:?}");
+    assert_eq!(plan.lead_secs, before.lead_secs);
+    assert!((plan.video_length_secs() - (plan.length_secs + plan.lead_secs.unwrap())).abs() < 1e-9);
 }
 
 #[test]

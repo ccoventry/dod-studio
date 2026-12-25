@@ -240,6 +240,7 @@ export async function refreshHlaeFfmpegStatus() {
   const line = hlaeFfmpegStatus(result, {
     ffmpegCapture: !!document.querySelector('#config-ffmpeg-capture')?.checked,
     agr: currentCaptureMode() === 'agr',
+    override: ffmpegPath,
   });
   if (!line) return unknown();
   statusEl.textContent = line.text;

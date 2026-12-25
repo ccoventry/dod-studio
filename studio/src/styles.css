@@ -1423,6 +1423,19 @@ button.danger-btn {
   display: none;
 }
 
+/* The game drew no frame mid-batch (#2388), under the status line. */
+#game-freeze-warning {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--warn);
+  font-weight: 600;
+}
+
+#game-freeze-warning[hidden] {
+  display: none;
+}
+
 /* Demos the game's batch skipped, and why (#2025), one line each. */
 #skipped-demos-warning {
   margin: 0;
@@ -1721,6 +1734,64 @@ button.danger-btn {
   gap: 8px;
   margin-top: 16px;
   justify-content: flex-end;
+}
+
+/* Demos on Google Drive, before the game plays them (#1993). */
+.local-copies-content {
+  width: 560px;
+  max-width: 92vw;
+  padding: 20px;
+}
+
+.local-copies-list {
+  max-height: 30vh;
+}
+
+.local-copies-demo {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 12px;
+  word-break: break-word;
+}
+
+.local-copies-demo .moved-demos-folder {
+  grid-column: 1 / -1;
+}
+
+.local-copies-size {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.local-copies-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 6px;
+}
+
+.local-copies-label {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.local-copies-folder {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+/* The copy reports often enough to restart the bar's easing each time, which
+   held it near the start while the numbers ran on. */
+.local-copies-content .progress-bar-fill {
+  transition: none;
+}
+
+/* Two lines' room, so a longer file name doesn't move the bar. */
+.local-copies-status {
+  min-height: 2.6em;
+  margin-top: 10px;
+  word-break: break-word;
 }
 
 #analyzer-choice-modal .analyzer-choice-content {

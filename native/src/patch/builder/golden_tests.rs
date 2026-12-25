@@ -71,6 +71,7 @@ pub(super) fn highlight(
         steam_id: None,
         recorded_this_demo: false,
         status: Default::default(),
+        headshots: Vec::new(),
     }
 }
 

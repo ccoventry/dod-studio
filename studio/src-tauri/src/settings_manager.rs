@@ -397,6 +397,11 @@ pub struct AppSettings {
     /// starts there instead of wherever any other picker last was.
     #[serde(default)]
     pub pick_folders: BTreeMap<String, String>,
+    /// Where demos on Google Drive are copied to on this PC (#1993,
+    /// `studio/src/local_copies.js`); empty until the first copy, when the
+    /// game folder is suggested.
+    #[serde(default)]
+    pub local_copy_folder: String,
     /// The update Rescan Recent Sessions' start-up offer last ran for
     /// (`studio/src/rescan_recent.js`'s `offerStamp`, #938): the app version
     /// plus the highlight detection version. Empty until it has run once.
@@ -677,6 +682,7 @@ impl Default for AppSettings {
             review_fast_forward_gap: default_review_fast_forward_gap(),
             scan_read_bytes_per_sec: 0.0,
             pick_folders: BTreeMap::new(),
+            local_copy_folder: String::new(),
             rescan_offered_for: String::new(),
             kept: crate::settings_keep::KeptFields::default(),
         }

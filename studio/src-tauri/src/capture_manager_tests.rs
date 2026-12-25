@@ -2,6 +2,20 @@ use super::*;
 use crate::test_support::Scratch;
 use native::patch::PatchStage;
 
+/// A freeze and its end reach the Capture page's warning as `frozen` and the
+/// seconds to one decimal (#2388).
+#[test]
+fn freeze_payload_says_frozen_or_back_and_for_how_long() {
+    use native::capture_engine::GameFreeze;
+    use std::time::Duration;
+    let p = freeze_payload(GameFreeze::Frozen(Duration::from_millis(20_340)));
+    assert_eq!(p["frozen"], true);
+    assert_eq!(p["seconds"], 20.3);
+    let p = freeze_payload(GameFreeze::Resumed(Duration::from_secs(41)));
+    assert_eq!(p["frozen"], false);
+    assert_eq!(p["seconds"], 41.0);
+}
+
 /// The drop-rate event carries percentages to one decimal and the take
 /// folder as the batch planned it (#172).
 #[test]
@@ -208,6 +222,8 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
         length_secs: 12.5,
         kill_offsets_secs: vec![4.0, 9.0],
         sped_up: Vec::new(),
+        lead_secs: None,
+        kills: Vec::new(),
     };
     let manifest = CaptureManifest {
         session_id: "session_1".into(),
@@ -245,6 +261,60 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
     record_capture_settings(&manifest, &verified);
     assert_eq!(take_meta::read_for_take(&planned).unwrap().plan, Some(plan));
     assert_eq!(take_meta::read_for_take(&unplanned).unwrap().plan, None);
+}
+
+/// #2067: an OBS video goes on a timeline straight from its take folder, so
+/// the batch's end lists its kills in app data; not one that came up short,
+/// whose kills may sit elsewhere, and not another mode's take, whose render
+/// carries them.
+#[test]
+fn the_batchs_end_lists_the_kills_of_a_whole_obs_take_only() {
+    use native::capture_engine::clip_verdict::{ClipVerdict, ShortClip};
+    use native::hlcr::take_plan::{PlannedKill, TakePlan};
+    use native::hlcr::{clip_id, kill_list, take_meta};
+    let short = ClipVerdict::Short(ShortClip {
+        recorded_secs: 8.0,
+        planned_secs: 10.0,
+        kills_outside: 0,
+    });
+    for (mode, verdict, listed, kept) in [
+        ("obs", None, true, 1),
+        ("obs", Some(short), false, 0),
+        ("direct_to_video", None, false, 1),
+    ] {
+        let scratch = Scratch::new(format!("obs_kill_list_{mode}_{listed}_{kept}"));
+        let block = scratch.path().join("dodstudio_chain_01_b0");
+        let video = block.join("take0000").join("all").join("video.mp4");
+        std::fs::create_dir_all(video.parent().unwrap()).unwrap();
+        // Its own bytes, so its list has a name no other test's has.
+        std::fs::write(&video, scratch.path().display().to_string()).unwrap();
+        let mut manifest = cut_short_manifest(&[("chain_01", 0)]);
+        manifest.capture_fps = 120;
+        manifest.capture_mode = mode.to_string();
+        manifest.blocks[0].take_folder = block.clone();
+        manifest.blocks[0].plan = Some(TakePlan {
+            length_secs: 10.0,
+            kill_offsets_secs: vec![4.0],
+            sped_up: vec![],
+            lead_secs: Some(1.0),
+            kills: vec![PlannedKill {
+                at_secs: 4.0,
+                headshot: true,
+                weapon: "K98".to_string(),
+            }],
+        });
+        let mut verified = verify_capture_takes(&manifest, &mut |_| {});
+        verified[0].captured = true;
+        verified[0].clip_verdict = verdict;
+        record_capture_settings(&manifest, &verified);
+
+        let plan = take_meta::read_for_take(&block).unwrap().plan.unwrap();
+        assert_eq!(plan.kills.len(), kept, "{mode} {verdict:?}");
+        let hash = clip_id::fingerprint::content_hash(&video).unwrap();
+        let list = kill_list::list_dir().join(format!("{hash}.txt"));
+        assert_eq!(list.is_file(), listed, "{mode} {verdict:?}");
+        let _ = std::fs::remove_file(list);
+    }
 }
 
 fn names(n: usize) -> Vec<String> {
@@ -1041,6 +1111,8 @@ fn a_take_with_no_sound_is_captured_and_held_to_its_plan() {
         length_secs: secs,
         kill_offsets_secs: vec![],
         sped_up: vec![],
+        lead_secs: None,
+        kills: Vec::new(),
     };
     for (block, (folder, planned)) in manifest.blocks.iter_mut().zip([
         (&whole, Some(plan(3.0))),
