@@ -581,7 +581,8 @@ fn demo_file_key(path: &Path) -> Option<String> {
 /// all did: an interrupted copy can have the key of the whole demo (#2059).
 /// For the same reason a file with a directory is not the queued demo, nor a
 /// copy of it, when that one was scanned without (`KnownDemo::cut_off`): the
-/// whole demo, copied again, is scanned. Only the key (size + first 64 KB) is read
+/// whole demo, copied again, is scanned. A queued demo sent with no key (an
+/// older Studio scanned it) is scanned, never a copy. Only the key (size + first 64 KB) is read
 /// for the rest, never the demo. That read still takes seconds over a
 /// folder of hundreds of demos on a cold disk, so `on_key(done, total)`
 /// reports each one. `cancelled` is asked before each file is keyed (#1992):

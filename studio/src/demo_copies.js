@@ -2,7 +2,14 @@
 // Identical copies of a demo under another name (#21). Two rows for one
 // demo would capture every highlight twice, so a scan adds only the first.
 
-import { scannedCutOff } from './repair_view.js';
+import { directoryUnknown, isDamagedDemo, scannedCutOff } from './repair_view.js';
+
+/** Whether `demo` is a fuller copy than `original`, which has its key: with
+ *  its end, where that one was cut off before it (#2059). Where an older build
+ *  didn't note that, only one that reads whole. */
+const isFuller = (demo, original) => (scannedCutOff(original)
+  ? !scannedCutOff(demo)
+  : directoryUnknown(original) && !isDamagedDemo(demo) && !directoryUnknown(demo));
 
 /**
  * Splits freshly scanned demos into the ones to add to the queue and the
@@ -19,13 +26,13 @@ export function splitIdenticalCopies(queued, scanned) {
   const byKey = new Map();
   queued.forEach((d) => {
     // Of queued demos with one key, a whole one before a cut-off one.
-    if (d.file_key && (!byKey.has(d.file_key) || scannedCutOff(byKey.get(d.file_key)))) byKey.set(d.file_key, d);
+    if (d.file_key && (!byKey.has(d.file_key) || isFuller(d, byKey.get(d.file_key)))) byKey.set(d.file_key, d);
   });
   const keep = [];
   const copies = [];
   scanned.forEach((demo) => {
     const original = demo.file_key ? byKey.get(demo.file_key) : undefined;
-    if (original && scannedCutOff(original) && !scannedCutOff(demo)) {
+    if (original && isFuller(demo, original)) {
       byKey.set(demo.file_key, demo);
       keep.push(demo);
       return;

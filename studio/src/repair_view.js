@@ -32,6 +32,13 @@ export function scannedCutOff(demo) {
   return demo?.lost_directory === true || isCutOffReason(demo?.damage);
 }
 
+/** Whether an older build scanned a demo without noting its directory, where
+ *  that matters: a damaged one, or one read as holding nothing, as a build
+ *  before #2059 read a copy that stopped partway at its full size. */
+export function directoryUnknown(demo) {
+  return demo?.lost_directory === undefined && (demo?.damage != null || demo?.playback_frames === 0);
+}
+
 /** Whether a queued demo (or an analysis report's demo_info) is damaged
  *  partway (#811): it reads up to a break. */
 export function isDamagedDemo(demo) {

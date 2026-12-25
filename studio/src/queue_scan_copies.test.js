@@ -2,11 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // A scan the user started leaves out demos that are copies of others
 // (#1963); one that needs its rows (a split's pieces, a rescan) never does.
-const h = vi.hoisted(() => ({ outcome: null, ends: [], logs: [] }));
+const h = vi.hoisted(() => ({ outcome: null, known: null, ends: [], logs: [] }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
 vi.mock('./ipc_bridge.js', () => ({
-  scanDirectory: async () => h.outcome, cancelScan: vi.fn(), logFrontendEvent: (line) => h.logs.push(line),
+  scanDirectory: async (_id, _paths, known) => { h.known = known; return h.outcome; }, cancelScan: vi.fn(), logFrontendEvent: (line) => h.logs.push(line),
 }));
 vi.mock('./master_pane.js', () => ({ renderMasterList: vi.fn() }));
 vi.mock('./map_warnings.js', () => ({ refreshMapWarnings: vi.fn() }));
@@ -65,6 +65,14 @@ describe('a scan and copies of one recording', () => {
     expect(t.selected).toBe(1);
     expect(h.ends.at(-1)).toMatch(/1 .*(not added|left out|cop)/i);
     expect(refreshMapWarnings).toHaveBeenCalledWith([], '');
+  });
+
+  it('sends a row an older Studio scanned with no key, so its file is never a copy', async () => {
+    const [now, old] = [demoOf('now', [1]), demoOf('old', [2])];
+    delete old.no_camera_data;
+    h.outcome = { demos: [], unchanged: 0, copies: [], cancelled: false };
+    await make([now, old]).scan.triggerAutoScan([now.path, old.path], { leaveOutCopies: true });
+    expect(h.known.map((k) => k.file_key)).toEqual([now.file_key, '']);
   });
 
   it('counts no demo it left out as added before a cancel', async () => {

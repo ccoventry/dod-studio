@@ -52,6 +52,16 @@ describe('splitIdenticalCopies beside a demo cut off before its end', () => {
     expect(splitIdenticalCopies([cut('C:/d/a.dem')], [g])).toEqual({ keep: [g], copies: [] });
   });
 
+  it('keeps the whole demo beside a row an older build read damaged or empty, and skips the next copy', () => {
+    const [w, w2] = ['b', 'c'].map((n) => ({ ...whole(`C:/d/${n}.dem`), playback_frames: 900, lost_directory: false }));
+    for (const old of [{ damage: { reason: 'message length too long' } }, { damage: null, playback_frames: 0 }]) {
+      const row = { ...demo('C:/d/a.dem', '10-aa'), ...old };
+      expect(splitIdenticalCopies([row], [w])).toEqual({ keep: [w], copies: [] });
+      expect(splitIdenticalCopies([row, w], [w2]).copies).toEqual([{ demo: w2, sameAs: w }]);
+      expect(splitIdenticalCopies([row], [gap('C:/d/b.dem')]).keep).toEqual([]);
+    }
+  });
+
   it('still skips another cut-off copy, and any copy of a demo with only a gap', () => {
     const [a, b] = [cut('C:/d/a.dem'), cut('C:/d/b.dem')];
     expect(splitIdenticalCopies([a], [b]).copies).toEqual([{ demo: b, sameAs: a }]);

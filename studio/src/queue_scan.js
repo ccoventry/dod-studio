@@ -252,10 +252,10 @@ export function createQueueScan({
     try {
       // Demos already queued and unchanged on disk are skipped, not
       // re-parsed; ones an older Studio scanned (older highlight detection,
-      // or a field a scan now fills missing: scan_version.js) are scanned.
+      // or a field a scan now fills missing: scan_version.js) are scanned:
+      // sent with no key, so their file is neither unchanged nor a copy.
       const known = getDemos()
-        .filter(scanIsCurrent)
-        .map((d) => ({ path: d.path, file_key: d.file_key, cut_off: scannedCutOff(d) }));
+        .map((d) => ({ path: d.path, file_key: scanIsCurrent(d) ? d.file_key : '', cut_off: scannedCutOff(d) }));
       const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), includeSubfolders());
       const {
         demos: scanned, unchanged, copies: unparsedCopies = [], cancelled = false,

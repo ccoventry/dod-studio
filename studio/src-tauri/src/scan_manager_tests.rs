@@ -585,6 +585,16 @@ fn a_whole_demo_copied_over_or_beside_its_cut_off_copy_is_scanned() {
     let longer = scratch.path().join("the whole demo.dem");
     std::fs::write(&longer, &whole).unwrap();
     assert_eq!(scan(&[&queued, &longer], &[]), (vec![longer], 0, 1));
+    // Its row scanned by an older Studio (no key): scanned, never a copy.
+    let outdated = KnownDemo {
+        file_key: String::new(),
+        ..cut.clone()
+    };
+    for list in [&[&queued][..], &[&beside, &queued]] {
+        let known = [known(&beside, false), outdated.clone()];
+        let unchanged = list.len() as u32 - 1;
+        assert_eq!(scan(list, &known), (vec![queued.clone()], unchanged, 0));
+    }
     // Over it: scanned again.
     std::fs::write(&queued, &whole).unwrap();
     assert_eq!(scan(&[&queued], &[cut]), (vec![queued.clone()], 0, 0));
