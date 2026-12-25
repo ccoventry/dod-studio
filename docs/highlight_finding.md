@@ -115,9 +115,11 @@ units from its edge, none of the 6 real ones of #449 is 16 or more from one, and
 64 from it, on a wall with a window's texture. The noted kills through a door are all 8 or more from its
 edge, and the noted corners all 4 or less.
 
-Two faults in the script were found after that and are fixed, but it has not run again: a crouched killer's
-eyes were 10 units too low (they are 18 above the origin, see `goldsrc_spectator_camera.md`), and the way to
-an edge read too short when the bullet met the wall at an angle.
+Three faults in the script were found after that and are fixed, but it has not run again: a crouched
+killer's eyes were 10 units too low (they are 18 above the origin, see `goldsrc_spectator_camera.md`), the
+way to an edge read wrong when the bullet met the wall at an angle, and a hole on the front of a solid, left
+by another bullet, counted as one through it. Two of the five "open" kills above are of that last kind,
+one of them the one at 16 units or more.
 
 ## Alternatives checked
 
