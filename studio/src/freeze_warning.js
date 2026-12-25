@@ -6,7 +6,9 @@
 // line says when frames came back. A warning only: the batch waits, and
 // Cancel Batch is the user's to press. The line stays after the batch ends,
 // for someone back from an overnight batch, and goes at the next batch's
-// start.
+// start; a batch that ended with the game still frozen (OBS mode's stall
+// stop, the game closed, Cancel) says so in the past tense, not that the
+// batch is waiting.
 //
 // The hook stays quiet for a long load still loading textures (the first HD
 // map, #1557), a debugger, the hang test, and the watchdog turned off
@@ -22,17 +24,20 @@ import { onBatchStart } from './batch_start.js';
 
 let started = false;
 
-/** What a report does to the line: `{ text, toast, frozen }`, or null when
- *  it changes nothing (an end with no freeze shown, or a bad payload).
- *  `shownFrozen`: whether the line says the game is frozen now. */
+/** What a report does to the line: `{ text, toast, frozen, seconds }`, or
+ *  null when it changes nothing (an end with no freeze shown, or a bad
+ *  payload). `shownFrozen`: whether the line says the game is frozen now;
+ *  `seconds`: the whole seconds the line shows. */
 export function freezeLine(payload, shownFrozen) {
   const seconds = Number(payload?.seconds);
   if (typeof payload?.frozen !== 'boolean' || !Number.isFinite(seconds) || seconds < 0) return null;
   if (payload.frozen) {
-    return { text: STRINGS.GAME_FREEZE.frozen(Math.floor(seconds)), toast: !shownFrozen, frozen: true };
+    const whole = Math.floor(seconds);
+    return { text: STRINGS.GAME_FREEZE.frozen(whole), toast: !shownFrozen, frozen: true, seconds: whole };
   }
   if (!shownFrozen) return null;
-  return { text: STRINGS.GAME_FREEZE.resumed(Math.round(seconds)), toast: false, frozen: false };
+  const whole = Math.round(seconds);
+  return { text: STRINGS.GAME_FREEZE.resumed(whole), toast: false, frozen: false, seconds: whole };
 }
 
 /** Listens for the reports and keeps `el` (the line) up to date. */
@@ -41,19 +46,30 @@ export function startFreezeWarning({ el, listen, toast = () => {} }) {
   if (started) return;
   started = true;
   let shownFrozen = false;
+  let shownSeconds = 0;
 
-  onBatchStart(listen, () => {
-    shownFrozen = false;
-    if (el) {
-      el.hidden = true;
-      el.textContent = '';
-    }
-  }).catch((err) => console.error('Failed to register the freeze warning status listener:', err));
+  onBatchStart(
+    listen,
+    () => {
+      shownFrozen = false;
+      if (el) {
+        el.hidden = true;
+        el.textContent = '';
+      }
+    },
+    () => {
+      // The batch ended with the game still frozen: no batch waits now.
+      if (!shownFrozen) return;
+      shownFrozen = false;
+      if (el) el.textContent = STRINGS.GAME_FREEZE.endedFrozen(shownSeconds);
+    },
+  ).catch((err) => console.error('Failed to register the freeze warning status listener:', err));
 
   listen('capture_game_freeze', (event) => {
     const line = freezeLine(event.payload, shownFrozen);
     if (!line) return;
     shownFrozen = line.frozen;
+    shownSeconds = line.seconds;
     if (line.toast) toast(line.text);
     if (!el) return;
     el.hidden = false;
