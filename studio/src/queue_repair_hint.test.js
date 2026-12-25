@@ -27,8 +27,9 @@ const repairable = (cutOff, missingEnd) => ({ last: () => true, lastMaps: () => 
 function hint(path, cutOff, missingEnd = false) {
   const offers = [];
   const demo = { path, damage: { read_up_to_secs: 410.2 }, signon_maps: ['dod_anzio'] };
-  const el = damagedRepairHint(demo, { repair: vi.fn() }, { status, repairable: repairable(cutOff, missingEnd), onOffer: (o) => offers.push(o) });
-  return { el, offers };
+  const missing = [];
+  const el = damagedRepairHint(demo, { repair: vi.fn() }, { status, repairable: repairable(cutOff, missingEnd), onOffer: (o, _tried, m) => { offers.push(o); missing.push(m); } });
+  return { el, offers, missing };
 }
 
 describe('damagedRepairHint', () => {
@@ -40,15 +41,56 @@ describe('damagedRepairHint', () => {
   });
 
   it('says the end of the recording is missing when a fuller copy existed', () => {
-    const { el, offers } = hint('C:/demos/short.dem', true, true);
+    const { el, offers, missing } = hint('C:/demos/short.dem', true, true);
     expect(el.children[0].title).toBe(R.queueButtonTitleCutOff('6:50', true));
-    expect(offers).toEqual(['missing_end']);
+    expect([offers, missing]).toEqual([['cut_off'], [true]]);
+    // A gap ahead of the cut: Repair may still recover what lies between.
+    const gap = hint('C:/demos/gap_short.dem', false, true);
+    expect(gap.el.children[0].title).toBe(R.queueButtonTitle('6:50', true));
+    expect([gap.offers, gap.missing]).toEqual([['offered'], [true]]);
   });
 
   it('keeps the gap wording for a demo with a gap', () => {
     const { el, offers } = hint('C:/demos/gap.dem', false);
     expect(el.children[0].title).toBe(R.queueButtonTitle('6:50'));
     expect(offers).toEqual(['offered']);
+  });
+});
+
+// The text around the hint waits for the check, and hears what a try came to (#1974).
+describe('damagedRepairHint before the check answers, and after a try', () => {
+  const demo = (path) => ({ path, damage: { read_up_to_secs: 300.4 }, signon_maps: ['dod_anzio'] });
+
+  it("says 'checking' until the check answers, then what it offers", async () => {
+    let answer;
+    const asked = new Promise((r) => { answer = r; });
+    let known = null;
+    const check = { last: () => known, lastMaps: () => null, lastCutOff: () => false, checkMaps: () => asked };
+    const offers = [];
+    damagedRepairHint(demo('C:/demos/wait.dem'), { repair: vi.fn() }, { status, repairable: check, onOffer: (o) => offers.push(o) });
+    expect(offers).toEqual(['checking']);
+    known = true;
+    answer(null);
+    await asked;
+    await Promise.resolve();
+    expect(offers).toEqual(['checking', 'offered']);
+  });
+
+  it('offers Repair when the check fails, as before the answer', async () => {
+    const check = { last: () => null, lastMaps: () => null, lastCutOff: () => false, checkMaps: () => Promise.resolve(null) };
+    const offers = [];
+    damagedRepairHint(demo('C:/demos/fail.dem'), { repair: vi.fn() }, { status, repairable: check, onOffer: (o) => offers.push(o) });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(offers).toEqual(['checking', 'offered']);
+  });
+
+  it('passes on what the last repair of the demo came to', () => {
+    const tried = { verdict: 'failed', error: 'locked' };
+    const check = { ...repairable(false), lastTry: () => tried };
+    const heard = [];
+    damagedRepairHint(demo('C:/demos/tried.dem'), { repair: vi.fn() }, { status, repairable: check, onOffer: (o, t) => heard.push([o, t]) });
+    expect(heard).toEqual([['offered', tried]]);
   });
 });
 

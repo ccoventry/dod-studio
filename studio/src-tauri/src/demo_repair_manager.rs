@@ -104,6 +104,36 @@ impl RepairResult {
     }
 }
 
+/// Why `repair_demo_cmd` rejected, as the front end reads it
+/// (`studio/src/repair_error.js`): the text to show, and whether a repair of
+/// the same demo was already running, so this one tried nothing and leaves
+/// what Highlight Details remembers of the last try (#1974). Told by the
+/// flag, not the text (`MapDownloadError` is the pattern, #1650).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RepairCmdError {
+    pub message: String,
+    pub already_running: bool,
+}
+
+impl From<String> for RepairCmdError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            already_running: false,
+        }
+    }
+}
+
+impl RepairCmdError {
+    /// A second repair of the demo shown as `shown` while one runs.
+    fn already_running(shown: &str) -> Self {
+        Self {
+            message: crate::messages::repair::already_repairing(shown),
+            already_running: true,
+        }
+    }
+}
+
 /// A damaged demo as the Damaged Demos tab lists it.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct DamagedRow {
@@ -152,8 +182,8 @@ pub struct RepairCheck {
     /// ([`analysis::repair::FirstHole::cut_at_hole`]): the texts that say
     /// where the file breaks name a cut only then (#1983).
     pub cut_at_hole: bool,
-    /// The cut took part of a recording that was finished, so a new copy of
-    /// the demo can bring it back ([`analysis::repair::FirstHole::missing_end`]).
+    /// The file lacks the end of a recording that was finished, so a fuller
+    /// copy of the demo can bring it back ([`analysis::repair::FirstHole::missing_end`]).
     pub missing_end: bool,
 }
 
@@ -248,11 +278,11 @@ pub async fn repair_demo_cmd(
     app_handle: AppHandle,
     state: tauri::State<'_, DemoRepairManager>,
     path: String,
-) -> Result<RepairResult, String> {
+) -> Result<RepairResult, RepairCmdError> {
     let Some(cancel) = state.claim(&path) else {
         let shown = Path::new(&path).display().to_string();
         native::log_markdown(&crate::messages::repair::already_repairing_log(&shown));
-        return Err(crate::messages::repair::already_repairing(&shown));
+        return Err(RepairCmdError::already_running(&shown));
     };
     let key = path.clone();
     let result = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
@@ -260,7 +290,7 @@ pub async fn repair_demo_cmd(
     }))
     .await;
     state.release(&key);
-    result
+    result.map_err(RepairCmdError::from)
 }
 
 /// The [`RepairCheck`] of the demo at `path`: whether a repair would find a
@@ -454,6 +484,18 @@ fn without_kept_originals(found: Vec<DamagedDemo>) -> Vec<DamagedDemo> {
 mod tests {
     use super::*;
 
+    /// The front end tells a repair turned away because one of the same demo
+    /// runs from one that failed by the flag alone (#1974).
+    #[test]
+    fn a_repair_already_running_is_told_apart_from_a_failure() {
+        let busy = serde_json::to_value(RepairCmdError::already_running("C:\\d\\a.dem")).unwrap();
+        assert_eq!(busy["already_running"], true);
+        assert_eq!(busy["message"], "C:\\d\\a.dem is already being repaired");
+        let failed = serde_json::to_value(RepairCmdError::from("no read".to_string())).unwrap();
+        assert_eq!(failed["already_running"], false);
+        assert_eq!(failed["message"], "no read");
+    }
+
     /// A kept original beside its converted demo is left out; the
     /// converted demo, and a protocol-47 demo that only has a `_p47` name,
     /// stay listed.
@@ -578,7 +620,8 @@ mod tests {
             check.repairable,
             hl_demo_auditor::repair::is_repairable(cut)
         );
-        assert!(!check.cut_at_hole && !check.missing_end, "{check:?}");
+        // The end it lost is missing all the same.
+        assert!(!check.cut_at_hole && check.missing_end, "{check:?}");
     }
 
     #[test]

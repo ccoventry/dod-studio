@@ -5,6 +5,7 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { previewErrorText } from './preview_error.js';
+import { repairError } from './repair_error.js';
 
 /** Writes one line to today's activity log — for frontend-only events (the
  *  Master Queue's Clear Untracked/Selected/All and row-delete actions) that
@@ -125,7 +126,7 @@ export async function writeProjectFile(path, contents) {
 }
 
 /**
- * Resolves `{ demos, unchanged }`. `known` is `[{ path, file_key }]` for demos
+ * Resolves `{ demos, unchanged }`. `known` is `[{ path, file_key, cut_off }]` for demos
  * already in the queue: the backend skips each one whose file is unchanged on
  * disk and counts it in `unchanged` instead of parsing it again.
  * `includeSubfolders` false reads only each folder's own demos (#531).
@@ -2153,12 +2154,13 @@ export async function cancelDamagedScan() {
 }
 
 /** Repairs the demo at `path` into `<name>_repaired.dem` beside it; resolves
- *  its RepairResult. Progress arrives as `repair_progress` events. */
+ *  its RepairResult. Progress arrives as `repair_progress` events. Rejects
+ *  with a RepairError (repair_error.js), which reads as its text. */
 export async function repairDemo(path) {
   return invoke("repair_demo_cmd", { path })
     .catch((err) => {
       console.error("IPC Execution Error (repair_demo_cmd):", err);
-      throw err;
+      throw repairError(err);
     });
 }
 

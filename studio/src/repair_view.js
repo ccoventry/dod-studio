@@ -13,6 +13,25 @@ import { STRINGS } from './strings.js';
 import { clockFloor } from './time_format.js';
 import { fileNameOf } from './path_display.js';
 
+/** How the analysis's reason for a cut-off demo starts (analysis's
+ *  demo_info.rs, CUT_OFF_REASON). */
+const CUT_OFF_REASON = 'the file was cut off before its end';
+
+/** Whether `damage`'s reason, as this or an earlier build saved it, is that
+ *  the file was cut off before its end (#1983). */
+export function isCutOffReason(damage) {
+  return damage?.reason?.startsWith(CUT_OFF_REASON) === true;
+}
+
+/** Whether the file a queued demo was scanned from had lost its directory:
+ *  cut off before its end, with or without a gap ahead of the cut. A file
+ *  with the same key (size and first 64 KB) that has one is then a fuller
+ *  copy, not the same file: an interrupted copy can have its full size
+ *  (#2059). */
+export function scannedCutOff(demo) {
+  return demo?.lost_directory === true || isCutOffReason(demo?.damage);
+}
+
 /** Whether a queued demo (or an analysis report's demo_info) is damaged
  *  partway (#811): it reads up to a break. */
 export function isDamagedDemo(demo) {
@@ -59,7 +78,7 @@ export function breaksAtCell(hole, size) {
   const rest = size(hole?.bytes_unread || 0);
   return hole?.cut_at_hole
     ? { text: R.cutOffAt(clock, rest), title: R.cutOffTitle(clock, hole.missing_end) }
-    : { text: R.breaksAt(clock, rest), title: R.BREAKS_TITLE };
+    : { text: R.breaksAt(clock, rest), title: R.breaksTitle(hole?.missing_end) };
 }
 
 /** The gaps as "0:39–1:08 (29 s), 13:36–13:48 (13 s)". */

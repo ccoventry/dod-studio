@@ -31,6 +31,30 @@ describe('splitIdenticalCopies', () => {
   });
 });
 
+// #2059: an interrupted copy can have the whole demo's size, and so its key.
+describe('splitIdenticalCopies beside a demo cut off before its end', () => {
+  const cut = (path) => ({ ...demo(path, '10-aa'), damage: { reason: 'the file was cut off before its end' } });
+  const gapAndCut = (path) => ({ ...demo(path, '10-aa'), damage: { reason: 'message length too long' }, lost_directory: true });
+  const gap = (path) => ({ ...demo(path, '10-aa'), damage: { reason: 'message length too long' }, lost_directory: false });
+  const whole = (path) => ({ ...demo(path, '10-aa'), damage: null });
+
+  it('keeps the whole demo, once', () => {
+    for (const queued of [cut('C:/d/a.dem'), gapAndCut('C:/d/a.dem')]) {
+      const [b, c] = [whole('C:/d/b.dem'), whole('C:/d/c.dem')];
+      expect(splitIdenticalCopies([queued], [b, c])).toEqual({ keep: [b], copies: [{ demo: c, sameAs: b }] });
+      expect(splitIdenticalCopies([queued, b], [c])).toEqual({ keep: [], copies: [{ demo: c, sameAs: b }] });
+      expect(splitIdenticalCopies([b, queued], [c])).toEqual({ keep: [], copies: [{ demo: c, sameAs: b }] });
+    }
+  });
+
+  it('still skips another cut-off copy, and any copy of a demo with only a gap', () => {
+    const [a, b] = [cut('C:/d/a.dem'), cut('C:/d/b.dem')];
+    expect(splitIdenticalCopies([a], [b]).copies).toEqual([{ demo: b, sameAs: a }]);
+    const g = gap('C:/d/a.dem');
+    expect(splitIdenticalCopies([g], [gap('C:/d/b.dem')]).keep).toEqual([]);
+  });
+});
+
 describe('splitKeptOriginals', () => {
   it('sets kept protocol-47 originals apart from identical copies', () => {
     const kept = { path: 'D:/d/x_p47.dem', same_as: 'D:/d/x.dem', queued: true, kept_original: true };

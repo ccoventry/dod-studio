@@ -16,9 +16,11 @@ import { scanIsCurrent } from './scan_version.js';
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { splitIdenticalCopies, splitKeptOriginals } from './demo_copies.js';
+import { scannedCutOff } from './repair_view.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { parseClock, timeLeftText, scanEndLogLine, scanFailedLogLine } from './scan_progress.js';
 import { learnFromScan } from './rescan_estimate.js';
+import { forgetRepairTry } from './repair_status.js';
 import { readLastRun, rememberLastRun } from './progress_view.js';
 import { durationTextMs } from './time_format.js';
 import { SCAN_STEPS, nest, placed, queueProgress, scanFoldersKey, scanStepView } from './queue_progress.js';
@@ -253,7 +255,7 @@ export function createQueueScan({
       // or a field a scan now fills missing: scan_version.js) are scanned.
       const known = getDemos()
         .filter(scanIsCurrent)
-        .map((d) => ({ path: d.path, file_key: d.file_key }));
+        .map((d) => ({ path: d.path, file_key: d.file_key, cut_off: scannedCutOff(d) }));
       const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), includeSubfolders());
       const {
         demos: scanned, unchanged, copies: unparsedCopies = [], cancelled = false,
@@ -286,6 +288,10 @@ export function createQueueScan({
       const rescans = [];
       const addedDemos = [];
       newlyScanned.forEach((demo) => {
+        // Added back, or changed on disk: what a repair of it came to may
+        // not hold for the file now (its repair deleted, a fresh copy over
+        // it), so Highlight Details offers Repair again (#1974).
+        forgetRepairTry(demo.path);
         const existingIdx = indexByPath.get(demo.path);
         if (existingIdx !== undefined) {
           // A re-scan produces brand new streak objects, so replacing

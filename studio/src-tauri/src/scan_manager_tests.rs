@@ -290,11 +290,13 @@ fn a_known_unchanged_demo_is_skipped_and_a_changed_one_is_not() {
     let known = vec![
         // Same file, different case and slashes: still a match.
         KnownDemo {
+            cut_off: false,
             path: a.to_string_lossy().to_uppercase().replace('\\', "/"),
             file_key: demo_file_key(&a).unwrap(),
         },
         // Changed on disk since it was queued: scanned again.
         KnownDemo {
+            cut_off: false,
             path: b.to_string_lossy().into_owned(),
             file_key: key_b_before,
         },
@@ -353,6 +355,7 @@ fn identical_copies_are_skipped_before_parsing() {
     std::fs::write(&fresh, b"HLDEMO a new one").unwrap();
     std::fs::write(&fresh_copy, b"HLDEMO a new one").unwrap();
     let known = vec![KnownDemo {
+        cut_off: false,
         path: queued.to_string_lossy().into_owned(),
         file_key: demo_file_key(&queued).unwrap(),
     }];
@@ -486,6 +489,7 @@ fn a_demo_converted_in_place_from_protocol_47_is_not_changed() {
     let p47 = native::patch::protocol47::with_protocol_swapped(&p48).unwrap();
     std::fs::write(&demo, &p47).unwrap();
     let known = vec![KnownDemo {
+        cut_off: false,
         path: demo.to_string_lossy().into_owned(),
         file_key: demo_file_key(&demo).unwrap(),
     }];
@@ -531,4 +535,58 @@ fn a_kept_original_is_a_copy_of_its_converted_demo() {
     assert_eq!(copies[0].same_as, demo.to_string_lossy());
     assert!(!copies[0].queued);
     assert!(copies[0].kept_original);
+}
+
+/// An interrupted copy can have its full size, and so the key of the whole
+/// demo (#2059). Copied again, the whole demo is scanned, over the cut-off
+/// file or beside it; a cut-off file that is still one is not.
+#[test]
+fn a_whole_demo_copied_over_or_beside_its_cut_off_copy_is_scanned() {
+    let scratch = Scratch::new("skip_fuller");
+    let whole = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-fixtures/ci_fixture.dem"
+    ))
+    .unwrap();
+    let mut stopped = whole.clone();
+    stopped[whole.len() / 2..].fill(0);
+    let queued = scratch.path().join("queued.dem");
+    let beside = scratch.path().join("beside.dem");
+    std::fs::write(&queued, &stopped).unwrap();
+    std::fs::write(&beside, &whole).unwrap();
+    assert_eq!(demo_file_key(&queued), demo_file_key(&beside));
+    let known = |path: &Path, cut_off| KnownDemo {
+        path: path.to_string_lossy().into_owned(),
+        file_key: demo_file_key(path).unwrap(),
+        cut_off,
+    };
+    let scan = |paths: &[&PathBuf], known: &[KnownDemo]| {
+        let paths = paths.iter().map(|p| p.to_path_buf()).collect();
+        let (keep, _, unchanged, copies) =
+            skip_known(paths, known, &|| false, &mut |_, _| {}).unwrap();
+        (keep, unchanged, copies.len())
+    };
+    // Beside it: scanned, and the cut-off one is unchanged.
+    let cut = known(&queued, true);
+    assert_eq!(
+        scan(&[&queued, &beside], std::slice::from_ref(&cut)),
+        (vec![beside.clone()], 1, 0)
+    );
+    // Once both are queued, another whole copy is a copy.
+    let another = scratch.path().join("another.dem");
+    std::fs::write(&another, &whole).unwrap();
+    for both in [
+        [cut.clone(), known(&beside, false)],
+        [known(&beside, false), cut.clone()],
+    ] {
+        assert_eq!(scan(&[&beside, &another], &both), (vec![], 1, 1));
+    }
+    // New files with one key: the whole one is kept, whatever the names.
+    let longer = scratch.path().join("the whole demo.dem");
+    std::fs::write(&longer, &whole).unwrap();
+    assert_eq!(scan(&[&queued, &longer], &[]), (vec![longer], 0, 1));
+    // Over it: scanned again.
+    std::fs::write(&queued, &whole).unwrap();
+    assert_eq!(scan(&[&queued], &[cut]), (vec![queued.clone()], 0, 0));
+    assert_eq!(scan(&[&queued], &[known(&queued, false)]), (vec![], 1, 0));
 }

@@ -3,9 +3,10 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ demoRepairable: vi.fn(), logFrontendEvent: vi.fn() }));
 
 const {
-  createRepairableCheck, isUnrepairableDamage, mapsToSplit, noteRepairResult, offersRepair, repairMaps, splitDamageReason,
-  REPAIRABLE_KEEP_MS,
+  createRepairableCheck, forgetRepairTry, isUnrepairableDamage, mapsToSplit, noteRepairFailed, noteRepairResult, offersRepair,
+  repairErrorText, repairMaps, repairTry, splitDamageReason, REPAIRABLE_KEEP_MS,
 } = await import('./repair_status.js');
+const { RepairError, repairError } = await import('./repair_error.js');
 const { STRINGS } = await import('./strings.js');
 
 const DAMAGED = { path: 'C:/demos/a.dem', damage: { read_up_to_secs: 507.4, bytes_unread: 1, reason: 'x' } };
@@ -211,5 +212,82 @@ describe('noteRepairResult', () => {
     noteRepairResult(DAMAGED.path, { verdict: 'refused' }, status);
     noteRepairResult(DAMAGED.path, { verdict: 'cancelled' }, status);
     expect(status.last(DAMAGED.path)).toBeNull();
+  });
+});
+
+// What a repair came to, for Highlight Details in place of the offer (#1974).
+describe('what the last repair of a demo came to', () => {
+  const saved = (over = {}) => ({ verdict: 'repaired', written: 'C:\\demos\\a_repaired.dem', holes: [{}], ends_at_last_hole: false, ...over });
+
+  it('is nothing until a repair is tried', () => {
+    expect(checker().status.lastTry(DAMAGED.path)).toBeNull();
+  });
+
+  it('keeps a saved repair, with whether it ends at a break past which the rest could not be read', () => {
+    expect(repairTry(saved())).toEqual({ verdict: 'repaired', name: 'a_repaired.dem', gaps: 1, endsEarly: false });
+    expect(repairTry(saved({ holes: [], ends_at_last_hole: true }))).toEqual({ verdict: 'repaired', name: 'a_repaired.dem', gaps: 0, endsEarly: true });
+  });
+
+  it('keeps a refused repair with its reasons', () => {
+    const { status } = checker();
+    noteRepairResult(DAMAGED.path, { verdict: 'refused', reasons: ['3 entity counts disagree'] }, status);
+    expect(status.lastTry(DAMAGED.path)).toEqual({ verdict: 'refused', reasons: ['3 entity counts disagree'] });
+  });
+
+  it('keeps a repair that threw as failed, with its error', () => {
+    const { status } = checker();
+    noteRepairFailed(DAMAGED.path, 'the demo start does not read', status);
+    expect(status.lastTry(DAMAGED.path)).toEqual({ verdict: 'failed', error: 'the demo start does not read' });
+  });
+
+  it('a cancelled repair leaves what an earlier one came to', () => {
+    const { status } = checker();
+    noteRepairFailed(DAMAGED.path, 'locked', status);
+    noteRepairResult(DAMAGED.path, { verdict: 'cancelled' }, status);
+    expect(status.lastTry(DAMAGED.path).verdict).toBe('failed');
+  });
+
+  it('finds the path under either slash and any case', () => {
+    const { status } = checker();
+    noteRepairResult('C:/Demos/A.dem', saved(), status);
+    expect(status.lastTry('c:\\demos\\a.dem')?.verdict).toBe('repaired');
+  });
+
+  it('remembers nothing for a repair turned away because one of the same demo runs: nothing was tried', () => {
+    const { status } = checker();
+    noteRepairResult(DAMAGED.path, { verdict: 'refused', reasons: ['3 entity counts disagree'] }, status);
+    noteRepairFailed(DAMAGED.path, repairError({ message: 'C:/demos/a.dem is already being repaired', already_running: true }), status);
+    expect(status.lastTry(DAMAGED.path)).toEqual({ verdict: 'refused', reasons: ['3 entity counts disagree'] });
+    noteRepairFailed(WHOLE.path, repairError({ message: 'C:/demos/b.dem is already being repaired', already_running: true }), status);
+    expect(status.lastTry(WHOLE.path)).toBeNull();
+  });
+
+  it("keeps a failure's text with the demo's file name for its whole path", () => {
+    const { status } = checker();
+    noteRepairFailed('C:\\demos\\a.dem', new RepairError('C:\\demos\\a.dem: cannot read the file: access denied', false), status);
+    expect(status.lastTry('C:/demos/a.dem')).toEqual({ verdict: 'failed', error: 'a.dem: cannot read the file: access denied' });
+    expect(repairErrorText('C:/demos/a.dem', 'C:\\demos\\a.dem: no frames')).toBe('a.dem: no frames');
+    expect(repairErrorText('C:/demos/a.dem', 'Background task crashed: x')).toBe('Background task crashed: x');
+  });
+
+  it('is forgotten when the queue scans the demo again (#1974)', () => {
+    const { status } = checker();
+    noteRepairFailed(DAMAGED.path, 'locked', status);
+    forgetRepairTry('c:\\demos\\A.dem', status);
+    expect(status.lastTry(DAMAGED.path)).toBeNull();
+  });
+});
+
+// What repair_demo_cmd rejects with (RepairCmdError, demo_repair_manager.rs).
+describe('a rejected repair', () => {
+  it('reads as its text, as the bare text it was before', () => {
+    const err = repairError({ message: 'C:/d/a.dem: no frames', already_running: false });
+    expect(`${err}`).toBe('C:/d/a.dem: no frames');
+    expect(STRINGS.REPAIR.failed(err)).toBe('Repair failed: C:/d/a.dem: no frames');
+    expect(err.alreadyRunning).toBe(false);
+  });
+
+  it('passes plain text through as it came', () => {
+    expect(repairError('IPC down')).toBe('IPC down');
   });
 });

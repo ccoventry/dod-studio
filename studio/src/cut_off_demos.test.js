@@ -53,7 +53,7 @@ describe('confirmCutOffDemos (#1983)', () => {
 
   it('never says the game plays none of it or that its clips come out empty', () => {
     const offers = [R.cutOffBatchMessage(1), R.cutOffBatchMessage(2), R.cutOffBatchMessage(3, 2), R.cutOffPreviewMessage(), R.cutOffPreviewMessage(1), R.CUT_OFF_DETAIL, R.CUT_OFF_DETAIL_MISSING];
-    const details = [R.cutOffTitle('6:50'), R.queueButtonTitleCutOff('6:50'), R.detailDamaged('6:50', 'cut_off'), R.detailDamaged('6:50', 'missing_end'), STRINGS.ANALYZER.cutOffDemoNotice('6:50')];
+    const details = [R.cutOffTitle('6:50'), R.queueButtonTitleCutOff('6:50'), R.detailDamaged('6:50', 'cut_off'), R.MISSING_END, R.cutOffTitle('6:50', true), STRINGS.ANALYZER.cutOffDemoNotice('6:50')];
     for (const text of [...offers, ...details]) {
       expect(text).not.toMatch(/none of it|can't play|no frames|always/);
       // Words for someone who doesn't know the file format or the console.
@@ -61,23 +61,22 @@ describe('confirmCutOffDemos (#1983)', () => {
     }
   });
 
-  it('says a new copy can bring back the end a finished recording lost, and Repair cannot', async () => {
-    const missing = "so highlights after the cut may be missing. If you can still copy or download the full demo again, that brings them back. Repair can't.";
+  it('says a full copy can bring back the end a finished recording lost, and Repair cannot', async () => {
     const ask = async (found, options) => {
       const { result, confirm } = run(found, { found, answer: false, ...options });
       await result;
       return [confirm.mock.calls[0][0], confirm.mock.calls[0][1].details.map((d) => d.secondary)];
     };
-    const [one, oneDetail] = await ask([CUT], { missing: [CUT] });
-    expect(one).toBe(`${R.cutOffBatchMessage(1)} The file is missing the end of the recording, ${missing}`);
-    expect(oneDetail).toEqual(['Plays up to the cut']);
-    const [mixed, mixedDetail] = await ask([CUT, CUT2], { missing: [CUT2] });
-    expect(mixed).toBe(`${R.cutOffBatchMessage(2)} 1 of these files is missing the end of the recording, ${missing}`);
-    expect(mixedDetail).toEqual(['Plays up to the cut', 'Plays up to the cut, the rest is missing']);
+    const one = " The file is missing the end of the recording, so its last highlights may be missing. If you can still copy or download the full demo, add it to the queue again to bring them back. Repair can't.";
+    expect(R.MISSING_END).toBe(one);
+    expect(await ask([CUT], { missing: [CUT] })).toEqual([R.cutOffBatchMessage(1) + one, ['Plays up to the cut']]);
+    expect(await ask([CUT, CUT2], { missing: [CUT2] })).toEqual([
+      R.cutOffBatchMessage(2) + one.replace('The file is', '1 of these files is'),
+      ['Plays up to the cut', 'Plays up to the cut, the rest is missing'],
+    ]);
     const [both] = await ask([CUT, CUT2], { missing: [CUT, CUT2] });
-    expect(both).toContain('These files are missing the end of the recording, so highlights after the cut may be missing. If you can still copy or download the full demos again');
-    const [preview] = await ask([CUT], { missing: [CUT], preview: true });
-    expect(preview).toBe(`${R.cutOffPreviewMessage()} The file is missing the end of the recording, ${missing}`);
+    expect(both).toBe(`${R.cutOffBatchMessage(2)} These files are missing the end of the recording, so their last highlights may be missing. If you can still copy or download the full demos, add them to the queue again to bring them back. Repair can't.`);
+    expect(await ask([CUT], { missing: [CUT], preview: true })).toEqual([R.cutOffPreviewMessage() + one, ['Plays up to the cut']]);
   });
 
   it('Start anyway goes ahead with nothing repaired, and logs the answer', async () => {
@@ -289,12 +288,10 @@ describe('confirmCutOffDemos (#1983)', () => {
     const words = "Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.";
     for (const text of [R.cutOffTitle('6:50'), R.detailDamaged('6:50', 'cut_off'), STRINGS.ANALYZER.cutOffDemoNotice('6:50')]) expect(text).toBe(words);
     expect(R.queueButtonTitleCutOff('6:50').startsWith(words)).toBe(true);
-    // With the end of the recording missing: more where there is room, short in a hover.
-    const full = `${words} The file is missing the end of the recording, so highlights after that may be missing. If you can still copy or download the full demo again, that brings them back. Repair can't.`;
-    for (const text of [R.detailDamaged('6:50', 'missing_end'), STRINGS.ANALYZER.cutOffDemoNotice('6:50', true)]) expect(text).toBe(full);
-    const short = `${words} The end of the recording is missing: copy or download the demo again if you can.`;
-    expect(R.cutOffTitle('6:50', true)).toBe(short);
-    expect(R.queueButtonTitleCutOff('6:50', true).startsWith(short)).toBe(true);
+    // With the end of the recording missing, a hover says it in one line, last.
+    const short = " The end of the recording is missing: Repair can't bring it back, but a full copy of the demo can.";
+    expect(R.cutOffTitle('6:50', true)).toBe(words + short);
+    for (const title of [R.queueButtonTitleCutOff, R.queueButtonTitle]) expect(title('6:50', true)).toBe(title('6:50') + short);
   });
 
   it('does not list a Repair & Split that threw as split: nothing was split', async () => {

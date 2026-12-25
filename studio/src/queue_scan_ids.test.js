@@ -32,6 +32,7 @@ vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
 vi.mock('./rescan_estimate.js', () => ({ learnFromScan: () => null }));
 vi.mock('./progress_view.js', async (orig) => ({ ...(await orig()), readLastRun: () => 0, rememberLastRun: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
+vi.mock('./repair_status.js', () => ({ forgetRepairTry: vi.fn() }));
 vi.mock('./queue_progress.js', async (orig) => {
   const real = await orig();
   return {

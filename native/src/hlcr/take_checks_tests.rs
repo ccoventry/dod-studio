@@ -180,6 +180,44 @@ fn the_pass_reads_hlaes_wav_or_the_videos_own_sound() {
     assert!(obs.windows(2).any(|w| w == ["-threads", "4"]));
 }
 
+/// #2300: an HLAE take with its sound off (a frame sequence, no wav) is
+/// checked like any other, and the pass says it has no sound rather than
+/// failing on the missing track. Skipped (passes) where no FFmpeg runs.
+#[test]
+fn a_take_with_no_sound_is_reported_as_no_sound_by_a_real_pass() {
+    let Some(ffmpeg) = test_ffmpeg() else {
+        eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+        return;
+    };
+    let take = Scratch::new("take_checks_no_sound");
+    let made = std::process::Command::new(&ffmpeg)
+        .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+        .args(["testsrc2=size=64x48:rate=30", "-frames:v", "30"])
+        .args(["-start_number", "0"])
+        .arg(take.join("%05d.bmp"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut files: Vec<PathBuf> = std::fs::read_dir(take.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    let picture = sequence_input(&files, 30.0).expect("HLAE's numbering");
+    let pass = std::process::Command::new(&ffmpeg)
+        .args(pass_args(&picture, None))
+        .output()
+        .unwrap();
+    assert!(
+        pass.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pass.stderr)
+    );
+    let report = parse_report(&String::from_utf8_lossy(&pass.stderr), Some(1.0));
+    let found = findings(&report);
+    assert!(found.iter().any(|f| f.check == Check::NoSound), "{found:?}");
+}
+
 #[test]
 fn a_video_is_counted_at_its_own_rate_not_the_capture_rate() {
     // An OBS take: the batch captured "at 300", OBS recorded at 60.

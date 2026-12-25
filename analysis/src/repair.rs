@@ -376,8 +376,9 @@ pub struct FirstHole {
     /// gap, even in a file that also lost its directory, whose repair cuts the
     /// gap out and brings back what follows it (#1983).
     pub cut_at_hole: bool,
-    /// The cut took part of a recording that was finished ([`missing_end`]):
-    /// a repair can't bring it back, but a new copy of the demo can.
+    /// The file lacks the end of a recording that was finished
+    /// ([`missing_end`]), whatever this hole is: a repair can't bring it back,
+    /// but a fuller copy of the demo can.
     pub missing_end: bool,
 }
 
@@ -394,7 +395,6 @@ pub fn find_first_hole(bytes: &[u8]) -> Option<FirstHole> {
     let end = frame_walk::frames_end(bytes);
     let run = frame_walk::walk(bytes, frame_walk::DEMO_HEADER_SIZE, end, usize::MAX);
     let no_directory = lost_directory(bytes);
-    let cut_at_hole = no_directory && frame_walk::cut_short_at(bytes, run.cut, end);
     (no_directory || run.cut < end.saturating_sub(bridge::END_SLACK_BYTES)).then(|| FirstHole {
         after_secs: bridge::time_at_end(bytes, frame_walk::DEMO_HEADER_SIZE, run.cut)
             .or(run.last_time)
@@ -402,8 +402,8 @@ pub fn find_first_hole(bytes: &[u8]) -> Option<FirstHole> {
         byte_offset: run.cut as u64,
         bytes_unread: end.saturating_sub(run.cut) as u64,
         no_directory,
-        cut_at_hole,
-        missing_end: cut_at_hole && missing_end(bytes),
+        cut_at_hole: no_directory && frame_walk::cut_short_at(bytes, run.cut, end),
+        missing_end: no_directory && missing_end(bytes),
     })
 }
 

@@ -16,33 +16,30 @@ import { STRINGS } from './strings.js';
 import { mbOrKbText } from './byte_size.js';
 import { clockFloor } from './time_format.js';
 import { escapeHtml as esc } from './html.js';
-import { repairProgressBar } from './repair_view.js';
+import { isCutOffReason, repairProgressBar } from './repair_view.js';
 import { isUnrepairableDamage, repairMaps, repairableStatus } from './repair_status.js';
 import { isAlreadySplit, splitStatus } from './split_status.js';
 
 /** A byte count as "14.2 MB" or "312 KB" (byte_size.js). */
 export const sizeText = mbOrKbText;
 
-/** How the analysis's reason for a cut-off demo starts (analysis's
- *  demo_info.rs, CUT_OFF_REASON). */
-const CUT_OFF_REASON = 'the file was cut off before its end';
-
 /** The notice for a damaged demo's report, or null for one that read to the
  *  end (and for an older cache entry, which has no `damage`). A file cut off
  *  before its end (#1983: `cutOff`, the repair check's answer, or the
  *  analysis's own reason, whose longer words an earlier build may have saved)
- *  gets its own notice, which says a new copy can bring its end back when the
- *  check found one existed (`missingEnd`). */
+ *  gets its own notice. `missingEnd`: the check found that a fuller copy can
+ *  bring back the end the file lacks, which either notice then says. */
 export function damageNotice(report, { cutOff = false, missingEnd = false } = {}) {
   const damage = report?.demo_info?.damage;
   if (!damage) return null;
   const clock = clockFloor(damage.read_up_to_secs || 0);
-  if (cutOff || damage.bytes_unread === 0 || damage.reason?.startsWith(CUT_OFF_REASON)) return STRINGS.ANALYZER.cutOffDemoNotice(clock, missingEnd);
+  const end = missingEnd ? STRINGS.REPAIR.MISSING_END : '';
+  if (cutOff || damage.bytes_unread === 0 || isCutOffReason(damage)) return STRINGS.ANALYZER.cutOffDemoNotice(clock) + end;
   return STRINGS.ANALYZER.damagedDemoNotice(
     clock,
     sizeText(damage.bytes_unread),
     damage.reason || STRINGS.ANALYZER.DAMAGED_DEMO_REASON_UNKNOWN,
-  );
+  ) + end;
 }
 
 /**

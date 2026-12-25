@@ -87,7 +87,7 @@
     // answered Repair first. Resolves the map of repaired copies.
     setCutOffRepair(handlers.repair);
     window.__repairFirst = (name) => confirmCutOffDemos([demos[name].path], {
-      demos: [demos[name]], find: async (paths) => paths, confirm: async () => 'repair', log: () => {},
+      demos: [demos[name]], find: async (paths) => paths.map((path) => ({ path, missing_end: false })), confirm: async () => 'repair', log: () => {},
     }).then((cut) => Object.fromEntries(cut.repaired));
     const group = { parts: [demos.half1, demos.half2], numbers: [1, 2], count: 2 };
     setDetailGroupParts((demo) => (['half1.dem', 'half2.dem'].includes(demo.name) ? group : null));

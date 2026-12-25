@@ -76,7 +76,7 @@ async function askAboutCutOff(page) {
   await page.evaluate(() => window.__demosDone(true));
   await expect(page.locator('#themed-confirm-title')).toHaveText('1 demo was cut off before its end');
   await expect(page.locator('#themed-confirm-message')).toContainText('It plays up to the cut');
-  await expect(page.locator('#themed-confirm-message')).toContainText('If you can still copy or download the full demo again, that brings them back.');
+  await expect(page.locator('#themed-confirm-message')).toContainText('If you can still copy or download the full demo, add it to the queue again to bring them back.');
   await expect(page.locator('#themed-confirm-details')).toContainText('anzio.dem');
   await expect(page.locator('#themed-confirm-choices button')).toHaveText(['Repair first', 'Start anyway']);
 }

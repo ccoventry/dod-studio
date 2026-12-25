@@ -62,14 +62,17 @@ mod tests {
         std::fs::write(&replaced, b"HLDEMO the scanned file, too").unwrap();
         let demos = vec![
             KnownDemo {
+                cut_off: false,
                 path: same.to_string_lossy().into_owned(),
                 file_key: demo_key_text(&same).unwrap(),
             },
             KnownDemo {
+                cut_off: false,
                 path: replaced.to_string_lossy().into_owned(),
                 file_key: demo_key_text(&replaced).unwrap(),
             },
             KnownDemo {
+                cut_off: false,
                 path: scratch
                     .path()
                     .join("gone.dem")
@@ -95,6 +98,7 @@ mod tests {
             std::fs::write(path, b"HLDEMO the scanned file").unwrap();
         }
         let known = |path: &Path, file_key: String| KnownDemo {
+            cut_off: false,
             path: path.to_string_lossy().into_owned(),
             file_key,
         };
@@ -130,10 +134,12 @@ mod tests {
         std::fs::write(&same, b"HLDEMO the scanned one").unwrap();
         let demos = vec![
             KnownDemo {
+                cut_off: false,
                 path: same.to_string_lossy().into_owned(),
                 file_key: demo_key_text(&same).unwrap(),
             },
             KnownDemo {
+                cut_off: false,
                 path: scratch
                     .path()
                     .join("gone.dem")
