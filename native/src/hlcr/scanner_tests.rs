@@ -50,6 +50,14 @@ fn test_missing_take_folder_is_not_renderable() {
     assert!(!is_renderable_take(&missing));
 }
 
+/// A take is rendered with its `sound.wav`, in any case, over a wav sorted
+/// before it (#2316's review).
+#[test]
+fn the_chosen_wav_is_sound_wav_over_an_earlier_wav() {
+    let wavs = ["a.wav".to_string(), "Sound.WAV".to_string()];
+    assert_eq!(chosen_wav(&wavs), Some("sound.wav".to_string()));
+}
+
 /// A minimal but structurally real AVI header: RIFF/hdrl/avih plus an
 /// optional strl/strh video stream header. Only the two frame-count fields
 /// carry meaningful values; the rest is zero padding of the right width.
@@ -723,12 +731,4 @@ fn test_a_test_captures_take_is_not_listed_for_rendering() {
         "{}",
         clips[0].take_folder
     );
-}
-
-/// A take is rendered with its `sound.wav`, in any case, over a wav sorted
-/// before it (#2316's review).
-#[test]
-fn the_chosen_wav_is_sound_wav_over_an_earlier_wav() {
-    let wavs = ["a.wav".to_string(), "Sound.WAV".to_string()];
-    assert_eq!(chosen_wav(&wavs), Some("sound.wav".to_string()));
 }
