@@ -394,6 +394,9 @@ function allPreviewableStreaks(demo) {
   return demo.streaks.filter(s => isVisibleStreak(demo, s));
 }
 
+/** The demos whose highlights are listed: the selected one, or its group's parts. */
+export const shownDemos = () => currentParts;
+
 export function renderDetailView(demo, selectedDemoIdx) {
   currentDemo = demo;
   currentDemoIdx = selectedDemoIdx;

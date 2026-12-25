@@ -108,8 +108,9 @@ function offerEntry({ demo, keepers }, gone) {
  *   isHeld() whether a batch or a review may still name highlights by id;
  *   replaceInGroup(gone, replacement) demo_groups.js's replacePart;
  *   checkedRows `{ get, set }`, the paths of the ticked rows;
- *   onMoved(streaks) redraws highlights whose Kill Range may have changed;
- *   redrawRows() the rows, whose bookmark follows the work;
+ *   onMoved(streaks) works out the texts of highlights whose Kill Range may
+ *   have changed; redrawDemos(demos) draws the rows and what Highlight
+ *   Details shows of those demos, whose set-aside work moved;
  *   regroupMatches() after demos left; markDirty(); and
  *   saveIfOnlyChange(change) project_session.js's, for a no.
  *   `disk`, `ask`, `toast`, `log`, `now` and `progress` are for tests.
@@ -124,7 +125,7 @@ export function createQueueCoveredDemos({
   replaceInGroup = () => {},
   checkedRows = { get: () => [], set: () => {} },
   onMoved = () => {},
-  redrawRows = () => {},
+  redrawDemos = () => {},
   regroupMatches = () => {},
   markDirty = () => {},
   saveIfOnlyChange = async (change) => change(),
@@ -334,12 +335,12 @@ export function createQueueCoveredDemos({
    *  was added give way to it, as to a row's own work (movePlan, whose
    *  `claimed` it shares). When the work that came first, the row's own or
    *  set aside, had no mark or Kill Range, the saved one filled that in and
-   *  stays. */
+   *  stays. Returns whether any work moved. */
   function giveBackSetAside({ row, copy }, added, claimed) {
     const { name, keepers: [copyName] } = namesFor({ demo: row, keepers: [copy] });
     if (getDemos().includes(row) && (isHeld() || demoJobOf(row))) {
       log(S.setAsideInUseLog(name, copyName));
-      return;
+      return false;
     }
     const result = matchSetAside(row, copy);
     const found = [...result.carried, ...result.joined];
@@ -350,12 +351,12 @@ export function createQueueCoveredDemos({
       keepSetAside(row, result.setAside);
       found.forEach((c) => claimed.add(c.to));
       onMoved(found.map((c) => c.to));
-      redrawRows();
       markDirty();
       toast(S.setAsideMovedToast(found.length, name, copyName, gaveWayCount(result)), 'info', NAMES_TOAST_MS);
     }
     log(S.setAsideMovedLog(found.length, name, copyName, result.setAside.length));
     workLossLines(row, { ...result, uncarried: [] }, { narrowed: STRINGS.MAIN.rescanNarrowedLog }).forEach((line) => log(line));
+    return found.length > 0;
   }
 
   /** Says which demos just added start the same as another in the queue and
@@ -383,7 +384,8 @@ export function createQueueCoveredDemos({
     const { plans, gifts } = await findNow({ added, late, holders, setAside: setAsideRows(added, holders) });
     const claimed = new Set();
     const settled = settlePlans(plans, { added, claimed, startedAt, takeBackMarks });
-    gifts.forEach((gift) => giveBackSetAside(gift, added, claimed));
+    const given = gifts.filter((gift) => giveBackSetAside(gift, added, claimed));
+    if (given.length > 0) redrawDemos(given.flatMap(({ row, copy }) => [row, copy]));
     sayWhichMayBeDamaged(added);
     return settled;
   }

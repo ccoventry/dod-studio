@@ -244,6 +244,7 @@ export const REPAIR_STRINGS = {
     UNCARRIED_REASON: {
       'no-piece': 'the repaired demo did not scan',
       'not-found': 'no highlight in the repaired demo has the same player and kills',
+      'other-moment': 'the same player and kills are there only at another moment, or in another recording',
       ambiguous: 'the same player and kills fit more than one highlight',
       taken: "another highlight's work went to the same highlight",
     },

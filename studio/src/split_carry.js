@@ -39,6 +39,7 @@ const OFFSET_TOLERANCE = 1.0;
 export const UNCARRIED_REASON = Object.freeze({
   NO_PIECE: 'no-piece',
   NOT_FOUND: 'not-found',
+  OTHER_MOMENT: 'other-moment',
   AMBIGUOUS: 'ambiguous',
   TAKEN: 'taken',
 });
@@ -158,7 +159,7 @@ export function matchSplitHighlights(original, pieces) {
   matchByKills(all, candidates, aside, null, found);
   // By the original's key, as the pieces have their own.
   const { carried, uncarried } = withinRecording(found, original.file_key);
-  result.uncarried.push(...uncarried.map((u) => ({ reason: UNCARRIED_REASON.NOT_FOUND, ...u })));
+  result.uncarried.push(...uncarried.map((u) => ({ reason: UNCARRIED_REASON.OTHER_MOMENT, ...u })));
   return addSetAside(result, { carried, uncarried: [] }, taken);
 }
 

@@ -6,7 +6,7 @@ import { startDemoContextMenu } from './demo_context_menu.js';
 import { resetMapWarnings, keepMapWarningsFor, renameMapWarningPath } from './map_warnings.js';
 import { initRollFloors } from './roll_floors.js';
 
-import { renderDetailView, initDetailPane, updateStreakVisuals } from './detail_pane.js';
+import { renderDetailView, initDetailPane, shownDemos, updateStreakVisuals } from './detail_pane.js';
 import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
 import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting, configCheckRequest } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
@@ -192,7 +192,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     getDemos: queue.getDemos, replaceDemos: queue.replace, getTakeIndex: () => takeIndex, lookedUp: reviewLibrary.lookedUp, isBroughtIn: reviewLibrary.isBroughtIn,
     isHeld: () => batchGuard.isHeld() || isCatchUpPending() || reviewMode.isReviewing(), replaceInGroup: demoGroups.replacePart,
     checkedRows: { get: getCheckedDemoPaths, set: (paths) => { setCheckedDemoPaths(paths); queue.renderQueue(); } },
-    onMoved: (streaks) => streaks.forEach(updateStreakVisuals), redrawRows: queue.renderQueue, regroupMatches: () => regroupMatches(),
+    onMoved: (streaks) => streaks.forEach(updateStreakVisuals), redrawDemos: (changed) => queue.redrawDemos(changed, shownDemos()), regroupMatches: () => regroupMatches(),
     markDirty: () => markProjectDirty(), saveIfOnlyChange: projectSession.saveIfOnlyChange,
   });
   // File → Open Recent (#935), saved in the settings file.

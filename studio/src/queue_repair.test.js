@@ -22,6 +22,7 @@ const { createQueueRepair } = await import('./queue_repair.js');
 const { repairDemo } = await import('./ipc_bridge.js');
 const { listen } = await import('@tauri-apps/api/event');
 const { repairThenSplit } = await import('./repair_split.js');
+const { showToast } = await import('./toast.js');
 const { DEMO_JOB, demoJobOf } = await import('./queue_demo_jobs.js');
 const { noteRepairFailed, noteRepairResult } = await import('./repair_status.js');
 

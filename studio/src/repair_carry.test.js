@@ -52,7 +52,7 @@ describe('repairCarryReport (#15)', () => {
     const other = matchSplitHighlights(row('k-before'), lookAlike());
     expect(other.carried).toEqual([]);
     expect(other.setAside.map((s) => s.notes)).toEqual(['n']);
-    expect(repairCarryReport(row('k-before'), other, 'x').log[1]).toMatch(/SET ASIDE .*: no highlight in the repaired demo/);
+    expect(repairCarryReport(row('k-before'), other, 'x').log[1]).toMatch(/SET ASIDE .*: the same player and kills are there only at another moment/);
     // Nor to another moment of this one, which Repair couldn't bring back.
     expect(matchSplitHighlights(row('k-now'), lookAlike()).carried).toEqual([]);
     // Found again: Repair keeps a kill's time, and moves its tick after a gap.
