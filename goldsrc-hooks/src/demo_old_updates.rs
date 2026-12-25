@@ -56,13 +56,13 @@
 //! a full update when it no longer has it, so its names are always right. A
 //! POV demo under `dem_forcehltv 1` isn't one, and is fixed too.
 //!
-//! It is on by default, like `demo_directory_reset`: a recorded packet less
-//! than 64 back is found under its own name, and a count that is met stays as
-//! it is, so a recording without such a stall plays as before. Two kinds of
-//! file differ without one: a damaged demo with a packet short of entities
-//! plays on where it stopped, and in Studio's repaired copies the frames that
-//! fill a hole (`analysis::repair`), whose client data names one packet for the
-//! whole hole, build it on the packet the game's own ring of 64 would.
+//! It is on by default, like `demo_directory_reset`: a name less than 64 back
+//! leads where `Core.dll` has it, and a count that is met stays as it is, so a
+//! recording without such a stall plays as before. Two kinds of file differ
+//! without one: a damaged demo with a packet short of entities plays on where
+//! it stopped, and in Studio's repaired copies the frames that fill a hole
+//! (`analysis::repair`), whose client data names one packet for the whole
+//! hole, build it on the packet the game's own ring of 64 would.
 //! `GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0` turns it off for a session.
 //!
 //! ## When it installs
@@ -219,7 +219,7 @@ const _: () = assert!(
 );
 
 /// Called by the first stub before `Core.dll` reads the packet `sequence`, on
-/// the engine's thread: about 200 table writes a packet.
+/// the engine's thread: about 450 table writes a packet.
 ///
 /// Safety: only the stub calls it, with the addresses of the server's
 /// `m_IsHLTV` and `m_SeqNrMap`, which outlive the call and which no other
