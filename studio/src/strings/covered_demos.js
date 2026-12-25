@@ -65,6 +65,10 @@ export const COVERED_DEMOS_STRINGS = {
       ? `${entries[0].name} wasn't added: all its highlights are in ${nameList(entries[0].keepers)}.`
       : `${entries.length} demos weren't added, because all their highlights are in another copy: ${firstFew(entries, ({ name, keepers }) => `${name} (in ${nameList(keepers)})`)}.`)
       + workNote(work),
+    // Copies cut off before their end, beside the whole demo (#2059): `keepers` is that one.
+    cutOffToast: (entries) => (entries.length === 1
+      ? `${entries[0].name} wasn't added: it is a copy of ${entries[0].keepers[0]} that was cut off before its end.`
+      : `${entries.length} demos weren't added, because they are copies that were cut off before their end: ${firstFew(entries, ({ name, keepers }) => `${name} (of ${keepers[0]})`)}.`),
     replacedToast: (entries, work) => (entries.length === 1
       ? `${nameList(entries[0].keepers)} replaced ${entries[0].name} in the project: it's the same recording and has all its highlights.`
       : `${entries.length} demos in the project were replaced by the copies you added: ${firstFew(entries, ({ name, keepers }) => `${name} (now ${nameList(keepers)})`)}.`)
@@ -103,6 +107,7 @@ export const COVERED_DEMOS_STRINGS = {
     settledLog: (leftOut, replaced, ms) => `[copies] of the demos just added, ${leftOut} left out as copies; ${replaced} already in the project replaced (${ms} ms)`,
     leftOutLog: (path, highlights, keepers, worked) => `[copies] not added: ${path}, its ${highlightsAllIn(highlights)} ${nameList(keepers)}${movedNote(worked)}`,
     leftOutRestLog: (entries) => `[copies] also not added: ${entries.map(({ name, keepers }) => `${name} (in ${nameList(keepers)})`).join(', ')}`,
+    cutOffLog: (entries) => `[copies] not added, as copies cut off before their end: ${entries.map(({ name, keepers }) => `${name} (of ${keepers[0]})`).join(', ')}`,
     replacedLog: (path, highlights, keepers, worked) => `[copies] replaced: ${path}, its ${highlightsAllIn(highlights)} ${nameList(keepers)}${movedNote(worked)}`,
     removedLog: (path, highlights, keepers, worked) => `[copies] removed from the project: ${path}, its ${highlightsAllIn(highlights)} ${nameList(keepers)}${movedNote(worked)}`,
     behindLog: (time, player, keeper, parts, work) => `[copies]   ${time} ${player}: ${keeper} kept its own ${partNames(parts)}. The copy that left had: ${work}`,

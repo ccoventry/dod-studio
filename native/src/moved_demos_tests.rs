@@ -997,6 +997,29 @@ fn a_relocated_demo_whose_file_ends_differently_keeps_no_entry() {
     assert!(!analysis::cache::is_fresh(&root, &new));
 }
 
+/// #2059: the entry is of the cut-off copy, and the row says only that.
+#[test]
+fn a_cut_off_demos_cache_entry_does_not_go_to_the_whole_demo() {
+    let scratch = Scratch::new("follow_cache_cut_off");
+    let root = scratch.path().join("cache");
+    let new = scratch.path().join("y.dem");
+    let (_, whole) = both_protocols();
+    let mut stopped = whole.clone();
+    stopped[whole.len() / 2..].fill(0);
+    let moved = RelocatedDemo {
+        file_tail: None,
+        cut_off: true,
+        ..moved_with_entry(&root, &scratch.path().join("x.dem"), &new, &stopped)
+    };
+    std::fs::write(&new, &whole).unwrap();
+    assert_eq!(
+        follow_cache_entries_in(&root, std::slice::from_ref(&moved)),
+        0
+    );
+    std::fs::write(&new, &stopped).unwrap();
+    assert_eq!(follow_cache_entries_in(&root, &[moved]), 1);
+}
+
 #[test]
 fn a_relocated_demo_whose_file_has_another_key_keeps_no_entry() {
     let scratch = Scratch::new("follow_cache_other");

@@ -3,8 +3,8 @@
 // whose highlights are all in another copy that stays (covered_demos.js) and
 // moves their work to it (covered_demo_work.js). Twice:
 // - after a scan the user started (settleAdded): a demo just added that is
-//   covered doesn't get a row, and one that covers a demo already in the
-//   project takes its place;
+//   covered doesn't get a row, nor does one that is another cut off before its
+//   end, and one that covers a demo already in the project takes its place;
 // - when a project opens (offerOnOpen): the copies already in it are listed
 //   and go only on a yes. A no is kept in the project (`keptCopies`, the
 //   demos' file keys), so those aren't asked about again, nor replaced by a scan.
@@ -27,7 +27,7 @@
 // so what leaves is worked out after it, and done in the same turn.
 
 import { demosNotAsScanned, filesExist, logFrontendEvent } from './ipc_bridge.js';
-import { copyHolders, demosWithCopies, findCoveredDemos, piecesOf } from './covered_demos.js';
+import { copyHolders, cutOffCopies, demosWithCopies, findCoveredDemos, piecesOf } from './covered_demos.js';
 import { WORK, movedUids, moveWork, moveWorkOverSaved } from './covered_demo_work.js';
 import { hasWork, workLossLines, workText } from './split_carry.js';
 import { first } from './same_highlight.js';
@@ -164,7 +164,9 @@ export function createQueueCoveredDemos({
    *  setAsideRows'. Those rows can leave only when the copy that gets their
    *  set-aside work (`gifts`, giftsFor's) stays and has all of it. */
   async function findNow({ added = null, late = false, holders = copyHolders(getDemos()), setAside = [] } = {}) {
+    const cutOffs = added ? cutOffCopies(getDemos(), added) : [];
     const copies = [
+      ...cutOffs.flatMap(({ demo, wholes }) => [demo, ...wholes]),
       ...demosWithCopies(getDemos(), holders).filter((set) => !added || set.some((d) => added.has(d))).flat(),
       ...setAside.flatMap(({ copies: ofRow }) => ofRow.map(({ copy }) => copy)),
     ];
@@ -183,11 +185,26 @@ export function createQueueCoveredDemos({
       added,
       mayLeave: (d) => mayLeave(d, { added, late, setAside }),
     });
+    const there = new Set(look.usable.filter((d) => queued.has(d) && !look.gone.has(d)));
+    plans.push(...cutOffPlans(cutOffs, plans, (d) => there.has(d), (d) => mayLeave(d, { added, late, setAside })));
     const leaving = new Set(plans.map((p) => p.demo));
-    const there = new Set(look.usable.filter((d) => queued.has(d)));
     const gifts = giftsFor(setAside, plans, (d) => there.has(d) && !leaving.has(d));
     const hasPlace = (demo) => highlightsSetAside(demo).length === 0 || gifts.some((g) => g.row === demo && g.left === 0);
     return { plans: plans.filter((p) => hasPlace(p.demo)), gone: look.gone, gifts };
+  }
+
+  /** The plans for the demos just added that are another cut off before its
+   *  end (cutOffCopies') and have no other plan, `cutOff` set: they go with
+   *  nothing to move, so not one the user has worked on meanwhile. */
+  function cutOffPlans(cutOffs, plans, isThere, leaves) {
+    const leaving = new Set(plans.map((p) => p.demo));
+    const isKeeper = (demo) => plans.some((p) => p.keepers.includes(demo));
+    const hasOwnWork = (demo) => demo.streaks.some((s) => hasWork(s) && !isBroughtIn(s));
+    return cutOffs.filter(({ demo }) => isThere(demo) && !leaving.has(demo) && leaves(demo) && !isKeeper(demo) && !hasOwnWork(demo))
+      .flatMap(({ demo, wholes }) => {
+        const whole = wholes.find((d) => isThere(d) && !leaving.has(d));
+        return whole ? [{ demo, keepers: [whole], moves: [], cutOff: true }] : [];
+      });
   }
 
   /** Moves one highlight's work. `ontoSaved`: the staying highlight's own
@@ -259,14 +276,16 @@ export function createQueueCoveredDemos({
   /** The rows that hold set-aside work and have a copy among `added`, each
    *  with every copy of it in the queue and how many of those highlights that
    *  one lacks: `[{ row, copies: [{ copy, left }] }]`. A copy has the row's
-   *  size and start, or shares a highlight with it (a file cut short has
-   *  another size). */
+   *  size and start, or those of the file the work was made on (another demo
+   *  can have taken that one's place since), or shares a highlight with the
+   *  row (a file cut short has another size). */
   function setAsideRows(added, holders) {
     const rows = getDemos().filter((d) => highlightsSetAside(d).length > 0 && !added.has(d));
     if (rows.length === 0) return [];
     const sets = demosWithCopies(getDemos(), holders);
+    const madeOn = new Map(rows.map((row) => [row, new Set(highlightsSetAside(row).map((s) => s.source_key).filter(Boolean))]));
     const isCopy = (d, row) => d !== row
-      && ((!!d.file_key && d.file_key === row.file_key) || sets.some((set) => set.includes(d) && set.includes(row)));
+      && ((!!d.file_key && (d.file_key === row.file_key || madeOn.get(row).has(d.file_key))) || sets.some((set) => set.includes(d) && set.includes(row)));
     return rows.map((row) => ({
       row,
       copies: getDemos().filter((d) => isCopy(d, row)).map((copy) => ({ copy, left: matchSetAside(row, copy).setAside.length })),
@@ -356,14 +375,18 @@ export function createQueueCoveredDemos({
       && leftOut.every((p) => p.moved === 0 && !p.takesMoved);
     if (unchanged) takeBackMarks(TAKE_OUT_MARKS);
     log(S.settledLog(leftOut.length, replaced.length, now() - startedAt));
-    logLeft(leftOut.slice(0, LEFT_OUT_LINES_MAX), S.leftOutLog);
+    const cutOff = leftOut.filter((p) => p.cutOff).map(namesFor);
+    const covered = leftOut.filter((p) => !p.cutOff);
+    if (cutOff.length > 0) log(S.cutOffLog(cutOff));
+    logLeft(covered.slice(0, LEFT_OUT_LINES_MAX), S.leftOutLog);
     // Past the cap the names share a line (a demo with no row is named
     // nowhere else), and work kept out or replaced still gets a line each.
-    const rest = leftOut.slice(LEFT_OUT_LINES_MAX);
+    const rest = covered.slice(LEFT_OUT_LINES_MAX);
     if (rest.length > 0) log(S.leftOutRestLog(rest.map(namesFor)));
     rest.forEach((p) => p.workLines.forEach((text) => log(text)));
     logLeft(replaced, S.replacedLog);
-    if (leftOut.length > 0) toast(S.leftOutToast(leftOut.map(namesFor), workTotals(leftOut)), 'info', NAMES_TOAST_MS);
+    if (cutOff.length > 0) toast(S.cutOffToast(cutOff), 'info', NAMES_TOAST_MS);
+    if (covered.length > 0) toast(S.leftOutToast(covered.map(namesFor), workTotals(covered)), 'info', NAMES_TOAST_MS);
     if (replaced.length > 0) toast(S.replacedToast(replaced.map(namesFor), workTotals(replaced)), 'info', NAMES_TOAST_MS);
     return { leftOut, replaced };
   }

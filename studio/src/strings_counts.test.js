@@ -56,6 +56,7 @@ const CATALOG = [
   ['CAPTURE_CONFIG.importedCfgToast', (n) => [n], 'Imported 1 command from the config.', 'Imported 2 commands from the config.'],
   ['CAPTURE_CONFIG.outputRowsCheckedLog', (n) => [n, 0, 5], 'Capture Output: checked 1 folder, 0 with a problem, in 5 ms', 'Capture Output: checked 2 folders, 0 with a problem, in 5 ms'],
   ['SETTING_VALUES.shown', (n) => [0, n], '0 of 1 setting shown.', '0 of 2 settings shown.'],
+  ['COVERED_DEMOS.cutOffToast', (n) => [names(n).map((name) => ({ name, keepers: ['whole.dem'] }))], "a.dem wasn't added: it is a copy of whole.dem that was cut off before its end.", "2 demos weren't added, because they are copies that were cut off before their end: a.dem (of whole.dem), b.dem (of whole.dem)."],
   ['COVERED_DEMOS.leftOutLog', (n) => ['a.dem', n, ['b.dem'], 0], '[copies] not added: a.dem, its 1 highlight is in b.dem', '[copies] not added: a.dem, its 2 highlights are all in b.dem'],
   ['COVERED_DEMOS.replacedLog', (n) => ['a.dem', n, ['b.dem'], 0], '[copies] replaced: a.dem, its 1 highlight is in b.dem', '[copies] replaced: a.dem, its 2 highlights are all in b.dem'],
   ['COVERED_DEMOS.removedLog', (n) => ['a.dem', n, ['b.dem'], 0], '[copies] removed from the project: a.dem, its 1 highlight is in b.dem', '[copies] removed from the project: a.dem, its 2 highlights are all in b.dem'],

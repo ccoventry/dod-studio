@@ -638,7 +638,7 @@ fn a_whole_demo_copied_over_or_beside_its_cut_off_copy_is_scanned() {
 }
 
 fn a_whole_demo_beside_its_cut_off_copy(end_saved: bool) {
-    let scratch = Scratch::new(&format!("skip_fuller_{end_saved}"));
+    let scratch = Scratch::new(format!("skip_fuller_{end_saved}"));
     let whole = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../test-fixtures/ci_fixture.dem"

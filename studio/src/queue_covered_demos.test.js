@@ -262,6 +262,79 @@ describe('a scan adding demos (settleAdded)', () => {
     expect(held.logs.join('\n')).toContain('keeps it beside');
   });
 
+  it('gives the work to the demo it was made on, added under another name, when another demo took its place (#1972)', async () => {
+    for (const marksBroughtIn of [false, true]) {
+      const aside = [highlightOf(1, { notes: 'one', curation: 'Keep' }), highlightOf(2, { status: 'Captured', selected: true })];
+      aside.forEach((s) => { s.source_key = 'k-old'; });
+      const row = demoOf('a', [8], { file_key: 'k-new', setAside: aside });
+      const old = demoOf('a_old', [1, 2], { file_key: 'k-old' });
+      const other = demoOf('b', [7]);
+      if (marksBroughtIn) Object.assign(old.streaks[0], { notes: 'one', curation: 'Keep' });
+      const t = setup([row, old, other], { isBroughtIn: (s) => marksBroughtIn && s === old.streaks[0] });
+      recordTake(t.takeIndex, 'take', [streakUid(row.path, aside[1])]);
+      await t.copies.settleAdded([old, other]);
+      expect(old.streaks[0]).toMatchObject({ notes: 'one', curation: 'Keep' });
+      expect(old.streaks[1]).toMatchObject({ status: 'Captured', selected: true });
+      expect(resolveTake(t.takeIndex, 'take')).toEqual([streakUid(old.path, old.streaks[1])]);
+      expect(row.setAside).toBeUndefined();
+      expect(t.names()).toEqual(['a.dem', 'a_old.dem', 'b.dem']);
+      expect(t.toasts).toEqual(["The marks and notes on 2 highlights that the last scan of a.dem couldn't match are now on a_old.dem."]);
+    }
+  });
+
+  it('gives set-aside work to a copy whose file is there, not to a missing one with more of it (#1972)', async () => {
+    const row = demoOf('m3', [], { file_key: 'k', damage: { bytes_unread: 70 << 20 }, setAside: [highlightOf(1, { notes: 'one' }), highlightOf(2, { notes: 'two' })] });
+    const [missing, there] = [demoOf('m3 missing', [1, 2]), demoOf('m3 there', [1])];
+    [missing, there].forEach((d) => { d.file_key = 'k'; });
+    const t = setup([row, missing, there], { missing: [missing.path] });
+    await t.copies.settleAdded([there]);
+    expect(there.streaks[0].notes).toBe('one');
+    expect(missing.streaks.map((s) => s.notes)).toEqual([undefined, undefined]);
+    expect(row.setAside.map((s) => s.notes)).toEqual(['two']);
+  });
+
+  // #2059: a copy that stopped at its full size, with nothing listed before
+  // the cut or with a gap ahead of it, which Repair could cut out.
+  it('leaves out a copy cut off before its end beside the whole demo, whatever its scan read', async () => {
+    const cutOff = (ks) => demoOf('stopped', ks, { file_key: 'k', file_tail: 'zeros', damage: { bytes_unread: 70 << 20 }, lost_directory: true });
+    const whole = () => demoOf('m3', [1, 2], { file_key: 'k', file_tail: 'end' });
+    for (const ks of [[], [1]]) {
+      for (const [order, wholeAdded] of [[0, true], [1, true], [0, false]]) {
+        const [stopped, full] = [cutOff(ks), whole()];
+        const t = setup(order ? [full, stopped] : [stopped, full]);
+        const { leftOut } = await t.copies.settleAdded(wholeAdded ? [stopped, full] : [stopped]);
+        expect(t.names()).toEqual(['m3.dem']);
+        expect(leftOut.map((p) => p.demo)).toEqual([stopped]);
+        expect(t.toasts).toEqual(["stopped.dem wasn't added: it is a copy of m3.dem that was cut off before its end."]);
+        expect(t.logs.join('\n')).toContain('stopped.dem (of m3.dem)');
+      }
+    }
+  });
+
+  it('keeps a cut-off copy in the project, one with work, and one with no whole demo of its size and start there', async () => {
+    const cutOff = (ks, extra = {}) => demoOf('stopped', ks, { file_key: 'k', damage: { bytes_unread: 70 << 20 }, lost_directory: true, ...extra });
+    const whole = (extra = {}) => demoOf('m3', [1, 2], { file_key: 'k', ...extra });
+    const stay = async (demos, added, over) => {
+      const t = setup(demos, over);
+      await t.copies.settleAdded(added);
+      return t.demos.includes(demos[0]);
+    };
+    const [inProject, full] = [cutOff([]), whole()];
+    expect(await stay([inProject, full], [full])).toBe(true);
+    const worked = cutOff([1]);
+    worked.streaks[0].notes = 'mine';
+    expect(await stay([worked, whole()], [worked])).toBe(true);
+    const alone = cutOff([]);
+    expect(await stay([alone, whole({ file_key: 'k2' })], [alone])).toBe(true);
+    const besideDamaged = cutOff([]);
+    expect(await stay([besideDamaged, whole({ damage: { bytes_unread: 70 << 20 } })], [besideDamaged])).toBe(true);
+    const besideGone = cutOff([]);
+    const gone = whole();
+    expect(await stay([besideGone, gone], [besideGone], { missing: [gone.path] })).toBe(true);
+    const besideChanged = cutOff([]);
+    expect(await stay([besideChanged, gone], [besideChanged], { changed: [gone.path] })).toBe(true);
+  });
+
   it('a damaged demo leaves with its own work first, as newer, then the work set aside; also when it was cut short (#1972)', async () => {
     const aside = () => highlightOf(2, { notes: 'old', curation: 'Keep' });
     const short = highlightOf(2, { notes: 'new', curation: 'Maybe' });

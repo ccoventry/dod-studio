@@ -40,6 +40,7 @@
 import { bestFirst, fileStem, first, heldByCopies, isPieceNameOfMap, isSplitPieceOf, recordingKind } from './same_highlight.js';
 import { scanIsCurrent } from './scan_version.js';
 import { eitherIsDamaged } from './demo_identity.js';
+import { scannedCutOff } from './repair_view.js';
 
 /** Frames a whole copy of a multi-map recording, or its Split Maps pieces
  *  together, may be short by: a rewrite loses a frame or two, a copy cut off
@@ -208,6 +209,18 @@ function splitByHighlights(set, { holdersIn, gone, added, mayLeave }) {
   const leaving = covered.reverse()
     .filter((d) => isReadWhole(d) && mayLeave(d) && (!added || added.has(d) || isCovered(d, addedStaying)));
   return { order, leaving };
+}
+
+/**
+ * The demos of `added` that are another in `demos` cut off before its end:
+ * the other has their size and start and was read without a fault, so nothing
+ * they have is missing from it, whatever Repair could bring back, or with no
+ * highlight before the cut (#2059). `[{ demo, wholes }]`.
+ */
+export function cutOffCopies(demos, added) {
+  return demos.filter((d) => added.has(d) && d.file_key && scannedCutOff(d))
+    .map((demo) => ({ demo, wholes: demos.filter((d) => d.file_key === demo.file_key && !d.damage && scanIsCurrent(d)) }))
+    .filter(({ wholes }) => wholes.length > 0);
 }
 
 /**

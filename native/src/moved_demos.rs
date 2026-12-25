@@ -6,8 +6,9 @@
 //! Suggests, never applies: the page asks before it points a row at a file.
 //!
 //! What is read: folder listings, the size of each `.dem`, the first 64 KB of
-//! only those whose size is a missing demo's, and the last 64 KB of only those
-//! that start as one. A file in the cloud
+//! only those whose size is a missing demo's, and of only those that start as
+//! one the last 64 KB, or the directory for a row that says just that its file
+//! was cut off (#2059). A file in the cloud
 //! ([`CloudCheck`]: online only on OneDrive or Dropbox, or on Google Drive's
 //! streaming drive) is never opened, since reading any of it may download all
 //! of it; the answer says one was left out instead.
@@ -39,7 +40,8 @@ pub struct KnownDemo {
     pub path: String,
     pub file_key: String,
     /// How the file it was scanned from ends ([`DemoEnd::text`]). `None` from
-    /// a project saved before ends were (#1972): the key alone decides.
+    /// a project saved before ends were (#1972): then `cut_off`, or the key
+    /// alone, decides.
     #[serde(default)]
     pub file_tail: Option<String>,
     /// That file had lost its directory: cut off before its end. With no end
@@ -59,7 +61,9 @@ impl KnownDemo {
     }
 
     /// Whether the file at `path`, which starts as this demo's did, also ends
-    /// as it did, as far as the row says. `None` when it can't be read.
+    /// as it did, as far as the row says. `None` when it can't be read. Reads
+    /// the last 64 KB for a saved end, the directory for a cut-off file with
+    /// none, and nothing for a row that says neither.
     pub fn ends_as(&self, path: &Path) -> Option<bool> {
         match self.end() {
             SavedEnd::Tail(tail) => ends_as(path, Some(tail)),
@@ -69,8 +73,8 @@ impl KnownDemo {
     }
 
     /// Whether the file at `path` is the one this demo was scanned from, in
-    /// either protocol (#1553). Reads its first 64 KB, and its last 64 KB
-    /// when the start fits and an end is saved.
+    /// either protocol (#1553). Reads its first 64 KB, and when the start fits
+    /// what [`KnownDemo::ends_as`] needs.
     pub fn compare(&self, path: &Path) -> FileMatch {
         match is_same_recording(path, &self.file_key) {
             None => FileMatch::Unreadable,
