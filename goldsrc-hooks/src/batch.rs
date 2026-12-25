@@ -8,8 +8,9 @@
 //! writes the plan to a file instead of patching a copy of each demo, and sends
 //! `ds_capture_batch start "<file>"` over the game's pipe (#413). For each demo
 //! the batch loads it with `viewdemo`, waits for the whole file to be read,
-//! runs the demo's init commands, then runs its timed commands on the demo
-//! player's clock. Where the patched demo would fast-forward to the next clip,
+//! runs the demo's init commands, goes back if the demo played past its first
+//! timed line meanwhile ([`late_load`]), then runs its timed commands on the
+//! demo player's clock. Where the patched demo would fast-forward to the next clip,
 //! the batch seeks there (`ds_demo_seek_to`'s stepped seek, #601). At the
 //! demo's `next` time it moves on to the next demo, and after the last one it
 //! runs the `end` commands.
@@ -60,6 +61,8 @@
 //! rather than playing both passes as one.
 //!
 //! Commands and [`poll`] run on the game's main thread.
+
+mod late_load;
 
 use lock_recover::lock_or_recover;
 use std::sync::Mutex;
@@ -691,6 +694,7 @@ pub fn poll() {
             }
             let _ = crate::demo_seek::set_time_scale(1.0);
             let _ = crate::demo_seek::set_paused(false);
+            late_load::go_back(batch.at, &plan.entries, &c);
             // The window and the menu would be in every frame recorded.
             crate::studio_panel::close_for_playback();
             batch.phase = Phase::Playing {
