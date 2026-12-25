@@ -15,13 +15,18 @@
 //! quotes the end is known, and the whole path goes, with any words after it
 //! that a folder's name could hold too.
 //!
+//! The game names a demo from its own folder and without `.dem`
+//! (`demos/jane doe/scrim`): [`GAME_DEMO_LINES`] lists where.
+//!
 //! What stays as it is:
 //! - a web address;
 //! - a relative path that names no file (`dod/maps`, which can't be told from
-//!   "kills/deaths"), and one on a drive with no separator after it
-//!   (`D:Jane\clips`), which Studio never writes;
+//!   "kills/deaths") or one of a kind not in [`FILE_EXTENSIONS`], and one on a
+//!   drive with no separator after it (`D:Jane\clips`), which Studio never
+//!   writes;
 //! - without quotes, the first words of a relative path whose first folder has
-//!   spaces in its name (`Jane Doe\clips\a.mp4` becomes `Jane a.mp4`);
+//!   spaces in its name (`Jane Doe\clips\a.mp4` becomes `Jane a.mp4`), or any
+//!   of its folders when it is written with `/`;
 //! - without quotes, what follows a file's name and a comma, an open bracket
 //!   or one of [`LINKING_WORDS`] (`D:\a.zip from Jane\b`), which reads as the
 //!   start of another path; and what follows a program's options.
@@ -79,6 +84,24 @@ const FILE_EXTENSIONS: [&str; 45] = [
     "zip",
 ];
 
+/// Where the game's log and Studio's name a demo as the game does, and what
+/// ends the name there: the lines of `demo_locate.rs`, `fast_load.rs`,
+/// `demo_list_folders.rs` and `demo_damage/viewdemo.rs` in goldsrc-hooks, and
+/// console lines. The name ends with the line at the latest. A longer start
+/// comes before a shorter one that it holds.
+const GAME_DEMO_LINES: [(&str, &[&str]); 10] = [
+    ("demo_locate: can't find ", &["; tried "]),
+    ("demo_locate: ", &[" opens "]),
+    ("fast_load: ", &[" loaded in "]),
+    ("demo_list_folders: opened ", &[]),
+    ("viewdemo \"", &["\\\"", "\""]),
+    ("viewdemo \\\"", &["\\\""]),
+    ("playdemo \"", &["\\\"", "\""]),
+    ("playdemo \\\"", &["\\\""]),
+    ("viewdemo ", &[": ", " -- ", ";", "\\\"", "\""]),
+    ("playdemo ", &[": ", " -- ", ";", "\\\"", "\""]),
+];
+
 /// The words that can stand between two paths: after a file's name and one of
 /// these, the next `\` belongs to another path (`a.dem and dod\maps\x.bsp`).
 const LINKING_WORDS: [&str; 16] = [
@@ -107,6 +130,11 @@ fn cut_line(line: &str, out: &mut String) {
     while let Some(c) = line[at..].chars().next() {
         let rest = &line[at..];
         if starts_a_word(before) {
+            if let Some(name_at) = game_demo_name_at(&line[..at], rest) {
+                at += name_at;
+                before = Some('_');
+                continue;
+            }
             if let Some(len) = web_address_len(rest) {
                 out.push_str(&rest[..len]);
                 at += len;
@@ -135,6 +163,27 @@ fn cut_line(line: &str, out: &mut String) {
         before = Some(c);
         at += c.len_utf8();
     }
+}
+
+/// Where the last name of the demo at the start of `rest` begins, when `text`
+/// before it is one of [`GAME_DEMO_LINES`] and the demo is in a folder.
+fn game_demo_name_at(text: &str, rest: &str) -> Option<usize> {
+    let (_, ends) = GAME_DEMO_LINES
+        .iter()
+        .find(|(start, _)| text.ends_with(start))?;
+    let line_end = rest.find(['\r', '\n']).unwrap_or(rest.len());
+    let end = ends
+        .iter()
+        .filter_map(|end| rest[..line_end].find(end))
+        .min();
+    // A line that goes on some other way names no demo.
+    let end = match end {
+        Some(end) => end,
+        None if ends.contains(&" opens ") || ends.contains(&" loaded in ") => return None,
+        None => line_end,
+    };
+    let demo = rest[..end].trim_end_matches(['/', '\\']);
+    demo.rfind(['/', '\\']).map(|at| at + 1)
 }
 
 /// Whether a path can start after `before`. A letter outside ASCII counts as
@@ -210,9 +259,9 @@ fn network_pc_len(rest: &str) -> Option<usize> {
     }
 }
 
-/// `text` up to its first blank or to what ends any path.
+/// `text` up to its first blank, comma or semicolon, or to what ends any path.
 fn first_word(text: &str) -> &str {
-    let end = text.find(|c: char| c.is_whitespace() || ends_any_path(c));
+    let end = text.find(|c: char| c.is_whitespace() || matches!(c, ',' | ';') || ends_any_path(c));
     &text[..end.unwrap_or(text.len())]
 }
 
@@ -244,16 +293,19 @@ fn path_name_at(rest: &str, before: Option<char>, in_brackets: bool) -> Option<u
     let quoted = quoted_len(rest, before)
         .map(|len| &rest[..len])
         .filter(|text| is_one_path(text));
-    let text = quoted.unwrap_or(rest);
-    let lead = rooted_lead(text)
-        .or_else(|| quoted.and_then(quoted_relative_lead))
-        .or_else(|| relative_lead(text))?;
-    let end = if quoted.is_some() {
-        End::OfText
-    } else {
-        End::Guessed {
-            closer: closing_partner(before),
-            in_brackets,
+    let whole = quoted.and_then(|text| {
+        let lead = rooted_lead(text).or_else(|| quoted_relative_lead(text))?;
+        Some((text, lead, End::OfText))
+    });
+    let (text, lead, end) = match whole {
+        Some(whole) => whole,
+        None => {
+            let lead = rooted_lead(rest).or_else(|| relative_lead(rest))?;
+            let end = End::Guessed {
+                closer: closing_partner(before),
+                in_brackets,
+            };
+            (rest, lead, end)
         }
     };
     let walked = walk(text, &lead, &end)?;
@@ -293,16 +345,18 @@ fn closes_here(after: &str) -> bool {
 }
 
 /// The lead of a relative path in quotes, whose first folder may have spaces
-/// in its name (`"Jane Doe\clips\a.mp4"`).
+/// in its name (`"Jane Doe\clips\a.mp4"`). Written with `/` it must end with a
+/// file's name and not start with a count (`"3/40 in a.dem"`).
 fn quoted_relative_lead(whole: &str) -> Option<Lead> {
     let first = whole.find(['\\', '/'])?;
-    (first > 0 && whole[first..].starts_with('\\') && !whole.contains(ends_any_path)).then_some(
-        Lead {
-            len: 0,
-            names_without_a_file: None,
-            spaces: true,
-        },
-    )
+    let is_path = whole[first..].starts_with('\\')
+        || (file_name(whole) == FileName::Whole
+            && !whole[..first].ends_with(|c: char| c.is_ascii_digit()));
+    (first > 0 && is_path && !whole.contains(ends_any_path)).then_some(Lead {
+        len: 0,
+        names_without_a_file: None,
+        spaces: true,
+    })
 }
 
 /// The lead of a path that starts at a root: a drive, a network PC, `\\?\`,
@@ -508,7 +562,11 @@ fn name_at<'a>(rest: &'a str, at: usize, lead: &Lead, end: &End) -> Name<'a> {
             skip_to = i + OTHER_USER_PLACEHOLDER.len();
             continue;
         }
-        let mut closes = Some(c) == *closer || (*in_brackets && c == ')');
+        // `1) Jane` in a bracketed path: another `)` still closes it.
+        let is_numbering = i > 0
+            && text[..i].bytes().all(|b| b.is_ascii_digit())
+            && text[i + c.len_utf8()..].contains(')');
+        let mut closes = Some(c) == *closer || (*in_brackets && c == ')' && !is_numbering);
         if matches!(c, '(' | '[' | '{') {
             open_brackets += 1;
         } else if matches!(c, ')' | ']' | '}') && open_brackets > 0 {
@@ -583,8 +641,9 @@ const MAX_UNIT_LEN: usize = 6;
 /// follows is something else: another path (`b to ..\`, `b to %TEMP%\`,
 /// `b to \\PC\`), a count (`b (3/40)`), a speed (`b, 40 MB/s`) or "and/or".
 /// `rest` starts at the name's separator. A count or a speed is written with
-/// `/`: `Clips 2025\2026\` is two folders. So is `8/8/` in a path written
-/// with `/` (`path_separator`), and after a `\` it is a date (`12/25/2026`).
+/// `/`: `Clips 2025\2026\` is two folders. In a path written with `/`
+/// (`path_separator`) it is one only when no other `/` follows, or in
+/// brackets; in one written with `\` a date (`12/25/2026`) counts too.
 fn ends_before_its_separator(name: &str, rest: &str, path_separator: Option<char>) -> bool {
     let Some(blank) = name.rfind(char::is_whitespace) else {
         return false;
@@ -612,15 +671,32 @@ fn ends_before_its_separator(name: &str, rest: &str, path_separator: Option<char
     if (word == "and" && ends_with("or")) || (is_unit && ends_with("s")) {
         return true;
     }
-    let next = after
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(after.len());
-    // `3/40.` ends a sentence, `10.0` is a number, `2.dem` a file.
-    let after_next = after[next..].trim_start_matches('.');
-    is_number
-        && next > 0
-        && (separator_len(after_next) == 0 || path_separator == Some('\\'))
-        && !after_next.starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '-'))
+    if !is_number {
+        return false;
+    }
+    let Some(end) = number_end(after) else {
+        return false;
+    };
+    if path_separator == Some('/') && !after[end..].starts_with([')', ']']) {
+        let path = &after[..after.find(ends_any_path).unwrap_or(after.len())];
+        return !path.contains('/');
+    }
+    match after[end..].strip_prefix('/') {
+        Some(third) => number_end(third).is_some_and(|end| separator_len(&third[end..]) == 0),
+        None => separator_len(&after[end..]) == 0,
+    }
+}
+
+/// The byte length of the number `text` starts with (`40`, `10.0`), or `None`
+/// when it starts with none or with a name (`2.dem`, `12_a`). The full stop
+/// that ends a sentence is not the number's.
+fn number_end(text: &str) -> Option<usize> {
+    let len = text
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(text.len());
+    let number = text[..len].trim_end_matches('.');
+    let is_name = text[len..].starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '-'));
+    (number.starts_with(|c: char| c.is_ascii_digit()) && !is_name).then_some(number.len())
 }
 
 /// Whether a name that starts with a file's (`a.dem and dod`) ends its path
@@ -898,11 +974,79 @@ mod tests {
     }
 
     #[test]
+    fn a_demo_named_as_the_game_does_loses_its_folders() {
+        check(&[
+            (
+                r"demo_locate: demos/jane doe/scrim opens D:\dod\demos\jane doe\scrim.dem",
+                "demo_locate: scrim opens scrim.dem",
+            ),
+            (
+                r"demo_locate: can't find jane/week 2/scrim; tried D:\dod\jane\week 2\scrim.dem",
+                "demo_locate: can't find scrim; tried scrim.dem",
+            ),
+            (
+                "fast_load: demos/Jane Doe/scrim loaded in 2.1 s, 12/40 packets",
+                "fast_load: scrim loaded in 2.1 s, 12/40 packets",
+            ),
+            (
+                "demo_list_folders: opened dod/demos/Jane Doe/\n",
+                "demo_list_folders: opened Jane Doe/\n",
+            ),
+            (
+                r#"in place: sent "viewdemo "demos/Jane Doe/scrim"" to the running game"#,
+                r#"in place: sent "viewdemo "scrim"" to the running game"#,
+            ),
+            (
+                "demo_damage: viewdemo demos/jane doe/scrim: damaged at 3/40 (#1373)",
+                "demo_damage: viewdemo scrim: damaged at 3/40 (#1373)",
+            ),
+            (
+                r#"ran "viewdemo \"jane/scrim\"\n""#,
+                r#"ran "viewdemo \"scrim\"\n""#,
+            ),
+            (
+                "viewdemo ../../../Demos 2026/12.25 jane/scrim",
+                "viewdemo scrim",
+            ),
+        ]);
+        for text in [
+            "fast_load: 12/40 packets a frame",
+            "demo_locate: scrim opens nothing",
+            "viewdemo scrim",
+            "viewdemo opened the window -- kills/deaths",
+        ] {
+            assert_eq!(cut_folder_paths(text), text);
+        }
+    }
+
+    #[test]
+    fn numbered_folders_in_a_path_with_slashes_are_no_count() {
+        check(&[
+            ("D:/Demos 2026/12.25 jane/a.dem", "a.dem"),
+            ("../../../KTP Season 8/2026 jane/scrim.dem", "scrim.dem"),
+            ("D:/Demos 2026/12 December/a.dem", "a.dem"),
+            (r"D:\Jane 2025/12/Jane Doe/a.dem", "a.dem"),
+            ("D:/caps/take0001 done (3/40)", "take0001 done (3/40)"),
+            ("D:/caps/take0001 is 3/40", "take0001 is 3/40"),
+            (r#""Jane Doe/clips of Bob/a.dem""#, r#""a.dem""#),
+            (r#""3/40 in a.dem""#, r#""3/40 in a.dem""#),
+        ]);
+    }
+
+    #[test]
     fn a_folder_numbered_with_a_bracket_does_not_end_the_path() {
         check(&[
             (r"Scanning D:\1) Jane Doe\demos", "Scanning demos"),
             (r"D:\1) Jane scrims\week 2\a.dem", "a.dem"),
             (r"D:\Clips (old) 2) Jane\demos\match", "match"),
+            (
+                r"every export folder (D:\1) Jane\renders) has less",
+                "every export folder (renders) has less",
+            ),
+            (
+                r"every folder (D:\caps\3) has less",
+                "every folder (3) has less",
+            ),
             (
                 r"(from D:\Jane\demos) and (D:\1\b) x",
                 "(from demos) and (b) x",
@@ -949,6 +1093,7 @@ mod tests {
             (r#""\\\\NAS-Jane""#, r#""<network PC>""#),
             (r"\\NAS-Jane\demos", "demos"),
             (r"\\NAS-Jane; next", "<network PC>; next"),
+            (r"\\NAS-Jane,\\NAS-Bob", "<network PC>,<network PC>"),
             (r"\\wsl$\Ubuntu\clips", "clips"),
             (r"\\Jane&Bob\clips\x", "x"),
             (r"\\NAS-Jane@SSL\DavWWWRoot\Jane clips\a.dem", "a.dem"),

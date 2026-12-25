@@ -58,6 +58,7 @@ test('Send shows what would go first, and only Send now sends it', async ({ page
   expect(prepared.args.request).toMatchObject({ kind: 'problem', place: 'studio', paths: ['L/activity_20261225.md'] });
   expect(prepared.args.request.report_text).toContain('Discord name: m00cat');
   await expect(page.locator('#report-ready')).toContainText('Ready to send (411 KB)');
+  await expect(page.locator('#report-ready')).toContainText('Changes you make to the .zip itself are not sent.');
   await expect(page.locator('#report-ready-files li')).toHaveText(['What you wrote, the versions above and your Discord name', 'activity_20261225.md']);
   await expect(send).toBeDisabled();
   expect(await calls(page, 'send_ready_report')).toEqual([]);

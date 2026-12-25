@@ -95,6 +95,10 @@ pub fn cant_remove_waiting(path: impl Display, err: impl Display) -> String {
     format!("Couldn't remove the report {path}: {err}")
 }
 
+/// A waiting report can't be deleted while one is being sent.
+pub const WAITING_ARE_BEING_SENT: &str =
+    "Studio is sending a waiting report right now. Try again in a moment";
+
 /// A name that is not a report's ID.
 pub fn not_a_report_id(text: &str) -> String {
     format!("\"{text}\" is not a report ID")

@@ -129,11 +129,11 @@ pub fn waiting_reports() -> Vec<WaitingReport> {
     outbox().waiting()
 }
 
-/// Removes the waiting report `id`, so it is never sent. One that is being
-/// sent right now can't be called back; the page has its button off then.
+/// Removes the waiting report `id`, so it is never sent. While one is being
+/// sent, by this window or another, this is refused.
 #[tauri::command(async)]
 pub fn delete_waiting_report(id: ReportId) -> Result<(), String> {
-    outbox().remove(&id).map_err(logged)?;
+    outbox().delete(&id).map_err(logged)?;
     native::log_markdown(&msg::waiting_deleted(id.short()));
     Ok(())
 }

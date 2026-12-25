@@ -49,6 +49,8 @@ pub enum OutboxError {
         path: PathBuf,
         source: std::io::Error,
     },
+    /// A report is being sent, which may be this one.
+    Sending,
 }
 
 impl std::fmt::Display for OutboxError {
@@ -56,6 +58,7 @@ impl std::fmt::Display for OutboxError {
         f.write_str(&match self {
             Self::Write { path, source } => msg::cant_keep_report(path.display(), source),
             Self::Read { path, source } => msg::cant_read_waiting(path.display(), source),
+            Self::Sending => msg::WAITING_ARE_BEING_SENT.to_string(),
             Self::Remove { path, source } => msg::cant_remove_waiting(path.display(), source),
         })
     }
@@ -67,6 +70,7 @@ impl std::error::Error for OutboxError {
             Self::Write { source, .. }
             | Self::Read { source, .. }
             | Self::Remove { source, .. } => Some(source),
+            Self::Sending => None,
         }
     }
 }
@@ -131,6 +135,30 @@ impl Outbox {
     /// one that is open, and keeps the turn until the result is dropped. The
     /// system gives it back if Studio ends first.
     pub fn take_turn(&self) -> Result<std::fs::File, OutboxError> {
+        let file = self.open_turn_file()?;
+        file.lock().map_err(|source| self.turn_error(source))?;
+        Ok(file)
+    }
+
+    /// Removes the report `id` because the user doesn't want it sent, unless
+    /// a report is being sent: it may be this one, on its way already.
+    pub fn delete(&self, id: &ReportId) -> Result<(), OutboxError> {
+        let turn = self.open_turn_file()?;
+        match turn.try_lock() {
+            Ok(()) => self.remove(id),
+            Err(std::fs::TryLockError::WouldBlock) => Err(OutboxError::Sending),
+            Err(std::fs::TryLockError::Error(source)) => Err(self.turn_error(source)),
+        }
+    }
+
+    fn turn_error(&self, source: std::io::Error) -> OutboxError {
+        OutboxError::Write {
+            path: self.dir.join(TURN_FILE_NAME),
+            source,
+        }
+    }
+
+    fn open_turn_file(&self) -> Result<std::fs::File, OutboxError> {
         let path = self.dir.join(TURN_FILE_NAME);
         std::fs::create_dir_all(&self.dir)
             .and_then(|()| {
@@ -140,8 +168,7 @@ impl Outbox {
                     .truncate(false)
                     .open(&path)
             })
-            .and_then(|file| file.lock().map(|()| file))
-            .map_err(|source| OutboxError::Write { path, source })
+            .map_err(|source| self.turn_error(source))
     }
 
     /// Takes the report `id` out. One that is already gone is fine.
@@ -352,6 +379,20 @@ pub(super) mod tests {
         assert!(old.iter().all(|path| !path.exists()));
         assert!(new.exists());
         assert!(dir.path().join(TURN_FILE_NAME).exists());
+    }
+
+    #[test]
+    fn a_report_is_not_deleted_while_one_is_being_sent() {
+        let dir = Scratch::new("outbox_delete");
+        let outbox = Outbox::at(dir.path().to_path_buf());
+        let id = ReportId::random();
+        outbox.keep(&id, &envelope("a", 1)).unwrap();
+        let turn = outbox.take_turn().unwrap();
+        assert!(matches!(outbox.delete(&id), Err(OutboxError::Sending)));
+        assert_eq!(titles(&outbox.waiting()), ["a"]);
+        drop(turn);
+        outbox.delete(&id).unwrap();
+        assert!(outbox.waiting().is_empty());
     }
 
     #[test]
