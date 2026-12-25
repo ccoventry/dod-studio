@@ -250,6 +250,10 @@ impl ViewdemoWorld {
         let held = entities.len();
         let number = self.packets.len() as u32;
         let replaced = std::mem::replace(&mut self.table[low_byte(sequence)], number);
+        let replaced = match &self.history {
+            Some(history) => history.own[low_byte(sequence)],
+            None => replaced,
+        };
         // No name leads to it any more: a long demo's packets don't pile up.
         if !self.table.contains(&replaced) {
             self.packets[replaced as usize] = Vec::new();
@@ -280,8 +284,9 @@ pub(crate) fn packets(demo: &Demo) -> impl Iterator<Item = (u32, &[NetMessage])>
 /// Where `viewdemo` stops in a POV demo without `goldsrc-hooks`' fix, on its
 /// clock (the last `SvcTime`, seconds): the first update that comes up short of
 /// the entities it declares, once one has named a packet the server no longer
-/// had. That one needn't be the short one: a stall of 256 packets or more wraps
-/// the one-byte names, and an update in it can look recent.
+/// had, or no packet with entities came for as long as that. The one that names
+/// it needn't be the short one: a stall of 256 packets or more wraps the
+/// one-byte names, and an update in it can look recent.
 /// `None` when none does, which is nearly every demo, and for an HLTV demo,
 /// whose names are always right.
 pub fn stall_stop_secs(demo: &Demo) -> Option<f32> {
@@ -291,6 +296,7 @@ pub fn stall_stop_secs(demo: &Demo) -> Option<f32> {
     let mut world = ViewdemoWorld::stock();
     let mut clock = 0.0;
     let mut has_stalled = false;
+    let mut last_stored = None;
     for (sequence, messages) in packets(demo) {
         for message in messages {
             let NetMessage::EngineMessage(message) = message else {
@@ -300,12 +306,18 @@ pub fn stall_stop_secs(demo: &Demo) -> Option<f32> {
                 EngineMessage::SvcTime(time) => clock = time.time,
                 EngineMessage::SvcDeltaPacketEntities(update) => {
                     let back = packets_back(sequence, update.delta_sequence.to_u8());
-                    has_stalled |= back >= SERVER_FRAMES;
+                    has_stalled |= back >= SERVER_FRAMES
+                        || last_stored.is_some_and(|last| {
+                            sequence > last && sequence - last >= SERVER_FRAMES
+                        });
                 }
                 _ => {}
             }
-            let built = world.build(sequence, message);
-            if has_stalled && built.is_some_and(|b| b.held < b.declared) {
+            let Some(built) = world.build(sequence, message) else {
+                continue;
+            };
+            last_stored = Some(sequence);
+            if has_stalled && built.held < built.declared {
                 return Some(clock);
             }
         }

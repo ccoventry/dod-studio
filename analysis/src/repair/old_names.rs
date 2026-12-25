@@ -20,10 +20,12 @@
 //! Where nothing recorded is near enough (the connection dropped completely
 //! for 62 packets or more), an update keeps its name and only its count is
 //! set: `playdemo` throws it away as it did before, and `viewdemo` plays on.
-//! In a damaged demo too such an update still gets the repair refused, since no
-//! result with holes put right may hold one that is thrown away.
+//! Two such cases are refused instead: a demo with holes as well, whose result
+//! may hold no update that is thrown away, and a drop that late in a stall that
+//! the name looks recent again (256 packets), where `playdemo` throws nothing
+//! away and holds other entities than `viewdemo` does.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use dem::bit::BitSliceCast;
 use dem::nbit_num;
@@ -39,24 +41,34 @@ const THROWN_AWAY_FROM: u32 = SERVER_FRAMES - 1;
 type Place = (usize, usize, usize);
 
 /// Puts right every update of `demo` that names a packet the server no longer
-/// had, or one `playdemo` throws away: gives it, and the client data beside it,
-/// the name of the packet nearest to the one it was built on, and sets the
-/// counts of the updates from there on to what they hold. Returns how many
-/// updates it changed. An HLTV demo's names are always right.
+/// had, or one `playdemo` throws away: renames them ([`rename_old_updates`])
+/// and sets the counts of the updates from there on to what they hold. Returns
+/// how many updates the stall left like that, a renamed one or not.
 pub(crate) fn restate_old_names(demo: &mut Demo) -> usize {
-    if crate::is_hltv_demo(demo) {
-        return 0;
+    let found = find_old_names(demo);
+    rename(demo, &found.renames);
+    if let Some(first) = found.first {
+        restate_counts(demo, first);
     }
-    let OldNames { first, renames } = find_old_names(demo);
-    let Some(first) = first else {
-        return 0;
-    };
-    let mut changed = BTreeSet::new();
-    for (place, name) in renames {
+    found.old_updates
+}
+
+/// Gives every such update that a nearer packet can stand in for, and the
+/// client data beside it, that packet's name, and returns how many. An HLTV
+/// demo's names are always right.
+pub(crate) fn rename_old_updates(demo: &mut Demo) -> usize {
+    let renames = find_old_names(demo).renames;
+    rename(demo, &renames)
+}
+
+/// Writes `renames` into `demo`, and returns how many are of updates.
+fn rename(demo: &mut Demo, renames: &[(Place, u8)]) -> usize {
+    let mut updates = 0;
+    for &(place, name) in renames {
         edit_message(demo, place, |message| match message {
             EngineMessage::SvcDeltaPacketEntities(update) => {
                 update.delta_sequence = nbit_num!(name, 8);
-                changed.insert(place);
+                updates += 1;
             }
             EngineMessage::SvcClientData(data) => {
                 data.delta_update_mask = Some(nbit_num!(name, 8));
@@ -64,15 +76,17 @@ pub(crate) fn restate_old_names(demo: &mut Demo) -> usize {
             _ => {}
         });
     }
-    changed.extend(restate_counts(demo, first));
-    changed.len()
+    updates
 }
 
 /// What [`find_old_names`] found.
 #[derive(Default)]
 struct OldNames {
-    /// The first update with an old name.
+    /// The first update with an old name, or after a drop as long as makes one:
+    /// the name of the first update after 255 lost packets looks recent.
     first: Option<Place>,
+    /// How many updates are like that.
+    old_updates: usize,
     /// Every message to rename, with the low byte of the packet to name
     /// instead, in the demo's order.
     renames: Vec<(Place, u8)>,
@@ -101,6 +115,9 @@ fn packets(demo: &Demo) -> impl Iterator<Item = (usize, usize, u32, &[NetMessage
 /// old names in theirs on purpose (`snapshot.rs`).
 fn find_old_names(demo: &Demo) -> OldNames {
     let mut found = OldNames::default();
+    if crate::is_hltv_demo(demo) {
+        return found;
+    }
     // The packets a name can lead to, newest last: `viewdemo` stores only
     // those with an entity update, and `playdemo` empties one it throws away.
     let mut recorded: VecDeque<u32> = VecDeque::new();
@@ -131,9 +148,16 @@ fn find_old_names(demo: &Demo) -> OldNames {
                     let back = packets_back(sequence, name);
                     if back == 0 || back >= THROWN_AWAY_FROM {
                         held = Some(name);
-                        found.first.get_or_insert(place);
                     } else if held != Some(name) {
                         held = None;
+                    }
+                    // A hole looks the same, so a drop alone renames nothing.
+                    let is_after_a_drop = recorded
+                        .back()
+                        .is_some_and(|last| sequence - last >= THROWN_AWAY_FROM);
+                    if held.is_some() || is_after_a_drop {
+                        found.first.get_or_insert(place);
+                        found.old_updates += 1;
                     }
                     let is_old = held.is_some() && !leads_to_its_own(&recorded, sequence, back);
                     let nearest = is_old
@@ -152,10 +176,8 @@ fn find_old_names(demo: &Demo) -> OldNames {
             }
         }
         if let Some(update) = update {
-            // `playdemo` throws no client data away: 63 back is the server's
-            // own name for it.
+            // `playdemo` throws no client data away, so it may stay 63 back.
             if let Some((place, back)) = client_data
-                && !(back == THROWN_AWAY_FROM || leads_to_its_own(&recorded, sequence, back))
                 && let Some(name) = nearest_name(&recorded, sequence, back, SERVER_FRAMES)
             {
                 found.renames.push((place, name));
@@ -183,11 +205,7 @@ fn leads_to_its_own(recorded: &VecDeque<u32>, sequence: u32, back: u32) -> bool 
 /// one of `recorded` in the name's slot of the server's ring or before it, or,
 /// when that is too far back, the oldest one that isn't.
 fn nearest_name(recorded: &VecDeque<u32>, sequence: u32, back: u32, limit: u32) -> Option<u8> {
-    // A packet that names itself: 256 back.
-    let at_least = match back {
-        0 => 1,
-        back => slot_packets_back(back),
-    };
+    let at_least = slot_packets_back(back);
     let behind = |packet: &u32| sequence.wrapping_sub(*packet);
     let usable = || recorded.iter().filter(|p| (1..limit).contains(&behind(p)));
     let nearest = usable()
@@ -197,11 +215,10 @@ fn nearest_name(recorded: &VecDeque<u32>, sequence: u32, back: u32, limit: u32) 
     Some((nearest & 0xff) as u8)
 }
 
-/// Sets the declared count of every update from `first` on to what it holds, and
-/// returns where it changed one.
+/// Sets the declared count of every update from `first` on to what it holds.
 /// Not only of the renamed ones: a stall of 256 packets or more wraps the
 /// one-byte names, and an update in it can look recent and still come up short.
-fn restate_counts(demo: &mut Demo, first: Place) -> Vec<Place> {
+fn restate_counts(demo: &mut Demo, first: Place) {
     let mut world = ViewdemoWorld::stock();
     let mut wrong = Vec::new();
     for (entry, frame, sequence, messages) in packets(demo) {
@@ -220,14 +237,13 @@ fn restate_counts(demo: &mut Demo, first: Place) -> Vec<Place> {
             }
         }
     }
-    for &(place, held) in &wrong {
+    for (place, held) in wrong {
         edit_message(demo, place, |message| {
             if let EngineMessage::SvcDeltaPacketEntities(update) = message {
                 update.entity_count = nbit_num!(held, 16);
             }
         });
     }
-    wrong.into_iter().map(|(place, _)| place).collect()
 }
 
 /// Edits the engine message at `place`.

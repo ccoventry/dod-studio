@@ -8,7 +8,8 @@ use crate::entity_replay::tests::{changes, delta, full};
 use dem::bit::BitSliceCast;
 use dem::nbit_num;
 use dem::types::{
-    Delta, EngineMessage, FrameData, MessageData, NetMessage, SvcClientData, SvcHltv, SvcTime,
+    Delta, EngineMessage, Frame, FrameData, MessageData, NetMessage, SvcClientData,
+    SvcDeltaPacketEntities, SvcHltv, SvcTime,
 };
 use std::collections::BTreeSet;
 
@@ -220,6 +221,23 @@ fn stall(last: u32, lost: &[u32], world: impl Fn(u32) -> BTreeSet<u16>) -> Demo 
     demo
 }
 
+/// The entity update in `frame`, if it holds one.
+fn update_of(frame: &mut Frame) -> Option<&mut SvcDeltaPacketEntities> {
+    let FrameData::NetworkMessage(packet) = &mut frame.frame_data else {
+        return None;
+    };
+    let MessageData::Parsed(messages) = packet.1.messages_mut() else {
+        return None;
+    };
+    messages.iter_mut().find_map(|message| match message {
+        NetMessage::EngineMessage(message) => match &mut **message {
+            EngineMessage::SvcDeltaPacketEntities(update) => Some(update),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
 /// 47 entities, and 7 more from the 10th packet of the stall on: greetz1's
 /// numbers.
 fn greetz1(packet: u32) -> BTreeSet<u16> {
@@ -329,6 +347,74 @@ fn a_stall_that_lost_every_packet_keeps_the_names_nothing_can_replace() {
     assert_eq!(names(&demo), old_names);
 }
 
+/// After 255 lost packets a name looks recent again: nothing but the drop says
+/// that the update after it is short.
+#[test]
+fn a_drop_that_wraps_the_names_is_found_and_no_longer_stops_viewdemo() {
+    let lost: Vec<u32> = (HELD + 1..=HELD + 300).collect();
+    for last in [HELD + 310, HELD + 340] {
+        let mut demo = stall(last, &lost, greetz1);
+        let before = StallCheck::of(&demo);
+        assert_eq!(before.stop_secs, Some((HELD + 301) as f32));
+        assert!(restate_old_names(&mut demo) > 0);
+        assert_eq!(StallCheck::of(&demo).refusals(&before), [], "up to {last}");
+        let mut world = crate::server_frames::ViewdemoWorld::stock();
+        for (sequence, messages) in crate::server_frames::packets(&demo) {
+            for message in messages {
+                if let NetMessage::EngineMessage(message) = message
+                    && let Some(built) = world.build(sequence, message)
+                {
+                    assert!(built.held >= built.declared, "{sequence}: {built:?}");
+                }
+            }
+        }
+    }
+}
+
+/// The held name looks recent when the drop ends, so `playdemo` builds on
+/// another packet than `viewdemo`, and no count fits both.
+#[test]
+fn a_drop_late_in_a_long_stall_is_refused() {
+    let lost: Vec<u32> = (HELD + 201..=HELD + 270).collect();
+    let mut demo = stall(HELD + 300, &lost, greetz1);
+    let before = StallCheck::of(&demo);
+    restate_old_names(&mut demo);
+    let refusals = StallCheck::of(&demo).refusals(&before);
+    assert!(
+        matches!(refusals[..], [Refusal::CountsDisagree { .. }]),
+        "{refusals:?}"
+    );
+}
+
+/// A hole looks like a drop: it is no stall, and no update of it is renamed.
+#[test]
+fn a_hole_alone_is_not_reported_as_a_stall() {
+    let mut bytes = crate::tests_fixture::fixture();
+    let at = bytes.len() / 2;
+    bytes[at..at + 300_000].fill(0xEE);
+    let outcome = repair(&bytes).expect("repairs");
+    let RepairOutcome::Repaired { report, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert_eq!((report.holes.len(), report.stall_updates), (1, 0));
+}
+
+/// An update that holds more than it declares is the dangerous kind.
+#[test]
+fn a_wrong_count_is_told_apart_by_its_direction() {
+    for (off_by, holds_more) in [(-1, true), (1, false)] {
+        let mut demo = stall(HELD + 5, &[], greetz1);
+        let frames = &mut demo.directory.entries[1].frames;
+        let update = frames.iter_mut().rev().find_map(update_of);
+        let update = update.expect("an update");
+        let count = update.entity_count.to_u32() as i32 + off_by;
+        update.entity_count = nbit_num!(count, 16);
+        let walk = entity_count::check_entity_counts(&demo);
+        let found: Vec<bool> = walk.disagreeing.into_values().collect();
+        assert_eq!(found, [holds_more], "{off_by}");
+    }
+}
+
 /// A new map starts its numbers over, and no name there leads to a packet of
 /// the map before, near as its number is.
 #[test]
@@ -352,23 +438,8 @@ fn names_after_numbers_start_over_lead_to_no_packet_of_the_map_before() {
 fn client_data_keeps_its_name_beside_an_update_that_keeps_its_own() {
     let mut demo = stall(HELD + 84, &[HELD + 64], greetz1);
     let frames = &mut demo.directory.entries[1].frames;
-    let last = frames
-        .iter_mut()
-        .rev()
-        .find_map(|f| match &mut f.frame_data {
-            FrameData::NetworkMessage(packet) => match packet.1.messages_mut() {
-                MessageData::Parsed(messages) if !messages.is_empty() => Some(messages),
-                _ => None,
-            },
-            _ => None,
-        });
-    for message in last.expect("an update") {
-        if let NetMessage::EngineMessage(message) = message
-            && let EngineMessage::SvcDeltaPacketEntities(update) = &mut **message
-        {
-            update.delta_sequence = nbit_num!((HELD + 83) & 0xff, 8);
-        }
-    }
+    let last = frames.iter_mut().rev().find_map(update_of);
+    last.expect("an update").delta_sequence = nbit_num!((HELD + 83) & 0xff, 8);
     let old = names(&demo).split_off(names(&demo).len() - 2);
     assert!(restate_old_names(&mut demo) > 0);
     let new = names(&demo).split_off(names(&demo).len() - 2);

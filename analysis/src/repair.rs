@@ -175,8 +175,8 @@ pub struct RepairReport {
     /// Frames whose view (origin, angles, health) the damage reached, ramp
     /// frames copying one included, given a clean frame's view.
     pub views_restated: usize,
-    /// Updates of a connection stall that named a packet the server no longer
-    /// had, or one `playdemo` throws away, given a nearer one (#2297).
+    /// Updates of a connection stall put right (#2297): each named a packet the
+    /// server no longer had, or one `playdemo` throws away.
     pub stall_updates: usize,
     /// Bytes of the original's frames kept, and the original's frames.
     pub bytes_kept: u64,
@@ -340,7 +340,8 @@ pub fn repair_demo(bytes: &[u8], hooks: RepairHooks) -> Result<RepairOutcome, Re
     let mut demo = parse(&bridged.bytes, &mut |f| report_step(RepairStep::Reading, f))?;
     cancelled()?;
     report_step(RepairStep::RebuildingJoins, 0.0);
-    report.stall_updates = old_names::restate_old_names(&mut demo);
+    // The counts come last, with every other update's.
+    report.stall_updates = old_names::rename_old_updates(&mut demo);
     let joins = joins::find_joins(&demo);
     let states = join_state::states_at_joins(&demo, &joins);
     report.joins = snapshot::inject(&mut demo, &joins, &states);
