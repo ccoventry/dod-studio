@@ -27,7 +27,7 @@ import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { isRangeModified, streakUid } from './take_index.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { clockRound } from './time_format.js';
-import { fileNameOf } from './path_display.js';
+import { fileNameOf, samePath } from './path_display.js';
 import { STRINGS } from './strings.js';
 
 /** Seconds a kill's gap from the first kill may differ by between scans. */
@@ -125,6 +125,19 @@ function rangeTarget(original, place) {
     end_index: Math.max(...best.ks),
     narrowed: byStreak.size > 1,
   };
+}
+
+/**
+ * Of a split's `written` pieces, the scanned demo among `added` that is the
+ * piece written for map 0, or undefined when no map-0 piece was written (a
+ * first map under a minute) or the scan didn't add it. The original stood
+ * for its first map only, so that piece is the same part and takes the
+ * original's place in its demo group (#2263); Split and Repair & Split both
+ * use this rule.
+ */
+export function firstMapPieceAdded(written, added) {
+  const first = written.find((w) => w.index === 0);
+  return first && added.find((d) => samePath(d.path, first.path));
 }
 
 /**

@@ -9,8 +9,8 @@ vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn(), repairDemo: async
 vi.mock('./repair_split.js', () => ({ repairThenSplit: vi.fn() }));
 vi.mock('./repair_status.js', () => ({ noteRepairResult: vi.fn() }));
 vi.mock('./repair_carry.js', () => ({ repairCarryReport: () => ({ log: [], toast: null }) }));
-vi.mock('./split_carry.js', () => ({
-  matchSplitHighlights: () => ({ carried: [] }), applyCarriedWork: () => [], carryReport: () => ({ log: [], toast: null }),
+vi.mock('./split_carry.js', async (orig) => ({
+  ...(await orig()), matchSplitHighlights: () => ({ carried: [] }), applyCarriedWork: () => [], carryReport: () => ({ log: [], toast: null }),
 }));
 vi.mock('./take_index.js', () => ({ renameUidsInTakeIndex: vi.fn() }));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
