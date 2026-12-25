@@ -91,6 +91,7 @@ entry .analysis.state.kill_positions[].victim
 entry .analysis.state.kill_positions[].victim_origin
 entry .analysis.state.kill_positions[].victim_origin[]
 entry .analysis.state.kill_positions[].victim_team
+entry .analysis.state.kill_positions[].wallshot
 entry .analysis.state.kill_positions[].weapon
 entry .analysis.state.last_time_left
 entry .analysis.state.map_changed

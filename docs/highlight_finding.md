@@ -16,7 +16,8 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
   death, at a round reset and at a change of slot; a grenade or rocket kill just after a respawn joins
   the life it was thrown in (#1091, #1591; rockets sharing the grenade bounds is the open #1620).
 - **Highlights:** `analysis/src/highlights.rs` makes one highlight per life with kills, with a
-  headshot mark (#1128) and flag tags (#1132). A POV demo lists its recorder's, an HLTV demo
+  headshot mark (#1128) and flag tags (#1132). Each kill also says whether the
+  bullet went through a wall first ("Wallshots", below). A POV demo lists its recorder's, an HLTV demo
   everyone's (#247's D18). `native::patch::scanner::capture_streaks` turns them into the Highlights
   page's rows.
 - **Picking:** the owner reviews the rows and marks each Keep, Maybe or Skip. Nothing ranks or tags
@@ -49,6 +50,97 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
   with a mean gap at or under the median for that count, are kept more often (3 kills: 25% fast, 11%
   slow; 6 or more: 90% and 55%). 100 Keeps (39%) are 1-2 kill lives; the owner's notes on them name
   a lucky first bullet, a headshot, a prefire, a wall shot, a flick, a noscope or a knife.
+
+## Wallshots (#621)
+
+`KillPosition::wallshot` (`analysis/src/wallshot.rs`): the killing bullet went through a wall or
+another solid object before it reached the victim. Nothing on the Highlights page shows it yet.
+
+**What a demo holds.** The server sends a `TE_GUNSHOTDECAL` for each surface a bullet reaches after the
+first one it hit, with that surface's entity (0 is the world), in the packet of the shot. A kill in the
+open can mark the victim, where the bullet left them, and what is behind them. A kill through a wall
+marks the wall's far side and the victim.
+
+**The rule.** In one packet: a hole on the victim within 48 units of where they stand, and a hole on
+something that is not a player between the killer and that hole, at most 24 units off the line. The
+`DeathMsg` is reliable and the holes are not, so it can come some packets after its shot. The newest
+packet with a hole on the victim decides, up to 75 ms before the kill's: 45 ms in an HLTV demo and for the
+MG42 and MG34.
+
+**Measured 2026-12-24** without the game, on three sets of POV demos (28, 33 and 36, a few of them in two
+sets) and 28 HLTV demos:
+
+| Checked against, kills with both players placed | Found |
+|---|---|
+| Kills with a movie note that says they went through something (WSOD25) | 30 of 33 |
+| The same from another set of notes (some of the kills are in both) | 29 of 31 |
+| Real wallshots among 26 HLTV kills looked at in game (#449) | 6 of 7 |
+| Kills judged not to be one among those 26 (the 0.15 s rule had flagged all) | 6 of 10 marked, wrongly |
+| The same 733 kills in the players' own demos and in the match's HLTV demo (one-packet look-back) | 730 judged alike |
+
+It marks 865 of 7,648 gun kills with both players placed in the HLTV demos and 354 of 3,688 in the 36 POV
+demos.
+
+- **The six wrong hits.** The map is solid on the bullet's line in all six: a door frame, a corridor wall,
+  a corner, two windows and a see-through railing. The bullet did go through something, but a viewer sees
+  at least part of the victim.
+- **The look-back.** With one packet and 45 ms the rule missed four noted kills whose holes came 29, 30, 38
+  and 66 ms before the kill. The longer one finds them. In the three POV sets it adds 87 marks, 36 of them at
+  46 to 75 ms, all with rifles, the BAR, the StG 44 or a pistol. None is an MG42's or MG34's, so their
+  shorter limit is untested.
+- **The five noted kills it still misses** have no hole that would show a wall before the kill, or the note may
+  mean another kill.
+
+A newer packet with only a hole on the victim ends the search, so another player's bullet there can hide a
+wallshot.
+
+**What it can't say.** `false` is not "in the open": a kill whose killer or victim the demo never placed,
+a later `DeathMsg`, and holes a recording lost read as `false` too. `true` is not "through a wall": most
+of these bullets clip an edge, and the holes on a window and on a wall often both belong to entity 0, the
+world.
+
+**With the map (a side script, not in the app).** The map's `.bsp` says what the solid at the hole is and how
+far to the side it ends. The script calls a kill a wall when that is 16 units or more (6 for a door), a
+corner when it is less, and leaves out a victim in plain view and a hole on glass or a railing. Of the 865
+HLTV kills, 102 are a wall, 547 a corner, 101 in plain view, 39 see-through, and for 76 the map has nothing
+at the hole.
+
+Twice, kills from the HLTV demos were judged from in-game pictures before the script's answer was opened.
+The first 32 set the 16 units and showed three faults, since fixed: a crouched killer's eyes were 10 units
+too low (they are 18 above the origin, see `goldsrc_spectator_camera.md`), the way to an edge read wrong when
+the bullet met the wall at an angle, and a hole on the front of a solid, left by another bullet, counted as
+one through it. The fixed script then ran on 29 others (2026-12-25), 4 of them noted kills it had met in
+a POV demo:
+
+| The fixed script said | Pictures: wall | Pictures: corner or door frame |
+|---|---|---|
+| Wall (17) | 16 | 1 |
+| Corner (12) | 2 | 10 |
+
+Without those 4, all judged a wall, it is 12 of 13 and 10 of 12. 5 of the 29 verdicts were close calls. What
+this leaves open:
+
+- **Only walls and corners were drawn**, 4 units or more from an edge, so these 29 don't test the
+  see-through and plain-view answers. None lies 9 to 11, 16 to 19 or 33 to 47 units in, and they were drawn by
+  distance, so 16 of 17 is not a rate for all 102. On the first 32, where the faults were found, 6 of its 7
+  walls are now right and no kill judged see-through or open is one.
+- **The wall that looked like a corner** is a wall on the map: the corner in the picture is about 8 units away,
+  but from there the same block goes on 7 units deeper, to 49 units. The table keeps the blind verdict. The sure
+  corner among the first 32 that the script calls a wall is one too: the opening starts 20 units above the hole.
+- **12 to 15 units is a toss-up**: of the 7 kills there in both sets, 3 were judged a wall and 4 a corner. The
+  judge drew the line at about 12, and 2 of the 3 are one player's shots through the same board. Only 11 of
+  the 865 fall there.
+- **Known kills.** The noted kills through a door are all 8 units or more from its edge and the noted corners
+  all 4 or less. 6 of the 36 other noted ones end 2 to 11 units from an edge, so they read as corners. Of the
+  26 kills of #449, none of the 6 real ones the rule marks is a wall by the script, and one judged not to be
+  is, 64 units from the edge. That bullet hit the sill about 1 unit below an open window, whose wooden
+  shutters had been shot out: the map still has them, so the script counted them as wall.
+- **Shot-out things.** The script now leaves out what broke at least 0.25 s before the kill. In the benchmark
+  demo a breakable leaves the snapshot in the packet that carries the server's break message
+  (`TE_BREAKMODEL`, with its place and size). A player's demo also lacks what is out of view, so there only
+  that message counts, and a break out of the player's range is missed. An HLTV demo should be sent
+  everything, so there a missing breakable counts as gone. This has not run on real maps yet, and the
+  numbers above are from before it.
 
 ## Alternatives checked
 

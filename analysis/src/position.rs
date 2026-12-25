@@ -144,6 +144,11 @@ pub struct KillPosition {
     /// it existed.
     #[serde(default)]
     pub shot: Option<crate::recorder_shot::RecorderShot>,
+    /// The killing bullet went through a wall or another solid object first
+    /// (#621). `false` when it did not or the demo cannot show it, and in an
+    /// entry cached before it existed.
+    #[serde(default)]
+    pub wallshot: bool,
 }
 
 /// The kill of `victim` at `time`, or `None` when the demo has no such kill.
@@ -285,6 +290,7 @@ pub fn use_position_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
                 headshot: Default::default(),
                 capture_area: Default::default(),
                 shot: None,
+                wallshot: false,
             };
             state.kill_positions.push(kill);
         }

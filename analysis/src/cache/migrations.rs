@@ -100,10 +100,11 @@ pub const MIGRATIONS: &[Migration] = &[
         upgrade: v19_to_v20,
     },
     // No step to 21 (#448): how far each player walked comes from the demo's
-    // entity snapshots, which no entry keeps. Nor to 22 (#621): the rounds and
-    // the zoom around a kill aren't kept either. The steps above stay for the
-    // day a later step chains from 22; until then a shipped build upgrades
-    // nothing.
+    // entity snapshots, which no entry keeps. Nor to 22 or 23 (#621): the
+    // rounds and the zoom around a kill, and the bullet holes and the brush
+    // entities a wallshot is told from, aren't kept either. The steps above
+    // stay for the day a later step chains from 23; until then a shipped build
+    // upgrades nothing.
 ];
 
 const NO_HEADER_CHECKSUM: &str = "an HLTV demo's map build is in its server info";
@@ -627,9 +628,9 @@ mod tests {
     /// Nor v17 from anything older than v16 (#1539): a step exists only from
     /// v16, so older entries stay a miss. v18 (#1541) has a step from v17,
     /// v19 (#1555) one from v18, and v20 (#1591) one from v19. Nor v21
-    /// (#448): a v20 entry has no player movement to total up, so every
-    /// older entry is a miss. Nor v22 (#621): a v21 entry has neither the
-    /// rounds fired nor the zoom around a kill.
+    /// (#448): a v20 entry has no player movement to total up. Nor v22 or v23
+    /// (#621): no older entry has the rounds fired or the zoom around a kill,
+    /// nor the bullet holes a wallshot is told from, so each is a miss.
     #[test]
     fn the_test_default_is_the_real_table_plus_one_step_to_the_current_schema() {
         let table = test_default();

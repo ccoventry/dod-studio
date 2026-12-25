@@ -634,6 +634,9 @@ pub struct VerifiedBlock {
     /// `salvaged_obs_takes`): cut off where OBS's recording ended. Not
     /// captured, not renderable, and Last Batch and the toasts say why.
     pub obs_salvaged: bool,
+    /// OBS's recording of this clip did not start (#2271, `clip_verdicts`):
+    /// reached, not captured, whatever its folder holds; Last Batch: Missing.
+    pub obs_not_recorded: bool,
 }
 
 /// What ended a batch while a clip was recording: the Last Batch panel and
@@ -964,6 +967,7 @@ pub(crate) fn verify_capture_takes_settling(
                 skipped_by_game: None,
                 no_video: false,
                 obs_salvaged: false,
+                obs_not_recorded: false,
             }
         })
         .collect();
@@ -2109,6 +2113,9 @@ pub async fn start_capture_batch_impl(
                                 room.clip_salvaged(&folder);
                             }
                             clip_evidence.salvaged.push(folder);
+                        }
+                        EngineEvent::ObsNotRecorded(folder) => {
+                            clip_evidence.not_recorded.push(folder);
                         }
                         EngineEvent::ClipReported(clip) => clip_evidence.reports.push(clip),
                         // Once per skipped demo (#2025): no throttle. The

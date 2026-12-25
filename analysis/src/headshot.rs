@@ -263,6 +263,7 @@ mod tests {
             headshot: Headshot::Unknown,
             capture_area: Default::default(),
             shot: None,
+            wallshot: false,
         }
     }
 

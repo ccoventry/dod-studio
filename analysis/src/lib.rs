@@ -53,6 +53,7 @@ mod time;
 mod travel;
 #[cfg(not(target_arch = "wasm32"))]
 mod utf16;
+mod wallshot;
 mod weapon_names;
 mod wire_index;
 
@@ -77,6 +78,7 @@ use crate::{
     scoreboard::{TeamScores, use_scoreboard_updates, use_team_score_updates},
     segment::{use_segment_boundary, use_signon_maps},
     time::{GameTime, use_timing_updates},
+    wallshot::use_wallshot_updates,
 };
 use dem::types::{
     Demo, EngineMessage, Frame, FrameData, MessageData, MessageDataParseMode, NetMessage,
@@ -210,6 +212,9 @@ pub struct AnalyzerState {
     /// Working state for `KillPosition::shot`; never serialized.
     #[serde(skip)]
     shots: recorder_shot::ShotTracker,
+    /// Working state for `KillPosition::wallshot`; never serialized.
+    #[serde(skip)]
+    wallshots: wallshot::WallshotTracker,
     /// Flag layout, ownership, captures and capture attempts (#192).
     #[serde(default)]
     pub objectives: Objectives,
@@ -325,6 +330,8 @@ fn run_analyzers(state: &mut AnalyzerState, event: &AnalyzerEvent) {
     use_position_updates(state, event);
     // After positions: it adds to the kill they pushed.
     use_recorder_shot_updates(state, event);
+    // After positions: it judges the kill they pushed.
+    use_wallshot_updates(state, event);
     with_mortality_detection(state, event);
     use_scoreboard_updates(state, event);
     use_kill_streak_updates(state, event);
@@ -373,6 +380,7 @@ fn run_replayed_analyzers(state: &mut AnalyzerState, event: &AnalyzerEvent) {
 fn initial_state(demo: &Demo) -> AnalyzerState {
     AnalyzerState {
         pause_replays: pause_replay::find_replays(demo),
+        wallshots: wallshot::WallshotTracker::new(is_hltv_demo(demo)),
         ..Default::default()
     }
 }
@@ -503,7 +511,13 @@ impl Analysis {
         // frames stop all the same.
         let cut_off = repair::lost_directory(value);
         info.damage = match damage {
-            Some(d) if cut_off && demo_info::ends_at_the_file_end(&d.reason) => {
+            // Fewer zeros than an empty frame has, after a recording that
+            // never finished, are not taken off before the parse (#2059).
+            Some(d)
+                if cut_off
+                    && (demo_info::ends_at_the_file_end(&d.reason)
+                        || repair::only_zeros_from(value, d.byte_offset)) =>
+            {
                 Some(DemoDamage::new(&demo, d).of_a_cut_off_file())
             }
             Some(d) => Some(DemoDamage::new(&demo, d)),

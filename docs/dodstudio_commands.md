@@ -421,13 +421,20 @@ wrote (`native::patch::runtime_batch`): `dodstudio-batch 1`, then per demo a
 `seek <seconds> <to>` and `next <seconds>` lines on the demo player's clock,
 and `end` commands after the last demo, all tab-separated. A
 `back <seconds> <to>` line ends a pass through the demo and goes back to `to`
-(the rewind above) for the next pass, such as a clip's variant (#1085). Each demo is loaded
-with `viewdemo`; once it has loaded, the init commands run, then each timed
-line runs once on the first frame at or past its time, and where the patched
-demo fast-forwarded the batch seeks (the stepped seek, #601). Nothing runs
-while a seek is on its way. A demo that doesn't load in three minutes, stops,
-or ends early is skipped with a `BATCH_PROBLEM` line on the events pipe,
-which Studio writes to the activity log and shows under the Capture page's
+(the rewind above) for the next pass, such as a clip's variant (#1085). A
+`//check <size>:<modified>` line after a `demo` line is that file's size and
+modified time (nanoseconds since 1970) as Studio last saw it: a demo that no
+longer matches on its turn is skipped as below, not played (#1978). The time
+matches within 2 seconds, or a whole number of quarter hours off, as a clock
+change moves it on a FAT32 drive. The line is a comment to a hook DLL older
+than it, which plays every demo unchecked. Each demo is loaded with
+`viewdemo`; once it has loaded, the init commands run, then each timed line
+runs once on the first frame at or past its time, and where the patched demo
+fast-forwarded the batch seeks (the stepped seek, #601). Nothing runs while a
+seek is on its way. A demo that doesn't load in three minutes, stops, ends
+early, or is another file than Studio checked is skipped with a
+`BATCH_PROBLEM` line on the events pipe, which Studio writes to the activity
+log and shows under the Capture page's
 status line and on each of the demo's clips in Last Batch (#2025; while
 Studio is watching the batch: one that ran on without Studio shows them as
 Missing, and the reason is in the game's console log and the hook's log); one
@@ -478,7 +485,12 @@ pauses for an answer: from the answer keys on the game screen
 (`ds_ui_review_keys`, #660; they answer while it plays too, #1141), or, with
 those off, on the window's Review tab, which it opens. When the queue's header asks for it
 (`gap=` and `speed=`, #665), a stretch between two kills further apart than
-`gap` seconds plays at `speed`. `start "<queue file>"` begins (Studio
+`gap` seconds plays at `speed`. The header's `check=<size>:<modified>:<path>`,
+one per demo, is that file as Studio last saw it: a demo to load that no longer
+matches, as in `ds_capture_batch`, isn't played, the Review tab says why, and
+`next` goes to the next demo's first highlight, `back` to the last one before
+this demo (#1978).
+`start "<queue file>"` begins (Studio
 sends it over the game's pipe); `yes`, `maybe` (#661: look again later) and
 `no` answer with the Review tab's kill range and note and move on; `replay`, `next` (skip without answering),
 `back` and `stop` move around; `next demo` and `back demo` go to the first
