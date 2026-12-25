@@ -51,6 +51,7 @@ fn demo_at(path: &Path, content: &[u8]) -> KnownDemo {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, content).unwrap();
     KnownDemo {
+        cut_off: false,
         path: path.to_string_lossy().into_owned(),
         file_key: demo_key_text(path).unwrap(),
     }
@@ -61,6 +62,7 @@ fn gone_from(scratch: &Scratch, path: &Path, content: &[u8]) -> KnownDemo {
     let probe = demo_at(&scratch.path().join("probe").join("probe.dem"), content);
     std::fs::remove_file(&probe.path).unwrap();
     KnownDemo {
+        cut_off: false,
         path: path.to_string_lossy().into_owned(),
         ..probe
     }
@@ -92,10 +94,12 @@ fn a_moved_demo_is_found_by_its_key_in_a_subfolder() {
 
     let demos = vec![
         KnownDemo {
+            cut_off: false,
             path: moved.to_string_lossy().into_owned(),
             file_key: key,
         },
         KnownDemo {
+            cut_off: false,
             path: kept.to_string_lossy().into_owned(),
             file_key: demo_key_text(&kept).unwrap(),
         },
@@ -138,6 +142,7 @@ fn a_nearby_move_is_found_even_behind_a_big_folder() {
     std::fs::rename(&moved, project.join("subfolder").join("match.dem")).unwrap();
 
     let demos = vec![KnownDemo {
+        cut_off: false,
         path: moved.to_string_lossy().into_owned(),
         file_key: key,
     }];
@@ -176,6 +181,7 @@ fn search_levels_down(name: &str, levels: usize) -> MissingDemo {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::rename(&original, dir.join("match.dem")).unwrap();
     let demos = vec![KnownDemo {
+        cut_off: false,
         path: original.to_string_lossy().into_owned(),
         file_key: key,
     }];
@@ -210,6 +216,7 @@ fn the_time_budget_stops_the_search_and_says_so() {
     std::fs::create_dir_all(scratch.path().join("sub")).unwrap();
     std::fs::rename(&original, scratch.path().join("sub").join("match.dem")).unwrap();
     let demos = vec![KnownDemo {
+        cut_off: false,
         path: original.to_string_lossy().into_owned(),
         file_key: key,
     }];
@@ -240,10 +247,12 @@ fn a_missing_demo_with_no_key_or_no_match_is_reported_without_a_candidate() {
     let gone = scratch.path().join("gone.dem");
     let demos = vec![
         KnownDemo {
+            cut_off: false,
             path: gone.to_string_lossy().into_owned(),
             file_key: String::new(),
         },
         KnownDemo {
+            cut_off: false,
             path: scratch
                 .path()
                 .join("gone2.dem")
@@ -268,6 +277,7 @@ fn nothing_missing_means_no_search_to_report() {
     let here = scratch.path().join("here.dem");
     std::fs::write(&here, b"HLDEMO here").unwrap();
     let demos = vec![KnownDemo {
+        cut_off: false,
         path: here.to_string_lossy().into_owned(),
         file_key: demo_key_text(&here).unwrap(),
     }];
@@ -486,6 +496,7 @@ fn an_online_only_file_is_not_read_and_the_answer_says_so() {
     assert!(!found[1].online_only);
     // One the user picked by hand is read.
     let picked = KnownDemo {
+        cut_off: false,
         path: new.join("b.dem").to_string_lossy().into_owned(),
         ..others[0].clone()
     };
@@ -668,6 +679,7 @@ fn a_demo_converted_from_protocol_47_is_still_the_one_that_was_scanned() {
     let row = gone_from(&scratch, &old.join("a.dem"), &p47);
     demo_at(&new.join("moved.dem"), &p48);
     let picked = KnownDemo {
+        cut_off: false,
         path: new.join("moved.dem").to_string_lossy().into_owned(),
         ..row.clone()
     };
