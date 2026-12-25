@@ -32,18 +32,17 @@ export function keepSetAside(demo, highlights) {
  * `found`, the matches by kills for work set aside, with only those within
  * the recording it was made on: a row can hold work of two demos that were at
  * its path in turn, and a highlight of one or two kills fits another demo, or
- * another moment, easily. `key` is of the file the work goes to, or of the one
- * that was split or repaired. Proof is that key on two kills or more, or a
- * kill at the same tick, give or take what a cut moves it by, or at the same
- * time, which Repair keeps where it moves the ticks, when the file's clock
- * runs (#920). The rest stays set aside.
+ * another moment of its own, easily. Proof is a kill at the same tick, give or
+ * take what a cut moves it by, or at the same time, which Repair keeps where
+ * it moves the ticks, when the file's clock runs (#920). The rest stays set
+ * aside. Work or a file (`key`) from before keys were kept goes by its kills
+ * alone.
  */
 export function withinRecording(found, key) {
   const isSameKill = (hasClock, [tick, secs], [otherTick, otherSecs]) => Math.abs(otherTick - tick) <= CUT_FRAME_TOLERANCE
     || (hasClock && secs >= FIRST_KILL_SECONDS && Math.abs(otherSecs - secs) <= KILL_TIME_TOLERANCE_SECONDS);
   const isWithin = ({ from, to, piece, exact }) => {
     if (exact || !from.source_key || !key) return true;
-    if (from.source_key === key && (from.kills || []).length > 1) return true;
     const hasClock = hasKillClock(piece);
     return (from.kills || []).some((kill) => (to.kills || []).some((other) => isSameKill(hasClock, kill, other)));
   };

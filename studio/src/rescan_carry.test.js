@@ -206,8 +206,8 @@ describe('carrying work across a rescan', () => {
       return answers[0].setAside.length === 0;
     };
 
-    it('goes to a file of its size and start, or with a kill at the same tick, a frame or two off', () => {
-      expect(moves(later(full, 50), 'k-whole')).toBe(true);
+    it('goes to a file with a kill at the same tick, a frame or two off', () => {
+      expect(moves(full, 'k-whole')).toBe(true);
       expect(moves(full.slice(0, 2), 'k-short')).toBe(true);
       expect(moves(later(full, 2), 'k-cut')).toBe(true);
       expect(moves(later(full, 50), undefined)).toBe(true);
@@ -236,6 +236,11 @@ describe('carrying work across a rescan', () => {
       });
       // A single kill, which can't show that the clock is stuck.
       expect(moves(kill(30000, 0.0009), 'k-other', kill(15000, 0.0009))).toBe(false);
+    });
+
+    it('stays when a file of its size and start has only a look-alike at another moment: that one lost the right one', () => {
+      const double = (tick, secs, gap) => [[tick, secs, 'K98'], [tick + gap * 100, secs + gap, 'K98']];
+      expect(moves(double(30000, 300, 3), 'k-whole', double(15000, 150, 3.3))).toBe(false);
     });
 
     it('a single kill needs its tick or time, also at the same size and start: a damaged copy can lack that moment', () => {

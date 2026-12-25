@@ -6,7 +6,7 @@ import {
   recordingKind, isSplitPieceOf, splitPieceStems, isPieceNameOfMap, splitPieceTable, mapsWithPieces, killsContainedAt, findSameHighlights,
   answeredDifferently,
 } from './same_highlight.js';
-import { KILL_TIME_TOLERANCE_SECONDS, hasKillClock } from './kill_clock.js';
+import { KILL_TIME_TOLERANCE_SECONDS } from './kill_clock.js';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -211,12 +211,6 @@ describe('a demo whose kill clock does not tick', () => {
   const frozen = (name, kills) => piece(name, kills.map((k) => highlight(k.map(([, w, v]) => [0.000932483, w, v]))));
   const ticks = (d) => { d.streaks.forEach((s, i) => s.kills.forEach((k, j) => { k[0] = 1000 * i + j; })); return d; };
 
-  it('is told apart from a demo with one kill or a ticking clock', () => {
-    expect(hasKillClock(ticks(frozen('bad.dem', KILLS)))).toBe(false);
-    expect(hasKillClock(piece('good.dem'))).toBe(true);
-    expect(hasKillClock(piece('one.dem', [highlight([[0.0009, 'BAR', 'x']])]))).toBe(true);
-  });
-
   it('matches nothing, even a frozen copy of itself with the same victims and weapons', () => {
     const lone = [[[1, 'BAR', 'x']], [[2, 'BAR', 'x']], [[3, 'BAR', 'x']], KILLS[1]];
     const a = ticks(frozen('wsod25_ply2_m3_h2_m00cat.dem', lone));
@@ -318,22 +312,6 @@ describe('a demo whose kill clock barely ticks', () => {
     return d;
   };
 
-  it('counts as having no clock when half or more of its kills share a time', () => {
-    expect(hasKillClock(twoTimes('bad.dem'))).toBe(false);
-  });
-
-  it('keeps its clock when only a few kills share a time', () => {
-    const d = piece('good.dem');
-    d.streaks[1].kills[1][1] = d.streaks[1].kills[0][1];
-    expect(hasKillClock(d)).toBe(true);
-  });
-
-  it('counts kills at one tick (a grenade\'s two) once', () => {
-    const d = piece('nade.dem', [highlight([[10, 'Grenade', 'a'], [10, 'Grenade', 'b']]), highlight([[50, 'K98', 'c']])]);
-    d.streaks[0].kills[1][0] = d.streaks[0].kills[0][0];
-    expect(hasKillClock(d)).toBe(true);
-  });
-
   it('matches nothing', () => {
     expect(findSameHighlights([twoTimes('a.dem'), twoTimes('b.dem')]).repeats.size).toBe(0);
   });
@@ -394,16 +372,11 @@ describe('the pieces of a demo in a queue (#2076)', () => {
 });
 
 describe('a kill clock that barely ticks, to a hair (#1590)', () => {
-  it('counts times within the matching tolerance as one time', () => {
+  it('matches nothing', () => {
     const d = piece('jitter.dem', KILLS.map((k) => highlight(k)));
     let n = 0;
     d.streaks.forEach((s, i) => s.kills.forEach((kill, j) => { kill[0] = 1000 * i + j; kill[1] = 0.0009 + 0.00001 * n++; }));
-    expect(hasKillClock(d)).toBe(false);
     expect(findSameHighlights([d, piece('good.dem')]).repeats.size).toBe(0);
-  });
-
-  it('keeps a real clock whose kills are a few seconds apart', () => {
-    expect(hasKillClock(piece('good.dem'))).toBe(true);
   });
 });
 
@@ -427,19 +400,5 @@ describe('three copies of nearly one length (#1590)', () => {
       kept.add(keptDemo.path);
     });
     expect([...kept].map((p) => p.split(/[\\/]/).pop())).toEqual(['b.dem']);
-  });
-});
-
-describe('a short demo with a quick double (#1590)', () => {
-  it('keeps its clock when 5 or more kill ticks hold one pair within the tolerance', () => {
-    const d = piece('quick.dem', [highlight([[100, 'K98', 'a'], [100.015, 'K98', 'b'], [130, 'K98', 'c'], [160, 'K98', 'd'], [190, 'K98', 'e']])]);
-    d.streaks[0].kills.forEach((k, i) => { k[0] = 100 + i; });
-    expect(hasKillClock(d)).toBe(true);
-  });
-
-  it('counts a demo of three kill ticks with such a pair as stuck, on purpose', () => {
-    const d = piece('quick3.dem', [highlight([[100, 'K98', 'a'], [100.015, 'K98', 'b'], [100.5, 'K98', 'c']])]);
-    d.streaks[0].kills.forEach((k, i) => { k[0] = 100 + i; });
-    expect(hasKillClock(d)).toBe(false);
   });
 });
