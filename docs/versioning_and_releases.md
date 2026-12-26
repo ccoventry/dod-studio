@@ -108,6 +108,20 @@ Matched like the `Release note:` line (case-insensitive, `notes` too, bold or li
     python .github/scripts/release_notes.py --target origin/dev --version 0.2.0
     python -m unittest discover -s .github/scripts -p "test_*.py"
 
+## Symbols for crash reports
+
+A crash report sent to the project (#2147) holds addresses, not names. Sentry turns the addresses in DoD Studio's own code into functions and source lines with the symbols of the exact build that crashed, so both release workflows build with line tables (`CARGO_PROFILE_RELEASE_DEBUG` and `CARGO_PROFILE_RELEASE_STRIP`, set on the job, so nobody's own build changes). The installers don't include the symbols. The game's `hw.dll` and `client.dll` have no public symbols, so they stay as a module and an offset.
+
+After publishing, the run first keeps the symbols as an artifact named `symbols-<version>` for 90 days, since they can't be made again. Then `.github/scripts/upload_symbols.py` checks the app's exe, the hook DLL and the `.pdb` of each, and uploads them with `sentry-cli`, which `.github/sentry_cli/package-lock.json` holds to a hash. Dependabot opens no updates for that folder: to update the tool, change the version in `package.json` and run `npm install --package-lock-only --force` in that folder. A failed upload never fails a release. `release_build_check.yml` makes the same symbols and only checks them.
+
+**The token.** The upload needs the repository secret `SENTRY_AUTH_TOKEN`: an organization token from Sentry (Settings > Developer Settings > Organization Tokens), which can upload build files and can't read reports. Only the upload step sees it. Without it the upload is skipped with a warning.
+
+**When Sentry didn't get them**, download that artifact and unzip it into a folder named `target`. Set `SENTRY_AUTH_TOKEN`, and run (any `sentry-cli` will do):
+
+    python .github/scripts/upload_symbols.py --cli <path to sentry-cli> --root <the folder target is in> --upload
+
+Reports that came in before the symbols did stay as they are. Sentry removes symbols that no report has used for 90 days ([its docs](https://docs.sentry.io/platforms/native/data-management/debug-files/)), so a first crash report from an older release can show addresses only.
+
 ## Bumping to a new minor or major version
 
 Not automatic on either channel — deliberately a human decision. Edit `studio/src-tauri/Cargo.toml`'s `version` field (e.g. `0.1.0` → `0.2.0`) as part of whatever PR is landing the milestone that justifies it, same as any other code change. The next push to `main` after that lands will have no existing `v0.2.*` tags yet, so `release_stable.yml`'s patch computation naturally starts that new line at `0.2.0`.

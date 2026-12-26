@@ -85,7 +85,10 @@ export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyD
  *  menu's own button (File or Help), which closes that menu or switches to
  *  it, as Space does. With the focus anywhere else (an empty Open Recent's
  *  own row, or a page control), Enter does nothing, rather than clicking
- *  whatever holds the focus. A letter picks the item it starts
+ *  whatever holds the focus. Space with the focus outside the menus does
+ *  nothing either: the mouse moving to the other menu gives a page control the
+ *  focus back while a menu is still open, and Space would press it. A space
+ *  typed into a text field stays the field's. A letter picks the item it starts
  *  (`rowForLetter`), however the menu was opened: a greyed item's letter
  *  does nothing, a submenu's opens it, and a letter no item starts does
  *  nothing. A letter typed into a text field stays the field's.
@@ -100,7 +103,8 @@ export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyD
  *  `menu` is the open menu as the keys see it: `rows()` gives the open
  *  level's rows (a submenu's, while one is open from the keys), or null when
  *  no menu is open; `labelOf(row)` reads a row's label; `close()` closes the
- *  menu and puts the focus back after the keys worked it (focusAfterPick);
+ *  menu, puts the focus back after the keys worked it (focusAfterPick) and
+ *  takes it off the button of a menu the mouse opened (letGoOfMenuButton);
  *  `closeForDialog()` closes it and leaves the focus where it is;
  *  `openSubmenu(row)` opens a submenu's row and says whether it did;
  *  `leaveSubmenu()` closes an open submenu and says whether there was one;
@@ -121,6 +125,11 @@ export function startOpenMenuKeys({ win, doc, menu, dialogOpen = () => isAnyDial
         return;
       }
       const letter = isTextEntry(doc.activeElement) ? null : menuLetterFor(e);
+      if (isSpaceOutsideMenu(e, doc.activeElement)) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        return;
+      }
       if (!letter && !OPEN_MENU_KEYS.has(e.key)) return;
       // Immediate, so a later capture listener on `win` doesn't hear it either.
       e.stopImmediatePropagation();
@@ -144,6 +153,13 @@ export function startOpenMenuKeys({ win, doc, menu, dialogOpen = () => isAnyDial
 /** Whether `el` is a menu's own button or inside a menu's panel. */
 function isInMenu(el) {
   return !!el?.closest?.('.menu-dropdown');
+}
+
+/** Whether `e` is Space with the focus, `active`, outside the menus and not in
+ *  a text field: the open menu keeps it from pressing a control behind it.
+ *  Alt + Space stays Windows' own window menu. */
+function isSpaceOutsideMenu(e, active) {
+  return e.key === ' ' && !e.altKey && !isInMenu(active) && !isTextEntry(active);
 }
 
 /** Whether `el` is a menu's own button, File or Help. */
@@ -190,11 +206,23 @@ export function focusAfterPick({ doc, panel, back }) {
   if (panel.contains(doc.activeElement)) doc.activeElement.blur?.();
 }
 
+/** After Esc closes a menu the mouse opened (`openedByMouse`), a menu's own
+ *  button that still holds the focus (File or Help, from the click) lets go
+ *  of it: the key just pressed would otherwise have the browser draw its focus
+ *  ring round the button (#2301). A button reached with Tab, whose menu opened
+ *  from Enter or Space, keeps the focus and its ring. */
+export function letGoOfMenuButton({ doc, openedByMouse }) {
+  if (openedByMouse && isMenuButton(doc.activeElement)) doc.activeElement.blur?.();
+}
+
 export function initAppMenu() {
   const menus = document.querySelectorAll('.menu-dropdown');
   // Where the focus was when the keys first worked a menu, for Esc or a pick
   // to put it back.
   let focusBeforeKeys = null;
+  // Whether the mouse opened the open menu, for Esc to take the focus off its
+  // button (#2301).
+  let openedByMouse = false;
 
   function closeAll() {
     menus.forEach((m) => {
@@ -202,6 +230,7 @@ export function initAppMenu() {
       m.querySelectorAll(`.${SUBMENU_OPEN_CLASS}`).forEach((sub) => sub.classList.remove(SUBMENU_OPEN_CLASS));
     });
     focusBeforeKeys = null;
+    openedByMouse = false;
   }
 
   const openPanel = () => document.querySelector('.menu-dropdown.open > .menu-dropdown-panel');
@@ -268,8 +297,11 @@ export function initAppMenu() {
     if (!menu) return;
     if (!menu.classList.contains('open')) {
       // Alt + H with File already open from the keys keeps where the
-      // focus was before File, not File's item.
-      const before = focusBeforeKeys ?? document.activeElement;
+      // focus was before File, not File's item. With File open from the
+      // mouse, the focus the click gave File's button counts as the page, so
+      // Esc puts it nowhere, not back on File (#2301).
+      const active = document.activeElement;
+      const before = focusBeforeKeys ?? (openedByMouse && isMenuButton(active) ? document.body : active);
       closeAll();
       focusBeforeKeys = before;
       showMenu(menu);
@@ -296,7 +328,11 @@ export function initAppMenu() {
       e.stopPropagation();
       const isOpen = menu.classList.contains('open');
       closeAll();
-      if (!isOpen) showMenu(menu);
+      if (isOpen) return;
+      showMenu(menu);
+      // Enter or Space on a button reached with Tab clicks it too, with no
+      // pointer press: `detail` counts only those.
+      openedByMouse = e.detail > 0;
     });
     // Standard menu-bar behaviour: once any menu is open via a click,
     // moving the mouse onto a sibling menu's button switches which one is
@@ -305,8 +341,16 @@ export function initAppMenu() {
       if (menu.classList.contains('open')) return;
       const anotherIsOpen = [...menus].some((m) => m !== menu && m.classList.contains('open'));
       if (anotherIsOpen) {
-        closeAll();
+        // The keys may have left the focus on an item of the menu that hides
+        // here: it goes back to where it was before them, rather than stay on
+        // a hidden item, which Space could press.
+        // The switched-to menu counts as opened the way the first one was, so
+        // a File reached with Tab keeps its focus on Esc (closeAll resets the
+        // flag, so it is read first).
+        const byMouse = openedByMouse;
+        closeOpenMenu(focusBeforeKeys);
         showMenu(menu);
+        openedByMouse = byMouse;
       }
     });
     // Any click inside the panel — including on an item — closes the menu
@@ -322,8 +366,8 @@ export function initAppMenu() {
     });
   });
 
-  /** Closes the open menu by a key, the focus going to `back`. */
-  function closeByKey(back) {
+  /** Closes the open menu; a focus on one of its items goes to `back`. */
+  function closeOpenMenu(back) {
     const panel = openPanel();
     closeAll();
     if (panel) focusAfterPick({ doc: document, panel, back });
@@ -336,7 +380,11 @@ export function initAppMenu() {
     menu: {
       rows: openRows,
       labelOf: (row) => row.querySelector(':scope > .menu-label')?.textContent ?? '',
-      close: () => closeByKey(focusBeforeKeys),
+      close: () => {
+        const byMouse = openedByMouse;
+        closeOpenMenu(focusBeforeKeys);
+        letGoOfMenuButton({ doc: document, openedByMouse: byMouse });
+      },
       closeForDialog: closeAll,
       openSubmenu,
       leaveSubmenu,

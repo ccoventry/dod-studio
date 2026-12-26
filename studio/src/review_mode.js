@@ -24,7 +24,7 @@ import { fileNameOf } from './path_display.js';
 // it stopped that load (#1994; native::review_queue::LOAD_TIMEOUT_REASON).
 const LOAD_TIMEOUT_REASON = 'load_timeout';
 
-// What settleMissingDemos answers when nothing asks about missing demos.
+// What settleMissingDemos answers when nothing asks about the demos.
 const NOTHING_MISSING = async () => ({ ok: true, touched: false, dropped: new Set() });
 
 /** The review toasts' Stop button: ends the review in the game, and says so
@@ -57,7 +57,9 @@ async function gameRunning() {
  *    and the players "Players I pick" reviews
  *  - settleMissingDemos(demos): review_missing_demos.js's, which asks what to
  *    do about each of a review's demos whose file is gone (Locate, Use found
- *    copy, Remove, Skip, or cancel the review)
+ *    copy, Remove, Skip, or cancel the review), with local_copies.js's offer
+ *    to copy those on Google Drive after it (#1993); `{ fromGame }` tells it
+ *    the game asked, so the user is looking at the game and not at Studio
  *  - sameHighlights: queue_same_highlights.js's lookups (#1584): reviewSkips()
  *    (a repeat -> its kept highlight's key, left out when that is in the
  *    review too) and markOf(streak) (a mark shown from another copy counts
@@ -65,18 +67,25 @@ async function gameRunning() {
  *  - getGamePath(): the hl.exe path as set in Configuration now.
  *  - leaveOutMissingWads(paths, gamePath): missing_wads.js's, resolving to the paths
  *    whose map is missing a WAD file (#1592), said and logged there
- * Returns `{ startReview, isReviewing }`: review_from_game.js starts the
+ * Returns `{ startReview, isReviewing, isReviewOf, refusePreview }`: review_from_game.js starts the
  * game's own requests with the first (#1142); the second says whether the
  * game may still send answers for highlights in the queue, or a review that
- * was clicked is on its way to it (#1963).
+ * was clicked is on its way to it (#1963); the third whether one of those
+ * names the demo file at a path, whose row then can't move to another (#1993);
+ * the fourth whether a review running in the game refuses Launch Preview,
+ * which it then says, with Stop.
  */
 export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
   const btn = document.querySelector('#review-highlights-btn');
-  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false };
+  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false, isReviewOf: () => false, refusePreview: () => false };
   let answers = 0;
   let running = false;
   // Reviews being started: their highlights are picked, but the game doesn't have them yet.
   let starting = 0;
+  // The demo files the running review names, and those of each review on its
+  // way to the game whose list is settled: answers come back under them.
+  let reviewedPaths = [];
+  const onTheWay = new Set();
 
   // The HLTV box lists the queue's recorders, checked each time it opens so
   // it follows the queue, and rebuilt only when that list changed so the
@@ -111,6 +120,10 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
   hltvSelect?.addEventListener('mousedown', fillHltvSelect);
   hltvSelect?.addEventListener('focus', fillHltvSelect);
 
+  const toastRefused = (command) => showToast(STRINGS.REVIEW.refusedToast(command), 'warning', 8000, {
+    action: { label: STRINGS.REVIEW.STOP, onClick: stopFromToast },
+  });
+
   listen('review_event', (event) => {
     const e = event.payload || {};
     if (e.kind === 'answer') {
@@ -140,9 +153,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
     } else if (e.kind === 'refused') {
       // Launch Preview or a seek sent during a review (#880): the game
       // refused it, so say why and offer the way out.
-      showToast(STRINGS.REVIEW.refusedToast(e.command), 'warning', 8000, {
-        action: { label: STRINGS.REVIEW.STOP, onClick: stopFromToast },
-      });
+      toastRefused(e.command);
     }
   }).catch((err) => console.error('[review] could not listen for answers:', err));
 
@@ -186,13 +197,16 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       return why;
     }
     btn.disabled = true;
+    const named = { paths: highlights.map((h) => h.demo) };
+    // The game's own review is never asked about, so its list stands already.
+    if (fromGame) onTheWay.add(named);
     try {
       // Only the demos with a highlight in this review: one whose file is
       // gone is asked about, and the queue is built again without a skipped
       // one, or with a located one's new path.
       const reviewed = new Set(highlights.map((h) => h.demo));
       const asked = getDemos().filter((d) => paths.includes(d.path));
-      const settled = await settleMissingDemos(getDemos().filter((d) => reviewed.has(d.path)));
+      const settled = await settleMissingDemos(getDemos().filter((d) => reviewed.has(d.path)), { fromGame });
       if (!settled.ok) return STRINGS.REVIEW.NOT_STARTED;
       let keptPaths = paths;
       if (settled.touched) {
@@ -200,10 +214,13 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
         keptPaths = asked.filter((d) => now.includes(d) && !settled.dropped.has(d)).map((d) => d.path);
         ({ highlights, skipped, notChosen, repeats } = build(now, keptPaths));
         if (highlights.length === 0) {
-          showToast(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP, 'info');
-          return STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP;
+          const nothingLeft = STRINGS.REVIEW.nothingLeftAfterSkip(settled.dropped.size);
+          showToast(nothingLeft, 'info');
+          return nothingLeft;
         }
       }
+      named.paths = highlights.map((h) => h.demo);
+      onTheWay.add(named);
       // A demo whose map is missing a WAD file stops the game as it loads
       // (#1592): left out, with a line saying which, before the game is sent
       // anything.
@@ -211,7 +228,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       if (noWads.size > 0) {
         keptPaths = keptPaths.filter((p) => !noWads.has(p));
         ({ highlights, skipped, notChosen, repeats } = build(getDemos(), keptPaths));
-        if (highlights.length === 0) return STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP;
+        if (highlights.length === 0) return STRINGS.REVIEW.nothingLeftAfterSkip(noWads.size);
       }
       // A game started with other launch settings is closed and started
       // again, if the user says so; otherwise nothing is sent (#666).
@@ -236,6 +253,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
         stopCopyStatus();
       }
       running = true;
+      reviewedPaths = highlights.map((h) => h.demo);
       answers = 0;
       if (repeats > 0) logFrontendEvent(STRINGS.SAME_HIGHLIGHT.reviewLeftOutLog(repeats));
       showToast(STRINGS.REVIEW.startedToast(started.count, started.launched, skipped), 'success', 8000, {
@@ -246,6 +264,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       // ipc_bridge has shown the error.
       return String(err?.message ?? err);
     } finally {
+      onTheWay.delete(named);
       btn.disabled = false;
     }
   }
@@ -258,5 +277,10 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
     });
   });
 
-  return { startReview, isReviewing: () => running || starting > 0 };
+  const isReviewOf = (path) => (running && reviewedPaths.includes(path)) || [...onTheWay].some((r) => r.paths.includes(path));
+  const refusePreview = () => {
+    if (running) toastRefused('viewdemo');
+    return running;
+  };
+  return { startReview, isReviewing: () => running || starting > 0, isReviewOf, refusePreview };
 }

@@ -33,9 +33,12 @@
 //! `cfg_attr` adds anywhere in its list, or an empty reason fails, with the
 //! place.
 
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
+
 mod source_tree;
 
-use source_tree::{blank_comments_and_strings, read, relative, rust_files};
+use source_tree::{blank_comments_and_strings, is_test_cfg, read, relative, rust_files};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -161,22 +164,11 @@ fn is_path_attr(text: &str, at: usize) -> bool {
 }
 
 /// The end (past the `]`) of the `#[cfg(..)]` at `at` when it makes the item
-/// test-only: `cfg(test)` or `cfg(all(test, ..))` without a `not`.
+/// test-only ([`is_test_cfg`]: `cfg(test)` or `cfg(all(test, ..))` without a
+/// `not`).
 fn test_cfg_end(text: &str, at: usize) -> Option<usize> {
     let close = text[at..].find(']')? + at + 1;
-    let compact: String = text[at..close]
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    let inner = compact.strip_prefix("#[cfg(")?.strip_suffix(")]")?;
-    let test_only = inner == "test"
-        || inner
-            .strip_prefix("all(")
-            .and_then(|r| r.strip_suffix(')'))
-            .is_some_and(|list| {
-                !list.contains("not(") && list.split(',').any(|item| item == "test")
-            });
-    test_only.then_some(close)
+    is_test_cfg(&text[at..close]).then_some(close)
 }
 
 fn test_mod_after(text: &str, after: usize) -> Option<TestMod> {

@@ -141,8 +141,9 @@ fn bytes_waiting(_pipe: &std::fs::File) -> Option<u32> {
     None
 }
 
-/// Sends every marker in `lines` but the ones the log already delivered,
-/// marked as from the pipe. False when the receiver has hung up.
+/// Sends every marker in `lines` but the ones the log already delivered
+/// (an open game's early-lines echo goes anyway), marked as from the pipe.
+/// False when the receiver has hung up.
 fn forward(
     lines: impl Iterator<Item = String>,
     mut skip: AlreadyDelivered,
@@ -152,7 +153,11 @@ fn forward(
         let Some(mut marker) = parse_marker(&line) else {
             continue;
         };
-        if skip.seen(&marker.label) {
+        // An open game's early-lines echo goes on even when the log brought
+        // it: the capture loop needs the pipe's own copy to know where the
+        // pipe's lines from this batch start, since a backlog an earlier
+        // batch left comes before it (#725). A repeat of it does nothing.
+        if skip.seen(&marker.label) && !crate::game_handoff::is_early_lines_echo(&marker.label) {
             continue;
         }
         marker.via_pipe = true;
@@ -257,6 +262,39 @@ mod tests {
         );
         let got: Vec<String> = rx.try_iter().map(|m| m.label).collect();
         assert_eq!(got, ["KILLFEED_LAYOUT\teven", "STOP_RECORD - Tick 1200"]);
+    }
+
+    /// #725: an open game's backlog from an earlier batch comes before the
+    /// echo, and the echo goes on though the log brought it first, so the
+    /// capture loop can tell the two apart.
+    #[test]
+    fn the_echo_goes_on_though_the_log_brought_it() {
+        let gate = MarkerGate::default();
+        for label in ["RAN_EARLY_LINES 1-0", "DEMO_START 1 1 3"] {
+            assert!(gate.admit_from_log(label));
+        }
+        let skip = gate.switch_to_pipe();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        forward(
+            lines(concat!(
+                "[dod-studio] CLIP_SUMMARY\tclip=2\tmarkers=START_RECORD\n",
+                "[dod-studio] RAN_EARLY_LINES 1-0\n",
+                "[dod-studio] DEMO_START 1 1 3\n",
+                "[dod-studio] NEXT_CLIP 1 1 1 3",
+            )),
+            skip,
+            &tx,
+        );
+        let got: Vec<String> = rx.try_iter().map(|m| m.label).collect();
+        assert_eq!(
+            got,
+            [
+                "CLIP_SUMMARY\tclip=2\tmarkers=START_RECORD",
+                "RAN_EARLY_LINES 1-0",
+                "NEXT_CLIP 1 1 1 3"
+            ]
+        );
     }
 
     /// #725: a cancelled reader lets go of the pipe at once, so the game's

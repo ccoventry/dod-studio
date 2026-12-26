@@ -1013,8 +1013,8 @@ test.describe('start-up recovery dialog', () => {
       job({ id: '2', status: 'Queued' }),
     ]);
     await expect(page.locator('#render-jobs-tbody tr[data-job-id]')).toHaveCount(3);
-    await expect(page.locator('#render-status')).toHaveText('Status: Render batch recovered — 2 take(s) queued');
-    await expect(page.locator('#toast-container')).toContainText('Recovered 1 completed, 2 pending render job(s).');
+    await expect(page.locator('#render-status')).toHaveText('Status: Render batch recovered — 2 takes queued');
+    await expect(page.locator('#toast-container')).toContainText('Recovered 1 completed, 2 pending render jobs.');
   });
 
   test('a failed Recover toasts the error and puts the status line back', async ({ page }) => {
@@ -1301,5 +1301,20 @@ test.describe('partial OBS take (#2110)', () => {
     await emitSnapshot(page, [job({ id: '1', name: 'cut off', take_folder: 'C:\\captures\\demo1\\chain_01_b1\\take0000' })]);
     await expect(page.locator('tr[data-job-id="1"] .rj-name')).toHaveText('cut off');
     await expect(page.locator('tr[data-job-id="1"] .rj-partial')).toHaveCount(0);
+  });
+});
+
+test.describe('take with no sound (#2300)', () => {
+  test("a take with no sound says so beside its name, and one with sound says nothing", async ({ page }) => {
+    await gotoHarness(page);
+    await emitSnapshot(page, [
+      job({ id: '0', name: 'with sound' }),
+      job({ id: '1', name: 'no sound', take_folder: 'C:\\captures\\demo1\\chain_01_b1\\take0000', has_no_sound: true }),
+    ]);
+    await expect(page.locator('tr[data-job-id="0"] .rj-name')).toHaveText('with sound');
+    await expect(page.locator('tr[data-job-id="0"] .rj-no-sound')).toHaveCount(0);
+    const mark = page.locator('tr[data-job-id="1"] .rj-no-sound');
+    await expect(mark).toHaveText('No sound');
+    await expect(mark).toHaveAttribute('title', /sound export \(mirv_movie_export_sound\) was off.*silent sound track/);
   });
 });

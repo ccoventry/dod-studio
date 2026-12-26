@@ -74,7 +74,6 @@ type Callback = extern "system" fn(c_uint, isize, isize, isize) -> c_int;
 
 /// `RAROpenArchiveDataEx`, every field as dll.hpp has it.
 #[repr(C, packed)]
-#[allow(dead_code)]
 struct OpenArchiveDataEx {
     arc_name: *const c_char,
     arc_name_w: *const u16,
@@ -94,7 +93,6 @@ struct OpenArchiveDataEx {
 
 /// `RARHeaderDataEx`, every field as dll.hpp has it.
 #[repr(C, packed)]
-#[allow(dead_code)]
 struct HeaderDataEx {
     arc_name: [c_char; 1024],
     arc_name_w: [u16; 1024],

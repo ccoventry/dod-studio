@@ -56,6 +56,7 @@ export const PICK_FIELDS = {
   'find_by_player.folder': 'demos',
   'project.open': 'documents',
   'project.locate_demo': 'demos',
+  'project.local_copies': 'demos',
   'analyzer.demo': 'demos',
   'obs_test.demo': 'demos',
   'analyzer.pin_folder': 'demos',

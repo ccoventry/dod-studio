@@ -4,7 +4,7 @@
 // with its action. Part of the STRINGS catalog that ../strings.js
 // assembles (#604).
 
-const plural = (n, one, many) => (n === 1 ? one : many);
+import { counted, plural } from '../plural.js';
 
 export const QUEUE_ATTENTION_STRINGS = {
   QUEUE_ATTENTION: {
@@ -63,16 +63,16 @@ export const QUEUE_ATTENTION_STRINGS = {
     GROUP_NEVER_TITLE: 'Never offer to group these demos again. Right-click one in the queue to group them later.',
     GROUP_TITLE: 'Keep these demos together as one half in the queue. The files stay as they are.',
     // Activity log (#873): counts, not lists.
-    shownLog: (demos, counts) => `[attention] ${demos} demos need attention: ${Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(', ') || 'nothing'}`,
-    openedLog: (rows) => `[attention] Review & fix opened with ${rows} rows`,
+    shownLog: (demos, counts) => `[attention] ${demos} ${plural(demos, 'demo needs', 'demos need')} attention: ${Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(', ') || 'nothing'}`,
+    openedLog: (rows) => `[attention] Review & fix opened with ${counted(rows, 'row', 'rows')}`,
     dismissedLog: (kind, name) => `[attention] dismissed ${kind}: ${name}`,
-    allStartLog: (what, n) => `[attention] ${what} all: ${n} demos`,
+    allStartLog: (what, n) => `[attention] ${what} all: ${counted(n, 'demo', 'demos')}`,
     allEndLog: (what, { done, failed, cancelled, skipped, total }, ms) => `[attention] ${what} all done: ${done} of ${total} ${what.toLowerCase()}${what === 'Split' ? '' : 'ed'}, ${failed} failed, ${cancelled} cancelled, ${skipped} skipped, in ${Math.round(ms / 1000)} s`,
     allFailedLog: (what, name, err) => `[attention] ${what} all: ${name} failed: ${err}`,
     allFailedToast: (what, name) => `${what} all: ${name} could not be ${what === 'Split' ? 'split' : 'repaired'}. The rest went on.`,
-    dismissAllLog: (kind, n) => `[attention] dismissed all ${kind}: ${n} rows`,
+    dismissAllLog: (kind, n) => `[attention] dismissed all ${kind}: ${counted(n, 'row', 'rows')}`,
     removeLog: (name) => `[attention] removed ${name} from the project`,
-    removeAllStartLog: (n, tracked) => `[attention] Remove all: ${n} demos, ${tracked} with work`,
+    removeAllStartLog: (n, tracked) => `[attention] Remove all: ${counted(n, 'demo', 'demos')}, ${tracked} with work`,
     removeAllEndLog: (removed, n) => `[attention] Remove all done: ${removed} of ${n} removed`,
   },
 };

@@ -283,7 +283,10 @@ ends the batch as a cancel. If a later OBS reports the output inactive
 while a start would still be ignored, the old loss comes back with only the 750 ms resend as a
 net, and the take check below keeps such a clip from being counted captured. The take check
 after a batch counts a take captured only when a file is under its folder, not the empty
-`take0000\all` folder OBS mode makes before a start.
+`take0000\all` folder OBS mode makes before a start. A clip whose start did not happen (its folder
+could not be made, or OBS's start failed) is not captured whatever its folder holds, and Last
+Batch shows it as Missing. After a catch-up, which reports in its toast and the activity log
+rather than on Last Batch, the clip stays uncaptured and its highlight stays ticked (#2271).
 
 **OBS's own boxes come to the front**: "Failed to start recording" (above) and "New update
 available" when OBS starts with update checks on (OBS Settings → General). Studio's Launch OBS, and
@@ -535,7 +538,13 @@ Three properties make this work, and two of them are now measured rather than ar
   measured batch, but its *early* portion does not run at real time — the engine is still settling
   out of fast-forward, and that span consistently measured shorter in wall-clock than its demo
   duration. By `AUDIO_SYNC` it has settled. Triggering there also means only ~1s of pre-roll head
-  ends up in the file instead of five, so there is less to trim.
+  ends up in the file instead of five, so there is less to trim. The take's plan counts that head
+  as video (`TakePlan::lead_secs`, read from the clip's own sound-flush and record-start ticks), so
+  the Render tab's length and kill checks expect it rather than calling a good take a second long
+  (#2357). Every OBS plan records its lead, a lead of zero included (a clip whose sound flush is
+  clamped to its record start at the demo's first frame). A take whose plan was saved before that,
+  with no lead recorded, is checked with the lead its saved settings give, the pre-roll up to a
+  second (`take_plan::with_old_obs_lead`).
 - **Stopping on the echo removes the design's one shaky assumption.** The timer needed demo time to
   track wall clock exactly. It does in the mean, but with **σ ≈ 0.14s** on a 1.0s span — and not
   every block gets the full lead (two of seventeen were clamped, at 454 and 81 ticks, where blocks
@@ -707,7 +716,7 @@ anything survive to send `StopRecord`?** Where nothing does, OBS records until t
 | **`disconnect` in console** | **Nothing — hl.exe is alive and idle at the menu** (a seeking batch moves on to its next clip instead, measured 2026-10-26) | **Marker-silence watchdog**, fired live at 5 min 0 s |
 | Demo fails to load, or ends early | Same as `disconnect` | Same watchdog |
 | hl.exe freezes | Same as `disconnect` | Same watchdog |
-| OBS closed or crashes | Requests start failing | One reconnect, then abort the batch |
+| OBS closed or crashes during a batch | Requests start failing | One reconnect, then abort the batch. A crash when OBS is closed after a batch is OBS's own: see [OBS 32.1.x can crash when it is closed](#obs-321x-can-crash-when-it-is-closed-2351) |
 | dod-studio panics | — | Nothing. `panic = "abort"`, no unwind, no `Drop` |
 | dod-studio force-killed, or power cut | — | Nothing |
 
@@ -733,7 +742,8 @@ fold the file. Anything else is somebody's own recording and is left alone.
 
 That folded take is not the clip as planned: nobody stopped it at the clip's end. So the session
 writes `dodstudio_obs_take.json` into the block folder while OBS records (`obs::take_state`), and
-removes it at the stop; a late start (#1109) is kept in it after the stop. The next start's catch-up
+removes it at the stop; a late start (#1109), or a lead-in clearly off its second (for the kill
+times, #2067), is kept in it after the stop. The next start's catch-up
 (#20) reads it and counts neither take as captured.
 
 Two smaller ones found on the way:
@@ -758,12 +768,46 @@ Two smaller ones found on the way:
   failed at the clip's end: may be cut off", the end toast counts it, and Render While Capturing
   never renders (or deletes) it. A take OBS also started late is named by the late start, and the
   clip the batch's end cut by the end.
+- **The clip the batch's end cut is a partial take on disk too (#2115).** Cancel, the game closing
+  or an error mid-clip ends the batch with that clip's recording running; the session's last stop
+  then succeeds and its state file reads whole. Only the batch's markers show the clip never
+  reached its `STOP_RECORD`, so the take check (`clip_verdicts::mark_cut_short`, a caught-up
+  batch's too) writes `cut_by_batch_end` into the take's state once it has found the clip.
 - **The Render tab reads the same file (#2110).** Its own Scan lists a partial take (late start,
-  salvaged, or still `recording`) with a **Partial** mark and the reason
+  cut by the batch's end, salvaged, or still `recording`) with a **Partial** mark and the reason
   (`obs::take_state::partial_take`, which looks in the block above the scan's `take0000`), and take
   cleanup ("After a clip is finished", making room) never removes it: only Delete Take does.
 - **Automatic file splitting silently truncates a block.** `StopRecord` reports only the last piece,
   so everything before it is stranded under a name nothing downstream resolves. Preflight warns.
+
+---
+
+
+## OBS 32.1.x can crash when it is closed (#2351)
+
+OBS 32.1.2 was seen crashing in its own shutdown when it was closed after an OBS-mode batch
+(`c0000005` at `obs.dll!obs_enter_graphics+0xd`, from the `OBSBasicPreview` destructor while
+`OBSBasic` is destroyed, after the log's `Freeing OBS context data`): its preview widget is
+destroyed after its graphics are already shut down. The tests closed OBS with a plain
+`taskkill /PID` (no `/F`), which asks its window to close, and saw it after every batch of a run.
+
+From its stack, every frame of which is inside OBS, and from OBS's own issue
+obsproject/obs-studio#13248, which OBS closed as fixed by its PR obsproject/obs-studio#13347, it
+is OBS's bug rather than Studio's. Studio never closes OBS: at the end of a batch
+`ObsSession::finish` only puts the user's scene and profile back and drops the WebSocket
+connection, and "Launch OBS" starts it and forgets it. Whether a normal close (OBS's X or its tray
+menu) crashes too is still to be tested (#2351).
+
+That fix is in OBS 32.2.0 *(unverified)*. The issue, its fix and the release it shipped in were
+read on a mirror of OBS's source (obs-versions.com), not on OBS's own GitHub. OBS's own
+[32.2 release notes](https://obsproject.com/blog/obs-studio-32-2-release-notes) say only "Fixed
+some erroneous crashes during shutdown", and name no issue or PR.
+
+What this means for a user: OBS 32.2.0 or later should not crash on close *(unverified)*. On
+32.1.x the crash comes only when OBS is closed, after the batch has ended and OBS has stopped
+recording; in the test runs the takes were already written, and OBS showed its crash box. OBS
+started from Studio's "Launch OBS" button doesn't offer its updates (it passes `--disable-updater`,
+#645), so check for one from OBS's Help menu or OBS's download page.
 
 ---
 
@@ -807,3 +851,5 @@ Two smaller ones found on the way:
 - ~~**Measure wall-clock and disk against a real batch**~~ **Measured 2026-10-26**: 3 clips took
   6 min 6 s and 110 GB with HLAE (300 fps, utvideo) against 1 min 55 s and 3.3 GB with OBS (120 fps),
   before HLAE's render step.
+- **Does OBS 32.2.0 or later still crash on close?** See "OBS 32.1.x can crash when it is closed"
+  above ([#2351](https://github.com/ccoventry/dod-studio/issues/2351)).

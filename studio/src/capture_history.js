@@ -1,6 +1,6 @@
 // capture_history.js
 //
-// A Highlight Details row's capture history (#439): a ▸ in the row that opens
+// A highlight card's capture history (#439): a ▸ on the card that opens
 // a list of every capture of the highlight, newest first, with its settings,
 // whether its take is still on disk, the highlights it was recorded with, and
 // the renders of that take, including the videos the project recorded for a
@@ -102,10 +102,10 @@ export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, loca
     return (uid) => names.get(uid) || null;
   }
 
-  function draw(listCell, uid, captures, states, located) {
+  function draw(list, uid, captures, states, located) {
     const label = labelOfUid();
     const context = { labelOfUid: label, formatSize, located: located || new Map() };
-    listCell.replaceChildren(...captures.map((capture, i) =>
+    list.replaceChildren(...captures.map((capture, i) =>
       lineElement(describeCapture(capture, uid, states?.[i], context), reveal)));
   }
 
@@ -119,56 +119,51 @@ export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, loca
     return answer ? new Map(paths.map((path, i) => [path, answer[i] ?? null])) : new Map();
   }
 
-  async function fill(listCell, uid, captures) {
-    draw(listCell, uid, captures, lastStates.get(uid), lastLocated.get(uid));
+  async function fill(list, uid, captures) {
+    draw(list, uid, captures, lastStates.get(uid), lastLocated.get(uid));
     const answer = await fetchStates(folderList(captures));
     // null = the check failed; each line says so rather than staying "checking".
     const states = answer ? answer.map((state, i) => (captures[i].record.take_folder ? state : undefined)) : captures.map(() => null);
     lastStates.set(uid, states);
     const located = await locate(captures, states);
     lastLocated.set(uid, located);
-    if (listCell.isConnected) draw(listCell, uid, captures, states, located);
+    if (list.isConnected) draw(list, uid, captures, states, located);
   }
 
-  function showList(tr, uid, captures) {
-    const row = document.createElement('tr');
-    row.className = 'capture-history-row';
-    const cell = document.createElement('td');
-    cell.colSpan = tr.children.length;
-    cell.style.cssText = 'padding:4px 8px 8px 32px;font-size:0.9em;background:var(--surface-subrow);';
-    row.append(cell);
-    tr.after(row);
-    fill(cell, uid, captures);
-    return row;
+  function showList(card, uid, captures) {
+    const list = el('div', null, { className: 'capture-history-list' });
+    card.append(list);
+    fill(list, uid, captures);
+    return list;
   }
 
-  /** Adds the ▸ to a highlight's row, when it was captured at least once. */
-  function attach(tr, demo, streak) {
+  /** Adds the ▸ to a highlight's card, before its Status, when it was
+   *  captured at least once. */
+  function attach(card, demo, streak) {
     const uid = streakUid(demo.path, streak);
     const captures = capturesOf(getTakeIndex?.(), uid);
     if (captures.length === 0) return;
 
     const toggle = el('button', null, { title: STRINGS.CAPTURE_HISTORY.TOGGLE_TITLE, className: 'capture-history-toggle' });
     toggle.type = 'button';
-    toggle.style.cssText = 'background:transparent;border:none;color:inherit;cursor:pointer;padding:0 4px 0 0;';
-    let listRow = null;
+    let list = null;
     const sync = () => { toggle.textContent = open.has(uid) ? '▾' : '▸'; };
     const set = (wantOpen) => {
       if (wantOpen) {
         open.add(uid);
-        listRow = showList(tr, uid, captures);
+        list = showList(card, uid, captures);
       } else {
         open.delete(uid);
-        listRow?.remove();
-        listRow = null;
+        list?.remove();
+        list = null;
       }
       sync();
     };
     toggle.addEventListener('click', () => set(!open.has(uid)));
-    tr.firstElementChild.prepend(toggle);
+    card.querySelector('.highlight-state').prepend(toggle);
     sync();
-    // The pane rebuilds its rows after every edit; an open list stays open.
-    if (open.has(uid)) listRow = showList(tr, uid, captures);
+    // The pane rebuilds its cards after every edit; an open list stays open.
+    if (open.has(uid)) list = showList(card, uid, captures);
   }
 
   return { attach };

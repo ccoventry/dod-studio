@@ -37,7 +37,7 @@ mod shape_tests;
 /// this is bumped and `cache/cached_shape.txt` is written again (#2160). A
 /// change to what a cached field holds (#1091, #1541, #1555, #1591) needs
 /// the bump too, and no test catches it.
-pub const SCHEMA_VERSION: u32 = 21;
+pub const SCHEMA_VERSION: u32 = 24;
 
 /// The demo file an analysis came from.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -84,15 +84,62 @@ impl FileInfo {
 }
 
 /// A demo's size and modified time (whole seconds since the epoch): what an
-/// entry stays valid for.
+/// entry stays valid for. The coarse form of its [`read_stamp`].
 pub fn stamp(demo_path: &Path) -> Option<(u64, u64)> {
+    read_stamp(demo_path).map(ReadStamp::coarse)
+}
+
+/// A demo's size and modified time as precisely as the file system keeps
+/// them, taken before a read, so [`store`] can tell the file changed while it
+/// was read (#1971). An entry keeps only its coarse [`stamp`]: whole seconds
+/// would miss a writer that pre-sizes the file and lands its last bytes
+/// within the second the read started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadStamp {
+    size_bytes: u64,
+    modified: Option<SystemTime>,
+}
+
+impl ReadStamp {
+    /// The entry's form of it: the size, and the modified time in whole
+    /// seconds since the epoch (0 when there is none, or it is earlier).
+    fn coarse(self) -> (u64, u64) {
+        let secs = self
+            .modified
+            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        (self.size_bytes, secs)
+    }
+}
+
+/// `demo_path`'s [`ReadStamp`] now.
+pub fn read_stamp(demo_path: &Path) -> Option<ReadStamp> {
     let metadata = std::fs::metadata(demo_path).ok()?;
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs());
-    Some((metadata.len(), modified))
+    Some(ReadStamp {
+        size_bytes: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
+}
+
+/// What a read of a demo found, for [`store`]: its stamp from before the
+/// bytes were read, and its file info.
+#[derive(Clone, Copy, Debug)]
+pub struct DemoRead<'a> {
+    /// [`read_stamp`] taken before the read.
+    pub before: ReadStamp,
+    /// The demo's file info.
+    pub file_info: &'a FileInfo,
+}
+
+impl<'a> DemoRead<'a> {
+    /// A read of `demo_path` stamped now: for a file nothing is writing, such
+    /// as one Studio wrote whole and renamed into place.
+    pub fn now(demo_path: &Path, file_info: &'a FileInfo) -> Option<Self> {
+        Some(Self {
+            before: read_stamp(demo_path)?,
+            file_info,
+        })
+    }
 }
 
 /// Where `demo_path`'s entry lives under `root`.
@@ -268,6 +315,23 @@ fn upgrade_named(
         &entry.analysis,
     );
     Ok((entry.file_info, entry.analysis))
+}
+
+/// Removes `demo_path`'s entry, its players file and every older entry an
+/// upgrade could start from, so the next [`load`] misses. For a demo whose
+/// file was replaced by another the stamp can't tell from it: a damaged copy
+/// has the same size, and copying keeps the modified time (#1972). Best-effort,
+/// like [`store`]; a demo that is gone has nothing removed.
+pub fn forget(root: &Path, demo_path: &Path) {
+    let Some(name) = entry_name(demo_path) else {
+        return;
+    };
+    for version in std::iter::once(SCHEMA_VERSION).chain(upgradable_versions()) {
+        let entry = version_dir(root, version).join(&name);
+        // Best-effort: most of these were never there.
+        let _ = std::fs::remove_file(players_path_of(&entry));
+        let _ = std::fs::remove_file(&entry);
+    }
 }
 
 /// Gives `new_demo` the current entry of `old_demo`, the same recording at a
@@ -671,8 +735,17 @@ fn estimate_workers_for(cores: usize, demos: usize) -> usize {
         .max(1)
 }
 
-/// Saves `analysis` as `demo_path`'s entry, and returns where. Best-effort:
-/// `None` on any failure, which must never fail the caller.
+/// Saves `analysis` as `demo_path`'s entry, and returns where. `read` holds
+/// the demo's [`ReadStamp`] from before the bytes the analysis came from were
+/// read. Best-effort: `None` on any failure, which must never fail the
+/// caller, and when the file no longer has that stamp.
+///
+/// A demo still being copied, downloaded or recorded can be finished while it
+/// is read: stamped after the read, the analysis of its first part would be
+/// kept as the finished file's, damaged or with highlights missing, until the
+/// file changed again (#1971). So the entry carries the stamp from before the
+/// read, and is only saved while the file still has it, to the file system's
+/// precision.
 ///
 /// The file is written beside its final name and then renamed over it, so
 /// Studio and the game writing the same demo at once, or one reading while
@@ -680,11 +753,14 @@ fn estimate_workers_for(cores: usize, demos: usize) -> usize {
 pub fn store(
     root: &Path,
     demo_path: &Path,
-    file_info: &FileInfo,
+    read: &DemoRead,
     analysis: &Analysis,
 ) -> Option<PathBuf> {
+    if read_stamp(demo_path)? != read.before {
+        return None;
+    }
     let path = entry_path(root, demo_path)?;
-    write_entry(&path, stamp(demo_path)?, file_info, analysis)?;
+    write_entry(&path, read.before.coarse(), read.file_info, analysis)?;
     Some(path)
 }
 
@@ -954,7 +1030,13 @@ mod tests {
         std::fs::write(&demo, b"not really a demo").unwrap();
         let root = dir.join("cache");
         let info = FileInfo::of(&demo).unwrap();
-        let written = store(&root, &demo, &info, &Analysis::default()).unwrap();
+        let written = store(
+            &root,
+            &demo,
+            &DemoRead::now(&demo, &info).unwrap(),
+            &Analysis::default(),
+        )
+        .unwrap();
         assert!(written.starts_with(root.join(format!("v{SCHEMA_VERSION}"))));
         let (read, _) = load(&root, &demo).unwrap();
         assert_eq!(read.size_bytes, 17);
@@ -984,6 +1066,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #1971: the stamp from before the read no longer fits the file.
+    #[test]
+    fn an_analysis_of_a_file_that_changed_while_it_was_read_is_not_stored() {
+        let dir = scratch("changed_while_read");
+        let demo = dir.join("copying.dem");
+        std::fs::write(&demo, b"half a demo").unwrap();
+        let root = dir.join("cache");
+        let before = read_stamp(&demo).unwrap();
+        std::fs::write(&demo, b"half a demo, and the rest of it").unwrap();
+        let info = FileInfo::of(&demo).unwrap();
+        let read = DemoRead {
+            before,
+            file_info: &info,
+        };
+        assert!(store(&root, &demo, &read, &Analysis::default()).is_none());
+        assert!(load(&root, &demo).is_none());
+        assert!(!is_fresh(&root, &demo));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1971: a writer that sizes the file up front and lands its last bytes
+    /// within the second the read started leaves the size and the whole
+    /// seconds as they were; the refusal still sees the change.
+    #[test]
+    fn a_same_size_change_within_the_second_is_not_stored() {
+        let dir = scratch("same_size_change");
+        let demo = dir.join("presized.dem");
+        std::fs::write(&demo, b"first piece.....").unwrap();
+        let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_000_100);
+        let set_modified = |t| {
+            let file = std::fs::File::options().write(true).open(&demo).unwrap();
+            file.set_modified(t).unwrap();
+        };
+        set_modified(at);
+        let before = read_stamp(&demo).unwrap();
+        std::fs::write(&demo, b"every last piece").unwrap();
+        set_modified(at + std::time::Duration::from_millis(1));
+        assert_eq!(stamp(&demo), Some(before.coarse()), "the same coarse stamp");
+        let root = dir.join("cache");
+        let info = FileInfo::of(&demo).unwrap();
+        let read = DemoRead {
+            before,
+            file_info: &info,
+        };
+        assert!(store(&root, &demo, &read, &Analysis::default()).is_none());
+        assert!(load(&root, &demo).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A demo at `name` in `dir` with an entry under `root`.
     fn cached_demo(dir: &Path, root: &Path, name: &str, bytes: &[u8]) -> PathBuf {
         let demo = dir.join(name);
@@ -991,7 +1122,7 @@ mod tests {
         store(
             root,
             &demo,
-            &FileInfo::of(&demo).unwrap(),
+            &DemoRead::now(&demo, &FileInfo::of(&demo).unwrap()).unwrap(),
             &Analysis::default(),
         )
         .unwrap();
@@ -1017,6 +1148,30 @@ mod tests {
         // The old file is gone, so its entry and players file go too.
         assert!(!old_entry.exists());
         assert!(!old_entry.with_extension("players.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The older entry too: [`load`] would upgrade it again.
+    #[test]
+    fn a_forgotten_demo_has_no_entry_in_any_schema_folder() {
+        let dir = scratch("forget");
+        let root = dir.join("cache");
+        let demo = cached_demo(&dir, &root, "x.dem", b"not really a demo");
+        let other = cached_demo(&dir, &root, "y.dem", b"another demo");
+        let current = entry_path(&root, &demo).unwrap();
+        for version in upgradable_versions() {
+            let older = version_dir(&root, version).join(current.file_name().unwrap());
+            std::fs::create_dir_all(older.parent().unwrap()).unwrap();
+            std::fs::copy(&current, &older).unwrap();
+        }
+        assert!(has_older_entry(&root, &demo));
+
+        forget(&root, &demo);
+        assert!(!is_fresh(&root, &demo));
+        assert!(!has_older_entry(&root, &demo));
+        assert!(load(&root, &demo).is_none());
+        assert!(load_players(&root, &demo).is_none());
+        assert!(is_fresh(&root, &other));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1277,7 +1432,7 @@ mod tests {
         store(
             &root,
             &cached,
-            &FileInfo::of(&cached).unwrap(),
+            &DemoRead::now(&cached, &FileInfo::of(&cached).unwrap()).unwrap(),
             &Analysis::default(),
         )
         .unwrap();
@@ -1733,7 +1888,7 @@ mod tests {
         store(
             &root,
             &fresh,
-            &FileInfo::of(&fresh).unwrap(),
+            &DemoRead::now(&fresh, &FileInfo::of(&fresh).unwrap()).unwrap(),
             &Analysis::default(),
         )
         .unwrap();
@@ -1759,7 +1914,7 @@ mod tests {
         store(
             &root,
             &current,
-            &FileInfo::of(&current).unwrap(),
+            &DemoRead::now(&current, &FileInfo::of(&current).unwrap()).unwrap(),
             &Analysis::default(),
         )
         .unwrap();

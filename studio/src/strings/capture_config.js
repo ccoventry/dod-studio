@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { DEFAULT_AGR_FPS } from '../agr_rate.js';
+import { counted } from '../plural.js';
 
 // Demos Review's left-out line names before "and N more".
 const REVIEW_LEFT_OUT_NAMED = 3;
@@ -172,10 +173,10 @@ export const CAPTURE_CONFIG_STRINGS = {
     // deliberately described as such — how each one behaves while competing
     // with the game for cores during a live capture is not measured.
     CAPTURE_CODEC_TITLE:
-        'All lossless: the render pass always re-encodes, so a lossy capture would cost quality for nothing. Ut Video is the only one built for real-time and is the safe default. The others are smaller per frame but heavier to encode, and the capture slows down if the encoder cannot keep up.',
+        'All lossless: the render pass always re-encodes, so a lossy capture would cost quality for nothing. Ut Video is the only one built for real-time and is the safe default. FFV1 is smaller per frame and x264 lossless is about the size of FFV1, but both are heavier to encode, and the capture slows down if the encoder cannot keep up.',
     CODEC_UTVIDEO: 'Ut Video (fastest, recommended)',
     CODEC_FFV1: 'FFV1 (smaller, slower)',
-    CODEC_X264_LOSSLESS: 'x264 lossless (smallest, slowest)',
+    CODEC_X264_LOSSLESS: 'x264 lossless (slowest)',
     CODEC_RAWVIDEO: 'Uncompressed (no CPU cost, huge)',
     // The tooltip above already hedges this, but a hover-only warning is easy
     // to miss — put it where it stays visible regardless of which option is
@@ -212,6 +213,17 @@ export const CAPTURE_CONFIG_STRINGS = {
         `AfxHookGoldSrc.dll isn't beside the HLAE Executable above (expected ${dll}). Capture needs that file — either the path isn't HLAE, or the DLL is missing or quarantined by antivirus.`,
     HLAE_FFMPEG_BAD_OVERRIDE: (why) =>
         `The FFmpeg Override Path above isn't FFmpeg: ${why}. Pick ffmpeg.exe — HLAE can't record with anything else.`,
+    // With no override set (the field empty, or the bare default ffmpeg) there
+    // is nothing "above" to blame: HLAE's own FFmpeg may be fine (Setup says
+    // so), and only Render Studio, which looks on PATH, has none.
+    HLAE_FFMPEG_NO_APP_FFMPEG:
+        "Render Studio has no FFmpeg: none was found on PATH, and no FFmpeg Override Path is set above. Pick ffmpeg.exe there to render clips.",
+    // Also no override set, but PATH has a file called ffmpeg that fails the
+    // check (doesn't answer -version, can't start, says it's something else):
+    // "none was found" would be false, and the reason is the useful part.
+    // `why` names the file.
+    HLAE_FFMPEG_APP_FFMPEG_BROKEN: (why) =>
+        `Render Studio's FFmpeg, found on PATH, doesn't work: ${why}. Pick a working ffmpeg.exe in the FFmpeg Override Path above to render clips.`,
     HLAE_FFMPEG_STALE: (ini, target) =>
         `HLAE reads ${ini} before anything else, and it points at ${target}, which isn't there. Direct-to-video capture will produce no video until that path is fixed or the ini is deleted.`,
     HLAE_FFMPEG_MISSING:
@@ -294,6 +306,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     OUTPUT_DIR_PLACEHOLDER: 'Capture output directory path...',
     // The chip at the end of each Capture Output row (#25).
     OUTPUT_ROW_CHECKING: 'Checking…',
+    outputRowsCheckedLog: (folders, bad, ms) => `Capture Output: checked ${counted(folders, 'folder', 'folders')}, ${bad} with a problem, in ${ms} ms`,
     OUTPUT_ROW_OK: 'Found',
     OUTPUT_ROW_WILL_BE_CREATED: 'Will be created',
     OUTPUT_ROW_WILL_BE_CREATED_TITLE: 'This folder does not exist yet, but its drive does, so it is created when a capture first writes to it. Check the spelling if you meant an existing folder.',
@@ -383,7 +396,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     SETTING_VALUES_BUTTON: 'Show Setting Values...',
     SETTING_VALUES_BUTTON_TITLE:
       'Lists every setting, its value, its default and where the value comes from: live from the game while one DoD Studio started is open, or from your config files when it is closed.',
-    importedCfgToast: (n) => `Imported ${n} command(s) from the config.`,
+    importedCfgToast: (n) => `Imported ${counted(n, 'command', 'commands')} from the config.`,
     IMPORTED_CFG_EMPTY_TOAST: 'That config had no commands to import.',
     // Both lists on this tab are custom commands; only one is scheduled, so
     // that is what the label says. Paired with INIT_COMMANDS_LABEL's "once at
@@ -676,6 +689,13 @@ export const CAPTURE_CONFIG_STRINGS = {
   // The warning itself comes from the backend (native messages/killfeed_layout.rs).
   KILLFEED_LAYOUT: {
     LINE_TITLE: "The hook DLL said so while the batch ran: clips captured while this shows have the game's own kill-feed layout, not the even one. The activity log has the hook's own words.",
+  },
+  // ── freeze_warning.js: the game drew no frame mid-batch (#2388) ────────
+  GAME_FREEZE: {
+    frozen: (seconds) => `The game hasn't drawn a frame for ${seconds} s and may be frozen. The batch is waiting; Cancel Batch ends it.`,
+    resumed: (seconds) => `The game froze and came back after ${seconds} s without a frame; the batch went on.`,
+    endedFrozen: (seconds) => `The game stopped drawing frames during the batch (none for at least ${seconds} s) and hadn't come back when it ended.`,
+    LINE_TITLE: "The hook DLL said so while the batch ran. Studio doesn't close the game for it. The hook log's HANG: block says where the game was stuck, and the activity log has the times.",
   },
   // ── skipped_demos_line.js: demos the game's batch skipped (#2025) ──────
   SKIPPED_DEMOS: {
@@ -972,7 +992,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     HIDDEN_SOURCE: 'The value is hidden, so it can\'t be matched to what sets it',
     startSets: (stated) => `A newly started game sets ${stated}`,
     startSetsHidden: (where) => `A newly started game sets it: ${where}`,
-    shown: (shown, total) => `${shown} of ${total} setting(s) shown.`,
+    shown: (shown, total) => `${shown} of ${counted(total, 'setting', 'settings')} shown.`,
     notSettings: (names) =>
       `Also in your configs or lists, but with no value to show here, because they are commands and not settings (like HLAE's mirv_fov), or the game doesn't know the name: ${names.join(', ')}`,
     failed: (err) => `Couldn't list the setting values: ${err}`,

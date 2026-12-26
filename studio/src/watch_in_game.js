@@ -1,6 +1,6 @@
 // watch_in_game.js
 // Watch in Game and Test Capture (#2113): the two Try buttons on each
-// Highlight Details row (detail_pane.js sends `TRY_EVENT`), which show a look
+// Highlight Details card (detail_pane.js sends `TRY_EVENT`), which show a look
 // change without a capture and a render.
 //
 // - Watch in Game plays the highlight in the game, in front with its sound,
@@ -48,8 +48,10 @@ function setBusy(value) {
 /**
  * Wires the rows' Try buttons. `getState()` gives `{ targetDrives }` for the
  * capture settings, as Start Capture Batch reads them.
+ * `offerLocalCopies(path)` is local_copies.js's offerFor: it asks about a demo
+ * on Google Drive (#1993) and resolves whether to go on.
  */
-export function createWatchInGame({ getState }) {
+export function createWatchInGame({ getState, offerLocalCopies = async () => true }) {
   const strip = document.getElementById('watch-progress');
   const lineEl = document.getElementById('watch-progress-text');
   const bar = document.getElementById('watch-progress-bar');
@@ -78,18 +80,48 @@ export function createWatchInGame({ getState }) {
       if (barFill) barFill.style.width = measured ? `${Math.min(100, (done / total) * 100)}%` : '';
     }
   };
+  const hideLine = () => { if (strip) strip.hidden = true; };
   const endLine = (text) => {
     showLine(text);
     if (bar) bar.hidden = true;
-    hideTimer = setTimeout(() => { if (strip) strip.hidden = true; }, END_LINE_MS);
+    hideTimer = setTimeout(hideLine, END_LINE_MS);
   };
 
   // Why neither can start now, or null.
   const refusal = () => {
-    if (isTryBusy()) return STRINGS.WATCH_IN_GAME.BUSY;
     if (isCaptureRunning() || isCaptureStarting()) return STRINGS.WATCH_IN_GAME.CAPTURE_RUNNING;
     if (isBatchStillRunningInGame()) return STRINGS.WATCH_IN_GAME.STILL_RUNNING_IN_GAME;
     return null;
+  };
+
+  // Whether `streak` can be tried now; says why not. The buttons are busy from
+  // here on, and free again when it can't. The question about a demo on Google
+  // Drive can stay open for long, so what else runs is looked at again after
+  // it. `streak.source_demo` is the copy's path once there is one.
+  const canTry = async (streak) => {
+    const refused = () => {
+      const why = refusal();
+      if (why) showToast(why, 'warning');
+      return why !== null;
+    };
+    if (isTryBusy()) { showToast(STRINGS.WATCH_IN_GAME.BUSY, 'warning'); return false; }
+    if (refused()) return false;
+    if (!(streak.kills || []).length) { showToast(STRINGS.WATCH_IN_GAME.TEST_NO_HIGHLIGHT_KILLS, 'warning'); return false; }
+    setBusy(true);
+    showLine(STRINGS.WATCH_IN_GAME.CHECKING_DEMO);
+    let goOn = false;
+    try {
+      goOn = (await offerLocalCopies(streak.source_demo)) && !refused();
+    } finally {
+      if (!goOn) letGo();
+    }
+    return goOn;
+  };
+
+  // Nothing was started: the buttons come back and the strip goes.
+  const letGo = () => {
+    setBusy(false);
+    hideLine();
   };
 
   const gameIsOpen = async () => {
@@ -111,12 +143,9 @@ export function createWatchInGame({ getState }) {
   };
 
   const watch = async (demo, streak) => {
-    const why = refusal();
-    if (why) { showToast(why, 'warning'); return; }
-    if (!(streak.kills || []).length) { showToast(STRINGS.WATCH_IN_GAME.TEST_NO_HIGHLIGHT_KILLS, 'warning'); return; }
+    if (!(await canTry(streak))) return;
     const settings = batchSettingsPayload(getState ? getState() : {});
-    if (!settings) return;
-    setBusy(true);
+    if (!settings) return letGo();
     showLine(STRINGS.WATCH_IN_GAME.STEP_PLANNING, 0, 1);
     let unlisten = null;
     let ended = false;
@@ -206,14 +235,11 @@ export function createWatchInGame({ getState }) {
   };
 
   const testCapture = async (demo, streak) => {
-    const why = refusal();
-    if (why) { showToast(why, 'warning'); return; }
-    if (!(streak.kills || []).length) { showToast(STRINGS.WATCH_IN_GAME.TEST_NO_HIGHLIGHT_KILLS, 'warning'); return; }
+    if (!(await canTry(streak))) return;
     const settings = batchSettingsPayload(getState ? getState() : {});
-    if (!settings) return;
+    if (!settings) return letGo();
     const payload = testCapturePayload(settings, streak);
     const clicked = performance.now();
-    setBusy(true);
     logFrontendEvent(STRINGS.WATCH_IN_GAME.testLog(demo?.name || streak.source_demo));
     showLine(STRINGS.WATCH_IN_GAME.TEST_STARTING);
     const OUTCOME = STRINGS.WATCH_IN_GAME.TEST_OUTCOME;

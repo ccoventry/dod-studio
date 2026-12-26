@@ -53,8 +53,9 @@ pub enum RenderCodec {
     Custom,
     /// "Skip" — leave an OBS take exactly as OBS wrote it: no FFmpeg pass at
     /// all, just a copy into the export pool under the pipeline's naming.
-    /// Only meaningful for a clip with its own muxed-in audio (`ClipData.wav_file
-    /// == None`); `run_render_job` rejects it for anything else.
+    /// Only for a clip `scanner::clip_is_skip_eligible` admits: an OBS take
+    /// whose video carries its own audio, never a take with no sound
+    /// (#2300); `run_render_job` rejects it for anything else.
     SourceCopy,
 }
 
@@ -188,6 +189,13 @@ impl RenderCodec {
             Self::ProRes4444 => "ProRes 4444",
             Self::SourceCopy => "Skip (Keep Original)",
         }
+    }
+}
+
+impl RenderConfig {
+    /// The FFmpeg arguments of a Custom codec render, `None` for another codec.
+    pub fn custom_args(&self) -> Option<&str> {
+        (self.target_codec == RenderCodec::Custom).then_some(&*self.custom_codec_args)
     }
 }
 

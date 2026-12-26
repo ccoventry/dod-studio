@@ -2,10 +2,20 @@
 //
 // The pure part of Find Moved Videos (#1442): what the backend is asked to
 // find, how its report updates the project's record of its renders
-// (take_renders.js), and what the bar and the toast say.
+// (take_renders.js), what the bar and the toast say, and the list of the
+// videos still not found (#1866).
 
 import { STRINGS } from './strings.js';
 import { relocateRender } from './take_renders.js';
+import { fileNameOf, folderOf, shortFolder, driveLabel } from './path_display.js';
+import { counted } from './plural.js';
+
+/** Whether a report entry says its video wasn't found anywhere: missing, or
+ *  no path, but not a render a later one replaced. */
+function isNotFound(found) {
+  if (found?.found_by === 'superseded') return false;
+  return !found || found.found_by === 'missing' || !found.path;
+}
 
 /**
  * The backend request for `videos` (`projectRenderedVideos` order): each
@@ -39,7 +49,7 @@ export function applyRelinkReport(takeIndex, videos, report) {
       result.superseded += 1;
       return;
     }
-    if (!found || found.found_by === 'missing' || !found.path) {
+    if (isNotFound(found)) {
       result.notFound += 1;
       return;
     }
@@ -71,7 +81,7 @@ export function relinkProgressView(event) {
 
 /** The activity-log line for what the scan changed in the project. */
 export function relinkAppliedLine({ moved, notFound, superseded = 0, changed }, total) {
-  return `[clip-relink] project updated: ${moved} of ${total} video(s) found in a new place, ${notFound} not found, ${superseded} replaced by a later render, ${changed} record(s) changed`;
+  return `[clip-relink] project updated: ${moved} of ${counted(total, 'video', 'videos')} found in a new place, ${notFound} not found, ${superseded} replaced by a later render, ${counted(changed, 'record', 'records')} changed`;
 }
 
 /** The result toast's numbers (`findMovedDone`'s): videos a later render
@@ -85,4 +95,34 @@ export function relinkResultSummary(counts, total, report) {
     cloudSkipped: Number(report?.cloud_files_skipped) || 0,
     cancelled: !!report?.cancelled,
   };
+}
+
+/** The videos of `videos` that `report` (same order) found nowhere, the ones
+ *  `applyRelinkReport` counts as not found, in the same order. */
+export function videosNotFound(videos, report) {
+  return (videos || []).filter((_video, i) => isNotFound(report?.clips?.[i]));
+}
+
+/** One video's lines in the list of videos still not found: its file name,
+ *  the folder it was last in, shortened to the drive and the last folders,
+ *  and the full path for the hover text. */
+export function notFoundEntry(video) {
+  const path = video?.output_path || '';
+  return {
+    primary: fileNameOf(path),
+    secondary: STRINGS.RENDER.findMovedLastIn(shortFolder(folderOf(path))),
+    title: path,
+  };
+}
+
+/** How many of `videos` were last on each drive, most first (then by
+ *  name): `[{ drive, count }]`. A path with no drive is left out. */
+export function notFoundDrives(videos) {
+  const counts = new Map();
+  (videos || []).forEach((video) => {
+    const drive = driveLabel(video?.output_path);
+    if (drive) counts.set(drive, (counts.get(drive) || 0) + 1);
+  });
+  return [...counts].map(([drive, count]) => ({ drive, count }))
+    .sort((a, b) => b.count - a.count || (a.drive < b.drive ? -1 : Number(a.drive > b.drive)));
 }
