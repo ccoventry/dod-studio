@@ -28,6 +28,7 @@ import { isRangeModified, streakUid } from './take_index.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { clockRound } from './time_format.js';
 import { fileNameOf } from './path_display.js';
+import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
 import { STRINGS } from './strings.js';
 
 /** Seconds a kill's gap from the first kill may differ by between scans. */
@@ -38,6 +39,7 @@ const OFFSET_TOLERANCE = 1.0;
 export const UNCARRIED_REASON = Object.freeze({
   NO_PIECE: 'no-piece',
   NOT_FOUND: 'not-found',
+  OTHER_MOMENT: 'other-moment',
   AMBIGUOUS: 'ambiguous',
   TAKEN: 'taken',
 });
@@ -130,30 +132,43 @@ function rangeTarget(original, place) {
 /**
  * Matches the original demo's worked-on highlights to the pieces' highlights.
  * `pieces` are the scanned demos, each with `splitIndex` (the split's
- * `Written.index`) when known. Pure: changes nothing.
+ * `Written.index`) when known. The highlights an earlier rescan set aside
+ * (set_aside.js) are looked for too: Repair can bring back what a damaged
+ * file's scan couldn't read. Those still not found are `uncarried` too: they
+ * go on with another demo, which is news. Pure: changes nothing.
  *
  * Resolves `{ carried: [{ from, to, piece, start_index, end_index, narrowed }],
- * uncarried: [{ from, reason }], withWork }`.
+ * joined, uncarried: [{ from, reason }], setAside, holder, withWork }`:
+ * addSetAside's lists, and the piece to keep `setAside` with, the one that
+ * holds the original's highlights. With no such piece (`holder` null) every
+ * worked-on highlight is `uncarried` and nothing is set aside.
  */
 export function matchSplitHighlights(original, pieces) {
-  const streaks = original?.streaks || [];
-  const worked = streaks.filter(hasWork);
-  const result = { carried: [], uncarried: [], withWork: worked.length };
-  if (worked.length === 0) return result;
+  const own = (original?.streaks || []).filter(hasWork);
+  const aside = highlightsSetAside(original);
   const candidates = candidatePieces(original, pieces || []);
   if (candidates.length === 0) {
-    result.uncarried = worked.map((from) => ({ from, reason: UNCARRIED_REASON.NO_PIECE }));
-    return result;
+    const uncarried = [...own, ...aside].map((from) => ({ from, reason: UNCARRIED_REASON.NO_PIECE }));
+    return { carried: [], joined: [], uncarried, setAside: [], holder: null, withWork: uncarried.length };
   }
-  matchByKills(original, candidates, worked, new Set(), result);
-  return result;
+  const all = { streaks: own.length + aside.length > 0 ? allHighlights(original) : [] };
+  const result = { carried: [], uncarried: [], holder: candidates[0] };
+  const found = { carried: [], uncarried: [] };
+  const taken = new Set();
+  matchByKills(all, candidates, own, taken, result);
+  matchByKills(all, candidates, aside, null, found);
+  // By the original's key, as the pieces have their own.
+  const { carried, uncarried } = withinRecording(found, original.file_key);
+  result.uncarried.push(...uncarried.map((u) => ({ reason: UNCARRIED_REASON.OTHER_MOMENT, ...u })));
+  return addSetAside(result, { carried, uncarried: [] }, taken);
 }
 
 /**
  * The kill matcher on its own, for a split and a rescan (rescan_carry.js):
  * finds each of `worked` (highlights of `original`) in `candidates`, never on
  * a highlight already in `taken`, and pushes onto `result.carried` /
- * `result.uncarried`. Adds each match's target to `taken`.
+ * `result.uncarried`. Adds each match's target to `taken`; with `taken` null
+ * any highlight will do.
  */
 export function matchByKills(original, candidates, worked, taken, result) {
   const streaks = original?.streaks || [];
@@ -182,11 +197,11 @@ export function matchByKills(original, candidates, worked, taken, result) {
       return;
     }
     const range = rangeTarget(from, places[0]);
-    if (taken.has(range.target)) {
+    if (taken?.has(range.target)) {
       result.uncarried.push({ from, reason: UNCARRIED_REASON.TAKEN });
       return;
     }
-    taken.add(range.target);
+    taken?.add(range.target);
     result.carried.push({ from, to: range.target, piece: places[0].piece, ...range });
   });
 }
@@ -233,7 +248,8 @@ export function workText(s) {
  */
 export function carryReport(original, result, piecePaths) {
   const name = fileNameOf(original.path);
-  const kept = result.carried.length;
+  const kept = result.carried.length + result.joined.length;
+  const gaveWay = gaveWayCount(result);
   const total = result.withWork;
   if (total === 0) return { toast: null, log: [] };
   const log = [
@@ -245,15 +261,31 @@ export function carryReport(original, result, piecePaths) {
     }),
   ];
   return {
-    toast: { text: STRINGS.MAIN.splitCarryToast(name, kept, total), type: kept === total ? 'success' : 'warning' },
+    toast: {
+      text: STRINGS.MAIN.splitCarryToast(name, kept, total, result.holder && fileNameOf(result.holder.path)) + STRINGS.MAIN.leftOutNote(gaveWay),
+      type: kept === total && gaveWay === 0 ? 'success' : 'warning',
+    },
     log,
   };
+}
+
+/** The activity log lines for work set aside earlier that met other work on
+ *  its highlight: what it left alone, and what it replaced. */
+function joinedLines({ from, to, piece, behind = [], overruled = null, gaveWay = null }, time, player) {
+  const S = STRINGS.COVERED_DEMOS;
+  return [
+    behind.length > 0 && S.setAsideBehindLog(time, player, behind, workText(from)),
+    overruled && S.setAsideStatusLog(time, player, { ...overruled, now: to.status }),
+    gaveWay && S.savedGaveWayLog(time, player, fileNameOf(piece.path), gaveWay.parts, workText(gaveWay.saved)),
+  ].filter(Boolean);
 }
 
 /**
  * One activity log line per highlight of `original` whose Kill Range was
  * narrowed or whose work didn't carry, naming its time, player and all its
- * work. `words` holds the split's or the rescan's wording.
+ * work, or whose set-aside work met other work on it. `words` holds
+ * the split's or the rescan's wording; `result.holder` says whether what
+ * didn't carry is set aside.
  */
 export function workLossLines(original, result, words) {
   const at = (s) => clockRound(highlightStartSeconds(s, original.tickrate));
@@ -262,6 +294,7 @@ export function workLossLines(original, result, words) {
     ...result.carried.filter((c) => c.narrowed)
       .map((c) => words.narrowed(at(c.from), who(c.from), fileNameOf(c.piece.path))),
     ...result.uncarried.map(({ from, reason }) => words.uncarried(at(from), who(from),
-      from.timeline_string || '', words.reasons[reason], workText(from))),
+      from.timeline_string || '', words.reasons[reason], workText(from), !!result.holder)),
+    ...result.joined.flatMap((j) => joinedLines(j, at(j.from), who(j.from))),
   ];
 }
