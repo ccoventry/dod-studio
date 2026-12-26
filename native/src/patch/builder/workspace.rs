@@ -113,14 +113,10 @@ pub fn remove_signal_folder(path: &std::path::Path) -> SignalFolder {
 }
 
 /// [`remove_signal_folder`] at a batch's end, where nothing waits on the
-/// name: a failure is logged.
+/// name: a failure (to read the folder or to remove it) is logged.
 pub fn clear_signal_folder(path: &std::path::Path) {
     if let SignalFolder::Failed(e) = remove_signal_folder(path) {
-        crate::log_markdown(&crate::messages::cleanup_failed(
-            "remove",
-            path.display(),
-            e,
-        ));
+        crate::log_markdown(&crate::messages::cleanup_failed("clear", path.display(), e));
     }
 }
 

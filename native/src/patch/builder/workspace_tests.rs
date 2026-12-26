@@ -103,6 +103,36 @@ fn a_signal_folder_that_cant_be_deleted_is_a_failure_not_someones() {
     assert!(take.join("sound.wav").is_file(), "the folder stays");
 }
 
+/// #2424's review: the clean-up logged every failure as "Failed to remove",
+/// though a folder it couldn't read fails the same way. It says "clear".
+#[cfg(windows)]
+#[test]
+fn a_signal_folder_that_cant_be_cleared_is_logged_as_not_cleared() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let root = Scratch::new("signal_folder_clear_logged");
+    let trigger = root.join("DOD_STUDIO_EXIT_TRIGGER");
+    let take = trigger.join("take0000");
+    std::fs::create_dir_all(&take).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .share_mode(0)
+        .open(take.join("sound.wav"))
+        .unwrap();
+    let log_before = std::fs::read_to_string(crate::activity_log_path())
+        .map(|body| body.len())
+        .unwrap_or(0);
+    clear_signal_folder(&trigger);
+    drop(held);
+    let body = std::fs::read_to_string(crate::activity_log_path()).unwrap_or_default();
+    let logged = body.get(log_before..).unwrap_or(&body);
+    let line = crate::messages::cleanup_failed("clear", trigger.display(), "");
+    assert!(logged.contains(&line), "{logged}");
+    assert!(take.join("sound.wav").is_file(), "the folder stays");
+}
+
 /// HLAE numbers its take folders `take0000` on; nothing else counts.
 #[test]
 fn only_hlae_take_folder_names_count() {
