@@ -66,6 +66,29 @@ describe('findCoveredDemos', () => {
       expect(leaving([damaged, padded])).toEqual([]);
     });
 
+    // Repair & Split names its pieces after the repaired copy, `_repaired`, or
+    // `_repaired-2` when an older repair sat beside it (#2425).
+    it('lets the original go when its repaired copy\'s pieces have every map and highlight', () => {
+      for (const repair of ['_repaired', '_repaired-2', '_Repaired-12']) {
+        const first = demoOf(`match${repair}_split1_anzio`, [1, 2]);
+        const later = demoOf(`match${repair}_split2_flash`, [7, 8], { map_name: 'dod_flash', signon_maps: ['dod_flash'] });
+        expect(leaving([original(), first, later]), repair).toEqual(['match.dem']);
+        expect(leaving([original([1, 2], { damage: cutEnd }), first, later]), repair).toEqual(['match.dem']);
+      }
+    });
+
+    it('a damaged original with a part Repair can read past stays beside its repaired pieces', () => {
+      const first = demoOf('match_repaired-2_split1_anzio', [1, 2]);
+      const later = demoOf('match_repaired-2_split2_flash', [7, 8], { map_name: 'dod_flash', signon_maps: ['dod_flash'] });
+      expect(leaving([original([1, 2], { damage: gap }), first, later])).toEqual([]);
+    });
+
+    it('a number no repair gives, or another demo\'s repair, holds no later map', () => {
+      for (const name of ['match_repaired-1_split2_flash', 'match_repaired-02_split2_flash', 'match_repaired-x_split2_flash', 'other_repaired_split2_flash']) {
+        expect(leaving([original(), piece(), demoOf(name, [7, 8], { map_name: 'dod_flash', signon_maps: ['dod_flash'] })]), name).toEqual([]);
+      }
+    });
+
     it('stays when its pieces are shorter together: one was split from a cut-off copy', () => {
       const short = piece2({ playback_frames: 90000 });
       expect(leaving([original(), piece(), short])).toEqual([]);

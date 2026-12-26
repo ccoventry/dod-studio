@@ -95,26 +95,30 @@ export function splitPieceStems(stem, maps, index) {
  * True when `piece` is a Split Maps piece of `original`: the piece plays one
  * map, the original more than one, and the piece's file has the name a split
  * of the original gives one of its maps. The folder doesn't count: the
- * owner's pieces sit in another install than their originals.
+ * owner's pieces sit in another install than their originals. With
+ * `repaired`, a piece of the original's repaired copy counts too
+ * (`isPieceNameOfMap`).
  */
-export function isSplitPieceOf(piece, original) {
+export function isSplitPieceOf(piece, original, options = {}) {
   const maps = original?.signon_maps || [];
   if ((piece?.signon_maps || []).length !== 1 || maps.length < 2) return false;
   const stem = fileStem(original.path);
   const pieceStem = fileStem(piece.path);
-  return maps.some((_, i) => splitPieceStems(stem, maps, i).includes(pieceStem));
+  return maps.some((_, i) => isPieceNameOfMap(pieceStem, stem, maps, i, options));
 }
 
 /**
  * Whether `pieceStem` is a name Split Maps gives map `index` of the demo with
  * file stem `stem` and maps `maps`; with `repaired`, also of that demo's
- * repaired copy (`<stem>_repaired`, `demo_split_status.rs`). A later repair's
- * pieces (`<stem>_repaired-<n>`) are filed under `<stem>_repaired` by
- * `splitPieceTable`, so they are found by that name. The one place the
- * per-map name test lives, for Find by Player and the covered-demos check.
+ * repaired copy (`<stem>_repaired`, or a later repair's `<stem>_repaired-<n>`,
+ * `demo_split_status.rs`). `splitPieceTable` files a later repair's pieces
+ * under `<stem>_repaired`, so a lookup by name finds them by that name. The
+ * one place the per-map name test lives, for Find by Player and the
+ * covered-demos check.
  */
 export function isPieceNameOfMap(pieceStem, stem, maps, index, options = {}) {
-  return pieceNamesOfMap(stem, maps, index, options).includes(pieceStem);
+  const names = pieceNamesOfMap(stem, maps, index, options);
+  return names.includes(pieceStem) || (!!options.repaired && names.includes(withoutRepairNumber(pieceStem)));
 }
 
 /** Every name `isPieceNameOfMap` accepts for map `index`, for a lookup by name. */
