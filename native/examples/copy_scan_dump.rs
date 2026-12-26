@@ -50,6 +50,7 @@ fn scan(path: &Path, file_key: &str) -> Result<Value, String> {
                 "player_index": s.player_index, "steam_id": s.steam_id, "target_player": s.target_player,
                 "kills": s.kills, "victims": facts.victims, "spectated": s.spectated,
                 "viewdemo_times": s.viewdemo_times, "headshots": facts.headshots, "flag_tags": facts.flag_tags,
+                "shots": facts.shots,
                 "start_index": s.start_index, "end_index": s.end_index,
             })
         })

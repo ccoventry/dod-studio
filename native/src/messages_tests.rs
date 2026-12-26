@@ -398,6 +398,11 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
         game_remote::command_has_control_character("a\nb"),
         "console command \"a\\nb\" contains a line break or control character"
     );
+    // A password's value stays out of the error, which is logged (#1955).
+    assert_eq!(
+        game_remote::command_has_control_character("sv_password hunter2\u{7}"),
+        "console command \"sv_password <hidden>\" contains a line break or control character"
+    );
     assert_eq!(
         game_remote::could_not_open_pipe("p", "e"),
         "could not open p: e"
