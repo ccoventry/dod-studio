@@ -204,16 +204,16 @@ alias sys_capture_done_path "mirv_movie_filename DOD_STUDIO_EXIT_TRIGGER; mirv_r
 # HLAE's FFmpeg pipe off, whatever an earlier batch set
 mirv_movie_ffmpeg all enabled 0
 # Demo specific next demos
-alias dodstudio_chain_01_route_0 "mirv_movie_filename _route_0/dodstudio_chain_01_b0"
+alias dodstudio_chain_01_route_0 "mirv_movie_filename _dodstudio_capture_link_0/dodstudio_chain_01_b0"
 alias dodstudio_chain_01_next "playdemo dodstudio_chain_02"
-alias dodstudio_chain_02_route_2 "mirv_movie_filename _route_0/dodstudio_chain_02_b2"
-alias dodstudio_chain_02_route_0 "mirv_movie_filename _route_0/dodstudio_chain_02_b0"
-alias dodstudio_chain_02_route_1 "mirv_movie_filename _route_0/dodstudio_chain_02_b1"
+alias dodstudio_chain_02_route_2 "mirv_movie_filename _dodstudio_capture_link_0/dodstudio_chain_02_b2"
+alias dodstudio_chain_02_route_0 "mirv_movie_filename _dodstudio_capture_link_0/dodstudio_chain_02_b0"
+alias dodstudio_chain_02_route_1 "mirv_movie_filename _dodstudio_capture_link_0/dodstudio_chain_02_b1"
 alias dodstudio_chain_02_next "playdemo dodstudio_chain_03"
-alias dodstudio_chain_03_route_0 "mirv_movie_filename _route_0/dodstudio_chain_03_b0"
-alias dodstudio_chain_03_route_1 "mirv_movie_filename _route_0/dodstudio_chain_03_b1"
+alias dodstudio_chain_03_route_0 "mirv_movie_filename _dodstudio_capture_link_0/dodstudio_chain_03_b0"
+alias dodstudio_chain_03_route_1 "mirv_movie_filename _dodstudio_capture_link_0/dodstudio_chain_03_b1"
 alias dodstudio_chain_03_next "playdemo dodstudio_chain_04"
-alias dodstudio_chain_04_route_0 "mirv_movie_filename _route_0/dodstudio_chain_04_b0"
+alias dodstudio_chain_04_route_0 "mirv_movie_filename _dodstudio_capture_link_0/dodstudio_chain_04_b0"
 alias dodstudio_chain_04_next "sys_capture_done_path"
 == jobs
 job 0: D:/demos/charlie_pov.dem -> <root>\game\dod\dodstudio_chain_01.dem (Some("k4b00m"))

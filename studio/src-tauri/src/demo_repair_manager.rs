@@ -76,6 +76,9 @@ pub struct RepairResult {
     pub percent_kept: f32,
     /// The recording could not be read to its end after the last hole.
     pub ends_at_last_hole: bool,
+    /// Updates of a connection stall put right (#2297): the whole repair of
+    /// a demo with no holes, beside them otherwise.
+    pub stall_updates: usize,
     /// Why a refused repair was not written, in words.
     pub reasons: Vec<String>,
 }
@@ -89,6 +92,7 @@ impl RepairResult {
             seconds_lost: 0.0,
             percent_kept: 100.0,
             ends_at_last_hole: false,
+            stall_updates: 0,
             reasons: Vec::new(),
         }
     }
@@ -99,6 +103,7 @@ impl RepairResult {
             seconds_lost: report.seconds_lost(),
             percent_kept: report.percent_kept(),
             ends_at_last_hole: report.ends_at_last_hole,
+            stall_updates: report.stall_updates,
             ..Self::plain(verdict)
         }
     }
