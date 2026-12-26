@@ -559,20 +559,44 @@ fn the_recommended_list_names_each_setting_once() {
     assert!(!is_recommended(console_name!("hud_hints_follow_ah")));
 }
 
-/// Use recommended turns on the recommended fixes that are off, and only
-/// those: one already on is not saved again, and nothing outside the list
+/// Use recommended turns on the recommended fixes that are off, and saves
+/// each `settings.cfg` doesn't hold as on, even one already on for the
+/// session (Initial Commands or a `.cfg`), so it is on at the next launch
+/// too. One on now and saved on is left alone, and nothing outside the list
 /// is touched.
 #[test]
 fn use_recommended_turns_on_only_the_recommended_settings_that_are_off() {
-    let all_off = recommended_to_turn_on(|_| false);
-    assert_eq!(all_off, RECOMMENDED);
+    let all_off = recommended_to_turn_on(|_| false, |_| false);
+    assert_eq!(all_off.set, RECOMMENDED);
+    assert_eq!(all_off.save, RECOMMENDED);
+    assert_eq!(all_off.count(), RECOMMENDED.len());
+
     let scope = console_name!("hud_show_scope");
-    let some_on = recommended_to_turn_on(|n| n == scope);
-    assert_eq!(some_on.len(), RECOMMENDED.len() - 1);
-    assert!(!some_on.contains(&scope));
-    assert!(recommended_to_turn_on(|_| true).is_empty());
+    let pov = console_name!("spec_match_pov");
+    let gunshots = console_name!("sound_restore_gunshots");
+    // The scope is on now but not saved (the Clean clips profile turns it
+    // on); Match POV is on now and saved on; the gunshots are off now but
+    // saved on.
+    let steps = recommended_to_turn_on(|n| n == scope || n == pov, |n| n == pov || n == gunshots);
+    // On now but not saved: saved, not set.
+    assert!(steps.save.contains(&scope));
+    assert!(!steps.set.contains(&scope));
+    // Saved on and on now: neither.
+    assert!(!steps.save.contains(&pov));
+    assert!(!steps.set.contains(&pov));
+    // Off now but saved on: set only.
+    assert!(steps.set.contains(&gunshots));
+    assert!(!steps.save.contains(&gunshots));
+    assert_eq!(steps.set.len(), RECOMMENDED.len() - 2);
+    assert_eq!(steps.save.len(), RECOMMENDED.len() - 2);
+    assert_eq!(steps.count(), RECOMMENDED.len() - 1);
+
+    let all_done = recommended_to_turn_on(|_| true, |_| true);
+    assert_eq!(all_done, RecommendedSteps::default());
+    assert_eq!(all_done.count(), 0);
     for name in rows().map(|r| r.cvar).filter(|n| !is_recommended(n)) {
-        assert!(!all_off.contains(&name), "{name} is not recommended");
+        assert!(!all_off.set.contains(&name), "{name} is not recommended");
+        assert!(!all_off.save.contains(&name), "{name} is not recommended");
     }
 }
 

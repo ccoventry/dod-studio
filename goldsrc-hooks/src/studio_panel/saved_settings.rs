@@ -233,8 +233,11 @@ pub(super) fn reset_settings() -> String {
 }
 
 /// Turns on each of the Settings tab's recommended fixes that is off, and
-/// saves it as a click would, so Reset to defaults turns it off again; every
-/// other setting is left as it is (#1824). Says how many it turned on.
+/// saves each that `settings.cfg` doesn't hold as on, as a click would, so it
+/// is on at every later launch and Reset to defaults turns it off again; every
+/// other setting is left as it is (#1824). One already on for the session
+/// (Initial Commands or a `.cfg`) is saved at the value it has. Says how many
+/// it turned on or saved.
 pub(super) fn use_recommended() -> String {
     let is_on = |name: &str| {
         let Ok(c_name) = std::ffi::CString::new(name) else {
@@ -243,32 +246,55 @@ pub(super) fn use_recommended() -> String {
         crate::engine::engfuncs()
             .is_some_and(|e| unsafe { (e.pfn_get_cvar_float)(c_name.as_ptr()) } != 0.0)
     };
-    let to_turn_on = crate::settings_tab::recommended_to_turn_on(is_on);
-    for name in &to_turn_on {
+    let saved = std::fs::read_to_string(settings_path()).unwrap_or_default();
+    let is_saved_on = |name: &str| {
+        saved_value_in(&saved, name)
+            .and_then(|v| v.parse::<f64>().ok())
+            .is_some_and(|v| v != 0.0)
+    };
+    let steps = crate::settings_tab::recommended_to_turn_on(is_on, is_saved_on);
+    for name in crate::settings_tab::RECOMMENDED {
+        let set = steps.set.contains(name);
+        let save = steps.save.contains(name);
+        if !set && !save {
+            continue;
+        }
         let before = std::ffi::CString::new(*name)
             .ok()
             .and_then(|c_name| cvar_text(&c_name));
-        if let Ok(line) = std::ffi::CString::new(format!("{name} 1\n")) {
+        if set && let Ok(line) = std::ffi::CString::new(format!("{name} 1\n")) {
             crate::engine::client_cmd(&line);
         }
-        save_setting(name, "1", before);
+        if save {
+            let value = match &before {
+                Some(on) if !set => on.clone(),
+                _ => "1".to_string(),
+            };
+            save_setting(name, &value, before);
+        }
     }
+    let names = |list: &[&str]| {
+        if list.is_empty() {
+            "none".to_string()
+        } else {
+            list.join(", ")
+        }
+    };
     unsafe {
         crate::debug::report(&format!(
-            "studio_panel: Use recommended turned on {} of {}: {}",
-            to_turn_on.len(),
+            "studio_panel: Use recommended turned on {} and saved {} of {}: turned on {}; saved {}",
+            steps.set.len(),
+            steps.save.len(),
             crate::settings_tab::RECOMMENDED.len(),
-            if to_turn_on.is_empty() {
-                "all were on".to_string()
-            } else {
-                to_turn_on.join(", ")
-            }
+            names(&steps.set),
+            names(&steps.save)
         ))
     };
-    use_recommended_text(to_turn_on.len())
+    use_recommended_text(steps.count())
 }
 
-/// What Use recommended says in the console after turning on `turned_on`.
+/// What Use recommended says in the console after turning on or saving
+/// `turned_on`.
 fn use_recommended_text(turned_on: usize) -> String {
     match turned_on {
         0 => "the recommended settings were already on".to_string(),

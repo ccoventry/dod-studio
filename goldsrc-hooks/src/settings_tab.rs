@@ -234,7 +234,7 @@ pub const AREAS: &[Area] = &[
             ),
             check(
                 console_name!("hud_hide_weapon_list"),
-                "Hide the weapon list (fast switch)",
+                "Hide the weapon list",
                 "with hud_fastswitch 1, the weapon list doesn't show while a demo plays.",
             ),
             check(
@@ -617,12 +617,44 @@ fn is_recommended(cvar: &str) -> bool {
     RECOMMENDED.iter().any(|r| r.eq_ignore_ascii_case(cvar))
 }
 
-/// The [`RECOMMENDED`] fixes Use recommended has to turn on: those `is_on`
-/// says are not on yet, in list order. One already on is left as it is, so
-/// it is not saved again and Reset still puts back the value it had before
-/// it was first changed.
-pub fn recommended_to_turn_on(is_on: impl Fn(&str) -> bool) -> Vec<&'static str> {
-    RECOMMENDED.iter().copied().filter(|r| !is_on(r)).collect()
+/// What Use recommended does with the [`RECOMMENDED`] fixes, each list in
+/// list order.
+#[derive(Debug, Default, PartialEq)]
+pub struct RecommendedSteps {
+    /// Off now: turned on with `name 1`.
+    pub set: Vec<&'static str>,
+    /// Not saved as on in `settings.cfg`, though it may be on for this
+    /// session (Initial Commands or a `.cfg`): saved, so it is on at the
+    /// next launch too.
+    pub save: Vec<&'static str>,
+}
+
+impl RecommendedSteps {
+    /// How many fixes were turned on or saved, each counted once.
+    pub fn count(&self) -> usize {
+        RECOMMENDED
+            .iter()
+            .filter(|r| self.set.contains(r) || self.save.contains(r))
+            .count()
+    }
+}
+
+/// What Use recommended has to do for each [`RECOMMENDED`] fix: turn on
+/// those `is_on` says are off now, and save those `is_saved_on` says
+/// `settings.cfg` doesn't hold as on. One both on now and saved on is left
+/// as it is.
+pub fn recommended_to_turn_on(
+    is_on: impl Fn(&str) -> bool,
+    is_saved_on: impl Fn(&str) -> bool,
+) -> RecommendedSteps {
+    RecommendedSteps {
+        set: RECOMMENDED.iter().copied().filter(|r| !is_on(r)).collect(),
+        save: RECOMMENDED
+            .iter()
+            .copied()
+            .filter(|r| !is_saved_on(r))
+            .collect(),
+    }
 }
 
 /// Settings `ui/Commands.txt` lists that the tab leaves out, and why.
