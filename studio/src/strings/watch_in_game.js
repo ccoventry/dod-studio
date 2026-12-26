@@ -1,14 +1,12 @@
 // strings/watch_in_game.js: the app's text for Watch in Game and Test Capture
-// (#2113), the two buttons on each Highlight Details row that show a look
+// (#2113), the two buttons on each Highlight Details card that show a look
 // change without a capture and a render.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 export const WATCH_IN_GAME_STRINGS = {
   WATCH_IN_GAME: {
-    COL_TRY: 'Try',
-    COL_TRY_TITLE: 'See this highlight with your capture settings without capturing it: watch it in the game, or capture 1 s of it',
-    WATCH_BUTTON: '▶',
-    TEST_BUTTON: '●',
+    WATCH_BUTTON: '▶ Watch in Game',
+    TEST_BUTTON: '● Test Capture',
     /** The Watch button's hint; `recordingOnly` names the commands that show only in a recording. */
     watchTitle: (recordingOnly, obsMode) => [
       'Watch in Game: plays this highlight in the game, in front with its sound, from its pre-roll, with your Initial and Scheduled Commands, without capturing it. At the clip\'s end the demo pauses: the play button on the demo bar, or dem_pause 0 in the console, plays on.',
