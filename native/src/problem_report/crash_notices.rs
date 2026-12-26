@@ -135,9 +135,7 @@ impl std::error::Error for CrashNoticeError {
 
 /// `%APPDATA%\dod-studio\reports\crash_notices.json`.
 pub fn state_path() -> PathBuf {
-    crate::shared::paths::get_appdata_dir()
-        .join("reports")
-        .join(STATE_FILE_NAME)
+    super::reports_dir().join(STATE_FILE_NAME)
 }
 
 /// The state saved at `path`. No file yet is a first look (ask, nothing

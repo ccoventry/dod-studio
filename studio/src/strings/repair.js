@@ -77,6 +77,13 @@ const missingEndShort = (missing) => (missing ? " The end of the recording is mi
 // The offer before a batch or a preview (#1983), in the owner's words: Studio
 // plays a demo cut off before its end up to the cut, repaired or not.
 const cutOffOffer = (one, does) => `${one ? 'It plays' : 'They play'} up to the cut, so highlights before that ${does} as usual. Repairing is optional, and makes the ${one ? 'demo' : 'demos'} playable outside DoD Studio too.`;
+// The same offer for a demo with a connection stall (#2297), which Studio
+// plays through and the game alone stops at; and for both kinds at once.
+const stallOffer = (one, does) => `The connection stalled during ${one ? 'the recording' : 'these recordings'}, and the game by itself stops there. DoD Studio plays through it, so ${one ? 'its' : 'their'} highlights ${does} as usual. Repairing is optional, and makes the ${one ? 'demo' : 'demos'} playable outside DoD Studio too.`;
+const mixedOffer = (does) => `DoD Studio plays all of them, so their highlights ${does} as usual (a cut-off demo's up to the cut). Repairing is optional, and makes the demos playable outside DoD Studio too.`;
+// What Repair first worked on, for its log lines: cut-off demos alone, or any
+// with a connection stall among them.
+const repairedKind = (total, anyStalled) => `${anyStalled ? '' : 'cut-off '}${plural(total, 'demo', 'demos')}`;
 // What a cut-off check ran before, for its log lines.
 const CUT_OFF_BEFORE = { batch: 'a capture batch', preview: 'a preview' };
 // How the offer was answered, for its log line.
@@ -172,6 +179,8 @@ export const REPAIR_STRINGS = {
     // What a repair came to.
     gap: (from, to, lost) => `${from}–${to} (${lost} s)`,
     repaired: (gaps, lost, kept, name) => `Repaired: ${gaps} gap${gaps === 1 ? '' : 's'} cut out (${gaps === 1 ? '' : 'in all '}${lost} s of recording lost, ${kept}% kept). Saved as ${name}.`,
+    // A connection stall put right (#2297): nothing is cut out.
+    stallRepaired: (name) => `Repaired: the connection stall in it no longer stops the game. Saved as ${name}.`,
     gapsTitle: (list) => `Gaps, in time since the recording started: ${list}`,
     ENDS_AT_LAST_GAP: 'After that the recording breaks once more and the rest could not be read, so the repair ends at that break.',
     repairedEndCutOff: (kept, name) => `Repaired: the recording breaks and the rest could not be read, so the repair ends at the break (${kept}% kept). Saved as ${name}.`,
@@ -195,6 +204,25 @@ export const REPAIR_STRINGS = {
     CUT_OFF_DETAIL_MISSING: 'Plays up to the cut, the rest is missing',
     // After the damage line of Highlight Details and the Demo Analyzer.
     MISSING_END: missingEnd(),
+    stallDetail: (clock) => `Outside DoD Studio, it stops at ${clock}`,
+    // The offer's `{ title, message }` for `cut` cut-off demos and `stalled`
+    // ones with a connection stall (#2297). `missing` of the cut-off ones lack
+    // the end of a finished recording.
+    repairFirstOffer: (cut, stalled, preview, missing = 0) => {
+      const R = REPAIR_STRINGS.REPAIR;
+      const does = preview ? 'preview' : 'capture';
+      if (stalled === 0) {
+        return preview
+          ? { title: R.CUT_OFF_PREVIEW_TITLE, message: R.cutOffPreviewMessage(missing) }
+          : { title: R.cutOffBatchTitle(cut), message: R.cutOffBatchMessage(cut, missing) };
+      }
+      if (cut > 0) return { title: `${cut + stalled} demos can be repaired first`, message: mixedOffer(does) + missingEnd(missing, cut + stalled) };
+      const title = preview ? 'This demo stops partway outside DoD Studio' : `${counted(stalled, 'demo stops', 'demos stop')} partway outside DoD Studio`;
+      return { title, message: stallOffer(stalled === 1, does) };
+    },
+    // `stalls`: `[{ name, clock }]`; `answer` as cutOffAskedLog's.
+    stallAskedLog: (preview, stalls, answer) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: outside DoD Studio, a connection stall stops ${stalls.map(({ name, clock }) => `${name} at ${clock}`).join(', ')} (plays through it here); ${CUT_OFF_ANSWER[answer] || 'not started'}`,
+    stallNotRepairedLog: (preview, names) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: not repaired, ${preview ? 'previewed' : 'captured'} as ${names.length === 1 ? 'it is' : 'they are'}: ${names.join(', ')}`,
     CUT_OFF_REPAIR_FIRST: 'Repair first',
     CUT_OFF_START_ANYWAY: 'Start anyway',
     CUT_OFF_LAUNCH_ANYWAY: 'Launch anyway',
@@ -203,11 +231,11 @@ export const REPAIR_STRINGS = {
       const one = names.length === 1;
       return `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: ${names.join(', ')} ${one ? 'was' : 'were'} cut off before ${one ? 'its' : 'their'} end (plays up to the cut); ${CUT_OFF_ANSWER[answer] || 'not started'}`;
     },
-    cutOffRepairsEndedLog: (preview, repaired, total, elapsed) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: repaired ${repaired} of ${total} cut-off demo${total === 1 ? '' : 's'} in ${elapsed}; going on with the checks`,
+    cutOffRepairsEndedLog: (preview, repaired, total, elapsed, anyStalled = false) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: repaired ${repaired} of ${total} ${repairedKind(total, anyStalled)} in ${elapsed}; going on with the checks`,
     // The Capture footer's Cancel during Repair first (cancelCutOffRepairs).
     // `inQueue`: how many of the `repaired` copies the queue holds (a copy
     // whose scan was cancelled is not in it).
-    cutOffRepairsCancelledLog: (preview, repaired, inQueue, total, elapsed) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: Repair first cancelled after ${elapsed}, ${repaired} of ${total} cut-off demo${total === 1 ? '' : 's'} repaired${inQueue === repaired ? '' : ` (${inQueue} in the queue)`}; not ${preview ? 'launched' : 'started'}`,
+    cutOffRepairsCancelledLog: (preview, repaired, inQueue, total, elapsed, anyStalled = false) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: Repair first cancelled after ${elapsed}, ${repaired} of ${total} ${repairedKind(total, anyStalled)} repaired${inQueue === repaired ? '' : ` (${inQueue} in the queue)`}; not ${preview ? 'launched' : 'started'}`,
     // Cancel while Repair first waited on a repair the user started from the
     // demo's row: only the wait stops; that repair goes on.
     cutOffWaitStoppedLog: (preview, name) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: stopped waiting on ${name}'s repair, started from its row, which goes on`,

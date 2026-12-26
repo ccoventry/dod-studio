@@ -6,7 +6,7 @@ import { parseDsn } from './dsn.mjs';
 import { senderKey } from './caps.mjs';
 
 /**
- * Where Studio's `sentry` crate posts when its DSN is
+ * Where Studio posts: the path Sentry's own libraries use for the DSN
  * `https://<any key>@<relay address>/1`. The 1 stands in for Sentry's project
  * number, which only the relay knows.
  */
@@ -27,7 +27,7 @@ const RETRY_WHEN_NOT_COUNTED_SECONDS = 60;
 const COUNT_ATTEMPTS = 2;
 /** Stands in for the sender's address, which Cloudflare might otherwise add. */
 const NO_ADDRESS = '0.0.0.0';
-/** How Sentry tells the `sentry` crate to slow down. */
+/** How Sentry tells a sender to slow down. */
 const RATE_LIMIT_HEADERS = ['Retry-After', 'X-Sentry-Rate-Limits'];
 
 /**

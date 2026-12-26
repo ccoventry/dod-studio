@@ -57,7 +57,7 @@ test('an event stops at the size Sentry takes', () => {
   refuses(envelope([eventItem('x'.repeat(MAX_EVENT_BYTES + 1))]), /event too large/);
 });
 
-test("the crate's note of lost reports is accepted beside an event, once and small", () => {
+test("a library's note of lost reports is accepted beside an event, once and small", () => {
   const note = (size = 2) => eventItem('x'.repeat(size), { type: 'client_report' });
   assert.equal(checkEnvelope(envelope([eventItem(), attachmentItem(), note()])), EVENT_ID);
   refuses(envelope([eventItem(), note(), note()]), /more than 1 client_report/);
