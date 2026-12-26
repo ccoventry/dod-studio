@@ -52,6 +52,13 @@ pub struct ObsTakeState {
     /// (`hlcr::kill_times`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_ms: Option<u64>,
+    /// OBS said it records within `client::RECORD_START_PROMPT` of Studio's
+    /// ask, so [`lead_ms`](Self::lead_ms) counts from that word and not from
+    /// the ask: the file holds about that much ahead of the clip, give or
+    /// take that allowance (`hlcr::take_verdict`). Set only with `lead_ms`;
+    /// a file from before it was kept reads as not prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lead_prompt: bool,
     /// The take was salvaged from what OBS left after its stop failed
     /// (#2066): a partial take.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -280,6 +287,28 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_lead_in_is_kept_and_an_older_file_reads_as_not_prompt() {
+        let block = Scratch::new("obs_take_lead_prompt");
+        let prompt = ObsTakeState {
+            lead_ms: Some(1600),
+            lead_prompt: true,
+            ..ObsTakeState::default()
+        };
+        save(block.path(), prompt);
+        assert_eq!(read(block.path()), Some(prompt));
+        // Written before `lead_prompt` was kept: the lead may count from the
+        // ask, so it is not prompt.
+        std::fs::write(block.path().join(FILE), br#"{"lead_ms":1600}"#).unwrap();
+        assert_eq!(
+            read(block.path()),
+            Some(ObsTakeState {
+                lead_ms: Some(1600),
+                ..ObsTakeState::default()
+            })
+        );
+    }
+
+    #[test]
     fn a_recording_is_kept_until_it_stops_and_a_late_start_after() {
         let block = Scratch::new("obs_take_state");
         assert_eq!(read(block.path()), None);
@@ -293,6 +322,7 @@ mod tests {
                 not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
+                lead_prompt: false,
             },
         );
         assert_eq!(read(block.path()).map(|s| s.recording), Some(true));
@@ -304,6 +334,7 @@ mod tests {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
         };
         save(block.path(), late);
         assert_eq!(read(block.path()), Some(late));
@@ -350,6 +381,7 @@ mod tests {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
         };
         assert_eq!(state(false, None, false).partial(), None);
         assert_eq!(
@@ -505,6 +537,7 @@ mod tests {
                 not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
+                lead_prompt: false,
             },
         );
         note_salvaged(&late);
@@ -518,6 +551,7 @@ mod tests {
                 not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
+                lead_prompt: false,
             })
         );
     }
