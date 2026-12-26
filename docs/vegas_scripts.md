@@ -9,6 +9,7 @@ Compatibility: VEGAS Pro 14 or newer (the scripts use `ScriptPortal.Vegas`). Son
 | Script | What it does | More |
 |---|---|---|
 | **[DoD Studio] Nameplates** | Puts each player's nameplate on a track above their clips, from the clip list **Export VEGAS EDL…** saves beside the EDL. Select the clips first, or none for every clip. | [`vegas_nameplates.md`](vegas_nameplates.md) |
+| **[DoD Studio] Check My Movie** | Checks a project before you render it and takes you to what looks wrong: gaps, missing nameplates, clips that start over, sound out of sync and more. You tick the checks and the tracks with your footage. | [`vegas_check_my_movie.md`](vegas_check_my_movie.md) |
 | **[DoD Studio] Relink Clips** | Points a VEGAS project's clips at their moved or renamed videos and keeps your edit, from the list **Export VEGAS Relink List…** saves. | [`vegas_relink.md`](vegas_relink.md) |
 
 Every script's name starts `[DoD Studio] `, so they sit together in VEGAS's Tools > Scripting menu. More scripts will join this list; each gets a row here and in the window.

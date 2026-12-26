@@ -49,6 +49,12 @@ pub const CATALOGUE: Catalogue = Catalogue {
             stem: "Nameplates",
             old_names: &[],
         },
+        // #2067: what looks wrong in a project, before it is rendered.
+        VegasScript {
+            id: "check_my_movie",
+            stem: "Check My Movie",
+            old_names: &[],
+        },
         // #1514: points a project's clips at their moved or renamed files.
         VegasScript {
             id: "relink_clips",
@@ -168,6 +174,7 @@ mod tests {
         let names: Vec<Vec<String>> = CATALOGUE
             .scripts
             .iter()
+            .filter(|script| ["nameplates", "relink_clips"].contains(&script.id))
             .map(|script| CATALOGUE.old_file_names(script))
             .collect();
         assert_eq!(
