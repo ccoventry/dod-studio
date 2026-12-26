@@ -1,8 +1,10 @@
 // Demos missing from disk (#1964): the Master Demo Queue's line, Look again,
 // and the list of moved demos to tick.
 
-const demos = (n) => `${n} demo${n === 1 ? '' : 's'}`;
-const is = (n) => (n === 1 ? 'is' : 'are');
+import { counted, plural } from '../plural.js';
+
+const demos = (n) => counted(n, 'demo', 'demos');
+const is = (n) => plural(n, 'is', 'are');
 const FEW = 3;
 const fewNames = (names) => (names.length > 0 && names.length <= FEW ? ` (${names.join(', ')})` : '');
 
@@ -34,6 +36,13 @@ export const MISSING_DEMOS_STRINGS = {
 
     // How many of the demos still missing may be files in the cloud.
     onlineOnlyNote: (n) => `${n === 1 ? 'A file that may be a missing demo is' : `Files that may be ${n} of the missing demos are`} ${inCloud(n)}`,
+    // How many of the demos still missing have a file with their size and start
+    // that ends differently, which is never offered (#1972).
+    damagedFoundNote: (n) => plural(
+      n,
+      "The file found for a missing demo starts like it but ends differently, so one of the two is damaged and it isn't offered. Use Locate… to pick it anyway.",
+      `The files found for ${n} missing demos start like them but end differently, so one of each two is damaged and they aren't offered. Use Locate… to pick one anyway.`,
+    ),
     // How many the search that stopped early didn't find.
     searchStoppedNote: (n) => `The search stopped early, so ${n === 1 ? 'a copy' : 'copies'} may be in folders it did not reach. Use Locate… to pick the file${n === 1 ? '' : 's'}.`,
     // What a look found. `name` is set when it was one row's own Look again.
@@ -81,20 +90,22 @@ export const MISSING_DEMOS_STRINGS = {
     },
 
     // The activity log.
-    lookStartLog: (n) => `[project] Look again: ${n} missing demo(s)`,
+    lookStartLog: (n) => `[project] Look again: ${n} missing ${plural(n, 'demo', 'demos')}`,
     lookEndLog: ({ back, moved, missing, ms }) => `[project] Look again: ${back} back, ${moved} at a new place, ${missing} still missing, in ${ms} ms`,
     LOOK_REPLACED_LOG: '[project] Look again: its demos left the queue meanwhile (another project, or cleared); nothing changed',
     LOOK_FAILED_LOG: '[project] Look again: the files could not be checked',
-    foundLog: (found, names) => `[project] found ${found} moved demo(s)${fewNames(names)}, asking`,
-    answerLog: (used, offered) => `[project] using ${used} of ${offered} found demo(s)`,
-    othersLog: ({ located, others, found, ms }) => `[project] located ${located}; looked near it for ${others} other missing demo(s): ${found} found, in ${ms} ms`,
-    othersSkippedLog: (others, why) => `[project] didn't look for the ${others} other missing demo(s): ${why}`,
+    foundLog: (found, names) => `[project] found ${found} moved ${plural(found, 'demo', 'demos')}${fewNames(names)}, asking`,
+    answerLog: (used, offered) => `[project] using ${used} of ${offered} found ${plural(offered, 'demo', 'demos')}`,
+    othersLog: ({ located, others, found, ms }) => `[project] located ${located}; looked near it for ${others} other missing ${plural(others, 'demo', 'demos')}: ${found} found, in ${ms} ms`,
+    othersSkippedLog: (others, why) => `[project] didn't look for the ${others} other missing ${plural(others, 'demo', 'demos')}: ${why}`,
     // Why, for the log line above and for othersSkipped.
     OTHERS_SKIPPED_LOOKING: 'DoD Studio was already looking for missing demos',
     OTHERS_SKIPPED_BATCH: 'a capture batch is running',
     OTHERS_SKIPPED_OPENING: 'a project is opening',
-    relocatedLog: (used, gone, ms) => `[project] pointed ${used} demo(s) at the files found, ${gone} no longer usable, in ${ms} ms`,
+    relocatedLog: (used, gone, ms) => `[project] pointed ${demos(used)} at the files found, ${gone} no longer usable, in ${ms} ms`,
     locateLog: (name, outcome) => `[project] Locate ${name}: ${outcome}`,
+    locateRescanLog: (name, used) => `[project] Locate ${name}: another file was picked for a row whose last scan was damaged or incomplete, ${used ? 'scanned in its place' : 'not used'}`,
+    locateOtherEndLog: (name, used) => `[project] Locate ${name}: a file that ends differently was picked, ${used ? 'used all the same' : 'not used'}`,
     followFailedLog: (err) => `[project] relocated demos' match and half not worked out again: ${err}`,
     SEARCH_FAILED_LOG: '[project] the search for moved demos failed; no row was changed',
   },

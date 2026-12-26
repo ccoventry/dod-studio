@@ -5,11 +5,14 @@
 //! list doesn't know fails the check until it is added to [`HOOK_TABLES`].
 //! Reads both as text so it runs in the fast `Source checks` CI job.
 
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
+
 mod source_tree;
 
 use std::collections::BTreeMap;
 
-use source_tree::{non_test_lines, read, relative, rust_files, workspace_root};
+use source_tree::{non_test_line_numbers, read, relative, rust_files, workspace_root};
 
 /// Each hook table keyed on a DLL's `time_date_stamp` / `size_of_image`:
 /// its file, its const and the DLL it identifies (as Studio names it).
@@ -104,11 +107,15 @@ fn hex_literal(text: &str, field: &str) -> u32 {
         .unwrap_or_else(|e| panic!("{field} `{shown}`: {e}"))
 }
 
-/// The non-test part of a file: `non_test_lines`' count of its lines.
+/// The non-test part of a file: the lines `non_test_lines` counts.
 fn non_test_text(path: &std::path::Path) -> String {
     let src = read(path);
-    let lines = non_test_lines(path, &src);
-    src.lines().take(lines).collect::<Vec<_>>().join("\n")
+    let lines: Vec<&str> = src.lines().collect();
+    non_test_line_numbers(path, &src)
+        .into_iter()
+        .map(|at| lines[at])
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The text of `const <name>: ... = [ ... ];` in `src`.

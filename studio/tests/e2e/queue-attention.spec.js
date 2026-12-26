@@ -376,7 +376,7 @@ test('Repair all repairs every damaged demo one after the other and logs the cou
   expect(await logLine(page, 'Repair all: 2 demos')).toBeTruthy();
 });
 
-test('Repair all skips a demo that left the queue, one repairing already, and one that fails', async ({ page }) => {
+test('Repair all skips a demo that left the queue and counts one that fails', async ({ page }) => {
   await page.evaluate(() => { window.__splitFails = ['broken.dem']; });
   await openWindow(page);
   await page.locator('.queue-attention-section[data-kind="repair"]').getByRole('button', { name: 'Repair all' }).click();
@@ -386,6 +386,23 @@ test('Repair all skips a demo that left the queue, one repairing already, and on
     window.__finishRow();
   });
   await expect.poll(() => logLine(page, 'Repair all done')).toContain('0 of 2 repaired, 1 failed, 0 cancelled, 1 skipped');
+});
+
+// Repair all's BUSY path (#2231): a row's own Repair is still running for
+// broken2.dem when Repair all reaches it, so Repair all starts nothing for it
+// and counts it skipped. The harness keeps one __finishRow, so the row's job
+// is kept apart and ended last.
+test('Repair all skips a demo whose row Repair is already running', async ({ page }) => {
+  await openWindow(page);
+  await rowFor(page, 'broken2.dem').locator('.damaged-repair-btn').click();
+  await expect.poll(() => calls(page)).toEqual(['repair broken2.dem']);
+  await page.evaluate(() => { window.__finishRowJob = window.__finishRow; });
+  await section(page, 'repair').getByRole('button', { name: 'Repair all' }).click();
+  await expect.poll(() => calls(page)).toEqual(['repair broken2.dem', 'repair broken.dem']);
+  await allDone(page);
+  await expect.poll(() => logLine(page, 'Repair all done')).toContain('1 of 2 repaired, 0 failed, 0 cancelled, 1 skipped');
+  expect(await calls(page)).toEqual(['repair broken2.dem', 'repair broken.dem']);
+  await page.evaluate(() => window.__finishRowJob());
 });
 
 test('Repair all goes on past a repair that throws, and says so', async ({ page }) => {
@@ -451,6 +468,45 @@ test('a demo already gone from the queue when the answer comes is not logged as 
   });
   await settle(page);
   expect(await logLine(page, 'removed worked.dem from the project')).toBeFalsy();
+});
+
+test('the garbage can keeps a demo being repaired and says why (#2137)', async ({ page }) => {
+  await openWindow(page);
+  await page.evaluate(() => window.__beginJob('frozen.dem', 'REPAIR'));
+  await rowFor(page, 'frozen.dem').locator('.list-editor-remove-btn').click();
+  await expect(page.locator('#toast-container')).toContainText('"frozen.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+  await expect(rowFor(page, 'frozen.dem')).toHaveCount(1);
+  expect(await page.evaluate(() => window.__demos.some((d) => d.name === 'frozen.dem'))).toBe(true);
+  await page.evaluate(() => window.__endJob());
+});
+
+test('Remove all keeps a demo being split, says why, and removes the others (#2137)', async ({ page }) => {
+  await openWindow(page);
+  await page.evaluate(() => window.__beginJob('frozen.dem', 'SPLIT'));
+  await section(page, 'camera').getByRole('button', { name: 'Remove all' }).click();
+  await expect(page.locator('#toast-container')).toContainText('"frozen.dem" stays in the queue while it is being split. Remove it once the split ends.');
+  await expect(page.locator('#themed-confirm-message')).toContainText('Remove 1 demo from the project?');
+  await page.locator('#themed-confirm-ok-btn').click();
+  await expect(rowFor(page, 'worked.dem')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__demos.map((d) => d.name))).toContain('frozen.dem');
+  expect(await page.evaluate(() => window.__demos.map((d) => d.name))).not.toContain('worked.dem');
+  expect(await logLine(page, 'Remove all done: 1 of 1 removed')).toBeTruthy();
+  await page.evaluate(() => window.__endJob());
+});
+
+test('Remove all keeps a demo whose split starts while its confirm is open, with one toast (#2137)', async ({ page }) => {
+  await openWindow(page);
+  await section(page, 'camera').getByRole('button', { name: 'Remove all' }).click();
+  await expect(page.locator('#themed-confirm-message')).toContainText('Remove 2 demos from the project?');
+  await page.evaluate(() => window.__beginJob('frozen.dem', 'SPLIT'));
+  await page.locator('#themed-confirm-ok-btn').click();
+  await expect(rowFor(page, 'worked.dem')).toHaveCount(0);
+  await expect(page.locator('#toast-container')).toContainText('"frozen.dem" stays in the queue while it is being split. Remove it once the split ends.');
+  await expect(page.locator('#toast-container .toast-warning')).toHaveCount(1);
+  expect(await page.evaluate(() => window.__demos.map((d) => d.name))).toContain('frozen.dem');
+  expect(await logLine(page, 'Remove all: 1 demo, 1 with work')).toBeTruthy();
+  expect(await logLine(page, 'Remove all done: 1 of 1 removed')).toBeTruthy();
+  await page.evaluate(() => window.__endJob());
 });
 
 test('Remove all is disabled while its confirm is open, and comes back on No', async ({ page }) => {

@@ -6,8 +6,9 @@ import { test, expect } from './fixtures.js';
 async function loadHarness(page) {
   await page.addInitScript(() => {
     window.__mockInvokeHandlers = {
-      // window.__holdDisk holds the disk check after the first pass.
-      calculate_export_pool_space: () => (window.__holdDisk ? new Promise(() => {}) : 500e9),
+      // window.__holdDisk holds the disk check after the first pass;
+      // window.__freeBytes is what it then finds free.
+      calculate_export_pool_space: () => (window.__holdDisk ? new Promise(() => {}) : window.__freeBytes ?? 500e9),
       diagnose_capture_output_paths: () => [],
     };
   });
@@ -66,16 +67,42 @@ test('a question answered no says it was not started', async ({ page }) => {
   await expect(page.locator('#start-capture-btn')).toBeEnabled();
 });
 
+test('the question about Google Drive demos cancelled stops it without blaming a missing demo (#1993)', async ({ page }) => {
+  await loadHarness(page);
+  await page.click('#start-capture-btn');
+  await page.waitForFunction(() => window.__demosCalls === 1);
+  await page.evaluate(() => window.__demosDone(null));
+  await expect(page.locator('#batch-status')).toHaveText('Not started.');
+  await expect(page.locator('#start-capture-btn')).toBeEnabled();
+  await expect(page.locator('.toast-error')).toHaveCount(0);
+});
+
+test('the disk is checked again when a demo was copied to this PC meanwhile (#1993)', async ({ page }) => {
+  await loadHarness(page);
+  await page.click('#start-capture-btn');
+  await page.waitForFunction(() => window.__demosCalls === 1);
+  await page.evaluate(() => {
+    window.__freeBytes = 0;
+    window.__state.currentScannedDemos[0].path = 'D:\\dod\\anzio.dem';
+    window.__demosDone(true);
+  });
+  await expect(page.locator('#batch-status')).toHaveText(/Configure at least one Capture Output directory with free space/);
+  const calls = await page.evaluate(() => window.__mockInvocations.map((c) => c.cmd));
+  expect(calls).not.toContain('validate_paths');
+  expect(calls).not.toContain('start_capture_batch');
+});
+
 // #1983: a demo cut off before its end has no directory. It plays up to the
 // cut, so Start offers Repair first or Start anyway, and Cancel stops.
 async function askAboutCutOff(page) {
   await loadHarness(page);
-  await page.evaluate(() => { window.__mockInvokeHandlers.demos_without_directory = ({ paths }) => paths; });
+  await page.evaluate(() => { window.__mockInvokeHandlers.demos_without_directory = ({ paths }) => paths.map((path) => ({ path, missing_end: true })); });
   await page.click('#start-capture-btn');
   await page.waitForFunction(() => window.__demosCalls === 1);
   await page.evaluate(() => window.__demosDone(true));
   await expect(page.locator('#themed-confirm-title')).toHaveText('1 demo was cut off before its end');
   await expect(page.locator('#themed-confirm-message')).toContainText('It plays up to the cut');
+  await expect(page.locator('#themed-confirm-message')).toContainText('If you can still copy or download the full demo, add it to the queue again to bring them back.');
   await expect(page.locator('#themed-confirm-details')).toContainText('anzio.dem');
   await expect(page.locator('#themed-confirm-choices button')).toHaveText(['Repair first', 'Start anyway']);
 }
@@ -103,7 +130,7 @@ test('a demo cut off before its end: Repair first repairs it with the line sayin
     window.__mockInvokeHandlers.steam_state = () => 'ready';
   });
   await page.locator('#themed-confirm-choices button', { hasText: 'Repair first' }).click();
-  await expect(page.locator('#batch-status')).toHaveText('Repairing the demos cut off before their end (1 of 1)…');
+  await expect(page.locator('#batch-status')).toHaveText('Repairing demos first (1 of 1)…');
   await expect(page.locator('#start-capture-btn')).toBeDisabled();
   expect(await page.evaluate(() => window.__mockInvocations.some((c) => c.cmd === 'validate_paths'))).toBe(false);
   await page.evaluate(() => window.__repairDone());
@@ -123,7 +150,7 @@ test('a demo cut off before its end: Cancel Batch during Repair first cancels th
   await askAboutCutOff(page);
   await page.evaluate(() => { window.__holdRepair = true; });
   await page.locator('#themed-confirm-choices button', { hasText: 'Repair first' }).click();
-  await expect(page.locator('#batch-status')).toHaveText('Repairing the demos cut off before their end (1 of 1)…');
+  await expect(page.locator('#batch-status')).toHaveText('Repairing demos first (1 of 1)…');
   await expect(page.locator('#cancel-batch-btn')).toBeEnabled();
   await page.click('#cancel-batch-btn');
   await expect(page.locator('#cancel-batch-btn')).toBeDisabled();
@@ -162,7 +189,7 @@ test('a demo cut off before its end: Repair first waiting on the row\'s Repair &
     m.runRepairJob({ path: 'C:\\demos\\anzio.dem' }, () => new Promise((resolve) => { window.__splitDone = resolve; }), null, 'repairSplit');
   }));
   await page.locator('#themed-confirm-choices button', { hasText: 'Repair first' }).click();
-  await expect(page.locator('#batch-status')).toHaveText('Repairing the demos cut off before their end (1 of 1)…');
+  await expect(page.locator('#batch-status')).toHaveText('Repairing demos first (1 of 1)…');
   await page.evaluate(() => window.__splitDone(true));
   const line = 'Not started: anzio.dem was repaired and split while this waited. Check the queue and start again.';
   await expect(page.locator('#batch-status')).toHaveText(line);

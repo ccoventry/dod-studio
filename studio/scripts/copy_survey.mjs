@@ -11,7 +11,8 @@
 // not by the short-cut rule, which is what the numbers are there to judge:
 // the pairs only that rule tells are listed by name.
 import { readFileSync } from 'node:fs';
-import { hasKillClock, heldByCopies, isSplitPieceOf, recordingKind } from '../src/same_highlight.js';
+import { hasKillClock } from '../src/kill_clock.js';
+import { heldByCopies, isSplitPieceOf, recordingKind } from '../src/same_highlight.js';
 
 const SHARED_KILLS = 3;
 const NEAR_SECONDS = 1;

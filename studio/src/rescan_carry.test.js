@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { matchRescanHighlights, applyRescanWork, rescanReport } from './rescan_carry.js';
+import { matchRescanHighlights, matchSetAside, applyRescanWork, rescanReport } from './rescan_carry.js';
+import { keepSetAside } from './set_aside.js';
 import { UNCARRIED_REASON } from './split_carry.js';
 import { renameUidsInTakeIndex, streakUid, recordTake, resolveTake } from './take_index.js';
 
@@ -70,15 +71,111 @@ describe('carrying work across a rescan', () => {
     expect(other.notes).toBeUndefined();
     const report = rescanReport([{ previous, result }]);
     expect(report.toast).toEqual({
-      text: expect.stringContaining('kept the work on 0 of 1 highlights'),
+      text: expect.stringContaining('kept the work on 0 of 1 highlight'),
       type: 'warning',
     });
-    expect(report.log[0]).toBe('[rescan] kept the work on 0 of 1 highlight(s) across 1 demo(s)');
+    expect(report.log[0]).toBe('[rescan] kept the work on 0 of 1 highlight across 1 demo');
     expect(report.log[1]).toBe('[rescan] a.dem:');
-    expect(report.log[2]).toContain('NOT KEPT');
+    expect(report.log[2]).toContain('SET ASIDE');
     expect(report.log[2]).toContain('no highlight in the new scan has the same player and kills');
     expect(report.log[2]).toContain('Review: Maybe');
     expect(report.log[2]).toContain('Note: "gone"');
+  });
+
+  describe('a file damaged on disk, then the whole one put back (#1972)', () => {
+    const first = [[100, 10, 'K98'], [300, 12, 'K98']];
+    const last = [[9000, 90, 'BAR'], [9200, 92, 'BAR'], [9400, 94, 'BAR']];
+    const work = { notes: 'the ace', curation: 'Keep', status: 'Captured', selected: true, clipName: 'ace', start_index: 1, end_index: 2 };
+    /** Scans `fresh` over `previous`, as queue_scan.js does. */
+    const scanOver = (previous, fresh) => {
+      const result = matchRescanHighlights(previous, fresh);
+      applyRescanWork(previous, result);
+      keepSetAside(fresh, result.setAside);
+      return { fresh, result, report: rescanReport([{ previous, result }]) };
+    };
+
+    it.each([['some', [hl(first)]], ['none', []]])('brings all the work back when the damaged file had %s of the highlights', (_, left) => {
+      const original = demo([hl(first, { notes: 'one' }), hl(last, work)]);
+      const broken = scanOver(original, demo(left));
+      expect(broken.report.toast.type).toBe('warning');
+      expect(broken.report.toast.text).toContain('come back if a later scan matches');
+      expect(broken.fresh.setAside.map((s) => s.notes)).toContain('the ace');
+
+      // The project is saved and opened in between.
+      const reopened = JSON.parse(JSON.stringify(broken.fresh));
+      const whole = scanOver(reopened, demo([hl(first), hl(last)]));
+      expect(whole.fresh.streaks[0]).toMatchObject({ notes: 'one' });
+      expect(whole.fresh.streaks[1]).toMatchObject(work);
+      expect(whole.fresh.setAside).toBeUndefined();
+      expect(whole.report.toast.type).toBe('success');
+    });
+
+    it('keeps it through scans that still lack it, and says so only once', () => {
+      const broken = scanOver(demo([hl(last, work)]), demo([]));
+      const again = scanOver(broken.fresh, demo([hl(first)]));
+      expect(again.report).toEqual({ toast: null, log: [] });
+      expect(again.fresh.setAside).toEqual(broken.fresh.setAside);
+      expect(scanOver(again.fresh, demo([hl(last)])).fresh.streaks[0]).toMatchObject(work);
+    });
+
+    it.each([['the same', last], ['fewer', last.slice(0, 2)]])('joins it to work done since on a highlight the damaged file had with %s kills', (_, kills) => {
+      const broken = scanOver(demo([hl(last, { ...work, notes: 'old', clipName: undefined })]), demo([hl(first)]));
+      broken.fresh.streaks = [hl(kills, { notes: 'new', curation: 'Maybe', clipName: 'mine' })];
+      const next = scanOver(broken.fresh, demo([hl(last)]));
+      expect(next.fresh.streaks[0]).toMatchObject({ curation: 'Maybe', clipName: 'mine', status: 'Captured' });
+      expect(next.fresh.streaks[0].notes).toMatch(/new[^]*old/);
+      expect(next.fresh.setAside).toBeUndefined();
+      expect(next.report.toast.type).toBe('warning');
+      expect(next.report.toast.text).toContain('On 1 highlight part of the work set aside earlier was left out, because it has its own');
+      expect(next.report.log.find((l) => l.startsWith('[marks]'))).toMatch(/kept its own Review mark.* over the work set aside earlier.*Review: Keep/);
+    });
+
+    const threeKills = (extra) => scanOver(demo([hl(last, extra)]), demo([hl(first)])).fresh;
+    const twoAndNew = (extra) => ({ ...threeKills(extra), streaks: [hl(last.slice(0, 2), { notes: 'new' })] });
+    it.each([
+      ['set by hand', { notes: 'old', start_index: 1, end_index: 2 }, [1, 2]],
+      ['of a clip with every kill', { status: 'Captured' }, [0, 2]],
+      ['never touched', { notes: 'old' }, [0, 2]],
+    ])('a highlight cut short and noted meanwhile comes back with the Kill Range %s', (_, extra, range) => {
+      const next = scanOver(twoAndNew(extra), demo([hl(last)]));
+      const [back] = next.fresh.streaks;
+      expect([back.start_index, back.end_index]).toEqual(range);
+      expect(back.notes).toContain('new');
+      expect(next.report.toast.type).toBe('success');
+    });
+
+    it('of work done between two damaged scans, the newer wins and the notes are joined', () => {
+      const once = scanOver(demo([hl(last, { curation: 'Skip', notes: 'old' })]), demo([hl(last.slice(0, 2))])).fresh;
+      Object.assign(once.streaks[0], { curation: 'Keep', notes: 'new' });
+      const twice = scanOver(once, demo([hl(first)])).fresh;
+      expect(twice.setAside.map((s) => s.notes)).toEqual(['new', 'old']);
+      const back = scanOver(twice, demo([hl(last)])).fresh;
+      expect(back.streaks[0].curation).toBe('Keep');
+      expect(back.streaks[0].notes).toMatch(/^new[^]*old/);
+      expect(back.setAside).toBeUndefined();
+    });
+
+    it('a status from a capture replaces one set by hand since, and the log says so', () => {
+      const next = scanOver({ ...threeKills({ status: 'Captured' }), streaks: [hl(last.slice(0, 2), { status: 'Pending', statusByHand: true })] }, demo([hl(last)]));
+      expect(next.fresh.streaks[0].status).toBe('Captured');
+      expect(next.report.log.join('\n')).toMatch(/its status was Pending, set by hand, and is now Captured/);
+    });
+
+    it.each([
+      [{ curation: 'Skip' }, { selected: true }, 'kept its own tick over'],
+      [{ selected: true }, { curation: 'Skip' }, 'kept its own Skip mark over'],
+    ])('names the part that stayed (%o)', (older, newer, text) => {
+      const next = scanOver({ ...threeKills(older), streaks: [hl(last, newer)] }, demo([hl(last)]));
+      expect(next.report.log.join('\n')).toContain(text);
+    });
+
+    it('a Kill Range narrowed since wins over the older one, and that is said', () => {
+      const row = threeKills({ start_index: 1, end_index: 2, notes: 'old' });
+      row.streaks = [hl(last.slice(0, 2), { start_index: 0, end_index: 0 })];
+      const next = scanOver(row, demo([hl(last)]));
+      expect(next.fresh.streaks[0]).toMatchObject({ start_index: 0, end_index: 0, notes: 'old' });
+      expect(next.report.toast.type).toBe('warning');
+    });
   });
 
   it('two highlights with the same pattern are not guessed', () => {
@@ -95,6 +192,62 @@ describe('carrying work across a rescan', () => {
     const result = matchRescanHighlights(demo([a]), demo([to]));
     expect(result.carried).toHaveLength(1);
     expect(result.uncarried).toEqual([]);
+  });
+
+  // #1972: a row can hold the work of two demos that were at its path in turn.
+  describe('set-aside work stays within its recording', () => {
+    const full = [[100, 10, 'K98'], [300, 12, 'K98'], [600, 15, 'K98']];
+    const later = (kills, ticks) => kills.map(([tick, secs, weapon]) => [tick + ticks, secs + ticks / 100, weapon]);
+    const aside = (kills, source_key) => ({ ...demo([]), setAside: [hl(kills, { notes: 'n', source_key })] });
+    const fresh = (kills) => ({ ...demo([hl(kills)]), file_key: 'k-whole' });
+    const moves = (kills, key, to = full) => {
+      const answers = [matchSetAside, matchRescanHighlights].map((match) => match(aside(kills, key), fresh(to)));
+      expect(answers[0].setAside).toEqual(answers[1].setAside);
+      return answers[0].setAside.length === 0;
+    };
+
+    it('goes to a file with a kill at the same tick, a frame or two off', () => {
+      expect(moves(full, 'k-whole')).toBe(true);
+      expect(moves(full.slice(0, 2), 'k-short')).toBe(true);
+      expect(moves(later(full, 2), 'k-cut')).toBe(true);
+      expect(moves(later(full, 50), undefined)).toBe(true);
+      expect(moves(later(full, 50), 'k-other')).toBe(false);
+    });
+
+    it('goes to a repaired copy, whose kills after the gap have other ticks and the same times', () => {
+      const repaired = full.map(([tick, secs, weapon]) => [tick - 500, secs, weapon]);
+      expect(moves(repaired, 'k-other')).toBe(true);
+      expect(moves(repaired.slice(0, 1), 'k-other', full.slice(0, 1))).toBe(true);
+    });
+
+    it('goes to a highlight that has only some of its kills', () => {
+      const cutInTwo = { ...demo([hl(full.slice(0, 2)), hl(full.slice(2))]), file_key: 'k-whole' };
+      expect(matchSetAside(aside(full, 'k-other'), cutInTwo).setAside).toEqual([]);
+    });
+
+    // #920: a file on a bad USB stick had every kill at 0.0009 s.
+    it('goes by the tick alone in a demo whose clock is stuck', () => {
+      const kill = (tick, secs) => [[tick, secs, 'K98']];
+      const other = hl([[90000, 0.0009, 'BAR']]);
+      [0.0009, 700].forEach((secs) => {
+        const stuck = (tick) => ({ ...demo([hl(kill(tick, secs)), { ...other, kills: [[90000, secs, 'BAR']] }]), file_key: 'k-whole' });
+        expect(matchSetAside(aside(kill(30000, secs), 'k-other'), stuck(15000)).setAside).toHaveLength(1);
+        expect(matchSetAside(aside(kill(30000, secs), 'k-other'), stuck(30002)).setAside).toEqual([]);
+      });
+      // A single kill, which can't show that the clock is stuck.
+      expect(moves(kill(30000, 0.0009), 'k-other', kill(15000, 0.0009))).toBe(false);
+    });
+
+    it('stays when a file of its size and start has only a look-alike at another moment: that one lost the right one', () => {
+      const double = (tick, secs, gap) => [[tick, secs, 'K98'], [tick + gap * 100, secs + gap, 'K98']];
+      expect(moves(double(30000, 300, 3), 'k-whole', double(15000, 150, 3.3))).toBe(false);
+    });
+
+    it('a single kill needs its tick or time, also at the same size and start: a damaged copy can lack that moment', () => {
+      const [one] = full;
+      expect(moves([one], 'k-whole', [one])).toBe(true);
+      expect(moves(later([one], 500), 'k-whole', [one])).toBe(false);
+    });
   });
 
   it('no toast and no log when nothing rescanned had work on it', () => {

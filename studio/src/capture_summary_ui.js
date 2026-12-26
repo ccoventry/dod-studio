@@ -9,7 +9,7 @@ import { STRINGS } from './strings.js';
 let getSetup = () => null;
 
 /** Opens Configuration on `tab` and focuses `field` there. */
-function openSetting(tab, field) {
+export function openSetting(tab, field) {
   setCaptureDetailSubtab('configuration');
   document.querySelector(`.config-tab-btn[data-tab="${tab}"]`)?.click();
   const el = document.querySelector(field);

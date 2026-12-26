@@ -4,11 +4,25 @@
 //! `CaptureStreak.kills` is `(tick, time, weapon)`, which the patcher uses and
 //! which stays as it is. These facts ride beside it on the Studio side only.
 
-use analysis::{Analysis, Connection, FlagTag, Headshot, Team, flag_tags_of, headshot_of};
+use crate::maps::crossing::WallMap;
+use crate::maps::wall_check::Through;
+use analysis::{
+    Analysis, Connection, FlagTag, Headshot, RecorderShot, Team, flag_tags_of, headshot_of, kill_at,
+};
+
+/// The shot behind a kill by a POV demo's recorder, and how far it carried.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KillShot {
+    #[serde(flatten)]
+    pub shot: RecorderShot,
+    /// World units between the two players, `None` when the demo didn't have
+    /// both.
+    pub distance: Option<f32>,
+}
 
 /// A highlight's facts beside its streak (the clip name, the headshot
-/// filter, the flag tags), one entry per kill.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// filter, the tags), one entry per kill.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StreakFacts {
     /// "Allies", "British", "Axis", "Spectator" or "Unknown".
     pub faction: String,
@@ -18,6 +32,12 @@ pub struct StreakFacts {
     pub headshots: Vec<Headshot>,
     /// What was going on at the flags at each kill (#1132).
     pub flag_tags: Vec<Vec<FlagTag>>,
+    /// The shot behind each kill, `None` for a kill the demo's recorder
+    /// didn't make (#621).
+    pub shots: Vec<Option<KillShot>>,
+    /// What each kill's bullet went through first (#621), `None` for nothing
+    /// or when the demo or a missing map can't tell.
+    pub through: Vec<Option<Through>>,
 }
 
 /// A side as a clip name spells it. `allies_are_british` covers a demo
@@ -38,9 +58,11 @@ pub fn faction_name(team: Option<&Team>, allies_are_british: bool) -> &'static s
 /// `first_kill_tick`, or `None` when no such streak is in the analysis.
 ///
 /// Sides are each player's team at the end of the demo, which is the side
-/// they played for a demo that is one half of a match.
+/// they played for a demo that is one half of a match. `map` is the demo's
+/// own map (`WallMaps::of`), which `through` needs.
 pub fn streak_facts(
     analysis: &Analysis,
+    map: Option<&WallMap>,
     player_index: usize,
     first_kill_tick: i32,
 ) -> Option<StreakFacts> {
@@ -74,6 +96,16 @@ pub fn streak_facts(
             time,
             victim_id,
         ));
+        let kill = kill_at(&analysis.state.kill_positions, time, victim_id);
+        facts.shots.push(kill.and_then(|k| {
+            Some(KillShot {
+                shot: k.shot?,
+                distance: k.distance.map(f32::round),
+            })
+        }));
+        facts
+            .through
+            .push(kill.zip(map).and_then(|(k, map)| map.through(analysis, k)));
         let victim = players.iter().find(|p| &p.id == victim_id);
         facts
             .victims
@@ -100,6 +132,33 @@ mod tests {
         assert_eq!(faction_name(None, false), "Unknown");
     }
 
+    /// The names `studio/src/highlight_tags.js` reads, and a saved project
+    /// reads back.
+    #[test]
+    fn a_kills_shot_is_one_flat_object_and_null_without_one() {
+        let shots = vec![
+            None,
+            Some(KillShot {
+                shot: RecorderShot {
+                    zoomed: Some(false),
+                    quiet_before: Some(10.0),
+                    quiet_after: None,
+                },
+                distance: Some(612.0),
+            }),
+        ];
+        let json = serde_json::to_value(&shots).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!([
+                null,
+                {"zoomed": false, "quiet_before": 10.0, "quiet_after": null, "distance": 612.0},
+            ])
+        );
+        let read: Vec<Option<KillShot>> = serde_json::from_value(json).unwrap();
+        assert_eq!(read, shots);
+    }
+
     #[test]
     fn a_streaks_facts_carry_each_kills_headshot_and_flag_tags() {
         let path = concat!(
@@ -114,10 +173,14 @@ mod tests {
         for highlight in highlights.shown() {
             let first = highlight.kills[0].frame_index as i32;
             let slot = usize::from(highlight.slot.unwrap());
-            let facts = streak_facts(&analysis, slot, first).unwrap();
+            let facts = streak_facts(&analysis, None, slot, first).unwrap();
             assert_eq!(facts.headshots.len(), highlight.kills.len());
             assert_eq!(facts.headshots.len(), facts.victims.len());
             assert_eq!(facts.flag_tags.len(), facts.victims.len());
+            assert_eq!(facts.shots.len(), facts.victims.len());
+            assert_eq!(facts.through.len(), facts.victims.len());
+            // A POV demo lists its recorder's kills alone, so each has its shot.
+            assert!(facts.shots.iter().all(Option::is_some));
             let shown: Vec<_> = highlight
                 .kills
                 .iter()

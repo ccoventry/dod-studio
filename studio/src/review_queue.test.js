@@ -316,7 +316,7 @@ describe('what the game box shows for a highlight (#1601)', () => {
     expect(rows([hltv]).map((h) => h.player)).toEqual(['']);
   });
 
-  it("sends each kill's time in the recording, the times Highlight Details' Dur. column uses", () => {
+  it("sends each kill's time in the recording, the times a Highlight Details card's duration uses", () => {
     const [row] = rows([demo('p.dem', [streak()])]);
     expect(row.kill_seconds).toEqual([10, 12, 15]);
     expect(row.kill_times).toEqual([40.5, 42.5, 45.5]);

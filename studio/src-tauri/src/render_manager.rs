@@ -18,6 +18,7 @@ use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::autosave::RenderSessionData;
 use native::hlcr::clip_id::{ClipTag, StreamTagFailures, stamp_new_render};
 use native::hlcr::config::{RenderCodec, RenderConfig};
+use native::hlcr::kill_list;
 use native::hlcr::renderer::segment_runners::SegmentRunners;
 use native::hlcr::renderer::thread_share::{Game, LiveThreadShare};
 use native::hlcr::renderer::{
@@ -225,6 +226,19 @@ fn stamp_finished_render(attempt: &RenderAttempt, take_key: &str) -> Option<Stri
         }
     }
     stamp.content_hash
+}
+
+/// Leaves what later finds a finished render and its kills: its tags
+/// ([`stamp_finished_render`]) and, when the file can't hold them, its kill
+/// times in app data (`kill_list`, #2067). Returns the video's fingerprint.
+fn leave_marks_of_render(
+    attempt: &RenderAttempt,
+    take_key: &str,
+    take_folder: &str,
+) -> Option<String> {
+    let hash = stamp_finished_render(attempt, take_key)?;
+    kill_list::keep_for_render(std::path::Path::new(take_folder), attempt, &hash);
+    Some(hash)
 }
 
 /// The first non-empty line of an FFmpeg error log, cut to a readable
@@ -897,7 +911,7 @@ fn apply_render_update(
                 let content_hash = finished_attempt
                     .as_ref()
                     .zip(key.as_deref())
-                    .and_then(|(attempt, key)| stamp_finished_render(attempt, key));
+                    .and_then(|(attempt, key)| leave_marks_of_render(attempt, key, take_folder));
                 log_markdown(&crate::messages::render::take_finished(
                     &id,
                     &key,

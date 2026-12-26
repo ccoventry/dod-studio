@@ -74,10 +74,12 @@
 //! Commands and [`poll`] both run on the game's main thread.
 
 use lock_recover::lock_or_recover;
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::demo_check::{self, DemoStamp};
 use crate::names::console_name;
 use crate::review_in_player;
 use crate::review_keys::{KeyMode, KillClock, kill_lines};
@@ -85,7 +87,8 @@ use crate::review_load::{
     LOAD_TIMEOUT_TAB, LoadNow, SETTLE_FRAMES, SLOW_LOAD, STOP_LOAD_LINE, load_now, load_since,
     load_timeout_label, slow_detail, slow_status, viewdemo_line, with_fast_load,
 };
-use crate::review_queue_file::parse_queue;
+use crate::review_progress::{back_place, next_place};
+use crate::review_queue_file::{parse_checks, parse_queue};
 
 pub const NAME: &str = console_name!("demo_review");
 
@@ -139,8 +142,8 @@ pub(crate) struct Highlight {
     /// Each kill's victim and weapon, one per kill, or none from an older
     /// Studio (#1140).
     pub details: Vec<KillDetail>,
-    /// Each kill's time in the recording, which Highlight Details' Dur.
-    /// column measures with, one per kill, or none from an older Studio
+    /// Each kill's time in the recording, which Highlight Details
+    /// measures a card's length with, one per kill, or none from an older Studio
     /// (#1601).
     pub kill_seconds: Vec<f64>,
 }
@@ -286,6 +289,9 @@ struct Review {
     /// How many highlights have no answer yet: counted at the start and
     /// lowered as answers come, not counted over the queue every frame.
     left: usize,
+    /// Each demo's file as Studio last saw it, by its path; empty from a
+    /// Studio that doesn't say.
+    handed: HashMap<String, DemoStamp>,
 }
 
 impl Review {
@@ -525,7 +531,9 @@ fn ends_too_soon(end: f64, kills: &[f64]) -> Option<String> {
 }
 
 /// Moves to highlight `at` and starts it: loads its demo, or plays it at
-/// once when that demo is the one in the player.
+/// once when that demo is the one in the player. A demo to load that isn't
+/// the file Studio checked any more can't be played (#1978): its highlights'
+/// times are another demo's.
 fn go_to(review: &mut Review, at: usize) {
     review.at = at;
     GENERATION.fetch_add(1, Ordering::Relaxed);
@@ -538,6 +546,18 @@ fn go_to(review: &mut Review, at: usize) {
             Some(why) => fail(review, why),
             None => play(review),
         }
+        return;
+    }
+    if demo_check::changed(&demo, review.handed.get(&demo).copied()) {
+        // Answered mid-highlight (#1141), the last demo still plays, maybe
+        // sped up, and no load is coming to end it: stop it here. Either call
+        // fails only with no demo player running, so with nothing to stop.
+        if sped(review) {
+            let _ = crate::demo_seek::set_time_scale(1.0);
+            review.speed = None;
+        }
+        let _ = crate::demo_seek::set_paused(true);
+        fail(review, demo_check::CHANGED.into());
         return;
     }
     let dod = crate::texture_hires::game_dir();
@@ -566,12 +586,21 @@ fn sped(review: &Review) -> bool {
     matches!(review.phase, Phase::Playing { fast: true, .. }) || review.speed.is_some()
 }
 
+/// Whether the current highlight failed because its demo's file changed:
+/// no highlight of that demo can play, so Next and Back leave the demo.
+fn demo_changed(review: &Review) -> bool {
+    matches!(&review.phase, Phase::Failed(why) if why == demo_check::CHANGED)
+}
+
 /// Moves on from the current highlight, or ends the review after the last.
 fn advance(guard: &mut Option<Review>) {
     let Some(review) = guard.as_mut() else { return };
-    if review.at + 1 < review.queue.len() {
-        let next = review.at + 1;
-        go_to(review, next);
+    if let Some(next) = next_place(&review.places, review.at, demo_changed(review)) {
+        if next == review.at + 1 {
+            go_to(review, next);
+        } else {
+            pass_over_to(review, next);
+        }
     } else {
         let answered = review.queue.iter().filter(|h| h.verdict.is_some()).count();
         let total = review.queue.len();
@@ -1107,13 +1136,15 @@ fn replay() {
 
 fn back() {
     let mut guard = lock();
-    match guard.as_mut() {
-        Some(review) if review.at > 0 => {
-            let at = review.at - 1;
-            go_to(review, at);
-        }
-        Some(_) => say("this is the first highlight"),
-        None => say("no review running"),
+    let Some(review) = guard.as_mut() else {
+        say("no review running");
+        return;
+    };
+    match back_place(&review.places, review.at, demo_changed(review)) {
+        Some(at) => go_to(review, at),
+        // A changed demo's Back leaves the demo, from any of its highlights.
+        None if review.at > 0 => say("this is the first demo"),
+        None => say("this is the first highlight"),
     }
 }
 
@@ -1159,6 +1190,11 @@ fn jump_to_demo(
         say(none);
         return;
     };
+    pass_over_to(review, to);
+}
+
+/// Moves to highlight `to`, saying how many it leaves unanswered on the way.
+fn pass_over_to(review: &mut Review, to: usize) {
     let skipped = crate::review_progress::passed_over(&review.queue, review.at, to);
     let demo = review.places.get(to).map_or(String::new(), |p| {
         format!("demo {} of {}, ", p.demo, p.demos)
@@ -1293,7 +1329,7 @@ fn start(path: &str) {
     crate::review_ask::review_started();
     let queue = match std::fs::read_to_string(path)
         .map_err(|e| format!("could not read {path}: {e}"))
-        .and_then(|text| parse_queue(&text))
+        .and_then(|text| parse_queue(&text).map(|parsed| (parsed, parse_checks(&text))))
     {
         Ok(parsed) => parsed,
         Err(why) => {
@@ -1302,7 +1338,7 @@ fn start(path: &str) {
             return;
         }
     };
-    let (queue, options) = queue;
+    let ((queue, options), handed) = queue;
     let at = match start_index(&queue, options.from) {
         Ok(at) => at,
         Err(first) => {
@@ -1335,6 +1371,7 @@ fn start(path: &str) {
     let review = guard.insert(Review {
         places,
         left: unanswered(&queue),
+        handed,
         queue,
         options,
         at,

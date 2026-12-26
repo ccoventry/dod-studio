@@ -4,7 +4,8 @@ import { STRINGS } from './strings.js';
 export const MAX_PROBLEM_PATHS_SHOWN = 3;
 
 /**
- * The end-of-batch toast's " N highlight(s) marked Captured." suffix, or ''.
+ * The end-of-batch toast's " 1 highlight marked Captured." / " N highlights
+ * marked Captured." suffix, or ''.
  * Render While Capturing marks highlights per clip (#861), before the
  * end-of-batch check runs, so the count is the distinct highlights both passes
  * marked (`markBlockCaptured` fills `dispatch.markedUids`), not the end pass's

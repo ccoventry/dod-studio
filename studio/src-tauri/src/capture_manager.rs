@@ -25,7 +25,6 @@ use std::sync::{Arc, Mutex};
 /// real parallelism here.
 const PATCH_CONCURRENCY: usize = 4;
 
-use native::capture_engine::clip_verdict::{demo_ordinals, recording_order};
 use native::capture_engine::{EngineEvent, spawn_capture_engine};
 use native::log_markdown;
 use native::patch::{
@@ -36,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 
 use crate::capture_batch_end::{BatchEnd, PreGameEnd};
-use crate::clip_verdicts::ClipEvidence;
+use crate::clip_verdicts::{ClipEvidence, mark_cut_short};
 use crate::game_process_manager::saved_settings;
 
 /// Every patch job's stage, folded into the one status line a batch shows
@@ -337,6 +336,17 @@ pub struct SerializedStreak {
     /// existed: `scanIsCurrent` rescans it.
     #[serde(default)]
     pub flag_tags: Vec<Vec<::analysis::FlagTag>>,
+    /// The shot behind each kill (#621): zoomed or not, how long the gun was
+    /// quiet around it, and how far. `None` for a kill the demo's recorder
+    /// didn't make. Empty on a demo scanned before it existed:
+    /// `scanIsCurrent` rescans it.
+    #[serde(default)]
+    pub shots: Vec<Option<native::clip_facts::KillShot>>,
+    /// What each kill's bullet went through first (#621): `wall`, `corner` or
+    /// `None`, also when the game didn't have the demo's map at the scan.
+    /// Empty on a demo scanned before it existed: `scanIsCurrent` rescans it.
+    #[serde(default)]
+    pub through: Vec<Option<native::maps::wall_check::Through>>,
     /// The scanned file's size and start hash, checked against the file on
     /// disk before a batch patches it (#196). Absent from
     /// projects saved before it existed.
@@ -380,6 +390,7 @@ impl From<SerializedStreak> for CaptureStreak {
             spectated: s.spectated,
             steam_id: s.steam_id,
             recorded_this_demo: s.recorded_this_demo.unwrap_or(false),
+            headshots: s.headshots,
         }
     }
 }
@@ -429,7 +440,8 @@ pub struct CaptureManager {
     pub cancel_token: Arc<std::sync::atomic::AtomicBool>,
     /// Why `cancel_token` went up when the user didn't raise it (#1685).
     pub stop_cause: Arc<native::capture_engine::StopCause>,
-    /// Cached config from the most recent run (used for status queries).
+    /// The running or last batch's config, read by the close prompt
+    /// (`batch_close.rs`). `None` from `claim_batch` until it is built.
     pub last_config: Arc<Mutex<Option<PatcherConfig>>>,
     /// Recording blocks the most recent batch planned, used to verify takes
     /// against disk once the batch ends.
@@ -627,6 +639,14 @@ pub struct VerifiedBlock {
     /// `salvaged_obs_takes`): cut off where OBS's recording ended. Not
     /// captured, not renderable, and Last Batch and the toasts say why.
     pub obs_salvaged: bool,
+    /// OBS's recording of this clip did not start (#2271, `clip_verdicts`):
+    /// reached, not captured, whatever its folder holds; Last Batch: Missing.
+    pub obs_not_recorded: bool,
+    /// The seconds of each freeze the game came back from while this OBS
+    /// clip recorded (#2388, `clip_verdicts`): OBS went on recording the
+    /// still window, so the take holds a still picture that long. Captured
+    /// still; Last Batch says how long. Empty for every other take.
+    pub freeze_secs: Vec<f64>,
 }
 
 /// What ended a batch while a clip was recording: the Last Batch panel and
@@ -687,8 +707,14 @@ fn mark_short_takes(
     verified: &mut [VerifiedBlock],
     settle: Option<std::time::Duration>,
 ) {
+    // The plan holds a take with no sound to its length (#2300).
     let judge = |i: usize| {
-        native::hlcr::take_length::short_take(&manifest.blocks[i].take_folder, manifest.capture_fps)
+        let block = &manifest.blocks[i];
+        native::hlcr::take_length::short_take(
+            &block.take_folder,
+            manifest.capture_fps,
+            block.plan.as_ref(),
+        )
     };
     let mut short: Vec<(usize, native::hlcr::take_length::ShortTake)> = verified
         .iter()
@@ -746,6 +772,11 @@ impl Records {
         self.last_start_tick
     }
 
+    /// How many `STOP_RECORD`s the markers counted.
+    pub(crate) fn stopped(&self) -> usize {
+        self.stopped
+    }
+
     /// `DEMO_START`: a clip the last demo left recording (it ended or stopped
     /// playing mid-clip, and the hook's batch skipped on) is over, so a
     /// Cancel later in the batch can't count it as still recording.
@@ -764,55 +795,15 @@ impl Records {
         self.stopped += 1;
     }
 
+    /// A clip is recording: the markers counted more starts than stops.
+    pub(crate) fn recording(&self) -> bool {
+        self.started > self.stopped
+    }
+
     /// A demo started playing, so the batch may have left takes on disk.
     fn reached_game(&self) -> bool {
         self.demo.is_some() || self.started > 0
     }
-}
-
-/// Marks the clip the batch's end cut short (#1081), with what ended it.
-/// With a clip still recording
-/// (more starts than stops), it is the block of the demo playing whose
-/// `record_start_tick` is the tick the last `START_RECORD` named. Without a
-/// demo, the first block from position `stopped` in recording order with that
-/// tick: a demo the hook's batch skipped sends no markers, so the recording
-/// clip can sit further on than the count says (#861's `resolve_block` does
-/// the same). With no tick, or none matching, the block at `stopped`.
-/// Without markers both counts are 0 and nothing changes.
-pub(crate) fn mark_cut_short(
-    manifest: &CaptureManifest,
-    verified: &mut [VerifiedBlock],
-    records: Records,
-    cut_by: CutBy,
-) {
-    if records.started <= records.stopped {
-        return;
-    }
-    let order = recording_order(&manifest.blocks);
-    let demo = demo_ordinals(&manifest.blocks);
-    let by_tick = records.last_start_tick.and_then(|tick| {
-        let starts_at = |i: usize| i64::from(manifest.blocks[i].record_start_tick) == tick;
-        match records.last_start_demo {
-            Some(d) => order.iter().find(|&&i| demo[i] == d && starts_at(i)),
-            None => order.iter().skip(records.stopped).find(|&&i| starts_at(i)),
-        }
-    });
-    let Some(&i) = by_tick.or_else(|| order.get(records.stopped)) else {
-        return;
-    };
-    let block = &mut verified[i];
-    // A cut clip's take is short too: the batch's end is the reason it gives,
-    // also for a take with no video yet (#2082) or one salvaged after OBS's
-    // stop failed (#2066): the end is why.
-    block.cut_short = block.captured || block.cut_short || block.no_video || block.obs_salvaged;
-    block.no_video = false;
-    block.obs_salvaged = false;
-    if block.cut_short {
-        block.cut_by = Some(cut_by);
-    }
-    block.short_take = None;
-    block.captured = false;
-    block.renderable = false;
 }
 
 /// One OBS drop-rate report as the `capture_obs_drop_rate` event (#172):
@@ -835,6 +826,19 @@ fn obs_drop_rate_payload(report: &native::obs::ObsDropReport) -> serde_json::Val
         "lagging": report.lagging,
         "capture_fps": report.capture_fps,
     })
+}
+
+/// A freeze the hook reported, or its end, as the `capture_game_freeze`
+/// event (#2388): whether the game is frozen now, and the seconds without a
+/// frame to one decimal (`freeze_warning.js`).
+fn freeze_payload(freeze: native::capture_engine::GameFreeze) -> serde_json::Value {
+    use native::capture_engine::GameFreeze;
+    let (frozen, stalled) = match freeze {
+        GameFreeze::Frozen(stalled) => (true, stalled),
+        GameFreeze::Resumed(stalled) => (false, stalled),
+    };
+    let seconds = (stalled.as_secs_f64() * 10.0).round() / 10.0;
+    serde_json::json!({ "frozen": frozen, "seconds": seconds })
 }
 
 /// Ends a batch that stopped before its game started (#1888): closes the
@@ -946,6 +950,8 @@ pub(crate) fn verify_capture_takes_settling(
                 skipped_by_game: None,
                 no_video: false,
                 obs_salvaged: false,
+                obs_not_recorded: false,
+                freeze_secs: Vec::new(),
             }
         })
         .collect();
@@ -1007,27 +1013,27 @@ pub(crate) fn record_capture_settings(manifest: &CaptureManifest, blocks: &[Veri
 
     for block in blocks.iter().filter(|b| b.captured) {
         let folder = Path::new(&block.take_folder);
-        // A take rendered while the batch ran (#861) already has a history;
-        // writing the settings keeps it.
+        // What the plan held for this block, so the take's length and
+        // kills can be checked against it (#1084).
+        let planned = manifest.blocks.iter().find(|b| b.take_folder == folder);
+        let plan = crate::clip_verdicts::plan_to_record(
+            planned.and_then(|b| b.plan.clone()),
+            block.clip_verdict,
+        );
         let meta = native::hlcr::take_meta::SessionMeta {
-            renders: native::hlcr::take_meta::read_history(folder),
-            // What the plan held for this block, so the take's length and
-            // kills can be checked against it (#1084).
-            plan: manifest
-                .blocks
-                .iter()
-                .find(|b| b.take_folder == folder)
-                .and_then(|b| b.plan.clone()),
+            plan,
             // Everything else the batch captured with (part of #1085).
             settings: manifest.settings.clone(),
             ..meta.clone()
         };
-        if let Err(e) = native::hlcr::take_meta::write(folder, &meta) {
+        if let Err(e) = native::hlcr::take_meta::write_keeping_renders(folder, meta) {
             log_markdown(
                 &crate::messages::capture::take_verify_settings_not_recorded(folder.display(), e),
             );
         }
     }
+    let captured = blocks.iter().filter(|b| b.captured).map(|b| &b.take_folder);
+    native::hlcr::kill_list::keep_for_batch(captured.map(Path::new), &manifest.capture_mode);
 }
 
 /// What `check_takes` found: the `capture_takes_verified` payload and the
@@ -1101,9 +1107,7 @@ fn check_takes(
     }
     for block in blocks.iter().filter(|b| b.cut_short) {
         let why = match block.short_take {
-            Some(s) => {
-                crate::messages::capture::take_stopped_writing_video(s.video_secs, s.audio_secs)
-            }
+            Some(s) => crate::messages::capture::take_stopped_writing_video(&s),
             None => block.cut_by.unwrap_or(end.cut_by).log_text().to_string(),
         };
         log_markdown(&crate::messages::capture::take_verify_cut_short(
@@ -1200,55 +1204,6 @@ fn finish_batch(
 
 // ── Public command handler ─────────────────────────────────────────────────────
 
-/// `Some(message)` when `init_commands` or any `custom_commands` entry is too
-/// long for a demo's ConsoleCommand frame (`native::game_config::too_long_commands`),
-/// names a `native::game_config::cfg_scan::BANNED_COMMANDS` cvar (refused everywhere), or
-/// `custom_commands` names a `SCHEDULED_BANNED_COMMANDS` one (fine in Initial
-/// Commands, refused only here) — the first one found, checking the
-/// everywhere-banned tier before the scheduled-only tier. `None` means clean.
-///
-/// Pure so it can be tested without a `tauri::AppHandle`; `start_capture_batch_impl`
-/// is the only caller.
-fn first_banned_command_error(
-    init_commands: &[String],
-    custom_commands: &[CustomCommandPayload],
-) -> Option<String> {
-    let custom_texts: Vec<String> = custom_commands.iter().map(|c| c.command.clone()).collect();
-
-    // Each command is written into one ConsoleCommand frame as typed; one that
-    // does not fit used to abort the whole app partway through patching (#453).
-    let mut too_long = native::game_config::too_long_commands(init_commands);
-    too_long.extend(native::game_config::too_long_commands(&custom_texts));
-    if let Some(command) = too_long.first() {
-        return Some(format!(
-            "\"{command}\" is {} bytes — Initial and Scheduled Commands must be under {} bytes each to fit in a demo. Split it into shorter commands.",
-            command.len(),
-            native::patch::MAX_CONSOLE_CMD_LEN
-        ));
-    }
-
-    let mut banned = native::game_config::cfg_scan::banned_commands(init_commands);
-    banned.extend(native::game_config::cfg_scan::banned_commands(
-        &custom_texts,
-    ));
-    if let Some((cvar, command)) = banned.first() {
-        return Some(format!(
-            "\"{command}\" is not allowed in Initial or Scheduled Commands — {cvar} is controlled entirely by the app."
-        ));
-    }
-
-    // Fine in Initial Commands — that's how the decal flush is meant to be
-    // configured — but the flush sizes itself against these once, before the
-    // demo plays, so a Scheduled Command changing one mid-demo would silently
-    // break that sizing rather than merely surprise.
-    let scheduled_banned = native::game_config::cfg_scan::scheduled_banned_commands(&custom_texts);
-    scheduled_banned.first().map(|(cvar, command)| {
-        format!(
-            "\"{command}\" is not allowed in Scheduled Commands — {cvar} must not change mid-demo; set it in Initial Commands instead."
-        )
-    })
-}
-
 /// Whether a batch renders its takes as they land (Render While Capturing,
 /// #861): the setting is `enabled`, the batch is not AGR, and it is not a
 /// Test Capture, whose take is never rendered or deleted (#2113).
@@ -1260,6 +1215,29 @@ fn renders_while_capturing(
     enabled
         && mode != native::patch::CaptureMode::Agr
         && !crate::test_capture::keeps_its_take(session_id)
+}
+
+/// Claims the running flag for a new batch, or refuses while one runs, and
+/// clears what the last batch left in the same lock: its cancel, its stop
+/// reason, its start state and its config. Done before any await, so a close
+/// that sees the flag up (`batch_close.rs`) reads this batch's state, and a
+/// Cancel sent from then on stands (#2264). A refused claim touches none of
+/// them: they are the running batch's.
+fn claim_batch(manager: &CaptureManager) -> Result<(), String> {
+    let mut running = lock_or_recover(&manager.is_running);
+    if *running {
+        return Err(crate::messages::CAPTURE_BATCH_ALREADY_RUNNING.to_string());
+    }
+    *running = true;
+    manager
+        .cancel_token
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    manager.stop_cause.clear();
+    manager
+        .batch_start
+        .set(native::game_handoff::StartState::Preparing);
+    *lock_or_recover(&manager.last_config) = None;
+    Ok(())
 }
 
 /// Async entry point called by the Tauri `start_capture_batch` command.
@@ -1274,8 +1252,10 @@ pub async fn start_capture_batch_impl(
     // check is only as good as the frontend" reasoning as the separate-HUD
     // guard below: whatever reaches this command directly must be refused
     // independently, not trusted because some UI state claimed it was clean.
-    if let Some(err) = first_banned_command_error(&payload.init_commands, &payload.custom_commands)
-    {
+    if let Some(err) = crate::capture_guards::first_banned_command_error(
+        &payload.init_commands,
+        &payload.custom_commands,
+    ) {
         return Err(err);
     }
 
@@ -1292,27 +1272,12 @@ pub async fn start_capture_batch_impl(
     // Rejected before the running flag is claimed, so a refused batch does not
     // leave the manager wedged.
     // ── Guard: reject concurrent batches ──────────────────────────────────────
-    {
-        let mut running = lock_or_recover(&manager.is_running);
-        if *running {
-            return Err(crate::messages::CAPTURE_BATCH_ALREADY_RUNNING.to_string());
-        }
-        *running = true;
-    }
+    claim_batch(manager)?;
 
     // The game's events pipe takes one reader, so Watch in Game's follow lets
     // go of it; a Test Capture removes the earlier ones first (#2113).
     crate::watch_in_game::let_go_of_the_game();
     crate::test_capture::before_batch(&payload.capture_directories, &payload.session_id).await;
-
-    // ── Reset cancel token from any prior run ──────────────────────────────────
-    manager
-        .cancel_token
-        .store(false, std::sync::atomic::Ordering::Relaxed);
-    manager.stop_cause.clear();
-    manager
-        .batch_start
-        .set(native::game_handoff::StartState::Preparing);
 
     // ── Build PatcherConfig from the IPC payload ───────────────────────────────
     let mut patcher_config = config_from_payload(&payload);
@@ -1627,19 +1592,11 @@ pub async fn start_capture_batch_impl(
         // Fast-forwarded gaps need the hook's demo player (#831): a patched
         // batch records them at real time, and its takes' labels say so.
         if runtime_batch.is_none() {
-            let kept = native::patch::builder::kill_gaps::keep_gaps(&mut patch_jobs);
-            if kept > 0 {
-                log_markdown(&native::patch::builder::kill_gaps::kept_gaps_message(kept));
-                // The manifest was written before the route was known, and
-                // its blocks carry the plans the takes are checked against.
-                let mut slot = lock_or_recover(&manifest_arc);
-                if let Some(manifest) = slot.as_mut() {
-                    manifest
-                        .blocks
-                        .iter_mut()
-                        .for_each(native::patch::builder::kill_gaps::keep_block_gaps);
-                }
-            }
+            crate::patched_route::fit_plans(
+                &crate::manifest_file::manifests_dir(),
+                &mut patch_jobs,
+                lock_or_recover(&manifest_arc).as_mut(),
+            );
         }
 
         // ── Write each job's patched demo before the capture engine copies it ───
@@ -2086,12 +2043,26 @@ pub async fn start_capture_batch_impl(
                             }
                             clip_evidence.salvaged.push(folder);
                         }
-                        EngineEvent::ClipReported(clip) => clip_evidence.reports.push(clip),
+                        EngineEvent::ObsNotRecorded(folder) => {
+                            clip_evidence.not_recorded.push(folder);
+                        }
+                        EngineEvent::ClipReported(clip) => {
+                            if let Some(room) = &room {
+                                room.clip_reported(&clip);
+                            }
+                            clip_evidence.reports.push(clip);
+                        }
                         // Once per skipped demo (#2025): no throttle. The
                         // activity log's line is native's (markers.rs).
                         EngineEvent::BatchProblem(problem) => {
                             let payload = clip_evidence.note_skipped(&problem, &demo_names);
                             let _ = app_emitter.emit("capture_demo_skipped", payload);
+                        }
+                        // Once per freeze and once at its end (#2388): no
+                        // throttle. A warning only (freeze_warning.js).
+                        EngineEvent::GameFreeze(freeze) => {
+                            clip_evidence.note_freeze(freeze, records);
+                            let _ = app_emitter.emit("capture_game_freeze", freeze_payload(freeze));
                         }
                         // Once, before the game starts (#1547): each line a
                         // warning toast (map_builds.js).

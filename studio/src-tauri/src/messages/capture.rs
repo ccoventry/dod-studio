@@ -4,6 +4,7 @@
 // batch, the batch start-up failures and render-while-capturing (#237). Each
 // function returns the text only; the caller still decides where it goes.
 
+use native::hlcr::take_length::{MeasuredAgainst, ShortTake};
 use std::fmt::Display;
 
 // ── capture_manager.rs: take verification ────────────────────────────────
@@ -57,6 +58,14 @@ pub fn take_verify_no_video(take_key: &str, folder: &str) -> String {
 pub fn take_verify_obs_salvaged(take_key: &str, folder: &str) -> String {
     format!(
         "[take-verify] {take_key}: OBS's stop failed at the clip's end, so the take was salvaged from what OBS had written and may be cut off: not counted as captured. Its partial take is left at {folder}."
+    )
+}
+
+/// A take whose OBS recording did not start, so its clip played on
+/// unrecorded (#2271).
+pub fn take_verify_obs_not_recorded(take_key: &str, folder: &str) -> String {
+    format!(
+        "[take-verify] {take_key}: this clip's OBS recording did not start, so nothing was recorded for it: not counted as captured, whatever {folder} holds."
     )
 }
 
@@ -115,9 +124,38 @@ pub fn take_verify_clip_short(
     )
 }
 
+/// An OBS clip the game froze in and came back while it recorded (#2388):
+/// the take holds a still picture for about `secs` (the hook's watchdog
+/// measures a freeze up to about a second over, more while it writes a
+/// hang's dump).
+pub fn take_verify_recorded_across_freeze(take_key: &str, secs: f64) -> String {
+    format!(
+        "⚠️ [take-verify] {take_key} was recorded across a freeze of about {:.0} s: OBS went on recording, so the video holds a still picture for that time. Counted as captured; cut the still out before using it.",
+        secs.round()
+    )
+}
+
+/// What a short take's video length was measured against, for the lines
+/// below: its audio, or the plan for a take with no sound (#2300).
+fn short_take_lengths(short: &ShortTake) -> String {
+    let video_secs = short.video_secs;
+    let expected_secs = short.expected_secs;
+    match short.against {
+        MeasuredAgainst::Sound => {
+            format!("{video_secs:.2} s of video, {expected_secs:.2} s of audio")
+        }
+        MeasuredAgainst::Plan => format!(
+            "{video_secs:.2} s of video, {expected_secs:.2} s planned; the take has no sound"
+        ),
+    }
+}
+
 /// The `why` of a cut-short take that stopped writing video.
-pub fn take_stopped_writing_video(video_secs: f64, audio_secs: f64) -> String {
-    format!("stopped writing video early ({video_secs:.2} s of video, {audio_secs:.2} s of audio)")
+pub fn take_stopped_writing_video(short: &ShortTake) -> String {
+    format!(
+        "stopped writing video early ({})",
+        short_take_lengths(short)
+    )
 }
 
 /// One line per session after the take check.
@@ -409,14 +447,10 @@ pub fn room_clip_obs_salvaged(clip: usize, folder: impl Display) -> String {
 }
 
 /// The clip's video stopped early.
-pub fn room_clip_stopped_early(
-    clip: usize,
-    folder: impl Display,
-    video_secs: f64,
-    audio_secs: f64,
-) -> String {
+pub fn room_clip_stopped_early(clip: usize, folder: impl Display, short: &ShortTake) -> String {
     format!(
-        "[render-while-capturing] Clip {clip} at {folder} stopped writing video early ({video_secs:.2} s of video, {audio_secs:.2} s of audio); not rendering a partial take"
+        "[render-while-capturing] Clip {clip} at {folder} stopped writing video early ({}); not rendering a partial take",
+        short_take_lengths(short)
     )
 }
 
@@ -596,15 +630,39 @@ pub fn room_stopping_batch(clip: usize, why: impl Display) -> String {
 mod tests {
     use super::*;
 
+    /// #2406's review, findings 2 and 4: the length is "about" and comes
+    /// after the word, so 80 s doesn't read "a 80 s freeze".
+    #[test]
+    fn a_take_recorded_across_a_freeze_says_about_how_long() {
+        assert_eq!(
+            take_verify_recorded_across_freeze("k", 80.2),
+            "⚠️ [take-verify] k was recorded across a freeze of about 80 s: OBS went on recording, so the video holds a still picture for that time. Counted as captured; cut the still out before using it."
+        );
+    }
+
     #[test]
     fn take_lines_keep_their_wording() {
         assert_eq!(
             take_verify_started_late("k", 40, "/f"),
             "[take-verify] k: OBS started recording 40 ms after the clip's first frame, so the take is missing its opening: not counted as captured. It is left at /f."
         );
+        let short = |against| ShortTake {
+            video_secs: 1.0,
+            expected_secs: 2.5,
+            against,
+        };
         assert_eq!(
-            take_stopped_writing_video(1.0, 2.5),
+            take_stopped_writing_video(&short(MeasuredAgainst::Sound)),
             "stopped writing video early (1.00 s of video, 2.50 s of audio)"
+        );
+        // #2300: a take with no sound is held to its plan, and says so.
+        assert_eq!(
+            take_stopped_writing_video(&short(MeasuredAgainst::Plan)),
+            "stopped writing video early (1.00 s of video, 2.50 s planned; the take has no sound)"
+        );
+        assert_eq!(
+            room_clip_stopped_early(2, "/f", &short(MeasuredAgainst::Sound)),
+            "[render-while-capturing] Clip 2 at /f stopped writing video early (1.00 s of video, 2.50 s of audio); not rendering a partial take"
         );
         assert_eq!(
             take_verify_not_reached(165, 340, "the batch was cancelled"),

@@ -33,6 +33,7 @@ use lines::{
     drive_label, holding_lines, moved_lines, partial_on, room_look, stuck_reason, unplanned_reason,
 };
 use lock_recover::lock_or_recover;
+use native::capture_engine::ClipSummary;
 use native::hlcr::capture_room::{
     ClipSizeModel, OutputRatio, PendingTake, TakeRenderState, render_coming,
 };
@@ -97,6 +98,9 @@ struct RoomBlock {
     /// at another capture drive before the clip starts (#1489); `None`: its
     /// drive is fixed.
     link: Option<PathBuf>,
+    /// What the batch planned it to hold, which a take with no sound is
+    /// held to when it settles (#2300).
+    plan: Option<native::hlcr::take_plan::TakePlan>,
 }
 
 /// Which block a record marker naming `tick` belongs to: the first from
@@ -143,6 +147,9 @@ struct State {
     /// Take folders whose OBS stop failed and that were salvaged (#2066):
     /// partial takes too.
     salvaged: Vec<PathBuf>,
+    /// The hook's summary of each clip so far (#1221): one that came up
+    /// short is rendered without its kill times (#2067).
+    reports: Vec<ClipSummary>,
     /// The block recording now, if any.
     recording: Option<usize>,
     /// The block a running watcher waits to have room for; `None`: no
@@ -468,6 +475,7 @@ fn room_blocks(blocks: &[CaptureBlock]) -> Vec<RoomBlock> {
             take_key: b.take_key.clone(),
             source_streak_indices: b.source_streak_indices.clone(),
             link: b.route_link.clone(),
+            plan: b.plan.clone(),
         })
         .collect()
 }
@@ -726,7 +734,11 @@ impl CaptureRoom {
             // rendered (and so never deleted) from here, nor learned from.
             // Take verification after the batch calls it out.
             let short = settled.and_then(|_| {
-                native::hlcr::take_length::short_take(&block.folder, room.capture_fps)
+                native::hlcr::take_length::short_take(
+                    &block.folder,
+                    room.capture_fps,
+                    block.plan.as_ref(),
+                )
             });
             let (started_late, salvaged) = room.lock().heard(&block.folder);
             let held = crate::capture_room_partial::held_back(
@@ -757,6 +769,21 @@ impl CaptureRoom {
                 index + 1,
                 format_gb(bytes),
             ));
+            // The batch's end writes the take's whole file; its render starts
+            // before that and needs the plan for the kill times (#2067).
+            // Copied out first: the write waits on the drive, and a clip being
+            // moved to another one waits on the manifest.
+            let reports = room.lock().reports.clone();
+            let planned = lock_or_recover(&room.manifest)
+                .as_ref()
+                .filter(|m| m.session_id == room.session_id)
+                .map(|m| {
+                    let plan = crate::clip_verdicts::plan_so_far(m, &reports, &block.folder);
+                    (plan, m.settings.clone())
+                });
+            if let Some((plan, settings)) = planned {
+                native::hlcr::take_meta::note_plan(&block.folder, plan, settings);
+            }
             let _ = room.app.emit(
                 "capture_clip_ready",
                 serde_json::json!({
@@ -784,6 +811,11 @@ impl CaptureRoom {
     /// before the clip's `STOP_RECORD` reaches the room.
     pub(crate) fn clip_salvaged(&self, folder: &Path) {
         self.lock().note_salvaged(folder);
+    }
+
+    /// The hook summed up a clip, as it ended.
+    pub(crate) fn clip_reported(&self, clip: &ClipSummary) {
+        self.lock().reports.push(clip.clone());
     }
 
     /// The game held (`BATCH_HELD`) or went on (`BATCH_GOING`). The hook

@@ -6,11 +6,11 @@ import { startDemoContextMenu } from './demo_context_menu.js';
 import { resetMapWarnings, keepMapWarningsFor, renameMapWarningPath } from './map_warnings.js';
 import { initRollFloors } from './roll_floors.js';
 
-import { renderDetailView, initDetailPane, updateStreakVisuals } from './detail_pane.js';
+import { renderDetailView, initDetailPane, shownDemos, updateStreakVisuals } from './detail_pane.js';
 import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
 import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting, configCheckRequest } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
-import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpPending } from './batch_catch_up.js';
+import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpMarking, isCatchUpPending } from './batch_catch_up.js';
 import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
 import { initFinishClips } from './finish_clips.js';
 import { createObsCaptureTest } from './obs_capture_test.js';
@@ -59,6 +59,7 @@ import { readHlPath, startHlPathWatch } from './hl_path_watch.js';
 import { renderQueueFooter } from './queue_footer.js';
 import { startAppShortcuts } from './app_shortcuts.js';
 import { createProjectDemos } from './project_demos.js';
+import { createLocalCopies } from './local_copies.js';
 import { createMissingDemos } from './missing_demos.js';
 import { createReviewMissingDemos } from './review_missing_demos.js';
 import { createQueueState } from './queue_state.js';
@@ -191,7 +192,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     getDemos: queue.getDemos, replaceDemos: queue.replace, getTakeIndex: () => takeIndex, lookedUp: reviewLibrary.lookedUp, isBroughtIn: reviewLibrary.isBroughtIn,
     isHeld: () => batchGuard.isHeld() || isCatchUpPending() || reviewMode.isReviewing(), replaceInGroup: demoGroups.replacePart,
     checkedRows: { get: getCheckedDemoPaths, set: (paths) => { setCheckedDemoPaths(paths); queue.renderQueue(); } },
-    onMoved: (streaks) => streaks.forEach(updateStreakVisuals), regroupMatches: () => regroupMatches(),
+    onMoved: (streaks) => streaks.forEach(updateStreakVisuals), redrawDemos: (changed) => queue.redrawDemos(changed, shownDemos()), regroupMatches: () => regroupMatches(),
     markDirty: () => markProjectDirty(), saveIfOnlyChange: projectSession.saveIfOnlyChange,
   });
   // File → Open Recent (#935), saved in the settings file.
@@ -309,6 +310,11 @@ window.addEventListener("DOMContentLoaded", async () => {
     isHeld: () => batchGuard.isHeld() || isBatchStillRunningInGame(),
   });
 
+  // Demos on Google Drive, copied to this PC before the game plays them (#1993): local_copies.js.
+  const localCopies = createLocalCopies({ getDemos: queue.getDemos, useLocalCopies: projectDemos.useLocalCopies,
+    getGame: () => ({ hlPath: readHlPath(), gameFolder: getGameFolder() }), persist: () => persistAppSettings(),
+    isHeld: batchGuard.isHeld, isInUse: (path) => isCatchUpMarking() || reviewMode.isReviewOf(path) });
+
   // Demos that recorded more than one map (#217): queue_split.js.
   const { splitQueuedDemo, captureDemosReady } = createQueueSplit({
     getDemos: queue.getDemos,
@@ -326,7 +332,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
-    renderQueue: queue.renderQueue,
+    renderQueue: queue.renderQueue, replaceInGroup: demoGroups.replacePart,
   });
   const repairHandlers = {
     repair: (demo, update) => repairQueuedDemo(demo, { update }),
@@ -386,7 +392,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     persistAppSettings: () => persistAppSettings(),
     regroupMatches: (opts) => regroupMatches(opts),
     getTakeIndex: () => takeIndex,
-    settleCopies: coveredDemos.settleAdded, noteSaved: projectSession.noteSaved,
+    settleCopies: coveredDemos.settleAdded, noteSaved: projectSession.noteSaved, noteOwnChange: projectSession.noteOwnChange,
   });
 
   // Demos and folders dropped from Windows (#530): demo_drop.js.
@@ -433,8 +439,8 @@ window.addEventListener("DOMContentLoaded", async () => {
     getGamePath: readHlPath,
     hltvPick,
     // Review reaching a demo whose file is gone asks what to do: review_missing_demos.js.
-    settleMissingDemos: createReviewMissingDemos({ getDemos: queue.getDemos, lookMissing, locateDemoByHand, useFoundCopies,
-      confirmTrackedRemove: (demo) => requestTrackedDeleteConfirm(demo), removeDemo: removeQueuedDemo }),
+    settleMissingDemos: localCopies.thenOffer(createReviewMissingDemos({ getDemos: queue.getDemos, lookMissing, locateDemoByHand, useFoundCopies,
+      confirmTrackedRemove: (demo) => requestTrackedDeleteConfirm(demo), removeDemo: removeQueuedDemo })),
     sameHighlights,
   });
   // Right-click menu on the queue's rows: demo_context_menu.js.
@@ -452,9 +458,9 @@ window.addEventListener("DOMContentLoaded", async () => {
     targetDrives: folderPools.targetDrives(),
     currentScannedDemos: queue.getDemos(),
     projectPath: projectSession.currentPath(),
-  }), persistAppSettings, onHighlightStatusChange, () => takeIndex, folderPools.updateExportPoolIndicator, captureDemosReady);
+  }), persistAppSettings, onHighlightStatusChange, () => takeIndex, folderPools.updateExportPoolIndicator, localCopies.batchReady(captureDemosReady));
   createObsCaptureTest({ getState: () => ({ targetDrives: folderPools.targetDrives() }), persist: () => persistAppSettings() });
-  createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }) });
+  createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }), offerLocalCopies: localCopies.offerFor });
   // Saving, renaming or deleting a profile changes its name in the capture
   // summary strip without touching a field the strip listens to.
   initCommandProfiles({
@@ -562,7 +568,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     // kill range, status, notes) — all of it is part of the `demos` written
     // by saveProjectSession(), so all of it marks the project dirty.
     markProjectDirty();
-  }, { getProjectTeams: () => projectTeams, getTakeIndex: () => takeIndex, ensureDemoFiles, sameHighlights });
+  }, { getProjectTeams: () => projectTeams, getTakeIndex: () => takeIndex, ensureDemoFiles, offerLocalCopies: localCopies.offer, refusePreview: reviewMode.refusePreview, sameHighlights });
 
   // The Demo Analyzer's Explorer shares the pinned folders with Capture Studio.
   demoFolders.startAnalyzerPane();

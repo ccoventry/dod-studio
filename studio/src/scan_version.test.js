@@ -8,7 +8,7 @@ import { themedConfirm, setThemedConfirmMessage } from './themed_confirm.js';
 import { createProjectRescan } from './project_rescan.js';
 import { STRINGS } from './strings.js';
 
-const hl = (extra = {}) => ({ spectated: false, viewdemo_times: [], headshots: ['no'], flag_tags: [[]], kills: [[1, 1, 'K98']], ...extra });
+const hl = (extra = {}) => ({ spectated: false, viewdemo_times: [], headshots: ['no'], flag_tags: [[]], shots: [null], through: [null], kills: [[1, 1, 'K98']], ...extra });
 const current = (path, extra = {}) => ({
   path, file_key: '1-abc', map_name: 'dod_anzio', teams: [], signon_maps: ['dod_anzio'], no_camera_data: false, damage: null,
   highlights_version: HIGHLIGHTS_VERSION, streaks: [hl()], ...extra,
@@ -41,6 +41,17 @@ describe('which demos an older Studio scanned', () => {
     expect(scanIsCurrent(current('a.dem', { streaks: [hl({ viewdemo_times: undefined })] }))).toBe(false);
     expect(scanIsCurrent(current('a.dem', { streaks: [hl({ headshots: undefined })] }))).toBe(false);
     expect(scanIsCurrent(current('a.dem', { streaks: [hl({ flag_tags: undefined })] }))).toBe(false);
+    expect(scanIsCurrent(current('a.dem', { streaks: [hl({ shots: undefined })] }))).toBe(false);
+    expect(scanIsCurrent(current('a.dem', { streaks: [hl({ through: undefined })] }))).toBe(false);
+  });
+
+  // #2059: a build before it read a full-size cut copy as an empty, undamaged demo.
+  it('a damaged or empty demo with no word on its directory is older, once', () => {
+    for (const row of [{ playback_frames: 0 }, { playback_frames: 900, damage: { reason: 'x' } }]) {
+      expect(scanIsCurrent(current('a.dem', row))).toBe(false);
+      expect(scanIsCurrent(current('a.dem', { ...row, lost_directory: false }))).toBe(true);
+    }
+    expect(scanIsCurrent(current('a.dem', { playback_frames: 900 }))).toBe(true);
   });
 
   it('outdatedDemos leaves out current and missing demos', () => {
