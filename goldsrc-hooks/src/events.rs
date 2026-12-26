@@ -34,9 +34,7 @@
 //! Same access rules as the inbound pipe (`remote.rs`): no remote clients,
 //! only this user and SYSTEM may open it (`pipe_security`, #2161), and one
 //! instance kept for the game's life, never shared with a pipe something else
-//! made first (#2265). On by
-//! default;
-//! `GOLDSRC_HOOKS_EVENTS=0` turns it off.
+//! made first (#2265). On by default; `GOLDSRC_HOOKS_EVENTS=0` turns it off.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
