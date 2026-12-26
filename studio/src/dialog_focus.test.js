@@ -368,6 +368,37 @@ describe('the keyboard focus when what opened a dialog is disabled or gone', () 
     expect(document.activeElement).toBe(confirmBox);
   });
 
+  // A window that opens from code without taking the focus (Needs
+  // attention, the Analyzer's demo choice) leaves it on the page: the wait
+  // stops, so Enter meant for that window can't press the opener behind it.
+  it('stops waiting once a window is on screen, even one that took no focus', () => {
+    pageButton.disabled = true;
+    takeDialogFocus(list, use);
+    close();
+    document.activeElement = document.body;
+    const needsAttention = fakeElement();
+    document.querySelectorAll = (sel) => (sel === '.modal' ? [needsAttention] : []);
+    try {
+      pageButton.disabled = false;
+      vi.advanceTimersByTime(500);
+      expect(document.activeElement).toBe(document.body);
+    } finally {
+      delete document.querySelectorAll;
+    }
+  });
+
+  // A confirm opened from inside the list takes over the list's way back
+  // when the list closes first (#2420).
+  it("hands the list's returnTo to a dialog opened over it", () => {
+    document.activeElement = document.body;
+    takeDialogFocus(list, use, { returnTo: () => fallback });
+    themedConfirm('Delete 3 takes?');
+    close();
+    expect(document.activeElement).toBe(confirmBox);
+    cancel.fire('click');
+    expect(document.activeElement).toBe(fallback);
+  });
+
   it('gives up after a minute', () => {
     pageButton.disabled = true;
     takeDialogFocus(list, use);

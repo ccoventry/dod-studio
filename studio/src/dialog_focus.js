@@ -25,6 +25,11 @@ function topDialog() {
 
 const isShown = (el) => !!el?.isConnected && el.getClientRects().length > 0;
 
+/** Whether any of the app's windows (`.modal`) is on screen, whether it took
+ *  the focus with takeDialogFocus or not (Needs attention, the Analyzer's
+ *  demo choice). A window opened from code can leave the focus on the page. */
+const anyWindowShown = () => [...(document.querySelectorAll?.('.modal') ?? [])].some(isShown);
+
 /** How often, and for how long at most, the focus waits for a disabled
  *  control to come back before it goes there (#2420). */
 const WAIT_STEP_MS = 100;
@@ -92,7 +97,8 @@ export function returnDialogFocus(modal) {
 
 /** Focuses `opener`, or the first of `returnTo()` on screen when the opener
  *  is gone or was the page itself. One that is disabled is waited for, while
- *  nothing else takes the focus and no dialog opens. */
+ *  nothing else takes the focus and no window is on screen: a dialog that
+ *  took the focus, or any other `.modal` (#2420). */
 function giveFocusBack(opener, returnTo) {
   const target = () => (opener !== document.body && isShown(opener) ? opener : [returnTo?.()].flat().find(isShown));
   let waited = 0;
@@ -106,7 +112,7 @@ function giveFocusBack(opener, returnTo) {
     if (waited >= WAIT_MAX_MS) return;
     waited += WAIT_STEP_MS;
     setTimeout(() => {
-      if (!openDialogs.length && focusIsNowhere()) attempt();
+      if (!openDialogs.length && !anyWindowShown() && focusIsNowhere()) attempt();
     }, WAIT_STEP_MS);
   };
   attempt();

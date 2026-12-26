@@ -29,11 +29,15 @@ const DIALOG_POLL_MS = 200;
 /** Where the focus goes when the list closes: the line's Look again, which is
  *  disabled while the look runs and had already lost the focus as the list
  *  opened (a row's own is redrawn by then), or the queue once nothing is
- *  missing and the line has gone (#2420). */
+ *  missing and the line has gone (#2420). The table is made focusable from
+ *  code only when it is the one returned, so a click on it otherwise leaves
+ *  the focus where it was. */
 function lookAgainOrQueue() {
+  const lookAgain = document.querySelector('#look-again-btn');
+  if (lookAgain?.isConnected && lookAgain.getClientRects().length > 0) return [lookAgain];
   const table = document.querySelector('#master-demo-table');
   if (table) table.tabIndex = -1;
-  return [document.querySelector('#look-again-btn'), table];
+  return [table];
 }
 
 const nameOf = (demo) => demo.name || fileNameOf(demo.path);

@@ -103,13 +103,20 @@ describe('Look again', () => {
     const demos = [missing('a.dem')];
     const { app, look } = setUp(demos, { moved: { 'G:/cloud/a.dem': 'E:/a.dem' } });
     await look.lookAgain();
-    const button = { id: 'look-again-btn' };
+    const button = { id: 'look-again-btn', isConnected: true, getClientRects: () => [{}] };
     const table = { id: 'master-demo-table', tabIndex: 0 };
     const saved = globalThis.document;
     globalThis.document = { querySelector: (sel) => ({ '#look-again-btn': button, '#master-demo-table': table })[sel] ?? null };
     try {
-      expect(app.ask.mock.calls[0][1].returnTo()).toEqual([button, table]);
-      // Focusable from code, as Needs attention's close does.
+      const { returnTo } = app.ask.mock.calls[0][1];
+      // The line's Look again is on screen: the table is left as it was, so
+      // a click on it doesn't take the focus for the rest of the session.
+      expect(returnTo()).toEqual([button]);
+      expect(table.tabIndex).toBe(0);
+      // The line has gone: the table, focusable from code, as Needs
+      // attention's close does.
+      button.isConnected = false;
+      expect(returnTo()).toEqual([table]);
       expect(table.tabIndex).toBe(-1);
     } finally {
       globalThis.document = saved;
