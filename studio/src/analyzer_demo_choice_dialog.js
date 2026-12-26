@@ -135,7 +135,9 @@ export function askAnalyzerDemo(demos) {
       // Esc and Tab are for this one.
       if (isDialogAbove()) {
         yieldKey(e, dialog);
-      } else if (e.key === 'Escape') {
+      } else if (e.key === 'Escape' && !e.repeat) {
+        // A held Esc's repeats fall through to the branches below, which
+        // ignore them: the first press closed a box above this one.
         e.stopPropagation?.();
         close({ kind: 'cancel' });
       } else if (e.key === 'Tab') {
