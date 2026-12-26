@@ -699,7 +699,7 @@ pub const SCROLL_DOWN_COMMAND: &str = "settings_down";
 /// The layout `ui/Settings.res` holds, which only the tests write: the
 /// DLL loads the file (built in, or the copy in `dodstudio_ui`).
 #[cfg(test)]
-#[path = "settings_tab_layout.rs"]
+#[path = "settings_tab_layout_tests.rs"]
 mod layout;
 
 #[cfg(test)]
