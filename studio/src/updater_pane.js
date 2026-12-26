@@ -72,14 +72,15 @@ async function displayCurrentVersion() {
   // (import.meta.env.DEV, true only under the Vite dev server) and
   // `tauri build --debug` (a real bundled install, just not a release-
   // profile binary — cfg!(debug_assertions), read via is_debug_build()).
-  const [baseVersion, suffix] = version.split(/-(.+)/);
+  // The title gets the whole version, run number included, so two
+  // experimental builds can be told apart.
   let buildKind;
   if (import.meta.env.DEV) {
     buildKind = 'local';
   } else if (await isDebugBuild()) {
     buildKind = 'debug';
   } else {
-    buildKind = suffix ? 'experimental' : 'stable';
+    buildKind = version.includes('-') ? 'experimental' : 'stable';
   }
   // OS window title (taskbar/Alt-Tab), not an in-page element — used to be
   // a footer label (#122) before moving here.
@@ -89,7 +90,7 @@ async function displayCurrentVersion() {
   // Under the Vite dev server the page is served from localhost:<port>;
   // bundled builds use Tauri's own protocol and have no port to show.
   const port = import.meta.env.DEV ? window.location.port : '';
-  getCurrentWindow().setTitle(STRINGS.NAV.appWindowTitle(baseVersion, buildKind, branch, port)).catch((err) => {
+  getCurrentWindow().setTitle(STRINGS.NAV.appWindowTitle(version, buildKind, branch, port)).catch((err) => {
     console.error('Failed to set window title:', err);
   });
   const modalLabel = document.querySelector('#update-modal-current-version');
