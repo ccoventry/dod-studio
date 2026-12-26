@@ -35,6 +35,34 @@ export function defaultTicks(scripts) {
     .map((s) => s.id));
 }
 
+/**
+ * The scripts Studio shipped before it pointed out new ones: every release
+ * that shipped a script (v0.2.1 on) shipped both, so someone who has
+ * Studio's scripts from a release has seen both. The ids known when nothing
+ * is stored yet.
+ */
+export const SCRIPTS_BEFORE_NOTICE = Object.freeze(['nameplates', 'relink_clips']);
+
+/** Whether any of Studio's scripts is in VEGAS's script menu, under its name
+ *  now or an earlier one (an online-only copy counts). */
+export function hasStudioScripts(scripts) {
+  return (scripts || []).some((s) => s.installed !== INSTALLED.MISSING || hasOldCopy(s));
+}
+
+/**
+ * The scripts to point out after an update: ones this Studio ships that are
+ * in the menu under no name and whose id isn't in `knownIds` (the ids the
+ * user was already shown), and only for someone who has Studio's scripts.
+ * Once any is installed the window ticks nothing new by itself (defaultTicks),
+ * and the release notes alone don't reach everyone.
+ */
+export function newScripts(scripts, knownIds) {
+  const rows = scripts || [];
+  if (!hasStudioScripts(rows)) return [];
+  const known = new Set(knownIds || []);
+  return rows.filter((s) => s.installed === INSTALLED.MISSING && !hasOldCopy(s) && !known.has(s.id));
+}
+
 /** Whether a script's row asks something of the user: its copy differs from
  *  this version's, or an old copy sits beside it. */
 export function needsAttention(script) {

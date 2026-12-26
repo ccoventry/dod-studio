@@ -81,8 +81,14 @@ function rows() {
 }
 const boxOf = (li) => descendants(li).find((el) => el.type === 'checkbox');
 
+/** A localStorage stand-in: getItem / setItem over a Map. */
+function fakeStorage() {
+  const items = new Map();
+  return { getItem: (k) => items.get(k) ?? null, setItem: (k, v) => { items.set(k, String(v)); } };
+}
+
 function start(overrides) {
-  return startVegasScriptInstall({ doc, openHelp: vi.fn(), ...overrides });
+  return startVegasScriptInstall({ doc, openHelp: vi.fn(), storage: fakeStorage(), ...overrides });
 }
 
 describe('the button mark (#1928)', () => {
@@ -303,5 +309,87 @@ describe('keyboard and focus (#2067)', () => {
     const line = descendants(rows().nameplates).find((el) => el.className === 'vegas-scripts-old');
     await line.children[1].click();
     expect(focused).toBe(boxOf(rows().nameplates));
+  });
+});
+
+describe('pointing out a script an update added (#2310)', () => {
+  /** The new-script toast's call, if one was shown. */
+  const noticeCall = () => showToast.mock.calls.find(([, , , options]) => options?.action?.label === STRINGS.VEGAS_SCRIPTS.NEW_SCRIPTS_ACTION);
+
+  it('toasts at start-up, and its button opens the window with the new script ticked', async () => {
+    start({ status: async () => report(row('nameplates', 'current'), row('relink_clips', 'current'), row('kill_markers', 'missing')) });
+    await flush();
+    const call = noticeCall();
+    expect(call[0]).toContain("This update adds a VEGAS script you don't have yet");
+    await call[3].action.onClick();
+    await flush();
+    expect(page['vegas-scripts-modal'].style.display).toBe('flex');
+    expect(boxOf(rows().kill_markers).checked).toBe(true);
+    expect(boxOf(rows().nameplates).checked).toBe(false);
+    expect(page['vegas-scripts-install-btn'].textContent).toBe('Install 1 script');
+  });
+
+  it('shows it once: a second check, or a later start, says nothing', async () => {
+    const storage = fakeStorage();
+    const status = async () => report(row('nameplates', 'current'), row('kill_markers', 'missing'));
+    const ui = start({ status, storage });
+    await flush();
+    await ui.checkForMark();
+    start({ status, storage });
+    await flush();
+    expect(showToast.mock.calls.filter(([, , , o]) => o?.sticky)).toHaveLength(1);
+  });
+
+  it('a script seen in the window is not pointed out at the next start', async () => {
+    const storage = fakeStorage();
+    let rowsNow = [row('nameplates', 'missing'), row('kill_markers', 'missing')];
+    const status = async () => report(...rowsNow);
+    const ui = start({ status, storage });
+    await ui.open();
+    rowsNow = [row('nameplates', 'current'), row('kill_markers', 'missing')];
+    start({ status, storage });
+    await flush();
+    expect(noticeCall()).toBeUndefined();
+  });
+
+  // The toast sits above the window, so Show scripts can be clicked with it open.
+  it('with the window open, keeps the ticks the user set and ticks the new script, without reading the menu again', async () => {
+    const status = vi.fn(async () => report(row('nameplates', 'different'), row('relink_clips', 'current'), row('kill_markers', 'missing')));
+    const ui = start({ status });
+    await flush();
+    await ui.open();
+    const nameplates = boxOf(rows().nameplates);
+    expect(nameplates.checked).toBe(true);
+    nameplates.checked = false;
+    nameplates.handlers.change();
+    await noticeCall()[3].action.onClick();
+    await flush();
+    expect(boxOf(rows().nameplates).checked).toBe(false);
+    expect(boxOf(rows().kill_markers).checked).toBe(true);
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(page['vegas-scripts-install-btn'].textContent).toBe('Install 1 script');
+  });
+
+  it('while an Install runs, ticks the new script once the Install ends', async () => {
+    let finish;
+    const install = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const ui = start({ install, status: async () => report(row('nameplates', 'different'), row('relink_clips', 'current'), row('kill_markers', 'missing')) });
+    await flush();
+    await ui.open();
+    const installing = page['vegas-scripts-install-btn'].click();
+    await vi.waitFor(() => expect(install).toHaveBeenCalledWith(['nameplates']));
+    await noticeCall()[3].action.onClick();
+    expect(page['vegas-scripts-modal'].style.display).toBe('flex');
+    finish('D:\\Docs\\Vegas Script Menu');
+    await installing;
+    expect(boxOf(rows().kill_markers).checked).toBe(true);
+    expect(boxOf(rows().kill_markers).disabled).toBe(false);
+  });
+
+  it('opening the window by its button ticks nothing new once a script is installed', async () => {
+    const ui = start({ status: async () => report(row('nameplates', 'current'), row('kill_markers', 'missing')) });
+    await flush();
+    await ui.open();
+    expect(boxOf(rows().kill_markers).checked).toBe(false);
   });
 });

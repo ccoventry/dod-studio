@@ -5,7 +5,8 @@
 // ticked ones. A copy older than this Studio's is shown as out of date and
 // ticked, and a copy under an earlier name can be sent to the Recycle Bin
 // with its own button, never by itself (#1928). At start-up the button gets
-// a mark when a copy needs the user. Keyboard and focus follow the newer
+// a mark when a copy needs the user, and a script an update added that the
+// user doesn't have is pointed out once (vegas_new_script_notice.js). Keyboard and focus follow the newer
 // windows (queue_attention.js): Escape closes, focus starts on the first
 // control that can take it, stays in the window after Install and Send to
 // Recycle Bin, and goes back to the button on close. The rules are
@@ -17,6 +18,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { vegasScriptsStatus, vegasInstallScripts, vegasRemoveOldCopy } from './ipc_bridge.js';
 import { showToast } from './toast.js';
 import { isDialogOpenBesides } from './themed_confirm.js';
+import { createVegasNewScriptNotice } from './vegas_new_script_notice.js';
 import { STRINGS } from './strings.js';
 import {
   INSTALLED, defaultTicks, needsAttention, attentionCount, idsToInstall, selectAllState, toggleAll, scriptText,
@@ -32,7 +34,9 @@ const STATE_KEYS = {
 
 /**
  * Wires the button and its window, and checks the script menu once for the
- * button's mark. Every IPC call and the page are injectable for tests;
+ * button's mark and for new scripts to point out. Every IPC call, the toast,
+ * the storage that remembers pointed-out scripts and the page are injectable
+ * for tests;
  * failures of Install and Send to Recycle Bin are already toasted by the IPC
  * wrappers. Returns `{ open, checkForMark }`.
  */
@@ -41,6 +45,8 @@ export function startVegasScriptInstall({
   install = vegasInstallScripts,
   removeOldCopy = vegasRemoveOldCopy,
   openHelp = openUrl,
+  toast = showToast,
+  storage = globalThis.localStorage,
   doc = document,
 } = {}) {
   const S = STRINGS.VEGAS_SCRIPTS;
@@ -61,6 +67,10 @@ export function startVegasScriptInstall({
   let busy = false;
   /** Each drawn row's tick box, by script id, for where focus goes. */
   let boxes = new Map();
+  /** Ids to tick once the window lists them: the new-script notice's, kept
+   *  while an Install or a Send to Recycle Bin runs or the menu is read. */
+  const toTick = new Set();
+  const notice = createVegasNewScriptNotice({ storage, toast, openWindow: (ids) => pointTo(ids) });
 
   const isOpen = () => !!modal && modal.style.display !== 'none';
 
@@ -182,7 +192,18 @@ export function startVegasScriptInstall({
     }
   }
 
-  /** Runs `work` with the window's controls off, then draws it again. */
+  /** Ticks the ids waiting in `toTick` that the window lists; the rest
+   *  wait for a read that lists them. */
+  function tickWaiting() {
+    const listed = new Set(scripts.map((s) => s.id));
+    [...toTick].filter((id) => listed.has(id)).forEach((id) => {
+      ticks.add(id);
+      toTick.delete(id);
+    });
+  }
+
+  /** Runs `work` with the window's controls off, then draws it again, with
+   *  any ids the notice asked for meanwhile ticked. */
   async function whileBusy(work) {
     busy = true;
     render();
@@ -190,6 +211,7 @@ export function startVegasScriptInstall({
       await work();
     } finally {
       busy = false;
+      tickWaiting();
       render();
     }
   }
@@ -203,6 +225,9 @@ export function startVegasScriptInstall({
     button?.focus?.();
   }
 
+  /** Opens the window; ids waiting in `toTick` (the new-script notice's,
+   *  from `pointTo`, which defaultTicks leaves out once any script is
+   *  installed) are ticked after the read. */
   async function open() {
     if (busy) return;
     show(true);
@@ -212,6 +237,8 @@ export function startVegasScriptInstall({
       try {
         await readMenu();
         ticks = defaultTicks(scripts);
+        // Every script is listed now, so none is new any more.
+        notice.rememberAll(scripts);
         setStatus('');
       } catch (err) {
         setStatus(S.readFailed(err?.message ?? err));
@@ -221,6 +248,24 @@ export function startVegasScriptInstall({
     focusFirst(installBtn, boxes.get(scripts[0]?.id), closeBtn);
   }
 
+  /** The notice's Show scripts: opens the window with `ids` ticked. The
+   *  toast sits above the window, so the window may be open already: then
+   *  the ticks the user set stay and `ids` are added to them, at once, or
+   *  once an Install or a Send to Recycle Bin that runs has ended. */
+  async function pointTo(ids) {
+    ids.forEach((id) => toTick.add(id));
+    if (busy) {
+      show(true);
+      return;
+    }
+    if (!isOpen()) {
+      await open();
+      return;
+    }
+    tickWaiting();
+    render();
+  }
+
   async function installTicked() {
     const ids = idsToInstall(scripts, ticks);
     if (ids.length === 0 || busy) return;
@@ -228,7 +273,7 @@ export function startVegasScriptInstall({
       setStatus(S.INSTALLING);
       try {
         const folder = await install(ids);
-        showToast(S.installDone(ids.length, folder), 'success');
+        toast(S.installDone(ids.length, folder), 'success');
         ids.forEach((id) => ticks.delete(id));
       } catch {
         // Toasted and logged where it was caught (ipc_bridge.js).
@@ -245,7 +290,7 @@ export function startVegasScriptInstall({
       setStatus(S.REMOVING);
       try {
         await removeOldCopy(name);
-        showToast(S.removeOldDone(name), 'success');
+        toast(S.removeOldDone(name), 'success');
       } catch {
         // Toasted and logged where it was caught (ipc_bridge.js).
       }
@@ -255,14 +300,17 @@ export function startVegasScriptInstall({
     focusFirst(boxes.get(id), installBtn, closeBtn);
   }
 
-  /** The start-up check for the button's mark. Quiet when the menu can't be
-   *  read: the backend logs why, and the window says it when opened. */
+  /** The start-up check for the button's mark and the new-script notice.
+   *  Quiet when the menu can't be read: the backend logs why, and the window
+   *  says it when opened. */
   async function checkForMark() {
     try {
       await readMenu();
     } catch {
       // Logged by the backend (vegas_scripts_status); nothing to mark.
+      return;
     }
+    notice.pointOut(scripts);
   }
 
   button?.addEventListener('click', () => open());
