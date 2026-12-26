@@ -35,12 +35,14 @@
       updateStreakVisuals(s);
       return s;
     };
+    // A scan's `shots` entry: one round from far off, the gun quiet around it.
+    const lone = (extra) => ({ zoomed: false, quiet_before: 10, quiet_after: 10, distance: 1200, ...extra });
     const pov = {
       name: 'match_h1_avalanche.dem', path: 'C:\\demos\\match_h1_avalanche.dem', is_pov: true, local_player_index: 1, tickrate: 100, map_name: 'dod_avalanche',
       streaks: [
         streak(200, [[0, 'Thompson']]),
-        streak(410, [[0, 'Scoped K98'], [0, 'Scoped K98'], [6.2, 'Scoped K98']], { selected: true, curation: 'Keep', status: 'Captured', headshots: ['yes', 'no', 'yes'], notes: 'Double through the doorway, then the runner on the bridge.' }),
-        streak(570, [[0, 'MP40'], [1.1, 'MP40'], [2.3, 'MP40'], [3.2, 'Luger']], { selected: true, curation: 'Keep', status: 'Pending', headshots: ['no', 'yes', 'no', 'no'] }),
+        streak(410, [[0, 'Scoped K98'], [0, 'Scoped K98'], [6.2, 'Scoped K98']], { selected: true, curation: 'Keep', status: 'Captured', headshots: ['yes', 'no', 'yes'], shots: [lone({ zoomed: false }), lone({ zoomed: false }), lone({ zoomed: true })], notes: 'Double through the doorway, then the runner on the bridge.' }),
+        streak(570, [[0, 'MP40'], [1.1, 'MP40'], [2.3, 'MP40'], [3.2, 'Luger']], { selected: true, curation: 'Keep', status: 'Pending', headshots: ['no', 'yes', 'no', 'no'], shots: [null, null, null, lone()] }),
         streak(665, [[0, 'K98'], [3.5, 'Stick'], [3.5, 'Stick'], [9, 'Spade'], [12.2, 'Luger'], [16, 'K98'], [16, 'K98']], {
           curation: 'Maybe', headshots: ['yes', 'no', 'no', 'no', 'yes', 'yes', 'no'],
           flag_tags: [[], ['cleared_flag'], ['cleared_flag'], [], ['while_capping'], [], []],
