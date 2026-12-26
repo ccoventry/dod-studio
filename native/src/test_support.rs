@@ -24,7 +24,11 @@
 
 pub(crate) mod http_server;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use lock_recover::lock_or_recover;
 
 /// A temporary directory that empties itself on the way in and removes itself
 /// on the way out.
@@ -40,9 +44,10 @@ impl Scratch {
     /// `<temp>/dod_<tag>_<pid>`, emptied and created.
     ///
     /// The pid keeps two concurrently-running test binaries apart; within one
-    /// binary the tag has to be unique, which it already was.
+    /// binary the tag belongs to one test, and [`claim`] fails a second test
+    /// that asks for it.
     pub(crate) fn new(tag: impl std::fmt::Display) -> Self {
-        Self::at(std::env::temp_dir().join(format!("dod_{tag}_{}", std::process::id())))
+        Self::at(tagged_path(&tag.to_string()))
     }
 
     /// Takes over an arbitrary path, for the handful of tests that need an
@@ -61,7 +66,7 @@ impl Scratch {
     /// name nothing exists at. Still removed on drop, in case the code under
     /// test creates it.
     pub(crate) fn absent(tag: impl std::fmt::Display) -> Self {
-        let path = std::env::temp_dir().join(format!("dod_{tag}_{}", std::process::id()));
+        let path = tagged_path(&tag.to_string());
         let _ = std::fs::remove_dir_all(&path);
         Self { path }
     }
@@ -69,6 +74,44 @@ impl Scratch {
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// `<temp>/dod_<tag>_<pid>`, once [`claim`] has given `tag` to this test.
+fn tagged_path(tag: &str) -> PathBuf {
+    claim(tag);
+    std::env::temp_dir().join(format!("dod_{tag}_{}", std::process::id()))
+}
+
+/// The test that first asked for each tag in this test binary.
+static TAG_OWNERS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// Gives `tag` to the running test, or fails it when another test already
+/// has it. Two tests on one tag share one folder, and whichever starts second
+/// empties it under the other: a failure only when the two happen to run at
+/// once (a planned-kills test's "the golden batch builds: NotFound", found in
+/// #2413's CI). Failing on the second ask, whenever it comes, makes a shared
+/// tag fail every run, naming both tests. Only a test's own thread is
+/// checked: libtest names it after the test's path, which holds `::` since
+/// every test sits in a module. Any other thread a test starts is not
+/// checked, whether it has no name (`std::thread::spawn`, `thread::scope`) or
+/// one of its own (`worker`, tokio's `tokio-rt-worker`), since that name is
+/// no test's. One test may ask for its own tag again, as a loop does.
+fn claim(tag: &str) {
+    let Some(test) = std::thread::current()
+        .name()
+        .filter(|name| name.contains("::"))
+        .map(str::to_owned)
+    else {
+        return;
+    };
+    let owner = lock_or_recover(&TAG_OWNERS)
+        .entry(tag.to_owned())
+        .or_insert_with(|| test.clone())
+        .clone();
+    assert!(
+        owner == test,
+        "scratch tag `{tag}` is used by both `{owner}` and `{test}`: run at once, one empties the other's folder, so give each test its own tag"
+    );
 }
 
 impl Drop for Scratch {
@@ -244,8 +287,9 @@ mod tests {
         std::fs::write(target.join("kept"), b"x").unwrap();
         {
             let holder = Scratch::new("test_support_junction_holder");
-            crate::sys::junction::create(&holder.join("_route_0"), &target).unwrap();
-            assert!(holder.join("_route_0").join("kept").exists());
+            let link = holder.join("_dodstudio_capture_link_0");
+            crate::sys::junction::create(&link, &target).unwrap();
+            assert!(link.join("kept").exists());
         }
         assert!(
             target.join("kept").exists(),
@@ -269,6 +313,58 @@ mod tests {
             !path.exists(),
             "the guard should have removed the tree, contents and all"
         );
+    }
+
+    #[test]
+    fn a_second_test_asking_for_a_tag_fails_naming_both() {
+        let ask = |test: &str| {
+            std::thread::Builder::new()
+                .name(test.to_string())
+                .spawn(|| drop(Scratch::new("test_support_claimed")))
+                .unwrap()
+                .join()
+        };
+        assert!(ask("tests::first_test").is_ok());
+        let failure = ask("tests::second_test").expect_err("a second test on one tag should fail");
+        let message = failure.downcast::<String>().unwrap();
+        assert!(
+            message.contains("`tests::first_test`") && message.contains("`tests::second_test`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_tag_asked_again_from_a_named_helper_thread_is_not_refused() {
+        // A thread a test names itself (`worker`, tokio's `tokio-rt-worker`)
+        // is no test, so it must not be taken for a second one.
+        let _dir = Scratch::new("test_support_named_helper");
+        let helper = std::thread::Builder::new()
+            .name("worker".to_string())
+            .spawn(|| drop(Scratch::new("test_support_named_helper")))
+            .unwrap()
+            .join();
+        assert!(
+            helper.is_ok(),
+            "a named helper thread was refused the test's tag"
+        );
+    }
+
+    #[test]
+    fn a_tag_asked_again_from_an_unnamed_thread_is_not_refused() {
+        // `std::thread::spawn` and `thread::scope` threads have no name.
+        let _dir = Scratch::new("test_support_unnamed_helper");
+        let helper =
+            std::thread::spawn(|| drop(Scratch::new("test_support_unnamed_helper"))).join();
+        assert!(
+            helper.is_ok(),
+            "an unnamed thread was refused the test's tag"
+        );
+    }
+
+    #[test]
+    fn a_test_may_ask_for_its_own_tag_again() {
+        drop(Scratch::new("test_support_asked_twice"));
+        drop(Scratch::new("test_support_asked_twice"));
     }
 
     #[test]

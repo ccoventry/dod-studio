@@ -456,8 +456,8 @@ const HELD_ALONE: Duration = Duration::from_secs(10);
 /// has had no reader for [`HELD_ALONE`]. Only Studio's `go` ends a hold, so
 /// without this a Studio that closed or crashed would leave the game paused
 /// for good, and the next Studio's catch-up (#760) waits for the game to
-/// close. Without the pipe (`GOLDSRC_HOOKS_EVENTS=0`) there is no telling,
-/// so the hold stays.
+/// close. Without the pipe (`GOLDSRC_HOOKS_EVENTS=0`, or its name taken by
+/// another program, #2265) there is no telling, so the hold stays.
 pub(crate) fn studio_gone(pipe_in_use: bool, gone_for: Option<Duration>) -> bool {
     pipe_in_use && gone_for.is_some_and(|d| d >= HELD_ALONE)
 }
@@ -767,9 +767,10 @@ pub fn poll() {
                 };
                 return;
             }
-            // Without the events pipe (`GOLDSRC_HOOKS_EVENTS=0`) Studio can't
-            // hear the wait, so it never answers: the lead-in plays on as
-            // before, and Studio's late-start check stays the net.
+            // Without the events pipe (`GOLDSRC_HOOKS_EVENTS=0`, or its name
+            // taken, #2265) Studio can't hear the wait, so it never answers:
+            // the lead-in plays on as before, and Studio's late-start check
+            // stays the net.
             if wait_for_recording && crate::events::pipe_in_use() {
                 // Paused in the same frame the clip's AUDIO_SYNC echo was
                 // queued, so Studio can't have answered this wait yet: a

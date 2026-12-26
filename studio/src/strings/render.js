@@ -415,7 +415,7 @@ export const RENDER_STRINGS = {
     SECTION_TITLE: 'When a batch finishes',
     WHEN_LABEL: 'When a batch finishes:',
     WHEN_TITLE:
-        'Finish clips automatically turns every take the batch captured into one video with its sound, in the export folder below, as soon as the batch ends. The jobs show up in the Render tab like any other. Leave the takes to render them yourself from the Render tab.',
+        'Finish clips automatically turns every take the batch captured into one video with its sound, in the export folder below, as soon as the batch ends. The jobs show up in the Render tab like any other. It needs FFmpeg and an export folder: until both are set, the takes wait for the Render tab. Leave the takes to render them yourself from the Render tab.',
     WHEN_LEAVE: 'Leave the takes for the Render tab',
     WHEN_FINISH: 'Finish clips automatically',
     CODEC_OBS_LABEL: 'OBS clips:',

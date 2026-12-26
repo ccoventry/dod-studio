@@ -30,6 +30,99 @@ pub fn cant_write(path: impl Display, err: impl Display) -> String {
     format!("Couldn't write the report to {path}: {err}")
 }
 
+/// The heading of the file list in a report's text (`TEXT_FILES` in
+/// studio/src/strings/report.js, with its colon).
+const ATTACHED_FILES_HEADING: &str = "Attached files:";
+
+/// A report's text for a crash dump that was too large to send: its line goes
+/// from the file list at the end, and one says that it stayed.
+pub fn with_dump_left_out(report_text: &str, name: &str, bytes: u64) -> String {
+    let mut lines: Vec<&str> = report_text.lines().collect();
+    let in_list = format!("- {name} (");
+    if let Some(at) = lines.iter().rposition(|l| l.starts_with(&in_list)) {
+        lines.remove(at);
+        // It was the only file: a heading with nothing under it goes too.
+        let is_list = |at: usize| lines.get(at).is_some_and(|l| l.starts_with("- "));
+        if at > 0 && !is_list(at) && lines[at - 1] == ATTACHED_FILES_HEADING {
+            lines.remove(at - 1);
+        }
+    }
+    format!(
+        "{}\nNot attached: {name} ({}), too large to send. It is still on the PC the report came from.\n",
+        lines.join("\n"),
+        megabytes(bytes)
+    )
+}
+
+/// A report over the size that can be sent, with no crash dump in it.
+pub fn too_large_to_send(bytes: u64, limit: u64) -> String {
+    format!(
+        "The report is {}, and at most {} can be sent. Untick a log and try again, or save the report instead",
+        megabytes(bytes),
+        megabytes(limit)
+    )
+}
+
+/// The report that was to be got ready in `path` could not be written there.
+pub fn cant_ready_report(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't get the report ready in {path}: {err}")
+}
+
+/// The copy of a report that was ready, in `path`, could not be removed.
+pub fn cant_remove_ready(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't remove the report's ready copy in {path}: {err}")
+}
+
+/// A report to be sent whose ready copy is gone.
+pub fn report_not_ready(short_id: &str) -> String {
+    format!(
+        "Report {short_id} is no longer ready. Press Don't send, then Send to DoD Studio… again"
+    )
+}
+
+/// A report that could not be kept for sending.
+pub fn cant_keep_report(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't keep the report at {path}: {err}")
+}
+
+/// A report waiting to be sent that could not be read.
+pub fn cant_read_waiting(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't read the waiting report {path}: {err}")
+}
+
+/// A report that was sent or given up on, but could not be removed.
+pub fn cant_remove_waiting(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't remove the report {path}: {err}")
+}
+
+/// A waiting report can't be deleted while one is being sent.
+pub const WAITING_ARE_BEING_SENT: &str =
+    "Studio is sending a waiting report right now. Try again in a moment";
+
+/// A name that is not a report's ID.
+pub fn not_a_report_id(text: &str) -> String {
+    format!("\"{text}\" is not a report ID")
+}
+
+/// The most of an answer that goes in the log.
+const MAX_ANSWER_CHARS: usize = 200;
+
+/// What the report relay answered, on one line, for the activity log.
+pub fn relay_answered(status: u16, answer: &str) -> String {
+    let answer: String = answer
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MAX_ANSWER_CHARS)
+        .collect();
+    if answer.is_empty() {
+        format!("the relay answered {status}")
+    } else {
+        format!("the relay answered {status}: {answer}")
+    }
+}
+
 /// What a password-like setting's value is replaced with in a report's
 /// logs (`problem_report::secrets`, #2156).
 pub const HIDDEN_VALUE: &str = "<hidden>";
@@ -93,6 +186,16 @@ mod tests {
             log_cut_note(3 * 1024 * 1024, 8 * 1024 * 1024),
             "[DoD Studio report: the first 3.0 MB of this log were left out to keep the report small; this is its last 8.0 MB.]\n\n"
         );
+    }
+
+    #[test]
+    fn a_relays_answer_is_one_short_line() {
+        assert_eq!(relay_answered(502, ""), "the relay answered 502");
+        assert_eq!(
+            relay_answered(200, "<html>\n  Sign in\n</html>"),
+            "the relay answered 200: <html> Sign in </html>"
+        );
+        assert!(relay_answered(500, &"x".repeat(5000)).len() < 300);
     }
 
     #[test]

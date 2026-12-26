@@ -6,7 +6,7 @@
 export const MAX_EVENT_BYTES = 1024 * 1024;
 /** Two days of two logs, a crash dump and room for a few more. */
 export const MAX_ATTACHMENTS = 10;
-/** The crate's note of reports it lost: a few lines of JSON. */
+/** A Sentry library's note of reports it lost: a few lines of JSON. */
 export const MAX_CLIENT_REPORT_BYTES = 8 * 1024;
 const MAX_HEADER_BYTES = 8 * 1024;
 const NEWLINE = 10;
@@ -17,9 +17,11 @@ const EVENT_ID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{
 const ENVELOPE_FIELDS = new Set(['event_id', 'sent_at', 'sdk']);
 const ATTACHMENT_TYPES = new Set([undefined, 'event.attachment', 'event.minidump']);
 
-// The items a report may have: how many, and how large each may be. The `sentry`
-// crate adds a `client_report` to the first report after one it lost and has no
-// setting against it, so refusing those would lose every report after a failure.
+// The items a report may have: how many, and how large each may be.
+// Studio's own reports have no `client_report`. Sentry's libraries, such as the
+// `sentry` crate, add one to the first report after one they lost, with no
+// setting against it, so refusing those would lose every report after a failure
+// if Studio ever used one.
 const ITEM_LIMITS = new Map([
   ['event', { count: 1, bytes: MAX_EVENT_BYTES }],
   ['attachment', { count: MAX_ATTACHMENTS, bytes: Infinity }],

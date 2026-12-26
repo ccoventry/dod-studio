@@ -193,3 +193,22 @@ describe('whether the form is what the last zip holds (#1621)', () => {
     expect(sameReportForm(null, saved)).toBe(false);
   });
 });
+
+describe('the Discord name (#2147)', () => {
+  const report = { kind: 'problem', where: 'game', description: 'It froze', versions: VERSIONS, files: [], missing: [] };
+
+  it('is in the report\'s text only when it is given', () => {
+    expect(reportText(report)).not.toContain('Discord');
+    expect(reportText({ ...report, discordName: 'm00cat' })).toContain('\nDiscord name: m00cat\n');
+  });
+
+  it('never goes in the public GitHub issue', () => {
+    expect(decodeURIComponent(issueUrl({ ...report, discordName: 'm00cat' }))).not.toContain('m00cat');
+  });
+
+  it('makes a form another one when it changes', () => {
+    const form = { description: 'x', kind: 'problem', where: 'game', ticked: [] };
+    expect(sameReportForm({ ...form, discordName: '' }, form)).toBe(true);
+    expect(sameReportForm({ ...form, discordName: 'm00cat' }, form)).toBe(false);
+  });
+});

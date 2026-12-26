@@ -21,7 +21,8 @@
 //!
 //! Then one `HANG-END:` line if frames come back, saying how long they were
 //! gone. A hang reported with no `HANG-END:` after it is one the game never
-//! came out of.
+//! came out of. During a capture batch Studio hears of both over the events
+//! pipe and shows a warning ([`freeze_notice`], #2388).
 //!
 //! ## Heartbeat and watchdog
 //!
@@ -94,8 +95,10 @@ use crate::minidump::{DumpKind, Dumper};
 use crate::names::console_name;
 use crate::setting::Cvar;
 
+use freeze_notice::{FreezeNotice, Hang};
 use names::Kind;
 
+mod freeze_notice;
 mod names;
 #[rustfmt::skip]
 mod names_table;
@@ -376,6 +379,7 @@ fn watch() {
     let mut stack = vec![0u8; STACK_COPY_BYTES];
     let dumper = Dumper::load();
     let mut thread = MainThread::default();
+    let mut notice = FreezeNotice::default();
     loop {
         std::thread::sleep(Duration::from_millis(WATCH_INTERVAL_MS));
         // Nothing to watch until the engine thread has drawn a frame.
@@ -407,10 +411,22 @@ fn watch() {
                     continue;
                 }
                 HANGS.fetch_add(1, Ordering::Relaxed);
+                // Studio first: the report's dump can take seconds.
+                let hang = Hang {
+                    stalled,
+                    on_purpose: TEST_STALL.load(Ordering::Relaxed),
+                    studio_listening: crate::events::studio_connected(),
+                };
+                if let Some(label) = notice.on_hang(hang) {
+                    crate::events::send(&label);
+                }
                 report_hang(id, stalled, thread.handle(id), &mut stack, dumper.as_ref());
             }
             Event::Resumed(stalled) => {
                 RESUMED.fetch_add(1, Ordering::Relaxed);
+                if let Some(label) = notice.on_resumed(stalled, crate::events::studio_connected()) {
+                    crate::events::send(&label);
+                }
                 unsafe {
                     crate::debug::report(&format!(
                         "HANG-END: frames resumed after {:.1} s",
