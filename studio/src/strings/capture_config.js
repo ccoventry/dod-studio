@@ -355,7 +355,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     NOTIFY_RENDERS_DONE_LABEL: 'Renders Done',
     NOTIFY_RENDERS_DONE_TITLE: 'Fires once when the whole render batch finishes.',
     NOTIFY_ERROR_LABEL: 'Errors',
-    NOTIFY_ERROR_TITLE: 'Fires immediately if a patch, capture, or render step fails.',
+    NOTIFY_ERROR_TITLE: 'Fires immediately if a patch, capture, or render step fails, or if a capture batch stops early for lack of room.',
     // #442: named sets of both command lists. Row laid out like Render
     // Output's preset row (#108).
     PROFILE_LABEL: 'Profile:',

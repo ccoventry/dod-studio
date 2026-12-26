@@ -120,3 +120,39 @@ test('Last Batch shows a pre-game end through the real wiring and never says it 
   await emit(page, { running: false, cancelled: true, status: 'Cancelled' });
   await expect(panel).toContainText('Checking the takes on disk');
 });
+
+// #1704: a batch stopped for lack of room mostly ends while the player is
+// away from the PC, so it raises a Windows notification with the toast's text,
+// under the Errors switch. A Cancel raises none.
+test('a batch stopped for lack of room raises a desktop notification, a Cancel none', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__notifications = [];
+    window.Notification = class {
+      static permission = 'granted';
+      constructor(title, options) { window.__notifications.push({ title, body: options?.body }); }
+    };
+  });
+  await loadHarness(page);
+  await page.evaluate(async () => (await import('/src/os_notifications.js')).initOsNotifications());
+  const raised = () => page.evaluate(() => window.__notifications);
+  const running = { running: true, stage: 'capturing', index: 0, total: 31, status: 'Capturing clip 1 of 31' };
+
+  await emit(page, running);
+  await emit(page, { running: false, cancelled: true, status: 'Cancelled' });
+  expect(await raised()).toEqual([]);
+
+  const stop = {
+    running: false, status: 'Stopped for room', stopped_for: 'room', stopped_clip: 13, stopped_why: 'clip 13 needs 1.0 GB more on G:',
+  };
+  await emit(page, running);
+  await emit(page, stop);
+  const [notice] = await raised();
+  expect(notice.title).toBe('Captures stopped early');
+  expect(notice.body).toContain('The batch stopped before clip 13: clip 13 needs 1.0 GB more on G:');
+  await expect(page.locator('.toast').last()).toContainText(notice.body);
+
+  await page.evaluate(async () => (await import('/src/os_notifications.js')).updateNotificationSettings({ notify_error: false }));
+  await emit(page, running);
+  await emit(page, stop);
+  expect(await raised()).toHaveLength(1);
+});

@@ -138,6 +138,8 @@ describe('the end of a batch', () => {
     expect(toast.text).toContain('before clip 13');
     expect(toast.text).toContain('clip 13 needs 1.0 GB more on G:');
     expect(toast.text).not.toMatch(/cancel/i);
+    // It raises a Windows notification too; a Cancel (below) has no title for one (#1704).
+    expect(toast.notifyTitle).toBe('Captures stopped early');
     expect(stopToast('cancelled', { status: 'Cancelled', cancelled: true })).toEqual({ text: 'Batch capture cancelled.', type: 'info' });
   });
 });

@@ -996,6 +996,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           notify('error', STRINGS.NOTIFICATIONS.CAPTURES_ERROR_TITLE, errorBody);
         } else if (kind === 'cancelled' || kind === 'room_stop') {
           const t = stopToast(kind, payload); showToast(t.text, t.type, t.ms);
+          if (t.notifyTitle) notify('error', t.notifyTitle, t.text);
         } else {
           // Success only when every clip landed whole (#1401).
           const done = completedToast(payload);

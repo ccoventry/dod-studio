@@ -117,10 +117,17 @@ export function completedToast(p) {
 /// The toast for a batch that ended before its end without a failure:
 /// `kind` is `endKind`'s 'cancelled' (the player pressed Cancel) or
 /// 'room_stop' (Render While Capturing ended it for lack of room, #1685).
-/// `{ text, type, ms }`; `ms` is how long it stays, absent for the default.
+/// `{ text, type, ms, notifyTitle }`; `ms` is how long it stays, absent for the
+/// default; `notifyTitle` titles the Windows notification that goes with it,
+/// absent for a Cancel: the player who pressed it is at the PC (#1704).
 export function stopToast(kind, p) {
   if (kind === 'room_stop') {
-    return { text: STRINGS.RENDER_WHILE_CAPTURING.stoppedToast(p?.stopped_clip, p?.stopped_why), type: 'warning', ms: 15000 };
+    return {
+      text: STRINGS.RENDER_WHILE_CAPTURING.stoppedToast(p?.stopped_clip, p?.stopped_why),
+      type: 'warning',
+      ms: 15000,
+      notifyTitle: STRINGS.NOTIFICATIONS.CAPTURES_STOPPED_TITLE,
+    };
   }
   return { text: STRINGS.CAPTURE.BATCH_CANCELLED_TOAST, type: 'info' };
 }
