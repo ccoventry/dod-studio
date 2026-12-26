@@ -7,7 +7,7 @@
 // `render_autosave.rs`.
 
 use super::autosave::{
-    autosave_path, drop_unwanted_from_autosave_to, sync_idle_autosave_to, write_autosave_to,
+    autosave_path, settle_unwanted_in_autosave_to, sync_idle_autosave_to, write_autosave_to,
 };
 use super::{RenderJobRuntime, RenderManager, requeue, settle_batch_state_to};
 use lock_recover::lock_or_recover;
@@ -448,7 +448,9 @@ impl RenderManager {
     /// status before. While a batch runs, the recovery file follows in the
     /// same jobs lock: a row it holds as Completed would otherwise come back
     /// finished after a crash, and the scheduler's end-of-batch check cannot
-    /// slip in between, as it takes the same lock.
+    /// slip in between, as it takes the same lock. With no batch running, a
+    /// file already held for these rows follows too, or an Error row put back
+    /// here would come back from it as Error (#1730); none is made.
     ///
     /// Refused, with nothing changed, while Clear Queue stops the batch: the
     /// row would only be cancelled again and cleared with the rest, as a scan
@@ -472,11 +474,13 @@ impl RenderManager {
         if previous.is_empty() {
             return Ok(previous);
         }
-        let config = lock_or_recover(&self.last_config).clone();
-        if self.is_rendering.load(Ordering::SeqCst)
-            && let Some(config) = &config
-        {
-            write_autosave_to(autosave, &self.render_session, &jobs, config);
+        if self.is_rendering.load(Ordering::SeqCst) {
+            let config = lock_or_recover(&self.last_config).clone();
+            if let Some(config) = &config {
+                write_autosave_to(autosave, &self.render_session, &jobs, config);
+            }
+        } else if lock_or_recover(&self.render_session).is_some() {
+            self.sync_autosave_of(autosave, &jobs);
         }
         Ok(previous)
     }
@@ -484,9 +488,10 @@ impl RenderManager {
     /// After rows were cancelled or removed: with no batch running, the file
     /// keeps only what is still to render, and goes when nothing is, so a
     /// batch the user trimmed or cancelled is not offered back at the next
-    /// start. While a batch runs, the cancelled and removed rows' entries leave
-    /// the file, so a close or crash before the batch ends does not offer
-    /// them back (#1916, #2248), and the scheduler's own end removes the file.
+    /// start. While a batch runs, the cancelled rows' entries read Cancelled
+    /// and the removed rows' leave the file, so a close or crash before the
+    /// batch ends does not queue them again (#1916, #1730, #2248), and the
+    /// scheduler's own end removes the file.
     pub(super) fn sync_idle_autosave_to(&self, path: &Path) {
         let jobs = lock_or_recover(&self.jobs);
         self.sync_autosave_of(path, &jobs);
@@ -495,7 +500,7 @@ impl RenderManager {
     /// [`Self::sync_idle_autosave_to`] under the jobs lock its caller holds.
     fn sync_autosave_of(&self, path: &Path, jobs: &[RenderJobRuntime]) {
         if self.is_rendering.load(Ordering::SeqCst) {
-            drop_unwanted_from_autosave_to(path, &self.render_session, jobs);
+            settle_unwanted_in_autosave_to(path, &self.render_session, jobs);
             return;
         }
         let config = lock_or_recover(&self.last_config).clone();
