@@ -1,26 +1,33 @@
 r"""The issues a PR body closes with GitHub's closing keywords, for close_issues_on_dev.yml.
 
-    printf '%s' "$PR_BODY" | python -I tools/agent-kit/closing_keywords.py --repo ccoventry/dod-studio
+    gh pr view N --json body -q .body | python -I tools/agent-kit/closing_keywords.py --repo ccoventry/dod-studio
 
 GitHub reads `Closes #12` in a PR body only for a PR into the default branch (`main`), and every PR
 here goes into `dev`, so the workflow reads the body itself. Prints each issue number the body
 closes, one per line, smallest first; nothing when it closes none.
 
-What counts, as GitHub reads it: a keyword (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`,
-`resolve`, `resolves`, `resolved`, any case) as a word of its own, then a space or a colon, then one
-issue of this repo: `#12`, `<this repo>#12` or `https://github.com/<this repo>/issues/12`. One
-keyword closes one issue: `Closes #12, #13` closes #12 only, as on GitHub. `Part of #12` closes
-nothing, nor does an issue of another repo (`other/repo#12`, a link into another repo).
+What counts: a keyword (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`,
+`resolved`, any case) that starts a line or a sentence, then a space or a colon on the same line,
+then one issue of this repo: `#12`, `<this repo>#12` or `https://github.com/<this repo>/issues/12`.
+A line may open with spaces, list markers (`- `, `1. `) and `**` before the keyword; a sentence
+starts after `.`, `!`, `?`, `;` or `:` and a space, or straight after `(` or `[`. So `Closes #12`,
+`- Fixes #12`, `Done. Fixes #12` and `(Closes #12)` close #12, but a keyword mid-sentence does not
+(`This doesn't fix #12 yet`, `the crash fix #12`, `a "Fixes #12" line`, `| Fixes #12 |`, or a
+heading `### Fixed` above a line `#12 ...`). GitHub reads a keyword anywhere; this repo's bodies talk
+about fixes at length, so here a close has to read as one. One keyword closes one issue:
+`Closes #12, #13` closes #12 only, as on GitHub. `Part of #12` closes nothing, nor does an issue of
+another repo (`other/repo#12`, a link into another repo).
 
 What does not count, since it quotes or shows a keyword rather than using it: an HTML comment
 (`<!-- Closes #12 -->`, the PR template's hints), a fenced code block, an inline code span
-(`` `Closes #12` ``), and a block quote with the lines that run on from it, up to a blank line, a
-list item or a heading.
-An unclosed comment or fence runs to the end of the body, so a broken one closes less, never more.
+(`` `Closes #12` ``), a block quote with the lines that run on from it, up to a blank line, a
+list item or a heading, and the HTML elements `<code>`, `<pre>` and `<blockquote>`.
+An unclosed comment, fence or element runs to the end of the body, so a broken one closes less,
+never more.
 Indented code is not stripped: a four-space indent is just as often a list item's own line.
 
-The body is someone's text on a public repo: the workflow passes it through an env var on stdin,
-never inside the script, and this prints only numbers. Standard library only.
+The body is someone's text on a public repo: the workflow pipes it from `gh` to stdin, never
+inside the script, and this prints only numbers. Standard library only.
 """
 import argparse
 import re
@@ -36,15 +43,28 @@ BLOCK_QUOTE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)*>")
 NEW_BLOCK = re.compile(r"^ {0,3}(?:[-*+]\s|\d+[.)]\s|#{1,6}\s)")
 # A run of backticks up to the next run of the same length, inside one paragraph.
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
+# An opening or closing <code>, <pre> or <blockquote> tag, any case, with or without attributes.
+HTML_TAG = re.compile(r"<(/?)(code|pre|blockquote)(?=[\s>/])[^>]*>", re.IGNORECASE)
+# The repo the agent kit lives in, for the audit tools that read PR bodies (issue_status.py,
+# pr_board.py); the workflow passes --repo.
+THIS_REPO = "ccoventry/dod-studio"
 KEYWORD = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
 REPO_NAME = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
-# `(?![\w-]|,\d)` after a number: `#12abc` is no issue, and `#2,273` is not `#2`.
+# Where a keyword may stand: at a line's start (after spaces, list markers and `**`), or at a
+# sentence's start (after `.`, `!`, `?`, `;` or `:` and a space, or straight after `(` or `[`).
+SPACE = r"[^\S\n]"
+STARTS = (rf"(?:^{SPACE}*(?:(?:[-*+]|\d+[.)]){SPACE}+)*"
+          rf"|(?<=[.!?;:]){SPACE}+"
+          rf"|(?<=[(\[]){SPACE}*)(?:\*\*)?")
+# Between the keyword and the issue, a space or a colon, never a line break: a heading and the next
+# paragraph are not one phrase. `(?![\w-]|,\d)` after a number: `#12abc` is no issue, and `#2,273`
+# is not `#2`.
 CLOSING = re.compile(
-    rf"(?<![\w/#.-]){KEYWORD}(?:\s*:\s*|\s+)"
+    rf"{STARTS}(?<![\w/#.-]){KEYWORD}(?:{SPACE}*:{SPACE}*|{SPACE}+)"
     rf"(?:(?P<repo>{REPO_NAME})?#(?P<num>[1-9]\d*)"
     rf"|https?://github\.com/(?P<url_repo>{REPO_NAME})/issues/(?P<url_num>[1-9]\d*))"
     r"(?![\w-]|,\d)",
-    re.IGNORECASE)
+    re.IGNORECASE | re.MULTILINE)
 
 
 def fence_closes(line, fence):
@@ -53,9 +73,32 @@ def fence_closes(line, fence):
             and set(stripped) == {fence[0]})
 
 
+def strip_html_elements(text):
+    """`text` with each `<code>`, `<pre>` and `<blockquote>` element (nested ones included) put as
+    one space; an element with no closing tag runs to the end."""
+    out, depth, name, pos = [], 0, None, 0
+    for tag in HTML_TAG.finditer(text):
+        closing, tag_name = tag.group(1) == "/", tag.group(2).lower()
+        if depth == 0:
+            if not closing:
+                out.append(text[pos:tag.start()])
+                depth, name = 1, tag_name
+            continue
+        if tag_name == name:
+            depth += -1 if closing else 1
+            if depth == 0:
+                out.append(" ")
+                pos = tag.end()
+    if depth:
+        out.append(" ")
+    else:
+        out.append(text[pos:])
+    return "".join(out)
+
+
 def prose(body):
-    """The body with HTML comments, fenced code blocks, block quotes and inline code taken out:
-    what GitHub shows as the PR's own words."""
+    """The body with HTML comments, fenced code blocks, block quotes, inline code and `<code>`,
+    `<pre>` and `<blockquote>` elements taken out: what GitHub shows as the PR's own words."""
     text = HTML_COMMENT.sub(" ", (body or "").replace("\r\n", "\n").replace("\r", "\n"))
     kept, fence, quoted = [], None, False
     for line in text.split("\n"):
@@ -80,7 +123,8 @@ def prose(body):
         quoted = False
         kept.append(line)
     paragraphs = re.split(r"\n\s*\n", "\n".join(kept))
-    return "\n\n".join(CODE_SPAN.sub(" ", paragraph) for paragraph in paragraphs)
+    # After code is out, so a `<pre>` written as inline code opens no element.
+    return strip_html_elements("\n\n".join(CODE_SPAN.sub(" ", paragraph) for paragraph in paragraphs))
 
 
 def closed_issues(body, repo):

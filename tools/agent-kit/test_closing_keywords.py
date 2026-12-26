@@ -2,12 +2,21 @@
 python -I -m unittest discover -s tools/agent-kit -p "test_closing_keywords.py"."""
 import contextlib
 import io
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import closing_keywords as ck
 
 REPO = "ccoventry/dod-studio"
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github" / "workflows" / "close_issues_on_dev.yml"
 
 
 def closed(body):
@@ -24,18 +33,40 @@ class KeywordTests(unittest.TestCase):
     def test_a_colon_after_the_keyword_is_fine(self):
         self.assertEqual(closed("Fixes: #12"), [12])
 
-    def test_keywords_anywhere_in_the_body_close_each_issue_once(self):
-        body = "Release note: none\n\nCloses #12\n\nThis also fixes #30, and resolves #7. Fixes #12 again."
-        self.assertEqual(closed(body), [7, 12, 30])
+    def test_keywords_that_start_a_line_or_sentence_close_each_issue_once(self):
+        body = ("Release note: none\n\nCloses #12\n\nThis also fixes #30, and resolves #31. Done. Resolves #7! "
+                "Fixes #12 again.")
+        self.assertEqual(closed(body), [7, 12])
+
+    def test_a_keyword_at_a_line_or_sentence_start_closes(self):
+        for body in ("Closes #12", "  Closes #12", "- Closes #12", "* Fixes #12", "1. Resolves #12",
+                     "- [ ] x\n- Closes #12", "**Closes #12**", "- **Fixes #12**", "(Closes #12)", "[Fixes #12]",
+                     "Some changes.  Closes #12", "Or else. Closes #12.", "Why? Fixes #12", "Yes! Fixes #12",
+                     "One part; fixes #12", "Release note: Fixes #12", "Release note: none\nFixes #12"):
+            with self.subTest(body=body):
+                self.assertEqual(closed(body), [12])
+        self.assertEqual(closed("Closes #117. Closes #127."), [117, 127])
+
+    def test_a_mention_that_is_not_a_close_closes_nothing(self):
+        for body in ("This doesn't fix #12 yet", "It does not close #12", "the POST ESC fix #12 is in",
+                     'a "Fixes #12" line', "| 1 | Fixes #12 | ok |",
+                     "part of #2273: the toast fix #12 left a gap", "Also, fixes #12", "and so fixes #12"):
+            with self.subTest(body=body):
+                self.assertEqual(closed(body), [])
 
     def test_one_keyword_closes_one_issue(self):
         # As on GitHub: the second number needs its own keyword.
         self.assertEqual(closed("Closes #12, #13"), [12])
-        self.assertEqual(closed("Closes #12, closes #13"), [12, 13])
+        self.assertEqual(closed("Closes #12. Closes #13"), [12, 13])
+        self.assertEqual(closed("Closes #12\nCloses #13"), [12, 13])
 
     def test_part_of_and_plain_mentions_close_nothing(self):
         for body in ("Part of #12", "part of #12: the line", "See #12", "(#12)", "Related to #12",
-                     "Follows #12", "#12 closes", "Closes the gap in #12"):
+                     "Follows #12", "#12 closes", "Closes the gap in #12",
+                     # No line break between a keyword and its issue: not a heading and the next line,
+                     # not across a blank line, not across a code block or quote taken out.
+                     "### Fixed\n#12 and #13 had the same crash", "What this fixes\n\n#12 is a different bug",
+                     "It fixes\n```\nx\n```\n#12 is next", "Fixes\n> quoted\n#12", "Fixes:\n#12"):
             with self.subTest(body=body):
                 self.assertEqual(closed(body), [])
 
@@ -83,8 +114,8 @@ class QuotedTextTests(unittest.TestCase):
                      "the form `Fixes\n#12` spans a line"):
             with self.subTest(body=body):
                 self.assertEqual(closed(body), [])
-        self.assertEqual(closed("`code` then Closes #12"), [12])
-        self.assertEqual(closed("a stray ` backtick, Closes #12"), [12])
+        self.assertEqual(closed("`code` is fine. Closes #12"), [12])
+        self.assertEqual(closed("a stray ` backtick. Closes #12"), [12])
 
     def test_a_block_quote_and_its_run_on_lines_do_not_count(self):
         for body in ("> Closes #12", "  > Fixes #12", ">> Fixes #12", "> quoted\nCloses #12", "- > Closes #12"):
@@ -92,6 +123,22 @@ class QuotedTextTests(unittest.TestCase):
                 self.assertEqual(closed(body), [])
         self.assertEqual(closed("> quoted\n\nCloses #12"), [12])
         self.assertEqual(closed("> quoted\n- Closes #12"), [12])
+
+    def test_html_code_pre_and_blockquote_elements_do_not_count(self):
+        for body in ("<code>Closes #12</code>", "<pre>\nx\nCloses #12\n</pre>", "<blockquote>Fixes #12</blockquote>",
+                     "<blockquote>\n\nFixes #12\n\n</blockquote>", '<PRE lang="md">Fixes #12</PRE>',
+                     "<blockquote><blockquote>a</blockquote>\nFixes #12\n</blockquote>",
+                     "<blockquote>\nFixes #12", "text\n<code>\n\nCloses #12"):
+            with self.subTest(body=body):
+                self.assertEqual(closed(body), [])
+        self.assertEqual(closed("<blockquote>a</blockquote>\nCloses #12"), [12])
+        self.assertEqual(closed("<pre>a</pre>\n\n<code>b</code>\nCloses #12"), [12])
+        # Written as inline code or in a fence, the tag opens nothing.
+        self.assertEqual(closed("The `<pre>` tag is kept.\n\nCloses #12"), [12])
+        self.assertEqual(closed("```\n<blockquote>\n```\nCloses #12"), [12])
+        # Only these three: other tags are prose.
+        self.assertEqual(closed("<details><summary>a</summary>\n\nCloses #12\n</details>"), [12])
+        self.assertEqual(closed("<codex>\nCloses #12"), [12])
 
     def test_an_html_comment_does_not_count(self):
         for body in ("<!-- Closes #12 -->", "<!--\nCloses #12\n-->", "text <!-- Fixes #12", "<!-- a --> <!-- Closes #12 -->"):
@@ -127,6 +174,94 @@ class MainTests(unittest.TestCase):
     def test_a_bad_repo_is_refused(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             ck.main(["--repo", "not a repo"])
+
+
+def close_step():
+    """The workflow's close step as (its `env:` lines, its `run:` script)."""
+    lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip().startswith("- name: Close (or label)"))
+    env_at = next(i for i in range(start, len(lines)) if lines[i].strip() == "env:")
+    run_at = next(i for i in range(start, len(lines)) if lines[i].strip() == "run: |")
+    script = []
+    for line in lines[run_at + 1:]:
+        if line.strip() and not line.startswith(" " * 10):
+            break
+        script.append(line)
+    return lines[env_at + 1:run_at], textwrap.dedent("\n".join(script)) + "\n"
+
+
+# Stands in for `gh` in the close step: answers the calls it makes from files in FAKE_GH, and
+# writes each close or label to FAKE_GH/log.
+FAKE_GH = r"""
+import os, sys
+d = os.environ["FAKE_GH"]
+args = sys.argv[1:]
+def log(line):
+    with open(os.path.join(d, "log"), "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+if args[:2] == ["pr", "view"] and "body" in args:
+    if os.path.exists(os.path.join(d, "body_fails")):
+        sys.exit(1)
+    with open(os.path.join(d, "body"), encoding="utf-8") as f:
+        sys.stdout.buffer.write(f.read().encode("utf-8") + b"\n")
+elif args[:2] == ["pr", "view"] and "closingIssuesReferences" in args:
+    print(os.environ.get("FAKE_LINKED", ""))
+elif args[:2] == ["pr", "view"]:
+    pass
+elif args[0] == "api":
+    print("open|false|Issue " + args[1].rsplit("/", 1)[1])
+elif args[:2] == ["issue", "close"]:
+    log("close " + args[2])
+elif args[:2] == ["issue", "edit"]:
+    log("label " + args[2])
+else:
+    sys.exit(2)
+"""
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_the_body_is_never_in_an_env_var_or_the_script_and_the_author_type_is(self):
+        env, script = close_step()
+        self.assertNotIn("pull_request.body", "\n".join(env))
+        self.assertNotIn("PR_BODY", "\n".join(env) + script)
+        self.assertIn("PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}", [line.strip() for line in env])
+        self.assertNotIn("${{", script)
+
+    @unittest.skipIf(os.name == "nt" or not shutil.which("bash") or not shutil.which("python3"),
+                     "runs the step's bash script (CI runs it on Linux)")
+    def run_step(self, body, author="User", linked="", body_fails=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp)
+            (fake / "body").write_text(body, encoding="utf-8")
+            if body_fails:
+                (fake / "body_fails").write_text("", encoding="utf-8")
+            (fake / "gh").write_text(f"#!{sys.executable}\n{FAKE_GH}", encoding="utf-8")
+            (fake / "gh").chmod(0o755)
+            env = dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}", FAKE_GH=str(fake),
+                       FAKE_LINKED=linked, GH_TOKEN="x", REPO=REPO, PR_NUMBER="99", PR_AUTHOR_TYPE=author)
+            env.pop("PR_BODY", None)
+            done = subprocess.run(["bash", "-c", close_step()[1]], cwd=ROOT, env=env, capture_output=True,
+                                  text=True, encoding="utf-8")
+            log = (fake / "log").read_text(encoding="utf-8").split() if (fake / "log").exists() else []
+            return done.returncode, log
+
+    def test_the_step_closes_the_issue_a_body_names(self):
+        self.assertEqual(self.run_step("Release note: none\n\nFixes #12\n\nPart of #13"), (0, ["close", "12"]))
+
+    def test_a_body_too_big_for_one_env_var_still_closes(self):
+        # 65,536 characters of three bytes each: 192 KiB, past Linux's 128 KiB for one variable.
+        body = "Fixes #12\n\n" + "\u2603" * (65536 - 12)
+        self.assertGreater(len(body.encode("utf-8")), 128 * 1024)
+        self.assertEqual(self.run_step(body), (0, ["close", "12"]))
+
+    def test_a_bots_body_is_not_read(self):
+        self.assertEqual(self.run_step("Fixes #12", author="Bot"), (0, []))
+        self.assertEqual(self.run_step("Fixes #12", author="Bot", linked="14"), (0, ["close", "14"]))
+
+    def test_a_failed_body_read_stops_before_closing_anything(self):
+        code, log = self.run_step("Fixes #12", linked="14", body_fails=True)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(log, [])
 
 
 if __name__ == "__main__":

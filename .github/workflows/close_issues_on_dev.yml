@@ -13,14 +13,18 @@
 #    the PR's sidebar. Native and precise: if GitHub says the PR closes an
 #    issue, it does.
 #  - The merged PR's body: "Closes #NN", "Fixes #NN", "Resolves #NN" (any case,
-#    and close/closed/fix/fixed/resolve/resolved), one keyword per issue, as
-#    GitHub reads them on `main`; GitHub fills the link data from them only for
-#    a PR into the default branch. tools/agent-kit/closing_keywords.py reads
-#    them: not inside code (fenced or inline), a block quote or an HTML
-#    comment, and never another repo's issue (owner/repo#NN or a link into
-#    it). "Part of #NN" closes nothing. The body is its author's text on a
-#    public repo, so it reaches the script only through an env var on stdin,
-#    never pasted into this script.
+#    and close/closed/fix/fixed/resolve/resolved), one keyword per issue;
+#    GitHub fills the link data from them only for a PR into the default
+#    branch. tools/agent-kit/closing_keywords.py reads them: only a keyword
+#    that starts a line or sentence (GitHub reads one anywhere, but these
+#    bodies talk about fixes at length), not inside code (fenced, inline or
+#    <code>/<pre>), a block quote (">" or <blockquote>) or an HTML comment, and
+#    never another repo's issue (owner/repo#NN or a link into it). "Part of #NN"
+#    closes nothing. A bot's body (Dependabot quotes upstream release notes) is
+#    not read. The body is its author's text on a public repo, so it is piped
+#    from `gh` to the script's stdin, never pasted into this script or passed
+#    through an env var (one variable can't pass 128 KiB, which a 65,536-
+#    character body of several-byte characters can).
 #
 # Two cases get the `on-dev` label instead of a close, for a human to judge:
 #
@@ -67,15 +71,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_BODY: ${{ github.event.pull_request.body }}
+          # "Bot" for Dependabot and the like: their bodies are not read for keywords.
+          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
         run: |
-          set -e
+          set -eo pipefail
 
           linked=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json closingIssuesReferences \
             -q '.closingIssuesReferences[].number')
 
-          # Prints only issue numbers, one per line.
-          from_body=$(printf '%s' "$PR_BODY" | python3 -I tools/agent-kit/closing_keywords.py --repo "$REPO")
+          # Prints only issue numbers, one per line. The body goes from gh to stdin.
+          from_body=""
+          if [ "$PR_AUTHOR_TYPE" = "Bot" ]; then
+            echo "#$PR_NUMBER is by a bot: its body is not read for closing keywords."
+          else
+            from_body=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json body -q .body \
+              | python3 -I tools/agent-kit/closing_keywords.py --repo "$REPO")
+          fi
           [ -z "$from_body" ] || echo "Closing keywords in #$PR_NUMBER's body:" $from_body
           closing=$(printf '%s\n' $linked $from_body | sort -un)
 
