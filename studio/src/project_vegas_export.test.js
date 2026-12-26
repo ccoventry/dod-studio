@@ -50,7 +50,7 @@ describe('createProjectVegasExport', () => {
     expect(await exporter.run()).toBe(false);
     expect(io.write).not.toHaveBeenCalled();
     expect(io.toast).toHaveBeenLastCalledWith(expect.stringContaining('None of the 3 videos'), 'info');
-    expect(io.log).toHaveBeenLastCalledWith(expect.stringContaining('wrote no EDL: none of the 3 video(s) found'));
+    expect(io.log).toHaveBeenLastCalledWith(expect.stringContaining('wrote no EDL: none of the 3 videos found'));
   });
   it('logs an end line when FFmpeg reads no length', async () => {
     const { io, exporter } = setUp({ located: ['D:/v/a.mov', null, null], lengths: {} });

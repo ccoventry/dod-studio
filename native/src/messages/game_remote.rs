@@ -72,6 +72,18 @@ pub fn cvar_pipe_unknown_server(name: impl Display) -> String {
     format!("Windows didn't say which process serves {name}; not read")
 }
 
+/// A game's pipe is served by a process other than the game, so Studio let
+/// go of it before writing or reading anything (#1959).
+pub fn pipe_wrong_server(name: impl Display, pid: u32, server: u32) -> String {
+    format!("{name} is served by process {server}, not the game ({pid}); let go of it unused")
+}
+
+/// Windows didn't say which process serves a game's pipe, so Studio let go
+/// of it before writing or reading anything (#1959).
+pub fn pipe_unknown_server(name: impl Display) -> String {
+    format!("Windows didn't say which process serves {name}; let go of it unused")
+}
+
 /// The command could not be written to the game's pipe.
 pub fn could_not_write_to_pipe(name: impl Display, err: impl Display) -> String {
     format!("could not write to {name}: {err}")

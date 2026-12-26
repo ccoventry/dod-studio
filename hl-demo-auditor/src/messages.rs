@@ -45,23 +45,40 @@ pub fn hole_line(number: usize, hole: &Hole) -> String {
     )
 }
 
-/// What was kept and what the checks found, in one line.
+/// A connection stall a repair put right (#2297).
+pub fn stall_line(updates: usize) -> String {
+    let updates = match updates {
+        1 => "1 update".to_string(),
+        n => format!("{n} updates"),
+    };
+    format!("  the recorder's connection stalled: {updates} put right")
+}
+
+/// What was kept and what the checks found, in one line. A repair with
+/// nothing cut out is checked against the original, which can hold faults of
+/// its own.
 pub fn summary_line(report: &RepairReport) -> String {
+    let checks = if report.holes.is_empty() && !report.ends_at_last_hole {
+        "reads to the end, nothing that was right is wrong now"
+    } else {
+        "reads to the end, no entity update thrown away, every entity count agrees"
+    };
     format!(
-        "  kept {:.1}% of the recording's bytes, {:.0} s lost in all; checks: reads to the end, no entity update thrown away, every entity count agrees",
+        "  kept {:.1}% of the recording's bytes, {:.0} s lost in all; checks: {checks}",
         report.percent_kept(),
         report.seconds_lost()
     )
 }
 
-/// The recording breaks and never resumes. That break is not one of the
-/// report's holes (each has recording on both sides), so with `gaps` listed
-/// it comes after the last of them, and with none it is the only one.
+/// The recording breaks and the rest, if the file holds any, could not be
+/// read. That break is not one of the report's holes (each has recording on
+/// both sides), so with `gaps` listed it comes after the last of them, and
+/// with none it is the only one.
 pub fn ends_at_break(gaps: usize) -> &'static str {
     if gaps == 0 {
-        "  the recording breaks and never resumes, so the repair ends at the break"
+        "  the recording breaks and the rest could not be read, so the repair ends at the break"
     } else {
-        "  after the last gap the recording breaks once more and never resumes, so the repair ends at that break"
+        "  after the last gap the recording breaks once more and the rest could not be read, so the repair ends at that break"
     }
 }
 
@@ -77,6 +94,12 @@ pub fn refusal(reason: &Refusal) -> String {
         }
         Refusal::CountsDisagree { count } => {
             format!("{count} entity counts disagree with what the game holds")
+        }
+        Refusal::StillStalls { at_secs } => {
+            format!(
+                "the game would still stop at {}, where the recorder's connection stalled",
+                clock(*at_secs)
+            )
         }
         Refusal::JoinWithoutSnapshot { join } => {
             format!(
@@ -100,6 +123,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_stall_says_how_many_updates_it_put_right_and_what_was_checked() {
+        assert_eq!(
+            stall_line(1),
+            "  the recorder's connection stalled: 1 update put right"
+        );
+        assert!(stall_line(8).ends_with("8 updates put right"));
+        let stall = RepairReport {
+            stall_updates: 8,
+            ..Default::default()
+        };
+        assert!(summary_line(&stall).ends_with("nothing that was right is wrong now"));
+    }
+
+    #[test]
     fn a_hole_reads_as_minutes_and_seconds_with_the_seconds_lost() {
         let hole = Hole {
             before_secs: 39.2,
@@ -110,6 +147,18 @@ mod tests {
         assert_eq!(
             hole_line(1, &hole),
             "  gap 1: 0:39 to 1:08 into the recording, 29 s lost"
+        );
+    }
+
+    #[test]
+    fn a_repair_that_ends_at_a_break_says_the_rest_could_not_be_read() {
+        assert_eq!(
+            ends_at_break(0),
+            "  the recording breaks and the rest could not be read, so the repair ends at the break"
+        );
+        assert_eq!(
+            ends_at_break(2),
+            "  after the last gap the recording breaks once more and the rest could not be read, so the repair ends at that break"
         );
     }
 

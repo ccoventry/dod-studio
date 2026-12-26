@@ -6,7 +6,8 @@
 // changed. A demo that recorded more than one map also gets Repair & Split
 // (repair_split.js): a split can't read past the damage, so it is repaired
 // first. Find shows a bar while it reads the demos; each repair shows its
-// own bar and step line in its row, then what it came to.
+// own bar and step line in its row, then what it came to, which
+// repair_status.js remembers for the queue and Highlight Details (#1974).
 
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -16,10 +17,11 @@ import { escapeHtml } from './html.js';
 import { STRINGS } from './strings.js';
 import { setAuditorFooter } from './auditor_footer.js';
 import { fileNameOf } from './path_display.js';
-import { clockFloor, durationTextMs } from './time_format.js';
+import { durationTextMs } from './time_format.js';
 import { sizeText } from './analyzer_damage.js';
-import { repairProgressBar, repairResultText, repairGapsTitle } from './repair_view.js';
+import { repairProgressBar, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
 import { repairThenSplit } from './repair_split.js';
+import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
 /** Wires the tab. Needs nothing from main.js: it reads the page's Target
@@ -140,7 +142,7 @@ export function createRepairPane() {
       return;
     }
     const started = Date.now();
-    logFrontendEvent(`[repair] Auditor: repairing ${picked.length} checked demo(s)`);
+    logFrontendEvent(R.auditorRepairStartLog(picked.length));
     let done = 0;
     cancelBtn.disabled = false;
     for (const [i, d] of picked.entries()) {
@@ -149,7 +151,7 @@ export function createRepairPane() {
     }
     cancelBtn.disabled = true;
     status.textContent = R.repairedN(done, picked.length);
-    logFrontendEvent(`[repair] Auditor: ${done} of ${picked.length} checked demo(s) repaired in ${durationTextMs(Date.now() - started)}`);
+    logFrontendEvent(R.auditorRepairDoneLog(done, picked.length, durationTextMs(Date.now() - started)));
   });
 
   /// Adds `d`'s row: tick, name (with a chip when a repair was saved
@@ -163,10 +165,11 @@ export function createRepairPane() {
     const before = d.repaired
       ? `<span class="split-done-chip" title="${escapeHtml(R.alreadyRepairedTitle(fileNameOf(d.repaired)))}">${escapeHtml(R.ALREADY_REPAIRED_CHIP)}</span>`
       : '';
+    const breaks = breaksAtCell(d.first_hole, sizeText);
     tr.innerHTML = `
       <td><input type="checkbox" class="repair-tick" checked /></td>
       <td><span class="repair-name" title="${escapeHtml(d.path)}">${escapeHtml(name)}</span> ${maps}${before}</td>
-      <td title="${escapeHtml(R.BREAKS_TITLE)}">${escapeHtml(R.breaksAt(clockFloor(d.first_hole.after_secs), sizeText(d.first_hole.bytes_unread)))}</td>
+      <td title="${escapeHtml(breaks.title)}">${escapeHtml(breaks.text)}</td>
       <td>${escapeHtml(sizeText(d.size_bytes))}</td>
       <td class="repair-result-cell"><button type="button" class="repair-row-btn">${escapeHtml(R.REPAIR_BUTTON)}</button>${maps ? ` <button type="button" class="repair-split-btn" title="${escapeHtml(R.REPAIR_SPLIT_TITLE)}">${escapeHtml(R.REPAIR_SPLIT_BUTTON)}</button>` : ''}<span class="repair-result"></span></td>`;
     const row = {
@@ -207,6 +210,8 @@ export function createRepairPane() {
     row.cell.appendChild(bar.el);
     try {
       const result = await repairDemo(d.path);
+      // What it came to is Highlight Details' and the queue's too (#1974).
+      noteRepairResult(d.path, result);
       showResult(row, result);
       if (result.verdict === 'repaired') {
         repairedCount += 1;
@@ -215,6 +220,7 @@ export function createRepairPane() {
       }
       return false;
     } catch (err) {
+      noteRepairFailed(d.path, err);
       row.result.textContent = R.failed(err);
       return false;
     } finally {

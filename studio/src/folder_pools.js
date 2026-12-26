@@ -10,6 +10,7 @@ import { createCaptureOutputStatus } from './capture_output_status.js';
 import { createListEditor } from './list_editor.js';
 import { refreshLaunchGuard } from './capture_pane.js';
 import { refreshRenderButtons } from './render_pane.js';
+import { renderCaptureSummary } from './capture_summary_ui.js';
 import { refreshSameDriveWarning } from './config_wiring.js';
 import { STRINGS } from './strings.js';
 import { BYTES_PER_GB } from './byte_size.js';
@@ -89,7 +90,7 @@ export function createFolderPools({ getDemos, persist, refreshSetup }) {
     fields: [{ key: 'value', type: 'text', primitive: true, placeholder: STRINGS.RENDER.EXPORT_DIR_ROW_PLACEHOLDER }],
     unique: true,
     browse: pickRenderExportDir,
-    onChange: () => { persist(); refreshSetup(); refreshSameDriveWarning(renderExportDirs, 'clips'); refreshRenderButtons(); },
+    onChange: () => { persist(); refreshSetup(); refreshSameDriveWarning(renderExportDirs, 'clips'); refreshRenderButtons(); renderCaptureSummary(); },
   });
 
   // A typed path is added on Add; Browse adds the picked folder.

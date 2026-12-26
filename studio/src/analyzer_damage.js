@@ -16,7 +16,7 @@ import { STRINGS } from './strings.js';
 import { mbOrKbText } from './byte_size.js';
 import { clockFloor } from './time_format.js';
 import { escapeHtml as esc } from './html.js';
-import { repairProgressBar } from './repair_view.js';
+import { isCutOffReason, repairProgressBar } from './repair_view.js';
 import { isUnrepairableDamage, repairMaps, repairableStatus } from './repair_status.js';
 import { isAlreadySplit, splitStatus } from './split_status.js';
 
@@ -24,15 +24,22 @@ import { isAlreadySplit, splitStatus } from './split_status.js';
 export const sizeText = mbOrKbText;
 
 /** The notice for a damaged demo's report, or null for one that read to the
- *  end (and for an older cache entry, which has no `damage`). */
-export function damageNotice(report) {
+ *  end (and for an older cache entry, which has no `damage`). A file cut off
+ *  before its end (#1983: `cutOff`, the repair check's answer, or the
+ *  analysis's own reason, whose longer words an earlier build may have saved)
+ *  gets its own notice. `missingEnd`: the check found that a fuller copy can
+ *  bring back the end the file lacks, which either notice then says. */
+export function damageNotice(report, { cutOff = false, missingEnd = false } = {}) {
   const damage = report?.demo_info?.damage;
   if (!damage) return null;
+  const clock = clockFloor(damage.read_up_to_secs || 0);
+  const end = missingEnd ? STRINGS.REPAIR.MISSING_END : '';
+  if (cutOff || damage.bytes_unread === 0 || isCutOffReason(damage)) return STRINGS.ANALYZER.cutOffDemoNotice(clock) + end;
   return STRINGS.ANALYZER.damagedDemoNotice(
-    clockFloor(damage.read_up_to_secs || 0),
+    clock,
     sizeText(damage.bytes_unread),
     damage.reason || STRINGS.ANALYZER.DAMAGED_DEMO_REASON_UNKNOWN,
-  );
+  ) + end;
 }
 
 /**
@@ -51,8 +58,12 @@ export function damageNotice(report) {
  */
 export function renderDamageBanner(el, report, onRepair, onRepairSplit, { repairable = repairableStatus, status = splitStatus } = {}) {
   if (!el) return;
-  const notice = damageNotice(report);
   const path = report?.file_path || '';
+  const known = () => ({
+    cutOff: Boolean(path) && repairable.lastCutOff?.(path) === true,
+    missingEnd: Boolean(path) && repairable.lastMissingEnd?.(path) === true,
+  });
+  let notice = damageNotice(report, known());
   el.hidden = !notice;
   el.dataset.path = path;
   if (!notice || !onRepair) {
@@ -67,17 +78,21 @@ export function renderDamageBanner(el, report, onRepair, onRepairSplit, { repair
   const own = report?.state?.signon_maps || [];
   const mapsFor = (scanned) => repairMaps(own, scanned);
   const bothFor = (scanned) => Boolean(onRepairSplit) && mapsFor(scanned).length > 1;
-  const known = path ? repairable.lastMaps(path) : null;
-  const both = bothFor(known);
+  const scannedMaps = path ? repairable.lastMaps(path) : null;
+  const both = bothFor(scannedMaps);
   // A split answer already in (this demo was open a moment ago) draws the
   // done state at once, without the buttons flashing up first.
   const lastSplit = both ? status.last(path) : null;
-  if (isAlreadySplit(lastSplit)) renderAlreadySplit(el, notice, alreadySplitNote(own, mapsFor(known), lastSplit));
+  if (isAlreadySplit(lastSplit)) renderAlreadySplit(el, notice, alreadySplitNote(own, mapsFor(scannedMaps), lastSplit));
   else renderRepairButtons(el, { notice, both, onRepair, onRepairSplit });
   if (!path) return;
   const stillOurs = () => el.dataset.path === path && !el.querySelector('button:disabled');
   repairable.checkMaps(path, own).then((scanned) => {
     if (!stillOurs()) return;
+    // The check's answer says whether the file was cut off before its end.
+    notice = damageNotice(report, known());
+    const text = el.querySelector('.analyzer-damage-text');
+    if (text) text.textContent = notice;
     if (isUnrepairableDamage(demo, repairable.last(path))) {
       renderUnrepairable(el, notice);
       return;

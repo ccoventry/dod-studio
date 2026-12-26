@@ -12,9 +12,9 @@
 
 use super::EngineEvent;
 use super::game::{BatchGame, end_game, kill_hl_exe_and_wait, wait_for_hl_exe_to_exit};
-use super::markers::{RecordingGoAhead, console_log_len, marker_event};
+use super::markers::{RecordingGoAhead, console_log_len, is_game_freeze, marker_event};
 use super::processes::Processes;
-use crate::game_handoff::{BatchStart, GameHandoff, StartState};
+use crate::game_handoff::{BatchStart, GameHandoff, StartState, is_early_lines_echo};
 use crate::log_markdown;
 use crate::messages;
 use crate::utils::duration_text::duration_text;
@@ -100,6 +100,12 @@ fn marker_stall_deadline(longest_gap: Duration) -> Duration {
 fn poll_interval(obs_mode: bool) -> Duration {
     Duration::from_millis(if obs_mode { 16 } else { 500 })
 }
+
+/// How often a pass runs while the start waits on the open game's echo
+/// (#2121): the start goes on the pass after the echo, and a game runs the
+/// early lines within a few frames, so the usual 500 ms would be most of
+/// the wait.
+const ECHO_POLL: Duration = Duration::from_millis(16);
 
 /// Whether a check last run at `last` (never, when `None`) is due again.
 fn is_due(last: Option<Instant>, every: Duration) -> bool {
@@ -468,7 +474,15 @@ impl<'a> BatchWatch<'a> {
     /// Runs passes until one ends the batch.
     pub(super) fn run(&mut self) {
         while self.pass().is_continue() {
-            std::thread::sleep(poll_interval(self.io.obs_mode));
+            let waits_on_echo = self
+                .handoff
+                .as_ref()
+                .is_some_and(GameHandoff::waits_on_echo);
+            std::thread::sleep(if waits_on_echo {
+                ECHO_POLL
+            } else {
+                poll_interval(self.io.obs_mode)
+            });
         }
     }
 
@@ -512,6 +526,32 @@ impl<'a> BatchWatch<'a> {
     /// for OBS mode (`poll_interval`).
     fn drain_markers(&mut self) {
         for marker in self.io.marker_rx.try_iter() {
+            // The open game's word that it ran the early lines (#2121) is
+            // the handoff's, not the batch's. One a cancelled batch left
+            // unread is nobody's: counted as this batch's first marker, it
+            // would turn off the check for a demo that never starts (#1214).
+            if is_early_lines_echo(&marker.label) {
+                if let Some(took) = self
+                    .handoff
+                    .as_mut()
+                    .and_then(|handoff| handoff.on_echo(&marker.label))
+                {
+                    log_markdown(&messages::open_game_ran_early_lines(took.as_millis()));
+                }
+                continue;
+            }
+            // The hook's word that the game froze or came back (#2388) is
+            // about the game, not the batch's progress: counted by the clock,
+            // a freeze before the first marker would turn off the check for a
+            // demo that never starts (#1214), and in OBS mode it would start
+            // the stall deadline again. Only its warning goes on; the OBS
+            // session and the end checks have nothing to do with it.
+            if is_game_freeze(&marker.label) {
+                if let Some(event) = marker_event(&marker) {
+                    let _ = self.io.tx.send(event);
+                }
+                continue;
+            }
             self.clock.on_marker(Instant::now(), self.hold_sent);
             if let Some(session) = self.obs_session.as_mut() {
                 // Before the marker's own event below, so Render While
@@ -628,6 +668,11 @@ impl<'a> BatchWatch<'a> {
             Handoff::JustSent(pid) => {
                 self.foreground_lock.release();
                 self.io.batch_start.set(StartState::Sent);
+                if let Some(waited) = handoff.echo_missing_for() {
+                    log_markdown(&messages::open_game_never_echoed(duration_text(
+                        waited.as_secs_f64(),
+                    )));
+                }
                 log_markdown(&messages::game_up_batch_started(
                     pid,
                     handoff.lines.join("; "),

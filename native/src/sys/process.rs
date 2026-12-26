@@ -177,12 +177,61 @@ fn wait_until(wait: Duration, step: Duration, mut is_done: impl FnMut() -> bool)
     }
 }
 
-/// Asks Windows to end process `pid` (`taskkill /F /PID`).
+/// Asks Windows to end process `pid` (`taskkill /F /PID`), with no console
+/// window, and logs a refusal of a process still running (#2148): a game
+/// taskkill can't end is left running after its batch, and the log is where
+/// that shows. A game already ending refuses too (Windows won't end a process
+/// that is terminating): one gone by the time the process list is read isn't
+/// logged, but one still there, held open by its error box, is.
 pub fn kill_pid(pid: u32) {
-    std::process::Command::new("taskkill")
-        .args(["/F", "/PID", &pid.to_string()])
-        .output()
-        .ok();
+    let mut cmd = std::process::Command::new("taskkill");
+    cmd.args(["/F", "/PID", &pid.to_string()]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(super::CREATE_NO_WINDOW);
+    }
+    let still_running = || {
+        let mut sys = snapshot();
+        refresh(&mut sys);
+        sys.process(Pid::from_u32(pid)).is_some()
+    };
+    let why = match cmd.output() {
+        Ok(out) => taskkill_refusal(
+            out.status.code(),
+            &String::from_utf8_lossy(&out.stderr),
+            still_running,
+        ),
+        Err(e) => Some(e.to_string()),
+    };
+    if let Some(why) = why {
+        crate::log_markdown(&crate::messages::taskkill_failed(pid, why));
+    }
+}
+
+/// taskkill's exit code for a process that isn't running: the usual case
+/// for a game that closed on its own moments before, and no failure.
+const TASKKILL_NOT_FOUND: i32 = 128;
+
+/// Why a taskkill that ended with `code` and printed `stderr` did not end a
+/// process `still_running` says is there, or `None` when it did, the process
+/// was already gone, or it is gone now. The exit code is always given: the
+/// message is in the PC's own language, and may not decode as UTF-8.
+fn taskkill_refusal(
+    code: Option<i32>,
+    stderr: &str,
+    still_running: impl FnOnce() -> bool,
+) -> Option<String> {
+    if matches!(code, Some(0 | TASKKILL_NOT_FOUND)) || !still_running() {
+        return None;
+    }
+    let code = code.map_or_else(|| "no exit code".to_string(), |c| format!("exit code {c}"));
+    let text = stderr.trim();
+    Some(if text.is_empty() {
+        code
+    } else {
+        format!("{text} ({code})")
+    })
 }
 
 /// Every running game with its image path, command line and environment,
@@ -371,5 +420,63 @@ mod tests {
         assert!(mine.parent.is_some());
         assert!(mine.game.started > 0);
         assert!(games_and_parents_in(&sys).iter().all(|g| g.game.pid != me));
+    }
+
+    #[test]
+    fn a_taskkill_refusal_is_reported_and_a_process_already_gone_is_not() {
+        let running = || true;
+        assert_eq!(taskkill_refusal(Some(0), "", running), None);
+        assert_eq!(
+            taskkill_refusal(
+                Some(TASKKILL_NOT_FOUND),
+                "ERROR: The process \"42\" not found.",
+                running
+            ),
+            None
+        );
+        assert_eq!(
+            taskkill_refusal(Some(1), "ERROR: Access is denied.\r\n", running).as_deref(),
+            Some("ERROR: Access is denied. (exit code 1)")
+        );
+        assert_eq!(
+            taskkill_refusal(Some(1), "  ", running).as_deref(),
+            Some("exit code 1")
+        );
+        assert_eq!(
+            taskkill_refusal(None, "", running).as_deref(),
+            Some("no exit code")
+        );
+    }
+
+    /// A process already terminating refuses taskkill and is gone a moment
+    /// later: nothing to report.
+    #[test]
+    fn a_refusal_of_a_process_now_gone_is_not_reported() {
+        assert_eq!(
+            taskkill_refusal(Some(1), "ERROR: Access is denied.", || false),
+            None
+        );
+    }
+
+    /// The exit code [`kill_pid`] reads as "already gone" is the one taskkill
+    /// gives for a pid that isn't running.
+    #[cfg(windows)]
+    #[test]
+    fn taskkill_says_128_for_a_process_that_is_not_running() {
+        use std::os::windows::process::CommandExt;
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "exit", "0"])
+            .creation_flags(super::super::CREATE_NO_WINDOW)
+            .spawn()
+            .expect("cmd starts");
+        let pid = child.id();
+        child.wait().expect("cmd ends");
+        drop(child);
+        let out = std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .creation_flags(super::super::CREATE_NO_WINDOW)
+            .output()
+            .expect("taskkill runs");
+        assert_eq!(out.status.code(), Some(TASKKILL_NOT_FOUND));
     }
 }

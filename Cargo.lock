@@ -2620,6 +2620,7 @@ dependencies = [
  "trash",
  "tungstenite",
  "ureq",
+ "uuid",
  "walkdir",
  "winreg",
  "zip",

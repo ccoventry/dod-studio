@@ -1,6 +1,15 @@
 // strings/shell.js: the app's text for the window frame, menus, updates, notifications and crash toasts.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { counted, plural } from '../plural.js';
+
+// The first three file names and how many more, for a toast.
+const listNames = (names) => {
+  const shown = names.slice(0, 3).join(', ');
+  return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
+};
+const wasOrWere = (names) => plural(names.length, 'was', 'were');
+
 export const SHELL_STRINGS = {
   // A sticky toast's close button (toast.js).
   TOAST_DISMISS: 'Dismiss',
@@ -251,11 +260,11 @@ export const SHELL_STRINGS = {
     demoLoadingBody: (clipCount, clipsSoFar, totalBatchClips) => {
       const clipWord = clipCount === 1 ? 'clip' : 'clips';
       const onThisDemo = `${clipCount} ${clipWord} on this demo`;
-      return totalBatchClips ? `${onThisDemo} · ${clipsSoFar} of ${totalBatchClips} clips total` : onThisDemo;
+      return totalBatchClips ? `${onThisDemo} · ${clipsSoFar} of ${counted(totalBatchClips, 'clip', 'clips')} total` : onThisDemo;
     },
     fastForwardToClipBody: (clipIndex, clipCountThisDemo, clipsSoFar, totalBatchClips) => {
       const onThisDemo = `Fast-forwarding to clip ${clipIndex} of ${clipCountThisDemo}`;
-      return totalBatchClips ? `${onThisDemo} · ${clipsSoFar} of ${totalBatchClips} clips total` : onThisDemo;
+      return totalBatchClips ? `${onThisDemo} · ${clipsSoFar} of ${counted(totalBatchClips, 'clip', 'clips')} total` : onThisDemo;
     },
   },
   // A file dialog that is slow to appear (dialog_wait.js).
@@ -271,10 +280,51 @@ export const SHELL_STRINGS = {
     },
     BUSY_TOAST: 'A scan is running. Drop them again when it has finished.',
     // A demo opened from Explorer into the queue during a scan (#528).
-    openedWhileScanningToast: (names) => {
-      const shown = names.slice(0, 3).join(', ');
-      const more = names.length > 3 ? ` and ${names.length - 3} more` : '';
-      return `A scan is running, so ${shown}${more} was not added. Open it again when the scan has finished.`;
+    openedWhileScanningToast: (names) =>
+      `A scan is running, so ${listNames(names)} ${wasOrWere(names)} not added. ` +
+      `Open ${names.length > 1 ? 'them' : 'it'} again when the scan has finished.`,
+  },
+  // Files opened from Explorer together that one window can't take
+  // (launch_files.js, #2079's review): never left out without saying so.
+  OPENED_FILES: {
+    projectsNotOpenedToast: (opened, names) =>
+      `A window holds one project, so ${opened} was opened and ${listNames(names)} ${wasOrWere(names)} not.`,
+    // openProject said no (the unsaved-changes prompt cancelled, or Load
+    // Session's dialog up): none of the batch's projects opened.
+    noProjectOpenedToast: (names) => `${listNames(names)} ${wasOrWere(names)} not opened.`,
+    // The Demo Analyzer opens one demo at a time: asked when several arrive
+    // from Explorer and Settings sends them there (analyzer_demo_choice.js).
+    analyzerChoice: {
+      TITLE: 'Open in the Demo Analyzer',
+      message: (n) => `The Demo Analyzer opens one demo at a time, and there are ${n} demos here. Pick the one to view.`,
+      OPEN_ONE_TITLE: 'Open this demo in the Demo Analyzer',
+      OPEN_IN_STUDIO: 'Open all in Studio instead',
+      openInStudioNote: ({ setting, queue }) => `Adds them all to the queue, and sets "${setting}" to ${queue} from now on.`,
+      CANCEL: 'Cancel',
     },
+    analyzerChoiceLog: {
+      asked: (n) => `Open from Explorer: ${n} demos selected and the Demo Analyzer opens one; asked which to open`,
+      added: (n) => `Open from Explorer: ${n} more ${plural(n, 'demo', 'demos')} joined the open question`,
+      picked: (n) => `Open from Explorer: one of ${n} demos was picked for the Demo Analyzer`,
+      studio: (n, { setting, queue }) => `Open from Explorer: ${n} demos opened in Studio's queue; "${setting}" is now ${queue}`,
+      studioNotQueued: (n, { setting, queue }) => `Open from Explorer: a scan is running, so ${n} demos were not added; "${setting}" is now ${queue}`,
+      lateCopy: (n, kind) => `Open from Explorer: ${counted(n, 'demo', 'demos')} that came too late for the question ${plural(n, 'was', 'were')} not opened (${kind === 'pick' ? 'a demo was picked' : 'it was cancelled'})`,
+      cancelled: (n) => `Open from Explorer: cancelled, none of the ${n} demos opened`,
+    },
+    // "Open all in Studio instead" while a scan keeps the demos out of the queue.
+    studioScanToast: (names, { setting, queue }) =>
+      `A scan is running, so ${listNames(names)} ${wasOrWere(names)} not added. "${setting}" is now ${queue}: ` +
+      `open ${names.length > 1 ? 'them' : 'it'} again when the scan has finished.`,
+    // A demo that was on its way when the question was cancelled.
+    cancelledToast: (names) =>
+      `${listNames(names)} ${wasOrWere(names)} not opened: the question before was cancelled. ` +
+      `Open ${names.length > 1 ? 'them' : 'it'} again.`,
+    pickedToast: (names) =>
+      `${listNames(names)} ${wasOrWere(names)} not opened: another demo was picked while ` +
+      `${names.length > 1 ? 'they were' : 'it was'} on ${names.length > 1 ? 'their' : 'its'} way. ` +
+      `Open ${names.length > 1 ? 'them' : 'it'} again.`,
+    failedLog: (err) => `Open from Explorer: taking or opening the files failed: ${err}`,
+    notOpenedLog: (projects) =>
+      `Open from Explorer: ${counted(projects, 'project', 'projects')} of the batch ${plural(projects, 'was', 'were')} not opened (one project per window)`,
   },
 };

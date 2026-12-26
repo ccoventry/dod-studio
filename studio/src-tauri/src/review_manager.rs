@@ -162,6 +162,8 @@ fn listen(app: &AppHandle, pid: u32) {
     // The pipe reopens after every reader disconnect: one line says the
     // listener found the game, not one per reconnect.
     let mut said_reading = false;
+    // Another process serving the name (#1959) is logged once, not per retry.
+    let mut said_refused = false;
     loop {
         if !native::sys::process::game_pids().contains(&pid) {
             native::log_markdown(&crate::messages::review::game_closed(pid));
@@ -177,9 +179,17 @@ fn listen(app: &AppHandle, pid: u32) {
             );
             return;
         }
-        let Ok(pipe) = std::fs::OpenOptions::new().read(true).open(&name) else {
-            std::thread::sleep(RETRY);
-            continue;
+        let pipe = match game_remote::open_events_pipe(pid) {
+            Ok(pipe) => pipe,
+            Err(not_opened) => {
+                if let game_remote::EventsNotOpened::NotTheGame(why) = not_opened
+                    && !std::mem::replace(&mut said_refused, true)
+                {
+                    native::log_markdown(&why.line(&name, pid));
+                }
+                std::thread::sleep(RETRY);
+                continue;
+            }
         };
         if !std::mem::replace(&mut said_reading, true) {
             native::log_markdown(&crate::messages::review::reading_answers(pid));
@@ -248,12 +258,16 @@ pub async fn start_highlight_review(
         CopiesFor::Review,
         crate::messages::review::SENDING_TO_GAME,
     );
-    let queue = native::shared::paths::get_appdata_dir().join(QUEUE_FILE);
-    std::fs::write(
-        &queue,
-        format_queue(&highlights, fast_forward_gap, start_from),
-    )
-    .map_err(crate::messages::could_not_write_review_queue)?;
+    let queue = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        let queue = native::shared::paths::get_appdata_dir().join(QUEUE_FILE);
+        let text = format_queue(&highlights, fast_forward_gap, start_from);
+        // With each demo's file as it is now: a long review opens the last
+        // ones hours from here (#1978).
+        let text = native::patch::handed_demos::review_with_checks(&text);
+        std::fs::write(&queue, text).map_err(crate::messages::could_not_write_review_queue)?;
+        Ok(queue)
+    }))
+    .await?;
     let line = review_lines(&queue, settings.players.use_in_game);
     let originals = std::sync::Arc::new(originals);
     let sent = {
