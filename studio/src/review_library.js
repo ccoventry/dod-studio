@@ -283,10 +283,12 @@ export function createReviewLibrary({
     const kept = plans.filter((p) => stillQueued.has(p.demo));
     if (kept.length < plans.length) log(STRINGS.REVIEW.libraryGoneLog(plans.length - kept.length));
     const changed = [];
-    kept.forEach(({ previous, carried }) => {
+    const names = [];
+    kept.forEach(({ demo, previous, carried }) => {
       // Skips any highlight given work while the question was open.
       const still = carried.filter((c) => !hasWork(c.to));
       applyCarriedWork(previous, still);
+      if (still.length > 0) names.push(demo.name || fileNameOf(demo.path));
       still.forEach((c) => {
         signatures.set(c.to, workSignature(c.to));
         broughtIn.set(c.to, workSignature(c.to));
@@ -294,7 +296,7 @@ export function createReviewLibrary({
       });
     });
     if (changed.length === 0) return { brought: 0, plans };
-    showToast(STRINGS.REVIEW.libraryBroughtInToast(kept.length, changed.length), 'success', 8000);
+    showToast(STRINGS.REVIEW.libraryBroughtInToast(names, changed.length), 'success', 8000);
     onBroughtIn(changed);
     return { brought: changed.length, plans };
   }

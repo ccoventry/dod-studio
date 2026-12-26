@@ -19,6 +19,8 @@ export const HIGHLIGHTS_VERSION = 4;
  * (#247), `viewdemo_times` (#434), `headshots` (#1128), `flag_tags`
  * (#1132) and `shots` (#621). `lost_directory` (#2059) only where it matters
  * (`directoryUnknown`).
+ * Not `file_tail` (#1972): it says nothing about the highlights, and a scan
+ * that skips the demo as unchanged fills it in (demo_identity.js).
  * `stall_stop_secs` (#2297) is left out: about one demo in 400 has one, and a
  * rescan of every project is too much to ask for the offer to repair it. A demo
  * gets it with its next scan.
