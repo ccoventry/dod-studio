@@ -1000,6 +1000,17 @@ export async function calculateExportPoolSpace(paths) {
     });
 }
 
+/** For each of `paths`, the folder its files' drive is mounted at (`F:\\`),
+ *  past a junction or a `subst` drive (#2056), or null: a share, or a path
+ *  Windows can't place. */
+export async function captureFolderDrives(paths) {
+  return invoke("capture_folder_drives", { paths })
+    .catch((err) => {
+      console.error("IPC Execution Error (capture_folder_drives):", err);
+      throw err;
+    });
+}
+
 /** The capture folders' `{ free_bytes, usable_bytes }`: usable leaves out
  *  what "Keep free on the Windows drive" keeps there (#1430). */
 export async function capturePoolRoom(paths) {

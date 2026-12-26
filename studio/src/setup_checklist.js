@@ -4,7 +4,7 @@
 // checklist card (setup_card.js) both read one answer from here, so they
 // never disagree about what is done. No DOM, no IPC.
 
-import { fileNameOf, driveLabel } from './path_display.js';
+import { fileNameOf, driveLabel, shownPath } from './path_display.js';
 import { BYTES_PER_MB, BYTES_PER_GB, BYTES_PER_TB } from './byte_size.js';
 
 /** The steps in the order the Setup window walks them. */
@@ -72,7 +72,8 @@ function foldersAreSet(folders) {
  *   ffmpegUsable: whether HLAE can run FFmpeg (null while unknown).
  *   appFfmpeg: the ffmpeg.exe DoD Studio itself renders with, '' when it
  *     finds none (undefined while unknown).
- *   targetDrives, renderExportDirs: [{ path, freeBytes }].
+ *   targetDrives, renderExportDirs: [{ path, drive, freeBytes }], `drive`
+ *     where its files really land (capture_folder_drives).
  *   demoCount: demos in the Master Queue.
  *   pinnedFolders: the remembered demo folders.
  * @returns {{ steps: Array<{key, required, done}>, doneCount, total,
@@ -135,6 +136,19 @@ export function formatBytes(bytes) {
   const gb = bytes / BYTES_PER_GB;
   if (gb >= 1) return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB`;
   return `${Math.round(bytes / BYTES_PER_MB)} MB`;
+}
+
+/**
+ * The drive a folder's free space is on, as its "free on" line names it:
+ * `drive`, the folder its volume is mounted at past a junction or a `subst`
+ * drive (#2056: a folder on G: linked to F: is on F:), as `F:` for a drive's
+ * root and as the folder for a disk mounted in one; else the drive in its
+ * own path.
+ */
+export function folderDrive({ path, drive } = {}) {
+  if (!drive) return driveLabel(path);
+  const mount = shownPath(drive).replace(/[\\/]+$/, '');
+  return /^[A-Za-z]:$/.test(mount) ? mount.toUpperCase() : mount;
 }
 
 /** The movie install's demo folder: `dod` beside hl.exe. '' with no path. */

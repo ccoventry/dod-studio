@@ -32,6 +32,19 @@ test('the card counts what is done and offers a fix on each missing row', async 
   await expect(page.locator('#setup-step-content')).toContainText('412 GB free on D:');
 });
 
+// A capture folder on G: that is a junction to F: (#2419): the window names
+// the drive the takes land on, which the backend gives as `drive`.
+test('the captures step names the drive behind a junction', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__snapshot.targetDrives = [{ path: 'G:\\Captures', drive: 'F:\\', freeBytes: 518 * 1024 ** 3 }];
+    window.__draw();
+  });
+  await page.locator('#setup-card .setup-row[data-step="captures"] button').click();
+  await expect(page.locator('#setup-step-content')).toContainText('518 GB free on F:');
+  await expect(page.locator('#setup-step-content')).not.toContainText('free on G:');
+});
+
 test('the card hides once every required step is set', async ({ page }) => {
   await loadHarness(page);
   await page.evaluate(() => {

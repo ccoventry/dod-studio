@@ -384,13 +384,28 @@ pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
 /// the folder behind it (#2274).
 fn mount_lookup_path(path: &std::path::Path) -> std::path::PathBuf {
     let path = super::subst_drive::path_behind(path).unwrap_or_else(|| path.to_path_buf());
+    mount_of(&path).unwrap_or(path)
+}
+
+/// The folder the volume `path`'s files land on is mounted at (`F:\`, or
+/// `D:\Captures\` for a disk mounted in a folder), past a `subst` drive
+/// (#2274) and a junction (#2056): the drive [`get_available_bytes`] reads the
+/// free space of, for a line that names it. `None` for a share or a path
+/// Windows can't place, which are named by their own text.
+pub fn landing_mount(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let behind = super::subst_drive::path_behind(path);
+    mount_of(behind.as_deref().unwrap_or(path))
+}
+
+/// The mount Windows gives a drive-letter `path`; `None` for any other.
+fn mount_of(path: &std::path::Path) -> Option<std::path::PathBuf> {
     #[cfg(windows)]
-    if on_a_drive_letter(&path)
-        && let Some(mount) = win_volume::mount_folder(&path)
-    {
-        return mount;
+    if on_a_drive_letter(path) {
+        return win_volume::mount_folder(path);
     }
-    path
+    #[cfg(not(windows))]
+    let _ = path;
+    None
 }
 
 /// `path` lowercased with forward slashes, so two spellings of one path match.
@@ -662,6 +677,8 @@ mod tests {
             assert!(lookup.starts_with(&d.to_lowercase()), "{lookup}");
             assert_eq!(get_available_bytes(&path), None);
         }
+        // A share is named by its own text: Windows is never asked about it.
+        assert_eq!(landing_mount(Path::new(r"\\server\share\caps")), None);
     }
 
     /// #774: two folders on C: get one budget, D: its own, and folders with
@@ -715,7 +732,19 @@ mod tests {
                 "{}",
                 path.display()
             );
+            // The drive a line names for it is the target's too, not the
+            // drive holding the link (the Setup window's "free on").
+            assert_eq!(
+                landing_mount(&path).map(|m| match_key(&m)),
+                Some(target_mount.clone()),
+                "{}",
+                path.display()
+            );
         }
+        assert_ne!(
+            landing_mount(&link).map(|m| match_key(&m)),
+            landing_mount(&holder).map(|m| match_key(&m))
+        );
         // Read from one disk list, the link and its target agree. Another
         // test may drop the list between the reads, so a few tries.
         let agreed = (0..5).find_map(|_| {

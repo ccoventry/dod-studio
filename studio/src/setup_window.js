@@ -5,12 +5,12 @@
 // IPC of its own. Step 1 explains how to make a movie copy of the dod folder,
 // and its Make a movie copy… button opens movie_copy_ui.js's dialog (#939).
 import { STRINGS } from './strings.js';
-import { driveLabel } from './path_display.js';
 import { escapeHtml } from './html.js';
 import { languageFileNote, languageFileButton, isListedFolder, gameFolderOptions } from './game_folder.js';
 import {
   SETUP_STEPS,
   defaultDemoFolder,
+  folderDrive,
   formatBytes,
   EXE_NAMES,
   usesPlayFolder,
@@ -202,7 +202,7 @@ export function createSetupWindow(deps) {
     const rows = list.map((f) => {
       let free = '';
       if (typeof f.freeBytes === 'number') {
-        free = f.freeBytes > 0 ? S.freeOn(formatBytes(f.freeBytes), driveLabel(f.path)) : S.NO_SPACE_FOUND;
+        free = f.freeBytes > 0 ? S.freeOn(formatBytes(f.freeBytes), folderDrive(f)) : S.NO_SPACE_FOUND;
       }
       return `<div class="setup-path-row"><span class="setup-path">${pathHtml(f.path)}<span class="setup-free">${escapeHtml(free)}</span></span>
         <button type="button" class="setup-folder-remove" data-path="${escapeHtml(f.path)}">${escapeHtml(S.REMOVE)}</button></div>`;

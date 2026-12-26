@@ -12,6 +12,7 @@ import {
   EXE_NAMES,
   sameDriveFolders,
   SETUP_STEPS,
+  folderDrive,
 } from './setup_checklist.js';
 
 const complete = {
@@ -131,6 +132,26 @@ describe('free space', () => {
     expect(formatBytes(512 * 1024 ** 2)).toBe('512 MB');
     expect(formatBytes(0)).toBe('0 MB');
     expect(formatBytes(null)).toBe('');
+  });
+});
+
+// The PC test of #2419: a capture folder on G: that is a junction to F:
+// read F:'s free space, and the Setup window said it was free on G:.
+describe('the drive a free-space line names', () => {
+  it('is the drive the files land on, past a junction', () => {
+    expect(folderDrive({ path: 'G:\\Captures', drive: 'F:\\' })).toBe('F:');
+    expect(folderDrive({ path: 'G:\\Captures', drive: 'f:\\' })).toBe('F:');
+    expect(folderDrive({ path: 'G:\\Captures', drive: '\\\\?\\F:\\' })).toBe('F:');
+  });
+
+  it('is the folder a disk is mounted at, for one mounted in a folder', () => {
+    expect(folderDrive({ path: 'D:\\Mount\\Caps', drive: 'D:\\Mount\\' })).toBe('D:\\Mount');
+  });
+
+  it("is the path's own drive when nothing better is known", () => {
+    expect(folderDrive({ path: 'G:\\Captures', drive: null })).toBe('G:');
+    expect(folderDrive({ path: 'G:\\Captures' })).toBe('G:');
+    expect(folderDrive({ path: '\\\\nas\\caps\\a' })).toBe('\\\\nas\\caps');
   });
 });
 

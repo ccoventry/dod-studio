@@ -8,6 +8,7 @@ import { pickPath } from './pick_path.js';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   calculateExportPoolSpace,
+  captureFolderDrives,
   checkHlaeFfmpeg,
   diagnoseExecutablePaths,
   enginePacketEntityLimit,
@@ -59,11 +60,16 @@ export function createSetup({
   let generation = 0;
 
   async function freeSpace(paths) {
-    return Promise.all((paths || []).filter(Boolean).map(async (path) => {
+    const list = (paths || []).filter(Boolean);
+    // The drive each one's files land on, past a junction (#2056), which its
+    // line names; the drive in its path when that can't be asked.
+    const drives = await captureFolderDrives(list).catch(() => []);
+    return Promise.all(list.map(async (path, i) => {
+      const drive = drives?.[i] || null;
       try {
-        return { path, freeBytes: await calculateExportPoolSpace([path]) };
+        return { path, drive, freeBytes: await calculateExportPoolSpace([path]) };
       } catch {
-        return { path };
+        return { path, drive };
       }
     }));
   }
