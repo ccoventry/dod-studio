@@ -482,11 +482,13 @@ impl RenderManager {
     }
 
     /// After rows were cancelled or removed: with no batch running, the file
-    /// keeps only what is still to render, and goes when nothing is, so a
-    /// batch the user trimmed or cancelled is not offered back at the next
-    /// start. While a batch runs, the cancelled and removed rows' entries leave
-    /// the file, so a close or crash before the batch ends does not offer
-    /// them back (#1916, #2248), and the scheduler's own end removes the file.
+    /// keeps only what is still to render, and goes when nothing is (for a
+    /// batch Studio holds; with none, an earlier run's file is left as it
+    /// is, #2356), so a batch the user trimmed or cancelled is not offered
+    /// back at the next start. While a batch runs, the cancelled and removed
+    /// rows' entries leave the file, so a close or crash before the batch
+    /// ends does not offer them back (#1916, #2248), and the scheduler's own
+    /// end removes the file.
     pub(super) fn sync_idle_autosave_to(&self, path: &Path) {
         let jobs = lock_or_recover(&self.jobs);
         self.sync_autosave_of(path, &jobs);
@@ -498,8 +500,7 @@ impl RenderManager {
             drop_unwanted_from_autosave_to(path, &self.render_session, jobs);
             return;
         }
-        let config = lock_or_recover(&self.last_config).clone();
-        sync_idle_autosave_to(path, &self.render_session, jobs, config.as_ref());
+        sync_idle_autosave_to(path, &self.render_session, jobs);
     }
 
     /// Cancels the rows `pick` picks (`cancel_row`: a Queued one becomes

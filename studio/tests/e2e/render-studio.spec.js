@@ -1033,6 +1033,41 @@ test.describe('start-up recovery dialog', () => {
     expect(await invocationsFor(page, 'discard_render_autosave')).toHaveLength(1);
     expect(await invocationsFor(page, 'recover_render_batch')).toEqual([]);
   });
+
+  // The owner's call on #2362: Recover or Discard has to be picked first.
+  test('the keyboard starts in the dialog and Tab stays on its two buttons', async ({ page }) => {
+    await showDialog(page);
+    await expect(page.locator('#render-recovery-modal .modal-content')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#render-recovery-recover-btn')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#render-recovery-discard-btn')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#render-recovery-recover-btn')).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.locator('#render-recovery-discard-btn')).toBeFocused();
+  });
+
+  test('Escape and Enter on the box answer nothing; the dialog stays up', async ({ page }) => {
+    await showDialog(page);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#render-recovery-modal')).toBeVisible();
+    expect(await invocationsFor(page, 'discard_render_autosave')).toEqual([]);
+    expect(await invocationsFor(page, 'recover_render_batch')).toEqual([]);
+    expect(await invocationsFor(page, 'queue_render_batch')).toEqual([]);
+  });
+
+  test('a Discard that fails still lets Studio go on, and says the batch is offered again', async ({ page }) => {
+    await showDialog(page);
+    await page.evaluate(() => {
+      window.__mockInvokeHandlers.discard_render_autosave = () => Promise.reject('file in use');
+    });
+    await page.locator('#render-recovery-discard-btn').click();
+    await expect(page.locator('#render-recovery-modal')).toBeHidden();
+    await expect(page.locator('#toast-container')).toContainText(
+      "Couldn't discard the interrupted render batch, so Studio offers it again at the next start: file in use");
+  });
 });
 
 test.describe('take pictures (#1069)', () => {

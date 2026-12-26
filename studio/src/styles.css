@@ -1840,6 +1840,13 @@ button.danger-btn {
   gap: 8px;
 }
 
+/* Toasts are drawn over every dialog's scrim. While Render Batch Interrupted
+   waits for its answer, their buttons can't be pressed, so none starts work
+   behind it (render_recovery_prompt.js). */
+body.render-recovery-open #toast-container {
+  pointer-events: none;
+}
+
 .toast-fade-out {
   animation: toastFadeOut 0.5s ease-in-out forwards;
 }

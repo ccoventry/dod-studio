@@ -2304,16 +2304,23 @@
 
     <!-- Render batch crash-recovery prompt — shown on startup when
          .render_autosave.json is found (the batch didn't finish cleanly
-         last session). Mirrors dev's own "Render Batch Interrupted" modal. -->
+         last session). Mirrors dev's own "Render Batch Interrupted" modal.
+         Recover or Discard has to be picked before the rest of Studio can be
+         used (render_recovery_prompt.js). -->
     <div id="render-recovery-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 480px; padding: 20px;">
+      <div class="modal-content" style="max-width: 480px; padding: 20px;" role="dialog" aria-modal="true"
+           data-str-aria-label="RENDER_RECOVERY_MODAL.DIALOG_LABEL" aria-label="Render Batch Interrupted"
+           aria-describedby="render-recovery-body render-recovery-counts render-recovery-choose">
         <h2 data-str="RENDER_RECOVERY_MODAL.TITLE">🎬 Render Batch Interrupted</h2>
-        <p data-str="RENDER_RECOVERY_MODAL.BODY">The last render batch didn't finish cleanly (app closed or crashed mid-batch).</p>
+        <p id="render-recovery-body" data-str="RENDER_RECOVERY_MODAL.BODY">The last render batch didn't finish cleanly (app closed or crashed mid-batch).</p>
         <p><span data-str="RENDER_RECOVERY_MODAL.SOURCE_LABEL">Source:</span> <span id="render-recovery-source"></span></p>
-        <p><span data-str="RENDER_RECOVERY_MODAL.COMPLETED_LABEL">✅ Completed:</span> <span id="render-recovery-completed"></span> &nbsp; <span data-str="RENDER_RECOVERY_MODAL.PENDING_LABEL">⏳ Pending:</span> <span id="render-recovery-pending"></span></p>
+        <p id="render-recovery-counts"><span data-str="RENDER_RECOVERY_MODAL.COMPLETED_LABEL">✅ Completed:</span> <span id="render-recovery-completed"></span> &nbsp; <span data-str="RENDER_RECOVERY_MODAL.PENDING_LABEL">⏳ Pending:</span> <span id="render-recovery-pending"></span></p>
+        <p id="render-recovery-choose" data-str="RENDER_RECOVERY_MODAL.CHOOSE">Recover the batch or discard it to go on. If you close Studio without choosing, it asks again at the next start.</p>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end;">
-          <button id="render-recovery-recover-btn" class="primary-btn" data-str="RENDER_RECOVERY_MODAL.RECOVER_BUTTON">🔄 Recover Render Batch</button>
-          <button id="render-recovery-discard-btn" data-str="RENDER_RECOVERY_MODAL.DISCARD_BUTTON">🗑 Discard</button>
+          <button id="render-recovery-recover-btn" class="primary-btn" data-str="RENDER_RECOVERY_MODAL.RECOVER_BUTTON"
+                  data-str-aria-label="RENDER_RECOVERY_MODAL.RECOVER_BUTTON_LABEL" aria-label="Recover Render Batch">🔄 Recover Render Batch</button>
+          <button id="render-recovery-discard-btn" data-str="RENDER_RECOVERY_MODAL.DISCARD_BUTTON"
+                  data-str-aria-label="RENDER_RECOVERY_MODAL.DISCARD_BUTTON_LABEL" aria-label="Discard the interrupted batch">🗑 Discard</button>
         </div>
       </div>
     </div>
