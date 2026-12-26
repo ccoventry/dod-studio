@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { highlightTags, highlightTagsHtml, FAST_RUN_SECONDS } from './highlight_tags.js';
+import { highlightTags, highlightTagsHtml, FAST_RUN_SECONDS, LONE_ROUND_SECONDS, SNIPE_UNITS } from './highlight_tags.js';
 import { STRINGS } from './strings.js';
 
 /** A highlight from `[time, weapon]` pairs, its Kill Range the whole life.
@@ -8,6 +8,9 @@ const streak = (kills, extra = {}) => ({
   kills: kills.map(([time, weapon]) => [Math.round(time * 100), time, weapon]), start_index: 0, end_index: kills.length - 1, ...extra,
 });
 const tagTexts = (s) => highlightTags(s).map(({ label, count }) => (count > 1 ? STRINGS.HIGHLIGHT_TAGS.counted(label, count) : label));
+
+/** A scan's `shots` entry: a lone round from far off, unzoomed. */
+const shot = (extra = {}) => ({ zoomed: false, quiet_before: 10, quiet_after: 10, distance: 1200, ...extra });
 
 describe('double and triple kills', () => {
   it('are one rifle or pistol bullet killing two or three players on one tick', () => {
@@ -31,6 +34,19 @@ describe('double and triple kills', () => {
     expect(tagTexts(streak([[60, 'Unknown'], [60, 'Unknown']]))).toEqual(['Fast 2K']);
   });
 
+  it('go to an automatic only when the demo shows one round leaving the clip', () => {
+    const bar = (shots) => tagTexts(streak([[60, 'BAR'], [60, 'BAR']], { shots }));
+    const near = shot({ distance: 100, quiet_before: 0.1 });
+    // The second round reported a packet late.
+    const late = shot({ quiet_after: 0.05 });
+    expect(bar([late, late])).toEqual(['Fast 2K']);
+    expect(bar([near, near])).toEqual(['Double kill']);
+    // Two rounds reported at once.
+    const two = shot({ quiet_before: 0, quiet_after: 0 });
+    expect(bar([two, two])).toEqual(['Fast 2K']);
+    expect(bar([null, null])).toEqual(['Fast 2K']);
+  });
+
   it('are not kills on different ticks that a stopped clock gives one time, and those are not fast either', () => {
     const stopped = { ...streak([[60, 'K98'], [60, 'K98'], [60, 'K98']]), kills: [[100, 60, 'K98'], [600, 60, 'K98'], [1400, 60, 'K98']] };
     expect(tagTexts(stopped)).toEqual([]);
@@ -49,6 +65,65 @@ describe('double and triple kills', () => {
 
   it('name four by one shot too, and a rocket\'s', () => {
     expect(tagTexts(streak(Array(4).fill([60, 'Bazooka'])))).toEqual(['4K in one shot']);
+  });
+});
+
+describe('a noscope', () => {
+  const noscope = (weapon, fired) => tagTexts(streak([[60, weapon]], { shots: [fired] }));
+
+  it('is a sniper rifle\'s kill out of its scope, at any range', () => {
+    for (const weapon of ['Scoped K98', 'Springfield', 'Scoped Enfield']) expect(noscope(weapon, shot({ distance: 50 }))).toEqual(['Noscope']);
+  });
+
+  it('is not one through the scope, one the demo can\'t tell, or a gun with no scope to skip', () => {
+    expect(noscope('Springfield', shot({ zoomed: true }))).toEqual([]);
+    expect(noscope('Springfield', shot({ zoomed: null }))).toEqual([]);
+    expect(noscope('Springfield', null)).toEqual([]);
+    expect(noscope('K98', shot())).toEqual([]);
+    expect(noscope('Scoped FG42', shot({ distance: 50 }))).toEqual([]);
+  });
+
+  it('counts a double kill\'s bullet once', () => {
+    expect(tagTexts(streak([[60, 'Springfield'], [60, 'Springfield'], [90, 'Springfield']], { shots: [shot(), shot(), shot()] }))).toEqual(['Double kill', 'Noscope ×2']);
+  });
+});
+
+describe('a one-bullet snipe', () => {
+  const snipe = (weapon, fired) => tagTexts(streak([[60, weapon]], { shots: [fired] }));
+
+  it('names the gun: an automatic or a pistol that fired once, from a distance', () => {
+    expect(snipe('BAR', shot())).toEqual(['BAR snipe']);
+    expect(snipe('STG44', shot())).toEqual(['STG snipe']);
+    expect(snipe('Luger', shot())).toEqual(['Luger snipe', 'Pistol']);
+    expect(snipe('MP40', shot({ quiet_before: LONE_ROUND_SECONDS, quiet_after: LONE_ROUND_SECONDS, distance: SNIPE_UNITS }))).toEqual(['MP40 snipe']);
+  });
+
+  it('is not a burst, tap-firing, a close kill or one the demo can\'t tell', () => {
+    expect(snipe('BAR', shot({ quiet_before: 0.2 }))).toEqual([]);
+    expect(snipe('BAR', shot({ quiet_after: 1.4 }))).toEqual([]);
+    expect(snipe('BAR', shot({ distance: 599 }))).toEqual([]);
+    expect(snipe('BAR', shot({ distance: null }))).toEqual([]);
+    expect(snipe('BAR', shot({ quiet_before: null, quiet_after: null }))).toEqual([]);
+    expect(snipe('BAR', null)).toEqual([]);
+  });
+
+  it('takes the farther victim\'s distance when the bullet killed two', () => {
+    const both = (...distances) => tagTexts(streak([[60, 'BAR'], [60, 'BAR']], { shots: distances.map((distance) => shot({ distance })) }));
+    expect(both(null, 900)).toEqual(['Double kill', 'BAR snipe']);
+    expect(both(900, 100)).toEqual(['Double kill', 'BAR snipe']);
+    expect(both(null, 100)).toEqual(['Double kill']);
+  });
+
+  it('is never a rifle\'s: one bullet is how a rifle kills', () => {
+    expect(snipe('K98', shot())).toEqual([]);
+    expect(snipe('Garand', shot())).toEqual([]);
+  });
+
+  it('gets a tag per gun, and reads the shot of the kill in the Kill Range', () => {
+    const s = streak([[10, 'BAR'], [60, 'BAR'], [90, 'Colt']], { shots: [null, shot(), shot()] });
+    expect(tagTexts(s)).toEqual(['BAR snipe', 'Colt snipe', 'Pistol']);
+    expect(tagTexts({ ...s, start_index: 2 })).toEqual(['Colt snipe', 'Pistol']);
+    expect(tagTexts({ ...s, end_index: 0 })).toEqual([]);
   });
 });
 

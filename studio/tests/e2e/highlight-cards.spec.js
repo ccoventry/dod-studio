@@ -21,11 +21,11 @@ test('every highlight is a card in the demo\'s order, tagged or not', async ({ p
 });
 
 test('the tags say what each clip holds, with the reason on hover', async ({ page }) => {
-  await expect(tags(page, 1)).toHaveText(['Double kill', '2 HS']);
-  await expect(tags(page, 2)).toHaveText(['Fast 4K', '1 HS', 'Pistol']);
+  await expect(tags(page, 1)).toHaveText(['Double kill', 'Noscope', '2 HS']);
+  await expect(tags(page, 2)).toHaveText(['Luger snipe', 'Fast 4K', '1 HS', 'Pistol']);
   await expect(tags(page, 3)).toHaveText(['Double kill', 'Grenade double', '3 HS', 'Grenade ×2', 'Melee', 'Pistol', 'Capping', 'Cleared the flag ×2']);
   await expect(tags(page, 1).first()).toHaveAttribute('title', /^One bullet \(or one rocket\) killed two players/);
-  await expect(tags(page, 2).first()).toHaveAttribute('title', /each at most 1\.5 s after the one before/);
+  await expect(tags(page, 2).nth(1)).toHaveAttribute('title', /each at most 1\.5 s after the one before/);
 });
 
 test('narrowing the Kill Range updates the tags, the badge and the weapons, and Reset puts them back', async ({ page }) => {
