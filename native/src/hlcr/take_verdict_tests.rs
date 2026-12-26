@@ -58,6 +58,7 @@ fn obs(video_secs: f64) -> (TakeEvidence, ObsFiles) {
         video: Measure::Known(video_secs),
         has_audio: true,
         lead_ms: None,
+        lead_prompt: false,
     };
     let evidence = TakeEvidence {
         files: TakeFiles::Obs(files),
@@ -475,10 +476,21 @@ fn obs_started_inside_lead(lead_ms: Option<u64>, video_secs: f64) -> TakeEvidenc
     evidence
 }
 
-/// The lead an OBS file is held to with `lead_ms` kept: that, plus the
-/// most OBS's word that it records can trail its start.
+/// [`obs_started_inside_lead`] with OBS's word that it records prompt or
+/// not ([`ObsFiles::lead_prompt`]).
+fn obs_led_by_record(lead_ms: u64, prompt: bool, video_secs: f64) -> TakeEvidence {
+    let mut evidence = obs_started_inside_lead(Some(lead_ms), video_secs);
+    if let TakeFiles::Obs(files) = &mut evidence.files {
+        files.lead_prompt = prompt;
+    }
+    evidence
+}
+
+/// The lead an OBS file is held to with `lead_ms` kept: that and the ms it
+/// is truncated by, plus the most OBS's word that it records can trail its
+/// start.
 fn lead_allowed(lead_ms: u64) -> f64 {
-    lead_ms as f64 / 1000.0 + crate::obs::client::RECORD_START_PROMPT.as_secs_f64()
+    (lead_ms + 1) as f64 / 1000.0 + crate::obs::client::RECORD_START_PROMPT.as_secs_f64()
 }
 
 #[test]
@@ -552,8 +564,97 @@ fn a_shortfall_past_the_lead_in_and_the_slack_is_refused_whatever_the_start() {
 }
 
 #[test]
-fn a_record_of_a_longer_lead_in_is_not_used_to_ask_for_more() {
-    // The game waited on a late go-ahead: the plan's lead stands, as before.
+fn a_shortened_lead_never_holds_the_file_to_less_than_the_clip() {
+    // The 0.5 s slack is for the lead-in's spread, which a measured lead
+    // takes away: with any record of a short lead, the file must hold the
+    // clip's whole 10 s span.
+    for lead_ms in [0, 100, 349] {
+        assert!(
+            matches!(
+                refusal(&obs_started_inside_lead(Some(lead_ms), 9.999)),
+                Some(Refusal::ObsVideoShort { .. })
+            ),
+            "{lead_ms} ms"
+        );
+    }
+    assert!(matches!(
+        refusal(&obs_started_inside_lead(Some(100), 9.75)),
+        Some(Refusal::ObsVideoShort {
+            expected_secs: 10.5,
+            lead_secs: 0.5,
+            ..
+        })
+    ));
+    assert_eq!(
+        notes(&obs_started_inside_lead(Some(0), 10.0)),
+        vec![Note::ShortLeadIn { lead_ms: 0 }]
+    );
+    assert_eq!(
+        notes(&obs_started_inside_lead(Some(349), 10.0)),
+        vec![Note::ShortLeadIn { lead_ms: 349 }]
+    );
+    // From 350 ms the lead it can have held is past the slack: the file is
+    // held to the clip and that lead, less the slack (the truncated ms is
+    // counted, so 10.001 s).
+    assert!(refusal(&obs_started_inside_lead(Some(350), 10.0)).is_some());
+    assert_eq!(
+        notes(&obs_started_inside_lead(Some(350), 10.001)),
+        vec![Note::ShortLeadIn { lead_ms: 350 }]
+    );
+}
+
+#[test]
+fn a_clamped_plan_lead_under_the_slack_is_not_shortened_by_a_record() {
+    // A clip near its demo's start, planned with 0.3 s: a record of none
+    // leaves it at 0.3 s, so the file runs at least 10.3 s less the slack.
+    let led = |video_secs| {
+        let mut evidence = obs_led_in(Some(0.3), video_secs);
+        if let TakeFiles::Obs(files) = &mut evidence.files {
+            files.lead_ms = Some(0);
+        }
+        evidence
+    };
+    assert_eq!(notes(&led(9.8)), vec![]);
+    assert!(matches!(
+        refusal(&led(9.799)),
+        Some(Refusal::ObsVideoShort { lead_secs: 0.3, .. })
+    ));
+}
+
+#[test]
+fn a_prompt_record_of_a_longer_lead_in_holds_the_file_to_it() {
+    // The game waited on a late go-ahead while OBS recorded, and OBS's word
+    // came promptly: the file holds about 1.6 s ahead of the clip, so one
+    // that runs only the plan's 11 s less the slack has lost the clip's end.
+    let lead = lead_allowed(1600);
+    match refusal(&obs_led_by_record(1600, true, 10.5)) {
+        Some(Refusal::ObsVideoShort {
+            expected_secs,
+            lead_secs,
+            ..
+        }) => {
+            assert!((lead_secs - lead).abs() < 1e-9, "{lead_secs}");
+            assert!(
+                (expected_secs - (10.0 + lead)).abs() < 1e-9,
+                "{expected_secs}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    // Held to the clip, that lead and the ms it is truncated by, less the
+    // slack: 11.251 s.
+    assert!(refusal(&obs_led_by_record(1600, true, 11.25)).is_some());
+    assert_eq!(notes(&obs_led_by_record(1600, true, 11.251)), vec![]);
+    // A longer lead is no short lead-in.
+    assert_eq!(notes(&obs_led_by_record(1600, true, 11.75)), vec![]);
+}
+
+#[test]
+fn a_record_of_a_longer_lead_in_that_was_not_prompt_keeps_the_plans_lead() {
+    // OBS's word came late (a retried start), or the record is from before
+    // that was kept: `lead_ms` counts from the ask and can overstate the
+    // lead, so the plan's lead stands, as before.
+    assert_eq!(notes(&obs_led_by_record(1600, false, 10.5)), vec![]);
     assert_eq!(notes(&obs_started_inside_lead(Some(1600), 10.5)), vec![]);
     assert!(matches!(
         refusal(&obs_started_inside_lead(Some(1600), 10.49)),
@@ -570,6 +671,18 @@ fn a_record_of_the_start_means_nothing_without_a_planned_lead_in() {
     let mut evidence = obs_led_in(Some(0.0), 9.49);
     if let TakeFiles::Obs(files) = &mut evidence.files {
         files.lead_ms = Some(300);
+    }
+    assert!(matches!(
+        refusal(&evidence),
+        Some(Refusal::ObsVideoShort {
+            expected_secs: 10.0,
+            lead_secs: 0.0,
+            ..
+        })
+    ));
+    // Nor a prompt one: with no lead planned, none is asked for.
+    if let TakeFiles::Obs(files) = &mut evidence.files {
+        files.lead_prompt = true;
     }
     assert!(matches!(
         refusal(&evidence),
@@ -598,7 +711,7 @@ fn a_refused_take_that_lost_part_of_its_lead_in_says_what_it_should_run() {
     // Held to 10.63 s (the clip and the 0.63 s of lead OBS can have
     // recorded), the file is 0.51 s short.
     assert_eq!(
-        judge(&obs_started_inside_lead(Some(478), 10.118))
+        judge(&obs_started_inside_lead(Some(478), 10.119))
             .not_captured_reason()
             .as_deref(),
         Some(

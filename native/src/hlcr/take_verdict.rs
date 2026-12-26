@@ -21,8 +21,11 @@
 //!   [`Note::LongerThanGame`] once it runs more than [`OBS_LONGER_NOTE_SECS`]
 //!   over. When Studio's record of the start shows OBS started inside the
 //!   lead-in ([`ObsFiles::lead_ms`]), the file is held to the lead it can
-//!   have recorded instead of the plan's ([`obs_lead_secs`]): the clip is
-//!   whole, only part of its lead-in is missing ([`Note::ShortLeadIn`]).
+//!   have recorded instead of the plan's, and never to less than the clip
+//!   itself ([`obs_lead_secs`]): the clip is whole, only part of its lead-in
+//!   is missing ([`Note::ShortLeadIn`]). When it shows a longer lead and
+//!   OBS's word came promptly ([`ObsFiles::lead_prompt`]), the file is held
+//!   to that longer lead, so the clip's end can't be short by it.
 //! - **AGR:** the game started and stopped the clip, the `.agr` holds
 //!   frames, and the sound is finished.
 //! - **Cut short** (Cancel, the game closing, the drive gone, ...): never
@@ -231,6 +234,11 @@ pub struct ObsFiles {
     /// off the second a clip is given. `None` for an ordinary lead-in, or a
     /// take from before it was kept.
     pub lead_ms: Option<u64>,
+    /// OBS's word that it records came promptly, so `lead_ms` counts from
+    /// it (`obs::take_state::ObsTakeState::lead_prompt`): the file holds
+    /// about that much ahead of the clip. `false` without `lead_ms`, or for a
+    /// take from before it was kept.
+    pub lead_prompt: bool,
 }
 
 /// How OBS's recording of a clip started.
@@ -722,7 +730,7 @@ fn check_obs(
     // No span (a patched demo's clock, #2227, or no summary): the length
     // isn't judged here, as before #1674; the Render tab still checks it.
     let planned_lead_secs = plan.and_then(|p| p.lead_secs).unwrap_or(0.0);
-    let lead_secs = obs_lead_secs(planned_lead_secs, obs.lead_ms);
+    let lead_secs = obs_lead_secs(planned_lead_secs, obs.lead_ms, obs.lead_prompt);
     // The plan's `video_secs` counts the plan's lead: the lead OBS can have
     // recorded takes its place.
     let expected = game
@@ -753,35 +761,55 @@ fn check_obs(
     Ok(())
 }
 
-/// The lead-in an OBS file is held to: the plan's, or less when Studio's
-/// record of the start shows OBS started inside it (#1674, the owner,
-/// Dec 26: a clip that only lost part of its lead-in is Captured).
+/// The lead-in an OBS file is held to: the plan's, or what Studio's record
+/// of the start shows OBS can have recorded instead (#1674, the owner,
+/// Dec 26: a clip that only lost part of its lead-in is Captured, but the
+/// highlight itself is never cut).
 ///
-/// Why this can never let the clip itself be cut: OBS's file can't start
-/// before Studio asks for it (`ObsClient::start_record`, on the clip's
-/// `AUDIO_SYNC` or later when OBS was still finishing the last clip), so
-/// the most it can hold ahead of the clip's first frame is that first
-/// frame's time less the ask. Studio keeps it as `lead_ms` from the
-/// earliest OBS can have started (`obs::client::RecordStarted::earliest`),
-/// which is the moment OBS said it records when that came within
-/// `RECORD_START_PROMPT` of the ask: up to that much later than the ask, so
-/// it is added back. The clip's first frame is read a few ms after it
-/// happened, which only makes `lead_ms` larger. So the file holds at most
-/// this much ahead of the clip, everything after it is the clip, and a file
-/// within [`OBS_SHORT_SLACK_SECS`] of the clip's span plus this lead holds
-/// the clip from its first frame to within that slack, as an on-time one
-/// does. A shortfall at the clip's end, with an ordinary start, has no
-/// `lead_ms` and is held to the plan's lead as before; a start after the
-/// first frame is [`ObsStart::Late`] and refused before this.
+/// What the record says: OBS's file can't start before Studio asks for it
+/// (`ObsClient::start_record`, on the clip's `AUDIO_SYNC` or later when OBS
+/// was still finishing the last clip), so the most it can hold ahead of the
+/// clip's first frame is that first frame's time less the ask. Studio keeps
+/// it as `lead_ms` from the earliest OBS can have started
+/// (`obs::client::RecordStarted::earliest`), which is the moment OBS said it
+/// records when that came within `RECORD_START_PROMPT` of the ask: up to
+/// that much later than the ask, so it is added back, and so is the ms
+/// `lead_ms` is truncated by, so the bound is never lenient. The clip's
+/// first frame is read a few ms after it happened, which only makes
+/// `lead_ms` larger. So the file holds at most this much ahead of the clip,
+/// and everything after it is the clip.
 ///
-/// A record longer than the plan's lead (the game waiting on a late
-/// go-ahead) is not used to ask for more: the plan's lead stands, as it did
-/// before.
-fn obs_lead_secs(planned_lead_secs: f64, lead_ms: Option<u64>) -> f64 {
+/// - **A shorter lead than the plan's:** the file is held to it, but never
+///   to less than the clip's own span: the 0.5 s slack
+///   ([`OBS_SHORT_SLACK_SECS`]) is for the lead-in's spread, which a
+///   measured lead takes away, so it never reaches into the clip. A file
+///   that holds the clip from its first frame to its last passes; one that
+///   is short of the clip itself is refused, however small `lead_ms` is.
+/// - **A longer lead, with OBS's word prompt** (`lead_prompt`: the game
+///   waited on a late go-ahead while OBS recorded): the file holds about
+///   `lead_ms` ahead of the clip, so it is held to that, with the slack as
+///   an on-time file has. Held to the plan's lead instead, the clip's end
+///   could be short by the extra lead, unseen.
+/// - **A longer lead without that** (OBS's word came late, as on a retried
+///   start, so `lead_ms` counts from the ask and can overstate the lead by
+///   most of a second; or a record from before `lead_prompt` was kept): the
+///   plan's lead stands, as before. The clip's end may then be short by up
+///   to the extra lead, unseen.
+/// - **No record** (an ordinary start), or no lead planned: the plan's lead.
+///   A start after the first frame is [`ObsStart::Late`] and refused before
+///   this.
+fn obs_lead_secs(planned_lead_secs: f64, lead_ms: Option<u64>, lead_prompt: bool) -> f64 {
+    let Some(ms) = lead_ms else {
+        return planned_lead_secs;
+    };
     let read_late_secs = crate::obs::client::RECORD_START_PROMPT.as_secs_f64();
-    match lead_ms {
-        Some(ms) => planned_lead_secs.min(ms as f64 / 1000.0 + read_late_secs),
-        None => planned_lead_secs,
+    let most_secs = (ms + 1) as f64 / 1000.0 + read_late_secs;
+    if most_secs < planned_lead_secs {
+        planned_lead_secs.min(most_secs.max(OBS_SHORT_SLACK_SECS))
+    } else if lead_prompt && planned_lead_secs > 0.0 {
+        most_secs
+    } else {
+        planned_lead_secs
     }
 }
 
