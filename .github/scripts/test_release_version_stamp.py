@@ -29,6 +29,7 @@ STEPS = {
 INPUTS = {
     "${{ github.event.inputs.version }}": "0.11.0",
     "${{ steps.version.outputs.RELEASE_VERSION }}": "0.11.7",
+    "${{ secrets.GITHUB_TOKEN }}": "",
 }
 # Each release workflow's step that checks the version input, and the variable
 # that carries the input there.
@@ -62,8 +63,10 @@ def step(workflow, name):
 
 @unittest.skipUnless(shutil.which("node") and shutil.which("bash"), "needs node and bash")
 class StampTests(unittest.TestCase):
-    def run_step(self, workflow, edit=None, name=None, env_over=None):
-        """Run `workflow`'s stamp step (or step `name`) in a scratch copy; (finished process, {manifest: text})."""
+    def run_step(self, workflow, edit=None, name=None, env_over=None, stand_ins=""):
+        """Run `workflow`'s stamp step (or step `name`) in a scratch copy; (finished process, {manifest: text}).
+
+        `stand_ins`: bash functions put before the script, for a command it calls."""
         env, script = step(workflow, name or STEPS[workflow][0])
         env.update(env_over or {})
         with tempfile.TemporaryDirectory() as tmp:
@@ -75,7 +78,7 @@ class StampTests(unittest.TestCase):
             env = {**os.environ, **env, "GITHUB_RUN_NUMBER": "42", "GITHUB_OUTPUT": str(Path(tmp) / "out")}
             # GitHub runs a `shell: bash` step as `bash --noprofile --norc -eo pipefail`.
             done = subprocess.run(
-                ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", stand_ins + script],
                 cwd=tmp, env=env, capture_output=True, text=True,
             )
             return done, {rel: (Path(tmp) / rel).read_text(encoding="utf-8") for rel in MANIFESTS}
@@ -121,6 +124,49 @@ class StampTests(unittest.TestCase):
             with self.subTest(workflow=workflow, version="0.11.0"):
                 done, _ = self.run_step(workflow, name=name, env_over={var: "0.11.0"})
                 self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_an_experimental_version_must_be_above_the_current_one(self):
+        # Studio refuses a lower version on the build's own channel (#2163), so
+        # such a build would never reach experimental users. The run is 42.
+        name = "Check the version is above the current experimental release"
+        workflow = "release_experimental.yml"
+        text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+        self.assertLess(text.index(f"- name: {name}"), text.index("- name: Build goldsrc-hooks"))
+        cases = [
+            # (current release's version or None, version input, passes)
+            ("0.11.0-41", "0.11.0", True),
+            ("0.11.0-42", "0.11.0", False),
+            ("0.11.0-43", "0.11.0", False),
+            ("0.11.1-9", "0.11.0", False),
+            ("0.9.9-99", "0.11.0", True),
+            ("undefined", "0.11.0", False),
+            (None, "0.11.0", True),
+        ]
+        for current, version, passes in cases:
+            with self.subTest(current=current, version=version):
+                gh = 'gh() { echo "gh: Not Found (HTTP 404)" >&2; return 1; }\n' if current is None else (
+                    'gh() { [ "$1" = api ] && echo "assets: a.exe latest.json " || echo \'{"version":"' + current + '"}\'; }\n')
+                done, _ = self.run_step(workflow, name=name, env_over={"RELEASE_VERSION": version}, stand_ins=gh)
+                self.assertEqual(done.returncode == 0, passes, done.stdout + done.stderr)
+                if not passes:
+                    self.assertIn("::error::", done.stdout)
+
+    def test_a_current_experimental_release_that_cannot_be_read_stops_the_run(self):
+        # Neither may read as "no release yet", which skips the comparison.
+        name = "Check the version is above the current experimental release"
+        listed = 'gh() { if [ "$1" = api ]; then echo "assets: a.exe latest.json "; else '
+        cases = {
+            "Could not look up experimental-latest": 'gh() { echo "gh: Bad Gateway (HTTP 502)" >&2; return 1; }\n',
+            "has no latest.json": 'gh() { echo "assets: a.exe latest.json.sig "; }\n',
+            "Could not download experimental-latest's latest.json": listed + "return 1; fi; }\n",
+            "unreadable, is not X.Y.Z-N": listed + "echo '<html>'; fi; }\n",
+        }
+        for message, gh in cases.items():
+            with self.subTest(message):
+                done, _ = self.run_step("release_experimental.yml", name=name, stand_ins=gh)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("::error::", done.stdout)
+                self.assertIn(message, done.stdout)
 
 
 if __name__ == "__main__":

@@ -51,6 +51,12 @@ pub fn update_check_result(channel: &str, found: Option<(&str, &str)>) -> String
     }
 }
 
+/// A release on the build's own channel older than the running one, refused
+/// so it can't roll the build back (#2163). The check then says up to date.
+pub fn older_update_refused(channel: &str, remote: impl Display, current: impl Display) -> String {
+    format!("[update] {channel} channel: {remote} is older than the running {current}, not offered")
+}
+
 /// The download of `version` starting.
 pub fn update_downloading(version: &str) -> String {
     format!("[update] downloading {version}")
@@ -86,6 +92,10 @@ mod tests {
         assert_eq!(
             update_check_result("dev", None),
             "[update] dev channel: up to date"
+        );
+        assert_eq!(
+            older_update_refused("stable", "0.2.0", "0.2.1"),
+            "[update] stable channel: 0.2.0 is older than the running 0.2.1, not offered"
         );
         assert_eq!(update_downloading("1.1.0"), "[update] downloading 1.1.0");
         assert_eq!(update_download_failed("x"), "[update] download failed: x");

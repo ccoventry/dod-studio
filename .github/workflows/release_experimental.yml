@@ -19,6 +19,12 @@ permissions:
   pull-requests: read # release_notes.py reads the merged PRs' bodies
   checks: read # require_ci_passed.py reads CI's check runs
 
+# One run at a time: a second run compares its version with the release only
+# once the first has published, so the lower one can't replace the higher (#2163).
+concurrency:
+  group: release-experimental
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: windows-latest
@@ -48,6 +54,58 @@ jobs:
         run: |
           if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Version '${RELEASE_VERSION}' is not X.Y.Z (digits only, no leading 'v')"
+            exit 1
+          fi
+
+      # Studio offers only a higher version on the build's own channel (#2163),
+      # so a build below the one experimental users run would never reach them:
+      # it must be above the current experimental release's version (its
+      # latest.json), when there is one. Before anything is built.
+      - name: Check the version is above the current experimental release
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ github.event.inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          EXPERIMENTAL_VERSION="${RELEASE_VERSION}-${GITHUB_RUN_NUMBER}"
+          # Asked of the REST API, since `gh release view` can say "release not
+          # found" for a lookup that failed; only a 404 means there is none.
+          # No slash before `repos`: Git Bash would rewrite it to a path.
+          if FOUND=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/experimental-latest" \
+              --jq '"assets: " + ([.assets[].name] | join(" ")) + " "' 2>&1); then
+            if [[ "$FOUND" != *" latest.json "* ]]; then
+              echo "::error::experimental-latest has no latest.json (a run that died while uploading?). Delete that release and its tag, then run this again."
+              exit 1
+            fi
+            MANIFEST=$(gh release download experimental-latest --pattern latest.json --output -) || {
+              echo "::error::Could not download experimental-latest's latest.json. Run this again."
+              exit 1
+            }
+            CURRENT=$(node -e "
+              let version = 'unreadable';
+              try { version = String(JSON.parse(require('fs').readFileSync(0, 'utf8')).version); } catch {}
+              process.stdout.write(version);
+            " <<< "$MANIFEST")
+            # Both are X.Y.Z-N with a numeric N, where semver's order is the
+            # order of the four numbers.
+            NEXT="$EXPERIMENTAL_VERSION" CURRENT="$CURRENT" node -e "
+              const parts = (v) => /^(\d+)\.(\d+)\.(\d+)-(\d+)$/.exec(v)?.slice(1).map(Number);
+              const next = parts(process.env.NEXT);
+              const current = parts(process.env.CURRENT);
+              if (!current) {
+                console.log('::error::The current experimental release\'s version, ' + process.env.CURRENT + ', is not X.Y.Z-N.');
+                process.exit(1);
+              }
+              const i = next.findIndex((n, k) => n !== current[k]);
+              if (i < 0 || next[i] < current[i]) {
+                console.log('::error::' + process.env.NEXT + ' is not above the current experimental release, ' + process.env.CURRENT + ': Studio would never offer it to experimental users. Enter a version at least as high as the current one.');
+                process.exit(1);
+              }
+            "
+          elif [[ "$FOUND" == *"(HTTP 404)"* ]]; then
+            echo "No experimental-latest release yet: nothing to compare the version with."
+          else
+            echo "::error::Could not look up experimental-latest: ${FOUND}"
             exit 1
           fi
 

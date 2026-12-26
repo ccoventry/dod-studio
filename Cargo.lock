@@ -1015,6 +1015,7 @@ dependencies = [
  "hl-demo-auditor",
  "lock-recover",
  "native",
+ "semver",
  "serde",
  "serde_json",
  "sysinfo",
