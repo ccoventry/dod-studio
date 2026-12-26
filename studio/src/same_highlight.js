@@ -108,7 +108,9 @@ export function isSplitPieceOf(piece, original) {
 /**
  * Whether `pieceStem` is a name Split Maps gives map `index` of the demo with
  * file stem `stem` and maps `maps`; with `repaired`, also of that demo's
- * repaired copy (`<stem>_repaired`, `demo_split_status.rs`). The one place the
+ * repaired copy (`<stem>_repaired`, `demo_split_status.rs`). A later repair's
+ * pieces (`<stem>_repaired-<n>`) are filed under `<stem>_repaired` by
+ * `splitPieceTable`, so they are found by that name. The one place the
  * per-map name test lives, for Find by Player and the covered-demos check.
  */
 export function isPieceNameOfMap(pieceStem, stem, maps, index, options = {}) {
@@ -127,12 +129,21 @@ function withoutCollisionSuffix(stem) {
   return stem.replace(/ \(\d+\)$/, '');
 }
 
+/** A piece's `stem` with the number of a later repair taken out, `_repaired-2`
+ *  read as `_repaired`: the numbers 2 to 1000 with no leading zero that a
+ *  repair gives its copy when `_repaired` is taken (hl_demo_auditor's
+ *  `repair_number`). */
+function withoutRepairNumber(stem) {
+  return stem.replace(/_repaired-([2-9]|[1-9]\d{1,2}|1000)(?=_split)/i, '_repaired');
+}
+
 /**
  * The Split Maps pieces in `demos`, looked up by file stem: the demos that play
  * one map (or whose map list an old project never saved), each under its file
- * stem, and under it without a ` (2)` collision suffix. One pass, so many
- * sources are checked against a big queue without walking it for each (a
- * search can list thousands of demos).
+ * stem, under it without a ` (2)` collision suffix, and a later repair's
+ * piece (`<stem>_repaired-<n>_split…`) under its name with `_repaired`. One
+ * pass, so many sources are checked against a big queue without walking it
+ * for each (a search can list thousands of demos).
  */
 export function splitPieceTable(demos) {
   const table = new Map();
@@ -147,6 +158,8 @@ export function splitPieceTable(demos) {
     file(stem, d);
     const plain = withoutCollisionSuffix(stem);
     if (plain !== stem) file(plain, d);
+    const firstRepair = withoutRepairNumber(plain);
+    if (firstRepair !== plain) file(firstRepair, d);
   }
   return table;
 }
