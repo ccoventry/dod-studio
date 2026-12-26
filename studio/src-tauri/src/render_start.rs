@@ -496,7 +496,6 @@ impl RenderManager {
             self.sync_autosave_of(autosave, &jobs);
         }
         if scan_first.is_some() {
-            *lock_or_recover(&self.last_config) = None;
             *lock_or_recover(&self.recovery_gap) = scan_first;
         }
         Ok(previous)

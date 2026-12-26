@@ -754,7 +754,7 @@ fn a_retry_with_nothing_left_to_render_in_the_file_offers_no_recovery() {
 }
 
 #[test]
-fn a_reset_stub_row_asks_for_a_scan_before_start() {
+fn a_reset_stub_row_asks_for_a_scan_before_start_while_it_waits() {
     let mut stub = autosave_job("old", AutosaveJobStatus::Pending, false);
     stub.ended = Some(EndedRow::Cancelled);
     let (manager, _dir, path) = recovered_manager_of(
@@ -770,6 +770,9 @@ fn a_reset_stub_row_asks_for_a_scan_before_start() {
         err.starts_with("recovered batch: scan again to set ") && err.contains("old"),
         "{err}"
     );
+    // Cancelled again, it is no longer in the way.
+    manager.cancel_rows_to(&path, |j| j.clip.take_folder.ends_with("old"));
+    assert_eq!(start_config_of(&manager).expect("b can start").1, 1);
 }
 
 /// A cancelled row saved without its take renders nothing, so it is no
