@@ -63,7 +63,7 @@ describe('logFrontendEvent', () => {
     vi.useFakeTimers();
     logFrontendEvent('stuck');
     let drained = false;
-    const drain = drainFrontendLog(1000).then(() => { drained = true; });
+    const drain = drainFrontendLog().then(() => { drained = true; });
     await vi.advanceTimersByTimeAsync(999);
     expect(drained).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
