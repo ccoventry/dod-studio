@@ -21,9 +21,11 @@ test('every highlight is a card in the demo\'s order, tagged or not', async ({ p
 });
 
 test('the tags say what each clip holds, with the reason on hover', async ({ page }) => {
-  await expect(tags(page, 1)).toHaveText(['Double kill', 'Noscope', '2 HS']);
+  await expect(tags(page, 1)).toHaveText(['Double kill', 'Wallshot', 'Noscope', '2 HS']);
   await expect(tags(page, 2)).toHaveText(['Luger snipe', 'Fast 4K', '1 HS', 'Pistol']);
   await expect(tags(page, 3)).toHaveText(['Double kill', 'Grenade double', '3 HS', 'Grenade ×2', 'Melee', 'Pistol', 'Capping', 'Cleared the flag ×2']);
+  await expect(tags(page, 5)).toHaveText(['Corner shot', 'Pistol']);
+  await expect(tags(page, 1).nth(1)).toHaveAttribute('title', /^The bullet went through a wall/);
   await expect(tags(page, 1).first()).toHaveAttribute('title', /^One bullet \(or one rocket\) killed two players/);
   await expect(tags(page, 2).nth(1)).toHaveAttribute('title', /each at most 1\.5 s after the one before/);
 });
@@ -68,6 +70,8 @@ test('an HLTV demo\'s cards name the player, and the Player filter shares the ba
   await page.evaluate(() => window.__show(1));
   await expect(page.locator('.streak-player')).toHaveText(['stealth', 'xX_ProSniperKillerOfDoom_Xx', '[CLAN]=TheExtremelyLongPlayerName=[CLAN]']);
   await expect(tags(page, 0)).toHaveText(['Fast 3K', '1 HS', 'Melee']);
+  // A wallshot is told for every player, not only a demo's recorder.
+  await expect(tags(page, 1)).toHaveText(['Wallshot', 'Corner shot', 'Fast 3K', '1 HS', 'Melee']);
   await expect(tags(page, 0).nth(1)).toHaveAttribute('title', /For 2 more of the kills the demo can't say/);
   await page.locator('.highlight-list-bar #detail-player-filter').selectOption('stealth');
   await expect(cards(page)).toHaveCount(1);

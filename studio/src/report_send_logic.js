@@ -30,9 +30,9 @@ export function neverFitsASentReport(file) {
 }
 
 /** The `prepare_report` request for what the dialog collected
- *  ({ reportText, kind, where, versions, paths }). A suggestion happened
- *  nowhere; versions that could not be read are sent as unknown. */
-export function sendRequest({ reportText, kind, where, versions, paths }) {
+ *  ({ reportText, kind, where, versions, crashId, paths }). A suggestion
+ *  happened nowhere; versions that could not be read are sent as unknown. */
+export function sendRequest({ reportText, kind, where, versions, crashId, paths }) {
   const unknown = STRINGS.REPORT.UNKNOWN_VERSION;
   const version = (name) => versions?.[name] || unknown;
   return {
@@ -46,6 +46,7 @@ export function sendRequest({ reportText, kind, where, versions, paths }) {
       hlae: version('hlae'),
       windows: version('windows'),
     },
+    crash_id: crashId || null,
     paths,
   };
 }
@@ -79,10 +80,12 @@ export function outcomeText(id, outcome, goneReport = null) {
 }
 
 /** What a report that is ready holds, one line each: the text, the versions
- *  and the Discord name when there is one, then each file. */
+ *  and the Discord name when there is one, which crash it is when Studio
+ *  knows, then each file. */
 export function readyLines(ready, discordName) {
   const R = STRINGS.REPORT;
-  return [discordName ? R.READY_TEXT_AND_DISCORD : R.READY_TEXT, ...ready.files];
+  const crash = ready.crash ? [R.readyCrash(ready.crash)] : [];
+  return [discordName ? R.READY_TEXT_AND_DISCORD : R.READY_TEXT, ...crash, ...ready.files];
 }
 
 /** The line about a crash dump that stays on this PC, or ''. */

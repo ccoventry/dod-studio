@@ -25,7 +25,6 @@ use std::sync::{Arc, Mutex};
 /// real parallelism here.
 const PATCH_CONCURRENCY: usize = 4;
 
-use native::capture_engine::clip_verdict::{demo_ordinals, recording_order};
 use native::capture_engine::{EngineEvent, spawn_capture_engine};
 use native::log_markdown;
 use native::patch::{
@@ -36,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 
 use crate::capture_batch_end::{BatchEnd, PreGameEnd};
-use crate::clip_verdicts::ClipEvidence;
+use crate::clip_verdicts::{ClipEvidence, mark_cut_short};
 use crate::game_process_manager::saved_settings;
 
 /// Every patch job's stage, folded into the one status line a batch shows
@@ -343,6 +342,11 @@ pub struct SerializedStreak {
     /// `scanIsCurrent` rescans it.
     #[serde(default)]
     pub shots: Vec<Option<native::clip_facts::KillShot>>,
+    /// What each kill's bullet went through first (#621): `wall`, `corner` or
+    /// `None`, also when the game didn't have the demo's map at the scan.
+    /// Empty on a demo scanned before it existed: `scanIsCurrent` rescans it.
+    #[serde(default)]
+    pub through: Vec<Option<native::maps::wall_check::Through>>,
     /// The scanned file's size and start hash, checked against the file on
     /// disk before a batch patches it (#196). Absent from
     /// projects saved before it existed.
@@ -638,6 +642,11 @@ pub struct VerifiedBlock {
     /// OBS's recording of this clip did not start (#2271, `clip_verdicts`):
     /// reached, not captured, whatever its folder holds; Last Batch: Missing.
     pub obs_not_recorded: bool,
+    /// The seconds of each freeze the game came back from while this OBS
+    /// clip recorded (#2388, `clip_verdicts`): OBS went on recording the
+    /// still window, so the take holds a still picture that long. Captured
+    /// still; Last Batch says how long. Empty for every other take.
+    pub freeze_secs: Vec<f64>,
 }
 
 /// What ended a batch while a clip was recording: the Last Batch panel and
@@ -763,6 +772,11 @@ impl Records {
         self.last_start_tick
     }
 
+    /// How many `STOP_RECORD`s the markers counted.
+    pub(crate) fn stopped(&self) -> usize {
+        self.stopped
+    }
+
     /// `DEMO_START`: a clip the last demo left recording (it ended or stopped
     /// playing mid-clip, and the hook's batch skipped on) is over, so a
     /// Cancel later in the batch can't count it as still recording.
@@ -781,60 +795,15 @@ impl Records {
         self.stopped += 1;
     }
 
+    /// A clip is recording: the markers counted more starts than stops.
+    pub(crate) fn recording(&self) -> bool {
+        self.started > self.stopped
+    }
+
     /// A demo started playing, so the batch may have left takes on disk.
     fn reached_game(&self) -> bool {
         self.demo.is_some() || self.started > 0
     }
-}
-
-/// Marks the clip the batch's end cut short (#1081), with what ended it.
-/// With a clip still recording
-/// (more starts than stops), it is the block of the demo playing whose
-/// `record_start_tick` is the tick the last `START_RECORD` named. Without a
-/// demo, the first block from position `stopped` in recording order with that
-/// tick: a demo the hook's batch skipped sends no markers, so the recording
-/// clip can sit further on than the count says (#861's `resolve_block` does
-/// the same). With no tick, or none matching, the block at `stopped`.
-/// Without markers both counts are 0 and nothing changes.
-pub(crate) fn mark_cut_short(
-    manifest: &CaptureManifest,
-    verified: &mut [VerifiedBlock],
-    records: Records,
-    cut_by: CutBy,
-) {
-    if records.started <= records.stopped {
-        return;
-    }
-    let order = recording_order(&manifest.blocks);
-    let demo = demo_ordinals(&manifest.blocks);
-    let by_tick = records.last_start_tick.and_then(|tick| {
-        let starts_at = |i: usize| i64::from(manifest.blocks[i].record_start_tick) == tick;
-        match records.last_start_demo {
-            Some(d) => order.iter().find(|&&i| demo[i] == d && starts_at(i)),
-            None => order.iter().skip(records.stopped).find(|&&i| starts_at(i)),
-        }
-    });
-    let Some(&i) = by_tick.or_else(|| order.get(records.stopped)) else {
-        return;
-    };
-    let block = &mut verified[i];
-    // A cut clip's take is short too: the batch's end is the reason it gives,
-    // also for a take with no video yet (#2082) or one salvaged after OBS's
-    // stop failed (#2066): the end is why.
-    block.cut_short = block.captured || block.cut_short || block.no_video || block.obs_salvaged;
-    block.no_video = false;
-    block.obs_salvaged = false;
-    if block.cut_short {
-        block.cut_by = Some(cut_by);
-        // The session's last stop succeeded, so the take's own state reads
-        // whole: the Render tab and take cleanup only see the disk (#2115).
-        if manifest.capture_mode == native::patch::CaptureMode::Obs.to_str_id() {
-            native::obs::take_state::note_cut_by_batch_end(Path::new(&block.take_folder));
-        }
-    }
-    block.short_take = None;
-    block.captured = false;
-    block.renderable = false;
 }
 
 /// One OBS drop-rate report as the `capture_obs_drop_rate` event (#172):
@@ -982,6 +951,7 @@ pub(crate) fn verify_capture_takes_settling(
                 no_video: false,
                 obs_salvaged: false,
                 obs_not_recorded: false,
+                freeze_secs: Vec::new(),
             }
         })
         .collect();
@@ -2091,6 +2061,7 @@ pub async fn start_capture_batch_impl(
                         // Once per freeze and once at its end (#2388): no
                         // throttle. A warning only (freeze_warning.js).
                         EngineEvent::GameFreeze(freeze) => {
+                            clip_evidence.note_freeze(freeze, records);
                             let _ = app_emitter.emit("capture_game_freeze", freeze_payload(freeze));
                         }
                         // Once, before the game starts (#1547): each line a
