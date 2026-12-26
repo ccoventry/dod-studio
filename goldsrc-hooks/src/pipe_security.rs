@@ -3,8 +3,11 @@
 //!
 //! A pipe made with the default descriptor also grants read access to
 //! Everyone and to anonymous logons, so another account on the PC could read
-//! what the pipe sends. [`OwnerOnly`] holds a DACL with exactly two entries:
-//! the user the game runs as, and SYSTEM, both allowed only to read.
+//! what the pipe sends, or take a single-instance pipe's one connection and
+//! keep Studio out (#2161). [`OwnerOnly`] holds a DACL with exactly two
+//! entries: the user the game runs as, and SYSTEM, both allowed only to read
+//! ([`OwnerOnly::new`], for a pipe the game writes to) or only to write
+//! ([`OwnerOnly::for_writers`], for one Studio writes to).
 
 #![cfg_attr(
     not(target_arch = "x86"),
@@ -21,7 +24,9 @@ use windows_sys::Win32::Security::{
     SECURITY_DESCRIPTOR, SECURITY_MAX_SID_SIZE, SetSecurityDescriptorDacl, TOKEN_QUERY, TOKEN_USER,
     TokenUser, WinLocalSystemSid,
 };
-use windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ;
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES,
+};
 use windows_sys::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -37,10 +42,28 @@ pub struct OwnerOnly {
     attributes: SECURITY_ATTRIBUTES,
 }
 
+/// What a writer's entry allows: writing, and the `FILE_READ_ATTRIBUTES`
+/// (and `SYNCHRONIZE`, part of `FILE_GENERIC_WRITE`) that `CreateFileW` asks
+/// for with every open, so Studio's write-only open is let in. No
+/// `FILE_READ_DATA`: nothing is read from an inbound pipe's client end.
+pub const WRITER_ACCESS: u32 = FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES;
+
 impl OwnerOnly {
+    /// For a pipe the game writes to: the user and SYSTEM may read it.
     /// `None` when Windows wouldn't say who the game runs as; the caller then
     /// makes no pipe rather than an open one.
     pub fn new() -> Option<Box<Self>> {
+        Self::allowing(FILE_GENERIC_READ)
+    }
+
+    /// For a pipe the game reads from (`remote`'s): the user and SYSTEM may
+    /// write to it. `None` as for [`OwnerOnly::new`].
+    pub fn for_writers() -> Option<Box<Self>> {
+        Self::allowing(WRITER_ACCESS)
+    }
+
+    /// The descriptor whose two entries each allow `access`.
+    fn allowing(access: u32) -> Option<Box<Self>> {
         // Safety: each call writes only into the buffers given, sized as the
         // calls ask; every pointer kept points into a buffer `Self` owns.
         unsafe {
@@ -81,8 +104,8 @@ impl OwnerOnly {
             let mut acl = vec![0u64; acl_size.div_ceil(8)];
             let acl_ptr = acl.as_mut_ptr().cast::<ACL>();
             if InitializeAcl(acl_ptr, acl_size as u32, ACL_REVISION) == 0
-                || AddAccessAllowedAce(acl_ptr, ACL_REVISION, FILE_GENERIC_READ, user_sid) == 0
-                || AddAccessAllowedAce(acl_ptr, ACL_REVISION, FILE_GENERIC_READ, system_sid) == 0
+                || AddAccessAllowedAce(acl_ptr, ACL_REVISION, access, user_sid) == 0
+                || AddAccessAllowedAce(acl_ptr, ACL_REVISION, access, system_sid) == 0
             {
                 return None;
             }
@@ -186,11 +209,17 @@ pub(crate) mod testing {
 
     /// Opens the pipe `name` to read: the Windows error, or 0 when it opened.
     pub fn open_error(name: &str) -> u32 {
+        open_error_for(name, GENERIC_READ)
+    }
+
+    /// Opens the pipe `name` asking for `access`: the Windows error, or 0
+    /// when it opened.
+    pub fn open_error_for(name: &str, access: u32) -> u32 {
         // Safety: a NUL-terminated name; the handle is closed here.
         unsafe {
             let client = CreateFileW(
                 wide(name).as_ptr(),
-                GENERIC_READ,
+                access,
                 0,
                 std::ptr::null(),
                 OPEN_EXISTING,
@@ -208,11 +237,16 @@ pub(crate) mod testing {
     /// [`open_error`] as the anonymous logon, an identity other than the
     /// user's.
     pub fn open_error_as_anonymous(name: &str) -> u32 {
+        open_error_as_anonymous_for(name, GENERIC_READ)
+    }
+
+    /// [`open_error_for`] as the anonymous logon.
+    pub fn open_error_as_anonymous_for(name: &str, access: u32) -> u32 {
         // Safety: the impersonation ends before anything else runs on this
         // thread.
         unsafe {
             assert_ne!(ImpersonateAnonymousToken(GetCurrentThread()), 0);
-            let error = open_error(name);
+            let error = open_error_for(name, access);
             assert_ne!(RevertToSelf(), 0);
             error
         }
@@ -260,6 +294,17 @@ mod tests {
                 assert_eq!(same, 0, "Everyone or Anonymous is allowed");
             }
         }
+    }
+
+    #[test]
+    fn only_the_games_user_and_system_may_write_to_a_writers_pipe() {
+        let for_writers = OwnerOnly::for_writers().expect("a descriptor");
+        // Safety: the descriptor `for_writers` keeps alive.
+        let entries = unsafe { entries((*for_writers.attributes()).lpSecurityDescriptor) }
+            .expect("a DACL: without one everyone is let in");
+        assert_eq!(entries.len(), 2, "the user and SYSTEM, no one else");
+        assert!(entries.iter().all(|(_, mask)| *mask == WRITER_ACCESS));
+        assert_eq!(entries[1].0, well_known(WinLocalSystemSid));
     }
 
     /// [`open_error_as_anonymous`] on a pipe made with `security`.
