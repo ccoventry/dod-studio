@@ -19,7 +19,10 @@
 //!   to within [`OBS_SHORT_SLACK_SECS`] on the short side, with an audio
 //!   stream. Past it on the long side the take stays Captured, with
 //!   [`Note::LongerThanGame`] once it runs more than [`OBS_LONGER_NOTE_SECS`]
-//!   over.
+//!   over. When Studio's record of the start shows OBS started inside the
+//!   lead-in ([`ObsFiles::lead_ms`]), the file is held to the lead it can
+//!   have recorded instead of the plan's ([`obs_lead_secs`]): the clip is
+//!   whole, only part of its lead-in is missing ([`Note::ShortLeadIn`]).
 //! - **AGR:** the game started and stopped the clip, the `.agr` holds
 //!   frames, and the sound is finished.
 //! - **Cut short** (Cancel, the game closing, the drive gone, ...): never
@@ -77,7 +80,9 @@ pub const TIME_SLACK_SECS: f64 = clip_verdict::SHORT_TOLERANCE_SECS;
 /// length slack (`take_length::SHORT_SHARE`, `take_plan::length_mismatch`):
 /// the owner chose that on the condition that Studio always says why such a
 /// clip isn't counted, with both lengths ([`Refusal::ObsVideoShort`],
-/// [`TakeVerdict::not_captured_reason`]).
+/// [`TakeVerdict::not_captured_reason`]). A start inside the lead-in takes
+/// what OBS missed of the lead off what it should run, never any of the
+/// clip ([`obs_lead_secs`], the owner, Dec 26).
 pub const OBS_SHORT_SLACK_SECS: f64 = 0.5;
 
 /// How many seconds past what it should run an OBS video may be before its
@@ -220,6 +225,12 @@ pub struct ObsFiles {
     pub video: Measure<f64>,
     /// The video holds an audio stream.
     pub has_audio: bool,
+    /// The most OBS can have recorded ahead of the clip's first frame, in
+    /// ms, as Studio's record of the start keeps it
+    /// (`obs::take_state::ObsTakeState::lead_ms`): saved only when clearly
+    /// off the second a clip is given. `None` for an ordinary lead-in, or a
+    /// take from before it was kept.
+    pub lead_ms: Option<u64>,
 }
 
 /// How OBS's recording of a clip started.
@@ -276,6 +287,10 @@ pub enum Note {
     /// The file runs longer than the game recorded: past the slack, which
     /// for an OBS file is [`OBS_LONGER_NOTE_SECS`].
     LongerThanGame,
+    /// OBS started inside the clip's lead-in, so the file holds at most
+    /// `lead_ms` of it where the plan has more ([`obs_lead_secs`]): the
+    /// clip is whole, its kills come that much earlier in the video.
+    ShortLeadIn { lead_ms: u64 },
 }
 
 /// Why a take is not Captured: one reason per take.
@@ -314,7 +329,8 @@ pub enum Refusal {
     ObsNotStopped,
     ObsNoAudio,
     /// The video runs more than [`OBS_SHORT_SLACK_SECS`] short of the game's
-    /// span in video seconds, the plan's lead-in included.
+    /// span in video seconds, the lead-in included ([`obs_lead_secs`]: the
+    /// plan's, or less when OBS started inside it).
     ObsVideoShort {
         video_secs: f64,
         expected_secs: f64,
@@ -705,9 +721,14 @@ fn check_obs(
     }
     // No span (a patched demo's clock, #2227, or no summary): the length
     // isn't judged here, as before #1674; the Render tab still checks it.
-    let expected = game.and_then(|g| span_video_secs(g, plan));
+    let planned_lead_secs = plan.and_then(|p| p.lead_secs).unwrap_or(0.0);
+    let lead_secs = obs_lead_secs(planned_lead_secs, obs.lead_ms);
+    // The plan's `video_secs` counts the plan's lead: the lead OBS can have
+    // recorded takes its place.
+    let expected = game
+        .and_then(|g| span_video_secs(g, plan))
+        .map(|secs| secs - planned_lead_secs + lead_secs);
     if let (Measure::Known(video_secs), Some(expected_secs)) = (obs.video, expected) {
-        let lead_secs = plan.and_then(|p| p.lead_secs).unwrap_or(0.0);
         if past(expected_secs - video_secs, OBS_SHORT_SLACK_SECS) {
             return Err(Refusal::ObsVideoShort {
                 video_secs,
@@ -722,8 +743,46 @@ fn check_obs(
                 lead_secs,
             });
         longer_file(longer, choices, notes)?;
+        // Only a record of the start shortens the lead (`obs_lead_secs`).
+        if lead_secs < planned_lead_secs
+            && let Some(lead_ms) = obs.lead_ms
+        {
+            notes.push(Note::ShortLeadIn { lead_ms });
+        }
     }
     Ok(())
+}
+
+/// The lead-in an OBS file is held to: the plan's, or less when Studio's
+/// record of the start shows OBS started inside it (#1674, the owner,
+/// Dec 26: a clip that only lost part of its lead-in is Captured).
+///
+/// Why this can never let the clip itself be cut: OBS's file can't start
+/// before Studio asks for it (`ObsClient::start_record`, on the clip's
+/// `AUDIO_SYNC` or later when OBS was still finishing the last clip), so
+/// the most it can hold ahead of the clip's first frame is that first
+/// frame's time less the ask. Studio keeps it as `lead_ms` from the
+/// earliest OBS can have started (`obs::client::RecordStarted::earliest`),
+/// which is the moment OBS said it records when that came within
+/// `RECORD_START_PROMPT` of the ask: up to that much later than the ask, so
+/// it is added back. The clip's first frame is read a few ms after it
+/// happened, which only makes `lead_ms` larger. So the file holds at most
+/// this much ahead of the clip, everything after it is the clip, and a file
+/// within [`OBS_SHORT_SLACK_SECS`] of the clip's span plus this lead holds
+/// the clip from its first frame to within that slack, as an on-time one
+/// does. A shortfall at the clip's end, with an ordinary start, has no
+/// `lead_ms` and is held to the plan's lead as before; a start after the
+/// first frame is [`ObsStart::Late`] and refused before this.
+///
+/// A record longer than the plan's lead (the game waiting on a late
+/// go-ahead) is not used to ask for more: the plan's lead stands, as it did
+/// before.
+fn obs_lead_secs(planned_lead_secs: f64, lead_ms: Option<u64>) -> f64 {
+    let read_late_secs = crate::obs::client::RECORD_START_PROMPT.as_secs_f64();
+    match lead_ms {
+        Some(ms) => planned_lead_secs.min(ms as f64 / 1000.0 + read_late_secs),
+        None => planned_lead_secs,
+    }
 }
 
 fn check_agr(agr: &AgrFiles, choices: &Choices, notes: &mut Vec<Note>) -> Result<(), Refusal> {

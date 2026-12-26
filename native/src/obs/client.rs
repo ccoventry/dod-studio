@@ -37,7 +37,7 @@ const RECORD_START_FIRST_WAIT: Duration = Duration::from_millis(750);
 /// How soon after `StartRecord` OBS's word that it records comes at the
 /// latest, normally: the measured 59-112 ms, rounded up. One read later says
 /// little about when the recording began (`RecordStarted::earliest`).
-const RECORD_START_PROMPT: Duration = Duration::from_millis(150);
+pub(crate) const RECORD_START_PROMPT: Duration = Duration::from_millis(150);
 
 /// How long to wait for the output file to be finalised after `StopRecord`.
 ///

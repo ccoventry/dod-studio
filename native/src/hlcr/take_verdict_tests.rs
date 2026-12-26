@@ -57,6 +57,7 @@ fn obs(video_secs: f64) -> (TakeEvidence, ObsFiles) {
         stopped: true,
         video: Measure::Known(video_secs),
         has_audio: true,
+        lead_ms: None,
     };
     let evidence = TakeEvidence {
         files: TakeFiles::Obs(files),
@@ -462,6 +463,149 @@ fn an_obs_take_is_held_to_the_clip_and_its_lead_in() {
     );
     assert_eq!(notes(&obs_led_in(Some(0.0), 10.0)), vec![]);
     assert_eq!(notes(&obs_led_in(None, 10.0)), vec![]);
+}
+
+/// [`obs_led_in`] with a 1 s lead planned, OBS's start kept as at most
+/// `lead_ms` ahead of the clip's first frame.
+fn obs_started_inside_lead(lead_ms: Option<u64>, video_secs: f64) -> TakeEvidence {
+    let mut evidence = obs_led_in(Some(1.0), video_secs);
+    if let TakeFiles::Obs(files) = &mut evidence.files {
+        files.lead_ms = lead_ms;
+    }
+    evidence
+}
+
+/// The lead an OBS file is held to with `lead_ms` kept: that, plus the
+/// most OBS's word that it records can trail its start.
+fn lead_allowed(lead_ms: u64) -> f64 {
+    lead_ms as f64 / 1000.0 + crate::obs::client::RECORD_START_PROMPT.as_secs_f64()
+}
+
+#[test]
+fn an_obs_take_that_lost_part_of_its_lead_in_at_the_start_is_captured() {
+    // The PC's take (Dec 25): OBS started late, inside the 1 s lead-in, and
+    // the file ran 0.522 s short of the clip and its lead. Its record says
+    // OBS can have been at most 478 ms ahead of the clip's first frame, so
+    // the clip is whole (the owner, Dec 26).
+    assert_eq!(
+        notes(&obs_started_inside_lead(Some(478), 10.478)),
+        vec![Note::ShortLeadIn { lead_ms: 478 }]
+    );
+}
+
+#[test]
+fn the_same_shortfall_with_an_ordinary_start_is_at_the_end_and_refused() {
+    // Nothing shows OBS started inside the lead-in: the 0.522 s may be the
+    // clip's end, so the file is held to the plan's lead, as before.
+    assert_eq!(
+        refusal(&obs_started_inside_lead(None, 10.478)),
+        Some(Refusal::ObsVideoShort {
+            video_secs: 10.478,
+            expected_secs: 11.0,
+            lead_secs: 1.0
+        })
+    );
+}
+
+#[test]
+fn a_take_that_lost_part_of_its_lead_in_is_held_to_the_clip_to_the_slack() {
+    // At most 478 ms ahead: the file must run the clip's 10 s and that lead
+    // (and the 150 ms OBS's word can trail its start), less the 0.5 s slack.
+    let lead = lead_allowed(478);
+    let at_slack = ((10.0 + lead - 0.5) * 1000.0).round() / 1000.0;
+    assert_eq!(
+        notes(&obs_started_inside_lead(Some(478), at_slack)),
+        vec![Note::ShortLeadIn { lead_ms: 478 }],
+        "{at_slack} s"
+    );
+    let past_it = at_slack - 0.001;
+    match refusal(&obs_started_inside_lead(Some(478), past_it)) {
+        Some(Refusal::ObsVideoShort {
+            video_secs,
+            expected_secs,
+            lead_secs,
+        }) => {
+            assert_eq!(video_secs, past_it);
+            assert!(
+                (expected_secs - (10.0 + lead)).abs() < 1e-9,
+                "{expected_secs}"
+            );
+            assert!((lead_secs - lead).abs() < 1e-9, "{lead_secs}");
+        }
+        other => panic!("{past_it} s: {other:?}"),
+    }
+}
+
+#[test]
+fn a_shortfall_past_the_lead_in_and_the_slack_is_refused_whatever_the_start() {
+    // 1.501 s short of 11 s: past the whole lead-in and the slack, so part
+    // of the clip itself is gone however OBS started.
+    for lead_ms in [None, Some(0), Some(100), Some(478), Some(749), Some(1600)] {
+        assert!(
+            matches!(
+                refusal(&obs_started_inside_lead(lead_ms, 9.499)),
+                Some(Refusal::ObsVideoShort { .. })
+            ),
+            "{lead_ms:?}"
+        );
+    }
+}
+
+#[test]
+fn a_record_of_a_longer_lead_in_is_not_used_to_ask_for_more() {
+    // The game waited on a late go-ahead: the plan's lead stands, as before.
+    assert_eq!(notes(&obs_started_inside_lead(Some(1600), 10.5)), vec![]);
+    assert!(matches!(
+        refusal(&obs_started_inside_lead(Some(1600), 10.49)),
+        Some(Refusal::ObsVideoShort {
+            expected_secs: 11.0,
+            lead_secs: 1.0,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_record_of_the_start_means_nothing_without_a_planned_lead_in() {
+    let mut evidence = obs_led_in(Some(0.0), 9.49);
+    if let TakeFiles::Obs(files) = &mut evidence.files {
+        files.lead_ms = Some(300);
+    }
+    assert!(matches!(
+        refusal(&evidence),
+        Some(Refusal::ObsVideoShort {
+            expected_secs: 10.0,
+            lead_secs: 0.0,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn a_start_after_the_clips_first_frame_is_refused_whatever_the_lead_record() {
+    let mut evidence = obs_started_inside_lead(Some(0), 11.0);
+    if let TakeFiles::Obs(files) = &mut evidence.files {
+        files.start = ObsStart::Late { ms: 120 };
+    }
+    assert_eq!(
+        refusal(&evidence),
+        Some(Refusal::ObsStartedLate { ms: 120 })
+    );
+}
+
+#[test]
+fn a_refused_take_that_lost_part_of_its_lead_in_says_what_it_should_run() {
+    // Held to 10.63 s (the clip and the 0.63 s of lead OBS can have
+    // recorded), the file is 0.51 s short.
+    assert_eq!(
+        judge(&obs_started_inside_lead(Some(478), 10.118))
+            .not_captured_reason()
+            .as_deref(),
+        Some(
+            "The OBS file is 0.51 s shorter than it should be: 10.12 s of 10.63 s \
+             (the clip and OBS's lead-in)"
+        )
+    );
 }
 
 #[test]
