@@ -236,6 +236,7 @@ fn serialized_demo(
             serialized.victim_factions = facts.victim_factions;
             serialized.headshots = facts.headshots;
             serialized.flag_tags = facts.flag_tags;
+            serialized.shots = facts.shots;
             serialized
         })
         .collect();
@@ -295,6 +296,7 @@ impl From<CaptureStreak> for SerializedStreak {
             victim_factions: Vec::new(),
             headshots: Vec::new(),
             flag_tags: Vec::new(),
+            shots: Vec::new(),
             source_key: c.source_key,
             spectated: c.spectated,
             steam_id: c.steam_id,

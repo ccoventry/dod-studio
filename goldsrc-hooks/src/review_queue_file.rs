@@ -10,7 +10,7 @@
 //! number (#822; `-` or missing for a POV demo), and each kill's victim and
 //! weapon ([`KILL_SEP`] between kills, [`PART_SEP`] between a kill's two;
 //! #1140; empty or missing from an older Studio), and each kill's time in
-//! the recording, as Highlight Details' Dur. column reads it (comma
+//! the recording, as a Highlight Details card reads it (comma
 //! separated; #1601; missing from an older Studio). The review starts at the
 //! first highlight: Studio's Review box decides what the queue holds, so
 //! picking up where a review left off is its Unmarked choice. A header's
