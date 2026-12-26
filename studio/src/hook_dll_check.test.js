@@ -3,9 +3,10 @@ import { readFileSync } from 'node:fs';
 
 const hookDllMissing = vi.fn();
 const watchHookDllMissing = vi.fn();
-vi.mock('./ipc_bridge.js', () => ({ hookDllMissing, watchHookDllMissing }));
+const previewHookDllMissing = vi.fn();
+vi.mock('./ipc_bridge.js', () => ({ hookDllMissing, watchHookDllMissing, previewHookDllMissing }));
 
-const { hookDllRefusal, watchHookDllRefusal } = await import('./hook_dll_check.js');
+const { hookDllRefusal, watchHookDllRefusal, previewHookDllRefusal } = await import('./hook_dll_check.js');
 
 const TEXT = "DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:/Studio/goldsrc-hooks, ...";
 
@@ -15,7 +16,7 @@ function page(values) {
 }
 
 describe('the hook DLL check Start Capture Batch, Test Capture and the OBS test make first (#2409)', () => {
-  beforeEach(() => { hookDllMissing.mockReset(); watchHookDllMissing.mockReset(); });
+  beforeEach(() => { hookDllMissing.mockReset(); watchHookDllMissing.mockReset(); previewHookDllMissing.mockReset(); });
   afterEach(() => { delete globalThis.document; });
 
   it("asks with Configuration's paths, trimmed, as batchSettingsPayload reads them", async () => {
@@ -51,6 +52,17 @@ describe('the hook DLL check Start Capture Batch, Test Capture and the OBS test 
     expect(hookDllMissing).not.toHaveBeenCalled();
     watchHookDllMissing.mockResolvedValue(null);
     expect(await watchHookDllRefusal()).toBeNull();
+  });
+
+  it("asks Launch Preview's own check, worded for a preview, with the same paths", async () => {
+    page({ '#hlae-path-input': ' C:/HLAE/HLAE.exe ', '#goldsrc-hooks-dll-path-input': ' D:/hooks/x.dll ' });
+    previewHookDllMissing.mockResolvedValue(TEXT);
+    expect(await previewHookDllRefusal()).toBe(TEXT);
+    expect(previewHookDllMissing).toHaveBeenCalledWith('C:/HLAE/HLAE.exe', 'D:/hooks/x.dll');
+    expect(hookDllMissing).not.toHaveBeenCalled();
+    expect(watchHookDllMissing).not.toHaveBeenCalled();
+    previewHookDllMissing.mockResolvedValue(null);
+    expect(await previewHookDllRefusal()).toBeNull();
   });
 });
 

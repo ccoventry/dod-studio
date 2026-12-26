@@ -116,7 +116,7 @@ mod test_support;
 
 use audit_manager::AuditManager;
 use capture_manager::{CaptureManager, read_cfg_commands};
-use demo_preview::{launch_demo_preview, send_preview_to_running_game};
+use demo_preview::{launch_demo_preview, preview_hook_dll_missing, send_preview_to_running_game};
 use game_process_manager::{
     check_engine_processes, kill_engine_processes, launch_standalone_game, start_steam, steam_state,
 };
@@ -324,6 +324,7 @@ pub fn run() {
             analyzer_cmd::load_map_overview,
             capture_batch_cmd::start_capture_batch,
             launch_demo_preview,
+            preview_hook_dll_missing,
             obs_manager::obs_test_connection,
             obs_manager::obs_check_orphan,
             obs_manager::obs_recover_orphan,

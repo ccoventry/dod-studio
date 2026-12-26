@@ -918,6 +918,17 @@ export async function watchHookDllMissing(hlaePath, goldsrcHooksDllPath) {
     });
 }
 
+/** Launch Preview's refusal for a missing hook DLL with these paths, or
+ *  null when it's found (demo_preview.rs, #2409). Resolves null when the
+ *  check itself fails: the preview's own commands still refuse. */
+export async function previewHookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("preview_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (preview_hook_dll_missing):", err);
+      return null;
+    });
+}
+
 /** Closes game `pid` and resolves once it has gone (#666). */
 export async function closeRunningGame(pid) {
   return invoke("close_running_game", { pid })
