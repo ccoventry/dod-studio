@@ -44,6 +44,9 @@ pub struct Identity {
     /// process holds a path, when it differs from its UTF-8 bytes (a
     /// non-ASCII name). Only crash dumps are searched for it.
     pub ansi_name: Option<Vec<u8>>,
+    /// The account's name (`USERNAME`), which stays the old one when the
+    /// account is renamed or its folder was made under another name.
+    pub account_name: Option<String>,
     /// This PC's name (`COMPUTERNAME`): a crash dump's memory holds it in
     /// more places than its environment block.
     pub computer_name: Option<String>,
@@ -144,6 +147,7 @@ impl Identity {
         let ansi = |name: &str| win::ansi_bytes(name).filter(|ansi| ansi != name.as_bytes());
         identity.ansi_name = identity.profile_name().and_then(ansi);
         identity.home_ansi = identity.home_folder().and_then(ansi);
+        identity.account_name = std::env::var("USERNAME").ok().filter(|n| !n.is_empty());
         identity.computer_name = std::env::var("COMPUTERNAME").ok().filter(|n| !n.is_empty());
         identity.steam_logins = crate::sys::steam::remembered_accounts();
         identity
