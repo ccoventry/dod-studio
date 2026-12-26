@@ -139,6 +139,25 @@ pub struct KillPosition {
     /// Defaulted (all unknown) in an entry cached before it existed.
     #[serde(default)]
     pub capture_area: crate::capture_area::KillAreaTags,
+    /// The shot behind it, for a kill the recorder of a POV demo made, set
+    /// once the demo has ended (#621). Defaulted in an entry cached before
+    /// it existed.
+    #[serde(default)]
+    pub shot: Option<crate::recorder_shot::RecorderShot>,
+}
+
+/// The kill of `victim` at `time`, or `None` when the demo has no such kill.
+/// `kills` is `kill_positions`, in time order.
+pub fn kill_at<'a>(
+    kills: &'a [KillPosition],
+    time: &GameTime,
+    victim: &PlayerGlobalId,
+) -> Option<&'a KillPosition> {
+    let first = kills.partition_point(|k| k.time.frame_index < time.frame_index);
+    kills[first..]
+        .iter()
+        .take_while(|k| k.time.frame_index == time.frame_index)
+        .find(|k| k.victim.as_ref() == Some(victim))
 }
 
 pub(crate) fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -265,6 +284,7 @@ pub fn use_position_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
                     .map(|(a, b)| distance(a, b)),
                 headshot: Default::default(),
                 capture_area: Default::default(),
+                shot: None,
             };
             state.kill_positions.push(kill);
         }

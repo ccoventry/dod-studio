@@ -1,6 +1,6 @@
 //! `CaptureStreak::update_visuals` on the table Studio's
 //! `updateStreakVisuals` is tested on too (`studio/src/streak_visuals.test.js`),
-//! so the label the highlight table shows after a scan and after an edit
+//! so the label a highlight's card shows after a scan and after an edit
 //! can't drift apart (#2173).
 
 use super::*;
