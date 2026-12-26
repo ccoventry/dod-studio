@@ -34,35 +34,37 @@
 //! the recorded view are dropped, the client data goes out empty and a
 //! `svc_director` joins the sign-on (`docs/goldsrc_forcehltv_pov.md`). A POV
 //! demo played that way can stop with `CL_ParseServerMessage: Illegible
-//! server message - svc_bad` partway (#2297). Forced HLTV is not what stops
-//! it: the demo in #2297 stops at the same moment under `viewdemo` at
-//! `dem_forcehltv 0` too, there with `Server disconnected`; forced, it stops
-//! there wherever the switch lands before it, and with HLAE's own forcehltv
-//! fix off. Only `playdemo`, or a `viewdemo` jump that clears that moment,
-//! gets past it. What it trips on is in the recording: there a run of
-//! updates is built on a packet more than 64 back (the engine keeps 64),
-//! and applied to that packet they come up entities short of the count
-//! they declare (measured in the file; a copy with only those counts
-//! changed plays past). Why the recording holds them is not known.
+//! server message - svc_bad` partway. Forced HLTV is not what stops it. The
+//! demo in #2297 stopped that way at 5:35.53 because the recorder's
+//! connection stalled there: a run of updates names a packet more than 64
+//! back, which the server no longer had, and built on that packet they come
+//! up entities short of the count they declare; at `dem_forcehltv 0` the
+//! same stop ends in `Server disconnected`. The connection stall fix
+//! (`demo_old_updates`, on by default) now plays such a demo through under
+//! both values, and Repair writes a copy that plays through without the
+//! hook (`analysis/src/repair/old_names.rs`).
 //!
-//! The file's frames read to the end, so Repair, which only cuts frame
-//! damage out, finds nothing to cut (`analysis::repair::repair_demo` returns
-//! `NotDamaged`); and frame damage stops a `viewdemo` load first: the loader
-//! stops at the damage and the demo then ends there like a healthy one,
-//! never through `Host_Error` (below, #1394). So a message-parser end while
-//! the demo playing was loaded with `dem_forcehltv 1`
-//! (`forcehltv_now::loaded_forced`) and is a POV recording gets its own line
-//! and its own event, `DEMO_FORCED_HLTV`, and no Repair. The line, tagged
-//! `[DoD Studio]`, says where the demo stopped early and that the game
-//! couldn't read the recording past that point, which both reasons mean: it
-//! doesn't name forced HLTV, since that isn't the cause, offers no way past,
-//! and calls the file neither damaged nor sound, since the hook doesn't
-//! check it (a cut or a splice whose frames all read but whose content is
-//! bad, one that jumps `incoming_sequence` or mis-encodes entity indices,
-//! also stops in the parser: `docs/goldsrc_demo_salvage.md`). Who made the
-//! demo is `lookahead::recording`, which the first frame after a forced load
-//! asks for, so the look-ahead's read has landed about a second later; the
-//! stop reads it on the frame after the end. A spectator's or a proxy's
+//! What still ends a forced POV demo in the message parser is such a stall
+//! with that fix off (`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`), or a file whose
+//! frames all read but whose content is bad (a cut or a splice that jumps
+//! `incoming_sequence` or mis-encodes entity indices:
+//! `docs/goldsrc_demo_salvage.md`). Damage in the frames stops a `viewdemo`
+//! load first: the loader stops at the damage and the demo then ends there
+//! like a healthy one, never through `Host_Error` (below, #1394). So a
+//! message-parser end while the demo playing was loaded with
+//! `dem_forcehltv 1` (`forcehltv_now::loaded_forced`) and is a POV recording
+//! gets its own line and its own event, `DEMO_FORCED_HLTV`, and no Repair
+//! toast: in a file whose content is bad Repair finds nothing to cut
+//! (`analysis::repair::repair_demo` returns `NotDamaged`), and a stall is
+//! one Studio's scan finds and offers to repair before Launch Preview and
+//! Start Capture Batch (`docs/features.md`). The line, tagged `[DoD Studio]`,
+//! says where the demo stopped early and that the game couldn't read the
+//! recording past that point, which both causes mean: it doesn't name forced
+//! HLTV, since that isn't the cause, and calls the file neither damaged nor
+//! sound, since the hook doesn't check it. Who made the demo is
+//! `lookahead::recording`, which the first frame after a forced load asks
+//! for, so the look-ahead's read has landed about a second later; the stop
+//! reads it on the frame after the end. A spectator's or a proxy's
 //! recording, once the hook has read it, plays as HLTV either way, so its
 //! parser end is reported as damage, as before. A stop in that first second,
 //! or after a read that failed, counts as a POV recording's.
@@ -92,10 +94,12 @@
 //!   parser end under `viewdemo` is reported as damage at `dem_forcehltv 0`,
 //!   though Repair finds nothing to cut in it, and gets the line that says
 //!   where it stopped early at `dem_forcehltv 1`.
-//! - The #2297 stop when it ends some other way: `Server disconnected` under
-//!   `viewdemo` at `dem_forcehltv 0`, or `UserMsg: Not Present on Client`
-//!   (seen on a seek across that moment): neither is one of [`REASONS`], so
-//!   the demo just drops to the menu with no line.
+//! - A connection stall stop with the stall fix off
+//!   (`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`) that ends some other way:
+//!   `Server disconnected` under `viewdemo` at `dem_forcehltv 0`, or
+//!   `UserMsg: Not Present on Client` (seen in #2297 on a seek across that
+//!   moment, before the fix): neither is one of [`REASONS`], so the demo just
+//!   drops to the menu with no line.
 //!
 //! ## The hook
 //!
@@ -284,9 +288,10 @@ const ENTITY_HINT_PRE: &str = " It plays on the 25th Anniversary engine, which h
 /// The console line for [`Cause::ForcedHltv`]. `{at}` is the demo time.
 /// Where it stopped and that the game couldn't read on from there (both
 /// reasons are the message parser's): it doesn't name forced HLTV, which is
-/// not the cause, and offers no way past, since nothing known gets a
-/// `viewdemo` past that moment (see the module doc). The tag says who is
-/// speaking (#2297).
+/// not the cause. What still gets this line is a connection stall with the
+/// stall fix off (`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`) or a file whose
+/// content is bad, and the hook can't tell which, so the line names neither
+/// (see the module doc). The tag says who is speaking (#2297).
 const FORCED_HLTV_NOTICE: &str = "[DoD Studio] This demo stopped early at {at}: \
                                   the game couldn't read the recording past that point.";
 
@@ -968,9 +973,9 @@ mod tests {
                 "[DoD Studio] This demo stopped early at 5:35.53: \
                  the game couldn't read the recording past that point."
             );
-            // Forced HLTV isn't the cause, nothing known gets a viewdemo
-            // past there, and the hook doesn't check the file: forced HLTV
-            // not named, no way past, neither damaged nor sound.
+            // Forced HLTV isn't the cause, and the hook doesn't check the
+            // file: forced HLTV not named, no workaround, neither damaged
+            // nor sound.
             for word in ["HLTV", "forcehltv", "damage", "Repair", "playdemo", "try"] {
                 assert!(!line.contains(word), "{word}: {line}");
             }

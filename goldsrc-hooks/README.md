@@ -632,11 +632,14 @@ On by default; `GOLDSRC_HOOKS_DEMO_CONSOLE_KEYS=0` turns it off.
 damaged frame, or at the engine's entity limit (256 on the pre-Anniversary
 build), or a POV demo loaded with `dem_forcehltv 1` that stops in the message
 parser (a line, tagged `[DoD Studio]`, that says where it stopped early and
-that the game couldn't read the recording past that point, no Repair, #2297;
-who made the demo is read from the file on the first frame after a forced
-load), and says so in the console, the hook log and a `DEMO_DAMAGED` /
-`DEMO_ENTITY_LIMIT` / `DEMO_FORCED_HLTV` event to Studio (#1373): one entry
-detour on each of `Host_EndGame` and `Host_Error`, both builds
+that the game couldn't read the recording past that point, with no Repair
+toast, #2297; who made the demo is read from the file on the first frame after
+a forced load; since `src/demo_old_updates.rs` plays the #2297 demo through,
+the line is for a connection stall with that fix off,
+`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`, or a file whose content is bad), and says
+so in the console, the hook log and a `DEMO_DAMAGED` / `DEMO_ENTITY_LIMIT` /
+`DEMO_FORCED_HLTV` event to Studio (#1373): one entry detour on each of
+`Host_EndGame` and `Host_Error`, both builds
 (`tools/verify_demo_damage_offsets.py`). Under `viewdemo`, which reaches
 neither, `src/demo_damage/viewdemo.rs` holds what the demo player loaded
 against a walk of the file's frames once the load ends. A damaged demo also

@@ -235,22 +235,23 @@ Tron: 4:52 to 5:18 on PRE and 5:01 to 5:15 on POST. Both were recorded with `ds_
   HLTV and lets `+map` through; it does not matter, because forcehltv drops
   the type-3 frames that carry the recorder's presses.
 - A POV demo played as HLTV can stop partway with `CL_ParseServerMessage:
-  Illegible server message - svc_bad` and drop to the menu
-  (`solifotw-greetz1` on `dod_solitude2`, 5:35.53, PRE and POST; #2297).
-  Forced HLTV is not the cause: `viewdemo` stops at the same moment at
-  `dem_forcehltv 0` too, with `Server disconnected`; forced, it stops there
-  wherever the switch lands before it, and with HLAE's
-  `__mirv_fixforcehltv 0`. Only `playdemo`, or a `viewdemo` jump that clears
-  that moment, gets past it. What it trips on is in the recording: there a
-  run of updates is built on a packet more than 64 back (the engine keeps
-  64), and applied to that packet they come up entities short of the count
-  they declare; a copy with only those counts changed plays past. Why the
-  recording holds them is not known. The file's frames read to the end, so
-  Repair has nothing to cut out. For a POV recording the hook's notice says
-  where the demo stopped and that the game couldn't read on ("[DoD Studio]
-  This demo stopped early at 5:35.53: the game couldn't read the recording
-  past that point."), without naming forced HLTV, with no way past and no
-  Repair (`goldsrc-hooks/src/demo_damage.rs`). When the same stop ends in
+  Illegible server message - svc_bad` and drop to the menu. Forced HLTV is
+  not the cause. `solifotw-greetz1` on `dod_solitude2` stopped that way at
+  5:35.53 on PRE and POST (#2297), and at `dem_forcehltv 0` it stopped at the
+  same moment with `Server disconnected`: the recorder's connection stalled
+  there, and a run of updates names a packet more than 64 back that the
+  server no longer had (`docs/goldsrc_viewdemo.md`). The hook's connection
+  stall fix (`goldsrc-hooks/src/demo_old_updates.rs`, on by default) now
+  plays it through under both values, and Repair writes a
+  `_repaired.dem` copy that plays through without the hook. What still
+  stops a forced POV demo in the parser is such a stall with that fix off
+  (`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`), or a file whose frames all read but
+  whose content is bad (`docs/goldsrc_demo_salvage.md`). For those the
+  hook's notice says where the demo stopped and that the game couldn't read
+  on ("[DoD Studio] This demo stopped early at 5:35.53: the game couldn't
+  read the recording past that point."), without naming forced HLTV or
+  calling the file damaged, and with no Repair toast
+  (`goldsrc-hooks/src/demo_damage.rs`). When such a stop ends in
   `Server disconnected` or `UserMsg: Not Present on Client` instead, the
   hook says nothing. The hook asks the look-ahead who made the demo on the
   first frame after a forced load, so an HLTV recording, once read (about a
