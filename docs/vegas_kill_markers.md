@@ -20,6 +20,7 @@ The script never saves the project. Ctrl+Z undoes the whole run in one step.
 - **A looped clip** (dragged out past its end) is marked on its first pass only. A kill that plays only after the clip starts over gets no marker.
 - **Subclips** are marked for the kills in their part of the video. A reversed one is skipped.
 - **A HUD video over its clip**, or a second capture of the same highlight right on top of it, doesn't double the markers.
+- **On an OBS video** a marker can sit a few frames off its kill, usually a frame or two early: OBS doesn't start on an exact frame of the game.
 - **Two kills on the same frame** (one bullet, two kills) get markers one frame apart, since VEGAS keeps one marker a frame. A kill where you already have a marker goes on the next frame too.
 
 Markers belong to the timeline, not to the clip. After moving, trimming or retiming clips, run the script again.
