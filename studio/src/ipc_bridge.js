@@ -126,7 +126,7 @@ export async function writeProjectFile(path, contents) {
 }
 
 /**
- * Resolves `{ demos, unchanged }`. `known` is `[{ path, file_key, cut_off }]` for demos
+ * Resolves `{ demos, unchanged }`. `known` is demo_identity.js's knownDemo for demos
  * already in the queue: the backend skips each one whose file is unchanged on
  * disk and counts it in `unchanged` instead of parsing it again.
  * `includeSubfolders` false reads only each folder's own demos (#531);
@@ -165,7 +165,8 @@ export async function estimateRescan(paths) {
     });
 }
 
-// Paths of the demos whose file no longer matches its saved key (#21).
+// Paths of the demos (knownDemo's) whose file no longer matches its saved key
+// (#21) or end (#1972).
 // Empty when the check itself fails, so a broken check never blocks a batch.
 // `onProgress({ done, total })` gets `changed_demos_progress` while it reads
 // them (#953).
@@ -199,7 +200,7 @@ export async function demosNotAsScanned(demos) {
 // (a project opened during a look).
 let lastSearchId = 0;
 
-/** Which of `demos` (`{ path, file_key }`) are missing, each with the file in
+/** Which of `demos` (knownDemo's) are missing, each with the file in
  *  `searchDirs` that is the same demo, if one is. `taken` are the files the
  *  queue's rows use, never offered; `moved` (`{ from, to }`) is a demo just
  *  located, whose neighbours are looked for at the same place first (#1964).
@@ -233,8 +234,9 @@ export async function locateMissingDemos(demos, searchDirs, {
   }
 }
 
-/** One `'same'`, `'different'` or `'unreadable'` per `{ path, file_key }`:
- *  whether the file is the demo with that key. `null` when the check failed. */
+/** Whether each file is the demo with the key and end beside it (knownDemo's,
+ *  `path` the file): `'same'`, `'different'`, `'different_end'` (its size and
+ *  start, another end) or `'unreadable'`. `null` when the check failed. */
 export async function matchDemoFiles(files) {
   return invoke("match_demo_files", { files })
     .catch((err) => {
@@ -244,7 +246,7 @@ export async function matchDemoFiles(files) {
 }
 
 /** Moves the analyzer cache entries of demos the queue now reads from
- *  another file of the same recording, `[{ from, to, file_key }]` (#1973).
+ *  another file of the same recording, `[{ from, to, file_key, file_tail, cut_off }]` (#1973).
  *  Resolves how many have an entry at their new path, or `null` when it
  *  failed, which the activity log says with its error: the demos are then
  *  read again when next grouped or scanned. */

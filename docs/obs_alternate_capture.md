@@ -771,7 +771,7 @@ Two smaller ones found on the way:
 - **The clip the batch's end cut is a partial take on disk too (#2115).** Cancel, the game closing
   or an error mid-clip ends the batch with that clip's recording running; the session's last stop
   then succeeds and its state file reads whole. Only the batch's markers show the clip never
-  reached its `STOP_RECORD`, so the take check (`capture_manager::mark_cut_short`, a caught-up
+  reached its `STOP_RECORD`, so the take check (`clip_verdicts::mark_cut_short`, a caught-up
   batch's too) writes `cut_by_batch_end` into the take's state once it has found the clip.
 - **The Render tab reads the same file (#2110).** Its own Scan lists a partial take (late start,
   cut by the batch's end, salvaged, or still `recording`) with a **Partial** mark and the reason

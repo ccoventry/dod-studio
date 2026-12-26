@@ -28,15 +28,16 @@ import { headingRow, syncHeadingChecks } from './queue_heading.js';
 import { createQueueRowTicks } from './queue_row_ticks.js';
 import { partNeedsALook } from './queue_part_warning.js';
 import { refuseBusyDemos } from './queue_demo_jobs.js';
+import { highlightsSetAside } from './set_aside.js';
 
 // Feather "bookmark" icon, same stroke="currentColor" pattern as
 // list_editor.js's trash icon — WebView2 renders emoji as a flat monochrome
 // glyph that ignores CSS color, so an inline SVG is what actually themes.
 const TRACKED_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`;
 
-/** Which of the three "tracked" reasons (take_index.js's isHighlightTracked)
- *  apply anywhere in this demo, for the tracked badge's tooltip. Must stay
- *  in sync with isHighlightTracked's own checks. */
+/** Which of the "tracked" reasons (take_index.js's isDemoTracked) apply
+ *  anywhere in this demo, for the tracked badge's tooltip. Must stay in sync
+ *  with isDemoTracked's own checks. */
 function describeTrackedReasons(demo) {
   const streaks = demo?.streaks || [];
   let hasStatus = false, hasNotes = false, hasClipName = false, hasReview = false, hasRange = false;
@@ -53,6 +54,7 @@ function describeTrackedReasons(demo) {
   if (hasClipName) reasons.push(STRINGS.WORKSPACE.REASON_CLIP_NAME);
   if (hasReview) reasons.push(STRINGS.WORKSPACE.REASON_REVIEW);
   if (hasRange) reasons.push(STRINGS.WORKSPACE.REASON_RANGE);
+  if (highlightsSetAside(demo).length > 0) reasons.push(STRINGS.WORKSPACE.reasonSetAside(highlightsSetAside(demo).length));
   return reasons;
 }
 

@@ -22,9 +22,12 @@
 //! - [`versions`]: Studio, channel, engine build, HLAE, Windows.
 //! - [`crash_notices`]: the crashes since Studio last looked, which it asks
 //!   the user to report.
+//! - [`crash_site`]: where a crash happened, so reports of the same one are
+//!   grouped.
 
 pub mod bundle;
 pub mod crash_notices;
+pub mod crash_site;
 pub mod cut_paths;
 pub mod delivery;
 pub mod envelope;
