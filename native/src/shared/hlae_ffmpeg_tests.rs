@@ -995,14 +995,68 @@ fn a_non_ascii_path_links_as_utf16_that_reads_back() {
 }
 
 // Part of #2273: a bare name was tried in the working folder before PATH.
-// Cargo runs tests from the crate's folder, which holds `Cargo.toml`.
+// Cargo runs tests from the crate's folder, which holds `Cargo.toml`. The PATH
+// is built here, so the runner's own PATH can't decide the result.
 #[test]
 fn a_bare_name_is_looked_for_on_path_not_in_the_working_folder() {
     assert!(
         Path::new("Cargo.toml").is_file(),
         "tests run from the crate's folder"
     );
-    assert_eq!(resolve_absolute("Cargo.toml"), None);
+    let elsewhere = scratch("path_elsewhere");
+    let path = std::env::join_paths([elsewhere.to_path_buf()]).expect("PATH");
+    assert_eq!(search_path_in("Cargo.toml", &path, true, None), None);
+    assert_eq!(search_path_in("Cargo.toml", &path, false, None), None);
+    // resolve_absolute takes a bare name to that lookup, with this machine's PATH.
+    assert_eq!(resolve_absolute("Cargo.toml"), search_path("Cargo.toml"));
+}
+
+// #2423's review: an empty entry in PATH (`;;`, a trailing `;`) joined to the
+// name is the bare name, which is_file looks for in the working folder.
+#[test]
+fn an_empty_or_relative_path_entry_is_not_the_working_folder() {
+    assert!(
+        Path::new("Cargo.toml").is_file(),
+        "tests run from the crate's folder"
+    );
+    assert_eq!(
+        search_path_in("Cargo.toml", std::ffi::OsStr::new(";"), true, None),
+        None
+    );
+    assert_eq!(
+        search_path_in("Cargo.toml", std::ffi::OsStr::new(""), false, None),
+        None
+    );
+    let elsewhere = scratch("path_empty_entry");
+    let with_empty =
+        std::env::join_paths([elsewhere.to_path_buf(), PathBuf::new(), PathBuf::from(".")])
+            .expect("PATH");
+    assert_eq!(search_path_in("Cargo.toml", &with_empty, true, None), None);
+    assert_eq!(search_path_in("Cargo.toml", &with_empty, false, None), None);
+}
+
+// #2423's review: on Windows, starting a bare `ffmpeg` runs the `ffmpeg.exe`
+// beside Studio before one on PATH (render_live_ffmpeg::can_start counts it).
+#[test]
+fn a_bare_name_is_found_in_studios_folder_before_path() {
+    let studio = scratch("path_studio");
+    let beside_studio = a_real_ffmpeg(&studio);
+    let on_path = scratch("path_on_path");
+    let path_exe = a_real_ffmpeg(&on_path);
+    let empty = scratch("path_none");
+    let no_ffmpeg = std::env::join_paths([empty.to_path_buf()]).expect("PATH");
+    let with_ffmpeg = std::env::join_paths([on_path.to_path_buf()]).expect("PATH");
+
+    let found = |path: &std::ffi::OsStr, studio_dir: Option<&Path>| {
+        search_path_in("ffmpeg", path, true, studio_dir)
+            .map(|p| std::fs::canonicalize(p).expect("found"))
+    };
+    let canon = |p: &Path| Some(std::fs::canonicalize(p).expect("canonical"));
+    assert_eq!(found(&no_ffmpeg, Some(&studio)), canon(&beside_studio));
+    assert_eq!(found(&with_ffmpeg, Some(&studio)), canon(&beside_studio));
+    assert_eq!(found(&with_ffmpeg, Some(&empty)), canon(&path_exe));
+    assert_eq!(found(&with_ffmpeg, None), canon(&path_exe));
+    assert_eq!(found(&no_ffmpeg, None), None);
 }
 
 // Part of #2273: starting `ffmpeg` on Windows runs only `ffmpeg.exe`.
@@ -1014,22 +1068,22 @@ fn on_windows_a_name_with_no_extension_is_found_only_as_its_exe() {
     let exe = a_real_ffmpeg(&with_exe);
     let path = std::env::join_paths([plain.to_path_buf(), with_exe.to_path_buf()]).expect("PATH");
 
-    let found = search_path_in("ffmpeg", &path, true).expect("ffmpeg.exe");
+    let found = search_path_in("ffmpeg", &path, true, None).expect("ffmpeg.exe");
     assert_eq!(found.file_name(), exe.file_name());
     assert_eq!(
-        search_path_in("ffmpeg.exe", &path, true)
+        search_path_in("ffmpeg.exe", &path, true, None)
             .as_deref()
             .and_then(Path::file_name),
         exe.file_name()
     );
     // Elsewhere the plain file is the program.
     assert_eq!(
-        search_path_in("ffmpeg", &path, false)
+        search_path_in("ffmpeg", &path, false, None)
             .as_deref()
             .and_then(Path::file_name),
         Some(std::ffi::OsStr::new("ffmpeg"))
     );
 
     let only_plain = std::env::join_paths([plain.to_path_buf()]).expect("PATH");
-    assert_eq!(search_path_in("ffmpeg", &only_plain, true), None);
+    assert_eq!(search_path_in("ffmpeg", &only_plain, true, None), None);
 }

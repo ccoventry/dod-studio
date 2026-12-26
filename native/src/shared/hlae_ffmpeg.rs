@@ -482,8 +482,8 @@ pub fn resolve_absolute(configured: &str) -> Option<PathBuf> {
     }
 
     let direct = Path::new(trimmed);
-    // A bare name is looked up on PATH only, as starting it does: a file of
-    // that name in the working folder is not the one that would run.
+    // A bare name is looked up where starting it looks (search_path): a file
+    // of that name in the working folder is not the one that would run.
     let mut parts = direct.components();
     if matches!(
         (parts.next(), parts.next()),
@@ -504,23 +504,42 @@ pub fn resolve_absolute(configured: &str) -> Option<PathBuf> {
     None
 }
 
+/// Where starting a bare `name` looks: on Windows, Studio's own folder first
+/// (Rust's `Command` looks in the application's folder before PATH, which is
+/// why `render_live_ffmpeg::can_start` counts an `ffmpeg.exe` beside Studio),
+/// then PATH.
 fn search_path(name: &str) -> Option<PathBuf> {
-    search_path_in(name, &std::env::var_os("PATH")?, cfg!(windows))
+    let exe = cfg!(windows)
+        .then(std::env::current_exe)
+        .and_then(Result::ok);
+    let studio_dir = exe.as_deref().and_then(Path::parent);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    search_path_in(name, &path, cfg!(windows), studio_dir)
 }
 
-/// The first file `name` names in the folders of `path` (a PATH value).
+/// The first file `name` names in `studio_dir`, when given, then in the
+/// folders of `path` (a PATH value).
 ///
 /// `windows`: a name with no extension is the `.exe` of that name, the only
 /// file Windows starts for it; a file named plain `ffmpeg` beside it is not
-/// "found", since starting `ffmpeg` would not run it.
-fn search_path_in(name: &str, path: &std::ffi::OsStr, windows: bool) -> Option<PathBuf> {
+/// "found", since starting `ffmpeg` would not run it. An empty or relative
+/// entry in `path` (`;;`, a trailing `;`, which installers leave) is skipped:
+/// joined to the name it would look in the working folder, which starting the
+/// name does not.
+fn search_path_in(
+    name: &str,
+    path: &std::ffi::OsStr,
+    windows: bool,
+    studio_dir: Option<&Path>,
+) -> Option<PathBuf> {
     let candidate = if windows && Path::new(name).extension().is_none() {
         format!("{name}.exe")
     } else {
         name.to_string()
     };
 
-    for dir in std::env::split_paths(path) {
+    let on_path = std::env::split_paths(path).filter(|dir| dir.is_absolute());
+    for dir in studio_dir.map(Path::to_path_buf).into_iter().chain(on_path) {
         let full = dir.join(&candidate);
         if full.is_file() {
             return Some(
