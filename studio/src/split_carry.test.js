@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { matchSplitHighlights, applyCarriedWork, carryReport, hasWork, UNCARRIED_REASON } from './split_carry.js';
+import { matchSplitHighlights, applyCarriedWork, carryReport, hasWork, keepQueuedPieceWork, UNCARRIED_REASON } from './split_carry.js';
+import { applyMatchedWork } from './set_aside_work.js';
 import { STRINGS } from './strings.js';
 import { renameUidsInTakeIndex, streakUid, recordTake, resolveTake } from './take_index.js';
 
@@ -193,5 +194,36 @@ describe('the split\'s report', () => {
     const report = carryReport(original, matchSplitHighlights(original, [piece('p.dem', [hl([[100, 10, 'K98']])])]), ['p.dem']);
     expect(report.toast.type).toBe('success');
     expect(report.toast.text).toContain('the 1 highlight with work on it');
+  });
+});
+
+describe('a piece already in the queue keeps its own work (#2368)', () => {
+  const kills = [[9000, 90, 'K98'], [9300, 93, 'BAR']];
+  const later = [[9900, 99, 'Colt']];
+
+  it('joins onto its highlights with work of their own, and carries onto the rest', () => {
+    const original = demo('a.dem', [hl(kills, { curation: 'Skip', clipName: 'old' }), hl(later, { notes: 'n' })]);
+    const own = hl(kills, { curation: 'Keep' });
+    const bare = hl(later);
+    const queued = piece('a_split1_lennon2.dem', [own, bare]);
+    const result = keepQueuedPieceWork(matchSplitHighlights(original, [queued]), ['A_split1_lennon2.dem']);
+    expect(result.carried.map((c) => c.to)).toEqual([bare]);
+    expect(result.joined.map((j) => [j.to, j.queued])).toEqual([[own, true]]);
+    applyMatchedWork(original, result);
+    expect(own).toMatchObject({ curation: 'Keep', clipName: 'old' });
+    expect(bare.notes).toBe('n');
+    const report = carryReport(original, result, [queued.path]);
+    expect(report.log).toContainEqual(expect.stringContaining('a_split1_lennon2.dem was already in the queue and kept its own Review mark'));
+    expect(report.toast).toMatchObject({ type: 'warning' });
+    expect(report.toast.text).toContain('On 1 highlight a piece already in the queue kept its own work');
+    expect(report.toast.text).not.toContain('set aside earlier');
+  });
+
+  it('leaves the work of a piece that was not queued to be carried as before', () => {
+    const original = demo('a.dem', [hl(kills, { curation: 'Skip' })]);
+    const scanned = hl(kills, { curation: 'Keep' });
+    const result = keepQueuedPieceWork(matchSplitHighlights(original, [piece('p.dem', [scanned])]), ['other.dem']);
+    expect(result.carried.map((c) => c.to)).toEqual([scanned]);
+    expect(result.joined).toEqual([]);
   });
 });

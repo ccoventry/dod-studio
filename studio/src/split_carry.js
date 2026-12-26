@@ -27,7 +27,7 @@ import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { isRangeModified, streakUid } from './take_index.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { clockRound } from './time_format.js';
-import { fileNameOf } from './path_display.js';
+import { fileNameOf, samePath } from './path_display.js';
 import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
 import { STRINGS } from './strings.js';
 
@@ -164,6 +164,28 @@ export function matchSplitHighlights(original, pieces) {
 }
 
 /**
+ * A piece the split didn't write because it was there already (SplitDone's
+ * `already`, #2368) may also have been in the queue, with the user's own work
+ * on it since, newer than the original's. Each carried entry onto a highlight
+ * of such a piece (`queuedPaths`) that has work of its own becomes `joined`,
+ * with `queued` set, so applyMatchedWork only fills in what it lacks
+ * (covered_demo_work.js's moveWork: its own mark, Kill Range, clip name and
+ * status stay, the notes are joined) and the log names what was left behind.
+ * A highlight with no work of its own, or on a piece that wasn't queued, takes
+ * the work as before. In place; returns `result`.
+ */
+export function keepQueuedPieceWork(result, queuedPaths) {
+  const queued = (piece) => (queuedPaths || []).some((path) => samePath(path, piece.path));
+  const carried = [];
+  result.carried.forEach((c) => {
+    if (queued(c.piece) && hasWork(c.to)) result.joined.push(Object.assign(c, { queued: true }));
+    else carried.push(c);
+  });
+  result.carried = carried;
+  return result;
+}
+
+/**
  * The kill matcher on its own, for a split and a rescan (rescan_carry.js):
  * finds each of `worked` (highlights of `original`) in `candidates`, never on
  * a highlight already in `taken`, and pushes onto `result.carried` /
@@ -249,7 +271,9 @@ export function workText(s) {
 export function carryReport(original, result, piecePaths) {
   const name = fileNameOf(original.path);
   const kept = result.carried.length + result.joined.length;
-  const gaveWay = gaveWayCount(result);
+  // A queued piece's own work that kept the original's out isn't set aside.
+  const keptOwn = result.joined.filter((j) => j.queued && j.behind?.length > 0).length;
+  const gaveWay = gaveWayCount(result) - keptOwn;
   const total = result.withWork;
   if (total === 0) return { toast: null, log: [] };
   const log = [
@@ -262,17 +286,26 @@ export function carryReport(original, result, piecePaths) {
   ];
   return {
     toast: {
-      text: STRINGS.MAIN.splitCarryToast(name, kept, total, result.holder && fileNameOf(result.holder.path)) + STRINGS.MAIN.leftOutNote(gaveWay),
-      type: kept === total && gaveWay === 0 ? 'success' : 'warning',
+      text: STRINGS.MAIN.splitCarryToast(name, kept, total, result.holder && fileNameOf(result.holder.path)) + STRINGS.MAIN.leftOutNote(gaveWay)
+        + STRINGS.COVERED_DEMOS.queuedPieceNote(keptOwn),
+      type: kept === total && gaveWay === 0 && keptOwn === 0 ? 'success' : 'warning',
     },
     log,
   };
 }
 
-/** The activity log lines for work set aside earlier that met other work on
- *  its highlight: what it left alone, and what it replaced. */
-function joinedLines({ from, to, piece, behind = [], overruled = null, gaveWay = null }, time, player) {
+/** The activity log lines for work set aside earlier, or the original's work
+ *  onto a piece already in the queue (`queued`), that met other work on its
+ *  highlight: what it left alone, and what it replaced. */
+function joinedLines({ from, to, piece, behind = [], overruled = null, gaveWay = null, queued = false }, time, player) {
   const S = STRINGS.COVERED_DEMOS;
+  if (queued) {
+    const pieceName = fileNameOf(piece.path);
+    return [
+      behind.length > 0 && S.queuedPieceBehindLog(time, player, pieceName, behind, workText(from)),
+      overruled && S.queuedPieceStatusLog(time, player, pieceName, { ...overruled, now: to.status }),
+    ].filter(Boolean);
+  }
   return [
     behind.length > 0 && S.setAsideBehindLog(time, player, behind, workText(from)),
     overruled && S.setAsideStatusLog(time, player, { ...overruled, now: to.status }),

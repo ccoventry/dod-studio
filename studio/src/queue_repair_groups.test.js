@@ -6,11 +6,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const h = vi.hoisted(() => ({ result: null }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn(), repairDemo: async () => h.result }));
-vi.mock('./repair_split.js', () => ({ repairThenSplit: vi.fn() }));
+vi.mock('./repair_split.js', () => ({ repairThenSplit: vi.fn(), repairSplitDoneText: vi.fn(() => 'Repaired and split') }));
 vi.mock('./repair_status.js', () => ({ noteRepairResult: vi.fn() }));
 vi.mock('./repair_carry.js', () => ({ repairCarryReport: () => ({ log: [], toast: null }) }));
 vi.mock('./split_carry.js', () => ({
   matchSplitHighlights: () => ({ carried: [], joined: [], setAside: [], holder: null }), carryReport: () => ({ log: [], toast: null }),
+  keepQueuedPieceWork: (result) => result,
 }));
 vi.mock('./set_aside_work.js', () => ({ applyMatchedWork: () => new Map() }));
 vi.mock('./take_index.js', () => ({ renameUidsInTakeIndex: vi.fn() }));

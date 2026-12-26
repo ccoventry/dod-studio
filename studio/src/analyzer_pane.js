@@ -20,6 +20,7 @@ import { analyzerLoadingView, analyzerLoadingHtml } from './analyzer_loading.js'
 import { escapeHtml as esc } from './html.js';
 import { startAnalyzerReport, showReport, initReportTabs } from './analyzer_report.js';
 import { fileNameOf } from './path_display.js';
+import { alreadySentence, leftOutSentence, splitDoneToastType, splitPieces } from './split_left_out.js';
 import { startAnalyzerBrowser, browserFolder, revealDemo, markDemoSelected, relistFolderOf } from './analyzer_browser.js';
 // demo_folders.js redraws the quick links through the pane's interface.
 export { refreshAnalyzerQuickLinks } from './analyzer_browser.js';
@@ -169,13 +170,17 @@ async function splitAnalyzedDemo(path, update) {
   const unlisten = await listen('split_progress', (event) => {
     if (event.payload?.path === path) update(event.payload.progress);
   });
-  let written;
+  let done;
   try {
-    written = await splitDemoAuto(path, SHORT_MAP_SECONDS);
+    done = await splitDemoAuto(path, SHORT_MAP_SECONDS);
   } finally {
     unlisten();
   }
-  showToast(STRINGS.ANALYZER.multiMapSplitDone(written.map((w) => fileNameOf(w.path))), 'success', 6000);
+  // With any piece already there from an earlier split, in map order (#2368).
+  const written = splitPieces(done);
+  const leftOut = done.left_out || [];
+  showToast(STRINGS.ANALYZER.multiMapSplitDone(written.map((w) => fileNameOf(w.path))) + alreadySentence(done.already)
+    + leftOutSentence(leftOut, fileNameOf(path)), splitDoneToastType(leftOut), 6000);
   await relistFolderOf(path);
   if (written.length) await loadAnalyzerDemo(written[0].path);
 }

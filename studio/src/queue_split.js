@@ -16,13 +16,14 @@ import { SHORT_MAP_SECONDS } from './split_pane.js';
 import { splitProgressView } from './split_progress.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
 import { durationTextMs } from './time_format.js';
-import { carryReport, matchSplitHighlights } from './split_carry.js';
+import { carryReport, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
 import { keepSetAside } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { fileNameOf, samePath } from './path_display.js';
+import { alreadySentence, leftOutSentence, splitDoneToastType, splitPieces } from './split_left_out.js';
 import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
@@ -41,15 +42,17 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   const progress = queueProgress();
 
   // The pieces are in the queue now: put the original's highlight work on
-  // them, and say what didn't carry, in the activity log.
-  function carryWork(original, written) {
+  // them, and say what didn't carry, in the activity log. `queued` are the
+  // paths of pieces that were in the queue before the split, whose own work
+  // stays (#2368).
+  function carryWork(original, written, queued = []) {
     const pieces = written
       .map((w) => {
         const demo = getDemos().find((d) => samePath(d.path, w.path));
         return demo && { path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index };
       })
       .filter(Boolean);
-    const result = matchSplitHighlights(original, pieces);
+    const result = keepQueuedPieceWork(matchSplitHighlights(original, pieces), queued);
     const renames = applyMatchedWork(original, result);
     [...result.carried, ...result.joined].forEach((c) => updateStreakVisuals(c.to));
     const holder = getDemos().find((d) => d.path === result.holder?.path);
@@ -94,8 +97,14 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
       if (samePath(event.payload?.path || '', startedOn)) report(event.payload.progress);
     }).catch(() => () => {});
     let written;
+    let already;
+    let leftOut;
     try {
-      written = await splitDemoAuto(startedOn, SHORT_MAP_SECONDS);
+      const done = await splitDemoAuto(startedOn, SHORT_MAP_SECONDS);
+      // A piece already there from an earlier split is scanned and takes
+      // the work like one just written (#2368).
+      written = splitPieces(done);
+      ({ already = [], left_out: leftOut = [] } = done);
     } catch (err) {
       showToast(STRINGS.MAIN.queueSplitFailed(name, err), 'error', 8000);
       progress.end(job, STRINGS.MAIN.queueSplitFailed(name, err));
@@ -104,15 +113,18 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
       unlisten();
     }
     removeDemo(demo);
-    showToast(STRINGS.MAIN.queueSplitDone(name, written.map((w) => fileNameOf(w.path))), 'success', 6000);
+    // A piece already there may be in the queue too, with work of its own.
+    const queued = already.filter((w) => getDemos().some((d) => samePath(d.path, w.path))).map((w) => w.path);
+    showToast(STRINGS.MAIN.queueSplitDone(name, written.map((w) => fileNameOf(w.path))) + alreadySentence(already)
+      + leftOutSentence(leftOut, name), splitDoneToastType(leftOut), 6000);
     try {
       await scan(written.map((w) => w.path), {
         pickedFiles: true,
         within: nest(place, [SPLIT_SHARE, 100], `${line}: ${STRINGS.MAIN.QUEUE_SPLIT_ADDING}`),
       });
-      carryWork(demo, written);
+      carryWork(demo, written, queued);
     } finally {
-      progress.end(job, STRINGS.MAIN.queueSplitDoneLine(durationTextMs(progress.ms(job))));
+      progress.end(job, STRINGS.MAIN.queueSplitDoneLine(durationTextMs(progress.ms(job)), leftOut.length, already.length));
     }
     return true;
   }

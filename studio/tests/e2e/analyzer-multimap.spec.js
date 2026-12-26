@@ -58,7 +58,11 @@ async function open(page, signonMaps, { splitFails = false, kills = 2 } = {}) {
     window.__mockInvokeHandlers.split_demo_auto = () => new Promise((resolve, reject) => {
       window.__finishSplit = () => (splitFails
         ? reject('the disk is full')
-        : resolve([{ path: first, map: 'dod_lennon2', seconds: 1290, size_bytes: 84000000 }]));
+        : resolve({
+          written: [{ index: 0, path: first, map: 'dod_lennon2', seconds: 1290, size_bytes: 84000000 }],
+          left_out: [{ index: 1, map: 'dod_lennon2', seconds: 14 }],
+          cancelled: false,
+        }));
     });
   }, {
     two: report('wsod25_grp3_h1_dyelife.dem', signonMaps, kills),
@@ -162,6 +166,9 @@ test('Split now splits off the long maps, then opens the first demo written', as
   await expect(page.locator('#analyzer-current-file')).toHaveText('wsod25_grp3_h1_dyelife_dod_lennon2_1.dem');
   await expect(page.locator('#analyzer-multimap-banner')).toBeHidden();
   await expect(page.locator('#toast-container')).toContainText('Split into 1 demo: wsod25_grp3_h1_dyelife_dod_lennon2_1.dem');
+  // The 14 s of the next half isn't written, and the toast says so (#2368).
+  await expect(page.locator('#toast-container'))
+    .toContainText('Left out 1 map under a minute, still in wsod25_grp3_h1_dyelife.dem: dod_lennon2 (14.0 s).');
 });
 
 test('a failed split says why and leaves the button usable', async ({ page }) => {

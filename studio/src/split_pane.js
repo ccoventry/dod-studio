@@ -21,6 +21,14 @@ import { fileNameOf } from './path_display.js';
  *  map loading as the recording stopped. */
 export const SHORT_MAP_SECONDS = 60;
 
+/** A map's length in seconds from its MapSegment, or null when there is no
+ *  segment. A repaired demo's last map reads its real length: native's
+ *  segments end it on the frame before a closing frame an older repair
+ *  stamped 0 s (#2368), so it is ticked or not by its length like any map. */
+export function mapLength(seg) {
+  return seg ? seg.end_seconds - seg.start_seconds : null;
+}
+
 const folderOf = (path) => path.slice(0, path.length - fileNameOf(path).length).replace(/[\\/]$/, '');
 const mb = (bytes) => (bytes / 1e6).toFixed(1);
 
@@ -131,10 +139,7 @@ export function initSplitPane() {
   /// Adds `d`'s card with its maps' lengths from `segs` (ticks final: a map
   /// under a minute or already split starts unticked), or `failed`'s reason.
   function addCard(d, i, segs, failed) {
-    const length = (k) => {
-      const seg = segs?.find((s) => s.index === k);
-      return seg ? seg.end_seconds - seg.start_seconds : null;
-    };
+    const length = (k) => mapLength(segs?.find((s) => s.index === k));
     const box = document.createElement('div');
     box.className = 'split-demo';
     box.dataset.demo = String(i);

@@ -2194,7 +2194,7 @@ export async function cancelDemoSplit(path) {
     });
 }
 
-// Split now (#217): every map at least `minSeconds` long, one parse.
+// Split now (#217): every map at least `minSeconds` long, one parse; resolves native's SplitDone, with the maps left out (#2368).
 export async function splitDemoAuto(path, minSeconds) {
   return invoke("split_demo_auto", { path, minSeconds })
     .catch((err) => {
