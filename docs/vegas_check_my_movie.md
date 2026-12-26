@@ -11,20 +11,20 @@
 5. Pick a result and click **Go to**, or double-click it. The window closes, since VEGAS can't be used while it is open; the cursor is on the place, and the clips it is about are selected.
 6. Fix it and run the script again. It checks again by itself and picks the next result.
 
-**Ignore this one** hides a result from now on, also after its clips have moved. **show them again**, above the list, brings every ignored result back. **Mark problems on the timeline** closes the window and puts a marker starting `[Check]` at each problem, to step through with Ctrl+Right Arrow; doing it again replaces those markers, and Ctrl+Z undoes it. What is probably on purpose gets no marker.
+**Ignore this one** hides a result from now on, also after its clips have moved. It comes back when the clip is trimmed or changed, and when one of several results exactly like it is fixed. **show them again**, above the list, brings every ignored result back. **Mark problems on the timeline** closes the window and puts a marker starting `[Check]` at each problem, to step through with Ctrl+Right Arrow; doing it again replaces those markers, and Ctrl+Z undoes it. What is probably on purpose gets no marker.
 
 ## The checks
 
-A clip here is an event that plays a video file on a ticked track. A title, a solid colour or a picture isn't one. Muted clips are left out of the nameplate, loop and sync checks.
+A clip here is an event that plays a video file on a ticked track. A title, a solid colour or a picture isn't one. Muted clips, and clips on a muted track, are left out of the nameplate, loop and sync checks.
 
 | Check | What it lists |
 |---|---|
 | **Gaps** | A frame or more where nothing shows, from the start of the movie to the end of its last picture. |
 | **Nameplates** | A clip with no nameplate over it, or over only part of it; a nameplate of another player; a nameplate with no clip under it, or that runs on past its clip. |
-| **Loops** | A clip stretched past the end of its file, which VEGAS starts again from the beginning. Speed changes and velocity curves are followed. |
-| **Sync** | A clip whose sound is more than a frame off its picture, or runs at another speed. |
+| **Loops** | A clip stretched a frame or more past the end of its file, which VEGAS starts again from the beginning. Speed changes and velocity curves are followed. |
+| **Sync** | A clip whose sound is more than a frame off its picture, or runs at another speed. **Go to** lands where it starts to be off. |
 | **Missing media** | A file VEGAS can't find, on any track, once per file. |
-| **Slivers** | A gap or a bit of clip under 2 frames, which shows as a flash. |
+| **Slivers** | A gap or a bit of clip under 2 frames, which shows as a flash. One hidden under a clip on a track above isn't listed. |
 | **Muted or soloed** | A muted track, a soloed one that silences or hides others, and muted clips. Sound tracks count too. |
 
 What fills a gap:
@@ -37,13 +37,13 @@ Black at the very start, and black right after a clip that fades out, are at the
 
 ### Nameplates
 
-A nameplate is any event on an unticked track with "nameplate" in its name, such as the **Nameplates** track the [nameplate script](vegas_nameplates.md) makes. A project without one isn't using nameplates: the check says so once and lists no clips. Up to 4 frames off is fine, as in that script.
+A nameplate is any event on an unticked track with "nameplate" in its name, such as the **Nameplates** track the [nameplate script](vegas_nameplates.md) makes. A project without one isn't using nameplates: the check says so once and lists no clips. Up to 4 frames off is fine, as in that script. Where two clips overlap, the nameplate has to be the upper one's.
 
 Whose nameplate it should be comes from the clip list Studio saves beside a VEGAS EDL (`.dodstudio.json`), looked for in the clips' folders and the folders above them. Without a list, or for a nameplate picture that is in no list, only whether there is one is checked.
 
 ### Sync
 
-The sound that belongs with a clip is the one of the same file over the same time, first of all the one grouped with it. The two are compared at the start, the middle and the end of the time both play, so sound that starts before the picture or runs on after it is fine, and so is sound cut into pieces to follow a velocity curve (2 frames off is allowed there). To fix a clip, use VEGAS's own right-click > Synchronize after **Go to**: a script can't run it.
+The sound that belongs with a clip is the one of the same file over the same time, first of all the one grouped with it. The two are compared at every frame both play, so sound that starts before the picture or runs on after it is fine, and so is sound cut into pieces to follow a velocity curve (2 frames off is allowed there). To fix a clip, use VEGAS's own right-click > Synchronize after **Go to**: a script can't run it.
 
 Sound you moved on purpose, onto a beat, is listed too. Ignore it, or untick the check.
 
@@ -56,6 +56,7 @@ Sound you moved on purpose, onto a beat, is listed too. Ignore it, or untick the
 
 - A track or a clip made invisible in another way than Mute: opacity or composite level at 0, a mask, a mute envelope.
 - Black inside a video file.
+- A clip whose picture is covered only in part, such as one under a picture-in-picture: it counts as hidden, so its nameplate isn't checked there.
 - A clip with its Loop switch off that runs past its end, which holds its last frame.
 - Image sequences, which it takes for pictures.
 

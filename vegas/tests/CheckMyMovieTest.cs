@@ -127,15 +127,33 @@ public static class CheckMyMovieTest
         Film(movie, "b.mov", 6, 4);
         Film(movie, "c.mov", 11, 4);
         Check("black at the start and after a fade out come last, as on purpose",
-            "10.00 Nothing shows for 1 second.|?0.00 The movie starts with 1 second of black.|?5.00 1 second of black after a fade out.", Results(movie, "gaps"));
+            "10.00 Nothing shows for 1 second.|?0.00 Black for 1 second at the start.|?5.00 Black for 1 second after a fade out.", Results(movie, "gaps"));
         movie.Tracks[1].Events[1].Muted = true;
         Check("a muted clip is a gap, and named",
-            "?0.00 The movie starts with 1 second of black.|?5.00 6 seconds of black after a fade out. A clip is there on 2: Main, but it's muted.", Results(movie, "gaps"));
+            "?0.00 Black for 1 second at the start.|?5.00 Black for 6 seconds after a fade out. A clip is there on 2: Main, but it's muted.", Results(movie, "gaps"));
 
         movie = NewMovie();
         Film(movie, "a.mov", 0, 5);
         Put(movie.Tracks[0], CLIP, "hud.mov", 0, 6);
         Check("black at the end, under an overlay that runs on", "5.00 Nothing shows for 1 second.", Results(movie, "gaps"));
+        Plate(movie, "ann.png", 0, 9);
+        Check("... but not under a nameplate that does", "5.00 Nothing shows for 1 second.", Results(movie, "gaps"));
+
+        movie = NewMovie();
+        Film(movie, "a.mov", 0, 5);
+        Film(movie, "b.mov", 6, 5);
+        movie.Tracks[1].Plays = false;
+        Check("a solo on another track is named as the reason", "?0.00 Black for 11 seconds at the start. A clip is there on 2: Main, but it's left out while another track is soloed.",
+            Results(Soloed(movie), "gaps"));
+    }
+
+    /// `movie` with a soloed title at its end.
+    static EntryPoint.Movie Soloed(EntryPoint.Movie movie)
+    {
+        EntryPoint.TrackInfo track = AddTrack(movie, "Solo", true);
+        track.Soloed = true;
+        Put(track, TITLE, null, 11, 2);
+        return movie;
     }
 
     static void SliverCases()
@@ -158,11 +176,29 @@ public static class CheckMyMovieTest
         movie.Tracks[0].Footage = true;
         Put(movie.Tracks[0], CLIP, "d.mov", 4, 2);
         Check("not where a track above hides it", "", Results(movie, "gaps", "slivers"));
-        under.Start = 4;
+        under.Start = 20;
         under.Length = 1.5 * FRAME;
-        Check("a bit of clip under two frames", "4.00 A bit of clip, 1 frame long.", Results(movie, "slivers"));
+        Check("a bit of clip under two frames", "20.00 A bit of clip, 1 frame long.", Results(movie, "slivers"));
         under.Length = 2 * FRAME;
         Check("two frames are no sliver", "", Results(movie, "slivers"));
+
+        movie = NewMovie();
+        EntryPoint.TrackInfo low = AddTrack(movie, "Lower", true);
+        low.Footage = true;
+        Film(movie, "a.mov", 0, 5);
+        Film(movie, "b.mov", 5, 5);
+        Put(low, CLIP, "c.mov", 2, FRAME);
+        Put(low, CLIP, "c.mov", 3, 2 - FRAME / 4);
+        Put(low, CLIP, "c.mov", 5 + FRAME / 4, 2);
+        Check("a leftover frame and a gap under other clips aren't seen", "", Results(movie, "slivers"));
+        Put(movie.Tracks[0], CLIP, "hud.mov", 1, FRAME);
+        Check("a leftover frame over them is", "1.00 A bit of clip, 1 frame long.", Results(movie, "slivers"));
+
+        movie = NewMovie();
+        Film(movie, "a.mov", 0.4 * FRAME, 5).FadeOut = 1;
+        Film(movie, "b.mov", 5 + 0.8 * FRAME, 5);
+        Check("a sliver at the start or after a fade out is on purpose too",
+            "?0.01 Black for less than a frame at the start.|?5.01 Black for less than a frame after a fade out.".Replace("?0.01", "?0.00"), Results(movie, "slivers"));
     }
 
     // ---- Nameplates ------------------------------------------------------
@@ -195,7 +231,7 @@ public static class CheckMyMovieTest
         EntryPoint.EventInfo plate = Plate(movie, "ann.png", 0, 5 - 4 * FRAME);
         Check("four frames short is fine", "", Results(movie, "nameplates"));
         plate.Length = 4;
-        Check("a second short isn't", "0.00 No nameplate over 1 second of this clip.", Results(movie, "nameplates"));
+        Check("a second short isn't", "4.00 No nameplate over 1 second of this clip.", Results(movie, "nameplates"));
         plate.Length = 7;
         Check("one that runs past its clip", "0.00 No clip under 2 seconds of this nameplate.", Results(movie, "nameplates"));
         plate.Length = 5;
@@ -203,13 +239,48 @@ public static class CheckMyMovieTest
         Check("one with no clip", "8.00 This nameplate has no clip under it.", Results(movie, "nameplates"));
         movie.Tracks[2].Plays = false;
         Check("muted nameplates are none", "", Results(movie, "nameplates"));
+        notes = new EntryPoint.Notes();
+        notes.Ticked.Add("nameplates");
+        EntryPoint.RunChecks(movie, notes);
+        Check("... said as it is", "Nameplates weren't checked: they are left out while another track is soloed.", notes.Lines[0]);
+        movie.Tracks[2].Muted = true;
+        notes.Lines.Clear();
+        EntryPoint.RunChecks(movie, notes);
+        Check("... or this", "Nameplates weren't checked: they are muted.", notes.Lines[0]);
+
+        movie = NewMovie();
+        Film(movie, "a.mov", 0, 3 * FRAME);
+        Film(movie, "a.mov", 3 * FRAME, 5);
+        plate = Plate(movie, "ann.png", 3 * FRAME, 5);
+        Check("four frames of slack over a clip cut in pieces", "", Results(movie, "nameplates"));
+        plate.Start = 2;
+        plate.Length = 3 + 3 * FRAME;
+        Check("... and no more", "0.00 No nameplate over 2 seconds of this clip.", Results(movie, "nameplates"));
+        Put(movie.Tracks[0], TITLE, null, 0, 8);
+        Plate(movie, "ann.png", 6, 1);
+        Check("a caption over the whole movie is nothing under a nameplate", "0.00 No nameplate over 2 seconds of this clip.|6.00 This nameplate has no clip under it.", Results(movie, "nameplates"));
+
+        movie = NewMovie();
+        Plate(movie, "ann.png", 0, 10);
+        Film(movie, "a.mov", 0, 10);
+        EntryPoint.EventInfo muted = Film(movie, "b.mov", 20, 15);
+        Sound(movie, "b.mov", 20, 10).MediaStart = 1;
+        muted.Muted = true;
+        Check("a muted clip is only the muted check's", "", Results(movie, "nameplates", "loops", "sync"));
+        muted.Muted = false;
+        muted.Track = AddTrack(movie, "Old cut", true);
+        muted.Track.Footage = muted.Track.Muted = true;
+        muted.Track.Plays = false;
+        movie.Tracks[1].Events.Remove(muted);
+        muted.Track.Events.Add(muted);
+        Check("so is one on a muted track", "", Results(movie, "nameplates", "loops", "sync"));
     }
 
     const string CLIP_LIST = "{\"format\":\"dodstudio-clip-manifest\",\"version\":1,\"clips\":["
-        + "{\"path\":\"D:\\\\Clips\\\\a.mov\",\"player\":{\"steam_id\":\"1\",\"name\":\"Ann\"},\"nameplate\":\"D:\\\\Plates\\\\ann.png\"},"
-        + "{\"path\":\"D:\\\\Clips\\\\b.mov\",\"player\":{\"steam_id\":\"2\",\"name\":\"Bob\"},\"nameplate\":\"D:\\\\Plates\\\\bob.png\"},"
-        + "{\"path\":\"D:\\\\Clips\\\\a2.mov\",\"player\":{\"steam_id\":\"1\",\"name\":\"Annie\"},\"nameplate\":\"D:\\\\Plates\\\\annie.png\"},"
-        + "{\"path\":\"D:\\\\Clips\\\\hud.mov\",\"player\":{\"steam_id\":\"1\",\"name\":\"Ann\"},\"nameplate\":null,\"hud\":true},"
+        + "{\"path\":\"D:\\\\Clips\\\\a.mov\",\"player\":{\"steam_id\":\"76561197972576011\",\"name\":\"Ann\"},\"nameplate\":\"D:\\\\Plates\\\\ann.png\"},"
+        + "{\"path\":\"D:\\\\Clips\\\\b.mov\",\"player\":{\"steam_id\":\"76561197972576012\",\"name\":\"Bob\"},\"nameplate\":\"D:\\\\Plates\\\\bob.png\"},"
+        + "{\"path\":\"D:\\\\Clips\\\\a2.mov\",\"player\":{\"steam_id\":\"76561197972576011\",\"name\":\"Annie\"},\"nameplate\":\"D:\\\\Plates\\\\annie.png\"},"
+        + "{\"path\":\"D:\\\\Clips\\\\hud.mov\",\"player\":{\"steam_id\":\"76561197972576011\",\"name\":\"Ann\"},\"nameplate\":null,\"hud\":true},"
         + "{\"path\":\"D:\\\\Clips\\\\who.mov\",\"player\":null,\"nameplate\":null}]}";
 
     static EntryPoint.Movie ListedMovie()
@@ -248,6 +319,34 @@ public static class CheckMyMovieTest
         Check("... and any will do", "", Results(movie, "nameplates"));
         EntryPoint.ReadClipList("{\"format\":\"something else\",\"clips\":[{\"path\":\"D:/Clips/who.mov\",\"hud\":true}]}", movie.Lists);
         Check("a list of another kind is left alone", false, movie.Lists.IsHud("D:/Clips/who.mov"));
+
+        movie = ListedMovie();
+        EntryPoint.TrackInfo low = AddTrack(movie, "Lower", true);
+        low.Footage = true;
+        Film(movie, "D:/Clips/a.mov", 0, 10);
+        EntryPoint.EventInfo under = Put(low, CLIP, "D:/Clips/b.mov", 8, 8);
+        Plate(movie, "D:/Plates/ann.png", 0, 10);
+        plate = Plate(movie, "D:/Plates/bob.png", 10, 6);
+        Check("nameplates follow the clip on top where two overlap", "", Results(movie, "nameplates"));
+        plate.File = "D:/Plates/ann.png";
+        Check("... and the lower one's is wrong where it is seen", "10.00 This clip is Bob's, but the nameplate over it is Ann's.", Results(movie, "nameplates"));
+        plate.Length = 0;
+        under.Length = 2;
+        Check("a clip wholly under another needs none", "", Results(movie, "nameplates"));
+        movie.Tracks[1].Events[0].Length = 9;
+        Film(movie, "D:/Clips/a.mov", 9 + FRAME, 1);
+        Check("... nor one that only flashes up", "", Results(movie, "nameplates"));
+
+        movie = NewMovie();
+        EntryPoint.ReadClipList(CLIP_LIST.Replace("\"steam_id\":\"76561197972576011\"", "\"steam_id\":\"BOT\"").Replace("\"steam_id\":\"76561197972576012\"", "\"steam_id\":\"BOT\""), movie.Lists);
+        Film(movie, "D:/Clips/a.mov", 0, 5);
+        Plate(movie, "D:/Plates/bob.png", 0, 5);
+        Check("placeholder ids don't make two players one", 1, Run(movie, "nameplates").Count);
+        movie = NewMovie();
+        EntryPoint.ReadClipList(CLIP_LIST.Replace("Bob", "Ann"), movie.Lists);
+        Film(movie, "D:/Clips/a.mov", 0, 5);
+        Plate(movie, "D:/Plates/bob.png", 0, 5);
+        Check("nor does one name", 1, Run(movie, "nameplates").Count);
     }
 
     // ---- Loops -----------------------------------------------------------
@@ -255,8 +354,14 @@ public static class CheckMyMovieTest
     static void LoopCases()
     {
         EntryPoint.Movie movie = NewMovie();
-        EntryPoint.EventInfo clip = Film(movie, "a.mov", 100, 10 + FRAME);
-        Check("a frame past the end is rounding", "", Results(movie, "loops"));
+        EntryPoint.EventInfo clip = Film(movie, "a.mov", 100, 10 + 0.9 * FRAME);
+        Check("under a frame past the end is rounding", "", Results(movie, "loops"));
+        clip.Length = 10 + 0.2 * FRAME;
+        clip.MediaStart = 0.6 * FRAME;
+        Check("... off the frame grid too", "", Results(movie, "loops"));
+        clip.MediaStart = 0;
+        clip.Length = 10 + FRAME;
+        Check("a frame past it shows the first picture again", "110.00 Runs 1 frame past its file's end, so it starts over here.", Results(movie, "loops"));
         clip.Length = 12;
         Check("two seconds past it", "110.00 Runs 2 seconds past its file's end, so it starts over here.", Results(movie, "loops"));
         clip.Rate = 0.5;
@@ -280,16 +385,28 @@ public static class CheckMyMovieTest
         // From 100% to 200%: 12 s of the file in 8 s. 10 s of it are gone after
         // t + t * t / 16 = 10, so t is 6.97.
         clip.Velocity = delegate(double t) { return 1 + t / 8; };
-        Check("sped up by a curve", "106.97 Runs 1 second past its file's end, so it starts over here.", Results(movie, "loops"));
+        Check("sped up by a curve", "106.98 Runs 1 second past its file's end, so it starts over here.", Results(movie, "loops"));
         clip.Steps = null;
         clip.Velocity = delegate(double t) { return t < 4 ? 1 : -2; };
         clip.Length = 7;
         // 4 s forwards, then back at twice the speed: at the start again after 6 s.
-        Check("played back past its start", "105.99 Runs backwards past its file's start, so the file's end shows from here.", Results(movie, "loops"));
+        Check("played back past its start", "106.00 Runs backwards past its file's start, so the file's end shows from here.", Results(movie, "loops"));
         clip.Steps = null;
         clip.Velocity = delegate(double t) { return t < 4 ? 1 : 0; };
         clip.Length = 60;
         Check("frozen, it never gets there", "", Results(movie, "loops"));
+        clip.Steps = null;
+        clip.Rate = 0.5;
+        clip.Velocity = delegate(double t) { return 2; };
+        clip.Length = 9.5;
+        Check("the rate and the curve multiply", "", Results(movie, "loops"));
+        clip.Steps = null;
+        clip.Length = 11;
+        Check("... past the end too", 1, Run(movie, "loops").Count);
+        clip.Steps = null;
+        clip.MediaStart = -1;
+        clip.Length = 5;
+        Check("a curved clip that starts before its file", "100.00 Starts before its file does, so the file's end shows here.", Results(movie, "loops"));
     }
 
     // ---- Sync ------------------------------------------------------------
@@ -316,7 +433,7 @@ public static class CheckMyMovieTest
         sound.Start = 0;
         sound.MediaStart = 0;
         clip.Rate = 0.5;
-        Check("only the picture is slowed", "3.00 The sound drifts from the picture, up to 3 seconds out.", Results(movie, "sync"));
+        Check("only the picture is slowed", "0.05 The sound drifts from the picture here, up to 3 seconds out.", Results(movie, "sync"));
         sound.Rate = 0.5;
         Check("both are", "", Results(movie, "sync"));
 
@@ -330,6 +447,55 @@ public static class CheckMyMovieTest
         Check("sound that runs on under the next piece of the file", "", Results(movie, "sync"));
         second.MediaStart = 7.5;
         Check("... whose own sound is off", "4.00 The sound is 30 frames early.", Results(movie, "sync"));
+
+        foreach (string group in new string[] { null, "together" })
+        {
+            string how = group == null ? "" : ", grouped";
+            movie = NewMovie();
+            Film(movie, "a.mov", 0, 3).Group = group;
+            clip = Film(movie, "a.mov", 3, 3);
+            clip.MediaStart = 3.5;
+            clip.Group = group;
+            Sound(movie, "a.mov", 0, 6).Group = group;
+            Check("a piece cut out of the picture over sound left whole" + how, "3.00 The sound is 30 frames late.", Results(movie, "sync"));
+            clip.MediaStart = 3;
+            clip.Rate = 0.4;
+            Sound(movie, "a.mov", 20, 3).Group = group;
+            Check("the second piece slowed, its sound not" + how, "3.03 The sound drifts from the picture here, up to 1.8 seconds out.", Results(movie, "sync"));
+        }
+
+        movie = NewMovie();
+        clip = Film(movie, "a.mov", 0, 6);
+        clip.Velocity = delegate(double t) { return t < 4 ? 1 : 0.5; };
+        sound = Sound(movie, "a.mov", 0, 6);
+        Check("a clip slowed at its end drifts from there", "4.07 The sound drifts from the picture here, up to 59 frames out.", Results(movie, "sync"));
+        clip.Steps = null;
+        clip.Velocity = delegate(double t) { return t > 1 && t < 2 ? 0.5 : t > 4 && t < 5 ? 1.5 : 1; };
+        Check("out in the middle and back", 1, Run(movie, "sync").Count);
+        clip.Velocity = null;
+        sound.Start = 2.5 * FRAME;
+        Check("two and a half frames late", "0.04 The sound is 2 frames late.", Results(movie, "sync"));
+        clip.Steps = null;
+        clip.Velocity = delegate(double t) { return 1; };
+        Check("... is too much with a curve as well", 1, Run(movie, "sync").Count);
+        sound.Start = 1.8 * FRAME;
+        Check("... which gets two frames", "", Results(movie, "sync"));
+        clip.Velocity = null;
+        clip.Rate = sound.Rate = 4;
+        clip.Length = sound.Length = 2;
+        sound.Start = FRAME;
+        Check("a frame off is a frame at any speed", "", Results(movie, "sync"));
+
+        movie = NewMovie();
+        Film(movie, "a.mov", 0, 3).Group = "first";
+        late = Film(movie, "a.mov", 3, 3);
+        late.MediaStart = 5;
+        Sound(movie, "a.mov", 0, 6).Group = "first";
+        Check("sound grouped with another clip isn't this one's", "", Results(movie, "sync"));
+        movie = NewMovie();
+        Film(movie, "a.mov", 0, 3);
+        Sound(movie, "a.mov", 20, 3).MediaStart = 1;
+        Check("nor is the same file's sound elsewhere", "", Results(movie, "sync"));
 
         movie = NewMovie();
         clip = Film(movie, "a.mov", 0, 6);
@@ -382,6 +548,10 @@ public static class CheckMyMovieTest
         movie.Tracks[3].Events[0].Muted = false;
         movie.Tracks[3].Soloed = true;
         Check("solo on the only sound track leaves nothing out", "", Results(movie, "muted"));
+        AddTrack(movie, "Muted music", false).Muted = true;
+        Put(movie.Tracks[4], EntryPoint.Kind.Sound, "song.mp3", 0, 10);
+        Check("nor when the others are muted anyway", "0.00 This track is muted: its clip won't be heard.", Results(movie, "muted"));
+        movie.Tracks.RemoveAt(4);
         Put(AddTrack(movie, "Music", false), EntryPoint.Kind.Sound, "song.mp3", 0, 10);
         Check("with music it does", "0.00 This track is soloed: the other sound tracks won't be heard.", Results(movie, "muted"));
     }
@@ -427,6 +597,18 @@ public static class CheckMyMovieTest
         movie.Tracks[0].Name = "Ann";
         EntryPoint.TickTracks(movie, Unsaved());
         Check("one with a number after it is", "1: Ann", Ticked(movie));
+        movie.Tracks[1].Name = "Clean (no HUD)";
+        movie.Tracks[0].Name = "HUD pass";
+        EntryPoint.TickTracks(movie, Unsaved());
+        Check("nor is one without it", "2: Clean (no HUD)", Ticked(movie));
+
+        movie = NewMovie();
+        movie.Tracks[0].Name = "Movie";
+        Put(movie.Tracks[0], CLIP, "new.mov", 0, 20);
+        Film(movie, "old.mov", 0, 20);
+        movie.Tracks[1].Muted = true;
+        EntryPoint.TickTracks(movie, Unsaved());
+        Check("a muted old cut under the clips isn't the footage", "1: Movie", Ticked(movie));
     }
 
     // ---- What is remembered ----------------------------------------------
@@ -451,6 +633,19 @@ public static class CheckMyMovieTest
         return movie;
     }
 
+    /// A HUD pass over the clips of the second track, a third with clips of
+    /// its own, none of them named.
+    static EntryPoint.Movie UnnamedMovie(string folder)
+    {
+        EntryPoint.Movie movie = new EntryPoint.Movie();
+        movie.Path = Path.Combine(folder, "Unnamed.veg");
+        for (int i = 0; i < 3; i++) AddTrack(movie, "", true);
+        Put(movie.Tracks[0], CLIP, "hud.mov", 0, 5);
+        Put(movie.Tracks[1], CLIP, "a.mov", 0, 5);
+        Put(movie.Tracks[2], CLIP, "b.mov", 5, 5);
+        return movie;
+    }
+
     static void MemoryCases(string folder)
     {
         EntryPoint.Movie movie = SavedMovie(folder);
@@ -470,6 +665,21 @@ public static class CheckMyMovieTest
         Check("the ticks come back, and a new track is guessed", "0: New|1: HUD", Ticked(movie));
         Check("so do the ticked checks", "True False", session.Settings.IsTicked(EntryPoint.CHECKS[0]) + " " + session.Settings.IsTicked(EntryPoint.CHECKS[1]));
 
+        movie = UnnamedMovie(folder);
+        session = SessionOf(movie, folder);
+        Check("an unnamed movie's guess", "Track 2|Track 3", Ticked(movie));
+        movie.Tracks[2].Footage = false;
+        session.RunTicked();
+        Check("a tick on an unnamed track comes back", "Track 2", Ticked(SessionOf(UnnamedMovie(folder), folder).Movie));
+        movie = UnnamedMovie(folder);
+        EntryPoint.TrackInfo title = AddTrack(movie, "", true);
+        Put(title, TITLE, null, 0, 1);
+        movie.Tracks.Remove(title);
+        movie.Tracks.Insert(0, title);
+        for (int i = 0; i < movie.Tracks.Count; i++) movie.Tracks[i].Number = i + 1;
+        SessionOf(movie, folder);
+        Check("an unnamed track added on top moves no tick", "Track 3|Track 4", Ticked(movie));
+
         File.Delete(Path.Combine(folder, "My movie.checks.txt"));
         movie = SavedMovie(folder);
         session = SessionOf(movie, folder);
@@ -487,10 +697,13 @@ public static class CheckMyMovieTest
 
         session.Settings.WentToProject = movie.Path;
         session.Settings.WentToTime = session.Results[0].At;
+        session.Settings.WentToKey = session.Results[0].Key;
         session.Settings.Save();
         session = SessionOf(movie, folder);
         session.RunTicked();
         Check("the next run goes on from the result gone to", session.Results[1], session.Next());
+        session.Settings.WentToKey = "fixed since";
+        Check("or from its place, when it is fixed", session.Results[0], session.Next());
         session.Settings.WentToOnPurpose = true;
         session.Settings.WentToTime = 100;
         Check("and starts again after the last", session.Results[0], session.Next());
@@ -498,6 +711,78 @@ public static class CheckMyMovieTest
         session.Settings.WentToOnPurpose = false;
         session.Settings.WentToTime = session.Results[0].At;
         Check("another project's doesn't count", session.Results[0], session.Next());
+    }
+
+    /// A checks file another program holds is left as it is.
+    static void HeldFileCases(string folder)
+    {
+        string path = Path.Combine(folder, "My movie.checks.txt");
+        File.WriteAllText(path, "ignore\tsomething\r\n");
+        using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            EntryPoint.Session held = SessionOf(SavedMovie(folder), folder);
+            Check("a file that is held can't be read", true, held.Project.IsUnreadable);
+            HoldNoMore = held;
+        }
+        HoldNoMore.RunTicked();
+        HoldNoMore.Ignore(HoldNoMore.Results[0]);
+        Check("... and isn't written over later", "ignore\tsomething\r\n", File.ReadAllText(path));
+        Check("... which is said", true, HoldNoMore.Summary().Contains("couldn't be read"));
+    }
+
+    static EntryPoint.Session HoldNoMore;
+
+    static void KeyCases(string folder)
+    {
+        EntryPoint.Movie movie = NewMovie();
+        Plate(movie, "ann.png", 20, 1);
+        EntryPoint.EventInfo first = Film(movie, "a.mov", 0, 3), second = Film(movie, "a.mov", 5, 3);
+        Film(movie, "c.mov", 20, 1);
+        first.PartStart = 1;
+        second.PartStart = 4;
+        List<EntryPoint.Finding> found = Run(movie, "nameplates");
+        Check("two subclips of a file have keys of their own", "nameplates|none|a.mov@1000+3000 nameplates|none|a.mov@4000+3000", found[0].Key + " " + found[1].Key);
+        second.PartStart = 1;
+        string ignored = Run(movie, "nameplates")[0].Key;
+        Plate(movie, "ann.png", 0, 3);
+        Check("fixing an ignored result doesn't hide the next one like it", false, Run(movie, "nameplates")[0].Key == ignored);
+
+        movie = NewMovie();
+        first = Film(movie, "a.mov", 0, 3);
+        second = Film(movie, "b.mov", 3, 3);
+        first.Muted = true;
+        ignored = Run(movie, "muted")[0].Key;
+        first.Muted = false;
+        second.Muted = true;
+        Check("another muted clip isn't the ignored one", false, Run(movie, "muted")[0].Key == ignored);
+
+        movie = NewMovie();
+        Put(movie.Tracks[1], TITLE, null, 0, 2);
+        first = Film(movie, "a.mov", 3, 3);
+        ignored = Run(movie, "gaps")[0].Key;
+        movie.Tracks[1].Events[0].Start += 5;
+        first.Start += 5;
+        movie.Tracks[1].Number = 7;
+        Check("a gap beside a title keeps its key when both move", ignored, Run(movie, "gaps")[0].Key);
+    }
+
+    static void NextCases()
+    {
+        EntryPoint.Session session = SessionOf(NewMovie(), Path.GetTempPath() + "none");
+        session.Movie.Tracks[1].Footage = true;
+        EntryPoint.EventInfo clip = Film(session.Movie, "gone.mov", 0, 5);
+        clip.Missing = true;
+        clip.MediaLength = null;
+        Plate(session.Movie, "ann.png", 5, 5);
+        Film(session.Movie, "b.mov", 5, 5);
+        session.Results = Run(session.Movie, "nameplates", "missing");
+        session.Settings.WentToProject = "";
+        session.Settings.WentToKey = session.Results[0].Key;
+        Check("two results at one time are both gone to", session.Results[1], session.Next());
+        session.Results.RemoveAt(0);
+        Check("... with the first fixed too", session.Results[0], session.Next());
+        Check("Go to without a result does nothing", false, session.Choose(EntryPoint.Act.GoTo, null));
+        Check("... and leaves the window's answer alone", EntryPoint.Act.Close, session.Act);
     }
 
     static void SmallCases()
@@ -510,8 +795,23 @@ public static class CheckMyMovieTest
         List<EntryPoint.Finding> gaps = Run(movie, "gaps");
         Check("gaps between the same pieces are told apart", 3, new Dictionary<string, bool> { { gaps[0].Key, true }, { gaps[1].Key, true }, { gaps[2].Key, true } }.Count);
         Dictionary<long, bool> taken = new Dictionary<long, bool>();
-        taken[5] = taken[6] = true;
-        Check("a marker goes on the next free frame", 7L, EntryPoint.FreeFrame(5, taken));
+        taken[300] = taken[301] = true;
+        List<EntryPoint.Finding> problems = new List<EntryPoint.Finding>(new EntryPoint.Finding[] { At(5, "One."), At(5, "Two."), At(9, "Three.") });
+        int left;
+        List<string> marks = new List<string>();
+        foreach (KeyValuePair<long, string> mark in EntryPoint.MarksFor(problems, taken, FRAME, out left)) marks.Add(mark.Key + " " + mark.Value);
+        Check("markers: one a frame, beside the user's own", "302 One. Two.|540 Three.", string.Join("|", marks.ToArray()));
+        for (int i = 530; i < 560; i++) taken[i] = true;
+        EntryPoint.MarksFor(problems, taken, FRAME, out left);
+        Check("a problem with no free frame near is counted", 1, left);
+    }
+
+    static EntryPoint.Finding At(double seconds, string text)
+    {
+        EntryPoint.Finding finding = new EntryPoint.Finding();
+        finding.At = seconds;
+        finding.Text = text;
+        return finding;
     }
 
     public static int Main()
@@ -527,7 +827,13 @@ public static class CheckMyMovieTest
         SmallCases();
         string folder = Path.Combine(Path.GetTempPath(), "dodstudio-check-my-movie-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
-        try { MemoryCases(folder); }
+        try
+        {
+            MemoryCases(folder);
+            HeldFileCases(folder);
+            KeyCases(folder);
+            NextCases();
+        }
         finally { Directory.Delete(folder, true); }
         Console.WriteLine(failures == 0 ? "All passed." : failures + " failed.");
         return failures == 0 ? 0 : 1;
