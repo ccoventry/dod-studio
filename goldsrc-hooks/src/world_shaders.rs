@@ -131,21 +131,31 @@ fn engine_switch(engfuncs: &ClEngineFuncsPartial) -> EngineSwitch {
     }
 }
 
+/// What turning the switch on says in the console.
+#[derive(Debug, PartialEq, Eq)]
+enum Note {
+    /// The setting does nothing on this engine: a setting the hook couldn't
+    /// apply, so a notice, tagged `[DoD Studio]`, even when a cfg set it.
+    Notice(String),
+    /// The setting's value needs another cvar: a reply to the change.
+    Reply(String),
+}
+
 /// The console line for turning the switch on, or `None` when nothing stands
 /// in the way. The engine check comes first: the pre-Anniversary engine has
 /// no world shaders at all, so telling its user to set `gl_use_shaders 1`
 /// would send them after a cvar that changes nothing there.
-fn turned_on_note(engine: EngineSwitch, use_shaders: f32) -> Option<String> {
+fn turned_on_note(engine: EngineSwitch, use_shaders: f32) -> Option<Note> {
     match engine {
-        EngineSwitch::Absent => Some(format!(
-            "{NAME}: the pre-Anniversary engine has no world shaders, so this does nothing -- play the demo in the 25th Anniversary version of the game to use them\n"
-        )),
-        EngineSwitch::WrongName => Some(format!(
-            "{NAME}: could not find the engine's shader switch, so this does nothing\n"
-        )),
-        EngineSwitch::Found if use_shaders == 0.0 => Some(format!(
+        EngineSwitch::Absent => Some(Note::Notice(format!(
+            "{NAME} does nothing on the pre-Anniversary engine, which has no world shaders -- play the demo in the 25th Anniversary version of the game to use them\n"
+        ))),
+        EngineSwitch::WrongName => Some(Note::Notice(format!(
+            "{NAME} does nothing: could not find the engine's shader switch\n"
+        ))),
+        EngineSwitch::Found if use_shaders == 0.0 => Some(Note::Reply(format!(
             "{NAME}: gl_use_shaders is 0, so the world still won't use shaders -- set gl_use_shaders 1 as well\n"
-        )),
+        ))),
         EngineSwitch::Found => None,
     }
 }
@@ -166,9 +176,12 @@ pub fn poll() {
                 if wanted { "1" } else { "0" }
             ))
         };
-        if wanted && let Some(note) = turned_on_note(engine_switch(engfuncs), use_shaders(engfuncs))
-        {
-            crate::commands::console_print(&note);
+        if wanted {
+            match turned_on_note(engine_switch(engfuncs), use_shaders(engfuncs)) {
+                Some(Note::Notice(line)) => crate::commands::console_notice(&line),
+                Some(Note::Reply(line)) => crate::commands::console_print(&line),
+                None => {}
+            }
         }
     }
 
@@ -228,11 +241,19 @@ pub fn status_line() -> Option<String> {
 mod tests {
     use super::*;
 
+    /// The text of a note that must be a notice.
+    fn notice(note: Option<Note>) -> String {
+        match note {
+            Some(Note::Notice(line)) => line,
+            other => panic!("not a notice: {other:?}"),
+        }
+    }
+
     #[test]
     fn pre_anniversary_names_the_engine_not_gl_use_shaders() {
         for use_shaders in [0.0, 1.0] {
-            let note = turned_on_note(EngineSwitch::Absent, use_shaders).expect("a note on PRE");
-            assert!(note.contains("pre-Anniversary engine has no world shaders"));
+            let note = notice(turned_on_note(EngineSwitch::Absent, use_shaders));
+            assert!(note.contains("pre-Anniversary engine, which has no world shaders"));
             assert!(!note.contains("gl_use_shaders"));
         }
     }
@@ -240,17 +261,29 @@ mod tests {
     #[test]
     fn wrong_name_does_not_claim_pre_anniversary() {
         for use_shaders in [0.0, 1.0] {
-            let note = turned_on_note(EngineSwitch::WrongName, use_shaders)
-                .expect("a note when the lookup is refused");
+            let note = notice(turned_on_note(EngineSwitch::WrongName, use_shaders));
             assert!(note.contains("could not find the engine's shader switch"));
             assert!(!note.contains("pre-Anniversary"));
         }
     }
 
     #[test]
+    fn a_setting_that_does_nothing_is_a_tagged_notice() {
+        for engine in [EngineSwitch::Absent, EngineSwitch::WrongName] {
+            let line = crate::commands::notice_line(&notice(turned_on_note(engine, 1.0)));
+            assert!(
+                line.starts_with("[DoD Studio] ds_map_allow_shaders does nothing"),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
     fn anniversary_with_gl_use_shaders_0_asks_for_it() {
-        let note =
-            turned_on_note(EngineSwitch::Found, 0.0).expect("a note when gl_use_shaders is 0");
+        let Some(Note::Reply(note)) = turned_on_note(EngineSwitch::Found, 0.0) else {
+            panic!("no reply when gl_use_shaders is 0");
+        };
+        assert!(note.starts_with("ds_map_allow_shaders: "), "{note}");
         assert!(note.contains("set gl_use_shaders 1"));
     }
 

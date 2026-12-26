@@ -403,10 +403,10 @@ impl BlockList {
             && !SELF_IN_HLTV_REPORTED.swap(true, Ordering::Relaxed)
         {
             let note = format!(
-                "{COMMAND}: `self` matches nobody here -- an HLTV demo has no recording player\n"
+                "{COMMAND}'s `self` matches nobody here -- an HLTV demo has no recording player"
             );
-            crate::commands::console_print(&note);
-            unsafe { crate::debug::report(note.trim()) };
+            crate::commands::console_notice(&format!("{note}\n"));
+            unsafe { crate::debug::report(&note) };
         }
         self.blocks(&resolve(killer, hltv), &resolve(victim, hltv))
     }

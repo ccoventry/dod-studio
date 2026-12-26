@@ -120,15 +120,19 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 1100 to 1105 by #1955: `refused_line`, the refused
     // command's log line with a password's value hidden, so a test pins it
     // (5 lines, on top of #2265's note, which reached 1100).
-    ("goldsrc-hooks/src/batch.rs", 1105),
+    // Raised from 1105 to 1114 by #2297: a notice helper beside its reply
+    // helper, so what a batch says on its own is tagged [DoD Studio] and a
+    // reply to its command is not (9 lines, on top of #1955's 1105).
+    ("goldsrc-hooks/src/batch.rs", 1114),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
     // Lowered from 1500 by #1400, which moved the Review tab's idle state
     // and the ask to review_ask.rs; #1994 moved the `viewdemo` line and the
     // load wait to review_load.rs. Lowered to 1415 by #1601, which moved the
-    // queue file's parsing to review_queue_file.rs.
-    ("goldsrc-hooks/src/review.rs", 1415),
+    // queue file's parsing to review_queue_file.rs. Raised to 1418 by #2297:
+    // its notice helper beside `say`.
+    ("goldsrc-hooks/src/review.rs", 1418),
     // Raised from 1350 by #1566: a forward seek from inside a POV demo's
     // gap starts at the recording, and a seek typed while a dem_forcehltv
     // switch loads goes to the switch; both are how a seek lands, this

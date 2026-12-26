@@ -217,7 +217,7 @@ pub fn poll() {
         Err(_) if engine::client_module_base().is_none() => {}
         Err(why) => {
             GAVE_UP.store(true, Ordering::Relaxed);
-            crate::commands::console_print(&format!("{NAME}: not applied -- {why}\n"));
+            crate::commands::console_notice(&format!("{NAME} not applied -- {why}\n"));
             unsafe { crate::debug::report(&format!("own_blood: {why}")) };
         }
     }
