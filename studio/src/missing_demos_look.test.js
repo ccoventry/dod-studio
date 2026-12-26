@@ -99,6 +99,30 @@ describe('Look again', () => {
     expect(toasts()).toEqual(['a.dem is back.']);
   });
 
+  it("gives the focus back to the line's Look again, or the queue once the line has gone (#2420)", async () => {
+    const demos = [missing('a.dem')];
+    const { app, look } = setUp(demos, { moved: { 'G:/cloud/a.dem': 'E:/a.dem' } });
+    await look.lookAgain();
+    const button = { id: 'look-again-btn', isConnected: true, getClientRects: () => [{}] };
+    const table = { id: 'master-demo-table', tabIndex: 0 };
+    const saved = globalThis.document;
+    globalThis.document = { querySelector: (sel) => ({ '#look-again-btn': button, '#master-demo-table': table })[sel] ?? null };
+    try {
+      const { returnTo } = app.ask.mock.calls[0][1];
+      // The line's Look again is on screen: the table is left as it was, so
+      // a click on it doesn't take the focus for the rest of the session.
+      expect(returnTo()).toEqual([button]);
+      expect(table.tabIndex).toBe(0);
+      // The line has gone: the table, focusable from code, as Needs
+      // attention's close does.
+      button.isConnected = false;
+      expect(returnTo()).toEqual([table]);
+      expect(table.tabIndex).toBe(-1);
+    } finally {
+      globalThis.document = saved;
+    }
+  });
+
   it('moves only the demos that were ticked', async () => {
     const demos = ['a', 'b'].map((n) => missing(`${n}.dem`));
     const { app, projectDemos, look } = setUp(demos, {
