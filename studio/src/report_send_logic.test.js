@@ -24,8 +24,9 @@ describe('the values the backend has too', () => {
 describe('what is asked of the backend', () => {
   it('holds the text, the picks, the versions and the files', () => {
     expect(sendRequest(COLLECTED)).toEqual({
-      report_text: 'It froze', kind: 'problem', place: 'game', versions: VERSIONS, paths: ['L/a.md'],
+      report_text: 'It froze', kind: 'problem', place: 'game', versions: VERSIONS, crash_id: null, paths: ['L/a.md'],
     });
+    expect(sendRequest({ ...COLLECTED, crashId: 'crash_1.dmp' }).crash_id).toBe('crash_1.dmp');
   });
 
   it('a suggestion happened nowhere', () => {
@@ -82,6 +83,11 @@ describe('the report that is ready', () => {
   it('lists the text, the versions and each file, and the Discord name only when given', () => {
     expect(readyLines(ready, '')).toEqual([R.READY_TEXT, 'activity_20261225.md']);
     expect(readyLines(ready, 'm00cat')).toEqual([R.READY_TEXT_AND_DISCORD, 'activity_20261225.md']);
+  });
+
+  it('says where the crash it is about happened, when Studio knows', () => {
+    const lines = readyLines({ ...ready, crash: 'hw.dll+0x6c839' }, '');
+    expect(lines).toEqual([R.READY_TEXT, 'Where it crashed or froze: hw.dll+0x6c839', 'activity_20261225.md']);
   });
 
   it('names a crash dump that stays, with its size and the limit', () => {
