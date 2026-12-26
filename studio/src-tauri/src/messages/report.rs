@@ -75,8 +75,11 @@ pub fn ready(report: &ReadyReport, secs: f64) -> String {
             megabytes(d.size_bytes)
         )
     });
+    let crash = report.crash.as_ref().map_or_else(String::new, |place| {
+        format!("; it crashed or froze at {place}")
+    });
     format!(
-        "[report] Report {} is ready in {secs:.1} s: {}, {}{left_out}. Nothing is sent yet",
+        "[report] Report {} is ready in {secs:.1} s: {}, {}{crash}{left_out}. Nothing is sent yet",
         report.id.short(),
         counted_files(report.files.len()),
         report_size(report.total_bytes)

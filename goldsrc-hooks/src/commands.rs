@@ -3,7 +3,7 @@
 //! is the per-frame work that copies the cvars into the flags the crate
 //! reads, and `commands/status.rs` is `ds_debug_status`'s report. This file
 //! keeps what they share: the names, the cvar pointers, `register` and
-//! `add_command(s)`, and `console_print`.
+//! `add_command(s)`, `console_print` and `console_notice`.
 //!
 //! ## Why cvars rather than commands
 //!
@@ -113,6 +113,30 @@ static CVAR_HAND_SIGNALS: Cvar = Cvar::new();
 static CVAR_EX_INTERP: Cvar = Cvar::new();
 static CVAR_CROSSHAIR_SCALE: Cvar = Cvar::new();
 static CVAR_TEXTURE_HIRES_LOG: Cvar = Cvar::new();
+
+/// What starts every console line the hook prints on its own (a demo that
+/// stopped, a command it refused, a setting it couldn't apply), so the player
+/// can tell DoD Studio's notices from the game's. A reply to a command the
+/// player typed (a `ds_` command's output, its usage, a status) goes through
+/// [`console_print`] untagged: whoever typed it knows who answers.
+pub(crate) const NOTICE_TAG: &str = "[DoD Studio]";
+
+/// Prints `text`, a notice the hook gives on its own, as [`notice_line`]
+/// tags it.
+pub(crate) fn console_notice(text: &str) {
+    console_print(&notice_line(text));
+}
+
+/// `text` with [`NOTICE_TAG`] and a space in front, once: text that already
+/// starts with the tag keeps the one it has.
+pub(crate) fn notice_line(text: &str) -> String {
+    let tag = format!("{NOTICE_TAG} ");
+    if text.starts_with(&tag) {
+        text.to_string()
+    } else {
+        format!("{tag}{text}")
+    }
+}
 
 pub(crate) fn console_print(text: &str) {
     let Some(engfuncs) = engine::engfuncs() else {
@@ -244,6 +268,19 @@ mod tests {
         assert!(pieces.iter().all(|p| p.len() <= 10));
         let wide = "é".repeat(10);
         assert_eq!(console_pieces(&wide, 5).concat(), wide);
+    }
+
+    #[test]
+    fn a_notice_gets_the_tag_once() {
+        assert_eq!(
+            notice_line("Demo loaded in 2.0 s.\n"),
+            "[DoD Studio] Demo loaded in 2.0 s.\n"
+        );
+        assert_eq!(
+            notice_line("[DoD Studio] This demo stopped early at 1:00.00.\n"),
+            "[DoD Studio] This demo stopped early at 1:00.00.\n"
+        );
+        assert_eq!(notice_line("[DoD Studio]x"), "[DoD Studio] [DoD Studio]x");
     }
 
     /// A tripwire, not a style check. `FCVAR_ARCHIVE` would have the engine

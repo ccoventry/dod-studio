@@ -164,10 +164,9 @@ unsafe fn reason_to_close(vgui: &Vgui, vp: Vpanel) -> Option<&'static str> {
             return Some("the review moved to another highlight");
         }
         if crate::review_form::demo_load_ended(demo_playing()) {
-            crate::commands::console_print(&format!(
-                "{}: closed the kill range and note form without saving: a demo load ended its highlight's clip\n",
-                crate::review::NAME
-            ));
+            crate::commands::console_notice(
+                "Closed the kill range and note form without saving: a demo load ended its highlight's clip\n",
+            );
             return Some("a demo load ended its highlight's clip");
         }
         if menu_up(vgui) {

@@ -4,6 +4,8 @@
 //! `CaptureStreak.kills` is `(tick, time, weapon)`, which the patcher uses and
 //! which stays as it is. These facts ride beside it on the Studio side only.
 
+use crate::maps::crossing::WallMap;
+use crate::maps::wall_check::Through;
 use analysis::{
     Analysis, Connection, FlagTag, Headshot, RecorderShot, Team, flag_tags_of, headshot_of, kill_at,
 };
@@ -33,6 +35,9 @@ pub struct StreakFacts {
     /// The shot behind each kill, `None` for a kill the demo's recorder
     /// didn't make (#621).
     pub shots: Vec<Option<KillShot>>,
+    /// What each kill's bullet went through first (#621), `None` for nothing
+    /// or when the demo or a missing map can't tell.
+    pub through: Vec<Option<Through>>,
 }
 
 /// A side as a clip name spells it. `allies_are_british` covers a demo
@@ -53,9 +58,11 @@ pub fn faction_name(team: Option<&Team>, allies_are_british: bool) -> &'static s
 /// `first_kill_tick`, or `None` when no such streak is in the analysis.
 ///
 /// Sides are each player's team at the end of the demo, which is the side
-/// they played for a demo that is one half of a match.
+/// they played for a demo that is one half of a match. `map` is the demo's
+/// own map (`WallMaps::of`), which `through` needs.
 pub fn streak_facts(
     analysis: &Analysis,
+    map: Option<&WallMap>,
     player_index: usize,
     first_kill_tick: i32,
 ) -> Option<StreakFacts> {
@@ -96,6 +103,9 @@ pub fn streak_facts(
                 distance: k.distance.map(f32::round),
             })
         }));
+        facts
+            .through
+            .push(kill.zip(map).and_then(|(k, map)| map.through(analysis, k)));
         let victim = players.iter().find(|p| &p.id == victim_id);
         facts
             .victims
@@ -163,11 +173,12 @@ mod tests {
         for highlight in highlights.shown() {
             let first = highlight.kills[0].frame_index as i32;
             let slot = usize::from(highlight.slot.unwrap());
-            let facts = streak_facts(&analysis, slot, first).unwrap();
+            let facts = streak_facts(&analysis, None, slot, first).unwrap();
             assert_eq!(facts.headshots.len(), highlight.kills.len());
             assert_eq!(facts.headshots.len(), facts.victims.len());
             assert_eq!(facts.flag_tags.len(), facts.victims.len());
             assert_eq!(facts.shots.len(), facts.victims.len());
+            assert_eq!(facts.through.len(), facts.victims.len());
             // A POV demo lists its recorder's kills alone, so each has its shot.
             assert!(facts.shots.iter().all(Option::is_some));
             let shown: Vec<_> = highlight

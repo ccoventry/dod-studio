@@ -98,7 +98,7 @@ fn warn_on_pov_start() {
     let value = unsafe { (engfuncs.pfn_get_cvar_float)(c"_cl_minimap".as_ptr()) };
     if let Some(line) = stuck_map_warning(value, SETTING.on()) {
         unsafe { crate::debug::report(&format!("pov_map_keys: {line}")) };
-        crate::commands::console_print(&format!("{line}\n"));
+        crate::commands::console_notice(&format!("{line}\n"));
     }
 }
 

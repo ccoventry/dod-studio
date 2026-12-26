@@ -147,10 +147,10 @@ pub fn poll() {
     if try_wrap() {
         RETRIES_LEFT.store(0, Ordering::Relaxed);
     } else if RETRIES_LEFT.fetch_sub(1, Ordering::Relaxed) == 1 {
-        let why = "connect_guard: no connect command in the engine's command list -- \
+        let why = "No connect command in the engine's command list -- \
                    joining a server is NOT blocked, so don't";
-        unsafe { crate::debug::report(why) };
-        crate::commands::console_print(&format!("{why}\n"));
+        unsafe { crate::debug::report(&format!("connect_guard: {why}")) };
+        crate::commands::console_notice(&format!("{why}\n"));
     }
 }
 
@@ -363,8 +363,8 @@ fn start_check(command: Command, address: String, shown: String) {
         return;
     };
     if check.is_some() {
-        crate::commands::console_print(&format!(
-            "DoD Studio is still checking the last server; try `{line}` again in a moment.\n"
+        crate::commands::console_notice(&format!(
+            "Still checking the last server; try `{line}` again in a moment.\n"
         ));
         return;
     }
@@ -375,8 +375,8 @@ fn start_check(command: Command, address: String, shown: String) {
         answer: None,
     });
     drop(check);
-    crate::commands::console_print(&format!(
-        "DoD Studio is checking whether {shown} is an HLTV proxy before joining...\n"
+    crate::commands::console_notice(&format!(
+        "Checking whether {shown} is an HLTV proxy before joining...\n"
     ));
     unsafe { crate::debug::report(&format!("connect_guard: checking `{line}`")) };
     let asked = address.clone();
@@ -430,8 +430,8 @@ fn finish_check() {
             if let Ok(mut approved) = APPROVED.lock() {
                 *approved = Some((command, address.clone()));
             }
-            crate::commands::console_print(&format!(
-                "DoD Studio: {shown} is an HLTV proxy with VAC off. Joining.\n"
+            crate::commands::console_notice(&format!(
+                "{shown} is an HLTV proxy with VAC off. Joining.\n"
             ));
             unsafe {
                 crate::debug::report(&format!(
@@ -451,7 +451,7 @@ fn refuse(command: Command, argument: Option<&str>, why: &str) {
         Some(argument) => format!("{} {argument}", command.name()),
         None => command.name().to_string(),
     };
-    crate::commands::console_print(&refusal_message(&line, why));
+    crate::commands::console_notice(&refusal_message(&line, why));
     unsafe { crate::debug::report(&format!("connect_guard: refused `{line}`: {why}")) };
 }
 
@@ -461,7 +461,7 @@ fn refuse(command: Command, argument: Option<&str>, why: &str) {
 /// not something to offer every player who hits this.
 fn refusal_message(line: &str, why: &str) -> String {
     format!(
-        "DoD Studio refused `{line}`: {why}. With DoD Studio's hook DLL loaded, the game only \
+        "Refused `{line}`: {why}. With DoD Studio's hook DLL loaded, the game only \
          joins HLTV proxies that say VAC is off; joining a game server risks a VAC ban. To play \
          online, close the game and start Day of Defeat from Steam, without DoD Studio.\n"
     )
@@ -743,6 +743,10 @@ mod tests {
         // The developer's env var stays out of a player's console.
         assert!(!message.contains(ALLOW_ENV));
         assert!(message.ends_with('\n'));
+        assert!(
+            crate::commands::notice_line(&message)
+                .starts_with("[DoD Studio] Refused `connect 1.2.3.4:27015`")
+        );
     }
 
     /// A check whose thread didn't start refuses the server, as any failed

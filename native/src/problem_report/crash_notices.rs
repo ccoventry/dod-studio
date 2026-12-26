@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
+use super::crash_site::Block;
 use super::files::{
     GAME_WINDOWS_DUMP_PREFIX, ReportSources, hook_crashes, is_dump_of, is_hook_dump_dir,
     is_windows_copy,
@@ -37,13 +38,6 @@ const GAME_CRASH_DUMP_PREFIX: &str = "crash_";
 const FREEZE_DUMP_PREFIX: &str = "hang_";
 /// What comes before every hook log line's message.
 const HOOK_LOG_TAG: &str = "[dodstudio_goldsrc_hooks] ";
-/// What starts a crash block's first line in the hook log, and its later ones.
-const CRASH_MARK: &str = "CRASH: ";
-const CRASH_CONTINUED: &str = "CRASH:   ";
-const CRASH_DUMP_MARK: &str = "CRASH:   dump ";
-/// What comes before the fault at the end of a `CRASH:   dump` line
-/// (`goldsrc-hooks`' `crash_dump::with_fault`).
-const DUMP_FAULT_MARK: &str = "; fault ";
 
 /// Whether to ask about crashes at all: the user's choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -360,59 +354,19 @@ fn modified_unix_secs(path: &Path) -> Option<i64> {
 
 /// The message of a hook log line: what follows its tag, or `None` for a
 /// line that isn't one of the hook's.
-fn hook_message(line: &str) -> Option<&str> {
+pub(super) fn hook_message(line: &str) -> Option<&str> {
     line.split_once(HOOK_LOG_TAG).map(|(_, message)| message)
 }
 
 /// What the crash whose `CRASH:   dump` line names `dump_name` in
-/// `hook_log` was, or `None` when no line names it.
-///
-/// The dump line ends with `; fault (<code>) at <place>`. The `CRASH:` block
-/// above it describes the same fault only when its first line has that code
-/// and place: the hook logs a block only for some codes and only for its
-/// first few faults, so the nearest block may be an earlier fault's. Then
-/// that first line, after `CRASH: `, is the answer; otherwise the dump
-/// line's own fault, as `exception <code> at <place>`. A dump line without
-/// the fault (an older hook) takes the nearest block.
+/// `hook_log` was ([`Block::of_dump`]), or `None` when no line names it.
 fn crash_detail(hook_log: &str, dump_name: &str) -> Option<String> {
-    let lines: Vec<&str> = hook_log.lines().collect();
-    let (dump_at, dump_line) = lines.iter().enumerate().find_map(|(at, line)| {
-        let message = hook_message(line)?;
-        (message.starts_with(CRASH_DUMP_MARK) && message.contains(dump_name))
-            .then_some((at, message))
-    })?;
-    let fault = dump_line
-        .rsplit_once(DUMP_FAULT_MARK)
-        .map(|(_, fault)| fault.trim());
-    let block = lines[..dump_at].iter().rev().find_map(|line| {
-        let message = hook_message(line)?;
-        (message.starts_with(CRASH_MARK) && !message.starts_with(CRASH_CONTINUED))
-            .then(|| message[CRASH_MARK.len()..].to_owned())
-    });
-    match fault {
-        None => block,
-        Some(fault) => match block {
-            Some(block) if block.contains(fault) => Some(block),
-            _ => Some(fault_text(fault)),
-        },
-    }
-}
-
-/// `(0xe06d7363) at x.dll+0x1 (0x2)` as `exception 0xe06d7363 at x.dll+0x1
-/// (0x2)`, for a dump with no block of its own.
-fn fault_text(fault: &str) -> String {
-    match fault
-        .strip_prefix('(')
-        .and_then(|rest| rest.split_once(") at "))
-    {
-        Some((code, place)) => format!("exception {code} at {place}"),
-        None => format!("exception {fault}"),
-    }
+    Block::of_dump(hook_log, "CRASH:", dump_name).map(|block| block.head)
 }
 
 /// Studio's `PANIC:` lines in one day's activity log (`date`), as notices.
 /// A line reads `* [HH:MM:SS] <mark><message>` (`STUDIO_PANIC_MARK`).
-fn studio_panics(activity_log: &str, date: NaiveDate) -> Vec<CrashNotice> {
+pub(super) fn studio_panics(activity_log: &str, date: NaiveDate) -> Vec<CrashNotice> {
     let mark = crate::messages::problem_report::STUDIO_PANIC_MARK;
     activity_log
         .lines()
