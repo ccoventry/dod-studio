@@ -119,8 +119,8 @@ Every launch route and what protects it: [`docs/vac_safety.md`](docs/vac_safety.
 
 DoD Studio plays demos in a game it started itself and never joins a server on
 its own. It starts that game with HLAE's connect warning and the hook DLL's own
-connect refusal in place, which lets through only an HLTV proxy you chose to
-watch. What DoD Studio itself uses the internet for is under
+connect refusal in place, which lets through only an HLTV proxy that says VAC
+is off. What DoD Studio itself uses the internet for is under
 [Privacy](#privacy). As Valve describes VAC, it acts when a game connects to a
 VAC-secured server, so a game that never joins one has nothing to be banned
 for. Valve publishes that rule, not what VAC checks or when it bans, so nobody
@@ -152,7 +152,7 @@ Read them before you decide what to run.
 ## Privacy
 
 DoD Studio has no accounts, no ads and no usage tracking, and it never uploads
-your demos, clips or settings. It uses the internet for these things only:
+your demos, clips or settings files. It uses the internet for these things only:
 
 - **Updates.** When it starts, and every few hours while it is open, it asks
   GitHub whether a new version is out. What's new reads the release notes there
@@ -161,12 +161,12 @@ your demos, clips or settings. It uses the internet for these things only:
 - **Downloads you ask for.** An update comes from GitHub, a missing map or its
   textures from KTP's map server, and the HD Textures tools from GitHub and
   Python's own sites.
-- **Links and servers you pick.** A link opens in your browser. If you type
-  `connect` in the game, DoD Studio first asks that server whether it is an HLTV
-  proxy.
+- **Links and servers you pick.** A link opens in your browser. If you try to
+  join a server from the game, DoD Studio first asks that server whether it is
+  an HLTV proxy.
 - **Reports you send**, and only those.
 
-Like any website, the ones it reaches see your internet address.
+Every site or server it reaches sees your internet address, as any website does.
 
 ### What a report holds
 
@@ -197,15 +197,15 @@ its text and logs before that.
   ID and nothing else from it, since anyone can read the issue. DoD Studio shows
   the ID when the report is sent and writes it in its activity log.
 
-With no connection, a report waits on your PC and goes the next time DoD Studio
-starts, for up to two weeks. To stop it, delete it in the report window before
-you close DoD Studio.
+A report that can't be sent waits on your PC, and DoD Studio tries again each
+time it starts. After two weeks it gets one last try and is then deleted. To
+stop it, delete it in the report window before you close DoD Studio.
 
 **Save report…** sends nothing. It saves a `.zip` on your PC for you to pass on
-yourself, with the same things taken out of its logs except the folder paths.
-If you attach it to a GitHub issue, anyone can download it. **Open a GitHub
+yourself. The same things are taken out of its logs, but the folder paths stay
+in. If you attach it to a GitHub issue, anyone can download it. **Open a GitHub
 issue** opens GitHub's page in your browser with what you wrote and the versions
-filled in.
+filled in. It is posted only when you press Submit there.
 
 ## Documentation
 

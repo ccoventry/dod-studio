@@ -41,8 +41,8 @@ export const REPORT_STRINGS = {
     VERSIONS_LABEL: 'Always included',
     VERSIONS_READING: 'Reading the versions…',
     // What a report holds and who gets a sent one, in short; the exact rules
-    // are in the fold under it (PRIVACY_EXACT_*). The 90 days are the
-    // longest any Sentry plan keeps a report; the free one keeps it 30.
+    // are in the fold under it (PRIVACY_EXACT_*). Sentry keeps a
+    // report 30 days on its free plan, 90 on a trial, Team and Business.
     PRIVACY_INTRO: 'Nothing is sent until you press Send now, and you can open its text and logs before that. A saved report stays on this PC until you send the file yourself.',
     PRIVACY_WHO_LABEL: 'Who gets a sent report:',
     PRIVACY_WHO: 'only the people who work on DoD Studio, in a private project at Sentry (sentry.io), a service for collecting reports. It is deleted after 90 days at most, and your internet address is not kept with it.',
