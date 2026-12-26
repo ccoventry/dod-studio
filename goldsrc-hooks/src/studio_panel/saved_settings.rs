@@ -241,9 +241,26 @@ pub(super) fn reset_settings() -> String {
 /// `r_drawviewmodel`) go back to `before`, their value before DoD Studio
 /// first changed them.
 fn reset_value(name: &str, before: &str) -> String {
-    crate::cvar_defaults::default_of(name)
-        .unwrap_or(before)
-        .to_string()
+    registered_default(name).unwrap_or(before).to_string()
+}
+
+/// The default `install` registers the `ds_` setting `name` (any case) at,
+/// read from the table baked into the DLL (`cvar_defaults.tsv`, which the
+/// registration tests hold to `install`), or `None` for one the table leaves
+/// out (`ds_hd_enabled`) and for the game's own cvars.
+fn registered_default(name: &str) -> Option<&'static str> {
+    let table: &'static [u8] = &crate::cvar_defaults::DODSTUDIO_CVAR_DEFAULTS;
+    std::str::from_utf8(table)
+        .ok()?
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .find_map(|line| {
+            let (setting, default) = line.split_once('\t')?;
+            setting
+                .eq_ignore_ascii_case(name)
+                .then(|| default.strip_prefix('='))
+                .flatten()
+        })
 }
 
 /// The `name value` commands Reset runs for each remembered `(name, before)`.
@@ -414,6 +431,19 @@ mod tests {
         );
         assert_eq!(use_recommended_text(1), "1 recommended setting turned on");
         assert_eq!(use_recommended_text(7), "7 recommended settings turned on");
+    }
+
+    #[test]
+    fn a_settings_registered_default_is_read_from_the_table() {
+        assert_eq!(
+            registered_default(console_name!("hud_show_scope")),
+            Some("0")
+        );
+        assert_eq!(registered_default("DS_HUD_SHOW_SCOPE"), Some("0"));
+        assert_eq!(registered_default(crate::lightmap_gamma::NAME), Some("1"));
+        assert_eq!(registered_default(crate::fast_load::NAME), Some("1"));
+        assert_eq!(registered_default(crate::texture_hires::HD_NAME), None);
+        assert_eq!(registered_default("r_drawviewmodel"), None);
     }
 
     /// The PC run's finding (#1824): three recommended fixes set to 1 in the
