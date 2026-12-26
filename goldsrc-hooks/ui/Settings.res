@@ -244,7 +244,7 @@
 		"tall"		"22"
 		"visible"		"1"
 		"enabled"		"1"
-		"labelText"		"Hide the weapon list (fast switch) (Recommended: ON)"
+		"labelText"		"Hide the weapon list (Recommended: ON)"
 		"textAlignment"		"west"
 		"helptext"		"ds_hud_hide_weapon_list: with hud_fastswitch 1, the weapon list doesn't show while a demo plays."
 	}
