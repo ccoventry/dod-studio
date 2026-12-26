@@ -39,8 +39,11 @@ const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// a second or two of starting.
 const LOOK_FOR_GAME_EVERY: Duration = Duration::from_millis(500);
 
-/// How many looks in a row a new game may keep its command line and folder
-/// to itself before the watch gives up on telling whose it is.
+/// How many looks in a row another game may keep its command line and folder
+/// to itself before the watch gives up on telling whose it is. Until the
+/// launch's own game is found there is no such limit but [`GAME_START_WAIT`]:
+/// HLAE starts the game paused, and Windows may not say who started it until
+/// it runs.
 const UNREAD_LOOKS: u32 = 10;
 
 /// How long a launch has to start its game before the watch gives up. HLAE
@@ -303,18 +306,22 @@ enum Look {
 }
 
 impl Watch {
-    /// A watch on a launch about to happen, or `None` when a game already
-    /// running (`before`) writes to the same log.
+    /// A watch on a launch about to happen, or why there is none: a game
+    /// already running (`before`) may write to the same log.
     fn new(
         log: PathBuf,
         before: Vec<GameProcess>,
         owner: &dyn Fn(u32) -> Owner,
-    ) -> std::io::Result<Option<Self>> {
-        if before.iter().any(|g| owner(g.pid) != Owner::OtherFolder) {
-            return Ok(None);
+    ) -> std::io::Result<Result<Self, GaveUp>> {
+        for game in &before {
+            match owner(game.pid) {
+                Owner::OtherFolder => {}
+                Owner::Unread => return Ok(Err(GaveUp::Unread)),
+                Owner::ThisStudio | Owner::SomeoneElse => return Ok(Err(GaveUp::OtherGame)),
+            }
         }
         let start = Place::end_of(&log)?;
-        Ok(Some(Self {
+        Ok(Ok(Self {
             len: start.at,
             log,
             start,
@@ -375,7 +382,9 @@ impl Watch {
         let looks = self.unread.map_or(0, |(_, looks)| looks) + 1;
         self.unread = unread.map(|game| (game, looks));
         match self.unread {
-            Some((_, looks)) if looks >= UNREAD_LOOKS => Err(Some(GaveUp::Unread)),
+            Some((_, looks)) if self.game.is_some() && looks >= UNREAD_LOOKS => {
+                Err(Some(GaveUp::Unread))
+            }
             Some(_) => Err(None),
             None => Ok(found),
         }
@@ -451,7 +460,11 @@ fn watch(mut watch: Watch, launch: u64, mark_path: &Path) {
     loop {
         let mut look = watch.look(&games_in(&sys), &|pid| owner_of(pid, &root));
         if watch.game.is_none() && look == Look::Same && since.elapsed() > GAME_START_WAIT {
-            look = Look::GaveUp(GaveUp::NoGame);
+            look = Look::GaveUp(if watch.unread.is_some() {
+                GaveUp::Unread
+            } else {
+                GaveUp::NoGame
+            });
         }
         let is_over = matches!(look, Look::Closed(_) | Look::GaveUp(_));
         let mut newest = newest();
@@ -480,15 +493,18 @@ fn write_down(look: Look, newest: &mut Newest, mark_path: &Path) {
             newest.watched = Some(mark.game.into());
             save_or_log(mark_path, &mark);
         }
-        Look::StartedOver(mark) => save_if_still_last(mark_path, &mark),
+        Look::StartedOver(mark) => {
+            save_if_still_last(mark_path, &mark);
+        }
         Look::Closed(mark) => {
             newest.watched = None;
-            save_if_still_last(mark_path, &mark);
-            let bytes = mark
-                .end
-                .as_ref()
-                .map(|end| end.at.saturating_sub(mark.start.at));
-            crate::log_markdown(&msg::console_log_noted(bytes));
+            if save_if_still_last(mark_path, &mark) {
+                let bytes = mark
+                    .end
+                    .as_ref()
+                    .map(|end| end.at.saturating_sub(mark.start.at));
+                crate::log_markdown(&msg::console_log_noted(bytes));
+            }
         }
         Look::GaveUp(why) => {
             // Its own mark only: another Studio may have saved one since.
@@ -503,19 +519,21 @@ fn write_down(look: Look, newest: &mut Newest, mark_path: &Path) {
     }
 }
 
-/// Saves `mark` unless a game started since has the file's one place.
-fn save_if_still_last(path: &Path, mark: &ConsoleMark) {
-    if load_mark(path).is_some_and(|saved| same_game(&saved.game.into(), &mark.game.into())) {
-        save_or_log(path, mark);
-    }
+/// Saves `mark` unless a game started since has the file's one place. Says
+/// whether it did.
+fn save_if_still_last(path: &Path, mark: &ConsoleMark) -> bool {
+    load_mark(path).is_some_and(|saved| same_game(&saved.game.into(), &mark.game.into()))
+        && save_or_log(path, mark)
 }
 
-fn save_or_log(path: &Path, mark: &ConsoleMark) {
-    if let Err(e) = save_mark(path, mark) {
+fn save_or_log(path: &Path, mark: &ConsoleMark) -> bool {
+    let saved = save_mark(path, mark);
+    if let Err(e) = &saved {
         // An older mark left in its place would be offered as this one.
         forget_mark(path);
         crate::log_markdown(&msg::console_log_not_offered(e));
     }
+    saved.is_ok()
 }
 
 fn forget_mark(path: &Path) {
@@ -551,10 +569,8 @@ pub fn note_launch(game_exe: &Path) {
         return;
     };
     match Watch::new(console_log_path(root), games(), &|pid| owner_of(pid, root)) {
-        Ok(Some(on)) => start_watch(on, launch),
-        Ok(None) => {
-            crate::log_markdown(&msg::console_log_not_offered(GaveUp::OtherGame.text()));
-        }
+        Ok(Ok(on)) => start_watch(on, launch),
+        Ok(Err(why)) => crate::log_markdown(&msg::console_log_not_offered(why.text())),
         Err(e) => crate::log_markdown(&msg::console_log_not_offered(e)),
     }
 }

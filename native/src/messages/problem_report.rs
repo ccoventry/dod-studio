@@ -11,6 +11,15 @@ pub fn megabytes(bytes: u64) -> String {
     format!("{:.1} MB", bytes as f64 / BYTES_PER_MB)
 }
 
+/// [`megabytes`], or whole KB for less than one.
+fn size_text(bytes: u64) -> String {
+    if bytes < 1024 * 1024 {
+        format!("{} KB", bytes.div_ceil(1024))
+    } else {
+        megabytes(bytes)
+    }
+}
+
 /// The first line of a log that went into a report cut to its end.
 pub fn log_cut_note(left_out_bytes: u64, kept_bytes: u64) -> String {
     format!(
@@ -40,10 +49,12 @@ pub const CONSOLE_LOG_NO_GAME: &str = "no game started";
 /// the log couldn't be read.
 pub fn console_log_noted(bytes: Option<u64>) -> String {
     match bytes {
-        Some(0) => "[report] The game closed and wrote nothing to its console log".to_string(),
+        Some(0) => {
+            "[report] The game closed and left nothing in its console log (it wrote nothing, or the log was cleared)".to_string()
+        },
         Some(bytes) => format!(
             "[report] The game closed; it wrote {} to its console log, which a problem report can include",
-            megabytes(bytes)
+            size_text(bytes)
         ),
         None => console_log_not_offered("the log couldn't be read when the game closed"),
     }

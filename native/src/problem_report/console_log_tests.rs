@@ -148,7 +148,7 @@ fn a_game_already_open_in_the_same_folder_means_no_watch() {
     let log = dir.path().join("qconsole.log");
     for owner in [Owner::ThisStudio, Owner::SomeoneElse, Owner::Unread] {
         let watch = Watch::new(log.clone(), vec![game(3)], &|_| owner).unwrap();
-        assert!(watch.is_none(), "{owner:?}");
+        assert!(watch.is_err(), "{owner:?}");
     }
     let mut watch = Watch::new(log, vec![game(3)], &|_| Owner::OtherFolder)
         .unwrap()
@@ -198,11 +198,17 @@ fn a_game_windows_says_nothing_about_yet_is_asked_about_again() {
     let look = watch.look(&[game(7)], &by_us);
     assert!(matches!(look, Look::Started(_)), "{look:?}");
 
-    // One that never says, and one gone before it did.
+    // Ours can be slow to start: as many looks as it takes.
     let mut watch = watch_on(&log);
-    let last = (0..UNREAD_LOOKS)
-        .map(|_| watch.look(&[game(7)], &unread))
-        .last();
+    for _ in 0..UNREAD_LOOKS * 3 {
+        assert_eq!(watch.look(&[game(7)], &unread), Look::Same);
+    }
+    let look = watch.look(&[game(7)], &by_us);
+    assert!(matches!(look, Look::Started(_)), "{look:?}");
+
+    // Another one beside it that never says, and one gone before it did.
+    let both = [game(7), game(9)];
+    let last = (0..UNREAD_LOOKS).map(|_| watch.look(&both, &unread)).last();
     assert_eq!(last, Some(Look::GaveUp(GaveUp::Unread)));
     let mut watch = watch_on(&log);
     watch.look(&[game(7)], &unread);
@@ -262,7 +268,7 @@ fn a_mark_saved_reads_back_and_a_later_games_mark_is_kept() {
     let mut later = mark.clone();
     later.game.pid = 8;
     save_mark(&path, &later).unwrap();
-    save_if_still_last(&path, &mark);
+    assert!(!save_if_still_last(&path, &mark));
     assert_eq!(load_mark(&path), Some(later));
 }
 
