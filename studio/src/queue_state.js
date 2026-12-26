@@ -56,6 +56,14 @@ export function createQueueState({
     renderList(demos, selectedIdx);
   }
 
+  // Redraws the Master Queue, and the details when they show one of `changed`
+  // (`shown`: detail_pane.js's shownDemos). A redraw takes the caret out of a
+  // note being typed, so not for other demos.
+  function redrawDemos(changed, shown) {
+    renderQueue();
+    if (shown.some((d) => changed.includes(d))) redrawSelected();
+  }
+
   // A project's demos replace the queue; the first one is selected.
   function load(newDemos) {
     demos = newDemos;
@@ -135,6 +143,6 @@ export function createQueueState({
 
   return {
     getDemos, getSelectedIdx, setSelectedIdx, selectedDemo,
-    select, redrawSelected, renderQueue, load, refreshAfterRelocation, remove, replace,
+    select, redrawSelected, renderQueue, redrawDemos, load, refreshAfterRelocation, remove, replace,
   };
 }

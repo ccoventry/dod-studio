@@ -343,6 +343,27 @@ describe('copyHolders', () => {
   });
 });
 
+describe('a demo and a copy with its start and another end (#1972)', () => {
+  const twin = (name, tail, extra = {}) => demoOf(name, [1, 2], { file_key: 'key-m4', file_tail: tail, ...extra });
+  const [whole, bad] = [twin('m4', 'e1'), twin('m4 bad', 'e2')];
+
+  it('both stay when the scan faults neither, whichever sorts first or was there before', () => {
+    expect(leaving([whole, bad])).toEqual([]);
+    expect(leaving([whole, bad], { added: new Set([whole, bad]) })).toEqual([]);
+    expect(leaving([whole, bad], { added: new Set([bad]) })).toEqual([]);
+    expect(leaving([whole, bad], { added: new Set([whole]) })).toEqual([]);
+  });
+
+  it('the damaged one leaves when the scan says which it is', () => {
+    expect(leaving([whole, twin('m4 bad', 'e2', { damage: cutEnd })])).toEqual(['m4 bad.dem']);
+  });
+
+  it('one whose end is not known, or that is the same file, leaves as any copy does', () => {
+    expect(leaving([whole, twin('m4 b', undefined)])).toHaveLength(1);
+    expect(leaving([whole, twin('m4 b', 'e1')])).toHaveLength(1);
+  });
+});
+
 describe('piecesOf', () => {
   it('lists the Split Maps pieces of the multi-map demos, later maps\' too', () => {
     const [o, p, p2, other] = [original(), piece(), piece2(), demoOf('other', [9])];

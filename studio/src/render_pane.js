@@ -31,6 +31,7 @@ import {
 import { showToast } from './toast.js';
 import { listenFfmpegMissing } from './ffmpeg_missing_toast.js';
 import { streakUid, resolveTake, setVerifiedStatus } from './take_index.js';
+import { allHighlights } from './set_aside.js';
 import { clipNamesForTakes, maxNameLength } from './clip_name.js';
 import { getClipNameTemplate, clipNameTemplateErrors } from './clip_name_ui.js';
 import { setFieldError, clearFieldError } from './field_error.js';
@@ -827,7 +828,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     // the set-by-hand mark goes (#105).
     let markCleared = false;
     demos.forEach(demo => {
-      (demo.streaks || []).forEach(streak => {
+      allHighlights(demo).forEach(streak => {
         if (!uids.has(streakUid(demo.path, streak))) return;
         // Idempotent: separate_hud produces two render jobs (all + hudcolor)
         // sharing one take_key, so this fires twice per take — the second

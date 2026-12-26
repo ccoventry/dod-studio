@@ -85,9 +85,12 @@ const CEILINGS: &[(&str, usize)] = &[
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
     // progress event lives in `scan_events.rs` (#1737). Lowered to 1161 by
-    // #2172, its size (1127) plus 3%. Raised to its size by #621's tags: the
+    // #2172, its size (1127) plus 3%. Raised to 1201 by #1972, its size (1166)
+    // plus 3%: `SortedFiles`, what a scan made of its files, beside #2059's
+    // `lost_directory`; which file is a copy is told in scan_copies.rs, and
+    // whether a queued one is unchanged in scan_known.rs. #621's tags add the
     // `shots` field's fill and its empty start, beside `flag_tags`.
-    ("studio/src-tauri/src/scan_manager.rs", 1163),
+    ("studio/src-tauri/src/scan_manager.rs", 1201),
     ("studio/src-tauri/src/audit_manager.rs", 850),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
@@ -111,7 +114,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised to 1100 by #2265: the notes on the held pause and the lead-in
     // wait say the events pipe can also be missing because another program
     // took its name.
-    ("goldsrc-hooks/src/batch.rs", 1100),
+    // Raised from 1100 to 1105 by #1955: `refused_line`, the refused
+    // command's log line with a password's value hidden, so a test pins it
+    // (5 lines, on top of #2265's note, which reached 1100).
+    ("goldsrc-hooks/src/batch.rs", 1105),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
