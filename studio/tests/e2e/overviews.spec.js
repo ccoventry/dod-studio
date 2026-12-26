@@ -61,7 +61,7 @@ async function loadHarness(page, { edits = null, scene = SCENE } = {}) {
       }),
       overview_export_hd: (bytes) => {
         window.__hdBytes = bytes.length;
-        return 'C:/games/Half-Life/dod_addon/overviews/dod_test_hd.tga';
+        return { written: ['C:/games/Half-Life/dod_addon/overviews/dod_test_hd.tga'], backed_up: [], removed: [] };
       },
     };
   }, { installs: INSTALLS, maps: MAPS, scene, edits });
@@ -786,6 +786,30 @@ test('a Start over the backend refuses says so and keeps the edits (#1836)', asy
   await expect(page.locator('.toast-error')).toContainText('Could not reset the overview edits');
   // Still marked edited: nothing was thrown away on the page.
   await expect(page.locator('.ov-map-row', { hasText: 'dod_test' })).toContainText('edited');
+});
+
+test('the line after Save counts the backups of both steps, in either folder, and the tooltip lists them (#783)', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.overview_export = (args) => ({
+      written: [`C:/games/Half-Life/dod/overviews/${args.request.map}.tga`],
+      // An older copy of ours removed from dod_addon, backed up there.
+      backed_up: ['C:/games/Half-Life/dod_addon/overviews/dodstudio_backup/dod_test.txt'],
+      removed: ['C:/games/Half-Life/dod_addon/overviews/dod_test.txt'],
+    });
+    window.__mockInvokeHandlers.overview_export_hd = () => ({
+      written: ['C:/games/Half-Life/dod_addon/overviews/dod_test_hd.tga'],
+      backed_up: ['C:/games/Half-Life/dod_addon/overviews/dodstudio_backup/dod_test_hd.tga'],
+      removed: [],
+    });
+  });
+  await page.locator('.ov-map-row', { hasText: 'dod_test' }).click();
+  await page.click('#ov-save-btn');
+  const status = page.locator('#ov-save-status');
+  await expect(status).toContainText("Kept 2 files that weren't DoD Studio's last save in dodstudio_backup first (hover for where).");
+  await expect(status).not.toContainText('Your own overview');
+  await expect(status).toHaveAttribute('title', /Saved:\n[^]*dod_addon\/overviews\/dod_test_hd\.tga/);
+  await expect(status).toHaveAttribute('title', /Kept first:\nC:\/games\/Half-Life\/dod_addon\/overviews\/dodstudio_backup\/dod_test\.txt\nC:\/games\/Half-Life\/dod_addon\/overviews\/dodstudio_backup\/dod_test_hd\.tga$/);
 });
 
 test('Save says which of its two steps it is on, with the sliding block (#958)', async ({ page }) => {

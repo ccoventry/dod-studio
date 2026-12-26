@@ -173,11 +173,12 @@ pub fn maps(install: &Path) -> Vec<MapEntry> {
     out
 }
 
-/// What [`save`] did.
+/// What [`save`] and [`save_hd`] did.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Saved {
     pub written: Vec<String>,
-    /// The user's own files moved aside first.
+    /// Copies made in `dodstudio_backup` first: every file replaced or
+    /// removed that wasn't this app's last write.
     pub backed_up: Vec<String>,
     /// An older overview of ours for the map in the other folder, removed:
     /// left in `dod_addon` it would win over a new one in `dod` whenever
@@ -239,14 +240,57 @@ impl Record {
         self.files.remove(&key);
     }
 
-    fn save(&self) -> Result<(), String> {
+    fn save(&self) -> Result<(), BackupError> {
         let path = Self::path(&self.install);
         if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)
-                .map_err(|e| crate::messages::path_failed(folder.display(), e))?;
+            std::fs::create_dir_all(folder).map_err(|source| BackupError::CreateFolder {
+                path: folder.to_path_buf(),
+                source,
+            })?;
         }
-        let text = serde_json::to_string_pretty(&self.files).map_err(|e| e.to_string())?;
-        std::fs::write(&path, text).map_err(|e| crate::messages::path_failed(path.display(), e))
+        let record = |source| BackupError::Record {
+            path: path.clone(),
+            source,
+        };
+        let text = serde_json::to_string_pretty(&self.files)
+            .map_err(|e| record(std::io::Error::other(e)))?;
+        std::fs::write(&path, text).map_err(record)
+    }
+}
+
+/// Why a backup, or the record of what this app wrote, couldn't be made.
+/// A backup's failure stops the save before the file it guards is touched.
+#[derive(Debug)]
+enum BackupError {
+    CreateFolder {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    Copy {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    Record {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+}
+
+impl std::fmt::Display for BackupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::CreateFolder { path, source }
+        | Self::Copy { path, source }
+        | Self::Record { path, source }) = self;
+        f.write_str(&crate::messages::path_failed(path.display(), source))
+    }
+}
+
+impl std::error::Error for BackupError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        let (Self::CreateFolder { source, .. }
+        | Self::Copy { source, .. }
+        | Self::Record { source, .. }) = self;
+        Some(source)
     }
 }
 
@@ -299,12 +343,62 @@ fn already_kept(backups: &Path, file: &Path) -> bool {
     })
 }
 
+/// The number `name` (a file in a backup folder) has as a backup of the
+/// file named `file`: 1 for the same name, `n` for `stem (n).ext`, either
+/// cased any way, as Windows matches names.
+fn backup_number(file: &str, name: &str) -> Option<u32> {
+    let (file, name) = (file.to_lowercase(), name.to_lowercase());
+    if name == file {
+        return Some(1);
+    }
+    let (stem, ext) = file.rsplit_once('.').unwrap_or((&file, ""));
+    name.strip_prefix(&format!("{stem} ("))
+        .and_then(|rest| rest.strip_suffix(&format!(").{ext}")))
+        .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|n| n.parse().ok())
+}
+
+/// The highest number any of `family`'s names has taken in `backups`
+/// (0 for none).
+fn highest_taken(backups: &Path, family: &[String]) -> u32 {
+    let Ok(entries) = std::fs::read_dir(backups) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            family
+                .iter()
+                .filter_map(|file| backup_number(file, &name))
+                .max()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// The file names that share backup numbers for `map`'s overview: its
+/// `.txt` and both image formats, so a backup of one of them made at
+/// another save never takes a number that reads as a pair with another's.
+fn overview_family(map: &str) -> Vec<String> {
+    ["txt", "bmp", "tga"]
+        .iter()
+        .map(|ext| format!("{map}.{ext}"))
+        .collect()
+}
+
 /// Copies `files`, all in `folder`, into `folder/dodstudio_backup` as one
-/// set: every file gets the same number, the lowest none of their names has
-/// taken yet ([`backup_name`]), so a `.txt` and the image it names stay
-/// together. A backup is never replaced, and a file already kept there byte
-/// for byte is not copied again. Returns the backups made.
-fn back_up(folder: &Path, files: &[PathBuf]) -> Result<Vec<String>, String> {
+/// set: every file gets the same number, one above the highest any name in
+/// `family` has taken there ([`backup_name`]), so a `.txt` and the image it
+/// names stay together and a later backup never pairs with an older one.
+/// A backup is never replaced, and a file already kept there byte for byte
+/// is not copied again. Each copy keeps its file's date and is on disk
+/// before this returns. Returns the backups made.
+fn back_up(
+    folder: &Path,
+    files: &[PathBuf],
+    family: &[String],
+) -> Result<Vec<String>, BackupError> {
     let backups = folder.join(BACKUP_DIR);
     let files: Vec<&PathBuf> = files
         .iter()
@@ -313,9 +407,11 @@ fn back_up(folder: &Path, files: &[PathBuf]) -> Result<Vec<String>, String> {
     if files.is_empty() {
         return Ok(Vec::new());
     }
-    std::fs::create_dir_all(&backups)
-        .map_err(|e| crate::messages::path_failed(backups.display(), e))?;
-    let n = (1..)
+    std::fs::create_dir_all(&backups).map_err(|source| BackupError::CreateFolder {
+        path: backups.clone(),
+        source,
+    })?;
+    let n = (highest_taken(&backups, family).saturating_add(1)..)
         .find(|&n| {
             files
                 .iter()
@@ -325,15 +421,30 @@ fn back_up(folder: &Path, files: &[PathBuf]) -> Result<Vec<String>, String> {
     let mut made = Vec::new();
     for file in files {
         let to = backups.join(backup_name(file, n));
-        let mut from = std::fs::File::open(file)
-            .map_err(|e| crate::messages::path_failed(file.display(), e))?;
+        let mut from = std::fs::File::open(file).map_err(|source| BackupError::Copy {
+            path: file.to_path_buf(),
+            source,
+        })?;
+        let copy = |source| BackupError::Copy {
+            path: to.clone(),
+            source,
+        };
         let mut out = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&to)
-            .map_err(|e| crate::messages::path_failed(to.display(), e))?;
-        std::io::copy(&mut from, &mut out)
-            .map_err(|e| crate::messages::path_failed(to.display(), e))?;
+            .map_err(copy)?;
+        std::io::copy(&mut from, &mut out).map_err(copy)?;
+        let modified = from
+            .metadata()
+            .and_then(|m| m.modified())
+            .map_err(|source| BackupError::Copy {
+                path: file.to_path_buf(),
+                source,
+            })?;
+        out.set_modified(modified).map_err(copy)?;
+        // On disk before the original is overwritten or removed.
+        out.sync_all().map_err(copy)?;
         made.push(to.to_string_lossy().into_owned());
     }
     Ok(made)
@@ -377,7 +488,31 @@ pub fn save(
     if theirs(&txt) && theirs(&other_image) {
         keep.push(other_image);
     }
-    saved.backed_up = back_up(&folder, &keep)?;
+    let other = match target {
+        Target::Addon => mod_dir(install).join("overviews"),
+        Target::Game => addon_dir(install).join("overviews"),
+    };
+    let stale: Vec<PathBuf> = if is_ours(&other.join(format!("{map}.txt"))) {
+        ["txt", "bmp", "tga"]
+            .iter()
+            .map(|ext| other.join(format!("{map}.{ext}")))
+            .filter(|file| file.is_file())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let other_keep: Vec<PathBuf> = stale
+        .iter()
+        .filter(|file| !record.wrote_last(file))
+        .cloned()
+        .collect();
+    // Every backup, in both folders, before anything is written or
+    // removed: a failed one leaves both folders as they were.
+    let family = overview_family(&map);
+    saved.backed_up = back_up(&folder, &keep, &family).map_err(|e| e.to_string())?;
+    saved
+        .backed_up
+        .extend(back_up(&other, &other_keep, &family).map_err(|e| e.to_string())?);
 
     std::fs::write(&image_path, image)
         .map_err(|e| crate::messages::path_failed(image_path.display(), e))?;
@@ -390,30 +525,13 @@ pub fn save(
     record.wrote(&txt, text.as_bytes());
     saved.written.push(txt.to_string_lossy().into_owned());
 
-    let other = match target {
-        Target::Addon => mod_dir(install).join("overviews"),
-        Target::Game => addon_dir(install).join("overviews"),
-    };
-    if is_ours(&other.join(format!("{map}.txt"))) {
-        let stale: Vec<PathBuf> = ["txt", "bmp", "tga"]
-            .iter()
-            .map(|ext| other.join(format!("{map}.{ext}")))
-            .filter(|file| file.is_file())
-            .collect();
-        let keep: Vec<PathBuf> = stale
-            .iter()
-            .filter(|file| !record.wrote_last(file))
-            .cloned()
-            .collect();
-        saved.backed_up.extend(back_up(&other, &keep)?);
-        for file in stale {
-            if std::fs::remove_file(&file).is_ok() {
-                record.removed(&file);
-                saved.removed.push(file.to_string_lossy().into_owned());
-            }
+    for file in stale {
+        if std::fs::remove_file(&file).is_ok() {
+            record.removed(&file);
+            saved.removed.push(file.to_string_lossy().into_owned());
         }
     }
-    record.save()?;
+    record.save().map_err(|e| e.to_string())?;
     Ok(saved)
 }
 
@@ -513,26 +631,28 @@ pub fn save_hd(
     let mut record = Record::load(install);
     let mut saved = Saved::default();
     let path = folder.join(format!("{map}_hd.tga"));
+    let game = mod_dir(install).join("overviews");
+    let old = game.join(format!("{map}_hd.tga"));
+    // Both backups before anything is written or removed, as in [`save`].
+    // The high-quality copy's numbers are its own.
+    let family = [format!("{map}_hd.tga")];
     if path.is_file() && !record.wrote_last(&path) {
-        saved.backed_up = back_up(&folder, std::slice::from_ref(&path))?;
+        saved.backed_up =
+            back_up(&folder, std::slice::from_ref(&path), &family).map_err(|e| e.to_string())?;
+    }
+    if old.is_file() && !record.wrote_last(&old) {
+        saved.backed_up.extend(
+            back_up(&game, std::slice::from_ref(&old), &family).map_err(|e| e.to_string())?,
+        );
     }
     std::fs::write(&path, &bytes).map_err(|e| crate::messages::path_failed(path.display(), e))?;
     record.wrote(&path, &bytes);
     saved.written.push(path.to_string_lossy().into_owned());
-    let game = mod_dir(install).join("overviews");
-    let old = game.join(format!("{map}_hd.tga"));
-    if old.is_file() {
-        if !record.wrote_last(&old) {
-            saved
-                .backed_up
-                .extend(back_up(&game, std::slice::from_ref(&old))?);
-        }
-        if std::fs::remove_file(&old).is_ok() {
-            record.removed(&old);
-            saved.removed.push(old.to_string_lossy().into_owned());
-        }
+    if old.is_file() && std::fs::remove_file(&old).is_ok() {
+        record.removed(&old);
+        saved.removed.push(old.to_string_lossy().into_owned());
     }
-    record.save()?;
+    record.save().map_err(|e| e.to_string())?;
     Ok(saved)
 }
 
@@ -888,6 +1008,151 @@ mod tests {
             backup_name(Path::new("o/dod_v_hd.tga"), 2),
             "dod_v_hd (2).tga"
         );
+    }
+
+    #[test]
+    fn a_backup_that_fails_in_the_other_folder_leaves_the_game_folder_untouched() {
+        let dir = Scratch::new("overview_other_backup_fails");
+        let install = dir.path();
+        let addon = install.join("dod_addon").join("overviews");
+        std::fs::create_dir_all(&addon).unwrap();
+        // An older version's copy, marked ours but not in the record, whose
+        // backup can't be made: a file stands where the folder would go.
+        std::fs::write(addon.join("dod_z.txt"), format!("// {OURS}\n")).unwrap();
+        std::fs::write(addon.join(BACKUP_DIR), "in the way").unwrap();
+
+        let result = save(
+            install,
+            Target::Game,
+            "dod_z",
+            Format::Tga,
+            b"ours",
+            &transform(),
+        );
+        assert!(result.is_err());
+        let game = install.join("dod").join("overviews");
+        assert!(!game.join("dod_z.tga").exists());
+        assert!(!game.join("dod_z.txt").exists());
+        assert!(addon.join("dod_z.txt").exists());
+        assert!(!Record::path(install).exists());
+    }
+
+    #[test]
+    fn a_backup_that_fails_for_the_old_high_quality_copy_leaves_dod_addon_untouched() {
+        let dir = Scratch::new("overview_hd_backup_fails");
+        let install = dir.path();
+        let game = install.join("dod").join("overviews");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("dod_v_hd.tga"), "someone's").unwrap();
+        std::fs::write(game.join(BACKUP_DIR), "in the way").unwrap();
+
+        let rgba = vec![0u8; 4 * 1024 * 768];
+        assert!(save_hd(install, "dod_v", 1024, 768, &rgba).is_err());
+        let addon = install.join("dod_addon").join("overviews");
+        assert!(!addon.join("dod_v_hd.tga").exists());
+        assert!(game.join("dod_v_hd.tga").exists());
+        assert!(!Record::path(install).exists());
+    }
+
+    #[test]
+    fn a_backup_keeps_the_players_file_date() {
+        let dir = Scratch::new("overview_backup_date");
+        let install = dir.path();
+        let overviews = install.join("dod").join("overviews");
+        std::fs::create_dir_all(&overviews).unwrap();
+        let theirs = overviews.join("dod_x.txt");
+        std::fs::write(&theirs, "the user's own").unwrap();
+        let then =
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_546_300_800);
+        std::fs::File::options()
+            .write(true)
+            .open(&theirs)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+
+        save_tga(install, "dod_x", b"ours");
+        let kept = std::fs::metadata(overviews.join(BACKUP_DIR).join("dod_x.txt")).unwrap();
+        assert_eq!(kept.modified().unwrap(), then);
+    }
+
+    #[test]
+    fn the_record_key_is_the_same_however_windows_cases_it() {
+        let dir = Scratch::new("overview_record_key");
+        let record = Record::load(dir.path());
+        assert_eq!(
+            record.key(&dir.path().join("DOD\\Overviews\\Dod_X.TXT")),
+            "dod/overviews/dod_x.txt"
+        );
+        assert_eq!(
+            record.key(&dir.path().join("dod").join("overviews").join("dod_x.txt")),
+            "dod/overviews/dod_x.txt"
+        );
+    }
+
+    #[test]
+    fn a_set_takes_a_number_none_of_its_names_has() {
+        let dir = Scratch::new("overview_set_number");
+        let install = dir.path();
+        let overviews = install.join("dod").join("overviews");
+        let backups = overviews.join(BACKUP_DIR);
+        std::fs::create_dir_all(&backups).unwrap();
+        std::fs::write(backups.join("dod_x.txt"), "an older backup").unwrap();
+        std::fs::write(overviews.join("dod_x.txt"), "their own").unwrap();
+        std::fs::write(overviews.join("dod_x.tga"), "their image").unwrap();
+
+        let saved = save_tga(install, "dod_x", b"ours");
+        assert_eq!(saved.backed_up.len(), 2);
+        assert_eq!(
+            std::fs::read(backups.join("dod_x (2).txt")).unwrap(),
+            b"their own"
+        );
+        assert_eq!(
+            std::fs::read(backups.join("dod_x (2).tga")).unwrap(),
+            b"their image"
+        );
+        assert!(!backups.join("dod_x.tga").exists());
+    }
+
+    #[test]
+    fn a_later_backup_of_one_file_never_pairs_with_an_older_one() {
+        let dir = Scratch::new("overview_later_single");
+        let install = dir.path();
+        let overviews = install.join("dod").join("overviews");
+        std::fs::create_dir_all(&overviews).unwrap();
+        // The first save keeps their .txt; they had no image.
+        std::fs::write(overviews.join("dod_x.txt"), "their own").unwrap();
+        save_tga(install, "dod_x", b"ours");
+        // Later they put an image of their own beside our .txt.
+        std::fs::write(overviews.join("dod_x.tga"), "their image").unwrap();
+
+        let saved = save_tga(install, "dod_x", b"ours");
+        let backups = overviews.join(BACKUP_DIR);
+        assert_eq!(saved.backed_up.len(), 1);
+        assert_eq!(
+            std::fs::read(backups.join("dod_x (2).tga")).unwrap(),
+            b"their image"
+        );
+        assert!(!backups.join("dod_x.tga").exists());
+    }
+
+    #[test]
+    fn a_damaged_record_only_means_more_backups() {
+        let dir = Scratch::new("overview_damaged_record");
+        let install = dir.path();
+        let overviews = install.join("dod").join("overviews");
+        save_tga(install, "dod_x", b"ours");
+        std::fs::write(Record::path(install), "{ not json").unwrap();
+
+        let saved = save_tga(install, "dod_x", b"ours");
+        assert_eq!(saved.backed_up.len(), 2);
+        let backups = overviews.join(BACKUP_DIR);
+        assert_eq!(std::fs::read(backups.join("dod_x.tga")).unwrap(), b"ours");
+        assert!(backups.join("dod_x.txt").is_file());
+        let text = std::fs::read_to_string(Record::path(install)).unwrap();
+        let files: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(&text).unwrap();
+        assert!(files.contains_key("dod/overviews/dod_x.tga"));
     }
 
     #[test]

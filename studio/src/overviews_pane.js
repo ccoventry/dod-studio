@@ -1047,20 +1047,24 @@ export function initOverviewsPane() {
         edits,
       });
       const written = [...result.written];
+      // Both steps' backups: any file either replaced or removed that wasn't
+      // DoD Studio's last save, in whichever folder it was (files.rs).
+      const kept = [...result.backed_up];
       if (edits.hd !== false) {
         saveStatus.textContent = STRINGS.OVERVIEWS.SAVING_HD;
         await nextPaint();
         const hd = renderHd(scene, edits);
-        const path = await overviewExportHd(
+        const hdSaved = await overviewExportHd(
           { install, map: scene.map, width: hd.width, height: hd.height },
           new Uint8Array(hd.rgba.buffer),
         );
-        written.push(path);
+        written.push(...hdSaved.written);
+        kept.push(...hdSaved.backed_up);
       }
       const lines = [STRINGS.OVERVIEWS.saved(edits.hd !== false, getGameFolder())];
-      if (result.backed_up.length) lines.push(STRINGS.OVERVIEWS.backedUp(getGameFolder()));
+      if (kept.length) lines.push(STRINGS.OVERVIEWS.backedUp(kept.length));
       saveStatus.textContent = lines.join(' ');
-      saveStatus.title = STRINGS.OVERVIEWS.savedPaths([...written, ...result.backed_up]);
+      saveStatus.title = STRINGS.OVERVIEWS.savedPaths(written, kept);
       showToast(STRINGS.OVERVIEWS.savedToast(scene.map), 'success');
       const entry = maps.find((m) => m.name === scene.map);
       if (entry) {
