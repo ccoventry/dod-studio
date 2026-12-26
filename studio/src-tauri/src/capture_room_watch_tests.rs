@@ -1103,11 +1103,11 @@ fn a_take_finishing_between_two_refusals_is_asked_about_again() {
 
 /// #1697: clean-up reads the drive after the look did. A shortfall means the
 /// clip's own room is gone by then, so the clip never goes on the look's
-/// older figure.
+/// older figure, nor on a second one.
 #[test]
 fn a_shortfall_never_lets_a_clip_go_on_an_older_look() {
     let fake = Fake::new(|_, n| {
-        scene(if n == 0 {
+        scene(if n < 2 {
             waiting_for_extra(20 * GB)
         } else {
             short_by_4_gb()
