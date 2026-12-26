@@ -779,12 +779,17 @@ fn check_obs(
 /// `lead_ms` larger. So the file holds at most this much ahead of the clip,
 /// and everything after it is the clip.
 ///
-/// - **A shorter lead than the plan's:** the file is held to it, but never
-///   to less than the clip's own span: the 0.5 s slack
-///   ([`OBS_SHORT_SLACK_SECS`]) is for the lead-in's spread, which a
-///   measured lead takes away, so it never reaches into the clip. A file
-///   that holds the clip from its first frame to its last passes; one that
-///   is short of the clip itself is refused, however small `lead_ms` is.
+/// Whenever a record exists and a lead is planned, the lead is held to no
+/// less than the 0.5 s slack ([`OBS_SHORT_SLACK_SECS`]), so the file must
+/// hold at least the clip's own span: the slack is for the lead-in's
+/// spread, which a record takes away, so it never reaches into the clip. A
+/// file that holds the clip from its first frame to its last passes; one
+/// that is short of the clip itself is refused, however small `lead_ms` or
+/// the plan's lead is (a plan's lead under the slack, as on a clip near its
+/// demo's start, is lifted to it).
+///
+/// - **A shorter lead than the plan's:** the file is held to it, with that
+///   floor.
 /// - **A longer lead, with OBS's word prompt** (`lead_prompt`: the game
 ///   waited on a late go-ahead while OBS recorded): the file holds about
 ///   `lead_ms` ahead of the clip, so it is held to that, with the slack as
@@ -793,8 +798,8 @@ fn check_obs(
 /// - **A longer lead without that** (OBS's word came late, as on a retried
 ///   start, so `lead_ms` counts from the ask and can overstate the lead by
 ///   most of a second; or a record from before `lead_prompt` was kept): the
-///   plan's lead stands, as before. The clip's end may then be short by up
-///   to the extra lead, unseen.
+///   plan's lead stands, as before, with that floor. The clip's end may
+///   then be short by up to the extra lead, unseen.
 /// - **No record** (an ordinary start), or no lead planned: the plan's lead.
 ///   A start after the first frame is [`ObsStart::Late`] and refused before
 ///   this.
@@ -802,15 +807,17 @@ fn obs_lead_secs(planned_lead_secs: f64, lead_ms: Option<u64>, lead_prompt: bool
     let Some(ms) = lead_ms else {
         return planned_lead_secs;
     };
+    if planned_lead_secs <= 0.0 {
+        return planned_lead_secs;
+    }
     let read_late_secs = crate::obs::client::RECORD_START_PROMPT.as_secs_f64();
-    let most_secs = (ms + 1) as f64 / 1000.0 + read_late_secs;
-    if most_secs < planned_lead_secs {
-        planned_lead_secs.min(most_secs.max(OBS_SHORT_SLACK_SECS))
-    } else if lead_prompt && planned_lead_secs > 0.0 {
+    let most_secs = ms.saturating_add(1) as f64 / 1000.0 + read_late_secs;
+    let lead = if most_secs < planned_lead_secs || lead_prompt {
         most_secs
     } else {
         planned_lead_secs
-    }
+    };
+    lead.max(OBS_SHORT_SLACK_SECS)
 }
 
 fn check_agr(agr: &AgrFiles, choices: &Choices, notes: &mut Vec<Note>) -> Result<(), Refusal> {

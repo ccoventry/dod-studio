@@ -604,21 +604,31 @@ fn a_shortened_lead_never_holds_the_file_to_less_than_the_clip() {
 }
 
 #[test]
-fn a_clamped_plan_lead_under_the_slack_is_not_shortened_by_a_record() {
-    // A clip near its demo's start, planned with 0.3 s: a record of none
-    // leaves it at 0.3 s, so the file runs at least 10.3 s less the slack.
-    let led = |video_secs| {
-        let mut evidence = obs_led_in(Some(0.3), video_secs);
+fn a_plan_lead_under_the_slack_with_a_record_still_holds_the_whole_clip() {
+    // A clip near its demo's start, planned with a lead under the 0.5 s
+    // slack: with a record of the start, the file must still hold the clip's
+    // whole 10 s span, whatever the record says.
+    let led = |plan_lead, lead_ms, prompt, video_secs| {
+        let mut evidence = obs_led_in(Some(plan_lead), video_secs);
         if let TakeFiles::Obs(files) = &mut evidence.files {
-            files.lead_ms = Some(0);
+            files.lead_ms = Some(lead_ms);
+            files.lead_prompt = prompt;
         }
         evidence
     };
-    assert_eq!(notes(&led(9.8)), vec![]);
-    assert!(matches!(
-        refusal(&led(9.799)),
-        Some(Refusal::ObsVideoShort { lead_secs: 0.3, .. })
-    ));
+    let short =
+        |evidence: &TakeEvidence| matches!(refusal(evidence), Some(Refusal::ObsVideoShort { .. }));
+    // A record of none on a 0.3 s plan: not 9.8 s, the plan less the slack.
+    assert!(short(&led(0.3, 0, false, 9.999)));
+    assert_eq!(notes(&led(0.3, 0, false, 10.0)), vec![]);
+    // A 0.1 s plan with a prompt record of none: no less than the span.
+    assert!(short(&led(0.1, 0, true, 9.999)));
+    // A longer record that wasn't prompt keeps the plan's lead, lifted to the
+    // slack.
+    assert!(short(&led(0.3, 1600, false, 9.999)));
+    assert_eq!(notes(&led(0.3, 1600, false, 10.0)), vec![]);
+    // That plan's ordinary take: a prompt record about its own lead.
+    assert_eq!(notes(&led(0.3, 300, true, 10.3)), vec![]);
 }
 
 #[test]
