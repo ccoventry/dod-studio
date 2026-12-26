@@ -5,6 +5,9 @@
 //! list doesn't know fails the check until it is added to [`HOOK_TABLES`].
 //! Reads both as text so it runs in the fast `Source checks` CI job.
 
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
+
 mod source_tree;
 
 use std::collections::BTreeMap;
