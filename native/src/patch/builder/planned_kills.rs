@@ -131,9 +131,11 @@ mod tests {
     }
 
     /// The golden batch in `mode`, one of alpha's merged highlights with a
-    /// headshot on its last kill.
-    fn golden_blocks(mode: CaptureMode) -> Vec<CaptureBlock> {
-        let root = Scratch::new(format!("planned_kills_{}", mode.to_str_id()));
+    /// headshot on its last kill, built in a scratch folder named for `test`
+    /// as well as the mode: two tests build the same mode, and a shared
+    /// folder is emptied under the one still building in it.
+    fn golden_blocks(test: &str, mode: CaptureMode) -> Vec<CaptureBlock> {
+        let root = Scratch::new(format!("planned_kills_{test}_{}", mode.to_str_id()));
         let mut highlights = payload();
         highlights[5].headshots = vec![Headshot::No, Headshot::Yes];
         let (jobs, _) = build_golden_batch(&highlights, &config(&root, mode));
@@ -146,7 +148,7 @@ mod tests {
 
     #[test]
     fn a_merged_blocks_plan_holds_every_highlights_kills() {
-        let blocks = golden_blocks(CaptureMode::DirectToVideo);
+        let blocks = golden_blocks("merged", CaptureMode::DirectToVideo);
         let merged = blocks
             .iter()
             .find(|b| b.source_streak_indices == [3, 5])
@@ -162,7 +164,7 @@ mod tests {
             (CaptureMode::Obs, false),
             (CaptureMode::DirectToVideo, true),
         ] {
-            let mut blocks = golden_blocks(mode);
+            let mut blocks = golden_blocks("obs_only", mode);
             assert!(blocks.iter().all(|b| !kills_of(b).is_empty()));
             let dropped = blocks.iter_mut().map(drop_unplaceable);
             assert!(dropped.into_iter().all(|dropped| dropped != placed));

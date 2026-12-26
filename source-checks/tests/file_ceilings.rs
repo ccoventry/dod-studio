@@ -87,7 +87,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
     // progress event lives in `scan_events.rs` (#1737). Lowered to 1161 by
     // #2172, its size (1127) plus 3%. Raised to its size by #621's tags: the
-    // game's maps, passed to each demo's facts (`ScanOptions`).
+    // `shots` and `through` fields' fill and their empty starts, beside
+    // `flag_tags`, and the game's maps, passed to each demo's facts
+    // (`ScanOptions`).
     ("studio/src-tauri/src/scan_manager.rs", 1186),
     ("studio/src-tauri/src/audit_manager.rs", 850),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
