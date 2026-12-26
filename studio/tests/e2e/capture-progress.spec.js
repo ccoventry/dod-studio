@@ -124,7 +124,15 @@ test('Last Batch shows a pre-game end through the real wiring and never says it 
 // #1704: a batch stopped for lack of room mostly ends while the player is
 // away from the PC, so it raises a Windows notification with the toast's text,
 // under the Errors switch. A Cancel raises none.
-test('a batch stopped for lack of room raises a desktop notification, a Cancel none', async ({ page }) => {
+const ROOM_WHY = 'The batch stopped before clip 13: clip 13 needs 1.0 GB more on G:';
+const BATCH_RUNNING = { running: true, stage: 'capturing', index: 0, total: 31, status: 'Capturing clip 1 of 31' };
+const ROOM_STOP = {
+  running: false, status: 'Stopped for room', stopped_for: 'room', stopped_clip: 13, stopped_why: 'clip 13 needs 1.0 GB more on G:',
+};
+
+/** Loads the harness with a stand-in for Windows notifications; the function
+ *  it returns reads the ones raised so far. */
+async function loadWithNotifications(page) {
   await page.addInitScript(() => {
     window.__notifications = [];
     window.Notification = class {
@@ -134,25 +142,27 @@ test('a batch stopped for lack of room raises a desktop notification, a Cancel n
   });
   await loadHarness(page);
   await page.evaluate(async () => (await import('/src/os_notifications.js')).initOsNotifications());
-  const raised = () => page.evaluate(() => window.__notifications);
-  const running = { running: true, stage: 'capturing', index: 0, total: 31, status: 'Capturing clip 1 of 31' };
+  return () => page.evaluate(() => window.__notifications);
+}
 
-  await emit(page, running);
+test('a batch stopped for lack of room raises one desktop notification, a Cancel none', async ({ page }) => {
+  const raised = await loadWithNotifications(page);
+  await emit(page, BATCH_RUNNING);
   await emit(page, { running: false, cancelled: true, status: 'Cancelled' });
+  await expect(page.locator('#batch-status')).toHaveText('Cancelled');
   expect(await raised()).toEqual([]);
 
-  const stop = {
-    running: false, status: 'Stopped for room', stopped_for: 'room', stopped_clip: 13, stopped_why: 'clip 13 needs 1.0 GB more on G:',
-  };
-  await emit(page, running);
-  await emit(page, stop);
-  const [notice] = await raised();
-  expect(notice.title).toBe('Captures stopped early');
-  expect(notice.body).toContain('The batch stopped before clip 13: clip 13 needs 1.0 GB more on G:');
-  await expect(page.locator('.toast').last()).toContainText(notice.body);
+  await emit(page, BATCH_RUNNING);
+  await emit(page, ROOM_STOP);
+  await expect(page.locator('.toast').last()).toContainText(ROOM_WHY);
+  expect(await raised()).toEqual([{ title: 'Captures stopped early', body: expect.stringContaining(ROOM_WHY) }]);
+});
 
+test('with the Errors switch off, a batch stopped for lack of room raises no desktop notification', async ({ page }) => {
+  const raised = await loadWithNotifications(page);
   await page.evaluate(async () => (await import('/src/os_notifications.js')).updateNotificationSettings({ notify_error: false }));
-  await emit(page, running);
-  await emit(page, stop);
-  expect(await raised()).toHaveLength(1);
+  await emit(page, BATCH_RUNNING);
+  await emit(page, ROOM_STOP);
+  await expect(page.locator('.toast').last()).toContainText(ROOM_WHY);
+  expect(await raised()).toEqual([]);
 });
