@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::config::RenderConfig;
-use native::shared::hlae_ffmpeg::resolve_absolute;
+use native::shared::hlae_ffmpeg::{bare_name_found, resolve_absolute};
 use tauri::{AppHandle, Emitter};
 
 /// Resolve the FFmpeg binary path using the same fallback chain as the
@@ -107,14 +107,13 @@ pub(crate) fn path_for_setting(setting: &Option<String>) -> String {
 
 /// Whether a render with `path` for its FFmpeg finds a file to start. Only the
 /// bare `ffmpeg` is looked up (the renderer refuses any other name that isn't
-/// a file): on PATH, or in Studio's own folder `studio_dir`, where Windows
-/// looks as well.
+/// a file), where starting it looks: Studio's own folder `studio_dir`, then
+/// PATH (`hlae_ffmpeg::bare_name_found`).
 fn can_start(path: &str, studio_dir: Option<&Path>) -> bool {
     if path != "ffmpeg" {
         return Path::new(path).is_file();
     }
-    resolve_absolute(path).is_some()
-        || studio_dir.is_some_and(|dir| dir.join("ffmpeg.exe").is_file())
+    bare_name_found(path, studio_dir).is_some()
 }
 
 /// Whether renders would find an FFmpeg with `ffmpeg_path` in Configuration >

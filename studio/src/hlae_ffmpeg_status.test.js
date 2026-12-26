@@ -131,6 +131,33 @@ describe('an FFmpeg Override Path that is empty is not blamed', () => {
       .toBe(C.HLAE_FFMPEG_BAD_OVERRIDE(why));
   });
 
+  // Part of #2273: HLAE's own binary hid that Render Studio has none.
+  it('says Render Studio has none, or names the broken one on PATH, beside a bundled FFmpeg', () => {
+    const BUNDLED = 'C:\\HLAE\\ffmpeg\\bin\\ffmpeg.exe';
+    const bundled = { state: { state: 'bundled', path: BUNDLED }, usable: true, can_link: false, app_ffmpeg_problem: NONE_ON_PATH };
+    for (const override of ['', 'ffmpeg']) {
+      expect(hlaeFfmpegStatus(bundled, { ...off, override }).text)
+        .toBe(`${C.HLAE_FFMPEG_BUNDLED(BUNDLED)} ${C.HLAE_FFMPEG_NO_APP_FFMPEG}`);
+    }
+    const SHIM = 'C:\\shims\\ffmpeg.exe';
+    const why = `${SHIM} did not respond to -version`;
+    expect(hlaeFfmpegStatus({ ...bundled, app_ffmpeg: SHIM, app_ffmpeg_problem: why }, { ...off, override: '' }).text)
+      .toBe(`${C.HLAE_FFMPEG_BUNDLED(BUNDLED)} ${C.HLAE_FFMPEG_APP_FFMPEG_BROKEN(why)}`);
+    expect(hlaeFfmpegStatus({ ...bundled, app_ffmpeg_problem: null }, { ...off, override: '' }).text)
+      .toBe(C.HLAE_FFMPEG_BUNDLED(BUNDLED));
+  });
+
+  // Part of #2273: the button points HLAE at Render Studio's FFmpeg, so with
+  // none, or one that isn't FFmpeg, it could only fail.
+  it('hides Point HLAE at FFmpeg while Render Studio has no working FFmpeg', () => {
+    expect(hlaeFfmpegStatus(missing, { ...off, override: '' }).showLink).toBe(false);
+    expect(hlaeFfmpegStatus(linkedOk, { ...off, override: 'ffmpeg' }).showLink).toBe(false);
+    expect(hlaeFfmpegStatus({ ...missing, app_ffmpeg_problem: 'ffplay.exe isn\'t ffmpeg.exe' }, { ...off, override: 'C:\\tools\\ffplay.exe' }).showLink).toBe(false);
+    // Hidden under the sharper capture line too.
+    expect(hlaeFfmpegStatus(missing, { ffmpegCapture: true, agr: false, override: '' }).showLink).toBe(false);
+    expect(hlaeFfmpegStatus({ ...missing, app_ffmpeg: TARGET, app_ffmpeg_problem: null }, { ...off, override: '' }).showLink).toBe(true);
+  });
+
   it('reads blank and the bare default as unset, like the backend', () => {
     expect(['', '  ', 'ffmpeg', 'FFMPEG', undefined].map(overrideIsSet)).toEqual([false, false, false, false, false]);
     expect(overrideIsSet('ffmpeg.exe')).toBe(true);

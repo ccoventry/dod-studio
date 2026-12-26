@@ -50,7 +50,6 @@ function namingTheFile(why, path) {
  */
 export function hlaeFfmpegStatus(result, { ffmpegCapture, agr, override }) {
   const s = result?.state || {};
-  const showLink = !!result?.can_link;
   // Only a set override can be the wrong program. With none set, the problem
   // is the one on PATH: either there is none (the backend reports that as a
   // problem too), or the file found there doesn't work, and the backend's
@@ -64,6 +63,10 @@ export function hlaeFfmpegStatus(result, { ffmpegCapture, agr, override }) {
       ? C.HLAE_FFMPEG_APP_FFMPEG_BROKEN(namingTheFile(problem, result.app_ffmpeg))
       : C.HLAE_FFMPEG_NO_APP_FFMPEG;
   }
+  // The button points HLAE at Render Studio's FFmpeg, and the backend checks
+  // that one the same way before it writes (`hlae_ffmpeg::link`): with none,
+  // or one that isn't FFmpeg, it could only fail.
+  const showLink = !!result?.can_link && !problem;
   // Outranks every message below it, because it questions the thing they are
   // all about: if the hook DLL is not there, capture cannot work regardless of
   // what HLAE's ffmpeg folder contains. Still only a note — an unusual layout
@@ -89,7 +92,11 @@ export function hlaeFfmpegStatus(result, { ffmpegCapture, agr, override }) {
 
   switch (s.state) {
     case 'bundled':
-      return { text: C.HLAE_FFMPEG_BUNDLED(s.path), showLink };
+      // HLAE's own binary says nothing about Render Studio's, which looks on
+      // PATH with no override set. A set override that isn't FFmpeg has no
+      // line here: BAD_OVERRIDE's "HLAE can't record" is untrue beside HLAE's
+      // own binary.
+      return { text: appNote ? `${C.HLAE_FFMPEG_BUNDLED(s.path)} ${appNote}` : C.HLAE_FFMPEG_BUNDLED(s.path), showLink };
     case 'linked':
       // If the override is not FFmpeg, saying the two "disagree" describes a
       // real difference and hides the actual problem, and the button would
