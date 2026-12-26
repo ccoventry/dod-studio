@@ -117,15 +117,16 @@ Every launch route and what protects it: [`docs/vac_safety.md`](docs/vac_safety.
 
 ## Use at your own risk
 
-DoD Studio keeps the game offline. It plays demos in a game it
-started itself, never joins a server, and starts that game with HLAE's connect
-warning and the hook DLL's own connect refusal in place. What DoD Studio itself
-uses the internet for is under [Privacy](#privacy). As Valve describes
-VAC, it acts when a game connects to a VAC-secured server, so a game that never
-joins one has nothing to be banned for. Valve publishes that rule, not what VAC
-checks or when it bans, so nobody can promise that a given tool is safe, and
-what happens once you connect from a game with the DLL loaded, or load it into
-the game you play online with, is outside this project's control.
+DoD Studio plays demos in a game it started itself and never joins a server on
+its own. It starts that game with HLAE's connect warning and the hook DLL's own
+connect refusal in place, which lets through only an HLTV proxy you chose to
+watch. What DoD Studio itself uses the internet for is under
+[Privacy](#privacy). As Valve describes VAC, it acts when a game connects to a
+VAC-secured server, so a game that never joins one has nothing to be banned
+for. Valve publishes that rule, not what VAC checks or when it bans, so nobody
+can promise that a given tool is safe, and what happens once you connect from a
+game with the DLL loaded, or load it into the game you play online with, is
+outside this project's control.
 
 The same goes for your files. The app reads demos and never moves or deletes
 one unless you asked it to and it said so first. That is best effort, not a
@@ -150,18 +151,22 @@ Read them before you decide what to run.
 
 ## Privacy
 
-DoD Studio has no accounts, no ads and no usage tracking. Your demos, clips and
-settings stay on your PC. It uses the internet for three things:
+DoD Studio has no accounts, no ads and no usage tracking, and it never uploads
+your demos, clips or settings. It uses the internet for these things only:
 
-- **Updates.** When it starts, and now and then while it is open, it asks GitHub
-  whether a new version is out. What's new reads the release notes there too. To
-  stop both, untick **Automatically Check on Startup** under
+- **Updates.** When it starts, and every few hours while it is open, it asks
+  GitHub whether a new version is out. What's new reads the release notes there
+  too. To stop both, untick **Automatically Check on Startup** under
   Help › Check for Updates.
 - **Downloads you ask for.** An update comes from GitHub, a missing map or its
   textures from KTP's map server, and the HD Textures tools from GitHub and
-  Python's own sites. Like any website, those see your internet address and what
-  you download.
+  Python's own sites.
+- **Links and servers you pick.** A link opens in your browser. If you type
+  `connect` in the game, DoD Studio first asks that server whether it is an HLTV
+  proxy.
 - **Reports you send**, and only those.
+
+Like any website, the ones it reaches see your internet address.
 
 ### What a report holds
 
@@ -176,26 +181,31 @@ its text and logs before that.
   reply.
 - **In the logs:** what DoD Studio and the game did today and yesterday, with
   demo, map and player names.
-- **Taken out of the logs first:** your Windows user name and PC name, all but
-  the last name of every folder path, and any password or Steam sign-in that DoD
-  Studio recognizes. It can miss one now and then, so look before you send.
+- **Taken out of the logs first:** your Windows user name and PC name, folder
+  paths (only the last name stays), and any password or Steam sign-in that DoD
+  Studio recognizes. It can miss any of these now and then, so look before you
+  send.
 - **Crash dumps:** a copy of the program's memory, so one can hold anything that
   was in it. A dump is never ticked for you. Tick one only when asked.
 - **Where it goes:** through a small relay at Cloudflare to a private project at
   [Sentry](https://sentry.io), a service for collecting reports. Only the people
   who work on DoD Studio can read it there. Your internet address is not kept
   with it.
-- **For how long:** about 30 days. To have a report deleted sooner, ask in a
+- **For how long:** at most 90 days, then Sentry deletes it. To have a report
+  deleted sooner, ask in a
   [GitHub issue](https://github.com/ccoventry/dod-studio/issues) with its report
-  ID, which DoD Studio shows when the report is sent and writes in its activity
-  log.
+  ID and nothing else from it, since anyone can read the issue. DoD Studio shows
+  the ID when the report is sent and writes it in its activity log.
 
-A report that can't be sent waits on your PC and goes the next time DoD Studio
-starts, unless you delete it first.
+With no connection, a report waits on your PC and goes the next time DoD Studio
+starts, for up to two weeks. To stop it, delete it in the report window before
+you close DoD Studio.
 
-**Save report…** sends nothing. It saves a `.zip` on your PC, with the folder
-paths left in, for you to pass on yourself. If you attach it to a GitHub issue,
-anyone can download it.
+**Save report…** sends nothing. It saves a `.zip` on your PC for you to pass on
+yourself, with the same things taken out of its logs except the folder paths.
+If you attach it to a GitHub issue, anyone can download it. **Open a GitHub
+issue** opens GitHub's page in your browser with what you wrote and the versions
+filled in.
 
 ## Documentation
 

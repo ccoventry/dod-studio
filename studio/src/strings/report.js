@@ -41,11 +41,11 @@ export const REPORT_STRINGS = {
     VERSIONS_LABEL: 'Always included',
     VERSIONS_READING: 'Reading the versions…',
     // What a report holds and who gets a sent one, in short; the exact rules
-    // are in the fold under it (PRIVACY_EXACT_*). The 30 days are Sentry's
-    // free plan.
+    // are in the fold under it (PRIVACY_EXACT_*). The 90 days are the
+    // longest any Sentry plan keeps a report; the free one keeps it 30.
     PRIVACY_INTRO: 'Nothing is sent until you press Send now, and you can open its text and logs before that. A saved report stays on this PC until you send the file yourself.',
     PRIVACY_WHO_LABEL: 'Who gets a sent report:',
-    PRIVACY_WHO: 'only the people who work on DoD Studio, in a private project at Sentry (sentry.io), a service for collecting reports. It is deleted after about 30 days, and your internet address is not kept with it.',
+    PRIVACY_WHO: 'only the people who work on DoD Studio, in a private project at Sentry (sentry.io), a service for collecting reports. It is deleted after 90 days at most, and your internet address is not kept with it.',
     PRIVACY_LOGS_LABEL: 'In the logs:',
     PRIVACY_LOGS: 'what Studio and the game did, with demo, map and player names. Studio writes none of your sign-ins or passwords there. If one gets in another way, such as in a console command you added, Studio blanks it where it recognizes it.',
     PRIVACY_REMOVED_LABEL: 'Taken out of the logs:',
