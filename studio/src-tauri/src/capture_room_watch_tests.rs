@@ -78,6 +78,9 @@ struct Fake {
     /// What take clean-up answers at look number `n` (from 0): `Some`, no
     /// deletion makes room by that much.
     cleanup_short: RefCell<Box<dyn Fn(usize) -> Option<Shortfall>>>,
+    /// Clean-up answers that no deletion makes room for a clip to spare
+    /// (`Asked::NoSpare`), when `cleanup_short` has nothing to say.
+    no_spare: Cell<bool>,
     /// Each clean-up request: whether it said its shortfall, as
     /// `take_cleanup_manager::make_room` decides it.
     short_reports: RefCell<Vec<bool>>,
@@ -131,6 +134,7 @@ impl Fake {
             start_at_release: Cell::new(None),
             hold_after_end: Cell::new(None),
             cleanup_short: RefCell::new(Box::new(|_| None)),
+            no_spare: Cell::new(false),
             short_reports: RefCell::new(Vec::new()),
             cancel_at_look: Cell::new(None),
             other_drives: Cell::new(false),
@@ -252,6 +256,7 @@ impl WatchEnv for Fake {
                     .push(fall.worth_saying_after(said.as_ref()));
                 Asked::Short(fall)
             }
+            None if self.no_spare.get() => Asked::NoSpare,
             None => Asked::Other,
         }
     }
@@ -336,6 +341,7 @@ fn check(decision: RoomDecision, needed_bytes: u64, free_bytes: u64) -> Check {
         writing_bytes: 0,
         reclaimable_bytes: 0,
         finished_takes: 0,
+        render_awaited: false,
         waiting_on: None,
         kept_uncounted: false,
     }
@@ -1011,6 +1017,111 @@ fn an_idle_hold_with_its_clips_room_goes_on_instead_of_stopping() {
     );
     assert!(!events.iter().any(|e| matches!(e, Event::GoingOn { .. })));
     assert_eq!(Fake::statuses(&events) as u64, IDLE_HOLD_LIMIT.as_secs());
+}
+
+fn going_on_without_spare(waited: Duration) -> Event {
+    Event::GoingOnWithoutSpare {
+        next: 1,
+        free: 20 * GB,
+        waited,
+    }
+}
+
+/// #1697: clean-up won't delete the finished takes the clip to spare counts
+/// on and nothing renders, so the hold ends on that look, not after a minute.
+#[test]
+fn a_hold_whose_spare_clean_up_refuses_goes_on_at_once() {
+    let refusals: [fn(&Fake); 2] = [
+        |fake| fake.no_spare.set(true),
+        |fake| *fake.cleanup_short.borrow_mut() = Box::new(|_| Some(shortfall(GB))),
+    ];
+    for refuse in refusals {
+        let fake = Fake::new(|_, _| scene(waiting_for_extra(20 * GB))).idle();
+        refuse(&fake);
+        assert_eq!(
+            fake.run(),
+            vec![
+                Event::MadeRoom(1),
+                Event::Released(1),
+                going_on_without_spare(Duration::ZERO),
+                Event::Cleared,
+            ]
+        );
+    }
+}
+
+/// #1697: a render still queued or running may free the clip to spare, so a
+/// refusal ends nothing until it is done.
+#[test]
+fn a_refused_spare_still_waits_for_a_pending_render() {
+    let fake = Fake::new(|_, n| {
+        let mut look = waiting_for_extra(20 * GB);
+        if let Some(check) = look.check.as_mut() {
+            check.finished_takes = usize::from(n >= 5);
+        }
+        Scene {
+            renders: Some(n < 5),
+            ..scene(look)
+        }
+    });
+    fake.no_spare.set(true);
+    let events = fake.run();
+    assert_eq!(Fake::statuses(&events), 5);
+    assert!(
+        events.contains(&going_on_without_spare(Duration::from_secs(5))),
+        "{events:?}"
+    );
+}
+
+/// #1697: while the clip before records or its take settles, or a take waits
+/// for its row in the Render tab, a render that may free the clip to spare
+/// isn't in the list yet. The refusal then ends nothing.
+#[test]
+fn a_refused_spare_still_waits_for_a_render_that_is_not_queued_yet() {
+    let not_yet: [fn(&mut Look); 3] = [
+        |look| look.held = false,
+        |look| look.settling = true,
+        |look| {
+            if let Some(check) = look.check.as_mut() {
+                check.render_awaited = true;
+            }
+        },
+    ];
+    for unready in not_yet {
+        let fake = Fake::new(move |_, n| {
+            let mut look = waiting_for_extra(20 * GB);
+            if n < 5 {
+                unready(&mut look);
+            }
+            scene(look)
+        })
+        .idle();
+        fake.no_spare.set(true);
+        let events = fake.run();
+        // Asked again `REASK_EVERY` after the first look.
+        assert!(
+            events.contains(&going_on_without_spare(REASK_EVERY)),
+            "{events:?}"
+        );
+    }
+}
+
+/// #1697: a clip short of its own room is not let go by a refusal.
+#[test]
+fn a_refusal_never_lets_a_clip_without_its_own_room_go() {
+    let fake = Fake::new(|_, _| scene(short_by_4_gb())).idle();
+    *fake.cleanup_short.borrow_mut() = Box::new(|_| Some(shortfall(GB)));
+    let events = fake.run();
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::Released(_))),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Stopped(1, Stuck::Idle { .. }))),
+        "{events:?}"
+    );
 }
 
 /// What cleanup is asked for is the figure the release waits for, with the

@@ -280,6 +280,26 @@ fn renders_drive(state: &Mutex<State>) -> FakeDrive<'_> {
     drive
 }
 
+/// #1697: a take queued again, or handed over with no row yet, still has a
+/// render to come; one whose renders all finished doesn't.
+#[test]
+fn a_check_says_whether_a_take_still_awaits_its_render() {
+    let state = seen_finished(Instant::now());
+    let mut drive = renders_drive(&state);
+    let awaited = |drive: &FakeDrive| {
+        measure(&state, &blocks(), 2, drive)
+            .expect("a check")
+            .render_awaited
+    };
+    assert!(awaited(&drive), "take 1 is queued again");
+    drive.renders.remove(Path::new("f/b1"));
+    assert!(awaited(&drive), "take 1 was just handed over");
+    drive
+        .renders
+        .insert(PathBuf::from("f/b1"), vec![finished()]);
+    assert!(!awaited(&drive), "both takes are finished");
+}
+
 /// A take still seen all finished after the walk keeps the first time it was
 /// seen so.
 #[test]

@@ -56,6 +56,11 @@ pub(super) struct Check {
     /// finished: the ones take clean-up can delete. One more is a reason to
     /// ask it again (#1684).
     pub finished_takes: usize,
+    /// One of the batch's takes on that drive still has a render to come: it
+    /// is queued or rendering, was handed to the Render tab and isn't listed
+    /// yet, or its files are being deleted. Its room is not take clean-up's to
+    /// refuse, so a hold may still wait for it (#1697).
+    pub render_awaited: bool,
     /// The other capture drive this check is for: the batch holds for that
     /// drive's room (#1489, `route::boundary_check`), so its renders go
     /// first and take clean-up is asked there. `None`: the clip's own drive.
@@ -138,6 +143,9 @@ pub(super) enum Asked {
     /// No deletion makes room: said once per boundary, and again when its
     /// figures change.
     Short(Shortfall),
+    /// The clip's own room is there, and no deletion makes room for the clip
+    /// to spare as well (#1697).
+    NoSpare,
     /// Anything else: room made, nothing to do, or clean-up waits for no need.
     Other,
 }
@@ -245,7 +253,8 @@ pub(super) trait WatchEnv {
     fn send_going_on(&self, next: usize, free_bytes: u64, waited: Duration);
     /// The hold on block `next` ended after `waited` with the clip's own
     /// room but not the clip to spare it waited for: nothing was left
-    /// rendering to free it (#1684).
+    /// rendering to free it, for [`IDLE_HOLD_LIMIT`] (#1684) or with take
+    /// clean-up saying no deletion would (#1697).
     fn send_going_on_without_spare(&self, next: usize, free_bytes: u64, waited: Duration);
     /// The hold on block `next` ended after `waited` with nothing measured:
     /// its drive can't be read, or no clip is left to hold for (#1613).
@@ -443,7 +452,8 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
         // decided, never before: clean-up can take longer than a stop waits,
         // and the room it just made is only in the next look (#1489).
         if should_ask(measured.asked.as_ref(), &check, env.now()) {
-            if let Asked::Short(fall) = env.make_room(next, &check, measured.short_said)
+            let asked = env.make_room(next, &check, measured.short_said);
+            if let Asked::Short(fall) = asked
                 && fall.worth_saying_after(measured.short_said.as_ref())
             {
                 measured.short_said = Some(fall);
@@ -456,6 +466,25 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             // Clean-up can take seconds: a cancel meanwhile ends the watch
             // before it says anything more about this batch.
             if env.is_over() {
+                break;
+            }
+            // The clip to spare counts on finished takes clean-up won't
+            // delete, so its room can't come, and waiting out the minute they
+            // count for (`FINISHED_GRACE`) is no use (#1697). Only once the
+            // clip before has settled: until then its render isn't queued yet.
+            let spare_refused = asked != Asked::Other
+                && short == 0
+                && check.waiting_on.is_none()
+                && may_give_up
+                && !check.render_awaited
+                && !env.has_pending_renders();
+            if spare_refused {
+                if !env.release(next) {
+                    continue;
+                }
+                let waited = env.now().duration_since(started);
+                env.send_going_on_without_spare(next, free, waited);
+                released = true;
                 break;
             }
         }

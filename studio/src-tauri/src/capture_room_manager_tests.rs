@@ -320,6 +320,7 @@ fn check(needed_bytes: u64, free_bytes: u64) -> Check {
         writing_bytes: 0,
         reclaimable_bytes: 0,
         finished_takes: 0,
+        render_awaited: false,
         waiting_on: None,
         kept_uncounted: false,
     }

@@ -102,6 +102,7 @@ impl KeptTakes {
                 });
                 return match tried_nothing {
                     MadeRoom::Short(fall) => Asked::Short(fall),
+                    MadeRoom::OnlyFallbackFits => Asked::NoSpare,
                     _ => Asked::Other,
                 };
             }
