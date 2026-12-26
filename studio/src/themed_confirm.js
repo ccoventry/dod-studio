@@ -45,11 +45,13 @@ export function initThemedConfirm() {
 /** Esc answers the open box as its Cancel button would, only while that
  *  button is shown: a notice with one button, or a wait the code ends, has no
  *  answer Esc could stand for ("Close anyway" is destructive). The box is
- *  drawn over every other dialog (styles.css), so the key is its own. */
+ *  drawn over every other dialog (styles.css), so the key is its own: no other
+ *  listener hears it, a dialog's own capturing one on the window added after
+ *  this box opened included. */
 function cancelOnEscape(e) {
   if (e.key !== 'Escape' || !pendingResolve || !cancelBtn || cancelBtn.style.display === 'none') return;
   e.preventDefault();
-  e.stopPropagation();
+  e.stopImmediatePropagation();
   resolveAndClose(false);
 }
 

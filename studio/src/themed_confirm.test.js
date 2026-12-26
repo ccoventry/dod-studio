@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 
 // The OK button is red only for a destructive confirm (#880).
 
@@ -30,9 +30,22 @@ globalThis.window = {
   addEventListener: (type, fn, capture) => { if (type === 'keydown' && capture) keyListeners.add(fn); },
   removeEventListener: (type, fn) => { if (type === 'keydown') keyListeners.delete(fn); },
 };
+// As a browser does on one node: stopImmediatePropagation keeps the key from
+// the listeners after the one that called it.
 function pressKey(key) {
-  const e = { key, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
-  for (const fn of [...keyListeners]) fn(e);
+  const e = {
+    key,
+    defaultPrevented: false,
+    stopped: false,
+    stoppedHere: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() { this.stopped = true; },
+    stopImmediatePropagation() { this.stopped = true; this.stoppedHere = true; },
+  };
+  for (const fn of [...keyListeners]) {
+    fn(e);
+    if (e.stoppedHere) break;
+  }
   return e;
 }
 const { initThemedConfirm, themedConfirm, isThemedConfirmOpen } = await import('./themed_confirm.js');
@@ -104,6 +117,21 @@ describe('themedConfirm Esc', () => {
     expect(isThemedConfirmOpen()).toBe(false);
     expect(els['#themed-confirm-modal'].style.display).toBe('none');
     expect(e.defaultPrevented && e.stopped).toBe(true);
+  });
+
+  it('is not heard by a dialog whose own listener on the window was added after the box opened', async () => {
+    const answer = themedConfirm('Delete 3 takes?');
+    // A dialog opened beneath the box meanwhile (the Analyzer's choice, for
+    // files from Explorer), closing on Esc when no box is open.
+    const beneath = vi.fn((e) => e.key === 'Escape' && !isThemedConfirmOpen());
+    globalThis.window.addEventListener('keydown', beneath, true);
+    try {
+      pressKey('Escape');
+      expect(await answerSoon(answer)).toBe(false);
+      expect(beneath).not.toHaveBeenCalled();
+    } finally {
+      globalThis.window.removeEventListener('keydown', beneath, true);
+    }
   });
 
   it('answers false for a question with choices, as its Cancel button does', async () => {
