@@ -13,6 +13,8 @@ const CHOICE_LABEL_WIDE: i32 = 104;
 /// Where the scroll buttons sit: right of both columns.
 const SCROLL_X: i32 = LEFT + 2 * COLUMN - 2;
 const SCROLL_WIDE: i32 = 20;
+/// Reset to defaults and Use recommended, side by side under the rows.
+const RESET_WIDE: i32 = 128;
 
 /// The note at the top of the tab, on how its values are kept.
 const NOTE: &str = "Kept for the next launch. Studio's Initial Commands still win.";
@@ -40,12 +42,27 @@ fn place(kind: &str, name: &str, at: (i32, i32, i32, i32)) -> Vec<(&'static str,
 }
 
 fn cell(out: &mut String, row: &Row, x: i32, y: i32) {
+    cell_wide(out, row, (x, y), CELL_WIDE);
+}
+
+/// A recommended row: a line of its own, so its label has room for the
+/// mark (#1824).
+fn recommended_cell(out: &mut String, row: &Row, y: i32) {
+    cell_wide(out, row, (LEFT, y), 2 * COLUMN - GAP);
+}
+
+fn cell_wide(out: &mut String, row: &Row, (x, y): (i32, i32), wide: i32) {
     let name = format!("cvar_{}", row.cvar);
     let help = format!("{}: {}", row.cvar, row.help);
     match row.kind {
         Kind::Check => {
-            let mut f = place("CheckButton", &name, (x, y, CELL_WIDE, LINE));
-            f.push(("labelText", row.label.to_string()));
+            let label = if is_recommended(row.cvar) {
+                format!("{} {RECOMMENDED_MARK}", row.label)
+            } else {
+                row.label.to_string()
+            };
+            let mut f = place("CheckButton", &name, (x, y, wide, LINE));
+            f.push(("labelText", label));
             f.push(("textAlignment", "west".to_string()));
             f.push(("helptext", help));
             control(out, &name, &f);
@@ -83,8 +100,9 @@ fn heading(out: &mut String, area: &Area, x: i32, y: i32, wide: i32) {
 }
 
 /// `ui/Settings.res`, from [`AREAS`]: the note, then each area's heading
-/// and its rows two to a line (a paired area takes a column each), then
-/// Reset, and the scroll buttons beside it all.
+/// and its rows two to a line (a paired area takes a column each; a
+/// recommended row leads its area on a line of its own), then Reset and Use
+/// recommended, and the scroll buttons beside it all.
 pub(super) fn settings_res() -> String {
     let mut out = String::from("\"dodstudio_ui/Settings.res\"\n{\n");
     let mut f = place("Label", "Note", (LEFT, 4, 2 * COLUMN - GAP, HEADING_TALL));
@@ -114,7 +132,13 @@ pub(super) fn settings_res() -> String {
         }
         heading(&mut out, area, LEFT, y, 2 * COLUMN - GAP);
         y += HEADING_TALL;
-        for pair in area.rows.chunks(2) {
+        let (marked, rest): (Vec<&Row>, Vec<&Row>) =
+            area.rows.iter().partition(|r| is_recommended(r.cvar));
+        for row in marked {
+            recommended_cell(&mut out, row, y);
+            y += LINE;
+        }
+        for pair in rest.chunks(2) {
             for (column, row) in pair.iter().enumerate() {
                 cell(&mut out, row, LEFT + column as i32 * COLUMN, y);
             }
@@ -122,7 +146,7 @@ pub(super) fn settings_res() -> String {
         }
         y += GAP;
     }
-    let mut f = place("Button", "ResetSettingsButton", (LEFT, y, 128, 24));
+    let mut f = place("Button", "ResetSettingsButton", (LEFT, y, RESET_WIDE, 24));
     f.push(("labelText", "Reset to defaults".to_string()));
     f.push(("textAlignment", "center".to_string()));
     f.push(("Command", "reset_settings".to_string()));
@@ -132,6 +156,20 @@ pub(super) fn settings_res() -> String {
             .to_string(),
     ));
     control(&mut out, "ResetSettingsButton", &f);
+    let mut f = place(
+        "Button",
+        "UseRecommendedButton",
+        (LEFT + RESET_WIDE + GAP, y, RESET_WIDE, 24),
+    );
+    f.push(("labelText", "Use recommended".to_string()));
+    f.push(("textAlignment", "center".to_string()));
+    f.push(("Command", USE_RECOMMENDED_COMMAND.to_string()));
+    f.push((
+        "helptext",
+        "Turn on every setting marked Recommended, and only those. Reset to defaults turns them off."
+            .to_string(),
+    ));
+    control(&mut out, "UseRecommendedButton", &f);
     for (name, command, text, at_y) in [
         (SCROLL_UP, SCROLL_UP_COMMAND, "▲", 4),
         (SCROLL_DOWN, SCROLL_DOWN_COMMAND, "▼", 218),

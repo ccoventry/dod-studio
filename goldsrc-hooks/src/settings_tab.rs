@@ -7,7 +7,8 @@
 //! tests' `layout::settings_res`); a test fails while the file differs and rewrites it
 //! when run with `DS_WRITE_SETTINGS_RES=1`, so a new setting is one line
 //! here. Another test fails while `ui/Commands.txt` names a setting that is
-//! neither here nor in [`LEFT_OUT`].
+//! neither here nor in [`LEFT_OUT`]. [`RECOMMENDED`] names the rows marked
+//! Recommended, which lead their area (#1824).
 //!
 //! Left out: what Studio sets itself for each launch or batch
 //! (`ds_spec_lock`, `ds_capture_*`, `ds_player_overrides`) and the
@@ -584,6 +585,45 @@ pub const AREAS: &[Area] = &[
         ],
     },
 ];
+
+/// The off-by-default fixes the project recommends turning on (#1824): the
+/// tab marks each one, and its Use recommended button turns on these and
+/// nothing else. Each stays `0` by default (docs/hook_setting_rules.md,
+/// "Stock look by default"). A check box each; the tests hold every one to a
+/// row on the tab that defaults to off, so adding one is a line here and a
+/// line in the tests' table of how it is registered.
+pub const RECOMMENDED: &[&str] = &[
+    console_name!("spec_match_pov"),
+    console_name!("spec_hud_below_bar"),
+    console_name!("hud_ignore_pov_map_keys"),
+    console_name!("hud_hide_weapon_list"),
+    console_name!("hud_crosshair_follow_dynamic"),
+    console_name!("hud_show_scope"),
+    console_name!("sound_restore_gunshots"),
+];
+
+/// The mark after a recommended setting's label, on the tab and in
+/// `ui/Commands.txt`. Only the tests read it: they write the layout and check
+/// the list's text.
+#[cfg(test)]
+const RECOMMENDED_MARK: &str = "(Recommended: ON)";
+
+/// The Use recommended button's command.
+pub const USE_RECOMMENDED_COMMAND: &str = "use_recommended";
+
+/// Whether `cvar` is one of the [`RECOMMENDED`] fixes.
+#[cfg(test)]
+fn is_recommended(cvar: &str) -> bool {
+    RECOMMENDED.iter().any(|r| r.eq_ignore_ascii_case(cvar))
+}
+
+/// The [`RECOMMENDED`] fixes Use recommended has to turn on: those `is_on`
+/// says are not on yet, in list order. One already on is left as it is, so
+/// it is not saved again and Reset still puts back the value it had before
+/// it was first changed.
+pub fn recommended_to_turn_on(is_on: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    RECOMMENDED.iter().copied().filter(|r| !is_on(r)).collect()
+}
 
 /// Settings `ui/Commands.txt` lists that the tab leaves out, and why.
 #[cfg(test)]

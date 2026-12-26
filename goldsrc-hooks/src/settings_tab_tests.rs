@@ -451,3 +451,216 @@ fn the_layout_fits_two_columns_and_the_scroll_buttons() {
     // The tab is 542 wide in the default window.
     assert!(widest <= 534, "{widest}");
 }
+
+/// How `commands/install.rs` registers each [`RECOMMENDED`] fix, whitespace
+/// removed, and the default that puts it at. A fix added to the list needs
+/// its line here, so nobody marks a setting Recommended without checking it
+/// is off by default (#1824).
+const RECOMMENDED_REGISTRATIONS: [(&str, &str, &str); 7] = [
+    (
+        crate::names::SPEC_MATCH_POV,
+        "register(SPEC_MATCH_POV_NAME,&anim_fix::level().to_string())",
+        // `anim_fix::LEVEL` starts at this; only `GOLDSRC_HOOKS_SPEC_MATCH_POV`
+        // at launch raises it (checked below).
+        "0",
+    ),
+    (
+        crate::spectator_hud::NAME,
+        "register(crate::spectator_hud::NAME,\"0\")",
+        "0",
+    ),
+    (
+        crate::pov_map_keys::NAME,
+        "register(crate::pov_map_keys::NAME,\"0\")",
+        "0",
+    ),
+    (
+        crate::weapon_list::NAME,
+        "register(crate::weapon_list::NAME,\"0\")",
+        "0",
+    ),
+    (
+        crate::pov_crosshair_gap::NAME,
+        "register(pov_gap::NAME,pov_gap::DEFAULT)",
+        crate::pov_crosshair_gap::DEFAULT,
+    ),
+    (
+        crate::demo_scope::NAME,
+        "register(crate::demo_scope::NAME,crate::demo_scope::DEFAULT)",
+        crate::demo_scope::DEFAULT,
+    ),
+    (
+        crate::missing_shots::NAME,
+        "register(missing_shots::NAME,\"0\")",
+        "0",
+    ),
+];
+
+/// The settings marked Recommended stay off by default (#1824, "Stock look
+/// by default"): each is a check box on the tab, registered at `0`, and
+/// none is read from the saved file at start-up with another default.
+#[test]
+fn every_recommended_setting_is_a_check_box_that_defaults_to_off() {
+    let source: String = include_str!("commands/install.rs")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    for name in RECOMMENDED {
+        let row = row(name).unwrap_or_else(|| panic!("{name} is recommended but not on the tab"));
+        assert_eq!(
+            row.kind,
+            Kind::Check,
+            "{name}: Use recommended turns check boxes on; a dropdown needs its value"
+        );
+        let (_, registered, default) = RECOMMENDED_REGISTRATIONS
+            .iter()
+            .find(|(n, _, _)| n == name)
+            .unwrap_or_else(|| {
+                panic!("{name}: add how install.rs registers it to RECOMMENDED_REGISTRATIONS")
+            });
+        assert!(
+            source.contains(registered),
+            "install.rs does not register {name} as {registered}"
+        );
+        assert_eq!(
+            *default, "0",
+            "{name} is recommended but on by default: recommended fixes stay off (#1824)"
+        );
+        assert!(
+            !crate::studio_panel::READ_AT_START
+                .iter()
+                .any(|(n, _)| n == name),
+            "{name} is read at start-up like a fault fix"
+        );
+        assert!(
+            !FAULT_FIXES.iter().any(|(n, _, _)| n == name),
+            "{name} is a fault fix, on by default"
+        );
+    }
+    assert!(
+        include_str!("anim_fix/mod.rs")
+            .contains("pub static LEVEL: AtomicI32 = AtomicI32::new(0);"),
+        "Match POV's level no longer starts off"
+    );
+    assert_eq!(RECOMMENDED_REGISTRATIONS.len(), RECOMMENDED.len());
+}
+
+#[test]
+fn the_recommended_list_names_each_setting_once() {
+    for name in RECOMMENDED {
+        assert_eq!(
+            RECOMMENDED.iter().filter(|n| *n == name).count(),
+            1,
+            "{name}"
+        );
+    }
+    assert!(is_recommended(console_name!("hud_show_scope")));
+    assert!(is_recommended("DS_HUD_SHOW_SCOPE"));
+    assert!(!is_recommended(console_name!("hud_hints_follow_ah")));
+}
+
+/// Use recommended turns on the recommended fixes that are off, and only
+/// those: one already on is not saved again, and nothing outside the list
+/// is touched.
+#[test]
+fn use_recommended_turns_on_only_the_recommended_settings_that_are_off() {
+    let all_off = recommended_to_turn_on(|_| false);
+    assert_eq!(all_off, RECOMMENDED);
+    let scope = console_name!("hud_show_scope");
+    let some_on = recommended_to_turn_on(|n| n == scope);
+    assert_eq!(some_on.len(), RECOMMENDED.len() - 1);
+    assert!(!some_on.contains(&scope));
+    assert!(recommended_to_turn_on(|_| true).is_empty());
+    for name in rows().map(|r| r.cvar).filter(|n| !is_recommended(n)) {
+        assert!(!all_off.contains(&name), "{name} is not recommended");
+    }
+}
+
+/// Each recommended row carries the mark on the tab, on a line of its own,
+/// and no other row does.
+#[test]
+fn the_tab_marks_the_recommended_settings() {
+    let res = settings_res();
+    for row in rows() {
+        let marked = format!("\"labelText\"\t\t\"{} {RECOMMENDED_MARK}\"", row.label);
+        assert_eq!(
+            res.contains(&marked),
+            is_recommended(row.cvar),
+            "{}: {marked}",
+            row.cvar
+        );
+    }
+    assert_eq!(res.matches(RECOMMENDED_MARK).count(), RECOMMENDED.len());
+    for area in AREAS {
+        assert!(
+            !area.pair || !area.rows.iter().any(|r| is_recommended(r.cvar)),
+            "{}: a paired area's column has no room for the mark",
+            area.title
+        );
+    }
+    // A full line wide: the mark needs the room (#1824).
+    for name in RECOMMENDED {
+        let control = format!("cvar_{name}");
+        assert_eq!(res_field(&res, &control, "wide"), "502", "{name}");
+        assert_eq!(res_field(&res, &control, "xpos"), "8", "{name}");
+    }
+}
+
+/// `key`'s value in `control`'s block of a layout.
+fn res_field(res: &str, control: &str, key: &str) -> String {
+    let block = res
+        .split(&format!("\t\"{control}\"\n\t{{\n"))
+        .nth(1)
+        .unwrap_or_else(|| panic!("no {control}"));
+    let block = block.split("\n\t}").next().unwrap();
+    block
+        .split(&format!("\"{key}\"\t\t\""))
+        .nth(1)
+        .and_then(|v| v.split('"').next())
+        .unwrap_or_else(|| panic!("{control} has no {key}"))
+        .to_string()
+}
+
+/// Use recommended sits beside Reset to defaults and sends its command.
+#[test]
+fn use_recommended_sits_beside_reset() {
+    let res = settings_res();
+    let field = |control: &str, key: &str| res_field(&res, control, key);
+    assert_eq!(
+        field("UseRecommendedButton", "Command"),
+        USE_RECOMMENDED_COMMAND
+    );
+    assert_eq!(
+        field("UseRecommendedButton", "labelText"),
+        "Use recommended"
+    );
+    assert_eq!(
+        field("UseRecommendedButton", "ypos"),
+        field("ResetSettingsButton", "ypos")
+    );
+    let reset_right: i32 = field("ResetSettingsButton", "xpos").parse::<i32>().unwrap()
+        + field("ResetSettingsButton", "wide").parse::<i32>().unwrap();
+    let use_x: i32 = field("UseRecommendedButton", "xpos").parse().unwrap();
+    assert!(
+        use_x > reset_right && use_x - reset_right <= 8,
+        "{reset_right} {use_x}"
+    );
+}
+
+/// The in-game Commands tab marks the same settings as the Settings tab.
+#[test]
+fn commands_txt_marks_the_recommended_settings() {
+    let mut name = "";
+    let mut marked: Vec<&str> = Vec::new();
+    for line in COMMANDS_TXT.lines() {
+        if let Some(entry) = line.strip_prefix("  ").filter(|l| !l.starts_with(' ')) {
+            name = entry.split(' ').next().unwrap_or_default();
+        } else if line.contains(RECOMMENDED_MARK) {
+            marked.push(name);
+        }
+    }
+    let mut want = RECOMMENDED.to_vec();
+    want.sort_unstable();
+    marked.sort_unstable();
+    assert_eq!(marked, want);
+}

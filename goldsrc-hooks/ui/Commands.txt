@@ -1,6 +1,6 @@
 SPECTATING (HLTV demos)
   ds_spec_match_pov 0/1
-      Make a spectated first-person view match the player's own recording: gun animations, the crosshair, prone and crouch eye height, the pitch while crawling, the gun lowering.
+      Make a spectated first-person view match the player's own recording: gun animations, the crosshair, prone and crouch eye height, the pitch while crawling, the gun lowering. (Recommended: ON)
   ds_spec_skip_recorded_gun_resets 0/1
       With ds_spec_match_pov on: drop the gun resets a demo recorded on an HLTV holds (its recorder's own, at each switch of the player they watched), so the gun never snaps to idle in the middle of a draw, shot or reload.
   ds_spec_lock 0/1
@@ -12,7 +12,7 @@ SPECTATING (HLTV demos)
   ds_spec_hide_bars 0/1
       Hide the spectator bars and everything on them.
   ds_spec_hud_below_bar 0/1
-      While spectating, put the objectives, their timer, the kill feed and the minimap just below the spectator bar, where the game draws them over it; with ds_spec_hide_bars on, at the top as in a POV demo.
+      While spectating, put the objectives, their timer, the kill feed and the minimap just below the spectator bar, where the game draws them over it; with ds_spec_hide_bars on, at the top as in a POV demo. (Recommended: ON)
   ds_spec_fix_chase_culling 0/1
       HLTV demos: the chase cameras draw the players and models around them, which the game culls from the wrong spot (on some maps nearly everyone goes missing).
   ds_spec_fix_stuck_pitch 0/1
@@ -36,15 +36,15 @@ HUD
   ds_hud_hide_crosshair 0/1
       Hide the crosshair and keep it hidden.
   ds_hud_ignore_pov_map_keys 0/1
-      POV demos: ignore the recorder's +map and +mapzoom presses. The map never draws in POV playback, but the presses leave _cl_minimap on, which hides the crosshair and the flag row, in later demos too.
+      POV demos: ignore the recorder's +map and +mapzoom presses. The map never draws in POV playback, but the presses leave _cl_minimap on, which hides the crosshair and the flag row, in later demos too. (Recommended: ON)
   ds_hud_hide_weapon_list 0/1
-      With hud_fastswitch 1, keep the weapon list off screen while a demo plays, where the recorder's grenade presses can still bring it up. With hud_fastswitch 0 it shows as the player saw it.
+      With hud_fastswitch 1, keep the weapon list off screen while a demo plays, where the recorder's grenade presses can still bring it up. With hud_fastswitch 0 it shows as the player saw it. (Recommended: ON)
   ds_hud_crosshair_scale <n>
       Draw the crosshair n times bigger, for movies at high resolutions (default 1, at most 8).
   ds_hud_crosshair_pixel_perfect 0/1
       Draw the crosshair at exactly its own pixels. With it on at scale 1, gl_spriteblend does nothing to the crosshair (no half pixels to blend); at a bigger ds_hud_crosshair_scale the art is stretched, so gl_spriteblend 1 softens it and 0 keeps its outer edge crisp (where two colours meet inside the art they still blend). Default 0: the game's own stretched draw, the one gl_spriteblend 0 makes bolder; that bold look needs this off.
   ds_hud_crosshair_follow_dynamic 0/1
-      POV demos: the red crosshair (cl_xhair_style 0) opens while the recorder runs, as cl_dynamic_xhair 1 did when they played; cl_dynamic_xhair 0 still holds it fixed. Default 0: the resting gap, as stock playback shows it.
+      POV demos: the red crosshair (cl_xhair_style 0) opens while the recorder runs, as cl_dynamic_xhair 1 did when they played; cl_dynamic_xhair 0 still holds it fixed. Default 0: the resting gap, as stock playback shows it. (Recommended: ON)
   ds_hud_crosshair_outline_size <px>
       Draw a border this many pixels thick around the crosshair (default 0, off; at most 8).
   ds_hud_crosshair_outline_color "R G B"
@@ -82,7 +82,7 @@ HUD
   ds_hud_overview_hide_speaker 0/1
       Leave the speaker icon off the players on the overview map.
   ds_hud_show_scope 0/1
-      Show the sniper scope while a demo plays; in-eye it is the watched player's rifle.
+      Show the sniper scope while a demo plays; in-eye it is the watched player's rifle. (Recommended: ON)
 
 VIEW (POV demos: the recording player's own view)
   ds_view_follow_cl_bob 0/1
@@ -144,7 +144,7 @@ SOUND
   ds_sound_mute_flag_capture 0/1
       Silence the map's point-captured announcements, and also its objective-secured ones (dod_escape's).
   ds_sound_restore_gunshots 0/1
-      HLTV and POV demos: play the gunshots a demo left silent, every player's, the recorder's too.
+      HLTV and POV demos: play the gunshots a demo left silent, every player's, the recorder's too. (Recommended: ON)
   ds_sound_headshot_farther 0/1
       Hear a headshot (player/helmet_hit.wav) twice as far away: it fades half as fast with distance.
   ds_sound_headshot_pov_farther 0/1

@@ -232,6 +232,51 @@ pub(super) fn reset_settings() -> String {
     format!("{} setting(s) back to their defaults", defaults.len())
 }
 
+/// Turns on each of the Settings tab's recommended fixes that is off, and
+/// saves it as a click would, so Reset to defaults turns it off again; every
+/// other setting is left as it is (#1824). Says how many it turned on.
+pub(super) fn use_recommended() -> String {
+    let is_on = |name: &str| {
+        let Ok(c_name) = std::ffi::CString::new(name) else {
+            return false;
+        };
+        crate::engine::engfuncs()
+            .is_some_and(|e| unsafe { (e.pfn_get_cvar_float)(c_name.as_ptr()) } != 0.0)
+    };
+    let to_turn_on = crate::settings_tab::recommended_to_turn_on(is_on);
+    for name in &to_turn_on {
+        let before = std::ffi::CString::new(*name)
+            .ok()
+            .and_then(|c_name| cvar_text(&c_name));
+        if let Ok(line) = std::ffi::CString::new(format!("{name} 1\n")) {
+            crate::engine::client_cmd(&line);
+        }
+        save_setting(name, "1", before);
+    }
+    unsafe {
+        crate::debug::report(&format!(
+            "studio_panel: Use recommended turned on {} of {}: {}",
+            to_turn_on.len(),
+            crate::settings_tab::RECOMMENDED.len(),
+            if to_turn_on.is_empty() {
+                "all were on".to_string()
+            } else {
+                to_turn_on.join(", ")
+            }
+        ))
+    };
+    use_recommended_text(to_turn_on.len())
+}
+
+/// What Use recommended says in the console after turning on `turned_on`.
+fn use_recommended_text(turned_on: usize) -> String {
+    match turned_on {
+        0 => "the recommended settings were already on".to_string(),
+        1 => "1 recommended setting turned on".to_string(),
+        n => format!("{n} recommended settings turned on"),
+    }
+}
+
 /// What each layout file held when this DLL (or an earlier one) wrote it:
 /// `<file> <fnv1a>` per line, in `dodstudio_ui/defaults.txt`.
 const DEFAULTS_FILE: &str = "defaults.txt";
@@ -312,6 +357,16 @@ pub(super) fn ensure_res(reset: bool) -> Result<Option<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn use_recommended_says_how_many_it_turned_on() {
+        assert_eq!(
+            use_recommended_text(0),
+            "the recommended settings were already on"
+        );
+        assert_eq!(use_recommended_text(1), "1 recommended setting turned on");
+        assert_eq!(use_recommended_text(7), "7 recommended settings turned on");
+    }
 
     #[test]
     fn the_settings_file_only_holds_cvar_number_lines() {

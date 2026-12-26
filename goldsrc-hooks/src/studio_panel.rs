@@ -857,6 +857,8 @@ enum Action<'a> {
     Goto,
     /// Put every setting saved from the Settings tab back to its default.
     ResetSettings,
+    /// Turn on the Settings tab's recommended fixes and nothing else (#1824).
+    UseRecommended,
     /// The Settings tab's scroll buttons: a page up (-1) or down (1).
     ScrollSettings(i32),
     /// Forget the players picked on the Demos tab.
@@ -887,6 +889,9 @@ fn action(command: &str) -> Action<'_> {
     }
     if command.eq_ignore_ascii_case("reset_settings") {
         return Action::ResetSettings;
+    }
+    if command.eq_ignore_ascii_case(crate::settings_tab::USE_RECOMMENDED_COMMAND) {
+        return Action::UseRecommended;
     }
     if command.eq_ignore_ascii_case(crate::settings_tab::SCROLL_UP_COMMAND) {
         return Action::ScrollSettings(-1);
@@ -3009,6 +3014,10 @@ mod hook {
             Action::DemoUp => unsafe { navigate(crate::demo_list_folders::go_up) },
             Action::ResetSettings => {
                 crate::commands::console_print(&format!("{NAME}: {}\n", reset_settings()));
+                Ok(())
+            }
+            Action::UseRecommended => {
+                crate::commands::console_print(&format!("{NAME}: {}\n", use_recommended()));
                 Ok(())
             }
             Action::ScrollSettings(pages) => {

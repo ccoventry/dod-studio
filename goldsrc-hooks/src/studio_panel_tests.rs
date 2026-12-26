@@ -189,6 +189,7 @@ fn button_commands_are_sorted_into_what_they_do() {
     assert_eq!(action("Demo_Forward"), Action::DemoForward);
     assert_eq!(action("demo_up"), Action::DemoUp);
     assert_eq!(action("reset_settings"), Action::ResetSettings);
+    assert_eq!(action("use_recommended"), Action::UseRecommended);
     assert_eq!(action("settings_up"), Action::ScrollSettings(-1));
     assert_eq!(action("settings_down"), Action::ScrollSettings(1));
 }

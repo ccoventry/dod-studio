@@ -56,6 +56,18 @@ eight that were on with no cvar until #1822 gave each one
 (`GOLDSRC_HOOKS_...=0`), the switch still takes the fix out of the session
 for a diagnosis, whatever the cvar says; the cvar is the player's switch.
 
+Seven of these off-by-default fixes are marked **Recommended** (#1824): the
+ones worth turning on for most clips, which still default to `0`. They are
+`ds_spec_match_pov`, `ds_spec_hud_below_bar`, `ds_hud_ignore_pov_map_keys`,
+`ds_hud_hide_weapon_list`, `ds_hud_crosshair_follow_dynamic`,
+`ds_hud_show_scope` and `ds_sound_restore_gunshots`. The Settings tab of the
+DoD Studio window ends each one's label with "(Recommended: ON)", on a line
+of its own at the top of its area, and the Commands tab ends its description
+the same way. The Settings tab's Use recommended button turns on these seven
+and changes no other setting; Reset to defaults turns them off again. The list is `RECOMMENDED` in
+`goldsrc-hooks/src/settings_tab.rs`, and a test holds each one there to a
+check box on the tab that defaults to `0`.
+
 | cvar | default | what it does | doc |
 | --- | --- | --- | --- |
 | `ds_spec_match_pov` | `0` (off) unless `GOLDSRC_HOOKS_SPEC_MATCH_POV=1` at launch | one switch for making a spectated first-person view look like the player's own recording. It turns on six things together: the first-person weapon's animations (firing, reloading, drawing, the bipod families, and grenades including primed ones); the spectator crosshair drawn as the POV view draws it: the `sprites/customXHair.spr` tile `cl_xhair_style` gives it, or for `cl_xhair_style 0` the red crosshair with its gap following the watched player's weapon, bipod or sandbag and speed (#308; a Players-table crosshair for that player wins; loses to `ds_hud_hide_crosshair`), and hidden when the player's own would be while playing: sprinting, in the air after a jump, going prone or getting up, crawling, on a ladder, reloading, just after a weapon switch, cycling a bolt rifle, holding a knife, spade or sniper rifle, or a machine gun that is not deployed (a zoomed sniper shows no crosshair even without this, as the game's spectator crosshair skips a zoomed view, so with `ds_hud_show_scope 0` the middle of their zoomed view is empty, as it is in the stock HLTV view; the scope needs `ds_hud_show_scope 1`); the camera dropping to the ground when the player goes prone, where the game leaves it at crouch height; the camera looking where the player looks while they crawl prone, where the game levels it because the server sends a crawling player's pitch as 0 (#1892; where their pitch ends up comes from the demo file read ahead of playback, #1154); the camera going down into a crouch over the 0.4 s their own view takes and ending when theirs does, where the game drops it four times faster and later, and back up at their own view's speed (#1144; to start with their view it reads the demo file ahead of playback on a background thread, #1154, and `ds_debug_status` says what it read); and the gun lowering off screen while they sprint, jump, go prone, crawl or climb a ladder, as their own does, and coming back up as theirs does when they let go of sprint running off an edge (#704, #1154) (`goldsrc-hooks/src/spectator_gun.rs`). All six stand down while a POV demo plays, which is the recording they match (#613); live play and HLTV demos are unaffected. The gunshots a demo lost are not part of it any more: they are `ds_sound_restore_gunshots`, in HLTV and POV demos alike (#1036). So a config that sets `ds_spec_match_pov 0` to silence the restored gunshots now needs `ds_sound_restore_gunshots 0` as well, and the "log every restored gunshot" that `ds_spec_match_pov 2` used to turn on is `ds_sound_restore_gunshots 2`. Off by default, so an HLTV demo's first-person view is the game's own (#1770); `ds_spec_match_pov 1` or the built-in Clean clips profile turns it on. It replaces `dodstudio_hltv_show_viewmodel_animations`, `dodstudio_hltv_play_missing_gunshots` and `dodstudio_match_pov_crosshair`; `dodstudio_hltv_gunshots_fix` and `dodstudio_hltv_gunshot_attenuation` are gone, since making gunfire carry further than POV hears it is not matching POV | [`goldsrc_hltv_animation_fix.md`](goldsrc_hltv_animation_fix.md), [`goldsrc_hltv_missing_gunshots.md`](goldsrc_hltv_missing_gunshots.md), [`goldsrc_crosshair.md`](goldsrc_crosshair.md) §2, [`goldsrc_spectator_camera.md`](goldsrc_spectator_camera.md) |
@@ -881,7 +893,9 @@ and never rewrite it. Only clicked settings are saved, so a setting never
 clicked follows the hook's default, including a default an update changes
 (#1770 turned three off), while a clicked one keeps the saved value until
 Reset to defaults, which puts every setting back to its default and deletes
-the file. The tab scrolls with the mouse wheel or its ▲/▼ buttons
+the file. Use recommended, beside it, turns on the settings marked
+Recommended (above the table) and saves them as clicks would, so Reset turns
+them off again; it leaves every other setting as it is. The tab scrolls with the mouse wheel or its ▲/▼ buttons
 when the window is too short for every row. The list lives in
 `goldsrc-hooks/src/settings_tab.rs` and `Settings.res` is generated from it: a
 new setting is one row there, and a test fails while `Commands.txt` has a
