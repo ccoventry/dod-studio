@@ -130,7 +130,7 @@ test('a demo cut off before its end: Repair first repairs it with the line sayin
     window.__mockInvokeHandlers.steam_state = () => 'ready';
   });
   await page.locator('#themed-confirm-choices button', { hasText: 'Repair first' }).click();
-  await expect(page.locator('#batch-status')).toHaveText('Repairing the demos cut off before their end (1 of 1)…');
+  await expect(page.locator('#batch-status')).toHaveText('Repairing demos first (1 of 1)…');
   await expect(page.locator('#start-capture-btn')).toBeDisabled();
   expect(await page.evaluate(() => window.__mockInvocations.some((c) => c.cmd === 'validate_paths'))).toBe(false);
   await page.evaluate(() => window.__repairDone());
@@ -150,7 +150,7 @@ test('a demo cut off before its end: Cancel Batch during Repair first cancels th
   await askAboutCutOff(page);
   await page.evaluate(() => { window.__holdRepair = true; });
   await page.locator('#themed-confirm-choices button', { hasText: 'Repair first' }).click();
-  await expect(page.locator('#batch-status')).toHaveText('Repairing the demos cut off before their end (1 of 1)…');
+  await expect(page.locator('#batch-status')).toHaveText('Repairing demos first (1 of 1)…');
   await expect(page.locator('#cancel-batch-btn')).toBeEnabled();
   await page.click('#cancel-batch-btn');
   await expect(page.locator('#cancel-batch-btn')).toBeDisabled();
@@ -189,7 +189,7 @@ test('a demo cut off before its end: Repair first waiting on the row\'s Repair &
     m.runRepairJob({ path: 'C:\\demos\\anzio.dem' }, () => new Promise((resolve) => { window.__splitDone = resolve; }), null, 'repairSplit');
   }));
   await page.locator('#themed-confirm-choices button', { hasText: 'Repair first' }).click();
-  await expect(page.locator('#batch-status')).toHaveText('Repairing the demos cut off before their end (1 of 1)…');
+  await expect(page.locator('#batch-status')).toHaveText('Repairing demos first (1 of 1)…');
   await page.evaluate(() => window.__splitDone(true));
   const line = 'Not started: anzio.dem was repaired and split while this waited. Check the queue and start again.';
   await expect(page.locator('#batch-status')).toHaveText(line);

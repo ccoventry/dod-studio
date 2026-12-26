@@ -107,7 +107,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // review_keys.rs lowered from 1096 to 928 by #1601, which moved its
     // 32-bit draw to review_keys_draw.rs.
     ("goldsrc-hooks/src/review_keys.rs", 928),
-    ("goldsrc-hooks/src/batch.rs", 1099),
+    // Raised to 1100 by #2265: the notes on the held pause and the lead-in
+    // wait say the events pipe can also be missing because another program
+    // took its name.
+    ("goldsrc-hooks/src/batch.rs", 1100),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),

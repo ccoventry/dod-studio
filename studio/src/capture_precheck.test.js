@@ -25,7 +25,7 @@ describe('capture_precheck (#953)', () => {
     expect(precheckLine('demos', 3, 12)).toBe('Checking the picked demos are where they were (3 of 12)…');
     expect(precheckLine('demos', 15, 12)).toBe('Checking the picked demos are where they were (12 of 12)…');
     expect(precheckLine('maps')).toBe('Checking the maps and demos for known problems…');
-    expect(precheckLine('repair', 0, 2)).toBe('Repairing the demos cut off before their end (1 of 2)…');
+    expect(precheckLine('repair', 0, 2)).toBe('Repairing demos first (1 of 2)…');
     expect(precheckLine('paths')).toBe('Checking the game and HLAE paths…');
     expect(precheckLine('game')).toBe('Checking whether the game is already open…');
     expect(precheckLine('steam')).toBe('Checking Steam…');

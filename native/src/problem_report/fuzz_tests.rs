@@ -1,11 +1,13 @@
-//! No text a log or a dump can hold makes the scrub or the mask panic: a
+//! No text a log or a dump can hold makes the scrub, the mask or the cut panic: a
 //! release build aborts on a panic, which would close Studio during Save
 //! (#1621 review: a 3-byte character right before a driveless path did).
 
+use super::cut_paths::cut_folder_paths;
 use super::identity::Identity;
 use super::mask::{mask_bytes, mask_text};
 use super::scrub::scrub_text;
 use super::secrets::hide_secret_values;
+use super::user_name::hide_user_name;
 
 /// Pieces a path to a profile is made of, whole driveless paths, and
 /// multi-byte characters of 2, 3 and 4 bytes to put around and between
@@ -107,14 +109,89 @@ fn random_text(rng: &mut Lcg) -> String {
 }
 
 #[test]
-fn the_scrub_never_panics_on_multi_byte_text() {
+fn the_scrub_and_the_user_name_pass_never_panic_on_multi_byte_text() {
     let mut rng = Lcg(1621);
     let identities = identities();
     for _ in 0..20_000 {
         let text = random_text(&mut rng);
         for identity in &identities {
             scrub_text(&text, identity);
+            hide_user_name(&text, identity, |text| cut_folder_paths(&text));
         }
+    }
+}
+
+/// What a path in a log line is made of and what can end one, besides
+/// [`FRAGMENTS`].
+const PATH_FRAGMENTS: [&str; 24] = [
+    "\"",
+    "\\\"",
+    "'",
+    "`",
+    "”",
+    "(",
+    ")",
+    "[",
+    "]",
+    "{",
+    "}",
+    "..",
+    ".",
+    "~",
+    "%TEMP%",
+    "<user>",
+    "<",
+    "|",
+    ".dem",
+    ".mp4 clips",
+    "3/40",
+    "MB/s",
+    "and/or",
+    "https://",
+];
+
+#[test]
+fn the_folder_cut_never_panics() {
+    let mut rng = Lcg(2147);
+    for _ in 0..100_000 {
+        let pieces = 1 + rng.next() % 12;
+        let text: String = (0..pieces)
+            .map(|_| {
+                let at = rng.next() % (FRAGMENTS.len() + PATH_FRAGMENTS.len());
+                FRAGMENTS
+                    .get(at)
+                    .unwrap_or_else(|| &PATH_FRAGMENTS[at - FRAGMENTS.len()])
+            })
+            .copied()
+            .collect();
+        cut_folder_paths(&text);
+    }
+}
+
+/// Pieces a folder's name can be made of.
+const FOLDER_FRAGMENTS: [&str; 14] = [
+    "Jane", " ", "'s", "(x)", "[2026]", "{a}", ", ", ".mp4", ".", "é", "3", " MB", " and", "-",
+];
+
+#[test]
+fn no_folder_of_a_quoted_path_is_left() {
+    let mut rng = Lcg(934);
+    for _ in 0..50_000 {
+        let folder = |rng: &mut Lcg| -> String {
+            let pieces = rng.next() % 5;
+            let name: String = (0..pieces)
+                .map(|_| FOLDER_FRAGMENTS[rng.next() % FOLDER_FRAGMENTS.len()])
+                .collect();
+            format!("F{name}F")
+        };
+        let separator = ["\\", "/", "\\\\"][rng.next() % 3];
+        let folders = [folder(&mut rng), folder(&mut rng)].join(separator);
+        let line = format!("Saved \"D:{separator}{folders}{separator}take 1.mp4\" in 2 s");
+        assert_eq!(
+            cut_folder_paths(&line),
+            "Saved \"take 1.mp4\" in 2 s",
+            "{line}"
+        );
     }
 }
 
@@ -182,5 +259,28 @@ fn the_password_blanking_and_the_text_mask_never_panic() {
         for identity in &identities {
             mask_text(blanked.clone(), identity);
         }
+    }
+}
+
+/// The same for a path without quotes, whose end is a guess: numbers at
+/// either end of a name, but no file's extension.
+#[test]
+fn no_folder_of_a_path_without_quotes_is_left() {
+    const PIECES: [&str; 12] = [
+        "Jane", "'s", "(x)", "[2026]", "{a}", ", ", ".", "é", "3", " MB", "-", " 8",
+    ];
+    let mut rng = Lcg(2025);
+    for _ in 0..50_000 {
+        let folder = |rng: &mut Lcg| -> String {
+            let pieces = rng.next() % 5;
+            let name: String = (0..pieces)
+                .map(|_| PIECES[rng.next() % PIECES.len()])
+                .collect();
+            let end = ["F", "2025", "8"];
+            format!("{}{name}{}", end[rng.next() % 3], end[rng.next() % 3])
+        };
+        let folders = [folder(&mut rng), folder(&mut rng)].join("\\");
+        let line = format!("Saved D:\\{folders}\\take 1.mp4 in 2 s");
+        assert_eq!(cut_folder_paths(&line), "Saved take 1.mp4 in 2 s", "{line}");
     }
 }
