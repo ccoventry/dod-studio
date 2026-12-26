@@ -18,7 +18,7 @@ use std::sync::{Arc, atomic::AtomicBool, mpsc::Sender};
 
 /// Whether `label` is the hook's word that the game froze or came back
 /// (#2388): news about the game, never a sign of the batch's progress.
-pub(super) fn is_game_freeze(label: &str) -> bool {
+pub(crate) fn is_game_freeze(label: &str) -> bool {
     game_freeze::parse(label).is_some()
 }
 

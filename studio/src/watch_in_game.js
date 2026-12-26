@@ -1,6 +1,6 @@
 // watch_in_game.js
 // Watch in Game and Test Capture (#2113): the two Try buttons on each
-// Highlight Details row (detail_pane.js sends `TRY_EVENT`), which show a look
+// Highlight Details card (detail_pane.js sends `TRY_EVENT`), which show a look
 // change without a capture and a render.
 //
 // - Watch in Game plays the highlight in the game, in front with its sound,
