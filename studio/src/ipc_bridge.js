@@ -896,6 +896,39 @@ export async function runningGameForBatch(request, captureMode, hookRunsBatch) {
     });
 }
 
+/** The refusal a capture batch with these paths would get for a missing hook
+ *  DLL, or null when it's found (capture_guards.rs, #2409). Resolves null
+ *  when the check itself fails: the batch's own guard still refuses. */
+export async function hookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("capture_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (capture_hook_dll_missing):", err);
+      return null;
+    });
+}
+
+/** Watch in Game's refusal for a missing hook DLL with these paths, or null
+ *  when it's found (watch_in_game.rs, #2409). Resolves null when the check
+ *  itself fails: the watch's own plan still refuses. */
+export async function watchHookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("watch_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (watch_hook_dll_missing):", err);
+      return null;
+    });
+}
+
+/** Launch Preview's refusal for a missing hook DLL with these paths, or
+ *  null when it's found (demo_preview.rs, #2409). Resolves null when the
+ *  check itself fails: the preview's own commands still refuse. */
+export async function previewHookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("preview_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (preview_hook_dll_missing):", err);
+      return null;
+    });
+}
+
 /** Closes game `pid` and resolves once it has gone (#666). */
 export async function closeRunningGame(pid) {
   return invoke("close_running_game", { pid })

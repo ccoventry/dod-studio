@@ -32,6 +32,7 @@ import { previewPartOf } from './demo_groups_logic.js';
 import { shiftTickStreaks } from './streak_range_tick.js';
 import { detailDamageWarning } from './detail_damage_warning.js';
 import { tryHeaderHtml, tryCellHtml, wireTryButtons } from './watch_in_game_cell.js';
+import { previewHookDllRefusal } from './hook_dll_check.js';
 
 let currentDemo = null;
 let currentDemoIdx = null;
@@ -274,14 +275,24 @@ window.addEventListener("DOMContentLoaded", () => {
       if (currentRefusePreview()) return;
       // A group previews one part: the one holding the first ticked
       // highlight, else the first (#1646); a preview plays one demo file.
+      // Read at the click, so a demo opened during the check below isn't
+      // the one previewed (#2409's review).
       const parts = liveParts();
       let previewDemo = previewPartOf(parts) || currentDemo;
+      // Disabled while it looks: a file on a sleeping drive can take a while.
+      btnLaunchPreview.disabled = true;
+      // Before the demo file check, the Google Drive question and copy and
+      // Repair first, none of which a preview refused for its hook DLL needs
+      // (#2409's review).
+      const noHookDll = await previewHookDllRefusal();
+      if (noHookDll) {
+        updatePreviewButtonStates();
+        return showToast(STRINGS.IPC.previewFailed(noHookDll), 'error');
+      }
       if (parts.length > 1) {
         logFrontendEvent(STRINGS.DEMO_GROUPS.previewPartLog(previewDemo.name || previewDemo.path, parts.length));
         showToast(STRINGS.DEMO_GROUPS.previewPartToast(previewDemo.name || previewDemo.path), 'info');
       }
-      // Disabled while it looks: a file on a sleeping drive can take a while.
-      btnLaunchPreview.disabled = true;
       const present = (await currentEnsureDemoFiles([previewDemo])) && (await currentOfferLocalCopies([previewDemo]));
       // A demo cut off before its end plays up to the cut; Repair first
       // swaps its repaired copy into the queue, which is previewed instead

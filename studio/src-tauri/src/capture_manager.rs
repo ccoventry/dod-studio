@@ -1330,8 +1330,8 @@ pub async fn start_capture_batch_impl(
         return Err(err);
     }
 
-    // ── Guard: an AGR batch needs its own rate (the UI blocks it too) ─────────
-    crate::capture_guards::require_agr_rate(&config_from_payload(&payload))?;
+    // ── Guards: an AGR batch's own rate, DoD Studio's hook DLL ────────────────
+    crate::capture_guards::refuse_before_start(&config_from_payload(&payload))?;
 
     // ── Guard: separate HUD cannot be captured through mirv_movie_ffmpeg ──────
     // HLAE writes blank frames to the HUD stream on the FFmpeg path — measured

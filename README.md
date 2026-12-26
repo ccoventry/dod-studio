@@ -42,7 +42,8 @@ you. Only go past a warning if your installer came from this project's
   play back, and some malware loads DLLs the same way. If your installer
   came from the Releases page, you can restore the file. If you're not sure,
   leave it there: DoD Studio still starts the game, but without its in-game
-  features and without its own guard against joining a server by mistake. Never
+  features and without its own guard against joining a server by mistake, and
+  it won't capture clips until the file is back. Never
   join a server from that game ([Staying VAC-safe](#staying-vac-safe)). Take a
   warning about any other file seriously.
 

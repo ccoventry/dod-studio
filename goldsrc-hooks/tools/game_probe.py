@@ -83,7 +83,7 @@ Examples:
         --step "cmd ds_hud_deathmsg players" --step "wait 1" ^
         --step "expect STEAM_0:" --step "shot kill-feed"
 
-    # A first-demo crash: start the demo at launch, as a batch does (#546),
+    # A first-demo crash: start the demo at launch, as a batch without the hook DLL once did (#546),
     # with a hook DLL built elsewhere.
     python goldsrc-hooks/tools/game_probe.py --install pre --at-launch ^
         --demo ktps8w1-stealth_soul_lenn_h1 --dll <path to dodstudio_goldsrc_hooks.dll> ^
@@ -1118,7 +1118,7 @@ def main():
     p.add_argument("--demo", help="demo name as the game takes it (relative to dod/, no .dem)")
     p.add_argument("--play", choices=["playdemo", "viewdemo"], default="playdemo")
     p.add_argument("--at-launch", action="store_true",
-                   help="start the demo from the launch command line (as a batch does), not from the menu")
+                   help="start the demo from the launch command line (as a batch without the hook DLL once did), not from the menu")
     p.add_argument("--step", action="append", default=[])
     p.add_argument("--dll", help="hook DLL (default: Studio's setting, then the repo's release build)")
     p.add_argument("--hlae", help="HLAE.exe (default: Studio's setting)")

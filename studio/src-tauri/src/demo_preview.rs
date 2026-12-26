@@ -58,8 +58,28 @@ impl PreviewError {
 /// or placed when there is none (#2269).
 fn needs_hook_dll(patcher_config: &PatcherConfig) -> Result<PathBuf, PreviewError> {
     patcher_config.goldsrc_hooks_dll().ok_or_else(|| {
-        PreviewError::refused(crate::messages::preview_start::PREVIEW_NEEDS_HOOK_DLL.to_string())
+        PreviewError::refused(crate::capture_guards::hook_dll_missing_for(
+            patcher_config,
+            crate::messages::preview_start::preview_needs_hook_dll,
+        ))
     })
+}
+
+/// Launch Preview's first check (`hook_dll_check.js`), ahead of its demo
+/// file check, Google Drive question and copy and Repair first, which a
+/// preview refused for its hook DLL never needed: the refusal both preview
+/// commands would give for these two paths, logged as theirs is, or nothing
+/// when the hook DLL is found. `needs_hook_dll` in those commands stays the
+/// guard. It checks only the hook DLL, not the HLAE and `hl.exe` paths that
+/// `resolve_preview_env` checks first, so with one of those missing too it
+/// names the hook DLL, and the commands name the other on the next click.
+#[tauri::command(async)]
+pub fn preview_hook_dll_missing(
+    hlae_path: String,
+    goldsrc_hooks_dll_path: Option<String>,
+) -> Option<String> {
+    let config = crate::capture_guards::hook_dll_config(hlae_path, goldsrc_hooks_dll_path);
+    needs_hook_dll(&config).err().map(|err| err.message)
 }
 
 /// What Launch Preview sent a running game: the command, and the lines
@@ -332,9 +352,20 @@ mod tests {
         let dir = crate::test_support::Scratch::new("preview_no_dll");
         let err = needs_hook_dll(&config(&dir, &dir.join("missing.dll"))).unwrap_err();
         assert!(err.refused);
-        assert_eq!(
-            err.message,
-            crate::messages::preview_start::PREVIEW_NEEDS_HOOK_DLL
+        // It names the file and folder it was looked for in, and the fix
+        // (#2409's review), as Start Capture Batch's refusal does.
+        assert!(
+            err.message.starts_with(&format!(
+                "DoD Studio's hook DLL, missing.dll, isn't in {}",
+                dir.display()
+            )),
+            "{}",
+            err.message
+        );
+        assert!(
+            err.message.contains("Launch Preview needs it"),
+            "{}",
+            err.message
         );
     }
 
@@ -346,6 +377,25 @@ mod tests {
         std::fs::write(&dll, b"dll").unwrap();
         let got = needs_hook_dll(&config(&dir, &dll)).unwrap();
         assert_eq!(got.file_name(), dll.file_name());
+    }
+
+    /// The early check Launch Preview makes gives the preview's own text,
+    /// and nothing once the file is there (#2409's review).
+    #[test]
+    fn the_early_check_gives_the_previews_text() {
+        let dir = crate::test_support::Scratch::new("preview_early_hook_dll");
+        let hlae = dir.join("hlae.exe").display().to_string();
+        let dll = dir.join(native::patch::batch_reuse::HOOK_DLL_NAME);
+        let config =
+            crate::capture_guards::hook_dll_config(hlae.clone(), Some(dll.display().to_string()));
+        let early = preview_hook_dll_missing(hlae.clone(), Some(dll.display().to_string()));
+        assert_eq!(early, needs_hook_dll(&config).err().map(|e| e.message));
+        assert!(early.unwrap().contains("Launch Preview needs it"));
+        std::fs::write(&dll, b"dll").unwrap();
+        assert_eq!(
+            preview_hook_dll_missing(hlae, Some(dll.display().to_string())),
+            None
+        );
     }
 
     /// The source and plan of a preview: a trimmed copy's line when

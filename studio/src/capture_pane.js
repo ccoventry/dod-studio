@@ -36,6 +36,7 @@ import { computeRequiredCaptureBytes, bytesPerFrameFor, obsBytesPerSecond } from
 import { readKillGaps, estimateKillGaps, wireKillGaps } from './kill_gaps_setting.js';
 import { uiStatusText } from './status_line.js';
 import { createCapturePrecheck } from './capture_precheck.js';
+import { hookDllRefusal } from './hook_dll_check.js';
 import { createCaptureProgress, endKind, completedToast, stopToast } from './capture_progress.js';
 import { clipVerdictToasts, shortClipCount } from './clip_verdict_toasts.js';
 import { takesShortfallToast } from './takes_shortfall_toast.js';
@@ -1229,6 +1230,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // A Watch in Game or Test Capture still starting would send its batch
       // into this one's game (#2113).
       if (isTryBusy()) return stopWith(STRINGS.WATCH_IN_GAME.CAPTURE_WAITS_FOR_TRY);
+      // Before any slow step, which a batch refused for its hook DLL never needed (#2409).
+      const noHookDll = await hookDllRefusal();
+      if (noHookDll) return stopWith(noHookDll);
 
       // The OBS and disk checks; false when one stopped the batch.
       const obsAndDiskReady = async () => {

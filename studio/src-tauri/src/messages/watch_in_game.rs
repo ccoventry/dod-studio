@@ -34,9 +34,16 @@ pub fn send_failed(e: impl Display) -> String {
     format!("Could not send the highlight to the game: {e}")
 }
 
-/// Watch in Game needs the hook DLL: the hook runs its batch.
-pub const NEEDS_HOOK_DLL: &str =
-    "Watch in Game needs DoD Studio's hook DLL, which plays the highlight in the game.";
+/// Watch in Game needs the hook DLL: the hook runs its batch. Where it was
+/// looked for and the fix are Start Capture Batch's (`hook_dll_missing_for`).
+pub fn needs_hook_dll(file: impl Display, folder: impl Display, dev_build: bool) -> String {
+    super::capture::hook_dll_missing_for(
+        "Watch in Game needs it to play the highlight in the game",
+        file,
+        folder,
+        dev_build,
+    )
+}
 
 /// Watch in Game plays one highlight at a time.
 pub const ONE_HIGHLIGHT: &str = "Watch in Game plays one highlight at a time.";
@@ -168,6 +175,12 @@ pub fn failed(why: impl Display, took: std::time::Duration) -> String {
     )
 }
 
+/// A watch refused at its first check, at the click (`hook_dll_check.js`):
+/// no time, since nothing was timed (#2409's review).
+pub fn refused(why: impl Display) -> String {
+    format!("[watch] Watch in Game not started: {why}")
+}
+
 /// Test Capture cleared the earlier test captures from a capture folder.
 pub fn earlier_test_captures_removed(count: usize, folder: impl Display) -> String {
     format!("[test capture] removed {count} earlier test capture folder(s) from {folder}")
@@ -176,4 +189,45 @@ pub fn earlier_test_captures_removed(count: usize, folder: impl Display) -> Stri
 /// An earlier test capture could not be removed.
 pub fn earlier_test_capture_not_removed(folder: impl Display, e: impl Display) -> String {
     format!("[test capture] could not remove the earlier test capture {folder}: {e}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A watch refused at the click says so with no time; one that failed
+    /// later says how long it took.
+    #[test]
+    fn a_watch_refused_at_the_click_gives_no_time() {
+        assert_eq!(
+            refused("no hook DLL"),
+            "[watch] Watch in Game not started: no hook DLL"
+        );
+        assert_eq!(
+            failed("no game", std::time::Duration::from_millis(2500)),
+            "[watch] Watch in Game not started after 2.5 s: no game"
+        );
+    }
+
+    /// The missing hook DLL names the file, the folder and the fix for the
+    /// kind of build, as Start Capture Batch's refusal does.
+    #[test]
+    fn the_missing_hook_dll_names_the_file_the_folder_and_the_fix() {
+        let installed = needs_hook_dll(
+            "dodstudio_goldsrc_hooks.dll",
+            "C:/Studio/goldsrc-hooks",
+            false,
+        );
+        assert!(
+            installed.starts_with("DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:/Studio/goldsrc-hooks, and Watch in Game needs it to play the highlight in the game."),
+            "{installed}"
+        );
+        assert!(installed.contains("installer again"), "{installed}");
+        let dev = needs_hook_dll("dodstudio_goldsrc_hooks.dll", "D:/repo/target", true);
+        assert!(
+            dev.contains("dodstudio_goldsrc_hooks.dll, isn't in D:/repo/target"),
+            "{dev}"
+        );
+        assert!(dev.contains("cargo build -p goldsrc-hooks"), "{dev}");
+    }
 }

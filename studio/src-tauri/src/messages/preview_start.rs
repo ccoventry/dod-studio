@@ -10,8 +10,16 @@ pub const GAME_STARTED_BY_ANOTHER_STUDIO: &str = "[preview] the open game was st
 /// The page's line once the demo is ready and the game is next.
 pub const STARTING_PREVIEW: &str = "Starting the preview…";
 
-/// A preview with no hook DLL to play it (#2269).
-pub const PREVIEW_NEEDS_HOOK_DLL: &str = "Launch Preview needs DoD Studio's hook DLL, and it wasn't found. Reinstalling DoD Studio puts it back.";
+/// A preview with no hook DLL to play it (#2269). Where it was looked for
+/// and the fix are Start Capture Batch's (`hook_dll_missing_for`).
+pub fn preview_needs_hook_dll(file: impl Display, folder: impl Display, dev_build: bool) -> String {
+    super::capture::hook_dll_missing_for(
+        "Launch Preview needs it to play the demo in the game",
+        file,
+        folder,
+        dev_build,
+    )
+}
 
 /// The demo to preview is no longer at its path.
 pub fn preview_demo_missing(name: impl Display) -> String {
@@ -70,6 +78,30 @@ pub fn preview_not_started(line: impl Display) -> String {
 mod tests {
     use super::*;
 
+    /// The missing hook DLL names the file, the folder and the fix for the
+    /// kind of build, as Start Capture Batch's refusal does: no longer
+    /// "reinstall" in a build made from the source tree.
+    #[test]
+    fn the_missing_hook_dll_names_the_file_the_folder_and_the_fix() {
+        let installed = preview_needs_hook_dll(
+            "dodstudio_goldsrc_hooks.dll",
+            "C:/Studio/goldsrc-hooks",
+            false,
+        );
+        assert!(
+            installed.starts_with("DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:/Studio/goldsrc-hooks, and Launch Preview needs it to play the demo in the game."),
+            "{installed}"
+        );
+        assert!(installed.contains("installer again"), "{installed}");
+        let dev = preview_needs_hook_dll("dodstudio_goldsrc_hooks.dll", "D:/repo/target", true);
+        assert!(
+            dev.contains("dodstudio_goldsrc_hooks.dll, isn't in D:/repo/target"),
+            "{dev}"
+        );
+        assert!(dev.contains("cargo build -p goldsrc-hooks"), "{dev}");
+        assert!(!dev.contains("installer"), "{dev}");
+    }
+
     #[test]
     fn preview_start_lines_keep_their_wording() {
         assert_eq!(
@@ -80,7 +112,6 @@ mod tests {
         let unplayable = preview_path_unplayable("Grüße.dem");
         assert!(unplayable.starts_with("The game can't open Grüße.dem where it is"));
         assert!(unplayable.contains("over 240 characters"), "{unplayable}");
-        assert!(PREVIEW_NEEDS_HOOK_DLL.starts_with("Launch Preview needs"));
         let copy = preview_copy_unplayable("a.dem", "D:/Gr\u{fc}\u{df}e/data");
         assert!(
             copy.starts_with("DoD Studio plays a.dem from its own copy in D:/Gr\u{fc}\u{df}e/data")

@@ -131,6 +131,23 @@ test.describe('a demo file that changes while Studio is open', () => {
     expect(streaks.map((s) => s.source_demo)).toEqual(['C:/dod/harrington.dem']);
   });
 
+  test('Launch Preview without the hook DLL refuses before the Google Drive question (#2409)', async ({ page }) => {
+    const text = "DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:\\Studio\\goldsrc-hooks, and Launch Preview needs it to play the demo in the game.";
+    await gotoHarness(page);
+    await row(page, 'harrington.dem').click();
+    await page.evaluate((refusal) => {
+      window.__mockInvokeHandlers.preview_hook_dll_missing = () => refusal;
+      window.__offers = 0;
+      window.__offer = async () => { window.__offers += 1; return true; };
+    }, text);
+    await page.click('#btn-launch-preview');
+    await expect(toast(page)).toContainText(text);
+    await expect(page.locator('#btn-launch-preview')).toBeEnabled();
+    expect(await page.evaluate(() => window.__offers)).toBe(0);
+    expect(await invoked(page, 'check_engine_processes')).toBe(0);
+    expect(await invoked(page, 'launch_demo_preview')).toBe(0);
+  });
+
   test('Open in Demo Analyzer from the menu on a file renamed away says so instead', async ({ page }) => {
     await gotoHarness(page);
     await renameInExplorer(page);
