@@ -60,6 +60,14 @@ pub struct DemoInfo {
     #[serde(default)]
     pub damage: Option<DemoDamage>,
 
+    /// Where a recorder's connection stall stops `viewdemo` outside DoD Studio,
+    /// on its clock, in seconds (#2297): see
+    /// [`server_frames`](crate::server_frames), which `goldsrc-hooks` puts
+    /// right while the demo plays. `None` for a demo with no such place, an
+    /// HLTV demo, and an analysis cached before it was looked for.
+    #[serde(default)]
+    pub stall_stop_secs: Option<f32>,
+
     /// No playback frame carries a view (#920): a file rebuilt from server
     /// traffic, whose kill feed and scoreboard play while the camera stays
     /// frozen at the map origin. See [`camera_data`].
@@ -318,6 +326,7 @@ impl From<&Demo> for DemoInfo {
             server_info_map_checksum: server_info_map_checksum(value),
             peak_packet_entities: Some(peak_packet_entities(value)),
             damage: None,
+            stall_stop_secs: crate::server_frames::stall_stop_secs(value),
             no_camera_data: camera_data::camera_frames(value).is_missing(),
         }
     }

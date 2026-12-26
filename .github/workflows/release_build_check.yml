@@ -40,6 +40,10 @@ jobs:
     # 16.5 min with no Rust cache on its trial run (PR #2197): hook DLL 2.5,
     # app 12.5, both installers 0.5; the release workflows take 15-23 min.
     timeout-minutes: 60
+    env:
+      # As the release workflows, so the symbols they upload are tried here.
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      CARGO_PROFILE_RELEASE_STRIP: none
     steps:
       - uses: actions/checkout@v7
         with:
@@ -89,3 +93,16 @@ jobs:
         working-directory: studio
         shell: bash
         run: npx tauri build --ci --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
+
+      # The symbols the release workflows upload to Sentry (#2147): that they
+      # are there, are of these very programs and hold source lines. Uploads
+      # nothing; this workflow has no Sentry token.
+      - name: Install sentry-cli
+        working-directory: .github/sentry_cli
+        run: npm ci --ignore-scripts
+
+      - name: Check the symbols
+        shell: bash
+        run: |
+          python .github/scripts/upload_symbols.py --check \
+            --cli .github/sentry_cli/node_modules/@sentry/cli-win32-x64/bin/sentry-cli.exe

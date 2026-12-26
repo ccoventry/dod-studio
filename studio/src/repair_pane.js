@@ -6,7 +6,8 @@
 // changed. A demo that recorded more than one map also gets Repair & Split
 // (repair_split.js): a split can't read past the damage, so it is repaired
 // first. Find shows a bar while it reads the demos; each repair shows its
-// own bar and step line in its row, then what it came to.
+// own bar and step line in its row, then what it came to, which
+// repair_status.js remembers for the queue and Highlight Details (#1974).
 
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -20,6 +21,7 @@ import { durationTextMs } from './time_format.js';
 import { sizeText } from './analyzer_damage.js';
 import { repairProgressBar, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
 import { repairThenSplit } from './repair_split.js';
+import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
 /** Wires the tab. Needs nothing from main.js: it reads the page's Target
@@ -140,7 +142,7 @@ export function createRepairPane() {
       return;
     }
     const started = Date.now();
-    logFrontendEvent(`[repair] Auditor: repairing ${picked.length} checked demo(s)`);
+    logFrontendEvent(R.auditorRepairStartLog(picked.length));
     let done = 0;
     cancelBtn.disabled = false;
     for (const [i, d] of picked.entries()) {
@@ -149,7 +151,7 @@ export function createRepairPane() {
     }
     cancelBtn.disabled = true;
     status.textContent = R.repairedN(done, picked.length);
-    logFrontendEvent(`[repair] Auditor: ${done} of ${picked.length} checked demo(s) repaired in ${durationTextMs(Date.now() - started)}`);
+    logFrontendEvent(R.auditorRepairDoneLog(done, picked.length, durationTextMs(Date.now() - started)));
   });
 
   /// Adds `d`'s row: tick, name (with a chip when a repair was saved
@@ -208,6 +210,8 @@ export function createRepairPane() {
     row.cell.appendChild(bar.el);
     try {
       const result = await repairDemo(d.path);
+      // What it came to is Highlight Details' and the queue's too (#1974).
+      noteRepairResult(d.path, result);
       showResult(row, result);
       if (result.verdict === 'repaired') {
         repairedCount += 1;
@@ -216,6 +220,7 @@ export function createRepairPane() {
       }
       return false;
     } catch (err) {
+      noteRepairFailed(d.path, err);
       row.result.textContent = R.failed(err);
       return false;
     } finally {

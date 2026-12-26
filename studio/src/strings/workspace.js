@@ -1,6 +1,9 @@
 // strings/workspace.js: the app's text for the workspace: sessions, the demo queue, teams and the project file.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { counted, plural } from '../plural.js';
+import { leftOutNote, restSetAside } from './set_aside.js';
+
 // The search for a moved demo ran out of time (or entries) before it had
 // looked everywhere (#1376): said wherever the search's answer is.
 const SEARCH_STOPPED_NOTE = 'The search for it stopped early, so a copy may be in a folder it did not reach. Use Locate… to pick the file.';
@@ -87,8 +90,8 @@ export const WORKSPACE_STRINGS = {
     rowCheckLabel: (demoName) => `Select ${demoName}`,
     HEADING_CHECK_TITLE: 'Tick or untick every demo shown in this group',
     headingCheckLabel: (heading) => `Select every demo in ${heading}`,
-    headingCheckLog: (heading, count, ticked) => `[queue] Group box: ${ticked ? 'ticked' : 'unticked'} ${count} demos under "${heading}"`,
-    rangeCheckLog: (count, ticked) => `[queue] Shift-click: ${ticked ? 'ticked' : 'unticked'} ${count} demos in a row`,
+    headingCheckLog: (heading, count, ticked) => `[queue] Group box: ${ticked ? 'ticked' : 'unticked'} ${counted(count, 'demo', 'demos')} under "${heading}"`,
+    rangeCheckLog: (count, ticked) => `[queue] Shift-click: ${ticked ? 'ticked' : 'unticked'} ${counted(count, 'demo', 'demos')} in a row`,
     TABLE_HEADER_DEMO_FILE: 'Demo File',
     TABLE_HEADER_HIGHLIGHTS: 'Highlights',
     TABLE_HEADER_SELECTED: 'Selected',
@@ -108,7 +111,7 @@ export const WORKSPACE_STRINGS = {
     // The totals row under the queue's header (queue_totals.js).
     totalsLabel: (shown, queued) => (shown === queued
       ? `Total: ${shown} demo${shown === 1 ? '' : 's'}`
-      : `Total: ${shown} of ${queued} demos`),
+      : `Total: ${shown} of ${counted(queued, 'demo', 'demos')}`),
     TOTALS_TITLE: 'Totals of the demos listed below, with the search and filters applied. Hover Status or Review for the numbers in words.',
     // #21: a project demo that is not at its saved path.
     MISSING_BADGE: 'missing',
@@ -127,6 +130,10 @@ export const WORKSPACE_STRINGS = {
     multiMapAlreadySplitTitle: (maps, files) => `This demo recorded ${maps.length} maps (${maps.join(', ')}), already split next to it: `
       + `${files.join(', ')}. This row uses the first map only.`,
     MULTI_MAP_SPLITTING: 'This demo is being split.',
+    // #2137: a remove refused while a Split or Repair of the demo runs.
+    removeWhileSplitRefused: (name) => `"${name}" stays in the queue while it is being split. Remove it once the split ends.`,
+    removeWhileRepairRefused: (name) => `"${name}" stays in the queue while it is being repaired. Remove it once the repair ends.`,
+    removeWhileJobsRefused: (count) => `${count} demos stay in the queue while they are being split or repaired. Remove them once that ends.`,
     removeDemoConfirm: (name) => `Remove "${name}" from the queue? It has tracked work (a Pending/Captured/Rendered status, a note, or an edited kill range) that will be lost.`,
     trackedBadgeTooltip: (reasons) => `Tracked — has ${reasons.join(', ')}. Protected from Clear Untracked in Workspace mode.`,
     rowDeleteLog: (name, trackedNote) => `[queue] Row delete: removed "${name}"${trackedNote}`,
@@ -136,6 +143,8 @@ export const WORKSPACE_STRINGS = {
     REASON_CLIP_NAME: 'a typed clip name',
     REASON_REVIEW: 'a Keep/Maybe/Skip review mark',
     REASON_RANGE: 'an edited kill range',
+    // set_aside.js: work whose highlights the last scan couldn't match.
+    reasonSetAside: (n) => `work on ${counted(n, 'highlight', 'highlights')} its last scan couldn't match`,
     EMPTY_DASH: '—',
   },
   // ── Teams list (#445) — clan tags found in the project's demos ──────────
@@ -152,7 +161,7 @@ export const WORKSPACE_STRINGS = {
     HEADER_SAME_AS: 'Same team as',
     SAME_AS_NONE: '—',
     EMPTY: 'No tags found yet. They appear once demos with tagged players are in the queue.',
-    unreadNote: (count) => `${count} demo(s) in the queue were scanned before teams were read.`,
+    unreadNote: (count) => `${counted(count, 'demo', 'demos')} in the queue ${plural(count, 'was', 'were')} scanned before teams were read.`,
     READ_BUTTON: 'Read Their Teams',
     READ_BUTTON_TITLE: 'Scan those demos again. Statuses, notes and kill ranges are kept.',
     READING_BUTTON: 'Reading...',
@@ -201,9 +210,9 @@ export const WORKSPACE_STRINGS = {
     toast: (names, count) =>
       `${count === 1 ? 'A saved setting' : `${count} saved settings`} couldn't be read by this version and show${count === 1 ? 's' : ''} the default: ${names}. ${count === 1 ? 'It stays' : 'They stay'} in the settings file until you change ${count === 1 ? 'it' : 'them'}.`,
     // The whole settings file couldn't be read, so Studio started with a new
-    // install's settings (#1820). The activity log names the file and its copy.
+    // install's settings, finishing clips aside (#1820, #440). The activity log names the file and its copy.
     RESET_TOAST:
-      "Studio's settings file couldn't be read, so your settings were reset to a new install's. The activity log says where a copy of the old file is kept.",
+      "Studio's settings file couldn't be read, so your settings were reset to a new install's, with Finish clips automatically off. The activity log says where a copy of the old file is kept.",
   },
   // After a .json project loads (#528, project_convert.js).
   PROJECT_CONVERT: {
@@ -239,7 +248,7 @@ export const WORKSPACE_STRINGS = {
     projectSavedToast: (path) => `Project session saved successfully to ${path}`,
     NEW_SESSION_TOAST: 'Started a new session.',
     SAVE_PROJECT_ERROR: 'Error saving project session.',
-    loadedDemosToast: (count) => `Loaded ${count} demos from project file`,
+    loadedDemosToast: (count) => `Loaded ${counted(count, 'demo', 'demos')} from project file`,
     // #21: demos a loaded project names that are no longer where it says.
     RELOCATE_DEMOS_TITLE: 'Demos have moved',
     RELOCATE_DEMOS_MESSAGE: 'These demos aren\'t at their saved location any more, but a matching file (same size, same start) was found for each. Hover one for its full path.',
@@ -248,24 +257,37 @@ export const WORKSPACE_STRINGS = {
     relocateFolder: (folder) => `now in ${folder}`,
     RELOCATE_CONFIRM: 'Use new locations',
     RELOCATE_CANCEL: 'Leave as missing',
-    relocatedDemosToast: (count) => `Updated the location of ${count} moved demo(s).`,
+    relocatedDemosToast: (count) => `Updated the location of ${count} moved ${plural(count, 'demo', 'demos')}.`,
     LOCATE_DEMO_DIALOG_TITLE: 'Where is this demo now?',
     LOCATE_MISMATCH_TITLE: 'Different file',
     locateMismatchMessage: (name, picked) =>
       `${picked} isn't the ${name} that was scanned (its size or start is different), so this row's highlights won't line up with it.\n\nReplace the row with ${picked}? It's scanned fresh with its own highlights, and this row's statuses and notes are dropped.`,
     LOCATE_MISMATCH_CONFIRM: 'Replace with this demo',
+    LOCATE_OTHER_END_TITLE: 'This copy may be damaged',
+    locateOtherEndMessage: (name, picked) =>
+      `${picked} has the size and start of the ${name} that was scanned, but it ends differently. It may be a damaged copy, or one cut short.\n\nUse it anyway? This row's highlights, statuses and notes stay, but a highlight in a damaged part won't capture right.`,
+    LOCATE_OTHER_END_CONFIRM: 'Use it anyway',
+    // A row whose last scan was of a damaged file, or lacked highlights the
+    // user marked: another file may well be the better one, so it is scanned.
+    // `sameStart`: it has the size and start of that file, so it is the same
+    // recording; another size or start can be another demo altogether.
+    locateRescanTitle: (sameStart) => (sameStart ? 'Another copy of this demo' : 'Another file for this demo'),
+    locateRescanMessage: (name, picked, { damaged, sameStart }) =>
+      `${picked} isn't the same file as the ${name} this row was last scanned from, which ${damaged ? 'was damaged' : "couldn't be matched to all your marks"}.`
+      + `${sameStart ? '' : " Its size or start is different, so use it only if it's the same recording, not another demo."}\n\nUse it? It's scanned in this row's place. Your marks, notes and kill ranges go to the highlights found in it, and the rest stay with the demo.`,
+    LOCATE_RESCAN_CONFIRM: 'Scan it here',
     locateAlreadyQueued: (name) => `That file is already in the queue as ${name}. Pick this demo's own file, or remove one of the two rows first.`,
     missingDemosToast: (names, searchStopped = false) => {
       const shown = names.slice(0, 3).join(', ');
       const more = names.length > 3 ? ` and ${names.length - 3} more` : '';
-      return `${names.length} demo(s) in this project could not be found: ${shown}${more}. Their highlights can't be captured until they're back.${searchStopped ? ` ${SEARCH_STOPPED_NOTE}` : ''}`;
+      return `${counted(names.length, 'demo', 'demos')} in this project could not be found: ${shown}${more}. ${plural(names.length, 'Its', 'Their')} highlights can't be captured until ${plural(names.length, "it's", "they're")} back.${searchStopped ? ` ${SEARCH_STOPPED_NOTE}` : ''}`;
     },
     // Appended to a missing-demo toast when the search for a copy stopped early.
     SEARCH_STOPPED_NOTE,
     leftMissingToast: (names) => {
       const shown = names.slice(0, 3).join(', ');
       const more = names.length > 3 ? ` and ${names.length - 3} more` : '';
-      return `Left ${names.length} moved demo(s) as missing: ${shown}${more}. Each row has a Use found copy button.`;
+      return `Left ${names.length} moved ${plural(names.length, 'demo', 'demos')} as missing: ${shown}${more}. Each row has a Use found copy button.`;
     },
     USE_ALL_FOUND_COPIES: 'Use all found copies',
     // Queued demos whose files went while Studio was open (demo_file_recheck.js);
@@ -316,7 +338,7 @@ export const WORKSPACE_STRINGS = {
     identicalCopyFolder: (folder) => `in ${folder}`,
     // #21: demos whose file changed on disk after they were scanned.
     CHANGED_DEMOS_TITLE: 'Demos have changed',
-    CHANGED_DEMOS_MESSAGE: "These demos aren't the files they were scanned from (their size or start is different), so their highlights won't line up. Capture didn't start.",
+    CHANGED_DEMOS_MESSAGE: "These demos' files have changed since they were scanned, so their highlights may be missing or not line up. Capture didn't start.",
     CHANGED_DEMOS_QUESTION: "Rescan them now? Their highlights are replaced by the new scan; marks, notes, status and kill ranges go with any highlight found again.",
     CHANGED_DEMOS_RESCAN: 'Rescan',
     // Opening a project with demos an older DoD Studio scanned (scan_version.js).
@@ -341,12 +363,13 @@ export const WORKSPACE_STRINGS = {
     OUTDATED_DEMOS_NOT_NOW: 'Not now',
     // What a rescan did with the highlights' work (rescan_carry.js).
     rescanCarryToast: (kept, total) => kept === total
-      ? `Rescan kept the marks, notes, status and kill ranges of all ${total} highlight${total === 1 ? '' : 's'} with work on them.`
-      : `Rescan kept the work on ${kept} of ${total} highlights. The other ${total - kept} couldn't be found in the new scan; their marks and notes are listed in the activity log (View Logs).`,
-    rescanCarryLog: (kept, total, demos) => `[rescan] kept the work on ${kept} of ${total} highlight(s) across ${demos} demo(s)`,
+      ? `Rescan kept the marks, notes, status and kill ranges of ${plural(total, 'the 1 highlight with work on it', `all ${total} highlights with work on them`)}.`
+      : `Rescan kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. ${restSetAside(total - kept, 'the new scan', 'the demo')}`,
+    rescanCarryLog: (kept, total, demos) => `[rescan] kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')} across ${counted(demos, 'demo', 'demos')}`,
+    leftOutNote,
     rescanDemoLog: (name) => `[rescan] ${name}:`,
     rescanNarrowedLog: (time, player) => `[rescan]   ${time} ${player}: the new scan splits its Kill Range over two highlights; kept on the one holding most of its kills`,
-    rescanUncarriedLog: (time, player, timeline, reason, work) => `[rescan]   NOT KEPT ${time} ${player} (${timeline}): ${reason}. ${work}`,
+    rescanUncarriedLog: (time, player, timeline, reason, work) => `[rescan]   SET ASIDE ${time} ${player} (${timeline}): ${reason}. ${work}`,
     RESCAN_UNCARRIED_REASON: {
       'no-piece': 'the demo did not scan',
       'not-found': 'no highlight in the new scan has the same player and kills',
@@ -356,15 +379,17 @@ export const WORKSPACE_STRINGS = {
     // #217: splitting a queued demo that recorded more than one map.
     queueSplitDone: (name, names) => `Split ${name} into ${names.length} demo${names.length === 1 ? '' : 's'}: ${names.join(', ')}`,
     // What happened to the original's highlight work (split_carry.js).
-    splitCarryToast: (name, kept, total) => kept === total
-      ? `${name}: kept the marks, notes, status and kill ranges of all ${total} highlight${total === 1 ? '' : 's'} with work on them.`
-      : `${name}: kept the work on ${kept} of ${total} highlights. The other ${total - kept} couldn't be found in the split demos; their marks and notes are listed in the activity log (View Logs).`,
-    splitCarryLog: (name, kept, total, pieces) => `[split] ${name} -> ${pieces.join(', ')}: kept the work on ${kept} of ${total} highlight(s)`,
+    // `holder` is the split demo that keeps the rest, null when there is none.
+    splitCarryToast: (name, kept, total, holder = null) => kept === total
+      ? `${name}: kept the marks, notes, status and kill ranges of ${plural(total, 'the 1 highlight with work on it', `all ${total} highlights with work on them`)}.`
+      : `${name}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. ${restSetAside(total - kept, 'the split demos', holder)}`,
+    splitCarryLog: (name, kept, total, pieces) => `[split] ${name} -> ${pieces.join(', ')}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}`,
     splitNarrowedLog: (time, player, piece) => `[split]   ${time} ${player}: its Kill Range spans two highlights in ${piece}; kept on the one holding most of its kills`,
-    splitUncarriedLog: (time, player, timeline, reason, work) => `[split]   NOT KEPT ${time} ${player} (${timeline}): ${reason}. ${work}`,
+    splitUncarriedLog: (time, player, timeline, reason, work, aside) => `[split]   ${aside ? 'SET ASIDE' : 'NOT KEPT'} ${time} ${player} (${timeline}): ${reason}. ${work}`,
     SPLIT_UNCARRIED_REASON: {
       'no-piece': 'its map was not written as a demo of its own (shorter than a minute), or the piece did not scan',
       'not-found': 'no highlight in the split demo has the same player and kills',
+      'other-moment': 'the same player and kills are there only at another moment, or in another recording',
       ambiguous: 'the same player and kills fit more than one highlight',
       taken: 'another highlight\'s work went to the same highlight',
     },
@@ -389,8 +414,8 @@ export const WORKSPACE_STRINGS = {
       return `[capture] ${name} recorded ${maps.length} maps: capturing ${maps[0]} only; `
         + `${rest.join(', ')} ${rest.length === 1 ? 'is' : 'are'} left out (split the demo to capture ${rest.length === 1 ? 'it' : 'them'})`;
     },
-    captureFirstMapOnly: (n) => `[capture] Capturing only the first map of ${n} demos that recorded more than one map; `
-      + 'split them to capture the maps after it',
+    captureFirstMapOnly: (n) => `[capture] Capturing only the first map of ${counted(n, 'demo', 'demos')} that recorded more than one map; `
+      + `split ${plural(n, 'it', 'them')} to capture the maps after it`,
     RELOCATE_CANCEL_PLAIN: 'Cancel',
     LOAD_PROJECT_ERROR: 'Error loading project session.',
 
@@ -430,15 +455,15 @@ export const WORKSPACE_STRINGS = {
     skippedDemosToast: (skipped) => {
       const shown = skipped.slice(0, 3).map((s) => `${s.name} (${s.reason})`).join('; ');
       const more = skipped.length > 3 ? `; and ${skipped.length - 3} more` : '';
-      return `${skipped.length} demo(s) could not be read and were skipped: ${shown}${more}`;
+      return `${counted(skipped.length, 'demo', 'demos')} could not be read and ${plural(skipped.length, 'was', 'were')} skipped: ${shown}${more}`;
     },
     statusGeneric: (status) => `Status: ${status}`,
     SCAN_CANCELLING_STATUS: 'Cancelling…',
     SCANNING_PLEASE_WAIT_ROW: 'Scanning... please wait.',
     scanCompleteToast: (count, unchanged = 0) =>
       unchanged > 0
-        ? `Scan complete (${count} new or changed demo(s) found, ${unchanged} already in the queue and unchanged)`
-        : `Scan complete (${count} demo(s) found)`,
+        ? `Scan complete (${count} new or changed ${plural(count, 'demo', 'demos')} found, ${unchanged} already in the queue and unchanged)`
+        : `Scan complete (${counted(count, 'demo', 'demos')} found)`,
     // #531: the folder walk's bounds stopped it short; `cap` is the scan's.
     scanCapToast: (cap) => {
       const parts = [];
@@ -448,7 +473,7 @@ export const WORKSPACE_STRINGS = {
     },
     scanCancelledToast: (count) =>
       count > 0
-        ? `Scan cancelled (${count} demo(s) added before cancel)`
+        ? `Scan cancelled (${counted(count, 'demo', 'demos')} added before cancel)`
         : 'Scan cancelled, nothing added',
     scanErrorToast: (err) => `Error: ${err}`,
     scanErrorStatus: (err) => `Could not scan: ${err}`,
@@ -460,11 +485,11 @@ export const WORKSPACE_STRINGS = {
 
     QUEUE_ALREADY_EMPTY: 'Queue is already empty.',
     NO_DEMOS_MATCH_SEARCH: 'No demos match the current search.',
-    filterScopeNote: (visible, total) => ` (search filter active — only considered ${visible} of ${total} demo(s) in the queue)`,
+    filterScopeNote: (visible, total) => ` (search filter active — only considered ${visible} of ${counted(total, 'demo', 'demos')} in the queue)`,
     NOTHING_TRACKED_TO_CLEAR: 'Nothing to clear — every visible demo has tracked work on it.',
-    removedUntrackedToast: (count, keptNote, scopeNote) => `Removed ${count} untracked demo(s)${keptNote}.${scopeNote}`,
+    removedUntrackedToast: (count, keptNote, scopeNote) => `Removed ${count} untracked ${plural(count, 'demo', 'demos')}${keptNote}.${scopeNote}`,
     keptWithTrackedWork: (count) => `, kept ${count} with tracked work`,
-    clearUntrackedLog: (count, keptNote, scopeNote, names) => `[queue] Clear Untracked: removed ${count} demo(s)${keptNote}.${scopeNote} — ${names}`,
+    clearUntrackedLog: (count, keptNote, scopeNote, names) => `[queue] Clear Untracked: removed ${counted(count, 'demo', 'demos')}${keptNote}.${scopeNote} — ${names}`,
 
     CLEAR_SELECTED_TITLE: 'Clear Selected Demos',
     CLEAR_ALL_TITLE: 'Clear All Demos',
@@ -473,21 +498,19 @@ export const WORKSPACE_STRINGS = {
     CLEAR_ALL_ANYWAY: 'Clear All Anyway',
     REMOVE_ANYWAY: 'Remove Anyway',
     CLEAR_ANYWAY_DEFAULT: 'Clear Anyway',
-    DEMO_SINGULAR: 'demo',
-    DEMO_PLURAL: 'demos',
     VERB_REMOVES: 'removes',
-    clearSummaryTracked: (verb, count, plural, trackedCount) => `This ${verb} ${count} ${plural} — ${trackedCount} of them have tracked work (a Pending/Captured/Rendered status, a note, or an edited kill range) that will be lost. This cannot be undone.`,
-    clearSummaryUntracked: (verb, count, plural) => `This ${verb} ${count} ${plural}. None currently have tracked work on them. This cannot be undone.`,
+    clearSummaryTracked: (verb, count, trackedCount) => `This ${verb} ${counted(count, 'demo', 'demos')} — ${plural(count, 'it has', `${trackedCount} of them ${plural(trackedCount, 'has', 'have')}`)} tracked work (a Pending/Captured/Rendered status, a note, or an edited kill range) that will be lost. This cannot be undone.`,
+    clearSummaryUntracked: (verb, count) => `This ${verb} ${counted(count, 'demo', 'demos')}. ${plural(count, 'It has no tracked work on it.', 'None currently have tracked work on them.')} This cannot be undone.`,
 
     NO_DEMOS_SELECTED: 'No demos selected — check rows in the queue first.',
-    allSelectedHiddenToast: (count) => `All ${count} selected demo(s) are hidden by the current search — nothing visible to remove.`,
-    hiddenCheckedNote: (count) => ` (${count} other selected demo(s) hidden by the search filter were left untouched)`,
-    removeSelectedConfirm: (count, hiddenNote) => `Remove ${count} selected demo(s) from the queue?${hiddenNote}`,
-    removedSelectedToast: (savedFirst, count, hiddenNote) => `${savedFirst ? 'Saved, then removed' : 'Removed'} ${count} demo(s) from the queue.${hiddenNote}`,
-    clearSelectedLog: (count, savedNote, hiddenNote, names) => `[queue] Clear Selected: removed ${count} demo(s)${savedNote}.${hiddenNote} — ${names}`,
-    removeAllConfirm: (count, note) => `Remove ${count} demo(s) from the queue? None have tracked work on them.${note}`,
-    clearedAllToast: (savedFirst, count, note) => `${savedFirst ? 'Saved, then cleared' : 'Cleared'} ${count} demo(s) from the queue.${note}`,
-    clearAllLog: (count, savedNote, note, names) => `[queue] Clear All: removed ${count} demo(s)${savedNote}.${note} — ${names}`,
+    allSelectedHiddenToast: (count) => `${plural(count, 'The selected demo is', `All ${count} selected demos are`)} hidden by the current search — nothing visible to remove.`,
+    hiddenCheckedNote: (count) => ` (${count} other selected ${plural(count, 'demo', 'demos')} hidden by the search filter ${plural(count, 'was', 'were')} left untouched)`,
+    removeSelectedConfirm: (count, hiddenNote) => `Remove ${count} selected ${plural(count, 'demo', 'demos')} from the queue?${hiddenNote}`,
+    removedSelectedToast: (savedFirst, count, hiddenNote) => `${savedFirst ? 'Saved, then removed' : 'Removed'} ${counted(count, 'demo', 'demos')} from the queue.${hiddenNote}`,
+    clearSelectedLog: (count, savedNote, hiddenNote, names) => `[queue] Clear Selected: removed ${counted(count, 'demo', 'demos')}${savedNote}.${hiddenNote} — ${names}`,
+    removeAllConfirm: (count, note) => `Remove ${counted(count, 'demo', 'demos')} from the queue? ${plural(count, "It has no tracked work on it.", "None have tracked work on them.")}${note}`,
+    clearedAllToast: (savedFirst, count, note) => `${savedFirst ? 'Saved, then cleared' : 'Cleared'} ${counted(count, 'demo', 'demos')} from the queue.${note}`,
+    clearAllLog: (count, savedNote, note, names) => `[queue] Clear All: removed ${counted(count, 'demo', 'demos')}${savedNote}.${note} — ${names}`,
     SAVED_SESSION_FIRST_NOTE: ' (saved session first)',
   },
   // ── rescan_recent.js: every recent session's outdated demos in one go (#938)
@@ -520,12 +543,12 @@ export const WORKSPACE_STRINGS = {
     doneToast: (done, total, failed) => `Rescanned ${done} of ${total} session${total === 1 ? '' : 's'}`
       + (failed > 0 ? `; ${failed} failed (see View Logs).` : '.'),
     // Activity log, one line per session, like #926's [scan] lines.
-    doneLog: (name, demos, elapsed, backup) => `[rescan] ${name}: ${demos} demo(s) rescanned in ${elapsed} and saved (backup: ${backup})`,
+    doneLog: (name, demos, elapsed, backup) => `[rescan] ${name}: ${counted(demos, 'demo', 'demos')} rescanned in ${elapsed} and saved (backup: ${backup})`,
     failedLog: (name, elapsed, err) => `[rescan] ${name}: failed after ${elapsed}, not saved: ${err}`,
     skippedLog: (name) => `[rescan] ${name}: skipped for now`,
     missingLog: (path) => `[rescan] ${path}: file not found, skipped`,
     noDemosLog: (name) => `[rescan] ${name}: none of its outdated demos are on disk, nothing to rescan`,
-    stoppedLog: (left) => `[rescan] stopped by Cancel; ${left} session(s) left as they were`,
+    stoppedLog: (left) => `[rescan] stopped by Cancel; ${counted(left, 'session', 'sessions')} left as ${plural(left, 'it was', 'they were')}`,
     OPEN_FAILED: "the session didn't open",
     SCAN_FAILED: 'the scan failed',
     SAVE_FAILED: "the session wasn't saved",
@@ -564,11 +587,13 @@ export const WORKSPACE_STRINGS = {
     MENU_GROUP: 'Group the parts of this half',
     MENU_REMOVE_GROUP: 'Remove all parts from Queue',
     groupMenuLabel: (name) => `Actions for ${name}`,
+    removeGroupRefused: (why) => `The group was not removed. ${why}`,
     removeGroupConfirm: (count) => `Remove all ${count} parts from the queue? Some have work on them (marks, notes, captures). The files stay on disk.`,
     // Activity log (#873).
     offerLog: (names, confidence, reason) => `[demo groups] offered (${confidence}): ${names.join(', ')} (${reason})`,
     goneLog: (names) => `[demo groups] not saved: a part left the queue while asked about ${names.join(', ')}`,
     NOT_NOW_LOG: 'not now',
     decidedLog: (decision, names) => `[demo groups] ${decision}: ${names.join(', ')}`,
+    partReplacedLog: (decision, gone, replacement) => `[demo groups] ${decision}: ${replacement} takes the place of ${gone}`,
   },
 };

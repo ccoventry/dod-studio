@@ -31,15 +31,24 @@ function allRenders(takeIndex) {
 
 const renderId = (takeKey, render) => `${takeKey}\u0000${render.started_unix_ms}\u0000${render.stream}`;
 
+/** Whether Find Moved Videos was told to forget the render (#1866): its
+ *  video was deleted on purpose, so no clip is moved onto its file. */
+const isForgotten = (render) => render?.forgotten === true;
+
 /** A candidate move. `mover` is the render whose file `to` is (see
  *  `mergeMoves`); its size, when Studio knows it, lets the script check the
- *  file there is that video (#1526). */
+ *  file there is that video (#1526). A forgotten mover's candidate is marked
+ *  `forgotten`: it is never written, but the path it had still counts as
+ *  one more video's (#1866). */
 function candidate(from, to, why, takeKey, mover) {
   const size = Number.isFinite(mover.output_size_bytes) && mover.output_size_bytes > 0 ? mover.output_size_bytes : null;
-  return { from, to, why, moverId: renderId(takeKey, mover), size };
+  const move = { from, to, why, moverId: renderId(takeKey, mover), size };
+  if (isForgotten(mover)) move.forgotten = true;
+  return move;
 }
 
-/** One move per path the project's renders were moved from (`moved_from`). */
+/** One move per path the project's renders were moved from (`moved_from`).
+ *  A forgotten render's are marked `forgotten` (see `candidate`). */
 export function movesFromRecord(takeIndex) {
   return allRenders(takeIndex).flatMap(({ takeKey, render }) => movedFromOf(render)
     .map((from) => candidate(from, render.output_path, 'moved', takeKey, render)));
@@ -51,7 +60,9 @@ export function movesFromRecord(takeIndex) {
  * stream, from its path there (and any `moved_from` it had) to its path now.
  * Returns `{ moves, matched, unmatched, unmatchedPaths }`: renders found in
  * both, and the backup's renders this project no longer has, with every path
- * those had (a clip there may be one of them, see `mergeMoves`). Throws
+ * those had (a clip there may be one of them, see `mergeMoves`). A render
+ * the project has forgotten (#1866) is matched, and its moves are marked
+ * `forgotten` (see `candidate`). Throws
  * `NOT_A_PROJECT_FILE` on text that isn't a project file.
  */
 export function movesFromBackup(takeIndex, backupText) {
@@ -95,7 +106,12 @@ export function movesFromBackup(takeIndex, backupText) {
  * where each of those videos is now, so the script leaves the clip as it is
  * and names it for a check by hand. `alsoHad` are paths renders no longer in
  * the project had (a backup's unmatched renders): a clip at a path one of
- * them had may be that render, so that path is reused too.
+ * them had may be that render, so that path is reused too. A forgotten
+ * render (#1866) counts as a video that had its paths, so a path it shares
+ * is reused too, but a move from it is never written, and its own file
+ * (deleted on purpose) is never in `could_be`. A path that only forgotten
+ * or gone videos had leaves `could_be` empty: it is then neither a move nor
+ * a reused name, like a path only one gone video had.
  *
  * Returns `{ moves: [{ from, to, why, size_bytes? }], reused: [{ path, could_be: [...] }] }`:
  * `size_bytes` is the size Studio recorded for the video at `to`.
@@ -111,12 +127,16 @@ export function mergeMoves(takeIndex, candidates, alsoHad = []) {
   const nowAt = new Map();
   allRenders(takeIndex).forEach(({ takeKey, render }) => {
     const id = renderId(takeKey, render);
+    if (isForgotten(render)) {
+      [render.output_path, ...movedFromOf(render)].forEach((path) => had(path, id));
+      return;
+    }
     nowAt.set(id, render.output_path);
     had(render.output_path, id);
   });
   const usable = (candidates || []).filter((move) => move.from && move.to && pathKey(move.from) !== pathKey(move.to));
   usable.forEach((move) => {
-    nowAt.set(move.moverId, move.to);
+    if (!move.forgotten) nowAt.set(move.moverId, move.to);
     had(move.from, move.moverId);
   });
   (alsoHad || []).forEach((path) => {
@@ -129,7 +149,7 @@ export function mergeMoves(takeIndex, candidates, alsoHad = []) {
     const key = pathKey(move.from);
     const who = [...hadBy.get(key)];
     if (who.length === 1) {
-      if (!moves.has(key)) {
+      if (!move.forgotten && !moves.has(key)) {
         const written = { from: move.from, to: move.to, why: move.why };
         if (move.size !== null && move.size !== undefined) written.size_bytes = move.size;
         moves.set(key, written);
@@ -142,6 +162,9 @@ export function mergeMoves(takeIndex, candidates, alsoHad = []) {
       const path = nowAt.get(id);
       if (path && !couldBe.some((p) => pathKey(p) === pathKey(path))) couldBe.push(path);
     });
+    // No video still in the project had it (only forgotten or gone ones):
+    // no clip there can be pointed anywhere, so it is not listed (#1866).
+    if (couldBe.length === 0) return;
     reused.set(key, { path: move.from, could_be: couldBe });
   });
   return { moves: [...moves.values()], reused: [...reused.values()] };

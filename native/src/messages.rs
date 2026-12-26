@@ -14,6 +14,7 @@
 // `native/examples/`, whose output is for the developer running them
 // (#237, D19). Issue #33.
 
+pub mod batch_links;
 pub mod batch_problems;
 pub mod bsp;
 pub mod cloud;
@@ -26,6 +27,7 @@ pub mod downloads;
 pub mod engine_build;
 pub mod game_cfgs_line;
 pub mod game_folder;
+pub mod game_freeze;
 pub mod game_remote;
 pub mod game_requests;
 pub mod game_reuse;
@@ -33,6 +35,7 @@ pub mod hd;
 pub mod headshot_louder;
 pub mod hook_dll;
 pub mod killfeed_layout;
+pub mod local_copies;
 pub mod map_builds;
 pub mod map_check;
 pub mod map_wads;
@@ -790,6 +793,79 @@ pub fn launcher_try_wait_failed(err: impl Display) -> String {
 
 pub fn game_up_batch_started(pid: u32, lines: impl Display) -> String {
     format!("[HLAE] The game is up (PID {pid}); started the batch: `{lines}`")
+}
+
+/// #2121: how long the open game took to run the batch's early lines.
+pub fn open_game_ran_early_lines(millis: u128) -> String {
+    format!("[HLAE] The open game ran the batch's early lines in {millis} ms")
+}
+
+/// #725: lines the open game sent before it ran this batch's early lines,
+/// which an earlier batch left (a clip a frozen game summed up after a
+/// Cancel), so this batch did not take them for its own.
+pub fn earlier_batch_lines_left_out(count: usize) -> String {
+    let lines = if count == 1 { "line" } else { "lines" };
+    format!(
+        "[HLAE] Left out {count} {lines} the open game sent before it ran this batch's early lines: they are an earlier batch's"
+    )
+}
+
+/// #725: marker sources of the open game, each with how many lines it held,
+/// never brought this batch's early-lines echo within `grace` of the first
+/// line each brought after the start, so their lines go on as this batch's
+/// unsorted. Only a source whose own grace ran out is named as such; the log
+/// letting go with the pipe is said as that (#2402's re-check, finding 14).
+pub fn open_game_echo_never_came(
+    sources: &[crate::game_handoff::NeverEchoed],
+    grace: impl Display,
+) -> String {
+    use crate::game_handoff::MarkerSource;
+    let name = |source| match source {
+        MarkerSource::ConsoleLog => "the console log",
+        MarkerSource::EventsPipe => "the events pipe",
+    };
+    let own: Vec<&str> = sources
+        .iter()
+        .filter(|s| !s.with_pipe)
+        .map(|s| name(s.source))
+        .collect();
+    let (on, whose) = match own.as_slice() {
+        [one] => ((*one).to_string(), "its"),
+        _ => (format!("either {}", own.join(" or ")), "each one's"),
+    };
+    let along: String = sources
+        .iter()
+        .filter(|s| s.with_pipe)
+        .map(|s| format!(", and from {} with it,", name(s.source)))
+        .collect();
+    let held: usize = sources.iter().map(|s| s.held).sum();
+    let lines = if held == 1 { "line" } else { "lines" };
+    let held = if held == 0 {
+        String::new()
+    } else {
+        format!(" ({held} {lines} held till now)")
+    };
+    format!(
+        "[HLAE] The open game's early-lines echo never came on {on} within {grace} of {whose} first line after the batch's start, so what comes from there{along} is taken as this batch's{held}"
+    )
+}
+
+/// #725: lines the open game's sources still held, with no echo yet, when
+/// the batch stopped inside the grace: dropped, since that soon after the
+/// start no clip of the batch can end in them.
+pub fn open_game_held_lines_dropped_at_stop(count: usize) -> String {
+    let lines = if count == 1 { "line" } else { "lines" };
+    format!(
+        "[HLAE] Dropped {count} {lines} the open game sent before this batch's early-lines echo, which had not come when the batch stopped"
+    )
+}
+
+/// #2121: the open game never said it ran the early lines, so the batch
+/// started once the wait for it ran out.
+pub fn open_game_never_echoed(waited: impl Display) -> String {
+    format!(
+        "[HLAE] The open game didn't confirm the batch's early lines within {waited}; starting the batch anyway"
+    )
 }
 
 pub fn handoff_failed(why: impl Display) -> String {
@@ -2001,13 +2077,6 @@ pub fn cleanup_session_junction_failed(
     why: impl std::fmt::Display,
 ) -> String {
     format!("[cleanup] Failed to remove session_junction {path}: {why}")
-}
-
-pub fn cleanup_pool_junction_failed(
-    path: impl std::fmt::Display,
-    why: impl std::fmt::Display,
-) -> String {
-    format!("[cleanup] Failed to remove pool junction {path}: {why}")
 }
 
 pub fn cleanup_exit_trigger_failed(

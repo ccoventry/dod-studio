@@ -35,6 +35,7 @@ function setUp(demos, { onDisk = [], moved = {}, unfound = {}, wait = async () =
         d.foundAt = moved[d.path] || null;
         d.onlineOnly = !d.foundAt && unfound.online_only === true;
         d.searchStopped = !d.foundAt && unfound.search_stopped_early === true;
+        d.damagedFound = !d.foundAt && unfound.ends_differ === true;
       });
       return {
         found: gone.filter((d) => d.foundAt),
@@ -76,7 +77,7 @@ describe('Look again', () => {
     await look.lookAgain();
     expect(toasts()).toEqual(['2 demos are back, 1 still missing.']);
     expect(app.onReturned.mock.calls).toEqual([[[demos[0], demos[1]]]]);
-    expect(logged()[0]).toContain('Look again: 3 missing demo(s)');
+    expect(logged()[0]).toContain('Look again: 3 missing demos');
     expect(logged().at(-1)).toContain('2 back, 0 at a new place, 1 still missing');
   });
 
@@ -258,6 +259,7 @@ describe('Look again', () => {
   it.each([
     ['stopped early', { search_stopped_early: true }, 'The search stopped early, so copies may be in folders it did not reach.'],
     ['left cloud files unread', { online_only: true }, 'Files that may be 2 of the missing demos are in the cloud'],
+    ['found only damaged copies', { ends_differ: true }, 'The files found for 2 missing demos start like them but end differently, so one of each two is damaged'],
   ])('says when the search %s, and shows it for as long as it takes to read', async (_, unfound, note) => {
     const { look } = setUp([missing('a.dem'), missing('b.dem')], { unfound });
     await look.lookAgain();
@@ -400,6 +402,7 @@ describe('after a Locate that matched', () => {
   it.each([
     ['may be files in the cloud', { online_only: true }, 'Another missing demo may have moved along with it, but the file is in the cloud'],
     ['may be in folders it did not reach', { search_stopped_early: true }, 'The search near that demo stopped early'],
+    ['have only a damaged copy there', { ends_differ: true }, 'The file found for a missing demo starts like it but ends differently, so one of the two is damaged'],
   ])('says when others %s', async (_, unfound, note) => {
     const { look } = setUp([missing('a.dem')], { unfound });
     await look.offerOthers(located);

@@ -203,7 +203,7 @@ fn pov_stats() {
 
 /// #811: a damaged copy of the fixture is analysed up to the break, and says
 /// where that is. Built here, so CI runs it.
-mod damaged {
+pub(crate) mod damaged {
     use super::*;
 
     fn total_kills(analysis: &Analysis) -> usize {
@@ -267,6 +267,19 @@ mod damaged {
         let damaged = Analysis::try_from_bytes(&bytes[..bytes.len() - 10]).expect("reads");
         let damage = damaged.demo_info.damage.expect("the cut is noted");
         assert_eq!(damage.byte_offset, directory, "{damage:?}");
+    }
+
+    /// A recording that never finished has no directory either, so it counts
+    /// as cut off where its frames end (#1983), and its zeros in a stopped
+    /// copy change nothing of that (#2059). Every frame reads.
+    #[test]
+    fn an_unfinished_demo_is_cut_off_where_its_frames_end() {
+        let bytes = unfinished();
+        let read = Analysis::try_from_bytes(&bytes).expect("read by its frames");
+        assert_eq!(total_kills(&read), total_kills(analysis()));
+        let damage = read.demo_info.damage.expect("the lost directory is noted");
+        assert!(damage.is_cut_off(), "{damage:?}");
+        assert_eq!(damage.byte_offset, bytes.len() as u64);
     }
 
     #[test]
@@ -334,6 +347,89 @@ mod damaged {
         let json = serde_json::to_string(&damaged).unwrap();
         let back: Analysis = serde_json::from_str(&json).unwrap();
         assert_eq!(back.demo_info.damage, damaged.demo_info.damage);
+    }
+
+    /// The first `keep` of `bytes`, then zeros to its full size: a copy that
+    /// stopped after Windows gave the file its full size, its directory among
+    /// the zeros.
+    pub(crate) fn padded(bytes: &[u8], keep: usize) -> Vec<u8> {
+        let mut padded = bytes[..keep].to_vec();
+        padded.resize(bytes.len(), 0);
+        padded
+    }
+
+    /// `bytes` cut at `keep`, with and without zeros to its full size, read
+    /// the same, its damage among it.
+    pub(crate) fn assert_reads_as_the_same_cut(bytes: &[u8], keep: usize) {
+        let damaged = Analysis::try_from_bytes(&padded(bytes, keep))
+            .unwrap_or_else(|e| panic!("{keep}: {e}"));
+        // Recording that ends in zero bytes can't be told from the padding:
+        // the cut is where the last non-zero byte ends.
+        let end = bytes[..keep].iter().rposition(|&b| b != 0).unwrap() + 1;
+        let cut = Analysis::try_from_bytes(&bytes[..end]).unwrap();
+        assert_eq!(damaged.demo_info.damage, cut.demo_info.damage, "{keep}");
+        // The whole state, maps compared by key whatever their order.
+        assert_eq!(
+            serde_json::to_value(&damaged).unwrap(),
+            serde_json::to_value(&cut).unwrap(),
+            "{keep}"
+        );
+    }
+
+    /// The fixture as a recording that never finished: header offset 0, no
+    /// directory after its frames.
+    pub(crate) fn unfinished() -> Vec<u8> {
+        let mut bytes = fixture();
+        let directory = dod::le::u32_at(&bytes, 540).unwrap() as usize;
+        bytes.truncate(directory);
+        bytes[540..544].fill(0);
+        bytes
+    }
+
+    /// The zeros read as an empty directory, and the analysis was empty
+    /// (#2059); then the frame the copy stopped in read with zeros for its
+    /// rest, one frame more than a plain cut (at 2,406,312 bytes a zeroed
+    /// clock made it "read up to 0:00"). The padded copy now reads exactly
+    /// as the same cut without the zeros, at every cut point.
+    #[test]
+    fn a_copy_cut_off_at_full_size_reads_as_the_same_cut() {
+        let bytes = fixture();
+        let named = 2_406_312;
+        let points = (0..24).map(|k| bytes.len() / 5 + k * (bytes.len() * 3 / 5) / 24);
+        for keep in std::iter::once(named).chain(points) {
+            assert_reads_as_the_same_cut(&bytes, keep);
+        }
+    }
+
+    /// A copy that stopped inside the directory keeps its entry count, and its
+    /// entries' offsets are zeros. Read as entries they pointed at the demo's
+    /// own header, and the damage was there (#2059).
+    #[test]
+    fn a_copy_cut_off_inside_its_directory_reads_as_the_same_cut() {
+        let bytes = fixture();
+        let directory = dod::le::u32_at(&bytes, 540).unwrap() as usize;
+        for into in [1, 4 + 40, 4 + 92, 4 + 92 + 40] {
+            assert_reads_as_the_same_cut(&bytes, directory + into);
+        }
+    }
+
+    /// A recording that never finished has no directory for the zeros to hold,
+    /// and they are told by their number instead (#2059).
+    #[test]
+    fn an_unfinished_demo_cut_off_at_full_size_reads_as_the_same_cut() {
+        let bytes = unfinished();
+        for k in 0..6 {
+            assert_reads_as_the_same_cut(&bytes, bytes.len() / 5 + k * bytes.len() / 8);
+        }
+    }
+
+    /// At two thirds the copy has kills and highlights before the cut.
+    #[test]
+    fn a_copy_cut_off_at_full_size_lists_its_highlights_up_to_the_cut() {
+        let bytes = fixture();
+        let damaged = Analysis::try_from_bytes(&padded(&bytes, bytes.len() * 2 / 3)).unwrap();
+        assert!(total_kills(&damaged) > 0);
+        assert!(!crate::highlights::highlights(&damaged).all.is_empty());
     }
 
     #[test]
@@ -489,6 +585,46 @@ fn headshots_are_told_from_the_helmet_events() {
     assert_eq!(count(Headshot::Yes), 7);
     assert_eq!(count(Headshot::No), 11);
     assert_eq!(count(Headshot::Unknown), 0);
+}
+
+#[test]
+fn the_recorders_kills_carry_their_shot() {
+    let recorder = player("CI_FIXTURE DEMO TESTER").id.clone();
+    let kills = &analysis().state.kill_positions;
+    let (own, others): (Vec<_>, Vec<_>) = kills
+        .iter()
+        .partition(|k| k.killer.as_ref() == Some(&recorder));
+    assert!(others.iter().all(|k| k.shot.is_none()));
+    // No scope on a Garand, a Colt, a knife or a grenade.
+    assert!(own.iter().all(|k| k.shot.unwrap().zoomed == Some(false)));
+    // Seconds the gun was quiet before and after the round that killed, as
+    // the demo's `CurWeapon` messages time them, by gun kill in demo order.
+    let quiet: Vec<_> = own
+        .iter()
+        .filter(|k| matches!(k.weapon, Weapon::Garand | Weapon::M1911))
+        .map(|k| {
+            let shot = k.shot.unwrap();
+            (shot.quiet_before.unwrap(), shot.quiet_after.unwrap())
+        })
+        .collect();
+    let expected = [
+        (0.463, 10.0),
+        (10.0, 8.931),
+        (8.931, 0.388),
+        (10.0, 10.0),
+        (3.365, 0.15),
+    ];
+    assert_eq!(quiet.len(), expected.len());
+    for (got, want) in quiet.iter().zip(expected) {
+        assert!((got.0 - want.0).abs() < 0.002, "{got:?} for {want:?}");
+        assert!((got.1 - want.1).abs() < 0.002, "{got:?} for {want:?}");
+    }
+    // A knife or a grenade fires no round.
+    assert!(
+        own.iter()
+            .filter(|k| matches!(k.weapon, Weapon::Kabar | Weapon::Mk2Grenade))
+            .all(|k| k.shot.unwrap().quiet_before.is_none())
+    );
 }
 
 #[test]

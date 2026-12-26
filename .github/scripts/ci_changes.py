@@ -82,7 +82,11 @@ WEB_AND_PYTHON = [
     "studio/src/", "studio/tests/web/", "studio/vite.config.web.js", "studio/playwright.config.web.js",
 ]
 
-OUTPUTS = ["everything", "rust", "hooks", "frontend", "web_python"]
+# HD texture tools tests (#1797): the scripts and their tests, and the file
+# whose wheel URLs give the versions the job installs (hd_tools_pins.py).
+HD_TOOLS = ["goldsrc-hooks/tools/hd/", "native/src/hd/python.rs"]
+
+OUTPUTS = ["everything", "rust", "hooks", "frontend", "web_python", "hd_tools"]
 
 
 def matches(path, pattern):
@@ -111,6 +115,7 @@ def decide(event, base, paths):
         "hooks": any_match(paths, HOOKS),
         "frontend": any_match(paths, FRONTEND, FRONTEND_EXCLUDE) or any_match(paths, FRONTEND_ALSO),
         "web_python": any_match(paths, WEB_AND_PYTHON),
+        "hd_tools": any_match(paths, HD_TOOLS),
     }
     return {"everything": False, **areas}
 

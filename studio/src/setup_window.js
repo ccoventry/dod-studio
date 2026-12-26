@@ -5,12 +5,12 @@
 // IPC of its own. Step 1 explains how to make a movie copy of the dod folder,
 // and its Make a movie copy… button opens movie_copy_ui.js's dialog (#939).
 import { STRINGS } from './strings.js';
+import { driveLabel } from './path_display.js';
 import { escapeHtml } from './html.js';
 import { languageFileNote, languageFileButton, isListedFolder, gameFolderOptions } from './game_folder.js';
 import {
   SETUP_STEPS,
   defaultDemoFolder,
-  driveLabel,
   formatBytes,
   EXE_NAMES,
   usesPlayFolder,
@@ -55,6 +55,8 @@ export function createSetupWindow(deps) {
   const S = STRINGS.SETUP;
 
   let index = 0;
+  // The step drawn last: another one starts at its top, a redraw stays put.
+  let drawnIndex = null;
   // The demo folder Finish scans. Starts as the movie copy's dod folder.
   let demoFolder = null;
 
@@ -66,6 +68,7 @@ export function createSetupWindow(deps) {
     if (!modal) return;
     index = typeof step === 'number' ? step : Math.max(0, SETUP_STEPS.indexOf(step));
     demoFolder = null;
+    drawnIndex = null;
     modal.style.display = 'flex';
     render();
   }
@@ -116,7 +119,8 @@ export function createSetupWindow(deps) {
     const folderWarn = folders.length && !isListedFolder(folders, snap.gameFolder)
       ? `<div class="setup-note warn" id="setup-hl-folder-missing">${escapeHtml(STRINGS.CAPTURE_CONFIG.gameFolderMissing(snap.gameFolder || 'dod'))}</div>`
       : '';
-    return `<p>${escapeHtml(S.HL_INTRO)}</p>${movieCopyButton(snap)}
+    return `<div class="setup-note warn" id="setup-hl-online-play">${escapeHtml(S.HL_ONLINE_PLAY)}</div>
+      <p>${escapeHtml(S.HL_INTRO)}</p>${movieCopyButton(snap)}
       <div class="setup-note info">${escapeHtml(S.HL_RECOMMEND)}</div>
       <div class="setup-field">
         <div class="setup-field-label">${escapeHtml(S.HL_FIELD)} ${exeStatus(snap.hlPath, snap.hlState, S.HL_FOUND, EXE_NAMES.hl)} ${build}</div>
@@ -257,11 +261,17 @@ export function createSetupWindow(deps) {
     else if (key === 'ffmpeg') contentEl.innerHTML = ffmpegStep(snap);
     else if (key === 'captures' || key === 'renders') contentEl.innerHTML = folderStep(key, snap);
     else contentEl.innerHTML = demosStep(snap, checklist.steps[index].done);
+    if (drawnIndex !== index) contentEl.scrollTop = 0;
+    drawnIndex = index;
 
     const on = (id, fn) => contentEl.querySelector(`#${id}`)?.addEventListener('click', fn);
     on('setup-hl-browse', () => deps.pickHl());
     contentEl.querySelector('#setup-game-folder')
-      ?.addEventListener('change', (e) => deps.setGameFolder(e.target.value));
+      ?.addEventListener('change', async (e) => {
+        await deps.setGameFolder(e.target.value);
+        // A warning about the folder is the step's last line, below this list.
+        contentEl.querySelector('.setup-note.warn:last-child')?.scrollIntoView({ block: 'nearest' });
+      });
     on('setup-hl-language-show', () => deps.showLanguageFile());
     on('setup-hl-movie-copy', () => deps.openMovieCopy());
     on('setup-hlae-browse', () => deps.pickHlae());

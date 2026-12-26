@@ -88,7 +88,7 @@ use std::time::{Duration, Instant};
 use lock_recover::lock_or_recover;
 
 use crate::cmd_list::{self, call_real, wrap};
-use crate::commands::console_print;
+use crate::commands::console_notice;
 use crate::names::console_name;
 use crate::setting::Setting;
 
@@ -357,8 +357,10 @@ fn switch_note(plan: &Plan) -> String {
     )
 }
 
+/// Every line here is the hook's own, about the `dem_forcehltv` it took
+/// over: a notice.
 fn say(line: &str) {
-    console_print(&format!("{line}\n"));
+    console_notice(&format!("{line}\n"));
     unsafe { crate::debug::report(&format!("forcehltv_now: {line}")) };
 }
 

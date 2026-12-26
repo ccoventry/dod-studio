@@ -31,6 +31,7 @@ import {
 import { showToast } from './toast.js';
 import { listenFfmpegMissing } from './ffmpeg_missing_toast.js';
 import { streakUid, resolveTake, setVerifiedStatus } from './take_index.js';
+import { allHighlights } from './set_aside.js';
 import { clipNamesForTakes, maxNameLength } from './clip_name.js';
 import { getClipNameTemplate, clipNameTemplateErrors } from './clip_name_ui.js';
 import { setFieldError, clearFieldError } from './field_error.js';
@@ -64,6 +65,7 @@ import { warnNvencSessions, startNvencSessionWarning } from './nvenc_sessions.js
 import { startTakePreview } from './take_preview.js';
 import { startTakeChecks } from './take_checks.js';
 import { fillNameCell } from './partial_take.js';
+import { appendNoSoundMark } from './no_sound_take.js';
 import { renderSizeText } from './byte_size.js';
 
 /** How often the crash-recovery prompt looks again while another dialog is open. */
@@ -372,6 +374,7 @@ function updateJobRow(row, j, rowState = {}) {
   row.dataset.signature = signature;
 
   fillNameCell(row.querySelector('.rj-name'), j);
+  appendNoSoundMark(row.querySelector('.rj-name'), j);
   row.querySelector('.rj-stream').textContent = j.stream;
   row.querySelector('.rj-frames').textContent = j.frames;
   row.querySelector('.rj-date').textContent = j.date;
@@ -825,7 +828,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     // the set-by-hand mark goes (#105).
     let markCleared = false;
     demos.forEach(demo => {
-      (demo.streaks || []).forEach(streak => {
+      allHighlights(demo).forEach(streak => {
         if (!uids.has(streakUid(demo.path, streak))) return;
         // Idempotent: separate_hud produces two render jobs (all + hudcolor)
         // sharing one take_key, so this fires twice per take — the second
@@ -1090,9 +1093,9 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
       const queued = jobs.filter((j) => j.status === JOB_STATUS.QUEUED).length;
       if (!queued) return;
       cancelQueuedBtn.disabled = true;
-      logFrontendEvent(`[render] Cancel Queued clicked with ${queued} queued row(s)`);
+      logFrontendEvent(STRINGS.RENDER.cancelQueuedClickedLog(queued));
       cancelQueuedRenderJobs()
-        .then((n) => logFrontendEvent(`[render] Cancel Queued: ${n} row(s) cancelled`))
+        .then((n) => logFrontendEvent(STRINGS.RENDER.cancelQueuedDoneLog(n)))
         .catch((err) => {
           console.error('IPC Execution Error (cancelQueuedRenderJobs):', err);
           logFrontendEvent(`[render] Cancel Queued failed: ${err}`);

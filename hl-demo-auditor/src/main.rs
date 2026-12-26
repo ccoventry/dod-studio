@@ -1,5 +1,8 @@
 //! Directory scanning and duplicate auditing tool for GoldSrc/Source/Source2 demo files.
 
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
+
 use clap::Parser;
 use hl_demo_auditor::{collect_demos, find_duplicates, integrity_line, scan_dir};
 use std::fs;
@@ -190,9 +193,12 @@ fn run_repair(paths: &[PathBuf]) -> i32 {
     }
 }
 
-/// The holes a repair found, one line each.
+/// What a repair put right: a connection stall, or its holes, one line each.
 fn print_holes(report: &analysis::repair::RepairReport) {
     use hl_demo_auditor::messages as text;
+    if report.stall_updates > 0 {
+        println!("{}", text::stall_line(report.stall_updates));
+    }
     for (n, hole) in report.holes.iter().enumerate() {
         println!("{}", text::hole_line(n + 1, hole));
     }

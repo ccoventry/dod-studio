@@ -4,7 +4,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 
 ## When
 
-- **Light pass, at the end of every working session:** branches, worktrees and test files, published pages, the agents' notes, and the lessons of the session (sections 4, 10, 11 and 12's first part), plus whether `main` was merged back into `dev` after the last release (section 9, release drift).
+- **Light pass, at the end of every working session:** branches, worktrees and test files, published pages, the agents' notes, and the lessons of the session (sections 4, 10, 11 and 12's first part), plus whether `main` was merged back into `dev` after the last release (section 9, release drift), and whether every issue filed this session carries an `area:` label (section 2, naming and labels; #2039).
 - **Full pass, weekly:** every section below. Nobody has to remember to ask: the main session (the one the owner is talking to; not subagents, reviews or unattended passes) reads the log at the end of section 12 when it starts, and when the last `full` row there is more than 7 days old, its first reply says so in one line and offers the pass (CLAUDE.md, housekeeping bullet). Only full passes are logged. A decline is not logged in the repo, since every row costs a docs PR: it lasts that day only, so the next day asks again.
 
 ## Rules for a pass
@@ -88,14 +88,14 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 
 ## 7. Coding standards: trend
 
-`coding_standards.md` is mostly checked in review: each PR's review checks the diff against it and lists breaches separately from bugs. This section tracks whether the code as a whole is moving the right way. Re-measure each full pass. The workspace build needs the hook DLL first in a fresh worktree (CLAUDE.md, build traps). Keep the counting scripts beside the pass's report, not in a worktree that gets removed, so the next pass reuses them and its numbers compare.
+`coding_standards.md` is mostly checked in review: each PR's review checks the diff against it and lists breaches separately from bugs. This section tracks whether the code as a whole is moving the right way. Re-measure each full pass. The workspace build needs the hook DLL first in a fresh worktree (CLAUDE.md, build traps). The `let _ =` count comes from `tools/agent-kit/let_discards.py`, so every pass counts it the same way (#2037). Keep the other counting scripts beside the pass's report, not in a worktree that gets removed, so the next pass reuses them and its numbers compare.
 
 | Measure | How |
 |---|---|
 | Functions over Clippy's `cognitive_complexity` threshold | `rustup run 1.98.1 cargo clippy --workspace --all-targets -- -A clippy::all -W clippy::cognitive_complexity`. Report two numbers: all, and outside `examples/`. |
-| Files over the size prompt | Rust files over about 1,000 non-test lines (lines before the file's first top-level `#[cfg(test)]`, skipping `tests.rs` and `*_tests.rs`, the rule `source-checks/tests/source_tree`'s `non_test_lines` uses) and JS files in `studio/src` over 600. Also list any ceiling raised since the last pass in `file_ceilings.rs`, `file_ceilings.test.js` or `main.js`'s `BUDGET`. |
+| Files over the size prompt | Rust files over about 1,000 non-test lines (all lines less each top-level test module's own, under `#[cfg(test)]` or `#[cfg(all(test, ..))]`: an inline `mod x {` through its closing `}` and a `mod x;` its declaration, wherever it sits; skipping `tests.rs` and `*_tests.rs`; the rule `source-checks/tests/source_tree`'s `non_test_lines` uses) and JS files in `studio/src` over 600. Also list any ceiling raised since the last pass in `file_ceilings.rs`, `file_ceilings.test.js` or `main.js`'s `BUDGET`. |
 | `String` errors in `native` | grep `, String>` in `native/src/**/*.rs`, non-test lines (#1382). |
-| `let _ =` with no comment that isn't a send, emit or cleanup of our own file | No script in the repo yet (pass 3 used a one-off script with this rule): grep `let _ =` in `*.rs` outside tests, drop sends, emits and removals of our own files, and count the rest with no comment on or above the line (coding standards, section 5). |
+| `let _ =` with no comment that isn't a send, emit or removal | `python -I tools/agent-kit/let_discards.py` (`--list` for each `file:line`): `let _ =` in `*.rs` outside tests, sends, emits and removals (`remove_file`, `remove_dir`, `remove_dir_all`), whoever's file it is, dropped, the rest counted when no comment sits on or above the line (coding standards, section 5; the script's docstring gives the exact rule). |
 | ESLint `max-params` warnings | `npm run lint` in `studio/`. |
 | Files whose inline tests should move to a sibling file | Files over 1,000 lines in total whose non-test lines are under 1,000 (#1380). |
 
@@ -111,7 +111,7 @@ When a list gets short, propose turning it into a CI gate (coding standards, "Ca
 | 2026-12-13 | 27 / 14 | Rust 24, JS 12 (36) | 183 | 130 | 8 | 8 |
 | 2026-12-19 | 27 / 14 | Rust 25, JS 12 (37) | 185 | 131 | 8 | 11 |
 
-The 2026-12-06 `let _ =` count is the first one made by a script, a one-off kept outside the repo that applies the rule in the table above (non-test lines, sends, emits and removals of our own files dropped, no comment on or above the line; 20 of the 128 are bare `let _ = x;` silencers). The earlier counts were made by hand, so the jump is not a trend. The 2026-12-13 counts use the same scripts as 2026-12-06; its JS 12 includes one test file (`queue_covered_demos.test.js`), 11 without it. Those scripts were lost with their worktree, so the 2026-12-19 counts come from rewrites of the same rules (JS 12 again with that test file); `let _ =` may differ by a few from the old script's.
+The 2026-12-06 `let _ =` count is the first one made by a script, a one-off kept outside the repo that applies the rule in the table above (non-test lines, sends, emits and removals of our own files dropped, no comment on or above the line; 20 of the 128 are bare `let _ = x;` silencers). The earlier counts were made by hand, so the jump is not a trend. The 2026-12-13 counts use the same scripts as 2026-12-06; its JS 12 includes one test file (`queue_covered_demos.test.js`), 11 without it. Those scripts were lost with their worktree, so the 2026-12-19 counts come from rewrites of the same rules (JS 12 again with that test file); `let _ =` may differ by a few from the old script's. From the next pass `let _ =` comes from `tools/agent-kit/let_discards.py`, which reads the trees those three passes measured (each pass PR's base commit) as 136, 139 and 140: eight or nine over the recorded 128, 130 and 131, and the same 20 bare silencers as 2026-12-06. It counts a few the one-off may not have: a socket's `send_to` and `send_when_ready` (writes, not sends to a receiver that may be gone) and a discard whose only comment sits inside its brackets. So its first row is about nine higher by the counting, not by the code.
 
 ## 8. CI and tests
 

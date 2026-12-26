@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { matchSplitHighlights, applyCarriedWork, carryReport, hasWork, UNCARRIED_REASON } from './split_carry.js';
+import { STRINGS } from './strings.js';
 import { renameUidsInTakeIndex, streakUid, recordTake, resolveTake } from './take_index.js';
 
 const hl = (kills, extra = {}) => ({
@@ -15,6 +16,13 @@ const demo = (path, streaks, extra = {}) => ({ path, map_name: 'dod_lennon2', ti
 const piece = (path, streaks, splitIndex = 0) => ({ ...demo(path, streaks), splitIndex });
 
 describe('matching a split demo\'s highlights (#217)', () => {
+  it('has words for every reason work isn\'t carried, for a split and a repair', () => {
+    Object.values(UNCARRIED_REASON).forEach((reason) => {
+      expect(STRINGS.MAIN.SPLIT_UNCARRIED_REASON[reason]).toBeTruthy();
+      expect(STRINGS.REPAIR.UNCARRIED_REASON[reason]).toBeTruthy();
+    });
+  });
+
   it('finds the same kills when the piece restarts the clock', () => {
     const from = hl([[9000, 900, 'K98'], [9300, 903, 'BAR'], [9500, 905.2, 'K98']], { curation: 'Keep', notes: 'nice' });
     const to = hl([[100, 10, 'K98'], [400, 13, 'BAR'], [600, 15.1, 'K98']]);
@@ -26,7 +34,24 @@ describe('matching a split demo\'s highlights (#217)', () => {
 
   it('ignores highlights with no work on them', () => {
     const result = matchSplitHighlights(demo('a.dem', [hl([[1, 1, 'K98']])]), [piece('p.dem', [hl([[1, 1, 'K98']])])]);
-    expect(result).toEqual({ carried: [], uncarried: [], withWork: 0 });
+    expect(result).toMatchObject({ carried: [], joined: [], uncarried: [], setAside: [], withWork: 0 });
+  });
+
+  it('keeps what a piece lacks with the first map\'s piece, and nothing when there is none (#1972)', () => {
+    const [own, aside] = [hl([[1, 1, 'K98']], { notes: 'own' }), hl([[500, 50, 'BAR']], { notes: 'aside' })];
+    const original = { ...demo('a.dem', [own]), setAside: [aside] };
+    const kept = matchSplitHighlights(original, [piece('p2.dem', [], 1), piece('p1.dem', [])]);
+    expect(kept.holder.path).toBe('p1.dem');
+    expect(kept.setAside).toEqual([own, aside]);
+    // The one set aside before too: it is with another demo now.
+    expect(kept.uncarried.map((u) => u.from)).toEqual([own, aside]);
+    expect(carryReport(original, kept, ['p1.dem', 'p2.dem']).toast.text).toContain('on 0 of 2 highlights. The other 2 couldn\'t be matched in the split demos: their marks and notes stay with p1.dem');
+
+    const none = matchSplitHighlights(original, [piece('p2.dem', [], 1)]);
+    expect(none.holder).toBeNull();
+    expect(none.setAside).toEqual([]);
+    expect(none.uncarried.map((u) => u.from)).toEqual([own, aside]);
+    expect(carryReport(original, none, ['p2.dem']).log.filter((l) => l.includes('NOT KEPT'))).toHaveLength(2);
   });
 
   it('follows a life the piece split into two highlights, by kills not index', () => {
@@ -167,6 +192,6 @@ describe('the split\'s report', () => {
     const original = demo('a.dem', [from]);
     const report = carryReport(original, matchSplitHighlights(original, [piece('p.dem', [hl([[100, 10, 'K98']])])]), ['p.dem']);
     expect(report.toast.type).toBe('success');
-    expect(report.toast.text).toContain('all 1 highlight');
+    expect(report.toast.text).toContain('the 1 highlight with work on it');
   });
 });

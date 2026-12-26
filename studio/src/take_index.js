@@ -12,6 +12,7 @@
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { recordCapture, carryCaptures } from './take_record.js';
 import { carryRenders } from './take_renders.js';
+import { allHighlights, highlightsSetAside } from './set_aside.js';
 
 /**
  * Content-addressed id for one highlight, stable across re-scans, project
@@ -232,7 +233,7 @@ export function markTakesRendered(takeIndex, takeKeys, demos) {
   const uids = new Set((takeKeys || []).flatMap((key) => resolveTake(takeIndex, key)));
   if (uids.size === 0) return 0;
   let changed = 0;
-  (demos || []).forEach((demo) => (demo.streaks || []).forEach((streak) => {
+  (demos || []).forEach((demo) => allHighlights(demo).forEach((streak) => {
     if (uids.has(streakUid(demo.path, streak)) && setVerifiedStatus(streak, HIGHLIGHT_STATUS.RENDERED)) changed += 1;
   }));
   return changed;
@@ -296,7 +297,8 @@ export function isClipInProject(demoPath, streak, takenUids) {
   return isHighlightTracked(streak) || takenUids.has(streakUid(demoPath, streak));
 }
 
-/** True if any of a demo's highlights are tracked (see isHighlightTracked). */
+/** True if any of a demo's highlights are tracked (see isHighlightTracked), or
+ *  it holds work its last scan had no highlight for (set_aside.js). */
 export function isDemoTracked(demo) {
-  return (demo?.streaks || []).some(isHighlightTracked);
+  return (demo?.streaks || []).some(isHighlightTracked) || highlightsSetAside(demo).length > 0;
 }
