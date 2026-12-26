@@ -141,9 +141,12 @@ pub fn overview_reset_edits(map: String) -> Result<(), String> {
 /// Writes the high-quality copy (`<map>_hd.tga`). The pixels come as the raw
 /// request body -- 48 MB at 4096x3072, too big to send as JSON -- and where
 /// to put them in the `x-overview` header, URI-encoded JSON:
-/// `{install, map, width, height}`. Always to `dod_addon` (`files::save_hd`).
+/// `{install, map, width, height}`. Always to `dod_addon` (`files::save_hd`,
+/// which backs up a file there that isn't its own last write). Answers what
+/// it did: the path written, and the backups made first, for the page's line
+/// after Save.
 #[tauri::command]
-pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<Saved, String> {
     let tauri::ipc::InvokeBody::Raw(rgba) = request.body() else {
         return Err(crate::messages::OVERVIEW_IMAGE_NOT_RAW_BYTES.to_string());
     };
@@ -173,13 +176,20 @@ pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<Stri
             meta.height,
             &rgba,
         )
-        .inspect(|path| {
+        .inspect(|saved| {
+            let path = saved.written.first().cloned().unwrap_or_default();
             native::log_markdown(&crate::messages::overview::hd_saved(
                 &meta.map,
                 meta.width,
                 meta.height,
-                Path::new(path).display(),
+                Path::new(&path).display(),
             ));
+            if !saved.backed_up.is_empty() {
+                native::log_markdown(&crate::messages::overview::hd_kept_first(
+                    &meta.map,
+                    &saved.backed_up,
+                ));
+            }
         })
     }))
     .await
@@ -200,9 +210,10 @@ pub async fn overview_export(request: Export) -> Result<Saved, String> {
 fn export_log(map: &str, saved: &Saved) -> String {
     let mut line = format!("[overview] exported {map}: {} file(s)", saved.written.len());
     if !saved.backed_up.is_empty() {
+        let kept = saved.backed_up.len();
+        let was = if kept == 1 { "wasn't" } else { "weren't" };
         line.push_str(&format!(
-            ", {} of your own backed up",
-            saved.backed_up.len()
+            ", {kept} that {was} DoD Studio's last save kept in dodstudio_backup first"
         ));
     }
     if !saved.removed.is_empty() {
@@ -224,7 +235,15 @@ mod log_tests {
         };
         assert_eq!(
             export_log("dod_anzio", &saved),
-            "[overview] exported dod_anzio: 2 file(s), 1 of your own backed up"
+            "[overview] exported dod_anzio: 2 file(s), 1 that wasn't DoD Studio's last save kept in dodstudio_backup first"
+        );
+        let saved = Saved {
+            backed_up: vec!["old.tga".into(), "old.txt".into()],
+            ..saved
+        };
+        assert_eq!(
+            export_log("dod_anzio", &saved),
+            "[overview] exported dod_anzio: 2 file(s), 2 that weren't DoD Studio's last save kept in dodstudio_backup first"
         );
     }
 }

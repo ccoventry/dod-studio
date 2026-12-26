@@ -117,8 +117,13 @@ export const OVERVIEWS_STRINGS = {
     saved: (hd, game = 'dod') => (hd
       ? `Saved the overview in ${game}/overviews, and the high-quality copy and your edits in ${game}_addon/overviews.`
       : `Saved the overview in ${game}/overviews, and your edits in ${game}_addon/overviews.`),
-    backedUp: (game = 'dod') => `Your own overview was kept in ${game}/overviews/dodstudio_backup first.`,
-    savedPaths: (paths) => `Saved:\n${paths.join('\n')}`,
+    // Any file a save replaced or removed that wasn't DoD Studio's last save
+    // (the player's own, one put there later, one of ours edited since), in
+    // the dodstudio_backup of the folder it was in; the tooltip says where.
+    backedUp: (n) => `Kept ${counted(n, 'file', 'files')} that ${plural(n, "wasn't", "weren't")} DoD Studio's last save in dodstudio_backup first (hover for where).`,
+    savedPaths: (paths, kept = []) => (kept.length
+      ? `Saved:\n${paths.join('\n')}\n\nKept first:\n${kept.join('\n')}`
+      : `Saved:\n${paths.join('\n')}`),
     savedToast: (map) => `${map} overview saved.`,
     BADGE_HAS_OVERVIEW: 'has one',
     BADGE_HAS_OVERVIEW_TIP: 'The game already has an overview for this map',

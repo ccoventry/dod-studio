@@ -183,7 +183,7 @@ Makes the image the game draws for its overview map (`overviews/<map>.tga` or `.
 - add labels and drag them;
 - turn flags, capture zones, spawns, white stairs and water on or off.
 
-Edits are saved per map as you go. **Save overview** writes a TGA (full colour, the background left transparent) or an 8-bit BMP at the game's 1024x768. It goes into `dod_addon/overviews` (read when the game runs with `-addons`) or `dod/overviews`. A user's own overview there is copied to `overviews/dodstudio_backup` first. The `.txt` uses the game's own placement maths, so the game's player icons land on the right spot.
+Edits are saved per map as you go. **Save overview** writes a TGA (full colour, the background left transparent) or an 8-bit BMP at the game's 1024x768. It goes into `dod/overviews`, which every launch reads; the high-quality copy only DoD Studio's hook reads goes into `dod_addon/overviews`. Every file a save replaces or removes that isn't exactly what DoD Studio last wrote (the player's own overview, one put there later, or one of ours edited since) is copied into that folder's `dodstudio_backup` first, on every save: the first backup keeps the file's name, later ones are numbered (`dod_anzio (2).tga`), and a backup is never replaced. What DoD Studio last wrote is recorded in `dod_addon/overviews/dodstudio_written.json` (#783). The `.txt` uses the game's own placement maths, so the game's player icons land on the right spot.
 
 The game itself shows at most 1024x768 (its loader reads the image into a fixed 3 MB buffer and cuts it into 128-pixel tiles). Ticking **Also save a high-quality copy** writes `<map>_hd.tga` at 4096x3072 beside it. With DoD Studio's hook DLL in the game (`goldsrc-hooks/src/overview_hd.rs`, both builds), each tile is re-uploaded from that copy at 512x512.
 
@@ -464,7 +464,7 @@ A highlight is one life's kills by one player, at least one kill, for every conn
 | HD files | `<game>\dod_addon\dodstudio_hd\` (or `<game>\dod\dodstudio_hd\` from before #415) |
 | Menu size (#985) | `<install>\dod_addon\resource\TrackerScheme.res`, Anniversary installs only, while the setting is on |
 | Overview edits | `%APPDATA%\dod-studio\overviews\<map>.json` |
-| Saved overviews | `<install>\dod_addon\overviews\` or `<install>\dod\overviews\`; a user's own copied to `overviews\dodstudio_backup\` first |
+| Saved overviews | `<install>\dod\overviews\` (the high-quality copy, the page's edits and the record of what DoD Studio wrote in `<install>\dod_addon\overviews\`); any file there that isn't DoD Studio's last write is copied to that folder's `dodstudio_backup\` first, every save, numbered from the second |
 | HLAE FFmpeg link | `<HLAE>\ffmpeg\ffmpeg.ini` |
 | OBS | a `[DoD-Studio]` profile and scene inside your OBS |
 
