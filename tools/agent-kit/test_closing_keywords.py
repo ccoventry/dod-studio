@@ -47,10 +47,24 @@ class KeywordTests(unittest.TestCase):
                 self.assertEqual(closed(body), [12])
         self.assertEqual(closed("Closes #117. Closes #127."), [117, 127])
 
+    def test_a_keyword_after_a_comma_a_dash_or_a_task_list_box_closes(self):
+        # Real merged bodies (#87, #780, #71) wrote their closes this way.
+        self.assertEqual(closed("Closes #82, closes #80."), [80, 82])
+        self.assertEqual(closed("Part of #779 (x), closes #777."), [777])
+        self.assertEqual(closed("## 1. Batch-finished toast reports every outcome \u2014 closes #66"), [66])
+        for body in ("Also, fixes #12", "Toast \u2014 closes #12", "Toast \u2013 closes #12", "Toast - closes #12",
+                     "- [x] Closes #12", "- [ ] Closes #12", "* [X] Fixes #12", "1. [x] **Resolves #12**"):
+            with self.subTest(body=body):
+                self.assertEqual(closed(body), [12])
+
     def test_a_mention_that_is_not_a_close_closes_nothing(self):
         for body in ("This doesn't fix #12 yet", "It does not close #12", "the POST ESC fix #12 is in",
                      'a "Fixes #12" line', "| 1 | Fixes #12 | ok |",
-                     "part of #2273: the toast fix #12 left a gap", "Also, fixes #12", "and so fixes #12"):
+                     "part of #2273: the toast fix #12 left a gap", "and so fixes #12",
+                     # A dash glued to a word is a hyphen, and the `.` of an abbreviation ends no sentence.
+                     "Toast -closes #12", "Tested, e.g. fixes #12 on the PC",
+                     "Same as the toast, i.e. fix #12's wording later", "Tested E.G. fixes #12", "Tested, e.g., fixes #12",
+                     "old vs. fixed #12", "cf. fixes #12"):
             with self.subTest(body=body):
                 self.assertEqual(closed(body), [])
 
@@ -128,7 +142,7 @@ class QuotedTextTests(unittest.TestCase):
         for body in ("<code>Closes #12</code>", "<pre>\nx\nCloses #12\n</pre>", "<blockquote>Fixes #12</blockquote>",
                      "<blockquote>\n\nFixes #12\n\n</blockquote>", '<PRE lang="md">Fixes #12</PRE>',
                      "<blockquote><blockquote>a</blockquote>\nFixes #12\n</blockquote>",
-                     "<blockquote>\nFixes #12", "text\n<code>\n\nCloses #12"):
+                     "<blockquote>\nFixes #12"):
             with self.subTest(body=body):
                 self.assertEqual(closed(body), [])
         self.assertEqual(closed("<blockquote>a</blockquote>\nCloses #12"), [12])
@@ -139,6 +153,19 @@ class QuotedTextTests(unittest.TestCase):
         # Only these three: other tags are prose.
         self.assertEqual(closed("<details><summary>a</summary>\n\nCloses #12\n</details>"), [12])
         self.assertEqual(closed("<codex>\nCloses #12"), [12])
+
+    def test_an_unclosed_code_tag_ends_at_its_paragraph(self):
+        # GitHub shows the rest of that paragraph as code, not the rest of the body.
+        self.assertEqual(closed("uses <code> for paths\n\nCloses #12"), [12])
+        self.assertEqual(closed("text\n<code>\n\nCloses #12"), [12])
+        self.assertEqual(closed("The notice now uses <code> for paths.\n\nMore.\n\nCloses #12"), [12])
+        self.assertEqual(closed("uses <code> for paths\n \nCloses #12"), [12])
+        for body in ("uses <code>Closes #12", "uses <code> for\nCloses #12",
+                     # A closing tag further on still ends it there; `<pre>` and `<blockquote>` run on.
+                     "<code>a\n\nCloses #12</code>", "uses <pre> for\n\nCloses #12",
+                     "uses <blockquote> for\n\nCloses #12"):
+            with self.subTest(body=body):
+                self.assertEqual(closed(body), [])
 
     def test_an_html_comment_does_not_count(self):
         for body in ("<!-- Closes #12 -->", "<!--\nCloses #12\n-->", "text <!-- Fixes #12", "<!-- a --> <!-- Closes #12 -->"):

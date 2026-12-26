@@ -7,13 +7,16 @@ here goes into `dev`, so the workflow reads the body itself. Prints each issue n
 closes, one per line, smallest first; nothing when it closes none.
 
 What counts: a keyword (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`,
-`resolved`, any case) that starts a line or a sentence, then a space or a colon on the same line,
-then one issue of this repo: `#12`, `<this repo>#12` or `https://github.com/<this repo>/issues/12`.
-A line may open with spaces, list markers (`- `, `1. `) and `**` before the keyword; a sentence
-starts after `.`, `!`, `?`, `;` or `:` and a space, or straight after `(` or `[`. So `Closes #12`,
-`- Fixes #12`, `Done. Fixes #12` and `(Closes #12)` close #12, but a keyword mid-sentence does not
-(`This doesn't fix #12 yet`, `the crash fix #12`, `a "Fixes #12" line`, `| Fixes #12 |`, or a
-heading `### Fixed` above a line `#12 ...`). GitHub reads a keyword anywhere; this repo's bodies talk
+`resolved`, any case) that starts a line, a sentence or a clause, then a space or a colon on the
+same line, then one issue of this repo: `#12`, `<this repo>#12` or
+`https://github.com/<this repo>/issues/12`. A line may open with spaces, list markers (`- `, `1. `),
+a task-list box (`[ ] `, `[x] `) and `**` before the keyword; a sentence or clause starts after `.`,
+`!`, `?`, `;`, `:` or `,` and a space (not after `e.g.`, `i.e.`, `vs.` or `cf.`), after a dash
+(`—`, `–` or ` - `) and a space, or straight after `(` or `[`. So `Closes #12`, `- Fixes #12`,
+`- [x] Fixes #12`, `Done. Fixes #12`, `Closes #11, closes #12`, `Toast — closes #12` and
+`(Closes #12)` close #12, but a keyword mid-sentence does not (`This doesn't fix #12 yet`,
+`the crash fix #12`, `a "Fixes #12" line`, `Tested, e.g. fixes #12`, `| Fixes #12 |`, or a heading
+`### Fixed` above a line `#12 ...`). GitHub reads a keyword anywhere; this repo's bodies talk
 about fixes at length, so here a close has to read as one. One keyword closes one issue:
 `Closes #12, #13` closes #12 only, as on GitHub. `Part of #12` closes nothing, nor does an issue of
 another repo (`other/repo#12`, a link into another repo).
@@ -22,8 +25,8 @@ What does not count, since it quotes or shows a keyword rather than using it: an
 (`<!-- Closes #12 -->`, the PR template's hints), a fenced code block, an inline code span
 (`` `Closes #12` ``), a block quote with the lines that run on from it, up to a blank line, a
 list item or a heading, and the HTML elements `<code>`, `<pre>` and `<blockquote>`.
-An unclosed comment, fence or element runs to the end of the body, so a broken one closes less,
-never more.
+An unclosed comment, fence, `<pre>` or `<blockquote>` runs to the end of the body, so a broken one
+closes less, never more; an unclosed `<code>` runs to the end of its paragraph, as GitHub shows it.
 Indented code is not stripped: a four-space indent is just as often a list item's own line.
 
 The body is someone's text on a public repo: the workflow pipes it from `gh` to stdin, never
@@ -45,16 +48,24 @@ NEW_BLOCK = re.compile(r"^ {0,3}(?:[-*+]\s|\d+[.)]\s|#{1,6}\s)")
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
 # An opening or closing <code>, <pre> or <blockquote> tag, any case, with or without attributes.
 HTML_TAG = re.compile(r"<(/?)(code|pre|blockquote)(?=[\s>/])[^>]*>", re.IGNORECASE)
+# A blank line, which ends a paragraph.
+PARAGRAPH_BREAK = re.compile(r"\n[^\S\n]*\n")
 # The repo the agent kit lives in, for the audit tools that read PR bodies (issue_status.py,
 # pr_board.py); the workflow passes --repo.
 THIS_REPO = "ccoventry/dod-studio"
 KEYWORD = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
 REPO_NAME = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
-# Where a keyword may stand: at a line's start (after spaces, list markers and `**`), or at a
-# sentence's start (after `.`, `!`, `?`, `;` or `:` and a space, or straight after `(` or `[`).
+# Where a keyword may stand: at a line's start (after spaces, list markers, a task-list box and
+# `**`), or at a sentence's or clause's start: after `.`, `!`, `?`, `;`, `:` or `,` and a space (not
+# the `.` of `e.g.`, `i.e.`, `vs.` or `cf.`, nor a comma right after one), after a dash (`—`, `–`
+# or ` - `) and a space, or straight after `(` or `[`.
 SPACE = r"[^\S\n]"
-STARTS = (rf"(?:^{SPACE}*(?:(?:[-*+]|\d+[.)]){SPACE}+)*"
-          rf"|(?<=[.!?;:]){SPACE}+"
+NOT_AN_ABBREVIATION = "".join(rf"(?<!\b{word}{comma})" for word in (r"e\.g\.", r"i\.e\.", r"vs\.", r"cf\.")
+                              for comma in ("", ","))
+STARTS = (rf"(?:^{SPACE}*(?:(?:[-*+]|\d+[.)]){SPACE}+(?:\[[ xX]\]{SPACE}+)?)*"
+          rf"|(?<=[.!?;:,]){NOT_AN_ABBREVIATION}{SPACE}+"
+          rf"|(?<=[\u2014\u2013]){SPACE}+"
+          rf"|(?<={SPACE}-){SPACE}+"
           rf"|(?<=[(\[]){SPACE}*)(?:\*\*)?")
 # Between the keyword and the issue, a space or a colon, never a line break: a heading and the next
 # paragraph are not one phrase. `(?![\w-]|,\d)` after a number: `#12abc` is no issue, and `#2,273`
@@ -75,25 +86,28 @@ def fence_closes(line, fence):
 
 def strip_html_elements(text):
     """`text` with each `<code>`, `<pre>` and `<blockquote>` element (nested ones included) put as
-    one space; an element with no closing tag runs to the end."""
-    out, depth, name, pos = [], 0, None, 0
-    for tag in HTML_TAG.finditer(text):
-        closing, tag_name = tag.group(1) == "/", tag.group(2).lower()
-        if depth == 0:
-            if not closing:
-                out.append(text[pos:tag.start()])
-                depth, name = 1, tag_name
-            continue
-        if tag_name == name:
-            depth += -1 if closing else 1
+    one space. An element with no closing tag runs to the end, except `<code>`, which GitHub shows
+    as code only to the end of its paragraph: an unclosed one ends at the next blank line."""
+    out, pos = [], 0
+    while True:
+        opening = next((tag for tag in HTML_TAG.finditer(text, pos) if not tag.group(1)), None)
+        if opening is None:
+            out.append(text[pos:])
+            return "".join(out)
+        out.append(text[pos:opening.start()] + " ")
+        pos = element_end(text, opening)
+
+
+def element_end(text, opening):
+    """Where the element that `opening` (an HTML_TAG match) opens ends in `text`."""
+    name, depth = opening.group(2).lower(), 1
+    for tag in HTML_TAG.finditer(text, opening.end()):
+        if tag.group(2).lower() == name:
+            depth += -1 if tag.group(1) else 1
             if depth == 0:
-                out.append(" ")
-                pos = tag.end()
-    if depth:
-        out.append(" ")
-    else:
-        out.append(text[pos:])
-    return "".join(out)
+                return tag.end()
+    blank = PARAGRAPH_BREAK.search(text, opening.end()) if name == "code" else None
+    return blank.start() if blank else len(text)
 
 
 def prose(body):
