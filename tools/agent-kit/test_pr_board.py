@@ -66,6 +66,12 @@ class DllTests(unittest.TestCase):
             pr = {"number": 1363, "title": "Black band on top (#1337)", "closingIssuesReferences": []}
             self.assertEqual(pb.test_dll_folders(pb.related_numbers(pr), tmp), ["test-1337"])
 
+    def test_the_issues_a_body_closes_are_related(self):
+        pr = {"number": 1363, "title": "Black band on top", "closingIssuesReferences": [],
+              "body": "Release note: none\n\nFixes #1337\n\nPart of #1400; see #1401"}
+        self.assertEqual(pb.related_numbers(pr), {1363, 1337})
+        self.assertEqual(pb.related_numbers(dict(pr, body="Fixes other/repo#1337")), {1363})
+
 
 class RowTests(unittest.TestCase):
     def test_a_row_carries_age_and_title(self):

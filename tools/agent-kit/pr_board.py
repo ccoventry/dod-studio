@@ -6,8 +6,8 @@ Per PR: number, age, draft, CI (pass / FAIL / running / none), whether it is beh
 dev or has conflicts, a stacked base (any base other than dev or main: no CI runs
 on it), whether a test DLL folder `local\test-<n>*\` with a .dll exists in the main
 checkout (for the PR's own number or any issue its title or closing references
-name), and the PR body's "Test done" first line plus any line that says the user
-is needed. Needs `gh`, signed in. Only reads.
+name, or its body closes with a closing keyword), and the PR body's "Test done" first
+line plus any line that says the user is needed. Needs `gh`, signed in. Only reads.
 """
 import argparse
 import json
@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import closing_keywords  # noqa: E402
 import kit_paths  # noqa: E402
 
 FIELDS = ("number,title,createdAt,isDraft,baseRefName,headRefName,mergeStateStatus,mergeable,"
@@ -97,11 +98,13 @@ def body_notes(body):
     return (test_done[0] if test_done else None), needs[:3]
 
 
-def related_numbers(pr):
-    """The PR's number and every issue its title or closing references name."""
+def related_numbers(pr, repo=closing_keywords.THIS_REPO):
+    """The PR's number and every issue its title or closing references name, or its body
+    closes with a closing keyword (closing_keywords.py)."""
     numbers = {pr["number"]}
     numbers.update(int(n) for n in ISSUE_REF.findall(pr.get("title", "")))
     numbers.update(ref["number"] for ref in pr.get("closingIssuesReferences") or [])
+    numbers.update(closing_keywords.closed_issues(pr.get("body"), repo))
     return numbers
 
 
@@ -120,13 +123,13 @@ def age_days(created_at, now=None):
     return (now - datetime.fromisoformat(created_at.replace("Z", "+00:00"))).days
 
 
-def board_row(pr, local_dir, now=None):
+def board_row(pr, local_dir, now=None, repo=closing_keywords.THIS_REPO):
     """Everything the table shows for one PR."""
     test_done, needs = body_notes(pr.get("body"))
     return {
         "number": pr["number"], "title": pr["title"], "age_days": age_days(pr["createdAt"], now),
         "draft": pr.get("isDraft", False), "ci": ci_state(pr.get("statusCheckRollup")),
-        "flags": merge_flags(pr), "test_dlls": test_dll_folders(related_numbers(pr), local_dir),
+        "flags": merge_flags(pr), "test_dlls": test_dll_folders(related_numbers(pr, repo), local_dir),
         "test_done": test_done, "needs_user": needs,
     }
 
@@ -159,7 +162,8 @@ def main(argv=None):
     p.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
     local_dir = kit_paths.main_checkout() / "local"
-    rows = [board_row(pr, local_dir) for pr in fetch(args.limit, args.repo)]
+    rows = [board_row(pr, local_dir, repo=args.repo or closing_keywords.THIS_REPO)
+            for pr in fetch(args.limit, args.repo)]
     if args.json:
         print(json.dumps(rows, indent=1))
     else:
