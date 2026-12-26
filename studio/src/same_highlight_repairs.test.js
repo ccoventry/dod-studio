@@ -2,7 +2,7 @@
 // the covered-demos check and Find by Player, as the Rust side counts them
 // (demo_split_status.rs, #2425). Its own file, apart from same_highlight.test.js.
 import { describe, it, expect } from 'vitest';
-import { splitPieceTable, mapsWithPieces } from './same_highlight.js';
+import { isSplitPieceOf, splitPieceTable, mapsWithPieces } from './same_highlight.js';
 
 const original = { path: 'E:\\demos\\m.dem', signon_maps: ['dod_armory', 'dod_anzio'] };
 const piece = (stem, map) => ({ path: `F:\\pieces\\${stem}.dem`, signon_maps: [map] });
@@ -25,5 +25,21 @@ describe('a later repair\'s pieces', () => {
 
   it('the first repair\'s pieces still count', () => {
     expect(count(piece('m_repaired_split1_armory', 'dod_armory')).have).toBe(1);
+  });
+});
+
+// Without `repaired` (the same-highlight pairing's callers), a later repair's
+// piece is a sibling repair's, not a piece of a queued `x_repaired.dem`: the
+// number is read out only with the option (#2425).
+describe('a sibling repair\'s piece', () => {
+  const xRepaired = { path: 'E:\\demos\\x_repaired.dem', signon_maps: ['dod_armory', 'dod_anzio'] };
+  const sibling = piece('x_repaired-2_split1_armory', 'dod_armory');
+
+  it('is no piece of the first repair without the repaired option', () => {
+    expect(isSplitPieceOf(sibling, xRepaired)).toBe(false);
+  });
+
+  it('counts with it, as both are repairs of one recording', () => {
+    expect(isSplitPieceOf(sibling, xRepaired, { repaired: true })).toBe(true);
   });
 });
