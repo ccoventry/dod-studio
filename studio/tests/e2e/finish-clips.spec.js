@@ -128,6 +128,138 @@ test('a cancelled batch is not finished', async ({ page }) => {
   expect(await invocations(page, 'queue_render_batch')).toEqual([]);
 });
 
+const missingFfmpeg = (page) => page.evaluate(() => { window.__mockInvokeHandlers.render_ffmpeg_found = () => false; });
+const warnings = (page) => page.locator('#toast-container .toast-warning');
+
+test('a first batch with no FFmpeg or export folder says so, and the message stays up', async ({ page }) => {
+  await gotoHarness(page);
+  await missingFfmpeg(page);
+  await page.evaluate(() => { window.__testExportDirs = []; });
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.fill('#ffmpeg-override-path-input', 'Z:\\gone\\ffmpeg.exe');
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+
+  await expect(warnings(page)).toContainText('2 clips were captured, but not made into finished videos yet: Studio needs FFmpeg and an export folder.');
+  await expect(warnings(page).locator('.toast-close')).toBeVisible(); // sticky: a batch often ends with nobody there
+  await expect(page.locator('#batch-status')).toHaveText(
+    'Clips not finished yet: Studio needs FFmpeg and an export folder. Set it up, then use the Render tab.',
+  );
+  await expect(page.locator('#capture-progress-container')).toHaveCSS('display', 'none');
+  expect(await invocations(page, 'render_ffmpeg_found')).toEqual([{ ffmpegPath: 'Z:\\gone\\ffmpeg.exe' }]);
+  expect(await invocations(page, 'queue_render_batch')).toEqual([]);
+
+  // The folder is set, FFmpeg still isn't: one message, with what is left.
+  // Its button goes to that setting's field.
+  await page.evaluate(() => { window.__testExportDirs = ['E:\\exports']; });
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(warnings(page)).toContainText('Studio needs FFmpeg. Pick your ffmpeg.exe');
+  await expect(warnings(page)).toHaveCount(1);
+  await warnings(page).getByRole('button', { name: 'Set it up' }).click();
+  await expect(warnings(page)).toHaveCount(0);
+  await expect(page.locator('#ffmpeg-override-path-input')).toBeFocused();
+});
+
+test('the footer shows the look for FFmpeg while it runs', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.render_ffmpeg_found = () => new Promise((resolve) => { window.__answerLook = resolve; });
+  });
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate((v) => { window.__requestFinish(v, 'frame_sequence'); }, verified());
+  await expect(page.locator('#batch-status')).toHaveText('Finishing clips: looking for FFmpeg');
+  await expect(page.locator('#capture-progress-container')).toHaveClass(/indeterminate/);
+  await page.evaluate(() => window.__answerLook(true));
+  await expect.poll(() => invocations(page, 'queue_render_batch')).toHaveLength(1);
+});
+
+test('two batches that end during one slow look leave one message', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => {
+    window.__answerLooks = [];
+    window.__mockInvokeHandlers.render_ffmpeg_found = () => new Promise((resolve) => { window.__answerLooks.push(resolve); });
+  });
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate(async (v) => {
+    const batches = [window.__requestFinish(v, 'frame_sequence'), window.__requestFinish(v, 'frame_sequence')];
+    window.__answerLooks.forEach((answer) => answer(false));
+    await Promise.all(batches);
+  }, verified());
+  await expect(warnings(page)).toHaveCount(1);
+});
+
+test('a look for FFmpeg that fails is logged, and the clips are rendered', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => { window.__mockInvokeHandlers.render_ffmpeg_found = () => Promise.reject('no answer'); });
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect.poll(() => invocations(page, 'queue_render_batch')).toHaveLength(1);
+  expect(JSON.stringify(await invocations(page, 'log_frontend_event'))).toContain('could not look for FFmpeg');
+});
+
+test('Render While Capturing with no export folder says so once the batch ends, and queues nothing', async ({ page }) => {
+  await gotoHarness(page);
+  await page.selectOption('#config-finish-clips', 'finish');
+  const batch = verified({ rendered_while_capturing: true });
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), batch);
+  await expect(warnings(page)).toHaveCount(0);
+  await page.evaluate(() => { window.__testExportDirs = []; });
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), batch);
+  await expect(warnings(page)).toContainText('Studio needs an export folder.');
+  await expect(warnings(page)).toContainText('press Scan for Takes');
+  // With the folder but no FFmpeg, its clips are failed rows: they need Retry.
+  await page.evaluate(() => { window.__testExportDirs = ['E:\\exports']; });
+  await missingFfmpeg(page);
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), batch);
+  await expect(warnings(page)).toHaveCount(1);
+  await expect(warnings(page)).toContainText('press Retry');
+  expect(await invocations(page, 'queue_render_batch')).toEqual([]);
+});
+
+test('a Custom codec with no arguments is said before anything else that is missing', async ({ page }) => {
+  await gotoHarness(page);
+  await missingFfmpeg(page);
+  await page.selectOption('#config-finish-clips', 'finish');
+  // The last batch's message goes, whatever this one stops at.
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(warnings(page)).toContainText('Studio needs FFmpeg.');
+  await page.selectOption('#render-codec-select', 'custom');
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(warnings(page)).toContainText('the Custom codec has no FFmpeg arguments');
+  await expect(warnings(page)).toHaveCount(1);
+});
+
+test('once FFmpeg and the export folder are set, the next batch finishes and the warning goes', async ({ page }) => {
+  await gotoHarness(page);
+  await missingFfmpeg(page);
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(warnings(page)).toHaveCount(1);
+
+  await page.evaluate(() => { window.__mockInvokeHandlers.render_ffmpeg_found = () => true; });
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect.poll(() => invocations(page, 'start_queued_render')).toHaveLength(1);
+  await expect(warnings(page)).toHaveCount(0);
+});
+
+test('an OBS batch kept as captured finishes without FFmpeg, which it doesn\'t use', async ({ page }) => {
+  await gotoHarness(page);
+  await missingFfmpeg(page);
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate((v) => window.__requestFinish(v, 'obs'), verified());
+  await expect.poll(() => invocations(page, 'queue_render_batch')).toHaveLength(1);
+  expect(await invocations(page, 'render_ffmpeg_found')).toEqual([]);
+});
+
+test('an OBS batch with no export folder is told its recordings weren\'t copied, not that they aren\'t videos', async ({ page }) => {
+  await gotoHarness(page);
+  await missingFfmpeg(page);
+  await page.evaluate(() => { window.__testExportDirs = []; });
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate((v) => window.__requestFinish(v, 'obs'), verified());
+  await expect(warnings(page)).toContainText('2 clips were captured, but not copied to an export folder yet: Studio needs an export folder.');
+  await expect(warnings(page)).toContainText('tick Skip');
+});
+
 test('changing a finish setting saves settings', async ({ page }) => {
   await gotoHarness(page);
   await page.selectOption('#config-finish-codec-frames', 'prores');

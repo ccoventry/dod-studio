@@ -492,9 +492,13 @@ mod tests {
 
     /// Readers come and go while another process tries all along to make
     /// the pipe's name (#2265): the name is never free for it, and every
-    /// reader still gets its lines. In a process of its own, where the real
-    /// name and this module's counters are its alone. 32-bit only, like the
-    /// server.
+    /// reader still gets its lines. The squatter ends at least one try in
+    /// each reader's turn, between one reader going (and the next line being
+    /// sent) and the next opening the pipe, around the time the server's
+    /// write fails and it frees its instance; it tries all along, so it also
+    /// tries while the instance is free if scheduling lets it. In a process
+    /// of its own, where the real name and this module's counters are its
+    /// alone. 32-bit only, like the server.
     #[cfg(target_arch = "x86")]
     #[test]
     fn the_name_stays_held_between_readers() {
@@ -538,6 +542,9 @@ mod tests {
             // lets that reader go and keeps the line for this one.
             let line = format!("[dod-studio] NEXT_CLIP {reader} 1 1 2");
             send(&line);
+            // A try in this turn, around the time the server's write fails
+            // and it frees the instance.
+            squatter.wait_for_a_try();
             let mut lines = open();
             for expected in [HELLO, line.as_str()] {
                 assert_eq!(
@@ -548,11 +555,15 @@ mod tests {
                 );
             }
         }
-        let tries = squatter.stop();
-        assert!(
-            tries.is_ok_and(|tries| tries > 0),
-            "the squatter made the name between readers ({tries:?} tries)"
-        );
+        match squatter.stop() {
+            // A guard on the counter: a squatter that stops trying fails in
+            // `wait_for_a_try` above, so this holds whenever it is reached.
+            Ok(tries) => assert!(
+                tries > READERS as u64,
+                "only {tries} tries for {READERS} turns: the waits above should have stopped this"
+            ),
+            Err(tries) => panic!("the squatter made the name between readers ({tries} tries)"),
+        }
     }
 
     /// A name another program made first leaves the pipe unserved, and the

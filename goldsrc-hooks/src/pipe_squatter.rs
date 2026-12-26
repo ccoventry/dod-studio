@@ -12,9 +12,14 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Pipes::{CreateNamedPipeW, PIPE_UNLIMITED_INSTANCES};
+
+/// The longest [`Spinner::wait_for_a_try`] waits: far past any scheduling
+/// delay, so only a squatter's thread that is stuck fails it.
+const TRY_WAIT: Duration = Duration::from_secs(5);
 
 /// A pipe instance the squatter made; closed when dropped.
 pub struct Squatted(HANDLE);
@@ -50,6 +55,12 @@ pub fn take(name: &str, open_mode: u32) -> Option<Squatted> {
 /// Tries [`take`] over and over on a thread of its own, until it gets the
 /// name once (and lets it go at once, so the server under test is not left
 /// talking to it) or is stopped.
+///
+/// A test that only starts it and stops it later can't tell that it tried
+/// at all: on a busy machine its thread may not run before the clients are
+/// done (`Ok(0)` tries, PR #2409's CI). [`Self::start`] waits for its first
+/// try, and [`Self::wait_for_a_try`] for one more, so a test can make sure
+/// it tried in each client's turn.
 pub struct Spinner {
     stop: Arc<AtomicBool>,
     got_in: Arc<AtomicBool>,
@@ -68,20 +79,41 @@ impl Spinner {
             let name = name.to_string();
             crate::threads::spawn("pipe_squatter", move || {
                 while !stop.load(Ordering::Acquire) {
-                    tries.fetch_add(1, Ordering::Relaxed);
-                    if take(&name, open_mode).is_some() {
+                    let made = take(&name, open_mode).is_some();
+                    if made {
                         got_in.store(true, Ordering::Release);
+                    }
+                    // Counted once the try is over, so a count seen to go
+                    // up is a try that has ended.
+                    tries.fetch_add(1, Ordering::Release);
+                    if made {
                         return;
                     }
                 }
             })
             .expect("the squatter's thread starts")
         };
-        Self {
+        let spinner = Self {
             stop,
             got_in,
             tries,
             thread: Some(thread),
+        };
+        spinner.wait_for_a_try();
+        spinner
+    }
+
+    /// Waits until it has ended one more try than it had when called, or
+    /// has made the name; panics after [`TRY_WAIT`] with neither.
+    pub fn wait_for_a_try(&self) {
+        let before = self.tries.load(Ordering::Acquire);
+        let started = Instant::now();
+        while self.tries.load(Ordering::Acquire) == before && !self.got_in() {
+            assert!(
+                started.elapsed() < TRY_WAIT,
+                "the squatter made no try in {TRY_WAIT:?} ({before} tries so far)"
+            );
+            std::thread::yield_now();
         }
     }
 
