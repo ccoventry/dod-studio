@@ -360,6 +360,7 @@ pub fn run() {
             scan_cmd::cancel_scan,
             export_space_cmd::calculate_export_pool_space,
             export_space_cmd::capture_pool_room,
+            export_space_cmd::capture_folder_drives,
             export_space_cmd::diagnose_capture_output_paths,
             queue_render_batch,
             start_queued_render,
