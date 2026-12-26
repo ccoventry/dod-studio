@@ -224,6 +224,12 @@ fn status_text() -> String {
     if let Some(fast_load) = crate::fast_load::status_line() {
         lines.push(fast_load);
     }
+    if let Some(reset) = crate::demo_directory_reset::status_line() {
+        lines.push(reset);
+    }
+    if let Some(old_updates) = crate::demo_old_updates::status_line() {
+        lines.push(old_updates);
+    }
     if let Some(blood) = crate::own_blood::status_line() {
         lines.push(blood);
     }

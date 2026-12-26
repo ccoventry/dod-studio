@@ -51,17 +51,40 @@ pub struct DemoInfo {
     pub peak_packet_entities: Option<u32>,
 
     /// Where the demo stopped being read, when a frame partway through does
-    /// not parse (#811): the analysis covers everything before it. `None` for
-    /// a demo that reads to the end, and in an analysis cached before this
-    /// was noted (a damaged demo had no analysis then).
+    /// not parse (#811), or at the end of the frames of a file cut off right
+    /// after a whole frame, whose directory is lost (#1983): the analysis
+    /// covers everything before it. `None` for a demo that reads to the end,
+    /// and in an analysis cached before this was noted (a damaged demo had no
+    /// analysis then). A file cut on a frame edge and cached before #1983 has
+    /// `None` too; native's analyzer cache takes such an entry for a miss.
     #[serde(default)]
     pub damage: Option<DemoDamage>,
+
+    /// Where a recorder's connection stall stops `viewdemo` outside DoD Studio,
+    /// on its clock, in seconds (#2297): see
+    /// [`server_frames`](crate::server_frames), which `goldsrc-hooks` puts
+    /// right while the demo plays. `None` for a demo with no such place, an
+    /// HLTV demo, and an analysis cached before it was looked for.
+    #[serde(default)]
+    pub stall_stop_secs: Option<f32>,
 
     /// No playback frame carries a view (#920): a file rebuilt from server
     /// traffic, whose kill feed and scoreboard play while the camera stays
     /// frozen at the map origin. See [`camera_data`].
     #[serde(default)]
     pub no_camera_data: bool,
+}
+
+/// [`DemoDamage::cut_off`]'s reason. It is saved in the analysis cache and
+/// told apart by these words, which earlier builds wrote with more after
+/// them, so [`DemoDamage::is_cut_off`] reads only the start.
+const CUT_OFF_REASON: &str = "the file was cut off before its end";
+
+/// Whether the tolerant parse's `reason` for stopping is the file's end
+/// coming partway through a frame (`dem-patch`'s words), not a gap before it.
+pub(crate) fn ends_at_the_file_end(reason: &str) -> bool {
+    reason == "the file ends partway through a frame"
+        || reason.contains("runs past the end of the file")
 }
 
 /// Where a damaged demo stopped being read, and why (#811).
@@ -95,14 +118,61 @@ impl DemoDamage {
         }
     }
 
+    /// A demo whose every frame reads but whose directory is lost (#1983): cut
+    /// off right after a whole frame: viewdemo plays it up to the cut, the
+    /// console's playdemo refuses it. The
+    /// damage is where its frames end, `frames_end` bytes into the file (the
+    /// file's end, or the directory's offset when the cut went through the
+    /// directory), with nothing unread.
+    pub(crate) fn cut_off(demo: &Demo, frames_end: usize) -> Self {
+        Self {
+            read_up_to_secs: last_svc_time(demo)
+                .filter(|t| t.is_finite() && *t >= 0.0)
+                .unwrap_or(0.0),
+            frame_index: demo.directory.entries.iter().map(|e| e.frames.len()).sum(),
+            byte_offset: frames_end as u64,
+            bytes_unread: 0,
+            reason: CUT_OFF_REASON.to_string(),
+        }
+    }
+
+    /// This damage, for a file that has also lost its directory (#1983): a
+    /// file cut off partway through a frame. Its reason says it was cut off,
+    /// not only where the frames stop reading.
+    pub(crate) fn of_a_cut_off_file(self) -> Self {
+        Self {
+            reason: CUT_OFF_REASON.to_string(),
+            ..self
+        }
+    }
+
+    /// Whether the file was cut off before its end and lost its directory
+    /// (#1983): `viewdemo` plays it up to the cut, `playdemo` refuses it.
+    pub fn is_cut_off(&self) -> bool {
+        self.reason.starts_with(CUT_OFF_REASON)
+    }
+
     /// "read up to 2:05", on the `viewdemo` clock.
     pub fn read_up_to_text(&self) -> String {
-        format!("read up to {}", integrity::clock(self.read_up_to_secs))
+        format!("read up to {}", self.read_up_to_clock())
+    }
+
+    /// Where reading stopped as "2:05", on the `viewdemo` clock.
+    pub fn read_up_to_clock(&self) -> String {
+        integrity::clock(self.read_up_to_secs)
     }
 
     /// One line for a person: "Damaged demo: read up to 2:05, the rest
-    /// (14.2 MB) does not parse."
+    /// (14.2 MB) does not parse.", or for a file cut off before its end
+    /// "Damaged demo: cut off at 2:05. It plays up to there. Repair it if it
+    /// won't open from the game's console."
     pub fn summary(&self) -> String {
+        if self.is_cut_off() {
+            return format!(
+                "Damaged demo: cut off at {}. It plays up to there. Repair it if it won't open from the game's console.",
+                self.read_up_to_clock()
+            );
+        }
         format!(
             "Damaged demo: {}, the rest ({}) does not parse.",
             self.read_up_to_text(),
@@ -256,6 +326,7 @@ impl From<&Demo> for DemoInfo {
             server_info_map_checksum: server_info_map_checksum(value),
             peak_packet_entities: Some(peak_packet_entities(value)),
             damage: None,
+            stall_stop_secs: crate::server_frames::stall_stop_secs(value),
             no_camera_data: camera_data::camera_frames(value).is_missing(),
         }
     }

@@ -16,9 +16,11 @@ import { scanIsCurrent } from './scan_version.js';
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { splitIdenticalCopies, splitKeptOriginals } from './demo_copies.js';
+import { scannedCutOff } from './repair_view.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { parseClock, timeLeftText, scanEndLogLine, scanFailedLogLine } from './scan_progress.js';
 import { learnFromScan } from './rescan_estimate.js';
+import { forgetRepairTry } from './repair_status.js';
 import { readLastRun, rememberLastRun } from './progress_view.js';
 import { durationTextMs } from './time_format.js';
 import { SCAN_STEPS, nest, placed, queueProgress, scanFoldersKey, scanStepView } from './queue_progress.js';
@@ -207,8 +209,14 @@ export function createQueueScan({
   }
 
   // `onScanId(id)` tells the caller which scan it is waiting for, so it can
-  // tell that scan's progress events from any other's.
-  async function runScan(pathsToScan, { pickedFiles = false, leaveOutCopies = false, within = null, onScanId = null } = {}) {
+  // tell that scan's progress events from any other's. `beforeGrouping(demos)`
+  // is handed the demos the scan put in the queue, in the scan's turn before
+  // the match grouping runs: a demo that stands in for another (a repair's,
+  // #2081) takes its place in its demo group before demo groups asks about
+  // the sets the grouping finds. It must not wait for a scan.
+  async function runScan(pathsToScan, {
+    pickedFiles = false, leaveOutCopies = false, within = null, onScanId = null, beforeGrouping = null,
+  } = {}) {
     const failed = { ok: false, addedNothingCancelled: false, copies: [], pickedFiles };
     cancelling = false;
 
@@ -244,10 +252,10 @@ export function createQueueScan({
     try {
       // Demos already queued and unchanged on disk are skipped, not
       // re-parsed; ones an older Studio scanned (older highlight detection,
-      // or a field a scan now fills missing: scan_version.js) are scanned.
+      // or a field a scan now fills missing: scan_version.js) are scanned:
+      // sent with no key, so their file is neither unchanged nor a copy.
       const known = getDemos()
-        .filter(scanIsCurrent)
-        .map((d) => ({ path: d.path, file_key: d.file_key }));
+        .map((d) => ({ path: d.path, file_key: scanIsCurrent(d) ? d.file_key : '', cut_off: scannedCutOff(d) }));
       const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), includeSubfolders());
       const {
         demos: scanned, unchanged, copies: unparsedCopies = [], cancelled = false,
@@ -264,13 +272,12 @@ export function createQueueScan({
       // picked on its own it would add nothing without a word: say why.
       const { kept: keptOriginals, rest: identical } = splitKeptOriginals(unparsedCopies);
       identical.forEach((c) => {
-        const sameAs = c.queued
-          ? getDemos().find((d) => samePath(d.path, c.same_as))
-          : newlyScanned.find((d) => samePath(d.path, c.same_as));
-        if (sameAs) copies.push({ demo: { path: c.path, name: fileNameOf(c.path) }, sameAs, queued: Boolean(c.queued) });
+        // `queued`: a row whose file is unchanged. A changed one counts only by
+        // its new scan, which a cancel or a failed read leaves out.
+        const sameAs = (c.queued ? getDemos() : newlyScanned).find((d) => samePath(d.path, c.same_as));
+        if (sameAs) copies.push({ demo: { path: c.path, name: fileNameOf(c.path) }, sameAs });
       });
-      // The frontend fallback's copies are all of queued demos.
-      copies.forEach((c) => { if (c.queued === undefined) c.queued = getDemos().includes(c.sameAs); });
+      copies.forEach((c) => { c.queued = getDemos().some((d) => samePath(d.path, c.sameAs.path)); });
 
       // Merge: replace any existing demo with the same path, append new ones.
       // (Prior behavior replaced the whole master list with the result of
@@ -280,6 +287,10 @@ export function createQueueScan({
       const rescans = [];
       const addedDemos = [];
       newlyScanned.forEach((demo) => {
+        // Added back, or changed on disk: what a repair of it came to may
+        // not hold for the file now (its repair deleted, a fresh copy over
+        // it), so Highlight Details offers Repair again (#1974).
+        forgetRepairTry(demo.path);
         const existingIdx = indexByPath.get(demo.path);
         if (existingIdx !== undefined) {
           // A re-scan produces brand new streak objects, so replacing
@@ -355,7 +366,10 @@ export function createQueueScan({
       // the scan just warmed: the scan's last step, on its bar (#951). It
       // takes a moment, more when the queue is grouped by match and some
       // queued demos aren't cached yet.
-      if (newlyScanned.length > 0) await regroupMatches({ within: nest(place, SCAN_STEPS.grouping) });
+      if (newlyScanned.length > 0) {
+        beforeGrouping?.(newlyScanned.filter((d) => getDemos().includes(d)));
+        await regroupMatches({ within: nest(place, SCAN_STEPS.grouping) });
+      }
       if (!cancelled) rememberLastRun(foldersKey, mine.foldersSeen);
       const seconds = durationTextMs(Date.now() - startedAt);
       const added = addedDemos.length - leftOut.length;

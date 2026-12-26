@@ -18,6 +18,7 @@ use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::autosave::RenderSessionData;
 use native::hlcr::clip_id::{ClipTag, StreamTagFailures, stamp_new_render};
 use native::hlcr::config::{RenderCodec, RenderConfig};
+use native::hlcr::kill_list;
 use native::hlcr::renderer::segment_runners::SegmentRunners;
 use native::hlcr::renderer::thread_share::{Game, LiveThreadShare};
 use native::hlcr::renderer::{
@@ -225,6 +226,19 @@ fn stamp_finished_render(attempt: &RenderAttempt, take_key: &str) -> Option<Stri
         }
     }
     stamp.content_hash
+}
+
+/// Leaves what later finds a finished render and its kills: its tags
+/// ([`stamp_finished_render`]) and, when the file can't hold them, its kill
+/// times in app data (`kill_list`, #2067). Returns the video's fingerprint.
+fn leave_marks_of_render(
+    attempt: &RenderAttempt,
+    take_key: &str,
+    take_folder: &str,
+) -> Option<String> {
+    let hash = stamp_finished_render(attempt, take_key)?;
+    kill_list::keep_for_render(std::path::Path::new(take_folder), attempt, &hash);
+    Some(hash)
 }
 
 /// The first non-empty line of an FFmpeg error log, cut to a readable
@@ -897,7 +911,7 @@ fn apply_render_update(
                 let content_hash = finished_attempt
                     .as_ref()
                     .zip(key.as_deref())
-                    .and_then(|(attempt, key)| stamp_finished_render(attempt, key));
+                    .and_then(|(attempt, key)| leave_marks_of_render(attempt, key, take_folder));
                 log_markdown(&crate::messages::render::take_finished(
                     &id,
                     &key,
@@ -1551,7 +1565,8 @@ pub async fn start_queued_render(
     let resumable = state.resumable().is_on();
 
     // #644: with "Only when space is needed", finished takes make room on the
-    // export drives before the first jobs reserve theirs there; not for a
+    // export drives before the first jobs reserve theirs there, once more
+    // when a take failed to delete for the first time (#1988); not for a
     // batch Clear Queue stops, which also stops a cleanup already running.
     let makes_room = crate::take_cleanup_manager::makes_room(&app);
     if state.makes_room_for_start(makes_room, &config.export_directories) {
@@ -1569,12 +1584,11 @@ pub async fn start_queued_render(
                 fallback_pieces,
                 headroom_bytes: native::hlcr::renderer::EXPORT_SAFETY_MARGIN_BYTES,
             };
-            crate::take_cleanup_manager::make_room(
+            crate::take_cleanup_manager::make_room_at_batch_start(
                 &cleanup_app,
                 crate::take_cleanup_manager::RoomFor::Finish,
-                need,
-                Some(&stop),
-                crate::take_cleanup_manager::ShortReport::Report,
+                &need,
+                &stop,
                 |_, _, _| {},
             );
         }))

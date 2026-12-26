@@ -135,6 +135,7 @@ fn clip_for(take: &Path, name: &str, frames: usize) -> ClipData {
         video_file: None,
         alpha_folder: None,
         partial: None,
+        has_no_sound: false,
     }
 }
 

@@ -23,6 +23,9 @@ pub mod file_move;
 pub mod file_presence;
 /// A file's version resource, read without loading it (#1492).
 pub mod file_version;
+/// The capture batch's folder links beside `hl.exe`, made without `cmd`
+/// (#1846, #1915).
+pub mod folder_link;
 /// Every folder scan goes through this walker: it skips junctions and
 /// symlinks and stops at a depth cap (#376).
 pub mod folder_walk;
@@ -35,6 +38,8 @@ pub mod game_cvars;
 /// The game tells Studio, over the same pipe, a demo it plays is damaged
 /// (#1373).
 pub mod game_damage_notices;
+/// Opening a game's pipe only when that game serves it (#1959).
+pub mod game_pipe;
 pub mod game_remote;
 /// The game asks Studio, over the same pipe, to review its demo (#1142).
 pub mod game_review_requests;
@@ -57,8 +62,6 @@ pub mod launched_game;
 /// Starts the HLAE launcher outside a dev Studio's job and tracks it (#545).
 pub mod launcher;
 pub mod minimize;
-/// A path written the way `cmd`'s `mklink /J` reads it (#1846).
-pub mod mklink;
 /// The DLLs a running process has loaded: which hook DLL a game has (#725).
 pub mod modules;
 pub mod packet_limit;
@@ -74,6 +77,8 @@ pub mod streaming_drive;
 /// game (#1235).
 #[cfg(windows)]
 pub mod studio_pipe;
+/// Which folder a `subst` drive letter stands for (#2274).
+pub mod subst_drive;
 /// Which volume a folder is on, by its serial number: another USB stick at
 /// the same drive letter is another volume (#1553).
 pub mod volume;
@@ -87,3 +92,8 @@ pub mod windows_drive;
 pub mod wmi_late_start;
 /// Starts a process through WMI, outside every job of Studio's (#545).
 pub mod wmi_launch;
+
+/// `CREATE_NO_WINDOW`: a console program Studio runs opens no window of its
+/// own (#2148).
+#[cfg(windows)]
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;

@@ -14,6 +14,7 @@
 // `native/examples/`, whose output is for the developer running them
 // (#237, D19). Issue #33.
 
+pub mod batch_links;
 pub mod batch_problems;
 pub mod bsp;
 pub mod cloud;
@@ -24,7 +25,9 @@ pub mod demo_groups;
 pub mod demo_split;
 pub mod downloads;
 pub mod engine_build;
+pub mod game_cfgs_line;
 pub mod game_folder;
+pub mod game_freeze;
 pub mod game_remote;
 pub mod game_requests;
 pub mod game_reuse;
@@ -32,6 +35,7 @@ pub mod hd;
 pub mod headshot_louder;
 pub mod hook_dll;
 pub mod killfeed_layout;
+pub mod local_copies;
 pub mod map_builds;
 pub mod map_check;
 pub mod map_wads;
@@ -790,6 +794,19 @@ pub fn game_up_batch_started(pid: u32, lines: impl Display) -> String {
     format!("[HLAE] The game is up (PID {pid}); started the batch: `{lines}`")
 }
 
+/// #2121: how long the open game took to run the batch's early lines.
+pub fn open_game_ran_early_lines(millis: u128) -> String {
+    format!("[HLAE] The open game ran the batch's early lines in {millis} ms")
+}
+
+/// #2121: the open game never said it ran the early lines, so the batch
+/// started once the wait for it ran out.
+pub fn open_game_never_echoed(waited: impl Display) -> String {
+    format!(
+        "[HLAE] The open game didn't confirm the batch's early lines within {waited}; starting the batch anyway"
+    )
+}
+
 pub fn handoff_failed(why: impl Display) -> String {
     format!("[HLAE] {why}")
 }
@@ -963,6 +980,18 @@ pub fn game_left_open(pid: u32, lines: impl Display) -> String {
     format!("[HLAE] Left the game open (PID {pid}): `{lines}`")
 }
 
+/// `taskkill` refused to end a process that is still running, or could not
+/// run at all (#2148). Launch and capture both end processes this way.
+pub fn taskkill_failed(pid: u32, why: impl Display) -> String {
+    format!("[process] Could not end process {pid} with taskkill: {why}")
+}
+
+/// The batch's game was still listed once the wait after ending it ran out
+/// (#2148), worded as [`launcher_still_running`].
+pub fn game_still_running_after_kill(pid: u32, secs: u64) -> String {
+    format!("[capture] The game (PID {pid}) was still running {secs} s after it was ended")
+}
+
 pub fn game_unreachable_to_stop(pid: u32, outcome: impl std::fmt::Debug) -> String {
     format!(
         "[HLAE] Could not reach the game (PID {pid}) to stop its recording and demo: {outcome:?}"
@@ -1106,16 +1135,22 @@ pub fn batch_failed_see_log(reason: impl Display) -> String {
     format!("{reason} — see [HLAE] lines above in this log for timing.")
 }
 
-pub fn mklink_unusable_path(junction: impl Display, target: impl Display) -> String {
-    format!("Can't link {junction} to {target}: the path has characters mklink can't take")
+pub fn folder_link_unusable_path(junction: impl Display, target: impl Display) -> String {
+    format!("Can't link {junction} to {target}: the path is empty or not valid Unicode")
 }
 
-pub fn mklink_failed(junction: impl Display, target: impl Display, stderr: impl Display) -> String {
-    format!("Could not link {junction} to {target} (mklink): {stderr}")
+pub fn folder_link_failed(
+    junction: impl Display,
+    target: impl Display,
+    err: impl Display,
+) -> String {
+    format!("Could not link {junction} to {target}: {err}")
 }
 
-pub fn mklink_not_run(junction: impl Display, err: impl Display) -> String {
-    format!("Could not run mklink to link {junction}: {err}")
+/// A folder link's target is on a network share, which a junction can't
+/// point at (#1915).
+pub fn junction_to_network_path(target: impl Display) -> String {
+    format!("{target} is a network path; a folder link needs a local drive")
 }
 
 pub fn capture_dir_create_failed(dir: impl Display, err: impl Display) -> String {
@@ -1124,16 +1159,16 @@ pub fn capture_dir_create_failed(dir: impl Display, err: impl Display) -> String
 
 pub fn capture_dir_unusable_path(junction: impl Display, dir: impl Display) -> String {
     format!(
-        "Can't link {junction} to capture directory {dir}: the path has characters mklink can't take"
+        "Can't link {junction} to capture directory {dir}: the path is empty or not valid Unicode"
     )
 }
 
 pub fn capture_dir_link_failed(
     junction: impl Display,
     dir: impl Display,
-    stderr: impl Display,
+    err: impl Display,
 ) -> String {
-    format!("Could not link {junction} to capture directory {dir} (mklink): {stderr}")
+    format!("Could not link {junction} to capture directory {dir}: {err}")
 }
 
 pub fn invalid_demo_path(path: impl Display) -> String {
@@ -1527,16 +1562,7 @@ pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> Str
 
 // ── game_config/cfg_warn.rs: activity log (#237) ───────────────────
 
-pub fn decal_flush_game_cfgs_set_values(found: impl Display) -> String {
-    format!(
-        "⚠️ **The game's own configs set values this pipeline depends on**: {found}. Nothing here \
-         changes them — they are yours. But `r_decals` decides how many decals the engine keeps, \
-         and the sweep is sized to it; `mirv_fov` decides what counts as on screen. Stating them \
-         in the app's Init Commands instead puts them where the pipeline can see them. The FOV \
-         above has been used for this capture; `r_decals` has not, because the pipeline's own pin \
-         runs after the config and would override it anyway."
-    )
-}
+// The game-configs line and its clauses live in `messages/game_cfgs_line.rs`.
 
 pub const DECAL_FLUSH_SKIPPED_NO_RING: &str = "⚠️ **Decal flush skipped** — Flush Decals Between Clips is on, but r_decals \
      resolves to 0 (stated in Initial Commands or a config they exec, in one of the game's configs, \
@@ -1990,13 +2016,6 @@ pub fn cleanup_session_junction_failed(
     why: impl std::fmt::Display,
 ) -> String {
     format!("[cleanup] Failed to remove session_junction {path}: {why}")
-}
-
-pub fn cleanup_pool_junction_failed(
-    path: impl std::fmt::Display,
-    why: impl std::fmt::Display,
-) -> String {
-    format!("[cleanup] Failed to remove pool junction {path}: {why}")
 }
 
 pub fn cleanup_exit_trigger_failed(

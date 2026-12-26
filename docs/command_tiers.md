@@ -2,7 +2,7 @@
 
 A command a user types into Initial or Scheduled Commands falls into one of five lists in `native/src/game_config/cfg_scan.rs`. **That file is the source of truth.** This page explains *why* each list exists; it names example members only to illustrate, and the set has been re-tiered more than once (`mirv_movie_filename` moved in #161; `mirv_movie_separate_hud` disappeared with #214). Read `cfg_scan.rs` before describing the current set.
 
-Enforcement runs twice, independently: in `native::game_config::cfg_report`'s report (the `scan_game_configs` command), and again in `capture_manager::start_capture_batch_impl`. The Commands type-ahead (`studio/src/command_suggest.js`) mirrors the tiers, so a tier change must be mirrored there too.
+Enforcement runs twice, independently: in `native::game_config::cfg_report`'s report (the `scan_game_configs` command), and again in `capture_manager::start_capture_batch_impl`. Both check every command of a line the way the game splits it (`cfg_scan::commands_in`), not only its first word, so `r_decals 64; host_framerate 1` and `// note; host_framerate 1` are refused too (#2233). The Commands type-ahead (`studio/src/command_suggest.js`) mirrors the tiers, so a tier change must be mirrored there too.
 
 ## The five lists
 

@@ -83,7 +83,8 @@ pub(super) fn start(
 }
 
 /// Feeds one marker to the OBS session and sends what it reports: a late
-/// start (#1109), then each take salvaged after its stop failed (#2066).
+/// start (#1109), each take salvaged after its stop failed (#2066), then
+/// each clip whose recording did not start (#2271).
 /// Called before the marker's own event is sent, so a clip's salvage
 /// reaches the listener ahead of its `ClipRecorded`, whether the marker
 /// came while the batch ran or late, after its loop ended.
@@ -97,6 +98,9 @@ pub(super) fn feed_marker(
     }
     for folder in session.take_salvaged() {
         let _ = tx.send(EngineEvent::ObsSalvaged(folder));
+    }
+    for folder in session.take_unrecorded() {
+        let _ = tx.send(EngineEvent::ObsNotRecorded(folder));
     }
 }
 

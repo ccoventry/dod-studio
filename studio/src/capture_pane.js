@@ -8,6 +8,7 @@ import { confirmMissingWads, showErrorBox } from './missing_wads.js';
 import { readHlPath } from './hl_path_watch.js';
 import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { confirmNoCameraData } from './camera_data.js';
+import { cancelCutOffRepairs, confirmCutOffDemos, cutOffStopLine, picksLostByRepair } from './cut_off_demos.js';
 import { leaveOutDemosWithNoMap } from './no_map_demos.js';
 import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
 import { bumpBatchSerial, batchStopped, batchChecked } from './batch_serial.js';
@@ -40,6 +41,7 @@ import { clipVerdictToasts, shortClipCount } from './clip_verdict_toasts.js';
 import { takesShortfallToast } from './takes_shortfall_toast.js';
 import { startObsDropRate } from './obs_drop_rate.js';
 import { startKillfeedLayoutWarning } from './killfeed_layout_warning.js';
+import { startFreezeWarning } from './freeze_warning.js';
 import { startSkippedDemosLine } from './skipped_demos_line.js';
 import { refreshAfterTyping } from './input_refresh.js';
 import { isTestBatch } from './obs_test_flag.js';
@@ -699,7 +701,7 @@ export function batchSettingsPayload(state) {
 
   // capture_directories is the physical BMP/patched-demo output pool. In
   // native/src: patch/builder/alloc.rs picks each block's folder from it,
-  // patch/builder/workspace.rs links a `_route_N` junction to its session
+  // patch/builder/route_links.rs links a capture link junction to its session
   // folder (the path helper_cfg.rs's cfg captures through), and the batch
   // links a `dod_pool_N` junction per entry (capture_engine/workspace.rs).
   // Output directories only, NEVER state.scanPaths (the demo *source* files):
@@ -797,6 +799,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   captureProgress = createCaptureProgress({ statusEl, container: progressContainer, log: logFrontendEvent });
   startObsDropRate({ el: document.querySelector('#obs-drop-rate'), listen, toast: (text) => showToast(text, 'warning', 12000) });
   startKillfeedLayoutWarning({ el: document.querySelector('#killfeed-layout-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
+  startFreezeWarning({ el: document.querySelector('#game-freeze-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
   startSkippedDemosLine({ el: document.querySelector('#skipped-demos-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
   initCaptureSummary(currentCaptureSetup);
   currentOnSettingsChange = onSettingsChange || null;
@@ -1210,7 +1213,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     // A check that stops the batch calls precheck.stop() with the reason its
     // toast gives; one that passes everything hands over to the batch.
     const runChecksAndStart = async () => {
-      const state = getState ? getState() : { scanPaths: [], targetDrives: [], currentScannedDemos: [] };
+      let state = getState ? getState() : { scanPaths: [], targetDrives: [], currentScannedDemos: [] };
       // Shows `text` as a toast and on the line, and brings Start back.
       const stopWith = (text) => {
         showToast(text, 'error');
@@ -1227,47 +1230,52 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // into this one's game (#2113).
       if (isTryBusy()) return stopWith(STRINGS.WATCH_IN_GAME.CAPTURE_WAITS_FOR_TRY);
 
-      // OBS mode: verify live, right before committing to a batch, rather
-      // than trusting whatever a check found minutes (or a whole session)
-      // ago — OBS may not have even been open the last time anything
-      // checked. This is the actual connectivity check now; see
-      // runObsConnectionTest's own doc comment for why it isn't run
-      // proactively at app startup instead. If it's not reachable, launch
-      // it (much like HLAE doesn't need to already be open either) and wait
-      // for it to come up before giving up.
-      if (document.querySelector('#config-capture-mode')?.value === 'obs') {
-        precheck.step('obs');
-        await runObsConnectionTest();
-        if (!isObsConnected() && !(await launchObsAndRetry())) {
-          stopWith(STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING);
-          return;
+      // The OBS and disk checks; false when one stopped the batch.
+      const obsAndDiskReady = async () => {
+        // OBS mode: verify live, right before committing to a batch, rather
+        // than trusting whatever a check found minutes (or a whole session)
+        // ago — OBS may not have even been open the last time anything
+        // checked. This is the actual connectivity check now; see
+        // runObsConnectionTest's own doc comment for why it isn't run
+        // proactively at app startup instead. If it's not reachable, launch
+        // it (much like HLAE doesn't need to already be open either) and wait
+        // for it to come up before giving up.
+        if (document.querySelector('#config-capture-mode')?.value === 'obs') {
+          precheck.step('obs');
+          await runObsConnectionTest();
+          if (!isObsConnected() && !(await launchObsAndRetry())) {
+            stopWith(STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING);
+            return false;
+          }
         }
-      }
 
-      // Hard safety gate — recomputed fresh on every click regardless of the
-      // button's current disabled state, so a stale/unrefreshed guard can
-      // never let a capture start without sufficient disk space (this is
-      // also what closes the old zero-drive bypass: `availableBytes === 0`
-      // now blocks unconditionally instead of skipping the check).
-      precheck.step('disk');
-      const guard = await refreshLaunchGuard(state);
-      if (guard && guard.blocked) {
-        // Ahead of the disk branches, and well ahead of the running-game check
-        // below: "you haven't picked anything yet" is the answer the user needs,
-        // and it should not arrive behind a modal about closing their game.
-        if (guard.noHighlightsSelected) {
-          stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
-        } else if (guard.agrFpsMissing) {
-          stopWith(STRINGS.CAPTURE.AGR_FPS_REQUIRED_WARNING);
-        } else if (guard.windowsDriveShort) {
-          stopWith(guard.windowsDriveShort);
-        } else if (guard.availableBytes === 0) {
-          stopWith(STRINGS.CAPTURE.NO_CAPTURE_OUTPUT_DIR_WITH_SPACE);
-        } else {
-          stopWith(STRINGS.CAPTURE.insufficientDiskSpaceToast(gigabytes(guard.requiredBytes), gigabytes(guard.availableBytes)));
+        // Hard safety gate — recomputed fresh on every click regardless of the
+        // button's current disabled state, so a stale/unrefreshed guard can
+        // never let a capture start without sufficient disk space (this is
+        // also what closes the old zero-drive bypass: `availableBytes === 0`
+        // now blocks unconditionally instead of skipping the check).
+        precheck.step('disk');
+        const guard = await refreshLaunchGuard(state);
+        if (guard && guard.blocked) {
+          // Ahead of the disk branches, and well ahead of the running-game check
+          // below: "you haven't picked anything yet" is the answer the user needs,
+          // and it should not arrive behind a modal about closing their game.
+          if (guard.noHighlightsSelected) {
+            stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
+          } else if (guard.agrFpsMissing) {
+            stopWith(STRINGS.CAPTURE.AGR_FPS_REQUIRED_WARNING);
+          } else if (guard.windowsDriveShort) {
+            stopWith(guard.windowsDriveShort);
+          } else if (guard.availableBytes === 0) {
+            stopWith(STRINGS.CAPTURE.NO_CAPTURE_OUTPUT_DIR_WITH_SPACE);
+          } else {
+            stopWith(STRINGS.CAPTURE.insufficientDiskSpaceToast(gigabytes(guard.requiredBytes), gigabytes(guard.availableBytes)));
+          }
+          return false;
         }
-        return;
-      }
+        return true;
+      };
+      if (!(await obsAndDiskReady())) return;
 
       // A demo may have moved since the queue was loaded (#21). main.js looks
       // for it the same way Load Project does and offers the match; a demo
@@ -1275,6 +1283,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // cannot be captured. A picked demo with more than one map goes ahead
       // on its first map (#217).
       precheck.step('demos');
+      const files = () => (state.currentScannedDemos || []).map((d) => d.path).join('\n');
+      const filesBefore = files();
       const demosReady = pickedDemosPresent
         ? await pickedDemosPresent({ onProgress: (p) => precheck.step('demos', p?.done, p?.total) })
         : true;
@@ -1282,13 +1292,17 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         if (demosReady === false) stopWith(STRINGS.CAPTURE.DEMOS_MISSING_NOT_STARTED);
         return;
       }
+      // Copying demos from Google Drive takes minutes and fills a drive (#1993).
+      if (files() !== filesBefore && !(await obsAndDiskReady())) return;
 
       precheck.step('maps');
       // A demo damaged before its map starts never loads, and the batch would
       // wait minutes on it: it is left out and named (#2228).
-      const picked = leaveOutDemosWithNoMap((state.currentScannedDemos || []).filter((d) => (d.streaks || []).some((s) => s.selected === true)));
+      const tickedOf = (s) => (s.currentScannedDemos || []).filter((d) => (d.streaks || []).some((st) => st.selected === true));
+      const ticked = tickedOf(state);
+      let picked = leaveOutDemosWithNoMap(ticked);
       if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);
-      const pickedPaths = picked.map((d) => d.path);
+      let pickedPaths = picked.map((d) => d.path);
       // A map a session crashed on before, for a reason the demo file can't
       // show (#207): ask before patching.
       if (!(await confirmCrashMaps(pickedPaths))) return;
@@ -1296,6 +1310,30 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // a trimmed copy of it (#207, trimmed_demos.rs). One with no camera
       // data captures a frozen view (#920).
       if (!(await confirmNoCameraData(picked))) return;
+      // Cut off before its end: plays up to the cut; Repair first swaps the
+      // repaired copies into the queue, which is read again, and a batch
+      // that would leave picked highlights out is not started (#1983).
+      // Cancel Batch stops it while it repairs (cancelCutOffRepairs); a row's Repair & Split it waited on stops it too.
+      const onRepair = (done, total) => { precheck.step('repair', done, total); if (cancelBtn) cancelBtn.disabled = false; };
+      const cut = await confirmCutOffDemos(pickedPaths, { demos: picked, onRepair });
+      if (cancelBtn) cancelBtn.disabled = true;
+      if (cut.cancelled || cut.split?.length) return precheck.stop(cutOffStopLine(cut, false));
+      if (!cut.go) return;
+      if (cut.tried && getState) {
+        state = getState();
+        const lost = picksLostByRepair(picked, state.currentScannedDemos, cut.repaired);
+        if (lost.length > 0) {
+          const line = STRINGS.REPAIR.cutOffPicksLost(lost);
+          logFrontendEvent(STRINGS.REPAIR.cutOffPicksLostLog(false, line));
+          stopWith(line);
+          return;
+        }
+        const tickedNow = tickedOf(state);
+        if (!tickedNow.length) return stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
+        picked = leaveOutDemosWithNoMap(tickedNow, { named: ticked });
+        if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);
+        pickedPaths = picked.map((d) => d.path);
+      }
 
       precheck.step('paths');
       const activePayload = buildCapturePayload(state, picked);
@@ -1406,6 +1444,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
 
   if (cancelBtn) {
     cancelBtn.addEventListener('click', () => {
+      // Before the batch, it stops Repair first (#1983).
+      if (cancelCutOffRepairs()) { cancelBtn.disabled = true; return; }
       showToast(STRINGS.CAPTURE.CANCELLING_BATCH_TOAST, "info");
       cancelBtn.disabled = true;
       cancelCaptureBatch()

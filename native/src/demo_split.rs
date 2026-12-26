@@ -206,24 +206,18 @@ fn last_playback_entry(types: impl Iterator<Item = i32>) -> usize {
     last.unwrap_or(count.saturating_sub(1))
 }
 
-/// The maps of a parsed demo: none for a demo whose directory lists no
-/// entries, which the strict parse accepts from a zero-filled directory
-/// (#2059's file shape; #2148).
+/// The maps of a parsed demo.
 pub fn segments(demo: &Demo) -> Vec<MapSegment> {
-    let Some(first) = demo.directory.entries.first() else {
-        return Vec::new();
-    };
+    let entry_frames =
+        |i: usize| -> usize { demo.directory.entries.get(i).map_or(0, |e| e.frames.len()) };
     let starts = starts(demo);
     let header_map = header_map(&demo.header.map_name.0);
     let last = last_playback_entry(demo.directory.entries.iter().map(|e| e.type_));
     let end_of = |i: usize| -> (usize, usize) {
-        starts.get(i + 1).copied().unwrap_or((
-            last,
-            demo.directory
-                .entries
-                .get(last)
-                .map_or(0, |e| e.frames.len()),
-        ))
+        starts
+            .get(i + 1)
+            .copied()
+            .unwrap_or((last, entry_frames(last)))
     };
     let frame_time = |(ei, fi): (usize, usize)| {
         demo.directory
@@ -250,7 +244,7 @@ pub fn segments(demo: &Demo) -> Vec<MapSegment> {
             };
             let end = end_of(i);
             let frames = if i == 0 {
-                first.frames.len() + if end.0 >= 1 { end.1 } else { 0 }
+                entry_frames(0) + if end.0 >= 1 { end.1 } else { 0 }
             } else {
                 end.1.saturating_sub(fi)
             };
@@ -428,7 +422,9 @@ pub fn old_split_name_at(demo_stem: &str, maps: &[&str], index: usize) -> String
 
 /// Why the demo in `bytes` does not read. A damaged one (#15) says where it
 /// breaks and points at the repair, which a split of the repaired copy
-/// follows; anything else keeps the parser's reason.
+/// follows; so does one whose directory alone is lost (its count reads 0, its
+/// frames whole, #2148), where its frames end (#1983). Anything else keeps the
+/// parser's reason.
 fn read_error(bytes: &[u8], err: impl std::fmt::Display) -> String {
     match analysis::repair::find_first_hole(bytes) {
         Some(hole) => crate::messages::repair::split_needs_repair(&analysis::integrity::clock(
@@ -451,7 +447,7 @@ pub fn quick_demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, St
         Some(segs) => Ok(segs),
         None => {
             let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
-            found_segments(&demo)
+            Ok(segments(&demo))
         }
     }
 }
@@ -616,18 +612,7 @@ pub fn demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, String> 
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
-    found_segments(&demo)
-}
-
-/// [`segments`], or an error for a demo whose directory lists no entries:
-/// its signons still mark it as multi-map (the scan reads the bytes, not the
-/// directory), so "no maps" would read as a split with nothing in it
-/// (#2148).
-fn found_segments(demo: &Demo) -> Result<Vec<MapSegment>, String> {
-    if demo.directory.entries.is_empty() {
-        return Err(crate::messages::demo_split::demo_directory_is_empty());
-    }
-    Ok(segments(demo))
+    Ok(segments(&demo))
 }
 
 /// One demo a split wrote.
@@ -751,7 +736,7 @@ pub fn split_file_cancellable(
         })
     })
     .map_err(|e| read_error(&bytes, e))?;
-    let segs = found_segments(&demo)?;
+    let segs = segments(&demo);
     let keep: Vec<usize> = match keep {
         Keep::These(k) => k.to_vec(),
         Keep::AtLeast(min) => keep_at_least(&segs, min),

@@ -32,7 +32,9 @@
 //! tag, so a marker parser ignores it and a logger can note it.
 //!
 //! Same access rules as the inbound pipe (`remote.rs`): no remote clients,
-//! and only this user and SYSTEM may open it (`pipe_security`, #2161). On by
+//! only this user and SYSTEM may open it (`pipe_security`, #2161), and one
+//! instance kept for the game's life, never shared with a pipe something else
+//! made first (#2265). On by
 //! default;
 //! `GOLDSRC_HOOKS_EVENTS=0` turns it off.
 
@@ -66,6 +68,10 @@ static SENDER: OnceLock<Sender<String>> = OnceLock::new();
 /// The engine's own `echo` handler.
 static REAL_ECHO: AtomicUsize = AtomicUsize::new(0);
 static WRAPPED: AtomicBool = AtomicBool::new(false);
+/// Set when the pipe is not served this session: its create was refused
+/// (another program made the name first, #2265) or its thread did not start.
+/// `echo` may still be wrapped, but no reader can ever connect.
+static UNSERVED: AtomicBool = AtomicBool::new(false);
 /// How many more frames `poll` retries a wrap that found nothing.
 static RETRIES_LEFT: AtomicU32 = AtomicU32::new(300);
 
@@ -150,6 +156,7 @@ pub fn install() {
     }
     #[cfg(target_arch = "x86")]
     if let Err(e) = crate::threads::spawn("ds_events_pipe", move || server::serve(receiver)) {
+        UNSERVED.store(true, Ordering::Relaxed);
         unsafe {
             crate::debug::report(&format!(
                 "events: the pipe thread did not start ({e}); Studio reads qconsole.log instead"
@@ -208,9 +215,12 @@ pub fn studio_connected() -> bool {
 }
 
 /// Whether markers go to Studio over the events pipe at all (`echo` is
-/// wrapped), so [`studio_connected`] means something.
+/// wrapped and the pipe is served), so [`studio_connected`] means something.
+/// When it isn't, Studio reads `qconsole.log` and nothing here can tell
+/// whether it is there: what waits on a reader acts as with the pipe off
+/// (#2265).
 pub fn pipe_in_use() -> bool {
-    WRAPPED.load(Ordering::Relaxed)
+    WRAPPED.load(Ordering::Relaxed) && !UNSERVED.load(Ordering::Relaxed)
 }
 
 /// One `ds_debug_status` line.
@@ -234,6 +244,8 @@ mod server {
     /// Whether a reader is connected right now.
     pub static CONNECTED: AtomicBool = AtomicBool::new(false);
 
+    #[cfg(all(test, target_arch = "x86"))]
+    pub(super) use imp::make_pipe;
     #[cfg(target_arch = "x86")]
     pub(super) use imp::serve;
 
@@ -245,17 +257,13 @@ mod server {
         use std::time::Duration;
 
         use windows_sys::Win32::Foundation::{
-            CloseHandle, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GetLastError, HANDLE,
-            INVALID_HANDLE_VALUE,
+            ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
         };
         use windows_sys::Win32::Storage::FileSystem::{PIPE_ACCESS_OUTBOUND, WriteFile};
-        use windows_sys::Win32::System::Pipes::{
-            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
-        };
+        use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe};
         use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
-        use super::super::{HELLO, PENDING, events_pipe_name};
+        use super::super::{HELLO, PENDING, UNSERVED, events_pipe_name};
         use super::CONNECTED;
 
         fn write_line(pipe: HANDLE, line: &str) -> bool {
@@ -288,15 +296,32 @@ mod server {
             }
         }
 
+        /// The pipe's one instance, open to `security`'s accounts on this PC
+        /// only, or `INVALID_HANDLE_VALUE`, also when anything else made the
+        /// name first: then nothing is served rather than shared
+        /// ([`crate::pipe_server::make_one_instance`]).
+        pub fn make_pipe(name: &str, security: &crate::pipe_security::OwnerOnly) -> HANDLE {
+            crate::pipe_server::make_one_instance(&crate::pipe_server::OneInstance {
+                name,
+                access: PIPE_ACCESS_OUTBOUND,
+                out_buffer_bytes: 64 * 1024,
+                in_buffer_bytes: 0,
+                security: Some(security),
+            })
+        }
+
         /// One reader at a time: accept, write the backlog and then every
-        /// new line until a write fails or the reader is seen gone, repeat.
+        /// new line until a write fails or the reader is seen gone, repeat,
+        /// on one pipe instance that stays for the game's life. Closing it
+        /// between readers would leave the name free for another process to
+        /// make, and the hook's next create would fail (#2265).
         pub fn serve(receiver: Receiver<String>) {
             let name = events_pipe_name(unsafe { GetCurrentProcessId() });
-            let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
             // Only this user and SYSTEM may open it: the default descriptor
             // lets any account on the PC read the markers, or take the one
             // connection and blind Studio's batch tracking (#2161).
             let Some(security) = crate::pipe_security::OwnerOnly::new() else {
+                UNSERVED.store(true, Ordering::Relaxed);
                 unsafe {
                     crate::debug::report(&format!(
                         "events: could not limit {name} to this user (error {}); not served, Studio reads qconsole.log instead",
@@ -308,35 +333,20 @@ mod server {
             unsafe {
                 crate::debug::report(&format!("events: serving {name}, this user only (#434)"))
             };
+            let pipe = make_pipe(&name, &security);
+            if pipe == INVALID_HANDLE_VALUE {
+                UNSERVED.store(true, Ordering::Relaxed);
+                unsafe {
+                    crate::debug::report(&format!(
+                        "events: {}; Studio reads qconsole.log instead",
+                        crate::pipe_server::not_made_line(&name, GetLastError())
+                    ))
+                };
+                return;
+            }
             // A line taken off the channel but not yet written.
             let mut retry: VecDeque<String> = VecDeque::new();
             loop {
-                // Safety: a NUL-terminated name, plain flags and a descriptor
-                // that outlives the call.
-                let pipe = unsafe {
-                    CreateNamedPipeW(
-                        wide.as_ptr(),
-                        PIPE_ACCESS_OUTBOUND,
-                        PIPE_TYPE_BYTE
-                            | PIPE_READMODE_BYTE
-                            | PIPE_WAIT
-                            | PIPE_REJECT_REMOTE_CLIENTS,
-                        1,
-                        64 * 1024,
-                        0,
-                        0,
-                        security.attributes(),
-                    )
-                };
-                if pipe == INVALID_HANDLE_VALUE {
-                    unsafe {
-                        crate::debug::report(&format!(
-                            "events: could not create {name} (error {}); Studio reads qconsole.log instead",
-                            GetLastError()
-                        ))
-                    };
-                    return;
-                }
                 // Safety: our own handle; blocks until a reader opens the pipe.
                 let connected = unsafe {
                     ConnectNamedPipe(pipe, std::ptr::null_mut()) != 0
@@ -370,11 +380,9 @@ mod server {
                     CONNECTED.store(false, Ordering::Relaxed);
                     unsafe { crate::debug::report("events: Studio disconnected") };
                 }
-                // Safety: our own handle, done with.
-                unsafe {
-                    DisconnectNamedPipe(pipe);
-                    CloseHandle(pipe);
-                }
+                // Safety: our own handle; frees the instance for the next
+                // reader.
+                unsafe { DisconnectNamedPipe(pipe) };
             }
         }
     }
@@ -480,6 +488,132 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(PENDING.load(Ordering::Acquire), 0, "nothing left over");
+    }
+
+    /// A name something else made first is not shared (#2265). The
+    /// squatter leaves room for more instances, so only our create's flag
+    /// refuses it. 32-bit only, like the server.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn a_pipe_name_already_taken_is_not_served() {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
+        let security = crate::pipe_security::OwnerOnly::new().expect("a descriptor");
+        let name = format!("{}-taken-test", events_pipe_name(std::process::id()));
+        let squatter =
+            crate::pipe_squatter::take(&name, PIPE_ACCESS_OUTBOUND).expect("the name is free");
+        assert_eq!(server::make_pipe(&name, &security), INVALID_HANDLE_VALUE);
+        drop(squatter);
+        // The control: with the name free, ours is made.
+        let ours = server::make_pipe(&name, &security);
+        assert_ne!(ours, INVALID_HANDLE_VALUE);
+        // Safety: the test's own handle, done with.
+        unsafe { CloseHandle(ours) };
+    }
+
+    /// Readers come and go while another process tries all along to make
+    /// the pipe's name (#2265): the name is never free for it, and every
+    /// reader still gets its lines. The squatter ends at least one try in
+    /// each reader's turn, between one reader going (and the next line being
+    /// sent) and the next opening the pipe, around the time the server's
+    /// write fails and it frees its instance; it tries all along, so it also
+    /// tries while the instance is free if scheduling lets it. In a process
+    /// of its own, where the real name and this module's counters are its
+    /// alone. 32-bit only, like the server.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn the_name_stays_held_between_readers() {
+        crate::own_process::in_own_process(
+            "events::tests::the_name_stays_held_between_readers",
+            readers_come_and_go_while_a_squatter_tries,
+        );
+    }
+
+    #[cfg(target_arch = "x86")]
+    fn readers_come_and_go_while_a_squatter_tries() {
+        use std::io::BufRead;
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
+        const READERS: usize = 200;
+        let (sender, receiver) = channel::<String>();
+        let send = |line: &str| {
+            PENDING.fetch_add(1, Ordering::AcqRel);
+            sender.send(line.to_string()).unwrap();
+        };
+        std::thread::spawn(move || server::serve(receiver));
+        let name = events_pipe_name(std::process::id());
+        let open = || {
+            let started = Instant::now();
+            loop {
+                match std::fs::OpenOptions::new().read(true).open(&name) {
+                    Ok(pipe) => break std::io::BufReader::new(pipe).lines(),
+                    Err(_) if started.elapsed() < Duration::from_secs(5) => {
+                        std::thread::sleep(Duration::from_millis(1))
+                    }
+                    Err(e) => panic!("could not open {name} within 5 s: {e}"),
+                }
+            }
+        };
+        let mut lines = open();
+        assert_eq!(lines.next().and_then(Result::ok).as_deref(), Some(HELLO));
+        drop(lines);
+        let squatter = crate::pipe_squatter::Spinner::start(&name, PIPE_ACCESS_OUTBOUND);
+        for reader in 1..=READERS {
+            // Sent after the last reader left: its write fails, so the server
+            // lets that reader go and keeps the line for this one.
+            let line = format!("[dod-studio] NEXT_CLIP {reader} 1 1 2");
+            send(&line);
+            // A try in this turn, around the time the server's write fails
+            // and it frees the instance.
+            squatter.wait_for_a_try();
+            let mut lines = open();
+            for expected in [HELLO, line.as_str()] {
+                assert_eq!(
+                    lines.next().and_then(Result::ok).as_deref(),
+                    Some(expected),
+                    "reader {reader}; the squatter made the name: {}",
+                    squatter.got_in()
+                );
+            }
+        }
+        match squatter.stop() {
+            // A guard on the counter: a squatter that stops trying fails in
+            // `wait_for_a_try` above, so this holds whenever it is reached.
+            Ok(tries) => assert!(
+                tries > READERS as u64,
+                "only {tries} tries for {READERS} turns: the waits above should have stopped this"
+            ),
+            Err(tries) => panic!("the squatter made the name between readers ({tries} tries)"),
+        }
+    }
+
+    /// A name another program made first leaves the pipe unserved, and the
+    /// pipe is then not in use though `echo` is wrapped, so the OBS wait, a
+    /// held batch's "Studio is gone" and the quit after a batch act as with
+    /// the pipe off instead of waiting on a reader that can never connect
+    /// (#2265). In a process of its own, where the real name and this
+    /// module's flags are its alone. 32-bit only, like the server.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn a_taken_name_leaves_the_pipe_not_in_use() {
+        crate::own_process::in_own_process(
+            "events::tests::a_taken_name_leaves_the_pipe_not_in_use",
+            serve_with_the_name_taken,
+        );
+    }
+
+    #[cfg(target_arch = "x86")]
+    fn serve_with_the_name_taken() {
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
+        let name = events_pipe_name(std::process::id());
+        let _squatter =
+            crate::pipe_squatter::take(&name, PIPE_ACCESS_OUTBOUND).expect("the name is free");
+        let (_sender, receiver) = channel::<String>();
+        // Returns at once: the create is refused.
+        server::serve(receiver);
+        // As the wrap would.
+        WRAPPED.store(true, Ordering::Relaxed);
+        assert!(!pipe_in_use());
     }
 
     #[test]

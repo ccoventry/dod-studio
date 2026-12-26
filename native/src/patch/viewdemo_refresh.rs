@@ -99,6 +99,7 @@ mod tests {
             spectated: false,
             steam_id: None,
             recorded_this_demo: false,
+            headshots: Vec::new(),
         }
     }
 

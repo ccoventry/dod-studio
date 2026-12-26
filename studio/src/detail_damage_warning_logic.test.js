@@ -1,7 +1,97 @@
 import { describe, it, expect } from 'vitest';
-import { damagedParts, afterRollsHittingDamage, captureTail, secondsText } from './detail_damage_warning_logic.js';
+import { damagedParts, afterRollsHittingDamage, captureTail, secondsText, tellsToRepairFirst } from './detail_damage_warning_logic.js';
+import { STRINGS } from './strings.js';
 
 const damage = (secs) => ({ read_up_to_secs: secs });
+
+describe('tellsToRepairFirst', () => {
+  it('tells to repair first only for a gap, whose repair brings back what follows it, not for a cut-off file (#1983)', () => {
+    expect(tellsToRepairFirst('offered')).toBe(true);
+    for (const offer of ['checking', 'cut_off', 'cannot', 'split', 'running', 'none']) expect(tellsToRepairFirst(offer)).toBe(false);
+  });
+
+  it('does not tell to repair first once a repair was tried (#1974)', () => {
+    expect(tellsToRepairFirst('offered', { verdict: 'failed', error: 'x' })).toBe(false);
+  });
+
+  it("words a cut-off file's damage line as one that plays up to the cut (#1983)", () => {
+    expect(STRINGS.REPAIR.detailDamaged('6:50', 'cut_off')).toBe("Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.");
+    expect(STRINGS.REPAIR.detailPartDamaged({ number: 1, count: 2, name: 'a.dem' }, '6:50', 'cut_off')).toBe("Part 1/2 (a.dem) is damaged: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.");
+  });
+});
+// What the damage line says of Repair (#1974): no promise, nothing before the
+// check answers, and what a repair came to once one was tried.
+describe("the damage line's Repair words (#1974)", () => {
+  const R = STRINGS.REPAIR;
+  const line = "Damaged at 5:00: highlights after this aren't listed.";
+
+  it('offers Repair without promising it brings the highlights back', () => {
+    expect(R.detailDamaged('5:00', 'offered')).toBe(`${line} Repair may recover some of them.`);
+    expect(R.detailPartDamaged({ number: 2, count: 2, name: 'b.dem' }, '5:00', 'offered')).toBe("Part 2/2 (b.dem) is damaged at 5:00: highlights after this aren't listed. Repair may recover some of them.");
+  });
+
+  it('says nothing of Repair until the check answers', () => {
+    expect(R.detailDamaged('5:00', 'checking')).toBe(line);
+  });
+
+  it('says a refused or failed repair could not fix it, in place of the offer', () => {
+    expect(R.detailDamaged('5:00', 'offered', { verdict: 'refused', reasons: ['3 entity counts disagree'] }))
+      .toBe(`${line} Repair couldn't fix it: the repaired copy failed a check (3 entity counts disagree), so nothing was saved.`);
+    expect(R.detailDamaged('5:00', 'offered', { verdict: 'failed', error: 'the demo start does not read' }))
+      .toBe(`${line} Repair failed: the demo start does not read.`);
+  });
+
+  it('ends a failed line with one full stop, whatever the error ends with', () => {
+    expect(R.detailDamaged('5:00', 'offered', { verdict: 'failed', error: 'a.dem: cannot read the file. ' }))
+      .toBe(`${line} Repair failed: a.dem: cannot read the file.`);
+  });
+
+  it('says a saved repair that ends at the break recovered nothing after it', () => {
+    const tried = { verdict: 'repaired', name: 'a_repaired.dem', gaps: 0, endsEarly: true };
+    expect(R.detailDamaged('5:00', 'offered', tried))
+      .toBe(`${line} Repair saved a_repaired.dem, but the rest of the recording after this could not be read, so nothing after it was recovered.`);
+    // Some of the recording is back, not some highlights: that stretch may hold none.
+    expect(R.detailDamaged('5:00', 'offered', { ...tried, gaps: 2 }))
+      .toBe(`${line} Repair saved a_repaired.dem: it recovers some of the recording after this, then the recording breaks again and the rest could not be read, so the repair ends there.`);
+    expect(R.detailDamaged('5:00', 'offered', { ...tried, endsEarly: false })).toBe(`${line} Repair saved a_repaired.dem next to it.`);
+  });
+
+  it('keeps the running, split and cannot words over what a try came to', () => {
+    const tried = { verdict: 'failed', error: 'x' };
+    expect(R.detailDamaged('5:00', 'running', tried)).toBe(`${line} Repairing...`);
+    expect(R.detailDamaged('5:00', 'cannot', tried)).toBe(`${line} Repair can't fix this damage.`);
+  });
+
+  it("puts what a try came to in place of a cut-off demo's offer to repair", () => {
+    const plays = 'Damaged demo: cut off at 6:50. It plays up to there.';
+    expect(R.detailDamaged('6:50', 'cut_off', { verdict: 'failed', error: 'x' })).toBe(`${plays} Repair failed: x.`);
+    expect(R.detailDamaged('6:50', 'cut_off', { verdict: 'refused', reasons: ['no frames'] }))
+      .toBe(`${plays} Repair couldn't fix it: the repaired copy failed a check (no frames), so nothing was saved.`);
+    expect(R.detailPartDamaged({ number: 1, count: 2, name: 'a.dem' }, '6:50', 'cut_off', { verdict: 'failed', error: 'x' }))
+      .toBe('Part 1/2 (a.dem) is damaged: cut off at 6:50. It plays up to there. Repair failed: x.');
+  });
+
+  it('says a saved repair of a cut-off demo opens from the console, not that it lost anything', () => {
+    // A cut-off file's repair has no gap and ends at the cut (analysis::repair).
+    const tried = { verdict: 'repaired', name: 'cut_repaired.dem', gaps: 0, endsEarly: true };
+    expect(R.detailDamaged('6:50', 'cut_off', tried))
+      .toBe('Damaged demo: cut off at 6:50. It plays up to there. Repair saved cut_repaired.dem next to it; that copy opens from the console.');
+    expect(R.detailPartDamaged({ number: 2, count: 2, name: 'cut.dem' }, '6:50', 'cut_off', tried))
+      .toBe('Part 2/2 (cut.dem) is damaged: cut off at 6:50. It plays up to there. Repair saved cut_repaired.dem next to it; that copy opens from the console.');
+  });
+
+  it("no Damaged Demos hint or Repair tooltip promises the whole demo plays", () => {
+    for (const text of [R.HINT, R.queueButtonTitle('5:00'), R.ANALYZER_BUTTON_TITLE]) {
+      expect(text).not.toMatch(/plays to the end|to see them/);
+    }
+    expect(R.queueButtonTitle('5:00')).toContain('If Repair can fix it');
+    // True for a file only cut off at its end (no more of it plays) and for
+    // a repair that fails a check (nothing is saved).
+    expect(R.HINT).not.toMatch(/more of it plays/);
+    expect(R.HINT).toContain('Repair cuts the gaps out and joins what reads after them; where the rest of the recording after a gap can\'t be read, the repair ends there, and a repair that fails a check is not saved.');
+  });
+});
+
 // A highlight whose last kill is at `end` on the playback clock.
 const streak = (end) => ({ viewdemo_times: [end - 3, end], start_index: 0, end_index: 1, kills: [[0, 0], [0, 0]] });
 

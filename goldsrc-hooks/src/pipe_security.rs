@@ -9,8 +9,13 @@
 //! ([`OwnerOnly::new`], for a pipe the game writes to) or only to write
 //! ([`OwnerOnly::for_writers`], for one Studio writes to).
 
-// Only the 32-bit pipe servers use it; a host build compiles it for the test.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(
+        dead_code,
+        reason = "only the 32-bit pipe servers use it; a host build compiles it for the test"
+    )
+)]
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::Security::{

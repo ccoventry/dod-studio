@@ -76,7 +76,7 @@ describe('Look again', () => {
     await look.lookAgain();
     expect(toasts()).toEqual(['2 demos are back, 1 still missing.']);
     expect(app.onReturned.mock.calls).toEqual([[[demos[0], demos[1]]]]);
-    expect(logged()[0]).toContain('Look again: 3 missing demo(s)');
+    expect(logged()[0]).toContain('Look again: 3 missing demos');
     expect(logged().at(-1)).toContain('2 back, 0 at a new place, 1 still missing');
   });
 

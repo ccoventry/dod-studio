@@ -23,6 +23,7 @@ fn block(folder: &str, volume: &str) -> RoomBlock {
         take_key: String::new(),
         source_streak_indices: vec![],
         link: Some(PathBuf::from("game/_take_x")),
+        plan: None,
     }
 }
 
@@ -1393,6 +1394,7 @@ fn the_first_look_counts_on_the_clip_recording_as_the_check_does() {
 fn failed_on(take: &str) -> MadeRoom {
     MadeRoom::Deleted {
         failed: vec![PathBuf::from(take)],
+        newly_failed: 1,
     }
 }
 
@@ -1626,7 +1628,10 @@ fn a_delete_that_works_at_a_later_ask_lets_the_batch_go() {
         if look < 20 {
             failed_on("h/older/a")
         } else {
-            MadeRoom::Deleted { failed: vec![] }
+            MadeRoom::Deleted {
+                failed: vec![],
+                newly_failed: 0,
+            }
         }
     });
     assert_eq!(stopped, None);
@@ -1702,7 +1707,10 @@ fn a_hold_waits_for_its_render_once_a_failure_has_lapsed() {
         |look, _| match look {
             0..30 => failed_on("h/older/a"),
             30..70 => NO_DELETION_MAKES_ROOM,
-            _ => MadeRoom::Deleted { failed: vec![] },
+            _ => MadeRoom::Deleted {
+                failed: vec![],
+                newly_failed: 0,
+            },
         },
         71,
     );
@@ -1734,7 +1742,10 @@ fn a_delete_that_keeps_failing_turns_the_hold_to_another_drive() {
     let (released, stopped) =
         held_with_kept_takes(50 * GB, (NEVER, 55), |_, volume| match volume {
             "h" => failed_on("h/older/a"),
-            _ => MadeRoom::Deleted { failed: vec![] },
+            _ => MadeRoom::Deleted {
+                failed: vec![],
+                newly_failed: 0,
+            },
         });
     assert_eq!(stopped, None);
     assert_eq!(released, vec![(55, PathBuf::from("e/s/b1"))]);

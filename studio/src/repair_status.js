@@ -6,7 +6,14 @@
 // The Master Queue and the Demo Analyzer ask before they offer Repair; until
 // the answer is in, or when the check fails, they offer it. Split stays greyed
 // out on a damaged demo either way (the split parses the whole demo and stops
-// at the damage too); only its reason follows the answer.
+// at the damage too); only its reason follows the answer. A file cut off
+// before its end has lost its directory and is offered Repair whatever is
+// left over after its last whole frame; the answer says so (`no_directory`,
+// and `cut_at_hole` when that cut is its first hole, not a gap ahead of it,
+// #1983), since the console's playdemo refuses such a file until it is
+// repaired, though viewdemo plays it up to the cut. Offered is not
+// promised: the repair can still fail (#2008, #2059), so no text says it
+// will work.
 //
 // The same read lists every map the demo recorded, by the byte scan the
 // Demo Auditor's Damaged Demos tab uses: the analyzer's own list stops at the
@@ -18,11 +25,19 @@
 // Asked when shown, not saved with the scan: the check reads the whole file
 // (about as fast as reading it), and only damaged demos are asked. A repair's
 // own "not damaged" verdict is remembered at once, so the row or notice that
-// ran it stops offering Repair on its next draw.
+// ran it stops offering Repair on its next draw. What any other repair of a
+// path came to (saved, saved but ending at a break the recording never
+// resumes after, refused, failed) is remembered for the session too
+// (`lastTry`), so Highlight Details says that rather than offering Repair
+// again as if it had never run (#1974). A demo the queue scans again (added
+// back, or changed on disk) forgets it: the file or its repair may not be
+// what was tried any more.
 
 import { demoRepairable, logFrontendEvent } from './ipc_bridge.js';
 import { createCachedCheck } from './cached_check.js';
 import { isDamagedDemo } from './repair_view.js';
+import { fileNameOf, pathKey } from './path_display.js';
+import { isAlreadyRepairing } from './repair_error.js';
 import { STRINGS } from './strings.js';
 
 /** How long an answer is reused. A queued demo's bytes don't change; this
@@ -73,14 +88,19 @@ export function repairMaps(own, scanned) {
  *   ask(path) resolves native's `{ repairable, maps }`; now() the clock in
  *   ms (tests); log(line) where a damaged demo found unrepairable, or with
  *   maps past its damage, is said, once per path each.
- * @returns {{ last(path), check(path), remember(path, answer), lastMaps(path), checkMaps(path, own) }}
+ * @returns {{ last(path), check(path), remember(path, answer), lastMaps(path), checkMaps(path, own), lastCutOff(path), lastMissingEnd(path), lastTry(path), rememberTry(path, tried), forgetTry(path) }}
  *   `last`/`check`/`remember` as cached_check.js's, the answer a boolean
  *   (null while unknown); `lastMaps`/`checkMaps` the scan's map list (null
- *   while unknown) from the same call. `checkMaps` logs, once per path, when
+ *   while unknown) from the same call; `lastCutOff` whether the same call
+ *   found the file cut off before its end (#1983), `lastMissingEnd` whether a
+ *   fuller copy of it existed. `checkMaps` logs, once per path, when
  *   the list turns `own`'s one map into several, since that adds Repair &
- *   Split.
+ *   Split. `lastTry` is what the last repair of `path` came to ([repairTry]),
+ *   or null when none was tried; `rememberTry` stores it, `forgetTry`
+ *   drops it.
  */
 export function createRepairableCheck({ ask, now, log = () => {} }) {
+  const tries = new Map();
   const logged = new Set();
   const logOnce = (key, line) => {
     if (logged.has(key)) return;
@@ -94,16 +114,36 @@ export function createRepairableCheck({ ask, now, log = () => {} }) {
       const answer = await ask(path);
       if (typeof answer?.repairable !== 'boolean') throw new Error('no answer');
       if (answer.repairable === false) logOnce(`cannot:${path}`, STRINGS.REPAIR.cannotRepairLog(path));
-      return { repairable: answer.repairable, maps: Array.isArray(answer.maps) ? answer.maps : [] };
+      return {
+        repairable: answer.repairable,
+        maps: Array.isArray(answer.maps) ? answer.maps : [],
+        cutOff: answer.cut_at_hole === true,
+        missingEnd: answer.missing_end === true,
+      };
     },
   });
   const repairableOf = (answer) => answer?.repairable ?? null;
   return {
     last: (path) => repairableOf(inner.last(path)),
     check: (path) => inner.check(path).then(repairableOf),
-    // A repair's own verdict keeps the maps the scan found.
-    remember: (path, repairable) => inner.remember(path, { repairable, maps: inner.last(path)?.maps ?? [] }),
+    // A repair's own verdict keeps the maps the scan found; one that found
+    // nothing to repair means the file has its directory after all.
+    remember: (path, repairable) => inner.remember(path, {
+      repairable,
+      maps: inner.last(path)?.maps ?? [],
+      cutOff: repairable !== false && inner.last(path)?.cutOff === true,
+      missingEnd: repairable !== false && inner.last(path)?.missingEnd === true,
+    }),
     lastMaps: (path) => inner.last(path)?.maps ?? null,
+    // Cut off before its end, with no directory (#1983): the console's
+    // playdemo refuses it until it is repaired. False while unknown.
+    lastCutOff: (path) => inner.last(path)?.cutOff === true,
+    // The file lacks the end of a finished recording, which a fuller copy of
+    // the demo can bring back. False while unknown.
+    lastMissingEnd: (path) => inner.last(path)?.missingEnd === true,
+    lastTry: (path) => tries.get(pathKey(path)) ?? null,
+    rememberTry: (path, tried) => { tries.set(pathKey(path), tried); },
+    forgetTry: (path) => { tries.delete(pathKey(path)); },
     checkMaps: (path, own = []) => inner.check(path).then((answer) => {
       const maps = answer?.maps ?? null;
       const mine = Array.isArray(own) ? own : [];
@@ -126,11 +166,70 @@ export async function mapsToSplit(path, own, damaged, status = repairableStatus)
   return repairMaps(own, await status.checkMaps(path, own));
 }
 
-/** Studio's one checker, over IPC. */
-export const repairableStatus = createRepairableCheck({ ask: demoRepairable, log: logFrontendEvent });
+/**
+ * Studio's one checker, over IPC. `ask` reads the IPC call only when a check
+ * runs, so a module that imports this file for `forgetRepairTry` (queue_scan.js)
+ * needs no `demoRepairable` in a test's IPC mock.
+ */
+export const repairableStatus = createRepairableCheck({
+  ask: (path) => demoRepairable(path),
+  log: (line) => logFrontendEvent(line),
+});
+
+/**
+ * What a repair's RepairResult came to, as Highlight Details words it
+ * (strings/repair.js, detailTried): `{ verdict: 'repaired', name, gaps,
+ * endsEarly }` for a saved repair (`endsEarly`: the recording breaks once more
+ * and the rest could not be read, so the repair ends there), `{ verdict: 'refused',
+ * reasons }` for one that failed its checks, or null for an outcome that says
+ * nothing new (cancelled, not damaged). Pure.
+ */
+export function repairTry(result) {
+  switch (result?.verdict) {
+    case 'repaired': return {
+      verdict: 'repaired',
+      name: fileNameOf(result.written || ''),
+      gaps: (result.holes || []).length,
+      endsEarly: result.ends_at_last_hole === true,
+    };
+    case 'refused': return { verdict: 'refused', reasons: result.reasons || [] };
+    default: return null;
+  }
+}
 
 /** Remembers what a repair of the demo at `path` found: a "not damaged"
- *  verdict means there is nothing to cut out, whatever the analyzer said. */
+ *  verdict means there is nothing to cut out, whatever the analyzer said;
+ *  a saved or refused repair is what Highlight Details says in place of the
+ *  offer (#1974). A cancelled one leaves what an earlier try came to. */
 export function noteRepairResult(path, result, status = repairableStatus) {
   if (result?.verdict === 'not_damaged') status.remember(path, false);
+  const tried = repairTry(result);
+  if (tried) status.rememberTry(path, tried);
+}
+
+/** `err`'s text with the demo's whole path cut to its file name: the
+ *  backend's errors start with the path, and the line it goes on is already
+ *  about that demo. Pure. */
+export function repairErrorText(path, err) {
+  const text = `${err ?? ''}`.trim();
+  if (!path) return text;
+  const name = fileNameOf(path);
+  const forms = new Set([path, path.replace(/\//g, '\\'), path.replace(/\\/g, '/')]);
+  return [...forms].reduce((out, form) => out.split(form).join(name), text);
+}
+
+/** Remembers that a repair of the demo at `path` failed outright with `err`
+ *  (it threw: the demo's start or the joined recording doesn't read), so
+ *  Highlight Details says so in place of the offer (#1974). A repair turned
+ *  away because one of the same demo was already running tried nothing, so
+ *  it leaves what was remembered. */
+export function noteRepairFailed(path, err, status = repairableStatus) {
+  if (isAlreadyRepairing(err)) return;
+  status.rememberTry(path, { verdict: 'failed', error: repairErrorText(path, err) });
+}
+
+/** Forgets what the last repair of the demo at `path` came to: the queue
+ *  scanned it again, added back or changed on disk (#1974). */
+export function forgetRepairTry(path, status = repairableStatus) {
+  status.forgetTry(path);
 }
