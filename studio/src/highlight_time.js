@@ -1,5 +1,5 @@
 // highlight_time.js
-// The Time and Dur. columns on Highlight Details.
+// The time and duration on a Highlight Details card.
 //
 // start_tick/end_tick are frame-record indices, not seconds x tickrate.
 // Records are not evenly spaced (more around map changes and loading), so

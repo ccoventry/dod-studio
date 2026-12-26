@@ -528,9 +528,14 @@ fn run(line: &str) -> bool {
     let ok =
         std::ffi::CString::new(format!("{line}\n")).is_ok_and(|l| crate::engine::client_cmd(&l));
     if !ok {
-        trace(&format!("the engine refused: {line}"));
+        trace(&refused_line(line));
     }
     ok
+}
+
+/// The log's line for a refused command, a password's value hidden (#1955).
+fn refused_line(line: &str) -> String {
+    format!("the engine refused: {}", crate::command_mask::masked(line))
 }
 
 /// Loads demo `at`, or ends the batch after the last. One that isn't the
