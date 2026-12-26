@@ -330,8 +330,16 @@ pub(crate) fn running() -> bool {
     lock().is_some()
 }
 
+/// A reply to a `ds_demo_review` command or a review key.
 pub(crate) fn say(line: &str) {
     crate::commands::console_print(&format!("{NAME}: {line}\n"));
+    unsafe { crate::debug::report(&format!("review: {line}")) };
+}
+
+/// What the review says on its own: a highlight that couldn't play, a slow
+/// load, a load given up.
+fn notice(line: &str) {
+    crate::commands::console_notice(&format!("Review: {line}\n"));
     unsafe { crate::debug::report(&format!("review: {line}")) };
 }
 
@@ -508,7 +516,7 @@ fn play(review: &mut Review) {
 }
 
 fn fail(review: &mut Review, why: String) {
-    say(&format!(
+    notice(&format!(
         "highlight {} of {} overall: {why} -- {NAME} next skips it",
         review.at + 1,
         review.queue.len()
@@ -921,7 +929,7 @@ fn say_slow_load(review: &Review, waited: Duration, pace: crate::fast_load::Pace
     if waited < SLOW_LOAD {
         return false;
     }
-    say(&crate::review_load::slow_load_line(
+    notice(&crate::review_load::slow_load_line(
         review.at,
         review.queue.len(),
         &review.queue[review.at].demo,
@@ -938,7 +946,7 @@ fn say_slow_load(review: &Review, waited: Duration, pace: crate::fast_load::Pace
 fn end_on_load_timeout(guard: &mut Option<Review>) {
     let Some(review) = guard.take() else { return };
     let demo = &review.queue[review.at].demo;
-    say(&crate::review_load::load_timeout_line(
+    notice(&crate::review_load::load_timeout_line(
         review.at,
         review.queue.len(),
         demo,
