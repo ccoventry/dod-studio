@@ -635,8 +635,9 @@ parser (a line, tagged `[DoD Studio]`, that says where it stopped early and
 that the game couldn't read the recording past that point, with no Repair
 toast, #2297; who made the demo is read from the file on the first frame after
 a forced load; since `src/demo_old_updates.rs` plays the #2297 demo through,
-the line is for a connection stall with that fix off,
-`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`, or a file whose content is bad), and says
+the line is for a connection stall with that fix off or not installed
+(`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`, or a `Core.dll` it doesn't know), or a
+file whose content is bad), and says
 so in the console, the hook log and a `DEMO_DAMAGED` / `DEMO_ENTITY_LIMIT` /
 `DEMO_FORCED_HLTV` event to Studio (#1373): one entry detour on each of
 `Host_EndGame` and `Host_Error`, both builds

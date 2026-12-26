@@ -245,8 +245,9 @@ Tron: 4:52 to 5:18 on PRE and 5:01 to 5:15 on POST. Both were recorded with `ds_
   plays it through under both values, and Repair writes a
   `_repaired.dem` copy that plays through without the hook. What still
   stops a forced POV demo in the parser is such a stall with that fix off
-  (`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`), or a file whose frames all read but
-  whose content is bad (`docs/goldsrc_demo_salvage.md`). For those the
+  or not installed (`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`, or a `Core.dll` it
+  doesn't know), or a file whose frames all read but whose content is bad
+  (`docs/goldsrc_demo_salvage.md`). For those the
   hook's notice says where the demo stopped and that the game couldn't read
   on ("[DoD Studio] This demo stopped early at 5:35.53: the game couldn't
   read the recording past that point."), without naming forced HLTV or

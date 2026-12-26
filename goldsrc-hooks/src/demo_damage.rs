@@ -45,8 +45,9 @@
 //! hook (`analysis/src/repair/old_names.rs`).
 //!
 //! What still ends a forced POV demo in the message parser is such a stall
-//! with that fix off (`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`), or a file whose
-//! frames all read but whose content is bad (a cut or a splice that jumps
+//! with that fix off or not installed (`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`,
+//! or a `Core.dll` it doesn't know), or a file whose frames all read but
+//! whose content is bad (a cut or a splice that jumps
 //! `incoming_sequence` or mis-encodes entity indices:
 //! `docs/goldsrc_demo_salvage.md`). Damage in the frames stops a `viewdemo`
 //! load first: the loader stops at the damage and the demo then ends there
@@ -289,9 +290,10 @@ const ENTITY_HINT_PRE: &str = " It plays on the 25th Anniversary engine, which h
 /// Where it stopped and that the game couldn't read on from there (both
 /// reasons are the message parser's): it doesn't name forced HLTV, which is
 /// not the cause. What still gets this line is a connection stall with the
-/// stall fix off (`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`) or a file whose
-/// content is bad, and the hook can't tell which, so the line names neither
-/// (see the module doc). The tag says who is speaking (#2297).
+/// stall fix off or not installed (`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`, or a
+/// `Core.dll` it doesn't know) or a file whose content is bad, and the hook
+/// can't tell which, so the line names neither (see the module doc). The tag
+/// says who is speaking (#2297).
 const FORCED_HLTV_NOTICE: &str = "[DoD Studio] This demo stopped early at {at}: \
                                   the game couldn't read the recording past that point.";
 
@@ -662,7 +664,7 @@ fn report(mut damage: Damage) {
         damage.cause = as_recorded(damage.cause, crate::lookahead::recording());
         forced = if damage.cause == Cause::ForcedHltv {
             " under dem_forcehltv 1, in a POV recording: a stopped-early line, \
-             no Repair (#2297)"
+             no Repair toast (#2297)"
         } else {
             " under dem_forcehltv 1, but a spectator's recording: reported as damage, \
              as before (#2297)"
