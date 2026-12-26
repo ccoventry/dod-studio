@@ -39,7 +39,7 @@ test.describe('review_library', () => {
     await expect(page.locator('#themed-confirm-modal')).toBeHidden();
     const mark = await page.evaluate(() => window.__demos[0].streaks[0].curation);
     expect(mark).toBe('Keep');
-    await expect(page.locator('#toast-container')).toContainText('Brought in your saved Review marks: 1 highlight in 1 demo.');
+    await expect(page.locator('#toast-container')).toContainText('Brought in your saved Review marks: 1 highlight in renamed.dem.');
   });
 
   test('in an open project it asks, names the demo, and brings them in on yes', async ({ page }) => {

@@ -13,10 +13,11 @@ import { refreshMapWarnings } from './map_warnings.js';
 import { refreshTeamsPane } from './teams_pane.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { scanIsCurrent } from './scan_version.js';
+import { fillFileTails, queuedDemo } from './demo_identity.js';
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
+import { keepSetAside } from './set_aside.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { splitIdenticalCopies, splitKeptOriginals } from './demo_copies.js';
-import { scannedCutOff } from './repair_view.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { parseClock, timeLeftText, scanEndLogLine, scanFailedLogLine } from './scan_progress.js';
 import { learnFromScan } from './rescan_estimate.js';
@@ -45,7 +46,8 @@ const scanParses = parseClock();
  *   and getTakeIndex() the project's take index,
  *   whose uids follow a rescanned highlight's work (rescan_carry.js), and
  *   settleCopies(added, options) queue_covered_demos.js's settleAdded, and
- *   noteSaved() project_session.js's, for a scan that changed nothing (#1963).
+ *   noteSaved() project_session.js's, for a scan that changed nothing (#1963),
+ *   and noteOwnChange() its, for the ends a scan filled in (#1972).
  *   Scans run one at a time, so regroupMatches and settleCopies, which run
  *   inside a scan's turn, must never start a scan and wait for it.
  */
@@ -64,6 +66,7 @@ export function createQueueScan({
   getTakeIndex = () => ({}),
   settleCopies = async () => ({ leftOut: [], replaced: [] }),
   noteSaved = () => () => {},
+  noteOwnChange = () => {},
 }) {
   // ── scan_progress event listener (registered once on load) ────────────────
   // Cancel was clicked and the scan hasn't said it stopped yet: the status
@@ -252,15 +255,20 @@ export function createQueueScan({
     try {
       // Demos already queued and unchanged on disk are skipped, not
       // re-parsed; ones an older Studio scanned (older highlight detection,
-      // or a field a scan now fills missing: scan_version.js) are scanned:
-      // sent with no key, so their file is neither unchanged nor a copy.
-      const known = getDemos()
-        .map((d) => ({ path: d.path, file_key: scanIsCurrent(d) ? d.file_key : '', cut_off: scannedCutOff(d) }));
+      // or a field a scan now fills missing: scan_version.js) are scanned,
+      // past the analyzer cache when their file is another one now. One with
+      // no key goes too, so its file is never taken for a new one's copy.
+      const known = getDemos().map((d) => queuedDemo(d, !scanIsCurrent(d)));
       const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), includeSubfolders());
       const {
         demos: scanned, unchanged, copies: unparsedCopies = [], cancelled = false,
       } = outcome;
       const addedNothingCancelled = cancelled && scanned.length === 0;
+      const endsFilled = fillFileTails(getDemos(), outcome.file_tails);
+      if (endsFilled > 0) {
+        logFrontendEvent(STRINGS.SCAN_PROGRESS.endsFilledLog(endsFilled));
+        noteOwnChange();
+      }
       // An identical copy under another name would be a second row for the
       // same demo, capturing every highlight twice (#21). The scan skips them
       // by key before parsing (`unparsedCopies`, each naming the queued or
@@ -295,11 +303,13 @@ export function createQueueScan({
         if (existingIdx !== undefined) {
           // A re-scan produces brand new streak objects, so replacing
           // outright would wipe every status, mark, note and Kill Range
-          // edit on this demo: carry that work across (rescan_carry.js).
+          // edit on this demo: carry that work across (rescan_carry.js), and
+          // keep with the demo what this scan doesn't have.
           const previous = getDemos()[existingIdx];
           const result = matchRescanHighlights(previous, demo);
           renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(previous, result));
-          result.carried.forEach((c) => { if (!c.exact) updateStreakVisuals(c.to); });
+          [...result.carried, ...result.joined].forEach((c) => { if (!c.exact || c.behind) updateStreakVisuals(c.to); });
+          keepSetAside(demo, result.setAside);
           rescans.push({ previous, result });
           getDemos()[existingIdx] = demo;
         } else {
@@ -331,6 +341,9 @@ export function createQueueScan({
       // added turns out to be a copy; a demo scanned again is a change.
       const takeBack = rescans.length === 0 ? noteSaved() : () => {};
       if (newlyScanned.length > 0) markProjectDirty();
+      // Before the copies are settled, which can move on the work this says
+      // stays with its demo, and says so after it.
+      if (carryReport.toast) showToast(carryReport.toast.text, carryReport.toast.type, 10000);
       // After markProjectDirty, which has the review library look up the new
       // demos' saved marks: those move with the rest of a demo's work.
       const { leftOut, replaced } = leaveOutCopies && addedDemos.length > 0
@@ -338,7 +351,6 @@ export function createQueueScan({
         : { leftOut: [], replaced: [] };
       if (cancelled) showToast(STRINGS.MAIN.scanCancelledToast(newlyScanned.length - leftOut.length), 'info');
       else showToast(STRINGS.MAIN.scanCompleteToast(newlyScanned.length, unchanged), 'success');
-      if (carryReport.toast) showToast(carryReport.toast.text, carryReport.toast.type, 10000);
       // The backend wrote the activity log's line (#531).
       if (outcome.cap?.depth || outcome.cap?.entries) showToast(STRINGS.MAIN.scanCapToast(outcome.cap), 'warning', 12000);
       // The first demo scanned, or the copy that stands in for it.
