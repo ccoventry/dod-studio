@@ -88,17 +88,27 @@ pub fn volume_key(path: &std::path::Path) -> Option<String> {
     let std::path::Component::Prefix(prefix) = path.components().next()? else {
         return None;
     };
-    // Only a drive letter is asked about: asking about a share that's offline
-    // waits on the network.
     #[cfg(windows)]
-    if matches!(
-        prefix.kind(),
-        std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
-    ) && let Some(name) = win_volume::volume_name(path)
+    if on_a_drive_letter(path)
+        && let Some(name) = win_volume::volume_name(path)
     {
         return Some(name.to_lowercase());
     }
     Some(prefix.as_os_str().to_string_lossy().to_lowercase())
+}
+
+/// Whether `path` starts with a drive letter (`C:`, `\\?\C:`), the only
+/// paths Windows is asked which volume they are on: asking about a share
+/// that's offline waits on the network.
+#[cfg(windows)]
+fn on_a_drive_letter(path: &std::path::Path) -> bool {
+    matches!(
+        path.components().next(),
+        Some(std::path::Component::Prefix(prefix)) if matches!(
+            prefix.kind(),
+            std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+        )
+    )
 }
 
 /// `GetVolumePathNameW` (the mount point a path is under, its nearest
@@ -374,14 +384,8 @@ pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
 /// the folder behind it (#2274).
 fn mount_lookup_path(path: &std::path::Path) -> std::path::PathBuf {
     let path = super::subst_drive::path_behind(path).unwrap_or_else(|| path.to_path_buf());
-    // Only a drive letter is asked about: asking about a share that's offline
-    // waits on the network.
     #[cfg(windows)]
-    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
-        && matches!(
-            prefix.kind(),
-            std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
-        )
+    if on_a_drive_letter(&path)
         && let Some(mount) = win_volume::mount_folder(&path)
     {
         return mount;
@@ -651,7 +655,12 @@ mod tests {
             .map(|c| format!("{}:", c as char))
             .find(|d| !Path::new(&format!("{d}\\")).exists());
         if let Some(d) = missing {
-            assert_eq!(volume_key(&Path::new(&d).join("x")), Some(d.to_lowercase()));
+            let path = Path::new(&d).join("x");
+            assert_eq!(volume_key(&path), Some(d.to_lowercase()));
+            // Its free space is unknown, never another drive's (#2056).
+            let lookup = match_key(&mount_lookup_path(&path));
+            assert!(lookup.starts_with(&d.to_lowercase()), "{lookup}");
+            assert_eq!(get_available_bytes(&path), None);
         }
     }
 
