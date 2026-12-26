@@ -2194,7 +2194,7 @@ fn a_rendering_row_that_finishes_as_it_is_cancelled_is_still_offered_as_finished
 }
 
 /// An older file's Completed stub matches a row on its folder alone, so the
-/// cancel takes only the row's own Pending entry.
+/// cancel marks only the row's own Pending entry.
 #[test]
 fn a_cancel_during_a_batch_keeps_a_completed_stub_of_the_same_folder() {
     let (manager, _dir, path) = three_row_manager("rm_1916_stub_kept");
@@ -2207,13 +2207,17 @@ fn a_cancel_during_a_batch_keeps_a_completed_stub_of_the_same_folder() {
         .insert(0, autosave_job("c", AutosaveJobStatus::Completed, false));
     cancel(&manager, &path, 'c');
     let on_disk = saved(&path);
-    let entries_for_c = on_disk
-        .jobs
-        .iter()
-        .filter(|j| j.take_folder.ends_with('c'))
-        .count();
-    assert_eq!(entries_for_c, 1);
-    assert_eq!(status_of(&on_disk, "c"), AutosaveJobStatus::Completed);
+    let entries_for_c: Vec<_> = entries_for(&on_disk, "c")
+        .into_iter()
+        .map(|j| (j.status.clone(), j.ended.clone()))
+        .collect();
+    assert_eq!(
+        entries_for_c,
+        [
+            (AutosaveJobStatus::Completed, None),
+            (AutosaveJobStatus::Pending, Some(EndedRow::Cancelled)),
+        ]
+    );
 }
 
 // ── A row removed while a batch runs (#2248) ─────────────────────────────────
