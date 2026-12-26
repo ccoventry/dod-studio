@@ -517,7 +517,7 @@ export function createProjectSession({
         // text got baked in at save time.
         data.demos.forEach(demo => (demo.streaks || []).forEach(updateStreakVisuals));
         // A project saved before #573 holds other players' highlights
-        // the table never showed; a new scan lists the recorder's alone.
+        // the list never showed; a new scan lists the recorder's alone.
         data.demos.forEach(dropOtherPlayersSavedStreaks);
         // Before the demos load: the grouping they start takes the line.
         openProgress.opened(STRINGS.MAIN.projectOpenedLine(data.demos.length));
