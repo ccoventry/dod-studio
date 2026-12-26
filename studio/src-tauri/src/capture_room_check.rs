@@ -263,6 +263,10 @@ pub(super) fn measure_room(
             }),
         })
         .collect();
+    // Before the kept takes are counted, which are all finished ones.
+    let render_awaited = measured.iter().zip(&counted).any(|(take, counted)| {
+        take.deleting || (counted.take.render_coming && !take.all_finished())
+    });
     let headroom_bytes = drive.headroom_bytes(&block.folder);
     let weigh = |counted: &[Counted]| {
         let pending: Vec<PendingTake> = counted.iter().map(|c| c.take.clone()).collect();
@@ -310,6 +314,7 @@ pub(super) fn measure_room(
         next_clip_bytes: snapshot.next_clip_bytes,
         writing_bytes,
         finished_takes: finished.iter().filter(|&&(_, all)| all).count(),
+        render_awaited,
         waiting_on: None,
         kept_uncounted,
     })

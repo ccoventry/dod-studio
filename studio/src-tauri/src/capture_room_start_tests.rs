@@ -179,6 +179,7 @@ impl StartEnv for Fake {
             writing_bytes: 0,
             reclaimable_bytes: 0,
             finished_takes: 0,
+            render_awaited: false,
             waiting_on: walk.waiting_on,
             kept_uncounted: false,
         })

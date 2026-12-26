@@ -48,6 +48,8 @@ struct FakeDrive<'a> {
     renders: HashMap<PathBuf, Vec<TakeRender>>,
     /// Folders walked, in order.
     walked: RefCell<Vec<PathBuf>>,
+    /// Every take's files are being deleted.
+    deleting: bool,
     /// Runs during the first walk: something the event loop does meanwhile.
     meanwhile: RefCell<Option<Box<dyn FnOnce(&Mutex<State>) + 'a>>>,
 }
@@ -62,6 +64,7 @@ impl<'a> FakeDrive<'a> {
                 .collect(),
             renders: HashMap::new(),
             walked: RefCell::new(vec![]),
+            deleting: false,
             meanwhile: RefCell::new(None),
         }
     }
@@ -119,7 +122,7 @@ impl RoomDrive for FakeDrive<'_> {
 
     fn deleting_under(&self, _: &Path) -> bool {
         self.unlocked();
-        false
+        self.deleting
     }
 
     fn kept_takes(&self) -> Vec<KeptTake> {
@@ -278,6 +281,29 @@ fn renders_drive(state: &Mutex<State>) -> FakeDrive<'_> {
         }],
     );
     drive
+}
+
+/// #1697: a take queued again, or handed over with no row yet, still has a
+/// render to come; one whose renders all finished doesn't, unless its files
+/// are being deleted, which frees room as well.
+#[test]
+fn a_check_says_whether_a_take_still_awaits_its_render() {
+    let state = seen_finished(Instant::now());
+    let mut drive = renders_drive(&state);
+    let awaited = |drive: &FakeDrive| {
+        measure(&state, &blocks(), 2, drive)
+            .expect("a check")
+            .render_awaited
+    };
+    assert!(awaited(&drive), "take 1 is queued again");
+    drive.renders.remove(Path::new("f/b1"));
+    assert!(awaited(&drive), "take 1 was just handed over");
+    drive
+        .renders
+        .insert(PathBuf::from("f/b1"), vec![finished()]);
+    assert!(!awaited(&drive), "both takes are finished");
+    drive.deleting = true;
+    assert!(awaited(&drive), "finished, and being deleted");
 }
 
 /// A take still seen all finished after the walk keeps the first time it was
