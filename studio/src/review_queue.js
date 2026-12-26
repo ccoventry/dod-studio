@@ -161,7 +161,8 @@ export function dropRepeats(built, skips) {
 }
 
 /**
- * The highlights to review, in queue order: each ticked demo's highlights
+ * The highlights to review, demo by demo as `checkedPaths` lists them (the
+ * queue's order when Review was clicked, #1741): each of those demos' highlights
  * with a Review mark `covers` takes in, in `order` (sortReviewRows); in an HLTV demo, only `hltvPlayers`' (#822: a
  * list, a function of the demo giving one, or null = everyone's), each with
  * the player the game's camera goes on. A highlight with no demo-player
@@ -172,13 +173,14 @@ export function dropRepeats(built, skips) {
  */
 export function buildReviewQueue(demos, checkedPaths, covers = REVIEW_COVERS.ALL, hltvPlayers = null, how = REVIEW_ORDER.TIME) {
   const { order = REVIEW_ORDER.TIME, markOf = ownMark } = typeof how === 'object' && how ? how : { order: how };
-  const checked = new Set(checkedPaths);
+  const byPath = new Map((demos || []).map((d) => [d.path, d]));
   const highlights = [];
   let skipped = 0;
   // HLTV highlights the HLTV box left out, so an empty review can say why.
   let notChosen = 0;
-  for (const demo of demos || []) {
-    if (!checked.has(demo.path)) continue;
+  for (const path of new Set(checkedPaths)) {
+    const demo = byPath.get(path);
+    if (!demo) continue;
     const players = typeof hltvPlayers === 'function' ? hltvPlayers(demo) : hltvPlayers;
     const streaks = listedStreaks(demo)
       .filter((s) => coveredByReview(s, covers, markOf))

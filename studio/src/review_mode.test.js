@@ -171,6 +171,52 @@ describe('startReview with a demo whose file is missing (#1376)', () => {
   });
 });
 
+describe("the queue's order (#1741)", () => {
+  const streak = () => ({ player_index: 1, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], viewdemo_times: [1, 2, 3] });
+
+  /** Clicks Review highlights over demos added as a, b, c and drawn as c, a, b;
+   *  returns the demos of the review sent, in order. */
+  async function click({ ticked = [], settle = async () => ({ ok: true, touched: false, dropped: new Set() }) } = {}) {
+    const { startHighlightReview } = await import('./ipc_bridge.js');
+    startHighlightReview.mockReset();
+    startHighlightReview.mockResolvedValue({ count: 1, launched: true });
+    (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
+    const list = ['a.dem', 'b.dem', 'c.dem'].map((name) => ({ path: name, name, streaks: [streak()] }));
+    const drawn = ['c.dem', 'a.dem', 'b.dem'];
+    const button = { addEventListener: vi.fn(), disabled: false };
+    globalThis.document = { querySelector: (s) => (s === '#review-highlights-btn' ? button : null) };
+    initReviewMode({
+      getDemos: () => list,
+      getCheckedPaths: () => ticked,
+      getShownPaths: () => drawn,
+      inQueueOrder: (paths) => drawn.filter((p) => paths.includes(p)),
+      onChanged: vi.fn(),
+      getGamePath: () => '',
+      settleMissingDemos: (missing) => settle(missing, list),
+    });
+    button.addEventListener.mock.calls.find(([name]) => name === 'click')[1]();
+    await vi.waitFor(() => expect(startHighlightReview).toHaveBeenCalled());
+    return startHighlightReview.mock.calls[0][0].map((h) => h.demo);
+  }
+
+  it('with none ticked, plays the shown demos from the top row down', async () => {
+    expect(await click()).toEqual(['c.dem', 'a.dem', 'b.dem']);
+  });
+
+  it('plays ticked demos in the order of their rows, not of the ticks', async () => {
+    expect(await click({ ticked: ['b.dem', 'c.dem'] })).toEqual(['c.dem', 'b.dem']);
+  });
+
+  it('keeps the order when a demo was located at a new path', async () => {
+    const settle = async (missing, list) => {
+      expect(missing.map((d) => d.path)).toEqual(['c.dem', 'a.dem', 'b.dem']);
+      list[2].path = 'moved/c.dem';
+      return { ok: true, touched: true, dropped: new Set() };
+    };
+    expect(await click({ settle })).toEqual(['moved/c.dem', 'a.dem', 'b.dem']);
+  });
+});
+
 describe('startReview and Steam (#1598)', () => {
   const streak = { player_index: 1, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], curation: 'Keep', viewdemo_times: [1, 2, 3] };
 

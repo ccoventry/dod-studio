@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  DECISION, arrangeQueueRows, decisionsToSave, foundSetOf, groupOf, groupView, isSetWhole,
+  DECISION, arrangeQueueRows, decisionsToSave, demosInRowOrder, foundSetOf, groupOf, groupView, isSetWhole,
   normalizeDemoGroups, previewPartOf, reconcile, setId, setsToOffer, splitSets, withDecision, withPartReplaced,
 } from './demo_groups_logic.js';
 
@@ -294,6 +294,19 @@ describe('arrangeQueueRows (#1646 part 2)', () => {
     const filtered = [{ header: { text: 'Match 1' } }, { demo: demos[2] }, { demo: demos[3] }];
     expect(arrangeQueueRows(filtered, viewOf, () => true).map(label))
       .toEqual(['header', 'group p3.dem', 'p3.dem part 2', 'p4.dem']);
+  });
+});
+
+describe('demosInRowOrder (#1741)', () => {
+  const demos = [demo(1), demo(2), demo(3), demo(4)];
+  const d = withDecision([], grouped(1, 3), DECISION.GROUPED);
+  const rows = [{ header: { text: 'Map' } }, ...demos.map((x) => ({ demo: x }))];
+
+  it('gives each demo once, a group at its row, open or folded', () => {
+    for (const open of [true, false]) {
+      const arranged = arrangeQueueRows(rows, (x) => groupView(d, x, demos), () => open);
+      expect(demosInRowOrder(arranged).map((x) => x.name)).toEqual(['p1.dem', 'p3.dem', 'p2.dem', 'p4.dem']);
+    }
   });
 });
 

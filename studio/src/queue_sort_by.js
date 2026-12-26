@@ -1,10 +1,10 @@
 // queue_sort_by.js
 // The Master Demo Queue's Sort by dropdown: the order of the shown demos, and
 // with Group by on, their order inside each group (groups keep the order
-// queue_group_by.js gives them). Like grouping it only orders the rows: which
-// demos are shown, and what Review highlights and the bulk actions act on,
-// stay getVisibleDemos' job. The pure parts come first, so they can be tested
-// on their own.
+// queue_group_by.js gives them). Like grouping it only orders the rows, and
+// the demos of a review with them (#1741): which demos are shown, and which
+// ones Review highlights and the bulk actions act on, stay getVisibleDemos'
+// job. The pure parts come first, so they can be tested on their own.
 
 import { listedStreaks } from './queue_filters.js';
 
