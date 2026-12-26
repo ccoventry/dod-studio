@@ -53,6 +53,7 @@ function element(value = '') {
 }
 
 let elements;
+let pane;
 let ensureDemoFiles;
 let offerLocalCopies;
 
@@ -78,7 +79,7 @@ beforeEach(async () => {
   cutOff.confirmCutOffDemos.mockClear();
   ensureDemoFiles = vi.fn(() => Promise.resolve(true));
   offerLocalCopies = vi.fn(() => Promise.resolve(true));
-  const pane = await import('./detail_pane.js');
+  pane = await import('./detail_pane.js');
   pane.initDetailPane(() => [DEMO], null, null, { ensureDemoFiles, offerLocalCopies });
   onLoaded();
   pane.renderDetailView(DEMO, 0);
@@ -114,5 +115,21 @@ describe('Launch Preview without the hook DLL (#2409)', () => {
     expect(ensureDemoFiles).toHaveBeenCalledWith([DEMO]);
     expect(offerLocalCopies).toHaveBeenCalledWith([DEMO]);
     expect(ipc.launchDemoPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it('previews the demo that was open at the click', async () => {
+    const other = { name: 'b.dem', path: 'G:/My Drive/demos/b.dem', streaks: [{ selected: true, kills: [{ tick: 2 }] }] };
+    let release;
+    ipc.previewHookDllMissing.mockReturnValue(new Promise((resolve) => { release = resolve; }));
+    const clicked = click();
+    pane.renderDetailView(other, 1);
+    release(null);
+    await clicked;
+    expect(ensureDemoFiles).toHaveBeenCalledWith([DEMO]);
+    expect(offerLocalCopies).toHaveBeenCalledWith([DEMO]);
+    expect(ipc.launchDemoPreview).toHaveBeenCalledTimes(1);
+    const streaks = ipc.launchDemoPreview.mock.calls[0][2];
+    expect(streaks).toContain(DEMO.streaks[0]);
+    expect(streaks).not.toContain(other.streaks[0]);
   });
 });

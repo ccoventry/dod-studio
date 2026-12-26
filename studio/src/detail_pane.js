@@ -273,6 +273,12 @@ window.addEventListener("DOMContentLoaded", () => {
       // The game refuses a preview while a review runs (#880), after Studio
       // had said it was sent: nothing is asked, copied or sent.
       if (currentRefusePreview()) return;
+      // A group previews one part: the one holding the first ticked
+      // highlight, else the first (#1646); a preview plays one demo file.
+      // Read at the click, so a demo opened during the check below isn't
+      // the one previewed (#2409's review).
+      const parts = liveParts();
+      let previewDemo = previewPartOf(parts) || currentDemo;
       // Disabled while it looks: a file on a sleeping drive can take a while.
       btnLaunchPreview.disabled = true;
       // Before the demo file check, the Google Drive question and copy and
@@ -283,10 +289,6 @@ window.addEventListener("DOMContentLoaded", () => {
         updatePreviewButtonStates();
         return showToast(STRINGS.IPC.previewFailed(noHookDll), 'error');
       }
-      // A group previews one part: the one holding the first ticked
-      // highlight, else the first (#1646); a preview plays one demo file.
-      const parts = liveParts();
-      let previewDemo = previewPartOf(parts) || currentDemo;
       if (parts.length > 1) {
         logFrontendEvent(STRINGS.DEMO_GROUPS.previewPartLog(previewDemo.name || previewDemo.path, parts.length));
         showToast(STRINGS.DEMO_GROUPS.previewPartToast(previewDemo.name || previewDemo.path), 'info');

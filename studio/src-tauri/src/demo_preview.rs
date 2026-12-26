@@ -70,7 +70,9 @@ fn needs_hook_dll(patcher_config: &PatcherConfig) -> Result<PathBuf, PreviewErro
 /// preview refused for its hook DLL never needed: the refusal both preview
 /// commands would give for these two paths, logged as theirs is, or nothing
 /// when the hook DLL is found. `needs_hook_dll` in those commands stays the
-/// guard.
+/// guard. It checks only the hook DLL, not the HLAE and `hl.exe` paths that
+/// `resolve_preview_env` checks first, so with one of those missing too it
+/// names the hook DLL, and the commands name the other on the next click.
 #[tauri::command(async)]
 pub fn preview_hook_dll_missing(
     hlae_path: String,

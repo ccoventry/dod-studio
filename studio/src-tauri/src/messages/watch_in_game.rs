@@ -175,6 +175,12 @@ pub fn failed(why: impl Display, took: std::time::Duration) -> String {
     )
 }
 
+/// A watch refused at its first check, at the click (`hook_dll_check.js`):
+/// no time, since nothing was timed (#2409's review).
+pub fn refused(why: impl Display) -> String {
+    format!("[watch] Watch in Game not started: {why}")
+}
+
 /// Test Capture cleared the earlier test captures from a capture folder.
 pub fn earlier_test_captures_removed(count: usize, folder: impl Display) -> String {
     format!("[test capture] removed {count} earlier test capture folder(s) from {folder}")
@@ -188,6 +194,20 @@ pub fn earlier_test_capture_not_removed(folder: impl Display, e: impl Display) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A watch refused at the click says so with no time; one that failed
+    /// later says how long it took.
+    #[test]
+    fn a_watch_refused_at_the_click_gives_no_time() {
+        assert_eq!(
+            refused("no hook DLL"),
+            "[watch] Watch in Game not started: no hook DLL"
+        );
+        assert_eq!(
+            failed("no game", std::time::Duration::from_millis(2500)),
+            "[watch] Watch in Game not started after 2.5 s: no game"
+        );
+    }
 
     /// The missing hook DLL names the file, the folder and the fix for the
     /// kind of build, as Start Capture Batch's refusal does.
