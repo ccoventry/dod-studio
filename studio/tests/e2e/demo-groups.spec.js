@@ -112,6 +112,21 @@ test('a renamed part keeps its group, found by its file key', async ({ page }) =
   await expect(row(page, 'renamed.dem').locator('.demo-group-badge')).toHaveText('Part 2/3');
 });
 
+// #1741: a review plays a ticked part the search hides with its group.
+test('a hidden part of a shown group keeps its place in the order Review takes', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await page.evaluate(() => { window.__demos[1].map_name = 'dod_anzio'; });
+  await page.fill('#demo-search-input', 'saints');
+  await openGroups(page);
+  await expect(row(page, 'h1_p3.dem')).toHaveCount(1);
+  await expect(row(page, 'h1_p2.dem')).toHaveCount(0);
+  const order = await page.evaluate(
+    async (paths) => (await import('/src/master_pane.js')).inQueueOrder(paths), [D('whole.dem'), ...PATHS].reverse(),
+  );
+  expect(order).toEqual([...PATHS, D('whole.dem')]);
+});
+
 test('a set resting on the server clock alone is asked about as less sure', async ({ page }) => {
   await page.addInitScript((grouping) => {
     window.__mockInvokeHandlers = window.__mockInvokeHandlers || {};

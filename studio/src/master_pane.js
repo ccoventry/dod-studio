@@ -266,8 +266,8 @@ export function getShownPaths() {
  *  group's hidden parts with it, then the others the filters hide, sorted alike. */
 export function inQueueOrder(paths) {
   const visible = new Set(getVisibleDemos());
-  const hidden = currentDemos.filter((d) => !visible.has(d));
-  return [...new Set([...pathsInRowOrder([...visible], { hiddenParts: true }), ...pathsInRowOrder(hidden)])].filter((p) => paths.includes(p));
+  const wanted = new Set(paths);
+  return [...new Set([...pathsInRowOrder([...visible], { hiddenParts: true }), ...pathsInRowOrder(currentDemos.filter((d) => !visible.has(d)))])].filter((p) => wanted.has(p));
 }
 
 /** Sets what a damaged demo's buttons run (#15): `{ repair, repairSplit }`,
