@@ -398,6 +398,10 @@ impl Watch {
     fn look(&mut self, games: &[GameProcess], owner: &dyn Fn(u32) -> Owner) -> Look {
         let found = match self.sort_new_games(games, owner) {
             Ok(found) => found,
+            // Ours is gone and a game not known yet may be writing already.
+            Err(None) if self.game.is_some_and(|ours| !is_among(&ours, games)) => {
+                return Look::GaveUp(GaveUp::Unread);
+            }
             Err(None) => return Look::Same,
             Err(Some(why)) => return Look::GaveUp(why),
         };

@@ -237,6 +237,17 @@ fn any_unread_game_that_closes_before_ours_shows_gives_up() {
 }
 
 #[test]
+fn an_unread_game_in_the_look_that_sees_ours_gone_gives_up() {
+    let dir = Scratch::new("console_log_unread_at_close");
+    let mut watch = watch_on(&dir.path().join("qconsole.log"));
+    watch.look(&[game(7)], &by_us);
+    assert_eq!(
+        watch.look(&[game(9)], &|_| Owner::Unread),
+        Look::GaveUp(GaveUp::Unread)
+    );
+}
+
+#[test]
 fn a_start_time_read_only_later_is_the_same_game() {
     let dir = Scratch::new("console_log_start_time");
     let mut watch = watch_on(&dir.path().join("qconsole.log"));
