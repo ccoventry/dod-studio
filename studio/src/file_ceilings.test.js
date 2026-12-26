@@ -29,7 +29,7 @@ const CEILINGS = {
   'detail_pane.js': 705, // lowered from 809 to its size (684) plus 3%: a highlight's card is built in highlight_card.js (part of #621)
   // Every frontend call into the backend goes through it, one thin wrapper per
   // command (#2172: its size, 2313, plus 3%).
-  'ipc_bridge.js': 2497, // +2: the calls that say how a demo's file ends (#1972); +50: the seven calls behind Send to DoD Studio, less the progress listening saveProblemReport now shares with them (#2147); +12: renderFfmpegFound, the look for FFmpeg before a batch's clips are finished (#440); +38: the four calls that find and copy demos on Google Drive (#1993); +1: a scan's game path (#621)
+  'ipc_bridge.js': 2508, // +11: drainFrontendLog, the close's wait for the activity log's queued lines before the window goes (#2012); +2: the calls that say how a demo's file ends (#1972); +50: the seven calls behind Send to DoD Studio, less the progress listening saveProblemReport now shares with them (#2147); +12: renderFfmpegFound, the look for FFmpeg before a batch's clips are finished (#440); +38: the four calls that find and copy demos on Google Drive (#1993); +1: a scan's game path (#621)
   // Over the 600-line prompt when it came in (#2172), at their size plus 3%.
   'strings/capture_config.js': 1014,
   // Over the prompt once #1866's Find Moved Videos list (its toasts, labels and
