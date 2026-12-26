@@ -157,6 +157,9 @@ struct RoomAsk {
     /// [`planned_free`] then.
     planned_free: u64,
     finished_takes: usize,
+    /// Clean-up refused the clip to spare, and nothing else stood in the way
+    /// of going on without it.
+    spare_refused: bool,
 }
 
 /// Free space as clean-up plans by it: what the drive has once the clip
@@ -171,12 +174,15 @@ fn planned_free(check: &Check) -> u64 {
 /// walks every Destinations folder, so it asks again only when the answer can
 /// have changed: a take newly finished, [`planned_free`] moved by
 /// [`FREEING_BYTES`] (a delete, another program, or a clip writing past its
-/// estimate), or [`REASK_EVERY`] passed.
+/// estimate), or [`REASK_EVERY`] passed. A refused clip to spare is asked for
+/// once more on the next look: a take reads finished a moment before clean-up
+/// may delete it, so one refusal can be about a take it hasn't seen yet (#1697).
 fn should_ask(last: Option<&RoomAsk>, check: &Check, now: Instant) -> bool {
     let Some(last) = last else {
         return true;
     };
-    check.finished_takes > last.finished_takes
+    last.spare_refused
+        || check.finished_takes > last.finished_takes
         || planned_free(check).abs_diff(last.planned_free) >= FREEING_BYTES
         || now.saturating_duration_since(last.at) >= REASK_EVERY
 }
@@ -458,27 +464,33 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             {
                 measured.short_said = Some(fall);
             }
+            // The clip to spare counts on finished takes clean-up won't
+            // delete, so its room can't come, and waiting out the minute they
+            // count for (`FINISHED_GRACE`) is no use (#1697). Only once the
+            // clip before has settled: until then its render isn't queued yet.
+            // Not on a shortfall: the clip's own room, which this look saw,
+            // was gone when clean-up measured, so the next look decides.
+            let spare_refused = asked == Asked::NoSpare
+                && short == 0
+                && check.waiting_on.is_none()
+                && may_give_up
+                && !check.render_awaited
+                && !env.has_pending_renders();
+            let refused_before = measured
+                .asked
+                .is_some_and(|a| a.spare_refused && a.finished_takes == check.finished_takes);
             measured.asked = Some(RoomAsk {
                 at: env.now(),
                 planned_free: planned_free(&check),
                 finished_takes: check.finished_takes,
+                spare_refused,
             });
             // Clean-up can take seconds: a cancel meanwhile ends the watch
             // before it says anything more about this batch.
             if env.is_over() {
                 break;
             }
-            // The clip to spare counts on finished takes clean-up won't
-            // delete, so its room can't come, and waiting out the minute they
-            // count for (`FINISHED_GRACE`) is no use (#1697). Only once the
-            // clip before has settled: until then its render isn't queued yet.
-            let spare_refused = asked != Asked::Other
-                && short == 0
-                && check.waiting_on.is_none()
-                && may_give_up
-                && !check.render_awaited
-                && !env.has_pending_renders();
-            if spare_refused {
+            if spare_refused && refused_before {
                 if !env.release(next) {
                     continue;
                 }
