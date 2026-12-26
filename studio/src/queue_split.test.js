@@ -12,6 +12,7 @@ vi.mock('./queue_progress.js', () => ({ SPLIT_SHARE: 70, nest: vi.fn(), placed: 
 
 const { createQueueSplit, FIRST_MAP_LINES_MAX } = await import('./queue_split.js');
 const { logFrontendEvent, splitDemoAuto } = await import('./ipc_bridge.js');
+const { showToast } = await import('./toast.js');
 const { listen } = await import('@tauri-apps/api/event');
 const { queueProgress } = await import('./queue_progress.js');
 const { DEMO_JOB, demoJobOf } = await import('./queue_demo_jobs.js');
@@ -96,6 +97,45 @@ describe('splitting a queued demo', () => {
     fail(new Error('test'));
     expect(await split).toBe(false);
     expect(demoJobOf(two)).toBeNull();
+  });
+
+  // A map under a minute isn't written; the toast and the queue's line
+  // say so rather than reading as every map written (#2368).
+  it('names a map it left out in its toast and its done line', async () => {
+    listen.mockResolvedValueOnce(() => {});
+    const end = vi.fn();
+    queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end, ms: () => 0 });
+    splitDemoAuto.mockResolvedValueOnce({
+      written: [{ index: 0, path: 'C:/demos/two_split1_armory.dem', map: 'dod_armory', seconds: 900, size_bytes: 1 }],
+      left_out: [{ index: 1, map: 'dod_anzio', seconds: 12 }],
+      cancelled: false,
+    });
+    const two = demo('two.dem', ['dod_armory', 'dod_anzio'], false);
+    const { splitQueuedDemo } = queueSplit([two]);
+    expect(await splitQueuedDemo(two)).toBe(true);
+    expect(showToast).toHaveBeenCalledWith(
+      'Split two.dem into 1 demo: two_split1_armory.dem. Left out 1 map under a minute, still in two.dem: dod_anzio (12.0 s).',
+      'warning', 6000);
+    expect(end.mock.calls.at(-1)[1]).toMatch(/: split 1 demo; 1 map under a minute left out$/);
+  });
+
+  it('says done plainly when it wrote every map', async () => {
+    listen.mockResolvedValueOnce(() => {});
+    const end = vi.fn();
+    queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end, ms: () => 0 });
+    splitDemoAuto.mockResolvedValueOnce({
+      written: [
+        { index: 0, path: 'C:/demos/two_split1_armory.dem', map: 'dod_armory', seconds: 900, size_bytes: 1 },
+        { index: 1, path: 'C:/demos/two_split2_anzio.dem', map: 'dod_anzio', seconds: 600, size_bytes: 1 },
+      ],
+      left_out: [],
+      cancelled: false,
+    });
+    const two = demo('two.dem', ['dod_armory', 'dod_anzio'], false);
+    const { splitQueuedDemo } = queueSplit([two]);
+    expect(await splitQueuedDemo(two)).toBe(true);
+    expect(showToast).toHaveBeenCalledWith('Split two.dem into 2 demos: two_split1_armory.dem, two_split2_anzio.dem', 'success', 6000);
+    expect(end.mock.calls.at(-1)[1]).toMatch(/: split 1 demo$/);
   });
 
   it('a second split of a demo already being split, whatever the case and slashes of its path, does nothing (#2065)', async () => {

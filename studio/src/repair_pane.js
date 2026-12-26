@@ -20,7 +20,7 @@ import { fileNameOf } from './path_display.js';
 import { durationTextMs } from './time_format.js';
 import { sizeText } from './analyzer_damage.js';
 import { repairProgressBar, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
-import { repairThenSplit } from './repair_split.js';
+import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
@@ -247,10 +247,10 @@ export function createRepairPane() {
     row.cell.appendChild(bar.el);
     splitting.add(d.path);
     try {
-      const { result, written } = await repairThenSplit(d.path, bar.update);
+      const { result, written, leftOut } = await repairThenSplit(d.path, bar.update);
       showResult(row, result);
       if (written) {
-        row.result.textContent = R.repairSplitDone(result.holes.length, written.map((w) => fileNameOf(w.path)));
+        row.result.textContent = repairSplitDoneText(result, written, leftOut);
         repairedCount += 1;
         updateFooter();
       }

@@ -629,6 +629,41 @@ pub struct Written {
     pub size_bytes: u64,
 }
 
+/// A map a split did not write: unticked, or under [`Keep::AtLeast`]'s
+/// length. It is still in the demo that was split, and the message that
+/// ends the split names it, so a map is never left out without a word
+/// (#2368).
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct LeftOut {
+    /// [`MapSegment::index`].
+    pub index: usize,
+    pub map: String,
+    /// Its length as the split read it ([`MapSegment::seconds`]).
+    pub seconds: f32,
+}
+
+/// What [`split_file_cancellable`] did: the demos it wrote, the maps it left
+/// out by choice, and whether Cancel stopped it first. Every map of the demo
+/// is in `left_out` or `written`, unless Cancel stopped the split.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct SplitDone {
+    pub written: Vec<Written>,
+    pub left_out: Vec<LeftOut>,
+    pub cancelled: bool,
+}
+
+/// The maps of `segs` that `keep` doesn't name, in map order.
+fn left_out(segs: &[MapSegment], keep: &[usize]) -> Vec<LeftOut> {
+    segs.iter()
+        .filter(|s| !keep.contains(&s.index))
+        .map(|s| LeftOut {
+            index: s.index,
+            map: s.map.clone(),
+            seconds: s.seconds(),
+        })
+        .collect()
+}
+
 /// A path next to `dir/name.dem` that doesn't exist yet: `name.dem`, then
 /// `name (2).dem`, and so on.
 #[expect(
@@ -670,10 +705,14 @@ pub enum Keep<'a> {
 /// Every map at least `min_seconds` long. A shorter one is almost always the
 /// next map loading as the recording stopped, so Split Maps leaves it
 /// unticked too. When that leaves nothing, every map.
+///
+/// A map whose end reads before its start has no length to go by, so it is
+/// kept: a repair of a cut-off demo closed it on a frame stamped 0 s, and
+/// its last map, minutes long, read as 0 s and was left out (#2368).
 pub fn keep_at_least(segs: &[MapSegment], min_seconds: f32) -> Vec<usize> {
     let long: Vec<usize> = segs
         .iter()
-        .filter(|s| s.seconds() >= min_seconds)
+        .filter(|s| s.seconds() >= min_seconds || s.end_seconds < s.start_seconds)
         .map(|s| s.index)
         .collect();
     if long.is_empty() {
@@ -710,20 +749,20 @@ pub fn split_file_with_progress(
     map_dirs: &[std::path::PathBuf],
     progress: &mut dyn FnMut(SplitProgress),
 ) -> Result<Vec<Written>, String> {
-    split_file_cancellable(path, keep, map_dirs, progress, &|| false).map(|(written, _)| written)
+    split_file_cancellable(path, keep, map_dirs, progress, &|| false).map(|done| done.written)
 }
 
 /// [`split_file_with_progress`] that stops when `cancel` answers true: after
 /// the demo is read, between maps, while a map is written, and before it is
-/// saved. A map already saved stays. Returns what was written and whether
-/// it stopped early.
+/// saved. A map already saved stays. Returns what was written, the maps it
+/// left out, and whether it stopped early.
 pub fn split_file_cancellable(
     path: &std::path::Path,
     keep: Keep,
     map_dirs: &[std::path::PathBuf],
     progress: &mut dyn FnMut(SplitProgress),
     cancel: &dyn Fn() -> bool,
-) -> Result<(Vec<Written>, bool), String> {
+) -> Result<SplitDone, String> {
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     let demo = dem::open_demo_from_bytes_with_progress(&bytes, &mut |read, total| {
@@ -740,6 +779,12 @@ pub fn split_file_cancellable(
     let keep: Vec<usize> = match keep {
         Keep::These(k) => k.to_vec(),
         Keep::AtLeast(min) => keep_at_least(&segs, min),
+    };
+    let left_out = left_out(&segs, &keep);
+    let stopped = |written| SplitDone {
+        written,
+        left_out: left_out.clone(),
+        cancelled: true,
     };
     let parts = keep.len().max(1);
     let share = (1.0 - READ_SHARE) / parts as f32;
@@ -761,7 +806,7 @@ pub fn split_file_cancellable(
     let mut written = Vec::new();
     for (k, &i) in keep.iter().enumerate() {
         if cancel() {
-            return Ok((written, true));
+            return Ok(stopped(written));
         }
         let seg = segs
             .get(i)
@@ -781,7 +826,7 @@ pub fn split_file_cancellable(
             .write_to_bytes_reusing_source_cancellable(&bytes, cancel)
             .map_err(|e| crate::messages::split_part_not_written(i + 1, &seg.map, e))?
         else {
-            return Ok((written, true));
+            return Ok(stopped(written));
         };
         let back = dem::open_demo_from_bytes_with_progress(&out, &mut |read, total| {
             progress(SplitProgress {
@@ -802,7 +847,7 @@ pub fn split_file_cancellable(
             ));
         }
         if cancel() {
-            return Ok((written, true));
+            return Ok(stopped(written));
         }
         let target = free_path(dir, &split_name(&stem, &segs, seg));
         std::fs::write(&target, &out)
@@ -815,7 +860,11 @@ pub fn split_file_cancellable(
             size_bytes: out.len() as u64,
         });
     }
-    Ok((written, false))
+    Ok(SplitDone {
+        written,
+        left_out,
+        cancelled: false,
+    })
 }
 
 #[cfg(test)]

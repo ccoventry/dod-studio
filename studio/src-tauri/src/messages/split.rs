@@ -2,7 +2,7 @@
 
 use std::fmt::Display;
 
-use native::demo_split::Written;
+use native::demo_split::{LeftOut, SplitDone};
 use native::utils::duration_text::duration_text;
 
 /// A multi-map scan starts.
@@ -67,18 +67,36 @@ pub fn split_ended(
     )
 }
 
-/// The one line a split's result leaves: its end, or its failure.
-pub fn end_line(demo: &str, result: &Result<(Vec<Written>, bool), String>, secs: f64) -> String {
+/// The one line a split's result leaves: its end, with the maps it left
+/// out, or its failure.
+pub fn end_line(demo: &str, result: &Result<SplitDone, String>, secs: f64) -> String {
     match result {
-        Ok((written, cancelled)) => split_ended(
-            demo,
-            written.len(),
-            written.iter().map(|w| w.size_bytes).sum(),
-            secs,
-            *cancelled,
-        ),
+        Ok(done) => {
+            let ended = split_ended(
+                demo,
+                done.written.len(),
+                done.written.iter().map(|w| w.size_bytes).sum(),
+                secs,
+                done.cancelled,
+            );
+            format!("{ended}{}", left_out(&done.left_out))
+        }
         Err(e) => split_failed(demo, e),
     }
+}
+
+/// The maps a split left out, with their lengths, for the end of its line;
+/// nothing when it wrote every map (#2368).
+pub fn left_out(maps: &[LeftOut]) -> String {
+    if maps.is_empty() {
+        return String::new();
+    }
+    let word = if maps.len() == 1 { "map" } else { "maps" };
+    let list: Vec<String> = maps
+        .iter()
+        .map(|m| format!("{} ({})", m.map, duration_text(f64::from(m.seconds))))
+        .collect();
+    format!("; left out {} {word}: {}", maps.len(), list.join(", "))
 }
 
 /// A split of one demo failed.
@@ -121,8 +139,8 @@ mod tests {
         assert_eq!(maps_of_at_least(60.0), "every map of 60 s or more");
     }
 
-    fn piece(bytes: u64) -> Written {
-        Written {
+    fn piece(bytes: u64) -> native::demo_split::Written {
+        native::demo_split::Written {
             index: 0,
             path: "p".into(),
             map: "m".into(),
@@ -131,18 +149,59 @@ mod tests {
         }
     }
 
+    fn outcome(written: Vec<native::demo_split::Written>, cancelled: bool) -> SplitDone {
+        SplitDone {
+            written,
+            left_out: vec![],
+            cancelled,
+        }
+    }
+
     #[test]
     fn the_end_line_covers_done_cancelled_and_failed() {
-        let done = end_line("a.dem", &Ok((vec![piece(10), piece(5)], false)), 1.0);
+        let done = end_line("a.dem", &Ok(outcome(vec![piece(10), piece(5)], false)), 1.0);
         assert!(
             done.contains("done in") && done.ends_with("2 piece(s) written, 15 bytes"),
             "{done}"
         );
-        let cut = end_line("a.dem", &Ok((vec![piece(10)], true)), 1.0);
+        let cut = end_line("a.dem", &Ok(outcome(vec![piece(10)], true)), 1.0);
         assert!(cut.contains("cancelled after"), "{cut}");
         assert_eq!(
             end_line("a.dem", &Err("boom".into()), 1.0),
             "[split] a.dem failed: boom"
+        );
+    }
+
+    #[test]
+    fn the_end_line_names_the_maps_left_out() {
+        let mut done = outcome(vec![piece(10)], false);
+        done.left_out = vec![LeftOut {
+            index: 1,
+            map: "dod_railroad2_s9a".into(),
+            seconds: 7.0,
+        }];
+        let line = end_line("a.dem", &Ok(done), 1.0);
+        assert!(
+            line.ends_with(
+                "1 piece(s) written, 10 bytes; left out 1 map: dod_railroad2_s9a (7.0 s)"
+            ),
+            "{line}"
+        );
+        let two = [
+            LeftOut {
+                index: 1,
+                map: "dod_a".into(),
+                seconds: 7.0,
+            },
+            LeftOut {
+                index: 2,
+                map: "dod_b".into(),
+                seconds: 3.0,
+            },
+        ];
+        assert_eq!(
+            left_out(&two),
+            "; left out 2 maps: dod_a (7.0 s), dod_b (3.0 s)"
         );
     }
 }

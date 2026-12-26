@@ -13,7 +13,8 @@ import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
 import { repairProgressView, repairResultText } from './repair_view.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
 import { applyCarriedWork, carryReport, matchSplitHighlights } from './split_carry.js';
-import { repairThenSplit } from './repair_split.js';
+import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
+import { splitDoneToastType } from './split_left_out.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { repairCarryReport } from './repair_carry.js';
 import { renameUidsInTakeIndex } from './take_index.js';
@@ -172,13 +173,13 @@ export function createQueueRepair({
       progress.end(job, R.queueFailed(name, err));
       return false;
     }
-    const { result, written } = outcome;
+    const { result, written, leftOut = [] } = outcome;
     if (!written) {
       notSaved(name, job, result);
       return false;
     }
     removeDemo(demo);
-    showToast(R.repairSplitDone(result.holes.length, written.map((w) => fileNameOf(w.path))), 'success', 6000);
+    showToast(repairSplitDoneText(result, written, leftOut), splitDoneToastType(leftOut), 6000);
     try {
       await scan(written.map((w) => w.path), {
         pickedFiles: true,
@@ -196,7 +197,7 @@ export function createQueueRepair({
       carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)));
     } finally {
       const elapsed = durationTextMs(progress.ms(job));
-      progress.end(job, R.queueRepairSplitDoneLine(elapsed, written.length));
+      progress.end(job, R.queueRepairSplitDoneLine(elapsed, written.length, leftOut.length));
       logFrontendEvent(R.queueEndLog(name, elapsed));
     }
     return true;

@@ -335,6 +335,16 @@ fn a_split_keeps_the_maps_of_a_minute_or_more() {
         keep_at_least(&[seg(0, 0.0, 20.0), seg(1, 20.0, 30.0)], 60.0),
         [0, 1]
     );
+    // A last map closed on a frame stamped 0 s has no length to go by: kept
+    // (#2368). One that ends where it starts is a signon with nothing after.
+    assert_eq!(
+        keep_at_least(&[seg(0, 0.0, 390.0), seg(1, 390.0, 0.0)], 60.0),
+        [0, 1]
+    );
+    assert_eq!(
+        keep_at_least(&[seg(0, 0.0, 390.0), seg(1, 390.0, 390.0)], 60.0),
+        [0]
+    );
 }
 
 #[test]
@@ -352,13 +362,134 @@ fn a_cancelled_split_writes_nothing_and_says_so() {
     std::fs::create_dir_all(&dir).unwrap();
     let demo = dir.join("m.dem");
     std::fs::write(&demo, ci_fixture()).unwrap();
-    let (written, cancelled) =
+    let done =
         split_file_cancellable(&demo, Keep::These(&[0]), &[], &mut |_| {}, &|| true).unwrap();
-    assert!(cancelled);
-    assert!(written.is_empty());
+    assert!(done.cancelled);
+    assert!(done.written.is_empty());
     let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
     assert_eq!(left.len(), 1, "only the original");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The CI fixture recorded as a demo of two maps: its whole playback, then
+/// its signon again, as a level change re-sends it, and the first `second`
+/// seconds of its playback as the next map, on the clock after the first's.
+/// With `closing_at_zero` the playback entry closes on a frame stamped 0 s,
+/// as a repair of a cut-off demo wrote it before #2368; otherwise on the
+/// last frame's clock, as the game closes one.
+fn two_map_demo(second: f32, closing_at_zero: bool) -> Vec<u8> {
+    let bytes = ci_fixture();
+    let mut demo = dem::open_demo_from_bytes(&bytes).unwrap();
+    let is_body =
+        |f: &Frame| !matches!(f.frame_data, FrameData::NextSection | FrameData::DemoStart);
+    let signon: Vec<Frame> = demo.directory.entries[0]
+        .frames
+        .iter()
+        .filter(|f| is_body(f))
+        .cloned()
+        .collect();
+    let playback = &demo.directory.entries[1].frames;
+    let mut frames: Vec<Frame> = playback
+        .iter()
+        .filter(|f| !matches!(f.frame_data, FrameData::NextSection))
+        .cloned()
+        .collect();
+    let body: Vec<Frame> = playback.iter().filter(|f| is_body(f)).cloned().collect();
+    let (t0, n0) = (body[0].time, body[0].frame);
+    let (t_end, n_end) = frames.last().map(|f| (f.time, f.frame)).unwrap();
+    frames.extend(signon.into_iter().map(|mut f| {
+        f.time = t_end;
+        f.frame = n_end;
+        f
+    }));
+    frames.extend(
+        body.into_iter()
+            .filter(|f| f.time - t0 <= second)
+            .map(|mut f| {
+                f.time = t_end + (f.time - t0);
+                f.frame = n_end + (f.frame - n0);
+                f
+            }),
+    );
+    let (t_last, n_last) = frames.last().map(|f| (f.time, f.frame)).unwrap();
+    frames.push(if closing_at_zero {
+        next_section(0.0, 0)
+    } else {
+        next_section(t_last, n_last)
+    });
+    let e = &mut demo.directory.entries[1];
+    e.frame_count = frames.len() as i32;
+    e.track_time = t_last;
+    e.frames = frames;
+    demo.write_to_bytes_reusing_source_cancellable(&bytes, &|| false)
+        .unwrap()
+        .unwrap()
+}
+
+/// `bytes` as `two.dem` in a scratch folder of its own, for a split to
+/// write next to: (the folder, the demo).
+fn demo_in_own_folder(
+    name: &str,
+    bytes: &[u8],
+) -> (crate::test_support::Scratch, std::path::PathBuf) {
+    let dir = crate::test_support::Scratch::new(name);
+    let demo = dir.path().join("two.dem");
+    std::fs::write(&demo, bytes).unwrap();
+    (dir, demo)
+}
+
+#[test]
+fn a_two_map_demo_splits_into_both_maps() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_both", &two_map_demo(f32::MAX, false));
+    let segs = demo_segments(&demo).unwrap();
+    assert_eq!(segs.len(), 2, "{segs:?}");
+    assert!(segs.iter().all(|s| s.seconds() >= 60.0), "{segs:?}");
+    let done =
+        split_file_cancellable(&demo, Keep::AtLeast(60.0), &[], &mut |_| {}, &|| false).unwrap();
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, [0, 1]);
+    assert!(done.left_out.is_empty(), "{:?}", done.left_out);
+    let files = std::fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(files, 3, "the demo and a piece for each map");
+}
+
+/// A map a split leaves out as too short is named in what it returns, with
+/// its length, so the message that ends the split can say so (#2368).
+#[test]
+fn a_split_names_the_map_it_left_out_as_too_short() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_short", &two_map_demo(10.0, false));
+    let done =
+        split_file_cancellable(&demo, Keep::AtLeast(60.0), &[], &mut |_| {}, &|| false).unwrap();
+    assert!(!done.cancelled);
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, [0]);
+    let [left] = &done.left_out[..] else {
+        panic!("{:?}", done.left_out);
+    };
+    assert_eq!(left.index, 1);
+    assert_eq!(left.map, done.written[0].map, "the fixture's map again");
+    assert!((9.0..=10.0).contains(&left.seconds), "{left:?}");
+    let files = std::fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(files, 2, "the demo and its first map's piece");
+}
+
+/// A cut-off demo of two maps, closed on a frame stamped 0 s as a repair
+/// made it: its second map, minutes long, read as 0 s and only the first
+/// was written. Both are (#2368).
+#[test]
+fn a_cut_off_two_map_demo_closed_at_0_s_splits_into_both_maps() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_cut", &two_map_demo(f32::MAX, true));
+    let segs = demo_segments(&demo).unwrap();
+    assert_eq!(segs.len(), 2, "{segs:?}");
+    let done =
+        split_file_cancellable(&demo, Keep::AtLeast(60.0), &[], &mut |_| {}, &|| false).unwrap();
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, [0, 1], "{done:?}");
+    assert!(done.left_out.is_empty(), "{:?}", done.left_out);
+    // The piece closes on its own last frame, so it reads its real length.
+    assert!(done.written[1].seconds > 60.0, "{:?}", done.written[1]);
+    let pieces = std::fs::read_dir(dir.path()).unwrap().count() - 1;
+    assert_eq!(pieces, 2);
 }
 
 /// The Studio's same-highlight matching (`studio/src/same_highlight.js`'s

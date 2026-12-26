@@ -20,6 +20,7 @@ import { analyzerLoadingView, analyzerLoadingHtml } from './analyzer_loading.js'
 import { escapeHtml as esc } from './html.js';
 import { startAnalyzerReport, showReport, initReportTabs } from './analyzer_report.js';
 import { fileNameOf } from './path_display.js';
+import { leftOutSentence, splitDoneToastType } from './split_left_out.js';
 import { startAnalyzerBrowser, browserFolder, revealDemo, markDemoSelected, relistFolderOf } from './analyzer_browser.js';
 // demo_folders.js redraws the quick links through the pane's interface.
 export { refreshAnalyzerQuickLinks } from './analyzer_browser.js';
@@ -170,12 +171,14 @@ async function splitAnalyzedDemo(path, update) {
     if (event.payload?.path === path) update(event.payload.progress);
   });
   let written;
+  let leftOut;
   try {
-    written = await splitDemoAuto(path, SHORT_MAP_SECONDS);
+    ({ written, left_out: leftOut = [] } = await splitDemoAuto(path, SHORT_MAP_SECONDS));
   } finally {
     unlisten();
   }
-  showToast(STRINGS.ANALYZER.multiMapSplitDone(written.map((w) => fileNameOf(w.path))), 'success', 6000);
+  showToast(STRINGS.ANALYZER.multiMapSplitDone(written.map((w) => fileNameOf(w.path))) + leftOutSentence(leftOut, fileNameOf(path)),
+    splitDoneToastType(leftOut), 6000);
   await relistFolderOf(path);
   if (written.length) await loadAnalyzerDemo(written[0].path);
 }

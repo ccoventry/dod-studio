@@ -9,9 +9,8 @@ import { listen } from '@tauri-apps/api/event';
 import { repairDemo } from './ipc_bridge.js';
 import { repairResultText } from './repair_view.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
-import { repairThenSplit } from './repair_split.js';
-import { fileNameOf } from './path_display.js';
-import { STRINGS } from './strings.js';
+import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
+import { splitDoneToastType } from './split_left_out.js';
 import { showToast } from './toast.js';
 import { samePath } from './path_display.js';
 
@@ -49,10 +48,10 @@ export async function repairAnalyzedDemo(path, update, { relistFolderOf, open })
  * after; opens the first map's demo when it split.
  */
 export async function repairSplitAnalyzedDemo(path, update, { relistFolderOf, open }) {
-  const { result, written } = await repairThenSplit(path, update);
+  const { result, written, leftOut } = await repairThenSplit(path, update);
   if (!written) return repairResultText(result);
-  const text = STRINGS.REPAIR.repairSplitDone(result.holes.length, written.map((w) => fileNameOf(w.path)));
-  showToast(text, 'success', 6000);
+  const text = repairSplitDoneText(result, written, leftOut);
+  showToast(text, splitDoneToastType(leftOut), 6000);
   await relistFolderOf(path);
   if (written.length) await open(written[0].path);
   return text;

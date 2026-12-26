@@ -21,6 +21,7 @@ import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { fileNameOf, samePath } from './path_display.js';
+import { leftOutSentence, splitDoneToastType } from './split_left_out.js';
 import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
@@ -90,8 +91,9 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
       if (event.payload?.path === startedOn) report(event.payload.progress);
     }).catch(() => () => {});
     let written;
+    let leftOut;
     try {
-      written = await splitDemoAuto(demo.path, SHORT_MAP_SECONDS);
+      ({ written, left_out: leftOut = [] } = await splitDemoAuto(demo.path, SHORT_MAP_SECONDS));
     } catch (err) {
       showToast(STRINGS.MAIN.queueSplitFailed(name, err), 'error', 8000);
       progress.end(job, STRINGS.MAIN.queueSplitFailed(name, err));
@@ -100,7 +102,8 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
       unlisten();
     }
     removeDemo(demo);
-    showToast(STRINGS.MAIN.queueSplitDone(name, written.map((w) => fileNameOf(w.path))), 'success', 6000);
+    showToast(STRINGS.MAIN.queueSplitDone(name, written.map((w) => fileNameOf(w.path))) + leftOutSentence(leftOut, name),
+      splitDoneToastType(leftOut), 6000);
     try {
       await scan(written.map((w) => w.path), {
         pickedFiles: true,
@@ -108,7 +111,7 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
       });
       carryWork(demo, written);
     } finally {
-      progress.end(job, STRINGS.MAIN.queueSplitDoneLine(durationTextMs(progress.ms(job))));
+      progress.end(job, STRINGS.MAIN.queueSplitDoneLine(durationTextMs(progress.ms(job)), leftOut.length));
     }
     return true;
   }
