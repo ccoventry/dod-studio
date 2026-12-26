@@ -175,6 +175,118 @@ fn a_garbage_entry_after_the_playback_does_not_end_the_map() {
     assert_eq!(quick_segments(&hlae), Some(full));
 }
 
+/// `bytes` with its playback entry's closing `NextSection` stamped 0 s, as
+/// a repair made before #2368 closed a demo that was cut off before its end.
+fn with_closing_frame_at_zero(mut bytes: Vec<u8>) -> Vec<u8> {
+    let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let playback = i32_at(540) + 4 + 92;
+    let closing = i32_at(playback + 84) + i32_at(playback + 88) - 9;
+    assert_eq!(
+        bytes[closing], 5,
+        "the playback entry ends with a NextSection"
+    );
+    bytes[closing + 1..closing + 5].copy_from_slice(&0f32.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_closing_frame_at_0_s_does_not_end_the_last_map() {
+    let bytes = ci_fixture();
+    let plain = segments(&dem::open_demo_from_bytes(&bytes).unwrap());
+    let old_repair = with_closing_frame_at_zero(bytes);
+    let full = segments(&dem::open_demo_from_bytes(&old_repair).unwrap());
+    let last = full.last().unwrap();
+    assert!(last.seconds() > 60.0, "{full:?}");
+    // The frame before the closing one, a moment earlier than the engine's.
+    assert!(
+        (0.0..0.1).contains(&(plain.last().unwrap().end_seconds - last.end_seconds)),
+        "{plain:?} {full:?}"
+    );
+    assert_eq!(quick_segments(&old_repair), Some(full));
+}
+
+#[test]
+fn a_map_ends_at_its_closing_frame_unless_that_is_stamped_earlier() {
+    // The engine's: a moment after the last frame.
+    assert_eq!(map_end(300.5, true, Some(300.25), 0.0), 300.5);
+    // A repair's from before #2368, for a single map and for a later one.
+    assert_eq!(map_end(0.0, true, Some(212.5), 0.0), 212.5);
+    assert_eq!(map_end(0.0, true, Some(546.0), 390.0), 546.0);
+    // A map that ends before the next one's signon, not on a closing frame.
+    assert_eq!(map_end(100.0, false, Some(120.0), 0.0), 100.0);
+    assert_eq!(map_end(0.0, true, None, 0.0), 0.0);
+}
+
+#[test]
+fn a_right_closing_frame_is_kept_when_the_frame_before_is_stamped_far_ahead() {
+    // A frame header the damage reached, stamped far ahead of the rest.
+    assert_eq!(map_end(300.5, true, Some(50_000.0), 0.0), 300.5);
+    assert_eq!(map_end(546.0, true, Some(50_000.0), 390.0), 546.0);
+}
+
+/// Where each frame of the entry whose frames start at `at` begins, up to
+/// and including its closing `NextSection`, walked by the frames' headers
+/// as [`quick_segments`] walks them.
+fn frame_starts(bytes: &[u8], mut at: usize) -> Vec<usize> {
+    let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let mut starts = Vec::new();
+    loop {
+        starts.push(at);
+        let kind = bytes[at];
+        let body = at + 9;
+        at = match kind {
+            0 | 1 => body + 468 + i32_at(body + 464),
+            2 | 5 => body,
+            3 => body + 64,
+            4 => body + 32,
+            6 => body + 84,
+            7 => body + 8,
+            8 => body + 8 + i32_at(body + 4) + 16,
+            9 => body + 4 + i32_at(body),
+            _ => panic!("frame type {kind} at {at}"),
+        };
+        if kind == 5 {
+            return starts;
+        }
+    }
+}
+
+/// `bytes` with the frame before its playback entry's closing
+/// `NextSection` stamped `time`, the closing frame left as the engine wrote
+/// it.
+fn with_frame_before_closing_at(mut bytes: Vec<u8>, time: f32) -> Vec<u8> {
+    let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let playback = i32_at(540) + 4 + 92;
+    let starts = frame_starts(&bytes, i32_at(playback + 84));
+    let [.., before, closing] = starts[..] else {
+        panic!("{} playback frames", starts.len());
+    };
+    assert_eq!(
+        bytes[closing], 5,
+        "the playback entry ends with a NextSection"
+    );
+    bytes[before + 1..before + 5].copy_from_slice(&time.to_le_bytes());
+    bytes
+}
+
+/// A time bit-flip alone doesn't stop the walk, so such a demo isn't called
+/// damaged and goes straight to Split: its right closing frame still ends
+/// the last map.
+#[test]
+fn a_frame_before_the_closing_one_stamped_far_ahead_does_not_end_the_last_map() {
+    let bytes = ci_fixture();
+    let plain = segments(&dem::open_demo_from_bytes(&bytes).unwrap());
+    let flipped = with_frame_before_closing_at(bytes, 50_000.0);
+    let full = segments(&dem::open_demo_from_bytes(&flipped).unwrap());
+    assert_eq!(
+        full.last().unwrap().end_seconds,
+        plain.last().unwrap().end_seconds,
+        "{plain:?} {full:?}"
+    );
+    assert!(full.last().unwrap().end_seconds < 1000.0, "{full:?}");
+    assert_eq!(quick_segments(&flipped), Some(full));
+}
+
 /// The directory's track times, summed, read from the file's bytes.
 fn directory_seconds(bytes: &[u8]) -> Option<f32> {
     let i32_at = |at: usize| Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
@@ -501,6 +613,16 @@ fn a_cut_off_demo_whose_last_map_is_only_a_signon_still_splits() {
     assert_eq!(files, 2, "the demo and its first map's piece");
 }
 
+/// The first map's piece of `demo`, written by a split of that map alone,
+/// as an older build's split left it: (its path, its bytes).
+fn first_map_piece(demo: &std::path::Path) -> (std::path::PathBuf, Vec<u8>) {
+    let done =
+        split_file_cancellable(demo, Keep::These(&[0]), &[], &mut |_| {}, &|| false).unwrap();
+    let path = std::path::PathBuf::from(&done.written[0].path);
+    let bytes = std::fs::read(&path).unwrap();
+    (path, bytes)
+}
+
 /// A demo an older build split into its first map only (a repaired copy
 /// whose last map read 0 s, #2368): Split now writes only the map whose
 /// piece is missing, and names the one already there, so the folder never
@@ -513,7 +635,8 @@ fn a_split_writes_only_the_maps_whose_piece_is_missing() {
     let first = dir
         .path()
         .join(format!("{}.dem", split_name("two", &segs, &segs[0])));
-    std::fs::write(&first, b"an older split's piece").unwrap();
+    let (piece, piece_bytes) = first_map_piece(&demo);
+    assert_eq!(piece, first);
     let done =
         split_file_cancellable(&demo, Keep::AtLeast(60.0), &[], &mut |_| {}, &|| false).unwrap();
     let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
@@ -526,7 +649,7 @@ fn a_split_writes_only_the_maps_whose_piece_is_missing() {
     assert!(done.left_out.is_empty(), "{:?}", done.left_out);
     assert_eq!(
         std::fs::read(&first).unwrap(),
-        b"an older split's piece",
+        piece_bytes,
         "left as it was"
     );
     let files: Vec<String> = std::fs::read_dir(dir.path())
@@ -535,6 +658,62 @@ fn a_split_writes_only_the_maps_whose_piece_is_missing() {
         .collect();
     assert_eq!(files.len(), 3, "{files:?}");
     assert!(!files.iter().any(|f| f.contains("(2)")), "{files:?}");
+}
+
+/// A file under the first map's name that is only the first half of its
+/// piece (a split that failed while writing it) isn't taken as the piece:
+/// both maps are written (#2368).
+#[test]
+fn a_piece_that_does_not_read_as_its_map_is_written_again() {
+    let (_dir, demo) =
+        demo_in_own_folder("split_two_maps_half_there", &two_map_demo(f32::MAX, false));
+    let (piece, bytes) = first_map_piece(&demo);
+    std::fs::write(&piece, &bytes[..bytes.len() / 2]).unwrap();
+    let done =
+        split_file_cancellable(&demo, Keep::AtLeast(60.0), &[], &mut |_| {}, &|| false).unwrap();
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, [0, 1], "{done:?}");
+    assert!(done.already.is_empty(), "{:?}", done.already);
+}
+
+/// Each piece is written under a temporary name and renamed into place, so
+/// a split that fails after writing one leaves the pieces it wrote, each
+/// whole, and no temporary file (#2368).
+#[test]
+fn a_split_that_fails_after_a_map_leaves_no_part_file() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_fails", &two_map_demo(f32::MAX, false));
+    let err = split_file_cancellable(&demo, Keep::These(&[0, 99]), &[], &mut |_| {}, &|| false)
+        .unwrap_err();
+    assert!(!err.is_empty());
+    let files: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(
+        files.len(),
+        2,
+        "the demo and its first map's piece: {files:?}"
+    );
+    assert!(!files.iter().any(|f| f.ends_with(".part")), "{files:?}");
+}
+
+/// A piece whose write fails leaves nothing under the piece's name, so no
+/// later split takes it as already there (#2368).
+#[test]
+fn a_piece_that_could_not_be_written_leaves_nothing_under_its_name() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_no_write", &two_map_demo(f32::MAX, false));
+    let segs = demo_segments(&demo).unwrap();
+    let first = dir
+        .path()
+        .join(format!("{}.dem", split_name("two", &segs, &segs[0])));
+    // A folder where the temporary file would go, so writing it fails.
+    let mut part = first.as_os_str().to_owned();
+    part.push(".part");
+    std::fs::create_dir(&part).unwrap();
+    let err =
+        split_file_cancellable(&demo, Keep::These(&[0]), &[], &mut |_| {}, &|| false).unwrap_err();
+    assert!(err.contains(&first.display().to_string()), "{err}");
+    assert!(!first.exists());
 }
 
 /// The Split Maps tab's ticked maps are written as asked, piece or not.

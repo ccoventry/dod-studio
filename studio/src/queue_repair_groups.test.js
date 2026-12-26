@@ -11,6 +11,7 @@ vi.mock('./repair_status.js', () => ({ noteRepairResult: vi.fn() }));
 vi.mock('./repair_carry.js', () => ({ repairCarryReport: () => ({ log: [], toast: null }) }));
 vi.mock('./split_carry.js', () => ({
   matchSplitHighlights: () => ({ carried: [], joined: [], setAside: [], holder: null }), carryReport: () => ({ log: [], toast: null }),
+  keepQueuedPieceWork: (result) => result,
 }));
 vi.mock('./set_aside_work.js', () => ({ applyMatchedWork: () => new Map() }));
 vi.mock('./take_index.js', () => ({ renameUidsInTakeIndex: vi.fn() }));

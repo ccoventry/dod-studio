@@ -168,7 +168,59 @@ describe('splitting a queued demo', () => {
     expect(scan.mock.calls[0][0]).toEqual([first.path, second.path]);
     expect(showToast).toHaveBeenCalledWith('Split two.dem into 2 demos: two_split1_armory.dem, two_split2_anzio.dem'
       + '; two_split1_armory.dem was already there from an earlier split', 'success', 6000);
-    expect(end.mock.calls.at(-1)[1]).toMatch(/: split 1 demo; 1 already split$/);
+    expect(end.mock.calls.at(-1)[1]).toMatch(/: split 1 demo; 1 map already split$/);
+  });
+
+  // That piece may be in the queue too, with work done on it since: the
+  // original's work fills in only what the piece's highlight lacks, and the
+  // log says what stayed behind (#2368).
+  it("keeps a queued piece's own work over the original's, joining the notes", async () => {
+    listen.mockResolvedValueOnce(() => {});
+    queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end: vi.fn(), ms: () => 0 });
+    const first = { index: 0, path: 'C:/demos/two_split1_armory.dem', map: 'dod_armory', seconds: 900, size_bytes: 1 };
+    const second = { index: 1, path: 'C:/demos/two_split2_anzio.dem', map: 'dod_anzio', seconds: 600, size_bytes: 1 };
+    splitDemoAuto.mockResolvedValueOnce({ written: [second], already: [first], left_out: [], cancelled: false });
+    const player = { player_index: 3, target_player: 'm00cat', steam_id: '76561197972576011' };
+    const kills = [[9000, 90, 'K98'], [9300, 93, 'BAR']];
+    const two = {
+      ...demo('two.dem', ['dod_armory', 'dod_anzio'], false), tickrate: 100,
+      streaks: [{ ...player, kills, curation: 'Skip', notes: 'from the original', selected: false }],
+    };
+    const own = { ...player, kills, curation: 'Keep', notes: 'my own', selected: true };
+    const piece = { path: first.path, map_name: 'dod_armory', tickrate: 100, streaks: [own] };
+    const { splitQueuedDemo } = createQueueSplit({
+      getDemos: () => [two, piece], removeDemo: vi.fn(), scan: vi.fn(), getTakeIndex: () => ({}), refreshQueue: vi.fn(),
+      pickedDemosPresent: vi.fn(async () => true),
+    });
+    expect(await splitQueuedDemo(two)).toBe(true);
+    expect(own).toMatchObject({ curation: 'Keep', selected: true });
+    expect(own.notes).toContain('my own');
+    expect(own.notes).toContain('from the original');
+    const lines = logFrontendEvent.mock.calls.map((c) => c[0]);
+    expect(lines).toContainEqual(expect.stringMatching(
+      /^\[split\] .*two_split1_armory\.dem was already in the queue and kept its own Review mark\. The split demo had: Review: Skip; /));
+    expect(showToast).toHaveBeenLastCalledWith(expect.stringContaining('a piece already in the queue kept its own work'), 'warning', 10000);
+  });
+
+  // A piece already there but not in the queue is scanned in fresh, and
+  // takes the original's work as one just written does.
+  it("puts the original's work on a piece already there that wasn't in the queue", async () => {
+    listen.mockResolvedValueOnce(() => {});
+    queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end: vi.fn(), ms: () => 0 });
+    const first = { index: 0, path: 'C:/demos/two_split1_armory.dem', map: 'dod_armory', seconds: 900, size_bytes: 1 };
+    splitDemoAuto.mockResolvedValueOnce({ written: [], already: [first], left_out: [], cancelled: false });
+    const player = { player_index: 3, target_player: 'm00cat', steam_id: '76561197972576011' };
+    const kills = [[9000, 90, 'K98'], [9300, 93, 'BAR']];
+    const two = { ...demo('two.dem', ['dod_armory', 'dod_anzio'], false), streaks: [{ ...player, kills, curation: 'Skip' }] };
+    const scanned = { ...player, kills, curation: 'Keep' };
+    const demos = [two];
+    const { splitQueuedDemo } = createQueueSplit({
+      getDemos: () => demos, removeDemo: vi.fn(), getTakeIndex: () => ({}), refreshQueue: vi.fn(),
+      scan: vi.fn(async () => { demos.push({ path: first.path, map_name: 'dod_armory', streaks: [scanned] }); }),
+      pickedDemosPresent: vi.fn(async () => true),
+    });
+    expect(await splitQueuedDemo(two)).toBe(true);
+    expect(scanned.curation).toBe('Skip');
   });
 
   it('says done plainly when it wrote every map', async () => {

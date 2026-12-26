@@ -336,7 +336,7 @@ export const REPAIR_STRINGS = {
     repairSplitDone: (gaps, names) => `Repaired (${gaps} gap${gaps === 1 ? '' : 's'} cut out) and split into ${names.length} demo${names.length === 1 ? '' : 's'}: ${names.join(', ')}`,
     queueRepairSplitHead: (name) => `Repairing and splitting ${name}`,
     QUEUE_REPAIR_SPLIT_ADDING: 'adding its maps to the queue',
-    queueRepairSplitDoneLine: (elapsed, pieces, leftOut = 0, already = 0) => `Done in ${elapsed}: repaired 1 demo and split it into ${pieces}${already ? `; ${already} already split` : ''}${leftOut ? `; ${counted(leftOut, 'map', 'maps')} under a minute left out` : ''}`,
+    queueRepairSplitDoneLine: (elapsed, pieces, leftOut = 0, already = 0) => `Done in ${elapsed}: repaired 1 demo and split it into ${pieces}${already ? `; ${counted(already, 'map', 'maps')} already split` : ''}${leftOut ? `; ${counted(leftOut, 'map', 'maps')} under a minute left out` : ''}`,
     repairSplitFailed: (e) => `Repair & Split failed: ${e}`,
     mapsCount: (n) => `${n} maps`,
   },

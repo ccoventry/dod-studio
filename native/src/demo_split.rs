@@ -704,31 +704,56 @@ pub struct SplitDone {
 
 /// The maps of `keep` whose piece `found` (one entry per map, as
 /// `demo_maps_scan::split_files` answers) already holds, as [`Written`]s
-/// in `dir`, and the rest of `keep`, which a split still writes.
+/// in `dir`, and the rest of `keep`, which a split still writes. A file
+/// found under a piece's name counts only when it reads back as that one
+/// map ([`quick_demo_segments`]): one cut short (an older build's split
+/// that failed while writing it) is written again (#2368).
 fn already_split(
     segs: &[MapSegment],
     keep: Vec<usize>,
     found: &[Option<String>],
     dir: &std::path::Path,
 ) -> (Vec<Written>, Vec<usize>) {
-    let (there, missing): (Vec<usize>, Vec<usize>) = keep
-        .into_iter()
-        .partition(|&i| found.get(i).is_some_and(Option::is_some));
-    let already = there
-        .into_iter()
-        .filter_map(|i| {
-            let seg = segs.get(i)?;
-            let path = dir.join(found.get(i)?.as_deref()?);
-            Some(Written {
-                index: i,
-                size_bytes: std::fs::metadata(&path).map_or(0, |m| m.len()),
-                path: path.to_string_lossy().to_string(),
-                map: seg.map.clone(),
-                seconds: seg.seconds(),
-            })
+    let piece_there = |i: usize| -> Option<Written> {
+        let seg = segs.get(i)?;
+        let path = dir.join(found.get(i)?.as_deref()?);
+        let back = quick_demo_segments(&path).ok()?;
+        if back.len() != 1 || back[0].map != seg.map {
+            return None;
+        }
+        Some(Written {
+            index: i,
+            size_bytes: std::fs::metadata(&path).map_or(0, |m| m.len()),
+            path: path.to_string_lossy().to_string(),
+            map: seg.map.clone(),
+            seconds: seg.seconds(),
         })
-        .collect();
+    };
+    let mut already = Vec::new();
+    let mut missing = Vec::new();
+    for i in keep {
+        match piece_there(i) {
+            Some(there) => already.push(there),
+            None => missing.push(i),
+        }
+    }
     (already, missing)
+}
+
+/// Writes `out` as the piece at `target` by way of `target` with `.part`
+/// added, renamed into place once whole and removed on any error, so a file
+/// under a piece's name is always a whole piece, which [`already_split`]
+/// can take as it is (#2368).
+fn write_piece(target: &std::path::Path, out: &[u8]) -> Result<(), String> {
+    let mut part = target.as_os_str().to_owned();
+    part.push(".part");
+    let part = std::path::PathBuf::from(part);
+    let written = std::fs::write(&part, out).and_then(|()| std::fs::rename(&part, target));
+    written.map_err(|e| {
+        // Nothing to keep: the piece is written again on the next split.
+        let _ = std::fs::remove_file(&part);
+        crate::messages::could_not_write(target.display(), e)
+    })
 }
 
 /// The maps of `segs` that `keep` doesn't name, in map order.
@@ -942,8 +967,7 @@ pub fn split_file_cancellable(
             return Ok(stopped(written));
         }
         let target = free_path(dir, &split_name(&stem, &segs, seg));
-        std::fs::write(&target, &out)
-            .map_err(|e| crate::messages::could_not_write(target.display(), e))?;
+        write_piece(&target, &out)?;
         written.push(Written {
             index: i,
             path: target.to_string_lossy().to_string(),

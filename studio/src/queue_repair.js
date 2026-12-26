@@ -12,7 +12,7 @@ import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
 import { repairProgressView, repairResultText } from './repair_view.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
-import { carryReport, matchSplitHighlights } from './split_carry.js';
+import { carryReport, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
 import { keepSetAside } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
@@ -47,15 +47,17 @@ export function createQueueRepair({
   // The new demos are in the queue now: put the original's highlight work on
   // them, and say what didn't carry, in the activity log. `written` is
   // `[{ path, index }]` (a split's Written list; a repair alone is index 0),
-  // `describe(result)` the toast and log lines for what carried.
-  function carryWork(original, written, describe) {
+  // `describe(result)` the toast and log lines for what carried, `queued` the
+  // paths of pieces that were in the queue before the split, whose own work
+  // stays (#2368).
+  function carryWork(original, written, describe, queued = []) {
     const pieces = written
       .map((w) => {
         const demo = getDemos().find((d) => samePath(d.path, w.path));
         return demo && { path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index };
       })
       .filter(Boolean);
-    const result = matchSplitHighlights(original, pieces);
+    const result = keepQueuedPieceWork(matchSplitHighlights(original, pieces), queued);
     const renames = applyMatchedWork(original, result);
     [...result.carried, ...result.joined].forEach((c) => updateStreakVisuals(c.to));
     const holder = getDemos().find((d) => d.path === result.holder?.path);
@@ -183,6 +185,8 @@ export function createQueueRepair({
       return false;
     }
     removeDemo(demo);
+    // A piece already there may be in the queue too, with work of its own.
+    const queued = already.filter((w) => getDemos().some((d) => samePath(d.path, w.path))).map((w) => w.path);
     showToast(repairSplitDoneText(result, written, leftOut, already), splitDoneToastType(leftOut), 6000);
     try {
       await scan(written.map((w) => w.path), {
@@ -198,7 +202,7 @@ export function createQueueRepair({
           if (piece) replaceInGroup(demo, piece);
         },
       });
-      carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)));
+      carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)), queued);
     } finally {
       const elapsed = durationTextMs(progress.ms(job));
       progress.end(job, R.queueRepairSplitDoneLine(elapsed, written.length, leftOut.length, already.length));
