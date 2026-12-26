@@ -33,7 +33,7 @@ public class EntryPoint
 
     // Tracks with one of these words in their name aren't ticked the first
     // time, but for one like "Clean (no HUD)".
-    static readonly Regex OVERLAY_NAME = new Regex("(?<![a-z])(?<!(no|without)[ _-]?)(hud|overlay|logo|watermark|title|text|caption|vignette|letterbox|mask|matte)s?(?![a-z])", RegexOptions.IgnoreCase);
+    static readonly Regex OVERLAY_NAME = new Regex("(?<![a-z])(?<!(?<![a-z])(no|without)[ _-]?)(hud|overlay|logo|watermark|title|text|caption|vignette|letterbox|mask|matte)s?(?![a-z])", RegexOptions.IgnoreCase);
 
     // Nor is one with this share of its clips' time over clips of lower
     // tracks: a HUD pass lies on its clip.
@@ -76,6 +76,8 @@ public class EntryPoint
     const string APP_FOLDER = "dod-studio";
     const string SETTINGS_FOLDER = "vegas";
     const string SETTINGS_FILE = "check_my_movie.txt";
+
+    const string GUESSED_AGAIN = "Tracks with no name, or the same one, were added or removed, so their ticks are a new guess.";
 
     const string MARK_PREFIX = "[Check] ";
     const string UNDO_NAME = "DoD Studio check markers";
@@ -351,10 +353,11 @@ public class EntryPoint
     }
 
     /// The events that fill the picture: footage, and title cards on any track.
+    /// A HUD-only render of a clip list is see-through, on a ticked track too.
     static List<EventInfo> Covers(Movie movie)
     {
         List<EventInfo> footage = movie.EventsOf(delegate(EventInfo ev) { return ev.Track.Footage && ev.Shows; });
-        return movie.EventsOf(delegate(EventInfo ev) { return ev.Shows && ev.Track.Video && (ev.Track.Footage || IsTitleCard(ev, footage)); });
+        return movie.EventsOf(delegate(EventInfo ev) { return ev.Shows && ev.Track.Video && (ev.Track.Footage || IsTitleCard(ev, footage)) && !movie.Lists.IsHud(ev.File); });
     }
 
     /// Whether generated media on a track that isn't footage is there by
@@ -459,19 +462,24 @@ public class EntryPoint
             // Two clips can overlap, and the nameplate is the upper one's.
             List<Span> seen = new List<Span>();
             foreach (EventInfo piece in pieces) seen.AddRange(Bare(piece, Above(piece.Track, covers)));
+            seen = Joined(seen);
             // Out of sight, or a flash, which is the sliver check's.
             if (Frames(Total(seen), movie) < SLIVER_FRAMES - FRAME_ROUNDING) continue;
             List<Span> without = BareParts(seen, plates);
             // At most half of a short clip.
             double room = Math.Min(slack, Total(seen) / 2);
-            string key = Place(pieces[0]);
-            EventInfo[] events = pieces.ToArray();
-            if (Total(without) >= Total(seen) - ROUNDING) found.Add(Found(seen[0].Start, "No nameplate over this clip" + (pieces.Count > 1 ? " (" + pieces.Count + " pieces)." : "."), "none|" + key, events));
-            else if (Total(without) > room) found.Add(Found(without[0].Start, "No nameplate over " + LengthText(Total(without), movie) + " of this clip.", "part|" + key, events));
-            ListedClip listed = movie.Lists.Find(pieces[0].File);
-            if (listed == null || string.IsNullOrEmpty(listed.Player)) continue;
-            EventInfo wrong = WrongPlate(movie.Lists, listed, seen, plates, room);
-            if (wrong != null) found.Add(Found(Math.Max(seen[0].Start, wrong.Start), "This clip is " + listed.Player + "'s, but the nameplate over it is " + movie.Lists.OwnerOf(wrong.File) + "'s.", "wrong|" + key, pieces[0], wrong));
+            if (Total(without) >= Total(seen) - ROUNDING)
+            {
+                found.Add(Found(seen[0].Start, "No nameplate over this clip" + (pieces.Count > 1 ? " (" + pieces.Count + " pieces)." : "."), "none|" + string.Join("|", pieces.ConvertAll<string>(Place).ToArray()), pieces.ToArray()));
+                continue;
+            }
+            foreach (Span part in without)
+            {
+                if (part.Length <= room) continue;
+                EventInfo piece = PieceAt(pieces, part);
+                found.Add(Found(part.Start, "No nameplate over " + LengthText(part.Length, movie) + " of this clip.", "part|" + PlaceIn(piece, part), piece));
+            }
+            found.AddRange(WrongPlates(movie, pieces, seen, plates, room));
         }
         found.AddRange(PlatesWithoutClips(movie, plates, slack));
         return found;
@@ -500,20 +508,50 @@ public class EntryPoint
         return bare;
     }
 
-    /// The nameplate of another player than `listed`'s over the parts `seen`
-    /// of their clip, where more than `room` of it has none that may be its
-    /// own; null without one. It goes by the clip list, so a nameplate in no
-    /// list may be anyone's.
-    static EventInfo WrongPlate(ClipLists lists, ListedClip listed, List<Span> seen, List<EventInfo> plates, double room)
+    /// The piece of a clip that plays where `part` starts.
+    static EventInfo PieceAt(List<EventInfo> pieces, Span part)
     {
+        return pieces.Find(delegate(EventInfo piece) { return piece.End > part.Start + ROUNDING; });
+    }
+
+    /// `part` of `piece` in an ignored result.
+    static string PlaceIn(EventInfo piece, Span part)
+    {
+        return Place(piece) + ">" + Milliseconds(part.Start - piece.Start) + "+" + Milliseconds(part.Length);
+    }
+
+    /// The nameplates of other players over more than `room` of the parts
+    /// `seen` of a clip, where it has none that may be its own. It goes by the
+    /// clip list, so a nameplate in no list may be anyone's.
+    static List<Finding> WrongPlates(Movie movie, List<EventInfo> pieces, List<Span> seen, List<EventInfo> plates, double room)
+    {
+        List<Finding> found = new List<Finding>();
+        ListedClip listed = movie.Lists.Find(pieces[0].File);
+        if (listed == null || string.IsNullOrEmpty(listed.Player)) return found;
         List<EventInfo> others = plates.FindAll(delegate(EventInfo plate)
         {
-            return seen.Exists(delegate(Span part) { return Overlap(plate, part) > ROUNDING; }) && lists.IsAnothers(plate.File, listed);
+            return seen.Exists(delegate(Span part) { return Overlap(plate, part) > ROUNDING; }) && movie.Lists.IsAnothers(plate.File, listed);
         });
         List<EventInfo> own = plates.FindAll(delegate(EventInfo plate) { return !others.Contains(plate); });
-        // Two crossfaded clips have both nameplates over the crossfade.
-        double wrong = Total(BareParts(seen, own)) - Total(BareParts(seen, plates));
-        return others.Count > 0 && wrong > room ? others[0] : null;
+        foreach (EventInfo each in others)
+        {
+            EventInfo plate = each;
+            // Two crossfaded clips have both nameplates over the crossfade, or
+            // one after the other.
+            List<EventInfo> fine = new List<EventInfo>(own);
+            fine.AddRange(pieces[0].Track.Events.FindAll(delegate(EventInfo ev)
+            {
+                ListedClip clip = ev.Shows && Overlap(ev, plate) > 0 ? movie.Lists.Find(ev.File) : null;
+                return clip != null && !movie.Lists.IsAnothers(plate.File, clip);
+            }));
+            List<Span> under = new List<Span>();
+            foreach (Span part in seen) if (Overlap(part, plate) > ROUNDING) under.Add(new Span(Math.Max(part.Start, plate.Start), Math.Min(part.End, plate.End)));
+            Span wrong = BareParts(under, fine).Find(delegate(Span part) { return part.Length > room; });
+            if (wrong == null) continue;
+            EventInfo piece = PieceAt(pieces, wrong);
+            found.Add(Found(wrong.Start, "This clip is " + listed.Player + "'s, but the nameplate over it is " + movie.Lists.OwnerOf(plate.File) + "'s.", "wrong|" + PlaceIn(piece, wrong) + "|" + NameOf(plate.File), piece, plate));
+        }
+        return found;
     }
 
     static List<Finding> PlatesWithoutClips(Movie movie, List<EventInfo> plates, double slack)
@@ -564,10 +602,12 @@ public class EntryPoint
         double tiny = FRAME_ROUNDING * frame * ev.Rate;
         // A curve is added up here a little differently than VEGAS does it.
         double room = ev.Velocity == null ? -tiny : frame * ev.Rate;
+        // Less than a frame before the start is rounding as well.
+        double early = ev.Velocity == null ? frame * ev.Rate - tiny : room;
         for (int i = 0; (i + 1 - FRAME_ROUNDING) * frame <= ev.Length; i++)
         {
             double at = PositionAt(ev, i * frame, frame);
-            beforeStart = at < -Math.Max(tiny, room);
+            beforeStart = at < -early;
             if (beforeStart || at >= ev.MediaLength + room) return i * frame;
         }
         return null;
@@ -620,62 +660,68 @@ public class EntryPoint
         {
             List<Lag> bad = new List<Lag>();
             List<EventInfo> events = new List<EventInfo>(new EventInfo[] { clip });
+            // Some of the clip is in sync.
             bool partly = false;
             List<EventInfo> own = SoundsOf(clip, clips, sounds, movie.Frame);
-            foreach (EventInfo sound in own)
+            foreach (EventInfo sound in NotAnothers(own, clip, clips, movie.Frame))
             {
-                List<Lag> lags = LagsOf(clip, sound, movie.Frame);
+                List<Lag> lags = new List<Lag>(LagsOf(clip, sound, movie.Frame));
+                // Not where another of its sounds is in sync, nor where this
+                // one is with another clip that plays then.
                 List<Lag> off = lags.FindAll(delegate(Lag lag)
                 {
-                    return !InSync(clip, lag, movie.Frame) && !own.Exists(delegate(EventInfo other) { return other != sound && IsInSyncAt(clip, other, lag.At, movie.Frame); });
+                    return !InSync(clip, lag, movie.Frame)
+                        && !own.Exists(delegate(EventInfo other) { return other != sound && IsInSyncAt(clip, other, lag.At, movie.Frame); })
+                        && !clips.Exists(delegate(EventInfo other) { return other != clip && SameFile(other, sound) && IsInSyncAt(other, sound, lag.At, movie.Frame); });
                 });
                 if (off.Count == 0) continue;
-                partly |= off.Count < lags.Count;
+                partly |= lags.Exists(delegate(Lag lag) { return InSync(clip, lag, movie.Frame); });
                 bad.AddRange(off);
                 events.Add(sound);
             }
             if (bad.Count == 0) continue;
             double first = double.MaxValue;
             foreach (Lag lag in bad) first = Math.Min(first, lag.At);
-            found.Add(Found(first, LagText(bad, partly, movie), Place(clip), events.ToArray()));
+            double least = bad[0].Early, most = least;
+            foreach (Lag lag in bad)
+            {
+                least = Math.Min(least, lag.Early);
+                most = Math.Max(most, lag.Early);
+            }
+            double worst = Math.Abs(least) > Math.Abs(most) ? least : most;
+            string length = LengthText(Math.Abs(worst), movie);
+            bool drifts = partly || Frames(most - least, movie) > SYNC_FRAMES;
+            string text = drifts ? "The sound drifts from the picture here, up to " + length + " out." : "The sound is " + length + (worst > 0 ? " early." : " late.");
+            // By how far off it is too, so sound that slips again is listed again.
+            string key = Place(clip) + "|" + Math.Round(Frames(worst, movie)).ToString("0", CultureInfo.InvariantCulture) + (drifts ? " drift" : "");
+            found.Add(Found(first, text, key, events.ToArray()));
         }
         return found;
     }
 
-    /// `partly`: some of the clip is in sync.
-    static string LagText(List<Lag> bad, bool partly, Movie movie)
-    {
-        double least = double.MaxValue, most = double.MinValue;
-        foreach (Lag lag in bad)
-        {
-            least = Math.Min(least, lag.Early);
-            most = Math.Max(most, lag.Early);
-        }
-        double worst = Math.Abs(least) > Math.Abs(most) ? least : most;
-        string length = LengthText(Math.Abs(worst), movie);
-        if (partly || Frames(most - least, movie) > SYNC_FRAMES) return "The sound drifts from the picture here, up to " + length + " out.";
-        return "The sound is " + length + (worst > 0 ? " early." : " late.");
-    }
-
     /// The sounds that belong with `clip`: of the same file, over some of the
-    /// same time, and grouped with it when any of those is. A sound can be
-    /// another clip's: one running on under this clip, which has its own, or
-    /// that of a copy on another track.
+    /// same time, and grouped with it when any of those is.
     static List<EventInfo> SoundsOf(EventInfo clip, List<EventInfo> clips, List<EventInfo> sounds, double frame)
     {
         List<EventInfo> near = sounds.FindAll(delegate(EventInfo sound) { return SameFile(sound, clip) && Overlap(sound, clip) > frame; });
         List<EventInfo> grouped = near.FindAll(delegate(EventInfo sound) { return SameGroup(sound, clip); });
-        List<EventInfo> own = grouped.Count > 0 ? grouped : near;
-        return own.FindAll(delegate(EventInfo sound)
+        return grouped.Count > 0 ? grouped : near.FindAll(delegate(EventInfo sound)
         {
-            return !clips.Exists(delegate(EventInfo other)
-            {
-                if (other == clip || !SameFile(other, sound) || Overlap(other, sound) <= frame) return false;
-                if (grouped.Count == 0 && SameGroup(other, sound)) return true;
-                // One sound over a clip cut in pieces is all of theirs.
-                return (own.Count > 1 || Overlap(other, clip) > frame) && IsInSync(other, sound, frame);
-            });
+            return !clips.Exists(delegate(EventInfo other) { return SameGroup(other, sound) && SameFile(other, sound) && Overlap(other, sound) > frame; });
         });
+    }
+
+    /// Those of `clip`'s sounds that can't be another clip's: one running on
+    /// from the clip before, or that of a copy on another track, is in sync
+    /// with that one.
+    static List<EventInfo> NotAnothers(List<EventInfo> own, EventInfo clip, List<EventInfo> clips, double frame)
+    {
+        List<EventInfo> alone = own.FindAll(delegate(EventInfo sound)
+        {
+            return !clips.Exists(delegate(EventInfo other) { return other != clip && SameFile(other, sound) && Overlap(other, sound) > frame && IsInSync(other, sound, frame); });
+        });
+        // With none left, they lie over a clip cut in pieces and are all of theirs.
+        return alone.Count > 0 ? alone : own;
     }
 
     static bool SameGroup(EventInfo a, EventInfo b)
@@ -687,13 +733,18 @@ public class EntryPoint
     /// known.
     static bool IsInSync(EventInfo clip, EventInfo sound, double frame)
     {
-        List<Lag> lags = LagsOf(clip, sound, frame);
-        return lags.Count > 0 && lags.TrueForAll(delegate(Lag lag) { return InSync(clip, lag, frame); });
+        bool known = false;
+        foreach (Lag lag in LagsOf(clip, sound, frame))
+        {
+            if (!InSync(clip, lag, frame)) return false;
+            known = true;
+        }
+        return known;
     }
 
     static bool IsInSyncAt(EventInfo clip, EventInfo sound, double at, double frame)
     {
-        if (at < sound.Start - ROUNDING || at > sound.End + ROUNDING) return false;
+        if (at < sound.Start - ROUNDING || at > sound.End - ROUNDING || at < clip.Start - ROUNDING || at > clip.End - ROUNDING) return false;
         Lag lag = LagAt(clip, sound, at, frame);
         return lag != null && InSync(clip, lag, frame);
     }
@@ -704,16 +755,14 @@ public class EntryPoint
     }
 
     /// How far apart the two are at each frame both play, where that is known.
-    static List<Lag> LagsOf(EventInfo clip, EventInfo sound, double frame)
+    static IEnumerable<Lag> LagsOf(EventInfo clip, EventInfo sound, double frame)
     {
-        List<Lag> lags = new List<Lag>();
         double start = Math.Max(clip.Start, sound.Start), end = Math.Min(clip.End, sound.End);
         for (int i = 0; start + i * frame < end - ROUNDING; i++)
         {
             Lag lag = LagAt(clip, sound, start + i * frame, frame);
-            if (lag != null) lags.Add(lag);
+            if (lag != null) yield return lag;
         }
-        return lags;
     }
 
     static Lag LagAt(EventInfo clip, EventInfo sound, double at, double frame)
@@ -800,6 +849,20 @@ public class EntryPoint
         return bare;
     }
 
+    /// `spans` in time order, the ones that touch or overlap made one.
+    static List<Span> Joined(List<Span> spans)
+    {
+        List<Span> sorted = new List<Span>(spans), joined = new List<Span>();
+        sorted.Sort(delegate(Span a, Span b) { return a.Start.CompareTo(b.Start); });
+        foreach (Span span in sorted)
+        {
+            Span last = joined.Count == 0 ? null : joined[joined.Count - 1];
+            if (last != null && span.Start <= last.End + ROUNDING) joined[joined.Count - 1] = new Span(last.Start, Math.Max(last.End, span.End));
+            else joined.Add(span);
+        }
+        return joined;
+    }
+
     /// How many seconds of `span` none of `over` lies over.
     static double Uncovered(Span span, List<EventInfo> over)
     {
@@ -872,6 +935,7 @@ public class EntryPoint
         foreach (TrackInfo track in movie.Tracks)
         {
             bool? was = saved.TickOf(movie, track);
+            if (track.Video && was == null) saved.GuessedAgain |= saved.HasAlike(track);
             track.Footage = track.Video && (was ?? LooksLikeFootage(movie, track));
         }
         if (saved.HasTracks || movie.Tracks.Exists(delegate(TrackInfo track) { return track.Footage; })) return;
@@ -917,6 +981,8 @@ public class EntryPoint
         readonly List<string> ignored = new List<string>();
 
         public bool HasTracks { get { return tracks.Count > 0; } }
+        // The ticks of tracks it knew couldn't be told apart any more.
+        public bool GuessedAgain;
         // The file is there but couldn't be read, so it is left as it is.
         public bool IsUnreadable { get { return file.IsUnreadable; } }
 
@@ -934,6 +1000,13 @@ public class EntryPoint
         {
             bool tick;
             return tracks.TryGetValue(TrackKey(movie, track), out tick) ? tick : (bool?)null;
+        }
+
+        /// Whether it has a tick for a track named like this one.
+        public bool HasAlike(TrackInfo track)
+        {
+            foreach (string key in tracks.Keys) if (key.Substring(Math.Max(0, key.IndexOf(':'))) == KeyEnd(track)) return true;
+            return false;
         }
 
         public bool Ignores(string key) { return ignored.Contains(OneLine(key)); }
@@ -980,8 +1053,10 @@ public class EntryPoint
         static string TrackKey(Movie movie, TrackInfo track)
         {
             List<TrackInfo> alike = movie.Tracks.FindAll(delegate(TrackInfo other) { return other.Video && other.Name == track.Name; });
-            return OneLine((alike.IndexOf(track) + 1) + " of " + alike.Count + ": " + track.Name);
+            return (alike.IndexOf(track) + 1) + " of " + alike.Count + KeyEnd(track);
         }
+
+        static string KeyEnd(TrackInfo track) { return OneLine(": " + track.Name); }
     }
 
     /// The user's own choices, for every project: the ticked checks, and the
@@ -1103,6 +1178,7 @@ public class EntryPoint
             Results = RunChecks(Movie, notes);
             Ignored = Results.RemoveAll(delegate(Finding finding) { return Project.Ignores(finding.Key); });
             NoteLines = notes.Lines;
+            if (Project.GuessedAgain) NoteLines.Add(GUESSED_AGAIN);
             if (Project.IsUnreadable) NoteLines.Add("This project's remembered results couldn't be read just now, so nothing is saved this time.");
         }
 
@@ -1122,6 +1198,12 @@ public class EntryPoint
         public List<Finding> Problems()
         {
             return Results.FindAll(delegate(Finding finding) { return !finding.OnPurpose; });
+        }
+
+        /// The line in the results' place before a check.
+        public string Prompt()
+        {
+            return "Tick what to check and which tracks hold your footage, then press Check." + (Project.GuessedAgain ? " " + GUESSED_AGAIN : "");
         }
 
         /// The line above the results.
@@ -1146,7 +1228,10 @@ public class EntryPoint
             if (last >= 0) return Results[(last + 1) % Results.Count];
             return Results.Find(delegate(Finding finding)
             {
-                return finding.OnPurpose == Settings.WentToOnPurpose ? finding.At >= Settings.WentToTime - ROUNDING : finding.OnPurpose;
+                if (finding.OnPurpose != Settings.WentToOnPurpose) return finding.OnPurpose;
+                // In the order of the list, which goes by key at one time.
+                if (Math.Abs(finding.At - Settings.WentToTime) <= ROUNDING) return string.CompareOrdinal(OneLine(finding.Key), Settings.WentToKey) > 0;
+                return finding.At > Settings.WentToTime;
             }) ?? Results[0];
         }
 
@@ -1257,13 +1342,14 @@ public class EntryPoint
         return (long)Math.Round(seconds / frame);
     }
 
-    static string MarkText(int marks, int problems, int left, int removed)
+    internal static string MarkText(int marks, int problems, int left, int removed)
     {
         StringBuilder text = new StringBuilder();
         if (marks > 0) text.AppendLine("Added " + Count(marks, "marker") + " for " + Count(problems, "problem") + ". Ctrl+Right Arrow goes to the next marker.");
         if (left > 0) text.AppendLine(Count(left, "problem") + " got none: there are too many markers of yours in that place.");
         if (removed > 0) text.AppendLine("Took off " + Count(removed, "marker") + " of an earlier check.");
-        return text.AppendLine().Append("Ctrl+Z undoes this.").ToString();
+        if (marks > 0 || removed > 0) text.AppendLine().Append("Ctrl+Z undoes this.");
+        return text.ToString().TrimEnd();
     }
 
     static string Count(int n, string what)
@@ -1913,7 +1999,7 @@ public class EntryPoint
                 row.EnsureVisible();
             }
             results.EndUpdate();
-            summary.Text = done ? session.Summary() : "Tick what to check and which tracks hold your footage, then press Check.";
+            summary.Text = done ? session.Summary() : session.Prompt();
             ignored.Text = done && session.Ignored > 0 ? session.Ignored + " ignored: show them again" : "";
             ignored.Visible = ignored.Text.Length > 0;
             EnableButtons();
