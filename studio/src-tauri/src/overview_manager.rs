@@ -210,9 +210,10 @@ pub async fn overview_export(request: Export) -> Result<Saved, String> {
 fn export_log(map: &str, saved: &Saved) -> String {
     let mut line = format!("[overview] exported {map}: {} file(s)", saved.written.len());
     if !saved.backed_up.is_empty() {
+        let kept = saved.backed_up.len();
+        let was = if kept == 1 { "wasn't" } else { "weren't" };
         line.push_str(&format!(
-            ", {} not its last save kept in dodstudio_backup first",
-            saved.backed_up.len()
+            ", {kept} that {was} DoD Studio's last save kept in dodstudio_backup first"
         ));
     }
     if !saved.removed.is_empty() {
@@ -234,7 +235,15 @@ mod log_tests {
         };
         assert_eq!(
             export_log("dod_anzio", &saved),
-            "[overview] exported dod_anzio: 2 file(s), 1 not its last save kept in dodstudio_backup first"
+            "[overview] exported dod_anzio: 2 file(s), 1 that wasn't DoD Studio's last save kept in dodstudio_backup first"
+        );
+        let saved = Saved {
+            backed_up: vec!["old.tga".into(), "old.txt".into()],
+            ..saved
+        };
+        assert_eq!(
+            export_log("dod_anzio", &saved),
+            "[overview] exported dod_anzio: 2 file(s), 2 that weren't DoD Studio's last save kept in dodstudio_backup first"
         );
     }
 }
