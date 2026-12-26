@@ -181,12 +181,17 @@ its text and logs before that.
   reply.
 - **In the logs:** what DoD Studio and the game did today and yesterday, with
   demo, map and player names.
+- **The game's console log:** what the console showed in the last game DoD Studio
+  started, with any chat and server addresses in it. It is ticked for you only
+  when the problem was in the game or in a capture. Games started outside DoD
+  Studio, such as from Steam, are left out.
 - **Taken out of the logs first:** your Windows user name, your PC name and
   folder paths (`D:\Videos\Match 1\a.mp4` becomes `a.mp4`). It can miss one now
   and then, so look before you send.
-- **Passwords:** DoD Studio doesn't write your passwords to its logs, and the
-  game's own console log isn't sent. If a console command in the logs sets one,
-  like `rcon_password`, its value is hidden where DoD Studio recognizes it.
+- **Passwords:** DoD Studio doesn't write your passwords to its logs. The game's
+  console can show one, like after `rcon_password` or in chat, and it is hidden
+  where DoD Studio recognizes it. One written another way can stay, so look
+  before you send.
 - **Crash dumps:** a copy of the program's memory, so one can hold anything that
   was in it. A dump is never ticked for you. Tick one only when asked.
 - **Where it goes:** through a small relay at Cloudflare to a private project at

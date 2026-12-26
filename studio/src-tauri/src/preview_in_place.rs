@@ -269,6 +269,7 @@ pub fn launch(
     let before: Vec<u32> = before_launch.iter().map(|g| g.pid).collect();
     let mut cmd = config.build_hlae_process("");
     native::tool_versions::log_hlae_launch(config);
+    native::problem_report::console_log::note_launch(std::path::Path::new(&config.game_path));
     let launcher = native::sys::launcher::Launcher::spawn(&mut cmd)
         .map_err(crate::messages::failed_to_launch_hlae_for_preview)?;
     native::log_markdown(&crate::messages::preview::preview_launched_in_place(arg));

@@ -58,7 +58,7 @@ impl LaunchedGame {
 /// Whether `a` and `b` are one process: the same pid, and the same start
 /// time when both were read. A start time of 0 couldn't be read in that
 /// look, and the next look can read it, so it settles nothing either way.
-fn same_game(a: &GameProcess, b: &GameProcess) -> bool {
+pub(crate) fn same_game(a: &GameProcess, b: &GameProcess) -> bool {
     a.pid == b.pid && (a.started == b.started || a.started == 0 || b.started == 0)
 }
 

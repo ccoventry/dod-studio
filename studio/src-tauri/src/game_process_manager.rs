@@ -59,6 +59,7 @@ pub(crate) async fn launch_game_watched(
         let patcher_config = launch_config(&settings, &LaunchRequest::default());
         let mut cmd = patcher_config.build_hlae_process("");
         native::tool_versions::log_hlae_launch(&patcher_config);
+        native::problem_report::console_log::note_launch(Path::new(&patcher_config.game_path));
         let before_launch = native::sys::process::games();
         let launcher = native::sys::launcher::Launcher::spawn(&mut cmd)
             .map_err(crate::messages::failed_to_launch_hlae)?;

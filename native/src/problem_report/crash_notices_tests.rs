@@ -242,6 +242,7 @@ fn sources(logs: &Path, windows: &Path) -> ReportSources {
         logs_dir: logs.to_path_buf(),
         dump_dirs: vec![windows.to_path_buf(), logs.join("dumps")],
         dump_programs: vec!["hl.exe".into(), "dod-studio.exe".into()],
+        console_log: None,
     }
 }
 

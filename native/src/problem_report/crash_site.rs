@@ -622,6 +622,7 @@ mod tests {
             path: dir.path().join(name),
             name: name.into(),
             kind: ReportFileKind::CrashDump,
+            from_byte: 0,
             size_bytes: 1,
             modified_unix_secs: 0,
             kept_bytes: None,

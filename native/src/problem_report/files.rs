@@ -1,10 +1,13 @@
 //! Which files a problem report can attach (#934): the last two days of
-//! Studio's activity log and the hook DLL's log, and the newest crash dump.
+//! Studio's activity log and the hook DLL's log, what the last game Studio
+//! started wrote to its console log (#2147), and the newest crash dump.
 
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
 use serde::Serialize;
+
+use super::console_log::{self, ConsolePart};
 
 /// How many calendar days of logs a report offers: today's and yesterday's.
 pub const LOG_DAYS: i64 = 2;
@@ -46,6 +49,9 @@ pub enum ReportFileKind {
     ActivityLog,
     /// The hook DLL's `dodstudio_goldsrc_hooks_<date>.log` (the game).
     HookLog,
+    /// The game's `qconsole.log`: only what the last game Studio started
+    /// wrote ([`console_log`]).
+    ConsoleLog,
     /// A minidump of the game or of Studio.
     CrashDump,
 }
@@ -54,7 +60,7 @@ impl ReportFileKind {
     /// The folder the file goes in inside the zip.
     pub fn zip_folder(self) -> &'static str {
         match self {
-            Self::ActivityLog | Self::HookLog => "logs",
+            Self::ActivityLog | Self::HookLog | Self::ConsoleLog => "logs",
             Self::CrashDump => "crash dump",
         }
     }
@@ -67,6 +73,10 @@ pub struct ReportFile {
     /// The file name, as it goes in the zip.
     pub name: String,
     pub kind: ReportFileKind,
+    /// The byte the report's part of the file starts at: 0 but for the
+    /// console log, which can hold other games before it.
+    pub from_byte: u64,
+    /// The file's size, or its part's.
     pub size_bytes: u64,
     /// For a log longer than [`MAX_LOG_BYTES`]: how much of its end goes in.
     pub kept_bytes: Option<u64>,
@@ -84,6 +94,8 @@ pub struct ReportSources {
     /// The programs whose Windows crash dumps count (`hl.exe`, Studio's
     /// exe), lower case. Windows names a dump `<program>.<pid>.dmp`.
     pub dump_programs: Vec<String>,
+    /// What the last game Studio started wrote to its console log.
+    pub console_log: Option<ConsolePart>,
 }
 
 /// The programs whose Windows crash dumps a report offers besides Studio's
@@ -112,6 +124,7 @@ impl ReportSources {
             logs_dir,
             dump_dirs,
             dump_programs,
+            console_log: console_log::last_game_part(),
         }
     }
 }
@@ -168,9 +181,29 @@ fn report_file(path: PathBuf, kind: ReportFileKind) -> Option<ReportFile> {
         path,
         name,
         kind,
+        from_byte: 0,
         size_bytes,
         kept_bytes,
         modified_unix_secs,
+    })
+}
+
+/// The console log, cut to the last game's part, when that game closed on
+/// `oldest` or later or still runs.
+fn console_log_file(sources: &ReportSources, oldest: NaiveDate) -> Option<ReportFile> {
+    let part = sources.console_log.as_ref()?;
+    let whole = report_file(part.path.clone(), ReportFileKind::ConsoleLog)?;
+    let written = chrono::DateTime::from_timestamp(part.written_unix_secs, 0)?;
+    if written.with_timezone(&chrono::Local).date_naive() < oldest {
+        return None;
+    }
+    let size_bytes = part.to - part.from;
+    Some(ReportFile {
+        from_byte: part.from,
+        size_bytes,
+        kept_bytes: (size_bytes > MAX_LOG_BYTES).then_some(MAX_LOG_BYTES),
+        modified_unix_secs: u64::try_from(part.written_unix_secs).ok()?,
+        ..whole
     })
 }
 
@@ -284,10 +317,12 @@ pub(super) fn is_windows_copy(name: &str, at: u64, crashes: &[HookCrash]) -> boo
 }
 
 /// Every file a report on `today` can attach: the last [`LOG_DAYS`] days'
-/// logs and the newest crash dump. Reads folder listings and file sizes
-/// only; a folder that is missing adds nothing.
+/// logs, the last game's console log when it is from those days, and the
+/// newest crash dump. Reads folder listings and file sizes only; a folder that is missing adds nothing.
 pub fn list_report_files(sources: &ReportSources, today: NaiveDate) -> Vec<ReportFile> {
     let mut files = recent_logs(&sources.logs_dir, today);
+    let oldest = today - chrono::Duration::days(LOG_DAYS - 1);
+    files.extend(console_log_file(sources, oldest));
     files.extend(newest_dump(sources));
     files
 }
@@ -340,8 +375,15 @@ pub fn check_report_files(
     let mut seen = std::collections::HashSet::new();
     // A path given twice goes in once: two zip entries with one name fail.
     for path in paths.iter().filter(|p| seen.insert(p.as_path())) {
-        let file =
-            is_offered(sources, path, today).and_then(|kind| report_file(path.clone(), kind));
+        let is_console_log = sources
+            .console_log
+            .as_ref()
+            .is_some_and(|c| c.path == *path);
+        let file = if is_console_log {
+            console_log_file(sources, today - chrono::Duration::days(LOG_DAYS))
+        } else {
+            is_offered(sources, path, today).and_then(|kind| report_file(path.clone(), kind))
+        };
         match file {
             Some(f) => checked.files.push(f),
             None => checked.missing.push(
@@ -381,6 +423,7 @@ mod tests {
             logs_dir: logs.to_path_buf(),
             dump_dirs: vec![dumps.to_path_buf()],
             dump_programs: vec!["hl.exe".into(), "dod-studio.exe".into()],
+            console_log: None,
         }
     }
 
@@ -487,6 +530,7 @@ mod tests {
             logs_dir: logs.path().to_path_buf(),
             dump_dirs: vec![windows.path().to_path_buf(), hook_dumps.clone()],
             dump_programs: vec!["hl.exe".into()],
+            console_log: None,
         };
         let files = list_report_files(&sources, day(2026, 12, 20));
         assert_eq!(names(&files), ["crash_20261220_090507_42.dmp"]);
@@ -516,6 +560,7 @@ mod tests {
             logs_dir: logs.path().to_path_buf(),
             dump_dirs: vec![windows.path().to_path_buf(), hook_dumps.clone()],
             dump_programs: vec!["hl.exe".into()],
+            console_log: None,
         };
         let files = list_report_files(&sources, day(2026, 12, 22));
         assert_eq!(names(&files), ["crash_20261222_110400_42.dmp"]);
@@ -632,5 +677,73 @@ mod tests {
         let dir = Scratch::new("report_files_missing");
         let gone = dir.path().join("gone");
         assert!(list_report_files(&sources(&gone, &gone), day(2026, 11, 30)).is_empty());
+    }
+
+    /// A listing whose console log holds an online game before and after the
+    /// last game's `ours`, which closed at `closed`.
+    fn with_console_log(dir: &Path, ours: &str, closed: i64) -> ReportSources {
+        let (before, after) = ("] password online\nchat\n", "more chat\n");
+        let log = dir.join("qconsole.log");
+        std::fs::write(&log, format!("{before}{ours}{after}")).unwrap();
+        ReportSources {
+            console_log: Some(ConsolePart {
+                path: log,
+                from: before.len() as u64,
+                to: (before.len() + ours.len()) as u64,
+                written_unix_secs: closed,
+            }),
+            ..sources(dir, &dir.join("none"))
+        }
+    }
+
+    fn noon(day: NaiveDate) -> i64 {
+        day.and_hms_opt(12, 0, 0)
+            .unwrap()
+            .and_local_timezone(chrono::Local)
+            .unwrap()
+            .timestamp()
+    }
+
+    #[test]
+    fn the_console_log_is_the_last_games_part_of_it() {
+        let dir = Scratch::new("report_files_console");
+        let today = day(2026, 12, 26);
+        let sources = with_console_log(dir.path(), "our game\n", noon(today));
+        let files = list_report_files(&sources, today);
+        assert_eq!(names(&files), ["qconsole.log"]);
+        assert_eq!(files[0].kind, ReportFileKind::ConsoleLog);
+        assert_eq!(files[0].size_bytes, 9);
+        assert_eq!(files[0].modified_unix_secs, noon(today) as u64);
+
+        let checked = check_report_files(&sources, &[files[0].path.clone()], today);
+        assert_eq!(checked.files, files);
+    }
+
+    #[test]
+    fn a_console_log_from_before_yesterday_is_not_offered() {
+        // The file is new (written just now, by another game); its part isn't.
+        let dir = Scratch::new("report_files_console_old");
+        let today = day(2026, 12, 26);
+        let sources = with_console_log(dir.path(), "our game\n", noon(day(2026, 12, 23)));
+        assert_eq!(list_report_files(&sources, today), []);
+        let log = dir.path().join("qconsole.log");
+        assert_eq!(
+            check_report_files(&sources, &[log], today).missing,
+            ["qconsole.log"]
+        );
+    }
+
+    #[test]
+    fn a_console_log_whose_part_is_not_known_is_never_attached() {
+        let dir = Scratch::new("report_files_console_unknown");
+        let log = dir.path().join("qconsole.log");
+        std::fs::write(&log, "an online game\n").unwrap();
+        let sources = sources(dir.path(), &dir.path().join("none"));
+        let today = day(2026, 12, 26);
+        assert_eq!(list_report_files(&sources, today), []);
+        assert_eq!(
+            check_report_files(&sources, &[log], today).missing,
+            ["qconsole.log"]
+        );
     }
 }
