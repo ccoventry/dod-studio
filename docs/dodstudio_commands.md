@@ -893,13 +893,18 @@ and never rewrite it. Only settings clicked or turned on by Use recommended
 are saved, so a setting never saved follows the hook's default, including a
 default an update changes (#1770 turned three off), while a saved one keeps
 the saved value until Reset to defaults, which puts every setting back to
-its default and deletes the file. Use recommended, beside it, turns on the
-settings marked Recommended (see the list near the start of this file) and
-saves each one the file doesn't already hold as on, as a click would, even
-one Initial Commands or a `.cfg` already turned on for the session, so it is
-on at every later launch and Reset turns it off again; it leaves every other
-setting as it is. The tab scrolls with the mouse wheel or its ▲/▼ buttons
-when the window is too short for every row. The list lives in
+its default and deletes the file. That default is the one the hook
+registers (`goldsrc-hooks/cvar_defaults.tsv`), even for a setting the
+console, Initial Commands or a `.cfg` changed first; the game's own
+`hud_draw` and `r_drawviewmodel`, and `ds_hd_enabled`, go back to the
+value they had before the tab changed them. Use recommended, beside it,
+turns on the settings marked Recommended (see the list near the start of
+this file) and saves each one the file doesn't already hold as on, as a
+click would, even one Initial Commands or a `.cfg` already turned on for
+the session, so it is on at every later launch and Reset turns it off
+again; it leaves every other setting as it is. The tab scrolls with the
+mouse wheel or its ▲/▼ buttons when the window is too short for every row.
+The list lives in
 `goldsrc-hooks/src/settings_tab.rs` and `Settings.res` is generated from it: a
 new setting is one row there, and a test fails while `Commands.txt` has a
 setting the tab neither lists nor leaves out on purpose.

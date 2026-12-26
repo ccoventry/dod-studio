@@ -219,17 +219,39 @@ pub(super) fn save_setting(name: &str, value: &str, default_before: Option<Strin
     };
 }
 
-/// Puts every saved setting back to its value before DoD Studio changed it,
-/// and forgets them.
+/// Puts every saved setting back to its default ([`reset_value`]), and
+/// forgets them.
 pub(super) fn reset_settings() -> String {
     let defaults = std::mem::take(&mut *lock_or_recover(&DEFAULTS));
-    for (name, value) in &defaults {
-        if let Ok(line) = std::ffi::CString::new(format!("{name} {value}\n")) {
+    for line in reset_lines(&defaults) {
+        if let Ok(line) = std::ffi::CString::new(line + "\n") {
             crate::engine::client_cmd(&line);
         }
     }
     let _ = std::fs::remove_file(settings_path());
     format!("{} setting(s) back to their defaults", defaults.len())
+}
+
+/// The value Reset to defaults puts `name` back to: a `ds_` setting's own
+/// default, the one `install` registers it at (`cvar_defaults.tsv`), even
+/// when a console, Studio's Initial Commands or a `.cfg` had set it before
+/// the tab or Use recommended saved it (#1824: three recommended fixes set
+/// to 1 in the console stayed at 1). One with no fixed default
+/// (`ds_hd_enabled`) and the game's own cvars (`hud_draw`,
+/// `r_drawviewmodel`) go back to `before`, their value before DoD Studio
+/// first changed them.
+fn reset_value(name: &str, before: &str) -> String {
+    crate::cvar_defaults::default_of(name)
+        .unwrap_or(before)
+        .to_string()
+}
+
+/// The `name value` commands Reset runs for each remembered `(name, before)`.
+fn reset_lines(defaults: &[(String, String)]) -> Vec<String> {
+    defaults
+        .iter()
+        .map(|(name, before)| format!("{name} {}", reset_value(name, before)))
+        .collect()
 }
 
 /// Turns on each of the Settings tab's recommended fixes that is off, and
@@ -392,6 +414,59 @@ mod tests {
         );
         assert_eq!(use_recommended_text(1), "1 recommended setting turned on");
         assert_eq!(use_recommended_text(7), "7 recommended settings turned on");
+    }
+
+    /// The PC run's finding (#1824): three recommended fixes set to 1 in the
+    /// console, then Use recommended, then Reset to defaults without a
+    /// restart, left those three at 1, the value before the press. Reset puts
+    /// every one of the seven back to 0.
+    #[test]
+    fn reset_turns_off_the_recommended_settings_a_console_turned_on() {
+        use crate::settings_tab::RECOMMENDED;
+        let console_on = &RECOMMENDED[..3];
+        let steps = crate::settings_tab::recommended_to_turn_on(
+            |name| console_on.contains(&name),
+            |_| false,
+        );
+        // What Use recommended remembers for Reset: each one's value before
+        // the press.
+        let remembered: Vec<(String, String)> = RECOMMENDED
+            .iter()
+            .filter(|name| steps.set.contains(name) || steps.save.contains(name))
+            .map(|name| {
+                let before = if console_on.contains(name) { "1" } else { "0" };
+                (name.to_string(), before.to_string())
+            })
+            .collect();
+        assert_eq!(remembered.len(), RECOMMENDED.len());
+        let want: Vec<String> = RECOMMENDED.iter().map(|name| format!("{name} 0")).collect();
+        assert_eq!(reset_lines(&remembered), want);
+    }
+
+    /// Every other setting Reset covers goes back to the default the hook
+    /// registers it at too, whatever a `.cfg` set before the tab saved it; a
+    /// game cvar and `ds_hd_enabled`, with no fixed default of ours, go back
+    /// to the value they had before.
+    #[test]
+    fn reset_puts_each_setting_back_to_its_registered_default() {
+        let remembered = [
+            (crate::fast_load::NAME, "16"),
+            (crate::lightmap_gamma::NAME, "0"),
+            (console_name!("hud_hide_scoreboard"), "1"),
+            (crate::texture_hires::HD_NAME, "1"),
+            ("r_drawviewmodel", "0"),
+        ]
+        .map(|(n, v)| (n.to_string(), v.to_string()));
+        assert_eq!(
+            reset_lines(&remembered),
+            [
+                format!("{} 1", crate::fast_load::NAME),
+                format!("{} 1", crate::lightmap_gamma::NAME),
+                format!("{} 0", console_name!("hud_hide_scoreboard")),
+                format!("{} 1", crate::texture_hires::HD_NAME),
+                "r_drawviewmodel 0".to_string(),
+            ]
+        );
     }
 
     #[test]
