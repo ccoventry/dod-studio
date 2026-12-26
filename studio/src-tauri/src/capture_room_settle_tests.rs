@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_support::{Scratch, TakeSound, hlae_take};
-use native::hlcr::take_length::PartialCause;
+use native::hlcr::take_length::{MeasuredAgainst, PartialCause};
 use std::cell::Cell;
 use std::sync::atomic::Ordering;
 
@@ -140,6 +140,29 @@ fn a_whole_take_is_whole_even_after_its_drive_went() {
     hlae_take(&whole, 30, 3, TakeSound::Finished);
     assert_eq!(judge(&whole, 10, None, false), None);
     assert_eq!(judge(&whole, 10, None, true), None);
+}
+
+/// #2300: a take with no sound is judged against the block's plan, so the
+/// settle verdict agrees with the take check: 3 s of video against a 10 s
+/// plan stopped early; within a 3 s plan, or with no plan, it is whole.
+#[test]
+fn a_take_with_no_sound_is_judged_against_its_plan() {
+    let dir = Scratch::new("settle_judge_plan_2300");
+    let take = dir.join("b0");
+    hlae_take(&take, 30, 0, TakeSound::Finished);
+    std::fs::remove_file(take.join("take0000").join("sound.wav")).unwrap();
+    let plan = |secs| native::hlcr::take_plan::TakePlan {
+        length_secs: secs,
+        kill_offsets_secs: vec![],
+        sped_up: vec![],
+        lead_secs: None,
+        kills: Vec::new(),
+    };
+    let short = judge(&take, 10, Some(&plan(10.0)), false).unwrap();
+    assert_eq!(short.cause, PartialCause::StoppedEarly);
+    assert_eq!(short.against, MeasuredAgainst::Plan);
+    assert_eq!(judge(&take, 10, Some(&plan(3.0)), false), None);
+    assert_eq!(judge(&take, 10, None, false), None);
 }
 
 /// An OBS take's files prove nothing: whole unless its drive was seen gone,

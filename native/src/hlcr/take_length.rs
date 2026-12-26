@@ -652,6 +652,33 @@ mod tests {
         assert_eq!(short_take(block.path(), 10, Some(&plan(1.0))), None);
     }
 
+    /// #2300 with #2014: a no-sound take whose AVI was never finalised
+    /// holds no frames, and says how long its plan was; with no plan, how
+    /// long it should run is unknown.
+    #[test]
+    fn a_take_with_no_frames_and_no_sound_is_held_to_its_plan() {
+        let block = Scratch::new("take_length_no_frames_plan");
+        unfinalised_avi_take(&block.path().join("take0000"));
+        assert_eq!(
+            short_take(block.path(), 60, Some(&plan(10.0))),
+            Some(PartialTake {
+                cause: PartialCause::NoFrames,
+                video_secs: Some(0.0),
+                audio_secs: Some(10.0),
+                against: MeasuredAgainst::Plan,
+            })
+        );
+        assert_eq!(
+            short_take(block.path(), 60, None),
+            Some(PartialTake {
+                cause: PartialCause::NoFrames,
+                video_secs: Some(0.0),
+                audio_secs: None,
+                against: MeasuredAgainst::Sound,
+            })
+        );
+    }
+
     /// A take whose wav can't be read still has sound: it is not held to
     /// the plan in its place, so unread sound never marks it partial.
     #[test]
