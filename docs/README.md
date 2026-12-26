@@ -71,6 +71,7 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 
 ## Project
 - [versioning_and_releases.md](versioning_and_releases.md) — version numbers, channels and how a release is cut.
+- [relay/README.md](../relay/README.md) — the Cloudflare Worker a sent report goes through: what it takes and keeps, its limits, and putting it live. What users are told about reports is the README's [Privacy](../README.md#privacy).
 - [housekeeping.md](housekeeping.md) — the routine pass that keeps PRs, issues, branches, docs, CLAUDE.md, the coding-standards trend, CI, dependencies and the agents' notes current: what each part checks, and the report-first rule.
 - [dev_workflow.md](dev_workflow.md) — how a PR gets into `dev` (CI, reviews, test steps, the merge train), with CI job times, review rounds and time to merge measured, and what the dev-workflow step-back review checked.
 - [pr_rules.md](pr_rules.md) — the full rules for issues, PRs, review findings comments, test steps and merging; moved out of CLAUDE.md, which keeps a summary.
