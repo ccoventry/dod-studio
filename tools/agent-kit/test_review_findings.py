@@ -250,7 +250,7 @@ class FixedInTestClauseTests(unittest.TestCase):
         self.assertEqual(rf.TEST_CLAUSE_ENDS_CELL_SINCE.utcoffset(), timedelta(0))
 
     def test_the_cut_overs_are_utc_midnights(self):
-        # The merge step sets each to the first 00:00 UTC after its PR merges (the MERGE STEP note).
+        # The merge step sets each to the first 00:00 UTC after its PR merges.
         for since in (rf.FIXED_IN_TEST_SINCE, rf.TEST_CLAUSE_ENDS_CELL_SINCE):
             self.assertEqual(since.timetz().replace(tzinfo=None), datetime.min.time())
 
