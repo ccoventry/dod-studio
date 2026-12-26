@@ -24,10 +24,23 @@ describe('persistAppSettings after a failed startup load (#1820 review)', () => 
     saveSettings.mockClear();
   });
 
+  it('answers that a save failed without rejecting, so the close guard can keep Studio open (#2012)', async () => {
+    const sync = createSettingsSync({ getState: () => ({}), currentCaptureMode: () => 'frame_sequence' });
+    saveSettings.mockRejectedValueOnce('Access is denied. (os error 5)');
+    await expect(sync.persistAppSettings()).resolves.toEqual({ failed: true, error: 'Access is denied. (os error 5)' });
+    saveSettings.mockClear();
+  });
+
+  it('answers that a save worked', async () => {
+    const sync = createSettingsSync({ getState: () => ({}), currentCaptureMode: () => 'frame_sequence' });
+    await expect(sync.persistAppSettings()).resolves.toEqual({ failed: false });
+    saveSettings.mockClear();
+  });
+
   it('saves nothing, so the blank form never replaces the file, and logs why', async () => {
     const sync = createSettingsSync({ getState: () => ({}), currentCaptureMode: () => 'frame_sequence' });
     sync.settingsLoadFailed();
-    await sync.persistAppSettings();
+    await expect(sync.persistAppSettings()).resolves.toEqual({ failed: false });
     expect(saveSettings).not.toHaveBeenCalled();
     expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.IPC.SETTINGS_SAVE_SKIPPED);
   });

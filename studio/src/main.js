@@ -518,7 +518,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Window close and page reload with a batch running or unsaved work: close_guard.js.
   startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation,
-    persistAppSettings: async () => { await reviewLibrary.flush(); await persistAppSettings(); } });
+    flushReviewLibrary: reviewLibrary.flush, persistAppSettings });
 
   // Clear Untracked / Selected / All and the tracked-work modal:
   // queue_actions.js.
