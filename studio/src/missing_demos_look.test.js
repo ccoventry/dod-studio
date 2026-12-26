@@ -98,6 +98,23 @@ describe('Look again', () => {
     expect(toasts()).toEqual(['a.dem is back.']);
   });
 
+  it("gives the focus back to the line's Look again, or the queue once the line has gone (#2420)", async () => {
+    const demos = [missing('a.dem')];
+    const { app, look } = setUp(demos, { moved: { 'G:/cloud/a.dem': 'E:/a.dem' } });
+    await look.lookAgain();
+    const button = { id: 'look-again-btn' };
+    const table = { id: 'master-demo-table', tabIndex: 0 };
+    const saved = globalThis.document;
+    globalThis.document = { querySelector: (sel) => ({ '#look-again-btn': button, '#master-demo-table': table })[sel] ?? null };
+    try {
+      expect(app.ask.mock.calls[0][1].returnTo()).toEqual([button, table]);
+      // Focusable from code, as Needs attention's close does.
+      expect(table.tabIndex).toBe(-1);
+    } finally {
+      globalThis.document = saved;
+    }
+  });
+
   it('moves only the demos that were ticked', async () => {
     const demos = ['a', 'b'].map((n) => missing(`${n}.dem`));
     const { app, projectDemos, look } = setUp(demos, {

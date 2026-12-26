@@ -46,3 +46,25 @@ test('the focus goes back to what opened it, by Esc or a button', async ({ page 
   await expect(page.locator('#result')).toHaveText('[0,1]');
   await expect(page.locator('#open-btn')).toBeFocused();
 });
+
+test('a disabled opener gets the focus back once it is enabled again (#2420)', async ({ page }) => {
+  await page.goto('/tests/e2e/moved-demos-dialog.html');
+  await page.waitForFunction(() => window.__harnessReady === true);
+  await page.locator('#look-btn').click();
+  await expect(page.locator('#moved-demos-modal')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#result')).toHaveText('[]');
+  await expect(page.locator('#look-btn')).toBeDisabled();
+  await page.evaluate(() => window.__endLook());
+  await expect(page.locator('#look-btn')).toBeFocused();
+});
+
+test('the focus goes to returnTo when the opener has gone (#2420)', async ({ page }) => {
+  await page.goto('/tests/e2e/moved-demos-dialog.html');
+  await page.waitForFunction(() => window.__harnessReady === true);
+  await page.locator('#look-btn').click();
+  await expect(page.locator('#moved-demos-modal')).toBeVisible();
+  await page.locator('#moved-demos-cancel-btn').click();
+  await page.evaluate(() => window.__removeLook());
+  await expect(page.locator('#fallback-btn')).toBeFocused();
+});

@@ -100,6 +100,21 @@ describe('Find Moved Videos', () => {
     expect(io.log).toHaveBeenLastCalledWith('[clip-relink] still-not-found list closed: forgot 0 of 1 video');
   });
 
+  it("gives the focus back to Find Moved Videos, since the toast's button that opened the list is gone (#2420)", async () => {
+    const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
+    const { io, relink } = setUp({ report });
+    await relink.run();
+    await io.toast.mock.calls[0][3].actions[0].onClick();
+    const findButton = { id: 'find-moved-videos-btn' };
+    const saved = globalThis.document;
+    globalThis.document = { querySelector: (sel) => (sel === '#find-moved-videos-btn' ? findButton : null) };
+    try {
+      expect(io.ask.mock.calls[0][1].returnTo()).toBe(findButton);
+    } finally {
+      globalThis.document = saved;
+    }
+  });
+
   it('forgets the ticked ones: unsaved, said, and the next scan no longer looks for them (#1866)', async () => {
     const report = { clips: [{ path: null, found_by: 'missing' }, { path: null, found_by: 'missing' }], search_complete: true };
     const { index, io, markDirty, relink } = setUp({ report });

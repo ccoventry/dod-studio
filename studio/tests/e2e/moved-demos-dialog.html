@@ -10,6 +10,10 @@
 </head>
 <body>
   <button id="open-btn">Open the list</button>
+  <!-- As Look again: greys itself out while it looks, so the list opens with
+       the focus on nothing, and comes back once the look ends (#2420). -->
+  <button id="look-btn">Look again</button>
+  <button id="fallback-btn">Fallback</button>
   <div id="result"></div>
 
   <script type="module">
@@ -21,6 +25,17 @@
         { title: 'Demos found elsewhere', message: 'These demos were found in another folder.', cancelLabel: 'Not now' },
       );
       document.querySelector('#result').textContent = JSON.stringify(answer);
+    });
+    const look = document.querySelector('#look-btn');
+    look.addEventListener('click', async () => {
+      look.disabled = true;
+      const answer = await askMovedDemos(
+        [{ primary: 'a.dem', secondary: 'now in D:\\demos' }],
+        { title: 'Demos found elsewhere', message: 'Found.', cancelLabel: 'Not now', returnTo: () => [document.querySelector('#look-btn'), document.querySelector('#fallback-btn')] },
+      );
+      document.querySelector('#result').textContent = JSON.stringify(answer);
+      window.__endLook = () => { look.disabled = false; };
+      window.__removeLook = () => { look.remove(); };
     });
     window.__harnessReady = true;
   </script>

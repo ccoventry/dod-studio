@@ -60,10 +60,11 @@ function tickRow(entry, ticked) {
  * ticked unless `tickedAtStart` is false. `useLabel(ticked, total)` names the
  * button that uses the ticked ones. Resolves to the indexes of the ones to
  * use: none when it was cancelled, closed with Esc, or closed by
- * closeMovedDemosDialog.
+ * closeMovedDemosDialog. `returnTo()` is where the focus goes back to when
+ * what opened the list is gone or disabled (dialog_focus.js's takeDialogFocus).
  */
 export function askMovedDemos(entries, {
-  title, message, cancelLabel, useLabel = STRINGS.MISSING_DEMOS.useLabel, tickedAtStart = true,
+  title, message, cancelLabel, useLabel = STRINGS.MISSING_DEMOS.useLabel, tickedAtStart = true, returnTo = null,
 }) {
   closeMovedDemosDialog();
   const S = STRINGS.MISSING_DEMOS;
@@ -113,7 +114,7 @@ export function askMovedDemos(entries, {
   // Tab stays inside until it closes (dialog_focus.js), which also leaves the
   // focus with a dialog drawn over this one. Nothing ticked yet: the use
   // button is greyed out and can't take focus.
-  takeDialogFocus(modal, use.disabled ? cancel : use);
+  takeDialogFocus(modal, use.disabled ? cancel : use, { returnTo });
 
   return new Promise((resolve) => {
     const close = (answer) => {

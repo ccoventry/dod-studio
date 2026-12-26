@@ -3,7 +3,7 @@
 // open and gives the focus back as it closes.
 
 import { readFileSync } from 'node:fs';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('./ipc_bridge.js', () => ({
@@ -280,6 +280,103 @@ describe('Tab in a dialog with tick boxes (the moved-demos list, part of #2273)'
     expect(tab(true)).toBe(true);
     expect(document.activeElement).toBe(use);
     returnDialogFocus(list);
+  });
+});
+
+// Look again greys itself out while it looks, and the toast button that opens
+// Find Moved Videos' list is gone once it is pressed: the focus still comes
+// back to something (#2420).
+describe('the keyboard focus when what opened a dialog is disabled or gone', () => {
+  const box = fakeElement({ focusable: false });
+  const use = fakeElement();
+  const list = fakeElement({ box, controls: [use] });
+  list.zIndex = '999';
+  const fallback = fakeElement();
+  const close = () => {
+    list.style.display = 'none';
+    returnDialogFocus(list);
+    list.style.display = '';
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    pageButton.disabled = false;
+    fallback.style.display = '';
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    pageButton.disabled = false;
+  });
+
+  it('waits for a disabled opener to be enabled again, then gives it the focus', () => {
+    pageButton.disabled = true;
+    takeDialogFocus(list, use);
+    close();
+    expect(document.activeElement).toBe(use);
+    document.activeElement = document.body;
+    vi.advanceTimersByTime(1000);
+    expect(document.activeElement).toBe(document.body);
+    pageButton.disabled = false;
+    vi.advanceTimersByTime(100);
+    expect(document.activeElement).toBe(pageButton);
+  });
+
+  it('goes to returnTo when the opener had already lost the focus to the page', () => {
+    document.activeElement = document.body;
+    takeDialogFocus(list, use, { returnTo: () => [null, fallback] });
+    close();
+    expect(document.activeElement).toBe(fallback);
+  });
+
+  it("goes to returnTo's first one on screen when the opener has gone", () => {
+    const hidden = fakeElement();
+    hidden.style.display = 'none';
+    takeDialogFocus(list, use, { returnTo: () => [hidden, fallback] });
+    pageButton.isConnected = false;
+    close();
+    expect(document.activeElement).toBe(fallback);
+  });
+
+  it('moves to returnTo when the disabled opener goes while it waits', () => {
+    pageButton.disabled = true;
+    takeDialogFocus(list, use, { returnTo: () => fallback });
+    close();
+    document.activeElement = document.body;
+    pageButton.isConnected = false;
+    vi.advanceTimersByTime(100);
+    expect(document.activeElement).toBe(fallback);
+  });
+
+  it('stops waiting once something else has the focus, or a dialog opens', () => {
+    pageButton.disabled = true;
+    takeDialogFocus(list, use);
+    close();
+    const other = fakeElement();
+    other.focus();
+    pageButton.disabled = false;
+    vi.advanceTimersByTime(500);
+    expect(document.activeElement).toBe(other);
+
+    pageButton.focus();
+    pageButton.disabled = true;
+    takeDialogFocus(list, use);
+    close();
+    document.activeElement = document.body;
+    themedConfirm('Delete 3 takes?');
+    pageButton.disabled = false;
+    vi.advanceTimersByTime(500);
+    expect(document.activeElement).toBe(confirmBox);
+  });
+
+  it('gives up after a minute', () => {
+    pageButton.disabled = true;
+    takeDialogFocus(list, use);
+    close();
+    document.activeElement = document.body;
+    vi.advanceTimersByTime(61000);
+    pageButton.disabled = false;
+    vi.advanceTimersByTime(1000);
+    expect(document.activeElement).toBe(document.body);
   });
 });
 

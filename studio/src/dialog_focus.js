@@ -25,6 +25,18 @@ function topDialog() {
 
 const isShown = (el) => !!el?.isConnected && el.getClientRects().length > 0;
 
+/** How often, and for how long at most, the focus waits for a disabled
+ *  control to come back before it goes there (#2420). */
+const WAIT_STEP_MS = 100;
+const WAIT_MAX_MS = 60000;
+
+/** Whether nothing a key could reach has the focus: the page itself, or a
+ *  control that has gone or is hidden. */
+function focusIsNowhere() {
+  const active = document.activeElement;
+  return !active || active === document.body || !isShown(active);
+}
+
 function focusBox(modal) {
   const box = boxOf(modal);
   // Focusable from code only; the box is no stop of its own for Tab.
@@ -38,12 +50,15 @@ function focusBox(modal) {
  *  nothing, so a key meant for the page can't answer the question, and Tab
  *  goes to the dialog's first control. The field left behind gets its `change`
  *  event before this returns. A `modal` that is already open (one question
- *  replacing another) keeps what it first took the focus from. */
-export function takeDialogFocus(modal, control = null) {
+ *  replacing another) keeps what it first took the focus from.
+ *  `returnTo()`: where the focus goes back to when what had it is gone or had
+ *  already lost it (a button that disabled itself while its work ran, a
+ *  toast's button), an element or a list whose first one on screen is taken. */
+export function takeDialogFocus(modal, control = null, { returnTo = null } = {}) {
   if (!boxOf(modal)) return;
   if (!openDialogs.some((dialog) => dialog.modal === modal)) {
     if (!openDialogs.length) globalThis.window?.addEventListener('keydown', trapTab, true);
-    openDialogs.push({ modal, opener: document.activeElement });
+    openDialogs.push({ modal, opener: document.activeElement, returnTo });
   }
   // Opened beneath another dialog: the keyboard stays with the one on top.
   if (topDialog().modal !== modal) return;
@@ -52,21 +67,49 @@ export function takeDialogFocus(modal, control = null) {
 }
 
 /** Gives the focus back as `modal` closes: to what had it before, when that is
- *  still on the page and visible, or to the dialog beneath. Does nothing when
- *  the focus has already gone elsewhere, or for a dialog that never took it. */
+ *  still on the page and visible, else to its `returnTo()`, or to the dialog
+ *  beneath. Does nothing when the focus has already gone elsewhere, or for a
+ *  dialog that never took it. A control that is disabled now gets the focus
+ *  once it is enabled again (Look again, Find Moved Videos: #2420). */
 export function returnDialogFocus(modal) {
   const at = openDialogs.findIndex((dialog) => dialog.modal === modal);
   if (at === -1) return;
-  const [{ opener }] = openDialogs.splice(at, 1);
+  const [{ opener, returnTo }] = openDialogs.splice(at, 1);
   if (!openDialogs.length) globalThis.window?.removeEventListener('keydown', trapTab, true);
   // A dialog opened over this one returns the focus to where this one would.
-  for (const dialog of openDialogs) if (modal.contains(dialog.opener)) dialog.opener = opener;
+  for (const dialog of openDialogs) {
+    if (!modal.contains(dialog.opener)) continue;
+    dialog.opener = opener;
+    dialog.returnTo = returnTo;
+  }
   ignoreHeldPress();
   const active = document.activeElement;
   if (active && active !== document.body && !modal.contains(active)) return;
   const beneath = topDialog();
   if (beneath && !beneath.modal.contains(opener)) focusBox(beneath.modal);
-  else if (isShown(opener)) opener.focus({ preventScroll: true });
+  else giveFocusBack(opener, returnTo);
+}
+
+/** Focuses `opener`, or the first of `returnTo()` on screen when the opener
+ *  is gone or was the page itself. One that is disabled is waited for, while
+ *  nothing else takes the focus and no dialog opens. */
+function giveFocusBack(opener, returnTo) {
+  const target = () => (opener !== document.body && isShown(opener) ? opener : [returnTo?.()].flat().find(isShown));
+  let waited = 0;
+  const attempt = () => {
+    const el = target();
+    if (!el) return;
+    if (!el.disabled) {
+      el.focus({ preventScroll: true });
+      return;
+    }
+    if (waited >= WAIT_MAX_MS) return;
+    waited += WAIT_STEP_MS;
+    setTimeout(() => {
+      if (!openDialogs.length && focusIsNowhere()) attempt();
+    }, WAIT_STEP_MS);
+  };
+  attempt();
 }
 
 /** Tab and Shift+Tab (`e`, the keydown) go round `items`, a dialog's controls

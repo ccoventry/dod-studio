@@ -26,6 +26,16 @@ import { STRINGS } from './strings.js';
 /** How often an offer looks whether the dialog on screen has closed. */
 const DIALOG_POLL_MS = 200;
 
+/** Where the focus goes when the list closes: the line's Look again, which is
+ *  disabled while the look runs and had already lost the focus as the list
+ *  opened (a row's own is redrawn by then), or the queue once nothing is
+ *  missing and the line has gone (#2420). */
+function lookAgainOrQueue() {
+  const table = document.querySelector('#master-demo-table');
+  if (table) table.tabIndex = -1;
+  return [document.querySelector('#look-again-btn'), table];
+}
+
 const nameOf = (demo) => demo.name || fileNameOf(demo.path);
 const toastToRead = (text, type) => showToast(text, type, toastReadMs(text));
 
@@ -136,7 +146,7 @@ export function createMissingDemosLook({
       await wait(DIALOG_POLL_MS);
     }
     logFrontendEvent(S.foundLog(open.length, open.map(nameOf)));
-    const chosen = await ask(open.map((d) => movedDemoEntry(d.path, d.foundAt)), texts(open.length));
+    const chosen = await ask(open.map((d) => movedDemoEntry(d.path, d.foundAt)), { ...texts(open.length), returnTo: lookAgainOrQueue });
     logFrontendEvent(S.answerLog(chosen.length, open.length));
     if (chosen.length === 0) return nothing;
     const done = await projectDemos.relocateFound(chosen.map((i) => open[i]));
