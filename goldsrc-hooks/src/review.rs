@@ -142,8 +142,8 @@ pub(crate) struct Highlight {
     /// Each kill's victim and weapon, one per kill, or none from an older
     /// Studio (#1140).
     pub details: Vec<KillDetail>,
-    /// Each kill's time in the recording, which Highlight Details' Dur.
-    /// column measures with, one per kill, or none from an older Studio
+    /// Each kill's time in the recording, which Highlight Details
+    /// measures a card's length with, one per kill, or none from an older Studio
     /// (#1601).
     pub kill_seconds: Vec<f64>,
 }

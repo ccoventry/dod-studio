@@ -100,7 +100,7 @@ let currentGetState = null;
 // for hlae.exe) happens to also call it.
 let currentOnSettingsChange = null;
 // Fired after a verified capture advances highlight statuses, so the panes
-// that render status (Master Queue counts, Highlight Details rows) re-render.
+// that render status (Master Queue counts, Highlight Details cards) re-render.
 // Neither watches the streak objects, so without this the tables stay stale
 // until the next unrelated interaction.
 let currentOnStatusChange = null;
