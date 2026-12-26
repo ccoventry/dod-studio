@@ -22,12 +22,17 @@
 //!
 //! demo.write_to_file("./src/tests/demo2test.dem").unwrap();
 //! ```
-#![allow(mismatched_lifetime_syntaxes)]
+#![expect(
+    mismatched_lifetime_syntaxes,
+    reason = "vendored fork of the `dem` crate: its signatures keep upstream's elided lifetimes, so its diff from upstream stays small"
+)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
     reason = "vendored fork of the `dem` crate (LGPL): its diff from upstream stays small (#1179)"
 )]
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
 
 use nom::{
     Parser,

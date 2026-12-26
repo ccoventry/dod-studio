@@ -873,9 +873,10 @@ pub fn parse_weapon_animation(i: &[u8]) -> Result<WeaponAnimation> {
 pub fn parse_sound(i: &[u8]) -> Result<Sound> {
     let (i, (channel, sample_length)) = (le_i32, le_u32).parse(i)?;
 
-    // cannot return res directly because it is a closure and `channel` is outside of it
-
-    #[allow(clippy::let_and_return)]
+    #[allow(
+        clippy::let_and_return,
+        reason = "upstream's form: the parser's closure captures `channel`, so its result is named before it is returned"
+    )]
     let res = map(
         (take(sample_length), le_f32, le_f32, le_i32, le_i32),
         |(sample, attenuation, volume, flags, pitch): (&[u8], _, _, _, _)| Sound {
