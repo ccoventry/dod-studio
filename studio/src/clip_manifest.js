@@ -1,7 +1,7 @@
 // clip_manifest.js
 // The clip manifest (#429): a JSON file saved beside the VEGAS EDL (#110)
 // with the same clips plus whose highlight each one is and that player's
-// nameplate picture. `vegas/DoD Studio Nameplates.cs` reads it to put each
+// nameplate picture. `vegas/[DoD Studio] Nameplates.cs` reads it to put each
 // nameplate on its own track above its clip. They live in a file of their
 // own because VEGAS's EDL format has no column for them. Pure, so it can be tested on its own.
 //

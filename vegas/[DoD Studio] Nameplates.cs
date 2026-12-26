@@ -1,5 +1,5 @@
 /**
- * DoD Studio Nameplates (#429), a VEGAS Pro 21 script.
+ * [DoD Studio] Nameplates (#429), a VEGAS Pro 21 script.
  *
  * Puts each player's nameplate picture on its own video track above their
  * highlight clips, lined up with each clip's start and length, so the
@@ -75,7 +75,7 @@ public class EntryPoint
     const string MANIFEST_SUFFIX = ".dodstudio.json";
     const string MANIFEST_FORMAT = "dodstudio-clip-manifest";
     const string UNDO_NAME = "DoD Studio nameplates";
-    const string TITLE = "DoD Studio Nameplates";
+    const string TITLE = "[DoD Studio] Nameplates";
 
     // ---------------------------------------------------------------------
 

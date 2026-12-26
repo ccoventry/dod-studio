@@ -11,16 +11,20 @@ $csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $out = Join-Path ([IO.Path]::GetTempPath()) "dodstudio-vegas-tests"
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item (Join-Path $Vegas "ScriptPortal.Vegas.dll") $out -Force
+# The scripts' names start "[DoD Studio] ": Join-Path (no -Resolve) and csc take them as
+# written; only a -Path that PowerShell resolves would read the brackets as a wildcard.
 $suites = @(
-    @{ Script = "DoD Studio Nameplates.cs"; Test = "NameplateMergeTest" },
-    @{ Script = "DoD Studio Relink Clips.cs"; Test = "RelinkMatchTest" }
+    # The movie check script's checks and what it remembers (#2067).
+    @{ Script = "[DoD Studio] Check My Movie.cs"; Test = "CheckMyMovieTest" },
+    @{ Script = "[DoD Studio] Nameplates.cs"; Test = "NameplateMergeTest" },
+    @{ Script = "[DoD Studio] Relink Clips.cs"; Test = "RelinkMatchTest" }
 )
 # VEGAS compiles scripts without System.Core (a HashSet failed to load): /noconfig drops csc's default
 # references so the same mistake fails here.
 $failed = 0
 foreach ($suite in $suites) {
     $exe = Join-Path $out "$($suite.Test).exe"
-    & $csc /nologo /noconfig /out:$exe /reference:System.dll "/reference:$(Join-Path $Vegas 'ScriptPortal.Vegas.dll')" /reference:System.Windows.Forms.dll `
+    & $csc /nologo /noconfig /out:$exe /reference:System.dll "/reference:$(Join-Path $Vegas 'ScriptPortal.Vegas.dll')" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
         (Join-Path $here "..\$($suite.Script)") (Join-Path $here "$($suite.Test).cs")
     if ($LASTEXITCODE -ne 0) { throw "csc failed for $($suite.Test) (exit $LASTEXITCODE)" }
     Write-Output "== $($suite.Test)"

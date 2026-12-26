@@ -10,8 +10,10 @@
 # (#2168), every console program Studio starts setting CREATE_NO_WINDOW
 # (#2229), and app scripts saying "take(s)" instead of picking the word by
 # the count (#2302), goldsrc-hooks' own console notices going through
-# console_notice, which tags them [DoD Studio] (#2297), and the hook's and
-# native's copies of the log's password mask holding the same code (#1955).
+# console_notice, which tags them [DoD Studio] (#2297), the hook's and
+# native's copies of the log's password mask holding the same code (#1955),
+# and the VEGAS script catalogue agreeing with vegas/, the bundle and the
+# strings (#2067).
 # No dependencies, so CI's `Source checks` job fails a slipped one in about a
 # minute instead of after `native`'s compile.
 [package]

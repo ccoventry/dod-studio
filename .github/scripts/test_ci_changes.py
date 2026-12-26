@@ -77,7 +77,7 @@ class AreaTests(unittest.TestCase):
         self.assertEqual(on(["lock-recover/src/lib.rs"]), {"rust", "hooks", "web_python"})
 
     def test_bundled_scripts_count_as_rust(self):
-        self.assertEqual(on(["vegas/DoD Studio Nameplates.cs"]), {"rust"})
+        self.assertEqual(on(["vegas/[DoD Studio] Nameplates.cs"]), {"rust"})
         self.assertEqual(on(["blender/agr_render.py"]), {"rust", "web_python"})
 
     def test_python_tools_run_only_the_python_job(self):

@@ -1,5 +1,5 @@
 /**
- * DoD Studio Relink Clips (#1514), a VEGAS Pro 21 script.
+ * [DoD Studio] Relink Clips (#1514), a VEGAS Pro 21 script.
  *
  * Points the clips of a VEGAS project you are already editing at their new
  * files after they were renamed or moved, and keeps the edit:
@@ -44,7 +44,7 @@ public class EntryPoint
     // Which build of this script ran, shown in the end box: VEGAS runs the
     // copy Add Scripts to VEGAS put in Documents\Vegas Script Menu, which a
     // Studio update doesn't replace by itself (#1928).
-    const string SCRIPT_REVISION = "2026-12-08c (#1526)";
+    const string SCRIPT_REVISION = "2026-12-24 (#2067)";
 
     // Two lengths further apart than this, in seconds (about 3 frames at 60
     // fps), are named in the end box: a new file that starts or ends
@@ -75,7 +75,7 @@ public class EntryPoint
     const string BACKUP_SUFFIX = ".before-relink";
     const string REPORT_SUFFIX = ".relink-report.txt";
     const string UNDO_NAME = "DoD Studio relink clips";
-    const string TITLE = "DoD Studio Relink Clips";
+    const string TITLE = "[DoD Studio] Relink Clips";
 
     /// One line of the relink list.
     internal class Move

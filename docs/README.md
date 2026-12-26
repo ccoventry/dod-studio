@@ -21,7 +21,9 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 - [obs_alternate_capture.md](obs_alternate_capture.md) — OBS as a capture method: the settings Studio gives OBS, OBS measured against HLAE, how it is driven, failure modes, open questions.
 - [vegas_nameplates.md](vegas_nameplates.md) — each player's nameplate picture on its own track above their clips in VEGAS Pro: setting it on the Players tab, the clip list the EDL export saves, and the VEGAS script (#429).
 - [capture_to_vegas_path.md](capture_to_vegas_path.md) — the whole path from a captured highlight to a clip on the VEGAS timeline: each step, who does it, what it costs, and what the step-back review of that area checked.
+- [vegas_scripts.md](vegas_scripts.md) — the VEGAS scripts DoD Studio ships, what each does, and Add Scripts to VEGAS…, which installs the ones you pick and flags copies older than this version's (#2067, #1928).
 - [vegas_relink.md](vegas_relink.md) — relinking a VEGAS project you are already editing after its clips were renamed or moved, keeping the edit: the relink list Studio saves, the VEGAS script, and its format (#1514).
+- [vegas_check_my_movie.md](vegas_check_my_movie.md) — checking a VEGAS project before rendering it: the seven checks and what each goes by, the footage tracks, and what the script saves (#2067).
 
 ## Demo analysis
 - [highlight_finding.md](highlight_finding.md) — how a demo becomes a list of highlights (lives, D18, the scan), parse speed and failures across the library, how the owner picks, and what the step-back review of this area checked.
