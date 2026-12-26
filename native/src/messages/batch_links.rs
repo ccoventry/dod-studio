@@ -104,6 +104,16 @@ pub fn signal_folder_in_the_way(path: impl Display) -> String {
     )
 }
 
+/// A signal folder Studio watches to tell that a batch is done could not be
+/// read or deleted before the batch (access denied, a file in it still
+/// open), so the batch stops before the game starts: Studio would read it
+/// as the batch already done (#2273).
+pub fn signal_folder_not_cleared(path: impl Display, e: impl Display) -> String {
+    format!(
+        "Could not start the batch: could not clear {path}, the folder Studio watches to tell that a batch is done: {e}. Close whatever has a file in it open and start the batch again"
+    )
+}
+
 /// A signal folder's name holds more than the game writes there when Studio
 /// clears it, so it is left as it is (#2273).
 pub fn signal_folder_left(path: impl Display) -> String {

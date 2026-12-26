@@ -101,9 +101,9 @@ pub use map_text::{MapText, TextSelection, TextStats, hide_map_text, map_text};
 pub use engine::{PatchStage, StreamPatcher};
 
 pub use builder::{
-    TakeLinksGuard, WorkspaceGuard, batch_capture_links, build_batch_queue, build_watch_queue,
-    estimate_batch_capture_blocks, playdemo_safe_stem, remove_signal_folder, spawn_patch_batch,
-    unlink_batch_link,
+    SignalFolder, TakeLinksGuard, WorkspaceGuard, batch_capture_links, build_batch_queue,
+    build_watch_queue, clear_signal_folder, estimate_batch_capture_blocks, playdemo_safe_stem,
+    remove_signal_folder, spawn_patch_batch, unlink_batch_link,
 };
 
 pub use scanner::{

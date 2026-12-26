@@ -29,7 +29,7 @@ impl Drop for WorkspaceGuard {
         {
             unlink_batch_link(link);
         }
-        remove_signal_folder(&self.exit_trigger);
+        clear_signal_folder(&self.exit_trigger);
         if let Some(game_root) = self.exit_trigger.parent() {
             remove_take_links(game_root);
             crate::shared::paths::clear_capture_scratch(game_root, self.scratch);
@@ -65,42 +65,62 @@ pub fn unlink_batch_link(path: &std::path::Path) {
     }
 }
 
+/// What [`remove_signal_folder`] left at a signal folder's name.
+#[derive(Debug)]
+pub enum SignalFolder {
+    /// Nothing is there now: there was nothing, or it was Studio's and went.
+    Free,
+    /// Something that isn't Studio's has the name (a folder holding more
+    /// than the game writes there, a file or a link), so it is left as it is
+    /// and logged.
+    NotStudios,
+    /// It could not be read or deleted (access denied, a file in it still
+    /// open), so it is still there; nothing is logged, the caller says what
+    /// it means.
+    Failed(std::io::Error),
+}
+
 /// Clears one of a batch's signal folders (`DOD_STUDIO_EXIT_TRIGGER` beside
 /// `hl.exe`, `DOD_BATCH_DONE`), which the game makes through HLAE's
-/// `mirv_movie_filename` and Studio watches for. Whether the name is free
-/// afterwards: nothing there is fine. Only a folder that holds nothing but
-/// HLAE's own take folders ([`holds_only_hlae_takes`]) is deleted; anything
-/// else of that name (a folder with other things in it, a file, a link) is
-/// left and logged, since it may be someone's own (#2273).
-pub fn remove_signal_folder(path: &std::path::Path) -> bool {
+/// `mirv_movie_filename` and Studio watches for. Only a folder that holds
+/// nothing but HLAE's own take folders ([`holds_only_hlae_takes`]) is
+/// deleted; anything else of that name is left, since it may be someone's
+/// own (#2273). A folder that can't be read or deleted is
+/// [`SignalFolder::Failed`], never taken for someone's.
+pub fn remove_signal_folder(path: &std::path::Path) -> SignalFolder {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
-        Err(e) => {
-            crate::log_markdown(&crate::messages::cleanup_failed("read", path.display(), e));
-            return false;
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SignalFolder::Free,
+        Err(e) => return SignalFolder::Failed(e),
     };
     let studios = meta.is_dir()
         && !meta.file_type().is_symlink()
-        && holds_only_hlae_takes(path).unwrap_or(false);
+        && match holds_only_hlae_takes(path) {
+            Ok(only_takes) => only_takes,
+            Err(e) => return SignalFolder::Failed(e),
+        };
     if !studios {
         crate::log_markdown(&crate::messages::batch_links::signal_folder_left(
             path.display(),
         ));
-        return false;
+        return SignalFolder::NotStudios;
     }
     match std::fs::remove_dir_all(path) {
-        Ok(()) => true,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
-        Err(e) => {
-            crate::log_markdown(&crate::messages::cleanup_failed(
-                "remove",
-                path.display(),
-                e,
-            ));
-            false
-        }
+        Ok(()) => SignalFolder::Free,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SignalFolder::Free,
+        Err(e) => SignalFolder::Failed(e),
+    }
+}
+
+/// [`remove_signal_folder`] at a batch's end, where nothing waits on the
+/// name: a failure is logged.
+pub fn clear_signal_folder(path: &std::path::Path) {
+    if let SignalFolder::Failed(e) = remove_signal_folder(path) {
+        crate::log_markdown(&crate::messages::cleanup_failed(
+            "remove",
+            path.display(),
+            e,
+        ));
     }
 }
 

@@ -19,7 +19,7 @@ fn a_signal_folder_holding_only_hlae_takes_is_removed() {
     std::fs::create_dir_all(trigger.join("take0000").join("all")).unwrap();
     std::fs::write(trigger.join("take0000").join("sound.wav"), b"x").unwrap();
     std::fs::create_dir_all(trigger.join("TAKE0001")).unwrap();
-    assert!(remove_signal_folder(&trigger));
+    assert!(matches!(remove_signal_folder(&trigger), SignalFolder::Free));
     assert!(!exists(&trigger));
 }
 
@@ -29,9 +29,9 @@ fn an_empty_or_missing_signal_folder_leaves_the_name_free() {
     let root = Scratch::new("signal_folder_empty");
     let done = root.join("DOD_BATCH_DONE");
     std::fs::create_dir(&done).unwrap();
-    assert!(remove_signal_folder(&done));
+    assert!(matches!(remove_signal_folder(&done), SignalFolder::Free));
     assert!(!exists(&done));
-    assert!(remove_signal_folder(&done));
+    assert!(matches!(remove_signal_folder(&done), SignalFolder::Free));
 }
 
 /// #2273: `remove_dir_all` deleted a real folder of a signal folder's name
@@ -48,7 +48,11 @@ fn a_signal_folder_holding_anything_else_is_left_with_its_contents() {
     let a_file = root.join("DOD_BATCH_DONE");
     std::fs::write(&a_file, b"mine").unwrap();
     for path in [&with_file, &with_folder, &a_file] {
-        assert!(!remove_signal_folder(path), "{}", path.display());
+        assert!(
+            matches!(remove_signal_folder(path), SignalFolder::NotStudios),
+            "{}",
+            path.display()
+        );
     }
     assert!(with_file.join("notes.txt").is_file());
     assert!(with_file.join("take0000").is_dir());
@@ -66,10 +70,37 @@ fn a_link_with_a_signal_folders_name_is_left() {
     std::fs::create_dir_all(target.join("take0000")).unwrap();
     let link = root.join("DOD_STUDIO_EXIT_TRIGGER");
     crate::sys::junction::create(&link, &target).unwrap();
-    assert!(!remove_signal_folder(&link));
+    assert!(matches!(
+        remove_signal_folder(&link),
+        SignalFolder::NotStudios
+    ));
     assert!(crate::sys::junction::is_junction(&link));
     assert!(target.join("take0000").is_dir());
     crate::sys::junction::remove(&link).unwrap();
+}
+
+/// #2273: a signal folder that couldn't be deleted (a file in it still open)
+/// read as someone's folder. It is a failure with its error, and it stays.
+#[cfg(windows)]
+#[test]
+fn a_signal_folder_that_cant_be_deleted_is_a_failure_not_someones() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let root = Scratch::new("signal_folder_held_open");
+    let trigger = root.join("DOD_STUDIO_EXIT_TRIGGER");
+    let take = trigger.join("take0000");
+    std::fs::create_dir_all(&take).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .share_mode(0)
+        .open(take.join("sound.wav"))
+        .unwrap();
+    let got = remove_signal_folder(&trigger);
+    drop(held);
+    assert!(matches!(got, SignalFolder::Failed(_)), "{got:?}");
+    assert!(take.join("sound.wav").is_file(), "the folder stays");
 }
 
 /// HLAE numbers its take folders `take0000` on; nothing else counts.

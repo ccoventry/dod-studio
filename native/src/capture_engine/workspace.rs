@@ -5,7 +5,7 @@
 use super::leftovers::Leftovers;
 use super::{CaptureJob, EngineEvent, abort};
 use crate::log_markdown;
-use crate::patch::{remove_signal_folder, unlink_batch_link};
+use crate::patch::{SignalFolder, clear_signal_folder, remove_signal_folder, unlink_batch_link};
 use crate::shared::paths::ScratchClear;
 use crate::sys::folder_link::{FolderLinkError, link_junction};
 use std::path::{Path, PathBuf};
@@ -15,6 +15,10 @@ use std::sync::mpsc::Sender;
 pub(super) struct CaptureCleanupGuard {
     exit_trigger: PathBuf,
     session_junction: PathBuf,
+    /// Whether this batch linked `session_junction`, so the guard unlinks
+    /// it: a name the batch refused to link (#2273) is reported once, by the
+    /// stop, not again by the clean-up.
+    pub(super) session_linked: bool,
     scratch: ScratchClear,
     /// OBS's connection, when this batch is driving one.
     ///
@@ -46,6 +50,7 @@ impl CaptureCleanupGuard {
         Self {
             exit_trigger,
             session_junction,
+            session_linked: false,
             scratch,
             obs: None,
             source_copies: Vec::new(),
@@ -76,8 +81,10 @@ impl Drop for CaptureCleanupGuard {
 
         // Only Studio's own signal folder and link go: a real folder of
         // either name may be someone's (#2273).
-        remove_signal_folder(&self.exit_trigger);
-        unlink_batch_link(&self.session_junction);
+        clear_signal_folder(&self.exit_trigger);
+        if self.session_linked {
+            unlink_batch_link(&self.session_junction);
+        }
 
         if let Some(game_root) = self.exit_trigger.parent() {
             crate::shared::paths::clear_capture_scratch(game_root, self.scratch);
@@ -118,16 +125,14 @@ impl Workspace {
     ) -> Option<Self> {
         // Nothing watches this one (the batch watches the export folder's,
         // `launch::start_game`), so one that isn't Studio's is only logged.
-        remove_signal_folder(&hl_exe_parent.join("DOD_BATCH_DONE"));
+        clear_signal_folder(&hl_exe_parent.join("DOD_BATCH_DONE"));
 
         // A previous batch's signal folder would read as this one done at
-        // once; one that isn't Studio's is left, so the batch can't start.
+        // once; one that isn't Studio's, or can't be cleared, is left, so the
+        // batch can't start.
         let exit_trigger = hl_exe_parent.join("DOD_STUDIO_EXIT_TRIGGER");
-        if !remove_signal_folder(&exit_trigger) {
-            abort(
-                tx,
-                &crate::messages::batch_links::signal_folder_in_the_way(exit_trigger.display()),
-            );
+        if let Some(msg) = signal_folder_stop(&exit_trigger) {
+            abort(tx, &msg);
             return None;
         }
         let session_junction = hl_exe_parent.join("dodstudio_session");
@@ -163,6 +168,7 @@ impl Workspace {
             abort(tx, &msg);
             return None;
         }
+        cleanup.session_linked = true;
 
         // `build_batch_queue` makes or keeps a capture link beside hl.exe for
         // every drive it routes blocks to. It has no way to clean them up —
@@ -203,6 +209,22 @@ impl Workspace {
 fn link_session(session_junction: &Path, session_dir: &Path) -> Result<(), String> {
     clear_link_name(session_junction)?;
     link_junction(session_junction, session_dir).map_err(|e| e.line(session_junction, session_dir))
+}
+
+/// Clears a signal folder the batch is about to watch
+/// ([`remove_signal_folder`]): the line the batch stops with when its name
+/// is not free, `None` when it is.
+pub(super) fn signal_folder_stop(path: &Path) -> Option<String> {
+    match remove_signal_folder(path) {
+        SignalFolder::Free => None,
+        SignalFolder::NotStudios => Some(crate::messages::batch_links::signal_folder_in_the_way(
+            path.display(),
+        )),
+        SignalFolder::Failed(e) => Some(crate::messages::batch_links::signal_folder_not_cleared(
+            path.display(),
+            e,
+        )),
+    }
 }
 
 /// Frees one of the fixed link names a batch needs beside hl.exe
@@ -450,8 +472,8 @@ impl BatchFiles<'_> {
     pub(super) fn remove(&self) {
         std::fs::remove_file(self.cfg_path).ok();
         // Only Studio's own signal folders and links go (#2273).
-        remove_signal_folder(self.dummy_path);
-        remove_signal_folder(self.exit_trigger);
+        clear_signal_folder(self.dummy_path);
+        clear_signal_folder(self.exit_trigger);
         unlink_batch_link(self.session_junction);
         for junction in self.pool_junctions {
             unlink_batch_link(junction);
