@@ -308,6 +308,16 @@ describe('demosInRowOrder (#1741)', () => {
       expect(demosInRowOrder(arranged).map((x) => x.name)).toEqual(['p1.dem', 'p3.dem', 'p2.dem', 'p4.dem']);
     }
   });
+
+  it('puts a part the filters hide at its group only when asked for', () => {
+    const filtered = rows.filter((r) => r.demo !== demos[0]);
+    for (const open of [true, false]) {
+      const arranged = arrangeQueueRows(filtered, (x) => groupView(d, x, demos), () => open);
+      const names = (options) => demosInRowOrder(arranged, options).map((x) => x.name);
+      expect(names()).toEqual(['p2.dem', 'p3.dem', 'p4.dem']);
+      expect(names({ hiddenParts: true })).toEqual(['p2.dem', 'p1.dem', 'p3.dem', 'p4.dem']);
+    }
+  });
 });
 
 describe('previewPartOf (#1646 part 2)', () => {

@@ -255,19 +255,19 @@ function queueRows(demos) {
   return arrangeQueueRows(rows, currentGroups.viewOf, currentGroups.isExpanded);
 }
 
-const pathsInRowOrder = (demos) => demosInRowOrder(queueRows(demos)).map((d) => d.path);
+const pathsInRowOrder = (demos, options) => demosInRowOrder(queueRows(demos), options).map((d) => d.path);
 
 /** The paths of the visible demos (getVisibleDemos), from the top row down. */
 export function getShownPaths() {
   return pathsInRowOrder(getVisibleDemos());
 }
 
-/** `paths` in the queue's order: the visible demos from the top row down,
- *  then the ones the filters hide, sorted and grouped the same way. */
+/** `paths` in the queue's order: the visible demos from the top row down, a demo
+ *  group's hidden parts with it, then the others the filters hide, sorted alike. */
 export function inQueueOrder(paths) {
   const visible = new Set(getVisibleDemos());
-  const wanted = new Set(paths);
-  return [...getShownPaths(), ...pathsInRowOrder(currentDemos.filter((d) => !visible.has(d)))].filter((p) => wanted.has(p));
+  const hidden = currentDemos.filter((d) => !visible.has(d));
+  return [...new Set([...pathsInRowOrder([...visible], { hiddenParts: true }), ...pathsInRowOrder(hidden)])].filter((p) => paths.includes(p));
 }
 
 /** Sets what a damaged demo's buttons run (#15): `{ repair, repairSplit }`,

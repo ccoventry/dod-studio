@@ -176,7 +176,7 @@ describe("the queue's order (#1741)", () => {
 
   /** Clicks Review highlights over demos added as a, b, c and drawn as c, a, b;
    *  returns the demos of the review sent, in order. */
-  async function click({ ticked = [], settle = async () => ({ ok: true, touched: false, dropped: new Set() }) } = {}) {
+  async function click({ ticked = [], settle = async () => ({ ok: true, touched: false, dropped: new Set() }), noWads = [] } = {}) {
     const { startHighlightReview } = await import('./ipc_bridge.js');
     startHighlightReview.mockReset();
     startHighlightReview.mockResolvedValue({ count: 1, launched: true });
@@ -193,6 +193,7 @@ describe("the queue's order (#1741)", () => {
       onChanged: vi.fn(),
       getGamePath: () => '',
       settleMissingDemos: (missing) => settle(missing, list),
+      leaveOutMissingWads: async () => new Set(noWads),
     });
     button.addEventListener.mock.calls.find(([name]) => name === 'click')[1]();
     await vi.waitFor(() => expect(startHighlightReview).toHaveBeenCalled());
@@ -214,6 +215,15 @@ describe("the queue's order (#1741)", () => {
       return { ok: true, touched: true, dropped: new Set() };
     };
     expect(await click({ settle })).toEqual(['moved/c.dem', 'a.dem', 'b.dem']);
+  });
+
+  it('keeps the order of the rest when a missing demo is skipped', async () => {
+    const settle = async (missing, list) => ({ ok: true, touched: true, dropped: new Set([list[0]]) });
+    expect(await click({ settle })).toEqual(['c.dem', 'b.dem']);
+  });
+
+  it('keeps the order of the rest when a demo is left out for a missing WAD file', async () => {
+    expect(await click({ noWads: ['a.dem'] })).toEqual(['c.dem', 'b.dem']);
   });
 });
 

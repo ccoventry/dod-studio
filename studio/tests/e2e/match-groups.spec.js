@@ -109,7 +109,7 @@ test('the paths Review takes follow the rows, with the filtered-out ones last', 
   ));
   const drawn = async () => (await rowTexts(page)).filter((text) => !text.startsWith('#'));
 
-  for (const by of ['none', 'match', 'player', 'map', 'type']) {
+  for (const by of ['none', 'match', 'player', 'map', 'folder', 'date', 'type']) {
     await page.selectOption('#master-group-by-select', by);
     expect(await shown(), by).toEqual(await drawn());
   }
