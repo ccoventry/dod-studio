@@ -482,6 +482,15 @@ pub fn resolve_absolute(configured: &str) -> Option<PathBuf> {
     }
 
     let direct = Path::new(trimmed);
+    // A bare name is looked up where starting it looks (search_path): a file
+    // of that name in the working folder is not the one that would run.
+    let mut parts = direct.components();
+    if matches!(
+        (parts.next(), parts.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    ) {
+        return search_path(trimmed);
+    }
     if direct.is_file() {
         return Some(
             std::fs::canonicalize(direct)
@@ -490,33 +499,60 @@ pub fn resolve_absolute(configured: &str) -> Option<PathBuf> {
                 .unwrap_or_else(|| direct.to_path_buf()),
         );
     }
-    if direct.components().count() > 1 {
-        // A path was given and it is not there. Searching PATH for its file
-        // name would silently substitute a different binary.
-        return None;
-    }
-
-    search_path(trimmed)
+    // A path was given and it is not there. Searching PATH for its file name
+    // would silently substitute a different binary.
+    None
 }
 
+/// Where starting a bare `name` looks: on Windows, Studio's own folder first
+/// (Rust's `Command` looks in the application's folder before PATH), then PATH.
 fn search_path(name: &str) -> Option<PathBuf> {
-    let candidates: Vec<String> = if cfg!(windows) && !name.to_ascii_lowercase().ends_with(".exe") {
-        vec![format!("{}.exe", name), name.to_string()]
+    let exe = cfg!(windows)
+        .then(std::env::current_exe)
+        .and_then(Result::ok);
+    bare_name_found(name, exe.as_deref().and_then(Path::parent))
+}
+
+/// The file starting a bare `name` would run, with `studio_dir` standing for
+/// the program's own folder, which is looked in before PATH: the one rule for
+/// `search_path` and for `render_live_ffmpeg::can_start`, which passes its
+/// own folder so its tests can.
+pub fn bare_name_found(name: &str, studio_dir: Option<&Path>) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    search_path_in(name, &path, cfg!(windows), studio_dir)
+}
+
+/// The first file `name` names in `studio_dir`, when given, then in the
+/// folders of `path` (a PATH value).
+///
+/// `windows`: a name with no extension is the `.exe` of that name, the only
+/// file Windows starts for it; a file named plain `ffmpeg` beside it is not
+/// "found", since starting `ffmpeg` would not run it. An empty entry in `path`
+/// (`;;`, a trailing `;`, which installers leave) is skipped, as starting the
+/// name skips it. A relative one (`.`, `tools`) is looked in from the working
+/// folder, as starting the name looks in it.
+fn search_path_in(
+    name: &str,
+    path: &std::ffi::OsStr,
+    windows: bool,
+    studio_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let candidate = if windows && Path::new(name).extension().is_none() {
+        format!("{name}.exe")
     } else {
-        vec![name.to_string()]
+        name.to_string()
     };
 
-    for dir in std::env::split_paths(&std::env::var_os("PATH")?) {
-        for candidate in &candidates {
-            let full = dir.join(candidate);
-            if full.is_file() {
-                return Some(
-                    std::fs::canonicalize(&full)
-                        .ok()
-                        .map(|p| strip_extended_prefix(&p))
-                        .unwrap_or(full),
-                );
-            }
+    let on_path = std::env::split_paths(path).filter(|dir| !dir.as_os_str().is_empty());
+    for dir in studio_dir.map(Path::to_path_buf).into_iter().chain(on_path) {
+        let full = dir.join(&candidate);
+        if full.is_file() {
+            return Some(
+                std::fs::canonicalize(&full)
+                    .ok()
+                    .map(|p| strip_extended_prefix(&p))
+                    .unwrap_or(full),
+            );
         }
     }
     None
