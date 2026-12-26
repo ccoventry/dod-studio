@@ -198,8 +198,9 @@ its text and logs before that.
   the ID when the report is sent and writes it in its activity log.
 
 A report that can't be sent waits on your PC, and DoD Studio tries again each
-time it starts. After two weeks it gets one last try and is then deleted. To
-stop it, delete it in the report window before you close DoD Studio.
+time it starts. After two weeks it gets one last try and is then deleted. If you
+no longer want it sent, delete it in the report window before you close DoD
+Studio.
 
 **Save report…** sends nothing. It saves a `.zip` on your PC for you to pass on
 yourself. The same things are taken out of its logs, but the folder paths stay
