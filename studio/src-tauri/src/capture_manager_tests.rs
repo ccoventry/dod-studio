@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::Scratch;
+use native::capture_engine::clip_verdict::recording_order;
 use native::patch::PatchStage;
 
 /// A freeze and its end reach the Capture page's warning as `frozen` and the
@@ -742,6 +743,7 @@ fn on_disk(manifest: &CaptureManifest) -> Vec<VerifiedBlock> {
             no_video: false,
             obs_salvaged: false,
             obs_not_recorded: false,
+            freeze_secs: Vec::new(),
         })
         .collect()
 }

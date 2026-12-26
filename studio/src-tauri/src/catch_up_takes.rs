@@ -22,7 +22,8 @@
 // Each marks a take not captured, not renderable and left on disk, as a
 // watched batch does.
 
-use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock, mark_cut_short};
+use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock};
+use crate::clip_verdicts::mark_cut_short;
 use native::capture_engine::clip_verdict::demo_ordinals;
 use native::log_markdown;
 use native::obs::{Marker, MarkerKind};
@@ -369,6 +370,7 @@ mod tests {
                 no_video: false,
                 obs_salvaged: false,
                 obs_not_recorded: false,
+                freeze_secs: Vec::new(),
             })
             .collect()
     }
