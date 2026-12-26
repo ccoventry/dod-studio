@@ -3,6 +3,9 @@
 //! only, so it runs in the fast `Source checks` CI job, before any compile of
 //! `native` (which re-exports the same table as `game_config::console_prefix`).
 
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
+
 #[path = "../../goldsrc-hooks/src/old_names.rs"]
 mod old_names;
 use old_names::{MEANING_CHANGED, OLD_NAMES};

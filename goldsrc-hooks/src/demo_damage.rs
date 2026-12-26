@@ -524,7 +524,7 @@ fn report(damage: Damage) {
         .unwrap_or_else(|| UNKNOWN_TIME.to_string());
     let path = damage.demo.as_deref().map(demo_file_path);
     let pre = PRE_ANNIVERSARY.load(Ordering::Relaxed);
-    crate::commands::console_print(&format!("{}\n", notice(damage.cause, pre, &at_text)));
+    crate::commands::console_notice(&format!("{}\n", notice(damage.cause, pre, &at_text)));
     unsafe {
         crate::debug::report(&format!(
             "demo_damage: {} stopped at {at_text} ({}): \"{}\" ({}) (#1373)",
@@ -794,5 +794,18 @@ mod tests {
     fn the_notice_names_the_time() {
         assert!(NOTICE.contains("{at}"));
         assert!(!NOTICE.contains('\n'));
+    }
+
+    /// The console line is a notice, tagged once: `report` prints it with
+    /// `console_notice`.
+    #[test]
+    fn the_console_line_carries_the_tag() {
+        let line = notice(Cause::Damaged, false, "5:35.53");
+        assert_eq!(
+            crate::commands::notice_line(&line),
+            format!("[DoD Studio] {}", NOTICE.replace("{at}", "5:35.53"))
+        );
+        let entity = crate::commands::notice_line(&notice(Cause::EntityLimit, true, "1:00.00"));
+        assert!(entity.starts_with("[DoD Studio] This demo stopped playing at 1:00.00"));
     }
 }

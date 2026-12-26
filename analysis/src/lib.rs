@@ -4,6 +4,7 @@ mod british;
 /// Every brush entity's spawn baseline, for matching a demo against a map
 /// build (#1540).
 pub mod brush_baselines;
+mod bullet_path;
 /// The on-disk analysis cache Studio and the hook DLL share (#565).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cache;
@@ -37,6 +38,7 @@ mod pause_replay;
 mod player;
 mod position;
 mod pov_stats;
+mod recorder_shot;
 pub mod repair;
 mod round;
 mod scoreboard;
@@ -54,12 +56,14 @@ mod time;
 mod travel;
 #[cfg(not(target_arch = "wasm32"))]
 mod utf16;
+mod wallshot;
 mod weapon_names;
 mod wire_index;
 
 use crate::wire_index::wire_slot;
 use crate::{
     british::check_and_promote_british,
+    bullet_path::use_brush_updates,
     capture_area::use_capture_area_updates,
     chat::use_chat_updates,
     clan_match::{ClanMatchDetection, use_clan_match_detection_updates},
@@ -73,10 +77,12 @@ use crate::{
     player::use_player_updates,
     position::use_position_updates,
     pov_stats::use_pov_stats_updates,
+    recorder_shot::use_recorder_shot_updates,
     round::use_rounds_updates,
     scoreboard::{TeamScores, use_scoreboard_updates, use_team_score_updates},
     segment::{use_segment_boundary, use_signon_maps},
     time::{GameTime, use_timing_updates},
+    wallshot::use_wallshot_updates,
 };
 use dem::types::{
     Demo, EngineMessage, Frame, FrameData, MessageData, MessageDataParseMode, NetMessage,
@@ -91,6 +97,7 @@ pub use crate::weapon_names::{
     WEAPON_UNKNOWN, all_weapon_display_names, weapon_display_name, weapon_label,
 };
 pub use crate::{
+    bullet_path::{BulletPath, GoneBrush, MovedBrush, Stance},
     capture_area::{
         AreaVisit, AttackerCount, Capping, CaptureAreas, FlagTag, KillAreaTags, flag_tags_of,
     },
@@ -110,7 +117,8 @@ pub use crate::{
     },
     pause_replay::PauseReplay,
     player::{Connection, Player, PlayerGlobalId, SteamId, steam_id_of},
-    position::{KillPosition, PlayerPose},
+    position::{KillPosition, PlayerPose, kill_at},
+    recorder_shot::RecorderShot,
     round::Round,
     team_tag::{TeamTag, detect_team_tag, team_tags},
     travel::Travel,
@@ -206,6 +214,21 @@ pub struct AnalyzerState {
     /// Working state for `KillPosition::headshot`; never serialized.
     #[serde(skip)]
     headshots: headshot::HeadshotTracker,
+    /// Working state for `KillPosition::shot`; never serialized.
+    #[serde(skip)]
+    shots: recorder_shot::ShotTracker,
+    /// Working state for `KillPosition::wallshot`; never serialized.
+    #[serde(skip)]
+    wallshots: wallshot::WallshotTracker,
+    /// Working state for the wallshots' `BulletPath`s; never serialized.
+    #[serde(skip)]
+    brushes: bullet_path::BrushTracker,
+    /// The submodels of the brush entities an HLTV demo sent, each with the
+    /// frame that first had it (#621): it is sent them all, so a breakable it
+    /// hadn't sent yet was broken. `None` in a player's demo, which lacks what
+    /// was out of view too.
+    #[serde(default)]
+    pub sent_brushes: Option<Vec<(u32, usize)>>,
     /// Flag layout, ownership, captures and capture attempts (#192).
     #[serde(default)]
     pub objectives: Objectives,
@@ -319,6 +342,11 @@ fn run_analyzers(state: &mut AnalyzerState, event: &AnalyzerEvent) {
     use_timing_updates(state, event);
     use_player_updates(state, event);
     use_position_updates(state, event);
+    // After positions: it adds to the kill they pushed.
+    use_recorder_shot_updates(state, event);
+    // After positions: it judges the kill they pushed.
+    use_brush_updates(state, event);
+    use_wallshot_updates(state, event);
     with_mortality_detection(state, event);
     use_scoreboard_updates(state, event);
     use_kill_streak_updates(state, event);
@@ -350,11 +378,13 @@ fn run_replayed_analyzers(state: &mut AnalyzerState, event: &AnalyzerEvent) {
         AnalyzerEvent::Frame(_) => {
             use_timing_updates(state, event);
             use_position_updates(state, event);
+            use_brush_updates(state, event);
             use_objective_updates(state, event);
         }
         AnalyzerEvent::EngineMessage(_) => {
             use_timing_updates(state, event);
             use_position_updates(state, event);
+            use_brush_updates(state, event);
         }
         AnalyzerEvent::Initialization
         | AnalyzerEvent::Finalization
@@ -365,8 +395,11 @@ fn run_replayed_analyzers(state: &mut AnalyzerState, event: &AnalyzerEvent) {
 /// The state an analysis of `demo` starts from: empty, but for the pause
 /// replays found in it, which the frame loop needs before it reads them.
 fn initial_state(demo: &Demo) -> AnalyzerState {
+    let is_hltv = is_hltv_demo(demo);
     AnalyzerState {
         pause_replays: pause_replay::find_replays(demo),
+        wallshots: wallshot::WallshotTracker::new(is_hltv),
+        brushes: bullet_path::BrushTracker::new(is_hltv),
         ..Default::default()
     }
 }

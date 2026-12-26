@@ -1,5 +1,5 @@
 //! What a highlight is, once, for everything that lists them (#573): the
-//! Highlights page's Highlight Details table (through `native::patch::scanner`) and the
+//! Highlights page's Highlight Details cards (through `native::patch::scanner`) and the
 //! in-game DoD Studio window's Highlights tab.
 //!
 //! A highlight is one life's kills by one player: `Player::kill_streaks`, which

@@ -5,7 +5,7 @@
 
 import { STRINGS } from './strings.js';
 
-/** The event a Highlight Details row's Try button sends (detail_pane.js). */
+/** The event a Highlight Details card's Try button sends (detail_pane.js). */
 export const TRY_EVENT = 'highlight-try';
 
 /** Commands that show only in a recording, not on screen (#2096's finding);

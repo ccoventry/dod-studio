@@ -114,14 +114,14 @@ pub fn bare_viewdemo() -> bool {
     {
         // The engine's own viewdemo already brought the bar back.
         if let Some(why) = hook::lasting_reason() {
-            unavailable::note("viewdemo kept the game's own VCR bar", &why);
+            unavailable::note("viewdemo kept the game's own VCR bar", &why, false);
             return true;
         }
         let line = match hook::open_on(PLAYBACK_PAGE, false) {
-            Ok(state) => format!("{NAME}: viewdemo opened the window -- {state}"),
-            Err(why) => format!("{NAME}: viewdemo could not open the window -- {why}"),
+            Ok(state) => format!("viewdemo opened the window -- {state}"),
+            Err(why) => format!("viewdemo could not open the window -- {why}"),
         };
-        crate::commands::console_print(&format!("{line}\n"));
+        crate::commands::console_notice(&format!("{line}\n"));
         true
     }
     #[cfg(not(target_arch = "x86"))]

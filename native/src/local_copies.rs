@@ -23,11 +23,10 @@ use serde::Serialize;
 
 use crate::log_markdown;
 use crate::messages::local_copies as messages;
-use crate::moved_demos::KnownDemo;
+use crate::moved_demos::{FileMatch, KnownDemo};
 use crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
 use crate::sys::cloud_file::CloudCheck;
 use crate::sys::file_move::move_no_replace;
-use crate::utils::demo_hasher::is_same_recording;
 
 /// Bytes read and written at a time; the cancel flag is checked between them.
 const CHUNK_BYTES: usize = 1024 * 1024;
@@ -415,14 +414,14 @@ impl CopyJob<'_> {
             }
             if to.exists() {
                 if size_of(&to_text) == bytes && to.is_file() && self.same_contents(source, &to)? {
-                    check_scanned(source, &to, &demo.file_key)?;
+                    check_scanned(demo, &to)?;
                     return Ok(self.finished(demo, to_text, false));
                 }
                 continue;
             }
             let whole = match partial.take() {
                 Some(whole) => whole,
-                None => self.write_partial(source, &demo.file_key)?,
+                None => self.write_partial(source, demo)?,
             };
             match move_no_replace(&whole.path, &to) {
                 Ok(()) => {
@@ -506,9 +505,9 @@ impl CopyJob<'_> {
     }
 
     /// Writes `source`'s copy under a partial name in the folder, whole and
-    /// checked: the size it had, unchanged meanwhile, and the demo
-    /// `file_key` names.
-    fn write_partial(&mut self, source: &Path, file_key: &str) -> Result<PartialCopy, CopyError> {
+    /// checked: the size it had, unchanged meanwhile, and the file `demo` was
+    /// scanned from.
+    fn write_partial(&mut self, source: &Path, demo: &KnownDemo) -> Result<PartialCopy, CopyError> {
         self.at.step = CopyStep::Copying;
         (self.progress)(&self.at);
         let read_error = |e| CopyError::Read {
@@ -568,18 +567,24 @@ impl CopyJob<'_> {
         if copied != bytes || stamp_of(source).map_err(read_error)? != before {
             return Err(CopyError::Changed(source.to_path_buf()));
         }
-        check_scanned(source, &partial.path, file_key)?;
+        check_scanned(demo, &partial.path)?;
         Ok(partial)
     }
 }
 
-/// `Err` when `copy`, `source`'s bytes, isn't the demo `file_key` names: the
-/// original was replaced since the project scanned it, and its highlights are
-/// times in the old one. An empty key (a project from before keys were saved)
-/// can't tell.
-fn check_scanned(source: &Path, copy: &Path, file_key: &str) -> Result<(), CopyError> {
-    if !file_key.is_empty() && is_same_recording(copy, file_key) == Some(false) {
-        return Err(CopyError::NotAsScanned(source.to_path_buf()));
+/// `Err` when `copy`, the bytes of `demo`'s file, isn't what was scanned: the
+/// original was replaced since, by another demo or a damaged copy (#1972), and
+/// its highlights are times in the old one. An empty key (a project from
+/// before keys were saved) can't tell.
+fn check_scanned(demo: &KnownDemo, copy: &Path) -> Result<(), CopyError> {
+    let differs = || {
+        matches!(
+            demo.compare(copy),
+            FileMatch::Different | FileMatch::DifferentEnd
+        )
+    };
+    if !demo.file_key.is_empty() && differs() {
+        return Err(CopyError::NotAsScanned(PathBuf::from(&demo.path)));
     }
     Ok(())
 }
