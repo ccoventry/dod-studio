@@ -1,7 +1,7 @@
 // same_highlight_notes.js
-// The lines Highlight Details puts under a highlight's kill count when
+// The lines Highlight Details puts on a highlight's card when
 // another copy of its recording is in the queue (#1584), the other demo's
-// name on a line of its own: "Same as highlight N in" on a repeat; what the
+// name at the end: "Same as highlight N in" on a repeat; what the
 // other copy has ("Marked Keep in the other copy", "Different note in the
 // other copy") on both copies of a highlight whose marks or notes differ
 // (#1963); and "Marked Keep in" on a kept highlight with no mark or note
@@ -14,10 +14,10 @@ import { STRINGS } from './strings.js';
 
 /** The end of a demo's name that always shows: copies of one recording
  *  usually start alike and differ there (`_split1_tensions`). Short, so the
- *  start still has room in the narrowest Kills column. */
+ *  start still has room on the narrowest card. */
 const NAME_END_CHARS = 6;
 
-/** A demo's name on one line, cut in its middle when the column is too
+/** A demo's name on one line, cut in its middle when the card is too
  *  narrow for it (styles.css). Without `.dem`, to leave more of the name;
  *  the tooltip has all of it. */
 function nameLine(fileName) {

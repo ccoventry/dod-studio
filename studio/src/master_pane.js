@@ -643,7 +643,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     }
     const originalIdx = currentDemos.indexOf(demo);
     // Every count column counts only the recording player's own streaks,
-    // matching the Highlight Details table's rows.
+    // matching Highlight Details' cards.
     const ownStreaks = listedStreaks(demo);
 
     // ── Derive live column values ─────────────────────────────────────────
