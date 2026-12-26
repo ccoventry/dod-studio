@@ -94,15 +94,19 @@ function trapTab(e) {
 }
 
 /** Enter still held down from pressing a dialog's button repeats, and would
- *  press the control the focus went back to. Swallows the repeats until the
- *  key is let go. */
+ *  press the control the focus went back to; a held Esc would close the dialog
+ *  beneath. Swallows the repeats until the key is let go. It is added when a
+ *  dialog closes, so it reaches only window listeners added after it: the
+ *  dialogs that add their own capturing window listener when they open
+ *  (moved demos, local copies, the Analyzer's demo choice) ignore a repeated
+ *  Esc themselves. */
 function ignoreHeldPress() {
   globalThis.window?.addEventListener('keydown', onHeldPress, true);
   globalThis.window?.addEventListener('keyup', onHeldPress, true);
 }
 
 function onHeldPress(e) {
-  if (e.key !== 'Enter' && e.key !== ' ') return;
+  if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Escape') return;
   if (e.type === 'keydown' && e.repeat) {
     e.preventDefault();
     e.stopPropagation();

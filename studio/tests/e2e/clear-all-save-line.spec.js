@@ -55,3 +55,25 @@ test('the prompt is drawn over the window that asked it', async ({ page }) => {
   await page.locator('#clear-all-cancel-btn').click();
   expect(await page.evaluate(() => window.__answer)).toBe(false);
 });
+
+// Needs attention's Remove on a demo with work asks this; the PC test found
+// Esc did nothing there (#2418).
+test('Esc answers the prompt as Cancel, gives the focus back, and leaves the window beneath alone', async ({ page }) => {
+  await page.evaluate(() => {
+    const beneath = document.createElement('div');
+    beneath.id = 'queue-attention-modal';
+    beneath.className = 'modal';
+    beneath.style.display = 'flex';
+    document.body.append(beneath);
+    window.__beneathHeard = 0;
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.__beneathHeard += 1; });
+  });
+  await page.locator('#opener').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#clear-all-modal')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#clear-all-modal')).toBeHidden();
+  expect(await page.evaluate(async () => window.__answer)).toBe(false);
+  await expect(page.locator('#opener')).toBeFocused();
+  expect(await page.evaluate(() => window.__beneathHeard)).toBe(0);
+});

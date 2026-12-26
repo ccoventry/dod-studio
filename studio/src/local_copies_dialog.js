@@ -175,8 +175,11 @@ export function askLocalCopies({ demos, folder, roomOf, pickFolder }) {
       resolve({ answer, folder: current });
     };
     function onKey(e) {
-      // Esc is for the dialog on top.
-      if (e.key === 'Escape' && !picking && !isDialogOpenBesides(view.modal)) finish(ANSWER.CANCEL);
+      // Esc is for the dialog on top. A held Esc's repeats are not: the first
+      // press closed a box above this one.
+      if (e.key === 'Escape' && !e.repeat && !picking && !isDialogOpenBesides(view.modal)) {
+        finish(ANSWER.CANCEL);
+      }
     }
     window.addEventListener('keydown', onKey, true);
     copy.addEventListener('click', () => finish(ANSWER.COPY));

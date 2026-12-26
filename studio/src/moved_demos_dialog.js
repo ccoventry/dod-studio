@@ -117,8 +117,9 @@ export function askMovedDemos(entries, {
       resolve(answer);
     };
     function onKey(e) {
-      // Esc is for the dialog on top.
-      if (e.key === 'Escape' && !isDialogOpenBesides(modal)) close([]);
+      // Esc is for the dialog on top. A held Esc's repeats are not: the first
+      // press closed a box above this one.
+      if (e.key === 'Escape' && !e.repeat && !isDialogOpenBesides(modal)) close([]);
     }
     closeOpen = close;
     // Capturing, so it runs before a dialog above closes itself on this key.
