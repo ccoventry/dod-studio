@@ -188,7 +188,10 @@ def run_vegas(folder, script, vegas):
 def saves_folder(exe, app_data):
     """Where the VEGAS that `exe` starts keeps its automatic saves by default:
     vegas210.exe in `VEGAS Pro\\21.0` under `app_data`."""
-    digits = re.search(r'(\d+)\.exe$', exe, re.IGNORECASE).group(1)
+    name = re.fullmatch(r'vegas(\d{2,})\.exe', os.path.basename(exe), re.IGNORECASE)
+    if name is None:
+        sys.exit(f'{exe} doesn\'t say which version of VEGAS it is. Nothing was started.')
+    digits = name.group(1)
     folder = os.path.join(app_data, 'VEGAS Pro', f'{digits[:-1]}.{digits[-1]}')
     if not os.path.isdir(folder):
         sys.exit(f'{folder} isn\'t there, so nothing says whether VEGAS has a project to recover. Nothing was started.')
