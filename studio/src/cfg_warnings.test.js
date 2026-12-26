@@ -106,3 +106,45 @@ describe('config text in the banners', () => {
     expect(schedBanner()).not.toContain('<b>');
   });
 });
+
+// One typed line can run several commands; each row names its own (#2233).
+describe('a line of several commands', () => {
+  const schedBanner = () => elements['#scheduled-commands-warning-banner'].innerHTML;
+
+  it("gives a refused command after a ; its own reason, not the first command's", async () => {
+    const line = 'r_decals 64; host_framerate 1';
+    scanGameConfigs.mockResolvedValue({ bannedInit: [{ cvar: 'host_framerate', command: line }] });
+    await refreshCfgWarnings('C:/Games/Half-Life/hl.exe', [line]);
+
+    expect(initBanner()).toContain(STRINGS.CFG.bannedRowDetailed(line, STRINGS.CFG.BANNED_REASONS.host_framerate));
+  });
+
+  it('gives each refused command of one line its own reason', async () => {
+    const line = 'host_framerate 1; dem_speed 2';
+    scanGameConfigs.mockResolvedValue({
+      bannedScheduled: [
+        { cvar: 'host_framerate', command: line },
+        { cvar: 'dem_speed', command: line },
+      ],
+    });
+    await refreshCfgWarnings('C:/Games/Half-Life/hl.exe', [], [line]);
+
+    expect(schedBanner()).toContain(STRINGS.CFG.bannedRowDetailed(line, STRINGS.CFG.BANNED_REASONS.host_framerate));
+    expect(schedBanner()).toContain(STRINGS.CFG.bannedRowDetailed(line, STRINGS.CFG.BANNED_REASONS.dem_speed));
+  });
+
+  it('still shows a hazard that shares its line with a refused command', async () => {
+    const line = 'host_framerate 1; fps_max 60';
+    scanGameConfigs.mockResolvedValue({
+      bannedScheduled: [{ cvar: 'host_framerate', command: line }],
+      custom: [
+        { kind: 'hazard', cvar: 'host_framerate', command: line },
+        { kind: 'hazard', cvar: 'fps_max', command: line },
+      ],
+    });
+    await refreshCfgWarnings('C:/Games/Half-Life/hl.exe', [], [line]);
+
+    expect(schedBanner()).toContain(STRINGS.CFG.HAZARD_TITLE);
+    expect(schedBanner().split(STRINGS.CFG.hazardRow(line)).length - 1).toBe(1);
+  });
+});

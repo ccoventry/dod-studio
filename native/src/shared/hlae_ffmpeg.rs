@@ -438,7 +438,7 @@ pub fn link_elevated(hlae_exe: &Path, ffmpeg_exe: &Path) -> Result<PathBuf, Link
                 ps_literal(&script)
             ),
         ])
-        .creation_flags(0x08000000) // CREATE_NO_WINDOW
+        .creation_flags(crate::sys::CREATE_NO_WINDOW)
         .status()
         .map_err(LinkError::Io)?;
 
@@ -568,7 +568,7 @@ pub fn verify_is_ffmpeg(exe: &Path) -> Result<String, String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
     }
 
     let mut child = cmd

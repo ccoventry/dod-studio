@@ -81,7 +81,7 @@ fn a_look_at_a_gone_drive_is_said() {
 
 /// The cause `judge` gives the take at `folder` (`None`: whole), at 10 fps.
 fn cause(folder: &Path, drive_went: bool) -> Option<PartialCause> {
-    judge(folder, 10, drive_went).map(|p| p.cause)
+    judge(folder, 10, None, drive_went).map(|p| p.cause)
 }
 
 /// #2014, the owner's step 20b: the drive pulled a second into clip 1 left
@@ -138,8 +138,8 @@ fn a_whole_take_is_whole_even_after_its_drive_went() {
     let dir = Scratch::new("settle_judge_whole_2014");
     let whole = dir.join("b0");
     hlae_take(&whole, 30, 3, TakeSound::Finished);
-    assert_eq!(judge(&whole, 10, false), None);
-    assert_eq!(judge(&whole, 10, true), None);
+    assert_eq!(judge(&whole, 10, None, false), None);
+    assert_eq!(judge(&whole, 10, None, true), None);
 }
 
 /// An OBS take's files prove nothing: whole unless its drive was seen gone,

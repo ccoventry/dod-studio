@@ -4,6 +4,7 @@
 // batch, the batch start-up failures and render-while-capturing (#237). Each
 // function returns the text only; the caller still decides where it goes.
 
+use native::hlcr::take_length::MeasuredAgainst;
 use std::fmt::Display;
 
 // ── capture_manager.rs: take verification ────────────────────────────────
@@ -57,6 +58,14 @@ pub fn take_verify_no_video(take_key: &str, folder: &str) -> String {
 pub fn take_verify_obs_salvaged(take_key: &str, folder: &str) -> String {
     format!(
         "[take-verify] {take_key}: OBS's stop failed at the clip's end, so the take was salvaged from what OBS had written and may be cut off: not counted as captured. Its partial take is left at {folder}."
+    )
+}
+
+/// A take whose OBS recording did not start, so its clip played on
+/// unrecorded (#2271).
+pub fn take_verify_obs_not_recorded(take_key: &str, folder: &str) -> String {
+    format!(
+        "[take-verify] {take_key}: this clip's OBS recording did not start, so nothing was recorded for it: not counted as captured, whatever {folder} holds."
     )
 }
 
@@ -135,11 +144,15 @@ fn length_words(secs: Option<f64>, what: &str) -> String {
 /// follows the take's key or its clip and folder.
 pub fn partial_take_why(take: &native::hlcr::take_length::PartialTake) -> String {
     use native::hlcr::take_length::PartialCause;
-    let lengths = format!(
-        "{}, {}",
-        length_words(take.video_secs, "video"),
-        length_words(take.audio_secs, "audio")
-    );
+    // #2300: a take with no sound is held to its plan, and says so.
+    let expected = match take.against {
+        MeasuredAgainst::Sound => length_words(take.audio_secs, "audio"),
+        MeasuredAgainst::Plan => match take.audio_secs {
+            Some(secs) => format!("{secs:.2} s planned; the take has no sound"),
+            None => "planned length unknown; the take has no sound".to_string(),
+        },
+    };
+    let lengths = format!("{}, {expected}", length_words(take.video_secs, "video"));
     match take.cause {
         PartialCause::StoppedEarly => format!("stopped writing video early ({lengths})"),
         PartialCause::NoFrames => format!("holds no video frames ({lengths})"),
@@ -765,6 +778,23 @@ mod tests {
             partial_take_why(&partial(PartialCause::StoppedEarly, Some(1.0), Some(2.5))),
             "stopped writing video early (1.00 s of video, 2.50 s of audio)"
         );
+        // #2300: a take with no sound is held to its plan, and says so.
+        let planned = native::hlcr::take_length::PartialTake {
+            against: MeasuredAgainst::Plan,
+            ..partial(PartialCause::StoppedEarly, Some(1.0), Some(2.5))
+        };
+        assert_eq!(
+            partial_take_why(&planned),
+            "stopped writing video early (1.00 s of video, 2.50 s planned; the take has no sound)"
+        );
+        assert_eq!(
+            room_clip_partial(
+                2,
+                "/f",
+                &partial(PartialCause::StoppedEarly, Some(1.0), Some(2.5))
+            ),
+            "[render-while-capturing] Clip 2 at /f stopped writing video early (1.00 s of video, 2.50 s of audio); not rendering a partial take"
+        );
         assert_eq!(
             take_verify_not_reached(165, 340, "the batch was cancelled"),
             "[take-verify] 165 of 340 clip(s) not reached (the batch was cancelled): no take expected, not counted as missing."
@@ -923,6 +953,7 @@ mod tests {
             cause,
             video_secs,
             audio_secs,
+            against: MeasuredAgainst::Sound,
         }
     }
 

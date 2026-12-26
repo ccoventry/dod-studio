@@ -7,6 +7,7 @@
 import { pickPath } from './pick_path.js';
 import { locateMissingDemos, matchDemoFiles, changedDemos, logFrontendEvent } from './ipc_bridge.js';
 import { missingDemosLine, changedDemosLine } from './project_log.js';
+import { scannedCutOff } from './repair_view.js';
 import { renameDemoInTakeIndex } from './take_index.js';
 import { themedConfirm } from './themed_confirm.js';
 import { createMergedQuestion } from './themed_confirm_merge.js';
@@ -16,6 +17,7 @@ import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf, shortFolder, samePath } from './path_display.js';
 import { queueProgress } from './queue_progress.js';
 import { movedDemoEntry } from './moved_demos_dialog.js';
+import { renameDemoJobs } from './queue_demo_jobs.js';
 
 /**
  * @param {object} app  What this needs from main.js:
@@ -24,8 +26,10 @@ import { movedDemoEntry } from './moved_demos_dialog.js';
  *   `changed`), scan(paths, opts) main.js's triggerAutoScan,
  *   removeDemo(demo) take one row out of the queue,
  *   renameDemoPath(oldPath, newPath) master_pane.js's, so a row keeps its tick,
- *   and offerOthers({ from, to }) missing_demos_look.js's, run after Locate
- *   matched.
+ *   offerOthers({ from, to }) missing_demos_look.js's, run after Locate
+ *   matched, and onRelocated(moves) queue_match_groups.js's followRelocated,
+ *   handed `[{ from, to, file_key }]` once rows point at their new files, so
+ *   their match and half come back (#1973).
  *
  * Every check waits for the disk, and the queue can change meanwhile (a
  * project opened, a row removed or pointed elsewhere). So what a check found
@@ -34,7 +38,7 @@ import { movedDemoEntry } from './moved_demos_dialog.js';
  */
 export function createProjectDemos({
   getDemos, getTakeIndex, getScanPaths, refreshQueue, scan, removeDemo,
-  renameDemoPath = () => {}, offerOthers = async () => {},
+  renameDemoPath = () => {}, offerOthers = async () => {}, onRelocated = async () => {},
   progress = queueProgress(),
 }) {
   const M = STRINGS.MISSING_DEMOS;
@@ -243,7 +247,7 @@ export function createProjectDemos({
     // anyway") is at the right path but isn't the demo that was scanned:
     // every highlight would record the wrong moment, and any past its end
     // would leave the game stopped at the end of the demo.
-    const changed = await changedDemos(picked.filter((d) => d.file_key).map((d) => ({ path: d.path, file_key: d.file_key })), onProgress);
+    const changed = await changedDemos(picked.filter((d) => d.file_key).map((d) => ({ path: d.path, file_key: d.file_key, cut_off: scannedCutOff(d) })), onProgress);
     if (changed.length === 0) return true;
     const rescan = await themedConfirm(STRINGS.MAIN.CHANGED_DEMOS_MESSAGE, {
       title: STRINGS.MAIN.CHANGED_DEMOS_TITLE,
@@ -279,11 +283,12 @@ export function createProjectDemos({
     }
     if (!Array.isArray(answer)) return null;
     const used = [];
+    const moves = [];
     const gone = [];
     pending.forEach(({ demo, path, file }, i) => {
       if (!isQueued(demo) || !demo.missing || demo.path !== path) return;
       if (answer[i] === 'same' && !rowUsing(file, demo)) {
-        relocateDemo(demo, file);
+        moves.push(relocateDemo(demo, file));
         used.push(demo);
       } else {
         gone.push(fileNameOf(file));
@@ -292,6 +297,7 @@ export function createProjectDemos({
     });
     logFrontendEvent(M.relocatedLog(used.length, gone.length, Date.now() - startedAt));
     if (used.length + gone.length > 0) refreshQueue(used.length > 0);
+    followMoves(moves);
     return { used, gone };
   }
 
@@ -341,8 +347,9 @@ export function createProjectDemos({
     keep: (offered) => offered.filter((c) => isQueued(c.sameAs)),
     onAnswer: (ok, offered) => {
       if (!ok || offered.length === 0) return;
-      offered.forEach((c) => relocateDemo(c.sameAs, c.demo.path));
+      const moves = offered.map((c) => relocateDemo(c.sameAs, c.demo.path));
       refreshQueue(true);
+      followMoves(moves);
       showToast(STRINGS.MAIN.relocatedDemosToast(offered.length), 'success');
     },
   });
@@ -352,8 +359,8 @@ export function createProjectDemos({
   //   or one of a queued demo whose own file is missing, is offered in that
   //   row's place: same file, so the row keeps its highlights, statuses and
   //   notes. Several copies of one row: the shortest name is offered.
-  // - Copies of each other within this scan: the scan kept one (the shortest
-  //   name). Picked by hand, they're listed in a dialog; from a folder, a toast.
+  // - Copies of each other within this scan, none queued: the scan kept one
+  //   (the shortest name). Picked by hand, they're listed in a dialog; from a folder, a toast.
   async function offerIdenticalCopies(copies, pickedFiles) {
     const byName = (a, b) => fileNameOf(a.demo.path).length - fileNameOf(b.demo.path).length
       || fileNameOf(a.demo.path).localeCompare(fileNameOf(b.demo.path));
@@ -400,6 +407,7 @@ export function createProjectDemos({
   }
 
   // Points a demo, its highlights and the take index at a new file (#21).
+  // Returns the move, `{ from, to, file_key }`, for followMoves.
   function relocateDemo(demo, newPath) {
     const oldPath = demo.path;
     demo.path = newPath;
@@ -414,6 +422,34 @@ export function createProjectDemos({
     });
     renameDemoInTakeIndex(getTakeIndex(), oldPath, newPath);
     renameDemoPath(oldPath, newPath);
+    renameDemoJobs(oldPath, newPath); // a Split or Repair running on it (#2137)
+    return { from: oldPath, to: newPath, file_key: demo.file_key || '' };
+  }
+
+  /**
+   * Points rows at the copies Studio made of their files on this PC
+   * (local_copies.js, #1993): `copies` is `[{ demo, from, to }]`. Each copy is
+   * whole and the same demo, so nothing is read again; a row that left the
+   * queue or was pointed elsewhere meanwhile is left as it is, and so is one
+   * whose copy another row uses by now. Returns how many rows moved.
+   */
+  function useLocalCopies(copies) {
+    const moves = copies
+      .filter(({ demo, from, to }) => isQueued(demo) && demo.path === from && !rowUsing(to, demo))
+      .map(({ demo, to }) => relocateDemo(demo, to));
+    if (moves.length > 0) refreshQueue(true);
+    followMoves(moves);
+    return moves.length;
+  }
+
+  // Hands the moves on, not waited for: the rows are already at their new
+  // files, and the grouping that follows has its own place on the line. A
+  // failed follow is logged where it fails (ipc_bridge.js) and the regroup
+  // catches its own errors, so the catch only keeps a throw added later from
+  // going unhandled.
+  function followMoves(moves) {
+    if (moves.length === 0) return;
+    Promise.resolve(onRelocated(moves)).catch((err) => logFrontendEvent(M.followFailedLog(err)));
   }
 
   // Whether the file picked for `demo` is the one that was scanned: only that
@@ -480,8 +516,9 @@ export function createProjectDemos({
         // A scan can have added the file as a row of its own meanwhile.
         if (refuseUsedPick(demo, newPath)) return;
       }
-      relocateDemo(demo, newPath);
+      const move = relocateDemo(demo, newPath);
       refreshQueue(true);
+      followMoves([move]);
       showToast(STRINGS.MAIN.relocatedDemosToast(1), 'success');
       // A demo from before keys were saved was taken on the user's word, so
       // it says nothing about where the others are.
@@ -499,6 +536,7 @@ export function createProjectDemos({
     lookForMoved,
     relocateFound,
     useFoundCopies,
+    useLocalCopies,
     offerIdenticalCopies,
     locateDemoByHand,
   };

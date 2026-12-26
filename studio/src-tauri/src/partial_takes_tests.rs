@@ -3,7 +3,7 @@
 use super::*;
 use crate::capture_manager::{CutBy, Records, verify_capture_takes_settling};
 use crate::test_support::{Scratch, TakeSound, hlae_take};
-use native::hlcr::take_length::PartialCause;
+use native::hlcr::take_length::{MeasuredAgainst, PartialCause};
 use std::path::Path;
 
 /// A 10 fps batch whose blocks' takes are at `folders`, in order.
@@ -80,11 +80,68 @@ fn a_take_that_stopped_writing_early_is_not_captured() {
         Some(PartialTake {
             cause: PartialCause::StoppedEarly,
             video_secs: Some(0.5),
-            audio_secs: Some(3.0)
+            audio_secs: Some(3.0),
+            against: MeasuredAgainst::Sound,
         })
     );
     // An OBS take's length isn't read: it isn't judged.
     assert!(verified[2].captured && !verified[2].cut_short);
+}
+
+/// #2300: a take HLAE wrote with the game's sound export off has no wav.
+/// It is still captured and renderable (it renders with a silent track),
+/// and with no sound to measure, a short one is held to the block's plan,
+/// by the take check and by a catch-up's look alike.
+#[test]
+fn a_take_with_no_sound_is_captured_and_held_to_its_plan() {
+    let scratch = Scratch::new("silent_take_2300");
+    let (whole, short, unplanned) = (
+        scratch.join("chain_01_b0"),
+        scratch.join("chain_01_b1"),
+        scratch.join("chain_01_b2"),
+    );
+    // 10 fps: 3.0 s of video each, against plans of 3 s, 10 s and none.
+    for folder in [&whole, &short, &unplanned] {
+        hlae_take(folder, 30, 0, TakeSound::Finished);
+        std::fs::remove_file(folder.join("take0000").join("sound.wav")).unwrap();
+    }
+    let mut manifest = manifest_of(&[&whole, &short, &unplanned]);
+    let plan = |secs| native::hlcr::take_plan::TakePlan {
+        length_secs: secs,
+        kill_offsets_secs: vec![],
+        sped_up: vec![],
+        lead_secs: None,
+        kills: Vec::new(),
+    };
+    for (block, planned) in
+        manifest
+            .blocks
+            .iter_mut()
+            .zip([Some(plan(3.0)), Some(plan(10.0)), None])
+    {
+        block.plan = planned;
+    }
+
+    let mut verified = checked(&manifest);
+    mark_files_partial(&manifest, &mut verified, None, None);
+    assert!(verified[0].captured && verified[0].renderable && !verified[0].cut_short);
+    assert!(!verified[1].captured && !verified[1].renderable && verified[1].cut_short);
+    assert_eq!(
+        verified[1].short_take,
+        Some(PartialTake {
+            cause: PartialCause::StoppedEarly,
+            video_secs: Some(3.0),
+            audio_secs: Some(10.0),
+            against: MeasuredAgainst::Plan,
+        })
+    );
+    // No plan to hold it to: not judged.
+    assert!(verified[2].captured && verified[2].renderable && !verified[2].cut_short);
+
+    let mut caught_up = checked(&manifest);
+    mark_short_takes(&manifest, &mut caught_up);
+    assert_eq!(caught_up[1].short_take, verified[1].short_take);
+    assert!(caught_up[0].captured && caught_up[2].captured);
 }
 
 /// A take still being finished when the batch ends looks short at first:
@@ -132,7 +189,8 @@ fn a_take_hlae_never_finished_is_not_captured_with_no_drive_seen_gone() {
         Some(PartialTake {
             cause: PartialCause::CutOff,
             video_secs: Some(3.0),
-            audio_secs: Some(3.0)
+            audio_secs: Some(3.0),
+            against: MeasuredAgainst::Sound,
         })
     );
 }
@@ -180,7 +238,8 @@ fn an_agr_take_hlae_never_finished_is_not_captured() {
         Some(PartialTake {
             cause: PartialCause::CutOff,
             video_secs: None,
-            audio_secs: Some(3.0)
+            audio_secs: Some(3.0),
+            against: MeasuredAgainst::Sound,
         })
     );
 }
@@ -339,7 +398,8 @@ fn the_take_check_calls_a_take_with_no_frames_and_unfinished_sound_cut_off() {
         Some(PartialTake {
             cause: PartialCause::CutOff,
             video_secs: Some(0.0),
-            audio_secs: Some(1.53)
+            audio_secs: Some(1.53),
+            against: MeasuredAgainst::Sound,
         })
     );
 }

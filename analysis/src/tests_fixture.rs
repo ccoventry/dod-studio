@@ -203,7 +203,7 @@ fn pov_stats() {
 
 /// #811: a damaged copy of the fixture is analysed up to the break, and says
 /// where that is. Built here, so CI runs it.
-mod damaged {
+pub(crate) mod damaged {
     use super::*;
 
     fn total_kills(analysis: &Analysis) -> usize {
@@ -234,19 +234,52 @@ mod damaged {
         );
         assert!(total_kills(damaged) <= total_kills(full));
         assert!(damage.bytes_unread > 0 && !damage.reason.is_empty());
-        let summary = damage.summary();
-        assert!(
-            summary.starts_with(&format!(
-                "Damaged demo: {}, the rest (",
-                damage.read_up_to_text()
-            )),
-            "{summary}"
-        );
     }
 
     #[test]
     fn an_intact_demo_is_not_damaged() {
         assert_eq!(analysis().demo_info.damage, None);
+    }
+
+    /// Cut right after a whole frame, every frame reads, but the directory is
+    /// gone with the end of the file, so `playdemo` refuses it (#1983):
+    /// damaged all the same, at the end, with nothing unread.
+    #[test]
+    fn a_file_cut_on_a_frame_edge_is_damaged_at_its_end() {
+        let bytes = fixture();
+        let edge = crate::repair::find_first_hole(&bytes[..bytes.len() / 2])
+            .expect("cut")
+            .byte_offset as usize;
+        let damaged = Analysis::try_from_bytes(&bytes[..edge]).expect("reads");
+        let damage = damaged.demo_info.damage.expect("the cut is noted");
+        assert_eq!(damage.byte_offset, edge as u64);
+        assert_eq!(damage.bytes_unread, 0);
+        assert!(damage.is_cut_off(), "{damage:?}");
+        assert!(damage.read_up_to_secs > 0.0, "{damage:?}");
+    }
+
+    /// Cut 10 bytes into its directory, every frame is whole: the damage is
+    /// where the frames end, the directory's offset, not the file's end.
+    #[test]
+    fn a_file_cut_inside_its_directory_is_damaged_where_its_frames_end() {
+        let bytes = fixture();
+        let directory = dod::le::u32_at(&bytes, 540).unwrap() as u64;
+        let damaged = Analysis::try_from_bytes(&bytes[..bytes.len() - 10]).expect("reads");
+        let damage = damaged.demo_info.damage.expect("the cut is noted");
+        assert_eq!(damage.byte_offset, directory, "{damage:?}");
+    }
+
+    /// A recording that never finished has no directory either, so it counts
+    /// as cut off where its frames end (#1983), and its zeros in a stopped
+    /// copy change nothing of that (#2059). Every frame reads.
+    #[test]
+    fn an_unfinished_demo_is_cut_off_where_its_frames_end() {
+        let bytes = unfinished();
+        let read = Analysis::try_from_bytes(&bytes).expect("read by its frames");
+        assert_eq!(total_kills(&read), total_kills(analysis()));
+        let damage = read.demo_info.damage.expect("the lost directory is noted");
+        assert!(damage.is_cut_off(), "{damage:?}");
+        assert_eq!(damage.byte_offset, bytes.len() as u64);
     }
 
     #[test]
@@ -255,6 +288,22 @@ mod damaged {
         let damaged =
             Analysis::try_from_bytes(&bytes[..bytes.len() / 2]).expect("half a demo reads");
         assert_partial(&damaged);
+    }
+
+    /// Cut partway through a frame, the file has lost its directory too, and
+    /// its damage says so (viewdemo plays it up to the cut, the console's
+    /// playdemo refuses it), not just where it stops.
+    #[test]
+    fn a_file_cut_partway_through_a_frame_says_it_was_cut_off() {
+        let bytes = fixture();
+        let damaged = Analysis::try_from_bytes(&bytes[..bytes.len() / 2]).unwrap();
+        let damage = damaged.demo_info.damage.unwrap();
+        assert!(damage.is_cut_off(), "{damage:?}");
+        assert!(
+            damage.summary().starts_with("Damaged demo: cut off at "),
+            "{}",
+            damage.summary()
+        );
     }
 
     #[test]
@@ -279,6 +328,15 @@ mod damaged {
         assert_partial(&damaged);
         let damage = damaged.demo_info.damage.unwrap();
         assert_eq!(damage.reason, "message length too long: 1048576");
+        assert!(!damage.is_cut_off());
+        let summary = damage.summary();
+        assert!(
+            summary.starts_with(&format!(
+                "Damaged demo: {}, the rest (",
+                damage.read_up_to_text()
+            )),
+            "{summary}"
+        );
         assert!(damage.byte_offset < span.start as u64);
     }
 
@@ -289,6 +347,89 @@ mod damaged {
         let json = serde_json::to_string(&damaged).unwrap();
         let back: Analysis = serde_json::from_str(&json).unwrap();
         assert_eq!(back.demo_info.damage, damaged.demo_info.damage);
+    }
+
+    /// The first `keep` of `bytes`, then zeros to its full size: a copy that
+    /// stopped after Windows gave the file its full size, its directory among
+    /// the zeros.
+    pub(crate) fn padded(bytes: &[u8], keep: usize) -> Vec<u8> {
+        let mut padded = bytes[..keep].to_vec();
+        padded.resize(bytes.len(), 0);
+        padded
+    }
+
+    /// `bytes` cut at `keep`, with and without zeros to its full size, read
+    /// the same, its damage among it.
+    pub(crate) fn assert_reads_as_the_same_cut(bytes: &[u8], keep: usize) {
+        let damaged = Analysis::try_from_bytes(&padded(bytes, keep))
+            .unwrap_or_else(|e| panic!("{keep}: {e}"));
+        // Recording that ends in zero bytes can't be told from the padding:
+        // the cut is where the last non-zero byte ends.
+        let end = bytes[..keep].iter().rposition(|&b| b != 0).unwrap() + 1;
+        let cut = Analysis::try_from_bytes(&bytes[..end]).unwrap();
+        assert_eq!(damaged.demo_info.damage, cut.demo_info.damage, "{keep}");
+        // The whole state, maps compared by key whatever their order.
+        assert_eq!(
+            serde_json::to_value(&damaged).unwrap(),
+            serde_json::to_value(&cut).unwrap(),
+            "{keep}"
+        );
+    }
+
+    /// The fixture as a recording that never finished: header offset 0, no
+    /// directory after its frames.
+    pub(crate) fn unfinished() -> Vec<u8> {
+        let mut bytes = fixture();
+        let directory = dod::le::u32_at(&bytes, 540).unwrap() as usize;
+        bytes.truncate(directory);
+        bytes[540..544].fill(0);
+        bytes
+    }
+
+    /// The zeros read as an empty directory, and the analysis was empty
+    /// (#2059); then the frame the copy stopped in read with zeros for its
+    /// rest, one frame more than a plain cut (at 2,406,312 bytes a zeroed
+    /// clock made it "read up to 0:00"). The padded copy now reads exactly
+    /// as the same cut without the zeros, at every cut point.
+    #[test]
+    fn a_copy_cut_off_at_full_size_reads_as_the_same_cut() {
+        let bytes = fixture();
+        let named = 2_406_312;
+        let points = (0..24).map(|k| bytes.len() / 5 + k * (bytes.len() * 3 / 5) / 24);
+        for keep in std::iter::once(named).chain(points) {
+            assert_reads_as_the_same_cut(&bytes, keep);
+        }
+    }
+
+    /// A copy that stopped inside the directory keeps its entry count, and its
+    /// entries' offsets are zeros. Read as entries they pointed at the demo's
+    /// own header, and the damage was there (#2059).
+    #[test]
+    fn a_copy_cut_off_inside_its_directory_reads_as_the_same_cut() {
+        let bytes = fixture();
+        let directory = dod::le::u32_at(&bytes, 540).unwrap() as usize;
+        for into in [1, 4 + 40, 4 + 92, 4 + 92 + 40] {
+            assert_reads_as_the_same_cut(&bytes, directory + into);
+        }
+    }
+
+    /// A recording that never finished has no directory for the zeros to hold,
+    /// and they are told by their number instead (#2059).
+    #[test]
+    fn an_unfinished_demo_cut_off_at_full_size_reads_as_the_same_cut() {
+        let bytes = unfinished();
+        for k in 0..6 {
+            assert_reads_as_the_same_cut(&bytes, bytes.len() / 5 + k * bytes.len() / 8);
+        }
+    }
+
+    /// At two thirds the copy has kills and highlights before the cut.
+    #[test]
+    fn a_copy_cut_off_at_full_size_lists_its_highlights_up_to_the_cut() {
+        let bytes = fixture();
+        let damaged = Analysis::try_from_bytes(&padded(&bytes, bytes.len() * 2 / 3)).unwrap();
+        assert!(total_kills(&damaged) > 0);
+        assert!(!crate::highlights::highlights(&damaged).all.is_empty());
     }
 
     #[test]
@@ -313,6 +454,31 @@ mod damaged {
             "{}",
             small.summary()
         );
+    }
+
+    #[test]
+    fn a_cut_off_files_summary_says_it_plays_up_to_the_cut() {
+        let bytes = fixture();
+        let damage = Analysis::try_from_bytes(&bytes[..bytes.len() / 2])
+            .unwrap()
+            .demo_info
+            .damage
+            .unwrap();
+        let cut = DemoDamage {
+            read_up_to_secs: 410.2,
+            bytes_unread: 0,
+            ..damage
+        };
+        assert_eq!(
+            cut.summary(),
+            "Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console."
+        );
+        // As a build before the reason was shortened saved it in the cache.
+        let saved = DemoDamage {
+            reason: format!("{} and its directory is missing", cut.reason),
+            ..cut
+        };
+        assert!(saved.is_cut_off());
     }
 
     /// The demo #811 was seen on: an HLTV recording whose server crashed a

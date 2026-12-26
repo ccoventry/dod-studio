@@ -69,6 +69,7 @@ mod tests {
         cause: PartialCause::StoppedEarly,
         video_secs: Some(1.0),
         audio_secs: Some(5.0),
+        against: native::hlcr::take_length::MeasuredAgainst::Sound,
     };
 
     fn salvaged_on_disk(block: &Path) {
@@ -78,6 +79,9 @@ mod tests {
                 recording: false,
                 started_late_ms: None,
                 salvaged: true,
+                not_recorded: false,
+                cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
     }

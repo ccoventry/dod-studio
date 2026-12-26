@@ -3,7 +3,7 @@
 // focus back, and back again when the file returns; Launch Preview names the
 // missing file instead of trying it. Driven against
 // tests/e2e/demo-file-recheck.html. See tests/e2e/README.md.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 async function gotoHarness(page) {
   await page.goto('/tests/e2e/demo-file-recheck.html');
@@ -41,7 +41,7 @@ test.describe('a demo file that changes while Studio is open', () => {
     await expect(toast(page)).toContainText('No longer where the queue says: harrington.dem');
     const logged = await page.evaluate(() => window.__mockInvocations
       .filter((i) => i.cmd === 'log_frontend_event').map((i) => i.args.message));
-    expect(logged.filter((l) => l.includes('looked at 2 demo file(s) again'))).toHaveLength(1);
+    expect(logged.filter((l) => l.includes('looked at 2 demo files again'))).toHaveLength(1);
   });
 
   test('once it is missing, the right-click menu dims what needs the file', async ({ page }) => {
@@ -90,6 +90,45 @@ test.describe('a demo file that changes while Studio is open', () => {
     await expect(row(page, 'harrington.dem').locator('.locate-demo-btn')).toBeVisible();
     await expect(page.locator('#btn-launch-preview')).toBeEnabled();
     expect(await invoked(page, 'launch_demo_preview')).toBe(0);
+  });
+
+  test('Launch Preview during a review asks and sends nothing', async ({ page }) => {
+    await gotoHarness(page);
+    await row(page, 'harrington.dem').click();
+    await page.evaluate(() => {
+      window.__reviewRuns = true;
+      window.__offers = 0;
+      window.__offer = async () => { window.__offers += 1; return true; };
+    });
+    await page.click('#btn-launch-preview');
+    await expect(page.locator('#btn-launch-preview')).toBeEnabled();
+    expect(await page.evaluate(() => window.__offers)).toBe(0);
+    expect(await invoked(page, 'check_engine_processes')).toBe(0);
+    // Over: the same press goes on.
+    await page.evaluate(() => { window.__reviewRuns = false; });
+    await page.click('#btn-launch-preview');
+    await expect.poll(() => page.evaluate(() => window.__offers)).toBe(1);
+  });
+
+  test('Launch Preview asks about a Google Drive demo first, and previews the copy it got (#1993)', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => { window.__mockInvokeHandlers.steam_state = () => 'ready'; });
+    await row(page, 'harrington.dem').click();
+    await page.evaluate(() => { window.__offer = async () => false; });
+    await page.click('#btn-launch-preview');
+    await expect(page.locator('#btn-launch-preview')).toBeEnabled();
+    expect(await invoked(page, 'check_engine_processes')).toBe(0);
+    await page.evaluate(() => {
+      window.__offer = async ([demo]) => {
+        demo.path = 'C:/dod/harrington.dem';
+        demo.streaks.forEach((s) => { s.source_demo = demo.path; });
+        return true;
+      };
+    });
+    await page.click('#btn-launch-preview');
+    await expect.poll(() => invoked(page, 'launch_demo_preview')).toBe(1);
+    const { streaks } = await page.evaluate(() => window.__mockInvocations.find((i) => i.cmd === 'launch_demo_preview').args);
+    expect(streaks.map((s) => s.source_demo)).toEqual(['C:/dod/harrington.dem']);
   });
 
   test('Open in Demo Analyzer from the menu on a file renamed away says so instead', async ({ page }) => {

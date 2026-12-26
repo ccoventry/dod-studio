@@ -12,6 +12,7 @@ import { getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
 import { previewIsStarting, toastPreviewCopies, watchPreviewCopies } from './copy_progress.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 import { confirmNoCameraData } from './camera_data.js';
+import { confirmCutOffDemos, cutOffStopLine, demoToPreview } from './cut_off_demos.js';
 import { confirmMissingWads } from './missing_wads.js';
 import { highlightStartSeconds, highlightDurationSeconds } from './highlight_time.js';
 import { clockFloor, durationText } from './time_format.js';
@@ -78,17 +79,24 @@ let captureHistory = null;
 // demo_file_recheck.js's ensurePresent: Launch Preview and the analyzer button
 // look at the demo's file first, so one renamed away says so (#21).
 let currentEnsureDemoFiles = async () => true;
+// local_copies.js's offer: Launch Preview asks before it plays a demo from
+// Google Drive (#1993).
+let currentOfferLocalCopies = async () => true;
+// review_mode.js's: a review running in the game refuses a preview, and says so.
+let currentRefusePreview = () => false;
 // queue_same_highlights.js's lookups (#1584): the highlight another copy of
 // the recording holds in this one's place, and the answers on the other copy.
 let currentSame = NO_SAME_HIGHLIGHTS;
 
 // The first argument (every demo) names the highlights a take is shared with
 // (capture_history.js).
-export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getProjectTeams, getTakeIndex, ensureDemoFiles, sameHighlights } = {}) {
+export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getProjectTeams, getTakeIndex, ensureDemoFiles, offerLocalCopies, refusePreview, sameHighlights } = {}) {
   currentOnSelectionChange = onSelectionChange || null;
   currentOnDirty = onDirty || null;
   if (getProjectTeams) currentGetProjectTeams = getProjectTeams;
   if (ensureDemoFiles) currentEnsureDemoFiles = ensureDemoFiles;
+  if (offerLocalCopies) currentOfferLocalCopies = offerLocalCopies;
+  if (refusePreview) currentRefusePreview = refusePreview;
   if (sameHighlights) currentSame = sameHighlights;
   captureHistory = getTakeIndex
     ? createCaptureHistory({ getTakeIndex, getDemos: getAllDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer })
@@ -261,19 +269,35 @@ window.addEventListener("DOMContentLoaded", () => {
         return;
       }
       if (!currentDemo || !currentDemo.streaks) return;
+      // The game refuses a preview while a review runs (#880), after Studio
+      // had said it was sent: nothing is asked, copied or sent.
+      if (currentRefusePreview()) return;
       // A group previews one part: the one holding the first ticked
       // highlight, else the first (#1646); a preview plays one demo file.
       const parts = liveParts();
-      const previewDemo = previewPartOf(parts) || currentDemo;
+      let previewDemo = previewPartOf(parts) || currentDemo;
       if (parts.length > 1) {
         logFrontendEvent(STRINGS.DEMO_GROUPS.previewPartLog(previewDemo.name || previewDemo.path, parts.length));
         showToast(STRINGS.DEMO_GROUPS.previewPartToast(previewDemo.name || previewDemo.path), 'info');
       }
       // Disabled while it looks: a file on a sleeping drive can take a while.
       btnLaunchPreview.disabled = true;
-      const present = await currentEnsureDemoFiles([previewDemo]);
+      const present = (await currentEnsureDemoFiles([previewDemo])) && (await currentOfferLocalCopies([previewDemo]));
+      // A demo cut off before its end plays up to the cut; Repair first
+      // swaps its repaired copy into the queue, which is previewed instead
+      // (#1983); a row's Repair & Split it waited on stops it (logged). Still disabled while it repairs.
+      const cut = present ? await confirmCutOffDemos([previewDemo.path], { preview: true, demos: [previewDemo] }) : { go: false };
       updatePreviewButtonStates();
-      if (!present) return;
+      // Greyed out, the button couldn't get the focus back from a question.
+      if (document.activeElement === document.body) btnLaunchPreview.focus({ preventScroll: true });
+      if (!cut.go) return cut.split?.length && showToast(cutOffStopLine(cut, true), 'error');
+      const toPreview = demoToPreview(previewDemo, cut);
+      if (!toPreview) {
+        logFrontendEvent(STRINGS.REPAIR.cutOffPicksLostLog(true, STRINGS.REPAIR.CUT_OFF_PREVIEW_LOST));
+        showToast(STRINGS.REPAIR.CUT_OFF_PREVIEW_LOST, 'error');
+        return;
+      }
+      previewDemo = toPreview;
       const highlights = allPreviewableStreaks(previewDemo);
       // A demo with no camera data plays as a frozen view (#920).
       if (!(await confirmNoCameraData([previewDemo], { preview: true }))) return;

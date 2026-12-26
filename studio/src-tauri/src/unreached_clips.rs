@@ -26,6 +26,8 @@ use native::capture_engine::clip_verdict::{demo_ordinals, recording_order};
 use crate::capture_manager::{CaptureManifest, Records, VerifiedBlock};
 
 /// Whether anything on disk or from the game shows the batch got to `block`.
+/// A clip whose OBS recording did not start (#2271) was reached: the batch
+/// got to its start, which is what failed.
 pub(crate) fn shows_it_was_reached(block: &VerifiedBlock) -> bool {
     block.captured
         || block.rendered
@@ -37,6 +39,7 @@ pub(crate) fn shows_it_was_reached(block: &VerifiedBlock) -> bool {
         || block.skipped_by_game.is_some()
         || block.no_video
         || block.obs_salvaged
+        || block.obs_not_recorded
 }
 
 /// The first position in recording order the batch did not reach, from its
@@ -168,6 +171,7 @@ mod tests {
                 skipped_by_game: None,
                 no_video: false,
                 obs_salvaged: false,
+                obs_not_recorded: false,
             })
             .collect()
     }
@@ -278,6 +282,26 @@ mod tests {
             not_reached(&blocks),
             [false, false, false, false, true, true]
         );
+    }
+
+    /// #2271: OBS refused clip 2's start, which ended the batch at its
+    /// trigger, before its `START_RECORD`. Clip 2 was reached and is
+    /// missing, as its not-recorded line says; only clip 3 was not reached.
+    #[test]
+    fn a_clip_whose_obs_start_ended_the_batch_was_reached() {
+        let m = manifest(3);
+        let mut blocks = verified(&m, 1);
+        let evidence = crate::clip_verdicts::ClipEvidence {
+            not_recorded: vec![m.blocks[1].take_folder.clone()],
+            ..Default::default()
+        };
+        crate::clip_verdicts::apply(&m, &mut blocks, &evidence);
+        assert_eq!(
+            mark_not_reached(&m, &mut blocks, &stopped_in(1, Some(100))),
+            1
+        );
+        assert_eq!(not_reached(&blocks), [false, false, true]);
+        assert!(!blocks[1].captured && blocks[1].obs_not_recorded);
     }
 
     /// No markers at all: only the clips after the last one with a take.

@@ -211,6 +211,9 @@ impl FakeGame {
 
     /// The game `pid`, taking commands from now on.
     pub(crate) fn start_as(pid: u32) -> Self {
+        // Studio sends only to a pipe the game itself serves (#1959); this
+        // process serves this one, standing in for the game.
+        native::sys::game_pipe::serve_as_fake_game(pid);
         let mut pipe = Self::open_pipe(pid);
         let server = std::thread::spawn(move || {
             let mut commands = String::new();

@@ -162,6 +162,7 @@ def summarize(report, bad=KNOWN_BAD):
         "bad_lines": [line.strip() for line in both.splitlines() if any(b in line for b in bad)][:20],
         "alive_at_end": report.get("alive_at_end"),
         "error": report.get("error"),
+        "no_hook_log": report.get("no_hook_log"),
         "failed_steps": [f"{s['step']}" + (f" ({s['note']})" if s.get("note") else "") for s in failed],
     }
 
@@ -176,6 +177,8 @@ def table_line(run, summary):
         flags.append(f"{len(summary['bad_lines'])} bad line(s)")
     if summary.get("error"):
         flags.append(summary["error"])
+    if summary.get("no_hook_log"):
+        flags.append("NO HOOK LOG, crashes unseen")
     return (f"{run['install']:4} {run['demo']:40} last {'-' if last is None else f'{last:8.1f}'} s  "
             f"end: {summary.get('end_line') or '-'}" + (f"  [{', '.join(flags)}]" if flags else ""))
 

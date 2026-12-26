@@ -32,17 +32,22 @@ pub(crate) fn mark_ended_batch_takes(
 }
 
 /// Marks every take still captured whose video stops well before its
-/// audio, or holds no frames, as partial (#1105, `take_length::short_take`),
-/// for a batch caught up on after a restart. It runs after
+/// audio (or its plan, for a take with no sound, #2300), or holds no
+/// frames, as partial (#1105, `take_length::short_take`), for a batch
+/// caught up on after a restart. It runs after
 /// `catch_up_takes::apply_unfinished_takes` has named each take HLAE never
 /// finished by why it ended, so such a take keeps that cause even when its
 /// video also reads no frames (#2014's step 47). Takes with nothing on disk,
 /// or whose frames can't be counted (OBS, AGR: no video frames), are left
 /// as they are.
 pub(crate) fn mark_short_takes(manifest: &CaptureManifest, verified: &mut [VerifiedBlock]) {
-    let judged = judge_takes(manifest, verified, None, None, |block_folder, fps, _| {
-        take_length::short_take(block_folder, fps)
-    });
+    let judged = judge_takes(
+        manifest,
+        verified,
+        None,
+        None,
+        |block_folder, fps, plan, _| take_length::short_take(block_folder, fps, plan),
+    );
     mark_all(verified, judged);
 }
 
@@ -80,8 +85,8 @@ fn mark_files_partial(
     mark_all(verified, judged);
 }
 
-/// Each captured, unrendered take `judge` (take folder, capture rate,
-/// whether the block is on `drive_went`) finds partial. With `settle`, the
+/// Each captured, unrendered take `judge` (take folder, capture rate, the
+/// block's plan, whether the block is on `drive_went`) finds partial. With `settle`, the
 /// takes it found partial are looked at again after waiting `settle`, and
 /// so is any take `drive_went`, asked again, newly lists. The wait is taken
 /// when a take was found partial, or when `drive_went` is given and a take
@@ -94,13 +99,22 @@ fn judge_takes(
     verified: &[VerifiedBlock],
     settle: Option<std::time::Duration>,
     drive_went: Option<&dyn Fn() -> Vec<usize>>,
-    judge: impl Fn(&std::path::Path, i32, bool) -> Option<PartialTake>,
+    judge: impl Fn(
+        &std::path::Path,
+        i32,
+        Option<&native::hlcr::take_plan::TakePlan>,
+        bool,
+    ) -> Option<PartialTake>,
 ) -> Vec<(usize, PartialTake)> {
     let judge_block = |i: usize, went: &[usize]| {
-        manifest
-            .blocks
-            .get(i)
-            .and_then(|block| judge(&block.take_folder, manifest.capture_fps, went.contains(&i)))
+        manifest.blocks.get(i).and_then(|block| {
+            judge(
+                &block.take_folder,
+                manifest.capture_fps,
+                block.plan.as_ref(),
+                went.contains(&i),
+            )
+        })
     };
     let unrendered: Vec<usize> = verified
         .iter()

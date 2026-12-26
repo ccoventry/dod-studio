@@ -1,6 +1,8 @@
 // strings/capture.js: the app's text for running a capture batch: the footer, progress and what a batch leaves behind.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { counted, plural } from '../plural.js';
+
 /** The no-map leave-out names at most this many demos, then counts the rest. */
 const NO_MAP_NAMES_MAX = 5;
 
@@ -77,11 +79,11 @@ export const CAPTURE_STRINGS = {
       if (failed > 0) parts.push(`${failed} failed in the game (not captured)`);
       // A direct-to-video take whose FFmpeg never started (#2082).
       if (noVideo > 0) parts.push(`${noVideo} with no video, HLAE's FFmpeg never started: check HLAE's ffmpeg.ini path (not captured)`);
-      return `${captured}/${total} takes found on disk — ${parts.join(', ')}.`;
+      return `${captured}/${counted(total, 'take', 'takes')} found on disk — ${parts.join(', ')}.`;
     },
-    takesRenderStudioMiss: (captured, total, missingRender) => `${captured}/${total} takes captured, but ${missingRender} won't be seen by Render Studio.`,
-    allTakesVerified: (total) => `All ${total} takes verified on disk.`,
-    highlightsMarkedCaptured: (n) => ` ${n} highlight(s) marked Captured.`,
+    takesRenderStudioMiss: (captured, total, missingRender) => `${captured}/${counted(total, 'take', 'takes')} captured, but ${missingRender} won't be seen by Render Studio.`,
+    allTakesVerified: (total) => `${plural(total, '1 take', `All ${total} takes`)} verified on disk.`,
+    highlightsMarkedCaptured: (n) => ` ${counted(n, 'highlight', 'highlights')} marked Captured.`,
     BOTH_PATHS_REQUIRED: 'Set hl.exe and hlae.exe on Configuration → Paths first.',
     NO_CAPTURE_OUTPUT_DIR: 'Add a Capture Output folder on Configuration → Destinations first.',
     NO_CAPTURE_OUTPUT_DIR_WITH_SPACE: 'Configure at least one Capture Output directory with free space before starting a capture.',
@@ -129,9 +131,9 @@ export const CAPTURE_STRINGS = {
   },
   // ── A batch that ran while Studio was closed (batch_catch_up.js, #545) ──
   BATCH_CATCH_UP: {
-    caughtUp: (captured, total, marked, rendered = 0) => `A capture batch ran while DoD Studio was closed: ${captured} of ${total} clips are on disk.`
-      + (marked > rendered ? ` ${marked - rendered} highlight(s) marked Captured.` : '')
-      + (rendered > 0 ? ` ${rendered} highlight(s) marked Rendered: their clips were finished before it closed.` : ''),
+    caughtUp: (captured, total, marked, rendered = 0) => `A capture batch ran while DoD Studio was closed: ${captured} of ${counted(total, 'clip', 'clips')} ${plural(captured, 'is', 'are')} on disk.`
+      + (marked > rendered ? ` ${counted(marked - rendered, 'highlight', 'highlights')} marked Captured.` : '')
+      + (rendered > 0 ? ` ${counted(rendered, 'highlight', 'highlights')} marked Rendered: ${plural(rendered, 'its clip was', 'their clips were')} finished before it closed.` : ''),
     // Its direct-to-video clips with no video (#2082), not marked Captured.
     noVideo: (n) => ` ${n} recorded no video: HLAE's FFmpeg never started, check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab).`,
     // Its OBS takes salvaged after OBS's stop failed (#2066), not marked Captured.
@@ -157,7 +159,7 @@ export const CAPTURE_STRINGS = {
     TITLE: 'Capture the rest?',
     message: (captured, total, left) => (captured === 0
       ? `A capture batch stopped before the end while DoD Studio was closed, and none of its ${total === 1 ? 'clip is' : `${total} clips are`} on disk.`
-      : `A capture batch stopped before the end while DoD Studio was closed. ${captured} of ${total} clips are on disk and marked Captured; ${left === 1 ? '1 clip was' : `${left} clips were`} not captured.`),
+      : `A capture batch stopped before the end while DoD Studio was closed. ${captured} of ${counted(total, 'clip', 'clips')} ${plural(captured, 'is', 'are')} on disk and marked Captured; ${left === 1 ? '1 clip was' : `${left} clips were`} not captured.`),
     inProject: (name) => `Capture them now? Studio opens the project ${name}, ticks just those highlights and starts a capture batch.`,
     IN_QUEUE: 'Capture them now? Studio ticks just those highlights and starts a capture batch.',
     CAPTURE_BUTTON: 'Capture them now',
@@ -166,7 +168,7 @@ export const CAPTURE_STRINGS = {
   },
   // ── Highlights unticked once a batch has captured them (batch_untick.js) ──
   BATCH_UNTICK: {
-    logLine: (unticked, shortLeft) => `Capture batch ended: unticked ${unticked} captured highlight(s), left ${shortLeft} short one(s) ticked.`,
+    logLine: (unticked, shortLeft) => `Capture batch ended: unticked ${unticked} captured ${plural(unticked, 'highlight', 'highlights')}, left ${shortLeft} short ${plural(shortLeft, 'one', 'ones')} ticked.`,
   },
   // #443: the capture summary strip above Start Capture Batch.
   CAPTURE_SUMMARY: {
@@ -304,6 +306,9 @@ export const CAPTURE_STRINGS = {
     DEMOS: 'Checking the picked demos are where they were…',
     demosCounted: (done, total) => `Checking the picked demos are where they were (${done} of ${total})…`,
     MAPS: 'Checking the maps and demos for known problems…',
+    // Repair first, before the batch, on demos cut off before their end (#1983)
+    // or stopped by a connection stall (#2297).
+    repairing: (done, total) => `Repairing demos first (${done} of ${total})…`,
     PATHS: 'Checking the game and HLAE paths…',
     GAME: 'Checking whether the game is already open…',
     STEAM: 'Checking Steam…',
@@ -328,7 +333,7 @@ export const CAPTURE_STRINGS = {
     // Same wording as the footer: failed only for a batch that ran to its end.
     endLog: (outcome, elapsed, captured, total, short = 0) => {
       const failed = outcome === 'completed' && total != null ? total - captured : 0;
-      const counts = total == null ? '' : `: ${captured} of ${total} clip(s) captured`;
+      const counts = total == null ? '' : `: ${captured} of ${counted(total, 'clip', 'clips')} captured`;
       const word = { room_stop: 'stopped for lack of room', drive_stop: 'stopped because a capture drive was unplugged' }[outcome] || outcome;
       return `[capture] ${word} after ${elapsed}${counts}${failed > 0 ? `, ${failed} failed` : ''}${short > 0 ? `, ${short} shorter than planned` : ''}`;
     },

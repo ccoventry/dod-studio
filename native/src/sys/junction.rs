@@ -3,11 +3,12 @@
 //!
 //! Studio no longer makes one for a user (the Link Folder to Game button went
 //! in #779). The folder-walk tests need a real link to prove a walk skips it,
-//! and a Render While Capturing batch writes each clip through a link of its
-//! own that Studio may point at another drive before the clip starts
-//! (#1489, [`repoint`]). It is made through the Win32 reparse-point call rather
-//! than `cmd /c mklink /J`: `cmd` misreads `&`, `^` and `%` in a folder name,
-//! and the call needs no admin rights on NTFS.
+//! a capture batch links its folders beside `hl.exe` (`sys::folder_link`), and a
+//! Render While Capturing batch writes each clip through a link of its own
+//! that Studio may point at another drive before the clip starts (#1489,
+//! [`repoint`]). It is made through the Win32 reparse-point call rather than
+//! `cmd /c mklink /J`: `cmd` misreads `&`, `^` and `%` in a folder name
+//! (#1915), and the call needs no admin rights on NTFS.
 //!
 //! Removing one is `RemoveDirectory` on the link (`std::fs::remove_dir`),
 //! which unlinks it and leaves the target alone. [`remove`] refuses anything
@@ -40,9 +41,15 @@ pub fn plain_canonical(path: &Path) -> std::io::Result<PathBuf> {
 /// Makes `link` a junction to `target`, an existing folder on a local drive.
 /// `link` must not exist yet.
 pub fn create(link: &Path, target: &Path) -> std::io::Result<()> {
-    let text = local_target(target)?;
+    create_to_text(link, &local_target(target)?)
+}
+
+/// Makes `link` a junction to `target`, the path its reparse data holds after
+/// `\??\` (`G:\captures\a&b`), written as is: nothing on the target's drive
+/// is read. `link` must not exist yet; nothing is left there on a failure.
+pub fn create_to_text(link: &Path, target: &str) -> std::io::Result<()> {
     std::fs::create_dir(link)?;
-    if let Err(e) = win::set_mount_point(link, &text) {
+    if let Err(e) = win::set_mount_point(link, target) {
         let _ = std::fs::remove_dir(link);
         return Err(e);
     }

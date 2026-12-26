@@ -156,9 +156,9 @@ describe('the end of a batch', () => {
 
   it("words a gone drive's stop in the end log and Last Batch, never as room", () => {
     expect(STRINGS.CAPTURE_PROGRESS.endLog('drive_stop', '2 min', 1, 2))
-      .toBe('[capture] stopped because a capture drive was unplugged after 2 min: 1 of 2 clip(s) captured');
+      .toBe('[capture] stopped because a capture drive was unplugged after 2 min: 1 of 2 clips captured');
     expect(STRINGS.CAPTURE_PROGRESS.endLog('room_stop', '2 min', 1, 2))
-      .toBe('[capture] stopped for lack of room after 2 min: 1 of 2 clip(s) captured');
+      .toBe('[capture] stopped for lack of room after 2 min: 1 of 2 clips captured');
     expect(STRINGS.BATCH_RESULTS.outcome('drive_stop', '')).toBe("Stopped: the next clip's capture drive was unplugged.");
     expect(STRINGS.BATCH_RESULTS.notReachedBy('drive_gone')).toBe('Not reached: the batch stopped first because its capture drive was unplugged');
     expect(STRINGS.BATCH_RESULTS.cutShortBy('drive_gone')).not.toMatch(/room/);
@@ -194,14 +194,14 @@ describe('createCaptureProgress', () => {
     progress.end({ running: false, status: 'Complete', clips_captured: 2, clips_total: 2 });
     expect(progress.isRunning()).toBe(false);
     expect(statusEl.textContent).toBe('Done in 6 min 12 s: 2 clips captured');
-    expect(log).toHaveBeenLastCalledWith('[capture] completed after 6 min 12 s: 2 of 2 clip(s) captured');
+    expect(log).toHaveBeenLastCalledWith('[capture] completed after 6 min 12 s: 2 of 2 clips captured');
 
     // The log line carries the footer's failed and short counts (#1401).
     const log2 = vi.fn();
     const p2 = createCaptureProgress({ statusEl, container: null, now: () => t, log: log2 });
     p2.update({ running: true, stage: 'capturing', index: 0, total: 3 });
     p2.end({ running: false, status: 'Complete', clips_captured: 2, clips_total: 3, clips_short: 1 });
-    expect(log2).toHaveBeenLastCalledWith('[capture] completed after 0.0 s: 2 of 3 clip(s) captured, 1 failed, 1 shorter than planned');
+    expect(log2).toHaveBeenLastCalledWith('[capture] completed after 0.0 s: 2 of 3 clips captured, 1 failed, 1 shorter than planned');
   });
 
   it('logs and says a stop for room as that, not as a cancel (#1685)', () => {
@@ -210,7 +210,7 @@ describe('createCaptureProgress', () => {
     const progress = createCaptureProgress({ statusEl, container: null, now: () => 0, log });
     progress.update({ running: true, stage: 'capturing', index: 0, total: 31 });
     progress.end({ running: false, status: 'Stopped for room', stopped_for: 'room', stopped_clip: 13, clips_captured: 12, clips_total: 31 });
-    expect(log).toHaveBeenLastCalledWith('[capture] stopped for lack of room after 0.0 s: 12 of 31 clip(s) captured');
+    expect(log).toHaveBeenLastCalledWith('[capture] stopped for lack of room after 0.0 s: 12 of 31 clips captured');
     expect(statusEl.textContent).toBe('Stopped: no room');
   });
 

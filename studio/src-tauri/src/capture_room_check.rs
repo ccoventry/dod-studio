@@ -245,13 +245,17 @@ pub(super) fn measure_room(
         .collect();
     let (since_finished, stuck) = {
         let mut state = lock_or_recover(state);
-        let stuck = policy.makes_room() && state.kept.stuck_on(&block.volume);
+        let stuck: Vec<bool> = measured
+            .iter()
+            .map(|m| policy.makes_room() && state.kept.stuck_under(&blocks[m.index].folder))
+            .collect();
         (state.note_finished(&finished), stuck)
     };
     let mut counted: Vec<Counted> = measured
         .iter()
         .zip(since_finished)
-        .map(|(take, since_finished)| Counted {
+        .zip(stuck)
+        .map(|((take, since_finished), stuck)| Counted {
             block: blocks[take.index].folder.clone(),
             take: pending_take(&TakeFacts {
                 raw_bytes: take.raw_bytes,
@@ -260,8 +264,8 @@ pub(super) fn measure_room(
                 exports_here,
                 deletes,
                 since_handover: take.handed_over.map(|at| at.elapsed()),
-                // Only clean-up deletes it, and it gets to none there now: it
-                // counts as one finished long ago.
+                // Only clean-up deletes it, and it keeps failing to: it counts
+                // as one finished long ago.
                 since_finished: since_finished.map(|d| if stuck { Duration::MAX } else { d }),
                 deleting: take.deleting,
             }),

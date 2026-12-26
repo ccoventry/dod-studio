@@ -1,6 +1,9 @@
 use super::*;
 use crate::fast_load::Pace;
 use crate::review_keys::clock_text;
+use crate::review_queue_file::{
+    KILL_SEP, PART_SEP, QUEUE_HEADER, parse_details, parse_kill_seconds, parse_options,
+};
 
 fn queue_text(lines: &[&str]) -> String {
     std::iter::once(QUEUE_HEADER)
@@ -21,6 +24,7 @@ fn highlight(demo: &str, verdict: Option<Verdict>) -> Highlight {
         note: String::new(),
         spectate: None,
         details: Vec::new(),
+        kill_seconds: Vec::new(),
     }
 }
 
@@ -45,6 +49,30 @@ fn a_queue_line_carries_each_kills_victim_and_weapon() {
         ]
     );
     assert_eq!(queue[0].spectate, None);
+}
+
+#[test]
+fn a_queue_line_carries_each_kills_time_in_the_recording() {
+    // #1601: an eleventh field, after an empty details field.
+    let (queue, _) = parse_queue(&queue_text(&[
+        "p.dem\t1\tm00cat\t5,9\t1\t2\t-\t\t-\t\t500.2,503.9",
+    ]))
+    .unwrap();
+    assert_eq!(queue[0].kill_seconds, vec![500.2, 503.9]);
+    assert_eq!(queue[0].details, vec![]);
+    // An older Studio's line has none.
+    let (queue, _) = parse_queue(&queue_text(&["p.dem\t1\tm00cat\t5,9\t1\t2\t-\t"])).unwrap();
+    assert_eq!(queue[0].kill_seconds, Vec::<f64>::new());
+}
+
+#[test]
+fn kill_seconds_that_are_not_one_readable_time_per_kill_are_dropped() {
+    assert_eq!(parse_kill_seconds(Some("1.5, 2.5"), 2), vec![1.5, 2.5]);
+    assert_eq!(parse_kill_seconds(Some("1.5"), 2), Vec::<f64>::new());
+    assert_eq!(parse_kill_seconds(Some("1.5,x"), 2), Vec::<f64>::new());
+    assert_eq!(parse_kill_seconds(Some("1.5,inf"), 2), Vec::<f64>::new());
+    assert_eq!(parse_kill_seconds(Some(""), 1), Vec::<f64>::new());
+    assert_eq!(parse_kill_seconds(None, 1), Vec::<f64>::new());
 }
 
 #[test]
@@ -154,10 +182,11 @@ fn the_box_shows_the_header_in_every_phase() {
     h.note = "nice flick".to_string();
     let mut review = review_of(vec![h, highlight("a", None)], playing());
     let expected = vec![
-        "Highlight 1 of 2 | 4 kills | answered yes",
+        "Highlight 1 of 2 | answered yes",
         "1 left to answer",
-        "Player m00cat",
-        "Kills 2-3 (was 1-4)",
+        "Player: m00cat",
+        "Demo: a",
+        "Kills 2-3 (was 1-4) | Duration 2.0 s",
         "Note: nice flick",
     ];
     let with_clock = |r: &Review| header_text(r, Some(11.0), 1.0);
@@ -183,10 +212,10 @@ fn a_long_note_takes_more_lines_in_the_header() {
     h.note = "word ".repeat(30);
     let review = review_of(vec![h], playing());
     let header = header_text(&review, None, 1.0);
-    // Title, what is left, range and three note lines; no player in the
-    // queue.
-    assert_eq!(header.len(), 6);
-    assert!(header[3].starts_with("Note: word"));
+    // Title, what is left, demo, range and three note lines; no player in
+    // the queue.
+    assert_eq!(header.len(), 7);
+    assert!(header[4].starts_with("Note: word"));
 }
 
 #[test]
@@ -289,6 +318,78 @@ fn the_header_carries_the_fast_forward_options() {
 }
 
 #[test]
+fn the_header_carries_each_demos_file_as_studio_saw_it() {
+    let text = format!(
+        "{QUEUE_HEADER}\tgap=8\tcheck=52428800:1766620800123456700:C:/d=1/a b.dem\tcheck=bad:1:C:/b.dem\tfrom=3\nC:/d=1/a b.dem\t1\tp\t5\t1\t1\t-\t"
+    );
+    let checks = crate::review_queue_file::parse_checks(&text);
+    let (queue, options) = parse_queue(&text).unwrap();
+    assert_eq!(checks.len(), 1, "{checks:?}");
+    let stamp = crate::demo_check::DemoStamp::parse("52428800:1766620800123456700");
+    assert!(stamp.is_some());
+    assert_eq!(checks.get(&queue[0].demo).copied(), stamp);
+    // The other options are read as before.
+    assert_eq!((options.gap, options.from), (8.0, Some(3.0)));
+    // An older Studio's queue.
+    assert!(crate::review_queue_file::parse_checks(&queue_text(&[])).is_empty());
+}
+
+/// A demo saved over while the review ran is another recording: the review
+/// says so and never tells the engine to open it.
+#[test]
+fn a_demo_changed_since_studio_checked_it_is_not_loaded() {
+    // A file that is there, with a stamp it can't have.
+    let demo = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let mut h = highlight(demo, None);
+    h.player = "m00cat".to_string();
+    // Answered in a fast-forwarded gap, at a speed of the keys' choosing.
+    let mut phase = playing();
+    if let Phase::Playing { fast, .. } = &mut phase {
+        *fast = true;
+    }
+    let mut review = review_of(vec![h], phase);
+    review.loaded = None;
+    review.speed = Some(2.0);
+    let stamp = crate::demo_check::DemoStamp::parse("1:1").unwrap();
+    review.handed.insert(demo.to_string(), stamp);
+    go_to(&mut review, 0);
+    assert!(!RAN.with(|ran| ran.borrow().iter().any(|l| l.contains("viewdemo"))));
+    assert!(!sped(&review), "nothing plays on sped up behind the tab");
+    // Why, on one line of the Review tab.
+    let line = detail(&review.queue[0], &review.phase);
+    assert!(line.contains(crate::demo_check::CHANGED), "{line}");
+    assert!(line.chars().count() <= 85, "{line}");
+}
+
+/// None of a changed demo's highlights can play, so one Next or Back leaves
+/// it; a highlight that failed on its own is passed alone.
+#[test]
+fn only_a_changed_demo_is_left_whole() {
+    let mut review = review_of(vec![highlight("a", None)], Phase::Waiting);
+    assert!(!demo_changed(&review));
+    review.phase = Phase::Failed("the demo stopped".into());
+    assert!(!demo_changed(&review));
+    fail(&mut review, crate::demo_check::CHANGED.into());
+    assert!(demo_changed(&review));
+}
+
+#[test]
+fn next_out_of_a_changed_demo_lands_on_the_next_demo_or_ends_the_review() {
+    let changed = |queue: Vec<Highlight>| {
+        let mut review = review_of(queue, Phase::Waiting);
+        fail(&mut review, crate::demo_check::CHANGED.into());
+        Some(review)
+    };
+    let queue = ["a", "a", "a", "b"].map(|demo| highlight(demo, None));
+    let mut guard = changed(queue.to_vec());
+    advance(&mut guard);
+    assert_eq!(guard.as_ref().expect("the review goes on").at, 3);
+    let mut guard = changed(queue[..3].to_vec());
+    advance(&mut guard);
+    assert!(guard.is_none(), "no later demo: the review is over");
+}
+
+#[test]
 fn from_here_on_the_header_starts_at_the_first_highlight_after_it() {
     let text = format!("{QUEUE_HEADER}\tfrom=400.5\nd.dem\t1\tp\t5\t1\t1\t-\t");
     let (_, options) = parse_queue(&text).unwrap();
@@ -384,10 +485,12 @@ fn a_bad_queue_says_why() {
             .unwrap_err()
             .contains("kill times")
     );
+    // A line may have 7 to 11 fields: the error names the least, not a
+    // count a newer line no longer has.
     assert!(
         parse_queue(&queue_text(&["d.dem\t1"]))
             .unwrap_err()
-            .contains("fields")
+            .ends_with("has 2 fields, fewer than the 7 a highlight needs")
     );
 }
 
@@ -502,6 +605,7 @@ fn review_of(queue: Vec<Highlight>, phase: Phase) -> Review {
         speed: None,
         places: crate::review_progress::demo_places(&queue),
         left: unanswered(&queue),
+        handed: Default::default(),
         queue,
     }
 }
@@ -528,6 +632,23 @@ fn the_keys_answer_while_a_highlight_plays_and_at_its_end() {
     let (panel, mode) = panel_view(&review, now, None, 1.0);
     assert_eq!(mode, KeyMode::Live);
     assert!(panel.is_some_and(|p| p.keys && p.mode == KeyMode::Live && p.status.is_empty()));
+}
+
+#[test]
+fn the_demo_keys_are_lit_only_in_a_review_of_several_demos() {
+    let several = |demos: &[&str]| {
+        let review = review_of(
+            demos.iter().map(|d| highlight(d, None)).collect(),
+            Phase::Waiting,
+        );
+        let now = review.keys_from;
+        panel_view(&review, now, None, 1.0)
+            .0
+            .expect("a panel")
+            .several_demos
+    };
+    assert!(!several(&["a", "a"]));
+    assert!(several(&["a", "b"]));
 }
 
 #[test]

@@ -87,12 +87,18 @@ pub(super) fn settle_with(
 /// its settling. The files decide first, read once
 /// (`take_length::partial_take`): a sound file HLAE never finished, which a
 /// drive that went and came back leaves whether or not a look saw it go
-/// (#2014), then a video short of its sound or with no frames; an AGR
-/// take's sound is judged so too, before the batch's end moves it. Only a
-/// take they prove nothing about (OBS, no sound) needs `drive_went`, and
-/// is then partial unless they show it whole.
-pub(super) fn judge(folder: &Path, capture_fps: i32, drive_went: bool) -> Option<PartialTake> {
-    native::hlcr::take_length::partial_take(folder, capture_fps, drive_went)
+/// (#2014), then a video short of its sound (or of `plan`, the batch's
+/// plan for the block, for a take with no sound, #2300) or with no frames;
+/// an AGR take's sound is judged so too, before the batch's end moves it.
+/// Only a take they prove nothing about (OBS, no sound) needs
+/// `drive_went`, and is then partial unless they show it whole.
+pub(super) fn judge(
+    folder: &Path,
+    capture_fps: i32,
+    plan: Option<&native::hlcr::take_plan::TakePlan>,
+    drive_went: bool,
+) -> Option<PartialTake> {
+    native::hlcr::take_length::partial_take(folder, capture_fps, plan, drive_went)
 }
 
 /// HLAE writes the take into a numbered folder inside the block's.

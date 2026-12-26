@@ -55,6 +55,7 @@ impl<'a> Kept<'a> {
     fn asked(&self, volume: &str, failed: &[&str]) {
         let made = MadeRoom::Deleted {
             failed: failed.iter().map(PathBuf::from).collect(),
+            newly_failed: failed.len(),
         };
         let asked = lock_or_recover(self.state)
             .kept
@@ -143,6 +144,7 @@ fn blocks() -> Vec<RoomBlock> {
             take_key: String::new(),
             source_streak_indices: vec![],
             link: None,
+            plan: None,
         })
         .collect()
 }
@@ -270,6 +272,11 @@ fn a_take_already_counted_is_not_counted_again_as_kept() {
     assert!(drive.sized.borrow().is_empty());
 }
 
+/// b alone on F:, enough for the clip.
+fn one_kept(state: &Mutex<State>) -> Kept<'_> {
+    Kept::new(state, &[("F:/old/b", "f", 6 * GB)])
+}
+
 /// b is the oldest, c the next: both on F:, either enough for the clip.
 fn two_kept(state: &Mutex<State>) -> Kept<'_> {
     Kept::new(
@@ -279,11 +286,10 @@ fn two_kept(state: &Mutex<State>) -> Kept<'_> {
 }
 
 /// The first failure is the one that counts, however often clean-up tries.
-/// Clean-up never gets past it, so the take behind it is no room either.
 #[test]
 fn a_failed_delete_counts_from_its_first_try() {
     let state = Mutex::new(State::default());
-    let drive = two_kept(&state);
+    let drive = one_kept(&state);
     drive.asked("f", &["f:/OLD/b"]);
     assert_eq!(drive.decide(), hold(6 * GB), "it is tried again");
     drive.wait(FAILED_GRACE);
@@ -291,15 +297,43 @@ fn a_failed_delete_counts_from_its_first_try() {
     assert_eq!(drive.decide(), CANNOT_FIT);
 }
 
-/// This batch's own take that has only just finished is behind the failing one
-/// too, seen live in step 49 of #1946's review: it held the batch to the
-/// minute after which a hold nothing renders for stops.
+/// #1988: clean-up tries the takes behind one whose delete failed lately, so
+/// only the failing take stops counting; the one behind it is still room, and
+/// the failing one isn't even sized.
 #[test]
-fn a_take_just_finished_behind_a_failing_one_is_no_room() {
+fn only_the_take_clean_up_keeps_failing_on_stops_counting() {
+    let state = Mutex::new(State::default());
+    let drive = two_kept(&state);
+    drive.asked("f", &["F:/old/b"]);
+    drive.wait(FAILED_GRACE);
+    drive.asked("f", &["F:/old/b"]);
+    assert_eq!(drive.decide(), hold(6 * GB));
+    assert_eq!(*drive.sized.borrow(), vec![PathBuf::from("F:/old/c")]);
+}
+
+/// This batch's own take that has only just finished still counts while
+/// clean-up fails on an older take: clean-up gets to it first now (#1988).
+/// Before, it was no room, and held the batch to the minute after which a
+/// hold nothing renders for stops (step 49 of #1946's review).
+#[test]
+fn a_take_just_finished_behind_a_failing_one_still_counts() {
     let state = recorded_long_ago();
     let mut drive = two_kept(&state);
     drive.row = Some("Finished");
     drive.asked("f", &["F:/old/b"]);
+    assert_eq!(drive.decide(), hold(10 * GB));
+    drive.wait(FAILED_GRACE);
+    assert_eq!(drive.decide(), hold(10 * GB));
+}
+
+/// This batch's own finished take, when it is the one clean-up keeps failing
+/// on, is no room; its render still to come is.
+#[test]
+fn a_take_of_this_batch_clean_up_keeps_failing_on_is_no_room() {
+    let state = recorded_long_ago();
+    let mut drive = Kept::new(&state, &[]);
+    drive.row = Some("Finished");
+    drive.asked("f", &["F:/s/b0/take0000"]);
     assert_eq!(drive.decide(), hold(10 * GB));
     drive.wait(FAILED_GRACE);
     assert_eq!(drive.decide(), CANNOT_FIT);
@@ -312,7 +346,7 @@ fn a_take_just_finished_behind_a_failing_one_is_no_room() {
 #[test]
 fn a_delete_that_stopped_failing_counts_again() {
     let state = Mutex::new(State::default());
-    let drive = two_kept(&state);
+    let drive = one_kept(&state);
     drive.asked("f", &["F:/old/b"]);
     drive.wait(Duration::from_secs(600));
     drive.asked("g", &["G:/old/a"]);
@@ -326,7 +360,7 @@ fn a_delete_that_stopped_failing_counts_again() {
 #[test]
 fn a_new_hold_counts_a_take_that_failed_before() {
     let state = Mutex::new(State::default());
-    let drive = two_kept(&state);
+    let drive = one_kept(&state);
     drive.asked("f", &["F:/old/b"]);
     drive.wait(Duration::from_secs(600));
     assert_eq!(drive.decide(), CANNOT_FIT);
@@ -341,7 +375,7 @@ fn a_new_hold_counts_a_take_that_failed_before() {
 #[test]
 fn a_failure_lapses_once_asks_there_stop_trying_the_take() {
     let state = Mutex::new(State::default());
-    let drive = two_kept(&state);
+    let drive = one_kept(&state);
     drive.asked("f", &["F:/old/b"]);
     drive.wait(FAILED_GRACE);
     drive.asked("f", &["F:/old/b"]);

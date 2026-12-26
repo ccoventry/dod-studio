@@ -1,8 +1,10 @@
 // Demos missing from disk (#1964): the Master Demo Queue's line, Look again,
 // and the list of moved demos to tick.
 
-const demos = (n) => `${n} demo${n === 1 ? '' : 's'}`;
-const is = (n) => (n === 1 ? 'is' : 'are');
+import { counted, plural } from '../plural.js';
+
+const demos = (n) => counted(n, 'demo', 'demos');
+const is = (n) => plural(n, 'is', 'are');
 const FEW = 3;
 const fewNames = (names) => (names.length > 0 && names.length <= FEW ? ` (${names.join(', ')})` : '');
 
@@ -81,20 +83,21 @@ export const MISSING_DEMOS_STRINGS = {
     },
 
     // The activity log.
-    lookStartLog: (n) => `[project] Look again: ${n} missing demo(s)`,
+    lookStartLog: (n) => `[project] Look again: ${n} missing ${plural(n, 'demo', 'demos')}`,
     lookEndLog: ({ back, moved, missing, ms }) => `[project] Look again: ${back} back, ${moved} at a new place, ${missing} still missing, in ${ms} ms`,
     LOOK_REPLACED_LOG: '[project] Look again: its demos left the queue meanwhile (another project, or cleared); nothing changed',
     LOOK_FAILED_LOG: '[project] Look again: the files could not be checked',
-    foundLog: (found, names) => `[project] found ${found} moved demo(s)${fewNames(names)}, asking`,
-    answerLog: (used, offered) => `[project] using ${used} of ${offered} found demo(s)`,
-    othersLog: ({ located, others, found, ms }) => `[project] located ${located}; looked near it for ${others} other missing demo(s): ${found} found, in ${ms} ms`,
-    othersSkippedLog: (others, why) => `[project] didn't look for the ${others} other missing demo(s): ${why}`,
+    foundLog: (found, names) => `[project] found ${found} moved ${plural(found, 'demo', 'demos')}${fewNames(names)}, asking`,
+    answerLog: (used, offered) => `[project] using ${used} of ${offered} found ${plural(offered, 'demo', 'demos')}`,
+    othersLog: ({ located, others, found, ms }) => `[project] located ${located}; looked near it for ${others} other missing ${plural(others, 'demo', 'demos')}: ${found} found, in ${ms} ms`,
+    othersSkippedLog: (others, why) => `[project] didn't look for the ${others} other missing ${plural(others, 'demo', 'demos')}: ${why}`,
     // Why, for the log line above and for othersSkipped.
     OTHERS_SKIPPED_LOOKING: 'DoD Studio was already looking for missing demos',
     OTHERS_SKIPPED_BATCH: 'a capture batch is running',
     OTHERS_SKIPPED_OPENING: 'a project is opening',
-    relocatedLog: (used, gone, ms) => `[project] pointed ${used} demo(s) at the files found, ${gone} no longer usable, in ${ms} ms`,
+    relocatedLog: (used, gone, ms) => `[project] pointed ${demos(used)} at the files found, ${gone} no longer usable, in ${ms} ms`,
     locateLog: (name, outcome) => `[project] Locate ${name}: ${outcome}`,
+    followFailedLog: (err) => `[project] relocated demos' match and half not worked out again: ${err}`,
     SEARCH_FAILED_LOG: '[project] the search for moved demos failed; no row was changed',
   },
 };

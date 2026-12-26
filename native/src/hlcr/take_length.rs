@@ -9,14 +9,18 @@
 //! take. Not captured, so never rendered or deleted automatically, the same
 //! as a clip Cancel cut short (#1081).
 //!
-//! The audio is the yardstick rather than the batch's planned record span:
-//! the plan converts frames to seconds by the demo's average frame rate
-//! (the scanner only times the demo's opening frames), which is off by the
-//! recorder's frame-rate swings. Measured on a real 300 fps take: planned
-//! 18.49 s, video and audio both 19.33 s.
+//! The audio is the yardstick because it measures what HLAE actually ran.
+//! The batch's planned record span is the fallback: since #1084 it is on
+//! the `viewdemo` clock, and plans match their takes to within a frame
+//! (`capture_engine::clip_verdict`, #1398: 16.75 s of 16.76 s). A take with no sound at
+//! all (the game's sound export was off, #2300) has no audio to measure, so
+//! its video is held to the plan instead, with the same slack `take_plan`'s
+//! length check allows; a take with neither is not judged.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+
+use super::take_plan::TakePlan;
 
 /// How much shorter than its audio a take's video may be and still count as
 /// whole: a tenth, and never less than half a second, so a frame or two at
@@ -29,7 +33,8 @@ pub const SHORT_MIN_SECONDS: f64 = 0.5;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PartialCause {
-    /// Its video stops well before its audio (#1105).
+    /// Its video stops well before its audio (#1105), or, for a take with
+    /// no sound, before the batch's plan (#2300).
     StoppedEarly,
     /// It holds no video frames at all, whatever its audio says (#2014).
     NoFrames,
@@ -52,8 +57,23 @@ pub struct PartialTake {
     /// `None` when its frames can't be counted (OBS, AGR: no video frames)
     /// or the capture rate is unknown.
     pub video_secs: Option<f64>,
-    /// `None` when it has no wav, or one whose length can't be read.
+    /// How long the video should run: its audio's length, or the plan's for
+    /// a take with no sound (#2300), as `against` says. `None` when it has
+    /// a wav whose length can't be read, or no wav and no plan. Sent as
+    /// `audio_secs`, the name the Capture tab's Last Batch reads.
     pub audio_secs: Option<f64>,
+    /// Which of the two `audio_secs` is.
+    pub against: MeasuredAgainst,
+}
+
+/// What a take's video length is measured against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeasuredAgainst {
+    /// The take's own `sound.wav`.
+    Sound,
+    /// The batch's plan for the block: the take has no sound (#2300).
+    Plan,
 }
 
 /// Whether `video` seconds against `audio` seconds is short. An unknown or
@@ -105,6 +125,8 @@ enum WavEnd {
 /// One take folder's files, read once.
 struct TakeFiles {
     frames: Option<usize>,
+    /// Whether it has a sound file at all, read or not (#2300).
+    has_wav: bool,
     audio_secs: Option<f64>,
     wav: WavEnd,
 }
@@ -112,16 +134,20 @@ struct TakeFiles {
 impl TakeFiles {
     fn read(folder: &Path) -> Self {
         let frames = super::scanner::take_frame_count(folder);
-        let header = super::scanner::take_wav(folder).and_then(|wav| read_wav_header(&wav));
+        let wav = super::scanner::take_wav(folder);
+        let has_wav = wav.is_some();
+        let header = wav.and_then(|wav| read_wav_header(&wav));
         let Some((buf, file_len)) = header else {
             return Self {
                 frames,
+                has_wav,
                 audio_secs: None,
                 wav: WavEnd::Missing,
             };
         };
         Self {
             frames,
+            has_wav,
             audio_secs: wav_seconds_in(&buf, file_len),
             wav: wav_end_in(&buf, file_len),
         }
@@ -132,6 +158,18 @@ impl TakeFiles {
     fn video_secs(&self, capture_fps: i32) -> Option<f64> {
         let frames = self.frames?;
         (capture_fps > 0).then(|| frames as f64 / f64::from(capture_fps))
+    }
+
+    /// How long its video should run, in seconds: its wav's length, or the
+    /// plan's video length when it has no wav (#2300). A wav whose header
+    /// can't be read is not passed over for the plan: that take has sound,
+    /// unread.
+    fn expected_length(&self, plan: Option<&TakePlan>) -> Option<(f64, MeasuredAgainst)> {
+        if self.has_wav {
+            self.audio_secs.map(|secs| (secs, MeasuredAgainst::Sound))
+        } else {
+            plan.map(|plan| (plan.video_length_secs(), MeasuredAgainst::Plan))
+        }
     }
 
     /// Its files prove it whole: frames, a finished wav that holds sound, and
@@ -162,6 +200,7 @@ fn partial_of(cause: PartialCause, takes: &[TakeFiles], capture_fps: i32) -> Par
         cause,
         video_secs: longest(&|t| t.video_secs(capture_fps)),
         audio_secs: longest(&|t| t.audio_secs),
+        against: MeasuredAgainst::Sound,
     }
 }
 
@@ -169,7 +208,9 @@ fn partial_of(cause: PartialCause, takes: &[TakeFiles], capture_fps: i32) -> Par
 /// (#1105, #2014): [`cut_off_take`]'s cause first, then [`short_take`]'s,
 /// then, when its capture drive was seen gone while it was written
 /// (`drive_went`), [`unconfirmed_take`]'s. `None` when none applies. The
-/// settle verdict and the take check both judge a take by this.
+/// settle verdict and the take check both judge a take by this. `plan` is
+/// the batch's plan for the block, which a take with no sound is held to
+/// (#2300).
 ///
 /// A sound file HLAE never finished comes first because it says why the
 /// take is partial: the recording was cut off, and its video was cut with
@@ -181,11 +222,12 @@ fn partial_of(cause: PartialCause, takes: &[TakeFiles], capture_fps: i32) -> Par
 pub fn partial_take(
     block_folder: &Path,
     capture_fps: i32,
+    plan: Option<&TakePlan>,
     drive_went: bool,
 ) -> Option<PartialTake> {
     let takes = read_takes(block_folder);
     cut_off_in(&takes, capture_fps)
-        .or_else(|| short_in(&takes, capture_fps))
+        .or_else(|| short_in(&takes, capture_fps, plan))
         .or_else(|| {
             drive_went
                 .then(|| unconfirmed_in(&takes, capture_fps))
@@ -194,33 +236,47 @@ pub fn partial_take(
 }
 
 /// The take under `block_folder` (or the take folder itself) checked
-/// against its own audio, its video counted at `capture_fps` frames a
-/// second. A take whose frames were counted and came to none is partial
-/// whatever its audio says ([`PartialCause::NoFrames`]): a drive pulled a
-/// second into the clip left an AVI never finalised beside a wav with no
-/// sound in it yet, and both lengths read 0 (#2014, the owner's step 20b).
-/// `None` when it's whole or its video length is unknown: an OBS take
-/// (audio inside a video whose frames aren't counted), an AGR take (no
+/// against its own audio, or against `plan` (the batch's plan for the
+/// block) when it has no wav (#2300), its video counted at `capture_fps`
+/// frames a second. A take whose frames were counted and came to none is
+/// partial whatever its audio says ([`PartialCause::NoFrames`]): a drive
+/// pulled a second into the clip left an AVI never finalised beside a wav
+/// with no sound in it yet, and both lengths read 0 (#2014, the owner's
+/// step 20b). `None` when it's whole or its video length is unknown: an OBS
+/// take (audio inside a video whose frames aren't counted), an AGR take (no
 /// video frames to count), or no capture rate; or when frames were counted
-/// but its audio length is unknown (no wav).
-pub fn short_take(block_folder: &Path, capture_fps: i32) -> Option<PartialTake> {
-    short_in(&read_takes(block_folder), capture_fps)
+/// but how long it should run is unknown (a wav whose length can't be read,
+/// or no wav and no plan).
+pub fn short_take(
+    block_folder: &Path,
+    capture_fps: i32,
+    plan: Option<&TakePlan>,
+) -> Option<PartialTake> {
+    short_in(&read_takes(block_folder), capture_fps, plan)
 }
 
-fn short_in(takes: &[TakeFiles], capture_fps: i32) -> Option<PartialTake> {
+fn short_in(takes: &[TakeFiles], capture_fps: i32, plan: Option<&TakePlan>) -> Option<PartialTake> {
     takes.iter().find_map(|take| {
         let video_secs = take.video_secs(capture_fps)?;
-        let cause = if take.frames == Some(0) {
-            PartialCause::NoFrames
-        } else if is_short(video_secs, take.audio_secs?) {
-            PartialCause::StoppedEarly
+        let expected = take.expected_length(plan);
+        let (cause, audio_secs, against) = if take.frames == Some(0) {
+            let (audio_secs, against) = expected.map_or(
+                (take.audio_secs, MeasuredAgainst::Sound),
+                |(secs, against)| (Some(secs), against),
+            );
+            (PartialCause::NoFrames, audio_secs, against)
         } else {
-            return None;
+            let (expected_secs, against) = expected?;
+            if !is_short(video_secs, expected_secs) {
+                return None;
+            }
+            (PartialCause::StoppedEarly, Some(expected_secs), against)
         };
         Some(PartialTake {
             cause,
             video_secs: Some(video_secs),
-            audio_secs: take.audio_secs,
+            audio_secs,
+            against,
         })
     })
 }
@@ -538,19 +594,83 @@ mod tests {
         // 30 frames at 10 fps: 3 s of video against 10 s of audio.
         bmp_take(&block.path().join("take0000"), 30, 10.0);
         assert_eq!(
-            short_take(block.path(), 10),
+            short_take(block.path(), 10, None),
             Some(PartialTake {
                 cause: PartialCause::StoppedEarly,
                 video_secs: Some(3.0),
-                audio_secs: Some(10.0)
+                audio_secs: Some(10.0),
+                against: MeasuredAgainst::Sound,
             })
         );
         // No capture rate: not judged.
-        assert_eq!(short_take(block.path(), 0), None);
+        assert_eq!(short_take(block.path(), 0, None), None);
 
         let whole = Scratch::new("take_length_bmp_whole");
         bmp_take(&whole.path().join("take0000"), 30, 3.0);
-        assert_eq!(short_take(whole.path(), 10), None);
+        assert_eq!(short_take(whole.path(), 10, None), None);
+    }
+
+    /// A plan `secs` long, recorded at real time.
+    fn plan(secs: f64) -> TakePlan {
+        TakePlan {
+            length_secs: secs,
+            kill_offsets_secs: Vec::new(),
+            sped_up: Vec::new(),
+            lead_secs: None,
+            kills: Vec::new(),
+        }
+    }
+
+    /// A frame sequence HLAE wrote with its sound off (#2300).
+    fn no_sound_bmp_take(take: &Path, frames: usize) {
+        let stream = take.join("all");
+        std::fs::create_dir_all(&stream).unwrap();
+        for i in 0..frames {
+            std::fs::write(stream.join(format!("{i:05}.bmp")), b"bmp").unwrap();
+        }
+    }
+
+    /// #2300: with no sound to measure, a take is held to its plan, and
+    /// says so.
+    #[test]
+    fn a_take_with_no_sound_is_checked_against_its_plan() {
+        let block = Scratch::new("take_length_silent_plan");
+        // 30 frames at 10 fps: 3 s of video against a 10 s plan.
+        no_sound_bmp_take(&block.path().join("take0000"), 30);
+        assert_eq!(
+            short_take(block.path(), 10, Some(&plan(10.0))),
+            Some(PartialTake {
+                cause: PartialCause::StoppedEarly,
+                video_secs: Some(3.0),
+                audio_secs: Some(10.0),
+                against: MeasuredAgainst::Plan,
+            })
+        );
+        // Within the slack of a 3.2 s plan: whole.
+        assert_eq!(short_take(block.path(), 10, Some(&plan(3.2))), None);
+        // Longer than the plan is never short.
+        assert_eq!(short_take(block.path(), 10, Some(&plan(1.0))), None);
+    }
+
+    /// A take whose wav can't be read still has sound: it is not held to
+    /// the plan in its place, so unread sound never marks it partial.
+    #[test]
+    fn a_take_whose_wav_cant_be_read_is_not_held_to_the_plan() {
+        let block = Scratch::new("take_length_unread_wav");
+        let take = block.path().join("take0000");
+        // 30 frames at 10 fps: 3 s of video, which a 10 s plan would call short.
+        no_sound_bmp_take(&take, 30);
+        std::fs::write(take.join("sound.wav"), b"not a wav header at all").unwrap();
+        assert_eq!(short_take(block.path(), 10, Some(&plan(10.0))), None);
+    }
+
+    /// A take with sound is measured against its sound, never the plan, even
+    /// when the plan says it should be longer.
+    #[test]
+    fn a_take_with_sound_is_never_held_to_the_plan() {
+        let block = Scratch::new("take_length_sound_not_plan");
+        bmp_take(&block.path().join("take0000"), 30, 3.0);
+        assert_eq!(short_take(block.path(), 10, Some(&plan(10.0))), None);
     }
 
     #[test]
@@ -560,16 +680,16 @@ mod tests {
         let stream = block.path().join("take0000").join("all");
         std::fs::create_dir_all(&stream).unwrap();
         std::fs::write(stream.join("video.mp4"), b"not counted").unwrap();
-        assert_eq!(short_take(block.path(), 60), None);
-        // Frames but no audio.
+        assert_eq!(short_take(block.path(), 60, Some(&plan(10.0))), None);
+        // Frames but no audio, and no plan to hold them to.
         let silent = Scratch::new("take_length_no_wav");
         let stream = silent.path().join("take0000").join("all");
         std::fs::create_dir_all(&stream).unwrap();
         std::fs::write(stream.join("00000.bmp"), b"bmp").unwrap();
-        assert_eq!(short_take(silent.path(), 60), None);
+        assert_eq!(short_take(silent.path(), 60, None), None);
         // Nothing there at all.
         let empty = Scratch::new("take_length_empty");
-        assert_eq!(short_take(empty.path(), 60), None);
+        assert_eq!(short_take(empty.path(), 60, Some(&plan(10.0))), None);
     }
 
     #[test]
@@ -583,7 +703,7 @@ mod tests {
         std::fs::write(take.join("all").join("video.avi"), avi).unwrap();
         std::fs::write(take.join("sound.wav"), wav(4.0)).unwrap();
         assert_eq!(
-            short_take(block.path(), 300).map(|s| s.video_secs),
+            short_take(block.path(), 300, None).map(|s| s.video_secs),
             Some(Some(0.0))
         );
     }
@@ -606,23 +726,24 @@ mod tests {
         unfinalised_avi_take(&take);
         std::fs::write(take.join("sound.wav"), wav_header(0)).unwrap();
         assert_eq!(
-            short_take(block.path(), 60),
+            short_take(block.path(), 60, None),
             Some(PartialTake {
                 cause: PartialCause::NoFrames,
                 video_secs: Some(0.0),
-                audio_secs: Some(0.0)
+                audio_secs: Some(0.0),
+                against: MeasuredAgainst::Sound,
             })
         );
         // A wav too short to hold a header, and no wav at all.
         std::fs::write(take.join("sound.wav"), b"RIFF").unwrap();
-        assert!(short_take(block.path(), 60).is_some());
+        assert!(short_take(block.path(), 60, None).is_some());
         std::fs::remove_file(take.join("sound.wav")).unwrap();
-        assert!(short_take(block.path(), 60).is_some());
+        assert!(short_take(block.path(), 60, None).is_some());
         // Sound under the half-second floor: short by its frames, not its
         // length against them.
         std::fs::write(take.join("sound.wav"), wav(0.3)).unwrap();
         assert_eq!(
-            short_take(block.path(), 60).map(|s| (s.cause, s.audio_secs)),
+            short_take(block.path(), 60, None).map(|s| (s.cause, s.audio_secs)),
             Some((PartialCause::NoFrames, Some(0.3)))
         );
     }
@@ -648,7 +769,8 @@ mod tests {
             Some(PartialTake {
                 cause: PartialCause::CutOff,
                 video_secs: Some(3.0),
-                audio_secs: Some(3.0)
+                audio_secs: Some(3.0),
+                against: MeasuredAgainst::Sound,
             })
         );
     }
@@ -708,7 +830,8 @@ mod tests {
             Some(PartialTake {
                 cause: PartialCause::CutOff,
                 video_secs: None,
-                audio_secs: Some(3.0)
+                audio_secs: Some(3.0),
+                against: MeasuredAgainst::Sound,
             })
         );
     }
@@ -745,13 +868,13 @@ mod tests {
         // 5 frames at 10 fps against 3 s of unfinished sound.
         cut_off_bmp_take(&short.path().join("take0000"), 5, 3.0);
         assert_eq!(
-            partial_take(short.path(), 10, true).map(|p| p.cause),
+            partial_take(short.path(), 10, None, true).map(|p| p.cause),
             Some(PartialCause::CutOff)
         );
         // The same video against finished sound stopped early.
         bmp_take(&short.path().join("take0000"), 5, 3.0);
         assert_eq!(
-            partial_take(short.path(), 10, true).map(|p| p.cause),
+            partial_take(short.path(), 10, None, true).map(|p| p.cause),
             Some(PartialCause::StoppedEarly)
         );
     }
@@ -795,7 +918,7 @@ mod tests {
         w.resize(135_168, 0);
         std::fs::write(take.join("sound.wav"), w).unwrap();
 
-        let p = partial_take(block.path(), 60, false).unwrap();
+        let p = partial_take(block.path(), 60, None, false).unwrap();
         assert_eq!(p.cause, PartialCause::CutOff);
         assert_eq!(p.video_secs, Some(0.0));
         assert_eq!(
@@ -817,7 +940,7 @@ mod tests {
         .unwrap();
         std::fs::write(take.join("sound.wav"), wav(1.5)).unwrap();
         assert_eq!(
-            partial_take(block.path(), 60, false).map(|p| p.cause),
+            partial_take(block.path(), 60, None, false).map(|p| p.cause),
             Some(PartialCause::NoFrames)
         );
     }
@@ -829,7 +952,7 @@ mod tests {
         let cut = Scratch::new("take_length_judge_cut");
         cut_off_bmp_take(&cut.path().join("take0000"), 30, 3.0);
         assert_eq!(
-            partial_take(cut.path(), 10, true).map(|p| p.cause),
+            partial_take(cut.path(), 10, None, true).map(|p| p.cause),
             Some(PartialCause::CutOff)
         );
     }
@@ -842,14 +965,14 @@ mod tests {
         let take = silent.path().join("take0000");
         bmp_take(&take, 30, 3.0);
         std::fs::write(take.join("sound.wav"), wav_header(0)).unwrap();
-        assert_eq!(partial_take(silent.path(), 10, false), None);
+        assert_eq!(partial_take(silent.path(), 10, None, false), None);
         assert_eq!(
-            partial_take(silent.path(), 10, true).map(|p| p.cause),
+            partial_take(silent.path(), 10, None, true).map(|p| p.cause),
             Some(PartialCause::DriveWent)
         );
         let whole = Scratch::new("take_length_judge_whole");
         bmp_take(&whole.path().join("take0000"), 30, 3.0);
-        assert_eq!(partial_take(whole.path(), 10, true), None);
+        assert_eq!(partial_take(whole.path(), 10, None, true), None);
     }
 
     /// #2014: a take whose drive went away while it was written passes only
@@ -869,7 +992,8 @@ mod tests {
             Some(PartialTake {
                 cause: PartialCause::DriveWent,
                 video_secs: Some(3.0),
-                audio_secs: Some(3.0)
+                audio_secs: Some(3.0),
+                against: MeasuredAgainst::Sound,
             })
         );
 
@@ -904,7 +1028,8 @@ mod tests {
             Some(PartialTake {
                 cause: PartialCause::DriveWent,
                 video_secs: None,
-                audio_secs: Some(3.0)
+                audio_secs: Some(3.0),
+                against: MeasuredAgainst::Sound,
             })
         );
     }
@@ -928,10 +1053,10 @@ mod tests {
                 "{name}: {:?} frames, audio {:?} s, short: {:?}",
                 super::super::scanner::take_frame_count(&take),
                 super::super::scanner::take_wav(&take).and_then(|w| wav_seconds(&w)),
-                short_take(block, 300)
+                short_take(block, 300, None)
             );
         }
-        assert_eq!(short_take(&full, 300), None);
-        assert!(short_take(&cut, 300).is_some());
+        assert_eq!(short_take(&full, 300, None), None);
+        assert!(short_take(&cut, 300, None).is_some());
     }
 }

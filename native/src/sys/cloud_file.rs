@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::log_markdown;
-use crate::messages::cloud::streaming_drive_line;
+use crate::messages::cloud::{LEFT_UNREAD, SLOW_IN_GAME, streaming_drive_line};
 use crate::sys::streaming_drive::{StreamingDrives, VolumeSigns};
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -70,10 +70,21 @@ impl CloudCheck {
     /// file for [`Self::log_drives_met`].
     pub fn is_online_only(&mut self, path: &Path) -> bool {
         let (file, attributes) = linked_file(path);
-        if attributes.is_some_and(attributes_say_online_only) {
-            return true;
-        }
-        let folder = file.parent().unwrap_or(&file);
+        attributes.is_some_and(attributes_say_online_only) || self.count_streaming(&file)
+    }
+
+    /// Whether `path` is on Google Drive's streaming drive, where the game
+    /// reads a demo slowly whether or not it is available offline (#1993). A
+    /// placeholder of another cloud service is not: once downloaded it reads
+    /// as any local file.
+    pub fn is_on_streaming_drive(&mut self, path: &Path) -> bool {
+        let (file, _) = linked_file(path);
+        self.count_streaming(&file)
+    }
+
+    /// Whether `file` (no link) is on a streaming drive, counting it in `met`.
+    fn count_streaming(&mut self, file: &Path) -> bool {
+        let folder = file.parent().unwrap_or(file);
         match self.streaming_drive_of(folder) {
             Some(drive) => {
                 self.met[drive].files += 1;
@@ -121,8 +132,18 @@ impl CloudCheck {
     /// Writes a line to the activity log for each streaming drive met, with
     /// what said it is one. For the end of a job that left their files unread.
     pub fn log_drives_met(&self) {
+        self.log_met(LEFT_UNREAD);
+    }
+
+    /// [`Self::log_drives_met`] for demos the game is about to read from
+    /// there (#1993).
+    pub fn log_slow_drives_met(&self) {
+        self.log_met(SLOW_IN_GAME);
+    }
+
+    fn log_met(&self, files_are: &str) {
         for met in &self.met {
-            log_markdown(&streaming_drive_line(met));
+            log_markdown(&streaming_drive_line(met, files_are));
         }
     }
 }
@@ -220,6 +241,26 @@ mod tests {
         let mut check = on_stand_in_drives();
         assert!(check.is_online_only(&file));
         assert!(check.is_online_only(&dir.join("y.dem")));
+        assert!(check.is_on_streaming_drive(&file));
+    }
+
+    /// A OneDrive or Dropbox placeholder, or a plain file: the game reads it
+    /// at full speed once it is on this PC (#1993).
+    #[cfg(windows)]
+    #[test]
+    fn a_placeholder_on_a_local_disk_is_online_only_but_on_no_streaming_drive() {
+        let dir = crate::test_support::Scratch::new("cloud_file_placeholder");
+        let file = dir.join("x.dem");
+        std::fs::write(&file, b"demo").unwrap();
+        let status = std::process::Command::new("attrib")
+            .arg("+O")
+            .arg(&file)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let mut check = CloudCheck::new();
+        assert!(check.is_online_only(&file));
+        assert!(!check.is_on_streaming_drive(&file));
     }
 
     #[cfg(windows)]
