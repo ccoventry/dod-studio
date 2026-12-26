@@ -505,14 +505,19 @@ pub fn resolve_absolute(configured: &str) -> Option<PathBuf> {
 }
 
 /// Where starting a bare `name` looks: on Windows, Studio's own folder first
-/// (Rust's `Command` looks in the application's folder before PATH, which is
-/// why `render_live_ffmpeg::can_start` counts an `ffmpeg.exe` beside Studio),
-/// then PATH.
+/// (Rust's `Command` looks in the application's folder before PATH), then PATH.
 fn search_path(name: &str) -> Option<PathBuf> {
     let exe = cfg!(windows)
         .then(std::env::current_exe)
         .and_then(Result::ok);
-    let studio_dir = exe.as_deref().and_then(Path::parent);
+    bare_name_found(name, exe.as_deref().and_then(Path::parent))
+}
+
+/// The file starting a bare `name` would run, with `studio_dir` standing for
+/// the program's own folder, which is looked in before PATH: the one rule for
+/// `search_path` and for `render_live_ffmpeg::can_start`, which passes its
+/// own folder so its tests can.
+pub fn bare_name_found(name: &str, studio_dir: Option<&Path>) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     search_path_in(name, &path, cfg!(windows), studio_dir)
 }
@@ -522,10 +527,10 @@ fn search_path(name: &str) -> Option<PathBuf> {
 ///
 /// `windows`: a name with no extension is the `.exe` of that name, the only
 /// file Windows starts for it; a file named plain `ffmpeg` beside it is not
-/// "found", since starting `ffmpeg` would not run it. An empty or relative
-/// entry in `path` (`;;`, a trailing `;`, which installers leave) is skipped:
-/// joined to the name it would look in the working folder, which starting the
-/// name does not.
+/// "found", since starting `ffmpeg` would not run it. An empty entry in `path`
+/// (`;;`, a trailing `;`, which installers leave) is skipped, as starting the
+/// name skips it. A relative one (`.`, `tools`) is looked in from the working
+/// folder, as starting the name looks in it.
 fn search_path_in(
     name: &str,
     path: &std::ffi::OsStr,
@@ -538,7 +543,7 @@ fn search_path_in(
         name.to_string()
     };
 
-    let on_path = std::env::split_paths(path).filter(|dir| dir.is_absolute());
+    let on_path = std::env::split_paths(path).filter(|dir| !dir.as_os_str().is_empty());
     for dir in studio_dir.map(Path::to_path_buf).into_iter().chain(on_path) {
         let full = dir.join(&candidate);
         if full.is_file() {

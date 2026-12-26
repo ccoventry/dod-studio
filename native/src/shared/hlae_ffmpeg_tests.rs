@@ -1012,9 +1012,10 @@ fn a_bare_name_is_looked_for_on_path_not_in_the_working_folder() {
 }
 
 // #2423's review: an empty entry in PATH (`;;`, a trailing `;`) joined to the
-// name is the bare name, which is_file looks for in the working folder.
+// name is the bare name, which is_file looks for in the working folder; starting
+// the name skips it. A relative entry is looked in, as starting the name does.
 #[test]
-fn an_empty_or_relative_path_entry_is_not_the_working_folder() {
+fn an_empty_path_entry_is_not_the_working_folder() {
     assert!(
         Path::new("Cargo.toml").is_file(),
         "tests run from the crate's folder"
@@ -1028,11 +1029,17 @@ fn an_empty_or_relative_path_entry_is_not_the_working_folder() {
         None
     );
     let elsewhere = scratch("path_empty_entry");
-    let with_empty =
-        std::env::join_paths([elsewhere.to_path_buf(), PathBuf::new(), PathBuf::from(".")])
-            .expect("PATH");
+    let with_empty = std::env::join_paths([elsewhere.to_path_buf(), PathBuf::new()]).expect("PATH");
     assert_eq!(search_path_in("Cargo.toml", &with_empty, true, None), None);
     assert_eq!(search_path_in("Cargo.toml", &with_empty, false, None), None);
+    let with_dot =
+        std::env::join_paths([elsewhere.to_path_buf(), PathBuf::new(), PathBuf::from(".")])
+            .expect("PATH");
+    let here = std::fs::canonicalize("Cargo.toml").expect("Cargo.toml");
+    for windows in [true, false] {
+        let found = search_path_in("Cargo.toml", &with_dot, windows, None).expect("found");
+        assert_eq!(std::fs::canonicalize(found).expect("canonical"), here);
+    }
 }
 
 // #2423's review: on Windows, starting a bare `ffmpeg` runs the `ffmpeg.exe`
