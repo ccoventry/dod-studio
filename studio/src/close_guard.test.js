@@ -22,7 +22,7 @@ const closingFlag = vi.hoisted(() => {
   };
 });
 vi.mock('./toast.js', () => closingFlag);
-const ipc = vi.hoisted(() => ({ logFrontendEvent: vi.fn() }));
+const ipc = vi.hoisted(() => ({ logFrontendEvent: vi.fn(), drainFrontendLog: vi.fn(async () => {}) }));
 vi.mock('./ipc_bridge.js', () => ipc);
 
 const { startCloseGuard } = await import('./close_guard.js');
@@ -200,6 +200,28 @@ describe('close guard (#1747)', () => {
     expect(closingFlag.setClosing.mock.calls).toEqual([[true]]);
     expect(closingFlag.showToast).not.toHaveBeenCalled();
     expect(ipc.logFrontendEvent).toHaveBeenCalledWith(STRINGS.CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG('Access is denied. (os error 5)'));
+  });
+
+  it("destroys the window only once the close's log lines are written, so the quit line reaches the activity log (#2012)", async () => {
+    const persistAppSettings = vi.fn(async () => ({ failed: true, error: 'Access is denied. (os error 5)' }));
+    guard({ persistAppSettings });
+    await closeHandler({ preventDefault: () => {} });
+    destroy.mockClear();
+    ipc.logFrontendEvent.mockClear();
+    const order = [];
+    ipc.logFrontendEvent.mockImplementationOnce(() => { order.push('quit line'); });
+    let drained;
+    ipc.drainFrontendLog.mockImplementationOnce(() => {
+      order.push('drain');
+      return new Promise((resolve) => { drained = resolve; });
+    });
+    const closing = closeHandler({ preventDefault: () => {} });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual(['quit line', 'drain']);
+    expect(destroy).not.toHaveBeenCalled();
+    drained();
+    await closing;
+    expect(destroy).toHaveBeenCalledTimes(1);
   });
 
   it('the close after a save that threw quits even if its save throws too (#2012)', async () => {

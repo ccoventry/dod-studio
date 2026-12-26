@@ -21,6 +21,17 @@ export function logFrontendEvent(message) {
   });
 }
 
+/** Resolves once every line logFrontendEvent queued before the call has been
+ *  sent, or after `capMs` if one never gets its answer. close_guard.js waits
+ *  for it before destroying the window, which would otherwise drop the
+ *  close's last lines still in the queue (#2012); the cap keeps a stuck
+ *  write from holding the close. Never rejects (the queue catches its own). */
+export function drainFrontendLog(capMs = 1000) {
+  let timer;
+  const cap = new Promise((resolve) => { timer = setTimeout(resolve, capMs); });
+  return Promise.race([logQueue, cap]).finally(() => clearTimeout(timer));
+}
+
 /** Opens Explorer with today's activity log pre-selected — AppData/logs
  *  isn't somewhere most users would think to go looking on their own. */
 export async function openActivityLog() {

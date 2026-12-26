@@ -13,7 +13,7 @@ import { confirmCloseDuringRenders } from './render_close_prompt.js';
 import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
 import { closingGeneration, setClosing, showToast } from './toast.js';
-import { logFrontendEvent } from './ipc_bridge.js';
+import { drainFrontendLog, logFrontendEvent } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
 
 // How long after a rejected destroy the window must still be there to count
@@ -105,6 +105,10 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
       logFrontendEvent(STRINGS.CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG(saved.error));
     }
     saveFailedOnLastClose = false;
+    // The activity log's lines go one at a time, so the close's last ones
+    // (a held-back toast, "Closed without saving the settings") are still
+    // queued here: destroying the window now would drop them (#2012).
+    await drainFrontendLog();
     try {
       await appWindow.destroy();
     } catch (err) {
