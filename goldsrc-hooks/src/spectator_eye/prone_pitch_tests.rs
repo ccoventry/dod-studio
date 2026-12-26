@@ -1,4 +1,5 @@
 use super::*;
+use std::ops::Range;
 
 const TARGET: i32 = 3;
 /// The body pitch of a player looking 8.6 degrees down.
@@ -31,7 +32,10 @@ fn lying_still(index: u32, pitch: f32, getting_down: bool) -> Snapshot {
 }
 
 /// A frame drawn exactly on a snapshot's interpolated time, with the
-/// pitch the engine would draw there.
+/// pitch the engine would draw there: `ex_interp` after the snapshot
+/// arrived. A crawl's first zeroed snapshot first seen on such a frame has
+/// the draw time already past the last pitch sent, so its line starts at
+/// the draw time (#1922); [`frame_arriving`] sees it as it arrives.
 fn frame_at(newest: Snapshot, drawn: f32) -> Frame {
     Frame {
         time: f64::from(newest.msg_time) + INTERP,
@@ -42,6 +46,15 @@ fn frame_at(newest: Snapshot, drawn: f32) -> Frame {
         drawn,
         drawn_origin: [0.0; 3],
         clock_offset: None,
+    }
+}
+
+/// The frame on which a snapshot arrives, drawn `ex_interp` behind it,
+/// with the pitch the engine would draw there.
+fn frame_arriving(newest: Snapshot, drawn: f32) -> Frame {
+    Frame {
+        time: f64::from(newest.msg_time),
+        ..frame_at(newest, drawn)
     }
 }
 
@@ -62,7 +75,13 @@ fn with_the_end_known_a_crawl_turns_toward_the_pitch_it_ends_on() {
     let mut last = None;
     for i in 1..=5 {
         // Half-way through the crawl, on the clock, at the fifth.
-        let mut frame = frame_at(snapshot(i, 0.0, true), 0.0);
+        let newest = snapshot(i, 0.0, true);
+        // The first seen as it arrives, as the engine first sees it.
+        let mut frame = if i == 1 {
+            frame_arriving(newest, 0.0)
+        } else {
+            frame_at(newest, 0.0)
+        };
         frame.resume = Some(end);
         last = hold.body_pitch(&frame);
     }
@@ -167,7 +186,6 @@ fn a_get_down_from_a_standstill_sent_at_0_is_filled_in_too() {
 
 #[test]
 fn a_pause_mid_crawl_refreshes_the_held_pitch() {
-    let mut hold = PronePitch::new();
     let up = 1.0; // looking 3 degrees up
     let snapshots = [
         snapshot(0, LOOKING_DOWN, true),
@@ -176,11 +194,25 @@ fn a_pause_mid_crawl_refreshes_the_held_pitch() {
         snapshot(3, 0.0, true),
         snapshot(4, 0.0, true),
     ];
-    let mut last = None;
-    for s in snapshots {
-        last = hold.body_pitch(&frame_at(s, s.pitch));
+    // The first zeroed one after the pause seen as it arrives, with the draw
+    // time short of the pause's history entry, and seen with the draw time
+    // already past it, as at a short `ex_interp`: with no end in view the
+    // pitch sent is held either way, not where the engine carries on to
+    // along the step from the crawl's 0 to the pause (#2313).
+    for arriving in [true, false] {
+        let mut hold = PronePitch::new();
+        let mut last = None;
+        for (i, s) in snapshots.into_iter().enumerate() {
+            let frame = if i == 3 && arriving {
+                frame_arriving(s, up)
+            } else {
+                frame_at(s, s.pitch)
+            };
+            last = hold.body_pitch(&frame);
+        }
+        let last = last.unwrap();
+        assert!((last - up).abs() < 0.001, "arriving {arriving}: {last}");
     }
-    assert!((last.unwrap() - up).abs() < 0.001);
 }
 
 #[test]
@@ -204,6 +236,10 @@ fn at_a_crawl_s_first_snapshot_the_engine_s_drawn_pitch_says_how_far_along_it_is
     let real = snapshot(0, LOOKING_DOWN, true);
     hold.body_pitch(&frame_at(real, LOOKING_DOWN));
     let zeroed = snapshot(1, 0.0, true);
+    // Seen first as it arrives, as the engine first sees it.
+    let mut arrives = frame_arriving(zeroed, LOOKING_DOWN);
+    arrives.resume = Some(resume_at(10, 1.0));
+    hold.body_pitch(&arrives);
     // By the clock three quarters of the way to the zeroed snapshot, but
     // the engine has only drawn a quarter of the way: the camera keeps
     // the pitch the engine was leaving, not a dip toward level.
@@ -401,13 +437,23 @@ fn an_end_seen_part_way_starts_its_line_without_a_jump() {
 
 #[test]
 fn a_pitch_of_zero_while_standing_is_real() {
-    let mut hold = PronePitch::new();
-    hold.body_pitch(&frame_at(snapshot(0, LOOKING_DOWN, false), LOOKING_DOWN));
-    let level = snapshot(1, 0.0, false);
-    hold.body_pitch(&frame_at(level, 0.0));
-    // Then prone and moving: the pitch filled in is the level one.
-    let pitch = hold.body_pitch(&frame_at(snapshot(2, 0.0, true), 0.0));
-    assert_eq!(pitch, None);
+    // Standing, looking down and then level; then prone and moving: the
+    // pitch filled in is the level one, whether
+    // seen as it arrives or with the draw time already past the level one's
+    // history entry, where the engine carries on along the look down to
+    // level: with no end in view the line holds the level pitch sent.
+    for arriving in [true, false] {
+        let mut hold = PronePitch::new();
+        hold.body_pitch(&frame_at(snapshot(0, LOOKING_DOWN, false), LOOKING_DOWN));
+        hold.body_pitch(&frame_at(snapshot(1, 0.0, false), 0.0));
+        let crawl = snapshot(2, 0.0, true);
+        let frame = if arriving {
+            frame_arriving(crawl, 0.0)
+        } else {
+            frame_at(crawl, 0.0)
+        };
+        assert_eq!(hold.body_pitch(&frame), None, "arriving {arriving}");
+    }
 }
 
 #[test]
@@ -767,9 +813,20 @@ fn an_end_given_a_little_late_is_replaced_once_it_has_passed() {
 
 /// Messages 0.033 s apart, as in `wsod25_grp2_h1_hltv`.
 const MESSAGES: f64 = 0.033;
+/// A [`Scene`]'s frames are this far apart.
+const FRAME: f64 = 0.006;
+
+/// How far past its newest history entry the engine carried on along the
+/// newest two, in times their step, as measured in game on #2313 (PC step 5:
+/// on the line up to 1.2, then exactly 1.2 for up to 7 frames in a row, at
+/// five crawl starts on PRE and POST). The tests' own copy, not
+/// [`PAST_NEWEST`], so the module's value is checked against the measurement
+/// rather than against itself: change both only with a new measurement.
+const MEASURED_CAP: f64 = 1.2;
 
 /// A stretch of snapshots drawn every 6 ms the engine's way: between the
-/// history entries either side of the draw time, by the pitches sent.
+/// history entries either side of the draw time, by the pitches sent, and
+/// past the newest on along the newest two, to `cap` times their step.
 struct Scene {
     /// How long before its message snapshot `i`'s history entry is.
     gap: fn(u32) -> f64,
@@ -780,12 +837,27 @@ struct Scene {
     /// the newest.
     end: fn(u32) -> Option<u32>,
     count: u32,
+    /// How far past its newest entry the engine carries on, in times the
+    /// newest two's step: [`MEASURED_CAP`], or another to see what a cap
+    /// unlike the module's [`PAST_NEWEST`] would do.
+    cap: f64,
+    /// A stall: snapshot `.0` and every one after it arrive `.1` seconds late,
+    /// their history entries with them (a lag spike).
+    stall: Option<(u32, f64)>,
+    /// `ex_interp`: how far behind the clock it is drawn.
+    interp: f64,
 }
 
 impl Scene {
     /// Each frame's time and the pitch the camera shows.
     fn play(&self) -> Vec<(f64, f32)> {
-        let message = |i: u32| 100.0 + f64::from(i) * MESSAGES;
+        let message = |i: u32| {
+            let late = self
+                .stall
+                .filter(|&(from, _)| i >= from)
+                .map_or(0.0, |(_, seconds)| seconds);
+            100.0 + f64::from(i) * MESSAGES + late
+        };
         let mut origin = 0.0;
         let snapshots: Vec<Snapshot> = (0..self.count)
             .map(|i| {
@@ -806,12 +878,12 @@ impl Scene {
         let mut hold = PronePitch::new();
         let mut shown = Vec::new();
         let mut time = message(0);
-        while time < message(self.count - 1) + INTERP {
+        while time < message(self.count - 1) + self.interp.max(MESSAGES) {
             let newest = snapshots
                 .iter()
                 .rposition(|s| f64::from(s.msg_time) <= time)
                 .unwrap();
-            let at = time - INTERP;
+            let at = time - self.interp;
             let history = &snapshots[..=newest];
             let after = history
                 .iter()
@@ -820,7 +892,7 @@ impl Scene {
             let (older, newer) = (history[after.saturating_sub(1)], history[after]);
             let span = f64::from(newer.time - older.time);
             let fraction = if span > 0.0 {
-                ((at - f64::from(older.time)) / span).clamp(0.0, 1.0) as f32
+                ((at - f64::from(older.time)) / span).clamp(0.0, self.cap) as f32
             } else {
                 1.0
             };
@@ -833,10 +905,11 @@ impl Scene {
                 time,
                 resume,
                 drawn,
+                interp: self.interp,
                 ..frame_at(snapshots[newest], drawn)
             };
             shown.push((time, hold.body_pitch(&frame).unwrap_or(drawn)));
-            time += 0.006;
+            time += FRAME;
         }
         shown
     }
@@ -845,9 +918,18 @@ impl Scene {
     /// times the line's `slope` (body degrees a second), none back against
     /// it. Gives the pitch shown last.
     fn check(&self, name: &str, slope: f64, factor: f64) -> f32 {
+        self.check_between(name, slope, factor, f64::NEG_INFINITY..f64::INFINITY)
+    }
+
+    /// [`Self::check`] on the steps between frames whose draw times are
+    /// both in `draws`.
+    fn check_between(&self, name: &str, slope: f64, factor: f64, draws: Range<f64>) -> f32 {
         let shown = self.play();
         for pair in shown.windows(2) {
             let [(t0, p0), (t1, p1)] = pair else { continue };
+            if !draws.contains(&(t0 - self.interp)) || !draws.contains(&(t1 - self.interp)) {
+                continue;
+            }
             let allowed = (slope.abs() * (t1 - t0) * factor) as f32 + 1e-4;
             assert!(
                 (p1 - p0).abs() <= allowed,
@@ -860,6 +942,12 @@ impl Scene {
         }
         shown.last().unwrap().1
     }
+}
+
+/// Snapshot `i`'s history entry in a [`Scene`] whose entries are `gap`
+/// before their messages, as the snapshot carries it.
+fn entry(i: u32, gap: f64) -> f64 {
+    f64::from((100.0 + f64::from(i) * MESSAGES - gap) as f32)
 }
 
 /// The line's slope from `from` to `to` over `snapshots` messages.
@@ -887,6 +975,9 @@ fn line_pause_hold(gap: fn(u32) -> f64) -> Scene {
         },
         end: |i| (i < 10).then_some(10),
         count: 14,
+        cap: MEASURED_CAP,
+        stall: None,
+        interp: INTERP,
     }
 }
 
@@ -934,6 +1025,9 @@ fn a_new_line_after_the_pause_starts_without_a_step() {
             _ => None,
         },
         count: 24,
+        cap: MEASURED_CAP,
+        stall: None,
+        interp: INTERP,
     };
     let steeper = slope_of(LOOKING_DOWN, 1.0, 10).max(slope_of(1.0, 3.0, 9));
     let last = scene.check("new line", steeper, over_the_end(0.017));
@@ -955,6 +1049,9 @@ fn a_crawl_ending_on_a_level_look_has_no_step() {
             },
             end: |i| (i < 10).then_some(10),
             count: 14,
+            cap: MEASURED_CAP,
+            stall: None,
+            interp: INTERP,
         };
         let slope = slope_of(LOOKING_DOWN, 0.0, 10);
         let last = scene.check(&format!("ends level, gap {gap}"), slope, over_the_end(gap));
@@ -974,6 +1071,9 @@ fn a_crawl_starting_from_a_level_look_has_no_step() {
             },
             end: |i| (i < 10).then_some(10),
             count: 14,
+            cap: MEASURED_CAP,
+            stall: None,
+            interp: INTERP,
         };
         let slope = slope_of(0.0, 3.0, 10);
         let last = scene.check(
@@ -982,5 +1082,516 @@ fn a_crawl_starting_from_a_level_look_has_no_step() {
             over_the_end(gap),
         );
         assert!((last - 3.0).abs() < 1e-4, "{gap}: {last}");
+    }
+}
+
+/// How much steeper than its slope a line can turn where it starts at the
+/// draw time: up to a message and a frame after the last pitch sent, of a
+/// line `snapshots` messages long (#1922).
+fn started_late(snapshots: u32) -> f64 {
+    let line = f64::from(snapshots) * MESSAGES;
+    line / (line - MESSAGES - FRAME)
+}
+
+#[test]
+fn a_short_ex_interp_starts_a_crawl_without_a_step() {
+    // `ex_interp` under about a message interval (the engine's floor is
+    // 1000 / `cl_updaterate` ms): the draw time passes each newest entry,
+    // which the engine carries on past, before the next arrives, and has
+    // already passed the last pitch sent's history entry when the crawl's
+    // first zeroed snapshot is seen. Without the start at the draw time the camera
+    // stepped where a crawl started, 2.7 times the slope in one frame at
+    // 0.02 and 6.0 at 0. History entries on their messages here: with them
+    // early, the end's own step is #1921. Checked up to the pause's entry:
+    // past it the engine carries on along the line's end (`PAST_NEWEST`), a
+    // step a crawl's end takes on dev too; the start after the pause is
+    // a_crawl_going_on_after_a_pause_starts_from_the_pitch_the_engine_drew.
+    let slope = slope_of(LOOKING_DOWN, 1.0, 10);
+    for interp in [0.033, 0.02, 0.01, 0.0] {
+        let scene = Scene {
+            interp,
+            ..line_pause_hold(|_| 0.0)
+        };
+        let last = scene.check_between(
+            &format!("ex_interp {interp}"),
+            slope,
+            started_late(10),
+            f64::NEG_INFINITY..entry(10, 0.0),
+        );
+        // After the pause, with no end in view, it holds the pitch the pause
+        // sent, not where the engine carried on to (#2313).
+        assert!((last - 1.0).abs() < 1e-4, "{interp}: {last}");
+    }
+    // At 0 the end is drawn as it arrives, so entries early show the start
+    // alone.
+    let early = Scene {
+        interp: 0.0,
+        ..line_pause_hold(|_| 0.017)
+    };
+    early.check_between(
+        "entries early, ex_interp 0",
+        slope,
+        started_late(10),
+        f64::NEG_INFINITY..entry(10, 0.017),
+    );
+}
+
+#[test]
+fn a_short_ex_interp_starts_a_crawl_from_a_level_look_without_a_step() {
+    // The pair across the start is sent alike (0 and 0), and the first
+    // zeroed snapshot's line reads the 0 sent there: still filled in, so the
+    // camera follows the line on past it.
+    let slope = slope_of(0.0, 3.0, 10);
+    for interp in [0.033, 0.02, 0.01, 0.0] {
+        let scene = Scene {
+            gap: |_| 0.0,
+            sent: |i| match i {
+                0 => (0.0, true),
+                i if i >= 10 => (3.0, true),
+                _ => (0.0, false),
+            },
+            end: |i| (i < 10).then_some(10),
+            count: 14,
+            cap: MEASURED_CAP,
+            stall: None,
+            interp,
+        };
+        // Up to the end's entry, as above.
+        scene.check_between(
+            &format!("ex_interp {interp}"),
+            slope,
+            started_late(10),
+            f64::NEG_INFINITY..entry(10, 0.0),
+        );
+        let last = scene.play().last().unwrap().1;
+        assert!((last - 3.0).abs() < 1e-4, "{interp}: {last}");
+    }
+}
+
+#[test]
+fn at_the_stock_ex_interp_a_crawl_starts_from_the_real_snapshot_s_entry() {
+    // Entries 0.017 s before their messages, as on real demos: at
+    // `ex_interp 0.1` the crawl's first zeroed snapshot arrives with the
+    // draw time well short of the last pitch sent, so the line starts at
+    // its message and, between the two, the camera turns from the real
+    // snapshot's history entry by the pitch the engine draws, as it did
+    // before #1922. Starting it at the message instead held the camera for
+    // three frames and then turned it at the full slope.
+    let gap = 0.017;
+    let scene = line_pause_hold(|_| 0.017);
+    let entry = |i: u32| f64::from((100.0 + f64::from(i) * MESSAGES - gap) as f32);
+    let (real, zeroed) = (entry(0), entry(1));
+    let looking_down = wrap(LOOKING_DOWN);
+    // The first zeroed snapshot's own pitch: its line, from the real one's
+    // message to the end's, read at its history entry.
+    let line_from = f64::from(100.0_f32);
+    let line_to = f64::from((100.0 + 10.0 * MESSAGES) as f32);
+    let along = ((zeroed - line_from) / (line_to - line_from)) as f32;
+    let at_zeroed = looking_down + (1.0 - looking_down) * along;
+    let mut between = 0;
+    let mut turned_before_its_message = false;
+    for (time, pitch) in scene.play() {
+        let at = time - INTERP;
+        if at <= real || at >= zeroed {
+            continue;
+        }
+        between += 1;
+        // The pitch the engine draws there and, by the same fraction, the
+        // camera's.
+        let fraction = ((at - real) / (zeroed - real)) as f32;
+        let expected = looking_down + (at_zeroed - looking_down) * fraction;
+        assert!(
+            (pitch - expected).abs() < 1e-4,
+            "{at:.4}: {pitch} vs {expected}"
+        );
+        if at < line_from && pitch - looking_down > 1e-3 {
+            turned_before_its_message = true;
+        }
+    }
+    assert!(between >= 5, "{between} frames between the two");
+    assert!(turned_before_its_message);
+}
+
+/// A body pitch from a view pitch in degrees (down positive).
+fn body(view: f32) -> f32 {
+    wrap(-view / 3.0)
+}
+
+#[test]
+fn a_crawl_going_on_after_a_pause_starts_from_the_pitch_the_engine_drew() {
+    // PC step 5 on #2313 (PRE and POST, `wsod25_grp2_h1_hltv`, player 3 at
+    // 8:19:35, `ex_interp` 0.02 and 0.01): the last two pitches sent before
+    // the crawl went on were 0 (the crawl before the pause) and -1.19 view
+    // degrees, the engine drew -1.42 past the pause's entry, and the line
+    // started at -1.19: the camera turned back 0.237 degrees, 4 times the
+    // line's slope, in one frame. Here the player goes on looking up the
+    // same way.
+    let scene = |interp: f64, gap: fn(u32) -> f64| Scene {
+        gap,
+        sent: |i| match i {
+            0 => (body(2.0), true),
+            10 => (body(-1.19), true),
+            i if i >= 20 => (body(-4.4), true),
+            _ => (0.0, false),
+        },
+        end: |i| match i {
+            0..=9 => Some(10),
+            11..=19 => Some(20),
+            _ => None,
+        },
+        count: 24,
+        cap: MEASURED_CAP,
+        stall: None,
+        interp,
+    };
+    // The engine's own numbers: past the pause's entry it carries the step
+    // from 0 to -1.19 on to -1.43, then stops.
+    let past = wrap(body(-1.19)) * MEASURED_CAP as f32;
+    assert!(
+        (view_degrees(past) + 1.42).abs() < 0.01,
+        "{}",
+        view_degrees(past)
+    );
+    let slope = slope_of(body(-1.19), body(-4.4), 10);
+    // At 0.04 with entries early the draw time is past the pause's entry but
+    // short of its message as the crawl goes on: the engine draws past the
+    // entry all the same.
+    for interp in [0.04, 0.02, 0.01] {
+        for (gap, gaps) in [(0.0, (|_| 0.0) as fn(u32) -> f64), (0.017, |_| 0.017)] {
+            let name = format!("ex_interp {interp}, gap {gap}");
+            let scene = scene(interp, gaps);
+            // From the moment the engine passes the pause's entry, which it
+            // carries on past, until the next crawl is well under way: never
+            // back against the line.
+            let draws = entry(10, gap)..entry(14, gap);
+            scene.check_between(&name, slope, f64::INFINITY, draws.clone());
+            // Once the next crawl's first zeroed snapshot is in, no step is
+            // steeper than a line started a message and a frame late.
+            let arrived = f64::from((100.0 + 11.0 * MESSAGES) as f32) - interp;
+            scene.check_between(&name, slope, started_late(9), arrived..draws.end);
+            if interp == 0.04 && gap == 0.0 {
+                // Short of the pause's entry: the line starts at its
+                // message, from the pitch it sent.
+                continue;
+            }
+            // It goes on from the pitch the engine drew, not the one sent.
+            let first = scene
+                .play()
+                .into_iter()
+                .find(|&(time, _)| time - interp >= arrived)
+                .unwrap()
+                .1;
+            assert!(
+                (view_degrees(first) - view_degrees(past)).abs() < 0.06,
+                "{name}: {} against {}",
+                view_degrees(first),
+                view_degrees(past)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_crawl_starting_while_the_player_turns_starts_from_the_pitch_the_engine_drew() {
+    // PC step 5 on #2313 (`wsod25_grp4_h2_hltv`, player 2 at 3:55:73): the
+    // pitch was changing on the real snapshots just before the crawl, and
+    // the line, started at the last pitch sent, turned back against itself
+    // for a frame (+0.046 degrees against a slope of -0.105).
+    let scene = |interp: f64| Scene {
+        gap: |_| 0.007,
+        sent: |i| match i {
+            // Looking up a degree a snapshot.
+            0..=3 => (body(3.0 - i as f32), true),
+            i if i >= 14 => (body(-6.0), true),
+            _ => (0.0, false),
+        },
+        end: |i| (i < 14).then_some(14),
+        count: 18,
+        cap: MEASURED_CAP,
+        stall: None,
+        interp,
+    };
+    let slope = slope_of(body(0.0), body(-6.0), 10);
+    for interp in [0.02, 0.01, 0.0] {
+        let name = format!("ex_interp {interp}");
+        scene(interp).check_between(
+            &name,
+            slope,
+            f64::INFINITY,
+            entry(3, 0.007)..entry(8, 0.007),
+        );
+    }
+}
+
+#[test]
+fn past_the_newest_entry_the_engine_is_taken_to_carry_on_to_1_2_times_the_step() {
+    // The measured cap (#2313's PC step 5), written out rather than read
+    // from `PAST_NEWEST`, so a change to it or its source is a deliberate
+    // change here too.
+    let mut hold = PronePitch::new();
+    let older = snapshot(0, body(0.0), false);
+    let newer = snapshot(1, body(-1.0), false);
+    for s in [older, newer] {
+        hold.note(s, None, f64::from(s.time));
+    }
+    let (from, span) = (f64::from(older.time), f64::from(newer.time - older.time));
+    assert_eq!(hold.drawn_past_newest(f64::from(newer.time)), None);
+    for (fraction, expected) in [(1.1, -1.1), (1.2, -1.2), (1.5, -1.2), (3.0, -1.2)] {
+        let drawn = hold.drawn_past_newest(from + fraction * span).unwrap();
+        assert!(
+            (view_degrees(drawn) - expected).abs() < 1e-3,
+            "{fraction}: {} against {expected}",
+            view_degrees(drawn)
+        );
+    }
+}
+
+/// The engine caps a fix is checked at besides the measured one: none (1.0)
+/// and some past it.
+const OTHER_CAPS: [f64; 4] = [1.0, 1.1, 1.5, 2.0];
+
+#[test]
+fn with_no_end_in_view_a_short_ex_interp_holds_the_pitch_sent() {
+    // The reviewer's probe on #2313: a crawl, one real snapshot (a pause), a
+    // crawl whose end the look-ahead hasn't given. The engine's carry-on is
+    // along the step from the crawl's 0 to the pause, an artifact: starting
+    // the line there held 18 view degrees down for 15 sent at `ex_interp
+    // 0.02` (6 for 5) until the end came into view. Whatever the engine's
+    // cap, the pitch sent is held.
+    let pauses: [(f32, fn(u32) -> (f32, bool)); 2] = [
+        (15.0, |i| match i {
+            0 => (body(0.0), true),
+            10 => (body(15.0), true),
+            _ => (0.0, false),
+        }),
+        (5.0, |i| match i {
+            0 => (body(0.0), true),
+            10 => (body(5.0), true),
+            _ => (0.0, false),
+        }),
+    ];
+    for (view, sent) in pauses {
+        for interp in [0.04, 0.02, 0.01] {
+            for (gap, gaps) in [(0.0, (|_| 0.0) as fn(u32) -> f64), (0.017, |_| 0.017)] {
+                for cap in std::iter::once(MEASURED_CAP).chain(OTHER_CAPS) {
+                    let scene = Scene {
+                        gap: gaps,
+                        sent,
+                        end: |i| (i < 10).then_some(10),
+                        count: 18,
+                        cap,
+                        stall: None,
+                        interp,
+                    };
+                    let last = scene.play().last().unwrap().1;
+                    assert!(
+                        (view_degrees(last) - view).abs() < 1e-3,
+                        "{view} at ex_interp {interp}, gap {gap}, cap {cap}: {}",
+                        view_degrees(last)
+                    );
+                }
+            }
+        }
+    }
+    // A look turning 3 view degrees up a snapshot just before a crawl with
+    // no end: it holds the -4.00 sent, not the -4.60 the engine carried on
+    // to.
+    for interp in [0.02, 0.01] {
+        for cap in std::iter::once(MEASURED_CAP).chain(OTHER_CAPS) {
+            let scene = Scene {
+                gap: |_| 0.0,
+                sent: |i| match i {
+                    0..=4 => (body(8.0 - 3.0 * i as f32), true),
+                    _ => (0.0, false),
+                },
+                end: |_| None,
+                count: 12,
+                cap,
+                stall: None,
+                interp,
+            };
+            let last = scene.play().last().unwrap().1;
+            assert!(
+                (view_degrees(last) + 4.0).abs() < 1e-3,
+                "turning, ex_interp {interp}, cap {cap}: {}",
+                view_degrees(last)
+            );
+        }
+    }
+}
+
+#[test]
+fn an_engine_cap_unlike_the_measured_one_moves_a_crawl_s_start_by_no_more_than_the_difference() {
+    // The line at a short `ex_interp` starts from where the module takes the
+    // engine to have carried on to (`PAST_NEWEST`), so the camera's start
+    // rests on that measurement. This bounds how much: were the engine's cap
+    // another, the first frame of the crawl would step by no more than the
+    // difference times the last step, for a look turning 3 view degrees a
+    // snapshot into a crawl, with its end in view. It is only an upper bound
+    // (past 1.2 the frame can fall after the engine has already stopped), so
+    // the measured value itself is guarded by the direct test,
+    // `past_the_newest_entry_the_engine_is_taken_to_carry_on_to_1_2_times_the_step`.
+    let turning = 3.0_f32;
+    let scene = |interp: f64, cap: f64| Scene {
+        gap: |_| 0.0,
+        sent: |i| match i {
+            0..=3 => (body(9.0 - 3.0 * i as f32), true),
+            i if i >= 14 => (body(-6.0), true),
+            _ => (0.0, false),
+        },
+        end: |i| (i < 14).then_some(14),
+        count: 18,
+        cap,
+        stall: None,
+        interp,
+    };
+    // The line's slope, in view degrees a frame, at its steepest.
+    let slope = f64::from((view_degrees(body(-6.0)) - view_degrees(body(0.0))).abs())
+        / (10.0 * MESSAGES)
+        * started_late(10)
+        * FRAME;
+    for interp in [0.02, 0.01] {
+        for cap in std::iter::once(MEASURED_CAP).chain(OTHER_CAPS) {
+            let shown = scene(interp, cap).play();
+            let arrived = f64::from((100.0 + 4.0 * MESSAGES) as f32);
+            let first = shown.iter().position(|&(time, _)| time >= arrived).unwrap();
+            let step = (view_degrees(shown[first].1) - view_degrees(shown[first - 1].1)).abs();
+            let allowed = slope as f32 + (cap - PAST_NEWEST).abs() as f32 * turning + 1e-3;
+            assert!(
+                step <= allowed,
+                "ex_interp {interp}, engine cap {cap}: the start stepped {step}, \
+                 allowed {allowed}; if the engine's cap was measured anew, change \
+                 PAST_NEWEST and MEASURED_CAP together"
+            );
+        }
+    }
+}
+
+#[test]
+fn at_the_stock_ex_interp_a_crawl_after_a_late_snapshot_starts_without_a_step() {
+    // A lag spike: the crawl's first zeroed snapshot comes 0.12 s after the
+    // last real one, so at `ex_interp 0.1` the draw time is already past the
+    // last real entry as it arrives and the line starts at the draw time, as
+    // at a short `ex_interp` (#2313). The look was turning a degree a
+    // snapshot just before.
+    for (gap, gaps) in [(0.0, (|_| 0.0) as fn(u32) -> f64), (0.017, |_| 0.017)] {
+        let scene = Scene {
+            gap: gaps,
+            sent: |i| match i {
+                0..=3 => (body(3.0 - i as f32), true),
+                i if i >= 14 => (body(-6.0), true),
+                _ => (0.0, false),
+            },
+            end: |i| (i < 14).then_some(14),
+            count: 18,
+            cap: MEASURED_CAP,
+            stall: Some((4, 0.12 - MESSAGES)),
+            interp: INTERP,
+        };
+        let slope = slope_of(body(0.0), body(-6.0), 10);
+        // From the last real entry until well into the crawl.
+        let draws = entry(3, gap)..entry(8, gap) + 0.12 - MESSAGES;
+        scene.check_between(&format!("gap {gap}"), slope, started_late(10), draws);
+    }
+}
+
+/// A crawl from a level look to a one-snapshot pause at 10, 2.98 view
+/// degrees down (`wsod25_grp2_h1_hltv`, player 3 at 8:19:55), then a crawl
+/// on to 6 down at 20. On the first zeroed snapshot after the pause the
+/// look-ahead, a snapshot behind, gives the pause itself as the end; from
+/// the next it gives `then`.
+fn pause_then_stale_end(interp: f64, gap: fn(u32) -> f64, then: fn(u32) -> Option<u32>) -> Scene {
+    Scene {
+        gap,
+        sent: |i| match i {
+            0 => (body(0.0), true),
+            10 => (body(2.98), true),
+            i if i >= 20 => (body(6.0), true),
+            _ => (0.0, false),
+        },
+        end: then,
+        count: 24,
+        cap: MEASURED_CAP,
+        stall: None,
+        interp,
+    }
+}
+
+#[test]
+fn a_crawl_after_a_pause_whose_end_comes_a_snapshot_late_starts_from_the_carry_on() {
+    // At a short `ex_interp` the draw time is past the pause's entry as the
+    // next crawl's first zeroed snapshot arrives, and the engine is carrying
+    // on along the step from the crawl's 0 to the pause, to a fifth past it
+    // (3.58 for 2.98 sent). That snapshot's end, the pause itself, has
+    // passed, so it is dropped; the line still starts from the carry-on,
+    // and the real end a snapshot later starts it again from there. Holding
+    // the pitch sent instead turned the camera back 0.60 view degrees in one
+    // frame, as on dev (PC step 5 on #2313).
+    let slope = slope_of(body(2.98), body(6.0), 10);
+    for interp in [0.02, 0.01] {
+        for (gap, gaps) in [(0.0, (|_| 0.0) as fn(u32) -> f64), (0.017, |_| 0.017)] {
+            let name = format!("ex_interp {interp}, gap {gap}");
+            let scene = pause_then_stale_end(interp, gaps, |i| match i {
+                0..=11 => Some(10),
+                12..=19 => Some(20),
+                _ => None,
+            });
+            // From the pause's entry, which the engine carries on past, to
+            // the end's: never back against the line. To the last zeroed
+            // snapshot's entry, after the next crawl's first zeroed snapshot
+            // is in: no step steeper than a line started a message and a
+            // frame late (past it the end's own step is #1921).
+            scene.check_between(&name, slope, f64::INFINITY, entry(10, gap)..entry(20, gap));
+            let arrived = f64::from((100.0 + 11.0 * MESSAGES) as f32) - interp;
+            scene.check_between(&name, slope, started_late(9), arrived..entry(19, gap));
+            let last = scene.play().last().unwrap().1;
+            assert!((view_degrees(last) - 6.0).abs() < 1e-3, "{name}: {last}");
+        }
+    }
+}
+
+#[test]
+fn with_only_a_passed_end_a_crawl_after_a_pause_holds_the_carry_on() {
+    // The trade-off of starting from the carry-on wherever the look-ahead
+    // gave an end: where it gives only the passed pause and no end after it
+    // (the next crawl runs past the look-ahead), the camera holds where the
+    // engine carried the view, a fifth of the pause's step past the pitch
+    // sent, instead of stepping back to it. With no end given at all it
+    // holds the pitch sent, as before #1922.
+    let carried = 2.98 * MEASURED_CAP as f32;
+    for interp in [0.02, 0.01] {
+        for (gap, gaps) in [(0.0, (|_| 0.0) as fn(u32) -> f64), (0.017, |_| 0.017)] {
+            let name = format!("ex_interp {interp}, gap {gap}");
+            let stale = pause_then_stale_end(interp, gaps, |i| (i < 20).then_some(10));
+            stale.check_between(
+                &name,
+                slope_of(body(0.0), body(2.98), 10),
+                f64::INFINITY,
+                entry(10, gap)..entry(20, gap),
+            );
+            // Well into the next crawl, short of its last zeroed snapshot.
+            let held = |scene: &Scene| {
+                let shown = scene.play();
+                let mid: Vec<f32> = shown
+                    .iter()
+                    .filter(|&&(time, _)| {
+                        (entry(14, gap)..entry(19, gap)).contains(&(time - interp))
+                    })
+                    .map(|&(_, pitch)| view_degrees(pitch))
+                    .collect();
+                assert!(mid.len() > 10, "{name}: {} frames", mid.len());
+                mid
+            };
+            for pitch in held(&stale) {
+                assert!(
+                    (pitch - carried).abs() < 1e-3,
+                    "{name}: {pitch} against {carried}"
+                );
+            }
+            let none = pause_then_stale_end(interp, gaps, |i| (i < 10).then_some(10));
+            for pitch in held(&none) {
+                assert!((pitch - 2.98).abs() < 1e-3, "{name}, no end: {pitch}");
+            }
+        }
     }
 }
