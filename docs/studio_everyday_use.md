@@ -12,7 +12,7 @@ How the owner's everyday flow through DoD Studio runs today (scan, review, captu
 | 4. Render: Render While Capturing, or the Render tab after the batch | Render | 0-2 |
 | 5. Look at a clip: Render tab, Open Output, the file in Explorer | Render, Explorer | 3 |
 | 6. Change the look: Configuration → Commands (Initial or Scheduled Commands), or a cfg the Initial Commands `exec` | Configuration | 2+, then back to step 3 |
-| 7. Export VEGAS EDL…, Add Scripts to VEGAS, and after a move Find Moved Videos and Export VEGAS Relink List… | Render | 1-3 each |
+| 7. Export VEGAS EDL…, Add Scripts to VEGAS…, and after a move Find Moved Videos and Export VEGAS Relink List… | Render | 1-3 each |
 
 A capture batch unticks each highlight it captured, so capturing the same clip again (step 6 back to 3) ticks it again by hand.
 

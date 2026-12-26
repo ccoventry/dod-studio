@@ -156,6 +156,8 @@ Read them before you decide what to run.
 - [`docs/features.md`](docs/features.md): what the app does, page by page.
 - [`docs/dodstudio_commands.md`](docs/dodstudio_commands.md): every in-game
   `ds_*` console command and setting, with its default.
+- [`docs/vegas_scripts.md`](docs/vegas_scripts.md): the VEGAS Pro scripts
+  DoD Studio ships, what each does, and how to add them to VEGAS.
 - [Wiki](https://github.com/ccoventry/dod-studio/wiki): the same commands
   list, and links back here.
 - [Releases](https://github.com/ccoventry/dod-studio/releases): what changed in

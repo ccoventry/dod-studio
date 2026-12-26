@@ -1104,7 +1104,12 @@
               <button id="export-vegas-edl-btn" data-str="RENDER.EXPORT_EDL_BUTTON" data-str-title="RENDER.EXPORT_EDL_TITLE">Export VEGAS EDL…</button>
               <button id="export-project-edl-btn" data-str="RENDER.EXPORT_PROJECT_EDL_BUTTON" data-str-title="RENDER.EXPORT_PROJECT_EDL_TITLE">Export Project to VEGAS…</button>
               <button id="find-moved-videos-btn" data-str="RENDER.FIND_MOVED_BUTTON" data-str-title="RENDER.FIND_MOVED_TITLE">Find Moved Videos</button>
-              <button id="vegas-script-install-btn" data-str="RENDER.VEGAS_SCRIPT_BUTTON" data-str-title="RENDER.VEGAS_SCRIPT_TITLE">Add Scripts to VEGAS</button>
+              <button id="vegas-script-install-btn" data-str="RENDER.VEGAS_SCRIPT_BUTTON" data-str-title="RENDER.VEGAS_SCRIPT_TITLE" aria-describedby="vegas-script-install-mark-text">Add Scripts to VEGAS…</button>
+              <!-- #1928: how many installed scripts are out of date or have an old copy.
+                   The mark is for the eye; the button's description, the hidden
+                   text beside it, says the same for a screen reader. -->
+              <span id="vegas-script-install-mark" class="vegas-script-install-mark" aria-hidden="true" hidden></span>
+              <span id="vegas-script-install-mark-text" class="visually-hidden"></span>
               <!-- #1527: one-off clean-up of folders holding only dodstudio_take.json. -->
               <button id="tidy-take-folders-btn" data-str="RENDER.TIDY_TAKES_BUTTON" data-str-title="RENDER.TIDY_TAKES_TITLE">Tidy Take Folders…</button>
             </div>
@@ -2241,6 +2246,24 @@
           <button id="combine-start-btn" class="primary-btn" disabled data-str="COMBINE.START_BUTTON">Combine…</button>
           <button id="combine-cancel-btn" disabled data-str="COMBINE.CANCEL_BUTTON">Cancel</button>
           <button id="combine-close-btn" data-str="COMBINE.CLOSE_BUTTON">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- #2067, #1928: Add Scripts to VEGAS… picks the scripts for VEGAS's
+         script menu and shows which copies there are out of date
+         (vegas_script_install.js). -->
+    <div id="vegas-scripts-modal" class="modal" style="display: none;">
+      <div class="modal-content vegas-scripts-content" role="dialog" aria-labelledby="vegas-scripts-title">
+        <h2 id="vegas-scripts-title" data-str="VEGAS_SCRIPTS.TITLE">Add Scripts to VEGAS</h2>
+        <p id="vegas-scripts-folder" class="vegas-scripts-folder"></p>
+        <label class="vegas-scripts-all"><input type="checkbox" id="vegas-scripts-all"> <span data-str="VEGAS_SCRIPTS.SELECT_ALL">Select all</span></label>
+        <ul id="vegas-scripts-list" class="vegas-scripts-list"></ul>
+        <p id="vegas-scripts-status" class="vegas-scripts-status" aria-live="polite"></p>
+        <div class="vegas-scripts-actions">
+          <button id="vegas-scripts-help-btn" class="vegas-scripts-help" data-str="VEGAS_SCRIPTS.HELP_BUTTON">What do these do?</button>
+          <button id="vegas-scripts-install-btn" class="primary-btn" disabled>Install</button>
+          <button id="vegas-scripts-close-btn" data-str="VEGAS_SCRIPTS.CLOSE">Close</button>
         </div>
       </div>
     </div>
