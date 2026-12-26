@@ -21,12 +21,12 @@ import { fileNameOf } from './path_display.js';
  *  map loading as the recording stopped. */
 export const SHORT_MAP_SECONDS = 60;
 
-/** A map's length in seconds from its MapSegment, or null when there is
- *  none to go by: no segment, or an end read before its start, as a repair
- *  of a cut-off demo closed its last map on a frame stamped 0 s. Such a map
- *  starts ticked, as native's keep_at_least keeps it for Split now (#2368). */
+/** A map's length in seconds from its MapSegment, or null when there is no
+ *  segment. A repaired demo's last map reads its real length: native's
+ *  segments end it on the frame before a closing frame an older repair
+ *  stamped 0 s (#2368), so it is ticked or not by its length like any map. */
 export function mapLength(seg) {
-  return seg && seg.end_seconds >= seg.start_seconds ? seg.end_seconds - seg.start_seconds : null;
+  return seg ? seg.end_seconds - seg.start_seconds : null;
 }
 
 const folderOf = (path) => path.slice(0, path.length - fileNameOf(path).length).replace(/[\\/]$/, '');

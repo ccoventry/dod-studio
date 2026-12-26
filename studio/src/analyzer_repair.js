@@ -48,9 +48,9 @@ export async function repairAnalyzedDemo(path, update, { relistFolderOf, open })
  * after; opens the first map's demo when it split.
  */
 export async function repairSplitAnalyzedDemo(path, update, { relistFolderOf, open }) {
-  const { result, written, leftOut } = await repairThenSplit(path, update);
+  const { result, written, already, leftOut } = await repairThenSplit(path, update);
   if (!written) return repairResultText(result);
-  const text = repairSplitDoneText(result, written, leftOut);
+  const text = repairSplitDoneText(result, written, leftOut, already);
   showToast(text, splitDoneToastType(leftOut), 6000);
   await relistFolderOf(path);
   if (written.length) await open(written[0].path);

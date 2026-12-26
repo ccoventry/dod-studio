@@ -148,6 +148,29 @@ describe('splitting a queued demo', () => {
     expect(end.mock.calls.at(-1)[1]).toMatch(/: split 1 demo; 1 map under a minute left out$/);
   });
 
+  // An older build's split left a piece of the first map: Split writes only
+  // the missing map, and the piece already there is scanned and named like
+  // one just written, so the queue never gets a second copy of it (#2368).
+  it('scans a piece already there from an earlier split, and says so', async () => {
+    listen.mockResolvedValueOnce(() => {});
+    const end = vi.fn();
+    queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end, ms: () => 0 });
+    const first = { index: 0, path: 'C:/demos/two_split1_armory.dem', map: 'dod_armory', seconds: 900, size_bytes: 1 };
+    const second = { index: 1, path: 'C:/demos/two_split2_anzio.dem', map: 'dod_anzio', seconds: 600, size_bytes: 1 };
+    splitDemoAuto.mockResolvedValueOnce({ written: [second], already: [first], left_out: [], cancelled: false });
+    const two = demo('two.dem', ['dod_armory', 'dod_anzio'], false);
+    const scan = vi.fn();
+    const { splitQueuedDemo } = createQueueSplit({
+      getDemos: () => [two], removeDemo: vi.fn(), scan, getTakeIndex: () => ({}), refreshQueue: vi.fn(),
+      pickedDemosPresent: vi.fn(async () => true),
+    });
+    expect(await splitQueuedDemo(two)).toBe(true);
+    expect(scan.mock.calls[0][0]).toEqual([first.path, second.path]);
+    expect(showToast).toHaveBeenCalledWith('Split two.dem into 2 demos: two_split1_armory.dem, two_split2_anzio.dem'
+      + '; two_split1_armory.dem was already there from an earlier split', 'success', 6000);
+    expect(end.mock.calls.at(-1)[1]).toMatch(/: split 1 demo; 1 already split$/);
+  });
+
   it('says done plainly when it wrote every map', async () => {
     listen.mockResolvedValueOnce(() => {});
     const end = vi.fn();

@@ -247,10 +247,10 @@ export function createRepairPane() {
     row.cell.appendChild(bar.el);
     splitting.add(d.path);
     try {
-      const { result, written, leftOut } = await repairThenSplit(d.path, bar.update);
+      const { result, written, already, leftOut } = await repairThenSplit(d.path, bar.update);
       showResult(row, result);
       if (written) {
-        row.result.textContent = repairSplitDoneText(result, written, leftOut);
+        row.result.textContent = repairSplitDoneText(result, written, leftOut, already);
         repairedCount += 1;
         updateFooter();
       }

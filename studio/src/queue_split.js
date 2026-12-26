@@ -23,7 +23,7 @@ import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { fileNameOf, samePath } from './path_display.js';
-import { leftOutSentence, splitDoneToastType } from './split_left_out.js';
+import { alreadySentence, leftOutSentence, splitDoneToastType, splitPieces } from './split_left_out.js';
 import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
@@ -95,9 +95,14 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
       if (samePath(event.payload?.path || '', startedOn)) report(event.payload.progress);
     }).catch(() => () => {});
     let written;
+    let already;
     let leftOut;
     try {
-      ({ written, left_out: leftOut = [] } = await splitDemoAuto(startedOn, SHORT_MAP_SECONDS));
+      const done = await splitDemoAuto(startedOn, SHORT_MAP_SECONDS);
+      // A piece already there from an earlier split is scanned and takes
+      // the work like one just written (#2368).
+      written = splitPieces(done);
+      ({ already = [], left_out: leftOut = [] } = done);
     } catch (err) {
       showToast(STRINGS.MAIN.queueSplitFailed(name, err), 'error', 8000);
       progress.end(job, STRINGS.MAIN.queueSplitFailed(name, err));
@@ -106,8 +111,8 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
       unlisten();
     }
     removeDemo(demo);
-    showToast(STRINGS.MAIN.queueSplitDone(name, written.map((w) => fileNameOf(w.path))) + leftOutSentence(leftOut, name),
-      splitDoneToastType(leftOut), 6000);
+    showToast(STRINGS.MAIN.queueSplitDone(name, written.map((w) => fileNameOf(w.path))) + alreadySentence(already)
+      + leftOutSentence(leftOut, name), splitDoneToastType(leftOut), 6000);
     try {
       await scan(written.map((w) => w.path), {
         pickedFiles: true,
@@ -115,7 +120,7 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
       });
       carryWork(demo, written);
     } finally {
-      progress.end(job, STRINGS.MAIN.queueSplitDoneLine(durationTextMs(progress.ms(job)), leftOut.length));
+      progress.end(job, STRINGS.MAIN.queueSplitDoneLine(durationTextMs(progress.ms(job)), leftOut.length, already.length));
     }
     return true;
   }

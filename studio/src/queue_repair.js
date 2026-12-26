@@ -177,13 +177,13 @@ export function createQueueRepair({
       progress.end(job, R.queueFailed(name, err));
       return false;
     }
-    const { result, written, leftOut = [] } = outcome;
+    const { result, written, already = [], leftOut = [] } = outcome;
     if (!written) {
       notSaved(name, job, result);
       return false;
     }
     removeDemo(demo);
-    showToast(repairSplitDoneText(result, written, leftOut), splitDoneToastType(leftOut), 6000);
+    showToast(repairSplitDoneText(result, written, leftOut, already), splitDoneToastType(leftOut), 6000);
     try {
       await scan(written.map((w) => w.path), {
         pickedFiles: true,
@@ -201,7 +201,7 @@ export function createQueueRepair({
       carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)));
     } finally {
       const elapsed = durationTextMs(progress.ms(job));
-      progress.end(job, R.queueRepairSplitDoneLine(elapsed, written.length, leftOut.length));
+      progress.end(job, R.queueRepairSplitDoneLine(elapsed, written.length, leftOut.length, already.length));
       logFrontendEvent(R.queueEndLog(name, elapsed));
     }
     return true;

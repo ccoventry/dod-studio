@@ -335,16 +335,6 @@ fn a_split_keeps_the_maps_of_a_minute_or_more() {
         keep_at_least(&[seg(0, 0.0, 20.0), seg(1, 20.0, 30.0)], 60.0),
         [0, 1]
     );
-    // A last map closed on a frame stamped 0 s has no length to go by: kept
-    // (#2368). One that ends where it starts is a signon with nothing after.
-    assert_eq!(
-        keep_at_least(&[seg(0, 0.0, 390.0), seg(1, 390.0, 0.0)], 60.0),
-        [0, 1]
-    );
-    assert_eq!(
-        keep_at_least(&[seg(0, 0.0, 390.0), seg(1, 390.0, 390.0)], 60.0),
-        [0]
-    );
 }
 
 #[test]
@@ -490,6 +480,99 @@ fn a_cut_off_two_map_demo_closed_at_0_s_splits_into_both_maps() {
     assert!(done.written[1].seconds > 60.0, "{:?}", done.written[1]);
     let pieces = std::fs::read_dir(dir.path()).unwrap().count() - 1;
     assert_eq!(pieces, 2);
+}
+
+/// A cut-off demo whose last map is only its signon, cut before its first
+/// full snapshot (the recording stopped as the next map loaded), closed on
+/// a frame stamped 0 s as a repair made it before #2368. That map has
+/// nothing to cut out: it is left out and named, and the split goes on.
+#[test]
+fn a_cut_off_demo_whose_last_map_is_only_a_signon_still_splits() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_signon", &two_map_demo(-1.0, true));
+    let segs = demo_segments(&demo).unwrap();
+    assert_eq!(segs.len(), 2, "{segs:?}");
+    let done =
+        split_file_cancellable(&demo, Keep::AtLeast(60.0), &[], &mut |_| {}, &|| false).unwrap();
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, [0], "{done:?}");
+    let left: Vec<usize> = done.left_out.iter().map(|l| l.index).collect();
+    assert_eq!(left, [1], "{done:?}");
+    let files = std::fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(files, 2, "the demo and its first map's piece");
+}
+
+/// A demo an older build split into its first map only (a repaired copy
+/// whose last map read 0 s, #2368): Split now writes only the map whose
+/// piece is missing, and names the one already there, so the folder never
+/// gets `name (2).dem`, a second copy of the first map.
+#[test]
+fn a_split_writes_only_the_maps_whose_piece_is_missing() {
+    let (dir, demo) =
+        demo_in_own_folder("split_two_maps_one_there", &two_map_demo(f32::MAX, false));
+    let segs = demo_segments(&demo).unwrap();
+    let first = dir
+        .path()
+        .join(format!("{}.dem", split_name("two", &segs, &segs[0])));
+    std::fs::write(&first, b"an older split's piece").unwrap();
+    let done =
+        split_file_cancellable(&demo, Keep::AtLeast(60.0), &[], &mut |_| {}, &|| false).unwrap();
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, [1], "{done:?}");
+    let [there] = &done.already[..] else {
+        panic!("{:?}", done.already);
+    };
+    assert_eq!(there.index, 0);
+    assert_eq!(std::path::Path::new(&there.path), first);
+    assert!(done.left_out.is_empty(), "{:?}", done.left_out);
+    assert_eq!(
+        std::fs::read(&first).unwrap(),
+        b"an older split's piece",
+        "left as it was"
+    );
+    let files: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(files.len(), 3, "{files:?}");
+    assert!(!files.iter().any(|f| f.contains("(2)")), "{files:?}");
+}
+
+/// The Split Maps tab's ticked maps are written as asked, piece or not.
+#[test]
+fn ticked_maps_are_written_even_when_their_piece_is_there() {
+    let (dir, demo) = demo_in_own_folder(
+        "split_two_maps_ticked_there",
+        &two_map_demo(f32::MAX, false),
+    );
+    let segs = demo_segments(&demo).unwrap();
+    let first = dir
+        .path()
+        .join(format!("{}.dem", split_name("two", &segs, &segs[0])));
+    std::fs::write(&first, b"an older split's piece").unwrap();
+    let done =
+        split_file_cancellable(&demo, Keep::These(&[0]), &[], &mut |_| {}, &|| false).unwrap();
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, [0], "{done:?}");
+    assert!(done.already.is_empty(), "{:?}", done.already);
+}
+
+/// A cut-off demo closed at 0 s whose last map is a real stub of a few
+/// seconds: it is left out as too short, named with its real length, not
+/// written as a piece of its own (#2368).
+#[test]
+fn a_cut_off_demo_leaves_out_a_short_last_map_with_its_real_length() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_cut_short", &two_map_demo(10.0, true));
+    let done =
+        split_file_cancellable(&demo, Keep::AtLeast(60.0), &[], &mut |_| {}, &|| false).unwrap();
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, [0], "{done:?}");
+    let [left] = &done.left_out[..] else {
+        panic!("{:?}", done.left_out);
+    };
+    assert_eq!(left.index, 1);
+    assert!((9.0..=10.0).contains(&left.seconds), "{left:?}");
+    let files = std::fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(files, 2, "the demo and its first map's piece");
 }
 
 /// The Studio's same-highlight matching (`studio/src/same_highlight.js`'s

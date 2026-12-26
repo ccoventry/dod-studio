@@ -35,7 +35,7 @@ describe('Repair & Split remembers what its repair came to', () => {
   it('remembers a refused repair', async () => {
     const result = { verdict: 'refused', reasons: ['x'], holes: [] };
     repairDemo.mockResolvedValueOnce(result);
-    expect(await repairThenSplit('C:/demos/b.dem')).toEqual({ result, written: null, leftOut: [] });
+    expect(await repairThenSplit('C:/demos/b.dem')).toEqual({ result, written: null, already: [], leftOut: [] });
     expect(noteRepairResult).toHaveBeenCalledWith('C:/demos/b.dem', result);
   });
 });
@@ -53,6 +53,20 @@ describe('what a Repair & Split came to', () => {
     expect(splitDemoAuto).toHaveBeenCalledWith('C:/demos/c_repaired.dem', 60);
     expect(done.written).toEqual([piece(1, 'saints2_b2')]);
     expect(done.leftOut).toEqual(leftOut);
+  });
+
+  // A piece an older build's split left is one of the repair's pieces: it
+  // comes back with the ones written, in map order, and is named (#2368).
+  it('hands back a piece already there with the ones it wrote, in map order', async () => {
+    repairDemo.mockResolvedValueOnce(result);
+    const already = [piece(1, 'saints2_b2')];
+    splitDemoAuto.mockResolvedValueOnce({ written: [piece(2, 'railroad2_s9a')], already, left_out: [], cancelled: false });
+    const done = await repairThenSplit('C:/demos/c.dem');
+    expect(done.written).toEqual([piece(1, 'saints2_b2'), piece(2, 'railroad2_s9a')]);
+    expect(done.already).toEqual(already);
+    expect(repairSplitDoneText(result, done.written, done.leftOut, done.already))
+      .toBe('Repaired (0 gaps cut out) and split into 2 demos: c_repaired_split1_saints2_b2.dem, c_repaired_split2_railroad2_s9a.dem'
+        + '; c_repaired_split1_saints2_b2.dem was already there from an earlier split');
   });
 
   it('names each map left out and where it still is', () => {

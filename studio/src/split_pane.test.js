@@ -14,10 +14,12 @@ describe('a map\'s length', () => {
     expect(mapLength(seg(390, 390))).toBe(0);
   });
 
-  // A repair of a cut-off demo closed its last map on a frame stamped 0 s:
-  // it has no length to go by, so it isn't ticked off as short (#2368).
-  it('is unknown when there is no segment or its end reads before its start', () => {
+  // Native reads a repaired demo's last map to the frame before a closing
+  // frame stamped 0 s, so its real length decides its tick (#2368). Only a
+  // map with no segment has no length; an end read before its start isn't
+  // kept ticked on trust, as it could be a stub that can't be cut out.
+  it('is unknown only when there is no segment', () => {
     expect(mapLength(undefined)).toBeNull();
-    expect(mapLength(seg(390, 0))).toBeNull();
+    expect(mapLength(seg(390, 0))).toBeLessThan(60);
   });
 });

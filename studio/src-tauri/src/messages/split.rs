@@ -67,8 +67,8 @@ pub fn split_ended(
     )
 }
 
-/// The one line a split's result leaves: its end, with the maps it left
-/// out, or its failure.
+/// The one line a split's result leaves: its end, with the pieces that were
+/// already there and the maps it left out, or its failure.
 pub fn end_line(demo: &str, result: &Result<SplitDone, String>, secs: f64) -> String {
     match result {
         Ok(done) => {
@@ -79,7 +79,11 @@ pub fn end_line(demo: &str, result: &Result<SplitDone, String>, secs: f64) -> St
                 secs,
                 done.cancelled,
             );
-            format!("{ended}{}", left_out(&done.left_out))
+            format!(
+                "{ended}{}{}",
+                already(&done.already),
+                left_out(&done.left_out)
+            )
         }
         Err(e) => split_failed(demo, e),
     }
@@ -97,6 +101,24 @@ pub fn left_out(maps: &[LeftOut]) -> String {
         .map(|m| format!("{} ({})", m.map, duration_text(f64::from(m.seconds))))
         .collect();
     format!("; left out {} {word}: {}", maps.len(), list.join(", "))
+}
+
+/// The pieces an auto split found already next to the demo and didn't
+/// write again, for the end of its line; nothing when there were none
+/// (#2368).
+pub fn already(pieces: &[native::demo_split::Written]) -> String {
+    if pieces.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = pieces
+        .iter()
+        .map(|p| {
+            std::path::Path::new(&p.path)
+                .file_name()
+                .map_or_else(|| p.path.clone(), |n| n.to_string_lossy().to_string())
+        })
+        .collect();
+    format!("; {} already split: {}", pieces.len(), names.join(", "))
 }
 
 /// A split of one demo failed.
@@ -152,6 +174,7 @@ mod tests {
     fn outcome(written: Vec<native::demo_split::Written>, cancelled: bool) -> SplitDone {
         SplitDone {
             written,
+            already: vec![],
             left_out: vec![],
             cancelled,
         }
@@ -203,5 +226,19 @@ mod tests {
             left_out(&two),
             "; left out 2 maps: dod_a (7.0 s), dod_b (3.0 s)"
         );
+    }
+
+    #[test]
+    fn the_end_line_counts_the_pieces_already_there() {
+        let mut done = outcome(vec![piece(10)], false);
+        let mut there = piece(7);
+        there.path = "E:/demos/a_split1_armory.dem".into();
+        done.already = vec![there];
+        let line = end_line("a.dem", &Ok(done), 1.0);
+        assert!(
+            line.ends_with("1 piece(s) written, 10 bytes; 1 already split: a_split1_armory.dem"),
+            "{line}"
+        );
+        assert_eq!(already(&[]), "");
     }
 }

@@ -14,7 +14,7 @@ import { repairProgressView } from './repair_view.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { splitProgressView } from './split_progress.js';
 import { SHORT_MAP_SECONDS } from './split_pane.js';
-import { leftOutSentence } from './split_left_out.js';
+import { alreadySentence, leftOutSentence, splitPieces } from './split_left_out.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { STRINGS } from './strings.js';
 
@@ -50,10 +50,11 @@ async function withProgress(event, path, on, job) {
 
 /**
  * Repairs the demo at `path`, then splits the repair. `update({ pct, text })`
- * follows both. Resolves `{ result, written, leftOut }`: the RepairResult,
- * the split's Written list, or null when the repair saved nothing (then
- * nothing was split), and the maps the split left out as under a minute
- * (#2368). A "not damaged" verdict is remembered (repair_status.js), so
+ * follows both. Resolves `{ result, written, already, leftOut }`: the
+ * RepairResult; the split's pieces in map order, those it wrote and any
+ * already there from an earlier split (splitPieces), or null when the
+ * repair saved nothing (then nothing was split); the pieces already there;
+ * and the maps the split left out as under a minute (#2368). A "not damaged" verdict is remembered (repair_status.js), so
  * the demo is no longer offered Repair. Throws when either step fails
  * outright; a repair that throws is remembered as failed (#1974).
  */
@@ -65,16 +66,17 @@ export async function repairThenSplit(path, update = () => {}) {
       throw err;
     });
   noteRepairResult(path, result);
-  if (result.verdict !== 'repaired') return { result, written: null, leftOut: [] };
+  if (result.verdict !== 'repaired') return { result, written: null, already: [], leftOut: [] };
   update(splitStepView({ fraction: 0, stage: 'reading' }));
   const done = await withProgress('split_progress', result.written, (p) => update(splitStepView(p)),
     () => splitDemoAuto(result.written, SHORT_MAP_SECONDS));
-  return { result, written: done.written, leftOut: done.left_out || [] };
+  return { result, written: splitPieces(done), already: done.already || [], leftOut: done.left_out || [] };
 }
 
 /** What a Repair & Split came to, for its toast or row: the gaps cut out,
- *  the demos written, and any map left out, named (#2368). Pure. */
-export function repairSplitDoneText(result, written, leftOut) {
+ *  the demo's pieces (`written`, as repairThenSplit gives them), any that
+ *  were already there, and any map left out, named (#2368). Pure. */
+export function repairSplitDoneText(result, written, leftOut, already = []) {
   return STRINGS.REPAIR.repairSplitDone(result.holes.length, written.map((w) => fileNameOf(w.path)))
-    + leftOutSentence(leftOut, fileNameOf(result.written));
+    + alreadySentence(already) + leftOutSentence(leftOut, fileNameOf(result.written));
 }
