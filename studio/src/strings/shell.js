@@ -30,25 +30,29 @@ export const SHELL_STRINGS = {
   NAV: {
     APP_TITLE: 'DoD Studio',
     // OS window title (taskbar/Alt-Tab) — set by updater_pane.js once the
-    // running build's version is known. baseVersion excludes the
-    // experimental channel's `-<run number>` suffix — the title just needs
-    // "what kind of build is this", not which exact run. buildKind: 'local'
-    // (npm run tauri dev), 'debug' (tauri build --debug — a real bundle,
-    // just not a release-profile one), 'experimental'
-    // (release_experimental.yml), or anything else for a real stable build
-    // (no parenthetical).
+    // running build's version is known. `version` is the whole version,
+    // with the experimental channel's `-<run number>` suffix, so the title
+    // says which experimental run this is: `DoD Studio — v0.2.2-25
+    // (experimental build)`. buildKind: 'local' (npm run tauri dev), 'debug'
+    // (tauri build --debug — a real bundle, just not a release-profile one),
+    // 'experimental' (release_experimental.yml), or anything else for a real
+    // stable build (no parenthetical).
     // `branch` is set only for a build made on this PC (see localGitBranch):
     // `local build - test/capture-batch`. A release build made here reports
     // 'stable' or 'experimental' by version, but a branch means it came from
     // the repo, so it's labelled a local release build instead.
     // `port` is the Vite dev server's, set only under `npm run tauri dev`, so
     // two dev copies running side by side can be told apart.
-    appWindowTitle: (baseVersion, buildKind, branch, port) => {
+    // Only the release workflows stamp a real version; a local, debug or
+    // local release build carries the checked-in placeholder, so its title
+    // leaves the version out: `DoD Studio (local build - dev - port 1420)`.
+    appWindowTitle: (version, buildKind, branch, port) => {
       const tags = { local: 'local build', debug: 'debug build', experimental: 'experimental build' };
       let tag = tags[buildKind];
       if (branch) tag = `${tag && buildKind !== 'experimental' ? tag : 'local release build'} - ${branch}`;
       if (port) tag = `${tag || 'local build'} - port ${port}`;
-      return `DoD Studio — v${baseVersion}${tag ? ` (${tag})` : ''}`;
+      const placeholder = branch || buildKind === 'local' || buildKind === 'debug';
+      return `DoD Studio${placeholder ? '' : ` — v${version}`}${tag ? ` (${tag})` : ''}`;
     },
     STUDIO_TAB: 'Studio',
     DEMO_AUDITOR_TAB: 'Demo Auditor',
