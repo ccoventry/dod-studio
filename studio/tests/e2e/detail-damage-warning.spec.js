@@ -24,7 +24,7 @@ test('a whole demo shows no warning', async ({ page }) => {
 
 test('a damaged demo says where, above the list, with a Repair that repairs it', async ({ page }) => {
   await show(page, 'broken');
-  await expect(warning(page)).toContainText("Damaged at 5:00: highlights after this aren't listed. Repair to see them.");
+  await expect(warning(page)).toContainText("Damaged at 5:00: highlights after this aren't listed. Repair may recover some of them.");
   const above = await page.evaluate(() => {
     const w = document.querySelector('.detail-damage-warning');
     const t = document.querySelector('#detail-streaks-table');
@@ -71,7 +71,7 @@ test('a damaged demo with no highlights still warns', async ({ page }) => {
 test('damage Repair cannot fix does not tell the user to repair', async ({ page }) => {
   await show(page, 'empty');
   await expect(warning(page)).toContainText("Repair can't fix this damage.");
-  await expect(warning(page)).not.toContainText('Repair to see them');
+  await expect(warning(page)).not.toContainText('Repair may recover some of them');
   await expect(warning(page).locator('.damaged-repair-hint')).toBeHidden();
 });
 
@@ -79,15 +79,24 @@ test('a demo cut off before its end says it plays up to the cut, offers Repair w
   await show(page, 'cut');
   await expect(warning(page)).toContainText("Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.");
   await expect(warning(page)).not.toContainText("can't play");
-  await expect(warning(page)).not.toContainText('Repair to see them');
+  await expect(warning(page)).not.toContainText('Repair may recover some of them');
   await expect(repairBtn(page)).toHaveAttribute('title', /^Damaged demo: cut off at 6:50\. It plays up to there\./);
   await repairBtn(page).click();
   await expect.poll(() => page.evaluate(() => window.__repaired)).toEqual(['cut.dem']);
 });
 
-test('a gap in a file that was also cut off later is a gap: Repair to see them, and no cut-off words (#1983)', async ({ page }) => {
+test('an interrupted copy says its end is missing and a full copy can bring it back', async ({ page }) => {
+  await show(page, 'shortcut');
+  await expect(warning(page)).toContainText("cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console. The file is missing the end of the recording, so its last highlights may be missing. If you can still copy or download the full demo, add it to the queue again to bring them back. Repair can't bring back a missing end.");
+  await expect(repairBtn(page)).toHaveAttribute('title', /The end of the recording is missing: Repair can't bring it back, but a full copy of the demo can\.$/);
+  await show(page, 'cut');
+  await expect(warning(page)).toContainText('cut off at 6:50');
+  await expect(warning(page)).not.toContainText('missing');
+});
+
+test('a gap in a file that was also cut off later is a gap: Repair may recover some of them, and no cut-off words (#1983)', async ({ page }) => {
   await show(page, 'gapcut');
-  await expect(warning(page)).toContainText("Damaged at 3:00: highlights after this aren't listed. Repair to see them.");
+  await expect(warning(page)).toContainText("Damaged at 3:00: highlights after this aren't listed. Repair may recover some of them.");
   await expect(warning(page)).not.toContainText('cut off');
   await expect(repairBtn(page)).not.toHaveAttribute('title', /cut off/);
 });
@@ -127,13 +136,13 @@ test("Repair first while the row's repair runs waits on it: one repair, and its 
 test('a demo already repaired and split says so, not "Repair"', async ({ page }) => {
   await show(page, 'multi');
   await expect(warning(page)).toContainText('Its repair is already split next to it.');
-  await expect(warning(page)).not.toContainText('Repair to see them');
+  await expect(warning(page)).not.toContainText('Repair may recover some of them');
 });
 
 test('a group names the part by number and file, and repairs that one', async ({ page }) => {
   await show(page, 'half2');
   await expect(warning(page).locator('.detail-damage-line')).toHaveCount(1);
-  await expect(warning(page)).toContainText("Part 2/2 (half2.dem) is damaged at 2:05: highlights after this aren't listed. Repair to see them.");
+  await expect(warning(page)).toContainText("Part 2/2 (half2.dem) is damaged at 2:05: highlights after this aren't listed. Repair may recover some of them.");
   await repairBtn(page).click();
   await expect.poll(() => page.evaluate(() => window.__repaired)).toEqual(['half2.dem']);
 });
@@ -238,17 +247,17 @@ test('typing in Post-roll rebuilds the pane only when it shows a damage warning'
   expect(await page.evaluate(() => window.__tableBefore === document.querySelector('#detail-streaks-table'))).toBe(false);
 });
 
-test('a pane redrawn mid-repair says Repairing, not "Repair to see them"', async ({ page }) => {
+test('a pane redrawn mid-repair says Repairing, not "Repair may recover some of them"', async ({ page }) => {
   await show(page, 'broken');
   await holdRepairs(page);
   await repairBtn(page).click();
   await expect(warning(page)).toContainText('Repairing...');
   await show(page, 'broken');
   await expect(warning(page)).toContainText('Repairing...');
-  await expect(warning(page)).not.toContainText('Repair to see them');
+  await expect(warning(page)).not.toContainText('Repair may recover some of them');
   await expect(note(page)).not.toContainText('Repair first');
   await page.evaluate(() => window.__release());
-  await expect(warning(page)).toContainText('Repair to see them');
+  await expect(warning(page)).toContainText('Repair may recover some of them');
 });
 
 test('a repair handler that throws is logged, not left unhandled, and the buttons come back', async ({ page }) => {
@@ -262,4 +271,39 @@ test('a repair handler that throws is logged, not left unhandled, and the button
     .filter((c) => c.cmd === 'log_frontend_event').map((c) => c.args.message));
   expect(logged.some((l) => l.includes('Could not repair broken.dem') && l.includes('scan failed'))).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test('after a repair that failed a check, the line says so in place of the offer (#1974)', async ({ page }) => {
+  await show(page, 'broken');
+  await expect(warning(page)).toContainText('Repair may recover some of them.');
+  // What the queue's repair job notes for a refused repair (queue_repair.js).
+  await page.evaluate(async () => {
+    const { noteRepairResult } = await import('/src/repair_status.js');
+    window.__gate = Promise.resolve().then(() => noteRepairResult('C:/demos/broken.dem', { verdict: 'refused', reasons: ['3 entity counts disagree'] }));
+  });
+  await repairBtn(page).click();
+  await expect(warning(page)).toContainText("Repair couldn't fix it: the repaired copy failed a check (3 entity counts disagree), so nothing was saved.");
+  await expect(warning(page)).not.toContainText('Repair may recover some of them');
+  await expect(note(page)).not.toContainText('Repair first');
+  // A redraw keeps it: the try is remembered for the path.
+  await show(page, 'broken');
+  await expect(warning(page)).toContainText("Repair couldn't fix it");
+});
+
+test('until the repair check answers, the line says nothing of what Repair can do (#1974)', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__answerCheck = null;
+    window.__mockInvokeHandlers.demo_repairable = () => new Promise((resolve) => {
+      window.__answerCheck = () => resolve({ repairable: true, maps: ['dod_anzio'] });
+    });
+    window.__demos.broken.path = 'C:/demos/slow.dem';
+  });
+  await show(page, 'broken');
+  await expect(warning(page)).toContainText("Damaged at 5:00: highlights after this aren't listed.");
+  await expect(warning(page)).not.toContainText('Repair may recover');
+  await expect(note(page)).not.toContainText('Repair first');
+  await expect.poll(() => page.evaluate(() => typeof window.__answerCheck)).toBe('function');
+  await page.evaluate(() => window.__answerCheck());
+  await expect(warning(page)).toContainText('Repair may recover some of them.');
+  await expect(note(page)).toContainText('Repair first.');
 });

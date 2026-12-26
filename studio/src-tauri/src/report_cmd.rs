@@ -1,7 +1,8 @@
 //! Help > Report a problem / Suggest something (#934): the files a report can
 //! attach, the versions it carries, and saving its zip. The rules live in
 //! `native::problem_report`; these commands read this PC's folders and
-//! settings and send the zip's progress.
+//! settings and send the zip's progress. Sending a report is
+//! `report_send_cmd.rs`.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -86,6 +87,36 @@ pub fn report_check_files(paths: Vec<String>) -> CheckedFiles {
     report::check_report_files_today(&sources(), &paths)
 }
 
+/// The files at `paths` with their sizes now, or, when one is gone or is not
+/// one a report may attach any more, the error that names it.
+pub(crate) fn files_still_there(paths: &[PathBuf]) -> Result<Vec<ReportFile>, String> {
+    let checked = report::check_report_files_today(&sources(), paths);
+    if checked.missing.is_empty() {
+        return Ok(checked.files);
+    }
+    native::log_markdown(&msg::files_gone(checked.missing.len()));
+    Err(native::messages::problem_report::files_gone(
+        &checked.missing.join(", "),
+    ))
+}
+
+/// Sends a zip's progress to the page as `report_progress`, at most every
+/// [`PROGRESS_EVERY_MS`] and always at the end.
+pub(crate) fn progress_events(app: &AppHandle) -> impl FnMut(BundleProgress) {
+    let app = app.clone();
+    let started = std::time::Instant::now();
+    let last = AtomicU32::new(0);
+    move |p: BundleProgress| {
+        let now = started.elapsed().as_millis() as u32;
+        let at_end = p.done_bytes >= p.total_bytes;
+        if !at_end && now.saturating_sub(last.load(Ordering::Relaxed)) < PROGRESS_EVERY_MS {
+            return;
+        }
+        last.store(now, Ordering::Relaxed);
+        let _ = app.emit(PROGRESS_EVENT, &p);
+    }
+}
+
 /// Saves a report to `dest`: `report_text` and the files at `paths`, each
 /// of which must still be one [`report_check_files`] keeps; when one is not,
 /// nothing is saved and the error names it. The user name is taken out of
@@ -99,14 +130,7 @@ pub async fn save_problem_report(
 ) -> Result<BundleSummary, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-        let checked = report::check_report_files_today(&sources(), &paths);
-        if !checked.missing.is_empty() {
-            native::log_markdown(&msg::files_gone(checked.missing.len()));
-            return Err(native::messages::problem_report::files_gone(
-                &checked.missing.join(", "),
-            ));
-        }
-        let files = checked.files;
+        let files = files_still_there(&paths)?;
         let dest = PathBuf::from(dest);
         let total: u64 = files
             .iter()
@@ -114,22 +138,13 @@ pub async fn save_problem_report(
             .sum();
         native::log_markdown(&msg::saving(files.len(), total, dest.display()));
         let started = std::time::Instant::now();
-        let last = AtomicU32::new(0);
         let identity = Identity::for_this_pc();
         let bundle = ReportBundle {
             report_text: &report_text,
             files: &files,
             identity: &identity,
         };
-        let result = report::write_report_zip(&bundle, &dest, &mut |p: BundleProgress| {
-            let now = started.elapsed().as_millis() as u32;
-            let at_end = p.done_bytes >= p.total_bytes;
-            if !at_end && now.saturating_sub(last.load(Ordering::Relaxed)) < PROGRESS_EVERY_MS {
-                return;
-            }
-            last.store(now, Ordering::Relaxed);
-            let _ = app.emit(PROGRESS_EVENT, &p);
-        });
+        let result = report::write_report_zip(&bundle, &dest, &mut progress_events(&app));
         let secs = started.elapsed().as_secs_f64();
         match result {
             Ok(summary) => {

@@ -456,7 +456,7 @@
                   <select id="config-capture-codec" data-str-title="CAPTURE_CONFIG.CAPTURE_CODEC_TITLE">
                     <option value="utvideo" data-str="CAPTURE_CONFIG.CODEC_UTVIDEO">Ut Video (fastest, recommended)</option>
                     <option value="ffv1" data-str="CAPTURE_CONFIG.CODEC_FFV1">FFV1 (smaller, slower)</option>
-                    <option value="x264_lossless" data-str="CAPTURE_CONFIG.CODEC_X264_LOSSLESS">x264 lossless (smallest, slowest)</option>
+                    <option value="x264_lossless" data-str="CAPTURE_CONFIG.CODEC_X264_LOSSLESS">x264 lossless (slowest)</option>
                     <option value="rawvideo" data-str="CAPTURE_CONFIG.CODEC_RAWVIDEO">Uncompressed (no CPU cost, huge)</option>
                   </select>
                   <p class="setting-hint" data-str="CAPTURE_CONFIG.CAPTURE_CODEC_UNVERIFIED_HINT">
@@ -870,6 +870,9 @@
               <div class="inline-controls" style="margin-top: 10px;">
                 <div class="control-group">
                   <label for="config-finish-clips" data-str="FINISH.WHEN_LABEL" data-str-title="FINISH.WHEN_TITLE">When a batch finishes:</label>
+                  <!-- Off until the settings load: a fresh install's say
+                       "finish" (settings_manager.rs), and a failed load must
+                       not turn it on for an install that had it off. -->
                   <select id="config-finish-clips" data-str-title="FINISH.WHEN_TITLE">
                     <option value="off" data-str="FINISH.WHEN_LEAVE">Leave the takes for the Render tab</option>
                     <option value="finish" data-str="FINISH.WHEN_FINISH">Finish clips automatically</option>
@@ -2077,6 +2080,8 @@
           <p id="obs-drop-rate" class="status-text" hidden></p>
           <!-- The kill feed's even layout can't draw in the batch's game (#1339). -->
           <p id="killfeed-layout-warning" class="status-text" hidden></p>
+          <!-- The game drew no frame for a while mid-batch, and whether it came back (#2388). -->
+          <p id="game-freeze-warning" class="status-text" hidden></p>
           <!-- Demos the game's batch skipped, and why (#2025). -->
           <p id="skipped-demos-warning" class="status-text" hidden></p>
           <p id="disk-space-warning-banner" style="display: none; color: var(--danger); font-weight: 600; white-space: pre-line;"></p>
@@ -2154,7 +2159,7 @@
          tracked work. Enumerates what would be lost and offers to save
          first. -->
     <div id="clear-all-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 480px; padding: 20px;">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="clear-all-title" aria-describedby="clear-all-summary clear-all-target" style="max-width: 480px; padding: 20px;">
         <h2 id="clear-all-title" data-str="CLEAR_ALL_MODAL.TITLE_DEFAULT">Clear All Demos</h2>
         <p id="clear-all-summary"></p>
         <p id="clear-all-target"></p>
@@ -2170,7 +2175,7 @@
          Capture Studio project state (main.js's onCloseRequested handler).
          Same three-button shape as #clear-all-modal above. -->
     <div id="unsaved-changes-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 480px; padding: 20px;">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="unsaved-changes-title" aria-describedby="unsaved-changes-summary unsaved-changes-target" style="max-width: 480px; padding: 20px;">
         <h2 id="unsaved-changes-title" data-str="UNSAVED_CHANGES_MODAL.TITLE">Unsaved Changes</h2>
         <p id="unsaved-changes-summary" data-str="UNSAVED_CHANGES_MODAL.MESSAGE">DoD Studio has unsaved changes. Save your session before closing?</p>
         <p id="unsaved-changes-target"></p>
@@ -2207,7 +2212,7 @@
          delete-confirmation call sites that don't need Clear All's
          Save-First escalation above. See issue #43. -->
     <div id="themed-confirm-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 420px; padding: 20px;">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="themed-confirm-title" aria-describedby="themed-confirm-message" style="max-width: 420px; padding: 20px;">
         <h2 id="themed-confirm-title" data-str="THEMED_CONFIRM_MODAL.TITLE_DEFAULT">Confirm</h2>
         <p id="themed-confirm-message" style="white-space: pre-line;"></p>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end;">
@@ -2524,13 +2529,32 @@
           </fieldset>
           <label class="report-label" for="report-description" data-str="REPORT.DESCRIPTION_LABEL">What happened, or what would you like?</label>
           <textarea id="report-description" class="report-description" rows="6"></textarea>
+          <label class="report-label" for="report-discord" data-str="REPORT.DISCORD_LABEL">Discord name, if you'd like a reply</label>
+          <input type="text" id="report-discord" class="report-discord" maxlength="64" autocomplete="off" spellcheck="false" />
+          <p class="report-note" data-str="REPORT.DISCORD_NOTE"></p>
           <h3 data-str="REPORT.FILES_LABEL">Attach</h3>
           <ul id="report-files" class="report-files"></ul>
           <!-- Looking for the logs / none found: drawn by report_problem.js. -->
           <p id="report-files-status" class="status-text" hidden></p>
           <h3 data-str="REPORT.VERSIONS_LABEL">Always included</h3>
           <ul id="report-versions" class="report-versions"></ul>
-          <p class="report-privacy" data-str="REPORT.PRIVACY"></p>
+          <div class="report-privacy">
+            <p data-str="REPORT.PRIVACY_INTRO"></p>
+            <ul>
+              <li><strong data-str="REPORT.PRIVACY_WHO_LABEL"></strong> <span data-str="REPORT.PRIVACY_WHO"></span></li>
+              <li><strong data-str="REPORT.PRIVACY_LOGS_LABEL"></strong> <span data-str="REPORT.PRIVACY_LOGS"></span></li>
+              <li><strong data-str="REPORT.PRIVACY_REMOVED_LABEL"></strong> <span data-str="REPORT.PRIVACY_REMOVED"></span></li>
+              <li><strong data-str="REPORT.PRIVACY_DUMPS_LABEL"></strong> <span data-str="REPORT.PRIVACY_DUMPS"></span></li>
+            </ul>
+            <details id="report-privacy-exact">
+              <summary data-str="REPORT.PRIVACY_EXACT_SUMMARY"></summary>
+              <p data-str="REPORT.PRIVACY_EXACT_NAMES"></p>
+              <p data-str="REPORT.PRIVACY_EXACT_FOLDERS"></p>
+              <p data-str="REPORT.PRIVACY_EXACT_SIGN_INS"></p>
+              <p data-str="REPORT.PRIVACY_EXACT_DUMPS"></p>
+              <p data-str="REPORT.PRIVACY_EXACT_LEFT"></p>
+            </details>
+          </div>
           <!-- Whether Studio asks to report a crash it finds (crash_notice.js). -->
           <fieldset class="report-choice" id="report-crash-prompt">
             <legend data-str="REPORT.CRASH_PROMPT_LABEL">After a crash</legend>
@@ -2541,9 +2565,30 @@
             <div class="progress-bar-container"><div class="progress-bar-fill"></div></div>
             <p id="report-progress-text" class="status-text"></p>
           </div>
+          <p id="report-files-gone" class="report-too-big" hidden></p>
+          <!-- Send to DoD Studio (report_send.js): the report that is ready,
+               what came of sending it, and the ones still waiting. -->
+          <div id="report-ready" class="report-ready" hidden>
+            <p id="report-ready-text"></p>
+            <ul id="report-ready-files"></ul>
+            <p data-str="REPORT.READY_CHANGE_NOTE">To leave something out, untick it above. Changes you make to the .zip itself are not sent.</p>
+            <p id="report-ready-left-out" class="report-too-big" hidden></p>
+            <div class="report-send-buttons">
+              <button id="report-send-now-btn" class="primary-btn" data-str="REPORT.SEND_NOW">Send now</button>
+              <button id="report-ready-open-btn" data-str="REPORT.READY_OPEN" data-str-title="REPORT.READY_OPEN_TITLE">See what is in it</button>
+              <button id="report-dont-send-btn" data-str="REPORT.DONT_SEND">Don't send</button>
+            </div>
+          </div>
+          <div id="report-send-result" class="report-send-result" role="status" hidden>
+            <span id="report-send-result-text"></span>
+            <button id="report-copy-id-btn" data-str="REPORT.COPY_ID" hidden>Copy the ID</button>
+          </div>
+          <div id="report-waiting" hidden>
+            <h3 data-str="REPORT.WAITING_LABEL">Waiting to be sent</h3>
+            <ul id="report-waiting-list" class="report-waiting-list"></ul>
+          </div>
           <div id="report-saved" class="report-saved" hidden>
             <p id="report-saved-text"></p>
-            <p id="report-files-gone" class="report-too-big" hidden></p>
             <p id="report-too-big" class="report-too-big" hidden></p>
             <div class="report-send-buttons">
               <button id="report-github-btn" data-str="REPORT.GITHUB_BUTTON" data-str-title="REPORT.GITHUB_TITLE">Open a GitHub issue</button>
@@ -2556,7 +2601,8 @@
         <div class="report-footer">
           <button id="report-new-btn" class="report-new-btn" data-str="REPORT.NEW_BUTTON" data-str-title="REPORT.NEW_TITLE" hidden>Start a new report</button>
           <button id="report-close-btn" data-str="REPORT.CLOSE_BUTTON">Close</button>
-          <button id="report-save-btn" class="primary-btn" data-str="REPORT.SAVE_BUTTON" disabled>Save report…</button>
+          <button id="report-save-btn" data-str="REPORT.SAVE_BUTTON" disabled>Save report…</button>
+          <button id="report-send-btn" class="primary-btn" data-str="REPORT.SEND_BUTTON" disabled>Send to DoD Studio…</button>
         </div>
       </div>
     </div>

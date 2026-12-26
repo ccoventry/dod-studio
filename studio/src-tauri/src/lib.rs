@@ -46,6 +46,7 @@ mod hook_batch;
 mod hook_dll_list;
 mod installs_manager;
 mod launch_error_boxes;
+mod local_copies_manager;
 mod manifest_file;
 mod map_builds_manager;
 mod map_manager;
@@ -61,6 +62,7 @@ mod open_files;
 mod overview_manager;
 mod packet_limit_manager;
 mod panic_log;
+mod patched_route;
 mod pick_paths;
 mod player_index_cmd;
 mod player_search_cmd;
@@ -77,6 +79,7 @@ mod render_live_resumable;
 mod render_log_stats;
 mod render_manager;
 mod report_cmd;
+mod report_send_cmd;
 mod review_copies;
 mod review_library;
 mod review_manager;
@@ -216,6 +219,7 @@ pub fn run() {
         .manage(demo_repair_manager::DemoRepairManager::default())
         .manage(protocol47_convert_manager::Protocol47ConvertManager::default())
         .manage(movie_copy_manager::MovieCopyManager::default())
+        .manage(local_copies_manager::LocalCopiesManager::default())
         .manage(combine_manager::CombineManager::default())
         .manage(obs_test_manager::ObsTestManager::default())
         .manage(demo_rename_manager::DemoRenameManager::default())
@@ -302,6 +306,10 @@ pub fn run() {
             movie_copy_manager::movie_copy_plan,
             movie_copy_manager::start_movie_copy,
             movie_copy_manager::cancel_movie_copy,
+            local_copies_manager::demos_on_google_drive,
+            local_copies_manager::local_copy_room,
+            local_copies_manager::start_local_copies,
+            local_copies_manager::cancel_local_copies,
             players_tab::list_logo_pngs,
             players_tab::list_crosshair_sprites,
             players_tab::crosshair_sprite_image,
@@ -310,6 +318,7 @@ pub fn run() {
             players_tab::take_pov_own_spray_notice,
             settings_cmd::take_hints_follow_ah_notice,
             executable_paths_cmd::link_hlae_ffmpeg,
+            render_live_ffmpeg::render_ffmpeg_found,
             analyzer_cmd::analyze_demo_full,
             analyzer_cmd::get_weapon_display_names,
             analyzer_cmd::load_map_overview,
@@ -427,6 +436,13 @@ pub fn run() {
             report_cmd::report_check_files,
             report_cmd::report_versions,
             report_cmd::save_problem_report,
+            report_send_cmd::prepare_report,
+            report_send_cmd::discard_ready_report,
+            report_send_cmd::send_ready_report,
+            report_send_cmd::send_waiting_report,
+            report_send_cmd::waiting_reports,
+            report_send_cmd::delete_waiting_report,
+            report_send_cmd::send_waiting_reports,
             crash_notice_cmd::crash_notices,
             crash_notice_cmd::dismiss_crash_notice,
             crash_notice_cmd::set_crash_prompt,

@@ -27,6 +27,7 @@ import { getPlayers, setPlayers } from './players_ui.js';
 import { refreshHookDllRow } from './hook_dll_row.js';
 import { getHiddenInstalls, setHiddenInstalls } from './install_picker.js';
 import { getPickFolders, setPickFolders } from './pick_path.js';
+import { getLocalCopyFolder, setLocalCopyFolder } from './local_copies.js';
 import { savedDemOpenTarget, applyDemOpenTarget } from './file_types_settings.js';
 import { getKeptJsonProjects, setKeptJsonProjects } from './project_convert.js';
 import { getPinnedReviewed, setPinnedReviewed } from './pinned_review.js';
@@ -208,6 +209,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       players: getPlayers(),
       hidden_installs: getHiddenInstalls(),
       pick_folders: getPickFolders(),
+      local_copy_folder: getLocalCopyFolder(),
       ...readReviewSettings(),
       ...scanRateSettings(),
       // "After a clip is finished" (#644).
@@ -261,6 +263,7 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   setHiddenInstalls(settings.hidden_installs);
   // Each Browse button's last folder (#936).
   setPickFolders(settings.pick_folders);
+  setLocalCopyFolder(settings.local_copy_folder);
   if (settings.ffmpeg_path) {
     const inputEl = document.querySelector('#ffmpeg-override-path-input');
     if (inputEl) inputEl.value = settings.ffmpeg_path;

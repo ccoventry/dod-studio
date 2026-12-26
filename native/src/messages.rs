@@ -14,6 +14,7 @@
 // `native/examples/`, whose output is for the developer running them
 // (#237, D19). Issue #33.
 
+pub mod batch_links;
 pub mod batch_problems;
 pub mod bsp;
 pub mod cloud;
@@ -26,6 +27,7 @@ pub mod downloads;
 pub mod engine_build;
 pub mod game_cfgs_line;
 pub mod game_folder;
+pub mod game_freeze;
 pub mod game_remote;
 pub mod game_requests;
 pub mod game_reuse;
@@ -33,6 +35,7 @@ pub mod hd;
 pub mod headshot_louder;
 pub mod hook_dll;
 pub mod killfeed_layout;
+pub mod local_copies;
 pub mod map_builds;
 pub mod map_check;
 pub mod map_wads;
@@ -789,6 +792,19 @@ pub fn launcher_try_wait_failed(err: impl Display) -> String {
 
 pub fn game_up_batch_started(pid: u32, lines: impl Display) -> String {
     format!("[HLAE] The game is up (PID {pid}); started the batch: `{lines}`")
+}
+
+/// #2121: how long the open game took to run the batch's early lines.
+pub fn open_game_ran_early_lines(millis: u128) -> String {
+    format!("[HLAE] The open game ran the batch's early lines in {millis} ms")
+}
+
+/// #2121: the open game never said it ran the early lines, so the batch
+/// started once the wait for it ran out.
+pub fn open_game_never_echoed(waited: impl Display) -> String {
+    format!(
+        "[HLAE] The open game didn't confirm the batch's early lines within {waited}; starting the batch anyway"
+    )
 }
 
 pub fn handoff_failed(why: impl Display) -> String {
@@ -2000,13 +2016,6 @@ pub fn cleanup_session_junction_failed(
     why: impl std::fmt::Display,
 ) -> String {
     format!("[cleanup] Failed to remove session_junction {path}: {why}")
-}
-
-pub fn cleanup_pool_junction_failed(
-    path: impl std::fmt::Display,
-    why: impl std::fmt::Display,
-) -> String {
-    format!("[cleanup] Failed to remove pool junction {path}: {why}")
 }
 
 pub fn cleanup_exit_trigger_failed(

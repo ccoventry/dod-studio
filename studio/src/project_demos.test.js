@@ -12,6 +12,7 @@ const { themedConfirm, isThemedConfirmOpen } = await import('./themed_confirm.js
 const { showToast } = await import('./toast.js');
 const { pickPath } = await import('./pick_path.js');
 const { renameDemoInTakeIndex } = await import('./take_index.js');
+const { DEMO_JOB, beginDemoJob, demoJobOf } = await import('./queue_demo_jobs.js');
 
 const settle = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
 
@@ -355,7 +356,7 @@ describe('the question when a project opens', () => {
     expect([a.path, b.path]).toEqual(['E:/a.dem', 'E:/b.dem']);
     expect(left).toBe(0);
     expect(refreshQueue).toHaveBeenCalledWith(true);
-    expect(names()).toBe('Updated the location of 2 moved demo(s).');
+    expect(names()).toBe('Updated the location of 2 moved demos.');
   });
 
   it('a file that changed while it was open is not used, and is named', async () => {
@@ -390,7 +391,7 @@ describe('the question when a project opens', () => {
       return false;
     });
     expect(await setUp(demos).checkMissingDemos('C:/p.dodstudio', [])).toBe(2);
-    expect(names()).toContain('1 demo(s) in this project could not be found: b.dem.');
+    expect(names()).toContain('1 demo in this project could not be found: b.dem. Its highlights can\'t be captured until it\'s back.');
   });
 
   it('does not count a row that left while its file was read again', async () => {
@@ -429,11 +430,31 @@ describe('Start Capture Batch', () => {
     expect(changedDemos).not.toHaveBeenCalled();
   });
 
+  it('asks about a demo scanned cut off before its end as one a fuller file can replace (#2059)', async () => {
+    locateMissingDemos.mockResolvedValueOnce([]);
+    changedDemos.mockResolvedValueOnce([]);
+    await setUp([picked(), { ...picked(), path: 'C:/old/cut.dem', lost_directory: true }]).pickedDemosPresent();
+    expect(changedDemos.mock.lastCall[0].map((d) => d.cut_off)).toEqual([false, true]);
+  });
+
   it('starts when every picked demo is there and unchanged', async () => {
     locateMissingDemos.mockResolvedValueOnce([]);
     changedDemos.mockResolvedValueOnce([]);
     expect(await setUp([picked()]).pickedDemosPresent()).toBe(true);
     expect(showToast).not.toHaveBeenCalled();
+  });
+});
+
+describe('a demo switched to a copy while its split runs', () => {
+  it('stays known as being split under its new path (#2137)', async () => {
+    const a = row('a.dem');
+    const end = beginDemoJob(a.path, DEMO_JOB.SPLIT);
+    themedConfirm.mockResolvedValueOnce(true);
+    await setUp([a]).offerIdenticalCopies([{ demo: { path: 'E:/a copy.dem' }, sameAs: a, queued: true }], true);
+    expect(a.path).toBe('E:/a copy.dem');
+    expect(demoJobOf(a)).toBe(DEMO_JOB.SPLIT);
+    end();
+    expect(demoJobOf(a)).toBeNull();
   });
 });
 
@@ -512,7 +533,7 @@ describe('identical copies from scans that end close together (#2130)', () => {
     await Promise.all([first, second]);
     expect([a.path, b.path]).toEqual(['E:/split/a_1.dem', 'E:/split/b_1.dem']);
     expect(refreshQueue).toHaveBeenCalledExactlyOnceWith(true);
-    expect(showToast).toHaveBeenCalledExactlyOnceWith('Updated the location of 2 moved demo(s).', 'success');
+    expect(showToast).toHaveBeenCalledExactlyOnceWith('Updated the location of 2 moved demos.', 'success');
   });
 
   it('Keep leaves both rows as they are, and both splits go on', async () => {
@@ -555,7 +576,7 @@ describe('identical copies from scans that end close together (#2130)', () => {
     await asked;
     expect([a.path, b.path]).toEqual(['C:/old/a.dem', 'E:/split/b_1.dem']);
     expect(renameDemoInTakeIndex).toHaveBeenCalledTimes(1);
-    expect(showToast).toHaveBeenCalledExactlyOnceWith('Updated the location of 1 moved demo(s).', 'success');
+    expect(showToast).toHaveBeenCalledExactlyOnceWith('Updated the location of 1 moved demo.', 'success');
   });
 
   it("one scan's copies notice and another scan's switch question wait for each other, and both scans go on", async () => {
@@ -588,5 +609,33 @@ describe('identical copies from scans that end close together (#2130)', () => {
     const x = { path: 'E:/x.dem' };
     const y = { path: 'E:/y.dem' };
     expect(mergeKeptGroups([[x, ['x1.dem']]], [[x, ['x2.dem']], [y, ['y1.dem']]])).toEqual([[x, ['x1.dem', 'x2.dem']], [y, ['y1.dem']]]);
+  });
+});
+
+describe('useLocalCopies (#1993)', () => {
+  it('points a row, its highlights and its takes at the copy, and marks the project changed', () => {
+    const a = row('a.dem', { streaks: [{ source_demo: 'C:/old/a.dem', uid: 'old' }] });
+    const refreshQueue = vi.fn();
+    const onRelocated = vi.fn();
+    const app = setUp([a], { refreshQueue, onRelocated });
+    expect(app.useLocalCopies([{ demo: a, from: 'C:/old/a.dem', to: 'D:/dod/a (2).dem' }])).toBe(1);
+    expect(a).toMatchObject({ path: 'D:/dod/a (2).dem', name: 'a (2).dem' });
+    expect(a.streaks[0]).toEqual({ source_demo: 'D:/dod/a (2).dem', uid: undefined });
+    expect(renameDemoInTakeIndex).toHaveBeenCalledWith({}, 'C:/old/a.dem', 'D:/dod/a (2).dem');
+    expect(refreshQueue).toHaveBeenCalledWith(true);
+    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'D:/dod/a (2).dem', file_key: 'k-a.dem' }]);
+  });
+
+  it('leaves a row that left the queue or moved meanwhile, and a copy another row uses', () => {
+    const [gone, moved, a, b] = ['gone.dem', 'moved.dem', 'a.dem', 'b.dem'].map((n) => row(n));
+    const refreshQueue = vi.fn();
+    const app = setUp([moved, a, b], { refreshQueue });
+    expect(app.useLocalCopies([
+      { demo: gone, from: gone.path, to: 'D:/dod/gone.dem' },
+      { demo: moved, from: 'C:/elsewhere/moved.dem', to: 'D:/dod/moved.dem' },
+      { demo: a, from: a.path, to: b.path },
+    ])).toBe(0);
+    expect([gone, moved, a].map((d) => d.path)).toEqual(['C:/old/gone.dem', 'C:/old/moved.dem', 'C:/old/a.dem']);
+    expect(refreshQueue).not.toHaveBeenCalled();
   });
 });

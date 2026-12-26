@@ -8,7 +8,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { repairDemo } from './ipc_bridge.js';
 import { repairResultText } from './repair_view.js';
-import { noteRepairResult } from './repair_status.js';
+import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { repairThenSplit } from './repair_split.js';
 import { fileNameOf } from './path_display.js';
 import { STRINGS } from './strings.js';
@@ -28,6 +28,9 @@ export async function repairAnalyzedDemo(path, update, { relistFolderOf, open })
   let result;
   try {
     result = await repairDemo(path);
+  } catch (err) {
+    noteRepairFailed(path, err);
+    throw err;
   } finally {
     unlisten();
   }

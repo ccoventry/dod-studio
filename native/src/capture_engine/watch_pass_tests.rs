@@ -80,7 +80,7 @@ const LATER: GameProcess = GameProcess {
 /// What a `BatchWatch` borrows.
 struct Rig {
     tx: mpsc::Sender<EngineEvent>,
-    _events: mpsc::Receiver<EngineEvent>,
+    events: mpsc::Receiver<EngineEvent>,
     cancel: AtomicBool,
     stop_cause: crate::capture_engine::StopCause,
     hold: AtomicBool,
@@ -100,7 +100,7 @@ impl Rig {
         let dir = crate::test_support::Scratch::new(tag);
         Self {
             tx,
-            _events: events,
+            events,
             cancel: AtomicBool::new(false),
             stop_cause: crate::capture_engine::StopCause::default(),
             hold: AtomicBool::new(false),
@@ -221,6 +221,144 @@ fn a_stalled_batch_in_a_borrowed_game_leaves_it_open() {
     assert!(reason.starts_with("the demo never started"), "{reason}");
     assert!(procs.m().killed.is_empty(), "the borrowed game was closed");
     assert_eq!(procs.m().games, [OURS]);
+}
+
+/// The game's echo of a console line, as the marker the batch reads.
+fn echoed(line: &str) -> crate::obs::Marker {
+    parse_marker(line).expect("a tagged line")
+}
+
+/// A batch in a game that was already open, which waits on that game's echo
+/// (#2121). The game has no pipe, so the start itself is never sent.
+fn waiting_on_echo<'a>(rig: &'a Rig, procs: &FakeProcesses) -> BatchWatch<'a> {
+    let mut watch = rig.watch(false, procs);
+    watch.io.reuse_game = Some(OURS.pid);
+    watch.game = BatchGame::new(Vec::new(), Some(OURS.pid));
+    watch.handoff = Some(GameHandoff::after_echo(
+        vec!["disconnect".into()],
+        vec!["ds_capture_batch start".into()],
+    ));
+    watch
+}
+
+/// Whether `watch`'s start still waits on the open game's echo.
+fn still_waits(watch: &BatchWatch) -> bool {
+    watch
+        .handoff
+        .as_ref()
+        .is_some_and(GameHandoff::waits_on_echo)
+}
+
+/// The open game's echo lets the start go and is no marker of the batch's: it
+/// leaves the marker clock alone, and the marker after it still counts
+/// (#2121).
+#[test]
+fn the_open_games_echo_is_dropped_and_the_next_marker_kept() {
+    let rig = Rig::new("watch_pass_echo");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = waiting_on_echo(&rig, &procs);
+    let own = watch
+        .handoff
+        .as_ref()
+        .map(GameHandoff::echo_line_for_tests)
+        .unwrap();
+    rig.markers.send(echoed(&own)).unwrap();
+    assert!(watch.pass().is_continue());
+    assert!(!still_waits(&watch), "the echo went unseen");
+    assert_eq!(watch.clock, MarkerClock::default());
+    assert!(rig.events.try_recv().is_err());
+
+    // The console log's copy of the echo, then the batch's first marker.
+    rig.markers.send(echoed(&own)).unwrap();
+    rig.markers
+        .send(echoed("[dod-studio] DEMO_START 1 2 3"))
+        .unwrap();
+    assert!(watch.pass().is_continue());
+    assert!(watch.clock.last_marker_at.is_some());
+    assert!(matches!(
+        rig.events.try_recv(),
+        Ok(EngineEvent::DemoLoading(1, 2, 3))
+    ));
+    assert!(rig.events.try_recv().is_err());
+}
+
+/// An echo a cancelled batch left unread starts nothing and is not the next
+/// batch's first marker, so a demo that never starts still ends the batch
+/// (#1214, #2121).
+#[test]
+fn a_cancelled_batchs_echo_leaves_the_never_started_check_on() {
+    let rig = Rig::new("watch_pass_echo_left");
+    std::fs::write(&rig.log_path, b"the game's startup lines").unwrap();
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let cancelled = GameHandoff::after_echo(Vec::new(), Vec::new()).echo_line_for_tests();
+    let mut watch = waiting_on_echo(&rig, &procs);
+    rig.markers.send(echoed(&cancelled)).unwrap();
+    assert!(watch.pass().is_continue());
+    assert!(still_waits(&watch), "another batch's echo was taken");
+    assert_eq!(watch.clock, MarkerClock::default());
+
+    watch.hl_first_seen = Some(Instant::now() - FIRST_MARKER_DEADLINE - Duration::from_secs(1));
+    assert!(watch.pass().is_break());
+    let reason = watch.failure_reason.clone().unwrap_or_default();
+    assert!(reason.starts_with("the demo never started"), "{reason}");
+}
+
+/// The hook's word that the game froze (#2388), arriving before the batch's
+/// first marker (a first demo that loads past the hang threshold), still
+/// reaches the listener but is no marker of the batch's: a demo that never
+/// starts still ends the batch (#1214).
+#[test]
+fn a_freeze_before_the_first_marker_leaves_the_never_started_check_on() {
+    let rig = Rig::new("watch_pass_freeze_first");
+    std::fs::write(&rig.log_path, b"the game's startup lines").unwrap();
+    let procs = FakeProcesses::default();
+    procs.set(&[THEIRS, OURS]);
+    let mut watch = rig.watch(false, &procs);
+    rig.markers
+        .send(echoed("[dod-studio] GAME_FROZEN\t20.0"))
+        .unwrap();
+    assert!(watch.pass().is_continue());
+    assert_eq!(watch.clock, MarkerClock::default());
+    assert!(matches!(
+        rig.events.try_recv(),
+        Ok(EngineEvent::GameFreeze(
+            crate::capture_engine::GameFreeze::Frozen(_)
+        ))
+    ));
+
+    watch.hl_first_seen = Some(Instant::now() - FIRST_MARKER_DEADLINE - Duration::from_secs(1));
+    assert!(watch.pass().is_break());
+    let reason = watch.failure_reason.clone().unwrap_or_default();
+    assert!(reason.starts_with("the demo never started"), "{reason}");
+}
+
+/// In OBS mode a freeze and its end (#2388) leave the stall clock as it
+/// was: the 5-minute deadline counts from the batch's last real marker, and
+/// the gap to a freeze line doesn't widen it.
+#[test]
+fn a_freeze_in_obs_mode_leaves_the_stall_clock_alone() {
+    let rig = Rig::new("watch_pass_freeze_obs");
+    let procs = FakeProcesses::default();
+    procs.set(&[THEIRS, OURS]);
+    let mut watch = rig.watch(true, &procs);
+    rig.markers
+        .send(echoed("[dod-studio] DEMO_START 1 1 1"))
+        .unwrap();
+    assert!(watch.pass().is_continue());
+    let before = watch.clock;
+    assert!(before.last_marker_at.is_some());
+
+    std::thread::sleep(Duration::from_millis(5));
+    rig.markers
+        .send(echoed("[dod-studio] GAME_FROZEN\t20.0"))
+        .unwrap();
+    rig.markers
+        .send(echoed("[dod-studio] GAME_RESUMED\t40.0"))
+        .unwrap();
+    assert!(watch.pass().is_continue());
+    assert_eq!(watch.clock, before);
 }
 
 /// Cancel is checked on every pass, and ends only the batch's own game: the

@@ -3,7 +3,6 @@ import {
   setupChecklist,
   shouldOpenSetupAtLaunch,
   stepIndex,
-  driveLabel,
   formatBytes,
   defaultDemoFolder,
   engineBuild,
@@ -124,15 +123,7 @@ describe('setup checklist (#599)', () => {
   });
 });
 
-describe('drive labels and free space', () => {
-  it('names the drive of a Windows path and the share of a UNC path', () => {
-    expect(driveLabel('d:\\DoD Studio\\captures')).toBe('D:');
-    expect(driveLabel('\\\\nas\\media\\captures')).toBe('\\\\nas\\media');
-    expect(driveLabel('//nas/media')).toBe('\\\\nas\\media');
-    expect(driveLabel('captures')).toBe('');
-    expect(driveLabel('')).toBe('');
-  });
-
+describe('free space', () => {
   it('formats bytes at the scale a drive is talked about in', () => {
     expect(formatBytes(1.6 * 1024 ** 4)).toBe('1.6 TB');
     expect(formatBytes(412 * 1024 ** 3)).toBe('412 GB');

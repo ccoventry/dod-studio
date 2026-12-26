@@ -9,6 +9,8 @@ import { pickPath } from './pick_path.js';
 import { hlaeFfmpegStatus, HLAE_FFMPEG_INPUTS } from './hlae_ffmpeg_status.js';
 import { checkHlaeFfmpeg, linkHlaeFfmpeg, diagnoseExecutablePaths, launchObs, obsCheckOrphan, obsRecoverOrphan } from './ipc_bridge.js';
 import { refreshLaunchGuard } from './capture_pane.js';
+import { renderCaptureSummary } from './capture_summary_ui.js';
+import { lookForFfmpeg } from './finish_needs.js';
 import { runObsConnectionTest } from './obs_connection_ui.js';
 import { showToast } from './toast.js';
 // The Steam-install and program-name checks (#373) are shared with the
@@ -57,8 +59,10 @@ export async function refreshPathWarnings() {
     }))
     .filter((r) => r.input && r.warning);
   // Start stays disabled while the hl.exe or HLAE path is blank: re-check it
-  // whenever a path changes.
+  // whenever a path changes. The capture summary strip's finish part (#443)
+  // waits for a look for FFmpeg.
   refreshLaunchGuard();
+  lookForFfmpeg().then(renderCaptureSummary);
   if (!rows.length) return;
 
   let states;
@@ -236,6 +240,7 @@ export async function refreshHlaeFfmpegStatus() {
   const line = hlaeFfmpegStatus(result, {
     ffmpegCapture: !!document.querySelector('#config-ffmpeg-capture')?.checked,
     agr: currentCaptureMode() === 'agr',
+    override: ffmpegPath,
   });
   if (!line) return unknown();
   statusEl.textContent = line.text;
