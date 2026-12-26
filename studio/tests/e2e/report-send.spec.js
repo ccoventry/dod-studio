@@ -79,6 +79,33 @@ test('Send shows what would go first, and only Send now sends it', async ({ page
   expect((await calls(page, 'send_ready_report')).map((c) => c.args.id)).toEqual([ID]);
 });
 
+test('a report opened from the crash prompt names the crash, and shows where it was', async ({ page }) => {
+  const id = 'crash_20261220_214200_42.dmp';
+  await page.addInitScript((crash) => {
+    const { prepare_report: prepare } = window.__mockInvokeHandlers;
+    Object.assign(window.__mockInvokeHandlers, {
+      crash_notices: () => ({
+        prompt: 'ask',
+        pending: [{ id: crash, source: 'game', at_unix_secs: Math.floor(Date.now() / 1000) - 60, detail: 'access violation (0xc0000005) at hw.dll+0x6c839', dump: null }],
+      }),
+      dismiss_crash_notice: () => null,
+      prepare_report: (args) => ({ ...prepare(args), crash: args.request.crash_id && 'hw.dll+0x6c839' }),
+    });
+  }, id);
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await page.locator('.toast', { hasText: 'The game closed unexpectedly at' }).getByRole('button', { name: 'Review' }).click();
+  await expect(page.locator('#report-files li')).toHaveCount(2);
+  await page.locator('#report-send-btn').click();
+  await expect(page.locator('#report-ready-files li').nth(1)).toHaveText('Where it crashed or froze: hw.dll+0x6c839');
+  expect((await calls(page, 'prepare_report'))[0].args.request.crash_id).toBe(id);
+
+  // The user writes about something else instead.
+  await getReady(page, 'The Pause button does nothing');
+  expect((await calls(page, 'prepare_report'))[1].args.request.crash_id).toBe(null);
+  await expect(page.locator('#report-ready-files')).not.toContainText('Where it crashed');
+});
+
 test('Copy the ID copies the shown ID, and Start a new report clears the sent one', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await openDialog(page);

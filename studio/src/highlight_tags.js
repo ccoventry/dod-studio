@@ -1,15 +1,15 @@
 // highlight_tags.js
 // The tags along the bottom of a highlight's card (part of #621): what the
 // clip holds, told from facts the scan keeps per kill (time, weapon, headshot,
-// flags, and the shot itself for a POV demo's recorder), over the Kill Range,
-// so narrowing the range updates them.
+// flags, what the bullet went through, and the shot itself for a POV demo's
+// recorder), over the Kill Range, so narrowing the range updates them.
 //
 // Tags describe a highlight. They never hide, drop, sort or score one: #2095
 // measured that hiding by tag loses clips worth keeping.
 //
 // To add a tag: a rule in `highlightTags`, its label and tooltip in
 // STRINGS.HIGHLIGHT_TAGS. A tag that can be wrong stays out until its
-// detection is reliable, as the wall shot is (#621).
+// detection is reliable (docs/highlight_finding.md, #621).
 
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
@@ -41,20 +41,21 @@ const METRES_PER_UNIT = 0.0254;
 
 const SNIPE_KINDS = new Set(['automatic', 'pistol']);
 
-/** The Kill Range's kills in time order: `{ tick, time, weapon, kind, fired }`,
- *  `fired` being the scan's `shots` entry for it (recorder_shot.rs), or
- *  `null`: an HLTV demo, another player's kill or an older scan. A project
- *  row with no kill times gives none. */
+/** The Kill Range's kills in time order: `{ tick, time, weapon, kind, fired,
+ *  through }`. `fired` is the scan's `shots` entry for it (recorder_shot.rs),
+ *  or `null`: an HLTV demo, another player's kill or an older scan. `through`
+ *  is 'wall', 'corner' or `null` (wall_check.rs). A project row with no kill
+ *  times gives none. */
 function killsInRange(streak) {
   const kills = Array.isArray(streak?.kills) ? streak.kills : [];
   if (kills.length === 0) return [];
   const start = Math.min(streak.start_index ?? 0, kills.length - 1);
   const end = Math.max(start, Math.min(streak.end_index ?? kills.length - 1, kills.length - 1));
   return kills
-    .map((kill, i) => ({ kill, fired: streak.shots?.[i] ?? null }))
+    .map((kill, i) => ({ kill, fired: streak.shots?.[i] ?? null, through: streak.through?.[i] ?? null }))
     .slice(start, end + 1)
     .filter(({ kill }) => Array.isArray(kill) && Number.isFinite(kill[1]))
-    .map(({ kill: [tick, time, weapon], fired }) => ({ tick, time, weapon, kind: weaponKind(weapon), fired }))
+    .map(({ kill: [tick, time, weapon], ...facts }) => ({ tick, time, weapon, kind: weaponKind(weapon), ...facts }))
     .sort((a, b) => a.time - b.time);
 }
 
@@ -78,8 +79,9 @@ function shotsOf(kills) {
     if (shot) {
       shot.kills += 1;
       shot.distance = Math.max(shot.distance, kill.fired?.distance ?? 0);
-    }
-    else shots.push({ tick: kill.tick, time: kill.time, weapon: kill.weapon, kind: kill.kind, fired: kill.fired, distance: kill.fired?.distance ?? 0, kills: 1 });
+      // One bullet can kill before a wall and behind it.
+      if (shot.through !== 'wall') shot.through = kill.through ?? shot.through;
+    } else shots.push({ ...kill, distance: kill.fired?.distance ?? 0, kills: 1 });
   });
   return shots;
 }
@@ -145,6 +147,8 @@ export function highlightTags(streak) {
   const tags = [
     ...multiKillTags(shots.filter((s) => s.kind !== 'grenade'), 'multi_kill', T.multiKill, T.multiKillTitle),
     ...multiKillTags(shots.filter((s) => s.kind === 'grenade'), 'grenade_multi_kill', T.grenadeMultiKill, T.grenadeMultiKillTitle),
+    { id: 'wallshot', label: T.WALLSHOT, title: T.WALLSHOT_TITLE, count: shots.filter((s) => s.through === 'wall').length },
+    { id: 'corner_shot', label: T.CORNER_SHOT, title: T.CORNER_SHOT_TITLE, count: shots.filter((s) => s.through === 'corner').length },
     { id: 'noscope', label: T.NOSCOPE, title: T.NOSCOPE_TITLE, count: shots.filter(isNoscope).length },
     ...snipeTags(shots),
   ];

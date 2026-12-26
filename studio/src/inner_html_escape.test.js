@@ -584,6 +584,10 @@ function sourceFiles(dir) {
   });
 }
 
+// It reads every source file, about 3 s on CI, and a busy runner went past
+// vitest's 5 s.
+const READS_EVERY_FILE_MS = 30_000;
+
 describe('innerHTML escaping (#2157)', () => {
   it('every interpolation in an HTML sink or helper is escaped, a constant or allowed with a reason', () => {
     const bad = [];
@@ -594,7 +598,7 @@ describe('innerHTML escaping (#2157)', () => {
       }
     }
     expect(bad, 'escape these with escapeHtml() (html.js), or add them to ALLOWED with the reason').toEqual([]);
-  });
+  }, READS_EVERY_FILE_MS);
 
   it('every ALLOWED entry still matches something', () => {
     const stale = [];
