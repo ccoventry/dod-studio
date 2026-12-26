@@ -485,7 +485,7 @@ test.describe('A heading box is the start of the next shift-click (#2064, #2063)
 });
 
 test.describe('Highlight Details shift-click', () => {
-  const boxes = (page) => page.locator('#detail-streaks-table .streak-select-cb');
+  const boxes = (page) => page.locator('#detail-streaks-list .streak-select-cb');
   const selected = (page) => page.evaluate(() => window.__demo.streaks.map((s) => s.selected));
 
   async function gotoDetail(page) {
@@ -516,7 +516,7 @@ test.describe('Highlight Details shift-click', () => {
     await page.goto('/tests/e2e/same-highlight.html');
     await page.waitForFunction(() => window.__harnessReady === true);
     await page.evaluate(() => { window.__demos[0].streaks[1].curation = 'Skip'; window.__show(1); });
-    const cbs = page.locator('#detail-streaks-table .streak-select-cb');
+    const cbs = page.locator('#detail-streaks-list .streak-select-cb');
     const sel = () => page.evaluate(() => window.__demos[1].streaks.map((s) => s.selected));
     await cbs.nth(0).check();
     await cbs.nth(2).click({ modifiers: ['Shift'] });
@@ -532,7 +532,7 @@ test.describe('Highlight Details shift-click', () => {
   test('a range of rows all left for a hand tick logs nothing', async ({ page }) => {
     await page.goto('/tests/e2e/same-highlight.html');
     await page.waitForFunction(() => window.__harnessReady === true);
-    const cbs = page.locator('#detail-streaks-table .streak-select-cb');
+    const cbs = page.locator('#detail-streaks-list .streak-select-cb');
     await cbs.nth(0).check();
     await cbs.nth(2).click({ modifiers: ['Shift'] });
     expect(await page.evaluate(() => window.__demos[0].streaks.map((s) => s.selected))).toEqual([true, false, true]);
