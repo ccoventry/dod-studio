@@ -50,4 +50,6 @@ test('with no FFmpeg Override Path set, the row does not say the override isn\'t
   await expect(row).toContainText('Pointed at C:/tools/ffmpeg.exe.');
   await expect(row).toContainText('Render Studio has no FFmpeg');
   await expect(row).not.toContainText("isn't FFmpeg");
+  // Pointing HLAE at an FFmpeg Render Studio doesn't have could only fail (part of #2273).
+  await expect(page.locator('#hlae-ffmpeg-link-btn')).toBeHidden();
 });
