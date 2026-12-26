@@ -10,21 +10,25 @@ What counts: a keyword (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `r
 `resolved`, any case) that starts a line, a sentence or a clause, then a space or a colon on the
 same line, then one issue of this repo: `#12`, `<this repo>#12` or
 `https://github.com/<this repo>/issues/12`. A line may open with spaces, list markers (`- `, `1. `),
-a task-list box (`[ ] `, `[x] `) and `**` before the keyword; a sentence or clause starts after `.`,
-`!`, `?`, `;`, `:` or `,` and a space (not after `e.g.`, `i.e.`, `vs.` or `cf.`), after a dash
-(`—`, `–` or ` - `) and a space, or straight after `(` or `[`. So `Closes #12`, `- Fixes #12`,
-`- [x] Fixes #12`, `Done. Fixes #12`, `Closes #11, closes #12`, `Toast — closes #12` and
-`(Closes #12)` close #12, but a keyword mid-sentence does not (`This doesn't fix #12 yet`,
-`the crash fix #12`, `a "Fixes #12" line`, `Tested, e.g. fixes #12`, `| Fixes #12 |`, or a heading
-`### Fixed` above a line `#12 ...`). GitHub reads a keyword anywhere; this repo's bodies talk
-about fixes at length, so here a close has to read as one. One keyword closes one issue:
-`Closes #12, #13` closes #12 only, as on GitHub. `Part of #12` closes nothing, nor does an issue of
-another repo (`other/repo#12`, a link into another repo).
+a task-list box (`[ ] `, `[x] `) and `**` before the keyword; a sentence starts after `.`, `!`,
+`?`, `;` or `:` and a space (not after `e.g.`, `i.e.`, `vs.` or `cf.`), or straight after `(` or
+`[`. A clause starts after `,` and a space, or after a dash (`—`, `–` or ` - `) and a space, but
+there only `closes`, `fixes` and `resolves` count: a clause there as often tells of a fix
+(`The crash, fixed #12 last week, came back`). So `Closes #12`, `- Fixes #12`, `- [x] Fixes #12`,
+`Done. Fixed #12`, `Closes #11, closes #12`, `Toast — closes #12` and `(Closes #12)` close #12, but
+a keyword mid-sentence does not (`This doesn't fix #12 yet`, `the crash fix #12`,
+`a "Fixes #12" line`, `Tested, e.g. fixes #12`, `x, resolved: #12`, `Toast — fixed #12`, or a
+heading `### Fixed` above a line `#12 ...`), nor does an issue's possessive (`Fixes #12's crash`).
+GitHub reads a keyword anywhere; this repo's bodies talk about fixes at length, so here a close has
+to read as one. One keyword closes one issue: `Closes #12, #13` closes #12 only, as on GitHub.
+`Part of #12` closes nothing, nor does an issue of another repo (`other/repo#12`, a link into
+another repo).
 
 What does not count, since it quotes or shows a keyword rather than using it: an HTML comment
 (`<!-- Closes #12 -->`, the PR template's hints), a fenced code block, an inline code span
 (`` `Closes #12` ``), a block quote with the lines that run on from it, up to a blank line, a
-list item or a heading, and the HTML elements `<code>`, `<pre>` and `<blockquote>`.
+list item or a heading, a table row (a line that starts with `|`: `| 3 | crash, fixes #12 |`),
+and the HTML elements `<code>`, `<pre>` and `<blockquote>`.
 An unclosed comment, fence, `<pre>` or `<blockquote>` runs to the end of the body, so a broken one
 closes less, never more; an unclosed `<code>` runs to the end of its paragraph, as GitHub shows it.
 Indented code is not stripped: a four-space indent is just as often a list item's own line.
@@ -44,6 +48,8 @@ FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}(?!.*`)|~{3,})")
 BLOCK_QUOTE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+)*>")
 # A list item or a heading starts a block of its own, so it ends a quote's run-on lines.
 NEW_BLOCK = re.compile(r"^ {0,3}(?:[-*+]\s|\d+[.)]\s|#{1,6}\s)")
+# A table row: its cells are a list of facts, not sentences, so nothing in one closes.
+TABLE_ROW = re.compile(r"^\s*\|")
 # A run of backticks up to the next run of the same length, inside one paragraph.
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", re.DOTALL)
 # An opening or closing <code>, <pre> or <blockquote> tag, any case, with or without attributes.
@@ -54,27 +60,33 @@ PARAGRAPH_BREAK = re.compile(r"\n[^\S\n]*\n")
 # pr_board.py); the workflow passes --repo.
 THIS_REPO = "ccoventry/dod-studio"
 KEYWORD = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
+# After a comma or a dash a clause as often describes a fix as makes one (`The crash, fixed #12 last
+# week, came back`), so only these forms close there.
+CLAUSE_KEYWORD = r"(?:closes|fixes|resolves)"
 REPO_NAME = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
 # Where a keyword may stand: at a line's start (after spaces, list markers, a task-list box and
-# `**`), or at a sentence's or clause's start: after `.`, `!`, `?`, `;`, `:` or `,` and a space (not
-# the `.` of `e.g.`, `i.e.`, `vs.` or `cf.`, nor a comma right after one), after a dash (`—`, `–`
-# or ` - `) and a space, or straight after `(` or `[`.
+# `**`), or at a sentence's start: after `.`, `!`, `?`, `;` or `:` and a space (not the `.` of
+# `e.g.`, `i.e.`, `vs.` or `cf.`), or straight after `(` or `[`. Any KEYWORD form closes there.
 SPACE = r"[^\S\n]"
 NOT_AN_ABBREVIATION = "".join(rf"(?<!\b{word}{comma})" for word in (r"e\.g\.", r"i\.e\.", r"vs\.", r"cf\.")
                               for comma in ("", ","))
 STARTS = (rf"(?:^{SPACE}*(?:(?:[-*+]|\d+[.)]){SPACE}+(?:\[[ xX]\]{SPACE}+)?)*"
-          rf"|(?<=[.!?;:,]){NOT_AN_ABBREVIATION}{SPACE}+"
-          rf"|(?<=[\u2014\u2013]){SPACE}+"
-          rf"|(?<={SPACE}-){SPACE}+"
+          rf"|(?<=[.!?;:]){NOT_AN_ABBREVIATION}{SPACE}+"
           rf"|(?<=[(\[]){SPACE}*)(?:\*\*)?")
+# Or at a clause's start: after `,` and a space (nor a comma right after an abbreviation), or after
+# a dash (`—`, `–` or ` - `) and a space. Only a CLAUSE_KEYWORD closes there.
+CLAUSE_STARTS = (rf"(?:(?<=,){NOT_AN_ABBREVIATION}{SPACE}+"
+                 rf"|(?<=[\u2014\u2013]){SPACE}+"
+                 rf"|(?<={SPACE}-){SPACE}+)(?:\*\*)?")
 # Between the keyword and the issue, a space or a colon, never a line break: a heading and the next
-# paragraph are not one phrase. `(?![\w-]|,\d)` after a number: `#12abc` is no issue, and `#2,273`
-# is not `#2`.
+# paragraph are not one phrase. `(?![\w-]|,\d|['\u2019]s\b)` after a number: `#12abc` is no issue,
+# `#2,273` is not `#2`, and `#12's crash` talks about #12 rather than closing it.
 CLOSING = re.compile(
-    rf"{STARTS}(?<![\w/#.-]){KEYWORD}(?:{SPACE}*:{SPACE}*|{SPACE}+)"
+    rf"(?:{STARTS}(?<![\w/#.-]){KEYWORD}|{CLAUSE_STARTS}(?<![\w/#.-]){CLAUSE_KEYWORD})"
+    rf"(?:{SPACE}*:{SPACE}*|{SPACE}+)"
     rf"(?:(?P<repo>{REPO_NAME})?#(?P<num>[1-9]\d*)"
     rf"|https?://github\.com/(?P<url_repo>{REPO_NAME})/issues/(?P<url_num>[1-9]\d*))"
-    r"(?![\w-]|,\d)",
+    r"(?![\w-]|,\d|['\u2019]s\b)",
     re.IGNORECASE | re.MULTILINE)
 
 
@@ -111,8 +123,8 @@ def element_end(text, opening):
 
 
 def prose(body):
-    """The body with HTML comments, fenced code blocks, block quotes, inline code and `<code>`,
-    `<pre>` and `<blockquote>` elements taken out: what GitHub shows as the PR's own words."""
+    """The body with HTML comments, fenced code blocks, block quotes, table rows, inline code and
+    `<code>`, `<pre>` and `<blockquote>` elements taken out: the PR's own sentences."""
     text = HTML_COMMENT.sub(" ", (body or "").replace("\r\n", "\n").replace("\r", "\n"))
     kept, fence, quoted = [], None, False
     for line in text.split("\n"):
@@ -135,6 +147,9 @@ def prose(body):
             kept.append("")
             continue
         quoted = False
+        if TABLE_ROW.match(line):
+            kept.append("")
+            continue
         kept.append(line)
     paragraphs = re.split(r"\n\s*\n", "\n".join(kept))
     # After code is out, so a `<pre>` written as inline code opens no element.

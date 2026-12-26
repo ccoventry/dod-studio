@@ -16,12 +16,13 @@
 #    and close/closed/fix/fixed/resolve/resolved), one keyword per issue;
 #    GitHub fills the link data from them only for a PR into the default
 #    branch. tools/agent-kit/closing_keywords.py reads them: only a keyword
-#    that starts a line, sentence or clause (also after ", ", a dash or a
-#    task-list box, not after "e.g."; GitHub reads one anywhere, but these
-#    bodies talk about fixes at length), not inside code (fenced, inline or
-#    <code>/<pre>), a block quote (">" or <blockquote>) or an HTML comment, and
-#    never another repo's issue (owner/repo#NN or a link into it). "Part of #NN"
-#    closes nothing. A bot's body (Dependabot quotes upstream release notes) is
+#    that starts a line, sentence or clause (also after a task-list box, not
+#    after "e.g."; after ", " or a dash, closes/fixes/resolves only; GitHub
+#    reads one anywhere, but these bodies talk about fixes at length), not
+#    "#NN's", not inside code (fenced, inline or <code>/<pre>), a block quote
+#    (">" or <blockquote>), a table row or an HTML comment, and never another
+#    repo's issue (owner/repo#NN or a link into it). "Part of #NN" closes
+#    nothing. A bot's body (Dependabot quotes upstream release notes) is
 #    not read. The body is its author's text on a public repo, so it is piped
 #    from `gh` to the script's stdin, never pasted into this script or passed
 #    through an env var (one variable can't pass 128 KiB, which a 65,536-

@@ -64,9 +64,32 @@ class KeywordTests(unittest.TestCase):
                      # A dash glued to a word is a hyphen, and the `.` of an abbreviation ends no sentence.
                      "Toast -closes #12", "Tested, e.g. fixes #12 on the PC",
                      "Same as the toast, i.e. fix #12's wording later", "Tested E.G. fixes #12", "Tested, e.g., fixes #12",
-                     "old vs. fixed #12", "cf. fixes #12"):
+                     "old vs. fixed #12", "cf. fixes #12",
+                     # After a comma or a dash a past or bare form describes a fix (#1390's body), and
+                     # an issue's possessive talks about it.
+                     "one conflict in x, resolved: #12's rule kept",
+                     "The crash, fixed #12 last week, came back", "Same toast, fix #12 left a gap",
+                     "Not this - fixed #12 covers it", "The reader \u2014 fixed #12 \u2014 missed it",
+                     "The reader \u2013 closed #12", "Fixes #12's crash", "Fixes #12\u2019s crash", "Closes #12's"):
             with self.subTest(body=body):
                 self.assertEqual(closed(body), [])
+
+    def test_after_a_comma_or_a_dash_only_the_present_form_closes(self):
+        for word in ("closes", "fixes", "resolves", "Closes", "FIXES"):
+            for start in ("Also, ", "Toast \u2014 ", "Toast - ", "Toast, **"):
+                with self.subTest(body=start + word):
+                    self.assertEqual(closed(f"{start}{word} #12"), [12])
+        for word in ("close", "closed", "fix", "fixed", "resolve", "resolved"):
+            for start in ("Also, ", "Toast \u2014 ", "Toast \u2013 ", "Toast - "):
+                with self.subTest(body=start + word):
+                    self.assertEqual(closed(f"{start}{word} #12"), [])
+        # Every form still closes at a line's, a sentence's or a bracket's start.
+        for body in ("Fixed #12", "Done. Resolved #12", "One part; close #12", "Note: fix #12", "(Fixed #12)"):
+            with self.subTest(body=body):
+                self.assertEqual(closed(body), [12])
+        # A possessive is not a number that ends there, but a word after a space is.
+        self.assertEqual(closed("Fixes #12's crash. Closes #13"), [13])
+        self.assertEqual(closed("Closes #12 so the crash goes"), [12])
 
     def test_one_keyword_closes_one_issue(self):
         # As on GitHub: the second number needs its own keyword.
@@ -130,6 +153,14 @@ class QuotedTextTests(unittest.TestCase):
                 self.assertEqual(closed(body), [])
         self.assertEqual(closed("`code` is fine. Closes #12"), [12])
         self.assertEqual(closed("a stray ` backtick. Closes #12"), [12])
+
+    def test_a_table_row_does_not_count(self):
+        for body in ("| 3 | crash, fixes #12 |", "| a | x \u2014 closes #12 |", "| 1 | Fixes #12 | ok |",
+                     "  | Closes #12 |", "| a |\n|---|\n| Closes #12. Fixes #13 |"):
+            with self.subTest(body=body):
+                self.assertEqual(closed(body), [])
+        self.assertEqual(closed("| a | b |\n|---|---|\n| crash, fixes #13 | x |\nCloses #12"), [12])
+        self.assertEqual(closed("| a | b |\n|---|---|\n| 1 | 2 |\n\nCloses #12"), [12])
 
     def test_a_block_quote_and_its_run_on_lines_do_not_count(self):
         for body in ("> Closes #12", "  > Fixes #12", ">> Fixes #12", "> quoted\nCloses #12", "- > Closes #12"):
