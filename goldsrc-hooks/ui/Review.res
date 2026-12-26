@@ -106,7 +106,7 @@
 		"enabled"		"1"
 		"labelText"		"Note"
 		"textAlignment"		"west"
-		"helptext"		"A note for the Notes column."
+		"helptext"		"A note for the highlight, kept with it in Highlight Details."
 	}
 	"ReviewNote"
 	{
@@ -118,7 +118,7 @@
 		"tall"		"24"
 		"visible"		"1"
 		"enabled"		"1"
-		"helptext"		"A note for the Notes column. Yes, Maybe or No saves it."
+		"helptext"		"A note for the highlight, kept with it in Highlight Details. Yes, Maybe or No saves it."
 	}
 	"YesButton"
 	{

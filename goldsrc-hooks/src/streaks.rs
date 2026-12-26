@@ -47,8 +47,8 @@ pub struct Streak {
     /// The last kill's, the same way.
     pub last_kill: f32,
     /// Each kill's weapon, and from the second on the time since the one
-    /// before: "K98, (+0:04) K98, (+0:12) Grenade", the Highlights page's
-    /// Details column (`CaptureStreak::update_visuals`).
+    /// before: "K98, (+0:04) K98, (+0:12) Grenade", the weapon line of
+    /// the Highlights page's card (`CaptureStreak::update_visuals`).
     pub details: String,
     /// The player's number (entity index, what `ds_spec_target`
     /// takes) when they scored these kills.
@@ -95,8 +95,8 @@ impl Streak {
         })
     }
 
-    /// From the first kill to the last, as the Highlights page's Dur. column
-    /// shows it.
+    /// From the first kill to the last, as the Highlights page's card shows
+    /// it.
     pub fn duration_text(&self) -> String {
         gap_text(self.last_kill - self.first_kill)
     }
@@ -740,7 +740,7 @@ mod tests {
     }
 
     /// The in-game tab's Details and Dur. columns match the Highlights page's
-    /// on the table Studio and `CaptureStreak::update_visuals` are tested on
+    /// card on the table Studio and `CaptureStreak::update_visuals` are tested on
     /// (#2203). Each case's kills are chosen by its indexes as
     /// `update_visuals` chooses them. The tab lists a streak's kills by time
     /// and the page keeps them as given, so a case with kills out of time
