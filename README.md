@@ -182,8 +182,8 @@ its text and logs before that.
 - **In the logs:** what DoD Studio and the game did today and yesterday, with
   demo, map and player names.
 - **Taken out of the logs first:** your Windows user name, your PC name and
-  folder paths (only the last name stays). It can miss one now and then, so look
-  before you send.
+  folder paths (`D:\Videos\Match 1\a.mp4` becomes `a.mp4`). It can miss one now
+  and then, so look before you send.
 - **Passwords:** DoD Studio doesn't write your passwords to its logs, and the
   game's own console log isn't sent. If a console command in the logs sets one,
   like `rcon_password`, its value is hidden where DoD Studio recognizes it.
