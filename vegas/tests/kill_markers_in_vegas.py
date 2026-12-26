@@ -16,8 +16,9 @@ them. Their markers are checked by time, and their pictures are left to look
 at. --only make stops before VEGAS, --only check reads an earlier run again.
 
 Everything is written in the new folder, whose path can't have a space. It
-won't start while a VEGAS is open, or while VEGAS has a project of a crashed
-session waiting in its usual folder. When VEGAS starts with a project in it, it
+won't start while a VEGAS is open, or while the VEGAS it starts has a project
+of a crashed session waiting in its usual folder; other versions' folders are
+left alone. When VEGAS starts with a project in it, it
 changes nothing. When nothing new comes for three minutes (a window of VEGAS's
 own may be up) it gives up. Either way it leaves that VEGAS open and says so.
 It never saves a project or answers a window. The backups VEGAS keeps of old
@@ -31,6 +32,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -167,8 +169,9 @@ def run_vegas(folder, script, vegas):
     if len(exes) != 1:
         sys.exit(f'No single vegas<version>.exe in {vegas}: pass --vegas.')
     build(folder, script, vegas)
-    stop_if_in_use()
-    backups = copy_project_files(folder, os.environ['LOCALAPPDATA'])
+    saves = saves_folder(exes[0], os.environ['LOCALAPPDATA'])
+    stop_if_in_use(saves)
+    backups = copy_project_files(folder, saves)
     process = subprocess.Popen([exes[0], '-SCRIPT:' + script])
     trouble = wait_for_end(process, os.path.join(folder, 'results.txt'))
     if trouble:
@@ -182,38 +185,48 @@ def run_vegas(folder, script, vegas):
         sys.exit(1)
 
 
-def stop_if_in_use():
-    """Stops when a VEGAS is open, of any version, or when one that crashed
-    left a project to recover: VEGAS may drop it when a later one closes."""
+def saves_folder(exe, app_data):
+    """Where the VEGAS that `exe` starts keeps its automatic saves by default:
+    vegas210.exe in `VEGAS Pro\\21.0` under `app_data`."""
+    digits = re.search(r'(\d+)\.exe$', exe, re.IGNORECASE).group(1)
+    folder = os.path.join(app_data, 'VEGAS Pro', f'{digits[:-1]}.{digits[-1]}')
+    if not os.path.isdir(folder):
+        sys.exit(f'{folder} isn\'t there, so nothing says whether VEGAS has a project to recover. Nothing was started.')
+    return folder
+
+
+def stop_if_in_use(saves):
+    """Stops when a VEGAS is open, of any version, or when a crash left a
+    project to recover in `saves`: VEGAS may drop it when a later one closes."""
     running = subprocess.run(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, text=True, check=True).stdout.lower()
     if any(line.startswith('"vegas') for line in running.splitlines()):
         sys.exit('VEGAS is open. Nothing was started: run this with it closed.')
-    waiting = projects_to_recover(os.environ['LOCALAPPDATA'])
+    waiting = projects_to_recover(saves)
     if waiting:
         sys.exit('VEGAS may have a project to recover. Nothing was started, and these were only looked at:\n' + '\n'.join(waiting))
 
 
-def projects_to_recover(app_data):
-    """The automatic saves in VEGAS's usual folder under `app_data`, which it
-    deletes when it closes normally (measured on VEGAS 21: `<PID in hex>.autosave.veg`).
-    Their `.bak` files stay behind after that, and the VEGAS bridge
-    (`vegas-mcp`) starts beside them too."""
-    return [path for path in project_files(app_data) if '.autosave.veg' in path.lower() and not path.lower().endswith('.bak')]
+def projects_to_recover(saves):
+    """The automatic saves in the folder `saves`, which VEGAS deletes when it
+    closes normally (measured on VEGAS 21: `<PID in hex>.autosave.veg`). Their
+    `.bak` files stay behind after that, and the VEGAS bridge (`vegas-mcp` on
+    `main`) starts beside them too."""
+    return [path for path in project_files(saves) if '.autosave.veg' in path.lower() and not path.lower().endswith('.bak')]
 
 
-def project_files(app_data):
-    return sorted(glob.glob(os.path.join(glob.escape(app_data), 'VEGAS Pro', '*', '*.veg*')))
+def project_files(saves):
+    return sorted(glob.glob(os.path.join(glob.escape(saves), '*.veg*')))
 
 
-def copy_project_files(folder, app_data):
-    """Copies the project files in VEGAS's own folder, backups of old automatic
+def copy_project_files(folder, saves):
+    """Copies the project files in the folder `saves`, backups of old automatic
     saves mostly: a VEGAS that gets the PID of an old one would write over its
     backup. Returns each one's copy."""
     copies = {}
-    for path in project_files(app_data):
-        version = os.path.basename(os.path.dirname(path))
-        copies[path] = os.path.join(folder, 'autosave backups', version, os.path.basename(path))
-        os.makedirs(os.path.dirname(copies[path]), exist_ok=True)
+    kept = os.path.join(folder, 'autosave backups')
+    os.mkdir(kept)
+    for path in project_files(saves):
+        copies[path] = os.path.join(kept, os.path.basename(path))
         shutil.copy2(path, copies[path])
     return copies
 
