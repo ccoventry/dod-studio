@@ -37,11 +37,12 @@ export function crashToastText(pending, now) {
   return R.crashToast(crashWhat(newest), crashTimeText(newest.at_unix_secs, now), others > 0 ? R.crashMore(others) : '');
 }
 
-/** What Review fills the report with: where it happened and the start of
- *  its description, which the user finishes. */
+/** What Review fills the report with: which crash it is about, where it
+ *  happened and the start of its description, which the user finishes. */
 export function crashReportForm(notice, now) {
   const R = STRINGS.REPORT;
   return {
+    crashId: notice?.id || null,
     where: notice?.source === 'studio' ? 'studio' : 'game',
     description: R.crashDescription(crashWhat(notice), crashTimeText(notice?.at_unix_secs, now), notice?.detail || ''),
   };

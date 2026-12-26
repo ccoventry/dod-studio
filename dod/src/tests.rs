@@ -433,6 +433,34 @@ fn weapon_is_grenade() {
 }
 
 #[test]
+fn weapon_fires_bullets() {
+    let others: Vec<Weapon> = (0..=43u8)
+        .map(|id| weapon(&[id]).unwrap().1)
+        .filter(|w| *w != Weapon::Unknown && !w.fires_bullets())
+        .collect();
+    assert_eq!(
+        others,
+        vec![
+            Weapon::Kabar,
+            Weapon::GermanKnife,
+            Weapon::Mk2Grenade,
+            Weapon::StickGrenade,
+            Weapon::Spade,
+            Weapon::Bazooka,
+            Weapon::Panzerschreck,
+            Weapon::Piat,
+            Weapon::Mortar,
+            Weapon::K98Bayonet,
+            Weapon::MillsBomb,
+            Weapon::BritishKnife,
+            Weapon::ButtStock,
+            Weapon::EnfieldBayonet,
+        ]
+    );
+    assert!(!Weapon::Unknown.fires_bullets());
+}
+
+#[test]
 fn weapon_is_projectile() {
     let projectiles: Vec<Weapon> = (0..=43u8)
         .map(|id| weapon(&[id]).unwrap().1)
