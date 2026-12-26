@@ -1,6 +1,9 @@
-use super::lines::{hold_reason, slip_line};
+use super::lines::{hold_reason, partial_on, room_look, slip_line, stuck_reason};
+use super::watch::Stuck;
+use super::watch_env::{space_need, stop_allowed, stop_hint, stop_with};
 use super::*;
 use native::hlcr::capture_room::{RoomDecision, RoomInputs, decide};
+use std::path::Path;
 
 fn block(start: i32, stop: i32) -> CaptureBlock {
     CaptureBlock {
@@ -39,14 +42,62 @@ fn a_record_marker_finds_its_block_by_tick_past_a_skipped_demo() {
     assert_eq!(resolve_block(&blocks, 3, Some(100), start), 3);
 }
 
+/// #2014: a drive that goes and comes back while a clip records is seen
+/// only by the watch on the next clip's drive. The clip recording is noted
+/// as written while its drive went when its own drive is gone too, not when
+/// only the next clip's is (its folder link re-pointed, say), and nothing is
+/// noted with no clip recording.
+#[test]
+fn a_gone_look_notes_the_clip_recording_only_when_its_own_drive_went() {
+    let blocks = room_blocks(&[block(100, 200), block(300, 400)]);
+    let state = Mutex::new(State::default());
+    note_recording_drive_gone(&state, &blocks, |_| false);
+    assert!(state.lock().unwrap().drive_went.is_empty());
+
+    state.lock().unwrap().recording = Some(0);
+    note_recording_drive_gone(&state, &blocks, |_| true);
+    assert!(state.lock().unwrap().drive_went.is_empty());
+    note_recording_drive_gone(&state, &blocks, |_| false);
+    assert_eq!(
+        state
+            .lock()
+            .unwrap()
+            .drive_went
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![0]
+    );
+}
+
 #[test]
 fn a_take_that_never_settles_is_not_handed_over() {
     let cancel = AtomicBool::new(true);
-    let dir = std::env::temp_dir().join("dod_test_rwc_settle_cancelled");
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = crate::test_support::Scratch::new("rwc_settle_cancelled");
     std::fs::write(dir.join("video.avi"), b"frames").unwrap();
-    assert_eq!(settle(&dir, &cancel), None);
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(settle::settle(&dir, || true, || {}, &cancel), None);
+}
+
+/// #2014: a capture drive mounted in a folder that went
+/// has no free space to offer a clip, not the room of the drive holding its
+/// mount folder, so the router never sends a clip there. A volume that
+/// isn't there stands in for the unplugged disk.
+#[cfg(windows)]
+#[test]
+fn a_clip_on_a_disk_mounted_in_a_folder_that_went_has_no_free_space() {
+    let dir = crate::test_support::Scratch::new("rwc_free_gone_mount");
+    let mount = dir.join("mnt");
+    native::sys::junction::create_volume_mount(
+        &mount,
+        r"\\?\Volume{00000000-2014-2014-2014-000000000034}\",
+    )
+    .unwrap();
+    assert_eq!(
+        clip_free_bytes(&mount.join("cap").join("s").join("b0")),
+        None
+    );
+    assert!(clip_free_bytes(&dir.join("cap").join("s").join("b0")).is_some());
+    native::sys::junction::remove(&mount).unwrap();
 }
 
 /// A partial take (#1105) is kept, never rendered or deleted from here:
@@ -56,13 +107,13 @@ fn a_take_that_never_settles_is_not_handed_over() {
 fn a_partial_take_is_never_counted_on_to_free_space() {
     const GB: u64 = 1024 * 1024 * 1024;
     let mut state = State {
-        settling: 2,
+        settling: vec![0, 1],
         recording: Some(1),
         ..State::default()
     };
     state.take_settled(0, Some(100), Some(4 * GB), false);
     state.take_settled(1, Some(100), Some(5 * GB), true);
-    assert_eq!(state.settling, 0);
+    assert!(state.settling.is_empty());
     assert_eq!(state.recording, None);
     assert_eq!(state.recorded, vec![(0, 4 * GB)]);
     assert_eq!(state.partial, vec![(1, 5 * GB)]);
@@ -88,7 +139,7 @@ fn a_partial_take_is_never_counted_on_to_free_space() {
     assert_eq!(lines::partial_note(0, 0), "");
 
     // A take that never settled is in neither list.
-    state.settling = 1;
+    state.settling = vec![2];
     state.take_settled(2, Some(100), None, false);
     assert_eq!((state.recorded.len(), state.partial.len()), (1, 1));
 }
@@ -412,6 +463,70 @@ fn every_clip_that_slipped_gets_its_own_line() {
     assert_eq!(lines[2], crate::messages::capture::room_hold_moved_on(3));
 }
 
+/// #2014: after a hold for block `from`'s gone drive, only that clip is
+/// named with its drive; a clip after it that started too gets the plain
+/// line, and the hold lands on the next clip until its drive is read. Past
+/// the last clip, nothing is said about where it lands.
+#[test]
+fn a_move_from_a_gone_drive_names_only_that_clip_with_its_drive() {
+    use crate::messages::capture::{
+        room_clip_slipped, room_clip_slipped_drive_gone, room_hold_moved_on_unmeasured,
+    };
+    let blocks = three_drives();
+    assert_eq!(
+        drive_gone_moved_lines(&blocks, 0, &[0, 1], 2),
+        vec![
+            room_clip_slipped_drive_gone(1, &drive_label(&blocks[0].folder)),
+            room_clip_slipped(2),
+            room_hold_moved_on_unmeasured(3),
+        ]
+    );
+    assert_eq!(
+        drive_gone_moved_lines(&blocks, 2, &[2], 3),
+        vec![room_clip_slipped_drive_gone(
+            3,
+            &drive_label(&blocks[2].folder)
+        )]
+    );
+}
+
+/// #2014: a take that didn't settle is named as lost to a late move first,
+/// else by whether its drive is still there.
+#[test]
+fn an_unsettled_take_is_named_by_why_it_did_not_settle() {
+    use crate::messages::capture::{
+        room_clip_did_not_settle, room_clip_drive_gone, room_clip_moved_late_lost,
+    };
+    let folder = Path::new(r"Q:\s\b1");
+    assert_eq!(
+        unsettled_line(2, folder, true, false),
+        room_clip_moved_late_lost(2, folder.display())
+    );
+    assert_eq!(
+        unsettled_line(2, folder, false, true),
+        room_clip_did_not_settle(2, folder.display())
+    );
+    assert_eq!(
+        unsettled_line(2, folder, false, false),
+        room_clip_drive_gone(2, folder.display())
+    );
+}
+
+/// #2014: a hold let go hands its clip's drive watch on, to a worker still
+/// running or else to the watcher's own thread; a release refused (a clip
+/// started meanwhile) hands nothing on.
+#[test]
+fn a_released_hold_hands_its_clips_drive_watch_on() {
+    let mut state = State::default();
+    state.start_watch(2);
+    assert!(!state.release_watch(1));
+    assert_eq!(state.claim_drive_watch(), None);
+    assert!(state.release_watch(2));
+    assert_eq!(state.claim_drive_watch(), Some(2));
+    assert!(state.checking, "the claiming thread is the worker now");
+    assert_eq!(state.claim_drive_watch(), None, "once");
+}
+
 /// #1613: each clip that starts during a watch is kept for the watcher to
 /// log once; a new hold starts with none.
 #[test]
@@ -644,7 +759,7 @@ fn a_hold_for_a_drive_with_the_free_space_names_no_shortfall() {
 #[test]
 fn an_unplanned_take_teaches_the_size_model_nothing() {
     let mut state = State {
-        settling: 1,
+        settling: vec![0],
         ..State::default()
     };
     state.take_settled(0, None, Some(4000), false);
@@ -699,7 +814,7 @@ fn checking(blocks: &[RoomBlock]) -> State {
     assert_eq!(state.clip_started(blocks, Some(100), true), Some(0));
     assert_eq!(
         state.next_check(&AtomicBool::new(false)),
-        Some(1),
+        Some(NextCheck::Check(1)),
         "the worker checks the boundary after the clip"
     );
     state
@@ -784,7 +899,11 @@ fn one_room_check_runs_at_a_time() {
     let mut state = checking(&blocks);
     assert_eq!(state.clip_started(&blocks, Some(300), true), None);
     let cancel = AtomicBool::new(false);
-    assert_eq!(state.next_check(&cancel), Some(2), "the newest boundary");
+    assert_eq!(
+        state.next_check(&cancel),
+        Some(NextCheck::Check(2)),
+        "the newest boundary"
+    );
     assert_eq!(state.next_check(&cancel), None, "nothing new started");
     assert!(!state.checking);
     assert_eq!(state.clip_started(&blocks, Some(500), true), Some(2));
@@ -834,11 +953,13 @@ fn a_block_keeps_the_drive_key_its_folder_has_once_written() {
 fn a_stop_for_room_leaves_its_reason_where_the_engine_reads_it() {
     let cause = native::capture_engine::StopCause::default();
     let cancel = AtomicBool::new(false);
-    stop_for_room(
+    stop_with(
         &cause,
         &cancel,
-        13,
-        "clip 13 needs 1.0 GB more on G:".into(),
+        native::capture_engine::StopReason::Room {
+            clip: 13,
+            why: "clip 13 needs 1.0 GB more on G:".into(),
+        },
     );
     assert!(cancel.load(Ordering::Relaxed));
     assert_eq!(
@@ -855,7 +976,14 @@ fn a_stop_for_room_leaves_its_reason_where_the_engine_reads_it() {
 fn a_stop_for_room_after_the_users_cancel_sets_no_reason() {
     let cause = native::capture_engine::StopCause::default();
     let cancel = AtomicBool::new(true);
-    stop_for_room(&cause, &cancel, 13, "no room".into());
+    stop_with(
+        &cause,
+        &cancel,
+        native::capture_engine::StopReason::DriveGone {
+            clip: 13,
+            why: "gone".into(),
+        },
+    );
     assert_eq!(cause.get(), None);
 }
 

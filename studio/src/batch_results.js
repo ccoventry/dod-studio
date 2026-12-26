@@ -74,17 +74,17 @@ export function resultsOf(payload, dispatch) {
   const rows = blocks.map((b) => ({
     label: takeLabel(b, dispatch),
     // cut_short: a partial take the batch's end left on disk (#1081), not a
-    // clip, with what ended it (`cut_by`); short: one FFmpeg stopped writing
-    // mid-clip (#1105).
+    // clip, with what ended it (`cut_by`); short: one its own files show
+    // partial, with why in `short_take.cause` (#1105, #2014).
     // late: OBS started recording after the clip did (#1109).
     // failed / short_plan: what the game reported about the clip (#1401).
     // not_reached: the batch ended before it got to the clip (#1434).
     // skipped: the game skipped the clip's demo, and said why (#2025).
     // no_video: a direct-to-video take with sound and no video, its FFmpeg
     // never started (#2082).
-    // rendered: Render While Capturing rendered the take and deleted it, so
-    // nothing is left to check, and an aborted batch's take check runs after
-    // that (#2111). A take rendered and kept is still on disk and
+    // rendered: Render While Capturing rendered the take and deleted it
+    // before the take check looked (#861, #2014, #2111): nothing left to
+    // check or render. A take rendered and kept is still on disk and
     // renderable, so it stays 'ok'.
     // obs_salvaged: an OBS take salvaged after OBS's stop failed, cut off
     // where OBS's recording ended (#2066).
@@ -94,7 +94,8 @@ export function resultsOf(payload, dispatch) {
       : b.clip_verdict?.failed && !b.captured ? 'failed'
         : b.skipped_by_game && !b.captured ? 'skipped'
         : b.not_reached ? 'not_reached'
-          : !b.captured ? 'missing' : b.clip_verdict?.short ? 'short_plan' : b.rendered ? 'rendered' : b.renderable ? 'ok' : 'unrenderable',
+          : !b.captured ? 'missing' : b.clip_verdict?.short ? 'short_plan' : b.renderable ? 'ok'
+            : b.rendered ? 'rendered' : 'unrenderable',
     short: b.short_take || null,
     verdict: b.clip_verdict || null,
     lateMs: b.started_late_ms || null,
@@ -248,7 +249,7 @@ function render() {
       const text = row.lateMs
         ? S.startedLate(row.lateMs)
         : row.short
-        ? S.shortTake(row.short.video_secs, row.short.audio_secs)
+        ? S.partialTake(row.short)
         : row.status === 'cut_short' ? S.cutShortBy(row.cutBy)
           : row.status === 'not_reached' ? S.notReachedBy(row.endedBy)
           : row.status === 'skipped' ? S.skippedByGame(row.skippedWhy)
@@ -302,7 +303,7 @@ export function batchStarted() {
   render();
 }
 
-/** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop' or 'error'.
+/** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop', 'drive_stop' or 'error'.
  *  `noTakeCheck`: no take check follows (it ended before the game started, or
  *  nothing was left to check, #1899), so the panel shows the footer's line
  *  instead of waiting for one. */

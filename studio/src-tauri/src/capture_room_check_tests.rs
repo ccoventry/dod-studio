@@ -129,6 +129,12 @@ impl RoomDrive for FakeDrive<'_> {
     fn deletion_bytes(&self, _: &Path) -> Option<u64> {
         panic!("takes go as their clips finish: none is kept to size")
     }
+
+    /// Every drive of these checks is plugged in.
+    fn drive_is_there(&self, _: &RoomBlock) -> bool {
+        self.unlocked();
+        true
+    }
 }
 
 fn measure(
@@ -148,7 +154,7 @@ fn measure(
 /// Takes 0 and 1 recorded and just handed over (their renders are coming).
 fn recorded_state() -> State {
     let mut state = State {
-        settling: 2,
+        settling: vec![0, 1],
         ..State::default()
     };
     state.take_settled(0, None, Some(3 * GB), false);
@@ -184,7 +190,7 @@ fn the_room_check_reads_the_drive_with_the_state_unlocked() {
 #[test]
 fn the_room_check_walks_only_the_checked_drive() {
     let mut state = recorded_state();
-    state.settling = 1;
+    state.settling = vec![3];
     state.take_settled(3, None, Some(2 * GB), false);
     let state = Mutex::new(state);
     let blocks = blocks();
@@ -204,7 +210,7 @@ fn the_room_check_walks_only_the_checked_drive() {
 #[test]
 fn a_take_settling_during_the_walk_is_kept_and_counted_next_look() {
     let mut first = State {
-        settling: 2,
+        settling: vec![0, 1],
         ..State::default()
     };
     first.take_settled(0, None, Some(3 * GB), false);

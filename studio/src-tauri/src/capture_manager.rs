@@ -38,6 +38,7 @@ use tauri::Emitter;
 use crate::capture_batch_end::{BatchEnd, PreGameEnd};
 use crate::clip_verdicts::ClipEvidence;
 use crate::game_process_manager::saved_settings;
+use crate::partial_takes::mark_ended_batch_takes;
 
 /// Every patch job's stage, folded into the one status line a batch shows
 /// (#75). Jobs report from their own worker threads, so each has an atomic
@@ -597,14 +598,17 @@ pub struct VerifiedBlock {
     /// The batch ended while this clip recorded (#1081): what's on disk is a
     /// partial take, so it counts as neither captured nor renderable, and is
     /// left for the user to delete. `cut_by` says what ended it. Also set for
-    /// a take that stopped writing early (`short_take`).
+    /// a take its own files show partial (`short_take`).
     pub cut_short: bool,
     /// What cut the clip short, when the batch's end did.
     pub cut_by: Option<CutBy>,
-    /// The take's video stops well before its audio (#1105): FFmpeg
-    /// stopped writing mid-clip. A partial take like a Cancel's, with both
-    /// lengths.
-    pub short_take: Option<native::hlcr::take_length::ShortTake>,
+    /// The take's own files show it partial, with why and its lengths
+    /// (`partial_takes`): its video stops well before its audio or holds no
+    /// frames (#1105), HLAE never finished its sound file, or its capture
+    /// drive went while it was written (#2014). A partial take like a
+    /// Cancel's. The stored and IPC spelling, from when only a short video
+    /// set it.
+    pub short_take: Option<native::hlcr::take_length::PartialTake>,
     /// OBS started recording this many ms after the clip's first frame
     /// (#1109): the take is missing the clip's opening, so it counts as
     /// neither captured nor renderable, and is left for the user to delete.
@@ -649,6 +653,9 @@ pub enum CutBy {
     /// Render While Capturing stopped the batch for lack of room (#1685): not
     /// the user's Cancel, and not a fault.
     Room,
+    /// Render While Capturing stopped the batch because the next clip's
+    /// capture drive stayed unplugged (#2014): not a lack of room.
+    DriveGone,
     /// DoD Studio closed while OBS recorded the clip, so nobody stopped the
     /// recording at the clip's end (#20). Only a catch-up after a restart
     /// says this.
@@ -662,6 +669,9 @@ impl CutBy {
             CutBy::GameClosed => "was cut short when the game closed",
             CutBy::Stopped => "was cut short when the batch stopped",
             CutBy::Room => "was cut short when the batch stopped for lack of room",
+            CutBy::DriveGone => {
+                "was cut short when the batch stopped because a capture drive was unplugged"
+            }
             CutBy::StudioClosed => "was still recording in OBS when DoD Studio closed",
         }
     }
@@ -673,55 +683,9 @@ impl CutBy {
             CutBy::GameClosed => "the game closed",
             CutBy::Stopped => "the batch stopped",
             CutBy::Room => "the batch stopped for lack of room",
+            CutBy::DriveGone => "the batch stopped because a capture drive was unplugged",
             CutBy::StudioClosed => "DoD Studio closed",
         }
-    }
-}
-
-/// Marks every take whose video stops well before its audio as partial
-/// (#1105): not captured, not renderable, so Finish clips and the take
-/// clean-up leave it alone. Takes with nothing on disk, or whose lengths
-/// can't be read cheaply (OBS, AGR), are left as they are.
-///
-/// With `settle`, a take that looks short is looked at once more after it:
-/// the game is killed the moment the batch ends, and HLAE's FFmpeg may still
-/// be writing the last take's AVI header, which reads as 0 frames until it
-/// is finalised.
-fn mark_short_takes(
-    manifest: &CaptureManifest,
-    verified: &mut [VerifiedBlock],
-    settle: Option<std::time::Duration>,
-) {
-    // The plan holds a take with no sound to its length (#2300).
-    let judge = |i: usize| {
-        let block = &manifest.blocks[i];
-        native::hlcr::take_length::short_take(
-            &block.take_folder,
-            manifest.capture_fps,
-            block.plan.as_ref(),
-        )
-    };
-    let mut short: Vec<(usize, native::hlcr::take_length::ShortTake)> = verified
-        .iter()
-        .enumerate()
-        .filter(|(_, v)| v.captured && !v.rendered)
-        .filter_map(|(i, _)| judge(i).map(|s| (i, s)))
-        .collect();
-    if let Some(settle) = settle
-        && !short.is_empty()
-    {
-        std::thread::sleep(settle);
-        short = short
-            .into_iter()
-            .filter_map(|(i, _)| judge(i).map(|s| (i, s)))
-            .collect();
-    }
-    for (i, s) in short {
-        let v = &mut verified[i];
-        v.short_take = Some(s);
-        v.cut_short = true;
-        v.captured = false;
-        v.renderable = false;
     }
 }
 
@@ -935,12 +899,13 @@ fn verify_capture_takes(
     manifest: &CaptureManifest,
     on_checked: &mut dyn FnMut(usize),
 ) -> Vec<VerifiedBlock> {
-    verify_capture_takes_settling(
-        manifest,
-        Some(std::time::Duration::from_millis(1500)),
-        on_checked,
-    )
+    verify_capture_takes_settling(manifest, Some(TAKE_SETTLE), on_checked)
 }
+
+/// How long the take check waits before it looks again at a take that is
+/// missing or looks partial: HLAE is force-killed the moment the exit
+/// trigger appears, so a take can still be mid-flush when it first looks.
+const TAKE_SETTLE: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// [`verify_capture_takes`], with the re-check of misses after `settle`, or
 /// none: a batch caught up on after a restart (#545) ended long ago.
@@ -980,8 +945,8 @@ pub(crate) fn verify_capture_takes_settling(
         })
         .collect();
 
-    // HLAE is force-killed the moment the exit trigger appears, so a take can
-    // still be mid-flush when we first look. Re-check only the misses once.
+    // A take can still be mid-flush when we first look (`TAKE_SETTLE`).
+    // Re-check only the misses once.
     if let Some(settle) = settle
         && verified.iter().any(|v| !v.captured)
     {
@@ -995,7 +960,6 @@ pub(crate) fn verify_capture_takes_settling(
             }
         }
     }
-    mark_short_takes(manifest, &mut verified, settle);
     crate::no_video_takes::mark_no_video_takes(manifest, &mut verified);
     crate::salvaged_obs_takes::mark_salvaged_obs_takes(manifest, &mut verified);
     for (i, (v, block)) in verified.iter_mut().zip(manifest.blocks.iter()).enumerate() {
@@ -1070,18 +1034,30 @@ struct TakeReport {
     short: usize,
 }
 
+/// Takes Render Studio can use: renderable, or rendered and deleted while
+/// capturing (#861) and still captured, so never more than are captured.
+fn renderable_count(blocks: &[VerifiedBlock]) -> usize {
+    let usable = |b: &&VerifiedBlock| b.renderable || (b.rendered && b.captured);
+    blocks.iter().filter(usable).count()
+}
+
 /// Runs verification for the batch that just ended, with "Checking the
 /// takes: N of M" on the status line while it runs (#952, throttled to
 /// ~33 ms like the patch line). `end.outcome` goes into the manifest file
-/// (#19); `end.records` and `end.cut_by` find the clip the end cut short
-/// ([`mark_cut_short`]). `None` when the batch planned no takes. Takes
-/// proof that no clip changes drive any more (#1489): a change after this
-/// would write its manifest file back as planned.
+/// (#19); its takes are judged partial by their files, then `end.records`
+/// and `end.cut_by` find the clip the end cut short
+/// (`partial_takes::mark_ended_batch_takes`). `room`: Render While
+/// Capturing's, when it ran; the takes whose drive it saw go are read from
+/// it at each look at the takes, the one after the settle wait included
+/// (#2014), so a look a settling take had meanwhile counts. `None` when the
+/// batch planned no takes. Takes proof that no clip changes drive any more
+/// (#1489): a change after this would write its manifest file back as
+/// planned.
 fn check_takes(
     app: &tauri::AppHandle,
     manifest_slot: &Arc<Mutex<Option<CaptureManifest>>>,
     end: &BatchEnd,
-    rendered_while_capturing: bool,
+    room: Option<&crate::capture_room_manager::CaptureRoom>,
     _routes: crate::capture_room_manager::route::RoutesClosed,
 ) -> Option<TakeReport> {
     let outcome = end.outcome;
@@ -1114,7 +1090,16 @@ fn check_takes(
             emit_checking(done);
         }
     });
-    mark_cut_short(&manifest, &mut blocks, end.records, end.cut_by);
+    let went = room.map(|room| move || room.drive_went_blocks());
+    let drive_went = went.as_ref().map(|w| w as &dyn Fn() -> Vec<usize>);
+    mark_ended_batch_takes(
+        &manifest,
+        &mut blocks,
+        drive_went,
+        end.records,
+        end.cut_by,
+        Some(TAKE_SETTLE),
+    );
     let short = crate::clip_verdicts::apply(&manifest, &mut blocks, &end.clips);
     // Only a batch that ended early left clips behind; a complete one
     // reached them all, and a take it lacks is missing.
@@ -1130,8 +1115,8 @@ fn check_takes(
         }
     }
     for block in blocks.iter().filter(|b| b.cut_short) {
-        let why = match block.short_take {
-            Some(s) => crate::messages::capture::take_stopped_writing_video(&s),
+        let why = match &block.short_take {
+            Some(take) => crate::messages::capture::partial_take_why(take),
             None => block.cut_by.unwrap_or(end.cut_by).log_text().to_string(),
         };
         log_markdown(&crate::messages::capture::take_verify_cut_short(
@@ -1141,9 +1126,7 @@ fn check_takes(
         ));
     }
     let captured_count = blocks.iter().filter(|b| b.captured).count();
-    // A take already rendered and deleted (#861) isn't one Render Studio
-    // missed.
-    let renderable_count = blocks.iter().filter(|b| b.renderable || b.rendered).count();
+    let renderable_count = renderable_count(&blocks);
 
     log_markdown(&crate::messages::capture::take_verify_session_summary(
         &manifest.session_id,
@@ -1159,6 +1142,7 @@ fn check_takes(
             &block.take_folder,
         ));
     }
+    crate::missing_drive_takes::log_takes_on_missing_drives(&blocks);
 
     // An AGR take's sound goes beside its `.agr` (#450).
     if manifest.capture_mode == native::patch::CaptureMode::Agr.to_str_id() {
@@ -1186,7 +1170,7 @@ fn check_takes(
             "capture_settings": manifest.settings,
             // Render While Capturing (#861) queues every take itself, the
             // last ones after this goes out, so the finish step stays out.
-            "rendered_while_capturing": rendered_while_capturing,
+            "rendered_while_capturing": room.is_some(),
         }),
         captured: captured_count,
         short,
@@ -1207,8 +1191,7 @@ fn finish_batch(
     room: Option<&crate::capture_room_manager::CaptureRoom>,
 ) {
     let routes = crate::capture_room_manager::route::close_routes(room);
-    let rendered_while_capturing = room.is_some();
-    let report = check_takes(app, manifest_slot, &end, rendered_while_capturing, routes);
+    let report = check_takes(app, manifest_slot, &end, room, routes);
     crate::capture_room_manager::route::remove_unused_session_folders(room);
     *lock_or_recover(is_running) = false;
     let status = end.status_event(
@@ -2189,6 +2172,19 @@ pub async fn start_capture_batch_impl(
                                 &is_running_clone,
                                 &manifest_for_listener,
                                 BatchEnd::stopped_for_room(records, clip, why)
+                                    .with_clips(std::mem::take(&mut clip_evidence)),
+                                room.as_deref(),
+                            );
+                            break;
+                        }
+                        EngineEvent::StoppedFor(
+                            native::capture_engine::StopReason::DriveGone { clip, why },
+                        ) => {
+                            finish_batch(
+                                &app_emitter,
+                                &is_running_clone,
+                                &manifest_for_listener,
+                                BatchEnd::stopped_drive_gone(records, clip, why)
                                     .with_clips(std::mem::take(&mut clip_evidence)),
                                 room.as_deref(),
                             );

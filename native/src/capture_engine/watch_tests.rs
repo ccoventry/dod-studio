@@ -382,10 +382,29 @@ fn a_hold_is_sent_when_it_changes_and_retried_a_second_after_a_failure() {
     assert!(!hold_send_due(true, true, true, None), "already told");
     assert!(
         !hold_send_due(false, true, false, None),
-        "a patched batch can't hold"
+        "a batch that can't hold now"
     );
     assert!(!hold_send_due(true, true, false, Some(Instant::now())));
     assert!(hold_send_due(true, true, false, Some(ago(1))));
+}
+
+/// #2014: a hold raised for clip 1 while the game starts waits for the
+/// batch to run in the game: `ds_capture_batch start` drops a hold sent
+/// before it, and the game then went on into clip 1. A patched batch can't
+/// hold at all.
+#[test]
+fn a_hold_waits_for_the_batch_to_run_in_the_game() {
+    use crate::game_handoff::StartState;
+    for start in [
+        StartState::Preparing,
+        StartState::Pending,
+        StartState::Failed,
+    ] {
+        assert!(!batch_can_hold(true, start), "{start:?}");
+    }
+    assert!(batch_can_hold(true, StartState::Sent));
+    assert!(batch_can_hold(true, StartState::NotNeeded));
+    assert!(!batch_can_hold(false, StartState::Sent), "a patched batch");
 }
 
 #[test]

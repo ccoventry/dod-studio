@@ -1033,109 +1033,14 @@ fn a_tick_an_earlier_demo_shares_does_not_pick_its_clip() {
     assert_eq!(cut, vec![false, false, false, true]);
 }
 
-/// A take at `folder` as HLAE writes a frame sequence: `frames` BMPs in
-/// `take0000/all`, and `audio_secs` of 8-bit mono 1 kHz audio beside them.
-fn bmp_take(folder: &Path, frames: usize, audio_secs: u32) {
-    let take = folder.join("take0000");
-    let stream = take.join("all");
-    std::fs::create_dir_all(&stream).unwrap();
-    for i in 0..frames {
-        std::fs::write(stream.join(format!("{i:05}.bmp")), b"bmp").unwrap();
+/// A take its files showed partial, as the take check marks one.
+fn stopped_early() -> native::hlcr::take_length::PartialTake {
+    native::hlcr::take_length::PartialTake {
+        cause: native::hlcr::take_length::PartialCause::StoppedEarly,
+        video_secs: Some(1.0),
+        audio_secs: Some(9.0),
+        against: native::hlcr::take_length::MeasuredAgainst::Sound,
     }
-    let data = audio_secs * 1000;
-    let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
-    for field in [16u32, 1 | (1 << 16), 1000, 1000, 1 | (8 << 16)] {
-        wav.extend_from_slice(&field.to_le_bytes());
-    }
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data.to_le_bytes());
-    wav.resize(wav.len() + data as usize, 0);
-    std::fs::write(take.join("sound.wav"), wav).unwrap();
-}
-
-/// #1105: a take whose video FFmpeg stopped writing mid-clip, while the
-/// game wrote the audio to the end. It is a partial take, like a
-/// Cancel's: not captured, not renderable, so nothing renders or deletes
-/// it.
-#[test]
-fn a_take_that_stopped_writing_early_is_not_captured() {
-    let scratch = Scratch::new("short_take_1105");
-    let whole = scratch.path().join("chain_01_b0");
-    let short = scratch.path().join("chain_01_b1");
-    let obs = scratch.path().join("chain_01_b2");
-    // 10 fps: the whole take has 3.0 s of video to 3 s of audio, the
-    // short one 0.5 s to 3 s.
-    bmp_take(&whole, 30, 3);
-    bmp_take(&short, 5, 3);
-    let obs_stream = obs.join("take0000").join("all");
-    std::fs::create_dir_all(&obs_stream).unwrap();
-    std::fs::write(obs_stream.join("video.mp4"), b"mp4").unwrap();
-    let mut manifest = cut_short_manifest(&[("chain_01", 0), ("chain_01", 1), ("chain_01", 2)]);
-    manifest.capture_fps = 10;
-    for (block, folder) in manifest.blocks.iter_mut().zip([&whole, &short, &obs]) {
-        block.take_folder = folder.to_path_buf();
-    }
-
-    let verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
-    assert!(verified[0].captured && verified[0].renderable && !verified[0].cut_short);
-    assert!(!verified[1].captured && !verified[1].renderable && verified[1].cut_short);
-    assert_eq!(
-        verified[1].short_take,
-        Some(native::hlcr::take_length::ShortTake {
-            video_secs: 0.5,
-            expected_secs: 3.0,
-            against: native::hlcr::take_length::MeasuredAgainst::Sound,
-        })
-    );
-    // An OBS take's length isn't read: it isn't judged.
-    assert!(verified[2].captured && !verified[2].cut_short);
-}
-
-/// #2300: a take HLAE wrote with the game's sound export off has no wav.
-/// It is still captured and renderable (it renders with a silent track),
-/// and with no sound to measure, a short one is held to the block's plan.
-#[test]
-fn a_take_with_no_sound_is_captured_and_held_to_its_plan() {
-    let scratch = Scratch::new("silent_take_2300");
-    let whole = scratch.path().join("chain_01_b0");
-    let short = scratch.path().join("chain_01_b1");
-    let unplanned = scratch.path().join("chain_01_b2");
-    // 10 fps: 3.0 s of video each, against plans of 3 s, 10 s and none.
-    for folder in [&whole, &short, &unplanned] {
-        bmp_take(folder, 30, 0);
-        std::fs::remove_file(folder.join("take0000").join("sound.wav")).unwrap();
-    }
-    let mut manifest = cut_short_manifest(&[("chain_01", 0), ("chain_01", 1), ("chain_01", 2)]);
-    manifest.capture_fps = 10;
-    let plan = |secs| native::hlcr::take_plan::TakePlan {
-        length_secs: secs,
-        kill_offsets_secs: vec![],
-        sped_up: vec![],
-        lead_secs: None,
-        kills: Vec::new(),
-    };
-    for (block, (folder, planned)) in manifest.blocks.iter_mut().zip([
-        (&whole, Some(plan(3.0))),
-        (&short, Some(plan(10.0))),
-        (&unplanned, None),
-    ]) {
-        block.take_folder = folder.to_path_buf();
-        block.plan = planned;
-    }
-
-    let verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
-    assert!(verified[0].captured && verified[0].renderable && !verified[0].cut_short);
-    assert!(!verified[1].captured && !verified[1].renderable && verified[1].cut_short);
-    assert_eq!(
-        verified[1].short_take,
-        Some(native::hlcr::take_length::ShortTake {
-            video_secs: 3.0,
-            expected_secs: 10.0,
-            against: native::hlcr::take_length::MeasuredAgainst::Plan,
-        })
-    );
-    // No plan to hold it to: not judged.
-    assert!(verified[2].captured && verified[2].renderable && !verified[2].cut_short);
 }
 
 /// A clip Cancel cut short is short too; the reason it gives is Cancel.
@@ -1146,11 +1051,7 @@ fn a_short_take_cancel_cut_gives_cancel_as_the_reason() {
     blocks[1].captured = false;
     blocks[1].renderable = false;
     blocks[1].cut_short = true;
-    blocks[1].short_take = Some(native::hlcr::take_length::ShortTake {
-        video_secs: 1.0,
-        expected_secs: 9.0,
-        against: native::hlcr::take_length::MeasuredAgainst::Sound,
-    });
+    blocks[1].short_take = Some(stopped_early());
     mark_cut_short(&manifest, &mut blocks, counts(2, 1), CutBy::Cancel);
     assert!(blocks[1].cut_short && !blocks[1].captured);
     assert_eq!(blocks[1].short_take, None);
@@ -1158,40 +1059,10 @@ fn a_short_take_cancel_cut_gives_cancel_as_the_reason() {
     let mut blocks = on_disk(&manifest);
     blocks[0].captured = false;
     blocks[0].cut_short = true;
-    blocks[0].short_take = Some(native::hlcr::take_length::ShortTake {
-        video_secs: 1.0,
-        expected_secs: 9.0,
-        against: native::hlcr::take_length::MeasuredAgainst::Sound,
-    });
+    blocks[0].short_take = Some(stopped_early());
     mark_cut_short(&manifest, &mut blocks, counts(2, 1), CutBy::Cancel);
     assert!(blocks[0].cut_short && blocks[0].short_take.is_some());
     assert!(blocks[1].cut_short && blocks[1].short_take.is_none());
-}
-
-/// A take still being finished when the batch ends looks short at first:
-/// with a settle it is looked at again, and a whole one is captured.
-#[test]
-fn a_take_finished_during_the_settle_is_not_short() {
-    let scratch = Scratch::new("short_take_settle_1105");
-    let folder = scratch.path().join("chain_01_b0");
-    bmp_take(&folder, 5, 3);
-    let mut manifest = cut_short_manifest(&[("chain_01", 0)]);
-    manifest.capture_fps = 10;
-    manifest.blocks[0].take_folder = folder.clone();
-    let stream = folder.join("take0000").join("all");
-    let writer = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        for i in 5..30 {
-            std::fs::write(stream.join(format!("{i:05}.bmp")), b"bmp").unwrap();
-        }
-    });
-    let verified = verify_capture_takes_settling(
-        &manifest,
-        Some(std::time::Duration::from_millis(500)),
-        &mut |_| {},
-    );
-    writer.join().unwrap();
-    assert!(verified[0].captured && verified[0].short_take.is_none());
 }
 
 /// A demo that ended or stopped playing mid-clip leaves a `START_RECORD`
@@ -1287,6 +1158,40 @@ fn the_last_status_names_a_stop_for_room_and_a_cancel_does_not() {
     );
 }
 
+/// #2014: a stop for an unplugged capture drive is its own kind of stop,
+/// not one for room: its status, the frontend's key and the clip texts.
+#[test]
+fn a_batch_stopped_for_a_gone_drive_says_so_not_room() {
+    let end = BatchEnd::stopped_drive_gone(Records::default(), 4, "G: gone".into());
+    assert_eq!(
+        (end.status, end.outcome, end.error, end.cut_by),
+        (
+            "Stopped: capture drive unplugged",
+            "stopped",
+            false,
+            CutBy::DriveGone
+        )
+    );
+    assert_eq!(end.ended_by(), Some(CutBy::DriveGone));
+    let status = end.status_event(Some(3), Some(5), Some(0));
+    assert_eq!(status["stopped_for"], "drive_gone");
+    assert_eq!(status["stopped_clip"], 4);
+    assert_eq!(status["stopped_why"], "G: gone");
+    assert!(status.get("cancelled").is_none());
+    assert_eq!(
+        serde_json::to_value(CutBy::DriveGone).unwrap(),
+        "drive_gone"
+    );
+    assert_eq!(
+        CutBy::DriveGone.not_reached_text(),
+        "the batch stopped because a capture drive was unplugged"
+    );
+    assert_eq!(
+        CutBy::DriveGone.log_text(),
+        "was cut short when the batch stopped because a capture drive was unplugged"
+    );
+}
+
 /// #1888: only a cancel's last status carries `cancelled`, the key the
 /// frontend reads a cancel from.
 #[test]
@@ -1348,6 +1253,21 @@ fn a_batch_ended_before_the_game_is_a_cancel_or_an_error() {
     assert!(event.get("cancelled").is_none());
     assert_eq!(failed.outcome(), "error");
     assert_ne!(failed.outcome(), "planned");
+}
+
+/// #2020 round 8: a take rendered while capturing that the game then
+/// reported failed is not captured, so it isn't counted renderable either;
+/// one still captured is.
+#[test]
+fn a_rendered_take_counts_renderable_only_while_captured() {
+    let manifest = cut_short_manifest(&[("a", 0), ("a", 1)]);
+    let mut blocks = on_disk(&manifest);
+    for block in &mut blocks {
+        block.renderable = false;
+        block.rendered = true;
+    }
+    blocks[1].captured = false;
+    assert_eq!(renderable_count(&blocks), 1);
 }
 
 /// A manager as the last batch left it: an OBS batch whose start reached

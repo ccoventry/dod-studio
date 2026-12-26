@@ -103,6 +103,10 @@ impl RoomDrive for Kept<'_> {
     fn deleting_under(&self, _: &Path) -> bool {
         false
     }
+    /// Every drive of these holds is plugged in.
+    fn drive_is_there(&self, _: &RoomBlock) -> bool {
+        true
+    }
     fn kept_takes(&self) -> Vec<KeptTake> {
         self.unlocked();
         self.walks.set(self.walks.get() + 1);
@@ -223,7 +227,7 @@ fn the_list_of_kept_takes_is_used_for_a_while_then_made_again() {
 /// Block 0's take, handed over long ago.
 fn recorded_long_ago() -> Mutex<State> {
     let mut state = State {
-        settling: 1,
+        settling: vec![0],
         ..State::default()
     };
     state.take_settled(0, None, Some(10 * GB), false);
@@ -254,7 +258,7 @@ fn a_finished_take_whose_row_was_cleared_still_counts() {
 #[test]
 fn a_take_already_counted_is_not_counted_again_as_kept() {
     let mut state = State {
-        settling: 1,
+        settling: vec![0],
         ..State::default()
     };
     state.take_settled(0, None, Some(3 * GB), false);

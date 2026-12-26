@@ -50,6 +50,13 @@ struct Drives {
     /// what clean-up would delete.
     finished: Vec<(PathBuf, &'static str)>,
     free: Vec<(&'static str, Option<u64>)>,
+    /// Drive roots that are there though their free space can't be read
+    /// (a share Windows lists no volume for).
+    unmeasured: Vec<&'static str>,
+    /// Drive roots another volume took since the batch started (another
+    /// stick on the letter), with that volume: not there for the clips
+    /// given the first (#2014).
+    relettered: Vec<(&'static str, &'static str)>,
     takes: HashMap<PathBuf, u64>,
     exports: HashMap<&'static str, u64>,
 }
@@ -119,6 +126,16 @@ impl RoomDrive for Drives {
     }
     fn deletion_bytes(&self, folder: &Path) -> Option<u64> {
         self.takes.get(folder).copied().filter(|&bytes| bytes > 0)
+    }
+    fn drive_is_there(&self, block: &RoomBlock) -> bool {
+        let folder = &block.folder;
+        let readable = self.free_bytes(folder).is_some()
+            || self.unmeasured.iter().any(|r| folder.starts_with(r));
+        let same_volume = self
+            .relettered
+            .iter()
+            .all(|&(root, volume)| !folder.starts_with(root) || volume == block.volume);
+        readable && same_volume
     }
 }
 
@@ -253,6 +270,14 @@ impl Batch {
 
     fn folder(&self, index: usize) -> PathBuf {
         read_or_recover(&self.blocks)[index].folder.clone()
+    }
+
+    /// Block `index` moved after the clip before stopped, its take to be
+    /// named as lost to the move if it never settles (#2014).
+    fn moved_late(&self, index: usize) -> bool {
+        lock_or_recover(&self.state)
+            .route_notes
+            .contains(&(index, RouteNote::MovedLate))
     }
 }
 
@@ -1003,6 +1028,11 @@ struct Watched<'a, S> {
     unmeasured: Cell<bool>,
     /// The look the batch was stopped at, and why.
     stopped: RefCell<Option<(usize, Stuck)>>,
+    /// The look the batch was stopped at because block 1's drive stayed
+    /// gone (#2014).
+    gone_stop: RefCell<Option<usize>>,
+    /// The looks that said block 1's gone drive can be read again (#2014).
+    drive_back: RefCell<Vec<usize>>,
     /// Something is queued or rendering.
     renders: &'a Cell<bool>,
     /// The look of each ask to take clean-up, and the clip's folder on the
@@ -1025,6 +1055,8 @@ impl<'a, S: Fn(usize, &Batch) -> Drives> Watched<'a, S> {
             released: RefCell::default(),
             unmeasured: Cell::new(false),
             stopped: RefCell::default(),
+            gone_stop: RefCell::default(),
+            drive_back: RefCell::default(),
             renders,
             asked: RefCell::default(),
             clean_up: |_, _| MadeRoom::Nothing,
@@ -1034,15 +1066,17 @@ impl<'a, S: Fn(usize, &Batch) -> Drives> Watched<'a, S> {
 
     /// Runs the hold `check` began before block 1.
     fn run(&self, check: &Check) {
-        lock_or_recover(&self.batch.state).start_watch(1);
-        run_watch(
-            self,
-            WatchStart {
-                next: 1,
-                announced: true,
-                waiting_on: check.waiting_on.clone(),
-            },
-        );
+        self.run_from(WatchStart {
+            next: 1,
+            announced: true,
+            waiting_on: check.waiting_on.clone(),
+            drive_gone: false,
+        });
+    }
+
+    fn run_from(&self, start: WatchStart) {
+        lock_or_recover(&self.batch.state).start_watch(start.next);
+        run_watch(self, start);
     }
 }
 
@@ -1056,7 +1090,9 @@ impl<S: Fn(usize, &Batch) -> Drives> WatchEnv for Watched<'_, S> {
         lock_or_recover(&self.batch.state).kept.age(second);
     }
     fn is_over(&self) -> bool {
-        self.stopped.borrow().is_some() || self.looks.get() > 300
+        self.stopped.borrow().is_some()
+            || self.gone_stop.borrow().is_some()
+            || self.looks.get() > 300
     }
     fn watching(&self) -> Option<usize> {
         lock_or_recover(&self.batch.state).watching
@@ -1064,8 +1100,14 @@ impl<S: Fn(usize, &Batch) -> Drives> WatchEnv for Watched<'_, S> {
     fn take_slipped(&self) -> Vec<usize> {
         vec![]
     }
-    fn send_moved(&self, _: usize, _: &[usize], _: usize, _: Option<&Check>) {}
+    fn send_moved(&self, _: usize, _: &[usize], _: usize, _: Option<&Check>, _: bool) {}
     fn send_boundary(&self, _: usize, _: &Check) {}
+    fn send_boundary_drive_gone(&self, _: usize) {}
+    fn send_drive_back(&self, _: usize) {
+        self.drive_back.borrow_mut().push(self.looks.get() - 1);
+    }
+    fn send_drive_gone_status(&self, _: usize, _: bool, _: Option<Duration>) {}
+    fn forget_free_space(&self) {}
     fn look(&self, next: usize) -> Look {
         let read = (self.scene)(self.looks.get(), self.batch);
         self.looks.set(self.looks.get() + 1);
@@ -1088,11 +1130,12 @@ impl<S: Fn(usize, &Batch) -> Drives> WatchEnv for Watched<'_, S> {
             .kept
             .asked_for(check, &block.volume, began, made)
     }
+    /// As the app's: the clip's drive is watched again until it starts.
     fn release(&self, next: usize) -> bool {
         self.released
             .borrow_mut()
             .push((self.looks.get() - 1, self.batch.folder(next)));
-        lock_or_recover(&self.batch.state).end_watch(next)
+        lock_or_recover(&self.batch.state).release_watch(next)
     }
     fn has_pending_renders(&self) -> bool {
         self.renders.get()
@@ -1104,6 +1147,9 @@ impl<S: Fn(usize, &Batch) -> Drives> WatchEnv for Watched<'_, S> {
     }
     fn stop_batch(&self, _: usize, _: &Check, why: Stuck) {
         *self.stopped.borrow_mut() = Some((self.looks.get() - 1, why));
+    }
+    fn stop_batch_drive_gone(&self, _: usize) {
+        *self.gone_stop.borrow_mut() = Some(self.looks.get() - 1);
     }
     fn send_status(&self, _: HoldState, _: u64, _: Option<f64>) {}
     fn end_unreleased(&self) {}
@@ -1147,10 +1193,10 @@ fn a_hold_for_an_unplugged_drive_counts_on_the_clip_recording_elsewhere() {
 }
 
 /// The whole hold for an unplugged drive (#1489): the check holds for e, the
-/// watcher looks while the clip before records and again after it stopped
-/// but before the game says it holds (e already has room by then, and the
-/// clip can't move yet), the game holds, and the clip records to e. The hold
-/// is never let go toward the missing drive.
+/// watcher looks while the clip before records and again after it stopped.
+/// Once e has room the clip records there at once, before the game says it
+/// holds: on the missing drive it would record into nothing (#2014). The
+/// hold is never let go toward the missing drive.
 #[test]
 fn a_hold_for_an_unplugged_drive_lasts_until_its_clip_is_sent_elsewhere() {
     let batch = Batch::with_a_take_on_e();
@@ -1172,8 +1218,8 @@ fn a_hold_for_an_unplugged_drive_lasts_until_its_clip_is_sent_elsewhere() {
     assert!(!env.unmeasured.get(), "let go toward the missing drive");
     assert_eq!(
         *env.released.borrow(),
-        vec![(6, PathBuf::from("e/s/b1"))],
-        "once, as the game held, with the clip on e"
+        vec![(4, PathBuf::from("e/s/b1"))],
+        "once, as e had room, with the clip on e"
     );
     let lines = fx.lines.borrow();
     assert_eq!(lines.len(), 2, "{lines:?}");
@@ -1213,13 +1259,13 @@ fn hold_after_a_clip_of(
             batch.game_holds();
             let mut state = lock_or_recover(&batch.state);
             state.recording = Some(0);
-            state.settling = 1;
+            state.settling = vec![0];
         }
         if look == clip_secs + 2 {
             batch.recorded(0);
             let mut state = lock_or_recover(&batch.state);
             state.recording = None;
-            state.settling = 0;
+            state.settling.clear();
         }
         renders.set(deleted && look >= clip_secs + 3);
         if deleted && look >= clip_secs + 6 {
@@ -1481,8 +1527,8 @@ fn a_hold_for_another_drive_asks_for_no_clip_to_spare() {
     assert_eq!(check.cleanup_pieces(), (vec![20 * GB], None));
 }
 
-/// The clip's own drive can't be read, e has the room, and the clip can't be
-/// sent before the game says it holds: the hold stays, with nothing for
+/// The clip can never fit its own drive, e has the room, and the clip can't
+/// be sent before the game says it holds: the hold stays, with nothing for
 /// clean-up to delete on e. Room exports have claimed there is asked for.
 #[test]
 fn a_hold_for_a_drive_with_room_deletes_nothing_there() {
@@ -1490,9 +1536,13 @@ fn a_hold_for_a_drive_with_room_deletes_nothing_there() {
     for (claimed, deleted) in [(0, vec![]), (390 * GB, vec![0])] {
         let batch = Batch::new();
         batch.clip_before_stops();
-        lock_or_recover(&batch.state).watching = Some(1);
+        {
+            let mut state = lock_or_recover(&batch.state);
+            state.watching = Some(1);
+            state.first_note(1, RouteNote::NeverFits);
+        }
         let mut read = Drives::free(&[
-            ("h/s", None),
+            ("h/s", Some(10 * GB)),
             ("d/s", Some(12 * GB)),
             ("e/s", Some(400 * GB)),
         ]);
@@ -1552,10 +1602,12 @@ fn an_unplugged_drive_holds_for_kept_takes_after_the_clip_before_stopped() {
     assert!(check.kept_uncounted);
 }
 
-/// Nothing kept makes the room after all: the first look lets the batch go,
-/// as for any unplugged drive with no room elsewhere.
+/// Nothing kept makes the room after all: the batch is never let go toward
+/// the missing drive, where the clip would record into nothing (#2014). It
+/// holds, and stops a minute after the game holds, with the drive still
+/// gone.
 #[test]
-fn an_unplugged_drive_with_no_room_to_come_is_let_go_at_the_first_look() {
+fn an_unplugged_drive_with_no_room_to_come_holds_and_then_stops() {
     let batch = Batch::new();
     let fx = Fx::default();
     let read = || {
@@ -1565,10 +1617,39 @@ fn an_unplugged_drive_with_no_room_to_come_is_let_go_at_the_first_look() {
     };
     let check = batch.router(read(), &fx).check(1).expect("a hold");
     let renders = Cell::new(false);
-    let env = Watched::new(&batch, &fx, &renders, |_, _: &Batch| read());
+    let env = Watched::new(&batch, &fx, &renders, |look, batch: &Batch| {
+        if look == 3 {
+            batch.game_holds();
+        }
+        read()
+    });
     env.run(&check);
-    assert!(env.unmeasured.get());
-    assert_eq!(env.released.borrow().len(), 1);
+    assert!(!env.unmeasured.get(), "let go toward the missing drive");
+    assert!(env.released.borrow().is_empty());
+    assert_eq!(*env.gone_stop.borrow(), Some(63));
+    assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"));
+}
+
+/// #2014: a hold for a gone drive that ends with the
+/// clip sent to another drive never says the gone drive can be read again:
+/// h is still unplugged, and e was never gone.
+#[test]
+fn a_hold_for_a_gone_drive_that_ends_in_a_move_says_no_drive_is_back() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    let renders = Cell::new(false);
+    let env = Watched::new(&batch, &fx, &renders, |look, _: &Batch| {
+        let e = if look < 3 { GB } else { 400 * GB };
+        Drives::free(&[("h/s", None), ("d/s", Some(12 * GB)), ("e/s", Some(e))])
+    });
+    env.run_from(WatchStart {
+        next: 1,
+        announced: true,
+        waiting_on: None,
+        drive_gone: true,
+    });
+    assert_eq!(*env.released.borrow(), vec![(3, PathBuf::from("e/s/b1"))]);
+    assert!(env.drive_back.borrow().is_empty(), "{:?}", env.drive_back);
 }
 
 /// A held batch, "Only when space is needed": h short with a kept take that
@@ -1906,4 +1987,388 @@ fn session_folders_are_every_capture_folders_and_none_without_a_session() {
         ]
     );
     assert!(session_folders(&dirs, "").is_empty());
+}
+
+/// The room-check worker after a clip starts (`room_start::run_checks`) on
+/// the real router (#2014): block 0 has just started on h, and `scene(n)`
+/// gives the drives the check (n = 0) and the n-th look at block 1's drive
+/// after it find, and what happened before that look. After `looks` looks
+/// the batch ends.
+struct Started<'a, S> {
+    batch: &'a Batch,
+    fx: &'a Fx,
+    scene: S,
+    looks: usize,
+    looked: Cell<usize>,
+    /// Each hold raised: where, and the other drive it waits for.
+    raised: RefCell<Vec<(usize, Option<OtherDrive>)>>,
+    /// Each hold's first line: where, and whether it named what it needs
+    /// (`false`: the clip's drive is gone).
+    holding: RefCell<Vec<(usize, bool)>>,
+    /// How many of the holds raised get their watcher run (`start_watch`).
+    watches: Cell<usize>,
+    /// The looks the watchers let their holds go at, counted as `scene`
+    /// counts them, and the clip's folder.
+    released: RefCell<Vec<(usize, PathBuf)>>,
+    /// Watchers started and not run yet.
+    pending: RefCell<Vec<WatchStart>>,
+}
+
+impl<'a, S: Fn(usize, &Batch) -> Drives> Started<'a, S> {
+    fn new(batch: &'a Batch, fx: &'a Fx, looks: usize, scene: S) -> Self {
+        Self {
+            batch,
+            fx,
+            scene,
+            looks,
+            looked: Cell::new(0),
+            raised: RefCell::default(),
+            holding: RefCell::default(),
+            watches: Cell::new(0),
+            released: RefCell::default(),
+            pending: RefCell::default(),
+        }
+    }
+
+    /// The first `watches` holds raised get their watcher run.
+    fn watching_holds(self, watches: usize) -> Self {
+        self.watches.set(watches);
+        self
+    }
+
+    fn run(&self) {
+        {
+            let mut state = lock_or_recover(&self.batch.state);
+            state.checking = true;
+            state.check_wanted = true;
+        }
+        super::super::room_start::run_checks(self);
+        self.run_watchers();
+    }
+
+    /// Each hold's watcher, run once the worker that raised it ended, as the
+    /// app's thread may; each look is the next of the worker's. A watcher
+    /// that lets its hold go hands its clip's drive watch to a new worker,
+    /// as the app's does (`AfterClip::start_watch`).
+    fn run_watchers(&self) {
+        loop {
+            let start = self.pending.borrow_mut().pop();
+            let Some(start) = start else {
+                return;
+            };
+            let renders = Cell::new(false);
+            let env = Watched::new(self.batch, self.fx, &renders, |_, batch: &Batch| {
+                let look = self.looked.get() + 1;
+                self.looked.set(look);
+                (self.scene)(look, batch)
+            });
+            run_watch(&env, start);
+            // A watcher ends on the look it lets go at: the scene's count then.
+            let at = self.looked.get();
+            self.released
+                .borrow_mut()
+                .extend(env.released.take().into_iter().map(|(_, f)| (at, f)));
+            super::super::room_start::after_watch(self);
+        }
+    }
+
+    fn drives(&self) -> Drives {
+        (self.scene)(self.looked.get(), self.batch)
+    }
+}
+
+impl<S: Fn(usize, &Batch) -> Drives> super::super::room_start::StartEnv for Started<'_, S> {
+    fn state(&self) -> &Mutex<State> {
+        &self.batch.state
+    }
+    fn cancel(&self) -> &AtomicBool {
+        &self.batch.cancel
+    }
+    fn block_count(&self) -> usize {
+        read_or_recover(&self.batch.blocks).len()
+    }
+    fn measure(&self, next: usize) -> Option<Check> {
+        self.batch.router(self.drives(), self.fx).check(next)
+    }
+    fn raise_hold(&self, at: usize, waiting_on: Option<&OtherDrive>, _: bool) {
+        self.raised.borrow_mut().push((at, waiting_on.cloned()));
+    }
+    fn send_holding(&self, next: usize, check: Option<&Check>) {
+        self.holding.borrow_mut().push((next, check.is_some()));
+    }
+    fn send_slipped(&self, _: usize, _: &[usize], _: usize, _: Option<&Check>) {}
+    /// Keeps the hold's watcher for [`Started::run_watchers`], as many
+    /// times as `watches` allows.
+    fn start_watch(&self, start: WatchStart) {
+        if let Some(left) = self.watches.get().checked_sub(1) {
+            self.watches.set(left);
+            self.pending.borrow_mut().push(start);
+        }
+    }
+    fn wait_for_drive_look(&self) {
+        let look = self.looked.get() + 1;
+        self.looked.set(look);
+        if look > self.looks {
+            lock_or_recover(&self.batch.state).finished = true;
+        }
+    }
+    fn drive_is_there(&self, next: usize) -> bool {
+        read_or_recover(&self.batch.blocks)
+            .get(next)
+            .is_none_or(|b| self.drives().drive_is_there(b))
+    }
+    /// The app's own note (`CaptureRoom::note_drive_gone`), on these drives.
+    fn note_drive_gone(&self) {
+        let blocks = Arc::clone(&read_or_recover(&self.batch.blocks));
+        super::super::note_recording_drive_gone(&self.batch.state, &blocks, |b| {
+            self.drives().drive_is_there(b)
+        });
+    }
+    fn forget_free_space(&self) {}
+}
+
+/// h with room for block 1, d full, e roomy; `h_there`: h is plugged in.
+fn h_then_gone(h_there: bool) -> Drives {
+    Drives::free(&[
+        ("h/s", h_there.then_some(200 * GB)),
+        ("d/s", Some(12 * GB)),
+        ("e/s", Some(400 * GB)),
+    ])
+}
+
+/// #2014, the case seen in #1946's step 41: block 1's drive passes the check
+/// as block 0 starts, and is unplugged while block 0 records. The worker
+/// sees it go and sends block 1 to e before it starts; it never records
+/// toward the missing drive.
+#[test]
+fn a_drive_unplugged_while_the_clip_before_records_sends_its_clip_elsewhere() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    let env = Started::new(&batch, &fx, 6, |look, _: &Batch| h_then_gone(look < 3));
+    env.run();
+    assert_eq!(batch.folder(1), PathBuf::from("e/s/b1"));
+    assert!(env.raised.borrow().is_empty(), "no hold needed");
+    let lines = fx.lines.borrow();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("which can't be read now"), "{lines:?}");
+    assert!(lines[0].contains("records to e/s"), "{lines:?}");
+    assert!(!lines[0].contains(MAY_BE_LOST), "moved in time: {lines:?}");
+    assert!(!batch.moved_late(1), "moved in time");
+}
+
+/// What a move's line adds when the game may have started the clip first.
+const MAY_BE_LOST: &str = "may have started it before the move";
+
+/// #2014: unplugged just after block 0 stopped, in the seek before block 1:
+/// the game may start block 1 at any moment, but on h it would record into
+/// nothing whole, so it is sent to e at once rather than waiting for a hold
+/// that would reach the game only after it started.
+#[test]
+fn a_drive_unplugged_after_the_clip_before_stopped_still_sends_its_clip_elsewhere() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    let env = Started::new(&batch, &fx, 6, |look, batch: &Batch| {
+        if look == 2 {
+            batch.clip_before_stops();
+        }
+        h_then_gone(look < 3)
+    });
+    env.run();
+    assert_eq!(batch.folder(1), PathBuf::from("e/s/b1"));
+    assert!(env.raised.borrow().is_empty(), "no hold needed");
+    let lines = fx.lines.borrow();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains(MAY_BE_LOST), "{lines:?}");
+    assert!(
+        batch.moved_late(1),
+        "a take that never settles is lost to the move"
+    );
+}
+
+/// #2014: with h the only capture drive, nothing can take block 1: the
+/// batch holds before it, waiting for h, instead of going on to record it
+/// into nothing.
+#[test]
+fn a_drive_unplugged_with_no_other_capture_drive_holds_the_batch() {
+    let mut batch = Batch::new();
+    batch.drives.truncate(1);
+    let fx = Fx::default();
+    let env = Started::new(&batch, &fx, 6, |look, _: &Batch| h_then_gone(look < 3));
+    env.run();
+    assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"));
+    assert_eq!(*env.raised.borrow(), vec![(1, None)]);
+    assert_eq!(*env.holding.borrow(), vec![(1, false)]);
+    assert_eq!(lock_or_recover(&batch.state).watching, Some(1));
+    assert_eq!(env.looked.get(), 3, "the watch ends once the hold is on");
+}
+
+/// #2014: the worker stops watching block 1's drive once the clip starts:
+/// it has its files open there, and the check after it is for block 2.
+#[test]
+fn the_drive_watch_ends_when_its_clip_starts() {
+    let batch = Batch::new();
+    *write_or_recover(&batch.blocks) = Arc::new(vec![
+        block("h/s/b0", "h"),
+        block("h/s/b1", "h"),
+        block("h/s/b2", "h"),
+    ]);
+    let fx = Fx::default();
+    let env = Started::new(&batch, &fx, 9, |look, batch: &Batch| {
+        if look == 2 {
+            let mut state = lock_or_recover(&batch.state);
+            state.next_start = 2;
+            state.next_stop = 1;
+        }
+        // h goes once block 1 has started: too late to move it.
+        h_then_gone(look < 3)
+    });
+    env.run();
+    assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"), "started on h");
+    assert_eq!(env.looked.get(), 2, "no look after the clip started");
+    assert!(env.raised.borrow().is_empty(), "{:?}", env.raised);
+}
+
+/// h is there with its free space unknown (a share Windows lists no volume
+/// for); d full, e roomy.
+fn h_unmeasured() -> Drives {
+    let mut read = h_then_gone(false);
+    read.unmeasured.push("h/s");
+    read
+}
+
+/// #2014: only a drive that isn't there may lose its clip after the clip
+/// before stopped. One whose free space is only unknown is still there, so
+/// a move then could split a take that would record whole: it waits for the
+/// game to hold, as any move after the clip before stopped does.
+#[test]
+fn a_drive_with_its_free_space_unknown_moves_its_clip_only_while_that_is_safe() {
+    let batch = Batch::new();
+    batch.clip_before_stops();
+    let fx = Fx::default();
+    let check = batch.router(h_unmeasured(), &fx).check(1).expect("a hold");
+    assert_eq!(check.waiting_on, e_drive());
+    assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"), "not moved yet");
+    batch.game_holds();
+    let look = batch.router(h_unmeasured(), &fx).look(1);
+    assert!(look.check.expect("e's").resume());
+    assert_eq!(batch.folder(1), PathBuf::from("e/s/b1"));
+}
+
+/// #2014: with no other capture drive, a drive whose free space is only
+/// unknown lets the batch go unheld, as no hold is raised on a guess
+/// (#1613); only one that isn't there holds it.
+#[test]
+fn a_drive_with_its_free_space_unknown_is_let_go_unheld() {
+    let mut batch = Batch::new();
+    batch.drives.truncate(1);
+    let fx = Fx::default();
+    let look = batch.router(h_unmeasured(), &fx).look(1);
+    assert_eq!(look.check, None);
+    assert!(!look.drive_gone);
+    let gone = batch.router(h_then_gone(false), &fx).look(1);
+    assert!(gone.drive_gone);
+}
+
+/// #2014: a drive unplugged, its hold lifted once it is back, then unplugged
+/// again before its clip starts: the clip's drive is watched after the hold
+/// too, so the second time holds the batch again rather than letting the
+/// clip record into nothing.
+#[test]
+fn a_drive_unplugged_again_after_its_hold_ended_holds_the_batch_again() {
+    let mut batch = Batch::new();
+    batch.drives.truncate(1);
+    let fx = Fx::default();
+    // 0-1: h there; 2-3: gone, a hold; 4: back, the hold ends; then gone.
+    let env = Started::new(&batch, &fx, 8, |look, _: &Batch| {
+        h_then_gone(look < 2 || look == 4)
+    })
+    .watching_holds(1);
+    env.run();
+    assert_eq!(*env.released.borrow(), vec![(4, PathBuf::from("h/s/b1"))]);
+    assert_eq!(*env.raised.borrow(), vec![(1, None), (1, None)]);
+    assert_eq!(*env.holding.borrow(), vec![(1, false), (1, false)]);
+}
+
+/// #2014: clip 1's drive is watched from the batch's start: unplugged
+/// during the launch or the first seek, clip 1 is sent to another capture
+/// drive before it starts.
+#[test]
+fn a_drive_unplugged_before_the_first_clip_sends_it_elsewhere() {
+    let batch = Batch::new();
+    {
+        let mut state = lock_or_recover(&batch.state);
+        state.next_start = 0;
+        state.recording = None;
+        state.checking = true;
+    }
+    let fx = Fx::default();
+    let env = Started::new(&batch, &fx, 4, |look, _: &Batch| h_then_gone(look < 2));
+    super::super::room_start::watch_then_check(&env, 0);
+    assert_eq!(batch.folder(0), PathBuf::from("e/s/b0"));
+    assert!(env.raised.borrow().is_empty(), "no hold needed");
+    let lines = fx.lines.borrow();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("Clip 1 "), "{lines:?}");
+    assert!(lines[0].contains(MAY_BE_LOST), "{lines:?}");
+    assert!(
+        !lines[0].contains("clip before"),
+        "clip 1 has none: {lines:?}"
+    );
+    assert!(batch.moved_late(0));
+}
+
+/// h with room, its letter held by `volume` (`h`: the clip's own).
+fn h_relettered(volume: &'static str) -> Drives {
+    let mut read = h_then_gone(true);
+    read.relettered.push(("h/s", volume));
+    read
+}
+
+/// #2014: the clip's own volume on the drive's letter keeps its clip.
+#[test]
+fn the_clips_own_volume_on_the_letter_keeps_its_clip() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    let check = batch.router(h_relettered("h"), &fx).check(1).expect("room");
+    assert!(check.resume());
+    assert_eq!(batch.folder(1), PathBuf::from("h/s/b1"));
+}
+
+/// #2014: another volume on the drive's letter (another stick plugged in
+/// as h) is not the clip's drive, though its free space reads: the clip is
+/// sent elsewhere.
+#[test]
+fn another_volume_on_the_drives_letter_sends_its_clip_elsewhere() {
+    let batch = Batch::new();
+    let fx = Fx::default();
+    batch.router(h_relettered("h2"), &fx).check(1);
+    assert_eq!(batch.folder(1), PathBuf::from("e/s/b1"));
+}
+
+/// #2014: another volume on the drive's letter, and no other capture drive:
+/// the clip's drive counts as gone, so the batch holds for it.
+#[test]
+fn another_volume_on_the_only_drives_letter_counts_as_gone() {
+    let mut batch = Batch::new();
+    batch.drives.truncate(1);
+    let fx = Fx::default();
+    let look = batch.router(h_relettered("h2"), &fx).look(1);
+    assert!(look.drive_gone && look.check.is_none(), "{look:?}");
+}
+
+/// #2014: a take settling on a drive that is gone waits for the drive, and
+/// keeps no hold from stopping: a drive gone for good would else hold the
+/// batch for ever. On a drive that is there it still keeps the hold from
+/// giving up.
+#[test]
+fn a_take_settling_on_a_gone_drive_does_not_hold_up_a_stop() {
+    let mut batch = Batch::new();
+    batch.drives.truncate(1);
+    batch.game_holds();
+    lock_or_recover(&batch.state).settling = vec![0];
+    let fx = Fx::default();
+    let gone = batch.router(h_then_gone(false), &fx).look(1);
+    assert!(gone.drive_gone && !gone.settling, "{gone:?}");
+    let there = batch.router(h_then_gone(true), &fx).look(1);
+    assert!(there.settling, "{there:?}");
 }

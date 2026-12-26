@@ -88,12 +88,14 @@ mod tests {
         }
     }
 
-    /// A take as HLAE leaves it: `sound.wav` in `take0000`, and the video
-    /// in `take0000\all` when FFmpeg ran.
+    /// A take as HLAE leaves it: a finished `sound.wav` in `take0000`, and
+    /// the video in `take0000\all` when FFmpeg ran. A wav that ends inside
+    /// its header is one HLAE never finished (#2014), which this leaves to
+    /// the batch's end or the take check to name.
     fn take(block: &Path, with_video: bool) {
         let take = block.join("take0000");
         std::fs::create_dir_all(take.join("all")).unwrap();
-        std::fs::write(take.join("sound.wav"), b"RIFF").unwrap();
+        std::fs::write(take.join("sound.wav"), wav(88200, 88200)).unwrap();
         if with_video {
             std::fs::write(take.join("all").join("video.avi"), b"RIFF").unwrap();
         }
@@ -241,6 +243,33 @@ mod tests {
         let v = &verified[0];
         assert!(v.cut_short && !v.captured && !v.no_video);
         assert_eq!(v.cut_by, Some(crate::capture_manager::CutBy::GameClosed));
+    }
+
+    /// Where #2082 meets #2014: a direct-to-video take with no video whose
+    /// sound file ends inside its header (HLAE never finished it), and not
+    /// the clip the batch's end cut, is named cut off by its own files
+    /// (`partial_takes`), not "no video".
+    #[test]
+    fn a_take_whose_sound_ends_in_its_header_is_cut_off_not_no_video() {
+        let scratch = Scratch::new("no_video_take_header_fragment");
+        let block = scratch.path().join("b0");
+        take_with_sound(&block, b"RIFF");
+        let manifest = manifest("direct_to_video", &[block]);
+        let mut verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+        crate::partial_takes::mark_ended_batch_takes(
+            &manifest,
+            &mut verified,
+            None,
+            crate::capture_manager::Records::default(),
+            crate::capture_manager::CutBy::Cancel,
+            None,
+        );
+        let v = &verified[0];
+        assert!(!v.no_video && !v.captured);
+        assert_eq!(
+            v.short_take.map(|p| p.cause),
+            Some(native::hlcr::take_length::PartialCause::CutOff)
+        );
     }
 
     /// Review of #2089: a take Render While Capturing rendered and deleted

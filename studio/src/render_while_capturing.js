@@ -122,15 +122,47 @@ export function createClipRenderQueue({ queue, start, payloadFor, wait, onSkip, 
   };
 }
 
-/** The Capture footer's line while the batch holds for space. */
+/**
+ * The Capture footer's line while the batch holds for space, or for a
+ * capture drive that was unplugged (#2014): `drive_gone` says which clip and
+ * drive, and once the game holds, how long before the batch stops.
+ */
 export function roomStatusLine(status, formatSize) {
   if (!status?.state) return null;
+  if (status.state === 'drive_gone') {
+    const left = status.stops_in_seconds == null ? null : Number(status.stops_in_seconds);
+    return status.held
+      ? STRINGS.RENDER_WHILE_CAPTURING.driveGoneHeldLine(status.drive, left)
+      : STRINGS.RENDER_WHILE_CAPTURING.driveGoneHoldingLine(status.clip, status.drive);
+  }
   const short = status.short_bytes ? formatSize(status.short_bytes) : null;
   const eta = Number(status.eta_seconds);
   const minutes = Number.isFinite(eta) && eta > 0 ? Math.max(1, Math.round(eta / 60)) : null;
   return status.state === 'held'
     ? STRINGS.RENDER_WHILE_CAPTURING.heldLine(short, minutes)
     : STRINGS.RENDER_WHILE_CAPTURING.holdingLine(short);
+}
+
+/**
+ * What the Capture footer shows for `status`: its line, and whether it
+ * replaces "Capturing clip N" (only once the game holds: before that clip N
+ * still records). `null` clears it.
+ */
+export function roomLineView(status, formatSize) {
+  const text = roomStatusLine(status, formatSize);
+  if (!text) return null;
+  const held = status.state === 'held' || (status.state === 'drive_gone' && Boolean(status.held));
+  return { text, replaces: held };
+}
+
+/**
+ * The warning for a hold that `status` begins for an unplugged capture drive
+ * (#2014), once per hold: `previous` is the status before it. `null` when
+ * there is nothing new to say.
+ */
+export function driveGoneToast(previous, status) {
+  if (status?.state !== 'drive_gone' || previous?.state === 'drive_gone') return null;
+  return STRINGS.RENDER_WHILE_CAPTURING.driveGoneToast(status.clip, status.drive);
 }
 
 // ── Page wiring ──────────────────────────────────────────────────────────────
@@ -252,10 +284,14 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
     renders.clipReady(event.payload || {});
   }).catch((err) => console.error('Failed to register capture_clip_ready listener:', err));
 
+  let lastRoomStatus = null;
   listen('capture_room_status', (event) => {
+    const status = event.payload;
+    const toast = driveGoneToast(lastRoomStatus, status);
+    if (toast) showToast(toast, 'warning', 10000);
+    lastRoomStatus = status;
     // Through the footer's own line, which redraws every second: written
     // straight to it, the next redraw put "Capturing clip N" back.
-    const line = roomStatusLine(event.payload, sizeText);
-    showCaptureRoomLine(line ? { text: line, replaces: event.payload?.state === 'held' } : null);
+    showCaptureRoomLine(roomLineView(status, sizeText));
   }).catch((err) => console.error('Failed to register capture_room_status listener:', err));
 }

@@ -93,8 +93,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // by #1819: the hints notice's saved flag, one more field of that struct.
     ("studio/src-tauri/src/settings_manager.rs", 860),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
-    // capture fits on the drive (Continue / Hold / CannotFit).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1245),
+    // capture fits on the drive (Continue / Hold / CannotFit). Lowered to
+    // 1224 by #2014, its size (1188) plus 3%, once the hold watcher's view of
+    // the running batch moved to capture_room_watch_env.rs.
+    ("studio/src-tauri/src/capture_room_manager.rs", 1224),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
@@ -109,8 +111,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("goldsrc-hooks/src/review_keys.rs", 928),
     // Raised to 1100 by #2265: the notes on the held pause and the lead-in
     // wait say the events pipe can also be missing because another program
-    // took its name.
-    ("goldsrc-hooks/src/batch.rs", 1100),
+    // took its name. Raised to 1106 by #2014: the notes on a hold say it
+    // also waits for an unplugged capture drive.
+    ("goldsrc-hooks/src/batch.rs", 1106),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),

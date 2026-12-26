@@ -4,7 +4,7 @@
 // batch, the batch start-up failures and render-while-capturing (#237). Each
 // function returns the text only; the caller still decides where it goes.
 
-use native::hlcr::take_length::{MeasuredAgainst, ShortTake};
+use native::hlcr::take_length::MeasuredAgainst;
 use std::fmt::Display;
 
 // ── capture_manager.rs: take verification ────────────────────────────────
@@ -76,6 +76,14 @@ pub fn take_verify_cut_short(take_key: &str, why: impl Display, folder: &str) ->
     )
 }
 
+/// A clip the batch reached but didn't capture, on a capture drive that
+/// can't be read now (#2014).
+pub fn take_verify_drive_gone(take_key: &str, folder: &str) -> String {
+    format!(
+        "[take-verify] {take_key}: its capture drive can't be read now (unplugged?), so its take at {folder} can't be found: not counted as captured."
+    )
+}
+
 /// The clips a batch that ended early never got to (#1434): not missing.
 pub fn take_verify_not_reached(count: usize, total: usize, why: impl Display) -> String {
     format!(
@@ -124,27 +132,37 @@ pub fn take_verify_clip_short(
     )
 }
 
-/// What a short take's video length was measured against, for the lines
-/// below: its audio, or the plan for a take with no sound (#2300).
-fn short_take_lengths(short: &ShortTake) -> String {
-    let video_secs = short.video_secs;
-    let expected_secs = short.expected_secs;
-    match short.against {
-        MeasuredAgainst::Sound => {
-            format!("{video_secs:.2} s of video, {expected_secs:.2} s of audio")
-        }
-        MeasuredAgainst::Plan => format!(
-            "{video_secs:.2} s of video, {expected_secs:.2} s planned; the take has no sound"
-        ),
+/// One of a partial take's lengths in words: `what` is "video" or "audio".
+fn length_words(secs: Option<f64>, what: &str) -> String {
+    match secs {
+        Some(secs) => format!("{secs:.2} s of {what}"),
+        None => format!("{what} length unknown"),
     }
 }
 
-/// The `why` of a cut-short take that stopped writing video.
-pub fn take_stopped_writing_video(short: &ShortTake) -> String {
-    format!(
-        "stopped writing video early ({})",
-        short_take_lengths(short)
-    )
+/// The `why` of a take its own files show partial (#1105, #2014), as it
+/// follows the take's key or its clip and folder.
+pub fn partial_take_why(take: &native::hlcr::take_length::PartialTake) -> String {
+    use native::hlcr::take_length::PartialCause;
+    // #2300: a take with no sound is held to its plan, and says so.
+    let expected = match take.against {
+        MeasuredAgainst::Sound => length_words(take.audio_secs, "audio"),
+        MeasuredAgainst::Plan => match take.audio_secs {
+            Some(secs) => format!("{secs:.2} s planned; the take has no sound"),
+            None => "planned length unknown; the take has no sound".to_string(),
+        },
+    };
+    let lengths = format!("{}, {expected}", length_words(take.video_secs, "video"));
+    match take.cause {
+        PartialCause::StoppedEarly => format!("stopped writing video early ({lengths})"),
+        PartialCause::NoFrames => format!("holds no video frames ({lengths})"),
+        PartialCause::CutOff => format!(
+            "was cut off mid-recording ({lengths}): its sound file was never finished (its capture drive went away while it recorded, or the game or HLAE ended)"
+        ),
+        PartialCause::DriveWent => format!(
+            "had its capture drive go away (unplugged?) while it recorded or just after, and its files don't prove it whole ({lengths})"
+        ),
+    }
 }
 
 /// One line per session after the take check.
@@ -421,6 +439,122 @@ pub fn room_clip_did_not_settle(clip: usize, folder: impl Display) -> String {
     )
 }
 
+/// A clip never settled into a take, and its capture drive can't be read:
+/// it went before or while the clip recorded (#2014).
+pub fn room_clip_drive_gone(clip: usize, folder: impl Display) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take: its capture drive can't be read now (unplugged?), so the clip may have recorded into nothing; left for after the batch"
+    )
+}
+
+/// How long a hold waits for a gone drive, in words: "a minute" for 60 s
+/// (`watch::DRIVE_GONE_LIMIT`, which every line takes it from).
+fn wait_words(limit_secs: u64) -> String {
+    if limit_secs == 60 {
+        "a minute".to_string()
+    } else {
+        format!("{limit_secs} s")
+    }
+}
+
+/// A hold begins because the next clip's capture drive can't be read and no
+/// other capture drive can take it (#2014). `recording`: a clip records now,
+/// so the hold lands after it; else the batch is between clips and holds
+/// before this one. `limit_secs`: how long it waits once the game holds.
+pub fn room_holding_drive_gone(
+    clip: usize,
+    drive: &str,
+    recording: bool,
+    limit_secs: u64,
+) -> String {
+    let wait = wait_words(limit_secs);
+    let holding = if recording {
+        "holding the batch after the clip recording now rather than recording this one into nothing"
+    } else {
+        "holding the batch before it rather than recording it into nothing"
+    };
+    format!(
+        "[render-while-capturing] Clip {clip}'s capture drive {drive} can't be read now (unplugged?), and no other capture drive can take the clip: {holding}. It goes on once {drive} can be read again, and stops if it can't be for {wait} after the game holds."
+    )
+}
+
+/// A clip started before the hold for its unplugged capture drive reached
+/// the game (#2014): it may have recorded into nothing.
+pub fn room_clip_slipped_drive_gone(clip: usize, drive: &str) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip} started before the hold for its unplugged capture drive {drive} reached the game: it may have recorded into nothing"
+    )
+}
+
+/// After a clip slipped past a hold for a gone drive, the hold lands before
+/// the clip after it, whose drive its first look reads (#2014).
+pub fn room_hold_moved_on_unmeasured(next: usize) -> String {
+    format!(
+        "[render-while-capturing] Holding before clip {next} instead, until its capture drive has been read"
+    )
+}
+
+/// The first look at the boundary a moved hold now waits on finds that
+/// clip's capture drive gone too (#2014).
+pub fn room_hold_boundary_drive_gone(clip: usize, drive: &str) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip}'s capture drive {drive} can't be read either (unplugged?): the hold waits for it"
+    )
+}
+
+/// A hold for a gone drive finds it again (#2014): the room check takes it
+/// from here.
+pub fn room_drive_back(clip: usize, drive: &str) -> String {
+    format!("[render-while-capturing] Clip {clip}'s capture drive {drive} can be read again")
+}
+
+/// Why the game may have started a clip before it moved: the clip before
+/// had stopped (for clip 1, the game was on its way to it) and the game
+/// wasn't held (#2014).
+fn moved_late_why(clip: usize) -> &'static str {
+    if clip == 1 {
+        "The game was on its way to it and wasn't held"
+    } else {
+        "The clip before had stopped and the game wasn't held"
+    }
+}
+
+/// A clip whose drive went after the clip before stopped (or, for clip 1,
+/// before the batch reached it) moved with the game not held (#2014): the
+/// game may have started it first, so it may have recorded nothing whole to
+/// either drive.
+pub fn room_clip_unreadable_elsewhere_late(
+    clip: usize,
+    from: &str,
+    to: &str,
+    needed: impl Display,
+    free: impl Display,
+) -> String {
+    room_clip_elsewhere(
+        clip,
+        &format!("was to record to {from}, which can't be read now"),
+        to,
+        needed,
+        free,
+    ) + &format!(
+        " {}, so the game may have started it before the move: if its take doesn't settle there, it was lost.",
+        moved_late_why(clip)
+    )
+}
+
+/// A clip moved late (above) never settled into a take: the move most
+/// likely came after the game started it (#2014).
+pub fn room_clip_moved_late_lost(clip: usize, folder: impl Display) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take: it moved there {when}, most likely after the game had started it, so it may be lost; left for after the batch",
+        when = if clip == 1 {
+            "with the game on its way to it"
+        } else {
+            "after the clip before stopped"
+        }
+    )
+}
+
 /// OBS started recording after the clip did.
 pub fn room_clip_started_late(clip: usize, folder: impl Display) -> String {
     format!(
@@ -435,11 +569,15 @@ pub fn room_clip_obs_salvaged(clip: usize, folder: impl Display) -> String {
     )
 }
 
-/// The clip's video stopped early.
-pub fn room_clip_stopped_early(clip: usize, folder: impl Display, short: &ShortTake) -> String {
+/// The clip's take is partial by its own files (#1105, #2014).
+pub fn room_clip_partial(
+    clip: usize,
+    folder: impl Display,
+    take: &native::hlcr::take_length::PartialTake,
+) -> String {
     format!(
-        "[render-while-capturing] Clip {clip} at {folder} stopped writing video early ({}); not rendering a partial take",
-        short_take_lengths(short)
+        "[render-while-capturing] Clip {clip} at {folder} {}; not rendering a partial take",
+        partial_take_why(take)
     )
 }
 
@@ -534,8 +672,9 @@ pub fn room_hold_nothing_left(last_clip: usize, waited_secs: f64) -> String {
     )
 }
 
-/// A hold ends because the drive's free space can't be read (an unplugged
-/// drive): the batch isn't held on a guess (#1613).
+/// A hold ends because the drive's free space can't be read, with the drive
+/// there (a share Windows lists no volume for): the batch isn't held on a
+/// guess (#1613). An unplugged drive holds instead (#2014).
 pub fn room_hold_unreadable(clip: usize, drive: &str, waited_secs: f64) -> String {
     format!(
         "[render-while-capturing] Couldn't read the free space on {drive} for clip {clip}; going on without the hold after {waited_secs:.0} s"
@@ -608,7 +747,16 @@ pub const ROOM_REPLAN_HINT: &str =
 /// either until room is made.
 pub const ROOM_NO_DRIVE_HINT: &str = "; no capture drive had room for it, so free space on one (or add a capture folder on another drive) before starting the batch again";
 
-/// The batch stops before a clip because there is no room.
+/// Why a held batch stops: the clip's capture drive stayed unreadable for
+/// `limit_secs` with the game held (#2014).
+pub fn room_drive_gone_reason(clip: usize, drive: &str, limit_secs: u64) -> String {
+    let wait = wait_words(limit_secs);
+    format!(
+        "clip {clip}'s capture drive {drive} has not been readable for {wait} (unplugged?), and no other capture drive can take the clip; plug it back in (or add a capture folder on another drive) before starting the batch again"
+    )
+}
+
+/// The batch stops before a clip: no room, or its drive stayed gone.
 pub fn room_stopping_batch(clip: usize, why: impl Display) -> String {
     format!(
         "[render-while-capturing] Stopping the batch before clip {clip}: {why}. The clips recorded so far are kept."
@@ -621,26 +769,30 @@ mod tests {
 
     #[test]
     fn take_lines_keep_their_wording() {
+        use native::hlcr::take_length::PartialCause;
         assert_eq!(
             take_verify_started_late("k", 40, "/f"),
             "[take-verify] k: OBS started recording 40 ms after the clip's first frame, so the take is missing its opening: not counted as captured. It is left at /f."
         );
-        let short = |against| ShortTake {
-            video_secs: 1.0,
-            expected_secs: 2.5,
-            against,
-        };
         assert_eq!(
-            take_stopped_writing_video(&short(MeasuredAgainst::Sound)),
+            partial_take_why(&partial(PartialCause::StoppedEarly, Some(1.0), Some(2.5))),
             "stopped writing video early (1.00 s of video, 2.50 s of audio)"
         );
         // #2300: a take with no sound is held to its plan, and says so.
+        let planned = native::hlcr::take_length::PartialTake {
+            against: MeasuredAgainst::Plan,
+            ..partial(PartialCause::StoppedEarly, Some(1.0), Some(2.5))
+        };
         assert_eq!(
-            take_stopped_writing_video(&short(MeasuredAgainst::Plan)),
+            partial_take_why(&planned),
             "stopped writing video early (1.00 s of video, 2.50 s planned; the take has no sound)"
         );
         assert_eq!(
-            room_clip_stopped_early(2, "/f", &short(MeasuredAgainst::Sound)),
+            room_clip_partial(
+                2,
+                "/f",
+                &partial(PartialCause::StoppedEarly, Some(1.0), Some(2.5))
+            ),
             "[render-while-capturing] Clip 2 at /f stopped writing video early (1.00 s of video, 2.50 s of audio); not rendering a partial take"
         );
         assert_eq!(
@@ -725,6 +877,120 @@ mod tests {
         assert_eq!(
             room_hold_unreadable(2, "F:", 1.0),
             "[render-while-capturing] Couldn't read the free space on F: for clip 2; going on without the hold after 1 s"
+        );
+    }
+
+    /// #2014: a clip whose capture drive went is named with its drive at
+    /// each step: the hold, the stop, a take that never settled, and the
+    /// take check after the batch.
+    #[test]
+    fn a_gone_drive_is_named_with_its_clip() {
+        assert_eq!(
+            room_holding_drive_gone(5, "H:", true, 60),
+            "[render-while-capturing] Clip 5's capture drive H: can't be read now (unplugged?), and no other capture drive can take the clip: holding the batch after the clip recording now rather than recording this one into nothing. It goes on once H: can be read again, and stops if it can't be for a minute after the game holds."
+        );
+        assert_eq!(
+            room_holding_drive_gone(5, "H:", false, 90),
+            "[render-while-capturing] Clip 5's capture drive H: can't be read now (unplugged?), and no other capture drive can take the clip: holding the batch before it rather than recording it into nothing. It goes on once H: can be read again, and stops if it can't be for 90 s after the game holds."
+        );
+        assert_eq!(
+            room_clip_slipped_drive_gone(5, "H:"),
+            "[render-while-capturing] Clip 5 started before the hold for its unplugged capture drive H: reached the game: it may have recorded into nothing"
+        );
+        assert_eq!(
+            room_hold_moved_on_unmeasured(6),
+            "[render-while-capturing] Holding before clip 6 instead, until its capture drive has been read"
+        );
+        assert_eq!(
+            room_hold_boundary_drive_gone(6, "H:"),
+            "[render-while-capturing] Clip 6's capture drive H: can't be read either (unplugged?): the hold waits for it"
+        );
+        assert_eq!(
+            room_drive_back(6, "H:"),
+            "[render-while-capturing] Clip 6's capture drive H: can be read again"
+        );
+        assert_eq!(
+            room_clip_unreadable_elsewhere_late(6, "H:", "F:", "2.0 GB", "9.0 GB"),
+            "[render-while-capturing] Clip 6 was to record to H:, which can't be read now, so it records to F: instead: it needs 2.0 GB there and F: has 9.0 GB free. The clip before had stopped and the game wasn't held, so the game may have started it before the move: if its take doesn't settle there, it was lost."
+        );
+        assert_eq!(
+            room_clip_moved_late_lost(6, "F:/s/b5"),
+            "[render-while-capturing] Clip 6 at F:/s/b5 didn't settle into a take: it moved there after the clip before stopped, most likely after the game had started it, so it may be lost; left for after the batch"
+        );
+        // Clip 1 has no clip before it: the game was on its way to it.
+        assert_eq!(
+            room_clip_unreadable_elsewhere_late(1, "H:", "F:", "2.0 GB", "9.0 GB"),
+            "[render-while-capturing] Clip 1 was to record to H:, which can't be read now, so it records to F: instead: it needs 2.0 GB there and F: has 9.0 GB free. The game was on its way to it and wasn't held, so the game may have started it before the move: if its take doesn't settle there, it was lost."
+        );
+        assert_eq!(
+            room_clip_moved_late_lost(1, "F:/s/b0"),
+            "[render-while-capturing] Clip 1 at F:/s/b0 didn't settle into a take: it moved there with the game on its way to it, most likely after the game had started it, so it may be lost; left for after the batch"
+        );
+        // The wait is said from the limit it is given, so the line and
+        // `DRIVE_GONE_LIMIT` can't drift apart.
+        assert_eq!(wait_words(60), "a minute");
+        assert_eq!(wait_words(45), "45 s");
+        assert_eq!(
+            room_stopping_batch(5, room_drive_gone_reason(5, "H:", 60)),
+            "[render-while-capturing] Stopping the batch before clip 5: clip 5's capture drive H: has not been readable for a minute (unplugged?), and no other capture drive can take the clip; plug it back in (or add a capture folder on another drive) before starting the batch again. The clips recorded so far are kept."
+        );
+        assert_eq!(
+            room_clip_drive_gone(5, "H:/s/b4"),
+            "[render-while-capturing] Clip 5 at H:/s/b4 didn't settle into a take: its capture drive can't be read now (unplugged?), so the clip may have recorded into nothing; left for after the batch"
+        );
+        assert_eq!(
+            take_verify_drive_gone("k", "H:/s/b4"),
+            "[take-verify] k: its capture drive can't be read now (unplugged?), so its take at H:/s/b4 can't be found: not counted as captured."
+        );
+    }
+
+    fn partial(
+        cause: native::hlcr::take_length::PartialCause,
+        video_secs: Option<f64>,
+        audio_secs: Option<f64>,
+    ) -> native::hlcr::take_length::PartialTake {
+        native::hlcr::take_length::PartialTake {
+            cause,
+            video_secs,
+            audio_secs,
+            against: MeasuredAgainst::Sound,
+        }
+    }
+
+    /// #2014: a take cut by a drive that went is named for what its files
+    /// show, in the Render While Capturing line and the take check's.
+    #[test]
+    fn a_partial_take_is_named_by_why() {
+        use native::hlcr::take_length::PartialCause;
+        let drive_went = partial(PartialCause::DriveWent, None, Some(3.0));
+        assert_eq!(
+            room_clip_partial(1, "L:/s/b0", &drive_went),
+            "[render-while-capturing] Clip 1 at L:/s/b0 had its capture drive go away (unplugged?) while it recorded or just after, and its files don't prove it whole (video length unknown, 3.00 s of audio); not rendering a partial take"
+        );
+        let cut_off = partial(PartialCause::CutOff, Some(2.9), Some(3.0));
+        assert_eq!(
+            take_verify_cut_short("k", partial_take_why(&cut_off), "L:/s/b0"),
+            "[take-verify] k was cut off mid-recording (2.90 s of video, 3.00 s of audio): its sound file was never finished (its capture drive went away while it recorded, or the game or HLAE ended): not counted as captured. Its partial take is left at L:/s/b0."
+        );
+        assert_eq!(
+            partial_take_why(&partial(PartialCause::NoFrames, Some(0.0), None)),
+            "holds no video frames (0.00 s of video, audio length unknown)"
+        );
+    }
+
+    /// #2020's step 47: the last clip's take, its AVI header never finished
+    /// and its sound file never finished, is named cut off in both lines.
+    #[test]
+    fn the_step_47_take_is_named_cut_off_in_both_lines() {
+        use native::hlcr::take_length::PartialCause;
+        let cut_off = partial(PartialCause::CutOff, Some(0.0), Some(1.53));
+        assert_eq!(
+            room_clip_partial(2, "L:/s/b1", &cut_off),
+            "[render-while-capturing] Clip 2 at L:/s/b1 was cut off mid-recording (0.00 s of video, 1.53 s of audio): its sound file was never finished (its capture drive went away while it recorded, or the game or HLAE ended); not rendering a partial take"
+        );
+        assert_eq!(
+            take_verify_cut_short("s/b1", partial_take_why(&cut_off), "L:/s/b1"),
+            "[take-verify] s/b1 was cut off mid-recording (0.00 s of video, 1.53 s of audio): its sound file was never finished (its capture drive went away while it recorded, or the game or HLAE ended): not counted as captured. Its partial take is left at L:/s/b1."
         );
     }
 
