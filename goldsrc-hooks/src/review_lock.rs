@@ -331,18 +331,22 @@ pub fn refuse_from_studio(frame: &mut StudioLines, line: &str) -> bool {
     for name in &refused {
         crate::commands::console_print(&console_note(name));
     }
-    unsafe {
-        crate::debug::report(&format!(
-            "review_lock: refused \"{}\" from Studio during a review",
-            line.escape_debug()
-        ))
-    };
+    unsafe { crate::debug::report(&refused_from_studio_line(line)) };
     // Unread, a queued line would reach the next reader, maybe a later
     // review's: only say it to a Studio listening now.
     if crate::events::studio_connected() {
         crate::events::send(&refused_label(first));
     }
     true
+}
+
+/// The hook log's line for a line [`refuse_from_studio`] refused: a
+/// password's value is hidden (#1955).
+fn refused_from_studio_line(line: &str) -> String {
+    format!(
+        "review_lock: refused \"{}\" from Studio during a review",
+        crate::command_mask::masked(line).escape_debug()
+    )
 }
 
 /// The review's own locked commands, queued and not yet run. Commands run
@@ -413,6 +417,20 @@ pub fn restores(held: &[Held], panel: u32, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A refused line that sets a password is logged without its value
+    /// (#1955).
+    #[test]
+    fn a_refused_password_line_is_logged_without_its_value() {
+        assert_eq!(
+            refused_from_studio_line("rcon_password hunter2"),
+            "review_lock: refused \"rcon_password <hidden>\" from Studio during a review"
+        );
+        assert_eq!(
+            refused_from_studio_line("ds_hud 0"),
+            "review_lock: refused \"ds_hud 0\" from Studio during a review"
+        );
+    }
 
     #[test]
     fn every_stock_vcr_bar_control_that_moves_the_demo_is_locked() {

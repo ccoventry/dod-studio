@@ -52,7 +52,7 @@ export const HIGHLIGHTS_STRINGS = {
   // ── Highlight Details (detail_pane.js) + Advanced Diagnostics ───────────
   HIGHLIGHTS: {
     // #441: the name the finished file gets.
-    COL_CLIP_NAME: 'Clip Name',
+    CLIP_NAME_LABEL: 'Clip Name',
     CLIP_NAME_INPUT_TITLE: 'The finished file is named after this. The grey name is the automatic one, from the template in Configuration > Render Output. Type your own to use it instead; clear it to go back.',
     // The Studio sub-tabs (#117): pick the highlights, render the takes, set up.
     SUBTAB_HIGHLIGHTS: 'Highlights',
@@ -72,51 +72,31 @@ export const HIGHLIGHTS_STRINGS = {
     LAUNCH_STANDALONE_TITLE: "Starts the game with DoD Studio, no demo loaded. Previews, reviews and capture batches use this game while it's open. Only close it when Studio asks.",
     EMPTY_SELECT_DEMO: 'Select a demo in the Master List to view its highlights.',
     EMPTY_NO_STREAKS: 'No highlights detected in this demo.',
-    COL_ROW_NUM: 'Row #',
-    COL_SEL: 'Sel',
-    COL_KILL_RANGE: 'Kill Range',
-    COL_KILLS: 'Kills',
-    // #1132: chips in the Kills cell for what was going on at the flags (flag_tags.js).
-    FLAG_TAG_LABELS: {
-      while_capping: 'Capping',
-      flag_defence: 'Flag defence',
-      cleared_flag: 'Cleared the flag',
-    },
-    FLAG_TAG_TITLES: {
-      while_capping: 'The player was standing in a flag\'s capture area, capping it, at this kill. The demo only says this for the player who recorded it.',
-      flag_defence: 'The victim was standing in a flag\'s capture area, capping it, at this kill. The demo only says this when the victim recorded it.',
-      cleared_flag: 'This kill stopped a timed capture: one of the cappers died and the capture bar went away within about a second. Told from the timing, so once in a while a kill elsewhere gets it.',
-    },
-    flagTagCount: (label, count) => `${label} ×${count}`,
-    COL_HEADSHOTS: 'HS',
-    COL_HEADSHOTS_TITLE: 'Headshots among the kills in the Kill Range, from the helmet that flies off in the demo. A + ? means some kills could not be told: two kills on one frame, a British victim, whose helmet may not pop, or in an HLTV demo any kill with no helmet seen, since HLTV demos lose about half of them. A dash: scan the demo again.',
+    // The bar over the cards.
+    SELECT_ALL_LABEL: 'Select All',
+    // The card's own fields.
+    rowNumber: (n) => `#${n}`,
+    KILLS_UNIT: 'K',
+    killsTitle: (n) => `${counted(n, 'kill', 'kills')} in the Kill Range`,
+    KILL_RANGE_LABEL: 'Kill Range',
+    KILL_RANGE_FIRST: 'First kill',
+    KILL_RANGE_LAST: 'Last kill',
     // #247: an HLTV demo lists every player's highlights; a capture follows that player.
-    COL_PLAYER: 'Player',
-    COL_PLAYER_TITLE: 'Whose highlight. An HLTV demo lists every player\'s, and its capture keeps the camera on that player.',
+    PLAYER_TITLE: 'Whose highlight. An HLTV demo lists every player\'s, and its capture keeps the camera on that player.',
     PLAYER_FILTER_LABEL: 'Player:',
     PLAYER_FILTER_TITLE: 'Show one player\'s highlights. An HLTV demo lists everyone\'s; the pick carries over to the next HLTV demo that has the same name.',
     playerFilterAll: (n) => `All players (${n})`,
     playerFilterOption: (name, n) => `${name} (${n})`,
-    COL_TIME: 'Time',
-    COL_DUR: 'Dur.',
-    // The narrow layout stacks Time and Dur. (and Player, in an HLTV demo) in one column (#46).
-    COL_STACK: 'Time · Dur.',
-    COL_STACK_PLAYER: 'Player / Time · Dur.',
-    // The stacked cell's second line, and its player line's tooltip (the name
-    // is cut to fit, so the tooltip carries the name and the weapon chain).
-    stackedWhen: (time, dur) => `${time} · ${dur}`,
-    stackedPlayerTitle: (player, chain) => (chain ? `${player} — ${chain}` : player),
     // #44: an editorial mark, separate from Status.
-    COL_REVIEW: 'Review',
-    COL_REVIEW_TITLE: 'Your call on each highlight: Keep, Maybe (look again later), or Skip. Skip unticks the row and locks it out of every capture batch.',
-    CURATION_UNREVIEWED: '–',
+    REVIEW_LABEL: 'Review',
+    REVIEW_TITLE: 'Your call on each highlight: Keep, Maybe (look again later), or Skip. Skip unticks the highlight and locks it out of every capture batch.',
+    CURATION_UNREVIEWED: 'Not reviewed',
     CURATION_KEEP: 'Keep',
     CURATION_MAYBE: 'Maybe',
     CURATION_SKIP: 'Skip',
-    SKIPPED_CB_TITLE: 'Marked Skip in the Review column, so it can\'t be captured. Set Review back to use it.',
-    COL_STATUS: 'Status',
-    COL_NOTES: 'Notes',
-    COL_DETAILS: 'Details',
+    SKIPPED_CB_TITLE: 'Marked Skip, so it can\'t be captured. Set Review back to use it.',
+    STATUS_LABEL: 'Status',
+    NOTES_LABEL: 'Notes',
     NOTES_PLACEHOLDER: 'Add note...',
     KR_RESET_TITLE: 'Reset to full range',
     fallbackKillCount: (count) => counted(count, 'kill', 'kills'),
@@ -214,10 +194,11 @@ export const HIGHLIGHTS_STRINGS = {
     libraryGoneLog: (demos) =>
       `[review library] saved marks not brought in: ${demos} demo${demos === 1 ? '' : 's'} left the queue while asked`,
     libraryDemoLine: (highlights) => `${highlights} highlight${highlights === 1 ? '' : 's'}`,
-    libraryBroughtInToast: (demos, highlights) =>
-      `Brought in your saved Review marks: ${highlights} highlight${highlights === 1 ? '' : 's'} in ${demos} demo${demos === 1 ? '' : 's'}.`,
+    // `names`: the demos they went to, a single one said by name.
+    libraryBroughtInToast: (names, highlights) =>
+      `Brought in your saved Review marks: ${highlights} highlight${highlights === 1 ? '' : 's'} in ${names.length === 1 ? names[0] : `${names.length} demos`}.`,
     TICK_YES_LABEL: 'Tick Yes for capture',
-    TICK_YES_TITLE: 'Also tick each highlight you answer Yes, ready for a capture batch. Off: Yes only marks it Keep. Maybe never ticks a row.',
+    TICK_YES_TITLE: 'Also tick each highlight you answer Yes, ready for a capture batch. Off: Yes only marks it Keep. Maybe never ticks a highlight.',
     FAST_FORWARD_LABEL: 'Fast-forward gaps over',
     FAST_FORWARD_UNIT: 's',
     FAST_FORWARD_TITLE: 'When two kills in a highlight are further apart than this, the stretch between them plays at 4x: from 2 s after one kill to 4 s before the next. You still see everything, just quicker. Takes effect when a review starts.',
@@ -277,7 +258,7 @@ export const HIGHLIGHTS_STRINGS = {
   },
   CLIP_NAME: {
     TEMPLATE_LABEL: 'Clip Name Template:',
-    TEMPLATE_TITLE: 'How each highlight\'s automatic clip name is built. The finished file is named after it. A name typed on a Highlight Details row wins over this.',
+    TEMPLATE_TITLE: 'How each highlight\'s automatic clip name is built. The finished file is named after it. A name typed on a Highlight Details card wins over this.',
     RESET_BUTTON: 'Default',
     RESET_TITLE: 'Go back to the default template.',
     MISSING_VALUE: 'unknown',
@@ -424,11 +405,11 @@ export const HIGHLIGHTS_STRINGS = {
   },
   // ── The same highlight in two copies of one recording (#1584) ─────────────
   SAME_HIGHLIGHT: {
-    // The other copy's name goes on a line of its own under each of these.
+    // The other copy's name follows each of these.
     badge: (number) => `Same as highlight ${number} in`,
     badgeTitle: (number, demoName, folder, piece) => (piece
-      ? `The Split Maps piece ${demoName} (${folder}) has this highlight too: the same kills at the same times. Review and Select All use the piece's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`
-      : `Another copy of this recording, ${demoName} (${folder}), has this highlight too, with as many kills or more. Review and Select All use that copy's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`),
+      ? `The Split Maps piece ${demoName} (${folder}) has this highlight too: the same kills at the same times. Review and Select All use the piece's highlight ${number} and leave this one out. Tick this highlight to capture it from here anyway.`
+      : `Another copy of this recording, ${demoName} (${folder}), has this highlight too, with as many kills or more. Review and Select All use that copy's highlight ${number} and leave this one out. Tick this highlight to capture it from here anyway.`),
     CHECKBOX_TITLE: 'Another copy of this recording in the queue has this highlight, so Select All and Review leave it out. Ticking it captures it from this demo anyway.',
     // A kept row with no mark of its own whose other copy says Skip (#1590).
     OTHER_COPY_SKIP_CHECKBOX_TITLE: 'Another copy of this recording says Skip for this highlight, so Select All leaves it out. Ticking it captures it anyway.',
@@ -442,7 +423,7 @@ export const HIGHLIGHTS_STRINGS = {
     conflictTitle: (demoName, folder, mark, notes) =>
       `The other copy of this recording, ${demoName} (${folder}), has this highlight too, ${mark ? `marked ${mark}` : 'not marked'}${notes ? `, with the note "${notes}"` : ', with no note'}. Until the two agree, both stay in Review and Select All. Give them the same mark and note, or press Use on both.`,
     USE_ON_BOTH: 'Use on both',
-    USE_ON_BOTH_TITLE: "Use this answer on both: puts this row's Review mark on the other copy too (or, when this row has only a note, the other copy's mark on this one) and keeps both notes (joined when they differ), so the two agree and only the kept copy is reviewed and ticked. Undo is on the message that follows.",
+    USE_ON_BOTH_TITLE: "Use this answer on both: puts this highlight's Review mark on the other copy too (or, when this highlight has only a note, the other copy's mark on this one) and keeps both notes (joined when they differ), so the two agree and only the kept copy is reviewed and ticked. Undo is on the message that follows.",
     usedOnBothToast: (other) => `Used this answer on the other copy too (${other}).`,
     usedOnBothUndoneLog: (from, to) => `[same highlight] undid using ${from}'s answer on its other copy in ${to}`,
     // Undo refused (#1590): the rows were reloaded, or changed after the click.
@@ -453,7 +434,7 @@ export const HIGHLIGHTS_STRINGS = {
     // Only the copy left out was answered: shown on the kept one, never copied onto it.
     answeredOn: (mark) => (mark ? `Marked ${mark} in` : 'Has a note in'),
     answeredOnTitle: (demoName, folder, notes) =>
-      `The other copy of this highlight, in ${demoName} (${folder}), was answered there${notes ? `, with the note "${notes}"` : ''}. That copy is left out of Review, and Review's box counts this row as answered the same. Answering this row the same settles it; a different answer flags both rows until they agree.`,
+      `The other copy of this highlight, in ${demoName} (${folder}), was answered there${notes ? `, with the note "${notes}"` : ''}. That copy is left out of Review, and Review's box counts this highlight as answered the same. Answering this one the same settles it; a different answer flags both until they agree.`,
     onlyRepeats: (count) =>
       `Nothing to review: the ${count === 1 ? 'one highlight left is' : `${count} highlights left are`} also in another copy of the same recording in this review (a Split Maps piece or a copy), and only that copy's are played. Set the Review box to take that copy's in, or tick a highlight here to review it anyway.`,
     foundLog: ({ highlights, demos, pieces, conflicts, ms }) =>

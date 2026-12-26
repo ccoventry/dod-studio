@@ -58,6 +58,30 @@ test("the Half-Life step warns about Steam's own install and names the build", a
   expect(await calls(page)).toContainEqual(['openHlaePage']);
 });
 
+test('the first step opens with the line about game servers, whatever is picked', async ({ page }) => {
+  await loadHarness(page);
+  const note = page.locator('#setup-step-content > :first-child');
+  // A fresh install: nothing picked yet.
+  await page.evaluate(() => {
+    Object.assign(window.__snapshot, { hlPath: '', hlState: 'empty', hlBuild: null });
+    window.__win.open(0);
+  });
+  await expect(note).toHaveText("Don't join a game server from a game DoD Studio started: play from Steam as usual.");
+  await expect(note).toBeVisible();
+  // It stays with a movie copy picked, which drops the dod folder's own note.
+  await page.evaluate(() => {
+    Object.assign(window.__snapshot, {
+      hlPath: 'C:\\Steam\\steamapps\\common\\Half-Life\\hl.exe', hlState: 'ok',
+      gameFolder: 'dod_movies', gameFolders: ['dod', 'dod_movies'],
+    });
+    window.__win.render();
+  });
+  await expect(page.locator('#setup-hl-play-warning')).toHaveCount(0);
+  await expect(page.locator('#setup-hl-online-play')).toBeVisible();
+  await page.locator('#setup-next-btn').click();
+  await expect(page.locator('#setup-hl-online-play')).toHaveCount(0);
+});
+
 test('the Half-Life step offers Make a movie copy once hl.exe has a dod beside it (#939)', async ({ page }) => {
   await loadHarness(page);
   await page.evaluate(() => window.__win.open(0));

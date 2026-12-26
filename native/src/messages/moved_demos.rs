@@ -32,8 +32,30 @@ pub fn locate_search_line(
 /// What was read to tell the files apart, and what was left unread because
 /// reading it could have downloaded it.
 pub fn locate_reads_line(read: usize, left_unread: usize) -> String {
+    let files = |n: usize| {
+        if n == 1 {
+            "1 file".to_string()
+        } else {
+            format!("{n} files")
+        }
+    };
     format!(
-        "[project] read the first 64 KB of {read} file(s) to tell them apart; {left_unread} file(s) in the cloud left unread"
+        "[project] read the start of {}, and the end where the start fits, to tell them apart; {} in the cloud left unread",
+        files(read),
+        files(left_unread)
+    )
+}
+
+/// Files that start as a missing demo but end differently: most likely damaged
+/// copies, so none was offered (#1972).
+pub fn ends_differ_line(files: usize) -> String {
+    let (which, end, copies) = if files == 1 {
+        ("1 file".to_string(), "ends", "a damaged copy")
+    } else {
+        (format!("{files} files"), "end", "damaged copies")
+    };
+    format!(
+        "[project] not offered: {which} with a missing demo's size and first 64 KB that {end} differently ({copies}?); Locate\u{2026} can still pick one"
     )
 }
 
@@ -64,7 +86,15 @@ mod tests {
         );
         assert_eq!(
             locate_reads_line(3, 1),
-            "[project] read the first 64 KB of 3 file(s) to tell them apart; 1 file(s) in the cloud left unread"
+            "[project] read the start of 3 files, and the end where the start fits, to tell them apart; 1 file in the cloud left unread"
+        );
+        assert_eq!(
+            ends_differ_line(1),
+            "[project] not offered: 1 file with a missing demo's size and first 64 KB that ends differently (a damaged copy?); Locate\u{2026} can still pick one"
+        );
+        assert_eq!(
+            ends_differ_line(2),
+            "[project] not offered: 2 files with a missing demo's size and first 64 KB that end differently (damaged copies?); Locate\u{2026} can still pick one"
         );
         assert_eq!(
             cache_followed_line(1, 2, 5),

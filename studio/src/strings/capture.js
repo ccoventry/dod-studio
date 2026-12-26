@@ -248,6 +248,15 @@ export const CAPTURE_STRINGS = {
     clipShort: (recorded, planned, killsOutside) => killsOutside > 0
       ? `Captured, but missing ${killsOutside} kill${killsOutside === 1 ? '' : 's'}: ${recorded.toFixed(2)} s of ${planned.toFixed(2)} s planned`
       : `Captured, but short: ${recorded.toFixed(2)} s of ${planned.toFixed(2)} s planned`,
+    // An OBS take recorded across game freezes (#2388): OBS went on
+    // recording the still window. `seconds` holds each freeze's length, as
+    // the hook's watchdog measured it: up to about a second over (more while
+    // it writes a hang's dump), so "about".
+    recordedAcrossFreeze: (seconds) => {
+      const total = Math.round(seconds.reduce((sum, s) => sum + s, 0));
+      const across = seconds.length === 1 ? `a freeze of about ${total} s` : `${counted(seconds.length, 'freeze', 'freezes')}, about ${total} s in all`;
+      return `Captured, but recorded across ${across}: the video holds a still picture for that time`;
+    },
     // A take OBS started recording after its clip's first frame (#1109).
     startedLate: (ms) => `OBS started ${ms} ms late: missing the clip's opening (not captured)`,
     OPEN_FOLDER: 'Open folder',
