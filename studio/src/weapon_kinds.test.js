@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { weaponKind } from './weapon_kinds.js';
+import { isSniperRifle, weaponKind } from './weapon_kinds.js';
 
 // The names a scan writes into a highlight's kills.
 const NAMES = [...readFileSync(new URL('../../localizations/dod_studio_english.txt', import.meta.url), 'utf8')
@@ -23,5 +23,12 @@ describe('weaponKind', () => {
     expect(weaponKind(' Spade ')).toBe('melee');
     expect(weaponKind('')).toBeNull();
     expect(weaponKind(undefined)).toBeNull();
+  });
+});
+
+describe('isSniperRifle', () => {
+  it('is the bolt rifles with a scope, all named as the scan names them', () => {
+    expect(NAMES.filter(({ name }) => isSniperRifle(name)).map(({ name }) => name).sort()).toEqual(['Scoped Enfield', 'Scoped K98', 'Springfield']);
+    expect(['K98', 'Scoped FG42', '', undefined].some(isSniperRifle)).toBe(false);
   });
 });

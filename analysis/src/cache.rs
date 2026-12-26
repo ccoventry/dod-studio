@@ -37,7 +37,7 @@ mod shape_tests;
 /// this is bumped and `cache/cached_shape.txt` is written again (#2160). A
 /// change to what a cached field holds (#1091, #1541, #1555, #1591) needs
 /// the bump too, and no test catches it.
-pub const SCHEMA_VERSION: u32 = 22;
+pub const SCHEMA_VERSION: u32 = 23;
 
 /// The demo file an analysis came from.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]

@@ -88,7 +88,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // #2172, its size (1127) plus 3%. Raised to 1201 by #1972, its size (1166)
     // plus 3%: `SortedFiles`, what a scan made of its files, beside #2059's
     // `lost_directory`; which file is a copy is told in scan_copies.rs, and
-    // whether a queued one is unchanged in scan_known.rs.
+    // whether a queued one is unchanged in scan_known.rs. #621's tags add the
+    // `shots` field's fill and its empty start, beside `flag_tags`.
     ("studio/src-tauri/src/scan_manager.rs", 1201),
     ("studio/src-tauri/src/audit_manager.rs", 850),
     // Raised from 820 by #1293: four saved panel sizes, fields of the

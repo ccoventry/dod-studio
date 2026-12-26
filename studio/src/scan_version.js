@@ -16,8 +16,9 @@ export const HIGHLIGHTS_VERSION = 4;
  * True when `demo` was scanned by this version of highlight detection and
  * has every field a scan now fills: file_key, map_name (#441), teams (#445),
  * signon_maps (#217), no_camera_data (#920), damage (#15), and per highlight `spectated`
- * (#247), `viewdemo_times` (#434), `headshots` (#1128) and `flag_tags`
- * (#1132). `lost_directory` (#2059) only where it matters (`directoryUnknown`).
+ * (#247), `viewdemo_times` (#434), `headshots` (#1128), `flag_tags`
+ * (#1132) and `shots` (#621). `lost_directory` (#2059) only where it matters
+ * (`directoryUnknown`).
  * Not `file_tail` (#1972): it says nothing about the highlights, and a scan
  * that skips the demo as unchanged fills it in (demo_identity.js).
  * `stall_stop_secs` (#2297) is left out: about one demo in 400 has one, and a
@@ -35,7 +36,7 @@ export function scanIsCurrent(demo) {
     && !directoryUnknown(demo)
     && (demo.highlights_version ?? 0) >= HIGHLIGHTS_VERSION
     && (demo.streaks || []).every((s) => s.spectated !== undefined && s.viewdemo_times !== undefined && s.headshots !== undefined
-      && s.flag_tags !== undefined);
+      && s.flag_tags !== undefined && s.shots !== undefined);
 }
 
 /** The demos a rescan would bring up to date; a missing file can't be read. */
