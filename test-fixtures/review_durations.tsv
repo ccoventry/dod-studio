@@ -1,4 +1,4 @@
-# The in-game Review box's Duration and Highlight Details' Dur. column, one
+# The in-game Review box's Duration and the length on Highlight Details' cards, one
 # table for both sides (#1601): a range's first and last kill times in the
 # recording (as the scan's f32 times reach Studio), then the text both write.
 # Read by goldsrc-hooks/src/review_header.rs (the box, through the queue
