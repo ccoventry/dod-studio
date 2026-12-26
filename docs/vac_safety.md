@@ -154,6 +154,9 @@ Limits:
 ## Warnings added (#373)
 
 - **README.md** points here, under "Staying VAC-safe".
+- **Setup, first step:** a line at the top, whatever is picked: don't join a
+  game server from a game DoD Studio started. Setup opens by itself on a new
+  install, before the first launch of the game.
 - **Configuration → Paths:** a warning under *Half-Life Executable* when the
   chosen `hl.exe` is in Steam's own `steamapps\common\Half-Life` folder, which
   is normally the copy people play online with.
@@ -180,4 +183,5 @@ Option 1 is built (see above); 2 to 4 are not.
    but it would also stop someone who knowingly keeps only one install for
    demo work and never plays online.
 4. **A one-time notice on first launch** explaining the separate-copy rule,
-   stored in settings once acknowledged.
+   stored in settings once acknowledged. Setup's first step now says not to
+   join a server (above), but nothing there is acknowledged or stored.
