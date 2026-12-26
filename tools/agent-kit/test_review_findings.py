@@ -130,7 +130,17 @@ class FixedInTestClauseTests(unittest.TestCase):
                      "Fixed in 1a2b3c4: sorts, test test_newest (studio)",
                      "Fixed in 1a2b3c4: sorts, test session_tests::keeps_order",
                      "Fixed in 1a2b3c4: sorts, e2e tests \"keeps a\", \"keeps b\"",
-                     "Fixed in 1a2b3c4: sorts, test foo, then, test test_newest"):
+                     "Fixed in 1a2b3c4: sorts, test foo, then, test test_newest",
+                     # A name's file or job, before a quoted name or after `in` (#2422's review).
+                     "Fixed in 1a2b3c4: sorts, test `silent_catches` in Source checks",
+                     "Fixed in 1a2b3c4: sorts, test in rescan_carry.test.js",
+                     "Fixed in 1a2b3c4: sorts, test `x` in `y.test.js`",
+                     "Fixed in 1a2b3c4: sorts, test y.test.js \"keeps order\"",
+                     "Fixed in 1a2b3c4: sorts, tests source-checks `crash_sites` and `test_crash_report.py`",
+                     "Fixed in 1a2b3c4: sorts, test `x` in Rust tests (native)",
+                     # A note with brackets inside it.
+                     "Fixed in 1a2b3c4: sorts, test a_b (passes; fails with the old .sum() put back)",
+                     "Fixed in 1a2b3c4: sorts, test x (events Starting(1), Cancelled)"):
             with self.subTest(cell=cell):
                 self.assertIsNone(self.fixed(cell))
 
@@ -166,9 +176,18 @@ class FixedInTestClauseTests(unittest.TestCase):
         for cell in ("Fixed in 1a2b3c4: test foo, sorted by time",
                      "Fixed in 1a2b3c4: sorts, test test_newest, and the label reads Save",
                      "Fixed in 1a2b3c4: sorts, tests test_a, test_b, sorted by time",
-                     "Fixed in 1a2b3c4: sorts, e2e test \"keeps order\" then it reloads"):
+                     "Fixed in 1a2b3c4: sorts, e2e test \"keeps order\" then it reloads",
+                     "Fixed in 1a2b3c4: sorts, test a_b; run on the PC: passed",
+                     "Fixed in 1a2b3c4: sorts, test `x` in `y.test.js`, sorted by time",
+                     # A name with spaces is quoted; unquoted, its words after the first are no name.
+                     "Fixed in 1a2b3c4: sorts, test the footer shows the look for FFmpeg while it runs"):
             with self.subTest(cell=cell):
                 self.assertIn("must end the cell", self.fixed(cell))
+
+    def test_the_refusal_says_to_quote_a_name_with_spaces(self):
+        problem = self.fixed("Fixed in 1a2b3c4: sorts, test keeps the order")
+        self.assertIn("quote a name with spaces", problem)
+        self.assertIn("in <file>", problem)
 
     def test_no_test_with_an_empty_or_placeholder_reason_is_refused(self):
         for cell in ("Fixed in 1a2b3c4: sorts by time, no test:", "Fixed in 1a2b3c4: sorts by time, no test: ",

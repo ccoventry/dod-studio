@@ -61,10 +61,18 @@ NOT_A_TEST_NAME = re.compile(
     r"(?:^|,)\s*(?:e2e\s+)?tests?\s+(?:added|updated|pass|passes|passed|green|run|ran|step|steps|still|now"
     r"|covers|covered|ok|fixed|written|included)(?![\w-])",
     re.IGNORECASE)
-# What may follow `test`: names to the cell's end, each one word (`test_newest`, `pass-through-check`,
-# `module::name`) or a quoted e2e name, with an optional note in brackets, joined by commas or `and`,
-# so `test foo, sorted by time` is refused: its clause does not end the cell.
-TEST_NAME = r"""(?:"[^"]+"|'[^']+'|\u2018[^\u2019]+\u2019|\u201c[^\u201d]+\u201d|`[^`]+`|[^\s,"'`\u2018\u201c]+)(?:\s*\([^()]*\))?"""
+# What may follow `test`: names to the cell's end, joined by commas or `and`, so `test foo, sorted
+# by time` is refused: its clause does not end the cell. A name is one word (`test_newest`,
+# `pass-through-check`, `module::name`) or quoted (a name with spaces: `e2e test "keeps order"`), a
+# quoted one may follow its file or job (`y.test.js "keeps order"`), and any may end with
+# `in <file or job>`, which runs to the next comma or `and` (`` test `x` in Source checks ``; also
+# `test in y.test.js`), and a note in brackets, which may hold brackets of its own.
+QUOTED_NAME = r"""(?:"[^"]+"|'[^']+'|\u2018[^\u2019]+\u2019|\u201c[^\u201d]+\u201d|`[^`]+`)"""
+TEST_WORD = r"""[^\s,"'`\u2018\u201c]+"""
+TEST_NOTE = r"(?:\s*\((?:[^()]|\([^()]*\))*\))?"
+TEST_PLACE = rf"""(?:{QUOTED_NAME}|[^\s,;()"'`\u2018\u201c]+(?:\s+(?!and\b)[^\s,;()"'`\u2018\u201c]+)*)"""
+TEST_NAME = (rf"(?:in\s+{TEST_PLACE}|(?:{TEST_WORD}\s+)?{QUOTED_NAME}|{TEST_WORD})"
+             rf"{TEST_NOTE}(?:\s+in\s+{TEST_PLACE}{TEST_NOTE})?")
 TEST_NAMES_TO_END = re.compile(rf"{TEST_NAME}(?:\s*(?:,|\band\b)\s*{TEST_NAME})*\s*\.?\s*$")
 NO_TEST_CLAUSE = re.compile(r"(?:^|,)\s*no test:\s*(.*)$", re.IGNORECASE)
 # A findings comment posted before the test-clause rule merged followed the rule then in force,
@@ -202,7 +210,8 @@ def named_test_problem(what):
         return None
     if named:
         return ("`Fixed in` row's test clause must end the cell: put `, test <name>` last, with only test"
-                " names after it")
+                " names after it; quote a name with spaces (`e2e test \"keeps order\"`), and name its file"
+                " with `in <file>`")
     return ("`Fixed in` row names no test: end it with `, test <name>` or `, no test: <reason>`"
             " (for example `no test: docs wording`)")
 
