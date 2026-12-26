@@ -4,6 +4,10 @@
 
 import { counted, plural } from '../plural.js';
 
+/** `text` as the end of a sentence. A clock time can bring its own full stop
+ *  ("8:27 p.m." in some of Windows' languages), and then gets no second one. */
+const ended = (text) => (text.endsWith('.') ? text : `${text}.`);
+
 export const REPORT_STRINGS = {
   REPORT: {
     MENU_ITEM: 'Report a problem / Suggest something…',
@@ -153,7 +157,7 @@ export const REPORT_STRINGS = {
     UNKNOWN_VERSION: 'unknown',
     // The crash prompt (crash_notice.js): a toast at start or when Studio
     // comes back to the front after the game or Studio closed unexpectedly.
-    crashToast: (what, time, more) => `${what} closed unexpectedly at ${time}.${more ? ` ${more}` : ''} Report it?`,
+    crashToast: (what, time, more) => `${ended(`${what} closed unexpectedly at ${time}`)}${more ? ` ${more}` : ''} Report it?`,
     CRASH_WHAT_GAME: 'The game',
     CRASH_WHAT_STUDIO: 'DoD Studio',
     crashMore: (count) => `${count} more waiting.`,
@@ -162,7 +166,7 @@ export const REPORT_STRINGS = {
     CRASH_NEVER: "Don't ask again",
     // The description a crash's report starts with; the user adds what they
     // were doing.
-    crashDescription: (what, time, detail) => `${what} closed unexpectedly at ${time}${detail ? ` (${detail})` : ''}.\n\nWhat I was doing: `,
+    crashDescription: (what, time, detail) => `${ended(`${what} closed unexpectedly at ${time}${detail ? ` (${detail})` : ''}`)}\n\nWhat I was doing: `,
     CRASH_PROMPT_LABEL: 'After a crash',
     CRASH_PROMPT_ASK: 'Ask me to report it',
     CRASH_PROMPT_OFF: "Don't ask",
