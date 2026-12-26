@@ -7,7 +7,9 @@
 import { confirm } from '@tauri-apps/plugin-dialog';
 import { pickPath } from './pick_path.js';
 import { hlaeFfmpegStatus, HLAE_FFMPEG_INPUTS } from './hlae_ffmpeg_status.js';
-import { checkHlaeFfmpeg, linkHlaeFfmpeg, diagnoseExecutablePaths, launchObs, obsCheckOrphan, obsRecoverOrphan } from './ipc_bridge.js';
+import {
+  captureFolderDrives, checkHlaeFfmpeg, linkHlaeFfmpeg, diagnoseExecutablePaths, launchObs, obsCheckOrphan, obsRecoverOrphan,
+} from './ipc_bridge.js';
 import { refreshLaunchGuard } from './capture_pane.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
 import { lookForFfmpeg } from './finish_needs.js';
@@ -15,7 +17,7 @@ import { runObsConnectionTest } from './obs_connection_ui.js';
 import { showToast } from './toast.js';
 // The Steam-install and program-name checks (#373) are shared with the
 // Setup window (#599).
-import { EXE_NAMES, usesPlayFolder, sameDriveFolders, wrongExeName } from './setup_checklist.js';
+import { EXE_NAMES, usesPlayFolder, folderDrives, sameDriveFolders, wrongExeName } from './setup_checklist.js';
 import { STRINGS } from './strings.js';
 import { createGameFolderUi, getGameFolder } from './game_folder_ui.js';
 import { wireReviewSettings } from './review_settings.js';
@@ -39,13 +41,21 @@ const PATH_FIELDS = [
   ['#goldsrc-hooks-dll-path-input', '#goldsrc-hooks-path-warning'],
 ];
 
+/** The latest refreshSameDriveWarning of each kind, so a slow answer can't
+ *  overwrite a newer one. */
+const sameDriveAsked = { captures: 0, clips: 0 };
+
 /** Under the capture and clip folder lists: a folder on the same drive as
- *  one above it adds no room (the Setup window says the same). `kind` is
- *  'captures' or 'clips'. */
-export function refreshSameDriveWarning(paths, kind = 'captures') {
+ *  one above it adds no room (the Setup window says the same). Each folder's
+ *  drive is the one its files land on, past a junction (#2056), or its own
+ *  letter when that can't be asked. `kind` is 'captures' or 'clips'. */
+export async function refreshSameDriveWarning(paths, kind = 'captures') {
   const box = document.querySelector(kind === 'clips' ? '#render-export-dir-same-warning' : '#target-drive-same-warning');
   if (!box) return;
-  const lines = sameDriveFolders(paths).map((r) => STRINGS.SETUP.sameDrive(r.path, r.drive, r.first));
+  const asked = ++sameDriveAsked[kind];
+  const folders = await folderDrives(paths, captureFolderDrives);
+  if (asked !== sameDriveAsked[kind]) return;
+  const lines = sameDriveFolders(folders).map((r) => STRINGS.SETUP.sameDrive(r.path, r.drive, r.first));
   box.textContent = lines.join('\n');
   box.style.whiteSpace = 'pre-line';
   box.style.display = lines.length ? '' : 'none';

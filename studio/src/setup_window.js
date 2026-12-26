@@ -213,7 +213,7 @@ export function createSetupWindow(deps) {
     }).join('') || `<div class="setup-path-row"><span class="setup-path empty">${escapeHtml(S.NO_FOLDERS_YET)}</span></div>`;
     const intro = kind === 'captures' ? S.CAPTURES_INTRO : S.RENDERS_INTRO;
     const field = kind === 'captures' ? S.CAPTURES_FIELD : S.RENDERS_FIELD;
-    const sameDrive = sameDriveFolders(list.map((f) => f.path))
+    const sameDrive = sameDriveFolders(list)
       .map((r) => `<div class="setup-note warn setup-same-drive">${escapeHtml(S.sameDrive(r.path, r.drive, r.first))}</div>`)
       .join('');
     return `<p>${escapeHtml(intro)}</p>

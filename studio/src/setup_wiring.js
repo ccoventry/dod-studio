@@ -22,7 +22,7 @@ import { createMovieCopy } from './movie_copy_ui.js';
 import { refreshPathWarnings, refreshHlaeFfmpegStatus, linkHlaeToFfmpeg } from './config_wiring.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { staleIni, overrideIsSet } from './hlae_ffmpeg_status.js';
-import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, stepIndex } from './setup_checklist.js';
+import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, stepIndex, folderSpaces } from './setup_checklist.js';
 import { renderSetupCard } from './setup_card.js';
 import { prefillSingleInstall } from './install_picker.js';
 import { createSetupWindow } from './setup_window.js';
@@ -59,20 +59,12 @@ export function createSetup({
   // A slow refresh must not overwrite a newer one's answer.
   let generation = 0;
 
-  async function freeSpace(paths) {
-    const list = (paths || []).filter(Boolean);
-    // The drive each one's files land on, past a junction (#2056), which its
-    // line names; the drive in its path when that can't be asked.
-    const drives = await captureFolderDrives(list).catch(() => []);
-    return Promise.all(list.map(async (path, i) => {
-      const drive = drives?.[i] || null;
-      try {
-        return { path, drive, freeBytes: await calculateExportPoolSpace([path]) };
-      } catch {
-        return { path, drive };
-      }
-    }));
-  }
+  // Each folder with the drive its line names, past a junction (#2056), and
+  // its free space.
+  const freeSpace = (paths) => folderSpaces(paths, {
+    drivesOf: captureFolderDrives,
+    freeOf: (path) => calculateExportPoolSpace([path]),
+  });
 
   async function gather() {
     const hlPath = value('#hl-path-input');

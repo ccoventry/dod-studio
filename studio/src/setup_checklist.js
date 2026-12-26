@@ -151,6 +151,31 @@ export function folderDrive({ path, drive } = {}) {
   return /^[A-Za-z]:$/.test(mount) ? mount.toUpperCase() : mount;
 }
 
+/** `paths` (blanks dropped) as `[{ path, drive }]`: `drive` from
+ *  `drivesOf(paths)` (the backend's capture_folder_drives, one per path, in
+ *  order), null for each when that call fails, so folderDrive falls back to
+ *  the path's own letter. */
+export async function folderDrives(paths, drivesOf) {
+  const list = (paths || []).filter(Boolean);
+  // The drive each one's files land on, past a junction (#2056).
+  const drives = await Promise.resolve().then(() => drivesOf(list)).catch(() => []);
+  return list.map((path, i) => ({ path, drive: drives?.[i] || null }));
+}
+
+/** folderDrives with each folder's free space from `freeOf(path)` as
+ *  `freeBytes`, left out when that call fails: the Setup window's folder
+ *  lines (setup_wiring.js), which name `drive` (#2056). */
+export async function folderSpaces(paths, { drivesOf, freeOf }) {
+  const folders = await folderDrives(paths, drivesOf);
+  return Promise.all(folders.map(async (folder) => {
+    try {
+      return { ...folder, freeBytes: await freeOf(folder.path) };
+    } catch {
+      return folder;
+    }
+  }));
+}
+
 /** The movie install's demo folder: `dod` beside hl.exe. '' with no path. */
 export function defaultDemoFolder(hlPath) {
   const p = (hlPath || '').trim();
@@ -163,13 +188,16 @@ export function defaultDemoFolder(hlPath) {
 /** Folders after the first on a drive, each with the earlier folder on that
  *  drive: `[{ path, drive, first }]`. Folders on one drive share its free
  *  space, so the later one adds no room (Render still scans capture folders
- *  for takes, so it's a warning, not a refusal). */
-export function sameDriveFolders(paths) {
+ *  for takes, so it's a warning, not a refusal). Each of `folders` is
+ *  `{ path, drive }` as folderDrive reads it (a folder behind a junction is
+ *  on its target's drive, #2056) or a bare path, on its own drive letter. */
+export function sameDriveFolders(folders) {
   const firstOn = new Map();
   const repeats = [];
-  for (const raw of paths || []) {
-    const path = (raw || '').trim();
-    const drive = driveLabel(path);
+  for (const raw of folders || []) {
+    const folder = typeof raw === 'string' ? { path: raw } : raw || {};
+    const path = (folder.path || '').trim();
+    const drive = path && folderDrive({ path, drive: folder.drive });
     if (!drive) continue;
     const key = drive.toLowerCase();
     if (firstOn.has(key)) repeats.push({ path, drive, first: firstOn.get(key) });
