@@ -78,7 +78,8 @@ describe('a found copy is used', () => {
     matchDemoFiles.mockResolvedValueOnce(['same', 'different', 'unreadable']);
     const done = await app.relocateFound([a, b, c]);
     expect(matchDemoFiles).toHaveBeenCalledWith([
-      { path: 'E:/a.dem', file_key: 'k-a.dem' }, { path: 'E:/b.dem', file_key: 'k-b.dem' }, { path: 'E:/c.dem', file_key: 'k-c.dem' },
+      { path: 'E:/a.dem', file_key: 'k-a.dem', cut_off: false }, { path: 'E:/b.dem', file_key: 'k-b.dem', cut_off: false },
+      { path: 'E:/c.dem', file_key: 'k-c.dem', cut_off: false },
     ]);
     expect(done).toEqual({ used: [a], gone: ['b.dem', 'c.dem'] });
     expect([a.path, b.path, c.path]).toEqual(['E:/a.dem', 'C:/old/b.dem', 'C:/old/c.dem']);
@@ -208,14 +209,16 @@ describe('lookForMoved', () => {
     expect(locateMissingDemos.mock.calls[0][2]).toMatchObject(options);
   });
 
-  it('marks a row whose file may be in the cloud, or beyond where the search stopped', async () => {
-    const [a, b] = [missingRow('a.dem'), missingRow('b.dem')];
+  it('marks a row whose file may be in the cloud, beyond where the search stopped, or damaged', async () => {
+    const [a, b, c] = [missingRow('a.dem'), missingRow('b.dem'), missingRow('c.dem')];
     locateMissingDemos.mockResolvedValueOnce([
       { path: a.path, candidate: null, online_only: true }, { path: b.path, candidate: null, search_stopped_early: true },
+      { path: c.path, candidate: null, ends_differ: true },
     ]);
-    await setUp([a, b]).lookForMoved([a, b]);
+    await setUp([a, b, c]).lookForMoved([a, b, c]);
     expect([a.onlineOnly, a.searchStopped]).toEqual([true, false]);
     expect([b.onlineOnly, b.searchStopped]).toEqual([false, true]);
+    expect([a, b, c].map((d) => d.damagedFound)).toEqual([false, false, true]);
   });
 
   it('a search that failed clears no missing state', async () => {
@@ -249,6 +252,83 @@ describe('Locate…', () => {
     expect(a).toMatchObject({ path: 'C:/old/a.dem', missing: true });
     expect(themedConfirm).toHaveBeenCalledTimes(match === 'different' ? 1 : 0);
     expect(offerOthers).not.toHaveBeenCalled();
+  });
+
+  // #1972: the size and start of the demo, another end.
+  describe('a copy that ends differently', () => {
+    const pickDamaged = async (use) => {
+      const a = { ...missingRow('a.dem'), file_tail: 'e1' };
+      const [offerOthers, onRelocated] = [vi.fn(async () => {}), vi.fn(async () => {})];
+      const app = setUp([a], { offerOthers, onRelocated });
+      pickPath.mockResolvedValueOnce('E:/new/a.dem');
+      matchDemoFiles.mockResolvedValueOnce(['different_end']);
+      themedConfirm.mockResolvedValueOnce(use);
+      await app.locateDemoByHand(a);
+      return { a, offerOthers, onRelocated };
+    };
+
+    it('is used on a yes, and not called changed after', async () => {
+      const { a, offerOthers, onRelocated } = await pickDamaged(true);
+      expect(matchDemoFiles).toHaveBeenCalledWith([{ path: 'E:/new/a.dem', file_key: 'k-a.dem', file_tail: 'e1', cut_off: false }]);
+      expect(themedConfirm.mock.calls[0][0]).toContain('it ends differently');
+      expect(a).toMatchObject({ path: 'E:/new/a.dem', missing: false });
+      expect(a.file_tail).toBeUndefined();
+      expect(offerOthers).toHaveBeenCalled();
+      // The move still names the demo's own end, so the analyzer cache entry
+      // of the whole demo doesn't follow it to the copy.
+      expect(onRelocated.mock.calls[0][0][0]).toMatchObject({ to: 'E:/new/a.dem', file_tail: 'e1' });
+    });
+
+    it('is left on a no', async () => {
+      const { a, offerOthers } = await pickDamaged(false);
+      expect(a).toMatchObject({ path: 'C:/old/a.dem', missing: true, file_tail: 'e1' });
+      expect(offerOthers).not.toHaveBeenCalled();
+    });
+
+    it('found by a search and damaged since is not used', async () => {
+      const a = { ...missingRow('a.dem', 'E:/a.dem'), file_tail: 'e1' };
+      matchDemoFiles.mockResolvedValueOnce(['different_end']);
+      expect(await setUp([a]).relocateFound([a])).toEqual({ used: [], gone: ['a.dem'] });
+      expect(a.path).toBe('C:/old/a.dem');
+    });
+  });
+
+  // The row's own scan is the one in doubt (#1972): the pick may be the whole demo.
+  describe('another file for a row last scanned from a damaged one', () => {
+    const pickFor = async (more, match, use) => {
+      const a = { ...missingRow('a.dem'), file_tail: 'bad', ...more };
+      const [scan, removeDemo, offerOthers] = [vi.fn(async () => {}), vi.fn(), vi.fn(async () => {})];
+      const app = setUp([a], { scan, removeDemo, offerOthers });
+      pickPath.mockResolvedValueOnce('E:/new/a.dem');
+      matchDemoFiles.mockResolvedValueOnce([match]);
+      themedConfirm.mockResolvedValueOnce(use);
+      await app.locateDemoByHand(a);
+      return { a, scan, removeDemo, offerOthers };
+    };
+    const damage = { bytes_unread: 900000 };
+    const aside = () => [{ notes: 'n', source_demo: 'C:/old/a.dem', uid: 'old' }];
+
+    it.each([['different_end'], ['different']])('is scanned in the row\'s place, its work kept (%s)', async (match) => {
+      const { a, scan, removeDemo, offerOthers } = await pickFor({ damage, setAside: aside() }, match, true);
+      const [text, { title }] = themedConfirm.mock.calls[0];
+      expect(text).toContain('which was damaged');
+      const sameStart = match === 'different_end';
+      expect(title).toBe(sameStart ? 'Another copy of this demo' : 'Another file for this demo');
+      expect(text.includes('Its size or start is different')).toBe(!sameStart);
+      expect(removeDemo).not.toHaveBeenCalled();
+      // The old end stays, or the scan would take the row for this file's.
+      expect(a).toMatchObject({ path: 'E:/new/a.dem', file_tail: 'bad' });
+      expect(a.setAside).toEqual([{ notes: 'n', source_demo: 'E:/new/a.dem', uid: undefined }]);
+      expect(scan).toHaveBeenCalledWith(['E:/new/a.dem']);
+      expect(offerOthers).toHaveBeenCalledWith({ from: 'C:/old/a.dem', to: 'E:/new/a.dem' });
+    });
+
+    it('is asked about for work set aside alone, and left on a no', async () => {
+      const { a, scan } = await pickFor({ setAside: aside() }, 'different_end', false);
+      expect(themedConfirm.mock.calls[0][0]).toContain("couldn't be matched to all your marks");
+      expect(a.path).toBe('C:/old/a.dem');
+      expect(scan).not.toHaveBeenCalled();
+    });
   });
 
   it("refuses another row's own file", async () => {
@@ -418,6 +498,13 @@ describe('the question when a project opens', () => {
     await setUp([a]).checkMissingDemos('C:/p.dodstudio', []);
     expect(names()).toContain('A file that may be a missing demo is in the cloud');
   });
+
+  it('says when only a damaged copy of a demo was found (#1972)', async () => {
+    const a = row('a.dem');
+    locateMissingDemos.mockResolvedValueOnce([{ path: a.path, candidate: null, ends_differ: true }]);
+    await setUp([a]).checkMissingDemos('C:/p.dodstudio', []);
+    expect(names()).toContain('The file found for a missing demo starts like it but ends differently, so one of the two is damaged');
+  });
 });
 
 describe('Start Capture Batch', () => {
@@ -435,6 +522,15 @@ describe('Start Capture Batch', () => {
     changedDemos.mockResolvedValueOnce([]);
     await setUp([picked(), { ...picked(), path: 'C:/old/cut.dem', lost_directory: true }]).pickedDemosPresent();
     expect(changedDemos.mock.lastCall[0].map((d) => d.cut_off)).toEqual([false, true]);
+  });
+
+  it.each([[true, 1], [false, 0]])('stops for a changed demo with null, not as for a missing one (Rescan: %s)', async (rescan, scans) => {
+    locateMissingDemos.mockResolvedValueOnce([]);
+    changedDemos.mockResolvedValueOnce(['C:/old/a.dem']);
+    themedConfirm.mockResolvedValueOnce(rescan);
+    const scan = vi.fn();
+    expect(await setUp([picked()], { scan }).pickedDemosPresent()).toBeNull();
+    expect(scan).toHaveBeenCalledTimes(scans);
   });
 
   it('starts when every picked demo is there and unchanged', async () => {
@@ -467,7 +563,7 @@ describe('a relocated row is handed on for its match and half', () => {
     const app = setUp([a, b], { onRelocated });
     matchDemoFiles.mockResolvedValueOnce(['same', 'different']);
     await app.relocateFound([a, b]);
-    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'E:/a.dem', file_key: 'k-a.dem' }]);
+    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'E:/a.dem', file_key: 'k-a.dem', cut_off: false }]);
   });
 
   it('Locate… hands on the row it moved', async () => {
@@ -477,7 +573,7 @@ describe('a relocated row is handed on for its match and half', () => {
     pickPath.mockResolvedValueOnce('E:/new/a.dem');
     matchDemoFiles.mockResolvedValueOnce(['same']);
     await app.locateDemoByHand(a);
-    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'E:/new/a.dem', file_key: 'k-a.dem' }]);
+    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'E:/new/a.dem', file_key: 'k-a.dem', cut_off: false }]);
   });
 
   it('a switch to identical copies hands on every row it moved', async () => {
@@ -486,7 +582,7 @@ describe('a relocated row is handed on for its match and half', () => {
     const app = setUp([a], { onRelocated });
     themedConfirm.mockResolvedValueOnce(true);
     await app.offerIdenticalCopies([{ demo: { path: 'E:/a copy.dem' }, sameAs: a, queued: true }], true);
-    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'E:/a copy.dem', file_key: 'k-a.dem' }]);
+    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'E:/a copy.dem', file_key: 'k-a.dem', cut_off: false }]);
   });
 
   it('nothing is handed on when no row moved', async () => {
@@ -623,7 +719,7 @@ describe('useLocalCopies (#1993)', () => {
     expect(a.streaks[0]).toEqual({ source_demo: 'D:/dod/a (2).dem', uid: undefined });
     expect(renameDemoInTakeIndex).toHaveBeenCalledWith({}, 'C:/old/a.dem', 'D:/dod/a (2).dem');
     expect(refreshQueue).toHaveBeenCalledWith(true);
-    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'D:/dod/a (2).dem', file_key: 'k-a.dem' }]);
+    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'D:/dod/a (2).dem', file_key: 'k-a.dem', cut_off: false }]);
   });
 
   it('leaves a row that left the queue or moved meanwhile, and a copy another row uses', () => {

@@ -261,6 +261,8 @@
 //! - `cvar_list`: every cvar's value, for Studio's setting values view, over
 //!   `dodstudio-hl-<pid>-cvars` (issue #478); read on the engine's thread,
 //!   changes nothing. Off with `GOLDSRC_HOOKS_REMOTE=0` too.
+//! - `command_mask`: a command the log names shows no password's value
+//!   (`rcon_password <hidden>`, #1955).
 //! - `connect_guard`: refuse `connect`, `retry`, `reconnect` and `listen`
 //!   while the DLL is loaded, since joining a VAC-secured server with it
 //!   loaded is a ban risk (issue #451). `connect local` (`map`) still works;
@@ -349,6 +351,7 @@ mod chat_position;
 mod clan_text;
 mod clip_log;
 mod cmd_list;
+mod command_mask;
 mod commands;
 mod connect_guard;
 mod console_tokens;
