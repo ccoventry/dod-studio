@@ -183,6 +183,105 @@ fn a_batch_with_nothing_to_play_completes_without_launching() {
     }
 }
 
+/// #2273: a stale exit-trigger folder was deleted with whatever was in it.
+/// One that holds more than the game writes there is left as it is, and the
+/// batch stops before it links anything: it would read as already done.
+#[test]
+fn an_exit_trigger_folder_that_isnt_the_games_stops_the_batch() {
+    let folders = Folders::new("trigger_in_the_way");
+    let trigger = folders.game().join("DOD_STUDIO_EXIT_TRIGGER");
+    std::fs::create_dir_all(&trigger).unwrap();
+    std::fs::write(trigger.join("notes.txt"), b"mine").unwrap();
+    assert_eq!(
+        Run::new(&folders).events(Vec::new()),
+        [
+            "Starting(0)".to_string(),
+            aborted(&crate::messages::batch_links::signal_folder_in_the_way(
+                trigger.display()
+            )),
+        ]
+    );
+    assert!(trigger.join("notes.txt").is_file());
+    assert!(!exists(&folders.game().join("dodstudio_session")));
+}
+
+/// #2273: an exit-trigger folder that couldn't be deleted (a file in it
+/// still open as the game winds down) stopped the batch as someone's folder
+/// in the way. It stops it with the error that kept it there.
+#[test]
+fn an_exit_trigger_folder_that_cant_be_cleared_stops_the_batch_with_why() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let folders = Folders::new("trigger_held_open");
+    let trigger = folders.game().join("DOD_STUDIO_EXIT_TRIGGER");
+    let take = trigger.join("take0000");
+    std::fs::create_dir_all(&take).unwrap();
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .share_mode(0)
+        .open(take.join("sound.wav"))
+        .unwrap();
+    let events = Run::new(&folders).events(Vec::new());
+    let expected = aborted(&crate::messages::batch_links::signal_folder_not_cleared(
+        trigger.display(),
+        "\0",
+    ));
+    let (before, after) = expected.split_once('\0').unwrap();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0], "Starting(0)");
+    assert!(
+        events[1].starts_with(before) && events[1].ends_with(after),
+        "{events:?}"
+    );
+    drop(held);
+    assert!(take.is_dir(), "the folder stays");
+    assert!(!exists(&folders.game().join("dodstudio_session")));
+}
+
+/// A real `dodstudio_session` folder stops the batch, and that one failure
+/// gets one line: the clean-up after the stop doesn't log it again.
+#[test]
+fn a_real_session_folder_stops_the_batch_with_one_line() {
+    let folders = Folders::new("session_real_folder");
+    let session = folders.game().join("dodstudio_session");
+    std::fs::create_dir_all(session.join("dodstudio_chain_01_b1")).unwrap();
+    let log_before = std::fs::read_to_string(crate::activity_log_path())
+        .map(|body| body.len())
+        .unwrap_or(0);
+    let events = Run::new(&folders).events(Vec::new());
+    let stop = crate::messages::batch_links::batch_link_name_taken(session.display());
+    assert_eq!(events, ["Starting(0)".to_string(), aborted(&stop)]);
+    let body = std::fs::read_to_string(crate::activity_log_path()).unwrap_or_default();
+    let logged = body.get(log_before..).unwrap_or(&body);
+    assert!(logged.contains(&stop), "{logged}");
+    let left = crate::messages::batch_links::cleanup_left_real_folder(session.display());
+    assert!(!logged.contains(&left), "{logged}");
+    assert!(session.join("dodstudio_chain_01_b1").is_dir());
+}
+
+/// #2273: the media folder's done marker was deleted with whatever was in
+/// it. One that isn't the game's is left as it is, and the batch stops
+/// before the launch: it would read as this batch done at once.
+#[test]
+fn a_done_marker_folder_that_isnt_the_games_stops_the_batch_before_the_launch() {
+    let folders = Folders::new("done_in_the_way");
+    let done = folders.media().join("DOD_BATCH_DONE");
+    std::fs::create_dir_all(done.join("my clips")).unwrap();
+    let job = folders.demo("clip.dem", 64);
+    let events = Run::new(&folders).events(vec![job]);
+    assert_eq!(
+        events.last(),
+        Some(&aborted(
+            &crate::messages::batch_links::signal_folder_in_the_way(done.display())
+        )),
+        "{events:?}"
+    );
+    assert!(done.join("my clips").is_dir());
+    assert_nothing_linked(&folders);
+}
+
 #[test]
 fn a_batch_cancelled_before_it_starts_copies_nothing() {
     let folders = Folders::new("cancelled");

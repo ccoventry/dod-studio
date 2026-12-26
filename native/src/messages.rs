@@ -2011,20 +2011,6 @@ pub fn post_roll_too_short(
     )
 }
 
-pub fn cleanup_session_junction_failed(
-    path: impl std::fmt::Display,
-    why: impl std::fmt::Display,
-) -> String {
-    format!("[cleanup] Failed to remove session_junction {path}: {why}")
-}
-
-pub fn cleanup_exit_trigger_failed(
-    path: impl std::fmt::Display,
-    why: impl std::fmt::Display,
-) -> String {
-    format!("[cleanup] Failed to remove exit_trigger {path}: {why}")
-}
-
 pub fn decal_flush_map_other_build(map: impl std::fmt::Display, wanted: u32, found: u32) -> String {
     format!(
         "⚠️ **Decal flush is ignoring `{map}`** — the map here is a different build than \
