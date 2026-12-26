@@ -172,6 +172,7 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
         logFrontendEvent(A.removeLog(nameOf(demos[0])));
         draw(getDemos());
       }
+      keepFocusInWindow(KIND.CAMERA);
       return;
     }
     // A demo being split or repaired stays, and a toast says so (#2137).
@@ -188,6 +189,7 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     if (!yes || !demos.length) {
       running.delete('Remove');
       draw(getDemos());
+      keepFocusInWindow(KIND.CAMERA);
       return;
     }
     logFrontendEvent(A.removeAllStartLog(demos.length, demos.filter(isDemoTracked).length));
@@ -198,6 +200,22 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     running.delete('Remove');
     logFrontendEvent(A.removeAllEndLog(removed, demos.length));
     draw(getDemos());
+    keepFocusInWindow(KIND.CAMERA);
+  }
+
+  /** A redraw replaces every button in the window, the one a confirm gives
+   *  the focus back to included (Remove all is redrawn disabled while its
+   *  confirm is open; a removed demo's row is gone), so the focus would be
+   *  left on nothing (#2418). It goes to the section's own do-all button, or
+   *  to Close once the section is gone or that button is disabled. Does
+   *  nothing while the focus is in the window or another dialog is open. */
+  function keepFocusInWindow(kind) {
+    if (!isOpen() || isDialogOpenBesides(modal)) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && modal.contains(active)) return;
+    const section = [...($('#queue-attention-rows')?.children || [])].find((s) => s.dataset?.kind === kind);
+    const doAll = section?.querySelector('.queue-attention-all');
+    (doAll && !doAll.disabled ? doAll : $('#queue-attention-close-btn'))?.focus();
   }
 
   function actionsOf(item) {

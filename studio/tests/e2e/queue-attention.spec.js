@@ -519,6 +519,27 @@ test('Remove all is disabled while its confirm is open, and comes back on No', a
   await expect(removeAll).toBeEnabled();
 });
 
+test('Esc on Remove all\'s confirm keeps the window open and the focus on Remove all (#2418)', async ({ page }) => {
+  await openWindow(page);
+  const removeAll = section(page, 'camera').getByRole('button', { name: 'Remove all' });
+  await removeAll.focus();
+  await removeAll.click();
+  await expect(page.locator('#themed-confirm-modal')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#themed-confirm-modal')).toBeHidden();
+  await expect(modal(page)).toBeVisible();
+  await expect(removeAll).toBeEnabled();
+  await expect(removeAll).toBeFocused();
+});
+
+test('removing the last No camera demo puts the focus on Close (#2418)', async ({ page }) => {
+  await openWindow(page);
+  await section(page, 'camera').getByRole('button', { name: 'Remove all' }).click();
+  await page.locator('#themed-confirm-ok-btn').click();
+  await expect(section(page, 'camera')).toHaveCount(0);
+  await expect(page.locator('#queue-attention-close-btn')).toBeFocused();
+});
+
 test('Remove all asks once, naming the count and how many have work, then removes them all', async ({ page }) => {
   await openWindow(page);
   await section(page, 'camera').getByRole('button', { name: 'Remove all' }).click();

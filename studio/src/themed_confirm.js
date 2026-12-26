@@ -179,6 +179,17 @@ export function isAnyDialogOpen(doc = globalThis.document, view = globalThis) {
   return isDialogOpenBesides(null, doc, view);
 }
 
+/** Whether a dialog drawn over `own`, a `.modal` element, is on screen: this
+ *  one, or a `.modal` with a higher z-index (styles.css), whose key Esc is. */
+export function isDialogAbove(own, doc = globalThis.document, view = globalThis) {
+  if (isThemedConfirmOpen()) return true;
+  if (!doc?.querySelectorAll || !view?.getComputedStyle) return false;
+  const drawnAt = (el) => Number(view.getComputedStyle(el).zIndex) || 0;
+  const ownAt = drawnAt(own);
+  return [...doc.querySelectorAll('.modal')].some((el) => el !== own
+    && view.getComputedStyle(el).display !== 'none' && drawnAt(el) > ownAt);
+}
+
 /** Whether a dialog other than `own`, a `.modal` element, is on screen. */
 export function isDialogOpenBesides(own, doc = globalThis.document, view = globalThis) {
   if (isThemedConfirmOpen()) return true;
