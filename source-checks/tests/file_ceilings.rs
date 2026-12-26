@@ -66,8 +66,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // and kill_list.rs). Raised to 2338 by #2388: the listener's
     // arm for the hook's freeze warning and `freeze_payload`, the event's
     // shape, with its test (the parsing is native's markers/game_freeze.rs,
-    // the warning freeze_warning.js).
-    ("studio/src-tauri/src/capture_manager.rs", 2338),
+    // the warning freeze_warning.js). Raised to 2341 by #621's tags: the `shots`
+    // and `through` fields a highlight carries to the page.
+    ("studio/src-tauri/src/capture_manager.rs", 2341),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
@@ -89,7 +90,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // plus 3%: `SortedFiles`, what a scan made of its files, beside #2059's
     // `lost_directory`; which file is a copy is told in scan_copies.rs, and
     // whether a queued one is unchanged in scan_known.rs. #621's tags add the
-    // `shots` field's fill and its empty start, beside `flag_tags`.
+    // `shots` and `through` fields' fill and their empty starts, beside
+    // `flag_tags`, and the game's maps, passed to each demo's facts
+    // (`ScanOptions`).
     ("studio/src-tauri/src/scan_manager.rs", 1201),
     ("studio/src-tauri/src/audit_manager.rs", 850),
     // Raised from 820 by #1293: four saved panel sizes, fields of the

@@ -41,20 +41,20 @@
       name: 'match_h1_avalanche.dem', path: 'C:\\demos\\match_h1_avalanche.dem', is_pov: true, local_player_index: 1, tickrate: 100, map_name: 'dod_avalanche',
       streaks: [
         streak(200, [[0, 'Thompson']]),
-        streak(410, [[0, 'Scoped K98'], [0, 'Scoped K98'], [6.2, 'Scoped K98']], { selected: true, curation: 'Keep', status: 'Captured', headshots: ['yes', 'no', 'yes'], shots: [lone({ zoomed: false }), lone({ zoomed: false }), lone({ zoomed: true })], notes: 'Double through the doorway, then the runner on the bridge.' }),
+        streak(410, [[0, 'Scoped K98'], [0, 'Scoped K98'], [6.2, 'Scoped K98']], { selected: true, curation: 'Keep', status: 'Captured', headshots: ['yes', 'no', 'yes'], shots: [lone({ zoomed: false }), lone({ zoomed: false }), lone({ zoomed: true })], through: ['wall', 'wall', null], notes: 'Double through the doorway, then the runner on the bridge.' }),
         streak(570, [[0, 'MP40'], [1.1, 'MP40'], [2.3, 'MP40'], [3.2, 'Luger']], { selected: true, curation: 'Keep', status: 'Pending', headshots: ['no', 'yes', 'no', 'no'], shots: [null, null, null, lone()] }),
         streak(665, [[0, 'K98'], [3.5, 'Stick'], [3.5, 'Stick'], [9, 'Spade'], [12.2, 'Luger'], [16, 'K98'], [16, 'K98']], {
           curation: 'Maybe', headshots: ['yes', 'no', 'no', 'no', 'yes', 'yes', 'no'],
           flag_tags: [[], ['cleared_flag'], ['cleared_flag'], [], ['while_capping'], [], []],
         }),
         streak(888, [[0, 'Garand'], [8, 'Garand']]),
-        streak(1051, [[0, 'K98'], [4, 'K98'], [7.9, 'Luger']], { curation: 'Skip' }),
+        streak(1051, [[0, 'K98'], [4, 'K98'], [7.9, 'Luger']], { curation: 'Skip', through: ['corner', null, null] }),
       ],
     };
     const hltv = {
       name: 'match_hltv.dem', path: 'C:\\demos\\match_hltv.dem', is_pov: false, local_player_index: null, tickrate: 100, map_name: 'dod_avalanche',
       streaks: ['stealth', 'xX_ProSniperKillerOfDoom_Xx', '[CLAN]=TheExtremelyLongPlayerName=[CLAN]'].map((target_player, i) =>
-        streak(100 + i * 60, [[0, 'BAR'], [1, 'BAR'], [2, 'Knife']], { target_player, headshots: ['unknown', 'unknown', 'yes'] })),
+        streak(100 + i * 60, [[0, 'BAR'], [1, 'BAR'], [2, 'Knife']], { target_player, headshots: ['unknown', 'unknown', 'yes'], through: i === 1 ? ['corner', 'wall', null] : [null, null, null] })),
     };
     const LONG_TAKE = 'wsod25_group_stage_round_3_session/chain_12_the_extraordinarily_long_take_name_b7';
     const crowded = {
