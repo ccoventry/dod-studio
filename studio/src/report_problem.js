@@ -30,7 +30,7 @@ const BUSY_CONTROLS = '#report-modal input, #report-modal textarea, .report-file
 
 function fileKindText(file) {
   const R = STRINGS.REPORT;
-  const what = { activity_log: R.KIND_ACTIVITY_LOG, hook_log: R.KIND_HOOK_LOG, crash_dump: R.KIND_CRASH_DUMP }[file.kind] || '';
+  const what = { activity_log: R.KIND_ACTIVITY_LOG, hook_log: R.KIND_HOOK_LOG, console_log: R.KIND_CONSOLE_LOG, crash_dump: R.KIND_CRASH_DUMP }[file.kind] || '';
   return neverFitsASentReport(file) ? `${what} ${R.KIND_TOO_LARGE_TO_SEND}` : what;
 }
 

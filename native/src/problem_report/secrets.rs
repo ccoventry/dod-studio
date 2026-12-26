@@ -24,14 +24,14 @@ const JOINED_PASSWORD_WORDS: [&str; 5] = ["pw", "pwd", "pass", "key", "token"];
 
 /// The names Studio's own lines use that read as a password's and hold none:
 /// a finished take's session and clip (`[render-take-finished]`).
-const NAMES_OF_NO_SECRET: [&str; 1] = ["take_key"];
+pub(super) const NAMES_OF_NO_SECRET: [&str; 1] = ["take_key"];
 
 /// How a value that may be missing starts when Studio writes it for a
 /// developer (`{:?}`: `Some("abc")`): the value is inside it.
 const DEBUG_VALUE_START: &[u8] = b"Some(";
 
 /// Whether `byte` can be part of a setting's name.
-fn is_name_byte(byte: u8) -> bool {
+pub(super) fn is_name_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
@@ -57,7 +57,7 @@ fn blanks_len(text: &[u8]) -> usize {
 /// another word by `_`. A bare `key`, `pass`, `token`, `pw` or a word
 /// holding `rcon` or `secret` is a log's prose or a map's name as often
 /// (#2156 review).
-fn names_a_password(name: &str) -> bool {
+pub(super) fn names_a_password(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name.contains("password")
         || name.contains("passwd")

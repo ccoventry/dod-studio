@@ -29,8 +29,8 @@ const ISSUE_LABELS = { problem: 'bug', suggestion: 'enhancement' };
  *  none (#934's table). */
 const PRETICKED_KINDS = {
   studio: ['activity_log'],
-  game: ['hook_log', 'activity_log'],
-  capture: ['activity_log', 'hook_log'],
+  game: ['hook_log', 'activity_log', 'console_log'],
+  capture: ['activity_log', 'hook_log', 'console_log'],
 };
 
 /** The ID of the crash a report is about, or null. `crash` is what the crash

@@ -30,6 +30,14 @@ pub fn cant_write(path: impl Display, err: impl Display) -> String {
     format!("Couldn't write the report to {path}: {err}")
 }
 
+/// Where the last game's part of the console log is couldn't be written down,
+/// so a report won't offer it.
+pub fn cant_note_console_log(path: impl Display, err: impl Display) -> String {
+    format!(
+        "⚠️ **A problem report won't offer the game's console log for this game.** Couldn't note where it starts and ends ({path}): {err}"
+    )
+}
+
 /// The heading of the file list in a report's text (`TEXT_FILES` in
 /// studio/src/strings/report.js, with its colon).
 const ATTACHED_FILES_HEADING: &str = "Attached files:";
