@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { capturedTakes, applyCaughtUpBatch, createBatchCatchUp, isBatchStillRunningInGame, isCatchUpPending } from './batch_catch_up.js';
+import { capturedTakes, applyCaughtUpBatch, createBatchCatchUp, isBatchStillRunningInGame, isCatchUpMarking, isCatchUpPending } from './batch_catch_up.js';
 import { streakUid } from './take_index.js';
 import { captureOf, capturesToSave } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
@@ -379,6 +379,25 @@ describe('createBatchCatchUp', () => {
     expect(isCatchUpPending()).toBe(true);
     await marked;
     expect(isCatchUpPending()).toBe(false);
+  });
+
+  it('holds the rows until Start Capture runs for the rest, not only until the offer (#1993)', async () => {
+    const marking = {};
+    const note = (at) => async () => { marking[at] = isCatchUpMarking(); return true; };
+    const d = demos();
+    const io = fakeIo({ catchUp: vi.fn(async () => ({ batches: [batch(d)], waiting_for_game: false })) });
+    let c;
+    const startCapture = async () => {
+      await note('started')();
+      // An empty second answer from the backend changes nothing.
+      await c.applyBatches([]);
+      await note('answeredAgain')();
+    };
+    c = createBatchCatchUp({ getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io,
+      resumeIo: { confirm: note('asked'), toast: vi.fn(), showHighlights: vi.fn() }, startCapture });
+    await c.start();
+    expect(marking).toEqual({ asked: true, started: false, answeredAgain: false });
+    expect(isCatchUpMarking()).toBe(false);
   });
 
   it('is not pending after a check that failed', async () => {

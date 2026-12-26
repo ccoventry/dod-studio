@@ -491,6 +491,56 @@ export async function cancelMovieCopy() {
     });
 }
 
+/** Which of `paths` are on Google Drive, `[{ path, bytes }]` (#1993), or null
+ *  when that couldn't be told. Reads no demo. */
+export async function demosOnGoogleDrive(paths) {
+  return invoke('demos_on_google_drive', { paths })
+    .catch((err) => {
+      console.error("IPC Execution Error (demos_on_google_drive):", err);
+      logFrontendEvent(STRINGS.LOCAL_COPIES.lookFailedLog(err));
+      return null;
+    });
+}
+
+/** Whether `folder` can take copies of `paths` (`taken`: the rows' files):
+ *  `{ exists, on_google_drive, free_bytes (null when unknown), needed_bytes,
+ *  headroom_bytes }`, or null when that couldn't be told. */
+export async function localCopyRoom(folder, paths, taken) {
+  return invoke('local_copy_room', { folder, paths, taken })
+    .catch((err) => {
+      console.error("IPC Execution Error (local_copy_room):", err);
+      return null;
+    });
+}
+
+/** Copies `demos` (`[{ path, file_key }]`) to `folder`, never onto a file in
+ *  `taken`. Resolves `{ copied: [{ from, to, made }], failed: [{ path, why }],
+ *  cancelled }`; `onProgress` gets each `local_copy_progress` event. */
+export async function startLocalCopies({ folder, demos, taken, onProgress }) {
+  const unlisten = await listen('local_copy_progress', (event) => onProgress(event.payload)).catch((err) => {
+    // The copies are made all the same, without their progress.
+    console.error('Failed to listen to local_copy_progress:', err);
+    return null;
+  });
+  try {
+    return await invoke('start_local_copies', { folder, demos, taken })
+      .catch((err) => {
+        console.error("IPC Execution Error (start_local_copies):", err);
+        throw err;
+      });
+  } finally {
+    unlisten?.();
+  }
+}
+
+export async function cancelLocalCopies() {
+  return invoke('cancel_local_copies')
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_local_copies):", err);
+      throw err;
+    });
+}
+
 /** The language file a dod copy lacks (#925): `{ folder, language, needed,
  *  rename_from }`, or null when it has it (or is dod). Best-effort: null on
  *  error, which only leaves the warning out. */
@@ -600,6 +650,17 @@ export async function checkHlaeFfmpeg(hlaePath, ffmpegPath, hlPath = '') {
     .catch((err) => {
       console.error("IPC Execution Error (check_hlae_ffmpeg):", err);
       throw err;
+    });
+}
+
+/** Whether renders would find an FFmpeg with this override path (null: none
+ *  picked). True when the look itself fails: the render then says why. */
+export async function renderFfmpegFound(ffmpegPath) {
+  return invoke('render_ffmpeg_found', { ffmpegPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (render_ffmpeg_found):", err);
+      logFrontendEvent(STRINGS.FINISH_NEEDS.lookFailedLog(err));
+      return true;
     });
 }
 
@@ -1818,10 +1879,11 @@ export async function hdStatus(gamePath) {
 
 /** Downloads the upscaler and style models, plus DoD Studio's own Python
  *  when the PC has none the build can use; progress arrives as
- *  `hd_setup_progress` events. Rejects with "cancelled" after `hdCancel`,
- *  which the caller treats as an outcome, not an error. */
-export async function hdSetupTools() {
-  return invoke("hd_setup_tools")
+ *  `hd_setup_progress` events. `job` (download_progress.js `downloadJobId`)
+ *  is what `hdCancel` stops it by (#1712). Rejects with "cancelled" after
+ *  `hdCancel`, which the caller treats as an outcome, not an error. */
+export async function hdSetupTools(job) {
+  return invoke("hd_setup_tools", { job })
     .catch((err) => {
       console.error("IPC Execution Error (hd_setup_tools):", err);
       if (err !== "cancelled") showToast(STRINGS.IPC.hdSetupFailed(err), 'error');
@@ -1830,10 +1892,11 @@ export async function hdSetupTools() {
 }
 
 /** Runs the HD build scripts for `request` ({ styles, types }); progress
- *  arrives as `hd_build_progress` events. Rejects with "cancelled" after
- *  `hdCancel`. */
-export async function hdBuild(gamePath, request) {
-  return invoke("hd_build", { gamePath, request })
+ *  arrives as `hd_build_progress` events. `job` (download_progress.js
+ *  `downloadJobId`) is what `hdCancel` stops it by. Rejects with "cancelled"
+ *  after `hdCancel`. */
+export async function hdBuild(gamePath, request, job) {
+  return invoke("hd_build", { gamePath, request, job })
     .catch((err) => {
       console.error("IPC Execution Error (hd_build):", err);
       if (err !== "cancelled") showToast(STRINGS.IPC.hdBuildFailed(err), 'error');
@@ -1893,9 +1956,10 @@ export async function blenderCancel() {
     });
 }
 
-/** Stops a running download or build. */
-export async function hdCancel() {
-  return invoke("hd_cancel")
+/** Stops the download or build `job`, even one whose start has not reached
+ *  the backend yet. */
+export async function hdCancel(job) {
+  return invoke("hd_cancel", { job })
     .catch((err) => {
       console.error("IPC Execution Error (hd_cancel):", err);
       throw err;
@@ -2322,18 +2386,80 @@ export async function reportVersions() {
  *  `{ zip_bytes, files, cut_logs }`. `onProgress` gets `{ done_bytes,
  *  total_bytes, file }` while it runs. Throws the backend's error text. */
 export async function saveProblemReport({ reportText, paths, dest }, onProgress) {
-  // Without the listener the save still runs and its end is still shown;
-  // only the bar's steps are lost, so a failed listen is not worth failing
-  // the save over.
-  const unlisten = await listen('report_progress', (event) => onProgress?.(event.payload || {})).catch(() => null);
+  return invokeWithProgress("save_problem_report", { reportText, paths, dest }, 'report_progress', onProgress);
+}
+
+/** Runs `invoke(cmd, args)` with `onProgress` getting each `event`'s payload
+ *  meanwhile, and throws the backend's error text. Without the listener the
+ *  command still runs and its end is still shown; only the bar's steps are
+ *  lost. */
+async function invokeWithProgress(cmd, args, event, onProgress) {
+  const unlisten = await listen(event, (e) => onProgress?.(e.payload || {})).catch(() => null);
   try {
-    return await invoke("save_problem_report", { reportText, paths, dest }).catch((err) => {
-      console.error("IPC Execution Error (save_problem_report):", err);
+    return await invoke(cmd, args).catch((err) => {
+      console.error(`IPC Execution Error (${cmd}):`, err);
       throw err;
     });
   } finally {
     unlisten?.();
   }
+}
+
+/** Gets a report ready to send, without sending it (#2147): `{ id,
+ *  total_bytes, zip_path, files: [name], left_out: { name, size_bytes } |
+ *  null }`. `request` is report_send_logic.js' sendRequest(). `onProgress`
+ *  gets `{ done_bytes, total_bytes, file }`. Throws the backend's error. */
+export async function prepareReport(request, onProgress) {
+  return invokeWithProgress("prepare_report", { request }, 'report_progress', onProgress);
+}
+
+/** Removes the ready report `id`. Throws the backend's error. */
+export async function discardReadyReport(id) {
+  return invoke("discard_ready_report", { id }).catch((err) => {
+    console.error("IPC Execution Error (discard_ready_report):", err);
+    throw err;
+  });
+}
+
+/** Sends the ready report `id`: `{ status: 'sent' | 'not_yet' | 'refused' |
+ *  'no_longer_waiting', reason, wait_secs, detail }`. One that is 'not_yet' is
+ *  kept and listed by waitingReports(). `onProgress` gets `{ id, sent_bytes,
+ *  total_bytes }`, also for another report being sent. Throws when nothing
+ *  could be sent. */
+export async function sendReadyReport(id, onProgress) {
+  return invokeWithProgress("send_ready_report", { id }, 'report_send_progress', onProgress);
+}
+
+/** Sends the waiting report `id` now; as sendReadyReport(). */
+export async function sendWaitingReport(id, onProgress) {
+  return invokeWithProgress("send_waiting_report", { id }, 'report_send_progress', onProgress);
+}
+
+/** The reports that were sent but haven't arrived: `[{ id, title,
+ *  written_unix_secs }]`, oldest first. An empty list on error. */
+export async function waitingReports() {
+  return invoke("waiting_reports").catch((err) => {
+    console.error("IPC Execution Error (waiting_reports):", err);
+    return [];
+  });
+}
+
+/** Removes the waiting report `id`. Throws the backend's error. */
+export async function deleteWaitingReport(id) {
+  return invoke("delete_waiting_report", { id }).catch((err) => {
+    console.error("IPC Execution Error (delete_waiting_report):", err);
+    throw err;
+  });
+}
+
+/** Studio's start: sends the waiting reports and resolves `{ sent, refused,
+ *  dropped }`: the ones that arrived, and the ones removed because they were
+ *  refused or waited too long. Throws the backend's error. */
+export async function sendWaitingReports() {
+  return invoke("send_waiting_reports").catch((err) => {
+    console.error("IPC Execution Error (send_waiting_reports):", err);
+    throw err;
+  });
 }
 
 /** The crashes Studio asks the user to report: looks for new ones and

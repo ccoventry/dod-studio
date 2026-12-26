@@ -11,6 +11,7 @@
 
 import { STRINGS } from './strings.js';
 import { batchObsClip } from './batch_results.js';
+import { onBatchStart } from './batch_start.js';
 
 let started = false;
 
@@ -35,7 +36,6 @@ export function startObsDropRate({ el, listen, toast = () => {} }) {
   // The capture pane's setup can run again; one set of listeners is enough.
   if (started) return;
   started = true;
-  let batchRunning = false;
   let warned = false;
 
   const hide = () => {
@@ -58,15 +58,14 @@ export function startObsDropRate({ el, listen, toast = () => {} }) {
     el.classList.toggle('lagging', line.lagging);
   };
 
-  listen('capture_status', (event) => {
-    const running = !!event.payload?.running;
-    if (running && !batchRunning) {
+  onBatchStart(
+    listen,
+    () => {
       warned = false;
       hide();
-    }
-    if (!running) hide();
-    batchRunning = running;
-  }).catch((err) => console.error('Failed to register the OBS drop rate status listener:', err));
+    },
+    hide,
+  ).catch((err) => console.error('Failed to register the OBS drop rate status listener:', err));
 
   listen('capture_obs_drop_rate', (event) => {
     const p = event.payload || {};
