@@ -49,7 +49,7 @@ export const REPORT_STRINGS = {
     PRIVACY_LOGS_LABEL: 'In the logs:',
     PRIVACY_LOGS: 'what Studio and the game did, with demo, map and player names. Studio doesn\'t write your passwords there, and the game\'s own console log isn\'t sent. If a console command in a log sets one, like rcon_password, its value is hidden where Studio recognizes it.',
     PRIVACY_REMOVED_LABEL: 'Taken out of the logs:',
-    PRIVACY_REMOVED: 'your Windows user name and PC name, and in a sent report folder paths (D:\\Videos\\Match 1\\a.mp4 becomes a.mp4). Now and then a name can slip through.',
+    PRIVACY_REMOVED: 'your Windows user name and PC name and, in a sent report, folder paths (D:\\Videos\\Match 1\\a.mp4 becomes a.mp4). Now and then a name can slip through.',
     PRIVACY_DUMPS_LABEL: 'Crash dumps:',
     PRIVACY_DUMPS: "a copy of the program's memory, so one can hold anything that was in it. Tick one only when asked.",
     PRIVACY_EXACT_SUMMARY: 'Exactly what is and is not taken out',
