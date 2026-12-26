@@ -55,7 +55,8 @@ mod job_view;
 mod start;
 pub use autosave::RenderAutosaveSummary;
 use autosave::{
-    RecoverySettings, autosave_path, mark_finished_in_autosave_to, recovered_config, recovered_jobs,
+    RecoverySettings, autosave_path, is_stub_clip, mark_finished_in_autosave_to, recovered_config,
+    recovered_jobs,
 };
 use clear::ClearOutcome;
 pub use job_view::RenderJobView;
@@ -283,8 +284,9 @@ pub struct RenderManager {
     /// Persisted so Start can run the existing job list again (after a
     /// Reset) without a fresh scan+payload.
     last_config: Arc<Mutex<Option<RenderConfig>>>,
-    /// Why a recovered batch has no `last_config` (#770): what Start says
-    /// instead of "nothing queued" until a scan replaces the batch.
+    /// Why a recovered batch has no `last_config` (#770), or that a row saved
+    /// without its take was reset (#1730): what Start says, in the second case
+    /// only while such a row is Queued, until a scan replaces the batch.
     recovery_gap: Arc<Mutex<Option<String>>>,
     /// JIT export-drive reservation ledger — bytes each concurrently-running
     /// `run_render_job` has provisionally claimed per drive, so one job's
@@ -605,7 +607,8 @@ impl RenderManager {
     }
 
     /// What Start runs with, and how many rows it starts. A recovered batch
-    /// that couldn't rebuild its config says what a scan has to fill in.
+    /// that couldn't rebuild its config says what a scan has to fill in, and
+    /// so does one with a row reset that was saved without its take (#1730).
     /// `jobs` is the list, which the caller holds locked.
     fn start_config(&self, jobs: &[RenderJobRuntime]) -> Result<(RenderConfig, usize), String> {
         let starting = jobs.iter().filter(|j| j.status == "Queued").count();
@@ -613,8 +616,13 @@ impl RenderManager {
             return Err(crate::messages::NOTHING_QUEUED_TO_RENDER.to_string());
         }
         let queued = lock_or_recover(&self.last_config).clone();
+        let gap = lock_or_recover(&self.recovery_gap).clone();
+        let stub_waits = || {
+            jobs.iter()
+                .any(|j| j.status == "Queued" && is_stub_clip(&j.clip))
+        };
         match queued {
-            Some(mut config) => {
+            Some(mut config) if gap.is_none() || !stub_waits() => {
                 // The folders Settings has now, not the ones the last scan
                 // brought (#1430).
                 let live = self.export_dirs.dirs();
@@ -623,9 +631,7 @@ impl RenderManager {
                 }
                 Ok((config, starting))
             }
-            None => Err(lock_or_recover(&self.recovery_gap)
-                .clone()
-                .unwrap_or_else(|| crate::messages::NOTHING_QUEUED_TO_RENDER.to_string())),
+            _ => Err(gap.unwrap_or_else(|| crate::messages::NOTHING_QUEUED_TO_RENDER.to_string())),
         }
     }
 
@@ -1684,7 +1690,8 @@ pub async fn cancel_render_job(
     job_id: String,
 ) -> Result<(), String> {
     log_markdown(&crate::messages::render::cancel_job_requested(&job_id));
-    // A Rendering row being stopped leaves the recovery file too (#1916).
+    // A Rendering row being stopped reads Cancelled in the recovery file
+    // already (#1916, #1730).
     let (_, queued) = state.cancel_rows_to(&autosave_path(), |j| j.id == job_id);
     // A Queued job's status just changed here, directly — not from inside
     // the scheduler loop, which is what every other snapshot emission relies
@@ -1809,7 +1816,8 @@ pub async fn cancel_render_jobs(
     ));
     // A Queued job changed status outside the scheduler loop, which may not
     // be running at all; the loop handles a Rendering one's own update. A
-    // Rendering row being stopped left the recovery file above (#1916).
+    // Rendering row being stopped reads Cancelled in the recovery file
+    // already (#1916, #1730).
     if cancelled > 0 {
         emit_jobs_snapshot(&app, &state.jobs);
     }
@@ -1968,7 +1976,8 @@ pub fn discard_render_autosave() -> Result<(), String> {
 }
 
 /// Repopulates the job table from `.render_autosave.json` — Completed jobs
-/// show as "Finished"/100%, Pending ones as "Queued"/0%, both via stub
+/// show as "Finished"/100%, Pending ones as "Queued"/0%, or as "Cancelled" or
+/// "Error" when they had ended so (#1730), all via stub
 /// `ClipData` (the snapshot stores take_folder/name/status and the job's
 /// codec/fps, not the full scanner output). Matches dev's own recovery flow exactly
 /// (`main.rs`'s render-recovery modal rebuilds the same kind of stub with
