@@ -111,8 +111,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("goldsrc-hooks/src/review_keys.rs", 928),
     // Raised to 1100 by #2265: the notes on the held pause and the lead-in
     // wait say the events pipe can also be missing because another program
-    // took its name.
-    ("goldsrc-hooks/src/batch.rs", 1100),
+    // took its name. Raised to 1106 by #2014: the notes on a hold say it
+    // also waits for an unplugged capture drive.
+    ("goldsrc-hooks/src/batch.rs", 1106),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
