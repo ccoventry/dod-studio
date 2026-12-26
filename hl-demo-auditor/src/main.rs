@@ -1,5 +1,8 @@
 //! Directory scanning and duplicate auditing tool for GoldSrc/Source/Source2 demo files.
 
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
+
 use clap::Parser;
 use hl_demo_auditor::{collect_demos, find_duplicates, integrity_line, scan_dir};
 use std::fs;

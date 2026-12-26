@@ -19,6 +19,7 @@ import { SHARED_STRINGS } from './strings/shared.js';
 import { WORKSPACE_STRINGS } from './strings/workspace.js';
 import { LOCAL_COPIES_STRINGS } from './strings/local_copies.js';
 import { MISSING_DEMOS_STRINGS } from './strings/missing_demos.js';
+import { HIGHLIGHT_TAGS_STRINGS } from './strings/highlight_tags.js';
 import { HIGHLIGHTS_STRINGS } from './strings/highlights.js';
 import { COVERED_DEMOS_STRINGS } from './strings/covered_demos.js';
 import { CAPTURE_CONFIG_STRINGS } from './strings/capture_config.js';
@@ -46,6 +47,7 @@ export const STRINGS = {
   ...WORKSPACE_STRINGS,
   ...LOCAL_COPIES_STRINGS,
   ...MISSING_DEMOS_STRINGS,
+  ...HIGHLIGHT_TAGS_STRINGS,
   ...HIGHLIGHTS_STRINGS,
   ...COVERED_DEMOS_STRINGS,
   ...CAPTURE_CONFIG_STRINGS,

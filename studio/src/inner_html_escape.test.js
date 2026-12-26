@@ -75,17 +75,9 @@ const ALLOWED = {
       'style', 'title', 'rows', 'advice', 'html',
     ],
   },
-  'detail_pane.js': {
-    reason: 'row numbers, kill indexes and counts, times from clockFloor()/durationText(), status names and colours from a fixed list, and the headshot count',
-    exprs: [
-      'streakIdx', 'maxKillIdx', 'streak.start_index', 'streak.end_index', 'streak.kill_count', 'timeStr', 's',
-      'mergedBadge',
-    ],
-    safeCalls: ['durationText', 'colorOfStatus', 'headshotsCell'],
-  },
-  'flag_tags.js': {
-    reason: "a flag tag's key, one of analysis's fixed tag names (FLAG_TAG_LABELS)",
-    exprs: ['tag'],
+  'highlight_card.js': {
+    reason: "row numbers, kill indexes and counts, fixed class names, and the part chip and same-highlight note detail_pane.js hands it, built escaped by queue_group_row.js and same_highlight_notes.js",
+    exprs: ['streakIdx', 'rowNum', 'cls', 'last', 'kills', 'partChip', 'sameNote'],
   },
   'map_warnings.js': {
     reason: 'two counts',

@@ -10,6 +10,9 @@
 //! `thread::spawn(` and `thread::scope(`, so a bare `spawn(` after
 //! `use std::thread::spawn` would slip by.
 
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
+
 mod source_tree;
 
 use source_tree::{TEST_PLACES, non_test_code, read, relative, rust_files};
