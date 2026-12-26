@@ -1137,6 +1137,30 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_named_in_other_case_still_counts() {
+        let dir = Scratch::new("overview_backup_case");
+        let install = dir.path();
+        let overviews = install.join("dod").join("overviews");
+        let backups = overviews.join(BACKUP_DIR);
+        std::fs::create_dir_all(&backups).unwrap();
+        // A backup copied in by hand, cased as Windows lets it be.
+        std::fs::write(backups.join("DOD_X (3).TXT"), "an older backup").unwrap();
+        std::fs::write(overviews.join("dod_x.txt"), "their own").unwrap();
+        std::fs::write(overviews.join("dod_x.tga"), "their image").unwrap();
+
+        let saved = save_tga(install, "dod_x", b"ours");
+        assert_eq!(saved.backed_up.len(), 2);
+        assert_eq!(
+            std::fs::read(backups.join("dod_x (4).txt")).unwrap(),
+            b"their own"
+        );
+        assert_eq!(
+            std::fs::read(backups.join("dod_x (4).tga")).unwrap(),
+            b"their image"
+        );
+    }
+
+    #[test]
     fn a_damaged_record_only_means_more_backups() {
         let dir = Scratch::new("overview_damaged_record");
         let install = dir.path();
