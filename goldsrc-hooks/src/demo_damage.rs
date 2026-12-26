@@ -27,6 +27,49 @@
 //! fine, so it gets its own line and its own event, `DEMO_ENTITY_LIMIT`, with
 //! no offer to repair it.
 //!
+//! ## A POV demo that stops under `dem_forcehltv 1`
+//!
+//! Under `dem_forcehltv 1` the demo player's server (`Core.dll`) builds what
+//! the client gets from the world it loaded, as HLTV: demo-only frames and
+//! the recorded view are dropped, the client data goes out empty and a
+//! `svc_director` joins the sign-on (`docs/goldsrc_forcehltv_pov.md`). A POV
+//! demo played that way can stop with `CL_ParseServerMessage: Illegible
+//! server message - svc_bad` partway. Forced HLTV is not what stops it. The
+//! demo in #2297 stopped that way at 5:35.53 because the recorder's
+//! connection stalled there: a run of updates names a packet more than 64
+//! back, which the server no longer had, and built on that packet they come
+//! up entities short of the count they declare; at `dem_forcehltv 0` the
+//! same stop ends in `Server disconnected`. The connection stall fix
+//! (`demo_old_updates`, on by default) now plays such a demo through under
+//! both values, and Repair writes a copy that plays through without the
+//! hook (`analysis/src/repair/old_names.rs`).
+//!
+//! What still ends a forced POV demo in the message parser is such a stall
+//! with that fix off or not installed (`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`,
+//! or a `Core.dll` it doesn't know), or a file whose frames all read but
+//! whose content is bad (a cut or a splice that jumps
+//! `incoming_sequence` or mis-encodes entity indices:
+//! `docs/goldsrc_demo_salvage.md`). Damage in the frames stops a `viewdemo`
+//! load first: the loader stops at the damage and the demo then ends there
+//! like a healthy one, never through `Host_Error` (below, #1394). So a
+//! message-parser end while the demo playing was loaded with
+//! `dem_forcehltv 1` (`forcehltv_now::loaded_forced`) and is a POV recording
+//! gets its own line and its own event, `DEMO_FORCED_HLTV`, and no Repair
+//! toast: in a file whose content is bad Repair finds nothing to cut
+//! (`analysis::repair::repair_demo` returns `NotDamaged`), and a stall is
+//! one Studio's scan finds and offers to repair before Launch Preview and
+//! Start Capture Batch (`docs/features.md`). The line, tagged `[DoD Studio]`,
+//! says where the demo stopped early and that the game couldn't read the
+//! recording past that point, which both causes mean: it doesn't name forced
+//! HLTV, since that isn't the cause, and calls the file neither damaged nor
+//! sound, since the hook doesn't check it. Who made the demo is
+//! `lookahead::recording`, which the first frame after a forced load asks
+//! for, so the look-ahead's read has landed about a second later; the stop
+//! reads it on the frame after the end. A spectator's or a proxy's
+//! recording, once the hook has read it, plays as HLTV either way, so its
+//! parser end is reported as damage, as before. A stop in that first second,
+//! or after a read that failed, counts as a POV recording's.
+//!
 //! ## `viewdemo`
 //!
 //! `DemoPlayer`'s loader (`Core.dll`) reads the whole file at load, prints
@@ -48,6 +91,16 @@
 //!   but `demo_reload` forgets the remembered name when it runs, so its
 //!   notice says the demo is unknown and its event carries no path, rather
 //!   than naming the demo played before it.
+//! - A file whose frames all read but whose content is bad (above): its
+//!   parser end under `viewdemo` is reported as damage at `dem_forcehltv 0`,
+//!   though Repair finds nothing to cut in it, and gets the line that says
+//!   where it stopped early at `dem_forcehltv 1`.
+//! - A connection stall stop with the stall fix off
+//!   (`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`) that ends some other way:
+//!   `Server disconnected` under `viewdemo` at `dem_forcehltv 0`, or
+//!   `UserMsg: Not Present on Client` (seen in #2297 on a seek across that
+//!   moment, before the fix): neither is one of [`REASONS`], so the demo just
+//!   drops to the menu with no line.
 //!
 //! ## The hook
 //!
@@ -62,8 +115,8 @@
 //! reads: is a demo playing, which one, where its clock is. It stores that
 //! for [`poll`], which on the next frame prints the console line (after the
 //! engine's own), logs it and sends one `DEMO_DAMAGED` (or
-//! `DEMO_ENTITY_LIMIT`) event to Studio over the events pipe. Nothing runs
-//! per frame but one atomic load.
+//! `DEMO_ENTITY_LIMIT`, `DEMO_FORCED_HLTV`) event to Studio over the events
+//! pipe. Nothing runs per frame but one atomic load.
 //!
 //! `GOLDSRC_HOOKS_DEMO_DAMAGE=0` turns it off for a session.
 //!
@@ -80,6 +133,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::detour;
+use crate::lookahead::Recording;
 use crate::scan;
 
 /// The window line, the Studio request and the centre print.
@@ -197,6 +251,22 @@ enum Cause {
     DamagedAtLoad,
     /// One of [`LIMITS`].
     EntityLimit,
+    /// One of [`REASONS`] from the message parser while the demo playing was
+    /// loaded with `dem_forcehltv 1`, in a POV recording: its line says where
+    /// the demo stopped early and that the game couldn't read on, with no
+    /// Repair (see the module doc).
+    ForcedHltv,
+}
+
+impl Cause {
+    /// Whether the file itself is damaged, so the window, the screen and
+    /// Studio are told and Repair is offered.
+    fn is_damage(self) -> bool {
+        match self {
+            Cause::Damaged | Cause::DamagedAtLoad => true,
+            Cause::EntityLimit | Cause::ForcedHltv => false,
+        }
+    }
 }
 
 /// The console line's text, until #1373 settles the wording. `{at}` is the
@@ -215,6 +285,17 @@ const ENTITY_NOTICE: &str = "This demo stopped playing at {at}: it shows more \
 /// Added to [`ENTITY_NOTICE`] on the pre-Anniversary build, whose limit is
 /// the lower one (#207).
 const ENTITY_HINT_PRE: &str = " It plays on the 25th Anniversary engine, which holds more.";
+
+/// The console line for [`Cause::ForcedHltv`]. `{at}` is the demo time.
+/// Where it stopped and that the game couldn't read on from there (both
+/// reasons are the message parser's): it doesn't name forced HLTV, which is
+/// not the cause. What still gets this line is a connection stall with the
+/// stall fix off or not installed (`GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0`, or a
+/// `Core.dll` it doesn't know) or a file whose content is bad, and the hook
+/// can't tell which, so the line names neither (see the module doc). The tag
+/// says who is speaking (#2297).
+const FORCED_HLTV_NOTICE: &str = "[DoD Studio] This demo stopped early at {at}: \
+                                  the game couldn't read the recording past that point.";
 
 /// `{at}` when the demo's clock could not be read.
 const UNKNOWN_TIME: &str = "an unknown time";
@@ -235,14 +316,19 @@ static PRE_ANNIVERSARY: AtomicBool = AtomicBool::new(false);
 /// See [`detour::Detour`] on why these are never undone.
 static DETOURS: Mutex<Vec<detour::Detour>> = Mutex::new(Vec::new());
 
-/// Damaged demos noticed this session, for the status line.
+/// Demo stops reported this session, for the status line: damage, the
+/// entity limit and forced HLTV alike.
 static NOTICED: AtomicU32 = AtomicU32::new(0);
 /// Set by [`on_host_end`] when [`PENDING`] holds a notice for [`poll`].
 static WAITING: AtomicBool = AtomicBool::new(false);
 static PENDING: Mutex<Option<Damage>> = Mutex::new(None);
+/// Set by a named `viewdemo` ([`viewdemo_started`]) and taken by the next
+/// [`poll`]: a forced load asks the look-ahead who made the demo then, so
+/// its read has landed (about a second later) before a stop (#2297).
+static ASK_RECORDING: AtomicBool = AtomicBool::new(false);
 
-/// What [`on_host_end`] saw when a demo stopped on a damaged frame (or at the
-/// entity limit).
+/// What [`on_host_end`] (or the `viewdemo` catch) saw when a demo stopped on
+/// a damaged frame, at the entity limit or under forced HLTV.
 #[derive(Debug, Clone, PartialEq)]
 struct Damage {
     cause: Cause,
@@ -394,6 +480,39 @@ fn classify(which: Which, fmt: &str) -> Option<(Cause, &'static str)> {
         .or_else(|| find(&LIMITS).map(|key| (Cause::EntityLimit, key)))
 }
 
+/// A [`classify`]d end read again for how the demo playing was loaded
+/// (inside `Host_Error`; [`as_recorded`] reads who made it later):
+/// `loaded_forced` is `forcehltv_now::loaded_forced()`. A message-parser
+/// damage reason under `dem_forcehltv 1` is [`Cause::ForcedHltv`], with the
+/// same key; anything else stays as it was. The frame reader's reasons are
+/// `playdemo`'s, which `dem_forcehltv` never touches.
+fn under_forced_hltv(
+    which: Which,
+    classified: (Cause, &'static str),
+    loaded_forced: Option<bool>,
+) -> (Cause, &'static str) {
+    match classified {
+        (Cause::Damaged, key) if which == Which::Error && loaded_forced == Some(true) => {
+            (Cause::ForcedHltv, key)
+        }
+        other => other,
+    }
+}
+
+/// A [`Cause::ForcedHltv`] read again for who made the demo, as
+/// `lookahead::recording()` says on the frame after the end (not inside
+/// `Host_Error`): a spectator's or a proxy's recording plays as HLTV either
+/// way, so `dem_forcehltv` changed nothing and its parser end is
+/// [`Cause::Damaged`], as before. A POV recording, or one not read yet (a
+/// stop in the second after the load, whose read [`poll`] started, or a
+/// read that failed), stays [`Cause::ForcedHltv`]; any other cause is kept.
+fn as_recorded(cause: Cause, recording: Option<Recording>) -> Cause {
+    match (cause, recording) {
+        (Cause::ForcedHltv, Some(Recording::Spectator)) => Cause::Damaged,
+        (cause, _) => cause,
+    }
+}
+
 /// `fmt` with its first `%s` replaced by `arg`, without the trailing
 /// newline: what the engine prints. Only the reasons' formats are expanded,
 /// and they take at most one string.
@@ -448,7 +567,8 @@ unsafe extern "C" fn on_host_end(which: u32, fmt: *const c_char, args: *const us
         return;
     };
     let playing = crate::engine::playing_demo();
-    let classified = classify(which, &fmt);
+    let classified = classify(which, &fmt)
+        .map(|c| under_forced_hltv(which, c, crate::forcehltv_now::loaded_forced()));
     if !playing && classified.is_none() {
         return;
     }
@@ -490,8 +610,14 @@ unsafe extern "C" fn on_host_end(which: u32, fmt: *const c_char, args: *const us
 }
 
 /// Reports a damaged demo's end, once, on the frame after it. Runs every
-/// frame from `commands::poll`; one atomic load when nothing happened.
+/// frame from `commands::poll`; two atomic loads when nothing happened. On
+/// the first frame after a forced `viewdemo` it also starts the look-ahead's
+/// read of who made the demo ([`asks_recording`]), on the frame rather than
+/// in the wrapper so the look-ahead already names this play.
 pub fn poll() {
+    if asks_recording(&ASK_RECORDING, crate::forcehltv_now::loaded_forced()) {
+        let _ = crate::lookahead::recording();
+    }
     if let Some(damage) = viewdemo::poll() {
         report(damage);
     }
@@ -512,11 +638,38 @@ pub fn viewdemo_started(name: &str) {
     }
     let path = std::path::PathBuf::from(demo_file_path(name));
     viewdemo::started(name.to_string(), path);
+    ASK_RECORDING.store(true, Ordering::Release);
 }
 
-/// Says a demo is damaged (or hit the entity limit) everywhere it is said:
-/// the console, the hook log, the events pipe and [`tell`]'s.
-fn report(damage: Damage) {
+/// Whether [`poll`] asks the look-ahead who made the demo now: once after a
+/// `viewdemo` (`asked` is set by [`viewdemo_started`] and taken here,
+/// whatever the answer), and only when that load was forced
+/// (`loaded_forced` is `forcehltv_now::loaded_forced()`). Nothing else may
+/// read the file during play (`ds_spec_match_pov 0`, the default), and a
+/// first ask at the stop would start the read too late for [`as_recorded`].
+/// The cost is the read Match POV already makes, for forced loads only.
+fn asks_recording(asked: &AtomicBool, loaded_forced: Option<bool>) -> bool {
+    asked.load(Ordering::Acquire)
+        && asked.swap(false, Ordering::AcqRel)
+        && loaded_forced == Some(true)
+}
+
+/// Says a demo is damaged (or hit the entity limit, or stopped under forced
+/// HLTV) everywhere it is said: the console, the hook log, the events pipe,
+/// and [`tell`]'s for damage only. A forced-HLTV stop is first read again
+/// for who made the demo ([`as_recorded`]), here on the frame after it.
+fn report(mut damage: Damage) {
+    let mut forced = "";
+    if damage.cause == Cause::ForcedHltv {
+        damage.cause = as_recorded(damage.cause, crate::lookahead::recording());
+        forced = if damage.cause == Cause::ForcedHltv {
+            " under dem_forcehltv 1, in a POV recording: a stopped-early line, \
+             no Repair toast (#2297)"
+        } else {
+            " under dem_forcehltv 1, but a spectator's recording: reported as damage, \
+             as before (#2297)"
+        };
+    }
     NOTICED.fetch_add(1, Ordering::Relaxed);
     let at_text = damage
         .at
@@ -527,15 +680,16 @@ fn report(damage: Damage) {
     crate::commands::console_print(&format!("{}\n", notice(damage.cause, pre, &at_text)));
     unsafe {
         crate::debug::report(&format!(
-            "demo_damage: {} stopped at {at_text} ({}): \"{}\" ({}) (#1373)",
+            "demo_damage: {} stopped at {at_text} ({}): \"{}\" ({}){} (#1373)",
             path.as_deref().unwrap_or("a demo"),
             damage.clock,
             damage.message,
             damage.reason,
+            forced,
         ))
     };
     crate::events::send(&event_label(&damage, path.as_deref()));
-    if damage.cause == Cause::EntityLimit {
+    if !damage.cause.is_damage() {
         return;
     }
     if let Some(demo) = &damage.demo {
@@ -555,18 +709,21 @@ fn notice(cause: Cause, pre: bool, at_text: &str) -> String {
             let hint = if pre { ENTITY_HINT_PRE } else { "" };
             format!("{}{hint}", ENTITY_NOTICE.replace("{at}", at_text))
         }
+        Cause::ForcedHltv => FORCED_HLTV_NOTICE.replace("{at}", at_text),
     }
 }
 
 /// `DEMO_DAMAGED<tab>seconds<tab>reason<tab>path` (`DEMO_ENTITY_LIMIT` for
-/// the entity limit), for Studio. Tabs, as `BATCH_PROBLEM` uses, since the
-/// path can hold spaces. The path is last and left out, with its tab, when
-/// the demo's name is not known: the pipe trims a line's end, so a trailing
-/// empty field would not arrive anyway. Seconds are empty when unknown.
+/// the entity limit, `DEMO_FORCED_HLTV` under forced HLTV), for Studio.
+/// Tabs, as `BATCH_PROBLEM` uses, since the path can hold spaces. The path
+/// is last and left out, with its tab, when the demo's name is not known:
+/// the pipe trims a line's end, so a trailing empty field would not arrive
+/// anyway. Seconds are empty when unknown.
 fn event_label(damage: &Damage, path: Option<&str>) -> String {
     let name = match damage.cause {
         Cause::Damaged | Cause::DamagedAtLoad => "DEMO_DAMAGED",
         Cause::EntityLimit => "DEMO_ENTITY_LIMIT",
+        Cause::ForcedHltv => "DEMO_FORCED_HLTV",
     };
     let at = damage.at.map(|t| format!("{t:.2}")).unwrap_or_default();
     let mut label = format!("{name}\t{at}\t{}", damage.reason);
@@ -726,6 +883,108 @@ mod tests {
     }
 
     #[test]
+    fn a_parser_end_under_forced_hltv_is_its_own_cause_not_damage() {
+        let illegible = "CL_ParseServerMessage: Illegible server message - %s\n";
+        let forced =
+            |which, fmt, loaded| classify(which, fmt).map(|c| under_forced_hltv(which, c, loaded));
+        assert_eq!(
+            forced(Which::Error, illegible, Some(true)),
+            Some((Cause::ForcedHltv, "illegible_message"))
+        );
+        assert_eq!(
+            forced(
+                Which::Error,
+                "CL_ParseServerMessage: Bad server message",
+                Some(true)
+            ),
+            Some((Cause::ForcedHltv, "bad_server_message"))
+        );
+        // Loaded as recorded, or not known (a playdemo, a launch-line
+        // viewdemo): damage, as before.
+        for loaded in [Some(false), None] {
+            assert_eq!(
+                forced(Which::Error, illegible, loaded),
+                Some((Cause::Damaged, "illegible_message")),
+                "{loaded:?}"
+            );
+        }
+        // The frame reader's ends and the entity limit keep their cause.
+        assert_eq!(
+            forced(Which::EndGame, "Bad demo length.\n", Some(true)),
+            Some((Cause::Damaged, "bad_length"))
+        );
+        assert_eq!(
+            forced(
+                Which::EndGame,
+                "CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES",
+                Some(true)
+            ),
+            Some((Cause::EntityLimit, "entity_limit"))
+        );
+        assert_eq!(forced(Which::EndGame, "End of demo.\n", Some(true)), None);
+        // Read again for who made it, on the next frame: a spectator's or a
+        // proxy's recording plays as HLTV either way, so its end is damage,
+        // as before; a POV recording, or one not read yet, stays forced.
+        assert_eq!(
+            as_recorded(Cause::ForcedHltv, Some(Recording::Spectator)),
+            Cause::Damaged
+        );
+        for recording in [Some(Recording::Pov { recorder: 3 }), None] {
+            assert_eq!(
+                as_recorded(Cause::ForcedHltv, recording),
+                Cause::ForcedHltv,
+                "{recording:?}"
+            );
+        }
+        for cause in [Cause::Damaged, Cause::DamagedAtLoad, Cause::EntityLimit] {
+            assert_eq!(as_recorded(cause, Some(Recording::Spectator)), cause);
+        }
+    }
+
+    #[test]
+    fn a_forced_viewdemo_asks_who_made_the_demo_once_and_nothing_else_asks() {
+        // A forced load: asked on the first frame, and not again.
+        let asked = AtomicBool::new(true);
+        assert!(asks_recording(&asked, Some(true)));
+        assert!(!asks_recording(&asked, Some(true)));
+        // A load as recorded, or not known (a playdemo reset it): not asked,
+        // and the ask is spent, so a later forced frame doesn't ask either.
+        for loaded in [Some(false), None] {
+            let asked = AtomicBool::new(true);
+            assert!(!asks_recording(&asked, loaded), "{loaded:?}");
+            assert!(!asks_recording(&asked, Some(true)), "{loaded:?}");
+        }
+        // No viewdemo (a playdemo, or every frame after the first): not asked.
+        assert!(!asks_recording(&AtomicBool::new(false), Some(true)));
+    }
+
+    #[test]
+    fn only_damage_is_told_to_the_window_the_screen_and_studio() {
+        assert!(Cause::Damaged.is_damage());
+        assert!(Cause::DamagedAtLoad.is_damage());
+        assert!(!Cause::EntityLimit.is_damage());
+        assert!(!Cause::ForcedHltv.is_damage());
+    }
+
+    #[test]
+    fn the_forced_hltv_notice_says_where_the_demo_stopped_early() {
+        for pre in [true, false] {
+            let line = notice(Cause::ForcedHltv, pre, "5:35.53");
+            assert_eq!(
+                line,
+                "[DoD Studio] This demo stopped early at 5:35.53: \
+                 the game couldn't read the recording past that point."
+            );
+            // Forced HLTV isn't the cause, and the hook doesn't check the
+            // file: forced HLTV not named, no workaround, neither damaged
+            // nor sound.
+            for word in ["HLTV", "forcehltv", "damage", "Repair", "playdemo", "try"] {
+                assert!(!line.contains(word), "{word}: {line}");
+            }
+        }
+    }
+
+    #[test]
     fn the_demo_path_resolves_dots_without_the_disk_and_keeps_a_share() {
         let opened = std::path::Path::new(r"\\server\share\Half-Life\dod\../demos/match1.dem");
         assert_eq!(
@@ -787,6 +1046,15 @@ mod tests {
         assert_eq!(
             wire(&limit, Some(r"C:\x y\a.dem")),
             "[dod-studio] DEMO_ENTITY_LIMIT\t369.12\tentity_limit\tC:\\x y\\a.dem"
+        );
+        let forced = Damage {
+            cause: Cause::ForcedHltv,
+            reason: "illegible_message",
+            ..limit
+        };
+        assert_eq!(
+            wire(&forced, Some(r"C:\x y\a.dem")),
+            "[dod-studio] DEMO_FORCED_HLTV\t369.12\tillegible_message\tC:\\x y\\a.dem"
         );
     }
 
