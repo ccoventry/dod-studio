@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { STRINGS } from './strings.js';
 import { crashWhat, crashTimeText, newestCrash, crashToastText, crashReportForm } from './crash_notice_logic.js';
 
@@ -29,9 +29,25 @@ describe('the crash prompt\'s words', () => {
     expect(crashToastText([], NOW)).toBe('');
   });
 
+  it('ends its sentence with one full stop, also after a time that has its own', () => {
+    const clock = vi.spyOn(Date.prototype, 'toLocaleTimeString');
+    try {
+      for (const [time, end] of [['8:27 p.m.', '8:27 p.m.'], ['8:27 PM', '8:27 PM.']]) {
+        clock.mockReturnValue(time);
+        expect(crashToastText([GAME], NOW)).toContain(`at ${end} Report it?`);
+        expect(crashToastText([STUDIO, GAME], NOW)).toContain(`at ${end} ${R.crashMore(1)} Report it?`);
+        expect(crashReportForm({ ...GAME, detail: null }, NOW).description).toContain(`at ${end}\n`);
+        expect(crashReportForm(GAME, NOW).description).toContain(`at ${time} (${GAME.detail}).\n`);
+      }
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('fills the report with where it happened and the crash\'s own line', () => {
     const game = crashReportForm(GAME, NOW);
     expect(game.where).toBe('game');
+    expect(game.crashId).toBe('crash_1.dmp');
     expect(game.description).toContain('(access violation (0xc0000005) at client.dll+0x225cc)');
     expect(crashReportForm(STUDIO, NOW).where).toBe('studio');
     expect(crashReportForm({ ...GAME, detail: null }, NOW).description).not.toContain('()');
