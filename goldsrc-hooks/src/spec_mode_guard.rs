@@ -103,7 +103,7 @@ pub fn poll() {
 unsafe extern "C" fn guarded() {
     let level = crate::map_text::level_name();
     if !allowed(level.as_deref()) {
-        crate::commands::console_print(&format!("{NOTE}\n"));
+        crate::commands::console_notice(&format!("{NOTE}\n"));
         unsafe {
             crate::debug::report(&format!(
                 "spec_mode_guard: dropped \"{}\" with no map loaded (#1965)",

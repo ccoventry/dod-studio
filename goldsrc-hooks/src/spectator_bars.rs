@@ -312,10 +312,9 @@ pub fn poll() {
         Ok(what) => format!("spectator_bars: {what} (#328)"),
         Err(why) => {
             INSTALL_FAILED.store(true, Ordering::Relaxed);
-            let line =
-                format!("spectator_bars: not installed -- {why}; {NAME} does nothing this session");
-            crate::commands::console_print(&format!("{line}\n"));
-            line
+            let line = format!("{NAME} not installed -- {why}; it does nothing this session");
+            crate::commands::console_notice(&format!("{line}\n"));
+            format!("spectator_bars: {line}")
         }
     };
     unsafe { crate::debug::report(&report) };
