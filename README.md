@@ -117,14 +117,16 @@ Every launch route and what protects it: [`docs/vac_safety.md`](docs/vac_safety.
 
 ## Use at your own risk
 
-Everything DoD Studio does happens offline. It plays demos in a game it
-started itself, never joins a server, and starts that game with HLAE's connect
-warning and the hook DLL's own connect refusal in place. As Valve describes
-VAC, it acts when a game connects to a VAC-secured server, so a game that never
-joins one has nothing to be banned for. Valve publishes that rule, not what VAC
-checks or when it bans, so nobody can promise that a given tool is safe, and
-what happens once you connect from a game with the DLL loaded, or load it into
-the game you play online with, is outside this project's control.
+DoD Studio plays demos in a game it started itself and never joins a server on
+its own. It starts that game with HLAE's connect warning and the hook DLL's own
+connect refusal in place, which lets through only an HLTV proxy that says VAC
+is off. What DoD Studio itself uses the internet for is under
+[Privacy](#privacy). As Valve describes VAC, it acts when a game connects to a
+VAC-secured server, so a game that never joins one has nothing to be banned
+for. Valve publishes that rule, not what VAC checks or when it bans, so nobody
+can promise that a given tool is safe, and what happens once you connect from a
+game with the DLL loaded, or load it into the game you play online with, is
+outside this project's control.
 
 The same goes for your files. The app reads demos and never moves or deletes
 one unless you asked it to and it said so first. That is best effort, not a
@@ -147,10 +149,73 @@ into your browser yourself:
 
 Read them before you decide what to run.
 
+## Privacy
+
+DoD Studio has no accounts, no ads and no usage tracking, and it never uploads
+your demos, clips or settings files. It uses the internet for these things only:
+
+- **Updates.** When it starts, and every few hours while it is open, it asks
+  GitHub whether a new version is out. What's new reads the release notes there
+  too. To stop both, untick **Automatically Check on Startup** under
+  Help › Check for Updates.
+- **Downloads you ask for.** An update comes from GitHub, a missing map or its
+  textures from KTP's map server, and the HD Textures tools from GitHub and
+  Python's own sites.
+- **Links and servers you pick.** A link opens in your browser. If you try to
+  join a server from the game, DoD Studio first asks that server whether it is
+  an HLTV proxy.
+- **Reports you send**, and only those.
+
+Every site or server it reaches sees your internet address, as any website does.
+
+### What a report holds
+
+You write a report under **Help › Report a problem / Suggest something**. After
+a crash DoD Studio asks if you want to report it, and you can turn that off.
+Nothing is sent until you press **Send now**, and **See what is in it** opens
+its text and logs before that.
+
+- **What goes:** what you wrote, the versions of DoD Studio, the game, HLAE and
+  Windows, and the logs you leave ticked. After a crash, also where in the
+  program it happened. Your Discord name goes only if you type it in for a
+  reply.
+- **In the logs:** what DoD Studio and the game did today and yesterday, with
+  demo, map and player names.
+- **Taken out of the logs first:** your Windows user name, your PC name and
+  folder paths (`D:\Videos\Match 1\a.mp4` becomes `a.mp4`). It can miss one now
+  and then, so look before you send.
+- **Passwords:** DoD Studio doesn't write your passwords to its logs, and the
+  game's own console log isn't sent. If a console command in the logs sets one,
+  like `rcon_password`, its value is hidden where DoD Studio recognizes it.
+- **Crash dumps:** a copy of the program's memory, so one can hold anything that
+  was in it. A dump is never ticked for you. Tick one only when asked.
+- **Where it goes:** through a small relay at Cloudflare to a private project at
+  [Sentry](https://sentry.io), a service for collecting reports. Only the people
+  who work on DoD Studio can read it there. Your internet address is not kept
+  with it.
+- **For how long:** at most 90 days, then Sentry deletes it. To have a report
+  deleted sooner, ask in a
+  [GitHub issue](https://github.com/ccoventry/dod-studio/issues) with its report
+  ID and nothing else from it, since anyone can read the issue. DoD Studio shows
+  the ID when the report is sent and writes it in its activity log.
+
+A report that can't be sent waits on your PC, and DoD Studio tries again each
+time it starts. After two weeks it gets one last try and is then deleted. If you
+no longer want it sent, delete it in the report window before you close DoD
+Studio.
+
+**Save report…** sends nothing. It saves a `.zip` on your PC for you to pass on
+yourself. The same things are taken out of its logs, but the folder paths stay
+in. If you attach it to a GitHub issue, anyone can download it. **Open a GitHub
+issue** opens GitHub's page in your browser with what you wrote and the versions
+filled in. It is posted only when you press Submit there.
+
 ## Documentation
 
 - [Use at your own risk](#use-at-your-own-risk): what can go wrong, and who
   carries it.
+- [Privacy](#privacy): what DoD Studio uses the internet for, and what a report
+  you send holds.
 - [`docs/vac_safety.md`](docs/vac_safety.md): every way the game gets started,
   and what keeps each one away from VAC-secured servers.
 - [`docs/features.md`](docs/features.md): what the app does, page by page.
@@ -177,7 +242,8 @@ For developers:
   [`analysis/examples/`](analysis/examples/README.md),
   [`studio/`](studio/README.md), [`studio/tests/e2e/`](studio/tests/e2e/README.md),
   [`web-analyzer/`](web-analyzer/README.md), [`dem-patch/`](dem-patch/README.md),
-  [`test-fixtures/`](test-fixtures/README.md), [`blender/`](blender/README.md) and
+  [`test-fixtures/`](test-fixtures/README.md), [`blender/`](blender/README.md),
+  [`relay/`](relay/README.md) and
   [`goldsrc-hooks/tools/hd/`](goldsrc-hooks/tools/hd/README.md).
 - Bugs and planned work are in
   [GitHub Issues](https://github.com/ccoventry/dod-studio/issues).
@@ -218,6 +284,7 @@ If you are here to look at demo parsing or stats extraction, `dod/` and
     goldsrc-hooks/    32-bit DLL injected into hl.exe: HLTV fixes, HUD control, HD textures
     studio/           Tauri v2 + Vite frontend
     web-analyzer/     analysis/ compiled to wasm, browser-based demo viewer
+    relay/            Cloudflare Worker that passes a sent report on to Sentry
     blender/          scripts that rebuild an HLAE .agr take in Blender (the Blender page runs them)
     test-fixtures/    the real demo and data files CI's tests read
 
