@@ -1682,7 +1682,8 @@ pub async fn cancel_render_job(
     job_id: String,
 ) -> Result<(), String> {
     log_markdown(&crate::messages::render::cancel_job_requested(&job_id));
-    // A Rendering row being stopped leaves the recovery file too (#1916).
+    // A Rendering row being stopped reads Cancelled in the recovery file
+    // already (#1916, #1730).
     let (_, queued) = state.cancel_rows_to(&autosave_path(), |j| j.id == job_id);
     // A Queued job's status just changed here, directly — not from inside
     // the scheduler loop, which is what every other snapshot emission relies
@@ -1807,7 +1808,8 @@ pub async fn cancel_render_jobs(
     ));
     // A Queued job changed status outside the scheduler loop, which may not
     // be running at all; the loop handles a Rendering one's own update. A
-    // Rendering row being stopped left the recovery file above (#1916).
+    // Rendering row being stopped reads Cancelled in the recovery file
+    // already (#1916, #1730).
     if cancelled > 0 {
         emit_jobs_snapshot(&app, &state.jobs);
     }
@@ -1966,7 +1968,8 @@ pub fn discard_render_autosave() -> Result<(), String> {
 }
 
 /// Repopulates the job table from `.render_autosave.json` — Completed jobs
-/// show as "Finished"/100%, Pending ones as "Queued"/0%, both via stub
+/// show as "Finished"/100%, Pending ones as "Queued"/0%, or as "Cancelled" or
+/// "Error" when they had ended so (#1730), all via stub
 /// `ClipData` (the snapshot stores take_folder/name/status and the job's
 /// codec/fps, not the full scanner output). Matches dev's own recovery flow exactly
 /// (`main.rs`'s render-recovery modal rebuilds the same kind of stub with

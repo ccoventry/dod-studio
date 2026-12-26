@@ -733,6 +733,45 @@ fn a_failed_row_reset_before_the_recovered_batch_starts_is_queued_after_a_crash(
     assert_eq!(next_start_offer(&path).map(|o| o.pending_count), Some(2));
 }
 
+/// A scan of takes all rendered before holds a file with nothing left to
+/// render, which the next start doesn't offer; no render was started, so a
+/// Retry alone doesn't change that.
+#[test]
+fn a_retry_with_nothing_left_to_render_in_the_file_offers_no_recovery() {
+    let (manager, _dir, path) = recovered_manager_of(
+        "rm_1730_retry_after_scan",
+        vec![
+            autosave_job("a", AutosaveJobStatus::Completed, true),
+            autosave_job("b", AutosaveJobStatus::Completed, true),
+        ],
+    );
+    manager
+        .requeue_rows(&path, |j| j.clip.take_folder.ends_with('a'))
+        .expect("requeued");
+    assert!(next_start_offer(&path).is_none());
+    start(&manager, &path).expect("starts");
+    assert_eq!(next_start_offer(&path).map(|o| o.pending_count), Some(1));
+}
+
+#[test]
+fn a_reset_stub_row_asks_for_a_scan_before_start() {
+    let mut stub = autosave_job("old", AutosaveJobStatus::Pending, false);
+    stub.ended = Some(EndedRow::Cancelled);
+    let (manager, _dir, path) = recovered_manager_of(
+        "rm_1730_reset_stub",
+        vec![stub, autosave_job("b", AutosaveJobStatus::Pending, true)],
+    );
+    assert!(start_config_of(&manager).is_ok(), "b can start");
+    manager
+        .requeue_rows(&path, |j| j.status == "Cancelled")
+        .expect("requeued");
+    let err = start_config_of(&manager).unwrap_err();
+    assert!(
+        err.starts_with("recovered batch: scan again to set ") && err.contains("old"),
+        "{err}"
+    );
+}
+
 /// A cancelled row saved without its take renders nothing, so it is no
 /// reason to ask for a scan before Start.
 #[test]
@@ -2071,9 +2110,9 @@ fn a_saved_row_keeps_its_batch_rate_through_a_recovery() {
 // ── Rows cancelled while a batch runs (#1916) ────────────────────────────────
 //
 // The owner's call: a recovery offer leaves Cancelled rows out (they come back
-// Cancelled, #1730) and offers the batch's Error rows again, and the file follows a cancel in the same jobs lock while
-// a batch runs. Each test stops where Studio could close or crash and asks
-// what the next start would offer.
+// Cancelled, #1730) and offers the batch's Error rows again, and the file
+// follows a cancel in the same jobs lock while a batch runs. Each test stops
+// where Studio could close or crash and asks what the next start would offer.
 
 /// A row's Cancel through `cancel_rows_to`, as the Cancel commands make it.
 fn cancel(manager: &RenderManager, path: &Path, folder_end: char) {
@@ -2284,6 +2323,67 @@ fn entries_for<'a>(session: &'a RenderSessionData, name: &str) -> Vec<&'a Autosa
         .iter()
         .filter(|j| j.take_folder.ends_with(name))
         .collect()
+}
+
+/// How the pair's two entries read: the plain one's, then the HUD one's.
+fn hud_pair_ended(session: &RenderSessionData) -> (Option<EndedRow>, Option<EndedRow>) {
+    let ended = |hud: bool| {
+        let entry = entries_for(session, "p").into_iter().find(|j| {
+            j.clip
+                .as_ref()
+                .is_some_and(|c| (c.clip_type == ClipType::HudOnly) == hud)
+        });
+        entry.expect("the pair's entry").ended.clone()
+    };
+    (ended(false), ended(true))
+}
+
+/// The plain row of the take is still to render, which says nothing about the
+/// HUD row that failed before this batch (#1730).
+#[test]
+fn a_hud_row_that_failed_before_the_batch_stays_error_beside_its_queued_plain_row() {
+    let (manager, _dir, path) =
+        hud_pair_manager("rm_1730_hud_error", AutosaveJobStatus::Pending, true);
+    start(&manager, &path).expect("starts");
+    for j in lock_or_recover(&manager.jobs).iter_mut() {
+        let hud = j.clip.clip_type == ClipType::HudOnly;
+        j.status = if hud { "Error" } else { "Finished" }.to_string();
+    }
+    end_batch(&manager, &path);
+    manager
+        .requeue_rows(&path, |j| j.status == "Finished")
+        .expect("requeued");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'q', "Finished");
+    // Rewritten from the held file, as a Reset into a running batch does.
+    manager
+        .requeue_rows(&path, |j| j.clip.take_folder.ends_with('q'))
+        .expect("requeued");
+    let (plain, hud) = hud_pair_ended(&saved(&path));
+    assert_eq!(plain, None);
+    assert_eq!(hud, Some(EndedRow::Error { log: None }));
+}
+
+/// Each row in turn, so the order of the pair's entries can't hide a match on
+/// the folder alone (#1730).
+#[test]
+fn a_cancelled_row_of_a_hud_pair_leaves_the_other_rows_entry_to_render() {
+    for hud in [true, false] {
+        let (manager, _dir, path) = hud_pair_manager(
+            &format!("rm_1730_hud_cancel_{hud}"),
+            AutosaveJobStatus::Pending,
+            true,
+        );
+        start(&manager, &path).expect("starts");
+        manager.cancel_rows_to(&path, |j| {
+            j.clip.take_folder.ends_with('p') && (j.clip.clip_type == ClipType::HudOnly) == hud
+        });
+        let cancelled = |yes: bool| yes.then_some(EndedRow::Cancelled);
+        assert_eq!(
+            hud_pair_ended(&saved(&path)),
+            (cancelled(!hud), cancelled(hud))
+        );
+    }
 }
 
 /// The two rows of a HUD pair share a take folder, so the match takes the

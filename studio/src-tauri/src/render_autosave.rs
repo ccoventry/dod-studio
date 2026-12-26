@@ -126,7 +126,7 @@ fn autosave_job_of(j: &RenderJobRuntime) -> AutosaveJob {
 }
 
 /// The blank clip `recovered_jobs` makes for an entry saved without one.
-fn is_stub_clip(clip: &ClipData) -> bool {
+pub(super) fn is_stub_clip(clip: &ClipData) -> bool {
     clip.img_folder.is_empty() && clip.video_file.is_none() && clip.frame_count == 0
 }
 
@@ -141,12 +141,12 @@ pub(super) fn sync_idle_autosave_to(
     jobs: &[RenderJobRuntime],
     fallback: Option<&RenderConfig>,
 ) {
+    let mut held = lock_or_recover(render_session);
     if !jobs.iter().any(|j| j.status == "Queued") {
         let _ = std::fs::remove_file(path);
-        *lock_or_recover(render_session) = None;
+        *held = None;
         return;
     }
-    let mut held = lock_or_recover(render_session);
     let head = match held.as_ref() {
         Some(s) => RenderSessionData {
             jobs: Vec::new(),
@@ -358,6 +358,12 @@ impl From<&crate::settings_manager::AppSettings> for RecoverySettings {
     }
 }
 
+/// What Start says while the row `name`, saved without its scanned take, is
+/// Queued.
+pub(super) fn stub_needs_scan(name: &str) -> String {
+    crate::messages::recovered_batch_needs_scan(&format!("the frames and audio of {name}"))
+}
+
 /// The `RenderConfig` Start needs for a recovered batch (#770): codec and
 /// fps from the autosave (each job also carries its own), FFmpeg, export
 /// pool and concurrency from current settings. A Queued job the autosave
@@ -371,10 +377,7 @@ pub(super) fn recovered_config(
         .iter()
         .find(|j| j.is_left_to_render() && j.clip.is_none())
     {
-        return Err(crate::messages::recovered_batch_needs_scan(&format!(
-            "the frames and audio of {}",
-            stub.name
-        )));
+        return Err(stub_needs_scan(&stub.name));
     }
     Ok(RenderConfig {
         ffmpeg_path: path_for_setting(&settings.ffmpeg_path),
