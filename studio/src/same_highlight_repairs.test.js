@@ -13,6 +13,7 @@ describe('a later repair\'s pieces', () => {
     expect(count(piece('m_repaired-2_split1_armory', 'dod_armory'), piece('m_repaired-2_split2_anzio', 'dod_anzio')))
       .toEqual({ have: 2, of: 2, held: [0, 1] });
     expect(count(piece('M_Repaired-1000_split1_armory', 'dod_armory')).have).toBe(1);
+    expect(count(piece('m_repaired-10_split1_armory (2)', 'dod_armory')).have).toBe(1);
   });
 
   it('a number no repair gives is not one', () => {
