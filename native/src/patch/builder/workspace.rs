@@ -21,32 +21,15 @@ pub struct WorkspaceGuard {
 
 impl Drop for WorkspaceGuard {
     fn drop(&mut self) {
-        // Junction link: remove_dir unlinks without touching the junction target.
-        if let Err(e) = std::fs::remove_dir(&self.session_junction)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            crate::log_markdown(&crate::messages::cleanup_session_junction_failed(
-                self.session_junction.display(),
-                e,
-            ));
-        }
-        for junction in self
-            .pool_junctions
-            .iter()
+        // Only Studio's own links and signal folders go: a real folder of
+        // one of these names may hold takes (#2273).
+        for link in std::iter::once(&self.session_junction)
+            .chain(self.pool_junctions.iter())
             .chain(self.route_junctions.iter())
         {
-            unlink_batch_link(junction);
+            unlink_batch_link(link);
         }
-        // Signal dirs (DOD_STUDIO_EXIT_TRIGGER) are directories, not files.
-        // Use remove_dir_all; silently ignore NotFound, log anything else.
-        if let Err(e) = std::fs::remove_dir_all(&self.exit_trigger)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            crate::log_markdown(&crate::messages::cleanup_exit_trigger_failed(
-                self.exit_trigger.display(),
-                e,
-            ));
-        }
+        remove_signal_folder(&self.exit_trigger);
         if let Some(game_root) = self.exit_trigger.parent() {
             remove_take_links(game_root);
             crate::shared::paths::clear_capture_scratch(game_root, self.scratch);
@@ -54,13 +37,14 @@ impl Drop for WorkspaceGuard {
     }
 }
 
-/// Unlinks one of a batch's `dod_pool_N` or capture links when the batch
-/// ends; what it points at stays. Nothing there is fine (gone already).
+/// Unlinks one of a batch's links beside `hl.exe` (`dodstudio_session`,
+/// `dod_pool_N` or a capture link) when the batch ends; what it points at
+/// stays. Nothing there is fine (gone already).
 /// Anything that is not a junction (a real folder or a file) is left and
 /// logged: the game makes a real folder of a link's name when it records
 /// through a link that is missing, so takes may be in it, and Studio never
 /// removes a user's folder (#2350).
-fn unlink_batch_link(path: &std::path::Path) {
+pub fn unlink_batch_link(path: &std::path::Path) {
     match std::fs::symlink_metadata(path) {
         Ok(_) if crate::sys::junction::is_junction(path) => {
             if let Err(e) = crate::sys::junction::remove(path) {
@@ -79,6 +63,68 @@ fn unlink_batch_link(path: &std::path::Path) {
             e,
         )),
     }
+}
+
+/// Clears one of a batch's signal folders (`DOD_STUDIO_EXIT_TRIGGER` beside
+/// `hl.exe`, `DOD_BATCH_DONE`), which the game makes through HLAE's
+/// `mirv_movie_filename` and Studio watches for. Whether the name is free
+/// afterwards: nothing there is fine. Only a folder that holds nothing but
+/// HLAE's own take folders ([`holds_only_hlae_takes`]) is deleted; anything
+/// else of that name (a folder with other things in it, a file, a link) is
+/// left and logged, since it may be someone's own (#2273).
+pub fn remove_signal_folder(path: &std::path::Path) -> bool {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+        Err(e) => {
+            crate::log_markdown(&crate::messages::cleanup_failed("read", path.display(), e));
+            return false;
+        }
+    };
+    let studios = meta.is_dir()
+        && !meta.file_type().is_symlink()
+        && holds_only_hlae_takes(path).unwrap_or(false);
+    if !studios {
+        crate::log_markdown(&crate::messages::batch_links::signal_folder_left(
+            path.display(),
+        ));
+        return false;
+    }
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
+            crate::log_markdown(&crate::messages::cleanup_failed(
+                "remove",
+                path.display(),
+                e,
+            ));
+            false
+        }
+    }
+}
+
+/// Whether `folder` holds only what HLAE writes under the folder
+/// `mirv_movie_filename` names: nothing, or its numbered take folders
+/// (`take0000`, its own numbering, `docs/hlae_protocols.md`), whatever is in
+/// them. A signal folder is made by starting and stopping a recording at
+/// once, so that is all it ever holds.
+fn holds_only_hlae_takes(folder: &std::path::Path) -> std::io::Result<bool> {
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() || !is_hlae_take_name(&entry.file_name()) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `take` and four or more digits, the name HLAE gives each take folder.
+fn is_hlae_take_name(name: &std::ffi::OsStr) -> bool {
+    name.to_string_lossy()
+        .to_ascii_lowercase()
+        .strip_prefix("take")
+        .is_some_and(|digits| digits.len() >= 4 && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether this batch routes each clip live (#1489): each block is written
@@ -283,3 +329,7 @@ pub fn spawn_patch_batch(
         handle: Some(handle),
     }
 }
+
+#[cfg(test)]
+#[path = "workspace_tests.rs"]
+mod tests;

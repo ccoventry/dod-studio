@@ -183,6 +183,49 @@ fn a_batch_with_nothing_to_play_completes_without_launching() {
     }
 }
 
+/// #2273: a stale exit-trigger folder was deleted with whatever was in it.
+/// One that holds more than the game writes there is left as it is, and the
+/// batch stops before it links anything: it would read as already done.
+#[test]
+fn an_exit_trigger_folder_that_isnt_the_games_stops_the_batch() {
+    let folders = Folders::new("trigger_in_the_way");
+    let trigger = folders.game().join("DOD_STUDIO_EXIT_TRIGGER");
+    std::fs::create_dir_all(&trigger).unwrap();
+    std::fs::write(trigger.join("notes.txt"), b"mine").unwrap();
+    assert_eq!(
+        Run::new(&folders).events(Vec::new()),
+        [
+            "Starting(0)".to_string(),
+            aborted(&crate::messages::batch_links::signal_folder_in_the_way(
+                trigger.display()
+            )),
+        ]
+    );
+    assert!(trigger.join("notes.txt").is_file());
+    assert!(!exists(&folders.game().join("dodstudio_session")));
+}
+
+/// #2273: the media folder's done marker was deleted with whatever was in
+/// it. One that isn't the game's is left as it is, and the batch stops
+/// before the launch: it would read as this batch done at once.
+#[test]
+fn a_done_marker_folder_that_isnt_the_games_stops_the_batch_before_the_launch() {
+    let folders = Folders::new("done_in_the_way");
+    let done = folders.media().join("DOD_BATCH_DONE");
+    std::fs::create_dir_all(done.join("my clips")).unwrap();
+    let job = folders.demo("clip.dem", 64);
+    let events = Run::new(&folders).events(vec![job]);
+    assert_eq!(
+        events.last(),
+        Some(&aborted(
+            &crate::messages::batch_links::signal_folder_in_the_way(done.display())
+        )),
+        "{events:?}"
+    );
+    assert!(done.join("my clips").is_dir());
+    assert_nothing_linked(&folders);
+}
+
 #[test]
 fn a_batch_cancelled_before_it_starts_copies_nothing() {
     let folders = Folders::new("cancelled");

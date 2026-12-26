@@ -102,7 +102,8 @@ pub use engine::{PatchStage, StreamPatcher};
 
 pub use builder::{
     TakeLinksGuard, WorkspaceGuard, batch_capture_links, build_batch_queue, build_watch_queue,
-    estimate_batch_capture_blocks, playdemo_safe_stem, spawn_patch_batch,
+    estimate_batch_capture_blocks, playdemo_safe_stem, remove_signal_folder, spawn_patch_batch,
+    unlink_batch_link,
 };
 
 pub use scanner::{
