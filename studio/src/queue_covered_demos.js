@@ -3,8 +3,8 @@
 // whose highlights are all in another copy that stays (covered_demos.js) and
 // moves their work to it (covered_demo_work.js). Twice:
 // - after a scan the user started (settleAdded): a demo just added that is
-//   covered doesn't get a row, and one that covers a demo already in the
-//   project takes its place;
+//   covered doesn't get a row, nor does one that is another cut off before its
+//   end, and one that covers a demo already in the project takes its place;
 // - when a project opens (offerOnOpen): the copies already in it are listed
 //   and go only on a yes. A no is kept in the project (`keptCopies`, the
 //   demos' file keys), so those aren't asked about again, nor replaced by a scan.
@@ -15,16 +15,24 @@
 // So does one just added once its scan is over and the question about its
 // saved marks was open: it is a row like any other by then. And so does one
 // being split or repaired, whose job takes its row out itself and would scan
-// its pieces or repaired copy back in after a remove (#2137).
+// its pieces or repaired copy back in after a remove (#2137). One that still
+// holds work whose highlights its scan didn't have (set_aside.js) stays for it.
+//
+// A scan that adds a copy of it settles that too: the best copy that stays,
+// as the whole demo beside a damaged one, gets that work (giftsFor), and the
+// row can then leave: its own work moves first, as that came later.
 //
 // The files are looked at first: a copy that is gone or was replaced on disk
 // holds nothing, whatever its row says. The queue can change during that look,
 // so what leaves is worked out after it, and done in the same turn.
 
 import { demosNotAsScanned, filesExist, logFrontendEvent } from './ipc_bridge.js';
-import { copyHolders, demosWithCopies, findCoveredDemos, piecesOf } from './covered_demos.js';
+import { copyHolders, cutOffCopies, cutOffMoves, demosWithCopies, findCoveredDemos, piecesOf } from './covered_demos.js';
 import { WORK, movedUids, moveWork, moveWorkOverSaved } from './covered_demo_work.js';
-import { hasWork, workText } from './split_carry.js';
+import { hasWork, workLossLines, workText } from './split_carry.js';
+import { first } from './same_highlight.js';
+import { gaveWayCount, highlightsSetAside, keepSetAside } from './set_aside.js';
+import { applyRescanWork, matchSetAside } from './rescan_carry.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { queueProgress } from './queue_progress.js';
 import { highlightStartSeconds } from './highlight_time.js';
@@ -32,6 +40,7 @@ import { clockRound } from './time_format.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
 import { confirmInTurn } from './themed_confirm_turn.js';
 import { demoJobOf } from './queue_demo_jobs.js';
+import { eitherIsDamaged, knownDemo } from './demo_identity.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -55,6 +64,11 @@ const SAVED_PARTS = new Set([WORK.MARK, WORK.NOTE, WORK.RANGE, WORK.TICK]);
 function workTotals(plans) {
   const sum = (key) => plans.reduce((n, p) => n + p[key], 0);
   return { moved: sum('moved'), keptOut: sum('keptOut'), overruled: sum('overruled') };
+}
+
+/** Whether `copies`, `[{ found }]`, have all the work set aside with `row` between them. */
+function allFound(row, copies) {
+  return highlightsSetAside(row).every((s) => copies.some(({ found }) => found.has(s)));
 }
 
 /** `demo`'s and its keepers' names for a message: file names, with the
@@ -94,7 +108,10 @@ function offerEntry({ demo, keepers }, gone) {
  *   isHeld() whether a batch or a review may still name highlights by id;
  *   replaceInGroup(gone, replacement) demo_groups.js's replacePart;
  *   checkedRows `{ get, set }`, the paths of the ticked rows;
- *   onMoved(streaks) redraws highlights whose Kill Range may have changed;
+ *   onMoved(streaks) works out the texts of highlights whose Kill Range may
+ *   have changed; redrawDemos(demos) draws the rows and what Highlight
+ *   Details shows of those demos, whose set-aside work moved or whose
+ *   repeats it changes;
  *   regroupMatches() after demos left; markDirty(); and
  *   saveIfOnlyChange(change) project_session.js's, for a no.
  *   `disk`, `ask`, `toast`, `log`, `now` and `progress` are for tests.
@@ -109,6 +126,7 @@ export function createQueueCoveredDemos({
   replaceInGroup = () => {},
   checkedRows = { get: () => [], set: () => {} },
   onMoved = () => {},
+  redrawDemos = () => {},
   regroupMatches = () => {},
   markDirty = () => {},
   saveIfOnlyChange = async (change) => change(),
@@ -129,7 +147,7 @@ export function createQueueCoveredDemos({
     const found = await disk.exist(paths);
     if (!Array.isArray(found)) return null;
     const there = demos.filter((_, i) => found[i]);
-    const notAsScanned = await disk.notAsScanned(there.map((d) => ({ path: d.path, file_key: d.file_key || '' })));
+    const notAsScanned = await disk.notAsScanned(there.map((d) => knownDemo(d)));
     if (!Array.isArray(notAsScanned)) return null;
     const changed = new Set(notAsScanned);
     return {
@@ -139,17 +157,33 @@ export function createQueueCoveredDemos({
     };
   }
 
-  /** The demos that can leave now, `{ plans, gone }`. `added` (a Set) asks
+  /** Whether nothing keeps `demo` in the queue, for findNow's options. */
+  function mayLeave(demo, { added, late, setAside }) {
+    if (demoJobOf(demo)) return false;
+    const copiesOf = setAside.find(({ row }) => row === demo)?.copies ?? [];
+    if (!allFound(demo, copiesOf)) return false;
+    if (added?.has(demo)) return !(late && isHeld());
+    return !isHeld() && !kept.has(demo.file_key);
+  }
+
+  /** The demos that can leave now, `{ plans, gone, gifts }`. `added` (a Set) asks
    *  only about a scan's demos and the copies of them; `late`: its scan is
    *  over, so they too stay while the project is held. `holders` is
-   *  copyHolders' answer for the queue, when the caller has it. */
-  async function findNow({ added = null, late = false, holders = copyHolders(getDemos()) } = {}) {
-    const copies = demosWithCopies(getDemos(), holders).filter((set) => !added || set.some((d) => added.has(d))).flat();
-    if (copies.length === 0) return { plans: [], gone: new Set() };
+   *  copyHolders' answer for the queue, when the caller has it, and `setAside`
+   *  setAsideRows'. Those rows can leave only when the copies that get their
+   *  set-aside work (`gifts`, giftsFor's) stay and have all of it. */
+  async function findNow({ added = null, late = false, holders = copyHolders(getDemos()), setAside = [] } = {}) {
+    const cutOffs = added ? cutOffCopies(getDemos(), added) : [];
+    const copies = [
+      ...cutOffs.flatMap(({ demo, wholes }) => [demo, ...wholes]),
+      ...demosWithCopies(getDemos(), holders).filter((set) => !added || set.some((d) => added.has(d))).flat(),
+      ...setAside.flatMap(({ copies: ofRow }) => ofRow.map(({ copy }) => copy)),
+    ];
+    if (copies.length === 0) return { plans: [], gone: new Set(), gifts: [] };
     const look = await lookOnDisk([...new Set([...copies, ...piecesOf(copies, getDemos())])]);
     if (!look) {
       log(S.DISK_UNREAD_LOG);
-      return { plans: [], gone: new Set() };
+      return { plans: [], gone: new Set(), gifts: [] };
     }
     const queued = new Set(getDemos());
     const busy = look.usable.filter((d) => queued.has(d) && demoJobOf(d));
@@ -158,9 +192,31 @@ export function createQueueCoveredDemos({
       holders,
       gone: look.gone,
       added,
-      mayLeave: (d) => !demoJobOf(d) && (added?.has(d) ? !(late && isHeld()) : !isHeld() && !kept.has(d.file_key)),
+      mayLeave: (d) => mayLeave(d, { added, late, setAside }),
     });
-    return { plans, gone: look.gone };
+    const there = new Set(look.usable.filter((d) => queued.has(d) && !look.gone.has(d)));
+    plans.push(...cutOffPlans(cutOffs, plans, { holders, there, leaves: (d) => mayLeave(d, { added, late, setAside }) }));
+    const leaving = new Set(plans.map((p) => p.demo));
+    const gifts = giftsFor(setAside, plans, (d) => there.has(d) && !leaving.has(d));
+    const hasPlace = (demo) => allFound(demo, gifts.filter((g) => g.row === demo));
+    return { plans: plans.filter((p) => hasPlace(p.demo)), gone: look.gone, gifts };
+  }
+
+  /** The plans for the demos just added that are another cut off before its
+   *  end (cutOffCopies') and have no other plan, `cutOff` set. Each goes when
+   *  the whole one, or the copy that one leaves for, has all its highlights. */
+  function cutOffPlans(cutOffs, plans, { holders, there, leaves }) {
+    const planOf = new Map(plans.map((p) => [p.demo, p]));
+    const isKeeper = (demo) => plans.some((p) => p.keepers.includes(demo));
+    return cutOffs.filter(({ demo }) => there.has(demo) && !planOf.has(demo) && leaves(demo) && !isKeeper(demo))
+      .flatMap(({ demo, wholes }) => {
+        const [plan] = wholes.filter((d) => there.has(d)).flatMap((whole) => {
+          const keepers = planOf.get(whole)?.keepers ?? [whole];
+          const moves = cutOffMoves(demo, keepers, holders);
+          return moves ? [{ demo, keepers, moves, cutOff: true }] : [];
+        });
+        return plan ? [plan] : [];
+      });
   }
 
   /** Moves one highlight's work. `ontoSaved`: the staying highlight's own
@@ -182,8 +238,8 @@ export function createQueueCoveredDemos({
   }
 
   /** Moves one leaving demo's work. `added`: the scan's demos, if one asked;
-   *  `claimed`: the staying highlights that already took a project demo's
-   *  marks in this pass. Returns on how many highlights some moved (`moved`),
+   *  `claimed`: the staying highlights that a project demo's work already
+   *  reached in this pass. Returns on how many highlights some moved (`moved`),
    *  some stayed behind (`keptOut`) and a status replaced the staying one's
    *  (`overruled`), moveOne's log lines (`workLines`), and whether a captured
    *  take now points at the staying copy (`takesMoved`). */
@@ -209,9 +265,9 @@ export function createQueueCoveredDemos({
 
   /** Takes the plans' demos out of the queue, their work moved first. The
    *  other rows keep their ticks, and a ticked row's passes to its copy.
-   *  Returns the plans, each with movePlan's counts and lines. */
-  function takeOut(plans, added = null) {
-    const claimed = new Set();
+   *  Returns the plans, each with movePlan's counts and lines, and adds to
+   *  `claimed` (movePlan's). */
+  function takeOut(plans, added = null, claimed = new Set()) {
     const done = plans.map((plan) => ({ ...plan, ...movePlan(plan, added, claimed) }));
     const keepersOf = new Map(plans.map((p) => [p.demo.path, p.keepers.map((k) => k.path)]));
     const ticked = new Set(checkedRows.get().flatMap((path) => keepersOf.get(path) ?? [path]));
@@ -229,12 +285,123 @@ export function createQueueCoveredDemos({
     });
   }
 
-  async function settleNow(demos, { late = false, takeBackMarks = () => {} } = {}) {
+  /** The rows that hold set-aside work and have a copy among `added`, each
+   *  with every copy of it in the queue and which of those highlights that
+   *  one has: `[{ row, copies: [{ copy, found }] }]`. A copy has the row's
+   *  size and start, or those of the file the work was made on (another demo
+   *  can have taken that one's place since), or shares a highlight with the
+   *  row (a file cut short has another size). */
+  function setAsideRows(added, holders) {
+    const rows = getDemos().filter((d) => highlightsSetAside(d).length > 0 && !added.has(d));
+    if (rows.length === 0) return [];
+    const sets = demosWithCopies(getDemos(), holders);
+    const madeOn = new Map(rows.map((row) => [row, new Set(highlightsSetAside(row).map((s) => s.source_key).filter(Boolean))]));
+    const isCopy = (d, row) => d !== row
+      && ((!!d.file_key && (d.file_key === row.file_key || madeOn.get(row).has(d.file_key))) || sets.some((set) => set.includes(d) && set.includes(row)));
+    const foundIn = (row, copy) => {
+      const lacks = new Set(matchSetAside(row, copy).setAside);
+      return new Set(highlightsSetAside(row).filter((s) => !lacks.has(s)));
+    };
+    return rows.map((row) => ({
+      row,
+      copies: getDemos().filter((d) => isCopy(d, row)).map((copy) => ({ copy, found: foundIn(row, copy) })),
+    })).filter(({ copies }) => copies.some(({ copy }) => added.has(copy)));
+  }
+
+  /** Which copy gets each row's set-aside work, once it is known what leaves:
+   *  one that stays and has some of it, undamaged before damaged, then the
+   *  one with the most of it, then the one the row's own work goes to. Work
+   *  made on several demos, at the row's path in turn, goes to one for each.
+   *  `[{ row, copy, found }]`. */
+  function giftsFor(setAside, plans, stays) {
+    return setAside.filter(({ row }) => getDemos().includes(row)).flatMap(({ row, copies }) => {
+      const plan = plans.find((p) => p.demo === row);
+      const gifts = [];
+      let left = highlightsSetAside(row);
+      for (;;) {
+        const [best] = copies.filter(({ copy }) => stays(copy))
+          .map(({ copy, found }) => ({ row, copy, found: new Set(left.filter((s) => found.has(s))) }))
+          .filter(({ found }) => found.size > 0)
+          .sort((a, b) => first((c) => !c.copy.damage)(a, b) || (b.found.size - a.found.size) || first((c) => !!plan?.keepers.includes(c.copy))(a, b));
+        if (!best) return gifts;
+        gifts.push(best);
+        const settled = new Set([...best.found].map((s) => s.source_key));
+        left = left.filter((s) => !settled.has(s.source_key));
+      }
+    });
+  }
+
+  /** Moves the work set aside with `row` onto `copy` (#1972), after the row's
+   *  own work if the row left. Marks brought in from the saved ones as `copy`
+   *  was added give way to it, as to a row's own work (movePlan, whose
+   *  `claimed` it shares). When the work that came first, the row's own or
+   *  set aside, had no mark or Kill Range, the saved one filled that in and
+   *  stays. Returns whether any work moved. */
+  function giveBackSetAside({ row, copy }, added, claimed) {
+    const { name, keepers: [copyName] } = namesFor({ demo: row, keepers: [copy] });
+    if (getDemos().includes(row) && (isHeld() || demoJobOf(row))) {
+      log(S.setAsideInUseLog(name, copyName));
+      return false;
+    }
+    const result = matchSetAside(row, copy);
+    const found = [...result.carried, ...result.joined];
+    if (found.length > 0) {
+      renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(row, result, {
+        isSaved: (to) => added.has(copy) && !claimed.has(to) && isBroughtIn(to),
+      }));
+      keepSetAside(row, result.setAside);
+      found.forEach((c) => claimed.add(c.to));
+      onMoved(found.map((c) => c.to));
+      markDirty();
+      toast(S.setAsideMovedToast(found.length, name, copyName, gaveWayCount(result)), 'info', NAMES_TOAST_MS);
+    }
+    log(S.setAsideMovedLog(found.length, name, copyName, result.setAside.length));
+    workLossLines(row, { ...result, uncarried: [] }, { narrowed: STRINGS.MAIN.rescanNarrowedLog }).forEach((line) => log(line));
+    return found.length > 0;
+  }
+
+  /** Says which demos just added start the same as another in the queue and
+   *  end differently (#1972): one of the two is a damaged copy, and both have
+   *  a row since the scan can't tell which. Two the scan read as damaged say
+   *  so on their rows. */
+  function sayWhichMayBeDamaged(added) {
+    const queue = getDemos();
+    const pairs = [];
+    queue.forEach((demo, i) => {
+      if (!added.has(demo) || demo.damage) return;
+      const other = queue.find((d, j) => (added.has(d) ? j < i : true) && eitherIsDamaged(d, demo));
+      if (other) pairs.push(namesFor({ demo, keepers: [other] }));
+    });
+    if (pairs.length === 0) return;
+    pairs.forEach(({ name, keepers }) => log(S.eitherDamagedLog(name, keepers[0])));
+    toast(S.eitherDamagedToast(pairs), 'warning', NAMES_TOAST_MS);
+  }
+
+  async function settleNow(demos, { late = false, takeBackMarks } = {}) {
     const startedAt = now();
     const added = new Set(demos);
-    const { plans } = await findNow({ added, late });
+    const holders = copyHolders(getDemos());
+    // From here in one turn, so no row can change between what was found and what is done.
+    const { plans, gifts } = await findNow({ added, late, holders, setAside: setAsideRows(added, holders) });
+    const claimed = new Set();
+    const settled = settlePlans(plans, { added, claimed, startedAt, takeBackMarks });
+    const given = gifts.filter((gift) => giveBackSetAside(gift, added, claimed));
+    sayWhichMayBeDamaged(added);
+    if (given.length > 0) {
+      const shared = demosWithCopies(getDemos(), holders).filter((set) => given.some(({ copy }) => set.includes(copy)));
+      const changed = new Set([...given.flatMap(({ row, copy }) => [row, copy]), ...shared.flat()]);
+      // Which highlights repeat another is worked out once a turn
+      // (queue_same_highlights.js), so this one's answer may lack a later gift.
+      await null;
+      redrawDemos([...changed]);
+    }
+    return settled;
+  }
+
+  /** Takes out what findNow said can leave, and says so. */
+  function settlePlans(plans, { added, claimed, startedAt, takeBackMarks = () => {} }) {
     if (plans.length === 0) return { leftOut: [], replaced: [] };
-    const done = takeOut(plans, added);
+    const done = takeOut(plans, added, claimed);
     const leftOut = done.filter((p) => added.has(p.demo));
     const replaced = done.filter((p) => !added.has(p.demo));
     // The project is as it was before the scan: its mark and takeOut's go.
@@ -242,14 +409,19 @@ export function createQueueCoveredDemos({
       && leftOut.every((p) => p.moved === 0 && !p.takesMoved);
     if (unchanged) takeBackMarks(TAKE_OUT_MARKS);
     log(S.settledLog(leftOut.length, replaced.length, now() - startedAt));
-    logLeft(leftOut.slice(0, LEFT_OUT_LINES_MAX), S.leftOutLog);
+    const cutOff = leftOut.filter((p) => p.cutOff);
+    const covered = leftOut.filter((p) => !p.cutOff);
+    if (cutOff.length > 0) log(S.cutOffLog(cutOff.map(namesFor)));
+    cutOff.forEach((p) => p.workLines.forEach((text) => log(text)));
+    logLeft(covered.slice(0, LEFT_OUT_LINES_MAX), S.leftOutLog);
     // Past the cap the names share a line (a demo with no row is named
     // nowhere else), and work kept out or replaced still gets a line each.
-    const rest = leftOut.slice(LEFT_OUT_LINES_MAX);
+    const rest = covered.slice(LEFT_OUT_LINES_MAX);
     if (rest.length > 0) log(S.leftOutRestLog(rest.map(namesFor)));
     rest.forEach((p) => p.workLines.forEach((text) => log(text)));
     logLeft(replaced, S.replacedLog);
-    if (leftOut.length > 0) toast(S.leftOutToast(leftOut.map(namesFor), workTotals(leftOut)), 'info', NAMES_TOAST_MS);
+    if (cutOff.length > 0) toast(S.cutOffToast(cutOff.map(namesFor), workTotals(cutOff)), 'info', NAMES_TOAST_MS);
+    if (covered.length > 0) toast(S.leftOutToast(covered.map(namesFor), workTotals(covered)), 'info', NAMES_TOAST_MS);
     if (replaced.length > 0) toast(S.replacedToast(replaced.map(namesFor), workTotals(replaced)), 'info', NAMES_TOAST_MS);
     return { leftOut, replaced };
   }

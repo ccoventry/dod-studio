@@ -317,6 +317,23 @@ fn upgrade_named(
     Ok((entry.file_info, entry.analysis))
 }
 
+/// Removes `demo_path`'s entry, its players file and every older entry an
+/// upgrade could start from, so the next [`load`] misses. For a demo whose
+/// file was replaced by another the stamp can't tell from it: a damaged copy
+/// has the same size, and copying keeps the modified time (#1972). Best-effort,
+/// like [`store`]; a demo that is gone has nothing removed.
+pub fn forget(root: &Path, demo_path: &Path) {
+    let Some(name) = entry_name(demo_path) else {
+        return;
+    };
+    for version in std::iter::once(SCHEMA_VERSION).chain(upgradable_versions()) {
+        let entry = version_dir(root, version).join(&name);
+        // Best-effort: most of these were never there.
+        let _ = std::fs::remove_file(players_path_of(&entry));
+        let _ = std::fs::remove_file(&entry);
+    }
+}
+
 /// Gives `new_demo` the current entry of `old_demo`, the same recording at a
 /// new path: a demo moved or renamed outside Studio and pointed at its new
 /// file, or an identical copy put in a row's place (#1973). Entries are kept
@@ -1131,6 +1148,30 @@ mod tests {
         // The old file is gone, so its entry and players file go too.
         assert!(!old_entry.exists());
         assert!(!old_entry.with_extension("players.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The older entry too: [`load`] would upgrade it again.
+    #[test]
+    fn a_forgotten_demo_has_no_entry_in_any_schema_folder() {
+        let dir = scratch("forget");
+        let root = dir.join("cache");
+        let demo = cached_demo(&dir, &root, "x.dem", b"not really a demo");
+        let other = cached_demo(&dir, &root, "y.dem", b"another demo");
+        let current = entry_path(&root, &demo).unwrap();
+        for version in upgradable_versions() {
+            let older = version_dir(&root, version).join(current.file_name().unwrap());
+            std::fs::create_dir_all(older.parent().unwrap()).unwrap();
+            std::fs::copy(&current, &older).unwrap();
+        }
+        assert!(has_older_entry(&root, &demo));
+
+        forget(&root, &demo);
+        assert!(!is_fresh(&root, &demo));
+        assert!(!has_older_entry(&root, &demo));
+        assert!(load(&root, &demo).is_none());
+        assert!(load_players(&root, &demo).is_none());
+        assert!(is_fresh(&root, &other));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

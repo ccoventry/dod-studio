@@ -7,7 +7,6 @@
 import { pickPath } from './pick_path.js';
 import { locateMissingDemos, matchDemoFiles, changedDemos, logFrontendEvent } from './ipc_bridge.js';
 import { missingDemosLine, changedDemosLine } from './project_log.js';
-import { scannedCutOff } from './repair_view.js';
 import { renameDemoInTakeIndex } from './take_index.js';
 import { themedConfirm } from './themed_confirm.js';
 import { createMergedQuestion } from './themed_confirm_merge.js';
@@ -18,6 +17,8 @@ import { fileNameOf, folderOf, shortFolder, samePath } from './path_display.js';
 import { queueProgress } from './queue_progress.js';
 import { movedDemoEntry } from './moved_demos_dialog.js';
 import { renameDemoJobs } from './queue_demo_jobs.js';
+import { knownDemo } from './demo_identity.js';
+import { allHighlights, highlightsSetAside } from './set_aside.js';
 
 /**
  * @param {object} app  What this needs from main.js:
@@ -28,8 +29,8 @@ import { renameDemoJobs } from './queue_demo_jobs.js';
  *   renameDemoPath(oldPath, newPath) master_pane.js's, so a row keeps its tick,
  *   offerOthers({ from, to }) missing_demos_look.js's, run after Locate
  *   matched, and onRelocated(moves) queue_match_groups.js's followRelocated,
- *   handed `[{ from, to, file_key }]` once rows point at their new files, so
- *   their match and half come back (#1973).
+ *   handed `[{ from, to, file_key, file_tail, cut_off }]` once rows point at their new
+ *   files, so their match and half come back (#1973).
  *
  * Every check waits for the disk, and the queue can change meanwhile (a
  * project opened, a row removed or pointed elsewhere). So what a check found
@@ -71,7 +72,7 @@ export function createProjectDemos({
   async function findMissingDemos(demos, dirs, options = {}) {
     const asked = demos.map((demo) => ({ demo, path: demo.path }));
     const answer = await locateMissingDemos(
-      asked.map(({ demo, path }) => ({ path, file_key: demo.file_key || '' })),
+      asked.map(({ demo, path }) => knownDemo(demo, path)),
       dirs,
       { ...options, taken: getDemos().map((d) => d.path) },
     );
@@ -103,6 +104,8 @@ export function createProjectDemos({
       set('searchStopped', !m.candidate && m.search_stopped_early === true);
       // A file of its size was left unread: reading it could download it.
       set('onlineOnly', !m.candidate && m.online_only === true);
+      // What was found for it ends differently: a damaged copy, most likely.
+      set('damagedFound', !m.candidate && m.ends_differ === true);
       return m.demo;
     });
   }
@@ -169,8 +172,8 @@ export function createProjectDemos({
 
   // A loaded project's demos may have moved or been deleted since it was
   // saved (#21). Look for each missing one by its file key (size + first
-  // 64 KB) near the project and its old folders, and ask before using a
-  // match. Anything still missing is named in a toast. Also run by Start
+  // 64 KB) and end near the project and its old folders, and ask before using
+  // a match. Anything still missing is named in a toast. Also run by Start
   // Capture Batch over the demos with a highlight picked (no project path
   // then). Resolves to how many of `demos` are still missing, null when the
   // check itself failed. `onSearch(missing)` is called when the folder search
@@ -221,8 +224,10 @@ export function createProjectDemos({
     const notFound = missing.filter((m) => !m.candidate && stillMissing.includes(m.demo));
     if (notFound.length > 0) {
       const online = notFound.filter((m) => m.online_only).length;
+      const damaged = notFound.filter((m) => m.ends_differ).length;
       toastToRead(STRINGS.MAIN.missingDemosToast(notFound.map((m) => fileNameOf(m.path)), notFound.some((m) => m.search_stopped_early))
-        + (online > 0 ? ` ${M.onlineOnlyNote(online)}` : ''), 'warning');
+        + (online > 0 ? ` ${M.onlineOnlyNote(online)}` : '')
+        + (damaged > 0 ? ` ${M.damagedFoundNote(damaged)}` : ''), 'warning');
     }
     if (leftFound.length > 0) {
       showToast(STRINGS.MAIN.leftMissingToast(leftFound.map((d) => fileNameOf(d.path))), 'warning', 15000, {
@@ -234,8 +239,10 @@ export function createProjectDemos({
 
   // Start Capture Batch's check: a demo can go missing after the queue was
   // loaded. True when every demo with a highlight picked is where the queue
-  // says, after any the user chose to relocate. `onProgress({ done, total })`
-  // counts the changed-demo check, for Start Capture's line (#953).
+  // says, after any the user chose to relocate; false when one is missing, or
+  // null when one has changed, about which the user was asked here.
+  // `onProgress({ done, total })` counts the changed-demo check, for Start
+  // Capture's line (#953).
   async function pickedDemosPresent({ onProgress = null } = {}) {
     const picked = getDemos().filter((d) => (d.streaks || []).some((s) => s.selected === true));
     if (picked.length === 0) return true;
@@ -247,7 +254,7 @@ export function createProjectDemos({
     // anyway") is at the right path but isn't the demo that was scanned:
     // every highlight would record the wrong moment, and any past its end
     // would leave the game stopped at the end of the demo.
-    const changed = await changedDemos(picked.filter((d) => d.file_key).map((d) => ({ path: d.path, file_key: d.file_key, cut_off: scannedCutOff(d) })), onProgress);
+    const changed = await changedDemos(picked.filter((d) => d.file_key).map((d) => knownDemo(d)), onProgress);
     if (changed.length === 0) return true;
     const rescan = await themedConfirm(STRINGS.MAIN.CHANGED_DEMOS_MESSAGE, {
       title: STRINGS.MAIN.CHANGED_DEMOS_TITLE,
@@ -258,12 +265,12 @@ export function createProjectDemos({
     });
     logFrontendEvent(changedDemosLine(changed.length, !!rescan));
     if (rescan) await scan(changed);
-    return false;
+    return null;
   }
 
   /**
    * Points each of `demos` at the file found for it (`foundAt`). Each file is
-   * read again first (its size and first 64 KB), since it may have moved or
+   * read again first (its size, start and end), since it may have moved or
    * changed since; one that isn't the demo any more, or is another row's by
    * now, loses its Use found copy button. Redraws the queue. Resolves
    * `{ used, gone }`, the rows moved and the file names that no longer do, or
@@ -277,7 +284,7 @@ export function createProjectDemos({
     const startedAt = Date.now();
     let answer;
     try {
-      answer = await matchDemoFiles(pending.map(({ demo, file }) => ({ path: file, file_key: demo.file_key || '' })));
+      answer = await matchDemoFiles(pending.map(({ demo, file }) => knownDemo(demo, file)));
     } finally {
       progress.end(job);
     }
@@ -407,7 +414,7 @@ export function createProjectDemos({
   }
 
   // Points a demo, its highlights and the take index at a new file (#21).
-  // Returns the move, `{ from, to, file_key }`, for followMoves.
+  // Returns the move, `{ from, to, file_key, file_tail, cut_off }`, for followMoves.
   function relocateDemo(demo, newPath) {
     const oldPath = demo.path;
     demo.path = newPath;
@@ -415,7 +422,7 @@ export function createProjectDemos({
     if (!demo.name || demo.name === fileNameOf(oldPath)) demo.name = fileNameOf(newPath);
     if (demo.missing) demo.missing = false;
     if (demo.foundAt) demo.foundAt = null;
-    (demo.streaks || []).forEach((s) => {
+    allHighlights(demo).forEach((s) => {
       if (s.source_demo === oldPath) s.source_demo = newPath;
       // The cached uid still names the old path; streakUid rebuilds it.
       if ('uid' in s) s.uid = undefined;
@@ -423,7 +430,8 @@ export function createProjectDemos({
     renameDemoInTakeIndex(getTakeIndex(), oldPath, newPath);
     renameDemoPath(oldPath, newPath);
     renameDemoJobs(oldPath, newPath); // a Split or Repair running on it (#2137)
-    return { from: oldPath, to: newPath, file_key: demo.file_key || '' };
+    const { path, ...file } = knownDemo(demo);
+    return { from: oldPath, to: path, ...file };
   }
 
   /**
@@ -453,11 +461,11 @@ export function createProjectDemos({
   }
 
   // Whether the file picked for `demo` is the one that was scanned: only that
-  // file is read. 'same', 'different' or 'unreadable'.
+  // file is read. 'same', 'different', 'different_end' or 'unreadable'.
   async function matchPicked(demo, file) {
     const job = progress.begin({ text: M.CHECKING_PICKED });
     try {
-      const answer = await matchDemoFiles([{ path: file, file_key: demo.file_key }]);
+      const answer = await matchDemoFiles([knownDemo(demo, file)]);
       return answer?.[0] ?? 'unreadable';
     } finally {
       progress.end(job);
@@ -475,6 +483,43 @@ export function createProjectDemos({
     if (ok && isQueued(demo)) await replaceDemoWithScan(demo, newPath);
   }
 
+  // Asks about a pick with the demo's size and start but another end: most
+  // likely a damaged copy, which no search offers (#1972). Used anyway, the
+  // row's highlights line up as far as the copy is whole.
+  function askUseOtherEnd(demo, newPath) {
+    return themedConfirm(STRINGS.MAIN.locateOtherEndMessage(demo.name || fileNameOf(demo.path), fileNameOf(newPath)), {
+      title: STRINGS.MAIN.LOCATE_OTHER_END_TITLE,
+      confirmLabel: STRINGS.MAIN.LOCATE_OTHER_END_CONFIRM,
+    });
+  }
+
+  // Whether the row's own scan is the one in doubt: it read a damaged file,
+  // or had no highlight for some of the user's work (set_aside.js). Another
+  // file picked for it is then likely the better one.
+  function lastScanInDoubt(demo) {
+    return !!demo.damage || highlightsSetAside(demo).length > 0;
+  }
+
+  // Asks about another file for such a row, points the row at it and scans
+  // it there, so the row's work goes to the highlights found in it
+  // (rescan_carry.js). The row's saved end stays until then: it is what
+  // tells the scan that this is another file.
+  async function offerRescanInPlace(demo, newPath, sameStart) {
+    const from = demo.path;
+    const name = demo.name || fileNameOf(from);
+    const use = await themedConfirm(STRINGS.MAIN.locateRescanMessage(name, fileNameOf(newPath), { damaged: !!demo.damage, sameStart }), {
+      title: STRINGS.MAIN.locateRescanTitle(sameStart),
+      confirmLabel: STRINGS.MAIN.LOCATE_RESCAN_CONFIRM,
+    });
+    logFrontendEvent(M.locateRescanLog(name, use));
+    if (!use || !isQueued(demo) || demo.path !== from || refuseUsedPick(demo, newPath)) return;
+    const move = relocateDemo(demo, newPath);
+    refreshQueue(true);
+    followMoves([move]);
+    await scan([newPath]);
+    await offerOthers({ from, to: newPath });
+  }
+
   // Whether another row uses the file picked for `demo`, which is then
   // refused with a toast.
   function refuseUsedPick(demo, file) {
@@ -484,8 +529,9 @@ export function createProjectDemos({
   }
 
   // A missing demo's Locate button (#21): pick the file by hand. When the
-  // demo has a saved file key and the pick doesn't match it, ask first; when
-  // it does match, the other missing demos are looked for near it (#1964).
+  // demo has a saved file key and the pick doesn't match it, or ends
+  // differently, ask first; when it is used, the other missing demos are
+  // looked for near it (#1964).
   async function locateDemoByHand(demo) {
     const from = demo.path;
     const name = demo.name || fileNameOf(from);
@@ -501,6 +547,7 @@ export function createProjectDemos({
       const newPath = Array.isArray(picked) ? picked[0] : picked;
       if (!newPath || !isQueued(demo)) return;
       if (refuseUsedPick(demo, newPath)) return;
+      let otherEnd = false;
       if (demo.file_key) {
         const match = await matchPicked(demo, newPath);
         logFrontendEvent(M.locateLog(name, match));
@@ -509,14 +556,27 @@ export function createProjectDemos({
           toastToRead(M.pickUnreadable(fileNameOf(newPath)), 'error');
           return;
         }
+        if (match !== 'same' && lastScanInDoubt(demo)) {
+          await offerRescanInPlace(demo, newPath, match === 'different_end');
+          return;
+        }
         if (match === 'different') {
           await offerReplacement(demo, newPath);
           return;
+        }
+        otherEnd = match === 'different_end';
+        if (otherEnd) {
+          const use = await askUseOtherEnd(demo, newPath);
+          logFrontendEvent(M.locateOtherEndLog(name, use));
+          if (!use || !isQueued(demo) || demo.path !== from) return;
         }
         // A scan can have added the file as a row of its own meanwhile.
         if (refuseUsedPick(demo, newPath)) return;
       }
       const move = relocateDemo(demo, newPath);
+      // The user's word stands from here on: with its old end saved, Start
+      // Capture Batch would call the file changed every time.
+      if (otherEnd) delete demo.file_tail;
       refreshQueue(true);
       followMoves([move]);
       showToast(STRINGS.MAIN.relocatedDemosToast(1), 'success');

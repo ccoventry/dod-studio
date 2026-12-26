@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { setStatusByHand, restoreStatus, setVerifiedStatus, setCuration, isSkipped, isDemoTracked, isClipInProject, streakUid, CURATION } from './take_index.js';
+import { setStatusByHand, restoreStatus, setVerifiedStatus, setCuration, isSkipped, isDemoTracked, isClipInProject, streakUid, markTakesRendered, CURATION } from './take_index.js';
 import { applyRescanWork, matchRescanHighlights } from './rescan_carry.js';
 
 /** What a queue rescan does to a demo's work (queue_scan.js). */
@@ -9,6 +9,21 @@ function rescanned(previous, fresh) {
 }
 
 const streak = (extra = {}) => ({ player_index: 1, kills: [[100, 1.0, 'K98'], [200, 3.0, 'K98']], ...extra });
+
+describe('a demo with work its last scan had no highlight for (#1972)', () => {
+  const demo = () => ({ path: 'a.dem', streaks: [], setAside: [streak({ notes: 'n', status: 'Captured' })] });
+
+  it('is tracked, so Clear Untracked keeps it', () => {
+    expect(isDemoTracked(demo())).toBe(true);
+    expect(isDemoTracked({ path: 'a.dem', streaks: [] })).toBe(false);
+  });
+
+  it('has a finished render marked on that highlight too', () => {
+    const d = demo();
+    expect(markTakesRendered({ take: [streakUid('a.dem', d.setAside[0])] }, ['take'], [d])).toBe(1);
+    expect(d.setAside[0].status).toBe('Rendered');
+  });
+});
 
 describe('status source (#105)', () => {
   it('a status set by hand carries the mark', () => {
