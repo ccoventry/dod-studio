@@ -115,6 +115,15 @@ pub fn commands_in(message: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// The hook log's line for a command Studio ran: a password's value is
+/// hidden (#1955).
+fn ran_line(command: &str) -> String {
+    format!(
+        "remote: Studio ran \"{}\"",
+        crate::command_mask::masked(command).escape_debug()
+    )
+}
+
 /// The queue's receiving end, read only by the main thread. `try_lock` there
 /// never waits: nothing else ever takes this lock.
 static QUEUE: Mutex<Option<Receiver<String>>> = Mutex::new(None);
@@ -219,12 +228,7 @@ mod server {
             return;
         };
         if crate::engine::client_cmd(&line) {
-            unsafe {
-                crate::debug::report(&format!(
-                    "remote: Studio ran \"{}\"",
-                    command.escape_debug()
-                ))
-            };
+            unsafe { crate::debug::report(&super::ran_line(command)) };
         }
     }
 }
@@ -338,6 +342,15 @@ mod tests {
                 "echo a;echo b"
             ]
         );
+    }
+
+    #[test]
+    fn the_log_line_for_a_password_command_hides_its_value() {
+        assert_eq!(
+            ran_line("echo a; rcon_password hunter2"),
+            "remote: Studio ran \"echo a; rcon_password <hidden>\""
+        );
+        assert_eq!(ran_line("ds_hud 0"), "remote: Studio ran \"ds_hud 0\"");
     }
 
     #[test]

@@ -10,8 +10,9 @@ vi.mock('./repair_split.js', () => ({ repairThenSplit: vi.fn(), repairSplitDoneT
 vi.mock('./repair_status.js', () => ({ noteRepairResult: vi.fn() }));
 vi.mock('./repair_carry.js', () => ({ repairCarryReport: () => ({ log: [], toast: null }) }));
 vi.mock('./split_carry.js', () => ({
-  matchSplitHighlights: () => ({ carried: [] }), applyCarriedWork: () => [], carryReport: () => ({ log: [], toast: null }),
+  matchSplitHighlights: () => ({ carried: [], joined: [], setAside: [], holder: null }), carryReport: () => ({ log: [], toast: null }),
 }));
+vi.mock('./set_aside_work.js', () => ({ applyMatchedWork: () => new Map() }));
 vi.mock('./take_index.js', () => ({ renameUidsInTakeIndex: vi.fn() }));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));

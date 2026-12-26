@@ -24,6 +24,7 @@ import {
   demosOnGoogleDrive, localCopyRoom, startLocalCopies, cancelLocalCopies, logFrontendEvent,
 } from './ipc_bridge.js';
 import { ANSWER, askLocalCopies, showCopyProgress } from './local_copies_dialog.js';
+import { knownDemo } from './demo_identity.js';
 import { defaultCandidates, pickPath } from './pick_path.js';
 import { pathKey, samePath } from './path_display.js';
 import { showToast } from './toast.js';
@@ -186,7 +187,7 @@ export function createLocalCopies({
     });
     const job = io.startLocalCopies({
       folder,
-      demos: rows.map(({ demo, path }) => ({ path, file_key: demo.file_key || '' })),
+      demos: rows.map(({ demo, path }) => knownDemo(demo, path)),
       taken: getDemos().map((d) => d.path),
       onProgress: progress.update,
     });

@@ -2,19 +2,31 @@
 // Identical copies of a demo under another name (#21). Two rows for one
 // demo would capture every highlight twice, so a scan adds only the first.
 
+import { endsDiffer } from './demo_identity.js';
 import { directoryUnknown, isDamagedDemo, scannedCutOff } from './repair_view.js';
 
-/** Whether `demo` is a fuller copy than `original`, which has its key: with
- *  its end, where that one was cut off before it (#2059). Where an older build
- *  didn't note that, only one that reads whole. */
+/** Whether `demo` is a fuller copy than `original`, which has its key and no
+ *  end to compare: with its end, where that one was cut off before it (#2059).
+ *  Where an older build didn't note that, only one that reads whole. */
 const isFuller = (demo, original) => (scannedCutOff(original)
   ? !scannedCutOff(demo)
   : directoryUnknown(original) && !isDamagedDemo(demo) && !directoryUnknown(demo));
 
+/** The one of `twins`, demos with `demo`'s key, that it is an identical copy
+ *  of: one that ends the same, else one whose end isn't known and may, a whole
+ *  one before one that was cut off. */
+function originalOf(demo, twins) {
+  const sameEnd = demo.file_tail && twins.find((d) => d.file_tail === demo.file_tail);
+  if (sameEnd) return sameEnd;
+  const maybe = twins.filter((d) => !endsDiffer(d, demo) && !isFuller(demo, d));
+  return maybe.find((d) => !scannedCutOff(d) && !directoryUnknown(d)) ?? maybe[0];
+}
+
 /**
  * Splits freshly scanned demos into the ones to add to the queue and the
  * identical copies to skip. A copy is a demo whose file key (size + first
- * 64 KB) matches a queued demo at another path, or one earlier in this scan.
+ * 64 KB) matches a queued demo at another path, or one earlier in this scan,
+ * unless the two are known to end differently (#1972).
  * A rescan of a queued path is never a copy, and a demo with no key can't be
  * checked, so it's kept. So is a demo with its end beside one cut off before it:
  * an interrupted copy can have the whole one's key (#2059).
@@ -24,26 +36,21 @@ const isFuller = (demo, original) => (scannedCutOff(original)
 export function splitIdenticalCopies(queued, scanned) {
   const queuedPaths = new Set(queued.map((d) => d.path));
   const byKey = new Map();
+  const remember = (d) => {
+    if (d.file_key) byKey.set(d.file_key, [...(byKey.get(d.file_key) ?? []), d]);
+  };
   // A queued demo scanned again counts as its file is now.
   const rescans = new Map(scanned.map((d) => [d.path, d]));
-  queued.map((d) => rescans.get(d.path) ?? d).forEach((d) => {
-    // Of queued demos with one key, a whole one before a cut-off one.
-    if (d.file_key && (!byKey.has(d.file_key) || isFuller(d, byKey.get(d.file_key)))) byKey.set(d.file_key, d);
-  });
+  queued.map((d) => rescans.get(d.path) ?? d).forEach(remember);
   const keep = [];
   const copies = [];
   scanned.forEach((demo) => {
-    const original = demo.file_key ? byKey.get(demo.file_key) : undefined;
-    if (original && isFuller(demo, original)) {
-      byKey.set(demo.file_key, demo);
-      keep.push(demo);
-      return;
-    }
+    const original = demo.file_key ? originalOf(demo, byKey.get(demo.file_key) ?? []) : undefined;
     if (!queuedPaths.has(demo.path) && original && original.path !== demo.path) {
       copies.push({ demo, sameAs: original });
       return;
     }
-    if (demo.file_key && !byKey.has(demo.file_key)) byKey.set(demo.file_key, demo);
+    remember(demo);
     keep.push(demo);
   });
   return { keep, copies };

@@ -1,4 +1,4 @@
-#![allow(dead_code)] // each test crate uses a subset of these helpers
+#![allow(dead_code, reason = "each test crate uses a subset of these helpers")]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

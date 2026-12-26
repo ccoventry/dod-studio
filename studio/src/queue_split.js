@@ -16,7 +16,9 @@ import { SHORT_MAP_SECONDS } from './split_pane.js';
 import { splitProgressView } from './split_progress.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
 import { durationTextMs } from './time_format.js';
-import { applyCarriedWork, carryReport, matchSplitHighlights } from './split_carry.js';
+import { carryReport, matchSplitHighlights } from './split_carry.js';
+import { keepSetAside } from './set_aside.js';
+import { applyMatchedWork } from './set_aside_work.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
@@ -49,8 +51,10 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
       })
       .filter(Boolean);
     const result = matchSplitHighlights(original, pieces);
-    const renames = applyCarriedWork(original, result.carried);
-    result.carried.forEach((c) => updateStreakVisuals(c.to));
+    const renames = applyMatchedWork(original, result);
+    [...result.carried, ...result.joined].forEach((c) => updateStreakVisuals(c.to));
+    const holder = getDemos().find((d) => d.path === result.holder?.path);
+    if (holder) keepSetAside(holder, result.setAside);
     renameUidsInTakeIndex(getTakeIndex(), renames);
     const report = carryReport(original, result, written.map((w) => w.path));
     report.log.forEach((line) => logFrontendEvent(line));
@@ -69,13 +73,13 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     const startedOn = demo.path;
     const endJob = beginDemoJob(startedOn, DEMO_JOB.SPLIT);
     try {
-      return await splitOne(demo, update);
+      return await splitOne(demo, update, startedOn);
     } finally {
       endJob();
     }
   }
 
-  async function splitOne(demo, update) {
+  async function splitOne(demo, update, startedOn) {
     const name = fileNameOf(demo.path);
     const line = STRINGS.MAIN.queueSplitHead(name);
     const job = progress.begin({ text: line });
@@ -88,12 +92,12 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     };
     report({ fraction: 0, stage: 'reading' });
     const unlisten = await listen('split_progress', (event) => {
-      if (event.payload?.path === startedOn) report(event.payload.progress);
+      if (samePath(event.payload?.path || '', startedOn)) report(event.payload.progress);
     }).catch(() => () => {});
     let written;
     let leftOut;
     try {
-      ({ written, left_out: leftOut = [] } = await splitDemoAuto(demo.path, SHORT_MAP_SECONDS));
+      ({ written, left_out: leftOut = [] } = await splitDemoAuto(startedOn, SHORT_MAP_SECONDS));
     } catch (err) {
       showToast(STRINGS.MAIN.queueSplitFailed(name, err), 'error', 8000);
       progress.end(job, STRINGS.MAIN.queueSplitFailed(name, err));

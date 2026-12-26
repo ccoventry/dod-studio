@@ -384,3 +384,32 @@ fn studios_panic_line_starts_with_the_mark_the_crash_prompt_finds_it_by() {
     let line = studio_panicked("index 7 out of range", "src/x.rs:1:2", "main");
     assert!(line.starts_with(native::messages::problem_report::STUDIO_PANIC_MARK));
 }
+
+/// A dropped command that sets a password is listed without its value
+/// (#1955).
+#[test]
+fn a_dropped_password_command_is_listed_without_its_value() {
+    let dropped = native::game_config::cfg_scan::demo_filtered_commands(&[
+        "alias go \"rcon_password hunter2; bind k quit\"".to_string(),
+    ]);
+    let line = dropped_when_patched(&dropped).unwrap();
+    assert!(
+        line.contains("`alias go \"rcon_password <hidden>; bind k quit\"`")
+            && !line.contains("hunter2"),
+        "{line}"
+    );
+}
+
+/// A dropped `connect` keeps its address and hides a password after it
+/// (#1955).
+#[test]
+fn a_dropped_connect_is_listed_without_its_password() {
+    let dropped = native::game_config::cfg_scan::demo_filtered_commands(&[
+        "connect 1.2.3.4:27015 password hunter2".to_string(),
+    ]);
+    let line = dropped_when_patched(&dropped).unwrap();
+    assert!(
+        line.contains("`connect 1.2.3.4:27015 <hidden>`") && !line.contains("hunter2"),
+        "{line}"
+    );
+}

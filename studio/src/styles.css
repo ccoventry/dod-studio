@@ -2286,7 +2286,8 @@ button.danger-btn {
 .batch-results-row-late td:first-child,
 .batch-results-row-obs_salvaged td:first-child,
 .batch-results-row-short td:first-child,
-.batch-results-row-short_plan td:first-child {
+.batch-results-row-short_plan td:first-child,
+.batch-results-row-frozen td:first-child {
   color: var(--warn);
 }
 
@@ -4070,8 +4071,11 @@ input[type="checkbox"].hd-box-pattern {
 }
 
 /* ── Setup window and checklist card (#599) ─────────────────────────────── */
+/* The min-height keeps a short step's window from jumping in size, and gives
+   way in a very low window, so only the step ever scrolls. */
 .setup-modal-content {
   max-width: 600px;
+  min-height: min(410px, 85vh);
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -4127,12 +4131,16 @@ input[type="checkbox"].hd-box-pattern {
 .setup-steps li.now::before { background: var(--info); }
 .setup-steps li.now { color: var(--text-strong); }
 
+/* The step scrolls between the header and the footer when the window is too
+   low for it: the footer's buttons were drawn over its end otherwise (#2408's
+   PC run, at 800x600). */
 .setup-content {
+  flex: 1 1 auto;
+  overflow-y: auto;
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  min-height: 280px;
 }
 
 .setup-content p {
