@@ -283,9 +283,10 @@ struct Watch {
     game: Option<GameProcess>,
     /// Games from other folders, known not to matter.
     elsewhere: Vec<GameProcess>,
-    /// A new game Windows didn't say enough about at the last look, and for
-    /// how many looks.
-    unread: Option<(GameProcess, u32)>,
+    /// The new games Windows didn't say enough about at the last look.
+    unread: Vec<GameProcess>,
+    /// For how many looks in a row there were any.
+    unread_looks: u32,
     /// The log's length at the last look.
     len: u64,
 }
@@ -327,7 +328,8 @@ impl Watch {
             start,
             game: None,
             elsewhere: before,
-            unread: None,
+            unread: Vec::new(),
+            unread_looks: 0,
         }))
     }
 
@@ -339,7 +341,8 @@ impl Watch {
             start: mark.start,
             game: Some(mark.game.into()),
             elsewhere: Vec::new(),
-            unread: None,
+            unread: Vec::new(),
+            unread_looks: 0,
         }
     }
 
@@ -361,7 +364,7 @@ impl Watch {
         owner: &dyn Fn(u32) -> Owner,
     ) -> Result<Option<GameProcess>, Option<GaveUp>> {
         let mut found = None;
-        let mut unread = None;
+        let mut unread = Vec::new();
         for game in games {
             let is_known = self.game.is_some_and(|ours| same_game(&ours, game))
                 || is_among(game, &self.elsewhere);
@@ -372,22 +375,23 @@ impl Watch {
                 Owner::OtherFolder => self.elsewhere.push(*game),
                 Owner::ThisStudio if self.game.is_none() && found.is_none() => found = Some(*game),
                 Owner::ThisStudio | Owner::SomeoneElse => return Err(Some(GaveUp::OtherGame)),
-                Owner::Unread => unread = Some(*game),
+                Owner::Unread => unread.push(*game),
             }
         }
-        // Gone before Windows said whose it was: it may have written.
-        if self.unread.is_some_and(|(was, _)| !is_among(&was, games)) {
+        // One gone before Windows said whose it was: it may have written.
+        if self.unread.iter().any(|was| !is_among(was, games)) {
             return Err(Some(GaveUp::Unread));
         }
-        let looks = self.unread.map_or(0, |(_, looks)| looks) + 1;
-        self.unread = unread.map(|game| (game, looks));
-        match self.unread {
-            Some((_, looks)) if self.game.is_some() && looks >= UNREAD_LOOKS => {
-                Err(Some(GaveUp::Unread))
-            }
-            Some(_) => Err(None),
-            None => Ok(found),
+        self.unread = unread;
+        if self.unread.is_empty() {
+            self.unread_looks = 0;
+            return Ok(found);
         }
+        self.unread_looks += 1;
+        if self.game.is_some() && self.unread_looks >= UNREAD_LOOKS {
+            return Err(Some(GaveUp::Unread));
+        }
+        Err(None)
     }
 
     /// Looks once at `games`, the ones running now.
@@ -460,7 +464,7 @@ fn watch(mut watch: Watch, launch: u64, mark_path: &Path) {
     loop {
         let mut look = watch.look(&games_in(&sys), &|pid| owner_of(pid, &root));
         if watch.game.is_none() && look == Look::Same && since.elapsed() > GAME_START_WAIT {
-            look = Look::GaveUp(if watch.unread.is_some() {
+            look = Look::GaveUp(if !watch.unread.is_empty() {
                 GaveUp::Unread
             } else {
                 GaveUp::NoGame

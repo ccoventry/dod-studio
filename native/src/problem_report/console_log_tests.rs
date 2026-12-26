@@ -148,7 +148,12 @@ fn a_game_already_open_in_the_same_folder_means_no_watch() {
     let log = dir.path().join("qconsole.log");
     for owner in [Owner::ThisStudio, Owner::SomeoneElse, Owner::Unread] {
         let watch = Watch::new(log.clone(), vec![game(3)], &|_| owner).unwrap();
-        assert!(watch.is_err(), "{owner:?}");
+        let why = if owner == Owner::Unread {
+            GaveUp::Unread
+        } else {
+            GaveUp::OtherGame
+        };
+        assert_eq!(watch.err(), Some(why), "{owner:?}");
     }
     let mut watch = Watch::new(log, vec![game(3)], &|_| Owner::OtherFolder)
         .unwrap()
@@ -213,6 +218,22 @@ fn a_game_windows_says_nothing_about_yet_is_asked_about_again() {
     let mut watch = watch_on(&log);
     watch.look(&[game(7)], &unread);
     assert_eq!(watch.look(&[], &by_us), Look::GaveUp(GaveUp::Unread));
+}
+
+#[test]
+fn any_unread_game_that_closes_before_ours_shows_gives_up() {
+    // Two unread ones, in either order of the process list.
+    let dir = Scratch::new("console_log_two_unread");
+    let log = dir.path().join("qconsole.log");
+    for both in [[game(7), game(9)], [game(9), game(7)]] {
+        let mut watch = watch_on(&log);
+        assert_eq!(watch.look(&both, &|_| Owner::Unread), Look::Same);
+        assert_eq!(
+            watch.look(&[game(7)], &by_us),
+            Look::GaveUp(GaveUp::Unread),
+            "{both:?}"
+        );
+    }
 }
 
 #[test]
