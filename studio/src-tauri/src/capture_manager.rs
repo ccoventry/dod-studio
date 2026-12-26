@@ -1234,55 +1234,6 @@ fn finish_batch(
 
 // ── Public command handler ─────────────────────────────────────────────────────
 
-/// `Some(message)` when `init_commands` or any `custom_commands` entry is too
-/// long for a demo's ConsoleCommand frame (`native::game_config::too_long_commands`),
-/// names a `native::game_config::cfg_scan::BANNED_COMMANDS` cvar (refused everywhere), or
-/// `custom_commands` names a `SCHEDULED_BANNED_COMMANDS` one (fine in Initial
-/// Commands, refused only here) — the first one found, checking the
-/// everywhere-banned tier before the scheduled-only tier. `None` means clean.
-///
-/// Pure so it can be tested without a `tauri::AppHandle`; `start_capture_batch_impl`
-/// is the only caller.
-fn first_banned_command_error(
-    init_commands: &[String],
-    custom_commands: &[CustomCommandPayload],
-) -> Option<String> {
-    let custom_texts: Vec<String> = custom_commands.iter().map(|c| c.command.clone()).collect();
-
-    // Each command is written into one ConsoleCommand frame as typed; one that
-    // does not fit used to abort the whole app partway through patching (#453).
-    let mut too_long = native::game_config::too_long_commands(init_commands);
-    too_long.extend(native::game_config::too_long_commands(&custom_texts));
-    if let Some(command) = too_long.first() {
-        return Some(format!(
-            "\"{command}\" is {} bytes — Initial and Scheduled Commands must be under {} bytes each to fit in a demo. Split it into shorter commands.",
-            command.len(),
-            native::patch::MAX_CONSOLE_CMD_LEN
-        ));
-    }
-
-    let mut banned = native::game_config::cfg_scan::banned_commands(init_commands);
-    banned.extend(native::game_config::cfg_scan::banned_commands(
-        &custom_texts,
-    ));
-    if let Some((cvar, command)) = banned.first() {
-        return Some(format!(
-            "\"{command}\" is not allowed in Initial or Scheduled Commands — {cvar} is controlled entirely by the app."
-        ));
-    }
-
-    // Fine in Initial Commands — that's how the decal flush is meant to be
-    // configured — but the flush sizes itself against these once, before the
-    // demo plays, so a Scheduled Command changing one mid-demo would silently
-    // break that sizing rather than merely surprise.
-    let scheduled_banned = native::game_config::cfg_scan::scheduled_banned_commands(&custom_texts);
-    scheduled_banned.first().map(|(cvar, command)| {
-        format!(
-            "\"{command}\" is not allowed in Scheduled Commands — {cvar} must not change mid-demo; set it in Initial Commands instead."
-        )
-    })
-}
-
 /// Whether a batch renders its takes as they land (Render While Capturing,
 /// #861): the setting is `enabled`, the batch is not AGR, and it is not a
 /// Test Capture, whose take is never rendered or deleted (#2113).
@@ -1331,8 +1282,10 @@ pub async fn start_capture_batch_impl(
     // check is only as good as the frontend" reasoning as the separate-HUD
     // guard below: whatever reaches this command directly must be refused
     // independently, not trusted because some UI state claimed it was clean.
-    if let Some(err) = first_banned_command_error(&payload.init_commands, &payload.custom_commands)
-    {
+    if let Some(err) = crate::capture_guards::first_banned_command_error(
+        &payload.init_commands,
+        &payload.custom_commands,
+    ) {
         return Err(err);
     }
 

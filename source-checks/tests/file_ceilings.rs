@@ -111,7 +111,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised to 1100 by #2265: the notes on the held pause and the lead-in
     // wait say the events pipe can also be missing because another program
     // took its name.
-    ("goldsrc-hooks/src/batch.rs", 1100),
+    // Raised from 1100 to 1105 by #1955: `refused_line`, the refused
+    // command's log line with a password's value hidden, so a test pins it
+    // (5 lines, on top of #2265's note, which reached 1100).
+    ("goldsrc-hooks/src/batch.rs", 1105),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
