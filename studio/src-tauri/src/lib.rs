@@ -79,6 +79,7 @@ mod render_live_resumable;
 mod render_log_stats;
 mod render_manager;
 mod report_cmd;
+mod report_send_cmd;
 mod review_copies;
 mod review_library;
 mod review_manager;
@@ -317,6 +318,7 @@ pub fn run() {
             players_tab::take_pov_own_spray_notice,
             settings_cmd::take_hints_follow_ah_notice,
             executable_paths_cmd::link_hlae_ffmpeg,
+            render_live_ffmpeg::render_ffmpeg_found,
             analyzer_cmd::analyze_demo_full,
             analyzer_cmd::get_weapon_display_names,
             analyzer_cmd::load_map_overview,
@@ -434,6 +436,13 @@ pub fn run() {
             report_cmd::report_check_files,
             report_cmd::report_versions,
             report_cmd::save_problem_report,
+            report_send_cmd::prepare_report,
+            report_send_cmd::discard_ready_report,
+            report_send_cmd::send_ready_report,
+            report_send_cmd::send_waiting_report,
+            report_send_cmd::waiting_reports,
+            report_send_cmd::delete_waiting_report,
+            report_send_cmd::send_waiting_reports,
             crash_notice_cmd::crash_notices,
             crash_notice_cmd::dismiss_crash_notice,
             crash_notice_cmd::set_crash_prompt,

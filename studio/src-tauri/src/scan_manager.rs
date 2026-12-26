@@ -106,6 +106,11 @@ pub struct SerializedDemo {
     /// frontend scans again.
     #[serde(default)]
     pub damage: Option<::analysis::DemoDamage>,
+    /// Where a connection stall stops the demo outside DoD Studio (#2297), on the
+    /// `viewdemo` clock: a batch and a preview offer to repair it first. `None` for
+    /// nearly every demo, and for one saved in a project before it was looked for.
+    #[serde(default)]
+    pub stall_stop_secs: Option<f32>,
     /// Whether a damaged demo's file had lost its directory: cut off before its
     /// end, with or without a gap ahead of the cut. A whole demo can have the
     /// key of such a file (#2059), so the queue scan reads one that does. Missing
@@ -257,6 +262,7 @@ fn serialized_demo(
         teams: ::analysis::team_tags(&analysis.state),
         signon_maps: analysis.state.signon_maps.clone(),
         damage: analysis.demo_info.damage.clone(),
+        stall_stop_secs: analysis.demo_info.stall_stop_secs,
         lost_directory: analysis.demo_info.damage.is_some()
             && lost_directory_in(file).unwrap_or(false),
         highlights_version: ::analysis::highlights::HIGHLIGHTS_VERSION,

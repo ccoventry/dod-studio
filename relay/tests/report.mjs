@@ -1,5 +1,6 @@
-// Builds reports the way Studio's `sentry` crate writes them (sentry-types
-// 0.49.6, `Envelope::to_writer`), for the tests.
+// Builds reports for the tests, the way Studio writes them
+// (native/src/problem_report/envelope.rs) and the `sentry` crate does
+// (sentry-types 0.49.6, `Envelope::to_writer`).
 
 export const EVENT_ID = '9ec79c33-ec99-42ab-8353-589fcb2e04dc';
 

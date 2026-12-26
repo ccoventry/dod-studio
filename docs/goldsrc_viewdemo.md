@@ -172,6 +172,23 @@ health and view) that names one packet for the whole hole
 game's own ring of 64 would. `analysis/examples/old_base_probe.rs` lists a
 demo's old names and what each update holds with and without the fix.
 
+Repair writes the same thing into a copy (`analysis/src/repair/old_names.rs`),
+for a player without the hook, with two differences, since `playdemo` plays the
+copy too. An update exactly 63 back gets a nearer name as well (the oldest
+recorded packet less than 63 back): `playdemo` throws it away otherwise, and in
+`solifotw-greetz1` that packet, 87998, is the one the eight updates after it
+are built on. And each count is set to what its update holds, more or fewer,
+since `hw.dll` allocates the packet from it. Where nothing recorded is near
+enough (the connection dropped completely for 62 packets or more), the update
+keeps its name and only gets its count: `playdemo` throws it away as before.
+When packets are lost late in a stall of 256 packets or more (such a drop, or
+acknowledgements that still arrive but that late), the name looks recent again,
+`playdemo` doesn't throw such an update away and holds other entities than
+`viewdemo`, so no count fits both and the repair is refused. Only a demo with a
+place where `viewdemo` stops is offered it (`server_frames::stall_stop_secs`,
+kept with the scan); a demo repaired for holes or a cut gets the step too.
+`playdemo` then builds on updates it threw away before.
+
 ## 3. The camera: still DoD's client
 
 `viewdemo` does not compute the view for an HLTV demo, so it does not get
