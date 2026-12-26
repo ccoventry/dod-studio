@@ -32,13 +32,17 @@ describe('the new VEGAS script notice (#2310)', () => {
     notice.pointOut(rows);
     expect(toast).toHaveBeenCalledTimes(1);
     const [text, type, , options] = toast.mock.calls[0];
-    // No title in the strings catalogue: the file name stands in.
-    expect(text).toBe("This update adds a VEGAS script you don't have yet: [DoD Studio] kill_markers.cs.");
+    expect(text).toBe("This update adds a VEGAS script you don't have yet: Kill Markers.");
     expect(type).toBe('info');
     expect(options.sticky).toBe(true);
     expect(options.action.label).toBe('Show scripts');
     notice.pointOut(rows);
     expect(toast).toHaveBeenCalledTimes(1);
+  });
+
+  it('names a script with no title in the strings catalogue by its file', () => {
+    make(fakeStorage()).pointOut([row('nameplates', 'current'), row('untitled', 'missing')]);
+    expect(toast.mock.calls[0][0]).toBe("This update adds a VEGAS script you don't have yet: [DoD Studio] untitled.cs.");
   });
 
   it("its button opens the window with the new scripts' ids", () => {

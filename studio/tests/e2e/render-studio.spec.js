@@ -1298,7 +1298,7 @@ test.describe('Add Scripts to VEGAS', () => {
     await gotoHarness(page);
     const notice = page.locator('#toast-container .toast', { hasText: 'This update adds a VEGAS script' });
     // Relink Clips shipped before the notice: only the new one is named.
-    await expect(notice).toHaveText(/you don't have yet: \[DoD Studio\] Kill Markers\.cs\./);
+    await expect(notice).toHaveText(/you don't have yet: Kill Markers\./);
     await notice.getByRole('button', { name: 'Show scripts' }).click();
     await expect(page.locator('#vegas-scripts-modal')).toBeVisible();
     await expect(page.locator('li[data-script-id="kill_markers"] input[type=checkbox]')).toBeChecked();
