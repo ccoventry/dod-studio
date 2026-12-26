@@ -318,12 +318,7 @@ pub fn flag_tags_of(
     time: &GameTime,
     victim: &crate::PlayerGlobalId,
 ) -> Vec<FlagTag> {
-    let first = kills.partition_point(|k| k.time.frame_index < time.frame_index);
-    kills[first..]
-        .iter()
-        .take_while(|k| k.time.frame_index == time.frame_index)
-        .find(|k| k.victim.as_ref() == Some(victim))
-        .map_or_else(Vec::new, |k| k.capture_area.flag_tags())
+    crate::kill_at(kills, time, victim).map_or_else(Vec::new, |k| k.capture_area.flag_tags())
 }
 
 #[cfg(test)]
@@ -383,6 +378,7 @@ mod tests {
             distance: None,
             headshot: Default::default(),
             capture_area: Default::default(),
+            shot: None,
         });
         let death = DeathMsg {
             killer_client_index: killer,
