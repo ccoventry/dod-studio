@@ -21,6 +21,11 @@
 //! SYSTEM) may write to it -- the same people who can type into the console.
 //! No network port is opened.
 //!
+//! Its one instance is made once and kept for the game's life, so no other
+//! process can make the name between two clients; one that made it first is
+//! not shared (`FILE_FLAG_FIRST_PIPE_INSTANCE`), and the hook then serves no
+//! commands that session (#2265).
+//!
 //! It only exists in a game launched by Studio, the only way this DLL is
 //! loaded. On by default; `GOLDSRC_HOOKS_REMOTE=0` turns it off.
 //!
@@ -120,36 +125,27 @@ mod server {
     use std::sync::mpsc::Sender;
 
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GetLastError, HANDLE,
-        INVALID_HANDLE_VALUE,
+        ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Storage::FileSystem::{PIPE_ACCESS_INBOUND, ReadFile};
-    use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
-    };
+    use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe};
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
     use super::*;
 
-    /// The pipe's one instance, or `INVALID_HANDLE_VALUE`. A client can open
-    /// it from here on, before [`next_message`] waits for one.
+    /// The pipe's one instance, with the default security descriptor, or
+    /// `INVALID_HANDLE_VALUE`, also when anything else made the name first:
+    /// then nothing is served rather than shared
+    /// ([`crate::pipe_server::make_one_instance`]). A client can open it from
+    /// here on, before [`next_message`] waits for one.
     pub(super) fn make_pipe(name: &str) -> HANDLE {
-        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-        // Safety: a NUL-terminated name and plain flags; the default
-        // security descriptor.
-        unsafe {
-            CreateNamedPipeW(
-                wide.as_ptr(),
-                PIPE_ACCESS_INBOUND,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                1,
-                0,
-                4096,
-                0,
-                std::ptr::null(),
-            )
-        }
+        crate::pipe_server::make_one_instance(&crate::pipe_server::OneInstance {
+            name,
+            access: PIPE_ACCESS_INBOUND,
+            out_buffer_bytes: 0,
+            in_buffer_bytes: 4096,
+            security: None,
+        })
     }
 
     /// Waits for `pipe`'s client and reads until it lets go; empty when there
@@ -189,31 +185,31 @@ mod server {
         message
     }
 
-    /// One client at a time: accept, read to the end, queue, repeat.
+    /// One client at a time: accept, read to the end, queue, repeat, on one
+    /// pipe instance that stays for the game's life. Closing it between
+    /// clients would leave the name free for another process to make, and
+    /// the hook's next create would fail (#2265).
     pub(super) fn serve(sender: Sender<String>) {
         let name = pipe_name(unsafe { GetCurrentProcessId() });
         unsafe { crate::debug::report(&format!("remote: listening on {name} (#413)")) };
+        let pipe = make_pipe(&name);
+        if pipe == INVALID_HANDLE_VALUE {
+            unsafe {
+                crate::debug::report(&format!(
+                    "remote: {}; no commands from Studio this session",
+                    crate::pipe_server::not_made_line(&name, GetLastError())
+                ))
+            };
+            return;
+        }
         loop {
-            let pipe = make_pipe(&name);
-            if pipe == INVALID_HANDLE_VALUE {
-                unsafe {
-                    crate::debug::report(&format!(
-                        "remote: could not create {name} (error {}); no commands from Studio this session",
-                        GetLastError()
-                    ))
-                };
-                return;
-            }
             for command in commands_in(&next_message(pipe)) {
                 if sender.send(command).is_err() {
                     return;
                 }
             }
-            // Safety: our own handle, done with.
-            unsafe {
-                DisconnectNamedPipe(pipe);
-                CloseHandle(pipe);
-            }
+            // Safety: our own handle; frees the instance for the next client.
+            unsafe { DisconnectNamedPipe(pipe) };
         }
     }
 
@@ -366,5 +362,90 @@ mod tests {
         assert_eq!(server::next_message(pipe), b"echo a\necho b\n");
         // Safety: the test's own handle, done with.
         unsafe { CloseHandle(pipe) };
+    }
+
+    /// A name something else made first is not shared (#2265). The
+    /// squatter leaves room for more instances, so only our create's flag
+    /// refuses it. 32-bit only, like the server.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn a_pipe_name_already_taken_is_not_served() {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
+        let name = format!("{}-taken-test", pipe_name(std::process::id()));
+        let squatter =
+            crate::pipe_squatter::take(&name, PIPE_ACCESS_INBOUND).expect("the name is free");
+        assert_eq!(server::make_pipe(&name), INVALID_HANDLE_VALUE);
+        drop(squatter);
+        // The control: with the name free, ours is made.
+        let ours = server::make_pipe(&name);
+        assert_ne!(ours, INVALID_HANDLE_VALUE);
+        // Safety: the test's own handle, done with.
+        unsafe { CloseHandle(ours) };
+    }
+
+    /// Clients come and go while another process tries all along to make
+    /// the pipe's name (#2265): the name is never free for it, and every
+    /// client is still read. The squatter ends at least one try in each
+    /// client's turn, between one client being read and the next opening the
+    /// pipe, around the time the server frees its instance; it tries all
+    /// along, so it also tries while the instance is free if scheduling lets
+    /// it. In a process of its own, where the real name is its alone. 32-bit
+    /// only, like the server.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn the_name_stays_held_between_clients() {
+        crate::own_process::in_own_process(
+            "remote::tests::the_name_stays_held_between_clients",
+            clients_come_and_go_while_a_squatter_tries,
+        );
+    }
+
+    #[cfg(target_arch = "x86")]
+    fn clients_come_and_go_while_a_squatter_tries() {
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
+        const CLIENTS: usize = 200;
+        let (sender, receiver) = channel();
+        std::thread::spawn(move || server::serve(sender));
+        let name = pipe_name(std::process::id());
+        let send = |text: &str| {
+            let started = Instant::now();
+            loop {
+                match std::fs::OpenOptions::new().write(true).open(&name) {
+                    Ok(mut client) => {
+                        std::io::Write::write_all(&mut client, text.as_bytes()).unwrap();
+                        return;
+                    }
+                    Err(_) if started.elapsed() < Duration::from_secs(5) => {
+                        std::thread::sleep(Duration::from_millis(1))
+                    }
+                    Err(e) => panic!("could not open {name} within 5 s: {e}"),
+                }
+            }
+        };
+        let wait = Duration::from_secs(5);
+        send("echo 0\n");
+        assert_eq!(receiver.recv_timeout(wait).as_deref(), Ok("echo 0"));
+        let squatter = crate::pipe_squatter::Spinner::start(&name, PIPE_ACCESS_INBOUND);
+        for client in 1..=CLIENTS {
+            send(&format!("echo {client}\n"));
+            assert_eq!(
+                receiver.recv_timeout(wait).as_deref(),
+                Ok(format!("echo {client}").as_str()),
+                "client {client}; the squatter made the name: {}",
+                squatter.got_in()
+            );
+            squatter.wait_for_a_try();
+        }
+        match squatter.stop() {
+            // A guard on the counter: a squatter that stops trying fails in
+            // `wait_for_a_try` above, so this holds whenever it is reached.
+            Ok(tries) => assert!(
+                tries > CLIENTS as u64,
+                "only {tries} tries for {CLIENTS} turns: the waits above should have stopped this"
+            ),
+            Err(tries) => panic!("the squatter made the name between clients ({tries} tries)"),
+        }
     }
 }

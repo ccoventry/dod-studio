@@ -14,6 +14,7 @@
 // `native/examples/`, whose output is for the developer running them
 // (#237, D19). Issue #33.
 
+pub mod batch_links;
 pub mod batch_problems;
 pub mod bsp;
 pub mod cloud;
@@ -26,6 +27,7 @@ pub mod downloads;
 pub mod engine_build;
 pub mod game_cfgs_line;
 pub mod game_folder;
+pub mod game_freeze;
 pub mod game_remote;
 pub mod game_requests;
 pub mod game_reuse;
@@ -33,6 +35,7 @@ pub mod hd;
 pub mod headshot_louder;
 pub mod hook_dll;
 pub mod killfeed_layout;
+pub mod local_copies;
 pub mod map_builds;
 pub mod map_check;
 pub mod map_wads;
@@ -2014,13 +2017,6 @@ pub fn cleanup_session_junction_failed(
     why: impl std::fmt::Display,
 ) -> String {
     format!("[cleanup] Failed to remove session_junction {path}: {why}")
-}
-
-pub fn cleanup_pool_junction_failed(
-    path: impl std::fmt::Display,
-    why: impl std::fmt::Display,
-) -> String {
-    format!("[cleanup] Failed to remove pool junction {path}: {why}")
 }
 
 pub fn cleanup_exit_trigger_failed(

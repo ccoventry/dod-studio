@@ -496,7 +496,8 @@ pub fn plan_findings(
         _ => duration_secs,
     };
     if let Some(video_secs) = video_secs {
-        let outside = take_plan::kills_outside(plan, video_secs);
+        let recorded = rate.map_or_else(|| plan.clone(), |rate| plan.as_recorded_at(rate));
+        let outside = take_plan::kills_outside(&recorded, video_secs);
         if let Some(&first) = outside.first() {
             out.push(Finding {
                 at_secs: Some(first),

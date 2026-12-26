@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::clip_frames::count_frames;
-use super::ffmpeg_args::{Encode, encode_settings};
+use super::ffmpeg_args::{Encode, FileTags, encode_settings};
 use super::ffmpeg_run::{RunEnd, name_output, run_to_end, send_named};
 use super::partial_output::{self, Reserved};
 use super::segment_board::{CombinedProgress, SegmentBoard};
@@ -847,7 +847,7 @@ async fn join_segments(
         Path::new(JOIN_LIST),
         &output.partial,
         render.encode.file_ext,
-        job.config.clip_tag.as_deref(),
+        FileTags::of(job),
     );
     let began = std::time::Instant::now();
     let end = run_to_end(job, args, &render.folder.dir, None, None).await;

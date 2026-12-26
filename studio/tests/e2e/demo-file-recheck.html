@@ -87,7 +87,9 @@
       startReview: (paths) => { result.textContent = `review ${paths.join(',')}`; },
       ensureDemoFiles: ensurePresent,
     });
-    initDetailPane(() => demos, () => {}, () => {}, { ensureDemoFiles: ensurePresent });
+    // Stands in for local_copies.js's offer (#1993) when a test sets it.
+    const offerLocalCopies = async (asked) => (window.__offer ? window.__offer(asked) : true);
+    initDetailPane(() => demos, () => {}, () => {}, { ensureDemoFiles: ensurePresent, offerLocalCopies, refusePreview: () => window.__reviewRuns === true });
     draw();
     window.__harnessReady = true;
   </script>
