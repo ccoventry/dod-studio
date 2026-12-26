@@ -30,11 +30,34 @@ pub fn cant_write(path: impl Display, err: impl Display) -> String {
     format!("Couldn't write the report to {path}: {err}")
 }
 
-/// Where the last game's part of the console log is couldn't be written down,
-/// so a report won't offer it.
-pub fn cant_note_console_log(path: impl Display, err: impl Display) -> String {
+/// Why a game's lines in the console log can't be told from another game's
+/// ([`console_log_not_offered`]).
+pub const CONSOLE_LOG_OTHER_GAME: &str = "another game ran from the same folder";
+pub const CONSOLE_LOG_GAME_UNREAD: &str = "Windows didn't say who started the game that ran";
+pub const CONSOLE_LOG_NO_GAME: &str = "no game started";
+
+/// The game has closed and its part of the console log is noted; `None` when
+/// the log couldn't be read.
+pub fn console_log_noted(bytes: Option<u64>) -> String {
+    match bytes {
+        Some(0) => "[report] The game closed and wrote nothing to its console log".to_string(),
+        Some(bytes) => format!(
+            "[report] The game closed; it wrote {} to its console log, which a problem report can include",
+            megabytes(bytes)
+        ),
+        None => console_log_not_offered("the log couldn't be read when the game closed"),
+    }
+}
+
+/// A launch whose console log no report will offer, and why.
+pub fn console_log_not_offered(why: impl Display) -> String {
+    format!("[report] A problem report won't offer the game's console log for this launch: {why}")
+}
+
+/// The note on the last game's console log that couldn't be removed.
+pub fn cant_forget_console_log(path: impl Display, err: impl Display) -> String {
     format!(
-        "⚠️ **A problem report won't offer the game's console log for this game.** Couldn't note where it starts and ends ({path}): {err}"
+        "⚠️ **A problem report may offer an older game's console log.** Couldn't remove {path}: {err}"
     )
 }
 

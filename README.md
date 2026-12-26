@@ -183,8 +183,8 @@ its text and logs before that.
   demo, map and player names.
 - **The game's console log:** what the console showed in the last game DoD Studio
   started, with any chat and server addresses in it. It is ticked for you only
-  when you say the problem was in the game or in a capture. Games you start
-  yourself are left out.
+  when the problem was in the game or in a capture. Games started outside DoD
+  Studio, such as from Steam, are left out.
 - **Taken out of the logs first:** your Windows user name, your PC name and
   folder paths (`D:\Videos\Match 1\a.mp4` becomes `a.mp4`). It can miss one now
   and then, so look before you send.

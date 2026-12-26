@@ -9,7 +9,8 @@
 //!   command goes through the same `command_mask`;
 //! - what the engine answers: `"rcon_password" is "hunter2"`, `setinfo`'s and
 //!   `cvarlist`'s columns, a userinfo string (`\_pw\hunter2\name\Jane`);
-//! - chat, where a player may write a server's password.
+//! - chat, where a player may write a server's password, or a link that joins
+//!   the server with it (`steam://connect/1.2.3.4:27015/hunter2`).
 //!
 //! So everything on a line after a password's name goes, whatever stands
 //! between them. That hides some harmless words too, which costs a report
@@ -20,9 +21,14 @@ use crate::messages::problem_report::HIDDEN_VALUE;
 
 use super::secrets::{NAMES_OF_NO_SECRET, is_name_byte, names_a_password};
 
-/// Words that mean a password in chat though they are too short to be taken
-/// for one in Studio's own logs.
-const CHAT_PASSWORD_WORDS: [&str; 2] = ["pw", "pwd"];
+/// Words a password follows in chat, or in what the engine prints of a bind
+/// or a remote command (`"f5" = "rcon hunter2 status"`), though they are too
+/// common to be taken for one in Studio's own logs.
+const CONSOLE_PASSWORD_WORDS: [&str; 4] = ["pw", "pwd", "pass", "rcon"];
+
+/// A link that joins a server; a `/` and the server's password can follow the
+/// address.
+const JOIN_LINK: &str = "steam://connect/";
 
 /// What the console puts before a line the user typed.
 const PROMPT: char = ']';
@@ -48,10 +54,33 @@ fn hidden_in_line(line: &str) -> String {
         }
         None => line.to_string(),
     };
+    let shown = without_link_passwords(shown);
     match password_name_end(&shown) {
         Some(end) => cut_after(&shown, end),
         None => shown,
     }
+}
+
+/// `line` with what follows the address of every [`JOIN_LINK`] hidden.
+fn without_link_passwords(mut line: String) -> String {
+    let mut from = 0;
+    // ASCII lower case keeps every byte's place, so the ranges hold.
+    while let Some(at) = line.to_ascii_lowercase()[from..].find(JOIN_LINK) {
+        let address = from + at + JOIN_LINK.len();
+        let ends_link = |c: char| c.is_whitespace() || c == '"';
+        let end = line[address..]
+            .find(ends_link)
+            .map_or(line.len(), |n| address + n);
+        from = end;
+        if let Some(slash) = line[address..end].find('/') {
+            let password = address + slash + 1;
+            if password < end {
+                line.replace_range(password..end, HIDDEN_VALUE);
+                from = password + HIDDEN_VALUE.len();
+            }
+        }
+    }
+    line
 }
 
 /// Where the first name of a password in `line` ends.
@@ -66,7 +95,7 @@ fn password_name_end(line: &str) -> Option<usize> {
         let end = at + bytes[at..].iter().take_while(|&&b| is_name_byte(b)).count();
         let name = &line[at..end];
         let is_password = names_a_password(name)
-            || CHAT_PASSWORD_WORDS
+            || CONSOLE_PASSWORD_WORDS
                 .iter()
                 .any(|word| name.eq_ignore_ascii_case(word));
         if is_password && !NAMES_OF_NO_SECRET.contains(&name) {
@@ -136,6 +165,10 @@ mod tests {
                 r"\name\Jane\password\hunter2\rate\25000",
                 format!(r"\name\Jane\password {H}"),
             ),
+            (
+                r#""f5" = "rcon hunter2 status""#,
+                format!(r#""f5" = "rcon {H}"#),
+            ),
             (r"\_pw\hunter2\model\axis-inf", format!(r"\_pw {H}")),
         ] {
             assert_eq!(hide_console_passwords(printed), want, "{printed}");
@@ -145,6 +178,11 @@ mod tests {
     #[test]
     fn a_password_in_chat_is_hidden() {
         for (chat, want) in [
+            ("Jane :  pass is ktp", format!("Jane :  pass {H}")),
+            (
+                "Jane :  Steam://connect/1.2.3.4:27015/ktp or steam://connect/1.2.3.4",
+                format!("Jane :  Steam://connect/1.2.3.4:27015/{H} or steam://connect/1.2.3.4"),
+            ),
             ("Jane :  password is ktp", format!("Jane :  password {H}")),
             ("Jane :  the PW: ktp 123", format!("Jane :  the PW {H}")),
             (

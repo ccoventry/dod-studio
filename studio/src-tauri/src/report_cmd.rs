@@ -41,8 +41,9 @@ pub(crate) fn sources() -> ReportSources {
     ReportSources::for_this_pc(exe_name.as_deref())
 }
 
-/// The files a report can attach today: the last two days' logs and the
-/// newest crash dump, with their sizes. Reads folder listings only.
+/// The files a report can attach today: the last two days' logs, the last
+/// game's console log and the newest crash dump, with their sizes. Reads
+/// folder listings and at most a few KB of the console log.
 #[tauri::command(async)]
 pub fn report_files() -> ReportFiles {
     ReportFiles {

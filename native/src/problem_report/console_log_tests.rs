@@ -27,21 +27,27 @@ fn text_of(part: &ConsolePart) -> String {
 fn mark_in(look: Look) -> ConsoleMark {
     match look {
         Look::Started(m) | Look::StartedOver(m) | Look::Closed(m) => m,
-        Look::Same => panic!("nothing to save"),
+        other => panic!("nothing to save: {other:?}"),
     }
 }
 
-fn any(_: u32) -> bool {
-    true
+fn by_us(_: u32) -> Owner {
+    Owner::ThisStudio
+}
+
+fn watch_on(log: &Path) -> Watch {
+    Watch::new(log.to_path_buf(), Vec::new(), &by_us)
+        .unwrap()
+        .unwrap()
 }
 
 /// A game (pid 7) that wrote `ours` after `before` was in the log, closed.
 fn played(log: &Path, before: &str, ours: &str) -> ConsoleMark {
     append(log, before);
-    let mut watch = Watch::new(log.to_path_buf(), Vec::new()).unwrap();
-    watch.look(&[game(7)], &any);
+    let mut watch = watch_on(log);
+    watch.look(&[game(7)], &by_us);
     append(log, ours);
-    mark_in(watch.look(&[], &any))
+    mark_in(watch.look(&[], &by_us))
 }
 
 #[test]
@@ -60,8 +66,8 @@ fn a_game_still_running_gives_what_it_has_written_so_far() {
     let dir = Scratch::new("console_log_running");
     let log = dir.path().join("qconsole.log");
     append(&log, "older\n");
-    let mut watch = Watch::new(log.clone(), vec![game(3)]).unwrap();
-    let mark = mark_in(watch.look(&[game(3), game(7)], &any));
+    let mut watch = watch_on(&log);
+    let mark = mark_in(watch.look(&[game(7)], &by_us));
     append(&log, "so far\n");
     let part = part_of(&mark, true, NOW).unwrap();
     assert_eq!(text_of(&part), "so far\n");
@@ -72,8 +78,8 @@ fn a_game_still_running_gives_what_it_has_written_so_far() {
 fn a_game_no_studio_saw_close_gives_nothing() {
     let dir = Scratch::new("console_log_unseen_end");
     let log = dir.path().join("qconsole.log");
-    let mut watch = Watch::new(log.clone(), Vec::new()).unwrap();
-    let mark = mark_in(watch.look(&[game(7)], &any));
+    let mut watch = watch_on(&log);
+    let mark = mark_in(watch.look(&[game(7)], &by_us));
     append(&log, "our game\nand perhaps another\n");
     assert_eq!(part_of(&mark, false, NOW), None);
     // The same pid, given to a later game, isn't it.
@@ -81,8 +87,8 @@ fn a_game_no_studio_saw_close_gives_nothing() {
         pid: 7,
         started: 200,
     };
-    assert!(!mark.game.is_in(&[later]));
-    assert!(mark.game.is_in(&[later, game(7)]));
+    assert!(!is_among(&mark.game.into(), &[later]));
+    assert!(is_among(&mark.game.into(), &[later, game(7)]));
 }
 
 #[test]
@@ -116,11 +122,11 @@ fn a_log_cleared_while_the_game_runs_starts_over() {
     let dir = Scratch::new("console_log_cleared");
     let log = dir.path().join("qconsole.log");
     append(&log, "older lines\n");
-    let mut watch = Watch::new(log.clone(), Vec::new()).unwrap();
-    watch.look(&[game(7)], &any);
+    let mut watch = watch_on(&log);
+    watch.look(&[game(7)], &by_us);
     std::fs::remove_file(&log).unwrap();
     append(&log, "after\n");
-    let cleared = watch.look(&[game(7)], &any);
+    let cleared = watch.look(&[game(7)], &by_us);
     assert!(matches!(cleared, Look::StartedOver(_)), "{cleared:?}");
     append(&log, "the clear\n");
     let part = part_of(&mark_in(cleared), true, NOW).unwrap();
@@ -135,11 +141,113 @@ fn a_game_that_wrote_nothing_gives_nothing() {
 }
 
 #[test]
-fn a_game_this_studio_did_not_start_is_not_marked() {
+fn a_game_already_open_in_the_same_folder_means_no_watch() {
+    // The new hl.exe would only show "one instance" while the open game
+    // goes on writing, ours or not.
+    let dir = Scratch::new("console_log_already_open");
+    let log = dir.path().join("qconsole.log");
+    for owner in [Owner::ThisStudio, Owner::SomeoneElse, Owner::Unread] {
+        let watch = Watch::new(log.clone(), vec![game(3)], &|_| owner).unwrap();
+        assert!(watch.is_none(), "{owner:?}");
+    }
+    let mut watch = Watch::new(log, vec![game(3)], &|_| Owner::OtherFolder)
+        .unwrap()
+        .unwrap();
+    let look = watch.look(&[game(3), game(7)], &by_us);
+    assert!(matches!(look, Look::Started(_)), "{look:?}");
+}
+
+/// Ours is pid 7; pid 9 was started from Steam.
+fn nine_is_a_stranger(pid: u32) -> Owner {
+    if pid == 9 {
+        Owner::SomeoneElse
+    } else {
+        Owner::ThisStudio
+    }
+}
+
+#[test]
+fn another_game_from_the_folder_at_any_look_gives_up() {
     let dir = Scratch::new("console_log_stranger");
-    let mut watch = Watch::new(dir.path().join("qconsole.log"), vec![game(3)]).unwrap();
-    assert_eq!(watch.look(&[game(3)], &any), Look::Same);
-    assert_eq!(watch.look(&[game(3), game(9)], &|_| false), Look::Same);
+    let log = dir.path().join("qconsole.log");
+    let gave_up = Look::GaveUp(GaveUp::OtherGame);
+    // Before ours, while HLAE is held up.
+    let mut watch = watch_on(&log);
+    assert_eq!(watch.look(&[], &nine_is_a_stranger), Look::Same);
+    assert_eq!(watch.look(&[game(9)], &nine_is_a_stranger), gave_up);
+    // In the look that finds ours.
+    let both = [game(7), game(9)];
+    assert_eq!(watch_on(&log).look(&both, &nine_is_a_stranger), gave_up);
+    // In the look that sees ours gone.
+    let mut watch = watch_on(&log);
+    watch.look(&[game(7)], &nine_is_a_stranger);
+    assert_eq!(watch.look(&[game(9)], &nine_is_a_stranger), gave_up);
+    // A second one of this Studio's.
+    let mut watch = watch_on(&log);
+    watch.look(&[game(7)], &by_us);
+    assert_eq!(watch.look(&[game(7), game(8)], &by_us), gave_up);
+}
+
+#[test]
+fn a_game_windows_says_nothing_about_yet_is_asked_about_again() {
+    let dir = Scratch::new("console_log_unread");
+    let log = dir.path().join("qconsole.log");
+    let unread = |_| Owner::Unread;
+    let mut watch = watch_on(&log);
+    assert_eq!(watch.look(&[game(7)], &unread), Look::Same);
+    let look = watch.look(&[game(7)], &by_us);
+    assert!(matches!(look, Look::Started(_)), "{look:?}");
+
+    // One that never says, and one gone before it did.
+    let mut watch = watch_on(&log);
+    let last = (0..UNREAD_LOOKS)
+        .map(|_| watch.look(&[game(7)], &unread))
+        .last();
+    assert_eq!(last, Some(Look::GaveUp(GaveUp::Unread)));
+    let mut watch = watch_on(&log);
+    watch.look(&[game(7)], &unread);
+    assert_eq!(watch.look(&[], &by_us), Look::GaveUp(GaveUp::Unread));
+}
+
+#[test]
+fn a_start_time_read_only_later_is_the_same_game() {
+    let dir = Scratch::new("console_log_start_time");
+    let mut watch = watch_on(&dir.path().join("qconsole.log"));
+    let unread = GameProcess { pid: 7, started: 0 };
+    watch.look(&[unread], &by_us);
+    assert_eq!(watch.look(&[game(7)], &by_us), Look::Same);
+}
+
+#[test]
+fn giving_up_forgets_the_games_own_mark_only() {
+    let dir = Scratch::new("console_log_forget");
+    let path = dir.path().join("console_log.json");
+    let mark = played(&dir.path().join("qconsole.log"), "older\n", "our game\n");
+    let give_up = |watched: Option<GameProcess>| {
+        let mut newest = Newest { launch: 1, watched };
+        write_down(Look::GaveUp(GaveUp::OtherGame), &mut newest, &path);
+        assert_eq!(newest.watched, None);
+    };
+    save_mark(&path, &mark).unwrap();
+    give_up(Some(game(8)));
+    assert_eq!(load_mark(&path), Some(mark));
+    give_up(Some(game(7)));
+    assert_eq!(load_mark(&path), None);
+}
+
+#[test]
+fn an_older_launchs_watch_writes_nothing() {
+    // Its launch failed; the next one's game must not become its.
+    let dir = Scratch::new("console_log_older_launch");
+    let path = dir.path().join("console_log.json");
+    let mark = played(&dir.path().join("qconsole.log"), "older\n", "our game\n");
+    save_mark(&path, &mark).unwrap();
+    let mut older = watch_on(&dir.path().join("qconsole.log"));
+    older.game = Some(game(7));
+    // No launch has this number, so it isn't the newest: it returns at once,
+    // though its game is gone and would be noted as closed.
+    watch(older, u64::MAX, &path);
+    assert_eq!(load_mark(&path), Some(mark));
 }
 
 #[test]
@@ -163,10 +271,10 @@ fn a_resumed_watch_notes_the_end() {
     let dir = Scratch::new("console_log_resumed");
     let log = dir.path().join("qconsole.log");
     append(&log, "older\n");
-    let mut watch = Watch::new(log.clone(), Vec::new()).unwrap();
-    let mark = mark_in(watch.look(&[game(7)], &any));
+    let mut watch = watch_on(&log);
+    let mark = mark_in(watch.look(&[game(7)], &by_us));
     append(&log, "our game\n");
-    let closed = mark_in(Watch::resumed(mark).look(&[], &any));
+    let closed = mark_in(Watch::resumed(mark).look(&[], &by_us));
     append(&log, "online\n");
     assert_eq!(
         text_of(&part_of(&closed, false, NOW).unwrap()),

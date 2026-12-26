@@ -8,7 +8,11 @@
 //! game notes where the file ended when the game closed. A report takes what
 //! is between the two, and nothing at all when it can't tell:
 //!
-//! - no launch was noted (the game was started before this Studio version);
+//! - the newest launch started no game that could be noted: the one before it
+//!   isn't "the last game" any more, so its note goes when a launch starts;
+//! - another game ran from the same folder between the launch and the close
+//!   (one the user had open, or started while HLAE was held up), so the lines
+//!   may be its;
 //! - the game closed while no Studio watched it, so a later game may have
 //!   written after it;
 //! - the bytes just before a noted place aren't the ones that were there,
@@ -16,7 +20,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -24,11 +28,20 @@ use sha2::{Digest, Sha256};
 
 use crate::messages::problem_report as msg;
 use crate::shared::paths::console_log_path;
-use crate::sys::process::{GameProcess, games, running_games};
+use crate::sys::launched_game::same_game;
+use crate::sys::process::{GameProcess, games, games_in, refresh, running_games, snapshot};
 use crate::sys::studio_pipe::{instance_name, pipe_on_command_line};
 
 /// How often the watch looks at the game and the log.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
+
+/// How often it looks until the launch's game shows: a game can crash within
+/// a second or two of starting.
+const LOOK_FOR_GAME_EVERY: Duration = Duration::from_millis(500);
+
+/// How many looks in a row a new game may keep its command line and folder
+/// to itself before the watch gives up on telling whose it is.
+const UNREAD_LOOKS: u32 = 10;
 
 /// How long a launch has to start its game before the watch gives up. HLAE
 /// starts it within seconds; a Steam or antivirus prompt can hold it.
@@ -38,8 +51,24 @@ const GAME_START_WAIT: Duration = Duration::from_secs(180);
 /// file is still the one it was noted in.
 const PRINT_BYTES: u64 = 4096;
 
-/// The game this Studio's newest watch is on, until it has noted its end.
-static WATCHED: Mutex<Option<MarkedGame>> = Mutex::new(None);
+/// This Studio's newest launch. Only its watch may write the mark: the watch
+/// of a launch that failed must never take the next launch's game for its
+/// own, with whatever was played in between.
+struct Newest {
+    /// Counts the launches; 0 before the first.
+    launch: u64,
+    /// The game its watch is on, until the watch has noted its end.
+    watched: Option<GameProcess>,
+}
+
+static NEWEST: Mutex<Newest> = Mutex::new(Newest {
+    launch: 0,
+    watched: None,
+});
+
+fn newest() -> MutexGuard<'static, Newest> {
+    lock_recover::lock_or_recover(&NEWEST)
+}
 
 /// A place in the console log: how long the file was, and the SHA-256 of the
 /// last [`PRINT_BYTES`] before it.
@@ -105,17 +134,26 @@ struct MarkedGame {
     started: u64,
 }
 
-impl MarkedGame {
-    fn of(game: GameProcess) -> Self {
+impl From<GameProcess> for MarkedGame {
+    fn from(game: GameProcess) -> Self {
         Self {
             pid: game.pid,
             started: game.started,
         }
     }
+}
 
-    fn is_in(self, games: &[GameProcess]) -> bool {
-        games.iter().any(|&g| Self::of(g) == self)
+impl From<MarkedGame> for GameProcess {
+    fn from(game: MarkedGame) -> Self {
+        Self {
+            pid: game.pid,
+            started: game.started,
+        }
     }
+}
+
+fn is_among(game: &GameProcess, games: &[GameProcess]) -> bool {
+    games.iter().any(|g| same_game(g, game))
 }
 
 /// Where the last game Studio started wrote in its console log.
@@ -199,17 +237,52 @@ fn part_of(mark: &ConsoleMark, ends_now: bool, now: i64) -> Option<ConsolePart> 
 pub fn last_game_part() -> Option<ConsolePart> {
     let mark = load_mark(&mark_path())?;
     // The process list is read only when the answer hangs on it.
-    let ends_now = mark.end.is_none() && (is_watched(mark.game) || mark.game.is_in(&games()));
+    let game = mark.game.into();
+    let ends_now = mark.end.is_none() && (is_watched(&game) || is_among(&game, &games()));
     part_of(&mark, ends_now, now_unix_secs())
+}
+
+/// Whose a running game is, for a launch from the folder its log is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    /// Started by this Studio.
+    ThisStudio,
+    /// Started some other way from the same folder: it writes to the same log.
+    SomeoneElse,
+    /// Runs from another folder, so it has a log of its own.
+    OtherFolder,
+    /// Windows doesn't say (yet).
+    Unread,
+}
+
+/// Why a launch's lines can't be told from another game's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GaveUp {
+    OtherGame,
+    Unread,
+    NoGame,
+}
+
+impl GaveUp {
+    fn text(self) -> &'static str {
+        match self {
+            Self::OtherGame => msg::CONSOLE_LOG_OTHER_GAME,
+            Self::Unread => msg::CONSOLE_LOG_GAME_UNREAD,
+            Self::NoGame => msg::CONSOLE_LOG_NO_GAME,
+        }
+    }
 }
 
 /// A launch being watched: from before its game starts until it has closed.
 struct Watch {
     log: PathBuf,
     start: Place,
-    /// The games running before the launch.
-    before: Vec<GameProcess>,
-    game: Option<MarkedGame>,
+    game: Option<GameProcess>,
+    /// Games from other folders, known not to matter.
+    elsewhere: Vec<GameProcess>,
+    /// A new game Windows didn't say enough about at the last look, and for
+    /// how many looks.
+    unread: Option<(GameProcess, u32)>,
     /// The log's length at the last look.
     len: u64,
 }
@@ -225,18 +298,30 @@ enum Look {
     StartedOver(ConsoleMark),
     /// The game has closed: the mark with its end.
     Closed(ConsoleMark),
+    /// The launch's lines can't be told from another game's.
+    GaveUp(GaveUp),
 }
 
 impl Watch {
-    fn new(log: PathBuf, before: Vec<GameProcess>) -> std::io::Result<Self> {
+    /// A watch on a launch about to happen, or `None` when a game already
+    /// running (`before`) writes to the same log.
+    fn new(
+        log: PathBuf,
+        before: Vec<GameProcess>,
+        owner: &dyn Fn(u32) -> Owner,
+    ) -> std::io::Result<Option<Self>> {
+        if before.iter().any(|g| owner(g.pid) != Owner::OtherFolder) {
+            return Ok(None);
+        }
         let start = Place::end_of(&log)?;
-        Ok(Self {
+        Ok(Some(Self {
             len: start.at,
             log,
             start,
-            before,
             game: None,
-        })
+            elsewhere: before,
+            unread: None,
+        }))
     }
 
     /// The watch on `mark`'s game again, after Studio closed and opened.
@@ -245,34 +330,67 @@ impl Watch {
             len: mark.start.at,
             log: mark.log,
             start: mark.start,
-            before: Vec::new(),
-            game: Some(mark.game),
+            game: Some(mark.game.into()),
+            elsewhere: Vec::new(),
+            unread: None,
         }
     }
 
-    fn mark(&self, game: MarkedGame, end: Option<Place>) -> ConsoleMark {
+    fn mark(&self, game: GameProcess, end: Option<Place>) -> ConsoleMark {
         ConsoleMark {
             log: self.log.clone(),
-            game,
+            game: game.into(),
             start: self.start.clone(),
             closed_unix_secs: end.is_some().then(now_unix_secs),
             end,
         }
     }
 
-    /// Looks once at `games`, the ones running now. `is_ours` says whether a
-    /// new one is this launch's.
-    fn look(&mut self, games: &[GameProcess], is_ours: &dyn Fn(u32) -> bool) -> Look {
+    /// The launch's game among `games` when it is a new one, or why the watch
+    /// gives up. `Err(None)`: ask again at the next look.
+    fn sort_new_games(
+        &mut self,
+        games: &[GameProcess],
+        owner: &dyn Fn(u32) -> Owner,
+    ) -> Result<Option<GameProcess>, Option<GaveUp>> {
+        let mut found = None;
+        let mut unread = None;
+        for game in games {
+            let is_known = self.game.is_some_and(|ours| same_game(&ours, game))
+                || is_among(game, &self.elsewhere);
+            if is_known {
+                continue;
+            }
+            match owner(game.pid) {
+                Owner::OtherFolder => self.elsewhere.push(*game),
+                Owner::ThisStudio if self.game.is_none() && found.is_none() => found = Some(*game),
+                Owner::ThisStudio | Owner::SomeoneElse => return Err(Some(GaveUp::OtherGame)),
+                Owner::Unread => unread = Some(*game),
+            }
+        }
+        // Gone before Windows said whose it was: it may have written.
+        if self.unread.is_some_and(|(was, _)| !is_among(&was, games)) {
+            return Err(Some(GaveUp::Unread));
+        }
+        let looks = self.unread.map_or(0, |(_, looks)| looks) + 1;
+        self.unread = unread.map(|game| (game, looks));
+        match self.unread {
+            Some((_, looks)) if looks >= UNREAD_LOOKS => Err(Some(GaveUp::Unread)),
+            Some(_) => Err(None),
+            None => Ok(found),
+        }
+    }
+
+    /// Looks once at `games`, the ones running now.
+    fn look(&mut self, games: &[GameProcess], owner: &dyn Fn(u32) -> Owner) -> Look {
+        let found = match self.sort_new_games(games, owner) {
+            Ok(found) => found,
+            Err(None) => return Look::Same,
+            Err(Some(why)) => return Look::GaveUp(why),
+        };
         let Some(game) = self.game else {
-            let Some(&new) = games
-                .iter()
-                .find(|g| !self.before.contains(g) && is_ours(g.pid))
-            else {
-                return Look::Same;
-            };
-            let game = MarkedGame::of(new);
-            self.game = Some(game);
-            return Look::Started(self.mark(game, None));
+            self.game = found;
+            return found.map_or(Look::Same, |new| Look::Started(self.mark(new, None)));
         };
         let len = std::fs::metadata(&self.log).map_or(0, |m| m.len());
         // Shorter than a moment ago: the file was deleted (Auto-clear Logs)
@@ -282,7 +400,7 @@ impl Watch {
         if started_over {
             self.start = Place::file_start();
         }
-        if !game.is_in(games) {
+        if !is_among(&game, games) {
             return Look::Closed(self.mark(game, Place::end_of(&self.log).ok()));
         }
         if started_over {
@@ -293,92 +411,170 @@ impl Watch {
     }
 }
 
-/// Whether the game with `pid` was started by this Studio, by the pipe name
-/// on its command line.
-fn is_this_studios(pid: u32) -> bool {
-    running_games()
-        .iter()
-        .find(|g| g.pid == pid)
-        .and_then(|g| pipe_on_command_line(&g.cmd))
-        .is_some_and(|name| name.eq_ignore_ascii_case(&instance_name()))
+/// Whose the game with `pid` is, for one started from `root`: by the pipe
+/// name this Studio puts on the command line of every game it starts.
+fn owner_of(pid: u32, root: &Path) -> Owner {
+    let Some(game) = running_games().into_iter().find(|g| g.pid == pid) else {
+        return Owner::Unread;
+    };
+    let Some(exe) = game.exe.as_deref().filter(|_| !game.cmd.is_empty()) else {
+        return Owner::Unread;
+    };
+    if !is_same_folder(Path::new(exe).parent(), root) {
+        return Owner::OtherFolder;
+    }
+    match pipe_on_command_line(&game.cmd) {
+        Some(name) if name.eq_ignore_ascii_case(&instance_name()) => Owner::ThisStudio,
+        _ => Owner::SomeoneElse,
+    }
 }
 
-fn is_watched(game: MarkedGame) -> bool {
-    *lock_recover::lock_or_recover(&WATCHED) == Some(game)
+/// Whether two paths lead to one folder, links followed. A folder that can't
+/// be read counts as the same one: the safe answer for [`owner_of`].
+fn is_same_folder(a: Option<&Path>, b: &Path) -> bool {
+    match (a.map(std::fs::canonicalize), std::fs::canonicalize(b)) {
+        (Some(Ok(a)), Ok(b)) => a == b,
+        _ => true,
+    }
 }
 
-/// Watches until the game has closed, or until [`GAME_START_WAIT`] with none
-/// started; then the launch before keeps its mark.
-fn watch(mut watch: Watch, mark_path: &Path) {
+fn is_watched(game: &GameProcess) -> bool {
+    newest().watched.is_some_and(|w| same_game(&w, game))
+}
+
+/// Watches launch number `launch` until its game has closed, it gives up, or
+/// a newer launch takes over.
+fn watch(mut watch: Watch, launch: u64, mark_path: &Path) {
     let since = Instant::now();
+    let root = watch.log.parent().unwrap_or(Path::new("")).to_path_buf();
+    let mut sys = snapshot();
     loop {
-        match watch.look(&games(), &is_this_studios) {
-            Look::Same => {}
-            Look::Started(mark) => {
-                *lock_recover::lock_or_recover(&WATCHED) = Some(mark.game);
-                save_or_log(mark_path, &mark);
-            }
-            Look::StartedOver(mark) => save_if_still_last(mark_path, &mark),
-            Look::Closed(mark) => {
-                save_if_still_last(mark_path, &mark);
-                let mut watched = lock_recover::lock_or_recover(&WATCHED);
-                if *watched == Some(mark.game) {
-                    *watched = None;
-                }
-                return;
-            }
+        let mut look = watch.look(&games_in(&sys), &|pid| owner_of(pid, &root));
+        if watch.game.is_none() && look == Look::Same && since.elapsed() > GAME_START_WAIT {
+            look = Look::GaveUp(GaveUp::NoGame);
         }
-        if watch.game.is_none() && since.elapsed() > GAME_START_WAIT {
+        let is_over = matches!(look, Look::Closed(_) | Look::GaveUp(_));
+        let mut newest = newest();
+        if newest.launch != launch {
             return;
         }
-        std::thread::sleep(LOOK_EVERY);
+        write_down(look, &mut newest, mark_path);
+        drop(newest);
+        if is_over {
+            return;
+        }
+        std::thread::sleep(if watch.game.is_none() {
+            LOOK_FOR_GAME_EVERY
+        } else {
+            LOOK_EVERY
+        });
+        refresh(&mut sys);
+    }
+}
+
+/// Keeps the mark on disk to what `look` found, for the newest launch.
+fn write_down(look: Look, newest: &mut Newest, mark_path: &Path) {
+    match look {
+        Look::Same => {}
+        Look::Started(mark) => {
+            newest.watched = Some(mark.game.into());
+            save_or_log(mark_path, &mark);
+        }
+        Look::StartedOver(mark) => save_if_still_last(mark_path, &mark),
+        Look::Closed(mark) => {
+            newest.watched = None;
+            save_if_still_last(mark_path, &mark);
+            let bytes = mark
+                .end
+                .as_ref()
+                .map(|end| end.at.saturating_sub(mark.start.at));
+            crate::log_markdown(&msg::console_log_noted(bytes));
+        }
+        Look::GaveUp(why) => {
+            // Its own mark only: another Studio may have saved one since.
+            let ours = newest.watched.take();
+            if let (Some(ours), Some(saved)) = (ours, load_mark(mark_path))
+                && same_game(&ours, &saved.game.into())
+            {
+                forget_mark(mark_path);
+            }
+            crate::log_markdown(&msg::console_log_not_offered(why.text()));
+        }
     }
 }
 
 /// Saves `mark` unless a game started since has the file's one place.
 fn save_if_still_last(path: &Path, mark: &ConsoleMark) {
-    if load_mark(path).is_some_and(|saved| saved.game == mark.game) {
+    if load_mark(path).is_some_and(|saved| same_game(&saved.game.into(), &mark.game.into())) {
         save_or_log(path, mark);
     }
 }
 
 fn save_or_log(path: &Path, mark: &ConsoleMark) {
     if let Err(e) = save_mark(path, mark) {
-        crate::log_markdown(&msg::cant_note_console_log(path.display(), e));
+        // An older mark left in its place would be offered as this one.
+        forget_mark(path);
+        crate::log_markdown(&msg::console_log_not_offered(e));
     }
 }
 
-fn start_watch(on: Watch) {
+fn forget_mark(path: &Path) {
+    if let Err(e) = std::fs::remove_file(path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        crate::log_markdown(&msg::cant_forget_console_log(path.display(), e));
+    }
+}
+
+fn start_watch(on: Watch, launch: u64) {
     let started = std::thread::Builder::new()
         .name("console_log_mark".into())
-        .spawn(move || watch(on, &mark_path()));
+        .spawn(move || watch(on, launch, &mark_path()));
     if let Err(e) = started {
-        crate::log_markdown(&msg::cant_note_console_log("qconsole.log", e));
+        crate::log_markdown(&msg::console_log_not_offered(e));
     }
 }
 
 /// Notes where the console log beside `game_exe` ends, and watches the game
-/// that is about to start. Call it just before every launch of the game;
-/// a batch that runs in a game already open belongs to that game's launch.
+/// that is about to start. The game before it is no longer the last one, so
+/// its mark goes. Call it just before every launch of the game; a batch that
+/// runs in a game already open belongs to that game's launch.
 pub fn note_launch(game_exe: &Path) {
+    let launch = {
+        let mut newest = newest();
+        newest.launch += 1;
+        newest.watched = None;
+        forget_mark(&mark_path());
+        newest.launch
+    };
     let Some(root) = game_exe.parent() else {
         return;
     };
-    match Watch::new(console_log_path(root), games()) {
-        Ok(on) => start_watch(on),
-        Err(e) => crate::log_markdown(&msg::cant_note_console_log("qconsole.log", e)),
+    match Watch::new(console_log_path(root), games(), &|pid| owner_of(pid, root)) {
+        Ok(Some(on)) => start_watch(on, launch),
+        Ok(None) => {
+            crate::log_markdown(&msg::console_log_not_offered(GaveUp::OtherGame.text()));
+        }
+        Err(e) => crate::log_markdown(&msg::console_log_not_offered(e)),
     }
 }
 
 /// Call once when Studio starts: goes on watching a game that a Studio which
 /// has closed since started, when it still runs.
 pub fn resume_watch() {
-    if let Some(mark) = load_mark(&mark_path())
-        && mark.end.is_none()
-        && mark.game.is_in(&games())
-    {
-        *lock_recover::lock_or_recover(&WATCHED) = Some(mark.game);
-        start_watch(Watch::resumed(mark));
+    let mut newest = newest();
+    // A launch since Studio started has the mark's one place.
+    if newest.launch != 0 {
+        return;
+    }
+    let Some(mark) = load_mark(&mark_path()).filter(|mark| mark.end.is_none()) else {
+        return;
+    };
+    let game = mark.game.into();
+    if is_among(&game, &games()) {
+        newest.launch += 1;
+        newest.watched = Some(game);
+        start_watch(Watch::resumed(mark), newest.launch);
     }
 }
 
