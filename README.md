@@ -181,10 +181,12 @@ its text and logs before that.
   reply.
 - **In the logs:** what DoD Studio and the game did today and yesterday, with
   demo, map and player names.
-- **Taken out of the logs first:** your Windows user name and PC name, folder
-  paths (only the last name stays), and any password or Steam sign-in that DoD
-  Studio recognizes. It can miss any of these now and then, so look before you
-  send.
+- **Taken out of the logs first:** your Windows user name, your PC name and
+  folder paths (only the last name stays). It can miss one now and then, so look
+  before you send.
+- **Passwords:** DoD Studio doesn't write your passwords to its logs, and the
+  game's own console log isn't sent. If a console command in the logs sets one,
+  like `rcon_password`, its value is hidden where DoD Studio recognizes it.
 - **Crash dumps:** a copy of the program's memory, so one can hold anything that
   was in it. A dump is never ticked for you. Tick one only when asked.
 - **Where it goes:** through a small relay at Cloudflare to a private project at
