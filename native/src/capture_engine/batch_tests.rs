@@ -286,6 +286,24 @@ fn a_capture_folder_that_cant_be_made_leaves_no_links() {
     );
 }
 
+/// The same list once the folders that can't be used are left out, the first
+/// one (where the session folder goes) among them: the batch gets past its
+/// folder links (#2446).
+#[test]
+fn a_batch_goes_on_without_a_capture_folder_that_cant_be_made() {
+    let folders = Folders::new("folder_left_out");
+    let blocker = folders.root.path().join("a_file");
+    std::fs::write(&blocker, b"x").unwrap();
+    let mut run = Run::new(&folders);
+    let unusable = blocker.join("cap1");
+    run.config.primary_media_dir = Some(unusable.clone());
+    run.config.capture_directories = vec![unusable, folders.capture_dir()];
+    crate::patch::capture_folders::leave_out_unusable_folders(&mut run.config).unwrap();
+    assert_eq!(run.events(Vec::new()), ["Starting(0)", "AllCompleted"]);
+    assert!(folders.capture_dir().is_dir());
+    assert_nothing_linked(&folders);
+}
+
 /// No link or signal folder the batch made is left beside hl.exe.
 fn assert_nothing_linked(folders: &Folders) {
     for link in [
