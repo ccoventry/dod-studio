@@ -42,9 +42,10 @@ import { setSelectKeeping, selectValueKeeping } from './select_keep.js';
  *   and currentCaptureMode().
  */
 export function createSettingsSync({ getState, currentCaptureMode }) {
-  // Set when the startup load failed: the form then holds its blank defaults
-  // (Flush Decals off over a saved on, empty paths), so no save may write them
-  // over the file (#1820 review).
+  // Set when the startup load failed, reading the file or filling the form from
+  // it (#2445): some or all of the form then holds its blank defaults (Flush
+  // Decals off over a saved on, empty paths), so no save may write them over
+  // the file (#1820 review).
   let loadFailed = false;
   function settingsLoadFailed() {
     loadFailed = true;
@@ -61,7 +62,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     const message = err?.message ?? String(err);
     logFrontendEvent(STRINGS.IPC.settingsFillFailedLog(message, err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
     // Sticky: it says that this session's changes are not saved.
-    showToast(STRINGS.IPC.settingsFillFailed(message), 'error', 0, { sticky: true });
+    showToast(STRINGS.IPC.SETTINGS_FILL_FAILED, 'error', 0, { sticky: true });
   }
 
   /** Saves the settings file. A failed save is toasted by saveSettings and

@@ -62,7 +62,7 @@ describe('persistAppSettings after the form could not be filled (#2445)', () => 
 
   it('saves nothing, and says so in a toast that stays and in the log', async () => {
     const sync = failedFill();
-    expect(showToast).toHaveBeenCalledExactlyOnceWith(STRINGS.IPC.settingsFillFailed('bad commands'), 'error', 0, { sticky: true });
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(STRINGS.IPC.SETTINGS_FILL_FAILED, 'error', 0, { sticky: true });
     expect(logFrontendEvent.mock.calls[0][0]).toContain('bad commands');
     await expect(sync.persistAppSettings()).resolves.toEqual({ failed: false });
     expect(saveSettings).not.toHaveBeenCalled();

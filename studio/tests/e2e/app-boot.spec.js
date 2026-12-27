@@ -154,7 +154,12 @@ test('an error while the form is filled from the settings never saves the half-f
   await expect.poll(() => page.evaluate(() => window.__mockWindowDestroyed ?? 0)).toBe(1);
   const calls = await page.evaluate(() => window.__mockInvocations.map((c) => c.cmd));
   expect(calls).not.toContain('save_settings');
-  await expect(page.locator('#toast-container')).toContainText('could not show all of your settings (bad commands)');
+
+  // The message stays, fits the window, and its × closes it.
+  const toast = page.locator('.toast-error').filter({ hasText: 'could not show all of your settings' });
+  await expect(toast).toBeInViewport({ ratio: 1 });
+  await toast.locator('.toast-close').click();
+  await expect(toast).toHaveCount(0);
 });
 
 test('the line shown while a project opens counts the missing demos it looks for (#1964)', async ({ page }) => {
