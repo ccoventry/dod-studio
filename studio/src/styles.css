@@ -397,6 +397,18 @@ html.picking-path * {
   cursor: help;
 }
 
+/* New, beside the button and beside a script's name in its window. */
+.vegas-script-new {
+  align-self: center;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--primary-accent);
+  color: var(--text-strong);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: help;
+}
+
 /* Read by a screen reader (the button's aria-describedby), never seen. */
 .visually-hidden {
   position: absolute;

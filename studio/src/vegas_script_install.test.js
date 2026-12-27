@@ -28,6 +28,7 @@ function fakeElement(tag = 'div') {
     type: '',
     style: {},
     dataset: {},
+    attributes: {},
     children: [],
     handlers: {},
     get className() { return [...classes].join(' '); },
@@ -35,6 +36,7 @@ function fakeElement(tag = 'div') {
     classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c) },
     append(...kids) { el.children.push(...kids); },
     replaceChildren(...kids) { el.children = kids; },
+    setAttribute(name, value) { el.attributes[name] = String(value); },
     addEventListener(type, fn) { el.handlers[type] = fn; },
     click() { return el.handlers.click?.(); },
     focus() { focused = el; },
@@ -48,7 +50,8 @@ function descendants(el) {
 }
 
 const IDS = [
-  'vegas-script-install-btn', 'vegas-script-install-mark', 'vegas-script-install-mark-text', 'vegas-scripts-modal', 'vegas-scripts-folder',
+  'vegas-script-install-btn', 'vegas-script-install-new', 'vegas-script-install-mark', 'vegas-script-install-mark-text',
+  'vegas-scripts-modal', 'vegas-scripts-folder',
   'vegas-scripts-all', 'vegas-scripts-list', 'vegas-scripts-status', 'vegas-scripts-install-btn',
   'vegas-scripts-close-btn', 'vegas-scripts-help-btn',
 ];
@@ -312,84 +315,145 @@ describe('keyboard and focus (#2067)', () => {
   });
 });
 
-describe('pointing out a script an update added (#2310)', () => {
-  /** The new-script toast's call, if one was shown. */
-  const noticeCall = () => showToast.mock.calls.find(([, , , options]) => options?.action?.label === STRINGS.VEGAS_SCRIPTS.NEW_SCRIPTS_ACTION);
+describe('a script an update added is marked New (#2067)', () => {
+  const chipOf = (li) => descendants(li).find((el) => el.classList?.contains('vegas-script-new'));
+  const markedRows = () => Object.entries(rows()).filter(([, li]) => chipOf(li)).map(([id]) => id);
+  const buttonNew = () => page['vegas-script-install-new'];
+  const updated = async () => report(row('nameplates', 'current'), row('relink_clips', 'missing'), row('kill_markers', 'missing'));
 
-  it('toasts at start-up, and its button opens the window with the new script ticked', async () => {
-    start({ status: async () => report(row('nameplates', 'current'), row('relink_clips', 'current'), row('kill_markers', 'missing')) });
+  it('on its row and on the button, not on a script that shipped before the mark did', async () => {
+    const ui = start({ status: updated });
     await flush();
-    const call = noticeCall();
-    expect(call[0]).toContain("This update adds a VEGAS script you don't have yet");
-    await call[3].action.onClick();
-    await flush();
-    expect(page['vegas-scripts-modal'].style.display).toBe('flex');
-    expect(boxOf(rows().kill_markers).checked).toBe(true);
-    expect(boxOf(rows().nameplates).checked).toBe(false);
-    expect(page['vegas-scripts-install-btn'].textContent).toBe('Install 1 script');
-  });
-
-  it('shows it once: a second check, or a later start, says nothing', async () => {
-    const storage = fakeStorage();
-    const status = async () => report(row('nameplates', 'current'), row('kill_markers', 'missing'));
-    const ui = start({ status, storage });
-    await flush();
-    await ui.checkForMark();
-    start({ status, storage });
-    await flush();
-    expect(showToast.mock.calls.filter(([, , , o]) => o?.sticky)).toHaveLength(1);
-  });
-
-  it('a script seen in the window is not pointed out at the next start', async () => {
-    const storage = fakeStorage();
-    let rowsNow = [row('nameplates', 'missing'), row('kill_markers', 'missing')];
-    const status = async () => report(...rowsNow);
-    const ui = start({ status, storage });
+    expect(buttonNew().hidden).toBe(false);
+    expect(buttonNew().textContent).toBe('New');
     await ui.open();
-    rowsNow = [row('nameplates', 'current'), row('kill_markers', 'missing')];
-    start({ status, storage });
-    await flush();
-    expect(noticeCall()).toBeUndefined();
+    expect(markedRows()).toEqual(['kill_markers']);
+    expect(chipOf(rows().kill_markers).textContent).toBe('New');
+    // Marked, not ticked: the user picks it.
+    expect(boxOf(rows().kill_markers).checked).toBe(false);
+    expect(showToast).not.toHaveBeenCalled();
   });
 
-  // The toast sits above the window, so Show scripts can be clicked with it open.
-  it('with the window open, keeps the ticks the user set and ticks the new script, without reading the menu again', async () => {
-    const status = vi.fn(async () => report(row('nameplates', 'different'), row('relink_clips', 'current'), row('kill_markers', 'missing')));
+  it('is read out: the tick box by its title and "new", the button by both of its marks', async () => {
+    const ui = start({ status: async () => report(row('nameplates', 'different'), row('kill_markers', 'missing')) });
+    await flush();
+    expect(page['vegas-script-install-mark-text'].textContent)
+      .toBe(`${STRINGS.VEGAS_SCRIPTS.buttonNewTitle(1)} ${STRINGS.VEGAS_SCRIPTS.buttonMarkTitle(1)}`);
+    expect(page['vegas-script-install-mark'].textContent).toBe('⚠ 1');
+    await ui.open();
+    expect(boxOf(rows().kill_markers).attributes['aria-label']).toBe('DoD Studio kill_markers.cs, new');
+    expect(boxOf(rows().nameplates).attributes['aria-label']).toBeUndefined();
+  });
+
+  it('keeps the marks while the window is open, and drops them once it closes', async () => {
+    const ui = start({ status: updated });
+    await flush();
+    await ui.open();
+    expect(buttonNew().hidden).toBe(false);
+    page['vegas-scripts-close-btn'].click();
+    expect(buttonNew().hidden).toBe(true);
+    expect(page['vegas-script-install-mark-text'].textContent).toBe('');
+    await ui.open();
+    expect(markedRows()).toEqual([]);
+  });
+
+  it('stays off at the next start once the window was closed, and on when it never opened', async () => {
+    const storage = fakeStorage();
+    start({ status: updated, storage });
+    await flush();
+    const ui = start({ status: updated, storage });
+    await flush();
+    expect(buttonNew().hidden).toBe(false);
+    await ui.open();
+    pressKey('Escape');
+    start({ status: updated, storage });
+    await flush();
+    expect(buttonNew().hidden).toBe(true);
+  });
+
+  it('goes from a script once it is installed, and from the button with the last one', async () => {
+    let installed = [];
+    const status = async () => report(row('nameplates', 'current'), ...['kill_markers', 'check_movie'].map((id) => row(id, installed.includes(id) ? 'current' : 'missing')));
+    const install = vi.fn(async (ids) => { installed = [...installed, ...ids]; return 'D:\\Docs'; });
+    const ui = start({ status, install });
+    await ui.open();
+    expect(markedRows()).toEqual(['kill_markers', 'check_movie']);
+    const tickAndInstall = async (id) => {
+      boxOf(rows()[id]).checked = true;
+      boxOf(rows()[id]).handlers.change();
+      await page['vegas-scripts-install-btn'].click();
+    };
+    await tickAndInstall('kill_markers');
+    expect(markedRows()).toEqual(['check_movie']);
+    expect(buttonNew().hidden).toBe(false);
+    await tickAndInstall('check_movie');
+    expect(markedRows()).toEqual([]);
+    expect(buttonNew().hidden).toBe(true);
+  });
+
+  it('marks nothing on a first install, also once one script of it is in', async () => {
+    let first = 'missing';
+    const status = async () => report(row('nameplates', first), row('kill_markers', 'missing'));
+    const ui = start({ status, install: async () => { first = 'current'; return 'D:\\Docs'; } });
+    await flush();
+    expect(buttonNew().hidden).toBe(true);
+    await ui.open();
+    expect(markedRows()).toEqual([]);
+    boxOf(rows().kill_markers).checked = false;
+    boxOf(rows().kill_markers).handlers.change();
+    await page['vegas-scripts-install-btn'].click();
+    expect(markedRows()).toEqual([]);
+    expect(buttonNew().hidden).toBe(true);
+  });
+
+  it('keeps the button marks when the window closes without having listed the scripts', async () => {
+    const status = vi.fn(async () => report(row('nameplates', 'different'), row('kill_markers', 'missing')));
     const ui = start({ status });
     await flush();
+    status.mockRejectedValueOnce(new Error('no Documents folder'));
     await ui.open();
-    const nameplates = boxOf(rows().nameplates);
-    expect(nameplates.checked).toBe(true);
-    nameplates.checked = false;
-    nameplates.handlers.change();
-    await noticeCall()[3].action.onClick();
-    await flush();
-    expect(boxOf(rows().nameplates).checked).toBe(false);
-    expect(boxOf(rows().kill_markers).checked).toBe(true);
-    expect(status).toHaveBeenCalledTimes(2);
-    expect(page['vegas-scripts-install-btn'].textContent).toBe('Install 1 script');
+    page['vegas-scripts-close-btn'].click();
+    expect(buttonNew().hidden).toBe(false);
+    expect(page['vegas-script-install-mark'].hidden).toBe(false);
   });
 
-  it('while an Install runs, ticks the new script once the Install ends', async () => {
-    let finish;
-    const install = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
-    const ui = start({ install, status: async () => report(row('nameplates', 'different'), row('relink_clips', 'current'), row('kill_markers', 'missing')) });
+  it('keeps them when the window closes while it still reads, though the start-up check has finished', async () => {
+    const answers = [];
+    const ui = start({ status: () => new Promise((resolve) => { answers.push(resolve); }) });
+    const opening = ui.open();
+    const listed = report(row('nameplates', 'current'), row('kill_markers', 'missing'));
+    answers[0](listed);
     await flush();
-    await ui.open();
-    const installing = page['vegas-scripts-install-btn'].click();
-    await vi.waitFor(() => expect(install).toHaveBeenCalledWith(['nameplates']));
-    await noticeCall()[3].action.onClick();
-    expect(page['vegas-scripts-modal'].style.display).toBe('flex');
-    finish('D:\\Docs\\Vegas Script Menu');
-    await installing;
-    expect(boxOf(rows().kill_markers).checked).toBe(true);
-    expect(boxOf(rows().kill_markers).disabled).toBe(false);
+    expect(rows()).toEqual({});
+    pressKey('Escape');
+    expect(buttonNew().hidden).toBe(false);
+    answers[1](listed);
+    await opening;
+    expect(buttonNew().hidden).toBe(false);
   });
 
-  it('opening the window by its button ticks nothing new once a script is installed', async () => {
-    const ui = start({ status: async () => report(row('nameplates', 'current'), row('kill_markers', 'missing')) });
-    await flush();
+  it('is not New again after an installed copy is removed, also when Studio closed with the window open', async () => {
+    const storage = fakeStorage();
+    let killMarkers = 'missing';
+    const status = async () => report(row('nameplates', 'current'), row('kill_markers', killMarkers));
+    const ui = start({ status, storage, install: async () => { killMarkers = 'current'; return 'D:\\Docs'; } });
     await ui.open();
-    expect(boxOf(rows().kill_markers).checked).toBe(false);
+    boxOf(rows().kill_markers).checked = true;
+    boxOf(rows().kill_markers).handlers.change();
+    await page['vegas-scripts-install-btn'].click();
+    killMarkers = 'missing';
+    start({ status, storage });
+    await flush();
+    expect(buttonNew().hidden).toBe(true);
+  });
+
+  it('still marks a new script after one start that found the menu empty', async () => {
+    const storage = fakeStorage();
+    start({ status: async () => report(row('nameplates', 'missing'), row('kill_markers', 'missing')), storage });
+    await flush();
+    expect(buttonNew().hidden).toBe(true);
+    start({ status: updated, storage });
+    await flush();
+    expect(buttonNew().hidden).toBe(false);
   });
 });
