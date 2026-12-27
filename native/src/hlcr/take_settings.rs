@@ -68,7 +68,8 @@ impl From<&CustomCommand> for ScheduledCommand {
 #[serde(default)]
 pub struct CaptureSettings {
     /// `v<HASH_VERSION>-<16 hex digits>`, over everything below but
-    /// `app_version` ([`CaptureSettings::hash_of`]).
+    /// `app_version` ([`CaptureSettings::hash_of`]), the commands as typed,
+    /// before their passwords were hidden.
     pub hash: String,
     /// `CaptureMode::to_str_id`.
     pub mode: String,
@@ -106,10 +107,10 @@ pub struct CaptureSettings {
 
 impl CaptureSettings {
     /// The settings `config` captures with, hash filled in and passwords
-    /// hidden. Reads the game's
-    /// configs when Initial Commands don't state the field of view (the
-    /// start-up configs cached; a config an Initial `exec` runs read once
-    /// while a batch holds it, else fresh: `hold_followed_execs`).
+    /// hidden. Reads the game's configs when Initial Commands don't state the
+    /// field of view (the start-up configs cached; a config an Initial `exec`
+    /// runs read once while a batch holds it, else fresh:
+    /// `hold_followed_execs`).
     pub fn from_config(config: &PatcherConfig, app_version: &str) -> Self {
         let mut settings = Self {
             hash: String::new(),
@@ -147,8 +148,10 @@ impl CaptureSettings {
         settings
     }
 
-    /// Hides the value of every password the commands set.
-    fn hide_passwords(&mut self) {
+    /// Hides the value of every password the commands set, comments included.
+    /// Settings already hidden stay as they are. For a record read back from
+    /// a build that saved them as typed; [`Self::from_config`] hides its own.
+    pub fn hide_passwords(&mut self) {
         let commands = self.commands.iter_mut().map(|c| &mut c.command);
         for command in self.lines.iter_mut().chain(commands) {
             *command = masked(command).into_owned();
@@ -401,11 +404,11 @@ mod tests {
     }
 
     #[test]
-    fn recording_leaves_the_commands_the_batch_runs_as_typed() {
-        let config = config_running("rcon_password madeup1", "sv_password madeup2");
-        CaptureSettings::from_config(&config, "9.9.9");
-        assert_eq!(config.init_commands[1], "rcon_password madeup1");
-        assert_eq!(config.custom_commands[0].command, "sv_password madeup2");
+    fn a_password_in_a_commented_out_command_is_not_recorded() {
+        let config = config_running("// rcon_password madeup1", "slowmo // sv_password madeup2");
+        let s = CaptureSettings::from_config(&config, "9.9.9");
+        assert_eq!(s.lines[1], "// rcon_password <hidden>");
+        assert_eq!(s.commands[0].command, "slowmo // sv_password <hidden>");
     }
 
     #[test]

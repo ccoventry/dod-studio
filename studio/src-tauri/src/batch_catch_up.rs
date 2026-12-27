@@ -90,6 +90,10 @@ fn catch_up_one(
     log: Option<&str>,
     log_path: &Path,
 ) -> CaughtUpBatch {
+    // A build before #2450 planned the batch with passwords as typed.
+    if let Some(settings) = &mut manifest.settings {
+        settings.hide_passwords();
+    }
     follow_moved_takes(&mut manifest);
     // The batch ended long ago: no take is still being flushed.
     let mut blocks = verify_capture_takes_settling(&manifest, None, &mut |_| {});
@@ -366,6 +370,29 @@ mod tests {
         );
         let beside = native::hlcr::take_meta::read_for_take(&done).expect("take file");
         assert_eq!(beside.settings, Some(settings));
+    }
+
+    #[test]
+    fn a_batch_planned_by_an_older_build_is_caught_up_without_its_password() {
+        let manifests = Scratch::new("catch_up_password");
+        let takes = Scratch::new("catch_up_password_takes");
+        let done = takes.path().join("b0");
+        std::fs::create_dir_all(&done).unwrap();
+        std::fs::write(done.join("00000.tga"), b"x").unwrap();
+        let mut m = manifest("session_p", vec![block(&done, 0, vec![0])], &["u0"]);
+        m.capture_fps = 120;
+        m.capture_mode = "frame_sequence".to_string();
+        m.settings = Some(native::hlcr::take_settings::CaptureSettings {
+            lines: vec!["rcon_password madeup1".to_string()],
+            ..Default::default()
+        });
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+
+        let batches = catch_up_in(&manifests, None, &no_log());
+        let sent = batches[0].capture_settings.as_ref().expect("settings");
+        assert_eq!(sent.lines, ["rcon_password <hidden>"]);
+        let beside = native::hlcr::take_meta::read_for_take(&done).expect("take file");
+        assert_eq!(beside.settings.as_ref(), Some(sent));
     }
 
     #[test]

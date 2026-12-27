@@ -1,7 +1,9 @@
-//! What the activity log may show of a console command: the command with the
-//! value of any password it sets hidden (#1955). A Scheduled Command the
-//! patcher could not write, or one a patched demo drops, is logged by its
-//! text, and a password among them would land there with its value.
+//! What the activity log may show, and a take's record may keep, of a console
+//! command: the command with the value of any password it sets hidden (#1955,
+//! #2450). A Scheduled Command the patcher could not write, or one a patched
+//! demo drops, is logged by its text, and every take records the commands it
+//! was captured with (`hlcr::take_settings`), so a password among them would
+//! land in a file people share.
 //!
 //! The rule, the same as `goldsrc-hooks`' `command_mask` (both are tested on
 //! `test-fixtures/secret_command_lines.txt`, and `source-checks`'
@@ -19,7 +21,9 @@
 //!   `"rcon_password x"`) and is masked by the same rule;
 //! - so is an unquoted `alias` or `bind` body (from the third argument on,
 //!   which the engine joins into one, quotes removed) and the line `cmd`
-//!   forwards (from the second).
+//!   forwards (from the second);
+//! - a `//` comment loses what follows its first word named like a password
+//!   (`// rcon_password x`): a command switched off keeps its value.
 //!
 //! It errs towards hiding, like the name rule it builds on.
 
@@ -168,6 +172,29 @@ fn masked_address(command: &str, args: &[Arg]) -> Option<String> {
     (!inner[word_end..].trim().is_empty()).then(|| format!("{} {HIDDEN}", &inner[..word_end]))
 }
 
+/// Where `command`'s `//` comment starts: at the first unquoted argument that
+/// opens with one.
+fn comment_start(command: &str, args: &[Arg]) -> Option<usize> {
+    args.iter()
+        .find(|arg| !arg.quoted && command[arg.inner.clone()].starts_with("//"))
+        .map(|arg| arg.inner.start)
+}
+
+/// A comment's text with what follows its first password name hidden; None
+/// when it names none, or nothing follows. Read word by word, not as a
+/// command: a comment can be prose (`// server password: x`).
+fn masked_comment(comment: &str) -> Option<String> {
+    let mut end = 0;
+    for word in comment.split_inclusive(char::is_whitespace) {
+        end += word.len();
+        if is_secret_name(word.trim_matches(|c: char| !c.is_alphanumeric())) {
+            let follows = !comment[end..].trim().is_empty();
+            return follows.then(|| format!("{}{HIDDEN}", &comment[..end]));
+        }
+    }
+    None
+}
+
 /// Appends `command` (one, no `;`) masked to `out`; says whether it hid
 /// anything.
 fn push_masked(out: &mut String, command: &str) -> bool {
@@ -220,6 +247,12 @@ fn push_masked(out: &mut String, command: &str) -> bool {
         out.push_str(&command[..start]);
         out.push_str(&rest);
         return matches!(rest, Cow::Owned(_));
+    }
+    if let Some(start) = comment_start(command, &args) {
+        let changed = push_masked(out, &command[..start]);
+        let hidden = masked_comment(&command[start..]);
+        out.push_str(hidden.as_deref().unwrap_or(&command[start..]));
+        return changed || hidden.is_some();
     }
     let mut changed = false;
     let mut copied = 0;
