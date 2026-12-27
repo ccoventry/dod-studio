@@ -98,10 +98,14 @@ test('a damaged demo with more than one map greys out Split now and offers Repai
     });
     window.__mockInvokeHandlers.split_demo_auto = ({ path }) => new Promise((resolve) => {
       window.__splitPath = path;
-      window.__finishSplit = () => resolve([
-        { index: 0, path: 'C:/demos/monday-wsod25_r07_m1_h2_repaired_split1_anzio.dem', map: 'dod_anzio', seconds: 1479, size_bytes: 1 },
-        { index: 1, path: 'C:/demos/monday-wsod25_r07_m1_h2_repaired_split2_pandemic_aim.dem', map: 'dod_pandemic_aim', seconds: 48, size_bytes: 1 },
-      ]);
+      window.__finishSplit = () => resolve({
+        written: [
+          { index: 0, path: 'C:/demos/monday-wsod25_r07_m1_h2_repaired_split1_anzio.dem', map: 'dod_anzio', seconds: 1479, size_bytes: 1 },
+          { index: 1, path: 'C:/demos/monday-wsod25_r07_m1_h2_repaired_split2_pandemic_aim.dem', map: 'dod_pandemic_aim', seconds: 148, size_bytes: 1 },
+        ],
+        left_out: [],
+        cancelled: false,
+      });
     });
   }, { both, piece });
   await page.evaluate(() => window.__openDemo('C:/demos/monday-wsod25_r07_m1_h2.dem'));
