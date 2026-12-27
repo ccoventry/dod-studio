@@ -9,7 +9,7 @@ use super::{RenderJobRuntime, RenderJobView, RenderManager, history_for, take_ra
 use crate::render_live_ffmpeg::path_for_setting;
 use lock_recover::lock_or_recover;
 use native::hlcr::autosave::{
-    RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus, RenderSessionData,
+    EndedRow, RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus, RenderSessionData,
 };
 use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::scanner::{ClipData, ClipType};
@@ -45,21 +45,51 @@ pub(super) fn write_autosave_to(
         target_custom_codec_args: config.custom_codec_args.clone(),
         jobs: Vec::new(),
     };
-    store_session(path, render_session, session_of_rows(head, jobs));
+    let mut held = lock_or_recover(render_session);
+    let session = session_of_rows(head, jobs, held.as_ref());
+    save_autosave_to(path, &session);
+    *held = Some(session);
 }
 
-/// `head` (the batch's own settings) with the rows as its jobs, but for the
-/// ones the user cancelled: a recovery offers what was left to render, and
-/// an Error row again, never a row the user asked not to render (#1916).
-fn session_of_rows(head: RenderSessionData, jobs: &[RenderJobRuntime]) -> RenderSessionData {
+/// `head` (the batch's own settings) with the rows as its jobs. A recovery
+/// queues what was left to render and brings the other rows back as they
+/// were (#1730): see `ended_row`. `held` is the session the rows were last
+/// saved in.
+fn session_of_rows(
+    head: RenderSessionData,
+    jobs: &[RenderJobRuntime],
+    held: Option<&RenderSessionData>,
+) -> RenderSessionData {
     RenderSessionData {
         jobs: jobs
             .iter()
-            .filter(|j| !is_cancelled(j))
-            .map(autosave_job_of)
+            .map(|j| AutosaveJob {
+                ended: ended_row(j, held),
+                ..autosave_job_of(j)
+            })
             .collect(),
         ..head
     }
+}
+
+/// How the row `j` had ended, for one a recovery must not queue: one the
+/// user cancelled, or one that had failed before this batch started. A row
+/// that failed in this batch is offered again (#1916): it was left to render
+/// when the batch began, so `held` still has it as that.
+fn ended_row(j: &RenderJobRuntime, held: Option<&RenderSessionData>) -> Option<EndedRow> {
+    if is_cancelled(j) {
+        return Some(EndedRow::Cancelled);
+    }
+    let failed_in_this_batch = || {
+        held.is_some_and(|s| {
+            s.jobs
+                .iter()
+                .any(|rj| rj.is_left_to_render() && is_entry_for(rj, &j.clip))
+        })
+    };
+    (j.status == "Error" && !failed_in_this_batch()).then(|| EndedRow::Error {
+        log: j.error_log.clone(),
+    })
 }
 
 /// A row the user cancelled: Cancelled, or Rendering with its stop asked
@@ -71,6 +101,7 @@ fn is_cancelled(j: &RenderJobRuntime) -> bool {
     j.status == "Cancelled" || (j.status == "Rendering" && j.cancel_flag.load(Ordering::Relaxed))
 }
 
+/// The row `j`'s entry as one left to render, or Completed for a Finished one.
 fn autosave_job_of(j: &RenderJobRuntime) -> AutosaveJob {
     AutosaveJob {
         take_folder: j.clip.take_folder.clone(),
@@ -82,6 +113,7 @@ fn autosave_job_of(j: &RenderJobRuntime) -> AutosaveJob {
         } else {
             AutosaveJobStatus::Pending
         },
+        ended: None,
         name: j.clip.base_name.clone(),
         codec: Some(j.codec.to_str_id().to_string()),
         custom_codec_args: Some(j.custom_codec_args.clone()),
@@ -94,17 +126,8 @@ fn autosave_job_of(j: &RenderJobRuntime) -> AutosaveJob {
 }
 
 /// The blank clip `recovered_jobs` makes for an entry saved without one.
-fn is_stub_clip(clip: &ClipData) -> bool {
+pub(super) fn is_stub_clip(clip: &ClipData) -> bool {
     clip.img_folder.is_empty() && clip.video_file.is_none() && clip.frame_count == 0
-}
-
-fn store_session(
-    path: &Path,
-    render_session: &Arc<Mutex<Option<RenderSessionData>>>,
-    session: RenderSessionData,
-) {
-    save_autosave_to(path, &session);
-    *lock_or_recover(render_session) = Some(session);
 }
 
 /// Brings the file in line with `jobs` while no batch runs: rewritten when a
@@ -118,12 +141,13 @@ pub(super) fn sync_idle_autosave_to(
     jobs: &[RenderJobRuntime],
     fallback: Option<&RenderConfig>,
 ) {
+    let mut held = lock_or_recover(render_session);
     if !jobs.iter().any(|j| j.status == "Queued") {
         let _ = std::fs::remove_file(path);
-        *lock_or_recover(render_session) = None;
+        *held = None;
         return;
     }
-    let head = match lock_or_recover(render_session).as_ref() {
+    let head = match held.as_ref() {
         Some(s) => RenderSessionData {
             jobs: Vec::new(),
             ..s.clone()
@@ -139,7 +163,9 @@ pub(super) fn sync_idle_autosave_to(
             None => return,
         },
     };
-    store_session(path, render_session, session_of_rows(head, jobs));
+    let session = session_of_rows(head, jobs, held.as_ref());
+    save_autosave_to(path, &session);
+    *held = Some(session);
 }
 
 /// A render of the row `id` finished: marks its entry Completed and writes
@@ -147,9 +173,9 @@ pub(super) fn sync_idle_autosave_to(
 /// landed between the job's own status and this update put it back to
 /// Queued, and a Completed entry would recover it as done. The row check, the
 /// mark and the write share one jobs lock, the order `requeue_rows` takes.
-/// A row with no entry gets a Completed one: a Cancel that reached its render
-/// as FFmpeg ended took the entry out (#1916), and a recovery still lists the
-/// finished take.
+/// The entry may read Cancelled by then, when a Cancel reached the render as
+/// FFmpeg ended (#1916). A row with no entry gets a Completed one, so a
+/// recovery still lists the finished take.
 pub(super) fn mark_finished_in_autosave_to(
     path: &Path,
     jobs: &Arc<Mutex<Vec<RenderJobRuntime>>>,
@@ -163,6 +189,7 @@ pub(super) fn mark_finished_in_autosave_to(
     if let Some(session) = lock_or_recover(render_session).as_mut() {
         if let Some(rj) = autosave_entry(session, &job.clip) {
             rj.status = AutosaveJobStatus::Completed;
+            rj.ended = None;
             rj.output_path = job.output_path.clone();
         } else {
             session.jobs.push(autosave_job_of(job));
@@ -171,19 +198,20 @@ pub(super) fn mark_finished_in_autosave_to(
     }
 }
 
-/// While a batch runs, takes the entries of the rows the user cancelled
-/// (`is_cancelled`) or removed out of the recovery file, so Studio closing or
-/// crashing before the batch ends does not offer them back (#1916, #2248);
-/// the batch's end removes the file as before. Only a cancelled row's
-/// Pending entry goes: a Completed stub of the same folder (matched on the
-/// folder alone) is left. A removed row (Remove, Delete Take, take cleanup)
-/// leaves no row for its entries, which go as the file written with no batch
-/// running leaves them out. An entry saved without its clip stays while any
-/// row of its take is listed, so of an older file's two Completed stubs for a
-/// HUD pair, both stay while either row does. The caller holds the jobs lock,
-/// as every writer of the file does. Nothing is written with no session kept
-/// (a Clear Queue dropped it, #1904) or no entry taken out.
-pub(super) fn drop_unwanted_from_autosave_to(
+/// While a batch runs, marks the entries of the rows the user cancelled
+/// (`is_cancelled`) as Cancelled and takes those of removed rows out of the
+/// recovery file, so Studio closing or crashing before the batch ends does
+/// not queue either again (#1916, #1730, #2248); the batch's end removes the
+/// file as before. Only a cancelled row's entry that was left to render is
+/// marked: a Completed stub of the same folder (matched on the folder alone)
+/// is left. A removed row (Remove, Delete Take, take cleanup) leaves no row
+/// for its entries, which go as the file written with no batch running leaves
+/// them out. An entry saved without its clip stays while any row of its take
+/// is listed, so of an older file's two Completed stubs for a HUD pair, both
+/// stay while either row does. The caller holds the jobs lock, as every writer
+/// of the file does. Nothing is written with no session kept (a Clear Queue
+/// dropped it, #1904) or no entry changed.
+pub(super) fn settle_unwanted_in_autosave_to(
     path: &Path,
     render_session: &Arc<Mutex<Option<RenderSessionData>>>,
     jobs: &[RenderJobRuntime],
@@ -193,19 +221,21 @@ pub(super) fn drop_unwanted_from_autosave_to(
         return;
     };
     let before = session.jobs.len();
+    let mut marked = false;
     for job in jobs.iter().filter(|j| is_cancelled(j)) {
-        if let Some(i) = session
+        if let Some(rj) = session
             .jobs
-            .iter()
-            .position(|rj| rj.status == AutosaveJobStatus::Pending && is_entry_for(rj, &job.clip))
+            .iter_mut()
+            .find(|rj| rj.is_left_to_render() && is_entry_for(rj, &job.clip))
         {
-            session.jobs.remove(i);
+            rj.ended = Some(EndedRow::Cancelled);
+            marked = true;
         }
     }
     session
         .jobs
         .retain(|rj| jobs.iter().any(|j| is_entry_for(rj, &j.clip)));
-    if session.jobs.len() < before {
+    if marked || session.jobs.len() < before {
         save_autosave_to(path, session);
     }
 }
@@ -283,7 +313,8 @@ pub struct RenderAutosaveSummary {
     pub completed_count: usize,
 }
 
-/// What the recovery prompt offers, or `None` when every job had finished:
+/// What the recovery prompt offers, or `None` when no job is left to render
+/// (cancelled rows and ones that had failed before are not, #1730):
 /// a scan writes the autosave too, so a scan after a batch ended (or one
 /// whose takes were all rendered before) leaves a file with nothing left to
 /// render, and the prompt said "didn't finish cleanly" over "Pending: 0".
@@ -291,7 +322,7 @@ fn recovery_summary(session: RenderSessionData) -> Option<RenderAutosaveSummary>
     let pending_count = session
         .jobs
         .iter()
-        .filter(|j| j.status == AutosaveJobStatus::Pending)
+        .filter(|j| j.is_left_to_render())
         .count();
     if pending_count == 0 {
         return None;
@@ -327,6 +358,12 @@ impl From<&crate::settings_manager::AppSettings> for RecoverySettings {
     }
 }
 
+/// What Start says while the row `name`, saved without its scanned take, is
+/// Queued.
+pub(super) fn stub_needs_scan(name: &str) -> String {
+    crate::messages::recovered_batch_needs_scan(&format!("the frames and audio of {name}"))
+}
+
 /// The `RenderConfig` Start needs for a recovered batch (#770): codec and
 /// fps from the autosave (each job also carries its own), FFmpeg, export
 /// pool and concurrency from current settings. A Queued job the autosave
@@ -338,12 +375,9 @@ pub(super) fn recovered_config(
     if let Some(stub) = session
         .jobs
         .iter()
-        .find(|j| j.status == AutosaveJobStatus::Pending && j.clip.is_none())
+        .find(|j| j.is_left_to_render() && j.clip.is_none())
     {
-        return Err(crate::messages::recovered_batch_needs_scan(&format!(
-            "the frames and audio of {}",
-            stub.name
-        )));
+        return Err(stub_needs_scan(&stub.name));
     }
     Ok(RenderConfig {
         ffmpeg_path: path_for_setting(&settings.ffmpeg_path),
@@ -366,7 +400,8 @@ pub(super) fn recovered_config(
     })
 }
 
-/// The autosave's jobs as rows: Completed ones Finished, Pending ones Queued.
+/// The autosave's jobs as rows: Completed ones Finished, Pending ones Queued,
+/// or Cancelled or Error as they were (`EndedRow`, #1730).
 /// Each job recovers with its own codec/fps (#85): the snapshot records them
 /// per job, and `set_render_job_codec` updates it when a job's Skip toggle
 /// changes. A snapshot from before that falls back to the batch's.
@@ -377,10 +412,13 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
         .enumerate()
         .map(|(i, rj)| {
             let settings = session.job_settings(rj);
-            let (status, progress) = if rj.status == AutosaveJobStatus::Completed {
-                ("Finished".to_string(), 100u32)
-            } else {
-                ("Queued".to_string(), 0u32)
+            let (status, progress, error_log) = match (&rj.status, &rj.ended) {
+                (AutosaveJobStatus::Completed, _) => ("Finished", 100u32, None),
+                (AutosaveJobStatus::Pending, None) => ("Queued", 0, None),
+                (AutosaveJobStatus::Pending, Some(EndedRow::Cancelled)) => ("Cancelled", 0, None),
+                (AutosaveJobStatus::Pending, Some(EndedRow::Error { log })) => {
+                    ("Error", 0, log.clone())
+                }
             };
             // Only worth a stat for a job that actually finished and has a real
             // path recorded — a re-queued job has neither yet.
@@ -418,10 +456,10 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                     partial: None,
                     has_no_sound: false,
                 }),
-                status,
+                status: status.to_string(),
                 speed: String::new(),
                 progress,
-                error_log: None,
+                error_log,
                 output_path: rj.output_path.clone(),
                 output_size_bytes,
                 cancel_flag: Arc::new(AtomicBool::new(false)),
@@ -469,6 +507,7 @@ pub(super) mod fixtures {
         AutosaveJob {
             output_path: String::new(),
             status,
+            ended: None,
             name: name.to_string(),
             codec: Some("h264".to_string()),
             custom_codec_args: Some(String::new()),
