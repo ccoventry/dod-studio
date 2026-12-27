@@ -178,9 +178,10 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   EVERY in-game test runs on BOTH PRE and POST, each reported separately; only skip one when the change
   provably runs identical code on both, and say why. Never write the game's .cfg files or anything in `dod\`.
 - Screenshots and videos: main checkout's `local\review-images\<issue>\`. Build a comparison video like
-  this: the reported player, gun and moment first, others after; side by side, quarter speed, a marker on the
-  frame where the change bites, and a title card saying what to look for. Then draw the stopwatch over the whole
-  frame, last: `python -I tools/agent-kit/frames.py clock <in.mp4> <out_stem> --fps 120`.
+  this, at real speed: the reported player, gun and moment first, others after; side by side, a marker on the
+  frame where the change bites, and a title card saying what to look for. Then draw the stopwatch over the
+  whole frame, last: `python -I tools/agent-kit/frames.py clock <in.mp4> <out_stem> --fps 120`, which writes the
+  real-time and the quarter-speed copy.
 
 ## Results
 Write RESULTS\<topic>.md early and keep it current: tests run and one-line output, probe results (install +
