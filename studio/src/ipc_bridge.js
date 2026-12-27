@@ -21,6 +21,17 @@ export function logFrontendEvent(message) {
   });
 }
 
+/** Resolves once every line logFrontendEvent queued before the call has been
+ *  sent, or after `capMs` if one never gets its answer. close_guard.js waits
+ *  for it before destroying the window, which would otherwise drop the
+ *  close's last lines still in the queue (#2012); the cap keeps a stuck
+ *  write from holding the close. Never rejects (the queue catches its own). */
+export function drainFrontendLog(capMs = 1000) {
+  let timer;
+  const cap = new Promise((resolve) => { timer = setTimeout(resolve, capMs); });
+  return Promise.race([logQueue, cap]).finally(() => clearTimeout(timer));
+}
+
 /** Opens Explorer with today's activity log pre-selected — AppData/logs
  *  isn't somewhere most users would think to go looking on their own. */
 export async function openActivityLog() {
@@ -129,7 +140,8 @@ export async function writeProjectFile(path, contents) {
  * Resolves `{ demos, unchanged }`. `known` is demo_identity.js's knownDemo for demos
  * already in the queue: the backend skips each one whose file is unchanged on
  * disk and counts it in `unchanged` instead of parsing it again.
- * `includeSubfolders` false reads only each folder's own demos (#531).
+ * `includeSubfolders` false reads only each folder's own demos (#531);
+ * `gamePath`, the game's exe, finds the maps the wallshot tag needs (#621).
  */
 /**
  * Files and folders dropped from Windows (#530), sorted on disk: resolves
@@ -144,8 +156,8 @@ export async function sortDroppedPaths(paths) {
     });
 }
 
-export async function scanDirectory(scanId, scanPaths, known = [], workers = undefined, includeSubfolders = true) {
-  return invoke("scan_directory", { scanId, paths: scanPaths, known, workers, includeSubfolders })
+export async function scanDirectory(scanId, scanPaths, known = [], workers = undefined, { includeSubfolders = true, gamePath = undefined } = {}) {
+  return invoke("scan_directory", { scanId, paths: scanPaths, known, workers, includeSubfolders, gamePath })
     .catch((err) => {
       console.error("IPC Execution Error (scan_directory):", err);
       showToast(STRINGS.IPC.scanError(err), 'error');
@@ -998,6 +1010,17 @@ export async function calculateExportPoolSpace(paths) {
   return invoke("calculate_export_pool_space", { paths: paths })
     .catch((err) => {
       console.error("IPC Execution Error (calculate_export_pool_space):", err);
+      throw err;
+    });
+}
+
+/** For each of `paths`, the folder its files' drive is mounted at (`F:\\`),
+ *  past a junction or a `subst` drive (#2056), or null: a share, or a path
+ *  Windows can't place. */
+export async function captureFolderDrives(paths) {
+  return invoke("capture_folder_drives", { paths })
+    .catch((err) => {
+      console.error("IPC Execution Error (capture_folder_drives):", err);
       throw err;
     });
 }

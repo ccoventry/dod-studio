@@ -329,7 +329,7 @@ pub fn refuse_from_studio(frame: &mut StudioLines, line: &str) -> bool {
         return false;
     };
     for name in &refused {
-        crate::commands::console_print(&console_note(name));
+        crate::commands::console_notice(&console_note(name));
     }
     unsafe { crate::debug::report(&refused_from_studio_line(line)) };
     // Unread, a queued line would reach the next reader, maybe a later
@@ -795,6 +795,10 @@ mod tests {
         assert!(note.starts_with("spec_mode is locked while a review runs"));
         assert!(note.contains("ds_demo_review stop"));
         assert!(note.ends_with('\n'));
+        assert!(
+            crate::commands::notice_line(&note)
+                .starts_with("[DoD Studio] spec_mode is locked while a review runs")
+        );
     }
 
     #[test]

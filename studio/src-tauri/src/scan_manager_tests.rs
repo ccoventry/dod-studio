@@ -501,12 +501,14 @@ fn a_scanned_demo_carries_its_highlights_version_and_where_a_stall_stops_it() {
         key: Some("1-00".into()),
         tail: Some("aa".into()),
     };
+    let maps = WallMaps::default();
     let demo = serialized_demo(
         &path,
         "ci_fixture.dem".into(),
         identity,
         highlights,
         &analysis,
+        &maps,
     );
     assert_eq!(demo.file_key.as_deref(), Some("1-00"));
     assert_eq!(demo.file_tail.as_deref(), Some("aa"));
@@ -524,6 +526,37 @@ fn a_scanned_demo_carries_its_highlights_version_and_where_a_stall_stops_it() {
         json["highlights_version"],
         ::analysis::highlights::HIGHLIGHTS_VERSION
     );
+}
+
+#[test]
+fn a_scanned_highlight_carries_each_kills_facts() {
+    let path = fixture_path();
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let analysis = ::analysis::Analysis::try_from_bytes(&bytes).unwrap();
+    let found = ::analysis::highlights::highlights(&analysis);
+    let highlight = found.shown().next().expect("a highlight");
+    let kills: Vec<_> = highlight.kills.iter().map(|k| k.frame_index).collect();
+    let streak: SerializedStreak = serde_json::from_value(serde_json::json!({
+        "start_tick": kills[0], "end_tick": kills[0], "source_demo": "a.dem",
+        "target_player": null, "kill_count": kills.len(), "timeline_string": "",
+        "duration_string": "", "player_index": highlight.slot.unwrap(),
+        "kills": kills.iter().map(|tick| (*tick, 1.0, "K98")).collect::<Vec<_>>(),
+        "start_index": 0, "end_index": kills.len() - 1, "total_demo_frames": 1,
+        "demo_fps": 100.0, "viewdemo_times": [],
+    }))
+    .unwrap();
+    assert!(streak.through.is_empty(), "an older project's");
+    let frames = std::sync::Arc::new(Vec::new());
+    let highlights = (100.0, vec![streak.into()], true, None, 0, None, frames);
+    let maps = WallMaps::default();
+    let unread = FileIdentity {
+        key: None,
+        tail: None,
+    };
+    let demo = serialized_demo(&path, "a.dem".into(), unread, highlights, &analysis, &maps);
+    // One entry per kill: an empty list would read as an older scan's.
+    assert_eq!(demo.streaks[0].shots.len(), kills.len());
+    assert_eq!(demo.streaks[0].through, vec![None; kills.len()]);
 }
 
 #[test]

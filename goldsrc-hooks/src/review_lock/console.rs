@@ -83,7 +83,7 @@ unsafe extern "C" fn wrapped() {
         return;
     };
     if super::refuses(command) {
-        crate::commands::console_print(&super::console_note(command));
+        crate::commands::console_notice(&super::console_note(command));
         unsafe { crate::debug::report(&refused_line(&argv)) };
         return;
     }
@@ -171,7 +171,7 @@ fn guard_cvars() {
         }
         // Once per review: HLAE recording sets host_framerate every frame.
         if !NOTED[i].swap(true, Ordering::Relaxed) {
-            crate::commands::console_print(&super::console_note(cvar_name));
+            crate::commands::console_notice(&super::console_note(cvar_name));
             unsafe {
                 crate::debug::report(&format!(
                     "review_lock: {cvar_name} changed to {now} during a review; put back to {kept}"
