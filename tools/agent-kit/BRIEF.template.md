@@ -155,8 +155,8 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   REFUSED (2) = wrong Steam account: do not launch, write it in your results.
 - Exactly one launch chain per owner name: check that no earlier chain of yours is still alive before you start
   one. Every game session has a hard time limit and a hang check, and you end your own game, by its PID.
-- Close the game before you switch the install or the hook DLL: Studio reuses any running game that has the
-  hook pipe, whatever it was started with (#666), so a "POST" test can run on a PRE game without a word.
+- Close your game before you switch the install or the hook DLL: Studio compares a running game with its own
+  settings and won't just reuse one that differs (#666), so the test stops at that question.
 - `release <topic>` only after your game has exited (it refuses while hl.exe runs); never hold it while
   writing code.
 - Games stay behind the user's windows unless your prompt says the machine is free: Studio's
@@ -177,10 +177,10 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   end: `tools/agent-kit/play_through.py`. Installs: PRE and POST movie installs, NEVER the stock `Half-Life`.
   EVERY in-game test runs on BOTH PRE and POST, each reported separately; only skip one when the change
   provably runs identical code on both, and say why. Never write the game's .cfg files or anything in `dod\`.
-- Screenshots and videos: main checkout's `local\review-images\<issue>\`. Every comparison video gets the
-  stopwatch drawn last: `python -I tools/agent-kit/frames.py clock <in.mp4> <out_stem> --fps 120`. It shows
-  the reported player, gun and moment first, others after: side by side, quarter speed, a marker on the frame
-  where the change bites, and a title card saying what to look for.
+- Screenshots and videos: main checkout's `local\review-images\<issue>\`. Build a comparison video like
+  this: the reported player, gun and moment first, others after; side by side, quarter speed, a marker on the
+  frame where the change bites, and a title card saying what to look for. Then draw the stopwatch over the whole
+  frame, last: `python -I tools/agent-kit/frames.py clock <in.mp4> <out_stem> --fps 120`.
 
 ## Results
 Write RESULTS\<topic>.md early and keep it current: tests run and one-line output, probe results (install +
