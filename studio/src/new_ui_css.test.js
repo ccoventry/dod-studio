@@ -6,7 +6,7 @@ const read = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8
 /** Every selector of a stylesheet, those inside @media too. */
 function selectors(css) {
   return [...css.matchAll(/([^{}]+)\{/g)]
-    .flatMap((m) => m[1].split(','))
+    .flatMap((m) => m[1].split(/,(?![^(]*\))/)) // not the commas in :is(a, b)
     .map((s) => s.trim())
     .filter((s) => s && !s.startsWith('@'));
 }

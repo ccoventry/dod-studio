@@ -239,3 +239,26 @@ test('today\'s look keeps the Explorer\'s limit at 500px short of the window', a
   await page.locator('.nav-tab-btn[data-nav="demo-analyzer"]').click();
   expect(await widestExplorer(page)).toBe(700);
 });
+
+for (const width of [800, 1200, 1440, 1920]) {
+  test(`the queue shows whole file names and every column beside the sidebar, ${width}px wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await boot(page, { on: true });
+    // A usual name: the date, the event and the map.
+    await page.evaluate(() => document.querySelectorAll('#master-demo-table-body td:nth-child(2) > span:first-child')
+      .forEach((name) => { name.textContent = '2026-09-28_scrim_avalanche.dem'; }));
+    const wrapper = page.locator('#pane-workspace .table-wrapper');
+    expect(await wrapper.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    const cut = await page.locator('#master-demo-table :is(th, td), #master-demo-table-body td:nth-child(2) > span:first-child')
+      .evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent.trim()));
+    expect(cut).toEqual([]);
+    // Each header sits over its column.
+    const centre = (box) => box.x + box.width / 2;
+    const row = page.locator('#master-demo-table-body tr:not(.queue-totals-row)').first();
+    for (let column = 3; column <= 7; column++) {
+      const header = await page.locator(`#master-demo-table th:nth-child(${column})`).boundingBox();
+      const cell = await row.locator(`td:nth-child(${column})`).boundingBox();
+      expect(Math.abs(centre(header) - centre(cell))).toBeLessThan(1);
+    }
+  });
+}
