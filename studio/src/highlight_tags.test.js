@@ -68,6 +68,35 @@ describe('double and triple kills', () => {
   });
 });
 
+describe('wallshots and corner shots', () => {
+  const garands = (...through) => streak(through.map((_, i) => [60 + i * 10, 'Garand']), { through });
+
+  it('are told from what the scan says the bullet went through', () => {
+    expect(tagTexts(garands('wall'))).toEqual(['Wallshot']);
+    expect(tagTexts(garands('corner'))).toEqual(['Corner shot']);
+    expect(tagTexts(garands('wall', null, 'corner', 'wall'))).toEqual(['Wallshot ×2', 'Corner shot']);
+  });
+
+  it('need the scan to say so: nothing for no map, or an older scan', () => {
+    expect(tagTexts(garands(null))).toEqual([]);
+    expect(tagTexts(streak([[60, 'Garand']]))).toEqual([]);
+  });
+
+  it('count one bullet once, a wall over a corner and either over nothing', () => {
+    const double = (...through) => tagTexts(streak([[60, 'K98'], [60, 'K98']], { through }));
+    expect(double('wall', 'wall')).toEqual(['Double kill', 'Wallshot']);
+    expect(double(null, 'wall')).toEqual(['Double kill', 'Wallshot']);
+    expect(double('wall', null)).toEqual(['Double kill', 'Wallshot']);
+    expect(double('corner', 'wall')).toEqual(['Double kill', 'Wallshot']);
+    expect(double('wall', 'corner')).toEqual(['Double kill', 'Wallshot']);
+    expect(double('corner', null)).toEqual(['Double kill', 'Corner shot']);
+  });
+
+  it('follow the Kill Range', () => {
+    expect(tagTexts({ ...garands('wall', 'corner'), start_index: 1 })).toEqual(['Corner shot']);
+  });
+});
+
 describe('a noscope', () => {
   const noscope = (weapon, fired) => tagTexts(streak([[60, weapon]], { shots: [fired] }));
 

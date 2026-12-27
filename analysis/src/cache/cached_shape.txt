@@ -1,6 +1,6 @@
 # The analyzer cache's field paths at this SCHEMA_VERSION: see
 # analysis/src/cache/shape_tests.rs before changing this file.
-schema_version 23
+schema_version 24
 entry .analysis.demo_info.damage.byte_offset
 entry .analysis.demo_info.damage.bytes_unread
 entry .analysis.demo_info.damage.frame_index
@@ -92,6 +92,7 @@ entry .analysis.state.kill_positions[].victim
 entry .analysis.state.kill_positions[].victim_origin
 entry .analysis.state.kill_positions[].victim_origin[]
 entry .analysis.state.kill_positions[].victim_team
+entry .analysis.state.kill_positions[].wallshot
 entry .analysis.state.kill_positions[].weapon
 entry .analysis.state.last_time_left
 entry .analysis.state.map_changed
@@ -213,6 +214,7 @@ entry .analysis.state.rounds[].Completed.start_time.viewdemo_offset.nanos
 entry .analysis.state.rounds[].Completed.start_time.viewdemo_offset.secs
 entry .analysis.state.rounds[].Completed.winner_stats
 entry .analysis.state.rounds[].Completed.winner_stats[]
+entry .analysis.state.sent_brushes
 entry .analysis.state.server_address
 entry .analysis.state.server_name
 entry .analysis.state.signon_maps[]

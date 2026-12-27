@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  visibleFiles, pretickedPaths, canSave, issueTitle, reportText, issueUrl, defaultReportName,
+  crashIdFor, visibleFiles, pretickedPaths, canSave, issueTitle, reportText, issueUrl, defaultReportName,
   defaultReportPath, tooBigForGitHub, fileDateText, MAX_ISSUE_URL_CHARS, MAX_TITLE_CHARS, ISSUE_NEW_URL,
   REPORT_TEXT_NAME, sameReportForm,
 } from './report_logic.js';
@@ -16,6 +16,21 @@ const FILES = [
 const VERSIONS = { studio: '0.2.1-17', channel: 'experimental', engine: '25th Anniversary', hlae: '2.192.4.0', windows: 'Windows 11 Home (build 26300)' };
 
 const paramsOf = (url) => new URL(url).searchParams;
+
+describe('which crash a report is about (#2147)', () => {
+  const crash = { id: 'crash_1.dmp', text: 'The game closed unexpectedly at 9:42 PM (x).\n\nWhat I was doing: ' };
+
+  it('is the one the prompt opened it with, whatever is written after its line', () => {
+    expect(crashIdFor(crash, crash.text)).toBe('crash_1.dmp');
+    expect(crashIdFor(crash, `Hi! ${crash.text}a jump`)).toBe('crash_1.dmp');
+  });
+
+  it('is none once that line is gone, or when no prompt opened it', () => {
+    expect(crashIdFor(crash, 'The queue is empty')).toBeNull();
+    expect(crashIdFor(null, 'It froze')).toBeNull();
+    expect(crashIdFor({ id: 'crash_1.dmp', text: '' }, 'It froze')).toBeNull();
+  });
+});
 
 describe('which files are ticked (#934)', () => {
   it('a problem in Studio ticks the activity logs only', () => {

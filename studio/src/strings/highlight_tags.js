@@ -15,6 +15,10 @@ export const HIGHLIGHT_TAGS_STRINGS = {
     multiKillTitle: (n) => `One bullet (or one rocket) killed ${numberWord(n)} players: the demo has their deaths at the same moment. An automatic weapon gets it only when the demo shows a single round leaving its clip, since it can fire twice almost at once.`,
     grenadeMultiKill: (n) => (SIZE_WORDS[n] ? `Grenade ${SIZE_WORDS[n]}` : `Grenade ${n}K`),
     grenadeMultiKillTitle: (n) => `One grenade killed ${numberWord(n)} players.`,
+    WALLSHOT: 'Wallshot',
+    WALLSHOT_TITLE: 'The bullet went through a wall, a floor or a closed door before it killed. Told from the bullet holes in the demo and from its map, so the game needs that map when the demo is scanned. Windows and see-through railings don\'t count.',
+    CORNER_SHOT: 'Corner shot',
+    CORNER_SHOT_TITLE: 'The bullet went through the edge of a wall, a door frame or a window sill before it killed. Told the same way as a wallshot, so the game needs the demo\'s map when it is scanned.',
     NOSCOPE: 'Noscope',
     NOSCOPE_TITLE: 'A kill with a sniper rifle without looking through its scope. The demo only says this for the player who recorded it.',
     // The short names players use.

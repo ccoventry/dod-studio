@@ -323,7 +323,7 @@ pub fn status_line() -> Option<String> {
 
 fn give_up(why: &str) {
     GAVE_UP.store(true, Ordering::Relaxed);
-    crate::commands::console_print(&format!("{NAME}: not applied -- {why}\n"));
+    crate::commands::console_notice(&format!("{NAME} not applied -- {why}\n"));
     unsafe { crate::debug::report(&format!("map_wind: {why}")) };
 }
 

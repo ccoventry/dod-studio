@@ -19,7 +19,7 @@ import { reportFiles, reportCheckFiles, reportVersions, saveProblemReport, revea
 import { startReportSending } from './report_send.js';
 import { neverFitsASentReport } from './report_send_logic.js';
 import {
-  visibleFiles, pretickedPaths, canSave, reportText, issueUrl, defaultReportName, defaultReportPath, tooBigForGitHub, sameReportForm,
+  crashIdFor, visibleFiles, pretickedPaths, canSave, reportText, issueUrl, defaultReportName, defaultReportPath, tooBigForGitHub, sameReportForm,
   fileDateText, GITHUB_ATTACHMENT_LIMIT_BYTES, REPORT_TEXT_NAME,
 } from './report_logic.js';
 
@@ -97,6 +97,7 @@ function createProblemReport(deps) {
   let readingFiles = false; // the open's read of the files is still running
   let saved = null; // { path, text, url, form } of the last saved zip
   let sentForm = null; // the form of the last report that arrived
+  let crash = null; // { id, text } the crash prompt opened the dialog with
   let loading = Promise.resolve(); // the open's read of the files and versions
 
   const kind = () => document.querySelector('input[name="report-kind"]:checked')?.value || 'problem';
@@ -253,7 +254,8 @@ function createProblemReport(deps) {
     const checked = await deps.checkFiles(shown.map((f) => f.path));
     const picked = checked?.files || [];
     const missing = checked?.missing || [];
-    return { ...details, reportText: reportText({ ...written, files: picked, missing }), paths: picked.map((f) => f.path), missing };
+    const crashId = crashIdFor(crash, description());
+    return { ...details, crashId, reportText: reportText({ ...written, files: picked, missing }), paths: picked.map((f) => f.path), missing };
   }
 
   /** Writes the zip of what is ticked now to `dest`, with progress, and
@@ -354,8 +356,9 @@ function createProblemReport(deps) {
 
   /** Opens the dialog as a problem report from `where`, starting with
    *  `description` when nothing is written yet (a crash's report,
-   *  crash_notice.js). A text the user already wrote is kept as it is. */
-  async function openFor({ where: place, description: text }) {
+   *  crash_notice.js, whose `crashId` it is about). A text the user already
+   *  wrote is kept as it is. */
+  async function openFor({ where: place, description: text, crashId = null }) {
     const box = $('#report-description');
     if (!busy && box && !box.value.trim()) {
       for (const [name, value] of [['report-kind', 'problem'], ['report-where', place]]) {
@@ -363,6 +366,7 @@ function createProblemReport(deps) {
         if (input) input.checked = true;
       }
       box.value = text;
+      crash = { id: crashId, text };
       applyPreticks();
     }
     await open();

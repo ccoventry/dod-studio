@@ -75,7 +75,7 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   tests run in OpenGL mode. If the game starts in software mode or shows a video mode change failure, don't
   test in it: close the game, keep OpenGL and re-run the step. Software mode only when the step tests
   software mode. Its row's outcome says what you saw: `No effect: ran on PRE and POST, <what showed>`, or
-  `Fixed in <commit>: <what>, test <name>` when it found a bug (or `, no test: <reason>`). **Owner** steps, steps that need the game in front (unless
+  `Fixed in <commit>: <what>, test <name>` (last in the cell; quote a name with spaces) when it found a bug (or `, no test: <reason>`). **Owner** steps, steps that need the game in front (unless
   your prompt says the machine is free: then you run them), and a game step while the test account isn't
   signed in are never filed as issues or left for after the merge: list each in your results file with
   exactly what to do and what to look for, and give its row `Waiting: #1909 in-front list, step <n>`. The

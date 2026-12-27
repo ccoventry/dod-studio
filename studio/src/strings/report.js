@@ -4,6 +4,10 @@
 
 import { counted, plural } from '../plural.js';
 
+/** `text` as the end of a sentence. A clock time can bring its own full stop
+ *  ("8:27 p.m." in some of Windows' languages), and then gets no second one. */
+const ended = (text) => (text.endsWith('.') ? text : `${text}.`);
+
 export const REPORT_STRINGS = {
   REPORT: {
     MENU_ITEM: 'Report a problem / Suggest something…',
@@ -37,23 +41,24 @@ export const REPORT_STRINGS = {
     VERSIONS_LABEL: 'Always included',
     VERSIONS_READING: 'Reading the versions…',
     // What a report holds and who gets a sent one, in short; the exact rules
-    // are in the fold under it (PRIVACY_EXACT_*). The 30 days are Sentry's
-    // free plan.
+    // are in the fold under it (PRIVACY_EXACT_*). Sentry keeps a
+    // report 30 days on its free plan, 90 on a trial, Team and Business.
     PRIVACY_INTRO: 'Nothing is sent until you press Send now, and you can open its text and logs before that. A saved report stays on this PC until you send the file yourself.',
     PRIVACY_WHO_LABEL: 'Who gets a sent report:',
-    PRIVACY_WHO: 'only the people who work on DoD Studio, in a private project at Sentry (sentry.io), a service for collecting reports. It is deleted after about 30 days, and your internet address is not kept with it.',
+    PRIVACY_WHO: 'only the people who work on DoD Studio, in a private project at Sentry (sentry.io), a service for collecting reports. It is deleted after 90 days at most, and your internet address is not kept with it.',
     PRIVACY_LOGS_LABEL: 'In the logs:',
-    PRIVACY_LOGS: 'what Studio and the game did, with demo, map and player names. Studio writes none of your sign-ins or passwords there. If one gets in another way, such as in a console command you added, Studio blanks it where it recognizes it.',
+    PRIVACY_LOGS: 'what Studio and the game did, with demo, map and player names. Studio doesn\'t write your passwords there, and the game\'s own console log isn\'t sent. If a console command in a log sets one, like rcon_password, its value is hidden where Studio recognizes it.',
     PRIVACY_REMOVED_LABEL: 'Taken out of the logs:',
-    PRIVACY_REMOVED: 'your Windows user name and PC name, and in a sent report every folder path but its last name. Now and then a name can slip through.',
+    PRIVACY_REMOVED: 'your Windows user name and PC name and, in a sent report, folder paths (D:\\Videos\\Match 1\\a.mp4 becomes a.mp4). Now and then a name can slip through.',
     PRIVACY_DUMPS_LABEL: 'Crash dumps:',
     PRIVACY_DUMPS: "a copy of the program's memory, so one can hold anything that was in it. Tick one only when asked.",
     PRIVACY_EXACT_SUMMARY: 'Exactly what is and is not taken out',
     PRIVACY_EXACT_NAMES: 'Names: your Windows user name is taken out of every log before it is saved or sent: from paths, from file names (jane_star.png), and as a word of its own, so a player with the same name is hidden too. Other player names stay. Your PC name is masked where it names the PC: as a network PC or a whole folder in a path, as the PC in PC\\user, after an @, and after a user, account, login, computer or host label, with or without the word name after it (User name:, Host Name:). Anywhere else a log keeps it, so a demo, map or player name elsewhere in a line keeps its name.',
-    PRIVACY_EXACT_FOLDERS: 'Folder paths: in the logs of a sent report they are cut down to the last name, so D:\\Videos\\Match 1\\a.mp4 becomes a.mp4. A few can stay, such as one written without a drive that names no file. A saved report keeps them all.',
-    PRIVACY_EXACT_SIGN_INS: "Passwords and Steam sign-ins: Studio writes none of its own, but one can get into a log another way, such as a password in a console command you added, or an old Steam folder named after an account. So Studio looks for them. The Steam sign-ins this PC remembers are masked in the same places as the PC name. A password setting's value is blanked: a setting whose name holds password or passwd, or pw, pwd, pass, key or token joined to another word by _ (like _pw or cl_pass2), and key, pass, pw, pwd or token on its own, or a name holding rcon or secret, when quoted or right before =.",
-    PRIVACY_EXACT_DUMPS: 'Crash dumps: your user name is masked in the paths, and your PC name and the Steam sign-ins as words. A dump keeps the folder paths and anything else that was in memory.',
-    PRIVACY_EXACT_LEFT: 'What can stay in a log or a dump: a user name that is an everyday word such as user, admin or game; a user name with two letters, with only digits or the letters a to f, or that the logs use as a word (such as will or max), where it is not in a file name\'s own word or next to a folder path\'s \\ or /; a user name in a map, setting or weapon name (dod_charlie, cl_bob); a PC name under 6 letters outside a network path, a Steam sign-in under 6 letters outside Steam\'s own setting, a name run together with other letters or digits, a PC name or sign-in right before .dll or .exe, and in a log a PC name or sign-in as the last folder of a path without quotes, right before a space. So can a password that no setting name marks as one, and an old Steam account that this PC no longer remembers.',
+    PRIVACY_EXACT_FOLDERS: 'Folder paths: in the logs of a sent report only the file or folder at the end of a path stays, so D:\\Videos\\Match 1\\a.mp4 becomes a.mp4 and D:\\Videos\\Match 1 becomes Match 1. A few can stay, such as one written without a drive that names no file. A saved report keeps them all.',
+    PRIVACY_EXACT_STEAM_NAMES: 'Steam account names: Studio doesn\'t write them itself, but one can get into a log as an old Steam folder named after an account. The ones this PC remembers are masked in the same places as the PC name.',
+    PRIVACY_EXACT_PASSWORDS: "Passwords: Studio doesn't write yours, but a console command in a log can set one, such as rcon_password. A password setting's value is hidden: a setting whose name holds password or passwd, or pw, pwd, pass, key or token joined to another word by _ (like _pw or cl_pass2), and key, pass, pw, pwd or token on its own, or a name holding rcon or secret, when quoted or right before =.",
+    PRIVACY_EXACT_DUMPS: 'Crash dumps: your user name is masked in the paths, and your PC name and the Steam account names as words. A dump keeps the folder paths and anything else that was in memory.',
+    PRIVACY_EXACT_LEFT: 'What can stay in a log or a dump: a user name that is an everyday word such as user, admin or game; a user name with two letters, with only digits or the letters a to f, or that the logs use as a word (such as will or max), where it is not in a file name\'s own word or next to a folder path\'s \\ or /; a user name in a map, setting or weapon name (dod_charlie, cl_bob); a PC name under 6 letters outside a network path, a Steam account name under 6 letters outside Steam\'s own setting, a name run together with other letters or digits, a PC name or Steam account name right before .dll or .exe, and in a log a PC name or Steam account name as the last folder of a path without quotes, right before a space. So can an old Steam account name that this PC no longer remembers. A password can stay where no setting name marks it as one.',
     SAVE_BUTTON: 'Save report…',
     SEND_BUTTON: 'Send to DoD Studio…',
     SEND_TITLE: 'Gets the report ready and shows you what is in it. Nothing is sent yet',
@@ -65,6 +70,7 @@ export const REPORT_STRINGS = {
     ready: (size) => `Ready to send (${size}). Nothing has been sent yet. It holds:`,
     READY_TEXT: 'What you wrote and the versions above',
     READY_TEXT_AND_DISCORD: 'What you wrote, the versions above and your Discord name',
+    readyCrash: (place) => `Where it crashed or froze: ${place}`,
     READY_CHANGE_NOTE: 'To leave something out, untick it above. Changes you make to the .zip itself are not sent.',
     dumpLeftOut: (name, size, limit) => `${name} (${size}) stays on this PC: it would take the report over the ${limit} that can be sent. Save report… can include it.`,
     SEND_NOW: 'Send now',
@@ -152,7 +158,7 @@ export const REPORT_STRINGS = {
     UNKNOWN_VERSION: 'unknown',
     // The crash prompt (crash_notice.js): a toast at start or when Studio
     // comes back to the front after the game or Studio closed unexpectedly.
-    crashToast: (what, time, more) => `${what} closed unexpectedly at ${time}.${more ? ` ${more}` : ''} Report it?`,
+    crashToast: (what, time, more) => `${ended(`${what} closed unexpectedly at ${time}`)}${more ? ` ${more}` : ''} Report it?`,
     CRASH_WHAT_GAME: 'The game',
     CRASH_WHAT_STUDIO: 'DoD Studio',
     crashMore: (count) => `${count} more waiting.`,
@@ -161,7 +167,7 @@ export const REPORT_STRINGS = {
     CRASH_NEVER: "Don't ask again",
     // The description a crash's report starts with; the user adds what they
     // were doing.
-    crashDescription: (what, time, detail) => `${what} closed unexpectedly at ${time}${detail ? ` (${detail})` : ''}.\n\nWhat I was doing: `,
+    crashDescription: (what, time, detail) => `${ended(`${what} closed unexpectedly at ${time}${detail ? ` (${detail})` : ''}`)}\n\nWhat I was doing: `,
     CRASH_PROMPT_LABEL: 'After a crash',
     CRASH_PROMPT_ASK: 'Ask me to report it',
     CRASH_PROMPT_OFF: "Don't ask",
