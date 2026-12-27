@@ -373,20 +373,20 @@ describe('a script an update added is marked New (#2067)', () => {
 
   it('goes from a script once it is installed, and from the button with the last one', async () => {
     let installed = [];
-    const status = async () => report(row('nameplates', 'current'), ...['kill_markers', 'check_movie'].map((id) => row(id, installed.includes(id) ? 'current' : 'missing')));
+    const status = async () => report(row('nameplates', 'current'), ...['kill_markers', 'timeline_audit'].map((id) => row(id, installed.includes(id) ? 'current' : 'missing')));
     const install = vi.fn(async (ids) => { installed = [...installed, ...ids]; return 'D:\\Docs'; });
     const ui = start({ status, install });
     await ui.open();
-    expect(markedRows()).toEqual(['kill_markers', 'check_movie']);
+    expect(markedRows()).toEqual(['kill_markers', 'timeline_audit']);
     const tickAndInstall = async (id) => {
       boxOf(rows()[id]).checked = true;
       boxOf(rows()[id]).handlers.change();
       await page['vegas-scripts-install-btn'].click();
     };
     await tickAndInstall('kill_markers');
-    expect(markedRows()).toEqual(['check_movie']);
+    expect(markedRows()).toEqual(['timeline_audit']);
     expect(buttonNew().hidden).toBe(false);
-    await tickAndInstall('check_movie');
+    await tickAndInstall('timeline_audit');
     expect(markedRows()).toEqual([]);
     expect(buttonNew().hidden).toBe(true);
   });

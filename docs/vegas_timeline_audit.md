@@ -1,17 +1,17 @@
-# Check a movie in VEGAS before rendering (#2067)
+# Audit a VEGAS timeline before rendering (#2067)
 
-**[DoD Studio] Check My Movie** looks through a VEGAS Pro project for the mistakes that are easy to miss until the render is done: a few black frames, a clip without its nameplate, sound that has slipped. It lists them and takes you to each one. It never saves the project, and changes nothing in it but the markers you ask for.
+**[DoD Studio] Timeline Audit** looks through a VEGAS Pro project for the mistakes that are easy to miss until the render is done: a few black frames, a clip without its nameplate, sound that has slipped. It lists them and takes you to each one. It never saves the project, and changes nothing in it but the markers you ask for.
 
 ## Steps
 
 1. Add the script to VEGAS once: Render tab > **Add Scripts to VEGAS…** ([`vegas_scripts.md`](vegas_scripts.md)).
-2. In VEGAS, open the project and run Tools > Scripting > **[DoD Studio] Check My Movie**.
+2. In VEGAS, open the project and run Tools > Scripting > **[DoD Studio] Timeline Audit**.
 3. Under **Tracks with footage**, tick the tracks your clips are on. The first time it guesses: nameplates, tracks with a name like HUD, Overlay or Title, and tracks whose clips lie on top of other clips (a HUD pass) start unticked. Your ticks are remembered for the project. Give your tracks names: when you add or remove a track with no name, or with another's name, the tracks named alike are guessed again, and the window says so.
 4. Tick what to check (everything, to begin with) and click **Check**.
 5. Pick a result and click **Go to**, or double-click it. The window closes, since VEGAS can't be used while it is open; the cursor is on the place, and the clips it is about are selected.
 6. Fix it and run the script again. It checks again by itself and picks the next result.
 
-**Ignore this one** hides a result from now on, also after its clips have moved. It comes back when the clip is trimmed or changed, when its sound slips further, and when one of several results exactly like it is fixed. **show them again**, above the list, brings every ignored result back. **Mark problems on the timeline** closes the window and puts a marker starting `[Check]` at each problem, to step through with Ctrl+Right Arrow; doing it again replaces those markers, and Ctrl+Z undoes it. What is probably on purpose gets no marker.
+**Ignore this one** hides a result from now on, also after its clips have moved. It comes back when the clip is trimmed or changed, when its sound slips further, and when one of several results exactly like it is fixed. **show them again**, above the list, brings every ignored result back. **Mark problems on the timeline** closes the window and puts a marker starting `[Audit]` at each problem, to step through with Ctrl+Right Arrow; doing it again replaces those markers, and Ctrl+Z undoes it. What is probably on purpose gets no marker.
 
 ## The checks
 
@@ -49,8 +49,8 @@ Sound you moved on purpose, onto a beat, is listed too. Ignore it, or untick the
 
 ## What it saves
 
-- `<project>.checks.txt` beside the project: the ticked tracks and the ignored results. Delete it to start over. A project you never saved has none, so nothing is remembered for it.
-- `%APPDATA%\dod-studio\vegas\check_my_movie.txt`: which checks you ticked, for every project.
+- `<project>.audit.txt` beside the project: the ticked tracks and the ignored results. Delete it to start over. A project you never saved has none, so nothing is remembered for it.
+- `%APPDATA%\dod-studio\vegas\timeline_audit.txt`: which checks you ticked, for every project.
 
 ## What it doesn't see
 
@@ -62,4 +62,4 @@ Sound you moved on purpose, onto a beat, is listed too. Ignore it, or untick the
 
 ## For contributors
 
-`vegas/tests/CheckMyMovieTest.cs` covers the checks, the guess and what is remembered without VEGAS (`vegas\tests\run.ps1`), and `vegas/tests/check_my_movie_in_vegas.py` runs the script inside VEGAS on timelines it builds in an empty project, and holds the results against the frames VEGAS shows (it needs `kill_markers_in_vegas.py`, from #2384). `ReadMovie` turns the timeline into plain classes, and everything the checks do works on those. A new check is a function and one line in `CHECKS`; its id is in users' files, so it never changes.
+`vegas/tests/TimelineAuditTest.cs` covers the checks, the guess and what is remembered without VEGAS (`vegas\tests\run.ps1`), and `vegas/tests/timeline_audit_in_vegas.py` runs the script inside VEGAS on timelines it builds in an empty project, and holds the results against the frames VEGAS shows (it needs `kill_markers_in_vegas.py`, from #2384). `ReadMovie` turns the timeline into plain classes, and everything the checks do works on those. A new check is a function and one line in `CHECKS`; its id is in users' files, so it never changes.

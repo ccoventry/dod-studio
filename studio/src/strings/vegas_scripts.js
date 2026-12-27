@@ -16,8 +16,8 @@ export const VEGAS_SCRIPTS_STRINGS = {
         title: 'Nameplates',
         description: "Puts each player's nameplate on a track above their clips, from the clip list Export VEGAS EDL… saves beside the EDL.",
       },
-      check_my_movie: {
-        title: 'Check My Movie',
+      timeline_audit: {
+        title: 'Timeline Audit',
         description: 'Checks a project before you render it and takes you to what looks wrong: gaps, missing nameplates, clips that start over, sound out of sync, missing media, slivers, and muted or soloed tracks.',
       },
       relink_clips: {

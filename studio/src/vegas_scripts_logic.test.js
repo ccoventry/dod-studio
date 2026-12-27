@@ -111,7 +111,7 @@ describe('newScripts: what an update added that the user lacks (#2067)', () => {
     const rows = [
       row('nameplates', INSTALLED.CURRENT),
       row('kill_markers', INSTALLED.IN_CLOUD),
-      row('check_movie', INSTALLED.MISSING, ['Check My Movie.cs']),
+      row('timeline_audit', INSTALLED.MISSING, ['Timeline Audit.cs']),
     ];
     expect(newScripts(rows, ['nameplates'])).toEqual([]);
   });

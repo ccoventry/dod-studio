@@ -51,8 +51,8 @@ pub const CATALOGUE: Catalogue = Catalogue {
         },
         // #2067: what looks wrong in a project, before it is rendered.
         VegasScript {
-            id: "check_my_movie",
-            stem: "Check My Movie",
+            id: "timeline_audit",
+            stem: "Timeline Audit",
             old_names: &[],
         },
         // #1514: points a project's clips at their moved or renamed files.

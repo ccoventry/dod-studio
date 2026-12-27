@@ -1,9 +1,9 @@
 
 /**
- * Runs the movie check script inside VEGAS on timelines it builds itself, and
+ * Runs the timeline audit script inside VEGAS on timelines it builds itself, and
  * writes down its results beside what VEGAS shows there (part of #2067). Not a
- * script on its own: check_my_movie_in_vegas.py puts it after a copy of the
- * script whose class it renames to CheckMyMovieScript, starts a VEGAS with the
+ * script on its own: timeline_audit_in_vegas.py puts it after a copy of the
+ * script whose class it renames to TimelineAuditScript, starts a VEGAS with the
  * two, and reads the results.
  *
  * It works only in the empty project a VEGAS starts with, never saves, and
@@ -12,7 +12,7 @@
  */
 public class EntryPoint
 {
-    // The test folder, filled in by check_my_movie_in_vegas.py.
+    // The test folder, filled in by timeline_audit_in_vegas.py.
     const string FOLDER = @"%FOLDER%";
     const double FRAME = 1 / 60.0;
     // The counting clip: 600 frames, each showing its number.
@@ -150,7 +150,7 @@ public class EntryPoint
         if (first == null) velocity.Points.Add(new EnvelopePoint(Timecode.FromSeconds(0), 1));
         else first.Y = 1;
         velocity.Points.Add(new EnvelopePoint(Timecode.FromSeconds(8), 2));
-        foreach (CheckMyMovieScript.Finding finding in Run())
+        foreach (TimelineAuditScript.Finding finding in Run())
         {
             LogPicture("before", finding.At - 3 * FRAME);
             LogPicture("after", finding.At + 3 * FRAME);
@@ -218,10 +218,10 @@ public class EntryPoint
         VideoTrack track = NewTrack();
         Put(track, Clip("count.mov"), 0, 5, 0, 1).Selected = true;
         Put(track, Clip("count.mov"), 600, 12, 0, 1);
-        CheckMyMovieScript.Run(vegas, Settings(), delegate(CheckMyMovieScript.Session session)
+        TimelineAuditScript.Run(vegas, Settings(), delegate(TimelineAuditScript.Session session)
         {
             session.RunTicked();
-            session.Choose(CheckMyMovieScript.Act.GoTo, session.Results.Find(delegate(CheckMyMovieScript.Finding finding) { return finding.Check.Id == "loops"; }));
+            session.Choose(TimelineAuditScript.Act.GoTo, session.Results.Find(delegate(TimelineAuditScript.Finding finding) { return finding.Check.Id == "loops"; }));
         }, delegate(string text) { Log("END", text); });
         Log("CURSOR", Three(Seconds(vegas.Transport.CursorPosition)));
         foreach (TrackEvent ev in track.Events) if (ev.Selected) Log("SELECTED", Three(Seconds(ev.Start)));
@@ -238,10 +238,10 @@ public class EntryPoint
         for (int i = 0; i < 2; i++)
         {
             Log("RUN");
-            CheckMyMovieScript.Run(vegas, Settings(), delegate(CheckMyMovieScript.Session session)
+            TimelineAuditScript.Run(vegas, Settings(), delegate(TimelineAuditScript.Session session)
             {
                 session.RunTicked();
-                session.Choose(CheckMyMovieScript.Act.Mark, null);
+                session.Choose(TimelineAuditScript.Act.Mark, null);
             }, delegate(string text) { Log("END", text); });
             foreach (Marker marker in vegas.Project.Markers) Log("MARK", Three(Seconds(marker.Position)), marker.Label);
         }
@@ -323,16 +323,16 @@ public class EntryPoint
     // ---- Running it ------------------------------------------------------
 
     /// Runs every check and writes down its results.
-    static List<CheckMyMovieScript.Finding> Run()
+    static List<TimelineAuditScript.Finding> Run()
     {
         Log("RUN");
-        List<CheckMyMovieScript.Finding> results = new List<CheckMyMovieScript.Finding>();
-        CheckMyMovieScript.Run(vegas, Settings(), delegate(CheckMyMovieScript.Session session)
+        List<TimelineAuditScript.Finding> results = new List<TimelineAuditScript.Finding>();
+        TimelineAuditScript.Run(vegas, Settings(), delegate(TimelineAuditScript.Session session)
         {
             session.RunTicked();
             results.AddRange(session.Results);
         }, delegate(string text) { Log("END", text); });
-        foreach (CheckMyMovieScript.Finding finding in results) Log("FOUND", finding.Check.Id, Three(finding.At), finding.Text);
+        foreach (TimelineAuditScript.Finding finding in results) Log("FOUND", finding.Check.Id, Three(finding.At), finding.Text);
         return results;
     }
 

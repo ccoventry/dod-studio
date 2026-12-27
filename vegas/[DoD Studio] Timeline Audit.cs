@@ -1,14 +1,14 @@
 /**
- * [DoD Studio] Check My Movie (part of #2067), a VEGAS Pro 21 script.
+ * [DoD Studio] Timeline Audit (part of #2067), a VEGAS Pro 21 script.
  *
  * Checks a project before you render it and lists what looks wrong, with a
  * button that takes you to each one: gaps, missing nameplates, clips that
  * start over, sound out of sync, missing media, slivers, and muted or soloed
- * tracks. How to use it, and what each check goes by: docs/vegas_check_my_movie.md.
+ * tracks. How to use it, and what each check goes by: docs/vegas_timeline_audit.md.
  *
  * You tick the tracks that hold your footage. It guesses the first time and
  * remembers them for the project, with the results you told it to ignore, in
- * a text file beside the project (<project>.checks.txt).
+ * a text file beside the project (<project>.audit.txt).
  *
  * It never saves the project and changes nothing in it, except when you ask
  * for markers: those are one undo step (Edit > Undo "DoD Studio check
@@ -71,17 +71,17 @@ public class EntryPoint
     const string CLIP_LIST_SUFFIX = ".dodstudio.json";
     const string CLIP_LIST_FORMAT = "dodstudio-clip-manifest";
 
-    const string PROJECT_FILE_SUFFIX = ".checks.txt";
-    const string PROJECT_FILE_HEAD = "# [DoD Studio] Check My Movie: this project's footage tracks and ignored results. Delete the file to start over.";
+    const string PROJECT_FILE_SUFFIX = ".audit.txt";
+    const string PROJECT_FILE_HEAD = "# [DoD Studio] Timeline Audit: this project's footage tracks and ignored results. Delete the file to start over.";
     const string APP_FOLDER = "dod-studio";
     const string SETTINGS_FOLDER = "vegas";
-    const string SETTINGS_FILE = "check_my_movie.txt";
+    const string SETTINGS_FILE = "timeline_audit.txt";
 
     const string GUESSED_AGAIN = "Tracks with no name, or the same one, were added or removed, so their ticks are a new guess.";
 
-    const string MARK_PREFIX = "[Check] ";
-    const string UNDO_NAME = "DoD Studio check markers";
-    const string TITLE = "[DoD Studio] Check My Movie";
+    const string MARK_PREFIX = "[Audit] ";
+    const string UNDO_NAME = "DoD Studio audit markers";
+    const string TITLE = "[DoD Studio] Timeline Audit";
 
     // ---- What is on the timeline, without VEGAS's own types --------------
 
@@ -1369,7 +1369,7 @@ public class EntryPoint
         StringBuilder text = new StringBuilder();
         if (marks > 0) text.AppendLine("Added " + Count(marks, "marker") + " for " + Count(problems, "problem") + ". Ctrl+Right Arrow goes to the next marker.");
         if (left > 0) text.AppendLine(Count(left, "problem") + " got none: there are too many markers of yours in that place.");
-        if (removed > 0) text.AppendLine("Took off " + Count(removed, "marker") + " of an earlier check.");
+        if (removed > 0) text.AppendLine("Took off " + Count(removed, "marker") + " of an earlier audit.");
         if (marks > 0 || removed > 0) text.AppendLine().Append("Ctrl+Z undoes this.");
         return text.ToString().TrimEnd();
     }

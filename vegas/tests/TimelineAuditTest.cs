@@ -1,5 +1,5 @@
 /**
- * Tests for the movie check script's checks, its guess at the footage tracks
+ * Tests for the timeline audit script's checks, its guess at the footage tracks
  * and what it remembers (part of #2067), which need no VEGAS to run. Built and
  * run by vegas\tests\run.ps1 with the script, against VEGAS's own
  * ScriptPortal.Vegas.dll (the script's other code needs it to compile); exits
@@ -12,7 +12,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 
-public static class CheckMyMovieTest
+public static class TimelineAuditTest
 {
     const double FRAME = 1.0 / 60;
     const EntryPoint.Kind CLIP = EntryPoint.Kind.Clip;
@@ -835,7 +835,7 @@ public static class CheckMyMovieTest
         movie.Tracks[1].Footage = false;
         session.Settings.Tick(EntryPoint.CHECKS[1], false);
         session.RunTicked();
-        Check("the file is beside the project", true, File.Exists(Path.Combine(folder, "My movie.checks.txt")));
+        Check("the file is beside the project", true, File.Exists(Path.Combine(folder, "My movie.audit.txt")));
 
         movie = SavedMovie(folder);
         AddTrack(movie, "New", true).Number = 0;
@@ -869,7 +869,7 @@ public static class CheckMyMovieTest
         session.Tick(movie.Tracks[2], false);
         Check("... until a tick is changed", false, session.Prompt().Contains("new guess"));
 
-        File.Delete(Path.Combine(folder, "My movie.checks.txt"));
+        File.Delete(Path.Combine(folder, "My movie.audit.txt"));
         movie = SavedMovie(folder);
         session = SessionOf(movie, folder);
         session.RunTicked();
@@ -902,11 +902,11 @@ public static class CheckMyMovieTest
         Check("another project's doesn't count", session.Results[0], session.Next());
     }
 
-    /// A checks file another program holds is left as it is.
+    /// An audit file another program holds is left as it is.
     static void HeldFileCases(string folder)
     {
         EntryPoint.Session held;
-        string path = Path.Combine(folder, "My movie.checks.txt");
+        string path = Path.Combine(folder, "My movie.audit.txt");
         File.WriteAllText(path, "ignore\tsomething\r\n");
         using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
@@ -1058,7 +1058,7 @@ public static class CheckMyMovieTest
         OtherCases();
         TrackCases();
         SmallCases();
-        string folder = Path.Combine(Path.GetTempPath(), "dodstudio-check-my-movie-" + Guid.NewGuid().ToString("N"));
+        string folder = Path.Combine(Path.GetTempPath(), "dodstudio-timeline-audit-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
         {

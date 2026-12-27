@@ -14,8 +14,8 @@ Copy-Item (Join-Path $Vegas "ScriptPortal.Vegas.dll") $out -Force
 # The scripts' names start "[DoD Studio] ": Join-Path (no -Resolve) and csc take them as
 # written; only a -Path that PowerShell resolves would read the brackets as a wildcard.
 $suites = @(
-    # The movie check script's checks and what it remembers (#2067).
-    @{ Script = "[DoD Studio] Check My Movie.cs"; Test = "CheckMyMovieTest" },
+    # The timeline audit script's checks and what it remembers (#2067).
+    @{ Script = "[DoD Studio] Timeline Audit.cs"; Test = "TimelineAuditTest" },
     @{ Script = "[DoD Studio] Nameplates.cs"; Test = "NameplateMergeTest" },
     @{ Script = "[DoD Studio] Relink Clips.cs"; Test = "RelinkMatchTest" }
 )

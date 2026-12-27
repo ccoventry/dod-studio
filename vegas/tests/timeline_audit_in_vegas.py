@@ -1,11 +1,11 @@
-"""Tests the movie check script inside VEGAS, with nobody clicking (part of #2067).
+"""Tests the timeline audit script inside VEGAS, with nobody clicking (part of #2067).
 
 Makes a clip whose every frame shows its own number, starts a VEGAS of its own
-with a copy of the script and CheckMyMovieInVegas.cs, which builds timelines
+with a copy of the script and TimelineAuditInVegas.cs, which builds timelines
 from the clip and runs the checks on them, and then holds the results against
 the frame numbers VEGAS shows there.
 
-usage: python -I check_my_movie_in_vegas.py <new folder> [--vegas <VEGAS's folder>]
+usage: python -I timeline_audit_in_vegas.py <new folder> [--vegas <VEGAS's folder>]
            [--ffmpeg <ffmpeg.exe>] [--kit <folder>] [--only make|check]
 
 It starts and closes VEGAS with kill_markers_in_vegas.py's code, whose header
@@ -23,7 +23,7 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.join(HERE, '..', '[DoD Studio] Check My Movie.cs')
+SCRIPT = os.path.join(HERE, '..', '[DoD Studio] Timeline Audit.cs')
 FRAMES = 600
 IDLE_SECONDS = 10
 
@@ -59,10 +59,10 @@ def make_clips(kit, folder, ffmpeg):
 def make_script(kit, folder):
     script = kit.read(SCRIPT)
     if script.count('public class EntryPoint') != 1:
-        sys.exit('The movie check script has no single EntryPoint class.')
-    script = script.replace('public class EntryPoint', 'public class CheckMyMovieScript')
-    path = os.path.join(folder, 'CheckMyMovieInVegas.cs')
-    kit.write(path, script + kit.read(os.path.join(HERE, 'CheckMyMovieInVegas.cs')).replace('%FOLDER%', folder))
+        sys.exit('The timeline audit script has no single EntryPoint class.')
+    script = script.replace('public class EntryPoint', 'public class TimelineAuditScript')
+    path = os.path.join(folder, 'TimelineAuditInVegas.cs')
+    kit.write(path, script + kit.read(os.path.join(HERE, 'TimelineAuditInVegas.cs')).replace('%FOLDER%', folder))
     os.mkdir(os.path.join(folder, 'pictures'))
     return path
 
