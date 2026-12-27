@@ -17,7 +17,8 @@ export function textOf(command) {
   return S.COMMANDS[command.name];
 }
 
-/** Everything the page says about `command`, its console lines too, for the search. */
+/** What the search looks in: the command's name, words, notes and example lines,
+ *  its sliders' names, lines and captions, its group and where it works. */
 function searchText(command, groupKey) {
   const { title, what, note = '', values = [], lines = [], dials = {}, caption = {} } = textOf(command);
   const sliders = (command.dials ?? []).flatMap((d) => [dials[d.key].name, caption[d.key](d.start), d.line(d.start)]);
@@ -27,10 +28,17 @@ function searchText(command, groupKey) {
   ].join(' ').toLowerCase();
 }
 
-/** The groups holding a command whose page has every word of `query`; all of
- *  them for an empty one. */
-export function findCommands(query) {
+/** The words to look for. In a pasted console line (one with a `ds_` name) the
+ *  numbers don't count, so any value finds its command. */
+function searchWords(query) {
   const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  return words.some((word) => word.startsWith('ds_')) ? words.filter((word) => !/^"?-?[\d.]+[";]*$/.test(word)) : words;
+}
+
+/** The groups holding a command with every word of `query`; all of them for an
+ *  empty one. */
+export function findCommands(query) {
+  const words = searchWords(query);
   return COMMAND_GROUPS
     .map((group) => {
       const commands = group.commands.filter((command) => {

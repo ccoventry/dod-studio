@@ -300,6 +300,20 @@ describe('the search', () => {
     expect(names('ds_hud_deathmsg clear')).toEqual(['ds_hud_deathmsg']);
     expect(names('kills even')).toEqual(['ds_hud_deathmsg']);
     expect(names('HLTV demos')).toContain('ds_spec_lock');
+    expect(names('outside')).toContain('ds_hud_crosshair_outline_size');
+  });
+
+  it('finds a command by any line its page can copy', () => {
+    PAGE_COMMANDS.forEach((c) => {
+      const lines = [
+        ...(c.values ?? []).map((v) => `${c.name} ${v}`), ...(c.lines ?? []),
+        ...(c.dials ?? []).flatMap((d) => [d.min, d.start, d.max].map((v) => d.line(v))),
+      ];
+      lines.forEach((line) => expect(names(line), line).toContain(c.name));
+    });
+    // Without a name, a number still counts.
+    expect(names('90')).toContain('ds_view_gun_fov');
+    expect(names('90').length).toBeLessThan(PAGE_COMMANDS.length);
   });
 });
 
@@ -343,6 +357,11 @@ describe('the diagrams', () => {
     // The lines step by the icon: 34 px, twice that at 2x, 26 in the even layout.
     const step = (key, v) => names(key, v)[1] - names(key, v)[0];
     expect([step('MAX', 4), step('SCALE', 2), step('GAP', 16)]).toEqual([34, 68, 26]);
+    // The even layout keeps the icon's width: 201 px and the space on both sides.
+    const [first, second] = flat(dialPicture('ds_hud_deathmsg', 'GAP', 16).shapes).filter((s) => s.tag === 'text').map((s) => s.attrs);
+    expect(second.x - first.x - first.textLength).toBe(201 + 2 * 16);
+    const [, wide, tall] = /scale\((\S+) (\S+)\)/.exec(flat(dialPicture('ds_hud_deathmsg', 'GAP', 16).shapes).find((s) => /scale/.test(s.attrs.transform)).attrs.transform);
+    expect([Number(wide), Number(tall) * 34]).toEqual([1, 26]);
     // At 2x the 28 px name sits in the middle of the 68 px line.
     expect(names('SCALE', 2)[0] - names('MAX', 4)[0]).toBe(20);
     // The box goes 4 px past the line on both sides.
@@ -384,12 +403,23 @@ describe('the diagrams', () => {
 
   it('have a tag that says which part of the screen it is', () => {
     PAGE_COMMANDS.filter((c) => c.kind === 'dial').forEach((c) => c.dials.forEach((d) => {
-      const { part, view } = dialPicture(c.name, d.key, d.start);
+      const { part, view, shapes } = dialPicture(c.name, d.key, d.start);
       const corner = /top right|top left|bottom left/.test(S.DIAGRAM[part]);
       expect(corner, `${c.name} ${d.key}`).toBe(view[2] < 2560);
       expect(S.DIAGRAM[part]).toContain('1440p');
+      if (c.name !== 'ds_hud_objectives') {
+        // What the diagram is about is in the part it shows.
+        flat(shapes).filter((s) => s.tag === 'text').forEach((s) => {
+          expect(s.attrs.x, `${c.name} ${d.key}`).toBeGreaterThanOrEqual(view[0]);
+          expect(s.attrs.x + s.attrs.textLength, `${c.name} ${d.key}`).toBeLessThanOrEqual(view[0] + view[2]);
+          expect(s.attrs.y, `${c.name} ${d.key}`).toBeGreaterThan(view[1]);
+          expect(s.attrs.y, `${c.name} ${d.key}`).toBeLessThanOrEqual(view[1] + view[3]);
+        });
+      }
       const place = [view[1] === 0 ? 'top' : 'bottom', view[0] === 0 ? 'left' : 'right'].join(' ');
       if (corner) expect(S.DIAGRAM[part], `${c.name} ${d.key}`).toContain(place);
+      // The objectives are placed by groups, from the screen's top left.
+      if (corner && c.name === 'ds_hud_objectives') expect(place).toBe('top left');
     }));
   });
 
