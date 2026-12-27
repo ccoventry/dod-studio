@@ -6,6 +6,7 @@
 
 import { saveSettings, logFrontendEvent } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
+import { showToast } from './toast.js';
 import { getCommandsState, getFastForwardStep, setFastForwardStep } from './capture_pane.js';
 import { renderTimingDiagram } from './timing_diagram.js';
 import { readReviewSettings, applyReviewSettings } from './review_settings.js';
@@ -47,6 +48,20 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
   let loadFailed = false;
   function settingsLoadFailed() {
     loadFailed = true;
+  }
+
+  /** The startup load threw. After a failed read there is nothing to add:
+   *  getSettings has shown its toast. Otherwise the file was read and the
+   *  error came while the form was being filled, so what comes after it is
+   *  still blank: saves stop the same way, and the user is told (#2445). */
+  function settingsFillFailed(err) {
+    console.error('Error loading startup settings:', err);
+    if (loadFailed) return;
+    settingsLoadFailed();
+    const message = err?.message ?? String(err);
+    logFrontendEvent(STRINGS.IPC.settingsFillFailedLog(message, err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
+    // Sticky: it says that this session's changes are not saved.
+    showToast(STRINGS.IPC.settingsFillFailed(message), 'error', 0, { sticky: true });
   }
 
   /** Saves the settings file. A failed save is toasted by saveSettings and
@@ -233,7 +248,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     return { failed: false };
   }
 
-  return { persistAppSettings, settingsLoadFailed };
+  return { persistAppSettings, settingsLoadFailed, settingsFillFailed };
 }
 
 /**

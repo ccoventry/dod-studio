@@ -147,6 +147,10 @@ export const SHELL_STRINGS = {
     killEngineFailed: (err) => `Failed to close running engine processes: ${err}`,
     cancelScanError: (err) => `Cancel scan error: ${err}`,
     settingsLoadFailed: (err) => `Failed to load settings: ${err}`,
+    // The settings file was read, but filling the form from it threw partway
+    // (settings_sync.js, #2445): the toast, and the activity log's line.
+    settingsFillFailed: (message) => `DoD Studio could not show all of your settings (${message}). The saved ones are unchanged, and no setting you change now is saved. Restart DoD Studio before you capture. Details are in the activity log (Help → View Logs).`,
+    settingsFillFailedLog: (message, stack) => `[settings] Filling the form from the loaded settings failed: ${message}\n${stack}`,
     // Logged when a save is skipped because the startup load failed: saving the
     // form then would write its blank defaults over the file (#1820 review).
     SETTINGS_SAVE_SKIPPED: '[settings] Not saved: the settings could not be loaded at startup, and saving now would replace them with the blank form. Restart DoD Studio.',
