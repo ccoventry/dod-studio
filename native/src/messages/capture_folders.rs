@@ -26,11 +26,19 @@ pub fn unusable(dir: impl Display, why: impl Display) -> String {
 pub const NOT_A_FULL_PATH: &str = "it is not a full path";
 pub const NOT_A_VALID_PATH: &str = "it is not a valid path";
 pub const A_FILE: &str = "it is a file, not a folder";
-/// The drive reads as gone. A network drive reads the same while it is
-/// connected: no capture link can point at one.
+/// Nothing is found there. A folder not made yet on a connected network drive
+/// reads the same.
 pub const DRIVE_NOT_FOUND: &str = "its drive isn't connected, or is a network drive";
+/// The folder is there on a drive Windows doesn't list among its disks.
+pub const FREE_SPACE_UNKNOWN: &str =
+    "how much space its drive has free can't be read (a network drive, for example)";
 
 /// The drive is there and the folder can't be made on it.
 pub fn not_made(err: impl Display) -> String {
     format!("the folder couldn't be made ({err})")
+}
+
+/// The folder is there and nothing can be made in it.
+pub fn not_writable(err: impl Display) -> String {
+    format!("nothing can be written there ({err})")
 }

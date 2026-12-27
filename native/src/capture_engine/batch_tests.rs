@@ -299,8 +299,8 @@ fn a_batch_goes_on_without_a_capture_folder_that_cant_be_made() {
     run.config.primary_media_dir = Some(unusable.clone());
     run.config.capture_directories = vec![unusable, folders.capture_dir()];
     crate::patch::capture_folders::leave_out_unusable_folders(&mut run.config).unwrap();
+    assert_eq!(run.config.primary_media_dir, Some(folders.capture_dir()));
     assert_eq!(run.events(Vec::new()), ["Starting(0)", "AllCompleted"]);
-    assert!(folders.capture_dir().is_dir());
     assert_nothing_linked(&folders);
 }
 

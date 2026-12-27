@@ -18,6 +18,9 @@ pub enum UnusableFolder {
     NoFreeSpace(PathStatus),
     /// Its drive is there, and the folder couldn't be made on it.
     NotMade(std::io::Error),
+    /// It is there, and nothing can be made in it (a write-protected card,
+    /// another PC's permissions).
+    NotWritable(std::io::Error),
 }
 
 impl std::fmt::Display for UnusableFolder {
@@ -26,10 +29,10 @@ impl std::fmt::Display for UnusableFolder {
             Self::NoFreeSpace(PathStatus::NotAbsolute) => f.write_str(msg::NOT_A_FULL_PATH),
             Self::NoFreeSpace(PathStatus::Malformed) => f.write_str(msg::NOT_A_VALID_PATH),
             Self::NoFreeSpace(PathStatus::NotADirectory) => f.write_str(msg::A_FILE),
-            Self::NoFreeSpace(PathStatus::Ok | PathStatus::NotFound) => {
-                f.write_str(msg::DRIVE_NOT_FOUND)
-            }
+            Self::NoFreeSpace(PathStatus::NotFound) => f.write_str(msg::DRIVE_NOT_FOUND),
+            Self::NoFreeSpace(PathStatus::Ok) => f.write_str(msg::FREE_SPACE_UNKNOWN),
             Self::NotMade(e) => f.write_str(&msg::not_made(e)),
+            Self::NotWritable(e) => f.write_str(&msg::not_writable(e)),
         }
     }
 }
@@ -77,7 +80,7 @@ fn leave_out_with(
     let mut usable = Vec::new();
     let mut left_out = Vec::new();
     for dir in &config.capture_directories {
-        match check_folder(dir, &mut free_of) {
+        match make_ready(dir, &mut free_of) {
             Ok(()) => usable.push(dir.clone()),
             Err(why) => left_out.push((dir.clone(), why)),
         }
@@ -96,9 +99,11 @@ fn leave_out_with(
     Ok(())
 }
 
-/// Whether a batch can record to `dir`, which is made if its drive is there
-/// and it isn't.
-fn check_folder(
+/// Makes `dir` ready for a batch to record to, or says why it can't be: the
+/// folder is made if its drive is there and it isn't, and a folder made and
+/// removed in it shows it can be written to, since the batch's session folder
+/// goes there.
+fn make_ready(
     dir: &Path,
     free_of: &mut impl FnMut(&Path) -> Option<u64>,
 ) -> Result<(), UnusableFolder> {
@@ -107,7 +112,19 @@ fn check_folder(
             crate::sys::disk::diagnose_path(dir),
         ));
     }
-    std::fs::create_dir_all(dir).map_err(UnusableFolder::NotMade)
+    std::fs::create_dir_all(dir).map_err(UnusableFolder::NotMade)?;
+    let probe = write_probe(dir);
+    // One a crash left behind under this process id; anything else there
+    // fails the next line.
+    let _ = std::fs::remove_dir(&probe);
+    std::fs::create_dir(&probe).map_err(UnusableFolder::NotWritable)?;
+    let _ = std::fs::remove_dir(&probe);
+    Ok(())
+}
+
+/// The folder [`make_ready`] makes in `dir` and removes again.
+fn write_probe(dir: &Path) -> PathBuf {
+    dir.join(format!("dodstudio_write_check_{}", std::process::id()))
 }
 
 #[cfg(test)]
@@ -173,6 +190,42 @@ mod tests {
         leave_out_with(&mut config, |_| Some(1 << 40)).unwrap();
         assert!(new.is_dir());
         assert_eq!(config.capture_directories, [new]);
+    }
+
+    /// A file where the check makes its own folder stands in for a folder
+    /// nothing can be made in, which a test can't set up the same way on
+    /// every system.
+    #[test]
+    fn a_folder_that_cant_be_written_to_is_left_out() {
+        let root = Scratch::new("capture_folders_not_writable");
+        let (locked, a) = (root.join("locked"), root.join("a"));
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(write_probe(&locked), b"x").unwrap();
+        let why = make_ready(&locked, &mut |_| Some(1 << 40)).unwrap_err();
+        assert!(
+            why.to_string()
+                .starts_with("nothing can be written there ("),
+            "{why}"
+        );
+        let mut config = config(&[&locked, &a]);
+        leave_out_with(&mut config, |_| Some(1 << 40)).unwrap();
+        assert_eq!(config.capture_directories, [a]);
+    }
+
+    #[test]
+    fn the_check_leaves_nothing_in_the_folder() {
+        let root = Scratch::new("capture_folders_nothing_left");
+        let a = root.join("a");
+        leave_out_with(&mut config(&[&a]), |_| Some(1 << 40)).unwrap();
+        assert_eq!(std::fs::read_dir(&a).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_folder_that_is_there_with_no_known_free_space_isnt_called_unconnected() {
+        let root = Scratch::new("capture_folders_unlisted");
+        let why = |dir: &Path| make_ready(dir, &mut |_| None).unwrap_err().to_string();
+        assert_eq!(why(&root), msg::FREE_SPACE_UNKNOWN);
+        assert_eq!(why(&root.join("gone")), msg::DRIVE_NOT_FOUND);
     }
 
     /// Through the real free-space read: a real folder stays, and a path that
