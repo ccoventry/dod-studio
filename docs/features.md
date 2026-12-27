@@ -194,7 +194,7 @@ Says what each `ds_` command that changes how a clip looks or sounds does (#1325
 - **Sliders** for the crosshair's size and border, the chat's height, the kill feed (`ds_hud_deathmsg`) and the objective icons (`ds_hud_objectives`). Moving one redraws a diagram of a 1440p screen, or a corner of it, and changes the line. The places and icon sizes are to scale; what the game's docs don't give, like the names and the crosshair, is a sample, and the page says which. A dashed box shows the game's own size or place where it helps.
 - **Off and On, or a few values,** as buttons that change the line. The spectator bars also have a diagram with a divider to drag between off and on.
 - **Example lines** for the commands that take a name, a colour or a subcommand.
-- **Search** looks in a command's name, words, notes, example lines, sliders, group and where it works. A pasted console line finds its command whatever its value.
+- **Search** looks in a command's name, words, notes, example lines, sliders, group and where it works. A pasted console line finds its command whatever its numbers.
 
 The commands are `studio/src/commands_page_data.js` and their words `studio/src/strings/commands_page.js`; `commands_page.test.js` fails when `goldsrc-hooks/ui/Commands.txt`, a default or a slider's limit changes without them. Debug, capture, demo playback and window commands are left out, since they don't change a clip's look.
 

@@ -29,7 +29,7 @@ function searchText(command, groupKey) {
 }
 
 /** The words to look for. In a pasted console line (one with a `ds_` name) the
- *  numbers don't count, so any value finds its command. */
+ *  numbers don't count, so any number finds its command. */
 function searchWords(query) {
   const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   return words.some((word) => word.startsWith('ds_')) ? words.filter((word) => !/^"?-?[\d.]+[";]*$/.test(word)) : words;

@@ -311,6 +311,8 @@ describe('the search', () => {
       ];
       lines.forEach((line) => expect(names(line), line).toContain(c.name));
     });
+    expect(names('ds_hud_crosshair_outline_color "12 200 7"')).toContain('ds_hud_crosshair_outline_color');
+    expect(names('ds_spec_lock 1;')).toEqual(['ds_spec_lock']);
     // Without a name, a number still counts.
     expect(names('90')).toContain('ds_view_gun_fov');
     expect(names('90').length).toBeLessThan(PAGE_COMMANDS.length);
