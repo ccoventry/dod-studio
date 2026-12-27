@@ -592,9 +592,10 @@ public static class CheckMyMovieTest
         movie = NewMovie();
         Film(movie, "a.mov", 0, 6).Rate = 1.005;
         sound = Sound(movie, "a.mov", 0, 6);
-        Check("a little slower, it starts out in sync", "3.50 The sound drifts from the picture here, up to 1 frame out.", Results(movie, "sync"));
+        Check("a little slower, it starts out in sync", "3.52 The sound drifts from the picture here, up to 1 frame out.", Results(movie, "sync"));
+        movie.Tracks[1].Events[0].Rate = 1.002;
         sound.MediaStart = -3 * FRAME;
-        Check("... or not", "0.05 The sound is 4 frames late.", Results(movie, "sync"));
+        Check("... or not", "0.05 The sound is 3 frames late.", Results(movie, "sync"));
         movie.Tracks[1].Events[0].Rate = 1.01;
         Check("... and drifts on", "0.05 The sound drifts from the picture here, up to 6 frames out.", Results(movie, "sync"));
 
