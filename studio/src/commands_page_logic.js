@@ -17,15 +17,21 @@ export function textOf(command) {
   return S.COMMANDS[command.name];
 }
 
-/** The groups holding a command that has every word of `query` in its name,
- *  its title, its sentence or its group's title; all of them for an empty one. */
+/** Everything the page says about `command`, for the search. */
+function searchText(command, groupKey) {
+  const { title, what, note = '', values = [], lines = [], dials = {} } = textOf(command);
+  const dialNames = Object.values(dials).map((d) => d.name);
+  return [command.name, title, what, note, S.GROUPS[groupKey], ...values, ...lines, ...dialNames].join(' ').toLowerCase();
+}
+
+/** The groups holding a command whose page has every word of `query`; all of
+ *  them for an empty one. */
 export function findCommands(query) {
   const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   return COMMAND_GROUPS
     .map((group) => {
       const commands = group.commands.filter((command) => {
-        const { title, what } = textOf(command);
-        const text = `${command.name} ${title} ${what} ${S.GROUPS[group.key]}`.toLowerCase();
+        const text = searchText(command, group.key);
         return words.every((word) => text.includes(word));
       });
       return { key: group.key, commands };
@@ -61,12 +67,24 @@ export function whereToPaste(name) {
   return refused ? S.PASTE_CONSOLE_ONLY : S.PASTE_ANYWHERE;
 }
 
-/** The default as the page words it, or null for a command that has none. */
-export function defaultText(command) {
+/** The default as the page words it, or null for a command that has none. A
+ *  command with no one default has its slider's: where the game has it. */
+export function defaultText(command, state = startState(command)) {
   const own = textOf(command).defaultText;
   if (own) return own;
+  const dial = currentDial(command, state);
+  if (command.def === null && dial) {
+    const words = textOf(command).dials[dial.key];
+    return words.stock ?? words.value(dial.stock);
+  }
   if (command.def === null) return null;
   if (command.kind === 'onoff') return S.defaultOnOff(command.def);
   if (command.kind === 'pick') return S.defaultPick(command.def, textOf(command).values[command.values.indexOf(command.def)]);
   return command.def;
+}
+
+/** The values the slider's setting takes, as the page words them. */
+export function rangeText(command, dial) {
+  const [min, max] = dial.limits ?? [dial.min, dial.max];
+  return textOf(command).dials[dial.key].range ?? S.range(min, max);
 }

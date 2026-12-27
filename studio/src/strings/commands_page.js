@@ -4,10 +4,17 @@
 // `title` and `what` are the page's own words for the command, shorter than the
 // in-game list's (goldsrc-hooks/ui/Commands.txt). `values` names a pick's
 // values and `lines` its example lines, in commands_page_data.js's order;
-// `dials` names each slider and what the number is.
+// `dials` names each slider and what the number is, with `stock` and `range`
+// where the default or the range needs more than a number. A line that only
+// prints a list says it is for the console. `sample` says what a diagram makes
+// up, since its places and sizes are otherwise the game's.
 const PX = (v) => `${v} px`;
 const TIMES = (v) => `${v}x`;
+const DOWN = (v) => `${v} px from the top`;
+const AT_1440P = 'on a 1440p screen';
 const PLACE_NOTE = 'The dashed box is where the game has it in a POV demo.';
+
+const POV_PLAYER = 'The POV player is the recorder, or the player an HLTV demo watches in first person.';
 
 const COMMANDS = {
   // Spectating
@@ -17,11 +24,12 @@ const COMMANDS = {
   ds_spec_deathcam: { title: "Show the player's death cam", what: "When the player you're watching dies, shows the death cam their own recording shows, then their eyes again." },
   ds_spec_target: {
     title: 'Watch a player', what: 'Puts the camera on a player by their number, 1 to 32.',
-    lines: ['Watch player 5', "List every player's number"],
+    lines: ['Watch player 5', "List every player's number, in the console"],
+    note: 'Works while a demo plays, so a config that runs before the demo is too early.',
   },
   ds_spec_hide_bars: {
     title: 'Hide the spectator bars', what: 'Takes away the two dark bars and everything on them while spectating.',
-    compare: { top: 'Score and timer', bottom: "Player's name" },
+    compare: { top: 'Score and timer', bottom: "Player's name" }, sample: "The bottom bar's height is a sample.",
   },
   ds_spec_hud_below_bar: { title: 'HUD below the spectator bar', what: 'Puts the objectives, their timer, the kill feed and the minimap just below the spectator bar, where the game draws them over it.' },
   ds_spec_fix_chase_culling: { title: 'Chase cameras show everyone', what: 'The chase cameras draw the players and models around them. Without it, nearly everyone goes missing on some maps.' },
@@ -34,7 +42,7 @@ const COMMANDS = {
   },
   ds_spec_xray_show: {
     title: 'X-ray', what: "Players behind walls, crates and doors show through them as soft shapes in their team's colour.",
-    values: ['Off', 'Through walls', 'And outlines'], note: 'The third choice also gives players in view a thin outline.',
+    values: ['Off', 'Through walls', 'And outlines'], note: 'The third choice also gives players in view a thin outline. A POV demo holds only the players its server sent, so not everyone may show.',
   },
   ds_spec_xray_allies_color: { title: "X-ray's colour for the Allies", what: 'Three numbers, 0 to 255 each: red, green and blue.', lines: ['Green, the default', 'Light blue'] },
   ds_spec_xray_axis_color: { title: "X-ray's colour for the Axis", what: 'Three numbers, 0 to 255 each: red, green and blue.', lines: ['Red, the default', 'Orange'] },
@@ -45,26 +53,29 @@ const COMMANDS = {
   ds_hud_ignore_pov_map_keys: { title: "Ignore a POV demo's map keys", what: "The recorder's map key presses can't hide the crosshair and the flag row, in this demo or the ones after it." },
   ds_hud_hide_weapon_list: { title: 'Hide the weapon list', what: "Keeps the weapon list off screen while a demo plays, where the recorder's grenade key can still bring it up.", note: 'Works with hud_fastswitch 1.' },
   ds_hud_crosshair_scale: {
-    title: 'Crosshair size', what: 'Draws the crosshair bigger, for movies at high resolutions.',
-    dials: { SCALE: { name: 'Size', value: TIMES } },
-    caption: { SCALE: (v) => (v === 1 ? "The game's own size, 1. The crosshair here is a sample, 27 px across." : `The crosshair here is a sample, 27 px across at 1 and ${Math.round(27 * v)} px at ${v}. The dashed box is size 1.`) },
+    title: 'Crosshair size', what: 'Draws the crosshair bigger, for movies at high resolutions, or smaller.',
+    dials: { SCALE: { name: 'Size', value: TIMES, range: 'Above 0, up to 8' } },
+    caption: { SCALE: (v) => (v === 1 ? "The game's own size." : `The dashed box is size 1. This crosshair is 27 px across there and ${Math.round(27 * v)} px at ${v}.`) },
+    sample: 'The crosshair is a sample.',
     note: "A border that's part of the crosshair's picture grows with it. For a thin border at any size, use ds_hud_crosshair_outline_size.",
   },
   ds_hud_crosshair_pixel_perfect: { title: 'Pixel-perfect crosshair', what: 'Draws the crosshair at exactly its own pixels, where the game stretches and blends it a little.', note: 'Leave it off for the bold look that gl_spriteblend 0 gives.' },
-  ds_hud_crosshair_follow_dynamic: { title: 'Moving POV crosshair', what: 'The red crosshair opens while the recorder runs, as it did when they played.', note: 'Works with the red crosshair, cl_xhair_style 0.' },
+  ds_hud_crosshair_follow_dynamic: { title: 'Moving POV crosshair', what: 'The red crosshair opens while the recorder runs, as it did when they played.', note: 'Works with the red crosshair, cl_xhair_style 0, and cl_dynamic_xhair 1.' },
   ds_hud_crosshair_outline_size: {
     title: 'Crosshair border', what: "Draws a border around the crosshair. It stays this thick whatever the crosshair's size.",
     dials: { SIZE: { name: 'Thickness', value: PX } },
-    caption: { SIZE: () => 'The crosshair here is a sample, 27 px across.' },
+    caption: { SIZE: (v) => (v === 0 ? 'No border.' : 'The border is outside the crosshair.') },
+    sample: 'The crosshair is a sample, 27 px across.',
   },
   ds_hud_crosshair_outline_color: { title: "Crosshair border's colour", what: 'Three numbers, 0 to 255 each: red, green and blue. Shows once the border has a thickness.', lines: ['Black, the default', 'White'] },
-  ds_hud_hide_voice_menus: { title: 'Hide the voice-command menus', what: "Hides the numbered voice-command and hand-signal menus the recorder opened." },
+  ds_hud_hide_voice_menus: { title: 'Hide the voice-command menus', what: "Hides the numbered voice-command and hand-signal menus the recorder opened.", note: "While it's on, +commandmenu doesn't open in live play either." },
   ds_hud_hide_mg_hint: { title: 'Hide the MG reload prompt', what: 'Hides the machine gun\'s "Deploy your machine gun to Reload!" prompt.' },
-  ds_hud_hints_follow_ah: { title: 'Demo hints follow my _ah', what: "Lets your own _ah decide whether a demo shows its hint box, top left. With this on, _ah 0 hides it." },
+  ds_hud_hints_follow_ah: { title: 'Demo hints follow my _ah', what: "Lets your own _ah decide whether a demo shows its hint box, top left. With this on, _ah 0 hides it.", note: 'The game saves _ah and tells servers about it, so _ah 0 turns off hints in live play too.' },
   ds_hud_chat_move_up: {
     title: 'Move the chat', what: 'Draws the in-game chat this many pixels higher. A negative number draws it lower.',
     dials: { UP: { name: 'Up by', value: PX } },
     caption: { UP: () => 'The dashed box is about where the game has it.' },
+    sample: 'The chat and its size are samples.',
   },
   ds_hud_hide_teammate_info: { title: "Hide teammates' name and health", what: "Hides the teammate's name and health under the crosshair." },
   ds_hud_hide_map_text: { title: "Hide the map's own text", what: 'Hides the text a map puts on screen itself, like mortar warnings and round results.' },
@@ -75,9 +86,9 @@ const COMMANDS = {
     title: 'Kill feed', what: 'Shows more kills, moves the feed, and changes how it looks.',
     dials: {
       MAX: { name: 'Lines', value: (v) => `${v} lines` },
-      OFFSET: { name: 'Height', value: (v) => `${v} px from the top` },
+      OFFSET: { name: 'Height', value: DOWN },
       SCALE: { name: 'Icon size', value: TIMES },
-      GAP: { name: 'Space', value: PX },
+      GAP: { name: 'Space', value: PX, stock: '5 px before the icon, none after it' },
       OUTLINE: { name: 'Border', value: PX },
       BACKGROUND: { name: 'Box', value: (v) => `${v} of 255` },
     },
@@ -85,20 +96,21 @@ const COMMANDS = {
       MAX: () => "The dashed box is the game's own four lines.",
       OFFSET: () => 'The dashed box is where the game has it in a POV demo.',
       SCALE: () => "Bigger weapon icons. The names keep their own size.",
-      GAP: () => "The space between each name and the icon. It needs the even layout, which Studio's own HD kill-feed icons draw, so the line turns that on too.",
+      GAP: () => "The space between each name and the icon. It works only with HD textures on and Studio's kill-feed icons built. The line also turns on the even layout, which it needs.",
       OUTLINE: () => 'A black border around every name.',
       BACKGROUND: () => 'A dark box behind each line. 0 is no box and 255 is solid black.',
     },
-    lines: ["Show only the recorder's own kills, in a POV demo", 'Empty the feed now', 'List everything it can do, like fonts and changing one kill, in the console'],
+    sample: 'The names are samples.',
+    lines: ["Show only the recorder's kills and deaths, in a POV demo", 'Empty the feed now', 'List everything it can do, like fonts and changing one kill, in the console'],
   },
   ds_hud_objectives: {
     title: 'Objective icons', what: 'Makes the flag icons and their timer bigger, or moves them.',
     dials: {
       SCALE: { name: 'Size', value: TIMES },
-      COUNT_SCALE: { name: 'Player count', value: TIMES },
-      OFFSET: { name: 'Icons down', value: (v) => `${v} px from the top` },
-      XOFFSET: { name: 'Icons across', value: (v) => `${v} px from the left` },
-      TIMER: { name: 'Timer down', value: (v) => `${v} px from the top` },
+      COUNT_SCALE: { name: 'Player count', value: TIMES, stock: 'The same as the icons' },
+      OFFSET: { name: 'Icons down', value: DOWN, stock: `6 px from the top ${AT_1440P}` },
+      XOFFSET: { name: 'Icons across', value: (v) => `${v} px from the left`, stock: `82 px from the left ${AT_1440P}` },
+      TIMER: { name: 'Timer down', value: DOWN, stock: `2 px from the top ${AT_1440P}` },
     },
     caption: {
       SCALE: () => 'The icons, their player counts and the timer grow together.',
@@ -107,9 +119,10 @@ const COMMANDS = {
       XOFFSET: () => PLACE_NOTE,
       TIMER: () => PLACE_NOTE,
     },
+    sample: "The flags, the timer's box and the text are samples.",
     lines: ['Back to the game\'s own size (default works for each of the others too)'],
   },
-  ds_hud_overview_layout: { title: 'Place the overview map', what: 'Moves and resizes the small map or the full one: how far from the left and the top, then how wide and how tall, in pixels.', lines: ['A bigger small map, on a 1440p screen', 'The full map over the whole screen, at 1440p', "Back to the game's own places"] },
+  ds_hud_overview_layout: { title: 'Place the overview map', what: 'Moves and resizes the small map or the full one: how far from the left and the top, then how wide and how tall, in pixels.', lines: ['A bigger small map, on a 1440p screen', 'The full map over the whole screen, at 1440p', "Back to the game's own places, from the next map load"] },
   ds_hud_overview_players: { title: 'Players on the overview map', what: 'Which players the overview map shows.', values: ["The game's own", 'Everyone', 'The other team', 'The watched player', 'Nobody'] },
   ds_hud_overview_team_marker: { title: "The watched player's icon", what: "Which camera icon marks the player you're watching on the overview map.", values: ["The game's own", "Their team's", 'None'] },
   ds_hud_overview_hide_speaker: { title: 'No speaker icons on the overview', what: 'Leaves the speaker icon off the players on the overview map.' },
@@ -124,19 +137,19 @@ const COMMANDS = {
   ds_view_fix_dark_sprites: { title: 'Fix dark sprites', what: 'With gl_spriteblend 0, the crosshair and other sprites no longer draw dark and dotted.', note: 'Set it before the first demo.' },
 
   // Players
-  ds_player_change_name: { title: 'Rename a player', what: 'Changes a name everywhere it shows: the kill feed, the scoreboard and the chat.', lines: ['The recorder of a POV demo', 'A player by SteamID, in every demo', 'List the renames', 'Drop every rename'] },
+  ds_player_change_name: { title: 'Rename a player', what: 'Changes a name everywhere it shows: the kill feed, the scoreboard and the chat.', lines: ['The recorder of a POV demo', 'A player by SteamID, in every demo', 'List the renames, in the console', 'Drop every rename'] },
   ds_player_hide_hand_signals: { title: 'Hide hand signals', what: "Players keep their ordinary pose instead of nodding, pointing or waving." },
   ds_player_fix_model_flicker: { title: 'Stop models flickering', what: 'Strafing players no longer flicker round for a frame.' },
   ds_player_overrides: { title: "Use Studio's sprays and crosshairs", what: "Sprays and crosshairs in demos follow Studio's Players table (Configuration > Players).", note: 'Studio sets this itself when it starts the game, from "Use in the game" on that tab.' },
-  ds_player_spray: { title: 'Pick your spray', what: "Makes a PNG from the game's logos folder your own spray for live play, from the next connect.", lines: ['Use logos\\myspray.png', 'List the PNGs', 'List what each player in the demo gets'] },
+  ds_player_spray: { title: 'Pick your spray', what: "Makes a PNG from the game's logos folder your own spray for live play, from the next connect.", lines: ['Use logos\\myspray.png', 'List the PNGs, in the console', 'List what each player in the demo gets, in the console'] },
 
   // Map
   ds_map_clear_decals: { title: 'Clear every decal', what: 'Clears every bullet hole, blood splash and spray.', lines: ['Clear them now'] },
-  ds_map_hide_asset: { title: 'Hide one sprite or model', what: "Stops the game drawing a sprite or a model, by its file path or its name in the game's hud.txt.", lines: ['Hide the bandage icon', "List what's hidden, and what the HUD has drawn", 'Hide nothing again'] },
+  ds_map_hide_asset: { title: 'Hide one sprite or model', what: "Stops the game drawing a sprite or a model, by its file path or its name in the game's hud.txt.", lines: ['Hide the bandage icon', "List what's hidden and what the HUD has drawn, in the console", 'Hide nothing again'] },
   ds_map_allow_shaders: { title: 'Allow map shaders', what: "Lets the engine draw a map's surfaces with its shaders while a demo plays.", note: '25th Anniversary game only. Needs gl_use_shaders 1 too.' },
   ds_map_weather: { title: 'Weather', what: 'Rain or snow on any map, or none.', values: ["The map's own", 'Rain', 'Snow', 'None'], note: 'Needs cl_particlefx 2. It falls only under open sky.' },
   ds_map_wind: { title: 'Wind', what: "Blows the rain, snow and smoke, by two numbers: how fast along the map's x and its y.", lines: ['A strong wind, so rain slants', 'Calm', "The map's own"] },
-  ds_map_run_cfgs: { title: 'Run per-map configs', what: "Before a demo's map loads, runs dodstudio_maps\\all_maps.cfg and then dodstudio_maps\\<map>.cfg, for settings like brightness that differ by map." },
+  ds_map_run_cfgs: { title: 'Run per-map configs', what: "Before a demo's map loads, runs dodstudio_maps\\all_maps.cfg and then dodstudio_maps\\<map>.cfg, for settings like brightness that differ by map.", note: 'Set it before the demo starts: Initial Commands run once the map has loaded.' },
   ds_map_apply_lighting: { title: 'Apply map light files', what: 'Relights the parts of a map that its dodstudio_maps\\<map>_light.txt lists.' },
   ds_map_reload_lighting: { title: 'Read the map light file again', what: "Reads the map's _light.txt again and applies it now, so you can try values without loading the demo again.", lines: ['Read it now'] },
   ds_map_fix_old_build: { title: 'Fix demos on an older map build', what: "For a demo recorded on an older build of its map: draws each wall, door and water where it belongs, and hides what today's map no longer has." },
@@ -150,9 +163,9 @@ const COMMANDS = {
   ds_sound_mute_flag_capture: { title: 'Mute capture announcements', what: "Silences the map's announcements when a flag or an objective is taken." },
   ds_sound_restore_gunshots: { title: 'Play gunshots a demo left out', what: 'Plays the gunshots a demo fired but holds no sound for.' },
   ds_sound_headshot_farther: { title: 'Hear headshots farther away', what: "A headshot's sound carries twice as far." },
-  ds_sound_headshot_pov_farther: { title: 'Farther headshots: POV player only', what: 'With Hear headshots farther away on, only the headshots the POV player makes carry farther.' },
+  ds_sound_headshot_pov_farther: { title: 'Farther headshots: POV player only', what: 'With Hear headshots farther away on, only the headshots the POV player makes carry farther.', note: POV_PLAYER },
   ds_sound_headshot_louder: { title: 'Louder headshots', what: "Plays a louder copy of the headshot sound, which Studio makes from the game's own.", values: ["The game's own", 'A little louder', 'Louder', 'Loudest'], note: 'Loudest crackles a little. Studio has to start the game for the copies to be there.' },
-  ds_sound_headshot_pov_louder: { title: 'Louder headshots: POV player only', what: 'With Louder headshots on, only the headshots the POV player makes play louder.' },
+  ds_sound_headshot_pov_louder: { title: 'Louder headshots: POV player only', what: 'With Louder headshots on, only the headshots the POV player makes play louder.', note: POV_PLAYER },
 
   // HD textures
   ds_hd_enabled: { title: 'HD textures', what: "Uses the HD textures you've built or downloaded.", defaultText: "On if the game has HD textures, off if it doesn't", note: "Walls, detail and sky change from the next map. Models and sprites already loaded change after a restart." },
@@ -181,12 +194,19 @@ export const COMMANDS_PAGE_STRINGS = {
       POV: 'POV demos',
       HLTV: 'HLTV demos',
       BOTH: 'POV and HLTV demos',
+      HLTV_LIVE: 'HLTV demos and live play',
       SPEC: 'Spectating, in a demo or live',
       ALL: 'POV demos, HLTV demos and live play',
     },
     OFF: 'Off',
     ON: 'On',
-    DIAGRAM: 'Diagram',
+    // The tag on a diagram: what part of the screen it shows.
+    DIAGRAM: {
+      WHOLE: 'Diagram: a 1440p screen',
+      TOP_RIGHT: 'Diagram: the top right of a 1440p screen',
+      TOP_LEFT: 'Diagram: the top left of a 1440p screen',
+      BOTTOM_LEFT: 'Diagram: the bottom left of a 1440p screen',
+    },
     COMPARE_LABEL: 'Compare off and on',
     COMPARE_HINT: 'Drag across the picture to compare.',
     compareValue: (percent) => `Off on the left ${percent}% of the picture`,
@@ -196,7 +216,7 @@ export const COMMANDS_PAGE_STRINGS = {
     copied: (line) => `Copied: ${line}`,
     COPY_FAILED: "Couldn't copy. Select the line and press Ctrl+C.",
     copyFailedLog: (line, err) => `[commands] Copying "${line}" failed: ${err}`,
-    PASTE_ANYWHERE: 'Nothing is set or saved here. Paste the line into a config, or into Initial or Scheduled Commands.',
+    PASTE_ANYWHERE: "Nothing is set or saved here. Paste the line into the game's console, a config, or Initial or Scheduled Commands.",
     PASTE_CONSOLE_ONLY: "Nothing is set or saved here. Type the line in the game's console: Studio refuses it in Initial and Scheduled Commands.",
     DEFAULT_LABEL: 'Default',
     RANGE_LABEL: 'Range',

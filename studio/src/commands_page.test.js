@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COMMAND_GROUPS } from './commands_page_data.js';
 import {
-  copyLine, currentDial, defaultText, findCommands, PAGE_COMMANDS, startState, textOf, whereToPaste,
+  copyLine, currentDial, defaultText, findCommands, PAGE_COMMANDS, rangeText, startState, textOf, whereToPaste,
 } from './commands_page_logic.js';
 import { comparePicture, dialPicture, SAMPLE_CROSSHAIR_PX } from './commands_page_pictures.js';
 import { suggestions } from './command_suggest.js';
@@ -82,6 +82,78 @@ describe('the commands on the page (#1325)', () => {
   });
 });
 
+/** What each slider's setting takes, from the hook's own source: the file and
+ *  the constants of its ends (a number where the source has it as a plain one). */
+const HOOK_LIMITS = {
+  ds_hud_crosshair_scale: { SCALE: ['crosshair_scale.rs', 0, 'MAX_SCALE'] },
+  ds_hud_crosshair_outline_size: { SIZE: ['crosshair_outline.rs', 0, 'MAX_SIZE'] },
+  ds_hud_chat_move_up: { UP: ['chat_position.rs', '-MAX_PIXELS', 'MAX_PIXELS'] },
+  ds_hud_deathmsg: {
+    MAX: ['deathmsg.rs', 4, 'MAX_LINES'],
+    OFFSET: ['deathmsg.rs', 'MIN_OFFSET', 'MAX_OFFSET'],
+    SCALE: ['deathmsg/scale.rs', 'MIN_SCALE', 'MAX_SCALE'],
+    GAP: ['deathmsg/even.rs', 0, 'MAX_GAP'],
+    OUTLINE: ['deathmsg/backdrop.rs', 0, 'MAX_OUTLINE'],
+    BACKGROUND: ['deathmsg/backdrop.rs', 0, 255],
+  },
+  ds_hud_objectives: {
+    SCALE: ['objicons/scale.rs', 'MIN_SCALE', 'MAX_SCALE'],
+    COUNT_SCALE: ['objicons/scale.rs', 'MIN_SCALE', 'MAX_SCALE'],
+    OFFSET: ['objicons.rs', 'MIN_COORD', 'MAX_COORD'],
+    XOFFSET: ['objicons.rs', 'MIN_COORD', 'MAX_COORD'],
+    TIMER: ['objicons.rs', 'MIN_COORD', 'MAX_COORD'],
+  },
+};
+
+/** A number, or the value of the Rust constant called `end` in `file`. */
+function hookNumber(file, end) {
+  if (typeof end === 'number') return end;
+  const name = end.replace('-', '');
+  const found = new RegExp(`const ${name}: \\w+ = (-?[\\d.]+);`).exec(read(`goldsrc-hooks/src/${file}`));
+  expect(found, `${name} in ${file}`).not.toBeNull();
+  return (end.startsWith('-') ? -1 : 1) * Number(found[1]);
+}
+
+describe('the sliders', () => {
+  const dials = PAGE_COMMANDS.flatMap((c) => (c.dials ?? []).map((d) => ({ c, d, id: `${c.name} ${d.key}` })));
+
+  it('take what the hook takes, and go no further', () => {
+    dials.forEach(({ c, d, id }) => {
+      const [file, low, high] = HOOK_LIMITS[c.name][d.key];
+      const wanted = [hookNumber(file, low), hookNumber(file, high)];
+      expect(d.limits ?? [d.min, d.max], id).toEqual(wanted);
+      expect(d.min, id).toBeGreaterThanOrEqual(wanted[0]);
+      expect(d.max, id).toBeLessThanOrEqual(wanted[1]);
+    });
+    // The crosshair's size has no smallest value, only "above 0".
+    const size = command('ds_hud_crosshair_scale');
+    expect(size.dials[0].min).toBeGreaterThan(0);
+    expect(rangeText(size, size.dials[0])).toBe('Above 0, up to 8');
+  });
+
+  it('say the range as the console takes it', () => {
+    const objectives = command('ds_hud_objectives');
+    expect(rangeText(objectives, objectives.dials.find((d) => d.key === 'TIMER'))).toBe('-4096 to 4096');
+  });
+
+  it('start between their ends, on a step', () => {
+    dials.forEach(({ d, id }) => [d.start, ...(d.stock === null ? [] : [d.stock])].forEach((v) => {
+      expect(v, id).toBeGreaterThanOrEqual(d.min);
+      expect(v, id).toBeLessThanOrEqual(d.max);
+      if (v === d.start) expect((v - d.min) % d.step, id).toBe(0);
+    }));
+  });
+
+  it('have the defaults the docs give', () => {
+    const docs = read('docs/dodstudio_commands.md');
+    const [lines] = /shown at once \(default \d+\)/.exec(docs);
+    const [top] = /y the feed starts at \(default \d+\)/.exec(docs);
+    const stock = (name, key) => command(name).dials.find((d) => d.key === key).stock;
+    expect(lines).toContain(`default ${stock('ds_hud_deathmsg', 'MAX')})`);
+    expect(top).toContain(`default ${stock('ds_hud_deathmsg', 'OFFSET')})`);
+  });
+});
+
 describe('their words', () => {
   it('are there for every command and no other', () => {
     expect(Object.keys(S.COMMANDS).sort()).toEqual(PAGE_COMMANDS.map((c) => c.name).sort());
@@ -106,6 +178,35 @@ describe('their words', () => {
       if (c.works) expect(S.WORKS[c.works], c.name).toBeTruthy();
     });
   });
+
+  it('say what a diagram makes up, for every command with one', () => {
+    const drawn = PAGE_COMMANDS.filter((c) => c.dials || c.compare);
+    expect(drawn.length).toBeGreaterThan(5);
+    drawn.forEach((c) => expect(textOf(c).sample, c.name).toMatch(/sample/));
+  });
+
+  it('send a line that only prints a list to the console', () => {
+    const LIST_ONLY = /^ds_\w+( (list|players))?$/;
+    const ACTIONS = ['ds_map_clear_decals', 'ds_map_reload_lighting'];
+    PAGE_COMMANDS.forEach((c) => (c.lines ?? []).forEach((line, i) => {
+      const listOnly = LIST_ONLY.test(line) && !ACTIONS.includes(line);
+      expect(/in the console$/.test(textOf(c).lines[i]), line).toBe(listOnly);
+    }));
+  });
+
+  it('say where the ones that need a kind of demo work', () => {
+    const works = (name) => command(name).works;
+    expect(works('ds_hud_hide_scoreboard')).toBe('POV');
+    expect(works('ds_spec_lock')).toBe('HLTV');
+    expect(works('ds_hud_overview_layout')).toBe('HLTV_LIVE');
+    expect(works('ds_spec_hide_bars')).toBe('SPEC');
+    expect(works('ds_spec_xray_show')).toBe('BOTH');
+    // In a row of the docs' table that starts "POV demos:", the page says so too.
+    const docs = read('docs/dodstudio_commands.md');
+    const povRows = [...docs.matchAll(/^\| `(ds_\w+)` \| `[^`]*` \| POV demos: /gm)].map((m) => m[1]);
+    expect(povRows).toContain('ds_hud_crosshair_follow_dynamic');
+    povRows.filter((name) => command(name)).forEach((name) => expect(works(name), name).toBe('POV'));
+  });
 });
 
 describe('the lines to copy', () => {
@@ -123,6 +224,15 @@ describe('the lines to copy', () => {
     allLines.flatMap((line) => line.split('; ')).forEach((line) => {
       const name = line.split(' ')[0];
       expect(suggestions(name, { limit: 1 })[0]?.name, line).toBe(name);
+    });
+  });
+
+  it('use subcommands the docs list', () => {
+    const docs = read('docs/dodstudio_commands.md');
+    ['ds_hud_deathmsg', 'ds_hud_objectives'].forEach((name) => {
+      const lines = allLines.flatMap((line) => line.split('; ')).filter((line) => line.startsWith(`${name} `));
+      expect(lines.length).toBeGreaterThan(10);
+      lines.forEach((line) => expect(docs, line).toContain(`| \`${name} ${line.split(' ')[1]}`));
     });
   });
 
@@ -156,6 +266,19 @@ describe('defaults as text', () => {
     expect(defaultText(command('ds_hd_enabled'))).toBe(textOf(command('ds_hd_enabled')).defaultText);
     expect(defaultText(command('ds_map_clear_decals'))).toBeNull();
   });
+
+  it('follow the slider when the command has several', () => {
+    const of = (name, dialKey) => defaultText(command(name), { ...startState(command(name)), dialKey });
+    expect(of('ds_hud_deathmsg', 'MAX')).toBe('4 lines');
+    expect(of('ds_hud_deathmsg', 'OFFSET')).toBe('20 px from the top');
+    expect(of('ds_hud_deathmsg', 'GAP')).toBe('5 px before the icon, none after it');
+    expect(of('ds_hud_objectives', 'COUNT_SCALE')).toBe('The same as the icons');
+    // The ones with words of their own still give the number the diagram marks.
+    ['OFFSET', 'XOFFSET', 'TIMER'].forEach((key) => {
+      const dial = command('ds_hud_objectives').dials.find((d) => d.key === key);
+      expect(of('ds_hud_objectives', key)).toMatch(new RegExp(`^${dial.stock} px `));
+    });
+  });
 });
 
 describe('the search', () => {
@@ -168,6 +291,12 @@ describe('the search', () => {
     expect(names('snow')).toEqual(['ds_map_weather', 'ds_map_wind']);
     expect(names('sound headshots')).toHaveLength(4);
     expect(findCommands('no such thing')).toEqual([]);
+  });
+
+  it('finds by a slider, a value, a note and an example line', () => {
+    ['font', 'height', 'border'].forEach((word) => expect(names(word), word).toContain('ds_hud_deathmsg'));
+    expect(names('cl_particlefx')).toEqual(['ds_map_weather']);
+    expect(names('loudest')).toEqual(['ds_sound_headshot_louder']);
   });
 });
 
@@ -199,6 +328,44 @@ describe('the diagrams', () => {
     const rightEnd = (picture) => Math.max(...flat(picture.shapes).filter((s) => s.tag === 'text').map((s) => s.attrs.x + s.attrs.textLength));
     expect(rightEnd(dialPicture('ds_hud_deathmsg', 'MAX', 4))).toBe(2560);
     expect(rightEnd(dialPicture('ds_hud_deathmsg', 'SCALE', 2))).toBe(2544);
+    expect(rightEnd(dialPicture('ds_hud_deathmsg', 'GAP', 16))).toBe(2544);
+    // A border or a box keeps its own reach clear of the edge too.
+    expect(rightEnd(dialPicture('ds_hud_deathmsg', 'OUTLINE', 0))).toBe(2560);
+    expect(rightEnd(dialPicture('ds_hud_deathmsg', 'OUTLINE', 4))).toBe(2540);
+    expect(rightEnd(dialPicture('ds_hud_deathmsg', 'BACKGROUND', 150))).toBe(2540);
+  });
+
+  it('put the space on both sides of the icon', () => {
+    const [killer, victim] = flat(dialPicture('ds_hud_deathmsg', 'GAP', 16).shapes).filter((s) => s.tag === 'text');
+    const [none, noneVictim] = flat(dialPicture('ds_hud_deathmsg', 'GAP', 0).shapes).filter((s) => s.tag === 'text');
+    expect((victim.attrs.x - killer.attrs.x) - (noneVictim.attrs.x - none.attrs.x)).toBe(32);
+  });
+
+  it('make the box darker as its number goes up', () => {
+    const boxes = (v) => flat(dialPicture('ds_hud_deathmsg', 'BACKGROUND', v).shapes).filter((s) => 'fill-opacity' in s.attrs).map((s) => s.attrs['fill-opacity']);
+    expect(boxes(0)).toEqual([]);
+    expect(boxes(255)).toEqual([1, 1, 1, 1]);
+    expect(boxes(51)[0]).toBeCloseTo(0.2);
+  });
+
+  it('mark where the game has it, from the same number as the default', () => {
+    const box = (name, key, v) => flat(dialPicture(name, key, v).shapes).find((s) => s.attrs.class?.startsWith('cp-stock'))?.attrs;
+    expect(box('ds_hud_deathmsg', 'OFFSET', 200).y).toBe(20);
+    expect(box('ds_hud_deathmsg', 'MAX', 8).height).toBe(4 * 34);
+    const { x, y } = box('ds_hud_objectives', 'OFFSET', 200);
+    expect([x, y]).toEqual([82, 6]);
+    expect(box('ds_hud_objectives', 'TIMER', 200).y).toBe(2);
+    expect(box('ds_hud_crosshair_scale', 'SCALE', 0.5).width).toBe(SAMPLE_CROSSHAIR_PX);
+    expect(box('ds_hud_crosshair_scale', 'SCALE', 1)).toBeUndefined();
+  });
+
+  it('have a tag that says which part of the screen it is', () => {
+    PAGE_COMMANDS.filter((c) => c.kind === 'dial').forEach((c) => c.dials.forEach((d) => {
+      const { part, view } = dialPicture(c.name, d.key, d.start);
+      const corner = /top right|top left|bottom left/.test(S.DIAGRAM[part]);
+      expect(corner, `${c.name} ${d.key}`).toBe(view[2] < 2560);
+      expect(S.DIAGRAM[part]).toContain('1440p');
+    }));
   });
 
   it('keep every line, icon and count on screen at the far end', () => {
@@ -216,6 +383,9 @@ describe('the diagrams', () => {
     expect(bars(1)).toEqual([2560, 2560]);
     expect(bars(0.5)).toEqual([1280, 1280]);
     expect(bars(0)).toEqual([0, 0]);
+    // 64 of the game's 480 lines, at the top and at the bottom.
+    const [top, bottom] = comparePicture('ds_spec_hide_bars', 1, words).shapes.filter((s) => s.attrs.class === 'cp-bar').map((s) => s.attrs);
+    expect([top.y, top.height, bottom.y, bottom.height]).toEqual([0, 192, 1248, 192]);
     expect(comparePicture('ds_spec_lock', 0.5, words)).toBeNull();
   });
 

@@ -1,9 +1,12 @@
 // commands_page_pictures.js
 // The Commands page's diagrams (#1325), as plain lists of SVG shapes that
-// commands_page.js turns into elements. Each shows part of a 2560x1440 screen
-// in the screen's own pixels, so a size or a place is drawn to scale; what the
-// game's docs don't give (the crosshair, the names' font, the chat's line) is a
-// sample, and the page says so.
+// commands_page.js turns into elements. Each shows a 2560x1440 screen or a
+// corner of it, in the screen's own pixels, so a size or a place is drawn to
+// scale. What the game's docs don't give (the crosshair, the names, the flags,
+// the chat, the bottom spectator bar) is a sample, and each command's `sample`
+// (strings/commands_page.js) says so under its diagram.
+
+import { stockOf } from './commands_page_data.js';
 
 const SCREEN = { w: 2560, h: 1440 };
 
@@ -25,11 +28,15 @@ const SCENE = [
   path('M150 560h110v150H150zM400 560h110v150H400zM2060 610h120v130h-120zM2320 610h120v130h-120z', 'cp-window'),
 ];
 
-const WHOLE = [0, 0, SCREEN.w, SCREEN.h];
-const TOP_RIGHT = [SCREEN.w - 1120, 0, 1120, 630];
-const TOP_LEFT = [0, 0, 1120, 630];
+/** The parts of the screen a diagram shows, by the name its tag has for them. */
+const VIEWS = {
+  WHOLE: [0, 0, SCREEN.w, SCREEN.h],
+  TOP_RIGHT: [SCREEN.w - 1120, 0, 1120, 630],
+  TOP_LEFT: [0, 0, 1120, 630],
+  BOTTOM_LEFT: [0, SCREEN.h - 900, 1600, 900],
+};
 
-const picture = (view, shapes) => ({ view, shapes: [...SCENE, ...shapes] });
+const picture = (part, shapes) => ({ part, view: VIEWS[part], shapes: [...SCENE, ...shapes] });
 
 // ── The crosshair ──────────────────────────────────────────────────────────
 
@@ -48,7 +55,7 @@ function crosshairWithLens(marks, zoom, closeUpOnly = []) {
   const half = LENS.w / zoom / 2;
   const [cx, cy] = [SCREEN.w / 2, SCREEN.h / 2];
   const lens = [LENS.x, LENS.y, LENS.w, LENS.h];
-  return picture(WHOLE, [
+  return picture('WHOLE', [
     rect([cx - half, cy - half, 2 * half, 2 * half], 'cp-line'),
     path(`M${cx + half} ${cy - half}L${LENS.x} ${LENS.y + 20}M${cx + half} ${cy + half}L${LENS.x} ${LENS.y + LENS.h - 20}`, 'cp-line'),
     group(marks, { transform: `translate(${cx} ${cy})` }),
@@ -60,7 +67,7 @@ function crosshairWithLens(marks, zoom, closeUpOnly = []) {
 
 function crosshairScale(scale) {
   const half = SAMPLE_CROSSHAIR_PX / 2;
-  const stock = scale > 1 ? [rect([-half, -half, 2 * half, 2 * half], 'cp-stock cp-stock-thin')] : [];
+  const stock = scale !== stockOf('ds_hud_crosshair_scale', 'SCALE') ? [rect([-half, -half, 2 * half, 2 * half], 'cp-stock cp-stock-thin')] : [];
   return crosshairWithLens([group(crosshair(), { transform: `scale(${scale})` })], 3.5, stock);
 }
 
@@ -80,25 +87,35 @@ const RIFLE = 'M0 13L52 9L66 3H150V1H158V3H200V8H122L118 15H78L70 25L60 22L64 15
 const STOCK_GAP = { before: 5, after: 0 };
 /** Clear of the right edge once a scale, an outline or a box is on: 1/160 of the width. */
 const EDGE_PX = SCREEN.w / 160;
-const FEED_Y = 20;
+const FEED_Y = stockOf('ds_hud_deathmsg', 'OFFSET');
+const FEED_LINES = stockOf('ds_hud_deathmsg', 'MAX');
+/** The even layout's box (deathmsg/even.rs): the icon is drawn this tall. */
+const EVEN_H = 26;
+/** The box's own padding either side of a line. */
+const BOX_PAD = 4;
 
-/** One line of the feed with its top at `y`; returns its shapes, height and left end. */
-function killLine(y, { scale = 1, gap = STOCK_GAP, outline = 0, background = 0 } = {}) {
-  const right = SCREEN.w - (scale !== 1 || outline > 0 || background > 0 ? EDGE_PX : 0);
-  const height = Math.max(ICON.h * scale, NAME.h);
+/** One line of the feed with its top at `y`; returns its shapes, height and
+ *  left end. `even` is the space either side of the icon in the even layout. */
+function killLine(y, { scale = 1, even = null, outline = 0, background = 0 } = {}) {
+  // Any of these and the hook lays the line out itself (`layout_is_ours`).
+  const ours = scale !== 1 || even !== null || outline > 0 || background > 0;
+  const right = SCREEN.w - (ours ? EDGE_PX + Math.max(outline, background > 0 ? BOX_PAD : 0) : 0);
+  const iconScale = even === null ? scale : EVEN_H / ICON.h;
+  const gap = even === null ? STOCK_GAP : { before: even, after: even };
+  const height = Math.max(ICON.h * iconScale, NAME.h);
   const victimX = right - NAME.w;
-  const iconX = victimX - gap.after - ICON.w * scale;
+  const iconX = victimX - gap.after - ICON.w * iconScale;
   const killerX = iconX - gap.before - NAME.w;
-  // The game puts the names at the top of the line; a scale centres them.
-  const baseline = y + 22 + (scale === 1 ? 0 : (height - NAME.h) / 2);
+  // The game puts the names at the top of the line; the hook centres them.
+  const baseline = y + 22 + (ours ? (height - NAME.h) / 2 : 0);
   const border = outline > 0 ? { 'stroke-width': 2 * outline } : {};
   const nameClass = outline > 0 ? ' cp-outlined' : '';
   return {
     height, left: killerX,
     shapes: [
-      ...(background > 0 ? [rect([killerX - 4, y, right - killerX + 8, height - 2], 'cp-border', { 'fill-opacity': background / 255 })] : []),
+      ...(background > 0 ? [rect([killerX - BOX_PAD, y, right - killerX + 2 * BOX_PAD, height - 2], 'cp-border', { 'fill-opacity': background / 255 })] : []),
       text('Player 1', [killerX, baseline, NAME.w], 26, `cp-allies${nameClass}`, border),
-      path(RIFLE, 'cp-mark', { transform: `translate(${iconX} ${y}) scale(${scale})` }),
+      path(RIFLE, 'cp-mark', { transform: `translate(${iconX} ${y}) scale(${iconScale})` }),
       text('Player 2', [victimX, baseline, NAME.w], 26, `cp-axis${nameClass}`, border),
     ],
   };
@@ -118,24 +135,28 @@ function killFeed(view, count, y, look, extra = []) {
 /** A dashed box where the game itself has the feed's four lines. */
 function stockFeed() {
   const { left, height } = killLine(FEED_Y);
-  return rect([left - 6, FEED_Y, SCREEN.w - left, 4 * height], 'cp-stock');
+  return rect([left - 6, FEED_Y, SCREEN.w - left, FEED_LINES * height], 'cp-stock');
 }
 
 const KILL_FEED = {
-  MAX: (v) => killFeed(TOP_RIGHT, v, FEED_Y, {}, v > 4 ? [stockFeed()] : []),
-  OFFSET: (v) => killFeed(TOP_RIGHT, 4, v, {}, v === FEED_Y ? [] : [stockFeed()]),
-  SCALE: (v) => killFeed(WHOLE, 4, FEED_Y, { scale: v }),
-  GAP: (v) => killFeed(TOP_RIGHT, 4, FEED_Y, { gap: { before: v, after: v } }),
-  OUTLINE: (v) => killFeed(TOP_RIGHT, 4, FEED_Y, { outline: v }),
-  BACKGROUND: (v) => killFeed(TOP_RIGHT, 4, FEED_Y, { background: v }),
+  MAX: (v) => killFeed('TOP_RIGHT', v, FEED_Y, {}, v > FEED_LINES ? [stockFeed()] : []),
+  OFFSET: (v) => killFeed('TOP_RIGHT', FEED_LINES, v, {}, v === FEED_Y ? [] : [stockFeed()]),
+  SCALE: (v) => killFeed('WHOLE', FEED_LINES, FEED_Y, { scale: v }),
+  GAP: (v) => killFeed('TOP_RIGHT', FEED_LINES, FEED_Y, { even: v }),
+  OUTLINE: (v) => killFeed('TOP_RIGHT', FEED_LINES, FEED_Y, { outline: v }),
+  BACKGROUND: (v) => killFeed('TOP_RIGHT', FEED_LINES, FEED_Y, { background: v }),
 };
 
 // ── The objective icons ────────────────────────────────────────────────────
 
 // A POV demo's places at 1440p (docs/goldsrc_objective_icons.md section 3):
 // the row starts at x 82 beside the timer (10 without it), 2 px between icons.
+// The flag's size and the timer's height are samples.
 const FLAG_PX = 32;
-const OBJECTIVES = { x: 82, y: 6, timerY: 2, timerW: 72, timerH: 32, gap: 2 };
+const OBJECTIVES = {
+  x: stockOf('ds_hud_objectives', 'XOFFSET'), y: stockOf('ds_hud_objectives', 'OFFSET'), timerY: stockOf('ds_hud_objectives', 'TIMER'),
+  timerW: 72, timerH: 32, gap: 2,
+};
 const FLAGS = ['cp-allies', 'cp-allies', 'cp-neutral', 'cp-axis', 'cp-axis'];
 
 function objectiveRow({ scale = 1, countScale = scale, x = null, y = OBJECTIVES.y, timerY = OBJECTIVES.timerY } = {}) {
@@ -163,11 +184,11 @@ const stockRow = rect([OBJECTIVES.x, OBJECTIVES.y, ROW_W, FLAG_PX], 'cp-stock');
 const stockTimer = rect([0, OBJECTIVES.timerY, OBJECTIVES.timerW, OBJECTIVES.timerH], 'cp-stock');
 
 const OBJECTIVE_ICONS = {
-  SCALE: (v) => picture(WHOLE, objectiveRow({ scale: v })),
-  COUNT_SCALE: (v) => picture(TOP_LEFT, objectiveRow({ countScale: v })),
-  OFFSET: (v) => picture(TOP_LEFT, [stockRow, ...objectiveRow({ y: v })]),
-  XOFFSET: (v) => picture(TOP_LEFT, [stockRow, ...objectiveRow({ x: v })]),
-  TIMER: (v) => picture(TOP_LEFT, [stockTimer, ...objectiveRow({ timerY: v })]),
+  SCALE: (v) => picture('WHOLE', objectiveRow({ scale: v })),
+  COUNT_SCALE: (v) => picture('TOP_LEFT', objectiveRow({ countScale: v })),
+  OFFSET: (v) => picture('TOP_LEFT', [stockRow, ...objectiveRow({ y: v })]),
+  XOFFSET: (v) => picture('TOP_LEFT', [stockRow, ...objectiveRow({ x: v })]),
+  TIMER: (v) => picture('TOP_LEFT', [stockTimer, ...objectiveRow({ timerY: v })]),
 };
 
 // ── The chat ───────────────────────────────────────────────────────────────
@@ -184,7 +205,7 @@ function chat(up) {
     text(said, [150, y + 26 + i * 34, width], 26, 'cp-mark'),
   ]);
   const stock = up === 0 ? [] : [rect([12, CHAT_Y - 4, 400, 34 * CHAT.length + 8], 'cp-stock')];
-  return picture([0, SCREEN.h - 900, 1600, 900], [...stock, ...rows]);
+  return picture('BOTTOM_LEFT', [...stock, ...rows]);
 }
 
 // ── What the page asks for ─────────────────────────────────────────────────
@@ -197,7 +218,7 @@ const DIAL_PICTURES = {
   ds_hud_objectives: OBJECTIVE_ICONS,
 };
 
-/** The diagram for one slider at `value`: `{ view: [x, y, w, h], shapes }`. */
+/** The diagram for one slider at `value`: `{ part, view: [x, y, w, h], shapes }`. */
 export function dialPicture(name, dialKey, value) {
   return DIAL_PICTURES[name][dialKey](value);
 }
@@ -210,7 +231,7 @@ function spectatorBars(split, words) {
   const width = split * SCREEN.w;
   const label = (content, y, w) => (width > w + 60 ? [text(content, [30, y + height / 2 + 18, w], 54, 'cp-mark')] : []);
   const bottom = SCREEN.h - height;
-  return picture(WHOLE, [
+  return picture('WHOLE', [
     rect([0, 0, width, height], 'cp-bar'),
     rect([0, bottom, width, height], 'cp-bar'),
     ...label(words.top, 0, 420),

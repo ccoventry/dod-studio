@@ -1044,6 +1044,9 @@ copy: `studio/src/console_renames.js`). Folder and file names that start with
 Manual, like the rest of this crate's docs -- there is no generator from
 `commands.rs`. Each PR that adds or changes a `ds_*` entry should
 update this file the same way it already updates `README.md`'s own
-control-surface list; the two lists should never drift apart. Issue #313
+control-surface list; the two lists should never drift apart. One that changes
+how a clip looks or sounds is also on Studio's Commands page (#1325):
+`studio/src/commands_page_data.js` and `studio/src/strings/commands_page.js`.
+Issue #313
 left open whether this eventually becomes a generated table or a GitHub wiki
 page instead -- not resolved here.

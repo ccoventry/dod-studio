@@ -545,7 +545,7 @@ html.picking-path * {
   }
 
   .nav-tab-btn {
-    padding: 4px 7px;
+    padding: 4px 5px;
     font-size: 11px;
   }
 
@@ -5746,7 +5746,9 @@ input.field-invalid { border-color: var(--danger-light); }
 }
 
 .cp-value {
-  flex: 0 0 170px;
+  /* Room for the longest value, so the slider never moves under the mouse. */
+  flex: 0 0 200px;
+  white-space: nowrap;
   font-size: 18px;
   font-weight: 600;
   color: var(--text-strong);

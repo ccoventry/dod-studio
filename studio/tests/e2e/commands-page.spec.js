@@ -70,6 +70,9 @@ test('the spectator bars compare off and on, and Off changes the line', async ({
   await page$(page).getByRole('button', { name: 'Off, 0' }).click();
   expect(Number(await barWidth())).toBe(2560);
   await expect(line(page)).toHaveText('ds_spec_hide_bars 0');
+  await page$(page).getByRole('button', { name: 'On, 1' }).click();
+  expect(Number(await barWidth())).toBe(0);
+  await expect(line(page)).toHaveText('ds_spec_hide_bars 1');
 });
 
 test('the search narrows the list, and a refused command says where it goes', async ({ page }) => {
@@ -82,6 +85,44 @@ test('the search narrows the list, and a refused command says where it goes', as
   await expect(page$(page)).toContainText('Studio refuses it in Initial and Scheduled Commands');
   await page.locator('#commands-search').fill('zzz');
   await expect(page.locator('#commands-list')).toHaveText('No command matches that.');
+});
+
+test('a failed copy says how to copy by hand', async ({ page }) => {
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('denied'); }; });
+  await page$(page).getByRole('button', { name: 'Copy' }).first().click();
+  await expect(page.locator('#toast-container')).toContainText('Select the line and press Ctrl+C');
+});
+
+test('the slider stays put while its value gets longer', async ({ page }) => {
+  await open(page, 'Kill feed');
+  await page$(page).getByRole('button', { name: 'Height' }).click();
+  const slider = page$(page).locator('.cp-slider');
+  const at = async (value) => {
+    await slider.fill(value);
+    const { x, y, width } = await slider.boundingBox();
+    return [x, y, width];
+  };
+  expect(await at('480')).toEqual(await at('90'));
+});
+
+test('the list is one Tab stop, and the arrow keys move in it', async ({ page }) => {
+  await page.locator('#commands-search').focus();
+  await page.keyboard.press('Tab');
+  const row = (title) => page.locator('#commands-list .cp-row').filter({ hasText: title }).first();
+  await expect(row('Crosshair size')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(row('Pixel-perfect crosshair')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page$(page).locator('h2')).toHaveText('Pixel-perfect crosshair');
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => document.getElementById('commands-page').contains(document.activeElement))).toBe(true);
+});
+
+test('another tab hides the page, and the smallest window has no sideways scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(800);
+  await page.locator('.nav-tab-btn[data-nav="overviews"]').click();
+  await expect(page.locator('#pane-commands')).toBeHidden();
 });
 
 test('every command draws', async ({ page }) => {

@@ -189,14 +189,14 @@ The game itself shows at most 1024x768 (its loader reads the image into a fixed 
 
 ### 2.9 Commands
 
-Says what each `ds_` command that changes how a clip looks or sounds does (#1325), in the groups of the in-game list: Spectating, HUD, View, Players, Map, Sound and HD textures. It is a reference only: it sets and saves nothing. Each command has a plain sentence, its default, and a console line with a **Copy** button, for a config or for Initial or Scheduled Commands (`ds_player_spray`, which Studio refuses there, says to type it in the console).
+Says what each `ds_` command that changes how a clip looks or sounds does (#1325), in the groups of the in-game list: Spectating, HUD, View, Players, Map, Sound and HD textures. It is a reference only: it sets and saves nothing. Each command has a plain sentence, its default, and a console line with a **Copy** button, for the game's console, a config, or Initial or Scheduled Commands (`ds_player_spray`, which Studio refuses there, says to type it in the console).
 
-- **Sliders** for the crosshair's size and border, the chat's height, the kill feed (`ds_hud_deathmsg`) and the objective icons (`ds_hud_objectives`). Moving one redraws a diagram of a 1440p screen to scale and changes the line. A dashed box shows the game's own size or place where it helps.
+- **Sliders** for the crosshair's size and border, the chat's height, the kill feed (`ds_hud_deathmsg`) and the objective icons (`ds_hud_objectives`). Moving one redraws a diagram of a 1440p screen, or a corner of it, and changes the line. The places and icon sizes are to scale; what the game's docs don't give, like the names and the crosshair, is a sample, and the page says which. A dashed box shows the game's own size or place where it helps.
 - **Off and On, or a few values,** as buttons that change the line. The spectator bars also have a diagram with a divider to drag between off and on.
 - **Example lines** for the commands that take a name, a colour or a subcommand.
-- **Search** looks in the names, titles and sentences.
+- **Search** looks in everything a command's page says.
 
-The commands are `studio/src/commands_page_data.js` and their words `studio/src/strings/commands_page.js`; `commands_page.test.js` fails when `goldsrc-hooks/ui/Commands.txt` or a default changes without them. Debug, capture, demo playback and window commands are left out, since they don't change a clip's look.
+The commands are `studio/src/commands_page_data.js` and their words `studio/src/strings/commands_page.js`; `commands_page.test.js` fails when `goldsrc-hooks/ui/Commands.txt`, a default or a slider's limit changes without them. Debug, capture, demo playback and window commands are left out, since they don't change a clip's look.
 
 ### 2.10 Blender
 

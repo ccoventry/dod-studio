@@ -4,7 +4,7 @@
 // commands_page_data.js's, the words strings/commands_page.js's, the diagrams
 // commands_page_pictures.js's.
 
-import { currentDial, copyLine, defaultText, findCommands, PAGE_COMMANDS, startState, textOf, whereToPaste } from './commands_page_logic.js';
+import { currentDial, copyLine, defaultText, findCommands, PAGE_COMMANDS, rangeText, startState, textOf, whereToPaste } from './commands_page_logic.js';
 import { comparePicture, dialPicture } from './commands_page_pictures.js';
 import { logFrontendEvent } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
@@ -37,8 +37,10 @@ function svgNode({ tag, attrs, children = [], content = '' }) {
   return node;
 }
 
-/** Draws `picture` (commands_page_pictures.js) into `svg`, named for screen readers. */
-function drawPicture(svg, picture, label) {
+/** Draws `picture` (commands_page_pictures.js) into a `pictureFrame`, named
+ *  for screen readers. */
+function drawPicture({ svg, tag }, picture, label) {
+  tag.textContent = S.DIAGRAM[picture.part];
   svg.setAttribute('viewBox', picture.view.join(' '));
   svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', label);
@@ -62,10 +64,11 @@ function lineBox(line) {
   return { node, update: (next) => { code.textContent = next; } };
 }
 
-/** A picture's frame with its "Diagram" tag; `extra` goes on top of it. */
+/** A picture's frame with the tag that says what it shows; `extra` goes on top. */
 function pictureFrame(extra = []) {
   const svg = document.createElementNS(SVG, 'svg');
-  return { svg, node: el('div', 'cp-picture', [svg, el('span', 'cp-tag', S.DIAGRAM), ...extra]) };
+  const tag = el('span', 'cp-tag');
+  return { svg, tag, node: el('div', 'cp-picture', [svg, tag, ...extra]) };
 }
 
 /** Buttons of which one is on; `onPick` gets its key. */
@@ -87,12 +90,12 @@ function compareView(command) {
   const slider = el('input', 'cp-compare');
   Object.assign(slider, { type: 'range', min: '0', max: '100', value: '50' });
   slider.setAttribute('aria-label', S.COMPARE_LABEL);
-  const { svg, node } = pictureFrame([slider]);
+  const frame = pictureFrame([slider]);
   const draw = () => {
     const percent = Number(slider.value);
     const value = S.compareValue(percent);
     slider.setAttribute('aria-valuetext', value);
-    drawPicture(svg, comparePicture(command.name, percent / 100, words.compare), S.pictureLabel(words.title, value));
+    drawPicture(frame, comparePicture(command.name, percent / 100, words.compare), S.pictureLabel(words.title, value));
   };
   slider.addEventListener('input', draw);
   draw();
@@ -100,7 +103,7 @@ function compareView(command) {
     slider.value = value === '1' ? '0' : '100';
     draw();
   };
-  return { node: el('div', '', [node, el('p', 'cp-hint', S.COMPARE_HINT)]), showValue };
+  return { node: el('div', '', [frame.node, el('p', 'cp-hint', `${S.COMPARE_HINT} ${words.sample}`)]), showValue };
 }
 
 /** The Off/On or value buttons, with the comparison above them when there is one. */
@@ -122,8 +125,9 @@ function valueView(command, state, onChange) {
 /** The diagram, its slider, and a button for each slider when there are several. */
 function dialView(command, state, onChange) {
   const words = textOf(command);
-  const { svg, node } = pictureFrame();
-  const output = el('output', 'cp-value');
+  const frame = pictureFrame();
+  // Not an <output>: the slider already says its value to a screen reader.
+  const output = el('span', 'cp-value');
   const caption = el('p', 'cp-hint');
   const slider = el('input', 'cp-slider');
   slider.type = 'range';
@@ -135,8 +139,8 @@ function dialView(command, state, onChange) {
     output.textContent = valueText(value);
     slider.setAttribute('aria-label', name);
     slider.setAttribute('aria-valuetext', valueText(value));
-    caption.textContent = words.caption[dial.key](value);
-    drawPicture(svg, dialPicture(command.name, dial.key, value), S.pictureLabel(words.title, `${name} ${valueText(value)}`));
+    caption.textContent = `${words.caption[dial.key](value)} ${words.sample}`;
+    drawPicture(frame, dialPicture(command.name, dial.key, value), S.pictureLabel(words.title, `${name} ${valueText(value)}`));
     onChange();
   };
   const useDial = (key) => {
@@ -156,7 +160,7 @@ function dialView(command, state, onChange) {
   const parts = command.dials.map((dial) => [dial.key, words.dials[dial.key].name]);
   return [
     ...(parts.length > 1 ? [choiceRow(parts, state.dialKey, useDial)] : []),
-    node,
+    frame.node,
     el('div', 'cp-dial', [output, slider]),
     caption,
   ];
@@ -165,10 +169,9 @@ function dialView(command, state, onChange) {
 /** The Default, Range, Works in and Good to know rows that apply. */
 function factsList(command, state) {
   const dial = currentDial(command, state);
-  const [min, max] = dial?.limits ?? [dial?.min, dial?.max];
   const rows = [
-    [S.DEFAULT_LABEL, defaultText(command)],
-    [S.RANGE_LABEL, dial ? S.range(min.toLocaleString(), max.toLocaleString()) : null],
+    [S.DEFAULT_LABEL, defaultText(command, state)],
+    [S.RANGE_LABEL, dial ? rangeText(command, dial) : null],
     [S.WORKS_LABEL, command.works ? S.WORKS[command.works] : null],
     [S.NOTE_LABEL, textOf(command).note ?? null],
   ].filter(([, value]) => value);
@@ -202,6 +205,25 @@ function drawCommand(root, command, state) {
   root.scrollTop = 0;
 }
 
+/** Makes the rows of `list` one Tab stop, the row in use or else the first; the
+ *  arrow keys, Home and End move between them. */
+function oneTabStop(list, current) {
+  const rows = [...list.querySelectorAll('.cp-row')];
+  const stop = current ?? rows[0];
+  rows.forEach((row) => { row.tabIndex = row === stop ? 0 : -1; });
+}
+
+function moveInList(event, list) {
+  const rows = [...list.querySelectorAll('.cp-row')];
+  const at = rows.indexOf(document.activeElement);
+  const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
+  if (at < 0 || to === undefined) return;
+  event.preventDefault();
+  if (!rows[to]) return;
+  oneTabStop(list, rows[to]);
+  rows[to].focus();
+}
+
 /** Wires the page: the list, its search and the command on show. */
 export function startCommandsPage() {
   const search = document.getElementById('commands-search');
@@ -220,6 +242,7 @@ export function startCommandsPage() {
       if (name === shown.name) row.setAttribute('aria-current', 'true');
       else row.removeAttribute('aria-current');
     });
+    oneTabStop(list, rows.get(command.name));
     drawCommand(page, command, states.get(command.name));
   };
 
@@ -238,9 +261,11 @@ export function startCommandsPage() {
       }),
     ]));
     if (groups.length === 0) list.append(el('p', 'cp-hint', S.NO_MATCH));
+    oneTabStop(list, rows.get(shown.name));
   };
 
   search.addEventListener('input', drawList);
+  list.addEventListener('keydown', (event) => moveInList(event, list));
   drawList();
   show(shown);
 }

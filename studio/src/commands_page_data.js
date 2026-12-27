@@ -16,9 +16,11 @@ const onOff = (name, def = '0', more = {}) => ({ name, kind: 'onoff', def, value
 const pick = (name, values, more = {}) => ({ name, kind: 'pick', def: '0', values, ...more });
 const lines = (name, examples, more = {}) => ({ name, kind: 'lines', def: null, lines: examples, ...more });
 
-/** One slider. `stock` is where the game has it, `start` where the page opens,
- *  and `line` the console line for a value. `min` and `max` are the slider's
- *  ends; `limits` gives the hook's own where it takes more than that. */
+/** One slider. `stock` is where the game has it (null when no one number says
+ *  it), which the page shows as its default and the diagram marks; `start` is
+ *  where the page opens, and `line` the console line for a value. `min` and
+ *  `max` are the slider's ends; `limits` gives the hook's own where it takes
+ *  more than that. */
 const dial = (key, range, line) => ({ key, ...range, line });
 const setting = (name) => (v) => `${name} ${v}`;
 const deathmsg = (sub) => (v) => `ds_hud_deathmsg ${sub} ${v}`;
@@ -55,7 +57,7 @@ export const COMMAND_GROUPS = [
       onOff('ds_hud_hide_weapon_list'),
       {
         name: 'ds_hud_crosshair_scale', kind: 'dial', def: '1', works: 'ALL',
-        dials: [dial('SCALE', { min: 1, max: 8, step: 0.5, stock: 1, start: 3 }, setting('ds_hud_crosshair_scale'))],
+        dials: [dial('SCALE', { min: 0.5, max: 8, step: 0.5, stock: 1, start: 3, limits: [0, 8] }, setting('ds_hud_crosshair_scale'))],
       },
       onOff('ds_hud_crosshair_pixel_perfect'),
       onOff('ds_hud_crosshair_follow_dynamic', '0', { works: 'POV' }),
@@ -92,14 +94,14 @@ export const COMMAND_GROUPS = [
         name: 'ds_hud_objectives', kind: 'dial', def: null,
         dials: [
           dial('SCALE', { min: 1, max: 8, step: 0.5, stock: 1, start: 2 }, objectives('scale')),
-          dial('COUNT_SCALE', { min: 1, max: 8, step: 0.5, stock: 1, start: 3 }, objectives('count_scale')),
-          dial('OFFSET', { min: 0, max: 480, step: 10, stock: 6, start: 200 }, objectives('offset')),
-          dial('XOFFSET', { min: 0, max: 800, step: 10, stock: 82, start: 400 }, objectives('xoffset')),
-          dial('TIMER', { min: 0, max: 480, step: 10, stock: 2, start: 200 }, objectives('timer')),
+          dial('COUNT_SCALE', { min: 1, max: 8, step: 0.5, stock: null, start: 3 }, objectives('count_scale')),
+          dial('OFFSET', { min: 0, max: 480, step: 10, stock: 6, start: 200, limits: [-4096, 4096] }, objectives('offset')),
+          dial('XOFFSET', { min: 0, max: 800, step: 10, stock: 82, start: 400, limits: [-4096, 4096] }, objectives('xoffset')),
+          dial('TIMER', { min: 0, max: 480, step: 10, stock: 2, start: 200, limits: [-4096, 4096] }, objectives('timer')),
         ],
         lines: ['ds_hud_objectives scale default'],
       },
-      lines('ds_hud_overview_layout', ['ds_hud_overview_layout mini 1400 6 1152 648', 'ds_hud_overview_layout full 0 0 2560 1440', 'ds_hud_overview_layout default']),
+      lines('ds_hud_overview_layout', ['ds_hud_overview_layout mini 1400 6 1152 648', 'ds_hud_overview_layout full 0 0 2560 1440', 'ds_hud_overview_layout default'], { works: 'HLTV_LIVE' }),
       pick('ds_hud_overview_players', ['0', '1', '2', '3', '4'], { works: 'HLTV' }),
       pick('ds_hud_overview_team_marker', ['0', '1', '2'], { works: 'HLTV' }),
       onOff('ds_hud_overview_hide_speaker', '0', { works: 'HLTV' }),
@@ -166,3 +168,7 @@ export const COMMAND_GROUPS = [
     ],
   },
 ];
+
+/** Where the game has what one slider of `name` changes. */
+export const stockOf = (name, key) => COMMAND_GROUPS.flatMap((group) => group.commands)
+  .find((command) => command.name === name).dials.find((d) => d.key === key).stock;
