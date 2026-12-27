@@ -35,7 +35,7 @@ describe('Repair & Split remembers what its repair came to', () => {
   it('remembers a refused repair', async () => {
     const result = { verdict: 'refused', reasons: ['x'], holes: [] };
     repairDemo.mockResolvedValueOnce(result);
-    expect(await repairThenSplit('C:/demos/b.dem')).toEqual({ result, written: null, already: [], leftOut: [] });
+    expect(await repairThenSplit('C:/demos/b.dem')).toEqual({ result, written: null, already: [], cutShort: [], leftOut: [] });
     expect(noteRepairResult).toHaveBeenCalledWith('C:/demos/b.dem', result);
   });
 });
@@ -67,6 +67,17 @@ describe('what a Repair & Split came to', () => {
     expect(repairSplitDoneText(result, done.written, done.leftOut, done.already))
       .toBe('Repaired (0 gaps cut out) and split into 2 demos: c_repaired_split1_saints2_b2.dem, c_repaired_split2_railroad2_s9a.dem'
         + '; c_repaired_split1_saints2_b2.dem was already there from an earlier split');
+  });
+
+  it('hands back and names a cut-short file it wrote again', async () => {
+    repairDemo.mockResolvedValueOnce(result);
+    const cutShort = [{ index: 0, path: piece(1, 'saints2_b2').path, kept: null }];
+    splitDemoAuto.mockResolvedValueOnce({ written: [piece(1, 'saints2_b2')], already: [], cut_short: cutShort, left_out: [], cancelled: false });
+    const done = await repairThenSplit('C:/demos/c.dem');
+    expect(done.cutShort).toEqual(cutShort);
+    expect(repairSplitDoneText(result, done.written, done.leftOut, done.already, done.cutShort))
+      .toBe('Repaired (0 gaps cut out) and split into 1 demo: c_repaired_split1_saints2_b2.dem'
+        + '; a cut-short c_repaired_split1_saints2_b2.dem from an earlier split went to the Recycle Bin');
   });
 
   it('names each map left out and where it still is', () => {

@@ -202,6 +202,26 @@ describe('splitting a queued demo', () => {
     expect(showToast).toHaveBeenLastCalledWith(expect.stringContaining('a piece already in the queue kept its own work'), 'warning', 10000);
   });
 
+  // A cut-short file from an older split may be in the queue: the piece is
+  // written again under its name, so its row keeps its work too (#2368).
+  it('keeps the work of a queued piece it wrote again over a cut-short file, and says where that file went', async () => {
+    listen.mockResolvedValueOnce(() => {});
+    queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end: vi.fn(), ms: () => 0 });
+    const first = { index: 0, path: 'C:/demos/two_split1_armory.dem', map: 'dod_armory', seconds: 900, size_bytes: 1 };
+    splitDemoAuto.mockResolvedValueOnce({
+      written: [first], already: [], cut_short: [{ index: 0, path: first.path, kept: null }], left_out: [], cancelled: false,
+    });
+    const player = { player_index: 3, target_player: 'm00cat', steam_id: '76561197972576011' };
+    const kills = [[9000, 90, 'K98'], [9300, 93, 'BAR']];
+    const two = { ...demo('two.dem', ['dod_armory', 'dod_anzio'], false), streaks: [{ ...player, kills, curation: 'Skip' }] };
+    const own = { ...player, kills, curation: 'Keep' };
+    const { splitQueuedDemo } = queueSplit([two, { path: first.path, map_name: 'dod_armory', streaks: [own] }]);
+    expect(await splitQueuedDemo(two)).toBe(true);
+    expect(own.curation).toBe('Keep');
+    expect(showToast).toHaveBeenCalledWith('Split two.dem into 1 demo: two_split1_armory.dem'
+      + '; a cut-short two_split1_armory.dem from an earlier split went to the Recycle Bin', 'success', 6000);
+  });
+
   // A piece already there but not in the queue is scanned in fresh, and
   // takes the original's work as one just written does.
   it("puts the original's work on a piece already there that wasn't in the queue", async () => {

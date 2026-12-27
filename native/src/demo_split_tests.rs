@@ -669,11 +669,122 @@ fn a_piece_that_does_not_read_as_its_map_is_written_again() {
         demo_in_own_folder("split_two_maps_half_there", &two_map_demo(f32::MAX, false));
     let (piece, bytes) = first_map_piece(&demo);
     std::fs::write(&piece, &bytes[..bytes.len() / 2]).unwrap();
-    let done =
-        split_file_cancellable(&demo, Keep::AtLeast(60.0), &[], &mut |_| {}, &|| false).unwrap();
+    let done = split_recycling(&demo, &delete);
     let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
     assert_eq!(written, [0, 1], "{done:?}");
     assert!(done.already.is_empty(), "{:?}", done.already);
+    // It took the cut-short file's name, so the next split finds it whole
+    // rather than writing a `(2)`, then a `(3)`.
+    let broken = CutShort {
+        index: 0,
+        path: piece.to_string_lossy().to_string(),
+        kept: None,
+    };
+    assert_eq!(done.cut_short, [broken]);
+    assert_eq!(std::path::Path::new(&done.written[0].path), piece);
+    assert_eq!(std::fs::read(&piece).unwrap(), bytes);
+    let again = split_recycling(&demo, &never);
+    let already: Vec<usize> = again.already.iter().map(|w| w.index).collect();
+    assert_eq!(already, [0, 1], "{again:?}");
+    assert!(again.written.is_empty() && again.cut_short.is_empty());
+    assert_eq!(files_beside(&demo).len(), 3, "the demo and two pieces");
+}
+
+/// [`Keep::AtLeast`] a minute, with `recycle` for the Recycle Bin.
+fn split_recycling(
+    demo: &std::path::Path,
+    recycle: &dyn Fn(&std::path::Path) -> Result<(), String>,
+) -> SplitDone {
+    split_file_recycling(
+        demo,
+        Keep::AtLeast(60.0),
+        &[],
+        &mut |_| {},
+        &|| false,
+        recycle,
+    )
+    .unwrap()
+}
+
+/// A Recycle Bin that takes the file.
+fn delete(path: &std::path::Path) -> Result<(), String> {
+    std::fs::remove_file(path).map_err(|e| e.to_string())
+}
+
+/// A Recycle Bin nothing should be sent to.
+fn never(path: &std::path::Path) -> Result<(), String> {
+    panic!("sent to the Recycle Bin: {}", path.display())
+}
+
+/// The names in `demo`'s folder, itself included, in order.
+fn files_beside(demo: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(demo.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A cut-short file the Recycle Bin refuses stays, with why, and its map is
+/// written beside it (#2368).
+#[test]
+fn a_cut_short_piece_the_recycle_bin_refuses_stays_and_says_why() {
+    let (_dir, demo) = demo_in_own_folder("split_two_maps_no_bin", &two_map_demo(f32::MAX, false));
+    let (piece, bytes) = first_map_piece(&demo);
+    std::fs::write(&piece, &bytes[..bytes.len() / 2]).unwrap();
+    let done = split_recycling(&demo, &|_| Err("in use".to_string()));
+    assert_eq!(done.cut_short[0].kept.as_deref(), Some("in use"));
+    assert!(done.written[0].path.ends_with(" (2).dem"), "{done:?}");
+    assert_eq!(
+        std::fs::metadata(&piece).unwrap().len(),
+        bytes.len() as u64 / 2
+    );
+}
+
+/// A piece's last bytes are its last directory entry's length, which reading
+/// its map doesn't need: one cut there is cut short all the same (#2368).
+#[test]
+fn a_piece_cut_in_its_last_bytes_is_written_again() {
+    let (_dir, demo) =
+        demo_in_own_folder("split_two_maps_last_byte", &two_map_demo(f32::MAX, false));
+    let (piece, bytes) = first_map_piece(&demo);
+    std::fs::write(&piece, &bytes[..bytes.len() - 1]).unwrap();
+    let done = split_recycling(&demo, &delete);
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, [0, 1], "{done:?}");
+    assert_eq!(done.cut_short.len(), 1);
+}
+
+/// A whole demo of something else under a piece's name isn't Studio's to
+/// throw away: it stays, and the map is written beside it (#2368).
+#[test]
+fn another_whole_demo_under_a_pieces_name_is_left_alone() {
+    let (_dir, demo) = demo_in_own_folder("split_two_maps_other", &two_map_demo(f32::MAX, false));
+    let (piece, _) = first_map_piece(&demo);
+    let other = std::fs::read(&demo).unwrap();
+    std::fs::write(&piece, &other).unwrap();
+    let done = split_recycling(&demo, &never);
+    assert!(done.cut_short.is_empty(), "{:?}", done.cut_short);
+    assert!(done.written[0].path.ends_with(" (2).dem"), "{done:?}");
+    assert_eq!(std::fs::read(&piece).unwrap(), other);
+}
+
+/// A `.part` file is what a split left when Studio ended while it wrote the
+/// piece. The next split of that map removes it, also when the piece itself
+/// takes another name (#2368).
+#[test]
+fn a_part_file_an_unfinished_split_left_is_removed() {
+    let (_dir, demo) =
+        demo_in_own_folder("split_two_maps_old_part", &two_map_demo(f32::MAX, false));
+    let (piece, bytes) = first_map_piece(&demo);
+    let part = part_path(&piece);
+    std::fs::write(&part, &bytes[..100]).unwrap();
+    let done =
+        split_file_cancellable(&demo, Keep::These(&[0]), &[], &mut |_| {}, &|| false).unwrap();
+    assert!(done.written[0].path.ends_with(" (2).dem"), "{done:?}");
+    assert_eq!(done.parts_removed, [part.to_string_lossy().to_string()]);
+    assert!(!part.exists());
 }
 
 /// Each piece is written under a temporary name and renamed into place, so

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { alreadySentence, leftOutSentence, splitDoneToastType, splitPieces } from './split_left_out.js';
+import { alreadySentence, cutShortSentence, leftOutSentence, splitDoneToastType, splitPieces } from './split_left_out.js';
 
 // A Split now's maps left out as under a minute are named (#2368).
 describe('the maps a split left out', () => {
@@ -33,5 +33,17 @@ describe('the pieces already there', () => {
     expect(alreadySentence([piece(0, 'a.dem'), piece(1, 'b.dem')])).toBe('; a.dem, b.dem were already there from an earlier split');
     expect(alreadySentence([])).toBe('');
     expect(alreadySentence(undefined)).toBe('');
+  });
+});
+
+// A file cut short under a piece's name makes way for the piece (#2368).
+describe('the cut-short files a split wrote again', () => {
+  const file = (name, kept = null) => ({ index: 0, path: `C:/demos/${name}`, kept });
+
+  it('are named as in the Recycle Bin, but for one that could not go there', () => {
+    expect(cutShortSentence([file('a.dem')])).toBe('; a cut-short a.dem from an earlier split went to the Recycle Bin');
+    expect(cutShortSentence([file('a.dem'), file('b.dem')])).toBe('; cut-short files from an earlier split went to the Recycle Bin: a.dem, b.dem');
+    expect(cutShortSentence([file('a.dem', 'in use')])).toBe('');
+    expect(cutShortSentence(undefined)).toBe('');
   });
 });

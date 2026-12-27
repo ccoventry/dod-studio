@@ -219,6 +219,22 @@ describe('a piece already in the queue keeps its own work (#2368)', () => {
     expect(report.toast.text).not.toContain('set aside earlier');
   });
 
+  // The original's own work is newer than what a rescan set aside with it, so
+  // it fills in first, as on a piece that wasn't queued.
+  it("fills in from the original's own work before the work set aside earlier", () => {
+    const original = {
+      ...demo('a.dem', [hl(kills, { curation: 'Keep', notes: 'newer' })]),
+      setAside: [hl(kills, { curation: 'Skip', notes: 'older' })],
+    };
+    const onto = (extra, queuedPaths) => {
+      const to = hl(kills, extra);
+      applyMatchedWork(original, keepQueuedPieceWork(matchSplitHighlights(original, [piece('p.dem', [to])]), queuedPaths));
+      return [to.curation, to.notes];
+    };
+    expect(onto({ notes: 'mine' }, ['p.dem'])).toEqual(['Keep', 'mine / newer / older']);
+    expect(onto({}, [])).toEqual(['Keep', 'newer / older']);
+  });
+
   it('leaves the work of a piece that was not queued to be carried as before', () => {
     const original = demo('a.dem', [hl(kills, { curation: 'Skip' })]);
     const scanned = hl(kills, { curation: 'Keep' });

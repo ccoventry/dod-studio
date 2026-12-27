@@ -2,7 +2,7 @@
 
 use std::fmt::Display;
 
-use native::demo_split::{LeftOut, SplitDone};
+use native::demo_split::{CutShort, LeftOut, SplitDone};
 use native::utils::duration_text::duration_text;
 
 /// A multi-map scan starts.
@@ -68,7 +68,8 @@ pub fn split_ended(
 }
 
 /// The one line a split's result leaves: its end, with the pieces that were
-/// already there and the maps it left out, or its failure.
+/// already there, the files it cleared away and the maps it left out, or its
+/// failure.
 pub fn end_line(demo: &str, result: &Result<SplitDone, String>, secs: f64) -> String {
     match result {
         Ok(done) => {
@@ -80,8 +81,10 @@ pub fn end_line(demo: &str, result: &Result<SplitDone, String>, secs: f64) -> St
                 done.cancelled,
             );
             format!(
-                "{ended}{}{}",
+                "{ended}{}{}{}{}",
                 already(&done.already),
+                cut_short(&done.cut_short),
+                parts_removed(&done.parts_removed),
                 left_out(&done.left_out)
             )
         }
@@ -110,15 +113,46 @@ pub fn already(pieces: &[native::demo_split::Written]) -> String {
     if pieces.is_empty() {
         return String::new();
     }
-    let names: Vec<String> = pieces
-        .iter()
-        .map(|p| {
-            std::path::Path::new(&p.path)
-                .file_name()
-                .map_or_else(|| p.path.clone(), |n| n.to_string_lossy().to_string())
-        })
-        .collect();
+    let names: Vec<String> = pieces.iter().map(|p| file_name(&p.path)).collect();
     format!("; {} already split: {}", pieces.len(), names.join(", "))
+}
+
+/// The files an auto split found cut short under a piece's name, each with
+/// where it went, for the end of its line; nothing when there were none
+/// (#2368).
+pub fn cut_short(files: &[CutShort]) -> String {
+    files
+        .iter()
+        .map(|f| {
+            let name = file_name(&f.path);
+            match &f.kept {
+                None => format!("; {name} was cut short: sent to the Recycle Bin and written again"),
+                Some(why) => format!(
+                    "; {name} was cut short and could not go to the Recycle Bin ({why}): its map was written beside it"
+                ),
+            }
+        })
+        .collect()
+}
+
+/// The unfinished files of an earlier split it removed, for the end of its
+/// line; nothing when there were none (#2368).
+pub fn parts_removed(paths: &[String]) -> String {
+    if paths.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = paths.iter().map(|p| file_name(p)).collect();
+    format!(
+        "; removed what an unfinished split left: {}",
+        names.join(", ")
+    )
+}
+
+/// A path's file name, or the path when it has none.
+fn file_name(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .map_or_else(|| path.to_string(), |n| n.to_string_lossy().to_string())
 }
 
 /// A split of one demo failed.
@@ -175,6 +209,8 @@ mod tests {
         SplitDone {
             written,
             already: vec![],
+            cut_short: vec![],
+            parts_removed: vec![],
             left_out: vec![],
             cancelled,
         }
@@ -240,5 +276,32 @@ mod tests {
             "{line}"
         );
         assert_eq!(already(&[]), "");
+    }
+
+    #[test]
+    fn the_end_line_names_the_files_it_cleared_away() {
+        let mut done = outcome(vec![piece(10)], false);
+        let file = |kept: Option<&str>| CutShort {
+            index: 0,
+            path: "E:/demos/a_split1_armory.dem".into(),
+            kept: kept.map(String::from),
+        };
+        done.cut_short = vec![file(None)];
+        done.parts_removed = vec!["E:/demos/a_split1_armory.dem.part".into()];
+        let line = end_line("a.dem", &Ok(done), 1.0);
+        assert!(
+            line.ends_with(
+                "10 bytes; a_split1_armory.dem was cut short: sent to the Recycle Bin and written again; \
+                 removed what an unfinished split left: a_split1_armory.dem.part"
+            ),
+            "{line}"
+        );
+        assert_eq!(
+            cut_short(&[file(Some("in use"))]),
+            "; a_split1_armory.dem was cut short and could not go to the Recycle Bin (in use): \
+             its map was written beside it"
+        );
+        assert_eq!(cut_short(&[]), "");
+        assert_eq!(parts_removed(&[]), "");
     }
 }

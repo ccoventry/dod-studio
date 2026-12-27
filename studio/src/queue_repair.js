@@ -179,15 +179,16 @@ export function createQueueRepair({
       progress.end(job, R.queueFailed(name, err));
       return false;
     }
-    const { result, written, already = [], leftOut = [] } = outcome;
+    const { result, written, already = [], cutShort = [], leftOut = [] } = outcome;
     if (!written) {
       notSaved(name, job, result);
       return false;
     }
     removeDemo(demo);
-    // A piece already there may be in the queue too, with work of its own.
-    const queued = already.filter((w) => getDemos().some((d) => samePath(d.path, w.path))).map((w) => w.path);
-    showToast(repairSplitDoneText(result, written, leftOut, already), splitDoneToastType(leftOut), 6000);
+    // A piece may be in the queue already, with work of its own
+    // (queue_split.js).
+    const queued = written.filter((w) => getDemos().some((d) => samePath(d.path, w.path))).map((w) => w.path);
+    showToast(repairSplitDoneText(result, written, leftOut, already, cutShort), splitDoneToastType(leftOut), 6000);
     try {
       await scan(written.map((w) => w.path), {
         pickedFiles: true,

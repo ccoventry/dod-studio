@@ -3,9 +3,10 @@
 // minute, almost always the next map loading as the recording stopped), as
 // the sentence that ends its done message, so a map is never left out
 // without a word (#2368). Also the pieces it found already there from an
-// earlier split and didn't write again (SplitDone's `already`). Used by the
-// Master Queue's Split, the Demo Analyzer's Split now and Repair & Split,
-// which all get `left_out` and `already` from split_demo_auto.
+// earlier split and didn't write again (SplitDone's `already`), and those it
+// found cut short and wrote again (`cut_short`). Used by the Master Queue's
+// Split, the Demo Analyzer's Split now and Repair & Split, which all get
+// `left_out`, `already` and `cut_short` from split_demo_auto.
 
 import { STRINGS } from './strings.js';
 import { durationText } from './time_format.js';
@@ -32,6 +33,15 @@ export function splitPieces(done) {
 export function alreadySentence(already) {
   if (!already?.length) return '';
   return STRINGS.SPLIT.alreadySplit(already.map((w) => fileNameOf(w.path)));
+}
+
+/** '; a cut-short a_split1_x.dem from an earlier split went to the Recycle
+ *  Bin' for a split's `cut_short` files (`[{ path, kept }]`) that did; ''
+ *  when there were none. One it couldn't move (`kept` says why) is still
+ *  there: the activity log names it. Pure. */
+export function cutShortSentence(cutShort) {
+  const gone = (cutShort || []).filter((f) => !f.kept);
+  return gone.length > 0 ? STRINGS.SPLIT.cutShortReplaced(gone.map((f) => fileNameOf(f.path))) : '';
 }
 
 /** The done toast's kind: a warning when a map was left out, so it doesn't

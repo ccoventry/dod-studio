@@ -164,24 +164,28 @@ export function matchSplitHighlights(original, pieces) {
 }
 
 /**
- * A piece the split didn't write because it was there already (SplitDone's
- * `already`, #2368) may also have been in the queue, with the user's own work
- * on it since, newer than the original's. Each carried entry onto a highlight
+ * A piece of the split may have been in the queue before it, with the user's
+ * own work on it since, newer than the original's: one that was there already
+ * (SplitDone's `already`, #2368), or one written again over a cut-short file. Each carried entry onto a highlight
  * of such a piece (`queuedPaths`) that has work of its own becomes `joined`,
  * with `queued` set, so applyMatchedWork only fills in what it lacks
  * (covered_demo_work.js's moveWork: its own mark, Kill Range, clip name and
  * status stay, the notes are joined) and the log names what was left behind.
+ * They go ahead of the work set aside earlier that is `joined` already: the
+ * original's own is newer, so it fills in first, as on a piece not queued.
  * A highlight with no work of its own, or on a piece that wasn't queued, takes
  * the work as before. In place; returns `result`.
  */
 export function keepQueuedPieceWork(result, queuedPaths) {
   const queued = (piece) => (queuedPaths || []).some((path) => samePath(path, piece.path));
   const carried = [];
+  const joined = [];
   result.carried.forEach((c) => {
-    if (queued(c.piece) && hasWork(c.to)) result.joined.push(Object.assign(c, { queued: true }));
+    if (queued(c.piece) && hasWork(c.to)) joined.push(Object.assign(c, { queued: true }));
     else carried.push(c);
   });
   result.carried = carried;
+  result.joined = [...joined, ...result.joined];
   return result;
 }
 

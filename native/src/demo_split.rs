@@ -33,6 +33,11 @@ use dem::types::{
     NetworkMessageType,
 };
 
+pub use crate::demo_split_pieces::CutShort;
+use crate::demo_split_pieces::{
+    Pieces, already_split, free_path, part_path, to_recycle_bin, write_piece,
+};
+
 /// `svc_serverinfo`.
 const SVC_SERVERINFO: u8 = 11;
 /// From the message id to the game folder string: protocol, spawn count,
@@ -469,10 +474,15 @@ fn read_error(bytes: &[u8], err: impl std::fmt::Display) -> String {
 pub fn quick_demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, String> {
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
-    match quick_segments(&bytes) {
+    segments_in(&bytes)
+}
+
+/// [`quick_demo_segments`] of a demo already read.
+pub(crate) fn segments_in(bytes: &[u8]) -> Result<Vec<MapSegment>, String> {
+    match quick_segments(bytes) {
         Some(segs) => Ok(segs),
         None => {
-            let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
+            let demo = dem::open_demo_from_bytes(bytes).map_err(|e| read_error(bytes, e))?;
             Ok(segments(&demo))
         }
     }
@@ -686,8 +696,8 @@ pub struct LeftOut {
 }
 
 /// What [`split_file_cancellable`] did: the demos it wrote, the pieces
-/// already there, the maps it left out by choice, and whether Cancel
-/// stopped it first. Every map of the demo is in `left_out`, `written` or
+/// already there, the cut-short ones it replaced, the maps it left out by
+/// choice, and whether Cancel stopped it first. Every map of the demo is in `left_out`, `written` or
 /// `already`, unless Cancel stopped the split.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct SplitDone {
@@ -698,62 +708,14 @@ pub struct SplitDone {
     /// that left out a repaired demo's last map (#2368). Each with the
     /// map's length as the demo reads it. Empty for [`Keep::These`].
     pub already: Vec<Written>,
+    /// The files it found cut short under the name of a piece it wrote.
+    /// Empty for [`Keep::These`].
+    pub cut_short: Vec<CutShort>,
+    /// The unfinished `.part` files of an earlier split ([`write_piece`])
+    /// it removed, by path.
+    pub parts_removed: Vec<String>,
     pub left_out: Vec<LeftOut>,
     pub cancelled: bool,
-}
-
-/// The maps of `keep` whose piece `found` (one entry per map, as
-/// `demo_maps_scan::split_files` answers) already holds, as [`Written`]s
-/// in `dir`, and the rest of `keep`, which a split still writes. A file
-/// found under a piece's name counts only when it reads back as that one
-/// map ([`quick_demo_segments`]): one cut short (an older build's split
-/// that failed while writing it) is written again (#2368).
-fn already_split(
-    segs: &[MapSegment],
-    keep: Vec<usize>,
-    found: &[Option<String>],
-    dir: &std::path::Path,
-) -> (Vec<Written>, Vec<usize>) {
-    let piece_there = |i: usize| -> Option<Written> {
-        let seg = segs.get(i)?;
-        let path = dir.join(found.get(i)?.as_deref()?);
-        let back = quick_demo_segments(&path).ok()?;
-        if back.len() != 1 || back[0].map != seg.map {
-            return None;
-        }
-        Some(Written {
-            index: i,
-            size_bytes: std::fs::metadata(&path).map_or(0, |m| m.len()),
-            path: path.to_string_lossy().to_string(),
-            map: seg.map.clone(),
-            seconds: seg.seconds(),
-        })
-    };
-    let mut already = Vec::new();
-    let mut missing = Vec::new();
-    for i in keep {
-        match piece_there(i) {
-            Some(there) => already.push(there),
-            None => missing.push(i),
-        }
-    }
-    (already, missing)
-}
-
-/// Writes `out` as the piece at `target` by way of `target` with `.part`
-/// added, renamed into place once whole and removed on any error, so a file
-/// under a piece's name is always a whole piece, which [`already_split`]
-/// can take as it is (#2368).
-fn write_piece(target: &std::path::Path, out: &[u8]) -> Result<(), String> {
-    let mut part = target.as_os_str().to_owned();
-    part.push(".part");
-    let part = std::path::PathBuf::from(part);
-    let written = std::fs::write(&part, out).and_then(|()| std::fs::rename(&part, target));
-    written.map_err(|e| {
-        // Nothing to keep: the piece is written again on the next split.
-        let _ = std::fs::remove_file(&part);
-        crate::messages::could_not_write(target.display(), e)
-    })
 }
 
 /// The maps of `segs` that `keep` doesn't name, in map order.
@@ -766,23 +728,6 @@ fn left_out(segs: &[MapSegment], keep: &[usize]) -> Vec<LeftOut> {
             seconds: s.seconds(),
         })
         .collect()
-}
-
-/// A path next to `dir/name.dem` that doesn't exist yet: `name.dem`, then
-/// `name (2).dem`, and so on.
-#[expect(
-    clippy::expect_used,
-    reason = "an unbounded range always yields a free name"
-)]
-fn free_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
-    let first = dir.join(format!("{name}.dem"));
-    if !first.exists() {
-        return first;
-    }
-    (2..)
-        .map(|n| dir.join(format!("{name} ({n}).dem")))
-        .find(|p| !p.exists())
-        .expect("an unused name")
 }
 
 /// Writes maps `keep` of the demo at `path` as demos of their own, next to
@@ -859,13 +804,28 @@ pub fn split_file_with_progress(
 ///
 /// With [`Keep::AtLeast`], a kept map whose piece is already next to the
 /// demo isn't written again: it is in [`SplitDone::already`], so a second
-/// Split now doesn't write `name (2).dem`, a copy of the first (#2368).
+/// Split now doesn't write `name (2).dem`, a copy of the first (#2368). A
+/// file cut short under a piece's name goes to the Recycle Bin once the
+/// piece is ready to take its place ([`SplitDone::cut_short`]).
 pub fn split_file_cancellable(
     path: &std::path::Path,
     keep: Keep,
     map_dirs: &[std::path::PathBuf],
     progress: &mut dyn FnMut(SplitProgress),
     cancel: &dyn Fn() -> bool,
+) -> Result<SplitDone, String> {
+    split_file_recycling(path, keep, map_dirs, progress, cancel, &to_recycle_bin)
+}
+
+/// [`split_file_cancellable`], with `recycle` sending a file to the Recycle
+/// Bin, so a test needs none.
+fn split_file_recycling(
+    path: &std::path::Path,
+    keep: Keep,
+    map_dirs: &[std::path::PathBuf],
+    progress: &mut dyn FnMut(SplitProgress),
+    cancel: &dyn Fn() -> bool,
+    recycle: &dyn Fn(&std::path::Path) -> Result<(), String>,
 ) -> Result<SplitDone, String> {
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
@@ -889,7 +849,7 @@ pub fn split_file_cancellable(
     let dir = path
         .parent()
         .ok_or_else(crate::messages::demo_split::demo_has_no_folder)?;
-    let (already, keep) = if auto {
+    let pieces = if auto {
         let maps: Vec<String> = segs.iter().map(|s| s.map.clone()).collect();
         already_split(
             &segs,
@@ -898,13 +858,20 @@ pub fn split_file_cancellable(
             dir,
         )
     } else {
-        (Vec::new(), keep)
+        Pieces {
+            already: Vec::new(),
+            missing: keep,
+            cut_short: Vec::new(),
+        }
     };
-    let stopped = |written| SplitDone {
-        written,
-        already: already.clone(),
-        left_out: left_out.clone(),
-        cancelled: true,
+    let keep = pieces.missing;
+    let mut done = SplitDone {
+        written: Vec::new(),
+        already: pieces.already,
+        cut_short: Vec::new(),
+        parts_removed: Vec::new(),
+        left_out,
+        cancelled: false,
     };
     let parts = keep.len().max(1);
     let share = (1.0 - READ_SHARE) / parts as f32;
@@ -920,10 +887,10 @@ pub fn split_file_cancellable(
             crate::maps::bsp::map_checksum(&bytes).ok()
         })
     };
-    let mut written = Vec::new();
     for (k, &i) in keep.iter().enumerate() {
         if cancel() {
-            return Ok(stopped(written));
+            done.cancelled = true;
+            return Ok(done);
         }
         let seg = segs
             .get(i)
@@ -943,7 +910,8 @@ pub fn split_file_cancellable(
             .write_to_bytes_reusing_source_cancellable(&bytes, cancel)
             .map_err(|e| crate::messages::split_part_not_written(i + 1, &seg.map, e))?
         else {
-            return Ok(stopped(written));
+            done.cancelled = true;
+            return Ok(done);
         };
         let back = dem::open_demo_from_bytes_with_progress(&out, &mut |read, total| {
             progress(SplitProgress {
@@ -964,11 +932,25 @@ pub fn split_file_cancellable(
             ));
         }
         if cancel() {
-            return Ok(stopped(written));
+            done.cancelled = true;
+            return Ok(done);
         }
-        let target = free_path(dir, &split_name(&stem, &segs, seg));
+        let name = split_name(&stem, &segs, seg);
+        // An earlier split that Studio's end cut off left it.
+        let part = part_path(&dir.join(format!("{name}.dem")));
+        if part.is_file() && std::fs::remove_file(&part).is_ok() {
+            done.parts_removed.push(part.to_string_lossy().to_string());
+        }
+        if let Some((_, broken)) = pieces.cut_short.iter().find(|(at, _)| *at == i) {
+            done.cut_short.push(CutShort {
+                index: i,
+                path: broken.to_string_lossy().to_string(),
+                kept: recycle(broken).err(),
+            });
+        }
+        let target = free_path(dir, &name);
         write_piece(&target, &out)?;
-        written.push(Written {
+        done.written.push(Written {
             index: i,
             path: target.to_string_lossy().to_string(),
             map: seg.map.clone(),
@@ -976,12 +958,7 @@ pub fn split_file_cancellable(
             size_bytes: out.len() as u64,
         });
     }
-    Ok(SplitDone {
-        written,
-        already,
-        left_out,
-        cancelled: false,
-    })
+    Ok(done)
 }
 
 #[cfg(test)]

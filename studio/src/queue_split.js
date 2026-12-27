@@ -23,7 +23,7 @@ import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { fileNameOf, samePath } from './path_display.js';
-import { alreadySentence, leftOutSentence, splitDoneToastType, splitPieces } from './split_left_out.js';
+import { alreadySentence, cutShortSentence, leftOutSentence, splitDoneToastType, splitPieces } from './split_left_out.js';
 import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
@@ -99,12 +99,13 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     let written;
     let already;
     let leftOut;
+    let cutShort;
     try {
       const done = await splitDemoAuto(startedOn, SHORT_MAP_SECONDS);
       // A piece already there from an earlier split is scanned and takes
       // the work like one just written (#2368).
       written = splitPieces(done);
-      ({ already = [], left_out: leftOut = [] } = done);
+      ({ already = [], left_out: leftOut = [], cut_short: cutShort = [] } = done);
     } catch (err) {
       showToast(STRINGS.MAIN.queueSplitFailed(name, err), 'error', 8000);
       progress.end(job, STRINGS.MAIN.queueSplitFailed(name, err));
@@ -113,10 +114,12 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
       unlisten();
     }
     removeDemo(demo);
-    // A piece already there may be in the queue too, with work of its own.
-    const queued = already.filter((w) => getDemos().some((d) => samePath(d.path, w.path))).map((w) => w.path);
+    // A piece may be in the queue already, with work of its own: one that was
+    // there, or one written again under the name of a cut-short file, whose
+    // row the scan reads again and keeps the work of.
+    const queued = written.filter((w) => getDemos().some((d) => samePath(d.path, w.path))).map((w) => w.path);
     showToast(STRINGS.MAIN.queueSplitDone(name, written.map((w) => fileNameOf(w.path))) + alreadySentence(already)
-      + leftOutSentence(leftOut, name), splitDoneToastType(leftOut), 6000);
+      + cutShortSentence(cutShort) + leftOutSentence(leftOut, name), splitDoneToastType(leftOut), 6000);
     try {
       await scan(written.map((w) => w.path), {
         pickedFiles: true,

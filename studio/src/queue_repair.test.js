@@ -113,7 +113,8 @@ describe('repairing a queued demo', () => {
 // is in the queue with work done on it since: the piece keeps its own, the
 // notes are joined, and the log says what stayed behind (#2368).
 describe("Repair & Split onto a piece already in the queue", () => {
-  it("keeps the piece's own work over the original's, joining the notes", async () => {
+  // Written again over a cut-short file, it is in the queue all the same.
+  it.each([['already there', true], ['written again', false]])("keeps a piece's own work over the original's, joining the notes: %s", async (_, there) => {
     const player = { player_index: 3, target_player: 'm00cat', steam_id: '76561197972576011' };
     const kills = [[9000, 90, 'K98'], [9300, 93, 'BAR']];
     const original = {
@@ -124,7 +125,7 @@ describe("Repair & Split onto a piece already in the queue", () => {
     const own = { ...player, kills, curation: 'Keep', notes: 'my own' };
     const piece = { path: first.path, map_name: 'dod_armory', tickrate: 100, streaks: [own] };
     const result = { verdict: 'repaired', written: 'C:/demos/cut_repaired.dem', holes: [{}], percent_kept: 98, seconds_lost: 1 };
-    repairThenSplit.mockResolvedValueOnce({ result, written: [first, second], already: [first], leftOut: [] });
+    repairThenSplit.mockResolvedValueOnce({ result, written: [first, second], already: there ? [first] : [], leftOut: [] });
     const end = vi.fn();
     queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end, ms: () => 0 });
     await createQueueRepair({
@@ -136,7 +137,7 @@ describe("Repair & Split onto a piece already in the queue", () => {
     expect(own.notes).toContain('from the original');
     expect(logFrontendEvent.mock.calls.map((c) => c[0])).toContainEqual(expect.stringMatching(
       /cut_repaired_split1_armory\.dem was already in the queue and kept its own Review mark\. The split demo had: Review: Skip; /));
-    expect(end.mock.calls.at(-1)[1]).toMatch(/: repaired 1 demo and split it into 2; 1 map already split$/);
+    expect(end.mock.calls.at(-1)[1]).toMatch(there ? /split it into 2; 1 map already split$/ : /: repaired 1 demo and split it into 2$/);
   });
 });
 
