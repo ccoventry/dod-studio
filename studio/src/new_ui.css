@@ -284,7 +284,7 @@ html.new-ui .config-tab-btn[data-tab="tab-players"] {
 /* A width saved in a wider page leaves the Analyzer the room its drag does
    (analyzer_browser.js). */
 html.new-ui #analyzer-explorer-sidebar {
-  max-width: max(260px, calc(100% - 490px));
+  max-width: max(260px, calc(100% - 470px));
 }
 
 html.new-ui button.primary-btn {

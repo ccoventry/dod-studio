@@ -227,8 +227,10 @@ test('the Explorer leaves the Analyzer its room, dragged or saved wide in today\
   await boot(page, { on: true, settings: { analyzer_explorer_width: 690 } });
   await line(page, 'analyzer').click();
   expect(await analyzerWidth(page)).toBeGreaterThanOrEqual(450);
-  await widestExplorer(page);
+  const widest = await widestExplorer(page);
   expect(await analyzerWidth(page)).toBeGreaterThanOrEqual(450);
+  // The drag saves the width it shows, so dragging back moves it at once.
+  expect(await page.locator('#analyzer-explorer-sidebar').evaluate((el) => el.style.width)).toBe(`${widest}px`);
 });
 
 test('today\'s look keeps the Explorer\'s limit at 500px short of the window', async ({ page }) => {
