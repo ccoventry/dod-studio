@@ -8,6 +8,7 @@ import { pickPath } from './pick_path.js';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   calculateExportPoolSpace,
+  captureFolderDrives,
   checkHlaeFfmpeg,
   diagnoseExecutablePaths,
   enginePacketEntityLimit,
@@ -21,7 +22,7 @@ import { createMovieCopy } from './movie_copy_ui.js';
 import { refreshPathWarnings, refreshHlaeFfmpegStatus, linkHlaeToFfmpeg } from './config_wiring.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { staleIni, overrideIsSet } from './hlae_ffmpeg_status.js';
-import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, stepIndex } from './setup_checklist.js';
+import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, stepIndex, folderSpaces } from './setup_checklist.js';
 import { renderSetupCard } from './setup_card.js';
 import { prefillSingleInstall } from './install_picker.js';
 import { createSetupWindow } from './setup_window.js';
@@ -58,15 +59,12 @@ export function createSetup({
   // A slow refresh must not overwrite a newer one's answer.
   let generation = 0;
 
-  async function freeSpace(paths) {
-    return Promise.all((paths || []).filter(Boolean).map(async (path) => {
-      try {
-        return { path, freeBytes: await calculateExportPoolSpace([path]) };
-      } catch {
-        return { path };
-      }
-    }));
-  }
+  // Each folder with the drive its line names, past a junction (#2056), and
+  // its free space.
+  const freeSpace = (paths) => folderSpaces(paths, {
+    drivesOf: captureFolderDrives,
+    freeOf: (path) => calculateExportPoolSpace([path]),
+  });
 
   async function gather() {
     const hlPath = value('#hl-path-input');
