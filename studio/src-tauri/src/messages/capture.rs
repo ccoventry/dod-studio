@@ -469,7 +469,8 @@ pub fn room_going_on(clip: usize, free: impl Display, waited_secs: f64) -> Strin
 }
 
 /// A hold goes on with the clip's own room but not the clip to spare it
-/// waited for: nothing was left rendering to free it for a minute (#1684).
+/// waited for: nothing was left rendering to free it for a minute (#1684),
+/// or take clean-up won't delete the finished takes there (#1697).
 /// The next boundary may hold again.
 pub fn room_going_on_without_spare(clip: usize, free: impl Display, waited_secs: f64) -> String {
     format!(
