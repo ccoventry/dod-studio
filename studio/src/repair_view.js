@@ -120,11 +120,12 @@ export function repairResultText(result) {
 
 /** What the repair in a Repair & Split did, for the brackets of its one line
  *  (repair_split.js), told apart as repairResultText tells them: the gaps cut
- *  out, or for a repair with none that it ends at the break or put a
- *  connection stall right; '' for neither. */
+ *  out and whether it ends at a break after them, or for a repair with none
+ *  that it ends at the break or put a connection stall right; '' for neither. */
 export function repairSplitDidText(result) {
   const R = STRINGS.REPAIR;
-  if (result.holes.length > 0) return R.repairSplitGaps(result.holes.length);
+  const gaps = result.holes.length;
+  if (gaps > 0) return result.ends_at_last_hole ? R.repairSplitGapsEndsAtBreak(gaps) : R.repairSplitGaps(gaps);
   if (result.ends_at_last_hole) return R.REPAIR_SPLIT_ENDS_AT_BREAK;
   return result.stall_updates > 0 ? R.REPAIR_SPLIT_STALL : '';
 }

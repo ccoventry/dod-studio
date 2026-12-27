@@ -93,7 +93,8 @@ describe('what a Repair & Split came to', () => {
     expect(did({})).toBe('Repaired (it ends where the recording breaks)');
     expect(did({ ends_at_last_hole: false, stall_updates: 16 })).toBe('Repaired (the connection stall in it no longer stops the game)');
     expect(did({ ends_at_last_hole: false })).toBe('Repaired');
-    expect(did({ holes: [{}] })).toBe('Repaired (1 gap cut out)');
+    expect(did({ holes: [{}] })).toBe('Repaired (1 gap cut out, and it ends where the recording breaks again)');
+    expect(did({ holes: [{}], ends_at_last_hole: false })).toBe('Repaired (1 gap cut out)');
     expect(did({ holes: [{}, {}], ends_at_last_hole: false })).toBe('Repaired (2 gaps cut out)');
   });
 

@@ -210,14 +210,20 @@ mod tests {
     }
 
     /// Every way a write that stopped partway leaves a piece: empty, inside
-    /// its header, and without the end of its directory.
+    /// its header, without the end of its directory, and at its full size but
+    /// all zeros.
     #[test]
     fn a_demo_whose_pieces_are_cut_short_is_not_split() {
         let dir = folder_with("cut", &["m_split1_armory.dem", "m_split2_anzio.dem"]);
         let whole = whole();
-        for len in [0, 100, whole.len() - 1] {
+        for (case, bytes) in [
+            ("empty", Vec::new()),
+            ("in the header", whole[..100].to_vec()),
+            ("in the directory", whole[..whole.len() - 1].to_vec()),
+            ("zeros", vec![0u8; whole.len()]),
+        ] {
             for piece in ["m_split1_armory.dem", "m_split2_anzio.dem"] {
-                std::fs::write(dir.join(piece), &whole[..len]).unwrap();
+                std::fs::write(dir.join(piece), &bytes).unwrap();
             }
             let status = split_status(&dir.join("m.dem"), &maps(), 60.0).unwrap();
             assert_eq!(
@@ -226,7 +232,7 @@ mod tests {
                     split: false,
                     files: vec![]
                 },
-                "{len} bytes"
+                "{case}"
             );
         }
         let _ = std::fs::remove_dir_all(&dir);

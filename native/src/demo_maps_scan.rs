@@ -141,6 +141,17 @@ fn demos_in(folder: &Path, recursive: bool, out: &mut Vec<PathBuf>) {
     out.extend(crate::patch::protocol47_files::kept::without_kept_originals(demos).0);
 }
 
+/// The list's entry for the demo at `demo`, with the pieces next to it now.
+fn listed(demo: &Path, size_bytes: u64, maps: Vec<String>, source: &str) -> DemoMaps {
+    DemoMaps {
+        path: demo.to_string_lossy().to_string(),
+        size_bytes,
+        split_files: whole_split_files(demo, &maps),
+        maps,
+        source: source.to_string(),
+    }
+}
+
 /// Every demo under `folder` with more than one map. `progress(done, total,
 /// demo)` is called before each demo; `cancel` stops between demos.
 pub fn find_multi_map_demos(
@@ -182,7 +193,7 @@ pub fn find_multi_map_demos(
                     }
                 };
                 remembered.insert(
-                    key.clone(),
+                    key,
                     Remembered {
                         size_bytes: size,
                         modified,
@@ -194,13 +205,7 @@ pub fn find_multi_map_demos(
             }
         };
         if maps.len() > 1 {
-            found.push(DemoMaps {
-                split_files: whole_split_files(demo, &maps),
-                path: key,
-                size_bytes: size,
-                maps,
-                source: source.to_string(),
-            });
+            found.push(listed(demo, size, maps, source));
         }
     }
     progress(demos.len(), demos.len(), folder);
@@ -252,6 +257,24 @@ mod tests {
             vec![None, Some("m_dod_flash.dem".to_string())]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A map whose piece is cut short is not split yet: Split Maps ticks it.
+    #[test]
+    fn the_list_leaves_out_a_piece_cut_short() {
+        let dir = crate::test_support::Scratch::new("demo_maps_cut_piece");
+        let whole = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        ))
+        .unwrap();
+        std::fs::write(dir.join("m_split1_anzio.dem"), &whole).unwrap();
+        std::fs::write(dir.join("m_split2_flash.dem"), &whole[..whole.len() / 2]).unwrap();
+        let maps = vec!["dod_anzio".to_string(), "dod_flash".to_string()];
+        assert_eq!(
+            listed(&dir.join("m.dem"), 1, maps, "scan").split_files,
+            [Some("m_split1_anzio.dem".to_string()), None]
+        );
     }
 
     #[test]

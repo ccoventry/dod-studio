@@ -99,6 +99,7 @@ export const REPAIR_STRINGS = {
     COL_DONE: 'Already split',
     ALREADY_SPLIT_CHIP: 'Already split',
     ALREADY_SPLIT_TITLE: 'A split already wrote this map next to the demo, so it starts unticked. Tick it to write it again (as a new file beside the old one).',
+    ALREADY_SPLIT_DEMO_TITLE: 'A split already wrote every map of a minute or more next to the demo.',
     footer: (demos, split) => `Multi-map demos: ${demos} | Already split: ${split}`,
     // split_progress.js: a split's progress line (#217).
     progressReading: (pct) => `Reading the demo… ${pct}%`,
@@ -346,7 +347,8 @@ export const REPAIR_STRINGS = {
     REPAIR_SPLIT_ENDS_AT_BREAK: 'it ends where the recording breaks',
     REPAIR_SPLIT_STALL: 'the connection stall in it no longer stops the game',
     repairSplitGaps: (gaps) => `${counted(gaps, 'gap', 'gaps')} cut out`,
-    // `did`: one of the three above, or '' when there is nothing to add.
+    repairSplitGapsEndsAtBreak: (gaps) => `${counted(gaps, 'gap', 'gaps')} cut out, and it ends where the recording breaks again`,
+    // `did`: one of the four above, or '' when there is nothing to add.
     repairSplitDone: (did, names) => `Repaired${did ? ` (${did})` : ''} and split into ${counted(names.length, 'demo', 'demos')}: ${names.join(', ')}`,
     queueRepairSplitHead: (name) => `Repairing and splitting ${name}`,
     QUEUE_REPAIR_SPLIT_ADDING: 'adding its maps to the queue',

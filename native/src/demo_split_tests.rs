@@ -766,6 +766,12 @@ fn a_demo_whose_last_piece_is_cut_short_is_split_only_once_it_is_whole() {
     let beside = status();
     assert!(beside.split, "{beside:?}");
     assert!(beside.files[1].ends_with(" (2).dem"), "{beside:?}");
+    // And the split takes that piece as it is, rather than writing a `(3)`.
+    let again = split_recycling(&demo, &never);
+    let already: Vec<usize> = again.already.iter().map(|w| w.index).collect();
+    assert_eq!(already, [0, 1], "{again:?}");
+    assert!(again.already[1].path.ends_with(" (2).dem"), "{again:?}");
+    assert!(again.written.is_empty(), "{again:?}");
 }
 
 /// A piece's last bytes are its last directory entry's length, which reading

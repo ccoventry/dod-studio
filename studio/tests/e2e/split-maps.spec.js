@@ -76,6 +76,20 @@ test.describe('Split Maps', () => {
     await expect(page.locator('#footer-audit-summary')).toHaveText('Multi-map demos: 2 | Already split: 2');
   });
 
+  test('a demo with a long map still to split is not marked split, and that map starts ticked', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => {
+      const list = window.__mockInvokeHandlers.find_multi_map_demos_cmd;
+      window.__mockInvokeHandlers.find_multi_map_demos_cmd = () => list().map((d) => (d.path.endsWith('three.dem') ? { ...d, split_files: ['three_part1.dem', null, null] } : d));
+    });
+    await findDemos(page);
+    const three = demo(page, 'three.dem');
+    await expect(three.locator('.split-done-chip')).toHaveCount(0);
+    await expect(three.locator('.split-keep').nth(0)).not.toBeChecked();
+    await expect(three.locator('.split-keep').nth(1)).toBeChecked();
+    await expect(page.locator('#footer-audit-summary')).toHaveText('Multi-map demos: 2 | Already split: 1');
+  });
+
   test('Split sends the ticked maps and lists what was written', async ({ page }) => {
     await gotoHarness(page);
     await findDemos(page);

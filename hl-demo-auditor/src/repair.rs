@@ -5,6 +5,7 @@
 //! The original is never changed, moved or deleted, and no existing file is
 //! ever overwritten: the repair goes to the first free name.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -28,8 +29,8 @@ pub struct DamagedDemo {
     pub path: PathBuf,
     pub size_bytes: u64,
     pub first_hole: FirstHole,
-    /// The newest repair written next to it before ([`repairs_beside`]), if
-    /// any.
+    /// The newest repair written next to it before ([`repairs_beside`]) that
+    /// isn't damaged itself, if any.
     pub repaired: Option<PathBuf>,
 }
 
@@ -146,41 +147,61 @@ pub fn repair_file(path: &Path, hooks: RepairHooks) -> Result<FileRepair, String
     }
 }
 
-/// Writes `bytes` to the first free repair name for `original`. Opened with
-/// `create_new`, so a file that appears between choosing the name and
-/// writing is never overwritten: the next name is tried instead.
+/// Writes `bytes` to the first free repair name for `original`, by way of a
+/// temporary file ([`part_path`]) that takes the name once it is whole: a
+/// half-written repair would be listed as a damaged demo of its own.
 fn write_new(original: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    let Some(out) = repaired_path(original) else {
+        return Err(crate::messages::no_free_name(
+            &original.display().to_string(),
+        ));
+    };
+    let part = part_path(&out);
+    let written = fs::File::create(&part)
+        .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
+        .map_err(|e| crate::messages::cannot_write(&out.display().to_string(), &e))
+        .and_then(|()| take_free_name(original, &part));
+    if written.is_err() {
+        // Nothing to keep: the next repair writes it again.
+        let _ = fs::remove_file(&part);
+    }
+    written
+}
+
+/// The temporary file a repair to be named `out` is written to.
+fn part_path(out: &Path) -> PathBuf {
+    let mut name = out.as_os_str().to_owned();
+    name.push(".part");
+    PathBuf::from(name)
+}
+
+/// Renames the whole repair at `part` to the first free repair name for
+/// `original`. The name is claimed with `create_new` first, since a rename
+/// writes over a file: one that appeared since the name was chosen is kept
+/// and the next name is tried instead.
+fn take_free_name(original: &Path, part: &Path) -> Result<PathBuf, String> {
     for _ in 0..MAX_NAME_TRIES {
         let Some(out) = repaired_path(original) else {
             break;
         };
-        let file = fs::OpenOptions::new()
+        let cannot_write =
+            |e: &std::io::Error| crate::messages::cannot_write(&out.display().to_string(), e);
+        match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&out);
-        match file {
-            Ok(mut f) => {
-                return match f.write_all(bytes).and_then(|()| f.sync_all()) {
-                    Ok(()) => Ok(out),
-                    Err(e) => {
-                        drop(f);
-                        // A half-written repair would read as a damaged demo
-                        // of its own; the file is ours, made a moment ago.
-                        let _ = fs::remove_file(&out);
-                        Err(crate::messages::cannot_write(
-                            &out.display().to_string(),
-                            &e,
-                        ))
-                    }
-                };
+            .open(&out)
+        {
+            Ok(claim) => {
+                drop(claim);
+                if let Err(e) = fs::rename(part, &out) {
+                    // The empty file is ours, made a moment ago.
+                    let _ = fs::remove_file(&out);
+                    return Err(cannot_write(&e));
+                }
+                return Ok(out);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => {
-                return Err(crate::messages::cannot_write(
-                    &out.display().to_string(),
-                    &e,
-                ));
-            }
+            Err(e) => return Err(cannot_write(&e)),
         }
     }
     Err(crate::messages::no_free_name(
@@ -280,11 +301,18 @@ pub fn find_damaged_demos(
         if let Some(first_hole) = first_hole_in(path) {
             found.push(DamagedDemo {
                 size_bytes: fs::metadata(path).map(|m| m.len()).unwrap_or(0),
-                repaired: repairs_beside(path).pop(),
+                repaired: None,
                 path: path.clone(),
                 first_hole,
             });
         }
+    }
+    let damaged: HashSet<PathBuf> = found.iter().map(|d| d.path.clone()).collect();
+    for demo in &mut found {
+        demo.repaired = repairs_beside(&demo.path)
+            .into_iter()
+            .rev()
+            .find(|repair| !damaged.contains(repair));
     }
     progress(total, total, folder);
     found
@@ -386,6 +414,24 @@ mod tests {
             b"someone else's file"
         );
         assert!(analysis::integrity::check_demo_bytes(&fs::read(&path).unwrap()).is_ok());
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            3,
+            "no temporary file left"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_repair_that_cannot_be_written_leaves_nothing_under_its_name() {
+        let dir = temp_dir("no_write");
+        let demo = dir.join("m.dem");
+        let out = dir.join("m_repaired.dem");
+        // A folder where the temporary file would go, so writing it fails.
+        fs::create_dir(part_path(&out)).unwrap();
+        let err = write_new(&demo, b"x").unwrap_err();
+        assert!(err.contains(&out.display().to_string()), "{err}");
+        assert!(!out.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -501,6 +547,24 @@ mod tests {
         let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {});
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].repaired, Some(dir.join("broken_repaired-2.dem")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_demo_whose_repairs_are_damaged_was_not_repaired_by_them() {
+        let dir = temp_dir("bad_repairs");
+        fs::write(dir.join("m.dem"), damaged_fixture()).unwrap();
+        fs::write(dir.join("m_repaired-2.dem"), cut_on_a_frame_edge()).unwrap();
+        let cancel = AtomicBool::new(false);
+        let repaired = || {
+            let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {});
+            assert_eq!(found.len(), 2, "{found:?}");
+            found[0].repaired.clone()
+        };
+        assert_eq!(repaired(), None);
+        // The newest whole one is named, though a damaged one is newer.
+        fs::write(dir.join("m_repaired.dem"), fixture()).unwrap();
+        assert_eq!(repaired(), Some(dir.join("m_repaired.dem")));
         let _ = fs::remove_dir_all(&dir);
     }
 

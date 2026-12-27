@@ -16,7 +16,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
 import { repairFailedToast, repairProgressView, repairResultText } from './repair_view.js';
-import { isAlreadyRepairing } from './repair_error.js';
+import { ALREADY_REPAIRING, isAlreadyRepairing } from './repair_error.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { queueProgress } from './queue_progress.js';
 import { findQueuedDemo } from './review_from_game.js';
@@ -66,7 +66,11 @@ export async function repairFromNotice(notice, {
 }) {
   const path = notice.demo;
   const queued = findQueuedDemo(getDemos(), path);
-  if (queued) return (await repairQueuedDemo(queued)) ? 'repaired' : 'not repaired';
+  if (queued) {
+    const answer = await repairQueuedDemo(queued);
+    if (answer === ALREADY_REPAIRING) return 'not started';
+    return answer ? 'repaired' : 'not repaired';
+  }
   const name = fileNameOf(path);
   const head = R.queueHead(name);
   const job = progress.begin({ text: head });

@@ -26,7 +26,7 @@ const { showToast } = await import('./toast.js');
 const { queueProgress } = await import('./queue_progress.js');
 const { DEMO_JOB, demoJobOf } = await import('./queue_demo_jobs.js');
 const { noteRepairFailed, noteRepairResult } = await import('./repair_status.js');
-const { repairError } = await import('./repair_error.js');
+const { ALREADY_REPAIRING, repairError } = await import('./repair_error.js');
 const { STRINGS } = await import('./strings.js');
 const { fileNameOf } = await import('./path_display.js');
 
@@ -173,9 +173,9 @@ describe("a queued demo's repair remembers what it came to (#1974)", () => {
     const running = () => repairError({ message: 'x is already being repaired', already_running: true });
     const { app, repairQueuedDemo, repairAndSplitQueuedDemo } = make();
     repairDemo.mockRejectedValueOnce(running());
-    expect(await repairQueuedDemo(demo)).toBe(false);
+    expect(await repairQueuedDemo(demo)).toBe(ALREADY_REPAIRING);
     repairThenSplit.mockRejectedValueOnce(running());
-    expect(await repairAndSplitQueuedDemo(demo)).toBe(false);
+    expect(await repairAndSplitQueuedDemo(demo)).toBe(ALREADY_REPAIRING);
     expect(showToast.mock.calls.map(([text, type]) => [text, type])).toEqual(Array(2).fill([STRINGS.REPAIR.alreadyRunningFor(fileNameOf(demo.path)), 'info']));
     expect(app.removeDemo).not.toHaveBeenCalled();
   });

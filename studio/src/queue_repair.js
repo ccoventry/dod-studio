@@ -18,6 +18,7 @@ import { applyMatchedWork } from './set_aside_work.js';
 import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
 import { splitDoneToastType } from './split_left_out.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
+import { ALREADY_REPAIRING, isAlreadyRepairing } from './repair_error.js';
 import { repairCarryReport } from './repair_carry.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
@@ -80,11 +81,12 @@ export function createQueueRepair({
   }
 
   // A repair that threw says why: it failed, or one of the same demo was
-  // already running and this one never started.
+  // already running and this one never started. Returns the repair's answer.
   function notRepaired(name, job, err) {
     const { text, type } = repairFailedToast(name, err);
     showToast(text, type, 8000);
     progress.end(job, text);
+    return isAlreadyRepairing(err) ? ALREADY_REPAIRING : false;
   }
 
   // Runs `job(startedOn)`, the file it starts on, as a Repair of `demo`, which
@@ -102,7 +104,8 @@ export function createQueueRepair({
 
   // The original file is kept; its row goes, and its highlights' work moves
   // to the repaired demo. Resolves to the repaired demo's queue entry (true
-  // when its scan did not add it), or false when it was not repaired.
+  // when its scan did not add it), false when it was not repaired, or
+  // ALREADY_REPAIRING when another repair of it was running.
   function repairQueuedDemo(demo, { update } = {}) {
     return asRepairJob(demo, (startedOn) => repairOne(demo, update, startedOn));
   }
@@ -128,8 +131,7 @@ export function createQueueRepair({
       result = await repairDemo(startedOn);
     } catch (err) {
       noteRepairFailed(startedOn, err);
-      notRepaired(name, job, err);
-      return false;
+      return notRepaired(name, job, err);
     } finally {
       unlisten();
     }
@@ -183,8 +185,7 @@ export function createQueueRepair({
     try {
       outcome = await repairThenSplit(demo.path, report);
     } catch (err) {
-      notRepaired(name, job, err);
-      return false;
+      return notRepaired(name, job, err);
     }
     const { result, written, already = [], cutShort = [], leftOut = [] } = outcome;
     if (!written) {
