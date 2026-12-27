@@ -139,11 +139,20 @@ test('another tab hides the page, and the smallest window has no sideways scroll
 });
 
 test('every command draws', async ({ page }) => {
-  const rows = page.locator('#commands-list .cp-row');
-  for (let i = 0; i < await rows.count(); i += 1) {
-    const title = await rows.nth(i).locator('span').textContent();
-    await rows.nth(i).click();
-    await expect(page$(page).locator('h2')).toHaveText(title);
-    await expect(page$(page).locator('.cp-copy code').first()).toHaveText(/^ds_/);
-  }
+  // In one call: 73 rows at four round trips each take a slow machine past the
+  // test's 30 seconds.
+  const drawn = await page.evaluate(() => [...document.querySelectorAll('#commands-list .cp-row')].map((row) => {
+    row.click();
+    const shown = document.getElementById('commands-page');
+    return {
+      row: row.querySelector('span').textContent,
+      title: shown.querySelector('h2').textContent,
+      line: shown.querySelector('.cp-copy code').textContent,
+    };
+  }));
+  expect(drawn).toHaveLength(73);
+  drawn.forEach(({ row, title, line: text }) => {
+    expect(title).toBe(row);
+    expect(text, title).toMatch(/^ds_/);
+  });
 });
