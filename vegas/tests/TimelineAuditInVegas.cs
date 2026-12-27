@@ -6,8 +6,8 @@
  * script whose class it renames to TimelineAuditScript, starts a VEGAS with the
  * two, and reads the results.
  *
- * It works only in the empty project a VEGAS starts with, never saves, and
- * leaves an empty project behind. In a VEGAS with anything in it, it changes
+ * It works only in the empty project a VEGAS starts with, saves one project of
+ * its own in the test folder, and leaves an empty project behind. In a VEGAS with anything in it, it changes
  * nothing. It writes only in the test folder.
  */
 public class EntryPoint
@@ -117,15 +117,16 @@ public class EntryPoint
         Run();
     }
 
-    /// From a part of a frame, and a whole one, before the file's start.
+    /// From a part of a frame, and a whole one, before the file's start. The
+    /// smallest is one step of VEGAS's clock, as rounding could leave it.
     static void Starts()
     {
         VideoTrack track = NewTrack();
-        double[] early = { 0.1, 0.5, 0.9, 1 };
+        double[] early = { 0.1, 0.5, 0.9, 1, 0.000006 };
         for (int i = 0; i < early.Length; i++)
         {
             VideoEvent ev = Put(track, Clip("count.mov"), 20 * i, 2, -early[i] * FRAME, 1);
-            Log("OFFSET", early[i].ToString(CultureInfo.InvariantCulture), Seconds(ev.ActiveTake.Offset).ToString("0.0000", CultureInfo.InvariantCulture));
+            Log("OFFSET", early[i].ToString(CultureInfo.InvariantCulture), Seconds(ev.ActiveTake.Offset).ToString("0.0000000", CultureInfo.InvariantCulture));
             LogPicture("first of -" + early[i].ToString(CultureInfo.InvariantCulture), 20 * i);
         }
         Run();
@@ -165,9 +166,7 @@ public class EntryPoint
         double length = Seconds(media.Length);
         VideoEvent ev = Put(NewTrack(), media, 0, length, 0, 1);
         Log("LENGTH", "media", Three(length));
-        // Asked for by name: a VEGAS without it still builds the test.
-        System.Reflection.PropertyInfo picture = ev.ActiveTake.MediaStream.GetType().GetProperty("Length");
-        Log("LENGTH", "picture", picture == null ? "not known" : Three(Seconds((Timecode)picture.GetValue(ev.ActiveTake.MediaStream, null))));
+        Log("LENGTH", "picture", Three(Seconds(ev.ActiveTake.MediaStream.Length)));
         // VEGAS takes no picture past the end of the project.
         if (length > 8.6) LogPicture("half a second past the picture's end", 8.5);
         LogPicture("the last", length - 2 * FRAME);
@@ -212,19 +211,38 @@ public class EntryPoint
         Run();
     }
 
-    /// Go to on a loop far off, with another event selected before.
+    /// Go to on a loop far off, with another event selected before: first on
+    /// events this script has just made, which VEGAS hasn't laid out yet, then
+    /// on the same project saved and opened again, as a user's is.
     static void GoesTo()
     {
         VideoTrack track = NewTrack();
         Put(track, Clip("count.mov"), 0, 5, 0, 1).Selected = true;
         Put(track, Clip("count.mov"), 600, 12, 0, 1);
+        GoToLoop("just made");
+        Timecode far = Timecode.FromSeconds(610);
+        vegas.UpdateUI();
+        vegas.Transport.CursorPosition = far;
+        Log("CURSOR", "set again after an update", Three(Seconds(vegas.Transport.CursorPosition)));
+        string path = Path.Combine(FOLDER, "go to.veg");
+        if (!vegas.SaveProject(path)) throw new Exception("VEGAS didn't save the test project");
+        // A changed project would make VEGAS ask whether to save it.
+        vegas.NewProject(false, false);
+        if (!vegas.OpenProject(path)) throw new Exception("VEGAS didn't open the test project");
+        Log("LENGTH", "project", Three(Seconds(vegas.Project.Length)));
+        foreach (TrackEvent ev in vegas.Project.Tracks[0].Events) ev.Selected = Seconds(ev.Start) == 0;
+        GoToLoop("opened");
+        foreach (TrackEvent ev in vegas.Project.Tracks[0].Events) if (ev.Selected) Log("SELECTED", Three(Seconds(ev.Start)));
+    }
+
+    static void GoToLoop(string when)
+    {
         TimelineAuditScript.Run(vegas, Settings(), delegate(TimelineAuditScript.Session session)
         {
             session.RunTicked();
             session.Choose(TimelineAuditScript.Act.GoTo, session.Results.Find(delegate(TimelineAuditScript.Finding finding) { return finding.Check.Id == "loops"; }));
         }, delegate(string text) { Log("END", text); });
-        Log("CURSOR", Three(Seconds(vegas.Transport.CursorPosition)));
-        foreach (TrackEvent ev in track.Events) if (ev.Selected) Log("SELECTED", Three(Seconds(ev.Start)));
+        Log("CURSOR", when, Three(Seconds(vegas.Transport.CursorPosition)));
     }
 
     /// Two problems and a marker of the user's on the first one's frame,

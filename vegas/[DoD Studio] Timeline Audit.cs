@@ -591,6 +591,9 @@ public class EntryPoint
             double? at = StartsOver(clip, movie.Frame, out beforeStart);
             if (at == null) continue;
             string text = "Runs " + LengthText(clip.Length - at.Value, movie) + " past its file's end, so it starts over here.";
+            // Pulled back a little past its file's start: VEGAS then keeps an
+            // offset just before the file's end (measured on VEGAS 21).
+            if (at.Value <= movie.Frame + ROUNDING) text = "Starts on its file's last picture, then starts over: its start is a little too early.";
             if (beforeStart) text = clip.MediaStart < 0 ? "Starts before its file does, so the file's end shows here." : "Runs backwards past its file's start, so the file's end shows from here.";
             found.Add(Found(clip.Start + at.Value, text, Place(clip), clip));
         }
@@ -609,12 +612,10 @@ public class EntryPoint
         double tiny = FRAME_ROUNDING * frame * ev.Rate;
         // A curve is added up here a little differently than VEGAS does it.
         double room = ev.Velocity == null ? -tiny : frame * ev.Rate;
-        // Less than a frame before the start is rounding as well.
-        double early = ev.Velocity == null ? frame * ev.Rate - tiny : room;
         for (int i = 0; (i + 1 - FRAME_ROUNDING) * frame <= ev.Length; i++)
         {
             double at = PositionAt(ev, i * frame, frame);
-            beforeStart = at < -early;
+            beforeStart = at < -Math.Max(tiny, room);
             if (beforeStart || at >= ev.MediaLength + room) return i * frame;
         }
         return null;
@@ -1433,7 +1434,7 @@ public class EntryPoint
         // VEGAS gives a take's offset in the timeline's time, so at half speed
         // an offset of 3 s is 1.5 s of video (measured on VEGAS 21 in #1536).
         info.MediaStart = Seconds(ev.ActiveTake.Offset) * info.Rate;
-        info.MediaLength = LengthOf(media);
+        info.MediaLength = LengthOf(media, ev.ActiveTake.MediaStream);
         if (subclip != null) ReadPart(info, subclip);
         VideoEvent video = ev as VideoEvent;
         if (video != null) info.Velocity = VelocityOf(video);
@@ -1461,12 +1462,16 @@ public class EntryPoint
         return !IsStill(file.FilePath) && !File.Exists(file.FilePath);
     }
 
-    /// How long the media is, or null when VEGAS can't say (it is offline).
-    static double? LengthOf(Media media)
+    /// How long the media plays before it starts over, or null when VEGAS
+    /// can't say (it is offline). A file with more sound than picture is as
+    /// long as its sound, but its picture starts over at its own end (measured
+    /// on VEGAS 21: 8 s of picture and 10 s of sound).
+    static double? LengthOf(Media media, MediaStream stream)
     {
         try
         {
-            double seconds = Seconds(media.Length);
+            double seconds = Seconds(media.Length), own = stream == null ? 0 : Seconds(stream.Length);
+            if (own > 0) seconds = Math.Min(seconds, own);
             return seconds > 0 ? seconds : (double?)null;
         }
         catch (Exception)

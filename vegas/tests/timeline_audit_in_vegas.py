@@ -123,14 +123,11 @@ def check_results(kit, folder, ffmpeg):
         check('ends: the frame after the end is the first one again', s.shows['last of +1'] == 0, str(s.shows))
         check('ends: listed from one frame over', listed == [30, 50], str(listed))
     if s := scene('starts'):
-        listed = [int(at // 20) for at, _ in s.found(0, 'loops')]
+        listed = sorted(int(at // 20) for at, _ in s.found(0, 'loops'))
         note(f'starts: offsets kept {s.lines("OFFSET")}, first frames shown {s.shows}, listed {listed}')
         ends = [i for i, frame in enumerate(s.shows.values()) if frame is not None and frame > FRAMES // 2]
-        note(f'starts: the file\'s end shows at {ends}, listed at {listed}: when they differ, the check\'s room before the start is wrong')
-        if float(s.lines('OFFSET')[3][1]) < 0:
-            check('starts: a whole frame early shows the file\'s end and is listed', 3 in ends and 3 in listed, f'{ends}, {listed}')
-        else:
-            note('starts: VEGAS keeps no start before the file\'s own, so a script can\'t make one')
+        check('starts: too early by a tenth of a frame or more shows the file\'s end, and is listed', ends[:4] == listed[:4] == [0, 1, 2, 3], f'{ends}, {listed}')
+        note(f'starts: too early by one step of VEGAS\'s clock: the end shows {4 in ends}, listed {4 in listed}')
     if s := scene('loop off'):
         check('loop off: the last frame is held', list(s.shows.values()) == [FRAMES - 1] * 2, str(s.shows))
         check('loop off: not listed', not s.found(0, 'loops'), str(s.runs[0]))
@@ -138,7 +135,8 @@ def check_results(kit, folder, ffmpeg):
         before, after = s.shows.get('before'), s.shows.get('after')
         check('curve: listed where the file ends', None not in (before, after) and before > FRAMES - 20 and after < 20, str(s.shows))
     if s := scene('long sound'):
-        note(f'long sound: lengths {s.lines("LENGTH")}, shows {s.shows}, listed {s.found(0, "loops")}')
+        note(f'long sound: lengths {s.lines("LENGTH")}, shows {s.shows}')
+        check('long sound: listed where the picture ends', [round(at, 2) for at, _ in s.found(0, 'loops')] == [8], str(s.runs[0]))
     if s := scene('subclips'):
         backwards = s.shows['reversed']
         note(f'subclips: the reversed one shows frame {backwards} two seconds in, 479 by the script\'s sums')
@@ -153,7 +151,9 @@ def check_results(kit, folder, ffmpeg):
         texts = [[text for _, text in s.found(run, 'muted')] for run in (0, 1)]
         check('solo: each says what it leaves out', texts == [["This track is soloed: the other sound tracks won't be heard."], ["This track is soloed: the other video tracks won't show."]], str(texts))
     if s := scene('go to'):
-        check('go to: the cursor is on it', s.lines('CURSOR') == [['610.000']], str(s.lines('CURSOR')))
+        cursor = dict(s.lines('CURSOR'))
+        note(f'go to: the project is {s.lines("LENGTH")} long, the cursor {cursor}')
+        check('go to: the cursor is on it, in a project that was opened', cursor.get('opened') == '610.000', str(cursor))
         check('go to: only its clip is selected', s.lines('SELECTED') == [['600.000']], str(s.lines('SELECTED')))
     if s := scene('marks'):
         marks = [[line[1:] for line in run if line[0] == 'MARK'] for run in s.runs]

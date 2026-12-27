@@ -480,10 +480,9 @@ public static class TimelineAuditTest
         clip.Length = 5;
         Check("drawn out before its start", "100.00 Starts before its file does, so the file's end shows here.", Results(movie, "loops"));
 
-        clip.MediaStart = -0.9 * FRAME;
-        Check("a fraction of a frame before the start is rounding too", "", Results(movie, "loops"));
-        clip.MediaStart = -FRAME;
-        Check("... and a frame isn't", 1, Run(movie, "loops").Count);
+        // As VEGAS keeps a start a tenth of a frame before the file's.
+        clip.MediaStart = 10 - 0.1 * FRAME;
+        Check("pulled back a little too far", "100.02 Starts on its file's last picture, then starts over: its start is a little too early.", Results(movie, "loops"));
 
         clip.MediaStart = 0;
         clip.Length = 8;
