@@ -485,12 +485,16 @@ public static class TimelineAuditTest
         Check("pulled back a little too far", "100.02 Starts on its video's last picture, then starts over: its start is a little too early.", Results(movie, "loops"));
         clip.Rate = 4;
         clip.MediaStart = 10 - 2.5 * FRAME;
-        Check("... at speed 4 too", 1, Run(movie, "loops").Count);
+        Check("... at speed 4 too", "100.02 Starts on its video's last picture, then starts over: its start is a little too early.", Results(movie, "loops"));
         clip.MediaStart = 10 - 6 * FRAME;
         Check("... but not from two frames before the end", "100.03 Runs 5 seconds past its video's end, so it starts over here.", Results(movie, "loops"));
         clip.Rate = 1;
         clip.MediaStart = 10;
-        Check("split off where its file ends", "100.00 Starts at its video's end or after it, so it plays from the start instead.", Results(movie, "loops"));
+        Check("split off where its file ends", "100.00 Starts at its video's end or after it, so VEGAS starts it over.", Results(movie, "loops"));
+        clip.Velocity = delegate(double t) { return t < 1 ? -1 : 1; };
+        Check("... but not one that rewinds from there first", "102.00 Runs 3 seconds past its video's end, so it starts over here.", Results(movie, "loops"));
+        clip.Velocity = null;
+        clip.Steps = null;
 
         clip.MediaStart = 0;
         clip.Length = 8;

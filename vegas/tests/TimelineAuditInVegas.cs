@@ -217,12 +217,12 @@ public class EntryPoint
     }
 
     /// Go to on a loop far off, with another event selected before: first on
-    /// events this script has just made, which VEGAS hasn't laid out yet, then
+    /// events this script has just made, which VEGAS may not have laid out, then
     /// after a window was open for a moment, as the script's own always is.
     static void GoesTo()
     {
         VideoTrack track = NewTrack();
-        VideoEvent first = Put(track, Clip("count.mov"), 0, 5, 0, 1);
+        Put(track, Clip("count.mov"), 0, 5, 0, 1).Selected = true;
         Put(track, Clip("count.mov"), 600, 12, 0, 1);
         GoToLoop("just made");
         vegas.UpdateUI();
@@ -230,7 +230,7 @@ public class EntryPoint
         Log("CURSOR", "set again after an update", Three(Seconds(vegas.Transport.CursorPosition)));
         vegas.Transport.CursorPosition = Timecode.FromSeconds(0);
         OpenAWindow();
-        foreach (TrackEvent ev in track.Events) ev.Selected = ev == first;
+        foreach (TrackEvent ev in track.Events) ev.Selected = Seconds(ev.Start) == 0;
         GoToLoop("after a window");
         foreach (TrackEvent ev in track.Events) if (ev.Selected) Log("SELECTED", Three(Seconds(ev.Start)));
     }

@@ -596,10 +596,12 @@ public class EntryPoint
             if (at == null) continue;
             string text = "Runs " + LengthText(clip.Length - at.Value, movie) + " past its video's end, so it starts over here.";
             double left = (clip.MediaLength.Value - clip.MediaStart) / clip.Rate;
-            if (left <= ROUNDING) text = "Starts at its video's end or after it, so it plays from the start instead.";
+            // Further in, a curve that rewinds or holds brought it there.
+            bool atOnce = at.Value <= 3 * movie.Frame + ROUNDING;
+            if (atOnce && left <= ROUNDING) text = "Starts at its video's end or after it, so VEGAS starts it over.";
             // Pulled back a little past its file's start: VEGAS then keeps an
             // offset just before the file's end (measured on VEGAS 21).
-            else if (Frames(left, movie) <= 1 + FRAME_ROUNDING) text = "Starts on its video's last picture, then starts over: its start is a little too early.";
+            else if (atOnce && Frames(left, movie) <= 1 + FRAME_ROUNDING) text = "Starts on its video's last picture, then starts over: its start is a little too early.";
             if (beforeStart) text = clip.MediaStart < 0 ? "Starts before its file does, so the file's end shows here." : "Runs backwards past its file's start, so the file's end shows from here.";
             found.Add(Found(clip.Start + at.Value, text, Place(clip), clip));
         }
