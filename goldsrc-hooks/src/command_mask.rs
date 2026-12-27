@@ -20,8 +20,10 @@
 //! - so is an unquoted `alias` or `bind` body (from the third argument on,
 //!   which the engine joins into one, quotes removed) and the line `cmd`
 //!   forwards (from the second);
-//! - a `//` comment loses what follows its first word named like a password
-//!   (`// rcon_password x`): a command switched off keeps its value.
+//! - a `//` comment loses what follows the first name in it that is like a
+//!   password (`// rcon_password x`, `// password: x`), and is otherwise
+//!   masked as a command (`// connect 1.2.3.4 x`): a line switched off still
+//!   holds its value.
 //!
 //! It errs towards hiding, like the name rule it builds on.
 
@@ -170,25 +172,36 @@ fn masked_address(command: &str, args: &[Arg]) -> Option<String> {
     (!inner[word_end..].trim().is_empty()).then(|| format!("{} {HIDDEN}", &inner[..word_end]))
 }
 
-/// Where `command`'s `//` comment starts: at the first unquoted argument that
-/// opens with one.
-fn comment_start(command: &str, args: &[Arg]) -> Option<usize> {
+/// The argument `command`'s `//` comment starts at: the first unquoted one
+/// that opens with it.
+fn comment_at(command: &str, args: &[Arg]) -> Option<usize> {
     args.iter()
-        .find(|arg| !arg.quoted && command[arg.inner.clone()].starts_with("//"))
-        .map(|arg| arg.inner.start)
+        .position(|arg| !arg.quoted && command[arg.inner.clone()].starts_with("//"))
 }
 
-/// A comment's text with what follows its first password name hidden; None
-/// when it names none, or nothing follows. Read word by word, not as a
-/// command: a comment can be prose (`// server password: x`).
+/// A comment's text with what follows the first password name in it hidden;
+/// None when it names none, or nothing follows. A name is any run of letters,
+/// digits and `_`, since a comment can be prose or a note
+/// (`// password=x`). A closing quote among what is hidden stays, so the
+/// commands after the comment's `;` still read as before.
 fn masked_comment(comment: &str) -> Option<String> {
+    let is_name_char = |c: char| c.is_alphanumeric() || c == '_';
     let mut end = 0;
-    for word in comment.split_inclusive(char::is_whitespace) {
-        end += word.len();
-        if is_secret_name(word.trim_matches(|c: char| !c.is_alphanumeric())) {
-            let follows = !comment[end..].trim().is_empty();
-            return follows.then(|| format!("{}{HIDDEN}", &comment[..end]));
+    for run in comment.split_inclusive(|c| !is_name_char(c)) {
+        let name = run.trim_end_matches(|c| !is_name_char(c));
+        if is_secret_name(name) {
+            let (shown, rest) = comment.split_at(end + name.len());
+            let follows = !rest
+                .trim_matches(|c: char| c.is_whitespace() || c == '"')
+                .is_empty();
+            let quote = if rest.matches('"').count() % 2 == 1 {
+                "\""
+            } else {
+                ""
+            };
+            return follows.then(|| format!("{shown} {HIDDEN}{quote}"));
         }
+        end += run.len();
     }
     None
 }
@@ -224,7 +237,11 @@ fn push_masked(out: &mut String, command: &str) -> bool {
         }
         return true;
     }
-    if let Some(first) = joined_line_from(command, &args) {
+    let comment = comment_at(command, &args);
+    // A body the comment comes before is part of the comment.
+    let joined =
+        joined_line_from(command, &args).filter(|&first| comment.is_none_or(|at| at >= first));
+    if let Some(first) = joined {
         // Masked as the engine joins it, quotes removed (`alias go "echo hi;"
         // rcon_password q` sets the password), else as typed.
         let start = args[first - 1].end;
@@ -246,11 +263,17 @@ fn push_masked(out: &mut String, command: &str) -> bool {
         out.push_str(&rest);
         return matches!(rest, Cow::Owned(_));
     }
-    if let Some(start) = comment_start(command, &args) {
-        let changed = push_masked(out, &command[..start]);
-        let hidden = masked_comment(&command[start..]);
-        out.push_str(hidden.as_deref().unwrap_or(&command[start..]));
-        return changed || hidden.is_some();
+    if let Some(at) = comment {
+        let start = args[at].inner.start;
+        let mut changed = push_masked(out, &command[..start]);
+        if let Some(hidden) = masked_comment(&command[start..]) {
+            out.push_str(&hidden);
+            return true;
+        }
+        let text = start + "//".len();
+        out.push_str("//");
+        changed |= push_masked(out, &command[text..]);
+        return changed;
     }
     let mut changed = false;
     let mut copied = 0;
@@ -283,6 +306,7 @@ mod tests {
                 .split_once('\t')
                 .expect("a command, a tab, the log text");
             assert_eq!(masked(command), want, "{command}");
+            assert_eq!(masked(want), want, "{command}, masked twice");
             checked += 1;
         }
         assert!(checked > 10, "{checked}");
