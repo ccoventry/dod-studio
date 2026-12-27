@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::demo_split::{header_protocol, quick_maps};
+use crate::demo_split_pieces::whole_piece;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DemoMaps {
@@ -27,8 +28,8 @@ pub struct DemoMaps {
     pub maps: Vec<String>,
     /// Where the answer came from: "cache", "analyzer" or "scan".
     pub source: String,
-    /// For each map, the file a split already wrote for it next to the
-    /// demo, if there is one (the name Split Maps gives it).
+    /// For each map, the whole file a split already wrote for it next to the
+    /// demo, if there is one ([`whole_split_files`]).
     #[serde(default)]
     pub split_files: Vec<Option<String>>,
 }
@@ -57,6 +58,18 @@ pub fn split_files(demo: &Path, maps: &[String]) -> Vec<Option<String>> {
             .map(|n| format!("{n}.dem"))
             .find(|name| dir.join(name).is_file())
         })
+        .collect()
+}
+
+/// [`split_files`] with only the pieces that are whole. One a split left cut
+/// short (an older build that failed while writing it) is written again by the
+/// next split, so its map is not split yet, unless the whole piece is beside
+/// it as `name (2).dem` ([`whole_piece`]).
+pub fn whole_split_files(demo: &Path, maps: &[String]) -> Vec<Option<String>> {
+    let dir = demo.parent().unwrap_or_else(|| Path::new(""));
+    split_files(demo, maps)
+        .into_iter()
+        .map(|found| found.and_then(|name| whole_piece(dir, name)))
         .collect()
 }
 
@@ -182,7 +195,7 @@ pub fn find_multi_map_demos(
         };
         if maps.len() > 1 {
             found.push(DemoMaps {
-                split_files: split_files(demo, &maps),
+                split_files: whole_split_files(demo, &maps),
                 path: key,
                 size_bytes: size,
                 maps,

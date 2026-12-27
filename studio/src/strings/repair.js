@@ -198,6 +198,11 @@ export const REPAIR_STRINGS = {
     refused: (reasons) => `Not saved: the repaired demo failed a check (${reasons.join('; ')}).`,
     CANCELLED: 'Cancelled. Nothing was saved.',
     failed: (e) => `Repair failed: ${e}`,
+    // A repair turned away because one of the same demo was running
+    // (repair_error.js isAlreadyRepairing): nothing was tried, so it is not
+    // called a failure. The second is a toast's and the queue line's.
+    ALREADY_RUNNING: 'Not started: a repair of this demo is already running.',
+    alreadyRunningFor: (name) => `${name} is already being repaired, so this repair was not started.`,
     SHOW_IN_FOLDER: 'Show in folder',
     // The Master Queue's row button (queue_repair.js).
     QUEUE_BUTTON: 'Damaged · Repair',
@@ -336,7 +341,13 @@ export const REPAIR_STRINGS = {
     REPAIR_SPLIT_TITLE: 'Repair the damage, then split the repaired demo into one demo per map. Both are saved next to this one, which is not changed.',
     repairSplitRepairing: (text) => `Repairing: ${text}`,
     repairSplitSplitting: (text) => `Splitting the repaired demo: ${text}`,
-    repairSplitDone: (gaps, names) => `Repaired (${gaps} gap${gaps === 1 ? '' : 's'} cut out) and split into ${names.length} demo${names.length === 1 ? '' : 's'}: ${names.join(', ')}`,
+    // What the repair in a Repair & Split did, in brackets after "Repaired":
+    // one that cut nothing out has no gaps to count (#2297, #2138).
+    REPAIR_SPLIT_ENDS_AT_BREAK: 'it ends where the recording breaks',
+    REPAIR_SPLIT_STALL: 'the connection stall in it no longer stops the game',
+    repairSplitGaps: (gaps) => `${counted(gaps, 'gap', 'gaps')} cut out`,
+    // `did`: one of the three above, or '' when there is nothing to add.
+    repairSplitDone: (did, names) => `Repaired${did ? ` (${did})` : ''} and split into ${counted(names.length, 'demo', 'demos')}: ${names.join(', ')}`,
     queueRepairSplitHead: (name) => `Repairing and splitting ${name}`,
     QUEUE_REPAIR_SPLIT_ADDING: 'adding its maps to the queue',
     queueRepairSplitDoneLine: (elapsed, pieces, leftOut = 0, already = 0) => `Done in ${elapsed}: repaired 1 demo and split it into ${pieces}${already ? `; ${counted(already, 'map', 'maps')} already split` : ''}${leftOut ? `; ${counted(leftOut, 'map', 'maps')} under a minute left out` : ''}`,

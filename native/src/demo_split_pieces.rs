@@ -110,6 +110,34 @@ fn holds_its_directory(bytes: &[u8]) -> bool {
     end.is_some_and(|end| end <= bytes.len())
 }
 
+/// The whole piece in `dir` for the one found there as `name`: that file, or
+/// when it is cut short the first whole `name (2).dem` and on, which
+/// [`write_piece`] writes when the Recycle Bin can't take it. `None` when all
+/// of them are cut short.
+pub(crate) fn whole_piece(dir: &Path, name: String) -> Option<String> {
+    if !is_cut_short(&dir.join(&name)) {
+        return Some(name);
+    }
+    let stem = name.strip_suffix(".dem")?;
+    (2..)
+        .map(|n| numbered_name(stem, n))
+        .take_while(|name| dir.join(name).is_file())
+        .find(|name| !is_cut_short(&dir.join(name)))
+}
+
+/// Whether the file at `path` stops before the end a split writes it: inside
+/// its header, or without its whole directory
+/// ([`hl_demo_auditor::repair::lost_directory_in`]). Reads a few hundred
+/// bytes, so it can be asked each time a demo is shown, where
+/// [`already_split`] reads the whole piece. A file that can't be read now is
+/// not called cut short, as there.
+fn is_cut_short(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|file| {
+        file.len() < crate::patch::DEMO_HEADER_SIZE as u64
+            || hl_demo_auditor::repair::lost_directory_in(path).unwrap_or(false)
+    })
+}
+
 /// Sends the file at `path` to the Recycle Bin, or says why it can't.
 pub(crate) fn to_recycle_bin(path: &Path) -> Result<(), String> {
     let mut outcome = crate::sys::recycle_bin::recycle(vec![path.to_path_buf()], |_| {});
@@ -181,7 +209,13 @@ pub(crate) fn free_path(dir: &Path, name: &str) -> PathBuf {
         return first;
     }
     (2..)
-        .map(|n| dir.join(format!("{name} ({n}).dem")))
+        .map(|n| dir.join(numbered_name(name, n)))
         .find(|p| !p.exists())
         .expect("an unused name")
+}
+
+/// The file name of the `n`th piece `name`, counting from 2, beside a first
+/// `name.dem` that was taken.
+fn numbered_name(name: &str, n: usize) -> String {
+    format!("{name} ({n}).dem")
 }

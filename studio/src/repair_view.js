@@ -12,6 +12,7 @@
 import { STRINGS } from './strings.js';
 import { clockFloor } from './time_format.js';
 import { fileNameOf } from './path_display.js';
+import { isAlreadyRepairing } from './repair_error.js';
 
 /** How the analysis's reason for a cut-off demo starts (analysis's
  *  demo_info.rs, CUT_OFF_REASON). */
@@ -115,6 +116,32 @@ export function repairResultText(result) {
     case 'cancelled': return R.CANCELLED;
     default: return '';
   }
+}
+
+/** What the repair in a Repair & Split did, for the brackets of its one line
+ *  (repair_split.js), told apart as repairResultText tells them: the gaps cut
+ *  out, or for a repair with none that it ends at the break or put a
+ *  connection stall right; '' for neither. */
+export function repairSplitDidText(result) {
+  const R = STRINGS.REPAIR;
+  if (result.holes.length > 0) return R.repairSplitGaps(result.holes.length);
+  if (result.ends_at_last_hole) return R.REPAIR_SPLIT_ENDS_AT_BREAK;
+  return result.stall_updates > 0 ? R.REPAIR_SPLIT_STALL : '';
+}
+
+/** The line, where the demo is on show, for a repair that threw `err`:
+ *  `failed(err)`, or that one of it was already running. */
+export function repairFailedText(err, failed = STRINGS.REPAIR.failed) {
+  return isAlreadyRepairing(err) ? STRINGS.REPAIR.ALREADY_RUNNING : failed(err);
+}
+
+/** The same for the demo called `name`, as a toast and the queue's line say
+ *  it: `{ text, type }`, the toast's type with it. */
+export function repairFailedToast(name, err) {
+  const R = STRINGS.REPAIR;
+  return isAlreadyRepairing(err)
+    ? { text: R.alreadyRunningFor(name), type: 'info' }
+    : { text: R.queueFailed(name, err), type: 'error' };
 }
 
 /** The tooltip listing a repair's gaps, or '' when it found none. */

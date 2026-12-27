@@ -42,7 +42,7 @@ describe('Repair & Split remembers what its repair came to', () => {
 
 // A map the split left out is named, never dropped without a word (#2368).
 describe('what a Repair & Split came to', () => {
-  const result = { verdict: 'repaired', written: 'C:/demos/c_repaired.dem', holes: [] };
+  const result = { verdict: 'repaired', written: 'C:/demos/c_repaired.dem', holes: [], ends_at_last_hole: true, stall_updates: 0 };
   const piece = (n, map) => ({ index: n - 1, path: `C:/demos/c_repaired_split${n}_${map}.dem`, map, seconds: 600, size_bytes: 1 });
 
   it('splits the repair and hands back the maps it left out', async () => {
@@ -65,7 +65,7 @@ describe('what a Repair & Split came to', () => {
     expect(done.written).toEqual([piece(1, 'saints2_b2'), piece(2, 'railroad2_s9a')]);
     expect(done.already).toEqual(already);
     expect(repairSplitDoneText(result, done.written, done.leftOut, done.already))
-      .toBe('Repaired (0 gaps cut out) and split into 2 demos: c_repaired_split1_saints2_b2.dem, c_repaired_split2_railroad2_s9a.dem'
+      .toBe('Repaired (it ends where the recording breaks) and split into 2 demos: c_repaired_split1_saints2_b2.dem, c_repaired_split2_railroad2_s9a.dem'
         + '; c_repaired_split1_saints2_b2.dem was already there from an earlier split');
   });
 
@@ -76,18 +76,29 @@ describe('what a Repair & Split came to', () => {
     const done = await repairThenSplit('C:/demos/c.dem');
     expect(done.cutShort).toEqual(cutShort);
     expect(repairSplitDoneText(result, done.written, done.leftOut, done.already, done.cutShort))
-      .toBe('Repaired (0 gaps cut out) and split into 1 demo: c_repaired_split1_saints2_b2.dem'
+      .toBe('Repaired (it ends where the recording breaks) and split into 1 demo: c_repaired_split1_saints2_b2.dem'
         + '; the cut-short c_repaired_split1_saints2_b2.dem from an earlier split went to the Recycle Bin');
   });
 
   it('names each map left out and where it still is', () => {
     expect(repairSplitDoneText(result, [piece(1, 'saints2_b2')], [{ index: 1, map: 'dod_railroad2_s9a', seconds: 7 }]))
-      .toBe('Repaired (0 gaps cut out) and split into 1 demo: c_repaired_split1_saints2_b2.dem'
+      .toBe('Repaired (it ends where the recording breaks) and split into 1 demo: c_repaired_split1_saints2_b2.dem'
         + '. Left out 1 map under a minute, still in c_repaired.dem: dod_railroad2_s9a (7.0 s).');
+  });
+
+  // Part of #2273: a repair with no gap to cut out read "0 gaps cut out",
+  // as if nothing was repaired.
+  it('says what a repair that cut nothing out did, and counts the gaps of one that did', () => {
+    const did = (r) => repairSplitDoneText({ ...result, ...r }, [piece(1, 'saints2_b2')], []).replace(/ and split into.*/, '');
+    expect(did({})).toBe('Repaired (it ends where the recording breaks)');
+    expect(did({ ends_at_last_hole: false, stall_updates: 16 })).toBe('Repaired (the connection stall in it no longer stops the game)');
+    expect(did({ ends_at_last_hole: false })).toBe('Repaired');
+    expect(did({ holes: [{}] })).toBe('Repaired (1 gap cut out)');
+    expect(did({ holes: [{}, {}], ends_at_last_hole: false })).toBe('Repaired (2 gaps cut out)');
   });
 
   it('says only what it wrote when it wrote every map', () => {
     expect(repairSplitDoneText(result, [piece(1, 'saints2_b2'), piece(2, 'railroad2_s9a')], []))
-      .toBe('Repaired (0 gaps cut out) and split into 2 demos: c_repaired_split1_saints2_b2.dem, c_repaired_split2_railroad2_s9a.dem');
+      .toBe('Repaired (it ends where the recording breaks) and split into 2 demos: c_repaired_split1_saints2_b2.dem, c_repaired_split2_railroad2_s9a.dem');
   });
 });

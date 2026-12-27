@@ -15,6 +15,7 @@ const {
   DAMAGED_EVENT, damagedToastText, isWorkingCopy, repairFromNotice, shouldShow, startDamagedDemoToasts,
 } = await import('./damaged_demo_toast.js');
 const { STRINGS } = await import('./strings.js');
+const { repairError } = await import('./repair_error.js');
 
 const notice = (over = {}) => ({
   demo: 'C:\\Games\\dod\\monday-wsod25_r07_m1_h1.dem', seconds: 507.75, reason: 'message_too_big', ...over,
@@ -135,5 +136,17 @@ describe("The game's damaged-demo notice (#1373)", () => {
     expect(progress.shown.at(-1)[0]).toBe('end');
     // Highlight Details then says it failed rather than offering Repair as new (#1974).
     expect(noteRepairFailed).toHaveBeenCalledWith(notice().demo, expect.any(Error));
+  });
+
+  it('does not call a repair failed when one of the demo was already running', async () => {
+    const repair = vi.fn(async () => { throw repairError({ message: 'x is already being repaired', already_running: true }); });
+    const progress = fakeProgress();
+    const verdict = await repairFromNotice(notice(), {
+      getDemos: () => [], repairQueuedDemo: vi.fn(), repair, listenProgress: async () => () => {}, progress,
+    });
+    const line = 'monday-wsod25_r07_m1_h1.dem is already being repaired, so this repair was not started.';
+    expect(verdict).toBe('not started');
+    expect(showToast).toHaveBeenCalledWith(line, 'info', 8000);
+    expect(progress.shown.at(-1)).toEqual(['end', line]);
   });
 });

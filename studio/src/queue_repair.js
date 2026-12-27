@@ -10,7 +10,7 @@
 
 import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
-import { repairProgressView, repairResultText } from './repair_view.js';
+import { repairFailedToast, repairProgressView, repairResultText } from './repair_view.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
 import { carryReport, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
 import { highlightsSetAside, keepSetAside } from './set_aside.js';
@@ -79,6 +79,14 @@ export function createQueueRepair({
     if (result?.verdict === 'not_damaged') renderQueue();
   }
 
+  // A repair that threw says why: it failed, or one of the same demo was
+  // already running and this one never started.
+  function notRepaired(name, job, err) {
+    const { text, type } = repairFailedToast(name, err);
+    showToast(text, type, 8000);
+    progress.end(job, text);
+  }
+
   // Runs `job(startedOn)`, the file it starts on, as a Repair of `demo`, which
   // can't be removed meanwhile (#2137); resolves what `job` resolves.
   async function asRepairJob(demo, job) {
@@ -120,8 +128,7 @@ export function createQueueRepair({
       result = await repairDemo(startedOn);
     } catch (err) {
       noteRepairFailed(startedOn, err);
-      showToast(R.queueFailed(name, err), 'error', 8000);
-      progress.end(job, R.queueFailed(name, err));
+      notRepaired(name, job, err);
       return false;
     } finally {
       unlisten();
@@ -176,8 +183,7 @@ export function createQueueRepair({
     try {
       outcome = await repairThenSplit(demo.path, report);
     } catch (err) {
-      showToast(R.queueFailed(name, err), 'error', 8000);
-      progress.end(job, R.queueFailed(name, err));
+      notRepaired(name, job, err);
       return false;
     }
     const { result, written, already = [], cutShort = [], leftOut = [] } = outcome;

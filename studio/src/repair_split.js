@@ -10,7 +10,7 @@
 
 import { listen } from '@tauri-apps/api/event';
 import { repairDemo, splitDemoAuto } from './ipc_bridge.js';
-import { repairProgressView } from './repair_view.js';
+import { repairProgressView, repairSplitDidText } from './repair_view.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { splitProgressView } from './split_progress.js';
 import { SHORT_MAP_SECONDS } from './split_pane.js';
@@ -81,11 +81,11 @@ export async function repairThenSplit(path, update = () => {}) {
   };
 }
 
-/** What a Repair & Split came to, for its toast or row: the gaps cut out,
- *  the demo's pieces (`written`, as repairThenSplit gives them), any that
+/** What a Repair & Split came to, for its toast or row: what the repair did
+ *  (repairSplitDidText), the demo's pieces (`written`, as repairThenSplit gives them), any that
  *  were already there, any cut-short file written again, and any map left
  *  out, named (#2368). Pure. */
 export function repairSplitDoneText(result, written, leftOut, already = [], cutShort = []) {
-  return STRINGS.REPAIR.repairSplitDone(result.holes.length, written.map((w) => fileNameOf(w.path)))
+  return STRINGS.REPAIR.repairSplitDone(repairSplitDidText(result), written.map((w) => fileNameOf(w.path)))
     + alreadySentence(already) + cutShortSentence(cutShort) + leftOutSentence(leftOut, fileNameOf(result.written));
 }

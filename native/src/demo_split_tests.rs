@@ -741,6 +741,33 @@ fn a_cut_short_piece_the_recycle_bin_refuses_stays_and_says_why() {
     );
 }
 
+/// A demo whose last map's piece an older build left cut short is not split,
+/// so Split is offered; the split that writes it again settles it, also when
+/// the Recycle Bin refuses the cut-short file (part of #2273).
+#[test]
+fn a_demo_whose_last_piece_is_cut_short_is_split_only_once_it_is_whole() {
+    let (_dir, demo) = demo_in_own_folder("split_two_maps_status", &two_map_demo(f32::MAX, false));
+    let maps: Vec<String> = demo_segments(&demo)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.map)
+        .collect();
+    let status = || crate::demo_split_status::split_status(&demo, &maps, 60.0).unwrap();
+    let last = std::path::PathBuf::from(&split_recycling(&demo, &never).written[1].path);
+    assert!(status().split);
+    let bytes = std::fs::read(&last).unwrap();
+    for len in [bytes.len() / 2, bytes.len() - 1] {
+        std::fs::write(&last, &bytes[..len]).unwrap();
+        let cut = status();
+        assert!(!cut.split, "{len}: {cut:?}");
+        assert_eq!(cut.files.len(), 1, "{len}: {cut:?}");
+    }
+    split_recycling(&demo, &|_| Err("in use".to_string()));
+    let beside = status();
+    assert!(beside.split, "{beside:?}");
+    assert!(beside.files[1].ends_with(" (2).dem"), "{beside:?}");
+}
+
 /// A piece's last bytes are its last directory entry's length, which reading
 /// its map doesn't need: one cut there is cut short all the same (#2368).
 #[test]
