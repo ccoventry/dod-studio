@@ -54,6 +54,7 @@ import { readScanWorkers, startScanWorkers } from './scan_workers.js';
 import { createDemoFolders } from './demo_folders.js';
 import { createLayoutSplits } from './layout_splits.js';
 import { startNavTabs } from './nav_tabs.js';
+import { startNewUi } from './new_ui_switch.js';
 import { startCloseGuard } from './close_guard.js';
 import { readHlPath, startHlPathWatch } from './hl_path_watch.js';
 import { renderQueueFooter } from './queue_footer.js';
@@ -417,6 +418,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Top nav, Configuration tabs and Capture Studio subtabs: nav_tabs.js.
   startNavTabs();
+  startNewUi({ session: projectSession, getDemos: queue.getDemos, getTakeIndex: () => takeIndex, persist: () => persistAppSettings() }); // the new look's switch
 
   // Initialize Capture Batch UI
   // Shared by both auto-status paths (a verified capture, a finished render):

@@ -25,6 +25,7 @@ import { readResumableRenders, applyResumableRenders } from './resumable_renders
 import { getGameFolder, setGameFolder } from './game_folder_ui.js';
 import { getPlayers, setPlayers } from './players_ui.js';
 import { refreshHookDllRow } from './hook_dll_row.js';
+import { readNewUi, applyNewUi } from './new_ui_switch.js';
 import { getHiddenInstalls, setHiddenInstalls } from './install_picker.js';
 import { getPickFolders, setPickFolders } from './pick_path.js';
 import { getLocalCopyFolder, setLocalCopyFolder } from './local_copies.js';
@@ -219,6 +220,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       // "Keep free on the Windows drive" (#1430).
       windows_drive_keep_free_gb: readWindowsDriveKeepFree(),
       render_resumable: readResumableRenders(),
+      new_ui: readNewUi(),
       ...rescanOfferSettings(),
     };
     // Reflects a just-flipped toggle immediately, rather than waiting on the
@@ -449,4 +451,5 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   setRenderWhileCapturing(settings.render_while_capturing, settings.renders_while_capturing);
   applyWindowsDriveKeepFree(settings.windows_drive_keep_free_gb);
   applyResumableRenders(settings.render_resumable);
+  applyNewUi(settings.new_ui);
 }

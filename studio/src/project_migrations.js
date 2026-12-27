@@ -44,7 +44,7 @@ export function migrateProject(data, schema) {
 }
 
 /** How many highlights of `demos` are clips of the project. */
-function countClips(demos, takeIndex) {
+export function countClips(demos, takeIndex) {
   const taken = new Set(Object.values(takeIndex || {}).flat());
   return (demos || []).reduce((sum, demo) =>
     sum + (demo.streaks || []).filter((s) => isClipInProject(demo.path, s, taken)).length, 0);
