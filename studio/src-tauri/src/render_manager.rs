@@ -56,7 +56,7 @@ mod start;
 pub use autosave::RenderAutosaveSummary;
 use autosave::{
     RecoverySettings, autosave_path, is_stub_clip, mark_finished_in_autosave_to, recovered_config,
-    recovered_jobs,
+    recovered_jobs, stub_needs_scan,
 };
 use clear::ClearOutcome;
 pub use job_view::RenderJobView;
@@ -617,12 +617,13 @@ impl RenderManager {
         }
         let queued = lock_or_recover(&self.last_config).clone();
         let gap = lock_or_recover(&self.recovery_gap).clone();
-        let stub_waits = || {
+        let waiting_stub = gap.as_ref().and_then(|_| {
             jobs.iter()
-                .any(|j| j.status == "Queued" && is_stub_clip(&j.clip))
-        };
-        match queued {
-            Some(mut config) if gap.is_none() || !stub_waits() => {
+                .find(|j| j.status == "Queued" && is_stub_clip(&j.clip))
+        });
+        match (queued, waiting_stub) {
+            (Some(_), Some(stub)) => Err(stub_needs_scan(&stub.clip.base_name)),
+            (Some(mut config), None) => {
                 // The folders Settings has now, not the ones the last scan
                 // brought (#1430).
                 let live = self.export_dirs.dirs();
@@ -631,7 +632,9 @@ impl RenderManager {
                 }
                 Ok((config, starting))
             }
-            _ => Err(gap.unwrap_or_else(|| crate::messages::NOTHING_QUEUED_TO_RENDER.to_string())),
+            (None, _) => {
+                Err(gap.unwrap_or_else(|| crate::messages::NOTHING_QUEUED_TO_RENDER.to_string()))
+            }
         }
     }
 

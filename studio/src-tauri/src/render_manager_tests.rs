@@ -761,16 +761,24 @@ fn a_retry_with_nothing_left_to_render_in_the_file_offers_no_recovery() {
 
 #[test]
 fn a_reset_stub_row_asks_for_a_scan_before_start_while_it_waits() {
-    let mut stub = autosave_job("old", AutosaveJobStatus::Pending, false);
-    stub.ended = Some(EndedRow::Cancelled);
+    let stub = |name| AutosaveJob {
+        ended: Some(EndedRow::Cancelled),
+        ..autosave_job(name, AutosaveJobStatus::Pending, false)
+    };
     let (manager, _dir, path) = recovered_manager_of(
         "rm_1730_reset_stub",
-        vec![stub, autosave_job("b", AutosaveJobStatus::Pending, true)],
+        vec![
+            stub("old"),
+            stub("spare"),
+            autosave_job("b", AutosaveJobStatus::Pending, true),
+        ],
     );
     assert!(start_config_of(&manager).is_ok(), "b can start");
     manager
         .requeue_rows(&path, |j| j.status == "Cancelled")
         .expect("requeued");
+    // The message names a row that still waits.
+    manager.cancel_rows_to(&path, |j| j.clip.take_folder.ends_with("spare"));
     let err = start_config_of(&manager).unwrap_err();
     assert!(
         err.starts_with("recovered batch: scan again to set ") && err.contains("old"),
