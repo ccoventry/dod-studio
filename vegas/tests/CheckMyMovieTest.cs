@@ -299,6 +299,13 @@ public static class CheckMyMovieTest
         Check("nor is the clip with a piece added", false, Run(movie, "nameplates")[0].Key == ignored);
 
         movie = NewMovie();
+        Film(movie, "a.mov", 0, 5);
+        EntryPoint.EventInfo most = Plate(movie, "ann.png", 0, 4);
+        ignored = Run(movie, "nameplates")[0].Key;
+        most.Start = 1;
+        Check("nor is as long a place elsewhere in the clip", false, Run(movie, "nameplates")[0].Key == ignored);
+
+        movie = NewMovie();
         Film(movie, "a.mov", 0, 4 * FRAME);
         Film(movie, "b.mov", 5, 5);
         EntryPoint.EventInfo half = Plate(movie, "ann.png", 0, FRAME);

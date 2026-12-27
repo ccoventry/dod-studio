@@ -6,12 +6,12 @@
 
 1. Add the script to VEGAS once: Render tab > **Add Scripts to VEGAS…** ([`vegas_scripts.md`](vegas_scripts.md)).
 2. In VEGAS, open the project and run Tools > Scripting > **[DoD Studio] Check My Movie**.
-3. Under **Tracks with footage**, tick the tracks your clips are on. The first time it guesses: nameplates, tracks with a name like HUD, Overlay or Title, and tracks whose clips lie on top of other clips (a HUD pass) start unticked. Your ticks are remembered for the project.
+3. Under **Tracks with footage**, tick the tracks your clips are on. The first time it guesses: nameplates, tracks with a name like HUD, Overlay or Title, and tracks whose clips lie on top of other clips (a HUD pass) start unticked. Your ticks are remembered for the project. Give your tracks names: when you add or remove a track with no name, or with another's name, the tracks named alike are guessed again, and the window says so.
 4. Tick what to check (everything, to begin with) and click **Check**.
 5. Pick a result and click **Go to**, or double-click it. The window closes, since VEGAS can't be used while it is open; the cursor is on the place, and the clips it is about are selected.
 6. Fix it and run the script again. It checks again by itself and picks the next result.
 
-**Ignore this one** hides a result from now on, also after its clips have moved. It comes back when the clip is trimmed or changed, and when one of several results exactly like it is fixed. **show them again**, above the list, brings every ignored result back. **Mark problems on the timeline** closes the window and puts a marker starting `[Check]` at each problem, to step through with Ctrl+Right Arrow; doing it again replaces those markers, and Ctrl+Z undoes it. What is probably on purpose gets no marker.
+**Ignore this one** hides a result from now on, also after its clips have moved. It comes back when the clip is trimmed or changed, when its sound slips further, and when one of several results exactly like it is fixed. **show them again**, above the list, brings every ignored result back. **Mark problems on the timeline** closes the window and puts a marker starting `[Check]` at each problem, to step through with Ctrl+Right Arrow; doing it again replaces those markers, and Ctrl+Z undoes it. What is probably on purpose gets no marker.
 
 ## The checks
 
@@ -20,8 +20,8 @@ A clip here is an event that plays a video file on a ticked track. A title, a so
 | Check | What it lists |
 |---|---|
 | **Gaps** | A frame or more where nothing shows, from the start of the movie to the end of its last picture. |
-| **Nameplates** | A clip with no nameplate over it, or over only part of it; a nameplate of another player; a nameplate with no clip under it, or that runs on past its clip. |
-| **Loops** | A clip stretched a frame or more past the end of its file, which VEGAS starts again from the beginning. Speed changes and velocity curves are followed. |
+| **Nameplates** | A clip with no nameplate over it, and each part of one without; a nameplate of another player; a nameplate with no clip under it, or that runs on past its clip. |
+| **Loops** | A clip stretched a frame or more past the end of its file, which VEGAS starts again from the beginning, or one that starts a frame or more before its file. Speed changes and velocity curves are followed. |
 | **Sync** | A clip whose sound is more than a frame off its picture, or runs at another speed. **Go to** lands where it starts to be off. |
 | **Missing media** | A file VEGAS can't find, on any track, once per file. |
 | **Slivers** | A gap or a bit of clip under 2 frames, which shows as a flash. One hidden under a clip on a track above isn't listed. |
@@ -29,7 +29,7 @@ A clip here is an event that plays a video file on a ticked track. A title, a so
 
 What fills a gap:
 
-- Anything on a ticked track.
+- Anything on a ticked track, but for a HUD-only render from Studio's clip list, which is see-through.
 - A title or other generated media on any track, when it stands by itself, like a title card between two clips. Letterbox bars, a vignette or a caption that lies over the clips fills nothing: it would still be black under them.
 - Nothing else. A HUD pass or a nameplate over a hole doesn't hide it.
 
@@ -37,7 +37,7 @@ Black at the very start, and black right after a clip that fades out, are at the
 
 ### Nameplates
 
-A nameplate is any event on an unticked track with "nameplate" in its name, such as the **Nameplates** track the [nameplate script](vegas_nameplates.md) makes. A project without one isn't using nameplates: the check says so once and lists no clips. Up to 4 frames off is fine, as in that script. Where two clips overlap, the nameplate has to be the upper one's.
+A nameplate is any event on an unticked track with "nameplate" in its name, such as the **Nameplates** track the [nameplate script](vegas_nameplates.md) makes. A project without one isn't using nameplates: the check says so once and lists no clips. Up to 4 frames off is fine at each place, as in that script. Where two clips overlap, the nameplate has to be the upper one's.
 
 Whose nameplate it should be comes from the clip list Studio saves beside a VEGAS EDL (`.dodstudio.json`), looked for in the clips' folders and the folders above them. Without a list, or for a nameplate picture that is in no list, only whether there is one is checked.
 
