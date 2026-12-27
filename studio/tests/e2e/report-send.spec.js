@@ -67,7 +67,8 @@ test('Send shows what would go first, and only Send now sends it', async ({ page
   const exact = page.locator('#report-privacy-exact');
   await expect(exact.locator('p').first()).toBeHidden();
   await exact.locator('summary').click();
-  await expect(exact).toContainText('Studio writes none of its own');
+  await expect(exact).toContainText('Steam account names: Studio doesn\'t write them itself');
+  await expect(exact).toContainText('Passwords: Studio doesn\'t write yours');
   await expect(exact.locator('p').first()).toBeVisible();
 
   await page.locator('#report-ready-open-btn').click();
