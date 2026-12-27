@@ -192,6 +192,7 @@ pub(super) fn start_game(
         crate::tool_versions::log_reused_game(config);
     } else {
         crate::tool_versions::log_hlae_launch(config);
+        crate::problem_report::console_log::note_launch(Path::new(&config.game_path));
         log_markdown(&crate::messages::hlae_spawning(
             cmd.get_program(),
             cmd.get_args().collect::<Vec<_>>(),
