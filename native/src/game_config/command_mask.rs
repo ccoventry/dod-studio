@@ -209,12 +209,18 @@ fn masked_comment(comment: &str) -> Option<String> {
 }
 
 /// Appends `command`, whose `//` comment starts at `start`, masked to `out`:
-/// the command before it as if it stood alone, then the comment. Says whether
-/// it hid anything.
+/// the command before it as if it stood alone, then the comment, all of it
+/// hidden when that command set a password. Says whether it hid anything.
 fn push_masked_comment(out: &mut String, command: &str, start: usize) -> bool {
     let before = command[..start].trim_end();
     let changed = push_masked(out, before);
     out.push_str(&command[before.len()..start]);
+    if changed {
+        // A note beside a password may hold another one (`// was x`).
+        out.push_str("// ");
+        out.push_str(HIDDEN);
+        return true;
+    }
     let comment = &command[start..];
     if let Some(hidden) = masked_comment(comment) {
         out.push_str(&hidden);
@@ -222,7 +228,7 @@ fn push_masked_comment(out: &mut String, command: &str, start: usize) -> bool {
     }
     let text = comment.trim_start_matches(|c: char| c == '/' || c.is_whitespace());
     out.push_str(&comment[..comment.len() - text.len()]);
-    push_masked(out, text) || changed
+    push_masked(out, text)
 }
 
 /// Appends `command` (one, no `;`) masked to `out`; says whether it hid
