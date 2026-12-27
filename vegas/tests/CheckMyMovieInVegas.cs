@@ -165,8 +165,11 @@ public class EntryPoint
         double length = Seconds(media.Length);
         VideoEvent ev = Put(NewTrack(), media, 0, length, 0, 1);
         Log("LENGTH", "media", Three(length));
-        Try(delegate { Log("LENGTH", "picture", Three(Seconds((Timecode)ev.ActiveTake.MediaStream.GetType().GetProperty("Length").GetValue(ev.ActiveTake.MediaStream, null)))); });
-        LogPicture("half a second past the picture's end", 8.5);
+        // Asked for by name: a VEGAS without it still builds the test.
+        System.Reflection.PropertyInfo picture = ev.ActiveTake.MediaStream.GetType().GetProperty("Length");
+        Log("LENGTH", "picture", picture == null ? "not known" : Three(Seconds((Timecode)picture.GetValue(ev.ActiveTake.MediaStream, null))));
+        // VEGAS takes no picture past the end of the project.
+        if (length > 8.6) LogPicture("half a second past the picture's end", 8.5);
         LogPicture("the last", length - 2 * FRAME);
         Run();
     }
