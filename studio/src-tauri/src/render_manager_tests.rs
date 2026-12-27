@@ -382,6 +382,12 @@ fn end_batch(manager: &RenderManager, path: &Path) {
     );
 }
 
+/// The scheduler's cancel pass, where a test needs only what it does to the
+/// rows, not whether the page would be sent the list.
+fn cancel_pass(manager: &RenderManager) {
+    let _sends_the_list = manager.handles().cancel_rows_if_clearing();
+}
+
 fn id_of(manager: &RenderManager, folder_end: char) -> String {
     lock_or_recover(&manager.jobs)
         .iter()
@@ -905,7 +911,7 @@ fn a_second_clear_queue_while_the_batch_stops_empties_the_list_once() {
     start(&manager, &path).expect("starts");
     assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
     assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
-    manager.handles().cancel_rows_if_clearing();
+    cancel_pass(&manager);
     end_batch(&manager, &path);
     assert_eq!(row_count(&manager), 0);
     assert!(!manager.clearing.load(Ordering::SeqCst), "no mark is left");
@@ -1047,8 +1053,40 @@ fn a_waiting_handoff_carries_the_clear_count_read_under_the_lock() {
 fn the_cancel_pass_leaves_rows_alone_without_a_clear() {
     let (manager, _dir, path) = recovered_manager("rm_1885_no_clear_pass");
     start(&manager, &path).expect("starts");
-    manager.handles().cancel_rows_if_clearing();
+    assert!(
+        !manager.handles().cancel_rows_if_clearing(),
+        "nothing changed, so nothing to send"
+    );
     assert_eq!(status_of_row(&manager, 'b'), "Queued");
+}
+
+#[test]
+fn the_cancel_pass_says_when_queued_rows_became_cancelled() {
+    // #2317: the pass that cancels the Queued rows sends the page the list,
+    // so they don't show as Queued while a slow render stops.
+    let (manager, _dir, path) = recovered_manager("rm_2317_cancel_sends");
+    start(&manager, &path).expect("starts");
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+    assert!(
+        manager.handles().cancel_rows_if_clearing(),
+        "a Queued row became Cancelled: the list is sent"
+    );
+    assert_eq!(status_of_row(&manager, 'b'), "Cancelled");
+}
+
+#[test]
+fn the_cancel_pass_after_the_cancelling_one_sends_nothing_again() {
+    // #2317: the list goes once for the change, not on every pass while a
+    // slow render stops.
+    let (manager, _dir, path) = recovered_manager("rm_2317_cancel_sends_once");
+    start(&manager, &path).expect("starts");
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+    cancel_pass(&manager);
+    assert!(
+        !manager.handles().cancel_rows_if_clearing(),
+        "the next pass changes nothing, so the list is not sent again"
+    );
+    assert_eq!(status_of_row(&manager, 'b'), "Cancelled");
 }
 
 #[test]
@@ -1057,7 +1095,10 @@ fn the_cancel_pass_stops_a_rendering_row_and_the_batch_waits_for_it() {
     start(&manager, &path).expect("starts");
     set_status(&manager, 'b', "Rendering");
     manager.clear_or_defer(&path);
-    manager.handles().cancel_rows_if_clearing();
+    assert!(
+        !manager.handles().cancel_rows_if_clearing(),
+        "a render told to stop is still Rendering: no row changed"
+    );
     let flag = lock_or_recover(&manager.jobs)
         .iter()
         .find(|j| j.clip.take_folder.ends_with('b'))
@@ -1075,7 +1116,7 @@ fn a_reset_while_clear_queue_stops_the_batch_is_refused() {
     let (manager, _dir, path) = recovered_manager("rm_1885_reset_during");
     start(&manager, &path).expect("starts");
     manager.clear_or_defer(&path);
-    manager.handles().cancel_rows_if_clearing();
+    cancel_pass(&manager);
     assert_eq!(
         manager
             .requeue_rows(&path, |j| j.clip.take_folder.ends_with('b'))
@@ -1300,7 +1341,7 @@ fn a_handoff_whose_clip_went_with_a_cleared_batch_is_refused_as_cleared() {
     start(&manager, &path).expect("starts");
     let queued = merge_new_take(&manager, &path).expect("queued");
     assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
-    manager.handles().cancel_rows_if_clearing();
+    cancel_pass(&manager);
     end_batch(&manager, &path);
     let refused = manager.claim_start(true).unwrap_err();
     assert_eq!(
@@ -1448,7 +1489,7 @@ fn a_scan_after_the_cleared_batch_ended_is_merged() {
     let (manager, _dir, path) = recovered_manager("rm_1881_scan_after");
     start(&manager, &path).expect("starts");
     manager.clear_or_defer(&path);
-    manager.handles().cancel_rows_if_clearing();
+    cancel_pass(&manager);
     end_batch(&manager, &path);
     let summary = merge_new_take(&manager, &path).expect("merged");
     assert_eq!(summary.added, 1);
@@ -1679,7 +1720,7 @@ fn every_clear_queue_that_empties_the_list_is_counted() {
         0,
         "not until the list goes"
     );
-    manager.handles().cancel_rows_if_clearing();
+    cancel_pass(&manager);
     end_batch(&manager, &path);
     assert_eq!(
         manager.clears.load(Ordering::SeqCst),
@@ -1727,7 +1768,7 @@ fn closing_studio_while_clear_queue_stops_the_batch_offers_nothing_at_the_next_s
     start(&manager, &path).expect("starts");
     set_status(&manager, 'b', "Rendering");
     assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
-    manager.handles().cancel_rows_if_clearing();
+    cancel_pass(&manager);
     assert!(
         !path.exists(),
         "the recovery file went with the Clear Queue"
@@ -1791,7 +1832,7 @@ fn a_cleared_batch_still_ends_with_its_list_emptied() {
     let (manager, _dir, path) = three_row_manager("rm_1904_ends");
     start(&manager, &path).expect("starts");
     assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
-    manager.handles().cancel_rows_if_clearing();
+    cancel_pass(&manager);
     end_batch(&manager, &path);
     assert_eq!(row_count(&manager), 0);
     assert!(!manager.clearing.load(Ordering::SeqCst), "no mark is left");
