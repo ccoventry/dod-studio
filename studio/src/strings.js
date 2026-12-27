@@ -31,6 +31,7 @@ import { ANALYZER_STRINGS } from './strings/analyzer.js';
 import { BLENDER_STRINGS } from './strings/blender.js';
 import { HD_STRINGS } from './strings/hd.js';
 import { OVERVIEWS_STRINGS } from './strings/overviews.js';
+import { COMMANDS_PAGE_STRINGS } from './strings/commands_page.js';
 import { SETUP_STRINGS } from './strings/setup.js';
 import { REPORT_STRINGS } from './strings/report.js';
 import { FIND_BY_PLAYER_STRINGS } from './strings/find_by_player.js';
@@ -59,6 +60,7 @@ export const STRINGS = {
   ...BLENDER_STRINGS,
   ...HD_STRINGS,
   ...OVERVIEWS_STRINGS,
+  ...COMMANDS_PAGE_STRINGS,
   ...SETUP_STRINGS,
   ...REPORT_STRINGS,
   ...FIND_BY_PLAYER_STRINGS,

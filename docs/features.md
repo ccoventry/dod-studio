@@ -37,7 +37,7 @@ Two game builds are supported: the **pre-Anniversary** engine ("PRE", as in a pr
 
 ## 2. The desktop app, page by page
 
-The app is Tauri v2 with a plain-JS frontend in `studio/`. Top-level tabs, in order: **Studio**, **Demo Auditor**, **Demo Analyzer**, **HD Textures**, **Overviews**, **Blender**. The Studio tab has three sub-tabs: **Highlights**, **Render**, **Configuration** (#117).
+The app is Tauri v2 with a plain-JS frontend in `studio/`. Top-level tabs, in order: **Studio**, **Demo Auditor**, **Demo Analyzer**, **HD Textures**, **Overviews**, **Commands**, **Blender**. The Studio tab has three sub-tabs: **Highlights**, **Render**, **Configuration** (#117).
 
 Every visible label comes from `studio/src/strings.js`, which overwrites the fallback text in `index.html` at startup.
 
@@ -187,7 +187,18 @@ Edits are saved per map as you go. **Save overview** writes a TGA (full colour, 
 
 The game itself shows at most 1024x768 (its loader reads the image into a fixed 3 MB buffer and cuts it into 128-pixel tiles). Ticking **Also save a high-quality copy** writes `<map>_hd.tga` at 4096x3072 beside it. With DoD Studio's hook DLL in the game (`goldsrc-hooks/src/overview_hd.rs`, both builds), each tile is re-uploaded from that copy at 512x512.
 
-### 2.9 Blender
+### 2.9 Commands
+
+Says what each `ds_` command that changes how a clip looks or sounds does (#1325), in the groups of the in-game list: Spectating, HUD, View, Players, Map, Sound and HD textures. It is a reference only: it sets and saves nothing. Each command has a plain sentence, its default, and a console line with a **Copy** button, for a config or for Initial or Scheduled Commands (`ds_player_spray`, which Studio refuses there, says to type it in the console).
+
+- **Sliders** for the crosshair's size and border, the chat's height, the kill feed (`ds_hud_deathmsg`) and the objective icons (`ds_hud_objectives`). Moving one redraws a diagram of a 1440p screen to scale and changes the line. A dashed box shows the game's own size or place where it helps.
+- **Off and On, or a few values,** as buttons that change the line. The spectator bars also have a diagram with a divider to drag between off and on.
+- **Example lines** for the commands that take a name, a colour or a subcommand.
+- **Search** looks in the names, titles and sentences.
+
+The commands are `studio/src/commands_page_data.js` and their words `studio/src/strings/commands_page.js`; `commands_page.test.js` fails when `goldsrc-hooks/ui/Commands.txt` or a default changes without them. Debug, capture, demo playback and window commands are left out, since they don't change a clip's look.
+
+### 2.10 Blender
 
 Rebuilds a highlight recorded in **AGR for Blender** capture mode (3.1) in Blender, with the real map, HD textures, lighting and the recorded camera, and renders it (#403). It needs Blender 4.4 with Blender Source Tools and afx-blender-scripts, and the game's models decompiled with Crowbar (`blender/README.md`). Pick the `.agr`, the models folder, the map and a texture style, then run the four steps in order: **Import**, **Build scene** (EEVEE previews or one Cycles frame), **Render** (Quick 720p or Final 1080p) and **Encode MP4**. Every step writes into one work folder beside the `.agr` (`native::blender`).
 
@@ -202,7 +213,7 @@ Rebuilds a highlight recorded in **AGR for Blender** capture mode (3.1) in Blend
 | **Frame sequence** (default) | HLAE `mirv_recordmovie`, one BMP per frame | `take0000/<stream>/00000.bmp…` plus `sound.wav` (none when the game's sound export is off; such a take renders with a silent track, section 4) |
 | **Video** | HLAE pipes frames to an FFmpeg it launches itself | `take0000/<stream>/video.avi` plus `sound.wav` (none when the game's sound export is off, as above). Needs HLAE to find an FFmpeg (the Paths row). |
 | **OBS** | OBS Studio over obs-websocket v5, started and stopped from console-log markers | `take0000/all/video.<ext>` with audio muxed in, no wav |
-| **AGR for Blender** | HLAE `mirv_agr`, no video: every drawn model's bones and the camera, at the AGR FPS (#450); the clip's sound through HLAE's movie recorder, its picture sent to FFmpeg's null muxer (needs HLAE's FFmpeg) | one `.agr` file per clip, for the Blender page (2.9), and its sound beside it as a `.wav` of the same name, in sync to about 2 ms over 42 s |
+| **AGR for Blender** | HLAE `mirv_agr`, no video: every drawn model's bones and the camera, at the AGR FPS (#450); the clip's sound through HLAE's movie recorder, its picture sent to FFmpeg's null muxer (needs HLAE's FFmpeg) | one `.agr` file per clip, for the Blender page (2.10), and its sound beside it as a `.wav` of the same name, in sync to about 2 ms over 42 s |
 
 There is no Separate HUD setting. The alpha launch flags are sent on every launch, so typing `mirv_movie_separate_hud 1` into Initial Commands still produces a usable HUD alpha stream.
 
