@@ -114,10 +114,13 @@ fn make_ready(
     }
     std::fs::create_dir_all(dir).map_err(UnusableFolder::NotMade)?;
     let probe = write_probe(dir);
-    // One a crash left behind under this process id; anything else there
-    // fails the next line.
-    let _ = std::fs::remove_dir(&probe);
-    std::fs::create_dir(&probe).map_err(UnusableFolder::NotWritable)?;
+    match std::fs::create_dir(&probe) {
+        Ok(()) => {}
+        // Ours from an earlier check, which couldn't be removed then: it was
+        // made, so the folder can be written to.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && probe.is_dir() => {}
+        Err(e) => return Err(UnusableFolder::NotWritable(e)),
+    }
     let _ = std::fs::remove_dir(&probe);
     Ok(())
 }
@@ -212,6 +215,19 @@ mod tests {
         assert_eq!(config.capture_directories, [a]);
     }
 
+    /// The user may be allowed to make folders there and not delete them, or
+    /// another program may hold it open.
+    #[test]
+    fn a_test_folder_that_cant_be_removed_doesnt_cost_the_capture_folder() {
+        let root = Scratch::new("capture_folders_probe_kept");
+        let probe = write_probe(&root);
+        std::fs::create_dir(&probe).unwrap();
+        std::fs::write(probe.join("held"), b"x").unwrap();
+        for _ in 0..2 {
+            make_ready(&root, &mut |_| Some(1 << 40)).unwrap();
+        }
+    }
+
     #[test]
     fn the_check_leaves_nothing_in_the_folder() {
         let root = Scratch::new("capture_folders_nothing_left");
@@ -251,7 +267,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             format!(
-                "None of the Capture Output folders can be used. {}: its drive isn't connected, or is a network drive; {}: it is a file, not a folder; relative: it is not a full path. Connect the drive or change the list in Configuration → Destinations.",
+                "None of the Capture Output folders can be used. {}: its drive isn't connected, or is a network drive; {}: it is a file, not a folder; relative: it is not a full path. Fix one of them, or change the list in Configuration → Destinations.",
                 gone.display(),
                 file.display()
             )

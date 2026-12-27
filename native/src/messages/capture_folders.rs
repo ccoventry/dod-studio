@@ -13,7 +13,7 @@ pub fn left_out(dir: impl Display, why: impl Display) -> String {
 /// `each` is one [`unusable`] per folder.
 pub fn none_usable(each: &[String]) -> String {
     format!(
-        "None of the Capture Output folders can be used. {}. Connect the drive or change the list in Configuration → Destinations.",
+        "None of the Capture Output folders can be used. {}. Fix one of them, or change the list in Configuration → Destinations.",
         each.join("; ")
     )
 }
