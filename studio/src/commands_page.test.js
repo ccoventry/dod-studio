@@ -356,22 +356,28 @@ describe('the diagrams', () => {
 
   it('lay a kill-feed line out as the hook does', () => {
     const names = (key, v) => flat(dialPicture('ds_hud_deathmsg', key, v).shapes).filter((s) => s.tag === 'text' && s.content === 'Player 1').map((s) => s.attrs.y);
-    // The lines step by the icon: 34 px, twice that at 2x, 26 in the even layout.
+    // The lines step by the icon: 16 px, twice that at 2x, 26 in the even layout.
     const step = (key, v) => names(key, v)[1] - names(key, v)[0];
-    expect([step('MAX', 4), step('SCALE', 2), step('GAP', 16)]).toEqual([34, 68, 26]);
-    // The even layout keeps the icon's width: 201 px and the space on both sides.
+    expect([step('MAX', 4), step('SCALE', 2), step('GAP', 16)]).toEqual([16, 32, 26]);
+    // The even layout keeps the icon's size: 85 px and the space on both sides.
     const [first, second] = flat(dialPicture('ds_hud_deathmsg', 'GAP', 16).shapes).filter((s) => s.tag === 'text').map((s) => s.attrs);
-    expect(second.x - first.x - first.textLength).toBe(201 + 2 * 16);
+    expect(second.x - first.x - first.textLength).toBe(85 + 2 * 16);
     const [, wide, tall] = /scale\((\S+) (\S+)\)/.exec(flat(dialPicture('ds_hud_deathmsg', 'GAP', 16).shapes).find((s) => /scale/.test(s.attrs.transform)).attrs.transform);
-    expect([Number(wide), Number(tall) * 34]).toEqual([1, 26]);
-    // At 2x the 28 px name sits in the middle of the 68 px line.
-    expect(names('SCALE', 2)[0] - names('MAX', 4)[0]).toBe(20);
+    expect([Number(wide) * 201, Number(tall) * 34].map(Math.round)).toEqual([85, 16]);
+    // At 2x the 16 px name sits in the middle of the 32 px line.
+    expect(names('SCALE', 2)[0] - names('MAX', 4)[0]).toBe(8);
     // The box goes 4 px past the line on both sides.
     const shapes = flat(dialPicture('ds_hud_deathmsg', 'BACKGROUND', 150).shapes);
     const box = shapes.find((s) => 'fill-opacity' in s.attrs).attrs;
     const killer = shapes.find((s) => s.content === 'Player 1').attrs;
     const victim = shapes.find((s) => s.content === 'Player 2').attrs;
     expect([killer.x - box.x, box.x + box.width - victim.x - victim.textLength]).toEqual([4, 4]);
+  });
+
+  it('draw the rifle at the size the docs give', () => {
+    const [, w, h] = /`d_garand` is\n(\d+)×(\d+)/.exec(read('docs/goldsrc_death_notices.md'));
+    const [, wide, tall] = /scale\((\S+) (\S+)\)/.exec(flat(dialPicture('ds_hud_deathmsg', 'MAX', 4).shapes).find((s) => /scale/.test(s.attrs.transform)).attrs.transform);
+    expect([Number(wide) * 201, Number(tall) * 34].map(Math.round)).toEqual([Number(w), Number(h)]);
   });
 
   it('turn the box off with default, which gives the edge back too', () => {
@@ -395,7 +401,7 @@ describe('the diagrams', () => {
   it('mark where the game has it, from the same number as the default', () => {
     const box = (name, key, v) => flat(dialPicture(name, key, v).shapes).find((s) => s.attrs.class?.startsWith('cp-stock'))?.attrs;
     expect(box('ds_hud_deathmsg', 'OFFSET', 200).y).toBe(20);
-    expect(box('ds_hud_deathmsg', 'MAX', 8).height).toBe(4 * 34);
+    expect(box('ds_hud_deathmsg', 'MAX', 8).height).toBe(4 * 16);
     const { x, y } = box('ds_hud_objectives', 'OFFSET', 200);
     expect([x, y]).toEqual([82, 6]);
     expect(box('ds_hud_objectives', 'TIMER', 200).y).toBe(2);

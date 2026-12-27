@@ -210,7 +210,7 @@ HLAE's own
 | subcommand | does |
 | --- | --- |
 | `ds_hud_deathmsg` | status + usage |
-| `ds_hud_deathmsg max <4..127>` | lines of kill feed shown at once (default 4) |
+| `ds_hud_deathmsg max <4..127>` | lines of kill feed shown at once (default 4). Going from 4 to more empties the feed on screen until new kills come, since the lines are then kept in a longer list; back at 4 the game's own list shows again |
 | `ds_hud_deathmsg offset <-4096..4096>` | y the feed starts at (default 20); negative pulls it above the top of the screen |
 | `ds_hud_deathmsg offset default` | hand y back to the default layout: the game's, or with `ds_spec_hud_below_bar 1`, while spectating, just below the spectator bar (at the top while it's hidden, under the minimap while `_cl_minimap 2` shows it) |
 | `ds_hud_deathmsg block <id>...` | hide frags involving these players (replaces the set) |

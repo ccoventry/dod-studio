@@ -29,7 +29,7 @@ const COMMANDS = {
   },
   ds_spec_hide_bars: {
     title: 'Hide the spectator bars', what: 'Takes away the two dark bars and everything on them while spectating.',
-    compare: { top: 'Score and timer', bottom: "Player's name" }, sample: "The bottom bar's height is a sample.",
+    compare: { top: 'Score and timer', bottom: "Player's name" }, sample: 'The words on the bars are samples.',
   },
   ds_spec_hud_below_bar: { title: 'HUD below the spectator bar', what: 'Puts the objectives, their timer, the kill feed and the minimap just below the spectator bar, where the game draws them over it.' },
   ds_spec_fix_chase_culling: { title: 'Chase cameras show everyone', what: 'The chase cameras draw the players and models around them. Without it, nearly everyone goes missing on some maps.' },
@@ -93,7 +93,7 @@ const COMMANDS = {
       BACKGROUND: { name: 'Box', value: (v) => `${v} of 255` },
     },
     caption: {
-      MAX: () => "The dashed box is the game's own four lines.",
+      MAX: () => "The dashed box is the game's own four lines. Going from 4 to more empties the feed on screen until new kills come.",
       OFFSET: () => 'The dashed box is where the game has it in a POV demo.',
       SCALE: () => "Bigger weapon icons. The names keep their own size.",
       GAP: () => "The space between each name and the icon. It works only with HD textures on and Studio's kill-feed icons built. The line also turns on the even layout, which it needs.",

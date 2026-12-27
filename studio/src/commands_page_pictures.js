@@ -2,8 +2,8 @@
 // The Commands page's diagrams (#1325), as plain lists of SVG shapes that
 // commands_page.js turns into elements. Each shows a 2560x1440 screen or a
 // corner of it, in the screen's own pixels, so a size or a place is drawn to
-// scale. What the game's docs don't give (the crosshair, the names, the flags,
-// the chat, the bottom spectator bar) is a sample, and each command's `sample`
+// scale. What the game's docs don't give (the crosshair, the names, the
+// flags' pictures, the timer's height, the chat) is a sample, and each command's `sample`
 // (strings/commands_page.js) says so under its diagram.
 
 import { stockOf } from './commands_page_data.js';
@@ -36,7 +36,7 @@ const VIEWS = {
   BOTTOM_LEFT: [0, SCREEN.h - 900, 1600, 900],
 };
 
-const picture = (part, shapes) => ({ part, view: VIEWS[part], shapes: [...SCENE, ...shapes] });
+const picture = (part, shapes, view = VIEWS[part]) => ({ part, view, shapes: [...SCENE, ...shapes] });
 
 // ── The crosshair ──────────────────────────────────────────────────────────
 
@@ -67,7 +67,7 @@ function crosshairWithLens(marks, zoom, closeUpOnly = []) {
 
 function crosshairScale(scale) {
   const half = SAMPLE_CROSSHAIR_PX / 2;
-  const stock = scale !== stockOf('ds_hud_crosshair_scale', 'SCALE') ? [rect([-half, -half, 2 * half, 2 * half], 'cp-stock cp-stock-thin')] : [];
+  const stock = scale !== stockOf('ds_hud_crosshair_scale', 'SCALE') ? [rect([-half, -half, 2 * half, 2 * half], 'cp-stock')] : [];
   return crosshairWithLens([group(crosshair(), { transform: `scale(${scale})` })], 3.5, stock);
 }
 
@@ -78,10 +78,12 @@ function crosshairOutline(size) {
 
 // ── The kill feed ──────────────────────────────────────────────────────────
 
-// `d_garand`'s own size (docs/goldsrc_death_notices.md section 7); the names'
-// width and height are samples.
-const ICON = { w: 201, h: 34 };
-const NAME = { w: 106, h: 28 };
+// `d_garand`'s own size (docs/goldsrc_death_notices.md section 7). The names'
+// width is a sample; their height is the game's 16 px face.
+const ICON = { w: 85, h: 16 };
+const NAME = { w: 58, h: 16, size: 14 };
+/** The rifle's outline, drawn in a box of `RIFLE_BOX`'s size. */
+const RIFLE_BOX = { w: 201, h: 34 };
 const RIFLE = 'M0 13L52 9L66 3H150V1H158V3H200V8H122L118 15H78L70 25L60 22L64 15L40 19L2 32z';
 /** The game's spacing: 5 px before the icon, none after it. */
 const STOCK_GAP = { before: 5, after: 0 };
@@ -89,9 +91,10 @@ const STOCK_GAP = { before: 5, after: 0 };
 const EDGE_PX = SCREEN.w / 160;
 const FEED_Y = stockOf('ds_hud_deathmsg', 'OFFSET');
 const FEED_LINES = stockOf('ds_hud_deathmsg', 'MAX');
-/** The even layout's box (deathmsg/even.rs): a long gun is drawn as wide as the
- *  game's own icon and this tall, and the lines step by it. */
+/** The even layout's box (docs/goldsrc_death_notices.md section 8): the lines
+ *  step by its height, and a long gun keeps its size with its barrel on row 8. */
 const EVEN_H = 26;
+const EVEN_BARREL_ROW = 8;
 /** The box's own padding either side of a line. */
 const BOX_PAD = 4;
 
@@ -107,19 +110,24 @@ function killLine(y, { scale = 1, even = null, outline = 0, background = 0 } = {
   const iconX = victimX - gap.after - ICON.w * scale;
   const killerX = iconX - gap.before - NAME.w;
   // The game puts the names at the top of the line; the hook centres them.
-  const baseline = y + 22 + (ours ? Math.max(height - NAME.h, 0) / 2 : 0);
+  const baseline = y + 12 + (ours ? Math.max(height - NAME.h, 0) / 2 : 0);
+  const iconY = y + (even === null ? 0 : EVEN_BARREL_ROW);
+  const iconScale = `${(ICON.w * scale) / RIFLE_BOX.w} ${(ICON.h * scale) / RIFLE_BOX.h}`;
   const border = outline > 0 ? { 'stroke-width': 2 * outline } : {};
   const nameClass = outline > 0 ? ' cp-outlined' : '';
   return {
     height, left: killerX,
     shapes: [
       ...(background > 0 ? [rect([killerX - BOX_PAD, y, right - killerX + 2 * BOX_PAD, height - 2], 'cp-border', { 'fill-opacity': background / 255 })] : []),
-      text('Player 1', [killerX, baseline, NAME.w], 26, `cp-allies${nameClass}`, border),
-      path(RIFLE, 'cp-mark', { transform: `translate(${iconX} ${y}) scale(${scale} ${height / ICON.h})` }),
-      text('Player 2', [victimX, baseline, NAME.w], 26, `cp-axis${nameClass}`, border),
+      text('Player 1', [killerX, baseline, NAME.w], NAME.size, `cp-allies${nameClass}`, border),
+      path(RIFLE, 'cp-mark', { transform: `translate(${iconX} ${iconY}) scale(${iconScale})` }),
+      text('Player 2', [victimX, baseline, NAME.w], NAME.size, `cp-axis${nameClass}`, border),
     ],
   };
 }
+
+/** The top right corner closer up, where the feed stays near the top. */
+const CLOSE = [SCREEN.w - 512, 0, 512, 288];
 
 function killFeed(view, count, y, look, extra = []) {
   const shapes = [...extra];
@@ -129,7 +137,7 @@ function killFeed(view, count, y, look, extra = []) {
     shapes.push(...line.shapes);
     top += line.height;
   }
-  return picture(view, shapes);
+  return picture('TOP_RIGHT', shapes, view);
 }
 
 /** A dashed box where the game itself has the feed's four lines. */
@@ -139,19 +147,19 @@ function stockFeed() {
 }
 
 const KILL_FEED = {
-  MAX: (v) => killFeed('TOP_RIGHT', v, FEED_Y, {}, v > FEED_LINES ? [stockFeed()] : []),
-  OFFSET: (v) => killFeed('TOP_RIGHT', FEED_LINES, v, {}, v === FEED_Y ? [] : [stockFeed()]),
-  SCALE: (v) => killFeed('WHOLE', FEED_LINES, FEED_Y, { scale: v }),
-  GAP: (v) => killFeed('TOP_RIGHT', FEED_LINES, FEED_Y, { even: v }),
-  OUTLINE: (v) => killFeed('TOP_RIGHT', FEED_LINES, FEED_Y, { outline: v }),
-  BACKGROUND: (v) => killFeed('TOP_RIGHT', FEED_LINES, FEED_Y, { background: v }),
+  MAX: (v) => killFeed(CLOSE, v, FEED_Y, {}, v > FEED_LINES ? [stockFeed()] : []),
+  OFFSET: (v) => killFeed(VIEWS.TOP_RIGHT, FEED_LINES, v, {}, v === FEED_Y ? [] : [stockFeed()]),
+  SCALE: (v) => killFeed(VIEWS.TOP_RIGHT, FEED_LINES, FEED_Y, { scale: v }),
+  GAP: (v) => killFeed(CLOSE, FEED_LINES, FEED_Y, { even: v }),
+  OUTLINE: (v) => killFeed(CLOSE, FEED_LINES, FEED_Y, { outline: v }),
+  BACKGROUND: (v) => killFeed(CLOSE, FEED_LINES, FEED_Y, { background: v }),
 };
 
 // ── The objective icons ────────────────────────────────────────────────────
 
 // A POV demo's places at 1440p (docs/goldsrc_objective_icons.md section 3):
 // the row starts at x 82 beside the timer (10 without it), 2 px between icons.
-// The flag's size and the timer's height are samples.
+// The flag's size is the game's, measured there; the timer's height is a sample.
 const FLAG_PX = 32;
 const OBJECTIVES = {
   x: stockOf('ds_hud_objectives', 'XOFFSET'), y: stockOf('ds_hud_objectives', 'OFFSET'), timerY: stockOf('ds_hud_objectives', 'TIMER'),
@@ -225,7 +233,7 @@ export function dialPicture(name, dialKey, value) {
 
 /** The spectator bars with Off left of `split` (0 to 1) and On right of it.
  *  Each bar is 64 of 480 lines tall (`BAR_UNITS`, spectator_hud.rs, the top
- *  one's); the bottom one is drawn the same. */
+ *  one's); the bottom one measures the same in the game. */
 function spectatorBars(split, words) {
   const height = (64 / 480) * SCREEN.h;
   const width = split * SCREEN.w;

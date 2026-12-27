@@ -5842,15 +5842,11 @@ input.field-invalid { border-color: var(--danger-light); }
   stroke-width: 6;
 }
 
-/* Where the game itself has it. */
+/* Where the game itself has it: the same thin line however close up. */
 .cp-stock {
   fill: none;
   stroke: var(--cp-stock);
-  stroke-width: 3;
-  stroke-dasharray: 10 8;
-}
-
-.cp-stock-thin {
-  stroke-width: 1.5;
-  stroke-dasharray: 5 4;
+  stroke-width: 2;
+  stroke-dasharray: 6 5;
+  vector-effect: non-scaling-stroke;
 }
