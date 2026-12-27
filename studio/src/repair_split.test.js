@@ -71,7 +71,7 @@ describe('what a Repair & Split came to', () => {
 
   it('hands back and names a cut-short file it wrote again', async () => {
     repairDemo.mockResolvedValueOnce(result);
-    const cutShort = [{ index: 0, path: piece(1, 'saints2_b2').path, kept: null }];
+    const cutShort = [{ path: piece(1, 'saints2_b2').path, kept: null }];
     splitDemoAuto.mockResolvedValueOnce({ written: [piece(1, 'saints2_b2')], already: [], cut_short: cutShort, left_out: [], cancelled: false });
     const done = await repairThenSplit('C:/demos/c.dem');
     expect(done.cutShort).toEqual(cutShort);

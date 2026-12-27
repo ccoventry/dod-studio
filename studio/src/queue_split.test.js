@@ -209,18 +209,23 @@ describe('splitting a queued demo', () => {
     queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end: vi.fn(), ms: () => 0 });
     const first = { index: 0, path: 'C:/demos/two_split1_armory.dem', map: 'dod_armory', seconds: 900, size_bytes: 1 };
     splitDemoAuto.mockResolvedValueOnce({
-      written: [first], already: [], cut_short: [{ index: 0, path: first.path, kept: null }], left_out: [], cancelled: false,
+      written: [first], already: [], cut_short: [{ path: first.path, kept: null }], left_out: [], cancelled: false,
     });
     const player = { player_index: 3, target_player: 'm00cat', steam_id: '76561197972576011' };
     const kills = [[9000, 90, 'K98'], [9300, 93, 'BAR']];
-    const two = { ...demo('two.dem', ['dod_armory', 'dod_anzio'], false), streaks: [{ ...player, kills, curation: 'Skip' }] };
+    const lost = { ...player, kills: [[700, 7, 'Colt']], notes: 'not in the piece' };
+    const older = { ...player, kills: [[800, 8, 'MP40']], notes: 'set aside with the original' };
+    const two = {
+      ...demo('two.dem', ['dod_armory', 'dod_anzio'], false),
+      streaks: [{ ...player, kills, curation: 'Skip' }, lost], setAside: [older],
+    };
     const own = { ...player, kills, curation: 'Keep' };
     const aside = { ...player, kills: [[500, 5, 'BAR']], notes: 'set aside by a rescan' };
     const piece = { path: first.path, map_name: 'dod_armory', streaks: [own], setAside: [aside] };
     const { splitQueuedDemo } = queueSplit([two, piece]);
     expect(await splitQueuedDemo(two)).toBe(true);
     expect(own.curation).toBe('Keep');
-    expect(piece.setAside).toEqual([aside]);
+    expect(piece.setAside).toEqual([aside, lost, older]);
     expect(showToast).toHaveBeenCalledWith('Split two.dem into 1 demo: two_split1_armory.dem'
       + '; the cut-short two_split1_armory.dem from an earlier split went to the Recycle Bin', 'success', 6000);
   });

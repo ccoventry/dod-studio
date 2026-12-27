@@ -769,6 +769,26 @@ fn another_whole_demo_under_a_pieces_name_is_left_alone() {
     assert_eq!(std::fs::read(&piece).unwrap(), other);
 }
 
+/// A piece another program holds can't be read, which doesn't make it cut
+/// short: it stays, and the map is written beside it (#2368).
+#[cfg(windows)]
+#[test]
+fn a_piece_that_cannot_be_read_now_is_left_alone() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_dir, demo) = demo_in_own_folder("split_two_maps_held", &two_map_demo(f32::MAX, false));
+    let (piece, bytes) = first_map_piece(&demo);
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&piece)
+        .unwrap();
+    let done = split_recycling(&demo, &never);
+    drop(held);
+    assert!(done.cut_short.is_empty(), "{:?}", done.cut_short);
+    assert!(done.written[0].path.ends_with(" (2).dem"), "{done:?}");
+    assert_eq!(std::fs::read(&piece).unwrap(), bytes);
+}
+
 /// A `.part` file is what a split left when Studio ended while it wrote the
 /// piece. The next split of that map writes over it, also when the piece
 /// itself takes another name (#2368).

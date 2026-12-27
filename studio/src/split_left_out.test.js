@@ -38,7 +38,7 @@ describe('the pieces already there', () => {
 
 // A file cut short under a piece's name makes way for the piece (#2368).
 describe('the cut-short files a split wrote again', () => {
-  const file = (name, kept = null) => ({ index: 0, path: `C:/demos/${name}`, kept });
+  const file = (name, kept = null) => ({ path: `C:/demos/${name}`, kept });
 
   it('are named as in the Recycle Bin, but for one that could not go there', () => {
     expect(cutShortSentence([file('a.dem')])).toBe('; the cut-short a.dem from an earlier split went to the Recycle Bin');

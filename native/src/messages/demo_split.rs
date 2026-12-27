@@ -27,10 +27,12 @@ pub fn map_did_not_read_back(part: usize, map: &str, err: impl Display) -> Strin
 pub fn cut_short_piece(file: impl Display, kept: Option<&str>) -> String {
     match kept {
         None => {
-            format!("[split] {file} was cut short: sent to the Recycle Bin, its map written again")
+            format!(
+                "[split] {file} was cut short: sent to the Recycle Bin, so its map can be written again"
+            )
         }
         Some(why) => format!(
-            "[split] {file} was cut short and could not go to the Recycle Bin ({why}): its map is written beside it"
+            "[split] {file} was cut short and could not go to the Recycle Bin ({why}), so its map goes beside it"
         ),
     }
 }
@@ -38,7 +40,7 @@ pub fn cut_short_piece(file: impl Display, kept: Option<&str>) -> String {
 /// Activity log: a file that isn't the piece has the piece's name.
 pub fn piece_name_taken(file: impl Display) -> String {
     format!(
-        "[split] {file} could not be read or is another demo, so it stays: the map with its name is written beside it"
+        "[split] {file} could not be read or is another demo, so it stays: the map with its name goes beside it"
     )
 }
 
@@ -56,12 +58,12 @@ mod tests {
         let file = "E:/demos/a_split1_armory.dem";
         assert_eq!(
             cut_short_piece(file, None),
-            "[split] E:/demos/a_split1_armory.dem was cut short: sent to the Recycle Bin, its map written again"
+            "[split] E:/demos/a_split1_armory.dem was cut short: sent to the Recycle Bin, so its map can be written again"
         );
         assert_eq!(
             cut_short_piece(file, Some("in use")),
-            "[split] E:/demos/a_split1_armory.dem was cut short and could not go to the Recycle Bin (in use): \
-             its map is written beside it"
+            "[split] E:/demos/a_split1_armory.dem was cut short and could not go to the Recycle Bin (in use), \
+             so its map goes beside it"
         );
         assert!(
             piece_name_taken(file)

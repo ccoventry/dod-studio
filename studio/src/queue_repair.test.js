@@ -117,8 +117,11 @@ describe("Repair & Split onto a piece already in the queue", () => {
   it.each([['already there', true], ['written again', false]])("keeps a piece's own work over the original's, joining the notes: %s", async (_, there) => {
     const player = { player_index: 3, target_player: 'm00cat', steam_id: '76561197972576011' };
     const kills = [[9000, 90, 'K98'], [9300, 93, 'BAR']];
+    const lost = { ...player, kills: [[700, 7, 'Colt']], notes: 'not in the piece' };
+    const older = { ...player, kills: [[800, 8, 'MP40']], notes: 'set aside with the original' };
     const original = {
-      path: 'C:/demos/cut.dem', tickrate: 100, streaks: [{ ...player, kills, curation: 'Skip', notes: 'from the original' }],
+      path: 'C:/demos/cut.dem', tickrate: 100, setAside: [older],
+      streaks: [{ ...player, kills, curation: 'Skip', notes: 'from the original' }, lost],
     };
     const first = { index: 0, path: 'C:/demos/cut_repaired_split1_armory.dem', map: 'dod_armory', seconds: 900, size_bytes: 1 };
     const second = { index: 1, path: 'C:/demos/cut_repaired_split2_anzio.dem', map: 'dod_anzio', seconds: 600, size_bytes: 1 };
@@ -134,7 +137,7 @@ describe("Repair & Split onto a piece already in the queue", () => {
       refreshQueue: vi.fn(), renderQueue: vi.fn(),
     }).repairAndSplitQueuedDemo(original);
     expect(own.curation).toBe('Keep');
-    expect(piece.setAside).toEqual([aside]);
+    expect(piece.setAside).toEqual([aside, lost, older]);
     expect(own.notes).toContain('my own');
     expect(own.notes).toContain('from the original');
     expect(logFrontendEvent.mock.calls.map((c) => c[0])).toContainEqual(expect.stringMatching(
