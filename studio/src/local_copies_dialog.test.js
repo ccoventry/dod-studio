@@ -1,8 +1,10 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
+vi.mock('./dialog_focus.js', () => ({ takeDialogFocus: vi.fn(), returnDialogFocus: vi.fn() }));
+vi.mock('./themed_confirm.js', () => ({ isDialogOpenBesides: vi.fn(() => false) }));
 
-const { roomLine, progressText } = await import('./local_copies_dialog.js');
+const { roomLine, progressText, askLocalCopies, ANSWER } = await import('./local_copies_dialog.js');
 const { STRINGS } = await import('./strings.js');
 
 const S = STRINGS.LOCAL_COPIES;
@@ -56,5 +58,51 @@ describe('the progress line', () => {
 
   it('says when it compares a file that is there', () => {
     expect(at({ step: 'comparing' })).toBe('Checking the carp.dem that is already there: 120.0 MB of 240.0 MB');
+  });
+});
+
+describe('Esc on the question', () => {
+  // A page just big enough for the window: elements that hold children and
+  // listeners, a body, and a window that takes key listeners.
+  function fakeElement(tag) {
+    const el = {
+      tag, className: '', children: [], textContent: '', style: {}, removed: false,
+      append(...kids) { el.children.push(...kids); },
+      remove() { el.removed = true; },
+      setAttribute() {},
+      addEventListener() {},
+      focus() {},
+    };
+    return el;
+  }
+  let keys;
+  beforeEach(() => {
+    keys = [];
+    vi.stubGlobal('document', { createElement: fakeElement, body: fakeElement('body') });
+    vi.stubGlobal('window', {
+      addEventListener: (t, fn) => keys.push(fn),
+      removeEventListener: (t, fn) => { keys = keys.filter((f) => f !== fn); },
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const ask = () => askLocalCopies({
+    demos: [{ path: 'G:\\My Drive\\a.dem', bytes: MB }],
+    folder: 'C:\\Games\\dod',
+    roomOf: async () => null,
+    pickFolder: async () => null,
+  });
+
+  it('a held Esc\'s repeat leaves it open: the first press closed a box above it', async () => {
+    const q = ask();
+    let answered = false;
+    q.then(() => { answered = true; });
+    keys[0]({ key: 'Escape', repeat: true });
+    await Promise.resolve();
+    expect(answered).toBe(false);
+    expect(document.body.children[0].removed).toBe(false);
+    keys[0]({ key: 'Escape' });
+    expect(await q).toEqual({ answer: ANSWER.CANCEL, folder: 'C:\\Games\\dod' });
+    expect(keys).toHaveLength(0);
   });
 });
