@@ -1,6 +1,8 @@
 /* new_ui.css: the new look's frame (page_shell.js): the sidebar, the top bar, and
-   how today's pages sit inside them. Every rule needs `html.new-ui`, so none
-   applies while the new look is off. Its colours are tokens.css's. */
+   how today's pages sit inside them. A rule on something of today's is under
+   `html.new-ui`, and a `.shell-` class is only in the page while the look is on,
+   so none applies while it is off (new_ui_css.test.js). Its colours are
+   tokens.css's. */
 
 html.new-ui #app-container {
   display: grid;
@@ -77,6 +79,7 @@ html.new-ui #pinned-action-bar {
 }
 
 .shell-badge {
+  position: relative;
   flex: none;
   display: flex;
   align-items: center;
@@ -96,7 +99,7 @@ html.new-ui #pinned-action-bar {
 }
 
 .shell-project-name,
-.shell-project-counts {
+.shell-project-line {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -108,17 +111,18 @@ html.new-ui #pinned-action-bar {
   font-weight: 600;
 }
 
-.shell-project-counts {
+.shell-project-line {
   font-size: 12px;
   font-weight: 400;
   color: var(--muted);
 }
 
-/* On the badge, so it still shows in the narrow sidebar. */
-.shell-badge {
-  position: relative;
+/* In place of the counts: a newer DoD Studio saved this project. */
+.shell-project-line.shell-project-newer {
+  color: var(--warn-orange);
 }
 
+/* On the badge, so it still shows in the narrow sidebar. */
 .shell-unsaved-dot {
   position: absolute;
   top: -1px;
@@ -365,5 +369,40 @@ html.new-ui .setting-switch input:checked + .setting-switch-slider::before {
   /* The free space beside the buttons, not centred over them. */
   html.new-ui .footer-row-grid-centered {
     grid-template-columns: auto auto 1fr;
+  }
+}
+
+/* The Demos page's panes and the icon sidebar need 968px, and the window can be
+   800px wide: the rest scrolls into view, and the Analyzer's tabs wrap. */
+@media (max-width: 970px) {
+  html.new-ui #main-content-split {
+    overflow-x: auto;
+  }
+
+  html.new-ui .analyzer-subtabs {
+    flex-wrap: wrap;
+  }
+}
+
+/* ── Low windows ──────────────────────────────────────────────────────────── */
+
+/* Every page's line fits a 600px window. */
+@media (max-height: 720px) {
+  .shell-sidebar {
+    gap: 4px;
+    padding-block: 10px;
+  }
+
+  .shell-item,
+  .shell-sidebar [data-menu="help"] .menu-dropdown-btn {
+    min-height: 28px;
+    padding-block: 3px;
+  }
+}
+
+/* Not in the narrow sidebar, whose headings are lines. */
+@media (max-height: 720px) and (min-width: 1151px) {
+  .shell-group {
+    padding-block: 8px 3px;
   }
 }

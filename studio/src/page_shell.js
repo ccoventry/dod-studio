@@ -6,7 +6,7 @@
 // menus and the update button are moved in whole, and moved back on hide.
 
 import { STRINGS } from './strings.js';
-import { shellPages, pageAt, leavesPlayersTab, projectCard } from './page_shell_logic.js';
+import { shellPages, pageAt, configTabFor, isSettingsTab, projectCard } from './page_shell_logic.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const GAME_ICON = 'M7 7h10a5 5 0 0 1 5 5v0a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5v0a5 5 0 0 1 5-5zM7 10v4M5 12h4M15.5 11h.01M18 13h.01';
@@ -59,11 +59,10 @@ const activeValue = (part) => document.querySelector(`${BARS[part].button}.activ
 const currentPlace = () => ({ nav: activeValue('nav'), subtab: activeValue('subtab'), configTab: activeValue('configTab') });
 
 /** Goes to a page by pressing today's buttons, outermost first. */
-function openPage(page) {
-  Object.keys(BARS).forEach((part) => {
-    if (page.opens[part]) barButton(part, page.opens[part])?.click();
-  });
-  if (leavesPlayersTab(page, activeValue('configTab'))) document.querySelector(BARS.configTab.button)?.click();
+function openPage(page, lastSettingsTab) {
+  const configTab = configTabFor(page, activeValue('configTab'), lastSettingsTab);
+  const opens = { ...page.opens, configTab };
+  Object.keys(BARS).filter((part) => opens[part]).forEach((part) => barButton(part, opens[part])?.click());
 }
 
 /** Moves `node` to the end of `parent`; the answer puts it back where it was. */
@@ -83,6 +82,8 @@ function borrow(node, parent) {
 export function createPageShell({ getProject }) {
   // What hide() undoes, last first; null while hidden.
   let undo = null;
+  // Configuration's tab to go back to after Players: its first until another is open.
+  let lastSettingsTab = document.querySelector(BARS.configTab.button).dataset[BARS.configTab.key];
 
   /** The File menu as the project card, kept in step with the project. */
   function addProjectCard(sidebar) {
@@ -93,8 +94,8 @@ export function createPageShell({ getProject }) {
     badge.append(dot);
     const text = el('span', 'shell-project-text');
     const name = el('span', 'shell-project-name');
-    const counts = el('span', 'shell-project-counts');
-    text.append(name, counts);
+    const line = el('span', 'shell-project-line');
+    text.append(name, line);
     const chevron = icon(CHEVRON_ICON, 'shell-icon shell-chevron');
     undo.push(borrow(menu, sidebar));
     button.append(badge, text, chevron);
@@ -103,13 +104,14 @@ export function createPageShell({ getProject }) {
       button.removeAttribute('title');
       button.removeAttribute('aria-label');
     });
-    return () => {
-      const card = projectCard(getProject());
+    return (project) => {
+      const card = projectCard(project);
       name.textContent = card.name;
-      counts.textContent = card.counts;
+      line.textContent = card.line;
+      line.classList.toggle('shell-project-newer', card.newer);
       dot.hidden = !card.unsaved;
       button.title = card.title;
-      button.setAttribute('aria-label', `${card.title}, ${card.counts}`);
+      button.setAttribute('aria-label', `${card.title}, ${card.line}`);
     };
   }
 
@@ -118,7 +120,7 @@ export function createPageShell({ getProject }) {
     const lines = new Map();
     const counts = [];
     const addPage = (page, parent) => {
-      const line = sidebarItem({ label: page.label, iconPath: page.icon, title: page.reason, onPick: () => openPage(page) });
+      const line = sidebarItem({ label: page.label, iconPath: page.icon, title: page.reason, onPick: () => openPage(page, lastSettingsTab) });
       line.dataset.page = page.id;
       line.disabled = !page.opens;
       if (page.count) {
@@ -136,7 +138,10 @@ export function createPageShell({ getProject }) {
     pages.foot.forEach((page) => addPage(page, foot));
     return {
       mark: (open) => lines.forEach((line, id) => {
-        if (id === open?.id) line.setAttribute('aria-current', 'page');
+        const isOpen = id === open?.id;
+        // Into view only on a change of page: the list may be scrolled meanwhile.
+        if (isOpen && !line.hasAttribute('aria-current')) line.scrollIntoView({ block: 'nearest' });
+        if (isOpen) line.setAttribute('aria-current', 'page');
         else line.removeAttribute('aria-current');
       }),
       count: (project) => counts.forEach(([key, node]) => { node.textContent = project[key] || ''; }),
@@ -146,12 +151,23 @@ export function createPageShell({ getProject }) {
   /** The foot above Settings: the update button, Open the game and Help. */
   function addFoot(foot) {
     undo.push(borrow(document.querySelector('#update-chip'), foot));
-    foot.append(sidebarItem({
+    // Presses Highlight Details' Launch Game, and shows what that button does
+    // while the game starts: its text, and no second press.
+    const launch = document.querySelector('#btn-launch-standalone-game');
+    const game = sidebarItem({
       label: STRINGS.NEW_UI.OPEN_GAME,
       iconPath: GAME_ICON,
       title: STRINGS.HIGHLIGHTS.LAUNCH_STANDALONE_TITLE,
-      onPick: () => document.querySelector('#btn-launch-standalone-game')?.click(),
-    }));
+      onPick: () => launch.click(),
+    });
+    game.dataset.action = 'open-game';
+    foot.append(game);
+    follow(['#btn-launch-standalone-game'], { childList: true, attributeFilter: ['disabled'] }, () => {
+      const label = launch.disabled ? launch.textContent : STRINGS.NEW_UI.OPEN_GAME;
+      game.disabled = launch.disabled;
+      game.querySelector('.shell-item-label').textContent = label;
+      game.setAttribute('aria-label', label);
+    });
     const help = document.querySelector('.menu-dropdown[data-menu="help"]');
     const helpIcon = icon(HELP_ICON);
     help.querySelector('.menu-dropdown-btn').prepend(helpIcon);
@@ -195,7 +211,9 @@ export function createPageShell({ getProject }) {
     });
 
     follow(Object.values(BARS).map((b) => b.bar), { subtree: true, attributeFilter: ['class'] }, () => {
-      const page = pageAt(pages, currentPlace());
+      const place = currentPlace();
+      if (isSettingsTab(place.configTab)) lastSettingsTab = place.configTab;
+      const page = pageAt(pages, place);
       root.dataset.page = page?.id ?? '';
       title.textContent = page?.label ?? '';
       note.textContent = page?.note ?? '';
@@ -205,8 +223,9 @@ export function createPageShell({ getProject }) {
     // (project_session.js) and the queue's footer whenever its demos change
     // (queue_footer.js), so they say when the card is out of date.
     follow(['#session-file-indicator', '#demo-list-footer'], { childList: true }, () => {
-      drawCard();
-      lines.count(getProject());
+      const project = getProject();
+      drawCard(project);
+      lines.count(project);
     });
     window.dispatchEvent(new Event('resize'));
   }

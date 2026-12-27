@@ -67,7 +67,7 @@ describe('startNewUi', () => {
 });
 
 it('projectSummary counts the project’s demos and takes the unsaved mark from the save prompt', () => {
-  const session = { currentPath: () => 'D:/a.dodstudio', needsSavePrompt: () => true };
+  const session = { currentPath: () => 'D:/a.dodstudio', needsSavePrompt: () => true, newerProjectNote: () => 'newer' };
   expect(projectSummary({ session, demos: [{ streaks: [] }, { streaks: [] }], takeIndex: {} }))
-    .toEqual({ path: 'D:/a.dodstudio', unsaved: true, demos: 2, clips: 0 });
+    .toEqual({ path: 'D:/a.dodstudio', unsaved: true, newer: 'newer', demos: 2, clips: 0 });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { shellPages, pageAt, leavesPlayersTab, projectCard } from './page_shell_logic.js';
+import { shellPages, pageAt, configTabFor, isSettingsTab, projectCard } from './page_shell_logic.js';
 
 const TABS = ['workspace', 'demo-auditor', 'demo-analyzer', 'hd-textures', 'overviews', 'blender'].map((nav) => ({ nav, label: nav }));
 const ids = (group) => group.pages.map((p) => p.id);
@@ -51,18 +51,20 @@ describe('pageAt', () => {
   it('is null where no page is', () => expect(at({ nav: 'nowhere' })).toBe(null));
 });
 
-it('only Settings leaves the Players tab', () => {
+it('Settings leaves the Players tab for the last tab of its own, and keeps any other', () => {
   const { groups, foot: [settings] } = shellPages(TABS);
-  const players = groups[1].pages[0];
-  expect(leavesPlayersTab(settings, 'tab-players')).toBe(true);
-  expect(leavesPlayersTab(settings, 'tab-timing')).toBe(false);
-  expect(leavesPlayersTab(players, 'tab-players')).toBe(false);
+  const [demos, players] = [groups[0].pages[0], groups[1].pages[0]];
+  expect(configTabFor(settings, 'tab-players', 'tab-timing')).toBe('tab-timing');
+  expect(configTabFor(settings, 'tab-paths', 'tab-timing')).toBe(null);
+  expect(configTabFor(players, 'tab-paths', 'tab-paths')).toBe('tab-players');
+  expect(configTabFor(demos, 'tab-players', 'tab-timing')).toBe(null);
+  expect([isSettingsTab('tab-players'), isSettingsTab('tab-paths')]).toEqual([false, true]);
 });
 
 describe('projectCard', () => {
   it('names a saved project after its file and gives the whole path to hover', () => {
     expect(projectCard({ path: 'D:\\Movies\\WSOD 25.dodstudio', unsaved: false, clips: 1, demos: 2 })).toEqual({
-      name: 'WSOD 25', counts: '1 clip · 2 demos', title: 'D:\\Movies\\WSOD 25.dodstudio', unsaved: false,
+      name: 'WSOD 25', line: '1 clip · 2 demos', newer: false, title: 'D:\\Movies\\WSOD 25.dodstudio', unsaved: false,
     });
   });
 
@@ -71,9 +73,15 @@ describe('projectCard', () => {
     expect(projectCard({ path: 'D:/a.v2.dodstudio', clips: 0, demos: 0 }).name).toBe('a.v2');
   });
 
+  it('says a newer build saved it in place of the counts, with what that means to hover', () => {
+    expect(projectCard({ path: 'D:/a.dodstudio', unsaved: true, newer: 'Save makes a copy.', clips: 1, demos: 2 })).toMatchObject({
+      line: 'Made with a newer DoD Studio', newer: true, title: 'D:/a.dodstudio • unsaved\nSave makes a copy.',
+    });
+  });
+
   it('says a project with no file is untitled, and unsaved', () => {
     expect(projectCard({ path: null, unsaved: true, clips: 0, demos: 0 })).toMatchObject({
-      name: 'Untitled project', counts: '0 clips · 0 demos', title: 'Untitled project • unsaved',
+      name: 'Untitled project', line: '0 clips · 0 demos', title: 'Untitled project • unsaved',
     });
   });
 });

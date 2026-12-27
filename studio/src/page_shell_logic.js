@@ -23,7 +23,7 @@ const SETTINGS_PAGE = {
 /**
  * The sidebar's groups in order. `opens` is where a page is today; a page
  * without it has none, and `reason` says so. `count` names the number beside it
- * (projectCounts' keys).
+ * (a key of page_shell.js's getProject()).
  */
 const PAGE_GROUPS = [
   {
@@ -85,20 +85,27 @@ export function pageAt({ groups, foot }, place) {
   return open.sort((a, b) => Object.keys(b.opens).length - Object.keys(a.opens).length)[0] ?? null;
 }
 
-/** Whether Settings has to leave the Players tab to show a tab of its own. */
-export function leavesPlayersTab(page, configTab) {
-  return page.id === SETTINGS_PAGE.id && configTab === PLAYERS_TAB;
+/** The Configuration tab to open with `page`, or null to leave it as it is:
+ *  Settings has to leave the Players tab for the last one of its own. */
+export function configTabFor(page, configTab, lastSettingsTab) {
+  if (page.opens.configTab) return page.opens.configTab;
+  return page.id === SETTINGS_PAGE.id && configTab === PLAYERS_TAB ? lastSettingsTab : null;
 }
 
-/** The project card for `{ path, unsaved, clips, demos }`: the file's name
- *  without its ending, what the project holds, and the whole path to hover. */
-export function projectCard({ path, unsaved, clips, demos }) {
+/** Whether a Configuration tab is one of Settings' own. */
+export const isSettingsTab = (configTab) => configTab !== PLAYERS_TAB;
+
+/** The project card for new_ui_switch.js's `projectSummary`: the file's name
+ *  without its ending, what the project holds (or that a newer build saved it),
+ *  and the whole path to hover. */
+export function projectCard({ path, unsaved, newer, clips, demos }) {
   const S = STRINGS.NEW_UI;
   const name = path ? fileNameOf(path).replace(/\.(dodstudio|json)$/i, '') : S.UNTITLED_PROJECT;
   return {
     name,
-    counts: S.projectCounts(clips, demos),
-    title: [path || name, unsaved ? S.UNSAVED : ''].filter(Boolean).join(' • '),
+    line: newer ? STRINGS.PROJECT_FILE.MADE_WITH_NEWER : S.projectCounts(clips, demos),
+    newer: !!newer,
+    title: [`${path || name}${unsaved ? ` • ${S.UNSAVED}` : ''}`, newer].filter(Boolean).join('\n'),
     unsaved,
   };
 }

@@ -6,8 +6,8 @@
 
 import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
 import { createPageShell } from './page_shell.js';
-import { countClips } from './project_migrations.js';
 import { STRINGS } from './strings.js';
+import { countClips } from './take_index.js';
 
 const BOX = '#config-new-ui';
 
@@ -26,12 +26,14 @@ export function applyNewUi(value) {
   if (box) box.checked = saved;
 }
 
-/** What the sidebar shows of the project: `{ path, unsaved, clips, demos }`. */
+/** What the sidebar shows of the project: `{ path, unsaved, newer, clips, demos }`,
+ *  `newer` being what to know when a newer build saved it. */
 export function projectSummary({ session, demos, takeIndex }) {
   return {
     path: session.currentPath(),
     // A project with nothing in it has nothing to save, whatever was changed.
     unsaved: session.needsSavePrompt(),
+    newer: session.newerProjectNote(),
     demos: demos.length,
     clips: countClips(demos, takeIndex),
   };

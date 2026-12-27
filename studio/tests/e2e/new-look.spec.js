@@ -9,6 +9,7 @@ import { makeDemos } from './sizing-data.js';
 async function boot(page, { on = false, testBuild = true } = {}) {
   await page.addInitScript(([demos, newUi, allowed]) => {
     window.__saved = [];
+    window.__launches = [];
     window.__mockInvokeHandlers = {
       get_settings: () => ({ pinned_folders: [], setup_dismissed: true, target_drives: [], render_export_dirs: [], new_ui: newUi }),
       save_settings: ({ settings }) => { window.__saved.push(settings.new_ui); },
@@ -19,6 +20,10 @@ async function boot(page, { on = false, testBuild = true } = {}) {
       scan_directory: () => ({ demos, unchanged: 0, copies: [], cancelled: false }),
       queue_match_groups: () => ({ demos: [], matches: [] }),
       scan_demo_folders: () => [],
+      check_engine_processes: () => false,
+      steam_state: () => 'ready',
+      // Held open until the test lets it go.
+      launch_standalone_game: () => new Promise((resolve) => { window.__launches.push(resolve); }),
     };
   }, [makeDemos(3), on, testBuild]);
   await page.goto('/index.html');
@@ -81,16 +86,71 @@ test('the project card names the project, counts it and opens the File menu', as
   await boot(page, { on: true });
   const card = sidebar(page).locator('#file-menu-btn');
   await expect(card.locator('.shell-project-name')).toHaveText('Untitled project');
-  await expect(card.locator('.shell-project-counts')).toHaveText(/3 demos$/);
+  await expect(card.locator('.shell-project-line')).toHaveText(/3 demos$/);
   await expect(line(page, 'demos').locator('.shell-item-count')).toHaveText('3');
   await card.click();
   await expect(page.locator('#new-session-btn')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('#new-session-btn')).toBeHidden();
   // The menu keys still find both menus where they now are.
+  await page.keyboard.press('Alt+f');
+  await expect(page.locator('#new-session-btn')).toBeFocused();
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Alt+h');
   await expect(sidebar(page).locator('.menu-dropdown[data-menu="help"]')).toHaveClass(/open/);
 });
+
+test('the card says when a newer DoD Studio saved the project', async ({ page }) => {
+  await boot(page, { on: true });
+  await page.evaluate(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      'plugin:dialog|open': () => 'D:/projects/WSOD 25.dodstudio',
+      load_project_session: () => JSON.stringify({ version: '9.0.0', schema: 9, saveNeeds: 9, scanPaths: [], demos: [], takeIndex: {} }),
+    });
+    document.querySelector('#load-project-btn').click();
+  });
+  // The demos boot() queued are unsaved work.
+  await page.locator('#unsaved-changes-discard-btn').click();
+  const card = sidebar(page).locator('#file-menu-btn');
+  await expect(card.locator('.shell-project-name')).toHaveText('WSOD 25');
+  await expect(card.locator('.shell-project-line')).toHaveText('Made with a newer DoD Studio');
+  await expect(card).toHaveAttribute('title', /Save makes a copy instead/);
+});
+
+test('Settings comes back to the tab it was on, after Players too', async ({ page }) => {
+  await boot(page, { on: true });
+  await line(page, 'settings').click();
+  await page.locator('.config-tab-btn[data-tab="tab-timing-options"]').click();
+  await line(page, 'players').click();
+  await expect(page.locator('#tab-players')).toBeVisible();
+  await line(page, 'settings').click();
+  await expect(page.locator('#tab-timing-options')).toBeVisible();
+});
+
+test('Open the game starts it from any page and says so until it is up', async ({ page }) => {
+  await boot(page, { on: true });
+  await line(page, 'analyzer').click();
+  const game = sidebar(page).locator('[data-action="open-game"]');
+  await game.click();
+  await expect(game).toBeDisabled();
+  await expect(game).toHaveText('Launching…');
+  expect(await page.evaluate(() => window.__launches.length)).toBe(1);
+  await page.evaluate(() => window.__launches[0]());
+  await expect(game).toBeEnabled();
+  await expect(game).toHaveText('Open the game');
+});
+
+for (const width of [1280, 1000]) {
+  test(`an update that is ready shows in the sidebar, ${width}px wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await boot(page, { on: true });
+    await page.evaluate(() => window.__mockEmit('update_ready', null));
+    const update = sidebar(page).locator('#update-chip');
+    await expect(update).toBeVisible();
+    await update.click();
+    await expect(page.locator('#update-modal')).toBeVisible();
+  });
+}
 
 test('switching it on and off again saves each and leaves the window as it was', async ({ page }) => {
   await boot(page);
@@ -118,4 +178,42 @@ test('a narrow window keeps the sidebar to its icons, and both panes of Demos in
   await expect(line(page, 'clips')).toHaveAttribute('title', 'Clips');
   const detail = await page.locator('#detail-pane').boundingBox();
   expect(detail.x + detail.width).toBeLessThanOrEqual(1000);
+});
+
+test('at the smallest window every part of Demos scrolls into view, and the Analyzer shows every tab', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await boot(page, { on: true });
+  await page.locator('#master-demo-table-body tr').first().click();
+  const launch = page.locator('#btn-launch-standalone-game');
+  await page.locator('#main-content-split').hover({ position: { x: 10, y: 10 } });
+  await page.mouse.wheel(400, 0);
+  await expect(launch).toBeInViewport({ ratio: 1 });
+  await line(page, 'analyzer').click();
+  for (const tab of await page.locator('#pane-demo-analyzer .analyzer-subtab-btn').all()) {
+    if (await tab.isVisible()) await expect(tab).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test('in a low window every page has its line in view, the open one always', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 600 });
+  await boot(page, { on: true });
+  await expect(line(page, 'demos')).toBeInViewport({ ratio: 0.9 });
+  await expect(line(page, 'overviews')).toBeInViewport({ ratio: 0.9 });
+  // Lower than the window can go, so the list has to scroll.
+  await page.setViewportSize({ width: 1200, height: 420 });
+  await expect(line(page, 'overviews')).not.toBeInViewport({ ratio: 0.9 });
+  await page.evaluate(() => document.querySelector('.nav-tab-btn[data-nav="overviews"]').click());
+  await expect(line(page, 'overviews')).toBeInViewport({ ratio: 0.9 });
+});
+
+test('the Explorer cannot be dragged over the Analyzer', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await boot(page, { on: true });
+  await line(page, 'analyzer').click();
+  const handle = await page.locator('#analyzer-explorer-resize-handle').boundingBox();
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(1190, handle.y + 200, { steps: 5 });
+  await page.mouse.up();
+  expect((await page.locator('.analyzer-main-column').boundingBox()).width).toBeGreaterThanOrEqual(450);
 });

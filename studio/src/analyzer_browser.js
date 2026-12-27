@@ -753,6 +753,7 @@ const MIN_MAIN_COLUMN_WIDTH = 500;
 function initExplorerResize() {
   const handle = document.querySelector('#analyzer-explorer-resize-handle');
   const sidebar = document.querySelector('#analyzer-explorer-sidebar');
+  const pane = document.querySelector('#pane-demo-analyzer');
   if (!handle || !sidebar) return;
 
   sidebar.style.width = `${getAnalyzerExplorerWidth()}px`;
@@ -760,7 +761,7 @@ function initExplorerResize() {
     handle,
     axis: 'x',
     measure: () => sidebar.getBoundingClientRect().width,
-    limits: () => ({ min: EXPLORER_DEFAULT_WIDTH, max: window.innerWidth - MIN_MAIN_COLUMN_WIDTH }),
+    limits: () => ({ min: EXPLORER_DEFAULT_WIDTH, max: pane.clientWidth - MIN_MAIN_COLUMN_WIDTH }),
     apply: (px) => { sidebar.style.width = `${px}px`; },
     commit: (px) => { setAnalyzerExplorerWidth(px).catch(() => {}); }, // best-effort: a width that is not saved falls back to the default
     reset: () => {
