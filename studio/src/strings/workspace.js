@@ -40,7 +40,7 @@ export const WORKSPACE_STRINGS = {
     // #685, #823: the queue grouped by match, player, map, ..., with a header line per group.
     GROUP_BY_LABEL: 'Group by:',
     GROUP_BY_TITLE: 'Show the queue in groups, each under a line with its counts. Only the order changes: '
-      + 'the same demos stay shown, and Review highlights and the bulk actions use them as before.\n'
+      + 'the same demos stay shown. Review highlights plays them in this order; the bulk actions work as before.\n'
       + 'Match puts the demos of one match together: the HLTV demo and every POV of each half. '
       + 'Which match and half a demo is comes from what it recorded (the players, their sides, the kills and the chat), never from its file name. '
       + 'The same numbers feed {match} and {half} in clip names.\n'
@@ -55,7 +55,7 @@ export const WORKSPACE_STRINGS = {
     // The queue's Sort by dropdown (queue_sort_by.js).
     SORT_BY_LABEL: 'Sort by:',
     SORT_BY_TITLE: 'The order of the demos in the queue, inside each group when Group by is on. Only the order changes: '
-      + 'the same demos stay shown, and Review highlights and the bulk actions use them as before.\n'
+      + 'the same demos stay shown. Review highlights plays them in this order; the bulk actions work as before.\n'
       + 'Order added is the order the demos went into the queue. Newest and Oldest go by the day the demo file was last changed.',
     SORT_BY_ADDED: 'Order added',
     SORT_BY_NAME: 'Name',
