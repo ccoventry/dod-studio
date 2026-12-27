@@ -124,7 +124,7 @@ test('Last Batch shows a pre-game end through the real wiring and never says it 
 // #1704: a batch stopped for lack of room mostly ends while the player is
 // away from the PC, so it raises a Windows notification with the toast's text,
 // under the Errors switch. A Cancel raises none.
-const ROOM_WHY = 'The batch stopped before clip 13: clip 13 needs 1.0 GB more on G:';
+const ROOM_WHY = 'Clip 13 needs 1.0 GB more on G:';
 const BATCH_RUNNING = { running: true, stage: 'capturing', index: 0, total: 31, status: 'Capturing clip 1 of 31' };
 const ROOM_STOP = {
   running: false, status: 'Stopped for room', stopped_for: 'room', stopped_clip: 13, stopped_why: 'clip 13 needs 1.0 GB more on G:',
@@ -155,7 +155,7 @@ test('a batch stopped for lack of room raises one desktop notification, a Cancel
   await emit(page, BATCH_RUNNING);
   await emit(page, ROOM_STOP);
   await expect(page.locator('.toast').last()).toContainText(ROOM_WHY);
-  expect(await raised()).toEqual([{ title: 'Captures stopped early', body: expect.stringContaining(ROOM_WHY) }]);
+  expect(await raised()).toEqual([{ title: 'Captures stopped early', body: expect.stringMatching(/^Clip 13 needs 1\.0 GB more on G:/) }]);
 });
 
 test('with the Errors switch off, a batch stopped for lack of room raises no desktop notification', async ({ page }) => {
