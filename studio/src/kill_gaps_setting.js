@@ -64,9 +64,10 @@ export function applyKillGaps(raw) {
 }
 
 /** Calls `onChange` whenever one of the controls changes (save the
- *  settings, re-run the disk estimate). A number typed past what the setting
- *  takes is first replaced in its box by the one used: `max` alone stops only
- *  the arrows. */
+ *  settings, re-run the disk estimate). A number the setting doesn't take is
+ *  first replaced in its box by the one used (a speed past the limit by the
+ *  limit, an unusable value by its default): `min` and `max` stop only the
+ *  arrows. */
 export function wireKillGaps(onChange) {
   for (const selector of [SECONDS, MODE, SPEED]) {
     el(selector)?.addEventListener('change', () => {

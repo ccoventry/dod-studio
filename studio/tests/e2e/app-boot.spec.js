@@ -244,20 +244,59 @@ test('"Gaps between kills" shows and saves a speed past 4x as the 4x the game st
   await waitForBoot(page);
   const speed = page.locator('#config-kill-gap-speed');
   await expect(speed).toHaveValue('4');
-  const type = (value) => speed.evaluate((el, v) => {
+  const length = page.locator('#config-kill-gap-seconds');
+  const type = (value, box = speed) => box.evaluate((el, v) => {
     el.value = v;
     el.dispatchEvent(new Event('change'));
   }, value);
-  const savedSpeed = () => page.evaluate(() => {
+  const saved = () => page.evaluate(() => {
     const saves = window.__mockInvocations.filter((c) => c.cmd === 'save_settings');
-    return saves.length ? saves[saves.length - 1].args.settings.kill_gaps.speed : null;
+    return saves.length ? saves[saves.length - 1].args.settings.kill_gaps : null;
   });
+  const savedSpeed = async () => (await saved())?.speed;
   await type('2.5');
   await expect(speed).toHaveValue('2.5');
   await expect.poll(savedSpeed).toBe(2.5);
   await type('8');
   await expect(speed).toHaveValue('4');
   await expect.poll(savedSpeed).toBe(4);
+
+  // An unusable value goes back to its default, in the box too.
+  await type('2.5');
+  await expect.poll(savedSpeed).toBe(2.5);
+  await type('1');
+  await expect(speed).toHaveValue('4');
+  await expect.poll(savedSpeed).toBe(4);
+  await type('12', length);
+  await expect.poll(async () => (await saved())?.over_seconds).toBe(12);
+  await type('', length);
+  await expect(length).toHaveValue('8');
+  await expect.poll(async () => (await saved())?.over_seconds).toBe(8);
+});
+
+test("a slow drive's late answer never puts back \"Capture Output Free\" for a list that has changed", async ({ page }) => {
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const free = page.locator('#export-pool-free-indicator');
+  await expect(free).toContainText('10.0');
+  await page.evaluate((gib) => {
+    // Every read of the slow drive waits: the batch's own space check asks too.
+    window.__slowAnswers = [];
+    window.__mockInvokeHandlers.calculate_export_pool_space = () => new Promise((resolve) => {
+      window.__slowAnswers.push(() => resolve(500 * gib));
+    });
+    document.querySelector('#drive-path-input').value = 'H:/slow';
+    document.querySelector('#add-drive-btn').click();
+  }, GIB);
+  await expect.poll(() => page.evaluate(() => window.__slowAnswers.length)).toBeGreaterThan(0);
+  await page.evaluate((gib) => {
+    window.__mockInvokeHandlers.calculate_export_pool_space = () => 20 * gib;
+    [...document.querySelectorAll('#target-drive-list .list-editor-remove-btn')].at(-1).click();
+  }, GIB);
+  await expect(free).toContainText('20.0');
+  await page.evaluate(() => window.__slowAnswers.forEach((answer) => answer()));
+  await page.waitForTimeout(200);
+  await expect(free).toContainText('20.0');
 });
 
 test('"After a clip is finished" sits in the Destinations tab, since it acts before captures too (#1094)', async ({ page }) => {
