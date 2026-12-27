@@ -208,11 +208,30 @@ fn masked_comment(comment: &str) -> Option<String> {
     None
 }
 
+/// Appends `command`, whose `//` comment starts at `start`, masked to `out`:
+/// the command before it as if it stood alone, then the comment. Says whether
+/// it hid anything.
+fn push_masked_comment(out: &mut String, command: &str, start: usize) -> bool {
+    let before = command[..start].trim_end();
+    let changed = push_masked(out, before);
+    out.push_str(&command[before.len()..start]);
+    let comment = &command[start..];
+    if let Some(hidden) = masked_comment(comment) {
+        out.push_str(&hidden);
+        return true;
+    }
+    let text = comment.trim_start_matches(|c: char| c == '/' || c.is_whitespace());
+    out.push_str(&comment[..comment.len() - text.len()]);
+    push_masked(out, text) || changed
+}
+
 /// Appends `command` (one, no `;`) masked to `out`; says whether it hid
 /// anything.
 fn push_masked(out: &mut String, command: &str) -> bool {
     let args = args_of(command);
-    if let Some(at) = secret_name_at(command, &args) {
+    let comment = comment_at(command, &args);
+    // `//password=x` is a comment, not a command with a password-like name.
+    if let Some(at) = secret_name_at(command, &args).filter(|_| comment != Some(0)) {
         let Some(last) = args.get(at) else {
             out.push_str(command);
             return false;
@@ -239,11 +258,10 @@ fn push_masked(out: &mut String, command: &str) -> bool {
         }
         return true;
     }
-    let comment = comment_at(command, &args);
-    // A body the comment comes before is part of the comment.
-    let joined =
-        joined_line_from(command, &args).filter(|&first| comment.is_none_or(|at| at >= first));
-    if let Some(first) = joined {
+    if let Some(at) = comment {
+        return push_masked_comment(out, command, args[at].inner.start);
+    }
+    if let Some(first) = joined_line_from(command, &args) {
         // Masked as the engine joins it, quotes removed (`alias go "echo hi;"
         // rcon_password q` sets the password), else as typed.
         let start = args[first - 1].end;
@@ -264,18 +282,6 @@ fn push_masked(out: &mut String, command: &str) -> bool {
         out.push_str(&command[..start]);
         out.push_str(&rest);
         return matches!(rest, Cow::Owned(_));
-    }
-    if let Some(at) = comment {
-        let start = args[at].inner.start;
-        let mut changed = push_masked(out, &command[..start]);
-        if let Some(hidden) = masked_comment(&command[start..]) {
-            out.push_str(&hidden);
-            return true;
-        }
-        let text = start + "//".len();
-        out.push_str("//");
-        changed |= push_masked(out, &command[text..]);
-        return changed;
     }
     let mut changed = false;
     let mut copied = 0;
@@ -312,6 +318,12 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 10, "{checked}");
+    }
+
+    #[test]
+    fn a_long_run_of_slashes_is_left_as_it_is() {
+        let line = "/".repeat(100_000);
+        assert_eq!(masked(&line), line);
     }
 
     #[test]
