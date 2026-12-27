@@ -6,12 +6,12 @@ import { makeDemos } from './sizing-data.js';
 
 /** Boots the shell with three demos queued. `testBuild` is a debug build or one
  *  made on this PC, the only kinds with the switch. */
-async function boot(page, { on = false, testBuild = true } = {}) {
-  await page.addInitScript(([demos, newUi, allowed]) => {
+async function boot(page, { on = false, testBuild = true, settings = {} } = {}) {
+  await page.addInitScript(([demos, newUi, allowed, more]) => {
     window.__saved = [];
     window.__launches = [];
     window.__mockInvokeHandlers = {
-      get_settings: () => ({ pinned_folders: [], setup_dismissed: true, target_drives: [], render_export_dirs: [], new_ui: newUi }),
+      get_settings: () => ({ pinned_folders: [], setup_dismissed: true, target_drives: [], render_export_dirs: [], new_ui: newUi, ...more }),
       save_settings: ({ settings }) => { window.__saved.push(settings.new_ui); },
       hook_dll_override_allowed: () => allowed,
       check_hlae_ffmpeg: () => ({ state: {}, can_link: false }),
@@ -25,7 +25,7 @@ async function boot(page, { on = false, testBuild = true } = {}) {
       // Held open until the test lets it go.
       launch_standalone_game: () => new Promise((resolve) => { window.__launches.push(resolve); }),
     };
-  }, [makeDemos(3), on, testBuild]);
+  }, [makeDemos(3), on, testBuild, settings]);
   await page.goto('/index.html');
   await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#add-folder-btn').click());
@@ -101,6 +101,7 @@ test('the project card names the project, counts it and opens the File menu', as
 });
 
 test('the card says when a newer DoD Studio saved the project', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
   await boot(page, { on: true });
   await page.evaluate(() => {
     Object.assign(window.__mockInvokeHandlers, {
@@ -115,6 +116,10 @@ test('the card says when a newer DoD Studio saved the project', async ({ page })
   await expect(card.locator('.shell-project-name')).toHaveText('WSOD 25');
   await expect(card.locator('.shell-project-line')).toHaveText('Made with a newer DoD Studio');
   await expect(card).toHaveAttribute('title', /Save makes a copy instead/);
+  // Whole at the default window size, and marked where only the badge shows.
+  expect(await card.locator('.shell-project-line').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await expect(card.locator('.shell-badge')).not.toHaveCSS('box-shadow', 'none');
 });
 
 test('Settings comes back to the tab it was on, after Players too', async ({ page }) => {
@@ -206,14 +211,29 @@ test('in a low window every page has its line in view, the open one always', asy
   await expect(line(page, 'overviews')).toBeInViewport({ ratio: 0.9 });
 });
 
-test('the Explorer cannot be dragged over the Analyzer', async ({ page }) => {
-  await page.setViewportSize({ width: 1200, height: 800 });
-  await boot(page, { on: true });
-  await line(page, 'analyzer').click();
+/** Drags the Explorer's edge as far right as it goes; its width then. */
+async function widestExplorer(page) {
   const handle = await page.locator('#analyzer-explorer-resize-handle').boundingBox();
   await page.mouse.move(handle.x + handle.width / 2, handle.y + 200);
   await page.mouse.down();
   await page.mouse.move(1190, handle.y + 200, { steps: 5 });
   await page.mouse.up();
-  expect((await page.locator('.analyzer-main-column').boundingBox()).width).toBeGreaterThanOrEqual(450);
+  return (await page.locator('#analyzer-explorer-sidebar').boundingBox()).width;
+}
+const analyzerWidth = async (page) => (await page.locator('.analyzer-main-column').boundingBox()).width;
+
+test('the Explorer leaves the Analyzer its room, dragged or saved wide in today\'s look', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await boot(page, { on: true, settings: { analyzer_explorer_width: 690 } });
+  await line(page, 'analyzer').click();
+  expect(await analyzerWidth(page)).toBeGreaterThanOrEqual(450);
+  await widestExplorer(page);
+  expect(await analyzerWidth(page)).toBeGreaterThanOrEqual(450);
+});
+
+test('today\'s look keeps the Explorer\'s limit at 500px short of the window', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await boot(page);
+  await page.locator('.nav-tab-btn[data-nav="demo-analyzer"]').click();
+  expect(await widestExplorer(page)).toBe(700);
 });

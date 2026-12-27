@@ -120,6 +120,12 @@ html.new-ui #pinned-action-bar {
 /* In place of the counts: a newer DoD Studio saved this project. */
 .shell-project-line.shell-project-newer {
   color: var(--warn-orange);
+  white-space: normal;
+}
+
+/* The narrow sidebar shows only the badge. */
+.shell-badge:has(+ .shell-project-text .shell-project-newer) {
+  box-shadow: 0 0 0 2px var(--warn-orange);
 }
 
 /* On the badge, so it still shows in the narrow sidebar. */
@@ -273,6 +279,12 @@ html.new-ui[data-page="players"] #export-config-panel > .panel-header,
 html.new-ui[data-page="settings"] #export-config-panel > .panel-header,
 html.new-ui .config-tab-btn[data-tab="tab-players"] {
   display: none;
+}
+
+/* A width saved in a wider page leaves the Analyzer the room its drag does
+   (analyzer_browser.js). */
+html.new-ui #analyzer-explorer-sidebar {
+  max-width: max(260px, calc(100% - 490px));
 }
 
 html.new-ui button.primary-btn {
