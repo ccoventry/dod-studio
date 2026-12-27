@@ -10,6 +10,7 @@ const FILES = [
   { path: 'L/activity_20261130.md', name: 'activity_20261130.md', kind: 'activity_log', size_bytes: 2048, kept_bytes: null },
   { path: 'L/activity_20261129.md', name: 'activity_20261129.md', kind: 'activity_log', size_bytes: 1024, kept_bytes: null },
   { path: 'L/dodstudio_goldsrc_hooks_20261130.log', name: 'dodstudio_goldsrc_hooks_20261130.log', kind: 'hook_log', size_bytes: 20 * 1024 * 1024, kept_bytes: 8 * 1024 * 1024 },
+  { path: 'G/qconsole.log', name: 'qconsole.log', kind: 'console_log', size_bytes: 4096, kept_bytes: null },
   { path: 'D/hl.exe.5328.dmp', name: 'hl.exe.5328.dmp', kind: 'crash_dump', size_bytes: 46 * 1024 * 1024, kept_bytes: null },
 ];
 
@@ -37,14 +38,14 @@ describe('which files are ticked (#934)', () => {
     expect(pretickedPaths(FILES, { kind: 'problem', where: 'studio' })).toEqual(['L/activity_20261130.md', 'L/activity_20261129.md']);
   });
 
-  it('a problem in the game ticks the hook log and the activity logs', () => {
+  it('a problem in the game ticks the hook log, the console log and the activity logs', () => {
     expect(pretickedPaths(FILES, { kind: 'problem', where: 'game' }).sort()).toEqual([
-      'L/activity_20261129.md', 'L/activity_20261130.md', 'L/dodstudio_goldsrc_hooks_20261130.log',
+      'G/qconsole.log', 'L/activity_20261129.md', 'L/activity_20261130.md', 'L/dodstudio_goldsrc_hooks_20261130.log',
     ]);
   });
 
-  it('a capture or render ticks both logs', () => {
-    expect(pretickedPaths(FILES, { kind: 'problem', where: 'capture' })).toHaveLength(3);
+  it('a capture or render ticks every log', () => {
+    expect(pretickedPaths(FILES, { kind: 'problem', where: 'capture' })).toHaveLength(4);
   });
 
   it('a suggestion ticks nothing', () => {
@@ -58,7 +59,7 @@ describe('which files are ticked (#934)', () => {
   });
 
   it('the crash dump is offered on a problem only', () => {
-    expect(visibleFiles(FILES, 'problem')).toHaveLength(4);
+    expect(visibleFiles(FILES, 'problem')).toHaveLength(5);
     expect(visibleFiles(FILES, 'suggestion').map((f) => f.kind)).not.toContain('crash_dump');
   });
 });
