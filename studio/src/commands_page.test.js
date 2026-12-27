@@ -322,6 +322,14 @@ describe('the search', () => {
 /** Every shape of a picture, groups opened. */
 const flat = (shapes) => shapes.flatMap((s) => [s, ...flat(s.children ?? [])]);
 
+/** The rifles of a kill-feed picture, in screen pixels. */
+const icons = (shapes) => flat(shapes).flatMap((s) => {
+  const found = /translate\((\S+) (\S+)\) scale\((\S+) (\S+)\)/.exec(s.attrs.transform ?? '');
+  if (!found) return [];
+  const [x, y, wide, tall] = found.slice(1).map(Number);
+  return [{ x, y, w: wide * 201, h: tall * 34 }];
+});
+
 describe('the diagrams', () => {
   it('draw every slider from end to end', () => {
     PAGE_COMMANDS.filter((c) => c.kind === 'dial').forEach((c) => c.dials.forEach((d) => {
@@ -375,9 +383,42 @@ describe('the diagrams', () => {
   });
 
   it('draw the rifle at the size the docs give', () => {
-    const [, w, h] = /`d_garand` is\n(\d+)×(\d+)/.exec(read('docs/goldsrc_death_notices.md'));
+    const [, w, h] = /`d_garand` is\s+(\d+)×(\d+)/.exec(read('docs/goldsrc_death_notices.md'));
     const [, wide, tall] = /scale\((\S+) (\S+)\)/.exec(flat(dialPicture('ds_hud_deathmsg', 'MAX', 4).shapes).find((s) => /scale/.test(s.attrs.transform)).attrs.transform);
     expect([Number(wide) * 201, Number(tall) * 34].map(Math.round)).toEqual([Number(w), Number(h)]);
+  });
+
+  it('keep every kill-feed line whole inside the picture', () => {
+    command('ds_hud_deathmsg').dials.forEach((d) => [d.min, d.start, d.max].forEach((v) => {
+      const { view, shapes } = dialPicture('ds_hud_deathmsg', d.key, v);
+      const id = `${d.key} ${v}`;
+      const inside = (x, y, w, h) => {
+        expect(x, id).toBeGreaterThanOrEqual(view[0]);
+        expect(y, id).toBeGreaterThanOrEqual(view[1]);
+        expect(x + w, id).toBeLessThanOrEqual(view[0] + view[2]);
+        expect(y + h, id).toBeLessThanOrEqual(view[1] + view[3]);
+      };
+      flat(shapes).filter((s) => s.tag === 'text').forEach((s) => inside(s.attrs.x, s.attrs.y - 12, s.attrs.textLength, 16));
+      flat(shapes).filter((s) => s.attrs.class === 'cp-stock').forEach((s) => inside(s.attrs.x, s.attrs.y, s.attrs.width, s.attrs.height));
+      icons(shapes).forEach((i) => inside(i.x, i.y, i.w, i.h));
+    }));
+  });
+
+  it('place the names and the icon in a line', () => {
+    const first = (key, v) => {
+      const { shapes } = dialPicture('ds_hud_deathmsg', key, v);
+      return { icon: icons(shapes)[0], name: flat(shapes).find((s) => s.tag === 'text').attrs };
+    };
+    const stock = first('MAX', 4);
+    expect([stock.icon.y, stock.name.y, stock.name['font-size']]).toEqual([20, 32, 14]);
+    // The even layout has the barrel on row 8, and a scale grows both ways.
+    expect(first('GAP', 16).icon.y).toBe(28);
+    const twice = first('SCALE', 2).icon;
+    expect([twice.w, twice.h].map(Math.round)).toEqual([170, 32]);
+    // The dashed box ends where the names do, less the line's own width.
+    const { shapes } = dialPicture('ds_hud_deathmsg', 'MAX', 8);
+    const box = flat(shapes).find((s) => s.attrs.class === 'cp-stock').attrs;
+    expect(box.x + box.width).toBe(2559);
   });
 
   it('turn the box off with default, which gives the edge back too', () => {

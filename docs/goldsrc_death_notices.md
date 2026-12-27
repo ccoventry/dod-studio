@@ -672,7 +672,7 @@ picks the 640 set on any screen 640 or wider and `pfnSPR_Draw*` draws exactly
 stock feed's line step already varies per line, 15 to 19 px for the rifles,
 and the names sit at the top of each line. (Read from `hud.txt` on both builds
 and measured in PRE at 2560×1440 for #2453; this section had 201×34 for the
-Garand and other sizes too big for the 256×256 sheets.)
+Garand, and wrong sizes for three others.)
 
 Everything in a line's layout comes from one `wrect_t` -- the icon's entry in
 `gHUD.m_rgrcRects` (`gHUD+0x18c`, `{left, right, top, bottom}`, 16 bytes per

@@ -143,7 +143,7 @@ function killFeed(view, count, y, look, extra = []) {
 /** A dashed box where the game itself has the feed's four lines. */
 function stockFeed() {
   const { left, height } = killLine(FEED_Y);
-  return rect([left - 6, FEED_Y, SCREEN.w - left, FEED_LINES * height], 'cp-stock');
+  return rect([left - 6, FEED_Y, SCREEN.w - left + 5, FEED_LINES * height], 'cp-stock');
 }
 
 const KILL_FEED = {

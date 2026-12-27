@@ -14,7 +14,7 @@
 //! once to copy the rect onto its stack, which it then hands to
 //! `pfnSPR_DrawHoles(0, x, y, &rect)` (`call [gEngfuncs+0x18]`, slot 6, at
 //! `+0x2b0f1`), and reads back for the x advance (`right - left`) and the
-//! line step (`bottom - top`; DoD's `d_*` icons are 20..58 px tall, so the
+//! line step (`bottom - top`; DoD's `d_*` icons are 9..34 px tall, so the
 //! step already varies per line). Nothing in the engine or either client
 //! scales a HUD sprite: `pfnSPR_Draw*` draws exactly `rect` pixels, with
 //! texture coordinates `(rect +- 0.5) / the frame's logical size`.
@@ -95,8 +95,8 @@ pub(super) struct WRect {
     pub bottom: i32,
 }
 
-/// The scale range. 1 is the game's own; 8 makes a 58 px icon 464 px tall,
-/// which is already most of a 1080p screen for four lines. Below 1 would
+/// The scale range. 1 is the game's own; 8 makes a 34 px icon 272 px tall,
+/// so four such lines fill a 1080p screen. Below 1 would
 /// shrink a texture that has no mipmaps (shimmer), so it is not offered.
 pub(super) const MIN_SCALE: f32 = 1.0;
 pub(super) const MAX_SCALE: f32 = 8.0;
