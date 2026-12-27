@@ -405,7 +405,7 @@ export const WORKSPACE_STRINGS = {
     // The queue's line while a split runs (#951).
     queueSplitHead: (name) => `Splitting ${name}`,
     QUEUE_SPLIT_ADDING: 'adding its maps to the queue',
-    queueSplitDoneLine: (elapsed) => `Done in ${elapsed}: split 1 demo`,
+    queueSplitDoneLine: (elapsed, leftOut = 0, already = 0) => `Done in ${elapsed}: split 1 demo${already ? `; ${counted(already, 'map', 'maps')} already split` : ''}${leftOut ? `; ${counted(leftOut, 'map', 'maps')} under a minute left out` : ''}`,
     // #217: the activity log's lines when picks are in demos with several
     // maps: one per demo naming what is captured and what is left out, or
     // one count when there are more than queue_split.js's FIRST_MAP_LINES_MAX.
