@@ -5,8 +5,10 @@
 // ticked ones. A copy older than this Studio's is shown as out of date and
 // ticked, and a copy under an earlier name can be sent to the Recycle Bin
 // with its own button, never by itself (#1928). At start-up the button gets
-// a mark when a copy needs the user, and a script an update added that the
-// user doesn't have is pointed out once (vegas_new_script_notice.js). Keyboard and focus follow the newer
+// a mark when a copy needs the user. A script an update added that the user
+// doesn't have is marked New, on its row and on the button, until the window
+// has been closed with it listed or it is installed (vegas_known_scripts.js
+// remembers which ones were shown). Keyboard and focus follow the newer
 // windows (queue_attention.js): Escape closes, focus starts on the first
 // control that can take it, stays in the window after Install and Send to
 // Recycle Bin, and goes back to the button on close. The rules are
@@ -18,10 +20,11 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { vegasScriptsStatus, vegasInstallScripts, vegasRemoveOldCopy } from './ipc_bridge.js';
 import { showToast } from './toast.js';
 import { isDialogOpenBesides } from './themed_confirm.js';
-import { createVegasNewScriptNotice } from './vegas_new_script_notice.js';
+import { createVegasKnownScripts } from './vegas_known_scripts.js';
 import { STRINGS } from './strings.js';
 import {
-  INSTALLED, defaultTicks, needsAttention, attentionCount, idsToInstall, selectAllState, toggleAll, scriptText,
+  INSTALLED, defaultTicks, hasStudioScripts, newScripts, needsAttention, attentionCount, idsToInstall, selectAllState,
+  toggleAll, scriptText,
 } from './vegas_scripts_logic.js';
 
 /** Each state's chip: its text and hover text keys in STRINGS.VEGAS_SCRIPTS. */
@@ -34,18 +37,15 @@ const STATE_KEYS = {
 
 /**
  * Wires the button and its window, and checks the script menu once for the
- * button's mark and for new scripts to point out. Every IPC call, the toast,
- * the storage that remembers pointed-out scripts and the page are injectable
- * for tests;
- * failures of Install and Send to Recycle Bin are already toasted by the IPC
- * wrappers. Returns `{ open, checkForMark }`.
+ * button's marks. Every IPC call, the storage that remembers which scripts
+ * were shown and the page are injectable for tests; failures of Install and
+ * Send to Recycle Bin are already toasted by the IPC wrappers. Returns `{ open, checkForMark }`.
  */
 export function startVegasScriptInstall({
   status = vegasScriptsStatus,
   install = vegasInstallScripts,
   removeOldCopy = vegasRemoveOldCopy,
   openHelp = openUrl,
-  toast = showToast,
   storage = globalThis.localStorage,
   doc = document,
 } = {}) {
@@ -53,6 +53,7 @@ export function startVegasScriptInstall({
   const $ = (selector) => doc.querySelector(selector);
   const button = $('#vegas-script-install-btn');
   const mark = $('#vegas-script-install-mark');
+  const newMark = $('#vegas-script-install-new');
   const markText = $('#vegas-script-install-mark-text');
   const modal = $('#vegas-scripts-modal');
   const folderEl = $('#vegas-scripts-folder');
@@ -67,10 +68,9 @@ export function startVegasScriptInstall({
   let busy = false;
   /** Each drawn row's tick box, by script id, for where focus goes. */
   let boxes = new Map();
-  /** Ids to tick once the window lists them: the new-script notice's, kept
-   *  while an Install or a Send to Recycle Bin runs or the menu is read. */
-  const toTick = new Set();
-  const notice = createVegasNewScriptNotice({ storage, toast, openWindow: (ids) => pointTo(ids) });
+  const known = createVegasKnownScripts(storage);
+  /** The ids marked New, on the rows and by the button's own New. */
+  let newIds = new Set();
 
   const isOpen = () => !!modal && modal.style.display !== 'none';
 
@@ -83,15 +83,32 @@ export function startVegasScriptInstall({
     if (statusEl) statusEl.textContent = text;
   }
 
-  function markButton() {
-    if (!mark) return;
-    const n = attentionCount(scripts);
-    mark.hidden = n === 0;
-    mark.textContent = n === 0 ? '' : S.buttonMark(n);
-    mark.title = n === 0 ? '' : S.buttonMarkTitle(n);
+  /** Shows `el` with its text and hover text, or hides it when `n` is 0. */
+  function setMark(el, n, text, title) {
+    if (!el) return;
+    el.hidden = n === 0;
+    el.textContent = n === 0 ? '' : text(n);
+    el.title = n === 0 ? '' : title(n);
+  }
+
+  /** Works out which scripts are new and redraws the button's two marks:
+   *  New, and the ⚠ count of copies that need the user. */
+  function updateMarks() {
+    newIds = new Set(newScripts(scripts, known.ids()).map((s) => s.id));
+    setMark(newMark, newIds.size, () => S.NEW_MARK, S.buttonNewTitle);
+    setMark(mark, attentionCount(scripts), S.buttonMark, S.buttonMarkTitle);
     // The button's aria-describedby reads this, so a keyboard or
-    // screen-reader user hears what the mark means, not only on a hover.
-    if (markText) markText.textContent = mark.title;
+    // screen-reader user hears what the marks mean, not only on a hover.
+    if (markText) markText.textContent = [newMark, mark].map((el) => el?.title).filter(Boolean).join(' ');
+  }
+
+  /** The New chip beside a new script's name. */
+  function newChip() {
+    const chip = doc.createElement('span');
+    chip.className = 'vegas-script-new';
+    chip.textContent = S.NEW_MARK;
+    chip.title = S.NEW_MARK_TITLE;
+    return chip;
   }
 
   function stateChip(script) {
@@ -144,6 +161,11 @@ export function startVegasScriptInstall({
     name.className = 'vegas-scripts-name';
     name.textContent = title;
     pick.append(box, name);
+    if (newIds.has(script.id)) {
+      pick.append(newChip());
+      // Read as "Kill Markers, new", not as one run-together word.
+      box.setAttribute('aria-label', S.newScriptLabel(title));
+    }
     const about = doc.createElement('p');
     about.className = 'vegas-scripts-description';
     about.textContent = description;
@@ -173,12 +195,15 @@ export function startVegasScriptInstall({
     }
   }
 
-  /** Reads the menu again; the rows and the button's mark follow. */
+  /** Reads the menu again; the rows and the button's marks follow. */
   async function readMenu() {
     const report = await status();
     scripts = report?.scripts || [];
     if (folderEl) folderEl.textContent = report?.folder ? S.folderLine(report.folder) : '';
-    markButton();
+    // With none of Studio's scripts there, every script is a first install's
+    // and none is new, also once the first of them goes in.
+    if (!hasStudioScripts(scripts)) known.remember(scripts);
+    updateMarks();
   }
 
   /** Reads the menu again after a change, saying so in the window when it
@@ -192,18 +217,7 @@ export function startVegasScriptInstall({
     }
   }
 
-  /** Ticks the ids waiting in `toTick` that the window lists; the rest
-   *  wait for a read that lists them. */
-  function tickWaiting() {
-    const listed = new Set(scripts.map((s) => s.id));
-    [...toTick].filter((id) => listed.has(id)).forEach((id) => {
-      ticks.add(id);
-      toTick.delete(id);
-    });
-  }
-
-  /** Runs `work` with the window's controls off, then draws it again, with
-   *  any ids the notice asked for meanwhile ticked. */
+  /** Runs `work` with the window's controls off, then draws it again. */
   async function whileBusy(work) {
     busy = true;
     render();
@@ -211,7 +225,6 @@ export function startVegasScriptInstall({
       await work();
     } finally {
       busy = false;
-      tickWaiting();
       render();
     }
   }
@@ -220,14 +233,18 @@ export function startVegasScriptInstall({
     if (modal) modal.style.display = shown ? 'flex' : 'none';
   }
 
+  /** Closes the window. The scripts it listed have been seen, so none is new
+   *  any more; with none listed (the menu was still being read, or couldn't
+   *  be), the marks stay as they are. */
   function close() {
     show(false);
+    if (scripts.length > 0) {
+      known.remember(scripts);
+      updateMarks();
+    }
     button?.focus?.();
   }
 
-  /** Opens the window; ids waiting in `toTick` (the new-script notice's,
-   *  from `pointTo`, which defaultTicks leaves out once any script is
-   *  installed) are ticked after the read. */
   async function open() {
     if (busy) return;
     show(true);
@@ -237,8 +254,6 @@ export function startVegasScriptInstall({
       try {
         await readMenu();
         ticks = defaultTicks(scripts);
-        // Every script is listed now, so none is new any more.
-        notice.rememberAll(scripts);
         setStatus('');
       } catch (err) {
         setStatus(S.readFailed(err?.message ?? err));
@@ -248,24 +263,6 @@ export function startVegasScriptInstall({
     focusFirst(installBtn, boxes.get(scripts[0]?.id), closeBtn);
   }
 
-  /** The notice's Show scripts: opens the window with `ids` ticked. The
-   *  toast sits above the window, so the window may be open already: then
-   *  the ticks the user set stay and `ids` are added to them, at once, or
-   *  once an Install or a Send to Recycle Bin that runs has ended. */
-  async function pointTo(ids) {
-    ids.forEach((id) => toTick.add(id));
-    if (busy) {
-      show(true);
-      return;
-    }
-    if (!isOpen()) {
-      await open();
-      return;
-    }
-    tickWaiting();
-    render();
-  }
-
   async function installTicked() {
     const ids = idsToInstall(scripts, ticks);
     if (ids.length === 0 || busy) return;
@@ -273,7 +270,7 @@ export function startVegasScriptInstall({
       setStatus(S.INSTALLING);
       try {
         const folder = await install(ids);
-        toast(S.installDone(ids.length, folder), 'success');
+        showToast(S.installDone(ids.length, folder), 'success');
         ids.forEach((id) => ticks.delete(id));
       } catch {
         // Toasted and logged where it was caught (ipc_bridge.js).
@@ -290,7 +287,7 @@ export function startVegasScriptInstall({
       setStatus(S.REMOVING);
       try {
         await removeOldCopy(name);
-        toast(S.removeOldDone(name), 'success');
+        showToast(S.removeOldDone(name), 'success');
       } catch {
         // Toasted and logged where it was caught (ipc_bridge.js).
       }
@@ -300,17 +297,14 @@ export function startVegasScriptInstall({
     focusFirst(boxes.get(id), installBtn, closeBtn);
   }
 
-  /** The start-up check for the button's mark and the new-script notice.
-   *  Quiet when the menu can't be read: the backend logs why, and the window
-   *  says it when opened. */
+  /** The start-up check for the button's marks. Quiet when the menu can't be
+   *  read: the backend logs why, and the window says it when opened. */
   async function checkForMark() {
     try {
       await readMenu();
     } catch {
       // Logged by the backend (vegas_scripts_status); nothing to mark.
-      return;
     }
-    notice.pointOut(scripts);
   }
 
   button?.addEventListener('click', () => open());
