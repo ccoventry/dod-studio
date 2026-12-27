@@ -25,7 +25,8 @@
 //! - a `//` comment loses what follows the first name in it that is like a
 //!   password (`// rcon_password x`, `// password: x`), and is otherwise
 //!   masked as a command (`// connect 1.2.3.4 x`): a line switched off still
-//!   holds its value.
+//!   holds its value. All its text goes when the command before it had
+//!   something hidden (`alias go rcon_password x // was y`).
 //!
 //! It errs towards hiding, like the name rule it builds on.
 
