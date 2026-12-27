@@ -18,7 +18,15 @@
 //! another scheme reads as "can't tell", never as "different". A take with
 //! no settings recorded (every take captured before this) has no hash and is
 //! never compared.
+//!
+//! **Passwords are hidden.** A take's file and a project file get shared, so a
+//! command that sets a password is recorded without its value
+//! (`rcon_password <hidden>`), by the logs' rule
+//! ([`crate::game_config::command_mask`]). The hash is taken over the commands
+//! as typed, before that. The batch itself runs its `PatcherConfig`, which
+//! this never changes, and nothing turns a record back into commands to run.
 
+use crate::game_config::command_mask::masked;
 use crate::patch::types::{KillGapMode, KillGaps};
 use crate::patch::{CaptureMode, CommandRelation, CustomCommand, PatcherConfig};
 use std::path::Path;
@@ -82,9 +90,9 @@ pub struct CaptureSettings {
     /// [`HOOK_BUNDLED`], an override DLL as `<its folder>/<file name>`, or
     /// empty when no hook DLL was found.
     pub hook: String,
-    /// Initial Commands, in the order they ran.
+    /// Initial Commands, in the order they ran, passwords hidden.
     pub lines: Vec<String>,
-    /// Scheduled Commands, in the order they were listed.
+    /// Scheduled Commands, in the order they were listed, passwords hidden.
     pub commands: Vec<ScheduledCommand>,
     /// Seconds recorded before the first kill and after the last.
     pub before: f32,
@@ -97,7 +105,8 @@ pub struct CaptureSettings {
 }
 
 impl CaptureSettings {
-    /// The settings `config` captures with, hash filled in. Reads the game's
+    /// The settings `config` captures with, hash filled in and passwords
+    /// hidden. Reads the game's
     /// configs when Initial Commands don't state the field of view (the
     /// start-up configs cached; a config an Initial `exec` runs read once
     /// while a batch holds it, else fresh: `hold_followed_execs`).
@@ -134,11 +143,22 @@ impl CaptureSettings {
             app_version: app_version.to_string(),
         };
         settings.hash = settings.hash_of();
+        settings.hide_passwords();
         settings
+    }
+
+    /// Hides the value of every password the commands set.
+    fn hide_passwords(&mut self) {
+        let commands = self.commands.iter_mut().map(|c| &mut c.command);
+        for command in self.lines.iter_mut().chain(commands) {
+            *command = masked(command).into_owned();
+        }
     }
 
     /// The hash these settings have: FNV-1a 64 over [`Self::hashed_text`].
     /// Pure and stable across builds and platforms (no `DefaultHasher`).
+    /// A record with a hidden password can't give its own hash again: compare
+    /// the saved [`Self::hash`].
     pub fn hash_of(&self) -> String {
         format!(
             "v{HASH_VERSION}-{:016x}",
@@ -351,6 +371,57 @@ mod tests {
         assert!(s.codec.is_empty());
         assert_eq!(s.app_version, "9.9.9");
         assert_eq!(s.hash, s.hash_of());
+    }
+
+    /// A config whose Initial and one Scheduled Command are `initial` and
+    /// `scheduled`.
+    fn config_running(initial: &str, scheduled: &str) -> PatcherConfig {
+        PatcherConfig {
+            init_commands: vec!["mirv_fov 105".into(), initial.into()],
+            custom_commands: vec![CustomCommand {
+                command: scheduled.into(),
+                offset: 0.5,
+                relation: CommandRelation::After,
+            }],
+            ..PatcherConfig::default()
+        }
+    }
+
+    #[test]
+    fn a_password_in_the_commands_is_not_recorded() {
+        let config = config_running(
+            "echo hi; rcon_password madeup1",
+            "alias go \"setinfo _pw madeup2\"",
+        );
+        let s = CaptureSettings::from_config(&config, "9.9.9");
+        assert_eq!(s.lines, ["mirv_fov 105", "echo hi; rcon_password <hidden>"]);
+        assert_eq!(s.commands[0].command, "alias go \"setinfo _pw <hidden>\"");
+        let saved = serde_json::to_string(&s).unwrap();
+        assert!(!saved.contains("madeup"), "{saved}");
+    }
+
+    #[test]
+    fn recording_leaves_the_commands_the_batch_runs_as_typed() {
+        let config = config_running("rcon_password madeup1", "sv_password madeup2");
+        CaptureSettings::from_config(&config, "9.9.9");
+        assert_eq!(config.init_commands[1], "rcon_password madeup1");
+        assert_eq!(config.custom_commands[0].command, "sv_password madeup2");
+    }
+
+    #[test]
+    fn hiding_a_password_leaves_the_hash_alone() {
+        let config = config_running("rcon_password madeup1", "sv_password madeup2");
+        let recorded = CaptureSettings::from_config(&config, "9.9.9");
+        let as_typed = CaptureSettings {
+            lines: config.init_commands.clone(),
+            commands: config
+                .custom_commands
+                .iter()
+                .map(ScheduledCommand::from)
+                .collect(),
+            ..recorded.clone()
+        };
+        assert_eq!(recorded.hash, as_typed.hash_of());
     }
 
     #[test]
