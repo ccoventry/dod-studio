@@ -22,17 +22,23 @@
 //! **Passwords are hidden.** A take's file and a project file get shared, so a
 //! command that sets a password is recorded without its value
 //! (`rcon_password <hidden>`), by the logs' rule
-//! ([`crate::game_config::command_mask`]). The hash is taken over the commands
-//! as typed, before that. The batch itself runs its `PatcherConfig`, which
-//! this never changes, and nothing turns a record back into commands to run.
+//! ([`crate::game_config::command_mask`]). The hash is taken after that, so
+//! nobody can test guesses of a password against it, and two takes that
+//! differ only in a password were captured the same way. The batch itself runs
+//! its `PatcherConfig`, which this never changes, and nothing turns a record
+//! back into commands to run.
 
 use crate::game_config::command_mask::masked;
 use crate::patch::types::{KillGapMode, KillGaps};
 use crate::patch::{CaptureMode, CommandRelation, CustomCommand, PatcherConfig};
+use std::borrow::Cow;
 use std::path::Path;
 
 /// The scheme of [`CaptureSettings::hash`]. Raise it when the text hashed
-/// changes, so hashes from the old scheme never match the new ones.
+/// changes, so hashes from the old scheme never match the new ones. Leaving
+/// passwords out (#2450) didn't raise it: a take whose commands have nothing
+/// hidden keeps its hash, and one with a hidden password no longer matches a
+/// take captured before.
 pub const HASH_VERSION: u32 = 1;
 
 /// What [`CaptureSettings::hook`] says when the launch used the DLL that
@@ -68,8 +74,7 @@ impl From<&CustomCommand> for ScheduledCommand {
 #[serde(default)]
 pub struct CaptureSettings {
     /// `v<HASH_VERSION>-<16 hex digits>`, over everything below but
-    /// `app_version` ([`CaptureSettings::hash_of`]), the commands as typed,
-    /// before their passwords were hidden.
+    /// `app_version` ([`CaptureSettings::hash_of`]).
     pub hash: String,
     /// `CaptureMode::to_str_id`.
     pub mode: String,
@@ -143,25 +148,32 @@ impl CaptureSettings {
             decal_flush: config.decal_flush,
             app_version: app_version.to_string(),
         };
-        settings.hash = settings.hash_of();
         settings.hide_passwords();
+        settings.hash = settings.hash_of();
         settings
     }
 
-    /// Hides the value of every password the commands set, comments included.
-    /// Settings already hidden stay as they are. For a record read back from
-    /// a build that saved them as typed; [`Self::from_config`] hides its own.
+    /// Hides the value of every password the commands set, comments included,
+    /// and takes the hash again when there was one, since the saved hash may
+    /// be over the password. Settings already hidden stay as they are. For a
+    /// record read back from a build that saved them as typed;
+    /// [`Self::from_config`] hides its own.
     pub fn hide_passwords(&mut self) {
         let commands = self.commands.iter_mut().map(|c| &mut c.command);
+        let mut hid_one = false;
         for command in self.lines.iter_mut().chain(commands) {
-            *command = masked(command).into_owned();
+            if let Cow::Owned(hidden) = masked(command) {
+                *command = hidden;
+                hid_one = true;
+            }
+        }
+        if hid_one {
+            self.hash = self.hash_of();
         }
     }
 
     /// The hash these settings have: FNV-1a 64 over [`Self::hashed_text`].
     /// Pure and stable across builds and platforms (no `DefaultHasher`).
-    /// A record with a hidden password can't give its own hash again: compare
-    /// the saved [`Self::hash`].
     pub fn hash_of(&self) -> String {
         format!(
             "v{HASH_VERSION}-{:016x}",
@@ -412,19 +424,27 @@ mod tests {
     }
 
     #[test]
-    fn hiding_a_password_leaves_the_hash_alone() {
-        let config = config_running("rcon_password madeup1", "sv_password madeup2");
-        let recorded = CaptureSettings::from_config(&config, "9.9.9");
-        let as_typed = CaptureSettings {
-            lines: config.init_commands.clone(),
-            commands: config
-                .custom_commands
-                .iter()
-                .map(ScheduledCommand::from)
-                .collect(),
-            ..recorded.clone()
+    fn takes_that_differ_only_in_a_password_have_one_hash() {
+        let hash_with = |initial: &str, scheduled: &str| {
+            CaptureSettings::from_config(&config_running(initial, scheduled), "9.9.9").hash
         };
-        assert_eq!(recorded.hash, as_typed.hash_of());
+        let hash = hash_with("rcon_password madeup1", "sv_password madeup2");
+        assert_eq!(
+            hash,
+            hash_with("rcon_password madeup3", "sv_password madeup4")
+        );
+        assert_ne!(
+            hash,
+            hash_with("rcon_address madeup1", "sv_password madeup2")
+        );
+    }
+
+    #[test]
+    fn hiding_leaves_the_hash_of_commands_with_no_password_alone() {
+        let mut s = settings();
+        s.hash = "v1-saved".into();
+        s.hide_passwords();
+        assert_eq!(s.hash, "v1-saved");
     }
 
     #[test]

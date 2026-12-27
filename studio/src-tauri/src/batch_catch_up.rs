@@ -382,15 +382,20 @@ mod tests {
         let mut m = manifest("session_p", vec![block(&done, 0, vec![0])], &["u0"]);
         m.capture_fps = 120;
         m.capture_mode = "frame_sequence".to_string();
-        m.settings = Some(native::hlcr::take_settings::CaptureSettings {
+        let mut as_typed = native::hlcr::take_settings::CaptureSettings {
             lines: vec!["rcon_password madeup1".to_string()],
             ..Default::default()
-        });
+        };
+        as_typed.hash = as_typed.hash_of();
+        let old_hash = as_typed.hash.clone();
+        m.settings = Some(as_typed);
         crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
 
         let batches = catch_up_in(&manifests, None, &no_log());
         let sent = batches[0].capture_settings.as_ref().expect("settings");
         assert_eq!(sent.lines, ["rcon_password <hidden>"]);
+        assert_eq!(sent.hash, sent.hash_of());
+        assert_ne!(sent.hash, old_hash, "the old one was over the password");
         let beside = native::hlcr::take_meta::read_for_take(&done).expect("take file");
         assert_eq!(beside.settings.as_ref(), Some(sent));
     }
