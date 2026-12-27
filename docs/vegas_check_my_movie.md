@@ -62,4 +62,4 @@ Sound you moved on purpose, onto a beat, is listed too. Ignore it, or untick the
 
 ## For contributors
 
-`vegas/tests/CheckMyMovieTest.cs` covers the checks, the guess and what is remembered without VEGAS (`vegas\tests\run.ps1`). `ReadMovie` turns the timeline into plain classes, and everything the checks do works on those. A new check is a function and one line in `CHECKS`; its id is in users' files, so it never changes.
+`vegas/tests/CheckMyMovieTest.cs` covers the checks, the guess and what is remembered without VEGAS (`vegas\tests\run.ps1`), and `vegas/tests/check_my_movie_in_vegas.py` runs the script inside VEGAS on timelines it builds in an empty project, and holds the results against the frames VEGAS shows (it needs `kill_markers_in_vegas.py`, from #2384). `ReadMovie` turns the timeline into plain classes, and everything the checks do works on those. A new check is a function and one line in `CHECKS`; its id is in users' files, so it never changes.
