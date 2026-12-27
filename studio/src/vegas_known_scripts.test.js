@@ -28,6 +28,16 @@ describe('the VEGAS scripts the user has been shown (#2067)', () => {
     expect(createVegasKnownScripts(fakeStorage({ [KEY]: '{}' })).ids()).toEqual(['nameplates', 'relink_clips']);
   });
 
+  it.each([
+    ['cannot be read', { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } }],
+    ['is not there', null],
+  ])('starts with the older scripts and still remembers when storage %s', (_name, storage) => {
+    const known = createVegasKnownScripts(storage);
+    expect(known.ids()).toEqual(['nameplates', 'relink_clips']);
+    known.remember([{ id: 'kill_markers' }]);
+    expect(known.ids()).toContain('kill_markers');
+  });
+
   it('holds what it was told until Studio closes when storage cannot be written, rather than failing', () => {
     const storage = { getItem: () => null, setItem: () => { throw new Error('quota'); } };
     const known = createVegasKnownScripts(storage);

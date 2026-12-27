@@ -23,8 +23,8 @@ import { isDialogOpenBesides } from './themed_confirm.js';
 import { createVegasKnownScripts } from './vegas_known_scripts.js';
 import { STRINGS } from './strings.js';
 import {
-  INSTALLED, defaultTicks, hasStudioScripts, newScripts, needsAttention, attentionCount, idsToInstall, selectAllState,
-  toggleAll, scriptText,
+  INSTALLED, defaultTicks, isInMenu, hasStudioScripts, newScripts, needsAttention, attentionCount, idsToInstall,
+  selectAllState, toggleAll, scriptText,
 } from './vegas_scripts_logic.js';
 
 /** Each state's chip: its text and hover text keys in STRINGS.VEGAS_SCRIPTS. */
@@ -200,9 +200,8 @@ export function startVegasScriptInstall({
     const report = await status();
     scripts = report?.scripts || [];
     if (folderEl) folderEl.textContent = report?.folder ? S.folderLine(report.folder) : '';
-    // With none of Studio's scripts there, every script is a first install's
-    // and none is new, also once the first of them goes in.
-    if (!hasStudioScripts(scripts)) known.remember(scripts);
+    // A script the user has is not new, also once they remove it again.
+    known.remember(scripts.filter(isInMenu));
     updateMarks();
   }
 
@@ -234,11 +233,11 @@ export function startVegasScriptInstall({
   }
 
   /** Closes the window. The scripts it listed have been seen, so none is new
-   *  any more; with none listed (the menu was still being read, or couldn't
+   *  any more. With no rows drawn (the menu was still being read, or couldn't
    *  be), the marks stay as they are. */
   function close() {
     show(false);
-    if (scripts.length > 0) {
+    if (boxes.size > 0) {
       known.remember(scripts);
       updateMarks();
     }
@@ -268,6 +267,8 @@ export function startVegasScriptInstall({
     if (ids.length === 0 || busy) return;
     await whileBusy(async () => {
       setStatus(S.INSTALLING);
+      // On a first install the scripts left out are no update's: none is new.
+      if (!hasStudioScripts(scripts)) known.remember(scripts);
       try {
         const folder = await install(ids);
         showToast(S.installDone(ids.length, folder), 'success');

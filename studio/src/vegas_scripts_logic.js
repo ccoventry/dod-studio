@@ -1,6 +1,7 @@
 // vegas_scripts_logic.js
 // The rules of the Add Scripts to VEGAS… window (#2067, #1928), with no DOM:
-// which scripts start ticked, which need the user, and what Install sends.
+// which scripts start ticked, which are new, which need the user, and what
+// Install sends.
 // The rows come from the backend's `vegas_scripts_status`
 // (`native::vegas::menu`): `{ id, file_name, installed, old_copies }`, with
 // `installed` one of the INSTALLED values.
@@ -17,6 +18,10 @@ export const INSTALLED = Object.freeze({
 /** Whether a script has a copy under an earlier name beside it. */
 const hasOldCopy = (script) => (script?.old_copies?.length ?? 0) > 0;
 
+/** Whether a script is in VEGAS's script menu, under its name now or an
+ *  earlier one (an online-only copy counts). */
+export const isInMenu = (script) => script?.installed !== INSTALLED.MISSING || hasOldCopy(script);
+
 /**
  * The ids ticked when the window opens: every copy that differs from this
  * version's (VEGAS keeps running it otherwise, #1928), every script not
@@ -27,7 +32,7 @@ const hasOldCopy = (script) => (script?.old_copies?.length ?? 0) > 0;
  */
 export function defaultTicks(scripts) {
   const rows = scripts || [];
-  const firstInstall = rows.every((s) => s.installed === INSTALLED.MISSING && !hasOldCopy(s));
+  const firstInstall = !hasStudioScripts(rows);
   return new Set(rows
     .filter((s) => firstInstall
       || s.installed === INSTALLED.DIFFERENT
@@ -43,10 +48,9 @@ export function defaultTicks(scripts) {
  */
 export const SCRIPTS_BEFORE_NEW_MARK = Object.freeze(['nameplates', 'relink_clips']);
 
-/** Whether any of Studio's scripts is in VEGAS's script menu, under its name
- *  now or an earlier one (an online-only copy counts). */
+/** Whether any of Studio's scripts is in VEGAS's script menu. */
 export function hasStudioScripts(scripts) {
-  return (scripts || []).some((s) => s.installed !== INSTALLED.MISSING || hasOldCopy(s));
+  return (scripts || []).some(isInMenu);
 }
 
 /**
@@ -60,7 +64,7 @@ export function newScripts(scripts, knownIds) {
   const rows = scripts || [];
   if (!hasStudioScripts(rows)) return [];
   const known = new Set(knownIds || []);
-  return rows.filter((s) => s.installed === INSTALLED.MISSING && !hasOldCopy(s) && !known.has(s.id));
+  return rows.filter((s) => !isInMenu(s) && !known.has(s.id));
 }
 
 /** Whether a script's row asks something of the user: its copy differs from

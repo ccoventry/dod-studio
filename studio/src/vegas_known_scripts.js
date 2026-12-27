@@ -31,7 +31,9 @@ export function createVegasKnownScripts(storage) {
   }
 
   function remember(scripts) {
-    (scripts || []).forEach((s) => known.add(s.id));
+    const added = (scripts || []).filter((s) => !known.has(s.id));
+    if (added.length === 0) return;
+    added.forEach((s) => known.add(s.id));
     try {
       storage?.setItem(KNOWN_KEY, JSON.stringify([...known]));
     } catch {

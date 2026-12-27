@@ -416,4 +416,44 @@ describe('a script an update added is marked New (#2067)', () => {
     expect(buttonNew().hidden).toBe(false);
     expect(page['vegas-script-install-mark'].hidden).toBe(false);
   });
+
+  it('keeps them when the window closes while it still reads, though the start-up check has finished', async () => {
+    const answers = [];
+    const ui = start({ status: () => new Promise((resolve) => { answers.push(resolve); }) });
+    const opening = ui.open();
+    const listed = report(row('nameplates', 'current'), row('kill_markers', 'missing'));
+    answers[0](listed);
+    await flush();
+    expect(rows()).toEqual({});
+    pressKey('Escape');
+    expect(buttonNew().hidden).toBe(false);
+    answers[1](listed);
+    await opening;
+    expect(buttonNew().hidden).toBe(false);
+  });
+
+  it('is not New again after an installed copy is removed, also when Studio closed with the window open', async () => {
+    const storage = fakeStorage();
+    let killMarkers = 'missing';
+    const status = async () => report(row('nameplates', 'current'), row('kill_markers', killMarkers));
+    const ui = start({ status, storage, install: async () => { killMarkers = 'current'; return 'D:\\Docs'; } });
+    await ui.open();
+    boxOf(rows().kill_markers).checked = true;
+    boxOf(rows().kill_markers).handlers.change();
+    await page['vegas-scripts-install-btn'].click();
+    killMarkers = 'missing';
+    start({ status, storage });
+    await flush();
+    expect(buttonNew().hidden).toBe(true);
+  });
+
+  it('still marks a new script after one start that found the menu empty', async () => {
+    const storage = fakeStorage();
+    start({ status: async () => report(row('nameplates', 'missing'), row('kill_markers', 'missing')), storage });
+    await flush();
+    expect(buttonNew().hidden).toBe(true);
+    start({ status: updated, storage });
+    await flush();
+    expect(buttonNew().hidden).toBe(false);
+  });
 });

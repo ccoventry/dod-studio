@@ -409,10 +409,6 @@ html.picking-path * {
   cursor: help;
 }
 
-.vegas-script-new[hidden] {
-  display: none;
-}
-
 /* Read by a screen reader (the button's aria-describedby), never seen. */
 .visually-hidden {
   position: absolute;
