@@ -98,8 +98,22 @@ const session = createProjectSession({ getDemos: () => [] });
  *  them kept the page and the browser from it. */
 function key(type, name, extra = {}) {
   let swallowed = false;
-  const e = { type, key: name, shiftKey: false, repeat: false, stopPropagation: () => {}, preventDefault: () => { swallowed = true; }, ...extra };
-  for (const [t, fn] of [...windowListeners]) if (t === type) fn(e);
+  let stoppedHere = false;
+  const e = {
+    type,
+    key: name,
+    shiftKey: false,
+    repeat: false,
+    stopPropagation: () => {},
+    stopImmediatePropagation: () => { stoppedHere = true; },
+    preventDefault: () => { swallowed = true; },
+    ...extra,
+  };
+  for (const [t, fn] of [...windowListeners]) {
+    if (t !== type) continue;
+    fn(e);
+    if (stoppedHere) break;
+  }
   return swallowed;
 }
 
@@ -221,6 +235,17 @@ describe('the keyboard focus when a dialog closes', () => {
     expect(key('keydown', 'Enter', { repeat: true })).toBe(true);
     key('keyup', 'Enter');
     expect(key('keydown', 'Enter')).toBe(false);
+    expect(windowListeners).toEqual([]);
+  });
+  it("a held Esc's repeats reach no dialog beneath until it is let go", () => {
+    themedConfirm('Delete 3 takes?');
+    expect(key('keydown', 'Escape')).toBe(true);
+    expect(isThemedConfirmOpen()).toBe(false);
+    const stopPropagation = vi.fn();
+    expect(key('keydown', 'Escape', { repeat: true, stopPropagation })).toBe(true);
+    expect(stopPropagation).toHaveBeenCalled();
+    key('keyup', 'Escape');
+    expect(key('keydown', 'Escape')).toBe(false);
     expect(windowListeners).toEqual([]);
   });
 });

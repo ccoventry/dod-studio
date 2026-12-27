@@ -22,6 +22,13 @@
 // never stands in for another. The exception is a copy just added that was cut
 // off before its end, beside the whole demo of its size and start (cutOffCopies).
 //
+// A repaired copy's Split Maps pieces (`<name>_repaired_split…`, or a later
+// repair's `<name>_repaired-2_split…`) are pieces of the original like its own
+// (#2425): Repair & Split writes them from it, and they are held to the same
+// tests. A damaged demo with a part Repair can read past still never leaves
+// beside them, as above: they hold what one repair brought back, and nothing
+// proves that is all the original holds (#2008: a repair can still fail).
+//
 // Which copy is worst: one that isn't a Split Maps piece of another here, then one
 // that doesn't play, then the shorter (lengths within 1% are equal), then one
 // being added over one already in the project, the newer file, the path. The
@@ -47,6 +54,9 @@ import { scannedCutOff } from './repair_view.js';
  *  together, may be short by: a rewrite loses a frame or two, a copy cut off
  *  in its last map far more. */
 const WHOLE_COPY_FRAMES = 2;
+
+/** Pieces of a repaired copy count as the original's (the file's header). */
+const REPAIRED = { repaired: true };
 
 /** The least a damaged demo must have left unread for Repair to find
  *  recording in it: it resumes only at a run of 5,000 frames averaging 30
@@ -124,7 +134,7 @@ export function demosWithCopies(demos, holders = copyHolders(demos)) {
  *  doesn't list it, but whether the original can leave depends on it. */
 export function piecesOf(demos, all) {
   const originals = demos.filter((d) => (d.signon_maps || []).length > 1);
-  return all.filter((d) => originals.some((o) => isSplitPieceOf(d, o)));
+  return all.filter((d) => originals.some((o) => isSplitPieceOf(d, o, REPAIRED)));
 }
 
 /** Whether `keeper` can stand in for `demo`: its file is there and was read
@@ -140,7 +150,7 @@ function canStandIn(keeper, demo, gone) {
 
 /** One recording's copies, best first (the file's header says why this order). */
 function copiesBestFirst(set, { gone, added }) {
-  const byPiece = first((d) => set.some((o) => o !== d && isSplitPieceOf(d, o)));
+  const byPiece = first((d) => set.some((o) => o !== d && isSplitPieceOf(d, o, REPAIRED)));
   const byPlaying = first((d) => !gone.has(d) && !d.damage && d.no_camera_data !== true);
   return bestFirst(set, (a, b) => byPiece(a, b) || byPlaying(a, b), {
     demoOf: (d) => d,
@@ -164,9 +174,9 @@ function isAsLong(frames, demo) {
  *  that had this name and the same map there can't be told apart: a later map
  *  shares no highlight with its original. */
 function isPieceOfMap(piece, demo, index) {
-  return recordingKind(piece) === recordingKind(demo) && isSplitPieceOf(piece, demo)
+  return recordingKind(piece) === recordingKind(demo) && isSplitPieceOf(piece, demo, REPAIRED)
     && piece.signon_maps[0].toLowerCase() === demo.signon_maps[index].toLowerCase()
-    && isPieceNameOfMap(fileStem(piece.path), fileStem(demo.path), demo.signon_maps, index);
+    && isPieceNameOfMap(fileStem(piece.path), fileStem(demo.path), demo.signon_maps, index, REPAIRED);
 }
 
 /** Whether the Split Maps pieces in `demos` hold all of `demo`: an undamaged
