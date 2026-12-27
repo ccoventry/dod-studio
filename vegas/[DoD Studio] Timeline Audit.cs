@@ -135,8 +135,12 @@ public class EntryPoint
         public double Rate = 1;
         // Where in its media it starts, in the media's own time.
         public double MediaStart;
-        // Null when VEGAS has none (the file is offline).
+        // How long it plays before it starts over (LengthOf). Null when VEGAS
+        // has none (the file is offline).
         public double? MediaLength;
+        // How long the media is with both its picture and sound: a reversed
+        // subclip counts back from there. MediaLength when null.
+        public double? WholeLength;
         // Where in the file the media starts: 0, or a subclip's start. Null
         // when VEGAS can't say.
         public double? PartStart = 0;
@@ -590,10 +594,12 @@ public class EntryPoint
             bool beforeStart;
             double? at = StartsOver(clip, movie.Frame, out beforeStart);
             if (at == null) continue;
-            string text = "Runs " + LengthText(clip.Length - at.Value, movie) + " past its file's end, so it starts over here.";
+            string text = "Runs " + LengthText(clip.Length - at.Value, movie) + " past its video's end, so it starts over here.";
+            double left = (clip.MediaLength.Value - clip.MediaStart) / clip.Rate;
+            if (left <= ROUNDING) text = "Starts at its video's end or after it, so it plays from the start instead.";
             // Pulled back a little past its file's start: VEGAS then keeps an
             // offset just before the file's end (measured on VEGAS 21).
-            if (at.Value <= movie.Frame + ROUNDING) text = "Starts on its file's last picture, then starts over: its start is a little too early.";
+            else if (Frames(left, movie) <= 1 + FRAME_ROUNDING) text = "Starts on its video's last picture, then starts over: its start is a little too early.";
             if (beforeStart) text = clip.MediaStart < 0 ? "Starts before its file does, so the file's end shows here." : "Runs backwards past its file's start, so the file's end shows from here.";
             found.Add(Found(clip.Start + at.Value, text, Place(clip), clip));
         }
@@ -792,7 +798,7 @@ public class EntryPoint
         if (ev.PartStart == null || ev.MediaLength == null) return null;
         double position = PositionAt(ev, at - ev.Start, frame);
         if (position < -frame || position > ev.MediaLength + frame) return null;
-        return ev.PartStart + (ev.Reversed ? ev.MediaLength - position : position);
+        return ev.PartStart + (ev.Reversed ? (ev.WholeLength ?? ev.MediaLength) - position : position);
     }
 
     // ---- Missing media, muted and soloed ---------------------------------
@@ -1435,6 +1441,7 @@ public class EntryPoint
         // an offset of 3 s is 1.5 s of video (measured on VEGAS 21 in #1536).
         info.MediaStart = Seconds(ev.ActiveTake.Offset) * info.Rate;
         info.MediaLength = LengthOf(media, ev.ActiveTake.MediaStream);
+        info.WholeLength = LengthOf(media, null);
         if (subclip != null) ReadPart(info, subclip);
         VideoEvent video = ev as VideoEvent;
         if (video != null) info.Velocity = VelocityOf(video);

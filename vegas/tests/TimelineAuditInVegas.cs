@@ -6,8 +6,8 @@
  * script whose class it renames to TimelineAuditScript, starts a VEGAS with the
  * two, and reads the results.
  *
- * It works only in the empty project a VEGAS starts with, saves one project of
- * its own in the test folder, and leaves an empty project behind. In a VEGAS with anything in it, it changes
+ * It works only in the empty project a VEGAS starts with, never saves, and
+ * leaves an empty project behind. In a VEGAS with anything in it, it changes
  * nothing. It writes only in the test folder.
  */
 public class EntryPoint
@@ -171,6 +171,11 @@ public class EntryPoint
         if (length > 8.6) LogPicture("half a second past the picture's end", 8.5);
         LogPicture("the last", length - 2 * FRAME);
         Run();
+        // Backwards, does VEGAS count from the picture's end or the sound's?
+        Media backwards = new Subclip(vegas.Project, media.FilePath, Timecode.FromSeconds(0), Timecode.FromSeconds(length), true, "long sound backwards");
+        PutBoth(NewTrack(), NewSoundTrack(), backwards, 20, 6, 0, 1);
+        LogPicture("backwards, three seconds in", 23);
+        Run();
     }
 
     /// Reversed, a part and a slowed part, each with its sound; then the
@@ -213,26 +218,37 @@ public class EntryPoint
 
     /// Go to on a loop far off, with another event selected before: first on
     /// events this script has just made, which VEGAS hasn't laid out yet, then
-    /// on the same project saved and opened again, as a user's is.
+    /// after a window was open for a moment, as the script's own always is.
     static void GoesTo()
     {
         VideoTrack track = NewTrack();
-        Put(track, Clip("count.mov"), 0, 5, 0, 1).Selected = true;
+        VideoEvent first = Put(track, Clip("count.mov"), 0, 5, 0, 1);
         Put(track, Clip("count.mov"), 600, 12, 0, 1);
         GoToLoop("just made");
-        Timecode far = Timecode.FromSeconds(610);
         vegas.UpdateUI();
-        vegas.Transport.CursorPosition = far;
+        vegas.Transport.CursorPosition = Timecode.FromSeconds(610);
         Log("CURSOR", "set again after an update", Three(Seconds(vegas.Transport.CursorPosition)));
-        string path = Path.Combine(FOLDER, "go to.veg");
-        if (!vegas.SaveProject(path)) throw new Exception("VEGAS didn't save the test project");
-        // A changed project would make VEGAS ask whether to save it.
-        vegas.NewProject(false, false);
-        if (!vegas.OpenProject(path)) throw new Exception("VEGAS didn't open the test project");
-        Log("LENGTH", "project", Three(Seconds(vegas.Project.Length)));
-        foreach (TrackEvent ev in vegas.Project.Tracks[0].Events) ev.Selected = Seconds(ev.Start) == 0;
-        GoToLoop("opened");
-        foreach (TrackEvent ev in vegas.Project.Tracks[0].Events) if (ev.Selected) Log("SELECTED", Three(Seconds(ev.Start)));
+        vegas.Transport.CursorPosition = Timecode.FromSeconds(0);
+        OpenAWindow();
+        foreach (TrackEvent ev in track.Events) ev.Selected = ev == first;
+        GoToLoop("after a window");
+        foreach (TrackEvent ev in track.Events) if (ev.Selected) Log("SELECTED", Three(Seconds(ev.Start)));
+    }
+
+    /// Lets Windows' messages through for a second and a half, and closes by
+    /// itself.
+    static void OpenAWindow()
+    {
+        using (Form window = new Form())
+        using (Timer timer = new Timer())
+        {
+            window.Text = "Timeline Audit's test: closes by itself";
+            window.Size = new Size(400, 100);
+            timer.Interval = 1500;
+            timer.Tick += delegate { window.Close(); };
+            timer.Start();
+            window.ShowDialog();
+        }
     }
 
     static void GoToLoop(string when)

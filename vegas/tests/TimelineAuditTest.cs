@@ -461,13 +461,13 @@ public static class TimelineAuditTest
         Check("... off the frame grid too", "", Results(movie, "loops"));
         clip.MediaStart = 0;
         clip.Length = 10 + FRAME;
-        Check("a frame past it shows the first picture again", "110.00 Runs 1 frame past its file's end, so it starts over here.", Results(movie, "loops"));
+        Check("a frame past it shows the first picture again", "110.00 Runs 1 frame past its video's end, so it starts over here.", Results(movie, "loops"));
         clip.Length = 12;
-        Check("two seconds past it", "110.00 Runs 2 seconds past its file's end, so it starts over here.", Results(movie, "loops"));
+        Check("two seconds past it", "110.00 Runs 2 seconds past its video's end, so it starts over here.", Results(movie, "loops"));
         clip.Rate = 0.5;
         Check("not at half speed", "", Results(movie, "loops"));
         clip.MediaStart = 5;
-        Check("but it does from the middle on", "110.00 Runs 2 seconds past its file's end, so it starts over here.", Results(movie, "loops"));
+        Check("but it does from the middle on", "110.00 Runs 2 seconds past its video's end, so it starts over here.", Results(movie, "loops"));
         clip.Loops = false;
         Check("not with Loop off", "", Results(movie, "loops"));
         clip.Loops = true;
@@ -482,14 +482,22 @@ public static class TimelineAuditTest
 
         // As VEGAS keeps a start a tenth of a frame before the file's.
         clip.MediaStart = 10 - 0.1 * FRAME;
-        Check("pulled back a little too far", "100.02 Starts on its file's last picture, then starts over: its start is a little too early.", Results(movie, "loops"));
+        Check("pulled back a little too far", "100.02 Starts on its video's last picture, then starts over: its start is a little too early.", Results(movie, "loops"));
+        clip.Rate = 4;
+        clip.MediaStart = 10 - 2.5 * FRAME;
+        Check("... at speed 4 too", 1, Run(movie, "loops").Count);
+        clip.MediaStart = 10 - 6 * FRAME;
+        Check("... but not from two frames before the end", "100.03 Runs 5 seconds past its video's end, so it starts over here.", Results(movie, "loops"));
+        clip.Rate = 1;
+        clip.MediaStart = 10;
+        Check("split off where its file ends", "100.00 Starts at its video's end or after it, so it plays from the start instead.", Results(movie, "loops"));
 
         clip.MediaStart = 0;
         clip.Length = 8;
         // From 100% to 200%: 12 s of the file in 8 s. 10 s of it are gone after
         // t + t * t / 16 = 10, so t is 6.97.
         clip.Velocity = delegate(double t) { return 1 + t / 8; };
-        Check("sped up by a curve", "106.98 Runs 1 second past its file's end, so it starts over here.", Results(movie, "loops"));
+        Check("sped up by a curve", "106.98 Runs 1 second past its video's end, so it starts over here.", Results(movie, "loops"));
         clip.Steps = null;
         clip.Velocity = delegate(double t) { return t < 4 ? 1 : -2; };
         clip.Length = 7;
@@ -687,6 +695,14 @@ public static class TimelineAuditTest
         Check("sound cut up to follow a curve", "", Results(movie, "sync"));
         clip.Reversed = true;
         Check("a reversed picture over sound that isn't", 1, Run(movie, "sync").Count);
+
+        movie = NewMovie();
+        clip = Film(movie, "a.mov", 0, 4);
+        sound = Sound(movie, "a.mov", 0, 4);
+        clip.Reversed = sound.Reversed = true;
+        clip.MediaLength = 8;
+        clip.WholeLength = sound.WholeLength = 10;
+        Check("both reversed, with more sound than picture in the file", "", Results(movie, "sync"));
 
         movie = NewMovie();
         clip = Film(movie, "a.mov", 0, 4);

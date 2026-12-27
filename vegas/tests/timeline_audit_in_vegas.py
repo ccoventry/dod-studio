@@ -107,7 +107,7 @@ def note(text):
 
 def check_results(kit, folder, ffmpeg):
     check, scenes = kit.check, read_results(kit, folder, ffmpeg)
-    ran = {'clean': 1, 'ends': 1, 'starts': 1, 'loop off': 1, 'curve': 1, 'long sound': 1, 'subclips': 2, 'solo': 2, 'go to': 0, 'marks': 2}
+    ran = {'clean': 1, 'ends': 1, 'starts': 1, 'loop off': 1, 'curve': 1, 'long sound': 2, 'subclips': 2, 'solo': 2, 'go to': 0, 'marks': 2}
 
     def scene(name):
         got = scenes.get(name, Scene())
@@ -136,6 +136,7 @@ def check_results(kit, folder, ffmpeg):
         check('curve: listed where the file ends', None not in (before, after) and before > FRAMES - 20 and after < 20, str(s.shows))
     if s := scene('long sound'):
         note(f'long sound: lengths {s.lines("LENGTH")}, shows {s.shows}')
+        note(f'long sound: backwards, sync says {s.found(1, "sync")}')
         check('long sound: listed where the picture ends', [round(at, 2) for at, _ in s.found(0, 'loops')] == [8], str(s.runs[0]))
     if s := scene('subclips'):
         backwards = s.shows['reversed']
@@ -152,8 +153,8 @@ def check_results(kit, folder, ffmpeg):
         check('solo: each says what it leaves out', texts == [["This track is soloed: the other sound tracks won't be heard."], ["This track is soloed: the other video tracks won't show."]], str(texts))
     if s := scene('go to'):
         cursor = dict(s.lines('CURSOR'))
-        note(f'go to: the project is {s.lines("LENGTH")} long, the cursor {cursor}')
-        check('go to: the cursor is on it, in a project that was opened', cursor.get('opened') == '610.000', str(cursor))
+        note(f'go to: the cursor {cursor}')
+        check('go to: the cursor is on it once a window was open', cursor.get('after a window') == '610.000', str(cursor))
         check('go to: only its clip is selected', s.lines('SELECTED') == [['600.000']], str(s.lines('SELECTED')))
     if s := scene('marks'):
         marks = [[line[1:] for line in run if line[0] == 'MARK'] for run in s.runs]

@@ -21,7 +21,7 @@ A clip here is an event that plays a video file on a ticked track. A title, a so
 |---|---|
 | **Gaps** | A frame or more where nothing shows, from the start of the movie to the end of its last picture. |
 | **Nameplates** | A clip with no nameplate over it, and each part of one without; a nameplate of another player; a nameplate with no clip under it, or that runs on past its clip. |
-| **Loops** | A clip stretched a frame or more past the end of its file, which VEGAS starts again from the beginning, or one whose start was pulled back past its file's, which shows the file's end first. Speed changes and velocity curves are followed. |
+| **Loops** | A clip stretched a frame or more past the end of its file's video, which VEGAS starts again from the beginning (also when the sound goes on), or one whose start was pulled back past its file's, which shows the video's end first. Speed changes and velocity curves are followed. |
 | **Sync** | A clip whose sound is more than a frame off its picture, or runs at another speed. **Go to** lands where it starts to be off. |
 | **Missing media** | A file VEGAS can't find, on any track, once per file. |
 | **Slivers** | A gap or a bit of clip under 2 frames, which shows as a flash. One hidden under a clip on a track above isn't listed. |
