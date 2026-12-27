@@ -275,6 +275,20 @@ public static class CheckMyMovieTest
         muted.Track.Events.Add(muted);
         Check("so is one on a muted track", "", Results(movie, "nameplates", "loops", "sync"));
 
+        // VEGAS keeps times to a ten-millionth of a second, so four frames can
+        // come out a hair longer.
+        foreach (double at in new double[] { 1.0, 1 + FRAME, 1 + 2 * FRAME })
+        {
+            movie = NewMovie();
+            double start = Math.Round(at, 7), late = Math.Round(at + 4 * FRAME, 7);
+            Film(movie, "a.mov", start, 5);
+            Plate(movie, "ann.png", late, start + 5 - late);
+            Check("exactly four frames late", "", Results(movie, "nameplates"));
+            movie.Tracks[2].Events[0].Start = start;
+            movie.Tracks[2].Events[0].Length = 5.0666668;
+            Check("... or past its clip", "", Results(movie, "nameplates"));
+        }
+
         movie = NewMovie();
         for (int i = 0; i < 3; i++)
         {
@@ -386,6 +400,11 @@ public static class CheckMyMovieTest
         Plate(movie, "D:/Plates/ann.png", 0, 4.5);
         Plate(movie, "D:/Plates/bob.png", 4.5, 4.5);
         Check("nameplates that meet in the middle of a crossfade", "", Results(movie, "nameplates"));
+        foreach (string nobodys in new string[] { "D:/Clips/who.mov", "D:/Clips/unlisted.mov" })
+        {
+            movie.Tracks[1].Events[1].File = nobodys;
+            Check("... with a clip of nobody known: " + nobodys, "", Results(movie, "nameplates"));
+        }
 
         movie = ListedMovie();
         Film(movie, "D:/Clips/a.mov", 0, 5);
@@ -584,6 +603,17 @@ public static class CheckMyMovieTest
         string ignored = Run(movie, "sync")[0].Key;
         sound.MediaStart = 5;
         Check("sound slipped further isn't the ignored one", false, Run(movie, "sync")[0].Key == ignored);
+
+        movie = NewMovie();
+        EntryPoint.TrackInfo glow = AddTrack(movie, "Glow", true);
+        glow.Footage = true;
+        Film(movie, "a.mov", 0, 5).MediaStart = 10;
+        Film(movie, "a.mov", 5, 5).MediaStart = 50;
+        Put(glow, CLIP, "a.mov", 5, 5).MediaStart = 50;
+        Sound(movie, "a.mov", 0, 5.2).MediaStart = 10;
+        Sound(movie, "a.mov", 5.2, 4.8).MediaStart = 50.2;
+        foreach (EntryPoint.TrackInfo each in movie.Tracks) foreach (EntryPoint.EventInfo ev in each.Events) ev.MediaLength = 100;
+        Check("a doubled picture under the end of the last clip's sound", "", Results(movie, "sync"));
 
         movie = NewMovie();
         Film(movie, "a.mov", 0, 6);
@@ -836,6 +866,8 @@ public static class CheckMyMovieTest
         Check("an unnamed track added on top moves no tick", "Track 3|Track 4", Ticked(movie));
         session.RunTicked();
         Check("... and the window says they are guessed", "True True", session.Prompt().Contains("new guess") + " " + session.Summary().Contains("new guess"));
+        session.Tick(movie.Tracks[2], false);
+        Check("... until a tick is changed", false, session.Prompt().Contains("new guess"));
 
         File.Delete(Path.Combine(folder, "My movie.checks.txt"));
         movie = SavedMovie(folder);
@@ -921,6 +953,25 @@ public static class CheckMyMovieTest
         Check("a gap beside a title keeps its key when both move", ignored, Run(movie, "gaps")[0].Key);
     }
 
+    /// Half a millisecond, or half a frame, comes out a hair up or down with
+    /// the place on the timeline.
+    static void MovedKeyCases()
+    {
+        const double NTSC = 1001 / 60000.0;
+        Dictionary<string, bool> keys = new Dictionary<string, bool>();
+        for (int i = 0; i < 40; i++)
+        {
+            EntryPoint.Movie movie = NewMovie();
+            movie.Frame = NTSC;
+            double at = Math.Round(i * 7 * NTSC, 7);
+            Film(movie, "a.mov", at, 5);
+            Plate(movie, "ann.png", Math.Round(at + 30 * NTSC, 7), 5 - 30 * NTSC);
+            Sound(movie, "a.mov", Math.Round(at + 1.5 * NTSC, 7), 4);
+            foreach (EntryPoint.Finding finding in Run(movie, "nameplates", "sync")) keys[finding.Key] = true;
+        }
+        Check("a bare place and slipped sound keep their keys when moved", 2, keys.Count);
+    }
+
     static void NextCases()
     {
         EntryPoint.Session session = SessionOf(NewMovie(), Path.GetTempPath() + "none");
@@ -950,6 +1001,11 @@ public static class CheckMyMovieTest
         Check("the second of three at one time, fixed", three[1], session.Next());
         three.RemoveAt(1);
         Check("... and the last problem, fixed", three[1], session.Next());
+        session.Settings.WentToKey = "c#1 of 2";
+        three.Insert(1, At(3, "Three again."));
+        three[1].Key = "c";
+        Check("one of two alike at one time, fixed", three[1], session.Next());
+        three.RemoveAt(1);
         three[1].At = 1;
         session.Settings.WentToTime = 5;
         Check("... with what is on purpose earlier in the movie", three[1], session.Next());
@@ -1009,6 +1065,7 @@ public static class CheckMyMovieTest
             MemoryCases(folder);
             HeldFileCases(folder);
             KeyCases(folder);
+            MovedKeyCases();
             NextCases();
         }
         finally { Directory.Delete(folder, true); }

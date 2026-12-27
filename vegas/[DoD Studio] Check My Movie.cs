@@ -289,6 +289,12 @@ public class EntryPoint
         }
     }
 
+    /// A result's key without the number TellApart gave it.
+    static string Unnumbered(string key)
+    {
+        return Regex.Replace(key, "#[0-9]+ of [0-9]+$", "");
+    }
+
     internal static int InOrder(Finding a, Finding b)
     {
         int byGroup = a.OnPurpose.CompareTo(b.OnPurpose);
@@ -467,7 +473,7 @@ public class EntryPoint
             if (Frames(Total(seen), movie) < SLIVER_FRAMES - FRAME_ROUNDING) continue;
             List<Span> without = BareParts(seen, plates);
             // At most half of a short clip.
-            double room = Math.Min(slack, Total(seen) / 2);
+            double room = Math.Min(slack, Total(seen) / 2) + ROUNDING;
             if (Total(without) >= Total(seen) - ROUNDING)
             {
                 found.Add(Found(seen[0].Start, "No nameplate over this clip" + (pieces.Count > 1 ? " (" + pieces.Count + " pieces)." : "."), "none|" + string.Join("|", pieces.ConvertAll<string>(Place).ToArray()), pieces.ToArray()));
@@ -477,7 +483,7 @@ public class EntryPoint
             {
                 if (part.Length <= room) continue;
                 EventInfo piece = PieceAt(pieces, part);
-                found.Add(Found(part.Start, "No nameplate over " + LengthText(part.Length, movie) + " of this clip.", "part|" + PlaceIn(piece, part), piece));
+                found.Add(Found(part.Start, "No nameplate over " + LengthText(part.Length, movie) + " of this clip.", "part|" + PlaceIn(piece, part, movie), piece));
             }
             found.AddRange(WrongPlates(movie, pieces, seen, plates, room));
         }
@@ -515,9 +521,9 @@ public class EntryPoint
     }
 
     /// `part` of `piece` in an ignored result.
-    static string PlaceIn(EventInfo piece, Span part)
+    static string PlaceIn(EventInfo piece, Span part, Movie movie)
     {
-        return Place(piece) + ">" + Milliseconds(part.Start - piece.Start) + "+" + Milliseconds(part.Length);
+        return Place(piece) + ">" + WholeFrames(part.Start - piece.Start, movie) + "+" + WholeFrames(part.Length, movie);
     }
 
     /// The nameplates of other players over more than `room` of the parts
@@ -537,19 +543,20 @@ public class EntryPoint
         {
             EventInfo plate = each;
             // Two crossfaded clips have both nameplates over the crossfade, or
-            // one after the other.
+            // one after the other. A clip of nobody known may be that player's.
             List<EventInfo> fine = new List<EventInfo>(own);
             fine.AddRange(pieces[0].Track.Events.FindAll(delegate(EventInfo ev)
             {
-                ListedClip clip = ev.Shows && Overlap(ev, plate) > 0 ? movie.Lists.Find(ev.File) : null;
-                return clip != null && !movie.Lists.IsAnothers(plate.File, clip);
+                if (!ev.Shows || ev.Kind != Kind.Clip || Overlap(ev, plate) <= 0) return false;
+                ListedClip clip = movie.Lists.Find(ev.File);
+                return clip == null || string.IsNullOrEmpty(clip.Player) || !movie.Lists.IsAnothers(plate.File, clip);
             }));
             List<Span> under = new List<Span>();
             foreach (Span part in seen) if (Overlap(part, plate) > ROUNDING) under.Add(new Span(Math.Max(part.Start, plate.Start), Math.Min(part.End, plate.End)));
             Span wrong = BareParts(under, fine).Find(delegate(Span part) { return part.Length > room; });
             if (wrong == null) continue;
             EventInfo piece = PieceAt(pieces, wrong);
-            found.Add(Found(wrong.Start, "This clip is " + listed.Player + "'s, but the nameplate over it is " + movie.Lists.OwnerOf(plate.File) + "'s.", "wrong|" + PlaceIn(piece, wrong) + "|" + NameOf(plate.File), piece, plate));
+            found.Add(Found(wrong.Start, "This clip is " + listed.Player + "'s, but the nameplate over it is " + movie.Lists.OwnerOf(plate.File) + "'s.", "wrong|" + PlaceIn(piece, wrong, movie) + "|" + NameOf(plate.File), piece, plate));
         }
         return found;
     }
@@ -566,7 +573,7 @@ public class EntryPoint
         foreach (EventInfo plate in plates)
         {
             double without = Uncovered(plate, pictures);
-            if (without <= Math.Min(slack, plate.Length / 2)) continue;
+            if (without <= Math.Min(slack, plate.Length / 2) + ROUNDING) continue;
             bool all = without >= plate.Length - ROUNDING;
             found.Add(Found(plate.Start, all ? "This nameplate has no clip under it." : "No clip under " + LengthText(without, movie) + " of this nameplate.", "bare|" + Place(plate), plate));
         }
@@ -693,7 +700,7 @@ public class EntryPoint
             bool drifts = partly || Frames(most - least, movie) > SYNC_FRAMES;
             string text = drifts ? "The sound drifts from the picture here, up to " + length + " out." : "The sound is " + length + (worst > 0 ? " early." : " late.");
             // By how far off it is too, so sound that slips again is listed again.
-            string key = Place(clip) + "|" + Math.Round(Frames(worst, movie)).ToString("0", CultureInfo.InvariantCulture) + (drifts ? " drift" : "");
+            string key = Place(clip) + "|" + WholeFrames(worst, movie) + (drifts ? " drift" : "");
             found.Add(Found(first, text, key, events.ToArray()));
         }
         return found;
@@ -718,6 +725,7 @@ public class EntryPoint
     {
         List<EventInfo> alone = own.FindAll(delegate(EventInfo sound)
         {
+            if (IsInSync(clip, sound, frame)) return true;
             return !clips.Exists(delegate(EventInfo other) { return other != clip && SameFile(other, sound) && Overlap(other, sound) > frame && IsInSync(other, sound, frame); });
         });
         // With none left, they lie over a clip cut in pieces and are all of theirs.
@@ -884,6 +892,13 @@ public class EntryPoint
     static double Frames(double seconds, Movie movie)
     {
         return seconds / movie.Frame;
+    }
+
+    /// In an ignored result. A little up, so that half a frame goes one way
+    /// wherever on the timeline it was worked out.
+    static string WholeFrames(double seconds, Movie movie)
+    {
+        return Math.Round(Frames(seconds, movie) + 0.01).ToString("0", CultureInfo.InvariantCulture);
     }
 
     /// "less than a frame", "3 frames", "1 second", "1.5 seconds".
@@ -1182,6 +1197,13 @@ public class EntryPoint
             if (Project.IsUnreadable) NoteLines.Add("This project's remembered results couldn't be read just now, so nothing is saved this time.");
         }
 
+        public void Tick(TrackInfo track, bool footage)
+        {
+            track.Footage = footage;
+            // The user has seen to the ticks.
+            Project.GuessedAgain = false;
+        }
+
         public void Ignore(Finding finding)
         {
             Project.Ignore(finding.Key);
@@ -1230,7 +1252,7 @@ public class EntryPoint
             {
                 if (finding.OnPurpose != Settings.WentToOnPurpose) return finding.OnPurpose;
                 // In the order of the list, which goes by key at one time.
-                if (Math.Abs(finding.At - Settings.WentToTime) <= ROUNDING) return string.CompareOrdinal(OneLine(finding.Key), Settings.WentToKey) > 0;
+                if (Math.Abs(finding.At - Settings.WentToTime) <= ROUNDING) return string.CompareOrdinal(Unnumbered(OneLine(finding.Key)), Unnumbered(Settings.WentToKey)) >= 0;
                 return finding.At > Settings.WentToTime;
             }) ?? Results[0];
         }
@@ -1862,7 +1884,7 @@ public class EntryPoint
                 listed.Add(track);
                 tracks.Items.Add(track.Label + " (" + Count(track.Events.Count, "event") + ")", track.Footage);
             }
-            tracks.ItemCheck += delegate(object sender, ItemCheckEventArgs e) { listed[e.Index].Footage = e.NewValue == CheckState.Checked; Changed(); };
+            tracks.ItemCheck += delegate(object sender, ItemCheckEventArgs e) { session.Tick(listed[e.Index], e.NewValue == CheckState.Checked); Changed(); };
             columns.Controls.Add(Boxed("Tracks with footage", tracks), 1, 0);
             return columns;
         }
