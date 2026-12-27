@@ -215,11 +215,14 @@ describe('splitting a queued demo', () => {
     const kills = [[9000, 90, 'K98'], [9300, 93, 'BAR']];
     const two = { ...demo('two.dem', ['dod_armory', 'dod_anzio'], false), streaks: [{ ...player, kills, curation: 'Skip' }] };
     const own = { ...player, kills, curation: 'Keep' };
-    const { splitQueuedDemo } = queueSplit([two, { path: first.path, map_name: 'dod_armory', streaks: [own] }]);
+    const aside = { ...player, kills: [[500, 5, 'BAR']], notes: 'set aside by a rescan' };
+    const piece = { path: first.path, map_name: 'dod_armory', streaks: [own], setAside: [aside] };
+    const { splitQueuedDemo } = queueSplit([two, piece]);
     expect(await splitQueuedDemo(two)).toBe(true);
     expect(own.curation).toBe('Keep');
+    expect(piece.setAside).toEqual([aside]);
     expect(showToast).toHaveBeenCalledWith('Split two.dem into 1 demo: two_split1_armory.dem'
-      + '; a cut-short two_split1_armory.dem from an earlier split went to the Recycle Bin', 'success', 6000);
+      + '; the cut-short two_split1_armory.dem from an earlier split went to the Recycle Bin', 'success', 6000);
   });
 
   // A piece already there but not in the queue is scanned in fresh, and

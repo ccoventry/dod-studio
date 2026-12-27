@@ -77,7 +77,7 @@ describe('what a Repair & Split came to', () => {
     expect(done.cutShort).toEqual(cutShort);
     expect(repairSplitDoneText(result, done.written, done.leftOut, done.already, done.cutShort))
       .toBe('Repaired (0 gaps cut out) and split into 1 demo: c_repaired_split1_saints2_b2.dem'
-        + '; a cut-short c_repaired_split1_saints2_b2.dem from an earlier split went to the Recycle Bin');
+        + '; the cut-short c_repaired_split1_saints2_b2.dem from an earlier split went to the Recycle Bin');
   });
 
   it('names each map left out and where it still is', () => {

@@ -56,8 +56,9 @@ async function withProgress(event, path, on, job) {
  * repair saved nothing (then nothing was split); the pieces already there;
  * the cut-short files it wrote again; and the maps the split left out as
  * under a minute (#2368). A "not damaged" verdict is remembered
- * (repair_status.js), so the demo is no longer offered Repair. Throws when either step fails
- * outright; a repair that throws is remembered as failed (#1974).
+ * (repair_status.js), so the demo is no longer offered Repair. Throws when
+ * either step fails outright; a repair that throws is remembered as failed
+ * (#1974).
  */
 export async function repairThenSplit(path, update = () => {}) {
   update(repairStepView(null));

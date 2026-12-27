@@ -676,7 +676,6 @@ fn a_piece_that_does_not_read_as_its_map_is_written_again() {
     // It took the cut-short file's name, so the next split finds it whole
     // rather than writing a `(2)`, then a `(3)`.
     let broken = CutShort {
-        index: 0,
         path: piece.to_string_lossy().to_string(),
         kept: None,
     };
@@ -771,20 +770,59 @@ fn another_whole_demo_under_a_pieces_name_is_left_alone() {
 }
 
 /// A `.part` file is what a split left when Studio ended while it wrote the
-/// piece. The next split of that map removes it, also when the piece itself
-/// takes another name (#2368).
+/// piece. The next split of that map writes over it, also when the piece
+/// itself takes another name (#2368).
 #[test]
 fn a_part_file_an_unfinished_split_left_is_removed() {
-    let (_dir, demo) =
-        demo_in_own_folder("split_two_maps_old_part", &two_map_demo(f32::MAX, false));
+    let (dir, demo) = demo_in_own_folder("split_two_maps_old_part", &two_map_demo(f32::MAX, false));
     let (piece, bytes) = first_map_piece(&demo);
-    let part = part_path(&piece);
+    let name = piece.file_stem().unwrap().to_string_lossy();
+    let part = crate::demo_split_pieces::part_path(dir.path(), &name);
     std::fs::write(&part, &bytes[..100]).unwrap();
     let done =
         split_file_cancellable(&demo, Keep::These(&[0]), &[], &mut |_| {}, &|| false).unwrap();
     assert!(done.written[0].path.ends_with(" (2).dem"), "{done:?}");
-    assert_eq!(done.parts_removed, [part.to_string_lossy().to_string()]);
     assert!(!part.exists());
+}
+
+/// Splits once named a piece `<demo>_<map>.dem`, a name a player's own
+/// recording can have. One that is damaged is theirs to repair, not a piece
+/// an old split left: it stays, and the piece takes today's name (#2368).
+#[test]
+fn a_damaged_demo_with_the_name_splits_used_before_is_left_alone() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_own", &two_map_demo(f32::MAX, false));
+    let maps: Vec<String> = demo_segments(&demo)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.map)
+        .collect();
+    let maps: Vec<&str> = maps.iter().map(String::as_str).collect();
+    let own = dir
+        .path()
+        .join(format!("{}.dem", old_split_name_at("two", &maps, 0)));
+    std::fs::write(&own, b"HLDEMO, then a crash").unwrap();
+    let done = split_recycling(&demo, &never);
+    assert!(done.cut_short.is_empty(), "{:?}", done.cut_short);
+    assert_eq!(done.written.len(), 2);
+    assert!(!done.written.iter().any(|w| w.path.contains(" (2)")));
+    assert_eq!(std::fs::read(&own).unwrap(), b"HLDEMO, then a crash");
+    let again = split_recycling(&demo, &never);
+    assert_eq!(again.already.len(), 2, "{again:?}");
+}
+
+/// The cut-short file goes only once the new piece is on the disk: a write
+/// that fails (a full disk) leaves it where it was (#2368).
+#[test]
+fn a_cut_short_piece_stays_when_the_new_one_cannot_be_written() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_full", &two_map_demo(f32::MAX, false));
+    let (piece, bytes) = first_map_piece(&demo);
+    std::fs::write(&piece, &bytes[..bytes.len() / 2]).unwrap();
+    // A folder where the temporary file would go, so writing it fails.
+    let name = piece.file_stem().unwrap().to_string_lossy();
+    std::fs::create_dir(crate::demo_split_pieces::part_path(dir.path(), &name)).unwrap();
+    let keep = Keep::AtLeast(60.0);
+    split_file_recycling(&demo, keep, &[], &mut |_| {}, &|| false, &never).unwrap_err();
+    assert!(piece.is_file());
 }
 
 /// Each piece is written under a temporary name and renamed into place, so

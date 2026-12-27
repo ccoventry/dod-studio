@@ -13,7 +13,7 @@ import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
 import { repairProgressView, repairResultText } from './repair_view.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
 import { carryReport, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
-import { keepSetAside } from './set_aside.js';
+import { highlightsSetAside, keepSetAside } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
 import { splitDoneToastType } from './split_left_out.js';
@@ -61,7 +61,8 @@ export function createQueueRepair({
     const renames = applyMatchedWork(original, result);
     [...result.carried, ...result.joined].forEach((c) => updateStreakVisuals(c.to));
     const holder = getDemos().find((d) => d.path === result.holder?.path);
-    if (holder) keepSetAside(holder, result.setAside);
+    // Beside what a rescan set aside with a piece that was queued (#2368).
+    if (holder) keepSetAside(holder, [...highlightsSetAside(holder), ...result.setAside]);
     renameUidsInTakeIndex(getTakeIndex(), renames);
     const report = describe(result);
     report.log.forEach((line) => logFrontendEvent(line));

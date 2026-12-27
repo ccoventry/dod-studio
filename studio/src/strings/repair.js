@@ -136,12 +136,10 @@ export const REPAIR_STRINGS = {
     leftOutMap: (map, length) => `${map} (${length})`,
     // The pieces a Split now found already there and didn't write again
     // (split_left_out.js, #2368): after its list of demos.
-    alreadySplit: (names) => `; ${names.join(', ')} ${names.length === 1 ? 'was' : 'were'} already there from an earlier split`,
+    alreadySplit: (names) => `; ${names.join(', ')} ${plural(names.length, 'was', 'were')} already there from an earlier split`,
     // The files a Split now found cut short under a piece's name and wrote
     // again (split_left_out.js, #2368).
-    cutShortReplaced: (names) => (names.length === 1
-      ? `; a cut-short ${names[0]} from an earlier split went to the Recycle Bin`
-      : `; cut-short files from an earlier split went to the Recycle Bin: ${names.join(', ')}`),
+    cutShortReplaced: (names) => `; the cut-short ${names.join(', ')} from an earlier split went to the Recycle Bin`,
     SOURCE_TITLE: { cache: 'Remembered from an earlier check', analyzer: 'From the analyzer cache', scan: 'Read from the demo' },
   },
   // #15: repairing a demo damaged partway (repair_view.js, repair_pane.js,

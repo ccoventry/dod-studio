@@ -35,7 +35,7 @@ export function alreadySentence(already) {
   return STRINGS.SPLIT.alreadySplit(already.map((w) => fileNameOf(w.path)));
 }
 
-/** '; a cut-short a_split1_x.dem from an earlier split went to the Recycle
+/** '; the cut-short a_split1_x.dem from an earlier split went to the Recycle
  *  Bin' for a split's `cut_short` files (`[{ path, kept }]`) that did; ''
  *  when there were none. One it couldn't move (`kept` says why) is still
  *  there: the activity log names it. Pure. */

@@ -41,8 +41,8 @@ describe('the cut-short files a split wrote again', () => {
   const file = (name, kept = null) => ({ index: 0, path: `C:/demos/${name}`, kept });
 
   it('are named as in the Recycle Bin, but for one that could not go there', () => {
-    expect(cutShortSentence([file('a.dem')])).toBe('; a cut-short a.dem from an earlier split went to the Recycle Bin');
-    expect(cutShortSentence([file('a.dem'), file('b.dem')])).toBe('; cut-short files from an earlier split went to the Recycle Bin: a.dem, b.dem');
+    expect(cutShortSentence([file('a.dem')])).toBe('; the cut-short a.dem from an earlier split went to the Recycle Bin');
+    expect(cutShortSentence([file('a.dem'), file('b.dem')])).toBe('; the cut-short a.dem, b.dem from an earlier split went to the Recycle Bin');
     expect(cutShortSentence([file('a.dem', 'in use')])).toBe('');
     expect(cutShortSentence(undefined)).toBe('');
   });

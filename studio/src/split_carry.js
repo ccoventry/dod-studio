@@ -166,9 +166,10 @@ export function matchSplitHighlights(original, pieces) {
 /**
  * A piece of the split may have been in the queue before it, with the user's
  * own work on it since, newer than the original's: one that was there already
- * (SplitDone's `already`, #2368), or one written again over a cut-short file. Each carried entry onto a highlight
- * of such a piece (`queuedPaths`) that has work of its own becomes `joined`,
- * with `queued` set, so applyMatchedWork only fills in what it lacks
+ * (SplitDone's `already`, #2368), or one written again over a cut-short file.
+ * Each carried entry onto a highlight of such a piece (`queuedPaths`) that has
+ * work of its own becomes `joined`, with `queued` set, so applyMatchedWork
+ * only fills in what it lacks
  * (covered_demo_work.js's moveWork: its own mark, Kill Range, clip name and
  * status stay, the notes are joined) and the log names what was left behind.
  * They go ahead of the work set aside earlier that is `joined` already: the

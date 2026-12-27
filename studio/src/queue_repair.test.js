@@ -123,7 +123,8 @@ describe("Repair & Split onto a piece already in the queue", () => {
     const first = { index: 0, path: 'C:/demos/cut_repaired_split1_armory.dem', map: 'dod_armory', seconds: 900, size_bytes: 1 };
     const second = { index: 1, path: 'C:/demos/cut_repaired_split2_anzio.dem', map: 'dod_anzio', seconds: 600, size_bytes: 1 };
     const own = { ...player, kills, curation: 'Keep', notes: 'my own' };
-    const piece = { path: first.path, map_name: 'dod_armory', tickrate: 100, streaks: [own] };
+    const aside = { ...player, kills: [[500, 5, 'BAR']], notes: 'set aside by a rescan' };
+    const piece = { path: first.path, map_name: 'dod_armory', tickrate: 100, streaks: [own], setAside: [aside] };
     const result = { verdict: 'repaired', written: 'C:/demos/cut_repaired.dem', holes: [{}], percent_kept: 98, seconds_lost: 1 };
     repairThenSplit.mockResolvedValueOnce({ result, written: [first, second], already: there ? [first] : [], leftOut: [] });
     const end = vi.fn();
@@ -133,6 +134,7 @@ describe("Repair & Split onto a piece already in the queue", () => {
       refreshQueue: vi.fn(), renderQueue: vi.fn(),
     }).repairAndSplitQueuedDemo(original);
     expect(own.curation).toBe('Keep');
+    expect(piece.setAside).toEqual([aside]);
     expect(own.notes).toContain('my own');
     expect(own.notes).toContain('from the original');
     expect(logFrontendEvent.mock.calls.map((c) => c[0])).toContainEqual(expect.stringMatching(

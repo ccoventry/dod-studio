@@ -34,9 +34,7 @@ use dem::types::{
 };
 
 pub use crate::demo_split_pieces::CutShort;
-use crate::demo_split_pieces::{
-    Pieces, already_split, free_path, part_path, to_recycle_bin, write_piece,
-};
+use crate::demo_split_pieces::{Pieces, already_split, to_recycle_bin, write_piece};
 
 /// `svc_serverinfo`.
 const SVC_SERVERINFO: u8 = 11;
@@ -697,8 +695,8 @@ pub struct LeftOut {
 
 /// What [`split_file_cancellable`] did: the demos it wrote, the pieces
 /// already there, the cut-short ones it replaced, the maps it left out by
-/// choice, and whether Cancel stopped it first. Every map of the demo is in `left_out`, `written` or
-/// `already`, unless Cancel stopped the split.
+/// choice, and whether Cancel stopped it first. Every map of the demo is in
+/// `left_out`, `written` or `already`, unless Cancel stopped the split.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct SplitDone {
     pub written: Vec<Written>,
@@ -711,9 +709,6 @@ pub struct SplitDone {
     /// The files it found cut short under the name of a piece it wrote.
     /// Empty for [`Keep::These`].
     pub cut_short: Vec<CutShort>,
-    /// The unfinished `.part` files of an earlier split ([`write_piece`])
-    /// it removed, by path.
-    pub parts_removed: Vec<String>,
     pub left_out: Vec<LeftOut>,
     pub cancelled: bool,
 }
@@ -849,6 +844,10 @@ fn split_file_recycling(
     let dir = path
         .parent()
         .ok_or_else(crate::messages::demo_split::demo_has_no_folder)?;
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
     let pieces = if auto {
         let maps: Vec<String> = segs.iter().map(|s| s.map.clone()).collect();
         already_split(
@@ -856,12 +855,13 @@ fn split_file_recycling(
             keep,
             &crate::demo_maps_scan::split_files(path, &maps),
             dir,
+            &stem,
         )
     } else {
         Pieces {
             already: Vec::new(),
             missing: keep,
-            cut_short: Vec::new(),
+            in_the_way: Vec::new(),
         }
     };
     let keep = pieces.missing;
@@ -869,16 +869,11 @@ fn split_file_recycling(
         written: Vec::new(),
         already: pieces.already,
         cut_short: Vec::new(),
-        parts_removed: Vec::new(),
         left_out,
         cancelled: false,
     };
     let parts = keep.len().max(1);
     let share = (1.0 - READ_SHARE) / parts as f32;
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_default();
     let mut dirs = vec![dir.join("maps")];
     dirs.extend(map_dirs.iter().cloned());
     let find_bsp = |map: &str| {
@@ -936,20 +931,9 @@ fn split_file_recycling(
             return Ok(done);
         }
         let name = split_name(&stem, &segs, seg);
-        // An earlier split that Studio's end cut off left it.
-        let part = part_path(&dir.join(format!("{name}.dem")));
-        if part.is_file() && std::fs::remove_file(&part).is_ok() {
-            done.parts_removed.push(part.to_string_lossy().to_string());
-        }
-        if let Some((_, broken)) = pieces.cut_short.iter().find(|(at, _)| *at == i) {
-            done.cut_short.push(CutShort {
-                index: i,
-                path: broken.to_string_lossy().to_string(),
-                kept: recycle(broken).err(),
-            });
-        }
-        let target = free_path(dir, &name);
-        write_piece(&target, &out)?;
+        let there = pieces.in_the_way.iter().find(|f| f.index == i);
+        let (target, cut_short) = write_piece(dir, &name, &out, there, recycle)?;
+        done.cut_short.extend(cut_short);
         done.written.push(Written {
             index: i,
             path: target.to_string_lossy().to_string(),
