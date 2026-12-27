@@ -34,7 +34,7 @@ import { initOverviewsPane } from './overviews_pane.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { emptyProjectTeams } from './project_teams.js';
 import { initTeamsPane } from './teams_pane.js';
-import { getCheckedDemoPaths, setCheckedDemoPaths, clearCheckedPaths, renameDemoPath, listedStreaks, getVisibleDemos, getQueueRecorders, queueRecorderOf } from './master_pane.js';
+import { getCheckedDemoPaths, setCheckedDemoPaths, clearCheckedPaths, renameDemoPath, listedStreaks, getShownPaths, inQueueOrder, getQueueRecorders, queueRecorderOf } from './master_pane.js';
 import { initErrorReporter } from './error_reporter.js';
 import { applyStaticStrings } from './apply_strings.js';
 import { initInfoTooltips } from './info_tooltip.js';
@@ -432,7 +432,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   const reviewMode = initReviewMode({
     getDemos: queue.getDemos,
     getCheckedPaths: getCheckedDemoPaths,
-    getShownPaths: () => getVisibleDemos().map((d) => d.path),
+    getShownPaths, inQueueOrder,
     getRecorders: getQueueRecorders,
     recorderOf: queueRecorderOf,
     onChanged: onHighlightStatusChange,
