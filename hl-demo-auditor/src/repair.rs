@@ -53,22 +53,53 @@ pub fn repaired_path(original: &Path) -> Option<PathBuf> {
     let dir = original.parent().unwrap_or_else(|| Path::new(""));
     let stem = original.file_stem()?.to_string_lossy();
     (1..=MAX_NAME_TRIES)
-        .map(|n| {
-            let name = if n == 1 {
-                format!("{stem}{REPAIRED_SUFFIX}.dem")
-            } else {
-                format!("{stem}{REPAIRED_SUFFIX}-{n}.dem")
-            };
-            dir.join(name)
-        })
+        .map(|n| dir.join(repair_name(&stem, n)))
         .find(|p| !p.exists())
+}
+
+/// The `n`th name a repair of a demo named `stem` takes (counting from 1):
+/// `<stem>_repaired.dem`, then `<stem>_repaired-<n>.dem`.
+fn repair_name(stem: &str, n: usize) -> String {
+    if n == 1 {
+        format!("{stem}{REPAIRED_SUFFIX}.dem")
+    } else {
+        format!("{stem}{REPAIRED_SUFFIX}-{n}.dem")
+    }
+}
+
+/// Which of [`repaired_path`]'s names `file_name` is for a demo named
+/// `stem`: 1 for `<stem>_repaired.dem`, `n` for `<stem>_repaired-<n>.dem`
+/// (2 up to [`MAX_NAME_TRIES`]), compared without regard to case, as Windows
+/// names are. `None` for any other name.
+pub fn repair_number(stem: &str, file_name: &str) -> Option<usize> {
+    let rest = strip_prefix_any_case(file_name, stem)?;
+    let rest = strip_prefix_any_case(rest, REPAIRED_SUFFIX)?;
+    let at = rest.len().checked_sub(".dem".len())?;
+    let (number, ext) = (rest.get(..at)?, rest.get(at..)?);
+    if !ext.eq_ignore_ascii_case(".dem") {
+        return None;
+    }
+    if number.is_empty() {
+        return Some(1);
+    }
+    let digits = number.strip_prefix('-')?;
+    let n: usize = digits.parse().ok()?;
+    // Only the spelling `repair_name` writes: no sign, no leading zero.
+    (n.to_string() == digits && (2..=MAX_NAME_TRIES).contains(&n)).then_some(n)
+}
+
+/// `text` without `prefix` at its start, compared without regard to case.
+fn strip_prefix_any_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    text.get(..prefix.len())
+        .filter(|head| head.eq_ignore_ascii_case(prefix))
+        .and_then(|_| text.get(prefix.len()..))
 }
 
 /// A repair already written next to `original`, by the first name
 /// [`repaired_path`] gives.
 fn existing_repair(original: &Path) -> Option<PathBuf> {
     let stem = original.file_stem()?.to_string_lossy();
-    let path = original.with_file_name(format!("{stem}{REPAIRED_SUFFIX}.dem"));
+    let path = original.with_file_name(repair_name(&stem, 1));
     path.is_file().then_some(path)
 }
 
@@ -291,6 +322,29 @@ mod tests {
         fs::write(dir.join("match_repaired-2.dem"), b"x").unwrap();
         assert_eq!(repaired_path(&demo), Some(dir.join("match_repaired-3.dem")));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn repair_number_reads_back_every_name_a_repair_takes() {
+        for n in [1, 2, 3, 10, MAX_NAME_TRIES] {
+            assert_eq!(repair_number("match", &repair_name("match", n)), Some(n));
+        }
+        assert_eq!(repair_number("match", "MATCH_Repaired-3.DEM"), Some(3));
+        for name in [
+            "match.dem",
+            "match_repaired",
+            "match_repaired-1.dem",
+            "match_repaired-02.dem",
+            "match_repaired-+2.dem",
+            "match_repaired-x.dem",
+            "match_repaired-1001.dem",
+            "match_repaired.dem.bak",
+            "match_repaired-2_split1_armory.dem",
+            "other_repaired.dem",
+            "matchx_repaired.dem",
+        ] {
+            assert_eq!(repair_number("match", name), None, "{name}");
+        }
     }
 
     #[test]
