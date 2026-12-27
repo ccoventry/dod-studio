@@ -38,6 +38,9 @@ export function everyMapSplit(splitFiles, lengths) {
   return lengths.length > 0 && lengths.every((len, k) => Boolean(splitFiles?.[k]) || (short(len) && !allShort));
 }
 
+/** The "Already split" chip of a demo's heading. */
+const splitChip = () => `<span class="split-done-chip" title="${escapeHtml(STRINGS.SPLIT.ALREADY_SPLIT_DEMO_TITLE)}">${escapeHtml(STRINGS.SPLIT.ALREADY_SPLIT_CHIP)}</span>`;
+
 const folderOf = (path) => path.slice(0, path.length - fileNameOf(path).length).replace(/[\\/]$/, '');
 const mb = (bytes) => (bytes / 1e6).toFixed(1);
 
@@ -157,7 +160,7 @@ export function initSplitPane() {
         <div class="split-demo-head">
           <strong class="split-demo-name" title="${escapeHtml(d.path)}">${escapeHtml(fileNameOf(d.path))}</strong>
           <span class="split-demo-meta" title="${escapeHtml(STRINGS.SPLIT.SOURCE_TITLE[d.source] || '')}">${mb(d.size_bytes)} MB · ${escapeHtml(STRINGS.SPLIT.mapsCount(d.maps.length))} · ${escapeHtml(folderOf(d.path))}</span>
-          ${everyMapSplit(d.split_files, lengths) ? `<span class="split-done-chip" title="${escapeHtml(STRINGS.SPLIT.ALREADY_SPLIT_DEMO_TITLE)}">${escapeHtml(STRINGS.SPLIT.ALREADY_SPLIT_CHIP)}</span>` : ''}
+          ${everyMapSplit(d.split_files, lengths) ? splitChip() : ''}
         </div>
         <table class="split-maps analyzer-table">
           <thead>
@@ -194,7 +197,7 @@ export function initSplitPane() {
           </div>
           <span class="split-result">${failed ? escapeHtml(STRINGS.SPLIT.detailsFailed(failed)) : ''}</span>
         </div>`;
-    box.querySelector('.split-go').addEventListener('click', () => split(d, box));
+    box.querySelector('.split-go').addEventListener('click', () => split(d, box, lengths));
     box.querySelector('.split-cancel').addEventListener('click', (e) => {
       e.currentTarget.disabled = true;
       const note = box.querySelector('.split-cancel-note');
@@ -217,7 +220,7 @@ export function initSplitPane() {
     go.title = none ? STRINGS.SPLIT.NOTHING_TICKED : '';
   }
 
-  async function split(demo, box) {
+  async function split(demo, box, lengths) {
     const keep = [...box.querySelectorAll('.split-keep:checked')].map((c) => Number(c.dataset.map));
     const result = box.querySelector('.split-result');
     const go = box.querySelector('.split-go');
@@ -254,6 +257,9 @@ export function initSplitPane() {
         demo.split_files[w.index] = fileNameOf(w.path);
         const cell = box.querySelector(`tr[data-map="${w.index}"] .split-map-done`);
         if (cell) cell.textContent = fileNameOf(w.path);
+      }
+      if (everyMapSplit(demo.split_files, lengths) && !box.querySelector('.split-done-chip')) {
+        box.querySelector('.split-demo-head').insertAdjacentHTML('beforeend', splitChip());
       }
       updateFooter();
     } catch (err) {

@@ -74,6 +74,7 @@ test.describe('Split Maps', () => {
     await expect(three.locator('.split-result')).toContainText('Wrote 2 demos');
     await expect(three.locator('tbody tr').nth(0).locator('.split-map-done')).toHaveText('three_part1.dem');
     await expect(page.locator('#footer-audit-summary')).toHaveText('Multi-map demos: 2 | Already split: 2');
+    await expect(three.locator('.split-done-chip')).toHaveText('Already split');
   });
 
   test('a demo with a long map still to split is not marked split, and that map starts ticked', async ({ page }) => {

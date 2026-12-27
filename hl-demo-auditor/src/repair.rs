@@ -20,6 +20,8 @@ use crate::walk::scan_dir;
 
 /// What a repair adds to the original's name.
 const REPAIRED_SUFFIX: &str = "_repaired";
+/// A demo's header, which its frames follow.
+const DEMO_HEADER_BYTES: usize = 544;
 /// Names tried before giving up on finding a free one.
 const MAX_NAME_TRIES: usize = 1000;
 
@@ -168,7 +170,8 @@ fn write_new(original: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     written
 }
 
-/// The temporary file a repair to be named `out` is written to.
+/// The temporary file a repair to be named `out` is written to. One left by a
+/// Studio that ended while it wrote is written over.
 fn part_path(out: &Path) -> PathBuf {
     let mut name = out.as_os_str().to_owned();
     name.push(".part");
@@ -224,6 +227,21 @@ pub fn first_hole_in(path: &Path) -> Option<FirstHole> {
 /// damaged demo once for this and for its maps.
 pub fn is_repairable(bytes: &[u8]) -> bool {
     find_first_hole(bytes).is_some()
+}
+
+/// Whether the file at `path` starts with a demo's whole header. One cut off
+/// inside it, or left empty or as zeros, holds no recording: it has no hole
+/// to find and no directory to have lost.
+///
+/// # Errors
+/// When the file can't be opened or a read of it fails: no answer either way.
+pub fn holds_demo_header(path: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    let mut header = Vec::with_capacity(DEMO_HEADER_BYTES);
+    fs::File::open(path)?
+        .take(DEMO_HEADER_BYTES as u64)
+        .read_to_end(&mut header)?;
+    Ok(header.len() == DEMO_HEADER_BYTES && header.starts_with(b"HLDEMO"))
 }
 
 /// Whether the demo at `path` has lost its directory
@@ -312,7 +330,7 @@ pub fn find_damaged_demos(
         demo.repaired = repairs_beside(&demo.path)
             .into_iter()
             .rev()
-            .find(|repair| !damaged.contains(repair));
+            .find(|repair| !damaged.contains(repair) && holds_demo_header(repair).unwrap_or(true));
     }
     progress(total, total, folder);
     found
@@ -562,7 +580,9 @@ mod tests {
             found[0].repaired.clone()
         };
         assert_eq!(repaired(), None);
-        // The newest whole one is named, though a damaged one is newer.
+        // The newest whole one is named, though a damaged and an empty one
+        // are newer.
+        fs::write(dir.join("m_repaired-3.dem"), b"").unwrap();
         fs::write(dir.join("m_repaired.dem"), fixture()).unwrap();
         assert_eq!(repaired(), Some(dir.join("m_repaired.dem")));
         let _ = fs::remove_dir_all(&dir);

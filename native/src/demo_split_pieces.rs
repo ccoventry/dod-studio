@@ -2,8 +2,9 @@
 //! earlier split left there whole, which it left cut short, and how a piece is
 //! written so that a file under its name is always a whole one (#2368).
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
+
+use hl_demo_auditor::repair::{holds_demo_header, lost_directory_in};
 
 use crate::demo_split::{MapSegment, Written, segments_in, split_name};
 use crate::messages::demo_split as messages;
@@ -169,21 +170,12 @@ fn numbered_beside(dir: &Path, name: &str) -> impl Iterator<Item = String> {
 
 /// Whether the file at `path` is one a split didn't finish: it stops inside
 /// its header, has no demo's header (one a power cut left as zeros), or lacks
-/// its whole directory ([`hl_demo_auditor::repair::lost_directory_in`]).
+/// its whole directory ([`lost_directory_in`]).
 /// Reads a few hundred bytes, so it can be asked each time a demo is shown,
 /// where [`already_split`] reads the whole piece. A file that can't be read
 /// now is not called cut short, as there.
 fn is_cut_short(path: &Path) -> bool {
-    let mut header = Vec::new();
-    let read = std::fs::File::open(path).and_then(|file| {
-        file.take(crate::patch::DEMO_HEADER_SIZE as u64)
-            .read_to_end(&mut header)
-    });
-    read.is_ok_and(|len| {
-        len < crate::patch::DEMO_HEADER_SIZE
-            || !header.starts_with(b"HLDEMO")
-            || hl_demo_auditor::repair::lost_directory_in(path).unwrap_or(false)
-    })
+    holds_demo_header(path).is_ok_and(|whole| !whole || lost_directory_in(path).unwrap_or(false))
 }
 
 /// Sends the file at `path` to the Recycle Bin, or says why it can't.
