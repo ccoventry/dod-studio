@@ -11,7 +11,7 @@
  * a text file beside the project (<project>.audit.txt).
  *
  * It never saves the project and changes nothing in it, except when you ask
- * for markers: those are one undo step (Edit > Undo "DoD Studio check
+ * for markers: those are one undo step (Edit > Undo "DoD Studio audit
  * markers", or Ctrl+Z), and running it again replaces them.
  */
 
