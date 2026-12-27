@@ -86,9 +86,10 @@ export const COMMAND_GROUPS = [
           dial('SCALE', { min: 1, max: 8, step: 0.5, stock: 1, start: 2 }, deathmsg('scale')),
           dial('GAP', { min: 0, max: 64, step: 2, stock: null, start: 16 }, (v) => `ds_hud_deathmsg layout even; ds_hud_deathmsg gap ${v}`),
           dial('OUTLINE', { min: 0, max: 4, step: 1, stock: 0, start: 2 }, deathmsg('outline')),
-          dial('BACKGROUND', { min: 0, max: 255, step: 5, stock: 0, start: 150 }, deathmsg('background')),
+          dial('BACKGROUND', { min: 0, max: 255, step: 5, stock: 0, start: 150 }, // 0 draws no box but still keeps the feed off the edge; `default` is the game's own.
+            (v) => `ds_hud_deathmsg background ${v === 0 ? 'default' : v}`),
         ],
-        lines: ['ds_hud_deathmsg block !self', 'ds_hud_deathmsg clear', 'ds_hud_deathmsg'],
+        lines: ['ds_hud_deathmsg offset default', 'ds_hud_deathmsg block !self', 'ds_hud_deathmsg clear', 'ds_hud_deathmsg'],
       },
       {
         name: 'ds_hud_objectives', kind: 'dial', def: null,

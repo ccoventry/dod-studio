@@ -89,7 +89,7 @@ const HOOK_LIMITS = {
   ds_hud_crosshair_outline_size: { SIZE: ['crosshair_outline.rs', 0, 'MAX_SIZE'] },
   ds_hud_chat_move_up: { UP: ['chat_position.rs', '-MAX_PIXELS', 'MAX_PIXELS'] },
   ds_hud_deathmsg: {
-    MAX: ['deathmsg.rs', 4, 'MAX_LINES'],
+    MAX: ['deathmsg.rs', 'STOCK_MAX', 'MAX_LINES'],
     OFFSET: ['deathmsg.rs', 'MIN_OFFSET', 'MAX_OFFSET'],
     SCALE: ['deathmsg/scale.rs', 'MIN_SCALE', 'MAX_SCALE'],
     GAP: ['deathmsg/even.rs', 0, 'MAX_GAP'],
@@ -270,13 +270,13 @@ describe('defaults as text', () => {
   it('follow the slider when the command has several', () => {
     const of = (name, dialKey) => defaultText(command(name), { ...startState(command(name)), dialKey });
     expect(of('ds_hud_deathmsg', 'MAX')).toBe('4 lines');
-    expect(of('ds_hud_deathmsg', 'OFFSET')).toBe('20 px from the top');
     expect(of('ds_hud_deathmsg', 'GAP')).toBe('5 px before the icon, none after it');
     expect(of('ds_hud_objectives', 'COUNT_SCALE')).toBe('The same as the icons');
     // The ones with words of their own still give the number the diagram marks.
-    ['OFFSET', 'XOFFSET', 'TIMER'].forEach((key) => {
-      const dial = command('ds_hud_objectives').dials.find((d) => d.key === key);
-      expect(of('ds_hud_objectives', key)).toMatch(new RegExp(`^${dial.stock} px `));
+    // Spectating has others, so they say it is a POV demo's.
+    [['ds_hud_deathmsg', 'OFFSET'], ...['OFFSET', 'XOFFSET', 'TIMER'].map((key) => ['ds_hud_objectives', key])].forEach(([name, key]) => {
+      const dial = command(name).dials.find((d) => d.key === key);
+      expect(of(name, key)).toMatch(new RegExp(`^${dial.stock} px .*in a POV demo`));
     });
   });
 });
@@ -296,7 +296,10 @@ describe('the search', () => {
   it('finds by a slider, a value, a note and an example line', () => {
     ['font', 'height', 'border'].forEach((word) => expect(names(word), word).toContain('ds_hud_deathmsg'));
     expect(names('cl_particlefx')).toEqual(['ds_map_weather']);
-    expect(names('loudest')).toEqual(['ds_sound_headshot_louder']);
+    expect(names('nobody')).toEqual(['ds_hud_overview_players']);
+    expect(names('ds_hud_deathmsg clear')).toEqual(['ds_hud_deathmsg']);
+    expect(names('kills even')).toEqual(['ds_hud_deathmsg']);
+    expect(names('HLTV demos')).toContain('ds_spec_lock');
   });
 });
 
@@ -335,6 +338,26 @@ describe('the diagrams', () => {
     expect(rightEnd(dialPicture('ds_hud_deathmsg', 'BACKGROUND', 150))).toBe(2540);
   });
 
+  it('lay a kill-feed line out as the hook does', () => {
+    const names = (key, v) => flat(dialPicture('ds_hud_deathmsg', key, v).shapes).filter((s) => s.tag === 'text' && s.content === 'Player 1').map((s) => s.attrs.y);
+    // The lines step by the icon: 34 px, twice that at 2x, 26 in the even layout.
+    const step = (key, v) => names(key, v)[1] - names(key, v)[0];
+    expect([step('MAX', 4), step('SCALE', 2), step('GAP', 16)]).toEqual([34, 68, 26]);
+    // At 2x the 28 px name sits in the middle of the 68 px line.
+    expect(names('SCALE', 2)[0] - names('MAX', 4)[0]).toBe(20);
+    // The box goes 4 px past the line on both sides.
+    const shapes = flat(dialPicture('ds_hud_deathmsg', 'BACKGROUND', 150).shapes);
+    const box = shapes.find((s) => 'fill-opacity' in s.attrs).attrs;
+    const killer = shapes.find((s) => s.content === 'Player 1').attrs;
+    const victim = shapes.find((s) => s.content === 'Player 2').attrs;
+    expect([killer.x - box.x, box.x + box.width - victim.x - victim.textLength]).toEqual([4, 4]);
+  });
+
+  it('turn the box off with default, which gives the edge back too', () => {
+    const line = command('ds_hud_deathmsg').dials.find((d) => d.key === 'BACKGROUND').line;
+    expect([line(0), line(5)]).toEqual(['ds_hud_deathmsg background default', 'ds_hud_deathmsg background 5']);
+  });
+
   it('put the space on both sides of the icon', () => {
     const [killer, victim] = flat(dialPicture('ds_hud_deathmsg', 'GAP', 16).shapes).filter((s) => s.tag === 'text');
     const [none, noneVictim] = flat(dialPicture('ds_hud_deathmsg', 'GAP', 0).shapes).filter((s) => s.tag === 'text');
@@ -365,6 +388,8 @@ describe('the diagrams', () => {
       const corner = /top right|top left|bottom left/.test(S.DIAGRAM[part]);
       expect(corner, `${c.name} ${d.key}`).toBe(view[2] < 2560);
       expect(S.DIAGRAM[part]).toContain('1440p');
+      const place = [view[1] === 0 ? 'top' : 'bottom', view[0] === 0 ? 'left' : 'right'].join(' ');
+      if (corner) expect(S.DIAGRAM[part], `${c.name} ${d.key}`).toContain(place);
     }));
   });
 

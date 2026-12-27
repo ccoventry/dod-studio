@@ -11,7 +11,7 @@
 const PX = (v) => `${v} px`;
 const TIMES = (v) => `${v}x`;
 const DOWN = (v) => `${v} px from the top`;
-const AT_1440P = 'on a 1440p screen';
+const POV_1440P = 'in a POV demo, on a 1440p screen';
 const PLACE_NOTE = 'The dashed box is where the game has it in a POV demo.';
 
 const POV_PLAYER = 'The POV player is the recorder, or the player an HLTV demo watches in first person.';
@@ -86,7 +86,7 @@ const COMMANDS = {
     title: 'Kill feed', what: 'Shows more kills, moves the feed, and changes how it looks.',
     dials: {
       MAX: { name: 'Lines', value: (v) => `${v} lines` },
-      OFFSET: { name: 'Height', value: DOWN },
+      OFFSET: { name: 'Height', value: DOWN, stock: '20 px from the top in a POV demo' },
       SCALE: { name: 'Icon size', value: TIMES },
       GAP: { name: 'Space', value: PX, stock: '5 px before the icon, none after it' },
       OUTLINE: { name: 'Border', value: PX },
@@ -101,16 +101,16 @@ const COMMANDS = {
       BACKGROUND: () => 'A dark box behind each line. 0 is no box and 255 is solid black.',
     },
     sample: 'The names are samples.',
-    lines: ["Show only the recorder's kills and deaths, in a POV demo", 'Empty the feed now', 'List everything it can do, like fonts and changing one kill, in the console'],
+    lines: ["Back to the game's own height, which is lower while spectating", "Show only the recorder's kills and deaths, in a POV demo", 'Empty the feed now', 'List everything it can do, like fonts and changing one kill, in the console'],
   },
   ds_hud_objectives: {
     title: 'Objective icons', what: 'Makes the flag icons and their timer bigger, or moves them.',
     dials: {
       SCALE: { name: 'Size', value: TIMES },
       COUNT_SCALE: { name: 'Player count', value: TIMES, stock: 'The same as the icons' },
-      OFFSET: { name: 'Icons down', value: DOWN, stock: `6 px from the top ${AT_1440P}` },
-      XOFFSET: { name: 'Icons across', value: (v) => `${v} px from the left`, stock: `82 px from the left ${AT_1440P}` },
-      TIMER: { name: 'Timer down', value: DOWN, stock: `2 px from the top ${AT_1440P}` },
+      OFFSET: { name: 'Icons down', value: DOWN, stock: `6 px from the top ${POV_1440P}` },
+      XOFFSET: { name: 'Icons across', value: (v) => `${v} px from the left`, stock: `82 px from the left beside the timer, ${POV_1440P}` },
+      TIMER: { name: 'Timer down', value: DOWN, stock: `2 px from the top ${POV_1440P}` },
     },
     caption: {
       SCALE: () => 'The icons, their player counts and the timer grow together.',

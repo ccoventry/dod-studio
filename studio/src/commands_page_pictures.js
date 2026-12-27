@@ -89,7 +89,8 @@ const STOCK_GAP = { before: 5, after: 0 };
 const EDGE_PX = SCREEN.w / 160;
 const FEED_Y = stockOf('ds_hud_deathmsg', 'OFFSET');
 const FEED_LINES = stockOf('ds_hud_deathmsg', 'MAX');
-/** The even layout's box (deathmsg/even.rs): the icon is drawn this tall. */
+/** The even layout's box (deathmsg/even.rs): a long gun is drawn as wide as the
+ *  game's own icon and this tall, and the lines step by it. */
 const EVEN_H = 26;
 /** The box's own padding either side of a line. */
 const BOX_PAD = 4;
@@ -100,14 +101,13 @@ function killLine(y, { scale = 1, even = null, outline = 0, background = 0 } = {
   // Any of these and the hook lays the line out itself (`layout_is_ours`).
   const ours = scale !== 1 || even !== null || outline > 0 || background > 0;
   const right = SCREEN.w - (ours ? EDGE_PX + Math.max(outline, background > 0 ? BOX_PAD : 0) : 0);
-  const iconScale = even === null ? scale : EVEN_H / ICON.h;
   const gap = even === null ? STOCK_GAP : { before: even, after: even };
-  const height = Math.max(ICON.h * iconScale, NAME.h);
+  const height = even === null ? ICON.h * scale : EVEN_H;
   const victimX = right - NAME.w;
-  const iconX = victimX - gap.after - ICON.w * iconScale;
+  const iconX = victimX - gap.after - ICON.w * scale;
   const killerX = iconX - gap.before - NAME.w;
   // The game puts the names at the top of the line; the hook centres them.
-  const baseline = y + 22 + (ours ? (height - NAME.h) / 2 : 0);
+  const baseline = y + 22 + (ours ? Math.max(height - NAME.h, 0) / 2 : 0);
   const border = outline > 0 ? { 'stroke-width': 2 * outline } : {};
   const nameClass = outline > 0 ? ' cp-outlined' : '';
   return {
@@ -115,7 +115,7 @@ function killLine(y, { scale = 1, even = null, outline = 0, background = 0 } = {
     shapes: [
       ...(background > 0 ? [rect([killerX - BOX_PAD, y, right - killerX + 2 * BOX_PAD, height - 2], 'cp-border', { 'fill-opacity': background / 255 })] : []),
       text('Player 1', [killerX, baseline, NAME.w], 26, `cp-allies${nameClass}`, border),
-      path(RIFLE, 'cp-mark', { transform: `translate(${iconX} ${y}) scale(${iconScale})` }),
+      path(RIFLE, 'cp-mark', { transform: `translate(${iconX} ${y}) scale(${scale} ${height / ICON.h})` }),
       text('Player 2', [victimX, baseline, NAME.w], 26, `cp-axis${nameClass}`, border),
     ],
   };

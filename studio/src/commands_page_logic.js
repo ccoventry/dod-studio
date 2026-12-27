@@ -17,11 +17,14 @@ export function textOf(command) {
   return S.COMMANDS[command.name];
 }
 
-/** Everything the page says about `command`, for the search. */
+/** Everything the page says about `command`, its console lines too, for the search. */
 function searchText(command, groupKey) {
-  const { title, what, note = '', values = [], lines = [], dials = {} } = textOf(command);
-  const dialNames = Object.values(dials).map((d) => d.name);
-  return [command.name, title, what, note, S.GROUPS[groupKey], ...values, ...lines, ...dialNames].join(' ').toLowerCase();
+  const { title, what, note = '', values = [], lines = [], dials = {}, caption = {} } = textOf(command);
+  const sliders = (command.dials ?? []).flatMap((d) => [dials[d.key].name, caption[d.key](d.start), d.line(d.start)]);
+  return [
+    command.name, title, what, note, S.GROUPS[groupKey], S.WORKS[command.works] ?? '',
+    ...values, ...lines, ...(command.lines ?? []), ...sliders,
+  ].join(' ').toLowerCase();
 }
 
 /** The groups holding a command whose page has every word of `query`; all of

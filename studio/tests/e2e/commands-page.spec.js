@@ -112,10 +112,23 @@ test('the list is one Tab stop, and the arrow keys move in it', async ({ page })
   await expect(row('Crosshair size')).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(row('Pixel-perfect crosshair')).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(row('Crosshair size')).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(row('HD style')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(row('HD style')).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(row("Match the player's own view")).toBeFocused();
+  await row('Pixel-perfect crosshair').focus();
   await page.keyboard.press('Enter');
   await expect(page$(page).locator('h2')).toHaveText('Pixel-perfect crosshair');
   await page.keyboard.press('Tab');
   expect(await page.evaluate(() => document.getElementById('commands-page').contains(document.activeElement))).toBe(true);
+
+  // A search that leaves out the command on show makes its first row the stop.
+  await page.locator('#commands-search').fill('weather');
+  await expect(page.locator('#commands-list .cp-row[tabindex="0"]')).toHaveCount(1);
 });
 
 test('another tab hides the page, and the smallest window has no sideways scroll', async ({ page }) => {
