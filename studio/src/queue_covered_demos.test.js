@@ -579,6 +579,20 @@ describe('a scan adding demos (settleAdded)', () => {
     expect(open.ask).not.toHaveBeenCalled();
   });
 
+  // A later map's piece shares no highlight with its original, so only
+  // piecesOf puts it into the look on disk: a later repair's pieces must be
+  // found there too, or m.dem stays (#2425, the PC's covered-demos check).
+  it("a multi-map original leaves beside its later repair's pieces of every map", async () => {
+    const maps = { signon_maps: ['dod_anzio', 'dod_flash'], playback_frames: 200000 };
+    const t = setup([
+      demoOf('m', [1, 2], maps),
+      demoOf('m_repaired-2_split2_flash', [7], { map_name: 'dod_flash', signon_maps: ['dod_flash'] }),
+      demoOf('m_repaired-2_split1_anzio', [1, 2]),
+    ]);
+    await t.copies.settleAdded([t.demos.at(-1)]);
+    expect(t.names()).toEqual(['m_repaired-2_split2_flash.dem', 'm_repaired-2_split1_anzio.dem']);
+  });
+
   it('a multi-map original stays, or is added, beside a later piece that is cut off or short: added, added to and on open', async () => {
     const cutEnd = { read_up_to_secs: 900, bytes_unread: 8, reason: 'x' };
     const make = (damage, piece2) => [
