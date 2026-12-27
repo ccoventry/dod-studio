@@ -25,6 +25,8 @@ mod watch;
 mod workspace;
 
 pub use game::batch_game_pid;
+/// For the open game's sort, which lets the freeze lines through (#2404).
+pub(crate) use markers::is_game_freeze;
 pub use markers::{BatchProblem, ClipSummary, GameFreeze};
 use std::path::PathBuf;
 use std::sync::{
@@ -475,9 +477,7 @@ fn stop_markers(
     feed: &MarkerFeed,
     drop_poller: Option<crate::obs::DropPoller>,
 ) {
-    let late = markers::late_markers(&feed.marker_rx, markers::LATE_MARKERS);
-    let mut session = watch.obs_session.take();
-    send_late_markers(tx, session.as_mut(), &late);
+    let session = send_this_batchs_late_markers(tx, watch, &feed.marker_rx);
     if watch.game_closed {
         let _ = tx.send(EngineEvent::GameClosed);
     }
@@ -485,6 +485,29 @@ fn stop_markers(
         obs_capture::finish(session, &feed.marker_rx, &feed.tail_cancel, drop_poller, tx);
     }
     feed.tail_cancel.store(true, Ordering::Relaxed);
+}
+
+/// Reads the late markers and sends this batch's ([`send_late_markers`]),
+/// leaving out what an open game's earlier batch left (#725). What a source
+/// still holds inside its grace is not sent, only counted in the activity
+/// log: the batch is over, and that soon after the first line the source
+/// brought once the start went it recorded no clip whose end could be in
+/// it. The freeze lines held among it are the game's word on this batch,
+/// no earlier batch's lines, so they go on last
+/// ([`crate::game_handoff::GameHandoff::take_held_freezes`]). Gives back
+/// the OBS session.
+fn send_this_batchs_late_markers(
+    tx: &Sender<EngineEvent>,
+    watch: &mut watch::BatchWatch,
+    marker_rx: &std::sync::mpsc::Receiver<crate::obs::Marker>,
+) -> Option<crate::obs::ObsSession> {
+    let late = markers::late_markers(marker_rx, markers::LATE_MARKERS);
+    let mut late = watch.leave_out_earlier(late);
+    late.extend(watch.take_held_freezes());
+    watch.log_held_lines_dropped();
+    let mut session = watch.obs_session.take();
+    send_late_markers(tx, session.as_mut(), &late);
+    session
 }
 
 /// Sends each late marker's event, in order. In OBS mode the session is fed

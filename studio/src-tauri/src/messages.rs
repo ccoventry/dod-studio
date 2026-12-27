@@ -364,7 +364,12 @@ pub fn dropped_when_patched(
     }
     let list = dropped
         .iter()
-        .map(|d| format!("`{}`", d.command))
+        .map(|d| {
+            format!(
+                "`{}`",
+                native::game_config::command_mask::masked(&d.command)
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ");
     Some(format!(

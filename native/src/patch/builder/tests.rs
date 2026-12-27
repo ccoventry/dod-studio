@@ -3330,6 +3330,48 @@ fn an_after_command_past_the_demo_end_is_left_out_and_explained() {
     };
     let t = schedule::custom_command_tick(&near, &window, &last.frame_times, last.demo_fps);
     assert!(schedule::past_demo_end_note(&near, t, &window, last).is_none());
+
+    // A password's value stays out of the note (#1955).
+    let secret = crate::patch::CustomCommand {
+        command: "rcon_password hunter2".to_string(),
+        ..config.custom_commands[0].clone()
+    };
+    let note = schedule::past_demo_end_note(&secret, tick, &window, last)
+        .expect("the same offset is past the end");
+    assert!(
+        note.contains("`rcon_password <hidden>`") && !note.contains("hunter2"),
+        "{note}"
+    );
+}
+
+/// A Scheduled Command that runs during the fast-forward is named in its note
+/// with a password's value hidden, and one inside the real-time window gets
+/// no note (#1955).
+#[test]
+fn the_fast_forward_note_hides_a_password_value() {
+    let path = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../test-fixtures/ci_fixture.dem"
+    ));
+    let ((_, streaks, ..), _) =
+        crate::patch::scanner::scan_demo_for_highlights_with_analysis(path).expect("fixture scans");
+    let config = mock_config();
+    let streak = &streaks[0];
+    let window = schedule::clip_window(streak, &streak.frame_times, &config, streak.demo_fps);
+    let secret = crate::patch::CustomCommand {
+        command: "rcon_password hunter2".to_string(),
+        offset: 1.0,
+        relation: CommandRelation::Before,
+    };
+    let note = schedule::fast_forward_note(&config, &secret, window.speed_drop_tick - 1, &window)
+        .expect("a tick before the speed drop runs during the fast-forward");
+    assert!(
+        note.contains("`rcon_password <hidden>`") && !note.contains("hunter2"),
+        "{note}"
+    );
+    assert!(
+        schedule::fast_forward_note(&config, &secret, window.speed_drop_tick, &window).is_none()
+    );
 }
 
 /// Picks and makes drive 0's capture link for `config`, as a batch that

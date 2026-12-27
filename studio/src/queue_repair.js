@@ -12,7 +12,9 @@ import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
 import { repairProgressView, repairResultText } from './repair_view.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
-import { applyCarriedWork, carryReport, matchSplitHighlights } from './split_carry.js';
+import { carryReport, matchSplitHighlights } from './split_carry.js';
+import { keepSetAside } from './set_aside.js';
+import { applyMatchedWork } from './set_aside_work.js';
 import { repairThenSplit } from './repair_split.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { repairCarryReport } from './repair_carry.js';
@@ -53,8 +55,10 @@ export function createQueueRepair({
       })
       .filter(Boolean);
     const result = matchSplitHighlights(original, pieces);
-    const renames = applyCarriedWork(original, result.carried);
-    result.carried.forEach((c) => updateStreakVisuals(c.to));
+    const renames = applyMatchedWork(original, result);
+    [...result.carried, ...result.joined].forEach((c) => updateStreakVisuals(c.to));
+    const holder = getDemos().find((d) => d.path === result.holder?.path);
+    if (holder) keepSetAside(holder, result.setAside);
     renameUidsInTakeIndex(getTakeIndex(), renames);
     const report = describe(result);
     report.log.forEach((line) => logFrontendEvent(line));

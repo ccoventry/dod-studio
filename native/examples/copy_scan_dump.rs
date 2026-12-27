@@ -44,7 +44,7 @@ fn scan(path: &Path, file_key: &str) -> Result<Value, String> {
         .iter()
         .map(|s| {
             let first_tick = s.kills.first().map_or(s.start_tick, |k| k.0);
-            let facts = native::clip_facts::streak_facts(&analysis, s.player_index, first_tick)
+            let facts = native::clip_facts::streak_facts(&analysis, None, s.player_index, first_tick)
                 .unwrap_or_default();
             json!({
                 "player_index": s.player_index, "steam_id": s.steam_id, "target_player": s.target_player,

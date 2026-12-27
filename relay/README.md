@@ -29,6 +29,8 @@ What the code that sends to it has to do:
 
 ## What it keeps
 
+Users read this in the root README's [Privacy](../README.md#privacy) and in the report dialog (`studio/src/strings/report.js`): change all three together.
+
 - **Sender's address:** counted in memory for 10 minutes at most. It is not stored or logged, and Sentry gets `0.0.0.0` in its place.
 - **Stored:** the day's number of reports and bytes, nothing else.
 - **Logs:** off (`observability` in `wrangler.toml`).
@@ -56,6 +58,7 @@ Everything runs on Cloudflare's free plan, and works in a phone's browser. Menu 
 From a PC instead of steps 2, 3 and 7, in this folder: `npx wrangler@4.177.0 deploy`, which opens a browser to sign in.
 
 - **To change the key:** edit `SENTRY_DSN` to the new DSN, then revoke the old key in Sentry.
+- **To delete a report someone asks about:** search the Sentry project for `report_id:<the ID Studio showed>` and delete the issue it is in. Sentry deletes whole issues, not one event of them (as of 2026-12), so other reports of the same crash go with it.
 - **To switch the relay off:** delete `SENTRY_DSN`. It answers 503 and Studio keeps its reports.
 
 ## Working on it

@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
+import { restSetAside } from './set_aside.js';
 
 // A demo cut off before its end (#1983), in the owner's words, the same
 // everywhere Studio says it. Why the console refuses one, and what else the
@@ -262,15 +263,16 @@ export const REPAIR_STRINGS = {
     queueDoneLine: (elapsed) => `Done in ${elapsed}: repaired 1 demo`,
     queueFailed: (name, err) => `Could not repair ${name}: ${err}`,
     queueNotSaved: (name, why) => `${name} was not repaired: ${why}`,
-    carryToast: (name, kept, total) => kept === total
+    carryToast: (name, kept, total, holder = null) => kept === total
       ? `${name}: kept the marks, notes, status and kill ranges of ${plural(total, 'the 1 highlight with work on it', `all ${total} highlights with work on them`)}.`
-      : `${name}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} couldn't be found in the repaired demo; ${plural(total - kept, 'its marks and notes are', 'their marks and notes are')} listed in the activity log (View Logs).`,
+      : `${name}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. ${restSetAside(total - kept, 'the repaired demo', holder)}`,
     carryLog: (name, kept, total, repaired) => `[repair] ${name} -> ${repaired}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}`,
     narrowedLog: (time, player, piece) => `[repair]   ${time} ${player}: its Kill Range spans two highlights in ${piece}; kept on the one holding most of its kills`,
-    uncarriedLog: (time, player, timeline, reason, work) => `[repair]   NOT KEPT ${time} ${player} (${timeline}): ${reason}. ${work}`,
+    uncarriedLog: (time, player, timeline, reason, work, aside) => `[repair]   ${aside ? 'SET ASIDE' : 'NOT KEPT'} ${time} ${player} (${timeline}): ${reason}. ${work}`,
     UNCARRIED_REASON: {
       'no-piece': 'the repaired demo did not scan',
       'not-found': 'no highlight in the repaired demo has the same player and kills',
+      'other-moment': 'the same player and kills are there only at another moment, or in another recording',
       ambiguous: 'the same player and kills fit more than one highlight',
       taken: "another highlight's work went to the same highlight",
     },

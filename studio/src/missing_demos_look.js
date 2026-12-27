@@ -162,6 +162,8 @@ export function createMissingDemosLook({
     if (stopped > 0) notes.push(S.searchStoppedNote(stopped));
     const online = missing.filter((d) => d.onlineOnly).length;
     if (online > 0) notes.push(S.onlineOnlyNote(online));
+    const damaged = missing.filter((d) => d.damagedFound).length;
+    if (damaged > 0) notes.push(S.damagedFoundNote(damaged));
     toastToRead(notes.join(' '), missing.length > 0 ? 'warning' : 'success');
   }
 
@@ -279,6 +281,8 @@ export function createMissingDemosLook({
       }));
       if (used.length > 0) showToast(STRINGS.MAIN.relocatedDemosToast(used.length), 'success');
       sayInCloud(unfound.filter((m) => m.online_only).map((m) => m.demo));
+      const damaged = unfound.filter((m) => m.ends_differ).length;
+      if (damaged > 0) toastToRead(S.damagedFoundNote(damaged), 'warning');
       if (unfound.some((m) => m.search_stopped_early)) toastToRead(S.OTHERS_STOPPED, 'warning');
     });
   }

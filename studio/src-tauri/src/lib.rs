@@ -85,7 +85,9 @@ mod review_library;
 mod review_manager;
 mod salvaged_obs_takes;
 mod scan_cmd;
+mod scan_copies;
 mod scan_events;
+mod scan_known;
 mod scan_manager;
 mod setting_values_cmd;
 mod settings_backup;
@@ -243,6 +245,9 @@ pub fn run() {
             // for the game's own memory (#565).
             #[cfg(windows)]
             native::sys::analysis_server::start();
+            // A game started before Studio closed and opened again: a report's
+            // console log ends where that game does (#2147).
+            std::thread::spawn(native::problem_report::console_log::resume_watch);
             // Hook DLL copies an earlier run left, which nothing else would
             // remove until the next game launch (#1146).
             #[cfg(windows)]

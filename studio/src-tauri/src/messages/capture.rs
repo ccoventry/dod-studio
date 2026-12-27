@@ -124,6 +124,17 @@ pub fn take_verify_clip_short(
     )
 }
 
+/// An OBS clip the game froze in and came back while it recorded (#2388):
+/// the take holds a still picture for about `secs` (the hook's watchdog
+/// measures a freeze up to about a second over, more while it writes a
+/// hang's dump).
+pub fn take_verify_recorded_across_freeze(take_key: &str, secs: f64) -> String {
+    format!(
+        "⚠️ [take-verify] {take_key} was recorded across a freeze of about {:.0} s: OBS went on recording, so the video holds a still picture for that time. Counted as captured; cut the still out before using it.",
+        secs.round()
+    )
+}
+
 /// What a short take's video length was measured against, for the lines
 /// below: its audio, or the plan for a take with no sound (#2300).
 fn short_take_lengths(short: &ShortTake) -> String {
@@ -618,6 +629,16 @@ pub fn room_stopping_batch(clip: usize, why: impl Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2406's review, findings 2 and 4: the length is "about" and comes
+    /// after the word, so 80 s doesn't read "a 80 s freeze".
+    #[test]
+    fn a_take_recorded_across_a_freeze_says_about_how_long() {
+        assert_eq!(
+            take_verify_recorded_across_freeze("k", 80.2),
+            "⚠️ [take-verify] k was recorded across a freeze of about 80 s: OBS went on recording, so the video holds a still picture for that time. Counted as captured; cut the still out before using it."
+        );
+    }
 
     #[test]
     fn take_lines_keep_their_wording() {

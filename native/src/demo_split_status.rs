@@ -10,7 +10,7 @@
 //! and not others is read, for its maps' lengths, since an auto split leaves
 //! out a map under `min_seconds` ([`keep_at_least`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::demo_maps_scan::split_files;
 use crate::demo_split::{keep_at_least, quick_demo_segments};
@@ -29,7 +29,8 @@ pub struct SplitStatus {
 /// shortest map an auto split keeps (Studio's `SHORT_MAP_SECONDS`).
 ///
 /// A damaged demo is repaired first and its repair split (#15), so the pieces
-/// of its repair (`<name>_repaired.dem`, named after that) count too: once
+/// of any of its repairs (`<name>_repaired.dem`, or `<name>_repaired-2.dem`
+/// and on when an older repair was there, named after that) count too: once
 /// they are all there, the original needs neither.
 ///
 /// Reads only the folder, unless some maps have a piece and others don't:
@@ -40,21 +41,43 @@ pub fn split_status(demo: &Path, maps: &[String], min_seconds: f32) -> Result<Sp
     if own.split {
         return Ok(own);
     }
-    match repaired_copy(demo) {
-        Some(repaired) => {
-            let via_repair = pieces_status(&repaired, maps, min_seconds)?;
-            Ok(if via_repair.split { via_repair } else { own })
+    // The newest repair first: it is the one a Repair & Split just split.
+    for repaired in repaired_copies(demo).iter().rev() {
+        let via_repair = pieces_status(repaired, maps, min_seconds)?;
+        if via_repair.split {
+            return Ok(via_repair);
         }
-        None => Ok(own),
     }
+    Ok(own)
 }
 
-/// The repair written next to `demo` under the first name a repair takes
-/// (`hl_demo_auditor::repair::repaired_path`), when it is there.
-fn repaired_copy(demo: &Path) -> Option<std::path::PathBuf> {
-    let stem = demo.file_stem()?.to_string_lossy();
-    let path = demo.with_file_name(format!("{stem}_repaired.dem"));
-    path.is_file().then_some(path)
+/// The repairs written next to `demo`, oldest first: every file named as a
+/// repair names it (`hl_demo_auditor::repair::repair_number`:
+/// `<stem>_repaired.dem`, `<stem>_repaired-2.dem` and on), whichever older
+/// ones were deleted since. A folder that can't be read lists none, as it
+/// has no piece either ([`split_files`] reads it the same way).
+fn repaired_copies(demo: &Path) -> Vec<PathBuf> {
+    let Some(stem) = demo.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+        return Vec::new();
+    };
+    let dir = demo
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut repairs: Vec<(usize, PathBuf)> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let n = hl_demo_auditor::repair::repair_number(&stem, name.to_str()?)?;
+            Some((n, demo.with_file_name(name)))
+        })
+        .collect();
+    repairs.sort_by_key(|(n, _)| *n);
+    repairs.into_iter().map(|(_, path)| path).collect()
 }
 
 /// [`split_status`] for the pieces named after `demo` alone.
@@ -141,6 +164,86 @@ mod tests {
             [
                 "m_repaired_split1_armory.dem",
                 "m_repaired_split2_anzio.dem"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Part of #2273: a Repair & Split beside an older repair writes
+    // `m_repaired-2.dem` and names its pieces after that.
+    #[test]
+    fn a_damaged_demo_whose_second_repair_was_split_is_split() {
+        let dir = folder_with(
+            "repaired2",
+            &[
+                "m_repaired.dem",
+                "m_repaired-2.dem",
+                "m_repaired-2_split1_armory.dem",
+                "m_repaired-2_split2_anzio.dem",
+            ],
+        );
+        let status = split_status(&dir.join("m.dem"), &maps(), 60.0).unwrap();
+        assert!(status.split);
+        assert_eq!(
+            status.files,
+            [
+                "m_repaired-2_split1_armory.dem",
+                "m_repaired-2_split2_anzio.dem"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Part of #2273: deleting the older, unsplit repair after a Repair &
+    // Split read the demo as not split again.
+    #[test]
+    fn a_second_repair_split_after_the_first_was_deleted_is_split() {
+        let dir = folder_with(
+            "repaired2_alone",
+            &[
+                "m_repaired-2.dem",
+                "m_repaired-2_split1_armory.dem",
+                "m_repaired-2_split2_anzio.dem",
+            ],
+        );
+        let status = split_status(&dir.join("m.dem"), &maps(), 60.0).unwrap();
+        assert!(status.split);
+        assert_eq!(
+            status.files,
+            [
+                "m_repaired-2_split1_armory.dem",
+                "m_repaired-2_split2_anzio.dem"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_repairs_are_listed_oldest_first_gaps_and_case_included() {
+        let dir = folder_with(
+            "repairs",
+            &[
+                "m_repaired.dem",
+                "m_repaired-2.dem",
+                "m_repaired-4.dem",
+                "M_Repaired-3.DEM",
+                "m_repaired-x.dem",
+                "m_repaired-02.dem",
+                "m_repaired-1.dem",
+                "other_repaired.dem",
+            ],
+        );
+        let names: Vec<String> = repaired_copies(&dir.join("m.dem"))
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "m_repaired.dem",
+                "m_repaired-2.dem",
+                "M_Repaired-3.DEM",
+                "m_repaired-4.dem"
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

@@ -799,6 +799,66 @@ pub fn open_game_ran_early_lines(millis: u128) -> String {
     format!("[HLAE] The open game ran the batch's early lines in {millis} ms")
 }
 
+/// #725: lines the open game sent before it ran this batch's early lines,
+/// which an earlier batch left (a clip a frozen game summed up after a
+/// Cancel), so this batch did not take them for its own.
+pub fn earlier_batch_lines_left_out(count: usize) -> String {
+    let lines = if count == 1 { "line" } else { "lines" };
+    format!(
+        "[HLAE] Left out {count} {lines} the open game sent before it ran this batch's early lines: they are an earlier batch's"
+    )
+}
+
+/// #725: marker sources of the open game, each with how many lines it held,
+/// never brought this batch's early-lines echo within `grace` of the first
+/// line each brought after the start, so their lines go on as this batch's
+/// unsorted. Only a source whose own grace ran out is named as such; the log
+/// letting go with the pipe is said as that (#2402's re-check, finding 14).
+pub fn open_game_echo_never_came(
+    sources: &[crate::game_handoff::NeverEchoed],
+    grace: impl Display,
+) -> String {
+    use crate::game_handoff::MarkerSource;
+    let name = |source| match source {
+        MarkerSource::ConsoleLog => "the console log",
+        MarkerSource::EventsPipe => "the events pipe",
+    };
+    let own: Vec<&str> = sources
+        .iter()
+        .filter(|s| !s.with_pipe)
+        .map(|s| name(s.source))
+        .collect();
+    let (on, whose) = match own.as_slice() {
+        [one] => ((*one).to_string(), "its"),
+        _ => (format!("either {}", own.join(" or ")), "each one's"),
+    };
+    let along: String = sources
+        .iter()
+        .filter(|s| s.with_pipe)
+        .map(|s| format!(", and from {} with it,", name(s.source)))
+        .collect();
+    let held: usize = sources.iter().map(|s| s.held).sum();
+    let lines = if held == 1 { "line" } else { "lines" };
+    let held = if held == 0 {
+        String::new()
+    } else {
+        format!(" ({held} {lines} held till now)")
+    };
+    format!(
+        "[HLAE] The open game's early-lines echo never came on {on} within {grace} of {whose} first line after the batch's start, so what comes from there{along} is taken as this batch's{held}"
+    )
+}
+
+/// #725: lines the open game's sources still held, with no echo yet, when
+/// the batch stopped inside the grace: dropped, since that soon after the
+/// start no clip of the batch can end in them.
+pub fn open_game_held_lines_dropped_at_stop(count: usize) -> String {
+    let lines = if count == 1 { "line" } else { "lines" };
+    format!(
+        "[HLAE] Dropped {count} {lines} the open game sent before this batch's early-lines echo, which had not come when the batch stopped"
+    )
+}
+
 /// #2121: the open game never said it ran the early lines, so the batch
 /// started once the wait for it ran out.
 pub fn open_game_never_echoed(waited: impl Display) -> String {

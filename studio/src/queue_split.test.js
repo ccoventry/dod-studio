@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// Start Capture Batch's demo check, and that a running split keeps its demo
-// in the queue (#2137); the split itself is covered by master-pane.spec.js
-// and split_carry.test.js.
+// Start Capture Batch's demo check, a split's progress, and that a running
+// split keeps its demo in the queue (#2137). What a split does with the work
+// is covered by split_carry.test.js, the row's bar by master-pane.spec.js.
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn(), splitDemoAuto: vi.fn(), demoSplitStatus: vi.fn(), demoRepairable: vi.fn() }));
 vi.mock('./split_pane.js', () => ({ SHORT_MAP_SECONDS: 60 }));
@@ -83,6 +83,35 @@ describe('captureDemosReady', () => {
 });
 
 describe('splitting a queued demo', () => {
+  it('shows the progress of the split of the file it started on, and of no other', async () => {
+    const two = demo('progress.dem', ['dod_armory', 'dod_anzio'], false);
+    const startedOn = two.path;
+    // The row can point at another file before the split starts.
+    listen.mockImplementationOnce(async () => {
+      two.path = 'D:/moved/progress.dem';
+      return () => {};
+    });
+    const show = vi.fn();
+    queueProgress.mockReturnValueOnce({ begin: vi.fn(), show, end: vi.fn(), ms: () => 0 });
+    let fail;
+    splitDemoAuto.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    const update = vi.fn();
+    const split = queueSplit([two]).splitQueuedDemo(two, { update });
+    await vi.waitFor(() => expect(splitDemoAuto).toHaveBeenCalled());
+    expect(splitDemoAuto).toHaveBeenCalledWith(startedOn, 60);
+    const [name, onEvent] = listen.mock.lastCall;
+    expect(name).toBe('split_progress');
+    [show, update].forEach((mock) => mock.mockClear());
+    const progress = { fraction: 0.5, stage: 'writing' };
+    onEvent({ payload: { path: 'C:/demos/other.dem', progress } });
+    expect(update).not.toHaveBeenCalled();
+    onEvent({ payload: { path: 'c:\\demos\\PROGRESS.dem', progress } });
+    expect(update).toHaveBeenCalledWith(progress);
+    expect(show).toHaveBeenCalledTimes(1);
+    fail(new Error('test'));
+    await split;
+  });
+
   it('keeps the demo from being removed while its split runs, and lets it go once the split ends (#2137)', async () => {
     listen.mockResolvedValueOnce(() => {});
     queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end: vi.fn(), ms: () => 0 });

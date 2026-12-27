@@ -194,8 +194,9 @@ export const HIGHLIGHTS_STRINGS = {
     libraryGoneLog: (demos) =>
       `[review library] saved marks not brought in: ${demos} demo${demos === 1 ? '' : 's'} left the queue while asked`,
     libraryDemoLine: (highlights) => `${highlights} highlight${highlights === 1 ? '' : 's'}`,
-    libraryBroughtInToast: (demos, highlights) =>
-      `Brought in your saved Review marks: ${highlights} highlight${highlights === 1 ? '' : 's'} in ${demos} demo${demos === 1 ? '' : 's'}.`,
+    // `names`: the demos they went to, a single one said by name.
+    libraryBroughtInToast: (names, highlights) =>
+      `Brought in your saved Review marks: ${highlights} highlight${highlights === 1 ? '' : 's'} in ${names.length === 1 ? names[0] : `${names.length} demos`}.`,
     TICK_YES_LABEL: 'Tick Yes for capture',
     TICK_YES_TITLE: 'Also tick each highlight you answer Yes, ready for a capture batch. Off: Yes only marks it Keep. Maybe never ticks a highlight.',
     FAST_FORWARD_LABEL: 'Fast-forward gaps over',

@@ -29,7 +29,7 @@ const CEILINGS = {
   'detail_pane.js': 705, // lowered from 809 to its size (684) plus 3%: a highlight's card is built in highlight_card.js (part of #621)
   // Every frontend call into the backend goes through it, one thin wrapper per
   // command (#2172: its size, 2313, plus 3%).
-  'ipc_bridge.js': 2494, // +50: the seven calls behind Send to DoD Studio, less the progress listening saveProblemReport now shares with them (#2147); +12: renderFfmpegFound, the look for FFmpeg before a batch's clips are finished (#440); +38: the four calls that find and copy demos on Google Drive (#1993)
+  'ipc_bridge.js': 2508, // +11: drainFrontendLog, the close's wait for the activity log's queued lines before the window goes (#2012); +2: the calls that say how a demo's file ends (#1972); +50: the seven calls behind Send to DoD Studio, less the progress listening saveProblemReport now shares with them (#2147); +12: renderFfmpegFound, the look for FFmpeg before a batch's clips are finished (#440); +38: the four calls that find and copy demos on Google Drive (#1993); +1: a scan's game path (#621)
   // Over the 600-line prompt when it came in (#2172), at their size plus 3%.
   'strings/capture_config.js': 1014,
   // Over the prompt once #1866's Find Moved Videos list (its toasts, labels and
@@ -38,6 +38,7 @@ const CEILINGS = {
   'overview_draw.js': 908,
   'master_pane.js': 892,
   'project_session.js': 686,
+  'project_demos.js': 667, // its size (648) plus 3%: past 600 with Locate… scanning a better copy in a damaged row's place (#1972) and pointing rows at copies on this PC (#1993), still one job, demos that went missing, moved or changed
 };
 
 /** A file's line count as these ceilings measure it (a trailing newline counts one more). */
