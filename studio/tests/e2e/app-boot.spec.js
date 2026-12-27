@@ -186,6 +186,80 @@ test('"Capture Output Free" reads the drives again after finished takes are dele
   await expect(page.locator('#export-pool-free-indicator')).toContainText('25.0');
 });
 
+test('"Total Export Pool Free" follows the export folders as they are added and removed', async ({ page }) => {
+  await page.addInitScript(() => {
+    const loaded = window.__mockInvokeHandlers.get_settings();
+    Object.assign(window.__mockInvokeHandlers, {
+      get_settings: () => ({ ...loaded, render_export_dirs: [] }),
+      get_export_pool_free_gb: ({ directories }) => directories.length * 100,
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const free = page.locator('#render-export-pool-free');
+  const footer = page.locator('#render-footer-pool-free');
+  const add = (path) => page.evaluate((p) => {
+    document.querySelector('#render-export-dir-input').value = p;
+    document.querySelector('#add-render-export-dir-btn').click();
+  }, path);
+  const removeFirst = () => page.evaluate(() => {
+    document.querySelector('#render-export-dir-list .list-editor-remove-btn').click();
+  });
+  await expect(free).toHaveText('0.0 GB');
+
+  await add('F:/clips');
+  await expect(free).toHaveText('100.0 GB');
+  await expect(footer).toHaveText('Export Pool Free: 100.0 GB');
+  await add('G:/clips');
+  await expect(free).toHaveText('200.0 GB');
+  await removeFirst();
+  await expect(free).toHaveText('100.0 GB');
+
+  // A slow drive's answer for a folder since removed never comes back over it.
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.get_export_pool_free_gb = () => new Promise((resolve) => {
+      window.__answerSlowDrive = () => resolve(500);
+    });
+  });
+  await add('H:/slow');
+  await expect.poll(() => page.evaluate(() => typeof window.__answerSlowDrive)).toBe('function');
+  await page.evaluate(() => { window.__mockInvokeHandlers.get_export_pool_free_gb = () => 100; });
+  await removeFirst();
+  await removeFirst();
+  await expect(free).toHaveText('0.0 GB');
+  await page.evaluate(() => window.__answerSlowDrive());
+  await page.waitForTimeout(200);
+  await expect(free).toHaveText('0.0 GB');
+  await expect(footer).toHaveText('Export Pool Free: 0.0 GB');
+});
+
+test('"Gaps between kills" shows and saves a speed past 4x as the 4x the game stops at', async ({ page }) => {
+  await page.addInitScript(() => {
+    const loaded = window.__mockInvokeHandlers.get_settings();
+    window.__mockInvokeHandlers.get_settings = () => ({
+      ...loaded, kill_gaps: { mode: 'fast_forward', over_seconds: 8, speed: 16 },
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const speed = page.locator('#config-kill-gap-speed');
+  await expect(speed).toHaveValue('4');
+  const type = (value) => speed.evaluate((el, v) => {
+    el.value = v;
+    el.dispatchEvent(new Event('change'));
+  }, value);
+  const savedSpeed = () => page.evaluate(() => {
+    const saves = window.__mockInvocations.filter((c) => c.cmd === 'save_settings');
+    return saves.length ? saves[saves.length - 1].args.settings.kill_gaps.speed : null;
+  });
+  await type('2.5');
+  await expect(speed).toHaveValue('2.5');
+  await expect.poll(savedSpeed).toBe(2.5);
+  await type('8');
+  await expect(speed).toHaveValue('4');
+  await expect.poll(savedSpeed).toBe(4);
+});
+
 test('"After a clip is finished" sits in the Destinations tab, since it acts before captures too (#1094)', async ({ page }) => {
   await page.goto('/index.html');
   await waitForBoot(page);
