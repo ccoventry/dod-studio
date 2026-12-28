@@ -254,6 +254,10 @@ pub fn size_on_disk(path: &Path) -> u64 {
 /// Empties out of the Recycle Bin what a test recycled from `folder`, and
 /// fails when nothing of it is there.
 #[cfg(all(windows, test))]
+#[expect(
+    clippy::unwrap_used,
+    reason = "test code outside a #[cfg(test)] module, which clippy.toml's test exemption doesn't see"
+)]
 pub(crate) fn purge_recycled_from(folder: &Path) {
     let folder = std::fs::canonicalize(folder).unwrap();
     let folder = Place::new(&hl_demo_auditor::shown_path(&folder), "").folder;
