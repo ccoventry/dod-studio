@@ -3,7 +3,7 @@
 // script menu and says which copies there are older than this Studio's
 // (#1928). Part of the STRINGS catalog that ../strings.js assembles (#604).
 
-const plural = (n, one, many) => (n === 1 ? one : many);
+import { plural } from '../plural.js';
 
 export const VEGAS_SCRIPTS_STRINGS = {
   VEGAS_SCRIPTS: {
