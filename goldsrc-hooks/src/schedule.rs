@@ -225,16 +225,22 @@ pub fn poll() {
     };
     for (i, entry) in due {
         let ok = run(&entry.command);
-        trace(&format!(
-            "ran #{} at {:.3} (due {:.3}, {:.0} ms late){}: {}",
-            i + 1,
-            clock.now,
-            entry.at,
-            (clock.now - entry.at) * 1000.0,
-            if ok { "" } else { " -- the engine refused it" },
-            entry.command
-        ));
+        trace(&ran_line(i, clock.now, &entry, ok));
     }
+}
+
+/// The hook log's line for entry `i`, run at `now`: a password's value is
+/// hidden (#1955).
+fn ran_line(i: usize, now: f64, entry: &Entry, ok: bool) -> String {
+    format!(
+        "ran #{} at {:.3} (due {:.3}, {:.0} ms late){}: {}",
+        i + 1,
+        now,
+        entry.at,
+        (now - entry.at) * 1000.0,
+        if ok { "" } else { " -- the engine refused it" },
+        crate::command_mask::masked(&entry.command)
+    )
 }
 
 /// While a schedule is loaded, logs a `[dod-studio]` marker line with the
@@ -251,6 +257,28 @@ pub(crate) fn note_marker(line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Scheduled Command that sets a password is logged without its value
+    /// (#1955).
+    #[test]
+    fn a_password_command_is_logged_without_its_value() {
+        let entry = Entry {
+            at: 1.0,
+            command: "rcon_password hunter2".to_string(),
+        };
+        assert_eq!(
+            ran_line(0, 1.5, &entry, false),
+            "ran #1 at 1.500 (due 1.000, 500 ms late) -- the engine refused it: rcon_password <hidden>"
+        );
+        let entry = Entry {
+            command: "ds_hud 0".to_string(),
+            ..entry
+        };
+        assert_eq!(
+            ran_line(1, 1.0, &entry, true),
+            "ran #2 at 1.000 (due 1.000, 0 ms late): ds_hud 0"
+        );
+    }
 
     #[test]
     fn a_schedule_parses_sorted_and_skips_comments() {

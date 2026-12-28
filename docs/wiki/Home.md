@@ -21,7 +21,9 @@ for. Read the README's
 [Use at your own risk](https://github.com/ccoventry/dod-studio#use-at-your-own-risk)
 section and
 [VAC safety](https://github.com/ccoventry/dod-studio/blob/main/docs/vac_safety.md)
-before you run it.
+before you run it. What it uses the internet for, and what a report you send
+holds, is under
+[Privacy](https://github.com/ccoventry/dod-studio#privacy).
 
 ## In the repository
 

@@ -83,6 +83,17 @@ class OutcomeTests(unittest.TestCase):
                 self.assertIn("needs a reason", row(f"| 1 | a | low | {cell} |"))
         self.assertIn("Outcome is not", row("| 1 | a | low | Filed #0 |"))
 
+    def test_a_number_written_with_a_thousands_comma_is_refused(self):
+        # `Filed #2,273` is not `Filed #2` (#2273's line from #2268's second review).
+        for cell in ("Filed #2,273", "Filed #2,273 (1 line)", "filed #1,936"):
+            with self.subTest(cell=cell):
+                self.assertIn("Outcome is not", row(f"| 1 | a | low | {cell} |"))
+
+    def test_a_comma_after_the_number_still_passes(self):
+        for cell in ("Filed #2273, (1 line)", "Filed #2273, #3000", "Filed #3000, a comment there"):
+            with self.subTest(cell=cell):
+                self.assertIsNone(row(f"| 1 | a | low | {cell} |"))
+
     def test_a_hash_not_among_the_prs_commits_is_refused(self):
         self.assertIn("not one of this PR's commits",
                       row("| 1 | a | low | Fixed in 0000000: x |", commits={"1a2b3c4" + "0" * 33}))
@@ -97,10 +108,10 @@ class OutcomeTests(unittest.TestCase):
 
 class FixedInTestClauseTests(unittest.TestCase):
     """#2036: a `Fixed in` row in a comment posted at or after the cut-over names its test or says
-    why it has none."""
+    why it has none; #2422: from the second cut-over, that clause ends the cell."""
 
     def fixed(self, cell, when=None, commits=None):
-        when = rf.FIXED_IN_TEST_SINCE if when is None else when
+        when = rf.TEST_CLAUSE_ENDS_CELL_SINCE if when is None else when
         return rf.findings_problem([rf.Comment(when, HEAD + f"| 1 | a | high | {cell} |\n")], commits)
 
     def test_a_row_that_names_its_test_passes(self):
@@ -111,7 +122,30 @@ class FixedInTestClauseTests(unittest.TestCase):
                      "Fixed in `1a2b3c4`: sorts by time, Test test_newest",
                      "Fixed in 1a2b3c4: sorts by time, test \u2018test_newest\u2019",
                      "Fixed in 1a2b3c4: test added, test test_newest",
-                     "Fixed in 1a2b3c4: sorts by time, test steps_keep_their_order"):
+                     "Fixed in 1a2b3c4: sorts by time, test steps_keep_their_order",
+                     "Fixed in 1a2b3c4: sorts by time, test pass-through-check",
+                     "Fixed in 1a2b3c4: sorts by time, test added-row-keeps-order",
+                     "Fixed in 1a2b3c4: sorts, tests test_a and test_b",
+                     "Fixed in 1a2b3c4: sorts, test test_newest.",
+                     "Fixed in 1a2b3c4: sorts, test test_newest (studio)",
+                     "Fixed in 1a2b3c4: sorts, test session_tests::keeps_order",
+                     "Fixed in 1a2b3c4: sorts, e2e tests \"keeps a\", \"keeps b\"",
+                     "Fixed in 1a2b3c4: sorts, test foo, then, test test_newest",
+                     # A name's file or job, before a quoted name or after `in` (#2422's review).
+                     "Fixed in 1a2b3c4: sorts, test `silent_catches` in Source checks",
+                     "Fixed in 1a2b3c4: sorts, test in rescan_carry.test.js",
+                     "Fixed in 1a2b3c4: sorts, test `x` in `y.test.js`",
+                     "Fixed in 1a2b3c4: sorts, test y.test.js \"keeps order\"",
+                     "Fixed in 1a2b3c4: sorts, tests source-checks `crash_sites` and `test_crash_report.py`",
+                     "Fixed in 1a2b3c4: sorts, test `x` in Rust tests (native)",
+                     # A note with brackets inside it.
+                     "Fixed in 1a2b3c4: sorts, test a_b (passes; fails with the old .sum() put back)",
+                     "Fixed in 1a2b3c4: sorts, test x (events Starting(1), Cancelled)",
+                     # A note before the clause: docs/pr_rules.md's example (#2422's re-check, finding 4).
+                     "Fixed in 1a2b3c4: sorts by time (re-run on the PC), e2e test \"keeps order\"",
+                     # A place of up to three unquoted words, or one file-like token (finding 5).
+                     "Fixed in 1a2b3c4: sorts, test x in studio/tests/unit/y.test.js",
+                     "Fixed in 1a2b3c4: sorts, test x in Rust tests native"):
             with self.subTest(cell=cell):
                 self.assertIsNone(self.fixed(cell))
 
@@ -141,6 +175,49 @@ class FixedInTestClauseTests(unittest.TestCase):
             with self.subTest(cell=cell):
                 self.assertIn("names no test", self.fixed(cell))
 
+    def test_a_test_clause_that_does_not_end_the_cell_is_refused(self):
+        # The row ends by naming the test (docs/pr_rules.md); a clause after it is not a name
+        # (#2273's line from #2396's review).
+        for cell in ("Fixed in 1a2b3c4: test foo, sorted by time",
+                     "Fixed in 1a2b3c4: sorts, test test_newest, and the label reads Save",
+                     "Fixed in 1a2b3c4: sorts, tests test_a, test_b, sorted by time",
+                     "Fixed in 1a2b3c4: sorts, e2e test \"keeps order\" then it reloads",
+                     "Fixed in 1a2b3c4: sorts, test a_b; run on the PC: passed",
+                     "Fixed in 1a2b3c4: sorts, test `x` in `y.test.js`, sorted by time",
+                     # A name with spaces is quoted; unquoted, its words after the first are no name.
+                     "Fixed in 1a2b3c4: sorts, test the footer shows the look for FFmpeg while it runs",
+                     # `in` takes at most three unquoted words: prose is not a place (#2422's re-check, finding 5).
+                     "Fixed in 1a2b3c4: sorts, test x in the second pass it also sorts too",
+                     "Fixed in 1a2b3c4: sorts, test x in four words of place"):
+            with self.subTest(cell=cell):
+                self.assertIn("must end the cell", self.fixed(cell))
+
+    def test_the_refusal_says_to_quote_a_name_with_spaces(self):
+        problem = self.fixed("Fixed in 1a2b3c4: sorts, test keeps the order")
+        self.assertIn("quote a name with spaces", problem)
+        self.assertIn("in <file>", problem)
+        self.assertIn("put a note before it", problem)
+
+    def test_a_clause_need_not_end_the_cell_before_the_second_cut_over(self):
+        # A comment posted between the two cut-overs was written to the docs then on dev, under which
+        # a named test anywhere after a comma passed (#2422's re-check, finding 3).
+        between = rf.TEST_CLAUSE_ENDS_CELL_SINCE - timedelta(seconds=1)
+        self.assertGreaterEqual(between, rf.FIXED_IN_TEST_SINCE)
+        for cell in ("Fixed in 1a2b3c4: test foo, sorted by time",
+                     "Fixed in 1a2b3c4: sorts, test a_b; run on the PC: passed",
+                     "Fixed in 1a2b3c4: sorts, test the footer shows the look for FFmpeg while it runs"):
+            with self.subTest(cell=cell):
+                self.assertIsNone(self.fixed(cell, when=rf.FIXED_IN_TEST_SINCE))
+                self.assertIsNone(self.fixed(cell, when=between))
+                self.assertIn("must end the cell", self.fixed(cell, when=rf.TEST_CLAUSE_ENDS_CELL_SINCE))
+
+    def test_a_cell_naming_no_test_is_refused_on_both_sides_of_the_second_cut_over(self):
+        between = rf.TEST_CLAUSE_ENDS_CELL_SINCE - timedelta(seconds=1)
+        for when in (rf.FIXED_IN_TEST_SINCE, between, rf.TEST_CLAUSE_ENDS_CELL_SINCE):
+            for cell in ("Fixed in 1a2b3c4: sorts by time", "Fixed in 1a2b3c4: sorts, tests pass"):
+                with self.subTest(when=when, cell=cell):
+                    self.assertIn("names no test", self.fixed(cell, when=when))
+
     def test_no_test_with_an_empty_or_placeholder_reason_is_refused(self):
         for cell in ("Fixed in 1a2b3c4: sorts by time, no test:", "Fixed in 1a2b3c4: sorts by time, no test: ",
                      "Fixed in 1a2b3c4: sorts by time, no test: .", "Fixed in 1a2b3c4: sorts by time, no test: TBD",
@@ -168,23 +245,40 @@ class FixedInTestClauseTests(unittest.TestCase):
         self.assertIsNone(self.fixed("Filed #2273 (1 line)"))
         self.assertIsNone(self.fixed("No effect: the typo is in the report"))
 
-    def test_the_cut_over_is_one_aware_utc_time(self):
+    def test_the_cut_overs_are_aware_utc_times(self):
         self.assertEqual(rf.FIXED_IN_TEST_SINCE.utcoffset(), timedelta(0))
+        self.assertEqual(rf.TEST_CLAUSE_ENDS_CELL_SINCE.utcoffset(), timedelta(0))
 
-    def test_the_cut_over_is_a_utc_midnight(self):
-        # The merge step sets it to the first 00:00 UTC after the merge (the MERGE STEP note).
-        self.assertEqual(rf.FIXED_IN_TEST_SINCE.timetz().replace(tzinfo=None), datetime.min.time())
+    def test_the_cut_overs_are_utc_midnights(self):
+        # The merge step sets each to the first 00:00 UTC after its PR merges.
+        for since in (rf.FIXED_IN_TEST_SINCE, rf.TEST_CLAUSE_ENDS_CELL_SINCE):
+            self.assertEqual(since.timetz().replace(tzinfo=None), datetime.min.time())
+
+    def test_the_second_cut_over_is_not_before_the_first(self):
+        self.assertGreaterEqual(rf.TEST_CLAUSE_ENDS_CELL_SINCE, rf.FIXED_IN_TEST_SINCE)
 
     def test_the_docs_quote_the_cut_overs_date(self):
-        # Moving the constant can't leave the docs behind: each doc names FIXED_IN_TEST_SINCE once,
-        # with the constant's date after it.
+        # Moving a constant can't leave the docs behind: each doc names each cut-over once, with the
+        # constant's date after it.
         repo = Path(__file__).resolve().parents[2]
-        want = rf.FIXED_IN_TEST_SINCE.strftime("%Y-%m-%d")
-        for doc in ("docs/pr_rules.md", "tools/agent-kit/README.md"):
+        for name in ("FIXED_IN_TEST_SINCE", "TEST_CLAUSE_ENDS_CELL_SINCE"):
+            want = getattr(rf, name).strftime("%Y-%m-%d")
+            for doc in ("docs/pr_rules.md", "tools/agent-kit/README.md"):
+                with self.subTest(name=name, doc=doc):
+                    text = (repo / doc).read_text(encoding="utf-8")
+                    quoted = re.findall(rf"(?<![A-Z_]){name}`[^0-9`|]{{0,40}}?(\d{{4}}-\d{{2}}-\d{{2}})", text)
+                    self.assertEqual(quoted, [want])
+
+    def test_the_rules_agents_read_teach_where_the_test_clause_goes(self):
+        # CLAUDE.md and the brief templates give the row's form too (#2422's re-check, finding 4).
+        repo = Path(__file__).resolve().parents[2]
+        for doc in ("CLAUDE.md", "tools/agent-kit/REVIEW_BRIEF.template.md", "tools/agent-kit/BRIEF.template.md"):
             with self.subTest(doc=doc):
                 text = (repo / doc).read_text(encoding="utf-8")
-                quoted = re.findall(r"FIXED_IN_TEST_SINCE`[^0-9`|]{0,40}?(\d{4}-\d{2}-\d{2})", text)
-                self.assertEqual(quoted, [want])
+                self.assertIn("test <name>` (last in the cell; quote a name with spaces", text)
+        rules = (repo / "docs/pr_rules.md").read_text(encoding="utf-8")
+        self.assertIn("A note goes before the test clause", rules)
+        self.assertIn('`Fixed in 1a2b3c4: sorts by time (re-run on the PC), e2e test "keeps order"`', rules)
 
     def test_the_help_text_names_both_forms(self):
         self.assertIn("test <name>", rf.OUTCOME_HELP)

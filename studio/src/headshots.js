@@ -32,12 +32,3 @@ export function headshotsPlaceholder(streak) {
   if (!counts || counts.unknown === counts.kills) return null;
   return String(counts.yes);
 }
-
-/** The Highlight Details cell: the count, with `+?` when some kills can't be
- *  told, `?` when none can, and a dash when the highlight has no verdicts. */
-export function headshotsCell(streak) {
-  const counts = headshotCounts(streak);
-  if (!counts) return '–';
-  if (counts.unknown === counts.kills) return '?';
-  return counts.unknown > 0 ? `${counts.yes}+?` : String(counts.yes);
-}

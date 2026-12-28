@@ -2,6 +2,17 @@ use super::late_load::played_past;
 use super::*;
 use crate::fast_load::Pace;
 
+/// A command the engine refused is logged without a password's value
+/// (#1955).
+#[test]
+fn a_refused_password_command_is_logged_without_its_value() {
+    assert_eq!(
+        refused_line("rcon_password hunter2"),
+        "the engine refused: rcon_password <hidden>"
+    );
+    assert_eq!(refused_line("ds_hud 0"), "the engine refused: ds_hud 0");
+}
+
 fn file(lines: &[&str]) -> String {
     std::iter::once(HEADER)
         .chain(lines.iter().copied())

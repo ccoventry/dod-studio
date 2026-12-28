@@ -29,9 +29,17 @@ const ISSUE_LABELS = { problem: 'bug', suggestion: 'enhancement' };
  *  none (#934's table). */
 const PRETICKED_KINDS = {
   studio: ['activity_log'],
-  game: ['hook_log', 'activity_log'],
-  capture: ['activity_log', 'hook_log'],
+  game: ['hook_log', 'activity_log', 'console_log'],
+  capture: ['activity_log', 'hook_log', 'console_log'],
 };
+
+/** The ID of the crash a report is about, or null. `crash` is what the crash
+ *  prompt opened the dialog with ({ id, text }); once the line that names the
+ *  crash is gone from `description`, the report is about something else. */
+export function crashIdFor(crash, description) {
+  const line = String(crash?.text || '').split('\n')[0];
+  return line && String(description || '').includes(line) ? crash.id : null;
+}
 
 /** The files the dialog lists for `kind`: a crash dump only on a problem. */
 export function visibleFiles(files, kind) {

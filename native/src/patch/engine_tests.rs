@@ -256,3 +256,22 @@ fn test_stream_patcher_cancellation_and_cleanup() {
 
     let _ = std::fs::remove_file(input_path);
 }
+
+/// The note for commands left past the demo's end names the first one with
+/// a password's value hidden, and leaves breadcrumbs out (#1955).
+#[test]
+fn the_past_end_note_hides_a_password_value() {
+    let queue = [
+        (900, "echo BREADCRUMB 3".to_string()),
+        (1000, "rcon_password hunter2".to_string()),
+        (1100, "ds_hud 0".to_string()),
+    ];
+    let note = unwritten_note(&queue, std::path::Path::new("a.dem"), 950).unwrap();
+    assert!(
+        note.contains("**2 scheduled command(s)")
+            && note.contains("frame 1000 `rcon_password <hidden>`")
+            && !note.contains("hunter2"),
+        "{note}"
+    );
+    assert!(unwritten_note(&queue[..1], std::path::Path::new("a.dem"), 950).is_none());
+}

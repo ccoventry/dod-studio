@@ -21,6 +21,17 @@ describe('splitIdenticalCopies', () => {
     expect(copies).toEqual([{ demo: second, sameAs: first }]);
   });
 
+  it('keeps a demo that ends differently from the one with its key, unless an end is not known', () => {
+    const withEnd = (path, file_tail) => ({ ...demo(path, '10-aa'), file_tail });
+    const queued = [withEnd('C:\\demos\\a.dem', 'e1')];
+    const damaged = withEnd('C:\\demos\\damaged.dem', 'e2');
+    const itsCopy = withEnd('C:\\demos\\damaged copy.dem', 'e2');
+    const { keep, copies } = splitIdenticalCopies(queued, [damaged, itsCopy]);
+    expect(keep).toEqual([damaged]);
+    expect(copies).toEqual([{ demo: itsCopy, sameAs: damaged }]);
+    expect(splitIdenticalCopies([demo('C:\\demos\\old.dem', '10-aa')], [damaged]).keep).toEqual([]);
+  });
+
   it('keeps a rescan of a queued path, and demos with no key', () => {
     const queued = [demo('C:\\demos\\a.dem', '10-aa')];
     const rescan = demo('C:\\demos\\a.dem', '10-aa');
@@ -71,6 +82,16 @@ describe('splitIdenticalCopies beside a demo cut off before its end', () => {
     // Another demo recorded over the row's file: the old one is no copy of it.
     const [other, old] = [demo('C:/d/a.dem', '20-bb'), demo('C:/d/a_old.dem', '10-aa')];
     expect(splitIdenticalCopies([demo('C:/d/a.dem', '10-aa')], [old, other])).toEqual({ keep: [old, other], copies: [] });
+  });
+
+  // With both ends saved (#1972) they alone tell the two apart.
+  it('goes by the ends where both are known', () => {
+    const ending = (d, file_tail) => ({ ...d, file_tail });
+    const [row, w, w2] = [ending(cut('C:/d/a.dem'), 'cut'), ending(whole('C:/d/b.dem'), 'end'), ending(whole('C:/d/c.dem'), 'end')];
+    expect(splitIdenticalCopies([row], [w, w2])).toEqual({ keep: [w], copies: [{ demo: w2, sameAs: w }] });
+    const again = ending(cut('C:/d/d.dem'), 'cut');
+    // Even beside a whole one that says nothing of its end.
+    expect(splitIdenticalCopies([whole('C:/d/old.dem'), row], [again]).copies).toEqual([{ demo: again, sameAs: row }]);
   });
 
   it('still skips another cut-off copy, and any copy of a demo with only a gap', () => {

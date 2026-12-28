@@ -14,7 +14,8 @@ you like and only plain notes after it (no second table, stray row, list or code
 Every cell is filled, and every Outcome is one of `Fixed in <commit>: <what>, test <name>` or
 `Fixed in <commit>: <what>, no test: <reason>` (several commits as `Fixed in <a>, <b>: ...`; each
 must be one of the PR's commits when the caller passes them; the test clause is checked only in a
-comment posted at or after FIXED_IN_TEST_SINCE), `Filed #<n>` or `No effect: <reason of three
+comment posted at or after FIXED_IN_TEST_SINCE, and must end the cell only in one posted at or after
+TEST_CLAUSE_ENDS_CELL_SINCE), `Filed #<n>` or `No effect: <reason of three
 words or more>`. `Filed #1909` and a `No effect:` that says the step has not run yet are refused: a step still to run
 is `Waiting: ...`, which is no outcome. A severity or
 placeholder word ("low", "nit", "owner's call", "TBD") is not an outcome, nor a reason.
@@ -33,7 +34,8 @@ HEADER = ("#", "finding", "severity", "outcome")
 COUNTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 HASH = r"`?[0-9a-f]{7,40}`?"
 FIXED = re.compile(rf"fixed in ({HASH}(?:\s*(?:,|and)\s*{HASH})*)\s*:\s*\S", re.IGNORECASE)
-FILED = re.compile(r"filed #[1-9]\d*(?!\w)", re.IGNORECASE)
+# `(?!\w|,\d)`: `Filed #2,273` is not `Filed #2`; a comma before more words is fine.
+FILED = re.compile(r"filed #[1-9]\d*(?!\w|,\d)", re.IGNORECASE)
 NO_EFFECT = re.compile(r"no effect:\s*(.*)$", re.IGNORECASE)
 HEX = re.compile(r"[0-9a-f]{7,40}", re.IGNORECASE)
 # A reason that only restates a severity or puts off the answer says nothing.
@@ -50,14 +52,31 @@ WAITING_REASON = re.compile(
     re.IGNORECASE)
 # A `Fixed in` row names the test that covers the fix, or says why there is none (#2036): a clause
 # `test <name>` (or `tests <a>, <b>`, `e2e test <name>`) or `no test: <reason>` that starts the
-# <what> or follows a comma in it, so it ends the cell (the name or reason runs to the cell's end).
-TEST_CLAUSE = re.compile(r"(?:^|,)\s*(?:e2e\s+)?tests?\s+[`\"'\u2018\u201c]?\w", re.IGNORECASE)
+# <what> or follows a comma in it, and ends the cell (the names or the reason run to the cell's end).
+# A match ends where the names start.
+TEST_CLAUSE = re.compile(r"(?:^|,)\s*(?:e2e\s+)?tests?\s+(?=[`\"'\u2018\u201c]?\w)", re.IGNORECASE)
 # Words after `test` that say what happened to tests rather than name one ("test added", "tests
-# pass", "test step 5 now passes"): such a clause names no test.
+# pass", "test step 5 now passes"): such a clause names no test. `(?![\w-])`, not `\b`, so a
+# hyphenated name that starts with one (`test pass-through-check`) is still a name.
 NOT_A_TEST_NAME = re.compile(
     r"(?:^|,)\s*(?:e2e\s+)?tests?\s+(?:added|updated|pass|passes|passed|green|run|ran|step|steps|still|now"
-    r"|covers|covered|ok|fixed|written|included)\b",
+    r"|covers|covered|ok|fixed|written|included)(?![\w-])",
     re.IGNORECASE)
+# What may follow `test`: names to the cell's end, joined by commas or `and`, so `test foo, sorted
+# by time` is refused: its clause does not end the cell. A name is one word (`test_newest`,
+# `pass-through-check`, `module::name`) or quoted (a name with spaces: `e2e test "keeps order"`), a
+# quoted one may follow its file or job (`y.test.js "keeps order"`), and any may end with
+# `in <file or job>` (`` test `x` in Source checks ``; also `test in y.test.js`), quoted or at most
+# three unquoted words, so a sentence after a one-word name is not read as its place, and a note in
+# brackets, which may hold brackets of its own.
+QUOTED_NAME = r"""(?:"[^"]+"|'[^']+'|\u2018[^\u2019]+\u2019|\u201c[^\u201d]+\u201d|`[^`]+`)"""
+TEST_WORD = r"""[^\s,"'`\u2018\u201c]+"""
+TEST_NOTE = r"(?:\s*\((?:[^()]|\([^()]*\))*\))?"
+PLACE_WORD = r"""[^\s,;()"'`\u2018\u201c]+"""
+TEST_PLACE = rf"(?:{QUOTED_NAME}|{PLACE_WORD}(?:\s+(?!and\b){PLACE_WORD}){{0,2}})"
+TEST_NAME = (rf"(?:in\s+{TEST_PLACE}|(?:{TEST_WORD}\s+)?{QUOTED_NAME}|{TEST_WORD})"
+             rf"{TEST_NOTE}(?:\s+in\s+{TEST_PLACE}{TEST_NOTE})?")
+TEST_NAMES_TO_END = re.compile(rf"{TEST_NAME}(?:\s*(?:,|\band\b)\s*{TEST_NAME})*\s*\.?\s*$")
 NO_TEST_CLAUSE = re.compile(r"(?:^|,)\s*no test:\s*(.*)$", re.IGNORECASE)
 # A findings comment posted before the test-clause rule merged followed the rule then in force,
 # which let a `Fixed in` row name no test, so it is not checked against the new one (the open PRs'
@@ -68,6 +87,12 @@ NO_TEST_CLAUSE = re.compile(r"(?:^|,)\s*no test:\s*(.*)$", re.IGNORECASE)
 # Fixed in row to name its test; an older one keeps the form it was posted under. docs/pr_rules.md
 # and tools/agent-kit/README.md quote the same date (test_the_docs_quote_the_cut_overs_date).
 FIXED_IN_TEST_SINCE = datetime(2026, 12, 26, tzinfo=timezone.utc)
+# The second cut-over (#2422): a findings comment posted at or after this UTC midnight also needs
+# the test clause to end the cell (only test names after `test`, TEST_NAMES_TO_END). One posted
+# before it was written to the rule then in force, under which a named test anywhere after a comma
+# passed, so it keeps that check. Set to the first 00:00 UTC after #2422 merges, for the same reason
+# as FIXED_IN_TEST_SINCE; the docs quote it too (test_the_docs_quote_the_cut_overs_date).
+TEST_CLAUSE_ENDS_CELL_SINCE = datetime(2026, 12, 28, tzinfo=timezone.utc)
 OUTCOME_HELP = ("`Fixed in <commit>: <what>, test <name>`, `Fixed in <commit>: <what>, no test: <reason>`,"
                 " `Filed #<n>` or `No effect: <reason>`")
 # The standing lists, never closed and never a new issue: a low or nit unrelated find is filed on
@@ -80,7 +105,7 @@ NOTICED_LIST_SINCE = datetime(2026, 12, 22, 4, 16, 58, tzinfo=timezone.utc)
 # also says medium or high is not small.
 SMALL_SEVERITIES = frozenset({"low", "nit", "standards", "wording"})
 LARGE_SEVERITIES = frozenset({"medium", "high"})
-FILED_NUMBERS = re.compile(r"filed (#[1-9]\d*(?:\s*(?:,|and)\s*#[1-9]\d*)*)(?!\w)", re.IGNORECASE)
+FILED_NUMBERS = re.compile(r"filed (#[1-9]\d*(?:\s*(?:,|and)\s*#[1-9]\d*)*)(?!\w|,\d)", re.IGNORECASE)
 ISSUE_NUMBER = re.compile(r"#([1-9]\d*)")
 SEVERITY_WORD = re.compile(r"[a-z]+")
 # A heading someone meant as this one: any level, any case, any spacing, on any line.
@@ -180,25 +205,35 @@ def is_separator(row):
     return bool(parts) and all(SEPARATOR_CELL.match(p) for p in parts)
 
 
-def named_test_problem(what):
+def named_test_problem(what, need_end=True):
     """What is wrong with a `Fixed in` row's <what> (the text after the colon) under the test-clause
-    rule, or None: it must hold `test <name>` or `no test: <reason>` at its start or after a comma."""
+    rule, or None: it must hold `test <name>` or `no test: <reason>` at its start or after a comma.
+    `need_end`: whether the test clause must also end the cell (False for a comment posted before
+    TEST_CLAUSE_ENDS_CELL_SINCE, which any named test passes)."""
     no_test = NO_TEST_CLAUSE.search(what)
     if no_test:
         reason = no_test.group(1).strip().rstrip(".").strip()
         if not reason or reason.lower() in PLACEHOLDER_REASONS:
             return "`Fixed in` row's `no test:` needs a reason (for example `no test: docs wording`), not a placeholder"
         return None
-    if any(not NOT_A_TEST_NAME.match(what, m.start()) for m in TEST_CLAUSE.finditer(what)):
+    named = [m for m in TEST_CLAUSE.finditer(what) if not NOT_A_TEST_NAME.match(what, m.start())]
+    if named and not need_end:
         return None
+    if any(TEST_NAMES_TO_END.match(what, m.end()) for m in named):
+        return None
+    if named:
+        return ("`Fixed in` row's test clause must end the cell: put `, test <name>` last, with only test"
+                " names after it, and put a note before it (`sorts by time (re-run on the PC), test x`);"
+                " quote a name with spaces (`e2e test \"keeps order\"`), and name its file with `in <file>`")
     return ("`Fixed in` row names no test: end it with `, test <name>` or `, no test: <reason>`"
             " (for example `no test: docs wording`)")
 
 
-def outcome_problem(cell, commits=None, need_test=True):
+def outcome_problem(cell, commits=None, need_test=True, need_end=True):
     """What is wrong with one Outcome cell, or None. `commits`: the PR's commit hashes, or
     None to skip that check. `need_test`: whether a `Fixed in` row must name its test or say why
-    it has none (False for a comment posted before FIXED_IN_TEST_SINCE)."""
+    it has none (False for a comment posted before FIXED_IN_TEST_SINCE). `need_end`: as
+    named_test_problem's."""
     fixed = FIXED.match(cell)
     if fixed:
         if commits is not None:
@@ -206,7 +241,7 @@ def outcome_problem(cell, commits=None, need_test=True):
                 if not any(full.lower().startswith(short.lower()) for full in commits):
                     return f"Outcome names commit {short}, which is not one of this PR's commits"
         if need_test:
-            return named_test_problem(cell[cell.index(":", fixed.end(1)) + 1:])
+            return named_test_problem(cell[cell.index(":", fixed.end(1)) + 1:], need_end)
         return None
     if FILED_CHECKLIST.match(cell):
         return "`Filed #1909` is not an outcome: a test step still to run is `Waiting: ...` and the PR waits"
@@ -223,7 +258,7 @@ def outcome_problem(cell, commits=None, need_test=True):
     return f"Outcome is not {OUTCOME_HELP}"
 
 
-def row_problem(row, commits=None, need_test=True):
+def row_problem(row, commits=None, need_test=True, need_end=True):
     """What is wrong with one finding row, or None."""
     parts = cells(row)
     if len(parts) != len(HEADER):
@@ -231,7 +266,7 @@ def row_problem(row, commits=None, need_test=True):
     empty = [name for name, cell in zip(HEADER, parts) if not cell]
     if empty:
         return f"row has an empty {empty[0].capitalize()} cell: {row[:80]}"
-    problem = outcome_problem(parts[-1], commits, need_test)
+    problem = outcome_problem(parts[-1], commits, need_test, need_end)
     if problem:
         return f"row's {problem}: {row[:80]}"
     return None
@@ -251,9 +286,9 @@ def after_table_problem(rest):
     return None
 
 
-def body_problem(body, commits=None, need_test=True):
+def body_problem(body, commits=None, need_test=True, need_end=True):
     """What is wrong with a findings comment's text (heading line included), or None.
-    `need_test`: as outcome_problem's."""
+    `need_test` and `need_end`: as outcome_problem's."""
     lines = unfenced_lines(body.lstrip("﻿"))[1:]
     # "none" means nothing else at all, code blocks included.
     content = [line.strip() for line, _f in lines if line.strip()]
@@ -270,7 +305,7 @@ def body_problem(body, commits=None, need_test=True):
     if not data:
         return f"`{HEADING}` table has no finding rows (write just \"none\" if there were none)"
     for row in data:
-        problem = row_problem(row, commits, need_test)
+        problem = row_problem(row, commits, need_test, need_end)
         if problem:
             return f"`{HEADING}` {problem}"
     problem = after_table_problem(rest)
@@ -303,7 +338,8 @@ def small_filed_numbers(comments):
 def findings_problem(comments, commits=None):
     """Why the PR's comments don't carry a finished review-findings comment, or None.
     `commits`: the PR's commit hashes, checked against each `Fixed in`; None skips that. A comment
-    posted at or after FIXED_IN_TEST_SINCE also needs every `Fixed in` row to name its test."""
+    posted at or after FIXED_IN_TEST_SINCE also needs every `Fixed in` row to name its test, and one
+    posted at or after TEST_CLAUSE_ENDS_CELL_SINCE needs that test clause to end the cell."""
     newest = newest_findings(comments)
     if not newest:
         return f"has no comment whose first line is `{HEADING}`"
@@ -312,7 +348,8 @@ def findings_problem(comments, commits=None):
             return (f"the newest comment with a findings heading does not have `{HEADING}` as its exact first"
                     " line (another level, case or suffix, or a blank line or text above it); repost it in the"
                     " exact form")
-        problem = body_problem(comment.body, commits, comment.time >= FIXED_IN_TEST_SINCE)
+        problem = body_problem(comment.body, commits, comment.time >= FIXED_IN_TEST_SINCE,
+                               comment.time >= TEST_CLAUSE_ENDS_CELL_SINCE)
         if problem:
             return problem
     return None

@@ -51,6 +51,7 @@ pub mod demo_cache;
 pub mod demo_maps_scan;
 /// Splitting a demo that recorded more than one map (#624).
 pub mod demo_split;
+mod demo_split_pieces;
 /// Whether a demo's maps were already split next to it.
 pub mod demo_split_status;
 
