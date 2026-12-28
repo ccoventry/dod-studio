@@ -299,6 +299,8 @@ pub fn poll() {
     // not the fallback timer thread's ticks.
     if engine::on_engine_thread() {
         crate::hang::beat();
+        crate::crash_test::poll();
+        crate::crash_dump::keep_filter();
     }
     // Cvar-backed polling: each reads a `CVAR_*` pointer that stays null
     // when its cvar did not register, and then does nothing.
@@ -463,12 +465,20 @@ pub fn poll() {
     // Patches Core.dll's packet loop once viewdemo loads it, and logs each
     // load's time (#798).
     crate::fast_load::poll();
+    // Patches Core.dll's directory count read, so a cut-off demo loads after
+    // another demo (#1983).
+    crate::demo_directory_reset::poll();
+    // Patches Core.dll's packet reader, so viewdemo plays through a stall in
+    // the recorder's connection (#2297).
+    crate::demo_old_updates::poll();
     // Patches DemoPlayer.dll's dictionary grow once viewdemo loads it (#1392).
     crate::demoplayer_dict_cache::keep_installed();
     // Only until playdemo is wrapped, normally already done at install.
     crate::demo_reload::poll();
     // Only until connect is wrapped, normally already done at install.
     crate::connect_guard::poll();
+    // Only until the client's spec_mode is wrapped (#1965).
+    crate::spec_mode_guard::poll();
     crate::events::poll();
     // Only until +map is wrapped (#1441).
     crate::pov_map_keys::poll();
@@ -551,9 +561,7 @@ fn log_level_changes() {
     if name.is_empty() {
         return;
     }
-    let hash = name.iter().fold(0x811c_9dc5_u32, |h, &b| {
-        (h ^ b as u32).wrapping_mul(0x0100_0193)
-    });
+    let hash = analysis::fnv1a::fnv1a32(&[name]);
     if LAST.swap(hash, Ordering::Relaxed) != hash {
         unsafe { crate::debug::report(&format!("level: {}", String::from_utf8_lossy(name))) };
     }

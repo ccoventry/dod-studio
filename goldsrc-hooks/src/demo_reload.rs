@@ -378,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn a_launch_preview_command_line_gives_its_demo() {
+    fn a_viewdemo_command_line_gives_its_demo() {
         let line = "hl.exe -game dod -insecure -demoedit -windowed -w 1280 -h 720 \
                     -afxForceAlpha8 1 -condebug \
                     +viewdemo k4_ktps9w1_gskill_allies_preview";

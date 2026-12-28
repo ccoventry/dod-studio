@@ -340,6 +340,9 @@ fn text_msg_swaps_arguments_equal_to_a_real_name() {
 fn the_hash_ties_a_name_to_the_player_it_was_resolved_for() {
     assert_eq!(name_hash(b"abc"), name_hash(b"abc"));
     assert_ne!(name_hash(b"abc"), name_hash(b"abd"));
+    // The value its own loop gave before it called the shared helper
+    // (#2174).
+    assert_eq!(name_hash(b"abc"), 0x1a47_e90b);
 }
 
 #[test]

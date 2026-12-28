@@ -16,6 +16,7 @@ import {
   isPngName,
   isSpriteName,
   canPreviewSprites,
+  isListedSprite,
   OWN_SPRAY,
 } from './players.js';
 
@@ -206,6 +207,25 @@ describe('canPreviewSprites (#852)', () => {
     expect(canPreviewSprites({ hlPath: 'C:/Games/Half-Life/hl.exe', gameFolder: '' })).toBe(false);
     expect(canPreviewSprites({})).toBe(false);
     expect(canPreviewSprites(null)).toBe(false);
+  });
+});
+
+describe('isListedSprite', () => {
+  it('finds a listed sprite whatever its case', () => {
+    expect(isListedSprite('customxhair.SPR', ['customXHair.spr', 'mine.spr'])).toBe(true);
+  });
+
+  it('refuses a sprite the folder listing lacks', () => {
+    expect(isListedSprite('gone.spr', ['customXHair.spr'])).toBe(false);
+  });
+
+  it('refuses everything before the folders are listed', () => {
+    expect(isListedSprite('customXHair.spr', [])).toBe(false);
+    expect(isListedSprite('customXHair.spr', undefined)).toBe(false);
+  });
+
+  it('refuses an empty name', () => {
+    expect(isListedSprite('', [''])).toBe(false);
   });
 });
 

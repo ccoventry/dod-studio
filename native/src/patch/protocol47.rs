@@ -364,6 +364,27 @@ pub fn with_protocol_swapped(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Part of a demo past its header (the last bytes of the file, say) with
+/// every server info in it set to the other protocol, as an in-place
+/// conversion or its Undo leaves it. `None` when it holds no whole server
+/// info, which is how nearly every demo ends: only one that loaded a map just
+/// before its end has one there.
+pub fn with_server_infos_swapped(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut out = bytes.to_vec();
+    let mut any = false;
+    for (from, to) in [
+        (NETWORK_PROTOCOL_47, NETWORK_PROTOCOL_48),
+        (NETWORK_PROTOCOL_48, NETWORK_PROTOCOL_47),
+    ] {
+        // Searched in `bytes`, not `out`, so none is swapped back.
+        for at in server_infos_saying(bytes, from) {
+            out[at + 1..at + 5].copy_from_slice(&to.to_le_bytes());
+            any = true;
+        }
+    }
+    any.then_some(out)
+}
+
 /// Where a converted copy of `input` goes when no output is named:
 /// `<stem>_p48.dem` beside it.
 pub fn converted_path(input: &Path) -> PathBuf {
@@ -974,7 +995,7 @@ mod tests {
     /// DOD_PROTOCOL47_DEMOS=<folder> cargo test -p native --release --lib -- --ignored --nocapture real_protocol_47
     /// ```
     #[test]
-    #[ignore]
+    #[ignore = "needs protocol-47 demos, not ours to commit: DOD_PROTOCOL47_DEMOS"]
     fn real_protocol_47_demos_convert_parse_and_analyse_the_same() {
         let folder = std::env::var_os("DOD_PROTOCOL47_DEMOS")
             .map(PathBuf::from)

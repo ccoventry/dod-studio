@@ -8,7 +8,7 @@ The type rule, in order, for each open issue that has no type yet:
   - a `[R&D]` title: no type. A user-owned repo cannot add a custom "R&D" type (custom
     types belong to organizations), so research issues keep their `[R&D]` prefix;
   - a `[Chore]` title: type Task, prefix dropped;
-  - the standing lists and question issues in STANDING (#1936, #1909, #1695, #1678): Task;
+  - the standing lists and question issues in STANDING (#1936, #1909, #1695, #1678, #2273): Task;
   - the `bug` label: type Bug;
   - anything else: type Feature.
 An issue that already has a type is left alone, except one that is typed but still has its
@@ -40,7 +40,7 @@ import gh_util  # noqa: E402
 CHORE_PREFIX = re.compile(r"^\s*\[Chore\]\s*", re.IGNORECASE)
 RND_PREFIX = re.compile(r"^\s*\[R&D\]", re.IGNORECASE)
 # The standing question lists and the question-only issues are not features.
-STANDING = {1936, 1909, 1695, 1678}
+STANDING = {1936, 1909, 1695, 1678, 2273}
 # GitHub throttles changing requests at about 80 a minute.
 PAUSE_SECS = 1.0
 LEVELS = ("Low", "Medium", "High", "Urgent")

@@ -417,17 +417,6 @@ const ROW_KEY: &CStr = c"demoname";
 /// [`ROW_KEY`], the list's own first column, shows just the name (#409).
 const PATH_KEY: &CStr = c"dodstudio_path";
 
-/// The `viewdemo` line for a row of the Load Demo list: the row as is when it
-/// is already quoted or has no space, quoted otherwise.
-fn viewdemo_line(row: &str) -> String {
-    let row = row.trim();
-    if row.starts_with('"') || !row.contains(' ') {
-        format!("viewdemo {row}\n")
-    } else {
-        format!("viewdemo \"{row}\"\n")
-    }
-}
-
 /// What each page is allocated, comfortably more than `PropertyPage` (the
 /// smallest Options page, a subclass with its own fields, is 0xc0 on
 /// pre-Anniversary and 0xcc on Anniversary). Extra room is never touched.
@@ -2674,7 +2663,7 @@ mod hook {
                     format!("the console key opened the Console tab -- {state}")
                 }
                 unavailable::ConsoleKey::KeptStock(why) => {
-                    unavailable::note("the console key opened the game's own console", &why);
+                    unavailable::note("The console key opened the game's own console", &why, false);
                     return;
                 }
                 unavailable::ConsoleKey::StockBack(why) => {
@@ -2842,7 +2831,7 @@ mod hook {
                 if vgui.bar().is_some_and(|bar| vgui.visible(bar)) {
                     VIEWDEMO_PENDING.store(0, Ordering::Relaxed);
                     if let Some(why) = lasting_reason() {
-                        unavailable::note("viewdemo kept the game's own VCR bar", &why);
+                        unavailable::note("viewdemo kept the game's own VCR bar", &why, false);
                         return;
                     }
                     let line = match ensure_window(&vgui, false)
@@ -3467,12 +3456,14 @@ pub unsafe extern "C" fn command() {
     // Said in full once a session; after that, one short console line.
     #[cfg(target_arch = "x86")]
     if let Some(why) = hook::lasting_reason() {
-        if let unavailable::Said::Again(times) = unavailable::note("ds_ui_panel did nothing", &why)
-        {
-            crate::commands::console_print(&format!(
+        // A reply to the command the player typed: untagged, both times.
+        let line = match unavailable::note("ds_ui_panel did nothing", &why, true) {
+            unavailable::Said::First(line) => unavailable::first_line(&line, true),
+            unavailable::Said::Again(times) => format!(
                 "{NAME}: the DoD Studio window can't open on this install (reason above; asked {times} times this session)\n"
-            ));
-        }
+            ),
+        };
+        crate::commands::console_print(&line);
         return;
     }
     let result: Result<String, String> = request(argument().as_deref()).and_then(|request| {

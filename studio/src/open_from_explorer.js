@@ -6,7 +6,7 @@
 
 import { openAnalyzerDemo } from './analyzer_pane.js';
 import { createLaunchFiles } from './launch_files.js';
-import { initFileTypeSettings, getDemOpenTarget } from './file_types_settings.js';
+import { initFileTypeSettings, getDemOpenTarget, applyDemOpenTarget } from './file_types_settings.js';
 
 /**
  * @param {object} app  openProject(path) from project_session.js,
@@ -20,6 +20,8 @@ export function startOpenFromExplorer({ openProject, addDemosToQueue, isScanning
     openDemoInAnalyzer: openAnalyzerDemo,
     addDemosToQueue,
     getDemTarget: getDemOpenTarget,
+    // "Open all in Studio instead" makes Studio the setting for next time.
+    setDemTarget: (target) => { applyDemOpenTarget(target); persist(); },
     isScanning,
   }).start();
 }

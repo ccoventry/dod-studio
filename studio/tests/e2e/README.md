@@ -31,8 +31,25 @@ auto fixture fails any test whose page throws or leaves a promise rejection
 unhandled, except what `ALLOWED_PAGE_ERRORS` lists (each entry says why).
 The IPC mock answers an unstubbed command with `undefined`; `DEFAULT_HANDLERS`
 in `mocks/tauri-core.js` gives the boot-time commands an empty answer instead.
+The e2e server (`vite.config.e2e.js`) sends the real app shell (`index.html`)
+with the content security policy from `src-tauri/tauri.conf.json`, and the same
+fixtures fail a test in which the browser refuses anything under it (#2157);
+the harness pages keep their inline module scripts and get no policy.
+`csp-refusal.spec.js` shows the fixture catches a refusal, and
+`built-shell.spec.js` boots the bundle `vite build` makes, served by
+`npm run preview:e2e` on port 5184 under the same policy, since the bundle
+differs from the dev server's modules (inlined assets, module preload, hashed
+paths).
 A test that boots `index.html` and is not about the first-run Setup window
 saves `setup_dismissed: true`, or that window covers the page.
+
+## A script refused a connection
+
+On the Windows CI runners the connection for one of a page's scripts is refused
+now and then, and a page missing one module never starts. The shared fixture
+makes `page.goto` and `page.reload` load the page again when that happens, and
+says so in the log (`refused_loads.js`, #1801). A test that fails also logs which
+of its page's requests failed or got no answer.
 
 ## What this covers
 

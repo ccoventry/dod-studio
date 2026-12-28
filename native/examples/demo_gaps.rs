@@ -190,8 +190,9 @@ fn report(path: &std::path::Path, jump_s: f32) {
     }
 }
 
-/// `dem`'s nom errors print the failing input as a byte list; when those bytes
-/// are text (its own "message length too long: N"), show the text.
+/// `dem` writes its parse errors in words since #2234, which pass through as
+/// they are; text that still holds nom's `input: [..]` byte list shows those
+/// bytes as text when they are printable.
 fn readable(error: &str) -> String {
     let Some(start) = error.find("input: [") else {
         return error.to_string();

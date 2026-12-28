@@ -47,6 +47,26 @@ const WEAPON_KEYS: &[(Weapon, &str)] = &[
     (Weapon::EnfieldBayonet, "weapon.enfieldbayonet"),
 ];
 
+/// The word a highlight's timeline shows for a kill with no weapon name,
+/// here so both the Highlights page (`CaptureStreak::update_visuals`) and
+/// the in-game Highlights tab (`goldsrc-hooks`' `Streak::new`, which can't
+/// reach `native`) reach it through [`weapon_label`] (#2203). The same word
+/// as Studio's `STRINGS.ANALYZER.WEAPON_UNKNOWN`: all three are tested on
+/// `test-fixtures/streak_visuals.json`.
+pub const WEAPON_UNKNOWN: &str = "Unknown";
+
+/// A kill's weapon name as a highlight's timeline writes it: a `Weapon::`
+/// prefix dropped, the name trimmed, and [`WEAPON_UNKNOWN`] for a kill with
+/// none, never a blank between two commas (#2173). The one Rust copy, so the
+/// Highlights page (`CaptureStreak::update_visuals`) and the in-game
+/// Highlights tab (`Streak::new`) can't drift apart (#2203).
+pub fn weapon_label(name: &str) -> &str {
+    match name.strip_prefix("Weapon::").unwrap_or(name).trim() {
+        "" => WEAPON_UNKNOWN,
+        name => name,
+    }
+}
+
 /// Resolves a weapon's real display name from the loc files (e.g.
 /// `ScopedK98` -> "Scoped K98"). The single source of truth for weapon
 /// text — `native::patch::scanner`'s kill-streak timeline and the frontend's
@@ -107,5 +127,15 @@ mod built_in_tests {
         // A key that is a prefix of another must not match it.
         assert_eq!(built_in_english("weapon.k98").as_deref(), Some("K98"));
         assert_eq!(built_in_english("weapon.no_such"), None);
+    }
+
+    #[test]
+    fn weapon_label_cleans_a_name_and_names_a_missing_one_unknown() {
+        assert_eq!(weapon_label("K98"), "K98");
+        assert_eq!(weapon_label("Weapon::ScopedK98"), "ScopedK98");
+        assert_eq!(weapon_label("  Thompson "), "Thompson");
+        assert_eq!(weapon_label(""), WEAPON_UNKNOWN);
+        assert_eq!(weapon_label("   "), WEAPON_UNKNOWN);
+        assert_eq!(weapon_label("Weapon::"), WEAPON_UNKNOWN);
     }
 }

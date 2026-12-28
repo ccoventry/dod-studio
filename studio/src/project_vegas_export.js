@@ -5,9 +5,8 @@
 // still has its videos in the movie. Moved videos are found again by name in
 // the render export folders; missing ones are counted in the toast.
 
-import { save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile, logFrontendEvent, locateRenderedVideos } from './ipc_bridge.js';
-import { whileDialogOpens } from './dialog_wait.js';
+import { pickSaveFile } from './pick_path.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { projectRenderedVideos, existingVideos } from './take_renders.js';
@@ -21,10 +20,10 @@ import { projectEdlStartLine, projectEdlExportedLine, projectEdlNotWrittenLine }
 const defaultIo = {
   locate: locateRenderedVideos,
   probe: probeLengths,
-  pickPath: (clips) => whileDialogOpens(() => save({
+  pickPath: (clips) => pickSaveFile({
     defaultPath: edlDefaultPath(clips),
     filters: [EDL_SAVE_FILTER, { name: 'All files', extensions: ['*'] }],
-  })).catch((err) => {
+  }).catch((err) => {
     console.error('Save dialog failed:', err);
     return null;
   }),

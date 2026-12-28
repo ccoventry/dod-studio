@@ -6,6 +6,19 @@
 // Import `test` and `expect` from here, never from '@playwright/test'.
 import { test as base, expect } from '@playwright/test';
 import { trackRequests } from './boot_requests.js';
+import { retryRefusedLoads } from './refused_loads.js';
+
+// The e2e server sends the real app shell with Studio's content security
+// policy (vite.config.e2e.js, #2157), so a spec that boots index.html fails on
+// anything the built app's window would refuse: an inline script or event
+// handler, an image or request from a source the policy leaves out.
+// `npm run tauri dev` loads the dev server directly and applies no policy, so
+// these specs are where a refusal shows before a release build.
+
+/** True for a console line in which the browser refused something under the page's policy. */
+function isCspRefusal(text) {
+  return /Content Security Policy/.test(text);
+}
 
 // Errors a test may leave behind. Each entry says why; keep this list short and
 // fix the cause instead of adding to it. `pattern` is matched against the
@@ -17,11 +30,33 @@ export function isAllowedPageError(message, allowed = ALLOWED_PAGE_ERRORS) {
 }
 
 export const test = base.extend({
-  // Watches the page's requests from before `goto`, for waitForBoot's failure message.
+  // Watches the page's requests from before `goto`: for waitForBoot's failure
+  // message, to load a page again when a script's connection was refused, and to
+  // say on a failed test which requests failed or got no answer (a harness that
+  // never got ready says nothing itself, #2139).
   requestTracker: [
-    async ({ page }, use) => {
-      trackRequests(page);
+    async ({ page }, use, testInfo) => {
+      const tracker = trackRequests(page);
+      retryRefusedLoads(page, (urls) => {
+        const description = `loaded the page again, connection refused for: ${urls.join(', ')}`;
+        console.warn(description);
+        testInfo.annotations.push({ type: 'load-retried', description });
+      });
       await use(null);
+      if (testInfo.status === testInfo.expectedStatus) return;
+      const lines = requestLines(tracker);
+      if (lines.length) console.warn(`"${testInfo.title}" failed; ${lines.join('; ')}`);
+    },
+    { auto: true },
+  ],
+  cspRefusals: [
+    async ({ page }, use) => {
+      const refusals = [];
+      page.on('console', (msg) => {
+        if (isCspRefusal(msg.text())) refusals.push(msg.text());
+      });
+      await use(refusals);
+      expect(refusals, "the app shell used something Studio's content security policy refuses").toEqual([]);
     },
     { auto: true },
   ],
@@ -78,12 +113,13 @@ function requestLines(tracker) {
 //
 // Side effect: a boot still waiting after `retryAfterMs` makes the page reload
 // once, and the rest of `timeoutMs` is for the reloaded page (`retryAfterMs`
-// at or above `timeoutMs` turns the reload off). The cause of the CI boots that
-// never finished is not known (#1801): either the page's modules stalled, or
-// every module arrived and the boot hung in its own code. The reload therefore
-// can hide a real boot bug, so a rescued boot is never silent: it logs one
-// `waitForBoot: boot stalled` line and adds a `boot-reloaded` annotation to the
-// test, naming the state, the scripts that had arrived and what got no answer.
+// at or above `timeoutMs` turns the reload off). Every stalled CI boot whose log
+// names its requests had one script refused a connection (#1801), which `goto`
+// itself meets by loading again (refused_loads.js), so a boot that still stalls
+// here most likely did for another reason. The reload can hide a real boot bug,
+// so a rescued boot is never silent: it logs one `waitForBoot: boot stalled`
+// line and adds a `boot-reloaded` annotation to the test, naming the state, the
+// scripts that had arrived and what got no answer.
 // A boot that fails again after the reload fails with the same facts.
 export async function waitForBoot(page, { timeoutMs = BOOT_TIMEOUT_MS, retryAfterMs = BOOT_RETRY_MS } = {}) {
   const tracker = trackRequests(page);

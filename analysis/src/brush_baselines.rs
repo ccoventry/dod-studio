@@ -194,7 +194,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs chemille-gamewyze-fx-1.dem (2004) and dod_chemille.bsp"]
+    #[ignore = "needs chemille-gamewyze-fx-1.dem (2004) and dod_chemille.bsp: DOD_OLD_CHEMILLE_DEMO and DOD_CHEMILLE_BSP, or the PRE install's dod folder"]
     fn an_old_chemille_demo_moves_58_pieces_and_hides_14() {
         let counts = counts_on_chemille("DOD_OLD_CHEMILLE_DEMO", "chemille-gamewyze-fx-1.dem");
         assert_eq!(
@@ -210,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a demo on today's dod_chemille and dod_chemille.bsp"]
+    #[ignore = "needs a demo on today's dod_chemille and dod_chemille.bsp: DOD_CURRENT_CHEMILLE_DEMO and DOD_CHEMILLE_BSP, or the PRE install's dod folder"]
     fn a_demo_on_todays_chemille_fits_every_piece() {
         let counts = counts_on_chemille(
             "DOD_CURRENT_CHEMILLE_DEMO",

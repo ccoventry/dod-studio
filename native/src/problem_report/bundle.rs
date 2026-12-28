@@ -1,6 +1,8 @@
 //! Writes a problem report's `.zip` (#934): the report's text, and each
-//! picked file with the user name taken out ([`super::scrub`]) and a long
-//! log cut to its end.
+//! picked file with the user name taken out ([`super::scrub`]), the PC name
+//! and Steam sign-ins masked ([`super::mask`]), a log's password values
+//! blanked ([`super::secrets`]) and a long log cut to its end. A zip that
+//! Studio sends also has its logs' folder paths cut ([`super::cut_paths`]).
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -11,7 +13,7 @@ use zip::write::SimpleFileOptions;
 
 use super::files::{ReportFile, ReportFileKind};
 use super::identity::Identity;
-use super::{mask, scrub};
+use super::{console_secrets, cut_paths, mask, scrub, secrets, user_name};
 use crate::messages::problem_report as msg;
 
 /// The report's own text inside the zip.
@@ -27,6 +29,15 @@ pub struct ReportBundle<'a> {
     pub files: &'a [ReportFile],
     /// The Windows account to take out ([`Identity`]).
     pub identity: &'a Identity,
+}
+
+/// What happens to the folder paths in a zip's logs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FolderPaths {
+    /// They stay: the user sends the file themselves.
+    Kept,
+    /// Each is cut to its last name: Studio sends it ([`cut_paths`]).
+    Cut,
 }
 
 /// How far a zip is, in bytes of the files read.
@@ -89,27 +100,64 @@ impl std::error::Error for ReportError {
 
 /// The bytes of `file` that go in: all of it, or for a log over the cap its
 /// last `kept_bytes` from the first line start, and how many were left out.
+/// Of the console log only its part: never a byte before or after it, so
+/// what another game wrote stays out.
 fn read_kept(file: &ReportFile) -> std::io::Result<(Vec<u8>, u64)> {
     let mut handle = std::fs::File::open(&file.path)?;
-    let size = handle.metadata()?.len();
-    let Some(keep) = file.kept_bytes.filter(|&k| size > k) else {
-        let mut all = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
-        handle.read_to_end(&mut all)?;
-        return Ok((all, 0));
+    let size = if file.kind == ReportFileKind::ConsoleLog {
+        file.size_bytes
+    } else {
+        handle.metadata()?.len()
     };
-    handle.seek(SeekFrom::Start(size - keep))?;
-    let mut tail = Vec::with_capacity(usize::try_from(keep).unwrap_or(0));
-    handle.read_to_end(&mut tail)?;
+    let keep = file.kept_bytes.filter(|&k| size > k);
+    handle.seek(SeekFrom::Start(
+        file.from_byte + size - keep.unwrap_or(size),
+    ))?;
+    let mut tail = Vec::with_capacity(usize::try_from(keep.unwrap_or(size)).unwrap_or(0));
+    if file.kind == ReportFileKind::ConsoleLog {
+        handle.take(keep.unwrap_or(size)).read_to_end(&mut tail)?;
+    } else {
+        handle.read_to_end(&mut tail)?;
+    }
+    let Some(keep) = keep else {
+        return Ok((tail, 0));
+    };
     // Start on a whole line, so the cut never splits a character or a line.
     let line_start = tail.iter().position(|&b| b == b'\n').map_or(0, |at| at + 1);
     let left_out = size - keep + line_start as u64;
     Ok((tail.split_off(line_start), left_out))
 }
 
-/// The text of a log as it goes in: the user name taken out, and a first
-/// line saying how much of the start was left out, when any was.
-fn prepared_log(bytes: &[u8], left_out: u64, identity: &Identity) -> Vec<u8> {
-    let text = scrub::scrub_text(&String::from_utf8_lossy(bytes), identity);
+/// The report's own text as it goes in: the user name taken out and the
+/// PC name and Steam sign-ins masked, as in a crash dump (#2156). Its
+/// password-like words are left alone: the user wrote it and reads it
+/// before saving.
+pub(super) fn prepared_report_text(text: &str, identity: &Identity) -> String {
+    mask::mask_text(scrub::scrub_text(text, identity), identity)
+}
+
+/// The text of a log as it goes in: the user name taken out, a password's
+/// value blanked, the PC name and Steam sign-ins masked (#2156), and a
+/// first line saying how much of the start was left out, when any was. The
+/// folder paths are cut last: what comes before finds a name by its path.
+fn prepared_log(
+    kind: ReportFileKind,
+    bytes: &[u8],
+    left_out: u64,
+    identity: &Identity,
+    folder_paths: FolderPaths,
+) -> Vec<u8> {
+    let text = String::from_utf8_lossy(bytes);
+    let scrubbed = if kind == ReportFileKind::ConsoleLog {
+        scrub::scrub_text(&console_secrets::hide_console_passwords(&text), identity)
+    } else {
+        scrub::scrub_text(&text, identity)
+    };
+    let masked = mask::mask_text(secrets::hide_secret_values(&scrubbed), identity);
+    let text = user_name::hide_user_name(&masked, identity, |marked| match folder_paths {
+        FolderPaths::Kept => marked,
+        FolderPaths::Cut => cut_paths::cut_folder_paths(&marked),
+    });
     if left_out == 0 {
         return text.into_bytes();
     }
@@ -191,8 +239,27 @@ pub fn write_report_zip(
     dest: &Path,
     progress: &mut dyn FnMut(BundleProgress),
 ) -> Result<BundleSummary, ReportError> {
+    write_zip(bundle, FolderPaths::Kept, dest, progress)
+}
+
+/// [`write_report_zip`] for a zip that Studio sends: every path in its logs
+/// is cut to its last name.
+pub fn write_sent_zip(
+    bundle: &ReportBundle<'_>,
+    dest: &Path,
+    progress: &mut dyn FnMut(BundleProgress),
+) -> Result<BundleSummary, ReportError> {
+    write_zip(bundle, FolderPaths::Cut, dest, progress)
+}
+
+fn write_zip(
+    bundle: &ReportBundle<'_>,
+    folder_paths: FolderPaths,
+    dest: &Path,
+    progress: &mut dyn FnMut(BundleProgress),
+) -> Result<BundleSummary, ReportError> {
     let partial = partial_path(dest);
-    let result = write_zip_to(bundle, &partial, progress).and_then(|summary| {
+    let result = write_zip_to(bundle, folder_paths, &partial, progress).and_then(|summary| {
         std::fs::rename(&partial, dest).map_err(|source| ReportError::Write {
             path: dest.to_path_buf(),
             source,
@@ -208,6 +275,7 @@ pub fn write_report_zip(
 
 fn write_zip_to(
     bundle: &ReportBundle<'_>,
+    folder_paths: FolderPaths,
     path: &Path,
     progress: &mut dyn FnMut(BundleProgress),
 ) -> Result<BundleSummary, ReportError> {
@@ -225,7 +293,7 @@ fn write_zip_to(
         .sum();
     let mut done_bytes = 0u64;
 
-    let text = scrub::scrub_text(bundle.report_text, bundle.identity);
+    let text = prepared_report_text(bundle.report_text, bundle.identity);
     let now = zip_date(chrono::Local::now().timestamp());
     add_entry(
         &mut zip,
@@ -269,7 +337,7 @@ fn write_zip_to(
             if left_out > 0 {
                 cut_logs += 1;
             }
-            prepared_log(&bytes, left_out, bundle.identity)
+            prepared_log(file.kind, &bytes, left_out, bundle.identity, folder_paths)
         };
         let written_share = read_len - prepared_share;
         let contents_len = contents.len() as u64;
@@ -323,6 +391,7 @@ mod tests {
             .as_secs();
         ReportFile {
             name: path.file_name().unwrap().to_string_lossy().to_string(),
+            from_byte: 0,
             size_bytes: std::fs::metadata(&path).unwrap().len(),
             path,
             kind,
@@ -379,6 +448,107 @@ mod tests {
     }
 
     #[test]
+    fn a_file_named_after_the_user_loses_the_name_in_every_zip() {
+        let dir = Scratch::new("report_zip_named_file");
+        let log = dir.path().join("hooks.log");
+        std::fs::write(
+            &log,
+            "spray: built Name_star.png: 64x64\nD:\\Pictures\\name\\my name.png and Name\n\
+             asked for `name_demos/anzio final/scrim.dem`\n",
+        )
+        .unwrap();
+        let files = [report_file(log, ReportFileKind::HookLog, None)];
+        let bundle = ReportBundle {
+            report_text: "Name_star.png is missing",
+            files: &files,
+            identity: &Identity::from_profile(PROFILE),
+        };
+        let read = |zip: &Path, name| String::from_utf8(entry(zip, name)).unwrap();
+        let saved = dir.path().join("saved.zip");
+        write_report_zip(&bundle, &saved, &mut |_| {}).unwrap();
+        assert_eq!(
+            read(&saved, "logs/hooks.log"),
+            "spray: built <user>_star.png: 64x64\nD:\\Pictures\\<user>\\my <user>.png and <user>\n\
+             asked for `<user>_demos/anzio final/scrim.dem`\n"
+        );
+        let sent = dir.path().join("sent.zip");
+        write_sent_zip(&bundle, &sent, &mut |_| {}).unwrap();
+        assert_eq!(
+            read(&sent, "logs/hooks.log"),
+            "spray: built <user>_star.png: 64x64\nmy <user>.png and <user>\n\
+             asked for `scrim.dem`\n"
+        );
+        // The user's own words go as they wrote them.
+        assert_eq!(read(&sent, "report.txt"), "Name_star.png is missing");
+    }
+
+    #[test]
+    fn only_a_sent_zip_has_its_logs_folder_paths_cut() {
+        let dir = Scratch::new("report_zip_sent");
+        let log = dir.path().join("activity_20261130.md");
+        std::fs::write(&log, r"* Saved D:\Jane clips\a.mp4 and D:\Users\Name\b.mp4").unwrap();
+        let files = [report_file(log, ReportFileKind::ActivityLog, None)];
+        let bundle = ReportBundle {
+            report_text: r"It broke in D:\Jane clips",
+            files: &files,
+            identity: &Identity::from_profile(PROFILE),
+        };
+        let read = |zip: &Path, name| String::from_utf8(entry(zip, name)).unwrap();
+        let saved = dir.path().join("saved.zip");
+        write_report_zip(&bundle, &saved, &mut |_| {}).unwrap();
+        assert_eq!(
+            read(&saved, "logs/activity_20261130.md"),
+            r"* Saved D:\Jane clips\a.mp4 and %USERPROFILE%\b.mp4"
+        );
+        let sent = dir.path().join("sent.zip");
+        write_sent_zip(&bundle, &sent, &mut |_| {}).unwrap();
+        assert_eq!(
+            read(&sent, "logs/activity_20261130.md"),
+            "* Saved a.mp4 and b.mp4"
+        );
+        // The user's own words go as they wrote them.
+        assert_eq!(read(&sent, "report.txt"), r"It broke in D:\Jane clips");
+    }
+
+    #[test]
+    fn a_log_loses_the_pc_name_the_steam_sign_in_and_a_password_value() {
+        let dir = Scratch::new("report_zip_identity");
+        let log = dir.path().join("dodstudio_goldsrc_hooks_20261220.log");
+        std::fs::write(
+            &log,
+            "[12:00:00] Opened \\\\GAMINGRIG7\\demos\\match.dem\n\
+             [12:00:01] Steam user fragmaster42 signed in\n\
+             [12:00:02] remote: Studio ran \"rcon_password hunter2\"\n",
+        )
+        .unwrap();
+        let files = [report_file(log, ReportFileKind::HookLog, None)];
+        let dest = dir.path().join("report.zip");
+        let identity = Identity {
+            computer_name: Some("GAMINGRIG7".to_string()),
+            steam_logins: vec!["fragmaster42".to_string()],
+            ..Identity::from_profile(PROFILE)
+        };
+        let bundle = ReportBundle {
+            report_text: "Sent from \\\\GAMINGRIG7\\share as user fragmaster42; password abc",
+            files: &files,
+            identity: &identity,
+        };
+        write_report_zip(&bundle, &dest, &mut |_| {}).unwrap();
+        assert_eq!(
+            String::from_utf8(entry(&dest, "logs/dodstudio_goldsrc_hooks_20261220.log")).unwrap(),
+            "[12:00:00] Opened \\\\xxxxxxxxxx\\demos\\match.dem\n\
+             [12:00:01] Steam user xxxxxxxxxxxx signed in\n\
+             [12:00:02] remote: Studio ran \"rcon_password <hidden>\"\n"
+        );
+        // The user's own words keep a password-like word's value: they
+        // read the text before saving it.
+        assert_eq!(
+            String::from_utf8(entry(&dest, "report.txt")).unwrap(),
+            "Sent from \\\\xxxxxxxxxx\\share as user xxxxxxxxxxxx; password abc"
+        );
+    }
+
+    #[test]
     fn a_log_over_the_cap_keeps_its_end_from_a_line_start_and_says_so() {
         let dir = Scratch::new("report_zip_cut");
         let log = dir.path().join("dodstudio_goldsrc_hooks_20261130.log");
@@ -398,6 +568,64 @@ mod tests {
         assert!(text.ends_with("\nthird line\n"), "{text}");
         assert!(!text.contains("second line"), "{text}");
         assert!(text.starts_with(&msg::log_cut_note(23, 11)), "{text}");
+    }
+
+    /// The console log at `dir`: an online game, then `ours`, then another
+    /// online game; the report's part is `ours`.
+    fn console_log(dir: &Path, ours: &str, kept_bytes: Option<u64>) -> ReportFile {
+        let before = "] password online1\nserver chat\n";
+        let path = dir.join("qconsole.log");
+        std::fs::write(&path, format!("{before}{ours}more server chat\n")).unwrap();
+        ReportFile {
+            from_byte: before.len() as u64,
+            size_bytes: ours.len() as u64,
+            ..report_file(path, ReportFileKind::ConsoleLog, kept_bytes)
+        }
+    }
+
+    #[test]
+    fn only_the_last_games_part_of_the_console_log_goes_in_without_passwords() {
+        let dir = Scratch::new("report_zip_console");
+        let ours = "Playing D:\\Users\\Name\\demos\\a.dem\n] rcon_password hunter2\n\
+                    \"rcon_password\" is \"hunter2\"\nJane :  pw is ktp\n";
+        let files = [console_log(dir.path(), ours, None)];
+        let bundle = ReportBundle {
+            report_text: "x",
+            files: &files,
+            identity: &Identity::from_profile(PROFILE),
+        };
+        let read = |zip: &Path| String::from_utf8(entry(zip, "logs/qconsole.log")).unwrap();
+        let hidden = "] rcon_password <hidden>\n\"rcon_password <hidden>\nJane :  pw <hidden>\n";
+        let saved = dir.path().join("saved.zip");
+        write_report_zip(&bundle, &saved, &mut |_| {}).unwrap();
+        assert_eq!(
+            read(&saved),
+            format!("Playing %USERPROFILE%\\demos\\a.dem\n{hidden}")
+        );
+        let sent = dir.path().join("sent.zip");
+        write_sent_zip(&bundle, &sent, &mut |_| {}).unwrap();
+        assert_eq!(read(&sent), format!("Playing a.dem\n{hidden}"));
+    }
+
+    #[test]
+    fn a_long_console_log_part_keeps_its_own_end() {
+        let dir = Scratch::new("report_zip_console_cut");
+        let files = [console_log(
+            dir.path(),
+            "first line\nsecond line\nthird line\n",
+            Some(16),
+        )];
+        let dest = dir.path().join("report.zip");
+        let bundle = ReportBundle {
+            report_text: "x",
+            files: &files,
+            identity: &Identity::from_profile(PROFILE),
+        };
+        write_report_zip(&bundle, &dest, &mut |_| {}).unwrap();
+        assert_eq!(
+            String::from_utf8(entry(&dest, "logs/qconsole.log")).unwrap(),
+            format!("{}third line\n", msg::log_cut_note(23, 11))
+        );
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! The environment variables in a crash dump that name the account, the
 //! PC or the Steam sign-in: their values are masked.
 
-use super::Ticker;
 use super::units::{Units, first_units, match_literal};
+use super::{Mode, Ticker};
 
 /// Environment variables whose values name the account, the PC or the
 /// Steam sign-in. Matched in any case.
@@ -36,13 +36,49 @@ pub(super) struct Masked {
     pub(super) steam_logins: Vec<String>,
 }
 
-/// The number of units in a variable's value at `at`: up to its NUL, a
-/// line break or any control character, at most [`MAX_VALUE_UNITS`].
-fn value_len(units: &Units<'_>, at: usize) -> usize {
+/// What ends a variable's value in text besides a control character: a
+/// log names one in a URL's query or a sentence, not an environment block
+/// (`?username=bob&map=dod_anzio`, #2156 review).
+const TEXT_VALUE_ENDS: &[u8] = b" &;,\"'";
+
+/// Where a variable's value after the `=` at `at` starts, and how many
+/// units it holds: up to its NUL, a line break or any control character,
+/// at most [`MAX_VALUE_UNITS`]. In text, blanks after the `=` are skipped,
+/// a value in quotes runs to the matching quote, and any other value also
+/// ends at one of [`TEXT_VALUE_ENDS`] (`username="bob smith"`,
+/// `USERNAME= chris`, #2193 review).
+fn value_span(units: &Units<'_>, at: usize, mode: Mode) -> (usize, usize) {
     let step = units.width.bytes();
-    (0..MAX_VALUE_UNITS)
-        .take_while(|k| units.get(at + k * step).is_some_and(|u| u >= 0x20))
-        .count()
+    let mut start = at;
+    let mut quote = None;
+    if mode == Mode::Text {
+        while units
+            .get(start)
+            .is_some_and(|u| u == u16::from(b' ') || u == u16::from(b'\t'))
+        {
+            start += step;
+        }
+        quote = units
+            .get(start)
+            .filter(|&u| u == u16::from(b'"') || u == u16::from(b'\''));
+        if quote.is_some() {
+            start += step;
+        }
+    }
+    let in_value = |u: u16| {
+        u >= 0x20
+            && match quote {
+                Some(q) => u != q,
+                None => {
+                    !(mode == Mode::Text
+                        && u8::try_from(u).is_ok_and(|b| TEXT_VALUE_ENDS.contains(&b)))
+                }
+            }
+    };
+    let len = (0..MAX_VALUE_UNITS)
+        .take_while(|k| units.get(start + k * step).is_some_and(in_value))
+        .count();
+    (start, len)
 }
 
 /// The value of `len` units at `at` as text, when it is printable ASCII
@@ -62,7 +98,11 @@ fn ascii_value(units: &Units<'_>, at: usize, len: usize) -> Option<String> {
 
 /// Masks the value of every [`ACCOUNT_VARIABLES`] entry, keeping the Steam
 /// sign-ins it held.
-pub(super) fn mask_account_variables(units: &mut Units<'_>, ticker: &mut Ticker<'_>) -> Masked {
+pub(super) fn mask_account_variables(
+    units: &mut Units<'_>,
+    mode: Mode,
+    ticker: &mut Ticker<'_>,
+) -> Masked {
     let width = units.width;
     let variables: Vec<Vec<u16>> = ACCOUNT_VARIABLES.iter().map(|v| width.encode(v)).collect();
     let refs: Vec<&[u16]> = variables.iter().map(Vec::as_slice).collect();
@@ -80,9 +120,8 @@ pub(super) fn mask_account_variables(units: &mut Units<'_>, ticker: &mut Ticker<
             .iter()
             .enumerate()
             .find_map(|(i, v)| match_literal(units, at, v).map(|start| (i, start)));
-        let len = value_at.map_or(0, |(_, start)| value_len(units, start));
-        match value_at {
-            Some((i, start)) if len > 0 => {
+        match value_at.map(|(i, at)| (i, value_span(units, at, mode))) {
+            Some((i, (start, len))) if len > 0 => {
                 let is_steam = STEAM_VARIABLES.contains(&ACCOUNT_VARIABLES[i]);
                 if is_steam
                     && let Some(login) = ascii_value(units, start, len)

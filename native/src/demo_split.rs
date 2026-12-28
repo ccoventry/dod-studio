@@ -33,6 +33,9 @@ use dem::types::{
     NetworkMessageType,
 };
 
+pub use crate::demo_split_pieces::CutShort;
+use crate::demo_split_pieces::{Pieces, already_split, to_recycle_bin, write_piece};
+
 /// `svc_serverinfo`.
 const SVC_SERVERINFO: u8 = 11;
 /// From the message id to the game folder string: protocol, spawn count,
@@ -206,25 +209,49 @@ fn last_playback_entry(types: impl Iterator<Item = i32>) -> usize {
     last.unwrap_or(count.saturating_sub(1))
 }
 
+/// When a map that starts at `start` ends: its last frame's time, or the
+/// time of the frame before it when the last one is a closing `NextSection`
+/// stamped at or before the map's start. The engine stamps its closing frame
+/// a moment after the frame before it, but a repair made before #2368
+/// stamped its own 0 s, which gave the last map a length of 0 and Repair &
+/// Split left that map out as too short. A closing frame past the start is
+/// kept even when the frame before carries a later time: that one may be a
+/// frame the damage reached, stamped far ahead.
+fn map_end(last: f32, closing: bool, before: Option<f32>, start: f32) -> f32 {
+    match before {
+        Some(before) if closing && last <= start && before > last => before,
+        _ => last,
+    }
+}
+
 /// The maps of a parsed demo.
 pub fn segments(demo: &Demo) -> Vec<MapSegment> {
+    let entry_frames =
+        |i: usize| -> usize { demo.directory.entries.get(i).map_or(0, |e| e.frames.len()) };
     let starts = starts(demo);
     let header_map = header_map(&demo.header.map_name.0);
     let last = last_playback_entry(demo.directory.entries.iter().map(|e| e.type_));
     let end_of = |i: usize| -> (usize, usize) {
-        starts.get(i + 1).copied().unwrap_or((
-            last,
-            demo.directory
-                .entries
-                .get(last)
-                .map_or(0, |e| e.frames.len()),
-        ))
+        starts
+            .get(i + 1)
+            .copied()
+            .unwrap_or((last, entry_frames(last)))
     };
     let frame_time = |(ei, fi): (usize, usize)| {
         demo.directory
             .entries
             .get(ei)
             .and_then(|e| e.frames.get(fi).or_else(|| e.frames.last()).map(|f| f.time))
+    };
+    let end_time = |(ei, fi): (usize, usize), start: f32| {
+        let frames = &demo.directory.entries.get(ei)?.frames;
+        let at = fi.min(frames.len().checked_sub(1)?);
+        Some(map_end(
+            frames[at].time,
+            matches!(frames[at].frame_data, FrameData::NextSection),
+            at.checked_sub(1).map(|b| frames[b].time),
+            start,
+        ))
     };
     starts
         .iter()
@@ -244,8 +271,13 @@ pub fn segments(demo: &Demo) -> Vec<MapSegment> {
                 )
             };
             let end = end_of(i);
+            let start = if i == 0 {
+                0.0
+            } else {
+                frame_time((ei, fi)).unwrap_or(0.0)
+            };
             let frames = if i == 0 {
-                demo.directory.entries[0].frames.len() + if end.0 >= 1 { end.1 } else { 0 }
+                entry_frames(0) + if end.0 >= 1 { end.1 } else { 0 }
             } else {
                 end.1.saturating_sub(fi)
             };
@@ -253,12 +285,8 @@ pub fn segments(demo: &Demo) -> Vec<MapSegment> {
                 index: i,
                 map,
                 map_checksum: crc,
-                start_seconds: if i == 0 {
-                    0.0
-                } else {
-                    frame_time((ei, fi)).unwrap_or(0.0)
-                },
-                end_seconds: frame_time((end.0, end.1.saturating_sub(1))).unwrap_or(0.0),
+                start_seconds: start,
+                end_seconds: end_time((end.0, end.1.saturating_sub(1)), start).unwrap_or(0.0),
                 frames,
             }
         })
@@ -423,7 +451,9 @@ pub fn old_split_name_at(demo_stem: &str, maps: &[&str], index: usize) -> String
 
 /// Why the demo in `bytes` does not read. A damaged one (#15) says where it
 /// breaks and points at the repair, which a split of the repaired copy
-/// follows; anything else keeps the parser's reason.
+/// follows; so does one whose directory alone is lost (its count reads 0, its
+/// frames whole, #2148), where its frames end (#1983). Anything else keeps the
+/// parser's reason.
 fn read_error(bytes: &[u8], err: impl std::fmt::Display) -> String {
     match analysis::repair::find_first_hole(bytes) {
         Some(hole) => crate::messages::repair::split_needs_repair(&analysis::integrity::clock(
@@ -442,10 +472,15 @@ fn read_error(bytes: &[u8], err: impl std::fmt::Display) -> String {
 pub fn quick_demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, String> {
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
-    match quick_segments(&bytes) {
+    segments_in(&bytes)
+}
+
+/// [`quick_demo_segments`] of a demo already read.
+pub(crate) fn segments_in(bytes: &[u8]) -> Result<Vec<MapSegment>, String> {
+    match quick_segments(bytes) {
         Some(segs) => Ok(segs),
         None => {
-            let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
+            let demo = dem::open_demo_from_bytes(bytes).map_err(|e| read_error(bytes, e))?;
             Ok(segments(&demo))
         }
     }
@@ -456,6 +491,8 @@ pub fn quick_demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, St
 struct QuickFrame {
     time: f32,
     signon: Option<(String, u32)>,
+    /// A `NextSection`: the frame that closes its entry.
+    closing: bool,
 }
 
 /// [`segments`] from the file's bytes: each directory entry's frames walked
@@ -469,10 +506,11 @@ pub fn quick_segments(bytes: &[u8]) -> Option<Vec<MapSegment>> {
     let header_map = header_map(bytes.get(16..276)?);
     let header_crc = i32_at(536)? as u32;
     let directory = usize::try_from(i32_at(540)?).ok()?;
-    let count = usize::try_from(i32_at(directory)?).ok()?;
-    if count == 0 || count > 1024 {
+    let count = i32_at(directory)?;
+    if !(1..=crate::patch::MAX_DIR_ENTRIES).contains(&count) {
         return None;
     }
+    let count = usize::try_from(count).ok()?;
     let mut needle = vec![SVC_SERVERINFO];
     needle.extend_from_slice(&protocol.to_le_bytes());
     let mut entries: Vec<Vec<QuickFrame>> = Vec::with_capacity(count);
@@ -505,7 +543,11 @@ pub fn quick_segments(bytes: &[u8]) -> Option<Vec<MapSegment>> {
                 9 => (body + 4 + usize::try_from(i32_at(body)?).ok()?, None),
                 _ => return None,
             };
-            frames.push(QuickFrame { time, signon });
+            frames.push(QuickFrame {
+                time,
+                signon,
+                closing: kind == 5,
+            });
             at = next;
             if kind == 5 {
                 break;
@@ -574,6 +616,16 @@ fn segments_from_frames(
             .get(ei)
             .and_then(|e| e.get(fi).or_else(|| e.last()).map(|f| f.time))
     };
+    let end_time = |(ei, fi): (usize, usize), start: f32| {
+        let frames = entries.get(ei)?;
+        let at = fi.min(frames.len().checked_sub(1)?);
+        Some(map_end(
+            frames[at].time,
+            frames[at].closing,
+            at.checked_sub(1).map(|b| frames[b].time),
+            start,
+        ))
+    };
     starts
         .iter()
         .enumerate()
@@ -584,6 +636,11 @@ fn segments_from_frames(
                 entries[ei][fi].signon.clone().unwrap_or_default()
             };
             let end = end_of(i);
+            let start = if i == 0 {
+                0.0
+            } else {
+                frame_time((ei, fi)).unwrap_or(0.0)
+            };
             let frames = if i == 0 {
                 entries.first().map_or(0, Vec::len) + if end.0 >= 1 { end.1 } else { 0 }
             } else {
@@ -593,12 +650,8 @@ fn segments_from_frames(
                 index: i,
                 map,
                 map_checksum: crc,
-                start_seconds: if i == 0 {
-                    0.0
-                } else {
-                    frame_time((ei, fi)).unwrap_or(0.0)
-                },
-                end_seconds: frame_time((end.0, end.1.saturating_sub(1))).unwrap_or(0.0),
+                start_seconds: start,
+                end_seconds: end_time((end.0, end.1.saturating_sub(1)), start).unwrap_or(0.0),
                 frames,
             }
         })
@@ -627,21 +680,49 @@ pub struct Written {
     pub size_bytes: u64,
 }
 
-/// A path next to `dir/name.dem` that doesn't exist yet: `name.dem`, then
-/// `name (2).dem`, and so on.
-#[expect(
-    clippy::expect_used,
-    reason = "an unbounded range always yields a free name"
-)]
-fn free_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
-    let first = dir.join(format!("{name}.dem"));
-    if !first.exists() {
-        return first;
-    }
-    (2..)
-        .map(|n| dir.join(format!("{name} ({n}).dem")))
-        .find(|p| !p.exists())
-        .expect("an unused name")
+/// A map a split did not write: unticked, or under [`Keep::AtLeast`]'s
+/// length. It is still in the demo that was split, and the message that
+/// ends the split names it, so a map is never left out without a word
+/// (#2368).
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct LeftOut {
+    /// [`MapSegment::index`].
+    pub index: usize,
+    pub map: String,
+    /// Its length as the split read it ([`MapSegment::seconds`]).
+    pub seconds: f32,
+}
+
+/// What [`split_file_cancellable`] did: the demos it wrote, the pieces
+/// already there, the cut-short ones it replaced, the maps it left out by
+/// choice, and whether Cancel stopped it first. Every map of the demo is in
+/// `left_out`, `written` or `already`, unless Cancel stopped the split.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct SplitDone {
+    pub written: Vec<Written>,
+    /// [`Keep::AtLeast`]'s maps whose piece is already next to the demo
+    /// (`demo_split_pieces::already_split`), so not written again: an
+    /// earlier split, such as one by an older build that left out a repaired
+    /// demo's last map (#2368). Each with the map's length as the demo reads
+    /// it. Empty for [`Keep::These`].
+    pub already: Vec<Written>,
+    /// The files it found cut short under the name of a piece it wrote.
+    /// Empty for [`Keep::These`].
+    pub cut_short: Vec<CutShort>,
+    pub left_out: Vec<LeftOut>,
+    pub cancelled: bool,
+}
+
+/// The maps of `segs` that `keep` doesn't name, in map order.
+fn left_out(segs: &[MapSegment], keep: &[usize]) -> Vec<LeftOut> {
+    segs.iter()
+        .filter(|s| !keep.contains(&s.index))
+        .map(|s| LeftOut {
+            index: s.index,
+            map: s.map.clone(),
+            seconds: s.seconds(),
+        })
+        .collect()
 }
 
 /// Writes maps `keep` of the demo at `path` as demos of their own, next to
@@ -708,20 +789,39 @@ pub fn split_file_with_progress(
     map_dirs: &[std::path::PathBuf],
     progress: &mut dyn FnMut(SplitProgress),
 ) -> Result<Vec<Written>, String> {
-    split_file_cancellable(path, keep, map_dirs, progress, &|| false).map(|(written, _)| written)
+    split_file_cancellable(path, keep, map_dirs, progress, &|| false).map(|done| done.written)
 }
 
 /// [`split_file_with_progress`] that stops when `cancel` answers true: after
 /// the demo is read, between maps, while a map is written, and before it is
-/// saved. A map already saved stays. Returns what was written and whether
-/// it stopped early.
+/// saved. A map already saved stays. Returns what was written, the maps it
+/// left out, and whether it stopped early.
+///
+/// With [`Keep::AtLeast`], a kept map whose piece is already next to the
+/// demo isn't written again: it is in [`SplitDone::already`], so a second
+/// Split now doesn't write `name (2).dem`, a copy of the first (#2368). A
+/// file cut short under a piece's name goes to the Recycle Bin once the
+/// piece is ready to take its place ([`SplitDone::cut_short`]).
 pub fn split_file_cancellable(
     path: &std::path::Path,
     keep: Keep,
     map_dirs: &[std::path::PathBuf],
     progress: &mut dyn FnMut(SplitProgress),
     cancel: &dyn Fn() -> bool,
-) -> Result<(Vec<Written>, bool), String> {
+) -> Result<SplitDone, String> {
+    split_file_recycling(path, keep, map_dirs, progress, cancel, &to_recycle_bin)
+}
+
+/// [`split_file_cancellable`], with `recycle` sending a file to the Recycle
+/// Bin, so a test needs none.
+fn split_file_recycling(
+    path: &std::path::Path,
+    keep: Keep,
+    map_dirs: &[std::path::PathBuf],
+    progress: &mut dyn FnMut(SplitProgress),
+    cancel: &dyn Fn() -> bool,
+    recycle: &dyn Fn(&std::path::Path) -> Result<(), String>,
+) -> Result<SplitDone, String> {
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     let demo = dem::open_demo_from_bytes_with_progress(&bytes, &mut |read, total| {
@@ -735,12 +835,12 @@ pub fn split_file_cancellable(
     })
     .map_err(|e| read_error(&bytes, e))?;
     let segs = segments(&demo);
+    let auto = matches!(keep, Keep::AtLeast(_));
     let keep: Vec<usize> = match keep {
         Keep::These(k) => k.to_vec(),
         Keep::AtLeast(min) => keep_at_least(&segs, min),
     };
-    let parts = keep.len().max(1);
-    let share = (1.0 - READ_SHARE) / parts as f32;
+    let left_out = left_out(&segs, &keep);
     let dir = path
         .parent()
         .ok_or_else(crate::messages::demo_split::demo_has_no_folder)?;
@@ -748,6 +848,32 @@ pub fn split_file_cancellable(
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
+    let pieces = if auto {
+        let maps: Vec<String> = segs.iter().map(|s| s.map.clone()).collect();
+        already_split(
+            &segs,
+            keep,
+            &crate::demo_maps_scan::split_files(path, &maps),
+            dir,
+            &stem,
+        )
+    } else {
+        Pieces {
+            already: Vec::new(),
+            missing: keep,
+            in_the_way: Vec::new(),
+        }
+    };
+    let keep = pieces.missing;
+    let mut done = SplitDone {
+        written: Vec::new(),
+        already: pieces.already,
+        cut_short: Vec::new(),
+        left_out,
+        cancelled: false,
+    };
+    let parts = keep.len().max(1);
+    let share = (1.0 - READ_SHARE) / parts as f32;
     let mut dirs = vec![dir.join("maps")];
     dirs.extend(map_dirs.iter().cloned());
     let find_bsp = |map: &str| {
@@ -756,10 +882,10 @@ pub fn split_file_cancellable(
             crate::maps::bsp::map_checksum(&bytes).ok()
         })
     };
-    let mut written = Vec::new();
     for (k, &i) in keep.iter().enumerate() {
         if cancel() {
-            return Ok((written, true));
+            done.cancelled = true;
+            return Ok(done);
         }
         let seg = segs
             .get(i)
@@ -779,7 +905,8 @@ pub fn split_file_cancellable(
             .write_to_bytes_reusing_source_cancellable(&bytes, cancel)
             .map_err(|e| crate::messages::split_part_not_written(i + 1, &seg.map, e))?
         else {
-            return Ok((written, true));
+            done.cancelled = true;
+            return Ok(done);
         };
         let back = dem::open_demo_from_bytes_with_progress(&out, &mut |read, total| {
             progress(SplitProgress {
@@ -800,12 +927,14 @@ pub fn split_file_cancellable(
             ));
         }
         if cancel() {
-            return Ok((written, true));
+            done.cancelled = true;
+            return Ok(done);
         }
-        let target = free_path(dir, &split_name(&stem, &segs, seg));
-        std::fs::write(&target, &out)
-            .map_err(|e| crate::messages::could_not_write(target.display(), e))?;
-        written.push(Written {
+        let name = split_name(&stem, &segs, seg);
+        let there = pieces.in_the_way.iter().find(|f| f.index == i);
+        let (target, cut_short) = write_piece(dir, &name, &out, there, recycle)?;
+        done.cut_short.extend(cut_short);
+        done.written.push(Written {
             index: i,
             path: target.to_string_lossy().to_string(),
             map: seg.map.clone(),
@@ -813,7 +942,7 @@ pub fn split_file_cancellable(
             size_bytes: out.len() as u64,
         });
     }
-    Ok((written, false))
+    Ok(done)
 }
 
 #[cfg(test)]

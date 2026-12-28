@@ -40,7 +40,7 @@ struct Settings {
     post_roll_seconds: f32,
     /// Whether the batch records to a capture directory (the golden config's
     /// `takes` folder) or, with none, to the session folder. Generated cases
-    /// use none: each capture directory costs a `mklink` process per build.
+    /// use none: each capture directory costs a folder link per build.
     capture_directory: bool,
 }
 

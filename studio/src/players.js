@@ -205,6 +205,16 @@ export function canPreviewSprites(paths) {
   return !!(paths?.hlPath?.trim() && paths?.gameFolder?.trim());
 }
 
+/** Whether `file` is among `listed` (the files in the sprites folders at
+ *  the last listing), ignoring case as Windows does. A preview is asked for
+ *  only then: a file the table names but the folders lack would fail the
+ *  same way at every start, and wherever the file is used, the tab's
+ *  warning already says it is missing. */
+export function isListedSprite(file, listed) {
+  const name = (file || '').toLowerCase();
+  return !!name && (listed || []).some((n) => n.toLowerCase() === name);
+}
+
 /** The PNGs the table names that `listed` (the files in `logos\`) lacks,
  *  each once. */
 export function missingPngs(table, listed) {

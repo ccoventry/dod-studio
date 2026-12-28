@@ -157,18 +157,22 @@ fn bin_messages_match_their_original_inline_text() {
         "  m                        installed 000000ab (1.2 MB)"
     );
     assert_eq!(
-        preview_roster_row(2, 4, 3, "x"),
-        "      2    4 kills in  3 streaks   x"
-    );
-    assert_eq!(
-        preview_batch_complete(1, 2),
-        "\nBatch Complete\n  Processed: 1  |  Skipped: 2"
-    );
-    assert_eq!(
         cli_selected_streak(3, 1.0, 2.5),
         "Selected Streak: 3 kills starting at 1.00s, ending at 2.50s"
     );
     assert_eq!(cli_error("boom"), "Error: boom");
+}
+
+#[test]
+fn cli_invalid_lifespans_says_life_for_one_and_lives_for_more() {
+    assert_eq!(
+        cli_invalid_lifespans("a.dem", 1),
+        "Warning: a.dem: 1 life left out of the lifespans (each death is stamped before its spawn)"
+    );
+    assert_eq!(
+        cli_invalid_lifespans("a.dem", 2),
+        "Warning: a.dem: 2 lives left out of the lifespans (each death is stamped before its spawn)"
+    );
 }
 
 #[test]
@@ -394,6 +398,11 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
         game_remote::command_has_control_character("a\nb"),
         "console command \"a\\nb\" contains a line break or control character"
     );
+    // A password's value stays out of the error, which is logged (#1955).
+    assert_eq!(
+        game_remote::command_has_control_character("sv_password hunter2\u{7}"),
+        "console command \"sv_password <hidden>\" contains a line break or control character"
+    );
     assert_eq!(
         game_remote::could_not_open_pipe("p", "e"),
         "could not open p: e"
@@ -405,6 +414,14 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
     assert_eq!(
         game_remote::cvar_pipe_wrong_server("p", 1, 2),
         "p is served by process 2, not the game (1); not read"
+    );
+    assert_eq!(
+        game_remote::pipe_wrong_server("p", 1, 2),
+        "p is served by process 2, not the game (1); let go of it unused"
+    );
+    assert_eq!(
+        game_remote::pipe_unknown_server("p"),
+        "Windows didn't say which process serves p; let go of it unused"
     );
     assert_eq!(
         game_remote::could_not_write_to_pipe("p", "e"),
@@ -619,4 +636,75 @@ fn round_two_text_keeps_its_wording() {
         render::skip_not_with_separate_audio(),
         "Skip (keep original) isn't available for a take with its own separate audio track \u{2014} pick a codec to render it."
     );
+}
+
+#[test]
+fn old_previews_removed_counts_copies() {
+    assert_eq!(
+        old_previews_removed(1, "C:/Games/Half-Life"),
+        "🧹 **Cleanup** — removed 1 old Launch Preview copy from `C:/Games/Half-Life`"
+    );
+    assert_eq!(
+        old_previews_removed(3, "d"),
+        "🧹 **Cleanup** — removed 3 old Launch Preview copies from `d`"
+    );
+}
+
+/// #2402's re-check, finding 12: the line names one source on its own, both
+/// as "either … or" (it never came on either), and says how many lines were
+/// held only when there were some, with the count's own word. Finding 14 of
+/// the second re-check: only a source whose own grace ran out is named as
+/// such, two as "each one's" first line, and the log that let go with the
+/// pipe is said to go with it.
+#[test]
+fn the_open_games_missing_echo_names_where_it_never_came() {
+    use crate::game_handoff::MarkerSource::{self, ConsoleLog, EventsPipe};
+    use crate::game_handoff::NeverEchoed;
+    let own = |source: MarkerSource, held| NeverEchoed {
+        source,
+        held,
+        with_pipe: false,
+    };
+    assert_eq!(
+        open_game_echo_never_came(&[own(ConsoleLog, 1)], "5 s"),
+        "[HLAE] The open game's early-lines echo never came on the console log within 5 s of \
+         its first line after the batch's start, so what comes from there is taken as this \
+         batch's (1 line held till now)"
+    );
+    assert_eq!(
+        open_game_echo_never_came(&[own(ConsoleLog, 0), own(EventsPipe, 0)], "5 s"),
+        "[HLAE] The open game's early-lines echo never came on either the console log or the \
+         events pipe within 5 s of each one's first line after the batch's start, so what \
+         comes from there is taken as this batch's"
+    );
+    let log_with_pipe = NeverEchoed {
+        with_pipe: true,
+        ..own(ConsoleLog, 1)
+    };
+    assert_eq!(
+        open_game_echo_never_came(&[log_with_pipe, own(EventsPipe, 1)], "5 s"),
+        "[HLAE] The open game's early-lines echo never came on the events pipe within 5 s of \
+         its first line after the batch's start, so what comes from there, and from the \
+         console log with it, is taken as this batch's (2 lines held till now)"
+    );
+    let pipe = open_game_echo_never_came(&[own(EventsPipe, 2)], "5 s");
+    assert!(pipe.ends_with("(2 lines held till now)"), "{pipe}");
+    // docs/features.md quotes the pipe's form up to the comma.
+    let quoted = pipe.split(", so").next().unwrap_or_default();
+    assert!(
+        include_str!("../../docs/features.md").contains(&format!("`{quoted}`")),
+        "{quoted}"
+    );
+}
+
+/// The noticed-in-passing nit of #2402's re-check: a stop inside the grace
+/// says how many held lines it dropped.
+#[test]
+fn a_stop_says_how_many_held_lines_it_dropped() {
+    assert_eq!(
+        open_game_held_lines_dropped_at_stop(1),
+        "[HLAE] Dropped 1 line the open game sent before this batch's early-lines echo, \
+         which had not come when the batch stopped"
+    );
+    assert!(open_game_held_lines_dropped_at_stop(3).starts_with("[HLAE] Dropped 3 lines "));
 }

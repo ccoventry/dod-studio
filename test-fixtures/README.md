@@ -98,3 +98,13 @@ anzio's two win tracks and two capture announcements, nothing else) and
 `goldsrc-hooks`' `map_sounds` (the hook's runtime classification of the same
 text, as NUL-terminated bytes the way the engine keeps it, gives the same
 names).
+
+## `localhost_tls_cert.pem`, `localhost_tls_key.pem`
+
+A self-signed certificate and its private key for `127.0.0.1` and
+`localhost`, valid until 2126, for the local https server in
+`native/src/test_support/http_server.rs` (`serve_tls`). The redirect test in
+`native/src/utils/http.rs` trusts this certificate alone, so it can follow a
+real redirect from https to plain http (#2162). Test-only: the key is public
+and the certificate guards nothing. Made with OpenSSL (P-256, `CA:FALSE`,
+`serverAuth`, subjectAltName `IP:127.0.0.1, DNS:localhost`, 36,500 days).

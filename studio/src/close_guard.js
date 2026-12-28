@@ -12,6 +12,15 @@ import { isCaptureRunning } from './capture_pane.js';
 import { confirmCloseDuringRenders } from './render_close_prompt.js';
 import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
+import { closingGeneration, setClosing, showToast } from './toast.js';
+import { drainFrontendLog, logFrontendEvent } from './ipc_bridge.js';
+import { STRINGS } from './strings.js';
+
+// How long after a rejected destroy the window must still be there to count
+// as not closed: well past the 1.5 s a rejected destroy's window was seen to
+// take to go (#2012), so a slow teardown never flashes the toast.
+const STILL_OPEN_AFTER_DESTROY_MS = 10000;
+const CLOSE_FAILED_TOAST_MS = 6000;
 
 /**
  * Everything between a request to end Studio and its end, shared by the window
@@ -19,14 +28,28 @@ import { confirmCloseDuringP47 } from './p47_close_prompt.js';
  * Studio without a close request (#2206): running renders or a combine, then a
  * protocol-47 convert, asked about as closing asks; then the unsaved-changes
  * prompt with its Close wording (Save has already written the file inside the
- * modal; Don't Save goes on as-is); then `persistAppSettings`, which saves the
- * review library and a settings edit still in a focused field. Resolves false
- * when the user cancels any of them. A running batch is each caller's own
- * question: the close asks it, the updater's batch guard refuses.
+ * modal; Don't Save goes on as-is); then the review marks and a settings edit
+ * still in a focused field are saved. Resolves false when the user cancels any
+ * of them. A running batch is each caller's own question: the close asks it,
+ * the updater's batch guard refuses. The closing flag is each caller's too:
+ * the updater runs this before a download as well, with Studio staying open.
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
- *   from project_session.js, persistAppSettings() the save described above.
+ *   from project_session.js, flushReviewLibrary() writes the review marks
+ *   still queued (a rejection is logged and Studio still ends),
+ *   persistAppSettings() saves the settings file and answers
+ *   { failed, error } (settings_sync.js).
  */
-export async function prepareToQuit({ needsSavePrompt, requestUnsavedChangesConfirmation, persistAppSettings }) {
+export async function prepareToQuit({ needsSavePrompt, requestUnsavedChangesConfirmation, flushReviewLibrary, persistAppSettings }) {
+  if (!(await confirmQuit({ needsSavePrompt, requestUnsavedChangesConfirmation }))) return false;
+  await flushMarks(flushReviewLibrary);
+  await persistAppSettings();
+  return true;
+}
+
+/** prepareToQuit's questions, which the window close asks too: it saves after
+ *  them itself, already marked as closing (#2012). Resolves false when the
+ *  user cancels one. */
+async function confirmQuit({ needsSavePrompt, requestUnsavedChangesConfirmation }) {
   // Renders and a combine can't go on without Studio: ending it stops them
   // (#1439, #1496).
   if (!(await confirmCloseDuringRenders({ isCombining: isCombineRunning }))) return false;
@@ -34,27 +57,105 @@ export async function prepareToQuit({ needsSavePrompt, requestUnsavedChangesConf
   // the demo it is on (#1553).
   if (!(await confirmCloseDuringP47())) return false;
   // Project state changed since the last save: offer save, discard or cancel.
-  if (needsSavePrompt() && !(await requestUnsavedChangesConfirmation({ closing: true }))) return false;
-  await persistAppSettings();
-  return true;
+  // 'save' already wrote the file inside the modal's Save button handler;
+  // 'discard' goes on as-is either way.
+  return !needsSavePrompt() || !!(await requestUnsavedChangesConfirmation({ closing: true }));
+}
+
+/** Writes the queued review marks before Studio ends. On its own: a flush that
+ *  fails must not stop the settings save or the close, or leave the closing
+ *  flag on with Studio open, and the close's toast is about the settings, so
+ *  it isn't the save's try either. */
+async function flushMarks(flushReviewLibrary) {
+  try {
+    await flushReviewLibrary();
+  } catch (err) {
+    logFrontendEvent(STRINGS.CLOSE_REVIEW_FLUSH_FAILED_LOG(err?.message ?? String(err), err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
+  }
 }
 
 /**
  * @param {object} app  as prepareToQuit takes it.
  */
-export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation, persistAppSettings }) {
+export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation, flushReviewLibrary, persistAppSettings }) {
+  // A wrapper that dropped the save's answer kept Studio closing on a failed
+  // save in the real app (#2012), so both are passed as they are.
+  if (typeof flushReviewLibrary !== 'function') throw new Error('startCloseGuard needs flushReviewLibrary');
+  if (typeof persistAppSettings !== 'function') throw new Error('startCloseGuard needs persistAppSettings');
   // Settings are flushed before the window closes: list_editor.js (Init/Custom
   // Commands, numeric fields) only writes on 'change' (blur/Enter), so closing
   // while a field still has focus would otherwise drop an edit that's already
   // in the in-memory state persistAppSettings() reads (a reproducible
   // data-loss case).
   const appWindow = getCurrentWindow();
+  let stillOpenTimer = null;
+  // Set when a close's settings save failed and Studio stayed open: the next
+  // close quits even if its save fails too, so a save that can never work (a
+  // read-only settings folder) can't keep Studio from closing. The same rule
+  // as a batch that does not stop (batch_close_prompt.js, #1835).
+  let saveFailedOnLastClose = false;
+  // The sticky toast that said so, taken down when the next close starts.
+  let notSavedToast = null;
   appWindow.onCloseRequested(async (event) => {
     event.preventDefault();
     // A running batch first: closing leaves it unwatched (#545).
     if (!(await confirmCloseDuringBatch({ isRunning: isCaptureRunning, batchId: batchSerial }))) return;
-    if (!(await prepareToQuit({ needsSavePrompt, requestUnsavedChangesConfirmation, persistAppSettings }))) return;
-    await appWindow.destroy();
+    if (!(await confirmQuit({ needsSavePrompt, requestUnsavedChangesConfirmation }))) return;
+    // Studio is going now: a call racing the webview's teardown is logged
+    // without an error toast (#2012). A save that fails leaves Studio open,
+    // so its errors show again.
+    clearTimeout(stillOpenTimer);
+    notSavedToast?.remove();
+    notSavedToast = null;
+    setClosing(true);
+    const generation = closingGeneration();
+    const quitEvenIfUnsaved = saveFailedOnLastClose;
+    await flushMarks(flushReviewLibrary);
+    let saved;
+    try {
+      saved = await persistAppSettings();
+    } catch (err) {
+      // A save that throws (a field read before its try) is a failed save
+      // too: the same toast, and the error with its stack in the log.
+      logFrontendEvent(STRINGS.CLOSE_SETTINGS_SAVE_THREW_LOG(err?.message ?? String(err), err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
+      saved = { failed: true, error: err?.message ?? err };
+    }
+    if (saved?.failed) {
+      if (!quitEvenIfUnsaved) {
+        // saveSettings' own toast was held back as Studio was closing, so
+        // this one says why the save failed and that Studio stayed open.
+        // Sticky, as the batch's stay-open toast is (#1835): it says what
+        // the next close does.
+        saveFailedOnLastClose = true;
+        setClosing(false);
+        notSavedToast = showToast(STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed(saved.error)), 'error', 0, { sticky: true }) ?? null;
+        return;
+      }
+      logFrontendEvent(STRINGS.CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG(saved.error));
+    }
+    saveFailedOnLastClose = false;
+    // The activity log's lines go one at a time, so the close's last ones
+    // (a held-back toast, "Closed without saving the settings") are still
+    // queued here: destroying the window now would drop them (#2012).
+    await drainFrontendLog();
+    try {
+      await appWindow.destroy();
+    } catch (err) {
+      // destroy itself can reject with "failed to send message to the
+      // webview" while the window still goes (seen 1.5 s later), so its
+      // rejection keeps the flag and is logged as a close-time error.
+      // Telling the two apart by outcome, not by the error's text: if this
+      // page still runs after the grace period, the window stayed, so the
+      // flag clears and the failure shows (#2012). The timer leaves the flag
+      // alone if another close, restart or install has set it since.
+      clearTimeout(stillOpenTimer);
+      stillOpenTimer = setTimeout(() => {
+        if (closingGeneration() !== generation) return;
+        setClosing(false);
+        showToast(STRINGS.CLOSE_FAILED(err?.message ?? err), 'error', CLOSE_FAILED_TOAST_MS);
+      }, STILL_OPEN_AFTER_DESTROY_MS);
+      throw err;
+    }
   });
 
   // A page reload (F5, Ctrl+R, any in-place navigation) is a WebView2

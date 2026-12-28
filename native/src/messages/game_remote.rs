@@ -14,6 +14,7 @@ pub fn command_too_long(len: usize) -> String {
 
 /// A line break or other control character would split the command.
 pub fn command_has_control_character(command: &str) -> String {
+    let command = crate::game_config::command_mask::masked(command);
     format!("console command {command:?} contains a line break or control character")
 }
 
@@ -70,6 +71,18 @@ pub fn cvar_pipe_wrong_server(name: impl Display, pid: u32, server: u32) -> Stri
 /// Windows didn't say which process serves the pipe, so it isn't read.
 pub fn cvar_pipe_unknown_server(name: impl Display) -> String {
     format!("Windows didn't say which process serves {name}; not read")
+}
+
+/// A game's pipe is served by a process other than the game, so Studio let
+/// go of it before writing or reading anything (#1959).
+pub fn pipe_wrong_server(name: impl Display, pid: u32, server: u32) -> String {
+    format!("{name} is served by process {server}, not the game ({pid}); let go of it unused")
+}
+
+/// Windows didn't say which process serves a game's pipe, so Studio let go
+/// of it before writing or reading anything (#1959).
+pub fn pipe_unknown_server(name: impl Display) -> String {
+    format!("Windows didn't say which process serves {name}; let go of it unused")
 }
 
 /// The command could not be written to the game's pipe.

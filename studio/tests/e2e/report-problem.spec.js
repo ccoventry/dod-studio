@@ -46,6 +46,22 @@ test('a problem in Studio ticks the activity log; the game adds the hook log; th
   expect(await ticked(page)).toEqual(['L/activity_20261130.md', 'L/dodstudio_goldsrc_hooks_20261130.log']);
 });
 
+test("the game's console log is ticked for the game and a capture, not for Studio, and says what goes", async ({ page }) => {
+  await page.addInitScript(({ files }) => {
+    const log = { path: 'G/qconsole.log', name: 'qconsole.log', kind: 'console_log', size_bytes: 4096, kept_bytes: null, modified_unix_secs: 2 };
+    window.__mockInvokeHandlers.report_files = () => ({ files: [...files, log], desktop_dir: null });
+  }, { files: FILES });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await page.evaluate(() => document.querySelector('#report-menu-btn').click());
+  await expect(page.locator('#report-files')).toContainText('the last game Studio started');
+  expect(await ticked(page)).not.toContain('G/qconsole.log');
+  for (const where of ['game', 'capture']) {
+    await page.locator(`input[name="report-where"][value="${where}"]`).check();
+    expect(await ticked(page)).toContain('G/qconsole.log');
+  }
+});
+
 test('a suggestion ticks nothing and offers no crash dump', async ({ page }) => {
   await openDialog(page);
   await page.locator('input[name="report-kind"][value="suggestion"]').check();
@@ -301,4 +317,38 @@ test('a GitHub page that fails to open says so instead of "drag the zip"', async
 test('the crash dump row shows when it was written', async ({ page }) => {
   await openDialog(page);
   await expect(page.locator('#report-files li').nth(2)).toContainText(/from \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+});
+
+test('a crash found at start asks to report it; Review opens the report filled in for the game', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers.crash_notices = () => ({
+      prompt: 'ask',
+      pending: [{ id: 'crash_20261220_214200_42.dmp', source: 'game', at_unix_secs: Math.floor(Date.now() / 1000) - 60, detail: 'access violation (0xc0000005) at client.dll+0x225cc', dump: 'D/crash_20261220_214200_42.dmp' }],
+    });
+    window.__mockInvokeHandlers.dismiss_crash_notice = () => null;
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const toast = page.locator('.toast', { hasText: 'The game closed unexpectedly at' });
+  await expect(toast).toBeVisible();
+  await toast.getByRole('button', { name: 'Review' }).click();
+  await expect(page.locator('#report-modal')).toBeVisible();
+  await expect(page.locator('input[name="report-where"][value="game"]')).toBeChecked();
+  await expect(page.locator('#report-description')).toHaveValue(/client\.dll\+0x225cc/);
+  await expect(page.locator('#report-save-btn')).toBeEnabled();
+  const [dismissed] = await calls(page, 'dismiss_crash_notice');
+  expect(dismissed.args.id).toBe('crash_20261220_214200_42.dmp');
+  expect(await calls(page, 'save_problem_report')).toEqual([]);
+});
+
+test('the dialog\'s After a crash choice turns the prompt off', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers.crash_notices = () => ({ prompt: 'ask', pending: [] });
+    window.__mockInvokeHandlers.set_crash_prompt = () => null;
+  });
+  await openDialog(page);
+  await expect(page.locator('input[name="report-crash-prompt"][value="ask"]')).toBeChecked();
+  await page.locator('input[name="report-crash-prompt"][value="off"]').check();
+  const [set] = await calls(page, 'set_crash_prompt');
+  expect(set.args.prompt).toBe('off');
 });

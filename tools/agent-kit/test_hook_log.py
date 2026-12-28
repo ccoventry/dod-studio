@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import tempfile
 import unittest
@@ -31,6 +32,10 @@ def runs():
     return hl.split_runs(hl.parse(LOG.splitlines()))
 
 
+def core_207(where, detail, frames):
+    return "#207" if where == "core.dll+0x16d6" else None
+
+
 class ParseTests(unittest.TestCase):
     def test_lines_carry_wall_time_demo_clock_and_module(self):
         e = hl.parse(LOG.splitlines())[0]
@@ -53,16 +58,50 @@ class RunTests(unittest.TestCase):
 
     def test_run_info_reads_pid_build_captures_and_crashes(self):
         r = runs()
-        known = {"core.dll+0x16d6": "#207"}
-        one, two = hl.run_info(r[1], known), hl.run_info(r[2], known)
+        one, two = hl.run_info(r[1], core_207), hl.run_info(r[2], core_207)
         self.assertEqual((one["pid"], one["build"], one["captures"], one["crashes"]), (26664, "0.10.0+5c37559af", 1, 0))
         self.assertEqual((two["pid"], two["crashes"]), (46176, 1))
         self.assertTrue(hl.run_info(r[0])["quit"])
 
     def test_a_crash_is_one_entry_and_named_when_known(self):
-        found = hl.crashes(runs()[2]["lines"], {"core.dll+0x16d6": "#207"})
+        found = hl.crashes(runs()[2]["lines"], core_207)
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0][1], "#207")
+
+
+def crash_report_tests():
+    path = hl.kit_paths.REPO / "goldsrc-hooks" / "tools" / "test_crash_report.py"
+    spec = importlib.util.spec_from_file_location("hook_log_test_crash_report", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class KnownCrashTests(unittest.TestCase):
+    """Crashes are named as crash_report.py names them, address and stack included (#2236)."""
+
+    def named(self, block):
+        found = hl.crashes(hl.parse(block), hl.known_crashes())
+        self.assertEqual(len(found), 1)
+        return found[0][1]
+
+    def test_the_1851_ucrtbase_crash_is_named_with_its_note_from_the_stack(self):
+        what = self.named(crash_report_tests().UCRT_BLOCK)
+        self.assertIn("#1851", what)
+        self.assertIn("25th Anniversary engine", what)
+
+    def test_a_hook_dll_read_of_0xbb8_is_named_as_1783(self):
+        what = self.named([f"[01:33:00.000] [demo     1.269] {H} CRASH: access violation (0xc0000005) at "
+                           "dodstudio_goldsrc_hooks.dll+0x1a2b3 (0x6e01a2b3) -- reading 0xbb8"])
+        self.assertIn("#1783", what)
+
+    def test_a_crash_in_the_known_table_is_still_named_by_its_place(self):
+        self.assertIn("#207", self.named([f"[01:33:00.000] {H} CRASH: access violation (0xc0000005) at "
+                                          "core.dll+0x16d6 (0x346d16d6) -- reading 0x18"]))
+
+    def test_a_crash_crash_report_does_not_know_is_not_named(self):
+        self.assertIsNone(self.named([f"[01:33:00.000] {H} CRASH: access violation (0xc0000005) at "
+                                      "client.dll+0x1234 (0x10001234) -- reading 0x0"]))
 
 
 class PickTests(unittest.TestCase):
@@ -95,6 +134,26 @@ class ContentTests(unittest.TestCase):
         mods = hl.module_status(lines)
         self.assertEqual(mods["remote"][0], 4)
         self.assertIn("mirv_recordmovie_stop", mods["remote"][1]["text"])
+
+
+class ErrorLineTests(unittest.TestCase):
+    # demo_damage.rs's start-up line, as each build logs it (#2235).
+    HOOK_START_UP = [
+        "demo_damage: watching Host_EndGame (+0x55ea0) and Host_Error (+0x55f60) for a damaged demo's end"
+        " (pre-Anniversary hw.dll) (#1373)",
+        "demo_damage: watching Host_EndGame (+0x1d26e0) and Host_Error (+0x1d27c0) for a damaged demo's end"
+        " (25th Anniversary hw.dll) (#1373)",
+    ]
+
+    def lines(self, *texts):
+        return hl.parse([f"[01:31:00.000] {H} {text}" for text in texts])
+
+    def test_the_hooks_start_up_line_is_not_an_error(self):
+        self.assertEqual(hl.errors(self.lines(*self.HOOK_START_UP)), [])
+
+    def test_the_engines_host_error_line_is_an_error(self):
+        line = "Host_Error: CL_ParseServerMessage: Illegible server message - svc_bad"
+        self.assertEqual([e["text"] for e in hl.errors(self.lines(line))], [line])
 
 
 class FileTests(unittest.TestCase):

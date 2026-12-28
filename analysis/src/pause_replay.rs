@@ -528,7 +528,7 @@ mod tests {
     /// the PRE install's copy. Ignored because CI has no such demo:
     /// `cargo test -p analysis -- --ignored the_armory_demos_replayed_kills_count_once`.
     #[test]
-    #[ignore]
+    #[ignore = "needs the KTP armory HLTV demo: DOD_PAUSE_REPLAY_DEMO or the PRE install's copy"]
     fn the_armory_demos_replayed_kills_count_once() {
         let path = std::env::var_os("DOD_PAUSE_REPLAY_DEMO")
             .map(std::path::PathBuf::from)

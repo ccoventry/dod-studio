@@ -1,7 +1,9 @@
 //! The app's HTTP GETs, so every caller reports a failed request or a non-2xx
 //! reply in the same words (#485). Each form has a time limit, because ureq has
 //! none: [`get_with_timeout`] for a short read a window waits on, and
-//! [`get_with_read_limit`] for a download's body (`utils::download`).
+//! [`get_with_read_limit`] for a download's body (`utils::download`). A GET
+//! that starts on https stays on https: ureq follows redirects, and without
+//! `https_only` one could move a map or WAD download to plain http (#2162).
 
 /// GETs `url` and hands back the response once its status is a success; the
 /// error names the URL and either the transport failure or the status. Gives
@@ -11,10 +13,8 @@ pub fn get_with_timeout(
     url: &str,
     timeout: std::time::Duration,
 ) -> Result<ureq::http::Response<ureq::Body>, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(timeout))
-        .build()
-        .into();
+    let config = ureq::Agent::config_builder().timeout_global(Some(timeout));
+    let agent = agent_for(url, config);
     check(url, agent.get(url).call())
 }
 
@@ -31,14 +31,33 @@ pub fn get_with_read_limit(
     // No `timeout_recv_response`: ureq would also count it against the body,
     // from the moment the headers arrived. `timeout_send_request` bounds the
     // wait for the headers instead.
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .timeout_resolve(Some(limit))
         .timeout_connect(Some(limit))
         .timeout_send_request(Some(limit))
-        .timeout_recv_body(Some(limit))
-        .build()
-        .into();
+        .timeout_recv_body(Some(limit));
+    let agent = agent_for(url, config);
     check(url, agent.get(url).call())
+}
+
+/// Builds the agent for a GET of `url`. When `url` is https, the agent is
+/// `https_only`, which ureq checks on the first request and again on every
+/// redirect it follows, so a redirect to plain http fails (#2162). Every real
+/// download starts on https: `map_url` and `wad_url` refuse a mirror that
+/// isn't, and the HD Textures tools' and the release list's URLs are https
+/// constants. The local test servers speak plain http, so a plain-http start
+/// is left as it was.
+fn agent_for(
+    url: &str,
+    config: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>,
+) -> ureq::Agent {
+    config.https_only(starts_on_https(url)).build().into()
+}
+
+/// Whether `url` is an https URL, read the way ureq reads it.
+fn starts_on_https(url: &str) -> bool {
+    url.parse::<ureq::http::Uri>()
+        .is_ok_and(|uri| uri.scheme() == Some(&ureq::http::uri::Scheme::HTTPS))
 }
 
 fn check(
@@ -64,6 +83,49 @@ mod tests {
         let url = "http://127.0.0.1:1/nothing-listens-here";
         let err = get_with_timeout(url, std::time::Duration::from_secs(5)).unwrap_err();
         assert!(err.contains(url), "{err}");
+    }
+
+    #[test]
+    fn only_an_https_url_starts_on_https() {
+        assert!(starts_on_https(
+            "https://fastdl.example/dod/maps/dod_anzio.bsp"
+        ));
+        assert!(starts_on_https("HTTPS://fastdl.example/x"));
+        assert!(!starts_on_https("http://fastdl.example/x"));
+        assert!(!starts_on_https("not a url"));
+    }
+
+    /// The agent an https download gets follows a 302 from an https server
+    /// to a plain-http one and refuses the hop, so the plain-http server is
+    /// never asked (#2162). ureq checks `https_only` on every redirect it
+    /// follows; this pins that through a version bump.
+    #[test]
+    fn an_https_download_refuses_a_redirect_to_plain_http() {
+        use crate::test_support::http_server::{TLS_CERT_PEM, headers, redirect, serve, serve_tls};
+        let plain_http = serve(|mut stream| headers(&mut stream, 0));
+        let location = plain_http.clone();
+        let https = serve_tls(move |stream| redirect(stream, &location));
+        let local_cert = ureq::tls::Certificate::from_pem(TLS_CERT_PEM).unwrap();
+        let tls = ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::Specific(std::sync::Arc::new(vec![
+                local_cert,
+            ])))
+            .build();
+        let config = ureq::Agent::config_builder().tls_config(tls).proxy(None);
+        let agent = agent_for(&https, config);
+        let result = agent.get(&https).call();
+        assert!(
+            matches!(&result, Err(ureq::Error::RequireHttpsOnly(hop)) if *hop == plain_http),
+            "{result:?}"
+        );
+    }
+
+    /// A plain-http GET still works, so the local download tests keep theirs.
+    #[test]
+    fn a_plain_http_get_is_left_as_it_was() {
+        use crate::test_support::http_server::{headers, serve};
+        let plain_http = serve(|mut stream| headers(&mut stream, 0));
+        assert!(get_with_timeout(&plain_http, std::time::Duration::from_secs(5)).is_ok());
     }
 
     /// A local server that reads the request, sends `reply` and then holds

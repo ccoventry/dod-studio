@@ -104,14 +104,14 @@ describe('HLTV demos in a review (#822)', () => {
 });
 
 describe('Review highlights queue (#623)', () => {
-  it('takes only ticked demos, in queue order, each demo by time', () => {
+  it('takes only the demos asked for, in the order asked for, each demo by time (#1741)', () => {
     const late = streak({ kills: [[900, 90, 'K98']], viewdemo_times: [120], kill_count: 1 });
     const early = streak();
     const demos = [demo('a.dem', [late, early]), demo('b.dem', [streak()]), demo('c.dem', [streak()])];
     const { highlights, skipped } = buildReviewQueue(demos, ['c.dem', 'a.dem']);
     expect(skipped).toBe(0);
     expect(highlights.map((h) => [h.demo, h.kill_times[0]])).toEqual([
-      ['a.dem', 40.5], ['a.dem', 120], ['c.dem', 40.5],
+      ['c.dem', 40.5], ['a.dem', 40.5], ['a.dem', 120],
     ]);
   });
 
@@ -297,5 +297,42 @@ describe('applyReviewEdit leaves a row without a note without one (#1590)', () =
     s.notes = 'typed';
     applyReviewEdit([d], { ...edit, note: undefined });
     expect(s.notes).toBe('');
+  });
+});
+
+describe('what the game box shows for a highlight (#1601)', () => {
+  const rows = (demos) => buildReviewQueue(demos, demos.map((d) => d.path), REVIEW_COVERS.ALL).highlights;
+
+  it('names the player of a POV highlight too, not only an HLTV one', () => {
+    const pov = demo('p.dem', [streak({ target_player: 'm00cat' })]);
+    expect(rows([pov]).map((h) => h.player)).toEqual(['m00cat']);
+  });
+
+  it('falls back to the recorder of a POV demo for a highlight saved without a player', () => {
+    const pov = { ...demo('p.dem', [streak()]), recorder_name: 'dyelife' };
+    expect(rows([pov]).map((h) => h.player)).toEqual(['dyelife']);
+    // An HLTV highlight never takes a recorder's name.
+    const hltv = { path: 'h.dem', is_pov: false, local_player_index: null, recorder_name: 'dyelife', streaks: [streak()] };
+    expect(rows([hltv]).map((h) => h.player)).toEqual(['']);
+  });
+
+  it("sends each kill's time in the recording, the times a Highlight Details card's duration uses", () => {
+    const [row] = rows([demo('p.dem', [streak()])]);
+    expect(row.kill_seconds).toEqual([10, 12, 15]);
+    expect(row.kill_times).toEqual([40.5, 42.5, 45.5]);
+  });
+
+  it('sends no recording times unless every kill has one, so a bad kill cannot fail the queue', () => {
+    const bad = [
+      [[100, 10, 'K98'], [200]],
+      [[100, 10, 'K98'], [200, 'x', 'K98']],
+      [[100, 10, 'K98'], [200, null, 'K98']],
+    ];
+    bad.forEach((kills) => {
+      const [row] = rows([demo('p.dem', [streak({ kills, viewdemo_times: [40.5, 42.5] })])]);
+      expect(row.kill_seconds).toEqual([]);
+      // What goes over IPC: no null for Rust's Vec<f64> to refuse.
+      expect(JSON.stringify(row.kill_seconds)).toBe('[]');
+    });
   });
 });

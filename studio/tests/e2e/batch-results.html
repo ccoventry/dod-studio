@@ -2,7 +2,7 @@
 <!--
   Harness for batch_results.js (#172): the Last Batch panel on its own.
   Tests call window.__started(), __ended(kind, text, { noTakeCheck }) and __verified(payload,
-  dispatch) the way capture_pane.js does.
+  dispatch) the way capture_pane.js does; takes_deleted comes through __mockEmit (#2272).
 -->
 <html lang="en">
 <head>
@@ -13,7 +13,8 @@
 <body>
   <div id="batch-results" class="batch-results" hidden></div>
   <script type="module">
-    import { batchStarted, batchEnded, batchVerified, batchObsClip } from '/src/batch_results.js';
+    import { batchStarted, batchEnded, batchVerified, batchObsClip, startLastBatchDeletes } from '/src/batch_results.js';
+    startLastBatchDeletes();
     window.__obsClip = batchObsClip;
     window.__started = batchStarted;
     window.__ended = batchEnded;

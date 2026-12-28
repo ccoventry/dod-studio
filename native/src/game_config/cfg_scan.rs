@@ -41,7 +41,9 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// something pathological, not a working limit.
 const MAX_SETTINGS: usize = 4096;
 
-use super::console_line::{assignment, console_words, name_and_value};
+use super::console_line::{
+    assignment, console_words, leading_number, name_and_value, without_comment,
+};
 
 /// Commands whose arguments are stored, not run.
 const NOT_EXECUTED: &[&str] = &["bind", "unbind", "alias", "bindtoggle", "+bind"];
@@ -88,8 +90,7 @@ pub struct CfgScan {
 }
 
 /// A config line using a renamed console name (#555's, or a `ds_` one
-/// since): the old name as written,
-/// the name that replaced it, and where.
+/// since): the old name as written, the name that replaced it, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenamedConsoleName {
     pub old: String,
@@ -440,9 +441,8 @@ pub fn stated_values(
 /// `r_decals` is the reason this list exists. It bounds how far the engine's
 /// rotating decal index may travel before it wraps; it evicts nothing.
 /// Lowering it mid-demo strands every decal sitting above the new limit —
-/// permanently, for the rest of playback — and the decal flush's entire
-/// design rests on the ring being set once at demo load and never touched
-/// again.
+/// permanently, for the rest of playback — and the decal flush's design
+/// rests on the ring being set once at demo load and never touched again.
 ///
 /// `mirv_fov` is the same shape of problem: `game_config::capture_fov_resolved`
 /// reads it once, from `init_commands`/the detected game config, as a pre-pass
@@ -635,12 +635,13 @@ pub const FATAL_CVARS: &[FatalCvar] = &[
 ];
 
 /// Whether an executed config turns cheats on, which is what decides if a
-/// `needs_sv_cheats` entry can reach DoD's client at all. Any non-zero numeric
-/// value counts; anything unparseable is treated as off, matching the engine's
-/// own float coercion of a cvar string.
+/// `needs_sv_cheats` entry can reach DoD's client at all. Any non-zero number
+/// the value starts with counts ([`leading_number`]); a value that starts with
+/// no number is treated as off, matching the engine's own float coercion of a
+/// cvar string.
 fn sv_cheats_enabled(scan: &CfgScan) -> bool {
     scan.effective("sv_cheats")
-        .is_some_and(|s| s.value.trim().parse::<f32>().is_ok_and(|v| v != 0.0))
+        .is_some_and(|s| leading_number(&s.value).is_some_and(|v| v != 0.0))
 }
 
 /// One cvar a config sets to a value DoD's own client will quit the game over.
@@ -691,17 +692,19 @@ pub fn fatal_cvar_hazards(scan: &CfgScan) -> Vec<FatalCvarSetting> {
         .collect()
 }
 
-/// Commands from `list` that appear in `commands`, as (matched cvar, whole
-/// trimmed line) pairs, in the order they were found.
+/// Listed commands in `commands` as (matched cvar, whole trimmed line) pairs,
+/// in order, matching each `;` command the game runs ([`commands_in`], #2233).
 fn commands_matching(list: &[&str], commands: &[String]) -> Vec<(String, String)> {
     commands
         .iter()
-        .filter_map(|raw| {
+        .flat_map(|raw| {
             let trimmed = raw.trim();
-            let head = trimmed.split_whitespace().next()?;
-            list.iter()
-                .find(|h| head.eq_ignore_ascii_case(h))
-                .map(|h| ((*h).to_string(), trimmed.to_string()))
+            commands_in(trimmed).into_iter().filter_map(move |command| {
+                let head = command.split_whitespace().next()?;
+                list.iter()
+                    .find(|h| head.eq_ignore_ascii_case(h))
+                    .map(|h| ((*h).to_string(), trimmed.to_string()))
+            })
         })
         .collect()
 }
@@ -1257,21 +1260,23 @@ fn read_config(
     }
 }
 
-/// Split one config line into the commands the engine would run: comments
-/// stripped, `;` separating commands, and semicolons inside quotes left alone.
-pub(crate) fn commands_in(line: &str) -> Vec<String> {
+/// Split one config line into the commands the engine would run, in the
+/// engine's order (#1960): `Cbuf_Execute` splits at `;` outside quotes with no
+/// look at comments, and `COM_Parse` then ends a command at a `//` only where
+/// a word would start ([`without_comment`]). So `// old; fps_max 60` runs
+/// `fps_max 60`, `name a//b` sets `a//b`, and a command that is only a comment
+/// is no command. Each command comes back trimmed, its comment cut off.
+pub fn commands_in(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
-    let mut chars = line.chars().peekable();
 
-    while let Some(c) = chars.next() {
+    for c in line.chars() {
         match c {
             '"' => {
                 in_quotes = !in_quotes;
                 current.push(c);
             }
-            '/' if !in_quotes && chars.peek() == Some(&'/') => break,
             ';' if !in_quotes => {
                 out.push(std::mem::take(&mut current));
             }
@@ -1280,8 +1285,8 @@ pub(crate) fn commands_in(line: &str) -> Vec<String> {
     }
     out.push(current);
 
-    out.into_iter()
-        .map(|s| s.trim().to_string())
+    out.iter()
+        .map(|s| without_comment(s).trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
 }

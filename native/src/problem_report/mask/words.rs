@@ -1,11 +1,12 @@
 //! The PC name and the Steam sign-ins in a crash dump: masked as words of
-//! their own, outside the variables that hold them.
+//! their own, outside the variables that hold them. In a text file only
+//! where they name the PC or the account ([`names_the_pc_or_account`]).
 
-use super::Ticker;
 use super::units::{
-    Units, Width, encoded_separators, first_units, is_name_unit, match_literal, separators_before,
-    unit_is,
+    Units, Width, encoded_separators, first_units, is_name_unit, is_word_unit, match_literal,
+    match_separators, separators_before, unit_is,
 };
+use super::{Mode, Ticker};
 
 /// The shortest PC name or Steam sign-in masked as a bare word. A short or
 /// everyday name (`PC`, `GAME`, `STEAM`) turns up inside module names and
@@ -168,10 +169,141 @@ fn is_share_host(units: &Units<'_>, at: usize, encoded: &[Vec<u16>], unc: &[u16]
     }
 }
 
+/// Labels that a PC name or sign-in follows in a text file where it names
+/// the PC or the account (`Steam user fragmaster42`, `"AccountName"
+/// "fragmaster42"`, `host=DESKTOP-A1B2C3D`), matched in any case.
+const ACCOUNT_LABELS: [&str; 10] = [
+    "user",
+    "username",
+    "account",
+    "accountname",
+    "login",
+    "autologinuser",
+    "computer",
+    "computername",
+    "host",
+    "hostname",
+];
+
+/// Whether `unit` can stand between a label and its value: a blank, a
+/// quote, `=` or `:`.
+fn is_label_gap(unit: u16) -> bool {
+    u8::try_from(unit).is_ok_and(|b| b" \t\"'=:".contains(&b))
+}
+
+/// Where a label ends when blanks and the word `name` stand between it
+/// and the gap that starts at `gap_at` (`Computer name:`, `User name:`,
+/// Windows' `Host Name:`, #2193 review); else `gap_at`.
+fn before_the_word_name(units: &Units<'_>, gap_at: usize) -> usize {
+    let step = units.width.bytes();
+    let literal = units.width.encode("name");
+    let Some(name_at) = gap_at
+        .checked_sub(literal.len() * step)
+        .filter(|&start| match_literal(units, start, &literal) == Some(gap_at))
+    else {
+        return gap_at;
+    };
+    let mut label_end = name_at;
+    while units
+        .before(label_end)
+        .is_some_and(|u| u == u16::from(b' ') || u == u16::from(b'\t'))
+    {
+        label_end -= step;
+    }
+    if label_end < name_at {
+        label_end
+    } else {
+        gap_at
+    }
+}
+
+/// Whether one of [`ACCOUNT_LABELS`], starting a word, ends right before
+/// the gap ([`is_label_gap`]) that ends at `at`, or before the word `name`
+/// in front of that gap ([`before_the_word_name`]).
+fn follows_an_account_label(units: &Units<'_>, at: usize) -> bool {
+    let step = units.width.bytes();
+    let mut gap_at = at;
+    while units.before(gap_at).is_some_and(is_label_gap) {
+        gap_at -= step;
+    }
+    let label_end = before_the_word_name(units, gap_at);
+    gap_at < at
+        && ACCOUNT_LABELS.iter().any(|label| {
+            let literal = units.width.encode(label);
+            label_end
+                .checked_sub(literal.len() * step)
+                .is_some_and(|start| {
+                    match_literal(units, start, &literal) == Some(label_end)
+                        && !units.before(start).is_some_and(is_word_unit)
+                })
+        })
+}
+
+/// Whether `unit` is a blank or a line break, or there is none (the end).
+fn is_blank_or_end(unit: Option<u16>) -> bool {
+    unit.is_none_or(|u| u8::try_from(u).is_ok_and(|b| b" \t\r\n".contains(&b)))
+}
+
+/// Whether a folder's name ends at `end`: a separator, a quote, a
+/// backtick, `)`, `]`, `,`, `;`, a line break or the end follows it, or a
+/// `.` or `:` that a blank, a line break or the end follows. The activity
+/// log writes a path in backticks (`` `D:\Games\fragmaster42` could not be
+/// read ``, #2193 review). A blank alone does not end one: an unquoted
+/// path runs on past it (`C:\demos\fragmaster42 vs clan.dem`).
+fn ends_a_folder(units: &Units<'_>, end: usize, encoded: &[Vec<u16>]) -> bool {
+    let step = units.width.bytes();
+    match_separators(units, end, encoded).is_some()
+        || units
+            .get(end)
+            .is_none_or(|u| u8::try_from(u).is_ok_and(|b| b"\"'`)],;\r\n".contains(&b)))
+        || ((unit_is(units, end, b'.') || unit_is(units, end, b':'))
+            && is_blank_or_end(units.get(end + step)))
+}
+
+/// Whether the PC name from `at` to `end` starts Windows' `PC\user`
+/// account form (`Access is denied: AVALANCHE\Chris`, #2193 review): a
+/// `\` right after it, and a blank, a quote, a line break or the start
+/// right before it.
+fn starts_a_pc_and_user(units: &Units<'_>, at: usize, end: usize) -> bool {
+    unit_is(units, end, b'\\')
+        && (is_blank_or_end(units.before(at))
+            || units
+                .before(at)
+                .is_some_and(|u| u == u16::from(b'"') || u == u16::from(b'\'')))
+}
+
+/// Whether, in a text file, the word from `at` to `end` names the PC or an
+/// account rather than a demo, a map or a player that happens to share it
+/// (#2156 review): a whole folder in a path (a separator before it, and
+/// [`ends_a_folder`] after it), after `@`, after one of [`ACCOUNT_LABELS`],
+/// or, for the PC's name (`is_pc`), in the `PC\user` form
+/// ([`starts_a_pc_and_user`]). A share's host is masked apart from this
+/// ([`is_share_host`]).
+fn names_the_pc_or_account(
+    units: &Units<'_>,
+    at: usize,
+    end: usize,
+    is_pc: bool,
+    encoded: &[Vec<u16>],
+) -> bool {
+    let whole_folder =
+        separators_before(units, at, encoded).1 > 0 && ends_a_folder(units, end, encoded);
+    whole_folder
+        || units.before(at) == Some(u16::from(b'@'))
+        || follows_an_account_label(units, at)
+        || (is_pc && starts_a_pc_and_user(units, at, end))
+}
+
 /// Masks each of `words` wherever it stands as a word of its own, in the
-/// place it is masked in, but not as a module's name. Returns how many
-/// were masked.
-pub(super) fn mask_words(units: &mut Units<'_>, words: &[Word], ticker: &mut Ticker<'_>) -> usize {
+/// place it is masked in, but not as a module's name; in a text file
+/// ([`Mode::Text`]) only where it names the PC or the account. Returns how
+/// many were masked.
+pub(super) fn mask_words(
+    units: &mut Units<'_>,
+    words: &[Word],
+    mode: Mode,
+    ticker: &mut Ticker<'_>,
+) -> usize {
     if words.is_empty() {
         return 0;
     }
@@ -193,7 +325,13 @@ pub(super) fn mask_words(units: &mut Units<'_>, words: &[Word], ticker: &mut Tic
             let end = match_literal(units, at, &w.units)?;
             // A share's host is never a module's name (`\\BOX7.exe\share`).
             let host = is_share_host(units, at, &encoded, &unc);
-            let placed = w.place == WordPlace::Anywhere || host;
+            let placed = match mode {
+                Mode::Dump => w.place == WordPlace::Anywhere || host,
+                Mode::Text => {
+                    host || (w.place == WordPlace::Anywhere
+                        && names_the_pc_or_account(units, at, end, w.names_a_host, &encoded))
+                }
+            };
             let stands_alone = is_whole_word(units, at, end, &encoded)
                 && ((host && w.names_a_host) || !is_module_name(units, end, &extensions));
             (placed && stands_alone).then_some((end, w.units.len()))

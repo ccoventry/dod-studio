@@ -164,7 +164,7 @@ Valve's binaries are Valve's: they are fetched by each developer with SteamCMD i
 
 ## 6. Fetching `hw.so` and `gameui.so` (done 2026-11-12)
 
-Half-Life's Linux depot (app 70, depot 8) holds `hw.so`, `valve/cl_dlls/gameui.so` and the rest of the Linux client. It is licensed to anyone who owns Half-Life or Day of Defeat, so anonymous SteamCMD cannot fetch it (section 1). **What worked: the Steam client's own console**, signed in as the {$T} Brain account (never the main one). It needs no password given to any tool and no SteamCMD login. Open the console (`steam://open/console`) and enter, one build at a time:
+Half-Life's Linux depot (app 70, depot 8) holds `hw.so`, `valve/cl_dlls/gameui.so` and the rest of the Linux client. It is licensed to anyone who owns Half-Life or Day of Defeat, so anonymous SteamCMD cannot fetch it (section 1). **What worked: the Steam client's own console**, signed in as the allowed test account (never the main one). It needs no password given to any tool and no SteamCMD login. Open the console (`steam://open/console`) and enter, one build at a time:
 
 ```
 download_depot 70 8

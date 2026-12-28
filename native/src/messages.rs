@@ -8,14 +8,16 @@
 // went wrong — is authored here). Scoped to the modules studio's
 // Tauri layer actually calls (maps::map_fetch, shared::hlae_ffmpeg,
 // obs::session), plus the user-facing output of the real command-line
-// binaries (`preview_cli`, `dod-studio-cli`, `check_maps`, `check_cfgs`; see
+// binaries (`dod-studio-cli`, `check_maps`, `check_cfgs`; see
 // the `bin/` sections below). Not in scope: the dev-only binaries
 // (`dod-studio-dump`, `dod-studio-inspect`, `strip_decals`) and
 // `native/examples/`, whose output is for the developer running them
 // (#237, D19). Issue #33.
 
+pub mod batch_links;
 pub mod batch_problems;
 pub mod bsp;
+pub mod capture_folders;
 pub mod cloud;
 pub mod decal_probe;
 pub mod demo_bar_res;
@@ -24,15 +26,17 @@ pub mod demo_groups;
 pub mod demo_split;
 pub mod downloads;
 pub mod engine_build;
+pub mod game_cfgs_line;
 pub mod game_folder;
+pub mod game_freeze;
 pub mod game_remote;
 pub mod game_requests;
 pub mod game_reuse;
 pub mod hd;
 pub mod headshot_louder;
-pub mod highlights;
 pub mod hook_dll;
 pub mod killfeed_layout;
+pub mod local_copies;
 pub mod map_builds;
 pub mod map_check;
 pub mod map_wads;
@@ -666,6 +670,11 @@ pub const RENAME_NOT_IN_PLACE: &str =
     "a demo is only renamed within its own folder, never moved to another";
 pub const RENAME_SOURCE_GONE: &str = "the demo is no longer there";
 pub const RENAME_TARGET_EXISTS: &str = "a file with the new name is already there";
+/// Why each demo of an Undo stayed put when another program held the
+/// batch's undo log open (#1945); the activity log gets the error itself
+/// ([`rename_undo_journal_busy`]).
+pub const RENAME_UNDO_LOG_BUSY: &str =
+    "another program has the undo log open, so nothing was put back; try Undo again";
 
 pub fn rename_bad_name(name: &str) -> String {
     format!("`{name}` isn't a usable demo name")
@@ -683,6 +692,14 @@ pub fn rename_undo_waiting(count: usize, log: impl Display) -> String {
 pub fn rename_undo_given_up(count: usize, log: impl Display) -> String {
     format!(
         "[Rename Demos] {count} rename(s) still could not be undone and were given up; the next Undo reaches the batch before (log {log})"
+    )
+}
+
+/// Undo could not take a running batch's journal aside, so it put nothing
+/// back (#1945).
+pub fn rename_undo_journal_busy(log: impl Display, err: impl Display) -> String {
+    format!(
+        "[Rename Demos] Undo put nothing back: the journal of `{log}` could not be taken aside ({err}); try again"
     )
 }
 
@@ -737,6 +754,25 @@ pub fn obs_recording_game_waited(waited_ms: u128) -> String {
     format!("[OBS] Recording; the game waited {waited_ms} ms for it and plays on")
 }
 
+/// The go-ahead's line when the clip's recording did not start and the batch
+/// goes on (#2071). Neutral on why: the start can fail on Studio's side too.
+pub fn obs_not_recording_game_plays_on(waited_ms: u128) -> String {
+    format!(
+        "[OBS] Not recording: this clip's recording did not start; the game waited {waited_ms} \
+         ms and plays on unrecorded"
+    )
+}
+
+/// The go-ahead's line when the clip's recording did not start and the batch
+/// ends in the same pass (a Cancel, or OBS lost or refusing), whose own line
+/// says why (#2071).
+pub fn obs_not_recording_batch_ends(waited_ms: u128) -> String {
+    format!(
+        "[OBS] Not recording: this clip's recording did not start; the game waited {waited_ms} \
+         ms, and the batch ends"
+    )
+}
+
 pub fn hold_sent(command: impl Display) -> String {
     format!("[HLAE] Sent `{command}`")
 }
@@ -757,6 +793,79 @@ pub fn launcher_try_wait_failed(err: impl Display) -> String {
 
 pub fn game_up_batch_started(pid: u32, lines: impl Display) -> String {
     format!("[HLAE] The game is up (PID {pid}); started the batch: `{lines}`")
+}
+
+/// #2121: how long the open game took to run the batch's early lines.
+pub fn open_game_ran_early_lines(millis: u128) -> String {
+    format!("[HLAE] The open game ran the batch's early lines in {millis} ms")
+}
+
+/// #725: lines the open game sent before it ran this batch's early lines,
+/// which an earlier batch left (a clip a frozen game summed up after a
+/// Cancel), so this batch did not take them for its own.
+pub fn earlier_batch_lines_left_out(count: usize) -> String {
+    let lines = if count == 1 { "line" } else { "lines" };
+    format!(
+        "[HLAE] Left out {count} {lines} the open game sent before it ran this batch's early lines: they are an earlier batch's"
+    )
+}
+
+/// #725: marker sources of the open game, each with how many lines it held,
+/// never brought this batch's early-lines echo within `grace` of the first
+/// line each brought after the start, so their lines go on as this batch's
+/// unsorted. Only a source whose own grace ran out is named as such; the log
+/// letting go with the pipe is said as that (#2402's re-check, finding 14).
+pub fn open_game_echo_never_came(
+    sources: &[crate::game_handoff::NeverEchoed],
+    grace: impl Display,
+) -> String {
+    use crate::game_handoff::MarkerSource;
+    let name = |source| match source {
+        MarkerSource::ConsoleLog => "the console log",
+        MarkerSource::EventsPipe => "the events pipe",
+    };
+    let own: Vec<&str> = sources
+        .iter()
+        .filter(|s| !s.with_pipe)
+        .map(|s| name(s.source))
+        .collect();
+    let (on, whose) = match own.as_slice() {
+        [one] => ((*one).to_string(), "its"),
+        _ => (format!("either {}", own.join(" or ")), "each one's"),
+    };
+    let along: String = sources
+        .iter()
+        .filter(|s| s.with_pipe)
+        .map(|s| format!(", and from {} with it,", name(s.source)))
+        .collect();
+    let held: usize = sources.iter().map(|s| s.held).sum();
+    let lines = if held == 1 { "line" } else { "lines" };
+    let held = if held == 0 {
+        String::new()
+    } else {
+        format!(" ({held} {lines} held till now)")
+    };
+    format!(
+        "[HLAE] The open game's early-lines echo never came on {on} within {grace} of {whose} first line after the batch's start, so what comes from there{along} is taken as this batch's{held}"
+    )
+}
+
+/// #725: lines the open game's sources still held, with no echo yet, when
+/// the batch stopped inside the grace: dropped, since that soon after the
+/// start no clip of the batch can end in them.
+pub fn open_game_held_lines_dropped_at_stop(count: usize) -> String {
+    let lines = if count == 1 { "line" } else { "lines" };
+    format!(
+        "[HLAE] Dropped {count} {lines} the open game sent before this batch's early-lines echo, which had not come when the batch stopped"
+    )
+}
+
+/// #2121: the open game never said it ran the early lines, so the batch
+/// started once the wait for it ran out.
+pub fn open_game_never_echoed(waited: impl Display) -> String {
+    format!(
+        "[HLAE] The open game didn't confirm the batch's early lines within {waited}; starting the batch anyway"
+    )
 }
 
 pub fn handoff_failed(why: impl Display) -> String {
@@ -932,6 +1041,18 @@ pub fn game_left_open(pid: u32, lines: impl Display) -> String {
     format!("[HLAE] Left the game open (PID {pid}): `{lines}`")
 }
 
+/// `taskkill` refused to end a process that is still running, or could not
+/// run at all (#2148). Launch and capture both end processes this way.
+pub fn taskkill_failed(pid: u32, why: impl Display) -> String {
+    format!("[process] Could not end process {pid} with taskkill: {why}")
+}
+
+/// The batch's game was still listed once the wait after ending it ran out
+/// (#2148), worded as [`launcher_still_running`].
+pub fn game_still_running_after_kill(pid: u32, secs: u64) -> String {
+    format!("[capture] The game (PID {pid}) was still running {secs} s after it was ended")
+}
+
 pub fn game_unreachable_to_stop(pid: u32, outcome: impl std::fmt::Debug) -> String {
     format!(
         "[HLAE] Could not reach the game (PID {pid}) to stop its recording and demo: {outcome:?}"
@@ -1075,16 +1196,22 @@ pub fn batch_failed_see_log(reason: impl Display) -> String {
     format!("{reason} — see [HLAE] lines above in this log for timing.")
 }
 
-pub fn mklink_unusable_path(junction: impl Display, target: impl Display) -> String {
-    format!("Can't link {junction} to {target}: the path has characters mklink can't take")
+pub fn folder_link_unusable_path(junction: impl Display, target: impl Display) -> String {
+    format!("Can't link {junction} to {target}: the path is empty or not valid Unicode")
 }
 
-pub fn mklink_failed(junction: impl Display, target: impl Display, stderr: impl Display) -> String {
-    format!("Could not link {junction} to {target} (mklink): {stderr}")
+pub fn folder_link_failed(
+    junction: impl Display,
+    target: impl Display,
+    err: impl Display,
+) -> String {
+    format!("Could not link {junction} to {target}: {err}")
 }
 
-pub fn mklink_not_run(junction: impl Display, err: impl Display) -> String {
-    format!("Could not run mklink to link {junction}: {err}")
+/// A folder link's target is on a network share, which a junction can't
+/// point at (#1915).
+pub fn junction_to_network_path(target: impl Display) -> String {
+    format!("{target} is a network path; a folder link needs a local drive")
 }
 
 pub fn capture_dir_create_failed(dir: impl Display, err: impl Display) -> String {
@@ -1093,16 +1220,16 @@ pub fn capture_dir_create_failed(dir: impl Display, err: impl Display) -> String
 
 pub fn capture_dir_unusable_path(junction: impl Display, dir: impl Display) -> String {
     format!(
-        "Can't link {junction} to capture directory {dir}: the path has characters mklink can't take"
+        "Can't link {junction} to capture directory {dir}: the path is empty or not valid Unicode"
     )
 }
 
 pub fn capture_dir_link_failed(
     junction: impl Display,
     dir: impl Display,
-    stderr: impl Display,
+    err: impl Display,
 ) -> String {
-    format!("Could not link {junction} to capture directory {dir} (mklink): {stderr}")
+    format!("Could not link {junction} to capture directory {dir}: {err}")
 }
 
 pub fn invalid_demo_path(path: impl Display) -> String {
@@ -1259,91 +1386,6 @@ pub fn maps_fetch_failed(map: impl Display, err: impl Display) -> String {
     format!("  {:<24} FAILED: {}", map, err)
 }
 
-// ── bin/preview_cli/main.rs (#237) ────────────────────────────────────────
-
-pub const PREVIEW_DROP_PROMPT: &str =
-    "Drag and drop demo files or directories into this window and press Enter.";
-pub const PREVIEW_BLANK_TO_EXIT: &str = "(To exit without processing, leave blank and press Enter)";
-pub const PREVIEW_INPUT_PROMPT: &str = "> ";
-pub const PREVIEW_PRESS_ENTER_TO_EXIT: &str = "\nPress Enter to exit...";
-pub const PREVIEW_UNNAMED_PLAYER: &str = "<unnamed>";
-pub const PREVIEW_ALL_PLAYERS_HINT: &str =
-    "  HLTV demo: bookmarking all players. Re-run with --player to narrow it to one.";
-pub const PREVIEW_ROSTER_HEADER: &str =
-    "  players with highlights (pass one to --player, by name or index):";
-
-pub fn preview_create_dir_failed(dir: impl Display, err: impl Display) -> String {
-    format!("Failed to create output directory {}: {}", dir, err)
-}
-
-pub fn preview_output_dir(dir: impl Display) -> String {
-    format!("Output directory: {}", dir)
-}
-
-pub fn preview_read_dir_failed(dir: impl Display, err: impl Display) -> String {
-    format!("Failed to read directory {}: {}", dir, err)
-}
-
-pub fn preview_skipped_not_dem(path: impl Display) -> String {
-    format!("Skipped: {} — not a .dem file", path)
-}
-
-pub fn preview_skipped_not_found(path: impl Display) -> String {
-    format!("Skipped: {} — not found or not accessible", path)
-}
-
-pub fn preview_batch_complete(processed: usize, skipped: usize) -> String {
-    format!(
-        "\nBatch Complete\n  Processed: {}  |  Skipped: {}",
-        processed, skipped
-    )
-}
-
-pub fn preview_roster_row(index: usize, kills: u32, streaks: usize, name: impl Display) -> String {
-    format!("    {index:>3}  {kills:>3} kills in {streaks:>2} streaks   {name}")
-}
-
-pub fn preview_processing(name: impl Display) -> String {
-    format!("Processing: {}", name)
-}
-
-pub fn preview_skipped_unreadable(name: impl Display, err: impl Display) -> String {
-    format!("  Skipped: {} — could not read it as a demo: {}", name, err)
-}
-
-pub fn preview_player_ignored_for_pov(name: impl Display) -> String {
-    format!(
-        "  Note: {} is a POV demo — --player ignored (its camera is already one player's)",
-        name
-    )
-}
-
-pub fn preview_skipped_no_highlights(name: impl Display) -> String {
-    format!("  Skipped: {} — no highlights found", name)
-}
-
-pub fn preview_skipped_no_player_match(name: impl Display, want: impl Display) -> String {
-    format!(
-        "  Skipped: {} — no highlights for a player matching \"{}\"",
-        name, want
-    )
-}
-
-pub fn preview_bookmarking_only(name: impl Display, index: impl Display) -> String {
-    format!(
-        "  Bookmarking only {} (index {}) — the camera stays with the auto-director",
-        name, index
-    )
-}
-
-pub fn preview_saved(name: impl Display) -> String {
-    format!("  Saved: {}", name)
-}
-
-pub fn preview_write_failed(name: impl Display, err: impl Display) -> String {
-    format!("  Failed to write {}: {}", name, err)
-}
-
 // ── bin/cli.rs (dod-studio-cli, #237) ─────────────────────────────────────
 // The Markdown report's headings and table columns are the report's layout,
 // not messages, and stay in cli.rs; so does clap's `--help` text, which is the
@@ -1361,6 +1403,15 @@ pub fn cli_error(err: impl Display) -> String {
 
 pub fn cli_error_analyzing(path: impl Display, err: impl Display) -> String {
     format!("Error analyzing {}: {}", path, err)
+}
+
+/// A demo whose deaths came before their spawns: those lives are left out of
+/// the report's lifespans (#1998).
+pub fn cli_invalid_lifespans(path: impl Display, count: usize) -> String {
+    let lives = if count == 1 { "life" } else { "lives" };
+    format!(
+        "Warning: {path}: {count} {lives} left out of the lifespans (each death is stamped before its spawn)"
+    )
 }
 
 pub fn cli_analyzing_input(path: impl Display) -> String {
@@ -1572,16 +1623,7 @@ pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> Str
 
 // ── game_config/cfg_warn.rs: activity log (#237) ───────────────────
 
-pub fn decal_flush_game_cfgs_set_values(found: impl Display) -> String {
-    format!(
-        "⚠️ **The game's own configs set values this pipeline depends on**: {found}. Nothing here \
-         changes them — they are yours. But `r_decals` decides how many decals the engine keeps, \
-         and the sweep is sized to it; `mirv_fov` decides what counts as on screen. Stating them \
-         in the app's Init Commands instead puts them where the pipeline can see them. The FOV \
-         above has been used for this capture; `r_decals` has not, because the pipeline's own pin \
-         runs after the config and would override it anyway."
-    )
-}
+// The game-configs line and its clauses live in `messages/game_cfgs_line.rs`.
 
 pub const DECAL_FLUSH_SKIPPED_NO_RING: &str = "⚠️ **Decal flush skipped** — Flush Decals Between Clips is on, but r_decals \
      resolves to 0 (stated in Initial Commands or a config they exec, in one of the game's configs, \
@@ -2037,13 +2079,6 @@ pub fn cleanup_session_junction_failed(
     format!("[cleanup] Failed to remove session_junction {path}: {why}")
 }
 
-pub fn cleanup_pool_junction_failed(
-    path: impl std::fmt::Display,
-    why: impl std::fmt::Display,
-) -> String {
-    format!("[cleanup] Failed to remove pool junction {path}: {why}")
-}
-
 pub fn cleanup_exit_trigger_failed(
     path: impl std::fmt::Display,
     why: impl std::fmt::Display,
@@ -2112,6 +2147,15 @@ pub fn cleanup_primer_demo_failed(
 ) -> String {
     format!(
         "⚠️ **Cleanup** — could not remove {demo} after retrying: {why} (auto_clear_temp_demos left it behind; hl.exe may still have had it open)"
+    )
+}
+
+/// The `_preview.dem` copies an older Launch Preview patched, cleared
+/// (`shared::paths::remove_old_previews`, #2269).
+pub fn old_previews_removed(count: usize, dir: impl std::fmt::Display) -> String {
+    format!(
+        "🧹 **Cleanup** — removed {count} old Launch Preview cop{} from `{dir}`",
+        if count == 1 { "y" } else { "ies" }
     )
 }
 

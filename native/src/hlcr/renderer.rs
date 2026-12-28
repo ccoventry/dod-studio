@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use super::config::{RenderCodec, RenderConfig};
+use super::kill_times::{self, NoKillTimes};
 use super::scanner::{ClipData, ClipType};
 use lock_recover::lock_or_recover;
 
@@ -59,32 +60,46 @@ fn estimate_reservation_bytes(clip: &ClipData) -> u64 {
 }
 
 /// What an Uncompressed RGB file adds to `estimate_reservation_bytes`, the
-/// one codec that writes the raw frames themselves rather than compressing
-/// below them (#1739): the sound (as big as the take's wav), and per frame
-/// a chunk header and index entry (24 bytes) and up to 3 bytes of padding
-/// on each row, which AVI pads to 4 bytes; plus room for the headers.
-fn uncompressed_rgb_extra_bytes(clip: &ClipData) -> u64 {
+/// one codec that writes the raw frames themselves (#1739): the sound (the
+/// take's wav, or for a take with none its silent track at `fps`, #2300),
+/// and per frame a chunk header and index entry (24 bytes) and up to 3
+/// bytes of padding on each row (AVI pads rows to 4); plus the headers.
+fn uncompressed_rgb_extra_bytes(clip: &ClipData, fps: u32) -> u64 {
     const HEADERS_BYTES: u64 = 64 * 1024;
-    let wav_bytes = clip
-        .wav_file
-        .as_ref()
-        .and_then(|w| std::fs::metadata(Path::new(&clip.take_folder).join(w)).ok())
-        .map_or(0, |m| m.len());
+    let sound_bytes = match &clip.wav_file {
+        _ if clip.has_no_sound => ffmpeg_args::silent_track_bytes(clip.frame_count, fps),
+        Some(w) => std::fs::metadata(Path::new(&clip.take_folder).join(w)).map_or(0, |m| m.len()),
+        None => 0,
+    };
     let per_frame = 24 + 3 * clip.height as u64;
-    HEADERS_BYTES + wav_bytes + per_frame * clip.frame_count as u64
+    HEADERS_BYTES + sound_bytes + per_frame * clip.frame_count as u64
 }
 
 /// Best-effort required-bytes estimate for one job, whatever its status —
 /// exact for a SourceCopy job (the source file already exists on disk, so
 /// this just measures it). For every other codec: what finished renders of
-/// the same codec and frame size actually wrote per frame, plus a margin,
-/// once there is one to learn from (#120); until then the same conservative
-/// raw-frame estimate as `estimate_reservation_bytes` above, which also caps
-/// the learned figure. Shared by `run_render_job`'s own JIT drive routing
-/// (only ever called there for a job about to start) and the Render footer's
+/// the same codec, frame size and frame rate (#1918) actually wrote per
+/// frame, plus a margin, once there is one to learn from (#120); until then
+/// the same conservative raw-frame estimate as `estimate_reservation_bytes`
+/// above, which also caps the learned figure. For the Render footer's
 /// whole-queue "Required (Estimated)" figure (called for every
-/// Queued/Rendering job, not just the one about to run).
-pub fn job_reservation_estimate(clip: &ClipData, codec: RenderCodec, custom_args: &str) -> u64 {
+/// Queued/Rendering job) and the room made before a batch. `setting_fps` is
+/// Render Settings' Source FPS: the rate is the one the render reads the
+/// frames at (`take_meta::render_fps`), decided here so no caller decides
+/// it its own way (#1918).
+pub fn job_reservation_estimate(
+    clip: &ClipData,
+    codec: RenderCodec,
+    custom_args: &str,
+    setting_fps: u32,
+) -> u64 {
+    let (fps, _) = super::take_meta::render_fps(Path::new(&clip.take_folder), setting_fps);
+    reservation_at_rate(clip, codec, custom_args, fps)
+}
+
+/// [`job_reservation_estimate`] for frames read at `fps`, for a caller that
+/// has read the rate already, like `run_render_job`'s drive routing.
+fn reservation_at_rate(clip: &ClipData, codec: RenderCodec, custom_args: &str, fps: u32) -> u64 {
     if codec == RenderCodec::SourceCopy {
         let take_folder = PathBuf::from(&clip.take_folder);
         let video_name = clip.video_file.as_deref().unwrap_or_default();
@@ -94,9 +109,9 @@ pub fn job_reservation_estimate(clip: &ClipData, codec: RenderCodec, custom_args
     }
     let mut raw = estimate_reservation_bytes(clip);
     if codec == RenderCodec::UncompressedRgb {
-        raw += uncompressed_rgb_extra_bytes(clip);
+        raw += uncompressed_rgb_extra_bytes(clip, fps);
     }
-    rate_key(clip, codec, custom_args)
+    rate_key(clip, codec, custom_args, fps)
         .and_then(|key| {
             let rates = learned_rates().lock().ok()?;
             rates
@@ -115,12 +130,13 @@ pub fn job_reservation_estimate(clip: &ClipData, codec: RenderCodec, custom_args
 //
 // No per-codec table of guessed
 // ratios. Each codec's real bytes per frame are measured from renders that
-// finished, per frame size (a 4K ProRes frame is not a 720p one), and later
-// jobs reserve that plus a margin. The first clip of a kind keeps the
-// uncompressed estimate, except a ProRes profile, which borrows another
-// profile's measured rate through their size ratio (the one place a ratio is
-// written down). Kept for the whole app session: a codec's rate at a
-// frame size doesn't change between batches.
+// finished, per frame size (a 4K ProRes frame is not a 720p one) and frame
+// rate (#1918), and later jobs reserve that plus a margin. The first clip of
+// a kind keeps the uncompressed estimate, except a ProRes profile, which
+// borrows another profile's measured rate through their size ratio (the one
+// place a ratio is written down). Kept in memory for the whole app session,
+// never saved: a codec's rate at a frame size and frame rate doesn't change
+// between batches.
 
 /// Head-room over the largest rate seen, since footage varies from clip to
 /// clip (smoke and fast motion compress worse).
@@ -144,16 +160,20 @@ fn learned_rate_margin(codec: RenderCodec) -> f64 {
 }
 
 /// What a rate is learned per: codec (with its custom args, which can be
-/// anything), the HUD stream (always ProRes 4444 with alpha), frame size.
+/// anything), the HUD stream (always ProRes 4444 with alpha), frame size,
+/// and the rate the frames are read at: an inter-frame codec writes far more
+/// per frame at 60 fps than at 300, where neighbouring frames differ less
+/// (#1918).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct RateKey {
     codec: String,
     hud: bool,
     width: u32,
     height: u32,
+    fps: u32,
 }
 
-fn rate_key(clip: &ClipData, codec: RenderCodec, custom_args: &str) -> Option<RateKey> {
+fn rate_key(clip: &ClipData, codec: RenderCodec, custom_args: &str, fps: u32) -> Option<RateKey> {
     if clip.width == 0 || clip.height == 0 || clip.frame_count == 0 {
         return None;
     }
@@ -169,12 +189,13 @@ fn rate_key(clip: &ClipData, codec: RenderCodec, custom_args: &str) -> Option<Ra
         hud,
         width: clip.width,
         height: clip.height,
+        fps,
     })
 }
 
 /// The ProRes profiles differ mostly in their target rate, so before the
 /// first render of one profile finishes, another profile's rate at the same
-/// frame size, scaled by the two profiles' size ratio
+/// frame size and frame rate, scaled by the two profiles' size ratio
 /// (`RenderCodec::prores_profile`), is a far better guess than the raw
 /// estimate. The largest such figure wins, like `record_output_size`.
 fn prores_rate_from_another_profile(
@@ -210,14 +231,12 @@ fn learned_rates() -> &'static Mutex<HashMap<RateKey, f64>> {
     RATES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Records what a finished render of `clip` actually wrote, for later jobs'
-/// reservations. Keeps the largest rate per key, so one small clip can't
-/// talk the estimate down for a bigger one.
-fn record_output_size(clip: &ClipData, codec: RenderCodec, custom_args: &str, bytes: u64) {
-    let Some(key) = rate_key(clip, codec, custom_args) else {
-        return;
-    };
-    let rate = bytes as f64 / clip.frame_count as f64;
+/// Records what a finished render of `frames` frames actually wrote under
+/// `key` ([`rate_key`]), for later jobs' reservations. Keeps the largest
+/// rate per key, so one small clip can't talk the estimate down for a bigger
+/// one.
+fn record_output_size(key: RateKey, frames: usize, bytes: u64) {
+    let rate = bytes as f64 / frames as f64;
     if let Ok(mut rates) = learned_rates().lock() {
         let entry = rates.entry(key).or_insert(rate);
         *entry = entry.max(rate);
@@ -382,15 +401,23 @@ pub async fn run_render_job(
         return;
     }
     let job = RenderJob::new(job_id, clip, config, tx, cancel_rx);
-    // The take's own capture rate when its `dodstudio_take.json` says, else
-    // Render Settings' Source FPS (`take_meta::render_fps`).
-    let (fps_used, fps_from_take) = super::take_meta::render_fps(&job.take_folder, job.config.fps);
+    let fps_used = job.fps_used;
 
     if let Err(reason) = check_inputs(&job) {
         job.refuse(reason);
         return;
     }
-    log_render_fps(&job, fps_used, fps_from_take);
+    log_render_fps(&job, fps_used, job.fps_from_take);
+    crate::log_markdown(&crate::messages::render::kill_times(
+        &job.job_id,
+        &job.kill_times,
+    ));
+    if job.clip.has_no_sound {
+        crate::log_markdown(&crate::messages::render::rendering_with_silent_track(
+            &job.job_id,
+            job.take_folder.display(),
+        ));
+    }
     // A deleted take's segments go whatever this render is (#1451), the
     // setting off included: turning it off to save space gets the space back.
     segmented::remove_orphans(&job).await;
@@ -398,7 +425,7 @@ pub async fn run_render_job(
     // The guard releases this job's reservation on every exit path below —
     // see `ReservationGuard`'s own doc comment.
     let Some((output_folder, _reservation_guard, segments)) =
-        reserve_room(&job, &reservations, fps_used).await
+        reserve_room(&job, &reservations).await
     else {
         return;
     };
@@ -445,7 +472,7 @@ pub async fn run_render_job(
         encode: &encode,
         threads,
         out_file: &output.partial,
-        clip_tag: job.config.clip_tag.as_deref(),
+        tags: ffmpeg_args::FileTags::of(&job),
     }
     .to_args();
     ffmpeg_run::run_ffmpeg(&job, args, &output).await;
@@ -467,13 +494,13 @@ fn available_threads() -> Option<usize> {
 async fn reserve_room(
     job: &RenderJob,
     reservations: &Arc<Mutex<HashMap<PathBuf, u64>>>,
-    fps_used: u32,
 ) -> Option<(PathBuf, ReservationGuard, Option<segmented::Prepared>)> {
-    let mut prepared = segmented::prepare(job, fps_used);
-    let one_piece_bytes = job_reservation_estimate(
+    let mut prepared = segmented::prepare(job, job.fps_used);
+    let one_piece_bytes = reservation_at_rate(
         &job.clip,
         job.config.target_codec,
         &job.config.custom_codec_args,
+        job.fps_used,
     );
     let mut asks = prepared
         .as_ref()
@@ -554,11 +581,11 @@ pub fn job_peak_reservation_estimate(
     custom_args: &str,
     setting_fps: u32,
 ) -> u64 {
-    let one_piece = job_reservation_estimate(clip, codec, custom_args);
+    let (fps_used, _) = super::take_meta::render_fps(Path::new(&clip.take_folder), setting_fps);
+    let one_piece = reservation_at_rate(clip, codec, custom_args, fps_used);
     if codec == RenderCodec::SourceCopy {
         return one_piece;
     }
-    let (fps_used, _) = super::take_meta::render_fps(Path::new(&clip.take_folder), setting_fps);
     segment_plan::plan(&segmented::take_facts(clip, codec, fps_used)).map_or(one_piece, |plan| {
         segment_plan::peak_bytes(one_piece, &plan, 0)
     })
@@ -573,10 +600,19 @@ struct RenderJob {
     tx: mpsc::Sender<RenderUpdate>,
     cancel: Arc<AtomicBool>,
     take_folder: PathBuf,
+    /// The rate the frames are read at, read once as the job starts
+    /// (`take_meta::render_fps`), and whether it is the take's own. A take's
+    /// file can be written while it renders (#2010): its size is still
+    /// learned at this rate (#1918).
+    fps_used: u32,
+    fps_from_take: bool,
     is_hud: bool,
     /// "Skip" — leave an OBS take as OBS wrote it. No FFmpeg involved at
     /// all, just a copy into the export pool with the pipeline's naming applied.
     is_source_copy: bool,
+    /// Where the kills are in the video, or why nobody can say (part of
+    /// #2067).
+    kill_times: Result<String, NoKillTimes>,
 }
 
 impl RenderJob {
@@ -588,15 +624,21 @@ impl RenderJob {
         cancel: Arc<AtomicBool>,
     ) -> Self {
         let take_folder = PathBuf::from(&clip.take_folder);
+        let (fps_used, fps_from_take) = super::take_meta::render_fps(&take_folder, config.fps);
         let is_hud = clip.clip_type == ClipType::HudOnly;
         let is_source_copy = config.target_codec == RenderCodec::SourceCopy;
+        // A HUD pass never uses them (`encode_settings`).
+        let custom_args = config.custom_args().filter(|_| !is_hud);
         Self {
             job_id,
             clip,
-            config,
             tx,
             cancel,
+            kill_times: kill_times::for_render(&take_folder, fps_used, custom_args),
+            config,
             take_folder,
+            fps_used,
+            fps_from_take,
             is_hud,
             is_source_copy,
         }
@@ -661,7 +703,8 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
     let ffmpeg_path = PathBuf::from(&job.config.ffmpeg_path);
     let is_global = job.config.ffmpeg_path == "ffmpeg";
     // `None` is an OBS take: its audio is already muxed into `video_file`,
-    // so there is nothing to join against a wav.
+    // so there is nothing to join against a wav; or a take with no sound,
+    // which renders with a silent track (#2300).
     let wav_file: Option<PathBuf> = clip.wav_file.as_ref().map(|w| job.take_folder.join(w));
 
     // Skip mode never spawns FFmpeg, so a misconfigured FFmpeg path must not
@@ -682,11 +725,13 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
         return Err(crate::messages::render::audio_file_not_found(wav.display()));
     }
     // The alpha stream carries no sound of its own, so a HUD/alpha composite
-    // always needs a separate wav — an OBS take's muxed-in audio can't cover it.
-    if job.is_hud && wav_file.is_none() {
+    // needs a separate wav — an OBS take's muxed-in audio can't cover it —
+    // unless the take has no sound at all and renders with a silent track
+    // (#2300).
+    if job.is_hud && wav_file.is_none() && !clip.has_no_sound {
         return Err(crate::messages::render::hud_needs_separate_audio());
     }
-    if clip.video_file.is_none() && wav_file.is_none() {
+    if clip.video_file.is_none() && wav_file.is_none() && !clip.has_no_sound {
         return Err(crate::messages::render::no_audio_source());
     }
     // Gated on the same predicate the Tauri layer uses to decide whether to
@@ -698,6 +743,8 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
             crate::messages::render::skip_not_for_hud()
         } else if clip.wav_file.is_some() {
             crate::messages::render::skip_not_with_separate_audio()
+        } else if clip.has_no_sound {
+            crate::messages::render::skip_not_without_sound()
         } else {
             crate::messages::render::skip_needs_video()
         });
@@ -903,8 +950,9 @@ impl OutputNaming {
 }
 
 /// The wav's part of a file name: `_<stem>`, nothing for the usual
-/// `sound.wav`. An OBS take has no wav to derive a suffix from — base_name
-/// already carries the distinguishing "-obs" suffix the scanner gave it.
+/// `sound.wav`. An OBS take, or one with no sound, has no wav to derive a
+/// suffix from — base_name already carries the distinguishing "-obs" or
+/// "-silent" suffix the scanner gave it.
 fn wav_part(wav_file: Option<&str>) -> String {
     match wav_file {
         Some(wav) => {

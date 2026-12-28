@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { highlightStartSeconds, highlightDurationSeconds, highlightEndSeconds } from './highlight_time.js';
-import { clockFloor as formatClock } from './time_format.js';
+import { clockFloor as formatClock, durationText } from './time_format.js';
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 // A late highlight: frame-record index 50000 / 100 would say 8:20, but the
 // demo player's clock at the first kill reads 10:12.
@@ -57,5 +62,24 @@ describe('highlightEndSeconds (#1668)', () => {
 
   it('is null for a highlight saved before viewdemo_times existed', () => {
     expect(highlightEndSeconds({ kills: [], start_tick: 0, end_tick: 100 })).toBeNull();
+  });
+});
+
+describe('tied to the in-game Review box (#1601)', () => {
+  // The table goldsrc-hooks/src/review_header.rs also checks the box's
+  // Duration against, with each time as the queue carries it: Dur. and the
+  // box must write the same text.
+  const rows = fs
+    .readFileSync(path.join(repo, 'test-fixtures', 'review_durations.tsv'), 'utf8')
+    .split(/\r?\n/)
+    .filter((l) => l.trim() && !l.startsWith('#'))
+    .map((l) => l.split('\t'));
+
+  it("Dur. writes each range's duration as the table says", () => {
+    expect(rows.length).toBeGreaterThan(0);
+    rows.forEach(([first, last, text]) => {
+      const streak = { kills: [[1, Number(first), 'K98'], [2, Number(last), 'K98']] };
+      expect(durationText(highlightDurationSeconds(streak, 100)), `${first} ${last}`).toBe(text);
+    });
   });
 });

@@ -7,6 +7,10 @@ modules, with whether the game came back and the dump's path), and the movie
 install's qconsole.log for the engine's own fatal errors. Groups crashes by
 where they happened (`module+offset`, which is the same every run), newest
 first, with what was happening just before, and marks the ones already known.
+A crash inside one of Windows' own modules (the C runtime's included) is
+grouped by the module and its known note's issue when it has one, else by its
+first frame outside them, else by the module alone, since their offsets move
+with every update; where it stopped is still printed with it.
 
 usage: python crash_report.py [--game DIR] [--context N] [--all]
   --game     the Half-Life folder DoD Studio launches, for qconsole.log (else
@@ -69,6 +73,11 @@ KNOWN = {
     # src/demoplayer_dict_cache.rs. Often a silent exit instead of this line.
     "demoplayer.dll+0x48e0": "#1392 (25th Anniversary build): the demo player's event list read a freed array "
                              "on a second viewdemo -- demoplayer_dict_cache guards this; check its log line",
+    # #1965: client.dll's spec_mode handler takes the map's base name with
+    # COM_FileBase (+0x887c0, from the helper at +0x22040) and never checks
+    # for an empty one, so with no map loaded it writes past the stack.
+    "client.dll+0x888a9": "#1965: spec_mode ran with no map loaded and DoD's client wrote past the stack; "
+                          "not the map's fault -- spec_mode_guard guards this; check its log line",
 }
 # The hook DLL's own offsets move with every build, so its known crashes are
 # matched by the address they read instead: `reading 0x...` -> what it most
@@ -166,6 +175,13 @@ HANG_TEST_MARK = "made on purpose by ds_debug_hang_test"
 HANG_TEST_WHERE = "ds_debug_hang_test (a freeze made on purpose)"
 KNOWN[HANG_TEST_WHERE] = "a test of the hang reporter, not a bug: ds_debug_hang_test stopped the game"
 HANG_DUMP = re.compile(r"HANG:\s+dump (?P<path>.+) \([\d.]+ MB\)$")
+# The first crash of a session gets a minidump too (crash_dump.rs); the line
+# ends with the fault the dump is of, which may not be the block's above it.
+CRASH_DUMP = re.compile(r"CRASH:\s+dump (?P<path>.+?) \([\d.]+ MB\)(?:; fault .*)?$")
+# A fault on the engine's thread is dumped where it is first seen; if the
+# game then went on, the dump is deleted and this line, a frame later and
+# so maybe after other lines, says so.
+WENT_ON = re.compile(r"the game went on after this fault, so its dump (?P<path>.+) was deleted$")
 HANG_END = re.compile(r"HANG-END: frames resumed after (?P<secs>[\d.]+) s")
 # A stall where the engine kept loading textures (#1557): one line, no stack.
 # Listed only when the session ended inside it: a SLOW-LOAD-END says it came
@@ -176,9 +192,14 @@ SLOW_LOAD_WHERE = "slow load (no stack: still loading textures)"
 KNOWN[SLOW_LOAD_WHERE] = ("#1557: a long map load (usually the first map with HD textures) that was still "
                           "loading when the game was closed or killed; not a hang")
 # A thread stuck in a wait or a sleep stops inside Windows; the frame that
-# says whose wait it is is the first one outside Windows' own modules.
+# says whose wait it is is the first one outside Windows' own modules. A crash
+# inside one is grouped the same way, since those modules' offsets move with
+# every Windows update (#1997); the C runtime, OpenGL, sound and network DLLs
+# the game loads are Windows' too, not the game's or the hook's.
 SYSTEM_MODULES = {"ntdll.dll", "kernelbase.dll", "kernel32.dll", "win32u.dll", "user32.dll",
-                  "gdi32.dll", "gdi32full.dll", "ucrtbase.dll", "msvcrt.dll", "combase.dll"}
+                  "gdi32.dll", "gdi32full.dll", "ucrtbase.dll", "msvcrt.dll", "combase.dll",
+                  "vcruntime140.dll", "msvcp140.dll", "opengl32.dll", "dsound.dll", "winmm.dll",
+                  "ws2_32.dll"}
 
 
 # How many distinct named functions a freeze's line lists, innermost first.
@@ -186,11 +207,31 @@ MAX_NAMED = 6
 
 
 def first_own_frame(where, frames):
-    """The first frame (where it stopped, then its callers) not in a Windows module."""
+    """The first frame (where it stopped, then its callers) not in a Windows module.
+    The stack is a scan, not an unwind, so a word inside hw.dll's DPrintf text
+    buffer is skipped: it is data the scan read, not a return address (#1851, #1997)."""
     for frame in ([where] if where else []) + frames:
-        if frame.split("+")[0].lower() not in SYSTEM_MODULES:
+        if frame.split("+")[0].lower() not in SYSTEM_MODULES and not dprintf_buffer_build([frame]):
             return frame
     return where or "(stack not read)"
+
+
+def crash_group(where, detail, frames):
+    """The key a crash is grouped under: where it stopped, or for a crash inside
+    a Windows module its first frame outside them (#1997). A Windows module's
+    crash with a known note groups as the module and the note's issue, never
+    the module's offset, which moves with every Windows update, nor a stack
+    word, which for #1851's crash is whatever data the scan read. With no note
+    and no frame of ours it is the module alone."""
+    module = where.split("+")[0]
+    if module.lower() in SYSTEM_MODULES:
+        issue = re.match(r"#\d+", known(where, detail, frames))
+        if issue:
+            return f"{module} ({issue.group(0)})"
+    own = first_own_frame(where, frames)
+    if own != where or module.lower() not in SYSTEM_MODULES:
+        return own
+    return f"{module} (no frame of ours on the stack)"
 
 
 def hang_outcome(lines, start):
@@ -247,6 +288,7 @@ def log_crashes(lines, date, context):
     out = []
     level, session = None, None
     before = collections.deque(maxlen=context)
+    deleted = {g.group("path") for g in (WENT_ON.search(line) for line in lines) if g}
     i = 0
     while i < len(lines):
         m = HEADER.match(lines[i])
@@ -258,15 +300,21 @@ def log_crashes(lines, date, context):
             level = msg[len("level: "):]
         c = CRASH.match(msg) if m else None
         if c and not msg.startswith("CRASH:   "):
-            frames = []
+            frames, dump = [], None
             j = i + 1
             while j < len(lines) and "CRASH:   " in lines[j]:
                 f = FRAME.search(lines[j])
                 if f:
                     frames.append(f.group("frame"))
+                d = CRASH_DUMP.search(lines[j])
+                if d and d.group("path") not in deleted:
+                    dump = d.group("path")
                 j += 1
+            detail = c.group("detail")
+            if dump:
+                detail = f"{detail}; dump {dump}" if detail else f"dump {dump}"
             out.append((date, m.group("time"), m.group("demo"), c.group("where"), c.group("what"),
-                        c.group("detail"), frames, list(before), level, session))
+                        detail, frames, list(before), level, session))
             i = j
             continue
         h = HANG.match(msg) if m else None
@@ -353,21 +401,30 @@ def main():
     crashes = hook_crashes(args.context)
     by_where = collections.defaultdict(list)
     for c in crashes:
-        by_where[c[3]].append(c)
+        # A freeze's place is already its first frame outside Windows (log_crashes).
+        # A crash and a freeze at one place are two things, so each has its own group.
+        froze = c[4].startswith("freeze: ")
+        by_where[c[3] if froze else crash_group(c[3], c[5], c[6]), froze].append(c)
     groups = sorted(by_where.items(), key=lambda kv: max((c[0], c[1]) for c in kv[1]), reverse=True)
 
     print(f"== Crashes and freezes recorded by the hook DLL ({LOGS}) ==")
     if not groups:
         print("none")
-    for where, occ in groups:
+    for (where, froze), occ in groups:
         occ.sort(key=lambda c: (c[0], c[1]), reverse=True)
         first = occ[0]
-        print(f"\n{where}  x{len(occ)}  ({first[4]}{', ' + first[5] if first[5] else ''})")
-        print(f"  {known(where, first[5], first[6])}")
+        # The stack is a scan, not an unwind, so a group taken from it may be a data word (#1997).
+        from_stack = not froze and where != first[3] and where in first[6]
+        label = " (first word of ours on the stack)" if from_stack else ""
+        print(f"\n{where}{label}  x{len(occ)}  ({first[4]}{', ' + first[5] if first[5] else ''})")
+        # Where it stopped, not the group: a note can name a Windows module's crash (#1851).
+        print(f"  {known(first[3], first[5], first[6])}")
         modules = list(dict.fromkeys(f.split("+")[0] for f in first[6]))
         print(f"  call stack runs through: {' <- '.join(modules) or '(none recorded)'}")
-        for date, time, demo, _, _, _, frames, before, level, session in (occ if args.all else occ[:1]):
+        for date, time, demo, stopped, _, _, frames, before, level, session in (occ if args.all else occ[:1]):
             when = f"{date} {time}" + (f", {float(demo):.0f} s of playback into the session" if demo else "")
+            if stopped != where:
+                when += f", stopped inside {stopped}"
             print(f"  -- {when}" + (f", last level loaded: {level}" if level else "") + (f" (session started {session})" if session else ""))
             for line in before:
                 m = HEADER.match(line)

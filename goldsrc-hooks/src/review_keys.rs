@@ -22,7 +22,8 @@
 //! answer keys do nothing. X turns X-ray on and off ([`XRAY_KEY`]): back to
 //! the `ds_spec_xray_show` value it last had on, or `1`. Up and Down play
 //! the highlight one step faster or slower ([`SPEED_KEYS`], `review_speed`,
-//! #1437). ESC brings up the
+//! #1437). PgDn and PgUp jump to the first highlight of the next or previous
+//! demo, skipping the rest unanswered ([`DEMO_KEYS`], #1601). ESC brings up the
 //! menu as always, and the review opens the DoD Studio window on its Review
 //! tab with it, whose boxes hold the same two: vgui2 takes ESC before any
 //! client hook sees it (seen live on PRE), so the review watches the menu
@@ -34,7 +35,8 @@
 //!
 //! For [`review::LOCKOUT`](crate::review) after a highlight starts playing
 //! (after an answer, Replay, Back or Next too, since each starts one) the
-//! keys that answer or move between highlights (Y, M, N, R, B, Space) are
+//! keys that answer or move between highlights (Y, M, N, R, B, Space, PgUp,
+//! PgDn) are
 //! taken but do nothing, and the box greys them ([`KeyMode::Lockout`]): a
 //! double press on the last highlight's answer can't answer the next one
 //! before it's been seen (#1141). Taken, not passed on, so that second press
@@ -127,6 +129,9 @@ pub(crate) enum Action {
     /// Plays the highlight one step faster or slower (#1437).
     Faster,
     Slower,
+    /// The first highlight of the next or previous demo (#1601).
+    NextDemo,
+    PreviousDemo,
 }
 
 impl Action {
@@ -148,7 +153,9 @@ impl Action {
             | Action::No
             | Action::Replay
             | Action::Back
-            | Action::Next => false,
+            | Action::Next
+            | Action::NextDemo
+            | Action::PreviousDemo => false,
         }
     }
 }
@@ -218,13 +225,41 @@ pub(crate) const SPEED_KEYS: [Key; 2] = [
     },
 ];
 
+/// The engine's key numbers for Page Down and Page Up (`K_PGDN`, `K_PGUP` in
+/// the SDK's `keydefs.h`).
+const KEY_PAGE_DOWN: i32 = 149;
+const KEY_PAGE_UP: i32 = 150;
+
+/// PgDn and PgUp: the first highlight of the next or previous demo (#1601),
+/// down the queue as PgDn goes down a page. DoD's default config binds them
+/// to `+lookdown` and `+lookup`, which do nothing to a review highlight's
+/// first-person camera; a user's own bind (a movie config's record and
+/// pause) waits while a review highlight is on, as every key here does.
+/// HLAE binds neither. Rebinding: `ds_demo_review next demo` and `back demo`
+/// do the same from any bind.
+pub(crate) const DEMO_KEYS: [Key; 2] = [
+    Key {
+        code: KEY_PAGE_DOWN,
+        label: "PgDn",
+        word: "next demo",
+        action: Action::NextDemo,
+    },
+    Key {
+        code: KEY_PAGE_UP,
+        label: "PgUp",
+        word: "previous demo",
+        action: Action::PreviousDemo,
+    },
+];
+
 /// Every key the review takes: the buttons' in order, then [`FORM_KEY`],
-/// [`XRAY_KEY`] and the [`SPEED_KEYS`].
+/// [`XRAY_KEY`], the [`SPEED_KEYS`] and the [`DEMO_KEYS`].
 fn all_keys() -> impl Iterator<Item = &'static Key> {
     KEYS_LIST
         .iter()
         .chain([&FORM_KEY, &XRAY_KEY])
         .chain(SPEED_KEYS.iter())
+        .chain(DEMO_KEYS.iter())
 }
 
 /// The action a key stands for, and its place in [`all_keys`], which is its
@@ -286,7 +321,7 @@ static PENDING: AtomicU32 = AtomicU32::new(0);
 static HELD: AtomicU32 = AtomicU32::new(0);
 
 /// How many keys the review takes: [`all_keys`]' length.
-const KEY_COUNT: usize = KEYS_LIST.len() + 2 + SPEED_KEYS.len();
+const KEY_COUNT: usize = KEYS_LIST.len() + 2 + SPEED_KEYS.len() + DEMO_KEYS.len();
 
 /// The keys whose held bit [`forget_released`] dropped while the game saw no
 /// release: the next down of one is weighed by [`posted_repeat`] (#1758).
@@ -484,11 +519,14 @@ fn paused_ms(frame_ms: u32, mode: KeyMode) -> u32 {
 }
 
 /// The Windows virtual-key code of an engine key number: a letter's is its
-/// upper-case ASCII code, Space's 0x20, the arrows' `VK_UP` and `VK_DOWN`.
+/// upper-case ASCII code, Space's 0x20, the arrows' `VK_UP` and `VK_DOWN`,
+/// Page Up's `VK_PRIOR` and Page Down's `VK_NEXT`.
 fn virtual_key(key: i32) -> Option<i32> {
     match key {
         KEY_UP_ARROW => return Some(0x26),
         KEY_DOWN_ARROW => return Some(0x28),
+        KEY_PAGE_UP => return Some(0x21),
+        KEY_PAGE_DOWN => return Some(0x22),
         _ => {}
     }
     match u8::try_from(key).ok()? {
@@ -709,6 +747,9 @@ pub(crate) struct Panel {
     /// Whether there is a highlight before this one; B Back is greyed when
     /// not, since it does nothing on the first.
     pub can_go_back: bool,
+    /// Whether the review has more than one demo; PgUp/PgDn are greyed when
+    /// not (#1601).
+    pub several_demos: bool,
     /// The highlight's kills, one line each (#1140); empty lists none.
     pub kills: Vec<KillLine>,
     /// Whether X-ray is on, said beside its key.
@@ -742,6 +783,7 @@ impl Panel {
         self.mode.acts(action)
             && match action {
                 Action::Back => self.can_go_back,
+                Action::NextDemo | Action::PreviousDemo => self.several_demos,
                 Action::Faster | Action::Slower => self.playing,
                 _ => true,
             }
@@ -773,14 +815,38 @@ pub(crate) fn publish(panel: Option<Panel>, mode: KeyMode) {
 
 /// The line under the keys, each key in the key colour, then what it does:
 /// E opens the kill range and note form (#1139), X turns X-ray on or off,
-/// Up and Down change the speed (#1437), ESC opens the menu on the Review
-/// tab, as before. The action is `None` for ESC, which always works.
-pub(crate) const LAST_LINE: [(&str, &str, Option<Action>); 4] = [
+/// Up and Down change the speed (#1437), PgUp and PgDn move by demo (#1601),
+/// ESC opens the menu on the Review tab, as before. The action is `None` for
+/// ESC, which always works.
+pub(crate) const LAST_LINE: [(&str, &str, Option<Action>); 5] = [
     (FORM_KEY.label, FORM_KEY.word, Some(Action::Form)),
     (XRAY_KEY.label, XRAY_KEY.word, Some(Action::Xray)),
     ("Up/Down", "speed", Some(Action::Faster)),
+    ("PgUp/PgDn", "demo", Some(Action::NextDemo)),
     ("ESC", "Review tab", None),
 ];
+
+/// How many of a key line's keys go on each row when the line is wider than
+/// `max` (#1601): `widths` are each key and its word, `gap` the space
+/// between two. A key is never split from its word, and one wider than
+/// `max` still gets a row. At 640x480 the last line ran off the screen.
+pub(crate) fn key_rows(widths: &[i32], gap: i32, max: i32) -> Vec<usize> {
+    let mut rows = Vec::new();
+    let (mut count, mut width) = (0, 0);
+    for &w in widths {
+        let wider = width + gap + w;
+        if count > 0 && wider > max {
+            rows.push(count);
+            (count, width) = (1, w);
+        } else {
+            (count, width) = (count + 1, if count == 0 { w } else { wider });
+        }
+    }
+    if count > 0 {
+        rows.push(count);
+    }
+    rows
+}
 
 /// X-ray's word on the box: whether it is on.
 pub(crate) fn xray_word(on: bool) -> String {
@@ -802,216 +868,10 @@ pub unsafe fn draw() {
     }
 }
 
-#[cfg(target_arch = "x86")]
-mod draw {
-    use std::ffi::CString;
-
-    use super::{Action, KEYS_LIST, KillState, LAST_LINE, Panel};
-    use crate::review_header::{NOTE_LABEL, Tone};
-
-    const WHITE: (f32, f32, f32) = (1.0, 1.0, 1.0);
-    const GREY: (f32, f32, f32) = (0.75, 0.75, 0.75);
-    /// The keys, in DoD's HUD amber.
-    const KEY: (f32, f32, f32) = (1.0, 0.75, 0.25);
-    /// A key that does nothing now, and its word (B Back on the first
-    /// highlight): greyed rather than hidden, so the keys keep their places.
-    const DIM: (f32, f32, f32) = (0.4, 0.4, 0.4);
-    /// A kill already played (#1140), and the scan's kill range beside a
-    /// changed one (#1399): readable, but quieter than the rest.
-    const PAST: (f32, f32, f32) = (0.55, 0.55, 0.55);
-    /// The header's labels (#1437): orange, apart from the keys' amber and
-    /// the kills' white and grey. `pfnDrawSetTextColor` takes any colour on
-    /// both builds, and the box's dark fill keeps each one readable over
-    /// bright and dark maps alike.
-    const LABEL: (f32, f32, f32) = (1.0, 0.5, 0.1);
-    /// The answer in the header, by what it says. No is a full red: a pinker
-    /// one read as the labels' orange in the game.
-    const YES: (f32, f32, f32) = (0.35, 1.0, 0.35);
-    const MAYBE: (f32, f32, f32) = (1.0, 0.9, 0.2);
-    const NO: (f32, f32, f32) = (1.0, 0.15, 0.15);
-    /// The mark in front of the next kill, and the gap that keeps the other
-    /// lines in step with it.
-    const NEXT_MARK: &str = "> ";
-    const NO_MARK: &str = "   ";
-    const PADDING: i32 = 8;
-    const GAP: i32 = 4;
-
-    /// One run of text in one colour.
-    struct Run {
-        text: CString,
-        colour: (f32, f32, f32),
-    }
-
-    fn run(text: &str, colour: (f32, f32, f32)) -> Option<Run> {
-        CString::new(text).ok().map(|text| Run { text, colour })
-    }
-
-    fn colour(tone: Tone) -> (f32, f32, f32) {
-        match tone {
-            Tone::Label => LABEL,
-            Tone::Value => WHITE,
-            Tone::Quiet => PAST,
-            Tone::Yes => YES,
-            Tone::Maybe => MAYBE,
-            Tone::No => NO,
-        }
-    }
-
-    /// One line of the box: its runs, and whether it starts under the note's
-    /// text rather than at the box's left (a wrapped note's later lines).
-    struct BoxLine {
-        runs: Vec<Run>,
-        under_note: bool,
-    }
-
-    fn plain(runs: Vec<Run>) -> BoxLine {
-        BoxLine {
-            runs,
-            under_note: false,
-        }
-    }
-
-    fn lines(panel: &Panel) -> Vec<BoxLine> {
-        let mut lines = Vec::new();
-        for line in &panel.header {
-            lines.push(BoxLine {
-                runs: line
-                    .spans
-                    .iter()
-                    .filter_map(|s| run(&s.text, colour(s.tone)))
-                    .collect(),
-                under_note: line.under_note,
-            });
-        }
-        if !panel.status.is_empty() {
-            lines.push(plain(run(&panel.status, GREY).into_iter().collect()));
-        }
-        // The console font has one size and no bold, so the next kill stands
-        // out by colour and a mark (#1140).
-        for kill in &panel.kills {
-            let (mark, colour) = match kill.state {
-                KillState::Next => (NEXT_MARK, KEY),
-                KillState::Later => (NO_MARK, WHITE),
-                KillState::Past => (NO_MARK, PAST),
-            };
-            lines.push(plain(
-                run(&format!("{mark}{}", kill.text), colour)
-                    .into_iter()
-                    .collect(),
-            ));
-        }
-        if panel.keys {
-            let mut keys = Vec::new();
-            // Each key in the key colour, then its button's word.
-            for (i, k) in KEYS_LIST.iter().enumerate() {
-                let gap = if i == 0 { "" } else { "    " };
-                let (key, word) = if panel.key_live(k.action) {
-                    (KEY, WHITE)
-                } else {
-                    (DIM, DIM)
-                };
-                keys.extend(run(&format!("{gap}{}", k.label), key));
-                keys.extend(run(&format!(" {}", k.word), word));
-            }
-            lines.push(plain(keys));
-            // E, X and the speed keys stay lit through the lockout (#1744)
-            // but are greyed with the rest while a highlight loads, the
-            // speed keys at the end too; ESC always works.
-            let mut last = Vec::new();
-            for (i, (key, word, action)) in LAST_LINE.iter().enumerate() {
-                let gap = if i == 0 { "" } else { "    " };
-                let (key_colour, word_colour) = if action.is_none_or(|a| panel.key_live(a)) {
-                    (KEY, WHITE)
-                } else {
-                    (DIM, DIM)
-                };
-                let word = if *action == Some(Action::Xray) {
-                    super::xray_word(panel.xray)
-                } else {
-                    word.to_string()
-                };
-                last.extend(run(&format!("{gap}{key}"), key_colour));
-                last.extend(run(&format!(" {word}"), word_colour));
-            }
-            lines.push(plain(last));
-        }
-        lines
-    }
-
-    /// # Safety
-    ///
-    /// On the engine's thread, inside `HUD_Redraw`.
-    pub(super) unsafe fn panel(panel: &Panel) {
-        if panel.header.is_empty() {
-            return;
-        }
-        let Some(e) = crate::engine::engfuncs() else {
-            return;
-        };
-        let mut info = crate::engine::ScreenInfo {
-            size: size_of::<crate::engine::ScreenInfo>() as i32,
-            width: 0,
-            height: 0,
-            flags: 0,
-            char_height: 0,
-            char_widths: [0; 256],
-        };
-        // Safety: the engine's own calls, on its thread, in a HUD draw.
-        unsafe {
-            (e.pfn_get_screen_info)(&mut info);
-            if info.width <= 0 || info.height <= 0 {
-                return;
-            }
-            let lines = lines(panel);
-            // A wrapped note's later lines start where its first line's text
-            // does, after the label.
-            let note_indent = CString::new(NOTE_LABEL).map_or(0, |label| {
-                let (mut w, mut h) = (0, 0);
-                (e.pfn_draw_console_string_len)(label.as_ptr(), &mut w, &mut h);
-                w
-            });
-            let mut sizes = Vec::with_capacity(lines.len());
-            for line in &lines {
-                let mut width = if line.under_note { note_indent } else { 0 };
-                let mut height = 0;
-                for r in &line.runs {
-                    let (mut w, mut h) = (0, 0);
-                    (e.pfn_draw_console_string_len)(r.text.as_ptr(), &mut w, &mut h);
-                    width += w;
-                    height = height.max(h);
-                }
-                sizes.push((width, height));
-            }
-            let width = sizes.iter().map(|s| s.0).max().unwrap_or(0);
-            let height: i32 =
-                sizes.iter().map(|s| s.1).sum::<i32>() + GAP * (sizes.len() as i32 - 1);
-            // Left, a fifth of the way down: clear of the HLTV bars at the
-            // top, the chat at the bottom left and the kill feed at the
-            // top right.
-            let x = info.width / 40;
-            let y = info.height / 5;
-            crate::deathmsg::fill_box(
-                [
-                    x - PADDING,
-                    y - PADDING,
-                    x + width + PADDING,
-                    y + height + PADDING,
-                ],
-                (0, 0, 0),
-                160,
-            );
-            let mut top = y;
-            for (line, (_, h)) in lines.iter().zip(&sizes) {
-                let mut left = if line.under_note { x + note_indent } else { x };
-                for r in &line.runs {
-                    (e.pfn_draw_set_text_color)(r.colour.0, r.colour.1, r.colour.2);
-                    left = (e.pfn_draw_console_string)(left, top, r.text.as_ptr());
-                }
-                top += h + GAP;
-            }
-        }
-    }
-}
+// The host builds it for its layout's tests; only the draw needs the engine.
+#[cfg(any(target_arch = "x86", test))]
+#[path = "review_keys_draw.rs"]
+mod draw;
 
 /// Where the highlight is, for which of its kills is next.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -123,7 +123,8 @@ test.describe('Review: HLTV players', () => {
     await page.locator('#review-hltv-add-player').selectOption('name:oldie');
     await page.locator('#review-highlights-btn').click();
     await expect.poll(() => page.evaluate(() => window.__sent())).toEqual([
-      ['h1.dem:gorilla', 'h1.dem:oldie', 'h2.dem:dicE | gorilla', 'p.dem:'],
+      // The POV highlight carries its player too (#1601).
+      ['h1.dem:gorilla', 'h1.dem:oldie', 'h2.dem:dicE | gorilla', 'p.dem:m00cat'],
     ]);
   });
 

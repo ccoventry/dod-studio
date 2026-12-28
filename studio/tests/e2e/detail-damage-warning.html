@@ -6,7 +6,8 @@
   records which demo it was asked to repair (window.__repaired) and waits on
   window.__gate. Stop Trail is 3 s and Post-roll 2 s (the page's fields), so a
   capture runs 5 s past its last kill. window.__rowHint(name) adds the queue
-  row's hint for a demo beside the pane's.
+  row's hint for a demo beside the pane's; window.__repairFirst(name) runs
+  Repair first on it, as before a batch.
 -->
 <html lang="en">
 <head>
@@ -25,6 +26,7 @@
     import { initDetailPane, renderDetailView, setDetailGroupParts } from '/src/detail_pane.js';
     import { createDetailDamageWarning, setDetailDamageWarning } from '/src/detail_damage_warning.js';
     import { damagedRepairHint } from '/src/queue_repair_hint.js';
+    import { confirmCutOffDemos, setCutOffRepair } from '/src/cut_off_demos.js';
 
     const kill = (t) => ({ time: { real_offset: { secs: t, nanos: 0 }, viewdemo_offset: { secs: t, nanos: 0 }, frame_index: t * 100 }, weapon: 'K98', victim: 'v' });
     const streak = (t) => ({
@@ -43,16 +45,28 @@
       half1: { name: 'half1.dem', path: 'C:/demos/half1.dem', is_pov: true, damage: null, signon_maps: ['dod_anzio'], streaks: [streak(30)] },
       half2: { name: 'half2.dem', path: 'C:/demos/half2.dem', is_pov: true, damage: damage(125), signon_maps: ['dod_anzio'], streaks: [streak(40)] },
       multi: { name: 'multi.dem', path: 'C:/demos/multi.dem', is_pov: true, damage: damage(200), signon_maps: ['dod_anzio', 'dod_kalt'], streaks: [] },
+      // Cut off before its end (#1983): no directory, so playdemo refuses it.
+      cut: { name: 'cut.dem', path: 'C:/demos/cut.dem', is_pov: true, damage: damage(410.2), signon_maps: ['dod_anzio'], streaks: [streak(60)] },
+      // An interrupted copy of a finished recording: a fuller file existed.
+      shortcut: { name: 'shortcut.dem', path: 'C:/demos/shortcut.dem', is_pov: true, damage: damage(410.2), signon_maps: ['dod_anzio'], streaks: [streak(60)] },
+      // A gap at 3:00 in a file that was also cut off later: no directory,
+      // but the damage is the gap, which Repair cuts out (#1983).
+      gapcut: { name: 'gapcut.dem', path: 'C:/demos/gapcut.dem', is_pov: true, damage: damage(180.5), signon_maps: ['dod_anzio'], streaks: [streak(60)] },
     };
     window.__demos = demos;
     window.__repaired = [];
-    window.__mockInvokeHandlers.demo_repairable = ({ path }) => ({ repairable: !path.includes('empty'), maps: path.includes('multi') ? ['dod_anzio', 'dod_kalt'] : ['dod_anzio'] });
+    window.__mockInvokeHandlers.demo_repairable = ({ path }) => ({
+      repairable: !path.includes('empty'), maps: path.includes('multi') ? ['dod_anzio', 'dod_kalt'] : ['dod_anzio'],
+      no_directory: path.includes('cut'), cut_at_hole: path.includes('cut') && !path.includes('gapcut'),
+      missing_end: path.includes('shortcut'),
+    });
     window.__mockInvokeHandlers.demo_split_status = ({ path }) => ({ split: path.includes('multi'), files: [] });
     window.__gate = Promise.resolve();
     const handlers = {
       repair: async (demo, update) => {
         window.__repaired.push(demo.name); update?.({ pct: 40, text: 'Working' }); await window.__gate;
         if (window.__rejectRepair) throw new Error('scan failed');
+        return { path: demo.path.replace('.dem', '_repaired.dem') };
       },
       repairSplit: async (demo, update) => { window.__repaired.push(`${demo.name} (split)`); update?.({ pct: 40, text: 'Working' }); await window.__gate; },
     };
@@ -69,6 +83,12 @@
       document.querySelector('#row-host').append(a, b);
     };
     window.__rowHint = (name) => document.querySelector('#row-host').append(damagedRepairHint(demos[name], handlers));
+    // Repair first before a batch (#1983), wired as main.js wires it; the ask
+    // answered Repair first. Resolves the map of repaired copies.
+    setCutOffRepair(handlers.repair);
+    window.__repairFirst = (name) => confirmCutOffDemos([demos[name].path], {
+      demos: [demos[name]], find: async (paths) => paths.map((path) => ({ path, missing_end: false })), confirm: async () => 'repair', log: () => {},
+    }).then((cut) => Object.fromEntries(cut.repaired));
     const group = { parts: [demos.half1, demos.half2], numbers: [1, 2], count: 2 };
     setDetailGroupParts((demo) => (['half1.dem', 'half2.dem'].includes(demo.name) ? group : null));
     initDetailPane(() => Object.values(demos), () => {}, () => {});

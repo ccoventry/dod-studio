@@ -20,11 +20,15 @@ vi.mock('./os_notifications.js', () => ({ notify: vi.fn() }));
 vi.mock('./update_chip.js', () => ({ showUpdateChip: vi.fn(), updateButtonsView: vi.fn(), RECHECK_MS: 60000 }));
 vi.mock('./download_progress.js', () => ({ updateDownloadLine: vi.fn(), showBytes: vi.fn(), showSliding: vi.fn() }));
 vi.mock('./whats_new.js', () => ({ showPendingNotes: vi.fn() }));
-vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
+const toast = vi.hoisted(() => {
+  const state = { closing: false };
+  return { state, setClosing: vi.fn((on) => { state.closing = on; }), isClosing: () => state.closing, showToast: vi.fn() };
+});
+vi.mock('./toast.js', () => toast);
 
 const { initUpdater } = await import('./updater_pane.js');
 const { downloadUpdate, installUpdate, restartApp } = await import('./ipc_bridge.js');
-const { showToast } = await import('./toast.js');
+const { showToast, setClosing, state: closingState } = toast;
 
 const elements = {};
 function element() {
@@ -49,6 +53,8 @@ beforeEach(() => {
   isReviewing.mockReset();
   isReviewing.mockReturnValue(false);
   showToast.mockClear();
+  setClosing.mockClear();
+  closingState.closing = false;
   // Download & Install does nothing on a local or debug build.
   vi.stubEnv('DEV', false);
 });
@@ -73,6 +79,8 @@ describe('Restart to Apply (#2206)', () => {
     prepareToQuit.mockResolvedValueOnce(false);
     await click('#restart-to-apply-btn');
     expect(restartApp).not.toHaveBeenCalled();
+    // Studio stays open, so its errors must still show (#2012).
+    expect(setClosing).not.toHaveBeenCalled();
   });
 
   it('during a batch asks nothing and does not restart', async () => {
@@ -140,6 +148,7 @@ describe('Download & Install (#2206)', () => {
     await Promise.resolve();
     expect(downloadUpdate).toHaveBeenCalledTimes(1);
     expect(installUpdate).not.toHaveBeenCalled();
+    expect(setClosing).not.toHaveBeenCalled();
   });
 
   it('installs nothing when a Review started during the download', async () => {

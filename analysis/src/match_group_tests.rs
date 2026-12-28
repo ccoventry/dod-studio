@@ -650,7 +650,7 @@ fn the_fixture_is_a_group_of_its_own() {
 /// needs Studio) and scored against the names. Slow: run it in release,
 /// `cargo test -p analysis --release -- --ignored wsod25 --nocapture`.
 #[test]
-#[ignore]
+#[ignore = "scores the WSOD25 set, slow: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
 fn wsod25_matches_and_halves_match_the_file_names() {
     let folder = std::env::var_os("DOD_ANALYSIS_DEMOS")
         .map(std::path::PathBuf::from)

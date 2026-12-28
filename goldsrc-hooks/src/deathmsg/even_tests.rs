@@ -265,6 +265,13 @@ fn an_atlas_rebuilt_after_the_engine_uploaded_it_is_refused() {
 }
 
 #[test]
+fn the_files_key_keeps_its_value_from_before_the_shared_helper() {
+    // The value its own loop gave over the sprite's bytes then the
+    // table's (#2174).
+    assert_eq!(files_key(b"ab", b"c"), 0xe71f_a219_0541_574b);
+}
+
+#[test]
 fn overrides_then_the_style_s_own_atlas_then_the_shared_one() {
     // #2086: each style its own atlas; overrides wins over every style, as
     // for every HD type; the shared atlas older builds wrote stays last.

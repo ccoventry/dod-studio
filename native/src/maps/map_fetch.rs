@@ -125,15 +125,21 @@ pub fn map_url(mirror: &str, map_name: &str) -> Result<String, FetchMapError> {
     if !is_safe_map_name(map_name) {
         return Err(FetchMapError::BadName(map_name.to_string()));
     }
-    let base = mirror.trim_end_matches('/');
-    if !base.starts_with("https://") {
-        // The file is going into the folder the game loads code-adjacent data
-        // from. Fetching it over a channel anyone can rewrite in flight is not
-        // a trade worth offering, even with the checksum check behind it —
-        // demos that state no checksum would have nothing behind it at all.
+    if !is_https_mirror(mirror) {
         return Err(FetchMapError::MirrorNotHttps);
     }
+    let base = mirror.trim_end_matches('/');
     Ok(format!("{}/maps/{}.bsp", base, map_name))
+}
+
+/// Whether `mirror` is an https base URL, the only kind a map or a WAD is
+/// fetched from (`map_url`, `wad_fetch::wad_url`, #2162). The file is going
+/// into the folder the game loads code-adjacent data from. Fetching it over a
+/// channel anyone can rewrite in flight is not a trade worth offering, even
+/// with the checksum check behind it — demos that state no checksum, and
+/// every WAD, would have nothing behind it at all.
+pub(crate) fn is_https_mirror(mirror: &str) -> bool {
+    mirror.starts_with("https://")
 }
 
 /// Where a fetch is, for a progress line (#957).

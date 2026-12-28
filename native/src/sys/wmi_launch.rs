@@ -306,7 +306,7 @@ fn run_script(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        powershell.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        powershell.creation_flags(crate::sys::CREATE_NO_WINDOW);
     }
     let mut child = powershell.spawn().map_err(WmiLaunchError::PowerShell)?;
     if let Some(mut stdin) = child.stdin.take() {
@@ -646,7 +646,7 @@ mod tests {
     /// `ping` of its own address, ended afterwards.
     #[cfg(windows)]
     #[test]
-    #[ignore]
+    #[ignore = "needs the WMI service; starts pings"]
     fn a_timed_out_call_never_leaves_a_process_unaccounted_for() {
         for (i, millis) in (150..=350).step_by(10).enumerate() {
             let address = format!("127.0.0.{}", i + 10);
@@ -679,7 +679,7 @@ mod tests {
     /// A real `Win32_Process.Create`: ignored, as it needs the WMI service.
     #[cfg(windows)]
     #[test]
-    #[ignore]
+    #[ignore = "needs the WMI service"]
     fn starts_a_process_through_wmi() {
         let mut cmd = Command::new("cmd.exe");
         cmd.args(["/c", "exit", "0"]).env("SteamAppId", "30");

@@ -137,7 +137,9 @@ static ATLAS_KEYS: [AtomicU32; ATLAS_SLOTS] = [const { AtomicU32::new(0) }; ATLA
 static ATLAS_SOFT: [AtomicU32; ATLAS_SLOTS] = [const { AtomicU32::new(0) }; ATLAS_SLOTS];
 
 /// An atlas's key: FNV-1a of its sprite name (`dodstudio_killfeed_plain`),
-/// lowercased, never 0.
+/// lowercased, never 0. It keeps its own loop: it lowercases each byte as
+/// it hashes, which `analysis::fnv1a::fnv1a32` (bytes as given) can't do
+/// without a lowercased copy of the name (#2174).
 pub fn atlas_key(sprite: &str) -> u32 {
     let mut hash: u32 = 0x811c_9dc5;
     for b in sprite.bytes() {

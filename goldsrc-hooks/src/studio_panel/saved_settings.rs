@@ -236,12 +236,11 @@ pub(super) fn reset_settings() -> String {
 /// `<file> <fnv1a>` per line, in `dodstudio_ui/defaults.txt`.
 const DEFAULTS_FILE: &str = "defaults.txt";
 
+/// FNV-1a 32 of `text` with its `\r`s left out, so a layout file whose line
+/// endings changed still matches what was written.
 fn fnv1a(text: &str) -> u32 {
-    text.bytes()
-        .filter(|&b| b != b'\r')
-        .fold(0x811c_9dc5u32, |h, b| {
-            (h ^ b as u32).wrapping_mul(0x0100_0193)
-        })
+    let lines: Vec<&[u8]> = text.split('\r').map(str::as_bytes).collect();
+    analysis::fnv1a::fnv1a32(&lines)
 }
 
 /// Which layouts to write, given what is on disk and what was written there:

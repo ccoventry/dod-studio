@@ -47,8 +47,8 @@ pub struct Streak {
     /// The last kill's, the same way.
     pub last_kill: f32,
     /// Each kill's weapon, and from the second on the time since the one
-    /// before: "K98, (+0:04) K98, (+0:12) Grenade", the Highlights page's
-    /// Details column (`CaptureStreak::update_visuals`).
+    /// before: "K98, (+0:04) K98, (+0:12) Grenade", the weapon line of
+    /// the Highlights page's card (`CaptureStreak::update_visuals`).
     pub details: String,
     /// The player's number (entity index, what `ds_spec_target`
     /// takes) when they scored these kills.
@@ -64,7 +64,8 @@ impl Streak {
         }
         let mut weapons: Vec<&str> = Vec::new();
         for (_, weapon) in kills {
-            if !weapons.contains(&weapon.as_str()) {
+            let weapon = analysis::weapon_label(weapon);
+            if !weapons.contains(&weapon) {
                 weapons.push(weapon);
             }
         }
@@ -74,8 +75,12 @@ impl Streak {
             .iter()
             .enumerate()
             .map(|(i, (time, weapon))| match i {
-                0 => weapon.clone(),
-                _ => format!("(+{}) {weapon}", gap_text(*time - in_order[i - 1].0)),
+                0 => analysis::weapon_label(weapon).to_string(),
+                _ => format!(
+                    "(+{}) {}",
+                    gap_text(*time - in_order[i - 1].0),
+                    analysis::weapon_label(weapon)
+                ),
             })
             .collect::<Vec<_>>()
             .join(", ");
@@ -90,8 +95,8 @@ impl Streak {
         })
     }
 
-    /// From the first kill to the last, as the Highlights page's Dur. column
-    /// shows it.
+    /// From the first kill to the last, as the Highlights page's card shows
+    /// it.
     pub fn duration_text(&self) -> String {
         gap_text(self.last_kill - self.first_kill)
     }
@@ -112,7 +117,9 @@ pub struct Found {
     /// A POV demo's recording player, whose streaks alone are listed.
     pub recorder: Option<String>,
     /// For a demo damaged partway, where it stopped being read (#811):
-    /// "Damaged demo: read up to 2:05, ...". The streaks are those before it.
+    /// "Damaged demo: read up to 2:05, ...", or "Damaged demo: cut off at
+    /// 2:05 ..." for a file cut off before its end (#1983). The streaks are
+    /// those before it.
     pub damage: Option<String>,
 }
 
@@ -350,6 +357,9 @@ fn find(path: &Path, generation: u64) -> Result<(Found, &'static str), String> {
         }));
     }
     log(&format!("analysing {}", path.display()));
+    // Taken before the read: a demo finished meanwhile is not cached with the
+    // analysis of its first part (#1971, `analysis::cache::store`).
+    let before = analysis::cache::read_stamp(path);
     let bytes = std::fs::read(path).map_err(|e| format!("could not read the demo: {e}"))?;
     let analysis = analysis::Analysis::try_from_bytes_with_progress(&bytes, |done, total| {
         if total > 0 && GENERATION.load(Ordering::Acquire) == generation {
@@ -360,8 +370,12 @@ fn find(path: &Path, generation: u64) -> Result<(Found, &'static str), String> {
     })?;
     drop(bytes);
     let saved = root.as_deref().and_then(|root| {
-        let info = analysis::cache::FileInfo::of(path).ok()?;
-        analysis::cache::store(root, path, &info, &analysis)
+        let file_info = analysis::cache::FileInfo::of(path).ok()?;
+        let read = analysis::cache::DemoRead {
+            before: before?,
+            file_info: &file_info,
+        };
+        analysis::cache::store(root, path, &read, &analysis)
     });
     Ok((
         streaks_of(&analysis),
@@ -661,7 +675,8 @@ mod tests {
         assert!(found.streaks.len() <= intact.streaks.len());
         let line = with_damage("3 highlights.".into(), &found);
         assert!(
-            line.starts_with("Damaged demo: read up to ") && line.ends_with(" 3 highlights."),
+            // Cut off at half, it has lost its directory too (#1983).
+            line.starts_with("Damaged demo: cut off at ") && line.ends_with(" 3 highlights."),
             "{line}"
         );
     }
@@ -724,6 +739,66 @@ mod tests {
         );
     }
 
+    /// The in-game tab's Details and Dur. columns match the Highlights page's
+    /// card on the table Studio and `CaptureStreak::update_visuals` are tested on
+    /// (#2203). Each case's kills are chosen by its indexes as
+    /// `update_visuals` chooses them. The tab lists a streak's kills by time
+    /// and the page keeps them as given, so a case with kills out of time
+    /// order is not the tab's to match.
+    #[test]
+    fn details_match_the_highlights_pages_table() {
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../../test-fixtures/streak_visuals.json")).unwrap();
+        let mut checked = Vec::new();
+        let mut skipped = Vec::new();
+        for case in table.as_array().unwrap() {
+            let name = case["case"].as_str().unwrap();
+            let all: Vec<(i32, f32, String)> =
+                serde_json::from_value(case["kills"].clone()).unwrap();
+            let index = |key: &str| case[key].as_u64().unwrap() as usize;
+            let end = index("end_index").min(all.len() - 1);
+            let start = index("start_index").min(end);
+            let chosen: Vec<(f32, String)> = all[start..=end]
+                .iter()
+                .map(|(_, time, weapon)| (*time, weapon.clone()))
+                .collect();
+            if chosen.windows(2).any(|w| w[1].0 < w[0].0) {
+                skipped.push(name);
+                continue;
+            }
+            let streak = Streak::new("milo", &chosen).unwrap();
+            assert_eq!(streak.kills, index("kill_count"), "{name}");
+            assert_eq!(
+                streak.details,
+                case["timeline_string"].as_str().unwrap(),
+                "{name}"
+            );
+            assert_eq!(
+                streak.duration_text(),
+                case["duration_string"].as_str().unwrap(),
+                "{name}"
+            );
+            checked.push(name);
+        }
+        assert!(
+            checked.iter().any(|name| name.contains("no weapon name")),
+            "{checked:?}"
+        );
+        // Only the one known out-of-order case is skipped, so a second one
+        // can't quietly drop out of this check.
+        assert_eq!(
+            skipped,
+            ["a kill timed before the one before it counts as no gap"]
+        );
+    }
+
+    #[test]
+    fn the_weapons_list_names_a_kill_with_no_weapon_unknown() {
+        // The weapons column names a kill with no weapon the same way.
+        let streak = Streak::new("milo", &kills(&[(1.0, ""), (2.0, "K98"), (3.0, " ")])).unwrap();
+        assert_eq!(streak.weapons, "Unknown, K98");
+    }
+
     #[test]
     fn free_address_space_is_measured() {
         let (free, largest) = free_address_space().unwrap();
@@ -764,15 +839,26 @@ mod tests {
         );
     }
 
-    /// A real demo, analysed the way the game does it: run with
-    /// `DODSTUDIO_STREAKS_DEMO=<path> cargo test -p goldsrc-hooks --target
-    /// i686-pc-windows-msvc -- --ignored --nocapture` to see it fits a 32-bit
-    /// process.
+    /// A real demo, analysed the way the game does it, its first highlights
+    /// printed: run with `DODSTUDIO_STREAKS_DEMO=<path> cargo test -p
+    /// goldsrc-hooks --target i686-pc-windows-msvc -- --ignored --nocapture`
+    /// to see a long one fits a 32-bit process. Without the variable it reads
+    /// the CI fixture, so a run of every ignored test passes (#2159); the
+    /// fixture's highlights are checked by
+    /// `the_tab_lists_the_highlights_analysis_keeps`.
     #[test]
-    #[ignore]
+    #[ignore = "prints a demo's highlights for a person to read: DODSTUDIO_STREAKS_DEMO, else the CI fixture"]
     fn a_real_demo_is_analysed() {
-        let path = std::env::var_os("DODSTUDIO_STREAKS_DEMO").expect("DODSTUDIO_STREAKS_DEMO");
-        let bytes = std::fs::read(&path).unwrap();
+        let path = std::env::var_os("DODSTUDIO_STREAKS_DEMO")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../test-fixtures/ci_fixture.dem"
+                )
+                .into()
+            });
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let analysis = analysis::Analysis::try_from_bytes(&bytes).unwrap();
         let streaks = streaks_of(&analysis);
         println!(

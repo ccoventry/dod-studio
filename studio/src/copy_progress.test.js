@@ -154,3 +154,23 @@ describe('the status lines (#1962)', () => {
     error.mockRestore();
   });
 });
+
+describe('toastPreviewCopies', () => {
+  beforeEach(() => showToast.mockClear());
+
+  it('toasts each line a started preview returned', async () => {
+    const { toastPreviewCopies } = await import('./copy_progress.js');
+    toastPreviewCopies(['Plays a trimmed copy', 'Plays a converted copy']);
+    expect(showToast.mock.calls).toEqual([
+      ['Plays a trimmed copy', 'info', 8000],
+      ['Plays a converted copy', 'info', 8000],
+    ]);
+  });
+
+  it('toasts nothing when a preview plays no copy', async () => {
+    const { toastPreviewCopies } = await import('./copy_progress.js');
+    toastPreviewCopies(null);
+    toastPreviewCopies([]);
+    expect(showToast).not.toHaveBeenCalled();
+  });
+});

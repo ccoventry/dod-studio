@@ -427,9 +427,81 @@ pub(super) fn passes(row: &str, info: Option<&DemoInfo>, f: &DemoFilters, now: u
     true
 }
 
+/// The `viewdemo` line for a row of the Demos tab's list: the row's path,
+/// always quoted. A row is a file name anyone who shares a demo chooses, and
+/// the engine's command buffer ends a command at an unquoted `;` or a line
+/// break, so `pug;quit.dem` left bare would run `quit` (#2148). Inside quotes
+/// a `;` is part of the name. A quote or a line break can't be, and neither
+/// can what `viewdemo` itself can't open: a non-ASCII name (#779) or one
+/// past [`crate::review_load::MAX_DEMO_ARG`]. Such a row is refused with why.
+pub(super) fn viewdemo_row_line(row: &str) -> Result<String, String> {
+    let row = row.trim();
+    let name = row
+        .strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .unwrap_or(row);
+    if name.is_empty() {
+        return Err("the row has no demo name".to_string());
+    }
+    if name.contains('"') || name.chars().any(char::is_control) {
+        return Err(format!(
+            "{} has a quote or a line break in its name, which viewdemo can't take",
+            name.escape_debug()
+        ));
+    }
+    if !name.is_ascii() {
+        return Err(format!(
+            "{name} has a character viewdemo can't open (letters, digits and punctuation without accents only)"
+        ));
+    }
+    let max = crate::review_load::MAX_DEMO_ARG;
+    if name.len() > max {
+        return Err(format!(
+            "{name} has too long a path for viewdemo ({} characters, {max} at most)",
+            name.len()
+        ));
+    }
+    Ok(format!("viewdemo \"{name}\"\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_demos_tab_row_is_always_quoted_so_a_semicolon_runs_nothing() {
+        // Bare, the engine would end the command at the `;` and run `quit`.
+        assert_eq!(
+            viewdemo_row_line("pug;unbindall;quit.dem").unwrap(),
+            "viewdemo \"pug;unbindall;quit.dem\"\n"
+        );
+        assert_eq!(
+            viewdemo_row_line("../demos/x.dem").unwrap(),
+            "viewdemo \"../demos/x.dem\"\n"
+        );
+        // A row the list already quoted keeps one pair of quotes.
+        assert_eq!(
+            viewdemo_row_line(" \"D:/my demos/a b.dem\" ").unwrap(),
+            "viewdemo \"D:/my demos/a b.dem\"\n"
+        );
+    }
+
+    #[test]
+    fn a_demos_tab_row_with_a_quote_or_a_line_break_is_refused() {
+        assert!(viewdemo_row_line("a\"; quit; \"b.dem").is_err());
+        assert!(viewdemo_row_line("a.dem\nquit").is_err());
+        assert!(viewdemo_row_line("a.dem\rquit").is_err());
+        assert!(viewdemo_row_line("  ").is_err());
+        assert!(viewdemo_row_line("\"\"").is_err());
+    }
+
+    #[test]
+    fn a_demos_tab_row_viewdemo_cant_open_is_refused() {
+        assert!(viewdemo_row_line("demos/caf\u{e9}.dem").is_err());
+        let longest = format!("{}.dem", "d".repeat(crate::review_load::MAX_DEMO_ARG - 4));
+        assert!(viewdemo_row_line(&longest).is_ok());
+        assert!(viewdemo_row_line(&format!("d{longest}")).is_err());
+    }
 
     #[test]
     fn the_demo_search_matches_every_word_anywhere() {

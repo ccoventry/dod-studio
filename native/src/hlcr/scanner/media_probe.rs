@@ -222,6 +222,9 @@ pub(super) fn read_bmp_dimensions(folder: &Path) -> Option<(u32, u32)> {
 /// finds both without reading a multi-gigabyte file.
 pub(super) const AUDIO_SCAN_BYTES: usize = 512 * 1024;
 
+/// The EBML element id every Matroska file (`.mkv`, `.webm`) starts with.
+const EBML_MAGIC: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
+
 /// Whether a video file carries an audio stream.
 ///
 /// Deliberately a byte scan rather than an FFprobe call. This runs inside the
@@ -233,6 +236,9 @@ pub(super) const AUDIO_SCAN_BYTES: usize = 512 * 1024;
 /// - **AVI** — a stream header (`strh`) whose `fccType` is `auds`.
 /// - **MP4/MOV** — a handler box (`hdlr`) declaring the `soun` handler type.
 /// - **MKV** — the Matroska `TrackType` element (`0x83`) with value 2, audio.
+///   Only looked for in a file that starts with [`EBML_MAGIC`]: it is three
+///   bytes long, and a silent AVI's picture data holds them by chance often
+///   enough to pass for sound (#2300).
 ///
 /// A false negative means a take is reported unrenderable and the user is told
 /// why; a false positive means a silent clip renders as if fine. So when the
@@ -248,8 +254,10 @@ pub(super) fn video_has_audio(path: &Path) -> bool {
     };
 
     let mut windows: Vec<Vec<u8>> = Vec::new();
+    let mut is_matroska = false;
     let mut head = vec![0u8; AUDIO_SCAN_BYTES.min(len as usize)];
     if file.read_exact(&mut head).is_ok() {
+        is_matroska = head.starts_with(&EBML_MAGIC);
         windows.push(head);
     }
     if len > AUDIO_SCAN_BYTES as u64 {
@@ -269,7 +277,7 @@ pub(super) fn video_has_audio(path: &Path) -> bool {
     windows.iter().any(|w| {
         contains_pair(w, b"strh", b"auds")
             || contains_pair(w, b"hdlr", b"soun")
-            || contains_mkv_audio_track(w)
+            || (is_matroska && contains_mkv_audio_track(w))
     })
 }
 

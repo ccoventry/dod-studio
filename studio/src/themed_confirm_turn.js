@@ -7,15 +7,21 @@
 
 import { isAnyDialogOpen, themedConfirm } from './themed_confirm.js';
 
-/** How often a waiting question looks whether the screen is free. */
-const TURN_POLL_MS = 300;
+/** How often a waiting question looks whether the screen is free;
+ *  themed_confirm_merge.js waits the same way. */
+export const TURN_POLL_MS = 300;
+
+/** Resolves after `ms`: the wait between those looks. */
+export function waitMs(ms) {
+  return new Promise((resolve) => { setTimeout(resolve, ms); });
+}
 
 const REPLACED = Symbol('another dialog took its place');
 
 const defaultIo = {
   confirm: themedConfirm,
   dialogOpen: () => isAnyDialogOpen(),
-  wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
+  wait: waitMs,
 };
 
 /**

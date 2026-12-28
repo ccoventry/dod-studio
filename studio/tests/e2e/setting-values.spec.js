@@ -134,7 +134,7 @@ test('the settings changed from their default are blue, and can be listed alone'
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText('fps_max');
   await expect(rows.nth(1)).toContainText('texgamma');
-  await expect(modal.locator('.setting-values-count')).toHaveText('2 of 5 setting(s) shown.');
+  await expect(modal.locator('.setting-values-count')).toHaveText('2 of 5 settings shown.');
 });
 
 test('the window keeps its size and place while a name is typed', async ({ page }) => {

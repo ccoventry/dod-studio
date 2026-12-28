@@ -85,7 +85,7 @@ mod win {
     /// Moves the real pointer's limits, so it only runs by hand:
     /// `cargo test -p native cursor_clip -- --ignored`.
     #[test]
-    #[ignore]
+    #[ignore = "moves the real pointer's limits"]
     fn a_confinement_left_behind_is_lifted() {
         unclip();
         assert!(!clipped(), "nothing confined to start with");

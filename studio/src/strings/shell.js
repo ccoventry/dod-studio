@@ -1,32 +1,58 @@
 // strings/shell.js: the app's text for the window frame, menus, updates, notifications and crash toasts.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { counted, plural } from '../plural.js';
+
+// The first three file names and how many more, for a toast.
+const listNames = (names) => {
+  const shown = names.slice(0, 3).join(', ');
+  return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
+};
+const wasOrWere = (names) => plural(names.length, 'was', 'were');
+
 export const SHELL_STRINGS = {
   // A sticky toast's close button (toast.js).
   TOAST_DISMISS: 'Dismiss',
+  // After an error toast's log line while Studio closes, when it isn't shown (toast.js, #2012).
+  TOAST_NOT_SHOWN_CLOSING: '(not shown: Studio was closing)',
+  // The window's destroy call failed and Studio is still open well after it (close_guard.js, #2012).
+  CLOSE_FAILED: (message) => `DoD Studio could not close (${message}). Details are in the activity log (Help → View Logs).`,
+  // The settings save failed as Studio closed, so it stayed open; the text
+  // starts with the save's own toast, IPC.settingsSaveFailed (close_guard.js, #2012).
+  CLOSE_SETTINGS_NOT_SAVED: (saveFailed) => `${saveFailed}. DoD Studio stayed open so your settings aren't lost. Fix that and close again, or close again to quit without saving them.`,
+  // Activity log: the settings save threw on close, with its stack; the toast above says what Studio did (close_guard.js, #2012).
+  CLOSE_SETTINGS_SAVE_THREW_LOG: (message, stack) => `[settings] The save on close threw: ${message}\n${stack}`,
+  // Activity log: the save failed again on the close after that, so Studio closed anyway (close_guard.js, #2012).
+  CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG: (err) => `[settings] Closed without saving the settings: the save failed again (${err}).`,
+  // Activity log: writing the review marks still queued failed on close; Studio goes on to save the settings and close (close_guard.js, #2012).
+  CLOSE_REVIEW_FLUSH_FAILED_LOG: (message, stack) => `[review] Writing the review marks on close failed: ${message}\n${stack}`,
   // ── Top Navigation / Header ─────────────────────────────────────────────
   NAV: {
     APP_TITLE: 'DoD Studio',
     // OS window title (taskbar/Alt-Tab) — set by updater_pane.js once the
-    // running build's version is known. baseVersion excludes the
-    // experimental channel's `-<run number>` suffix — the title just needs
-    // "what kind of build is this", not which exact run. buildKind: 'local'
-    // (npm run tauri dev), 'debug' (tauri build --debug — a real bundle,
-    // just not a release-profile one), 'experimental'
-    // (release_experimental.yml), or anything else for a real stable build
-    // (no parenthetical).
+    // running build's version is known. `version` is the whole version,
+    // with the experimental channel's `-<run number>` suffix, so the title
+    // says which experimental run this is: `DoD Studio — v0.2.2-25
+    // (experimental build)`. buildKind: 'local' (npm run tauri dev), 'debug'
+    // (tauri build --debug — a real bundle, just not a release-profile one),
+    // 'experimental' (release_experimental.yml), or anything else for a real
+    // stable build (no parenthetical).
     // `branch` is set only for a build made on this PC (see localGitBranch):
     // `local build - test/capture-batch`. A release build made here reports
     // 'stable' or 'experimental' by version, but a branch means it came from
     // the repo, so it's labelled a local release build instead.
     // `port` is the Vite dev server's, set only under `npm run tauri dev`, so
     // two dev copies running side by side can be told apart.
-    appWindowTitle: (baseVersion, buildKind, branch, port) => {
+    // Only the release workflows stamp a real version; a local, debug or
+    // local release build carries the checked-in placeholder, so its title
+    // leaves the version out: `DoD Studio (local build - dev - port 1420)`.
+    appWindowTitle: (version, buildKind, branch, port) => {
       const tags = { local: 'local build', debug: 'debug build', experimental: 'experimental build' };
       let tag = tags[buildKind];
       if (branch) tag = `${tag && buildKind !== 'experimental' ? tag : 'local release build'} - ${branch}`;
       if (port) tag = `${tag || 'local build'} - port ${port}`;
-      return `DoD Studio — v${baseVersion}${tag ? ` (${tag})` : ''}`;
+      const placeholder = branch || buildKind === 'local' || buildKind === 'debug';
+      return `DoD Studio${placeholder ? '' : ` — v${version}`}${tag ? ` (${tag})` : ''}`;
     },
     STUDIO_TAB: 'Studio',
     DEMO_AUDITOR_TAB: 'Demo Auditor',
@@ -121,9 +147,14 @@ export const SHELL_STRINGS = {
     killEngineFailed: (err) => `Failed to close running engine processes: ${err}`,
     cancelScanError: (err) => `Cancel scan error: ${err}`,
     settingsLoadFailed: (err) => `Failed to load settings: ${err}`,
-    // Logged when a save is skipped because the startup load failed: saving the
-    // form then would write its blank defaults over the file (#1820 review).
-    SETTINGS_SAVE_SKIPPED: '[settings] Not saved: the settings could not be loaded at startup, and saving now would replace them with the blank form. Restart DoD Studio.',
+    // The settings file was read, but filling the form from it threw partway
+    // (settings_sync.js, #2445): the toast, and the activity log's line.
+    SETTINGS_FILL_FAILED: "DoD Studio could not show all of your settings, so no setting you change now is saved. Your saved ones stay as they are. Restart DoD Studio before you capture. If this comes back, use Help → Report a problem.",
+    settingsFillFailedLog: (message, stack) => `[settings] Filling the form from the loaded settings failed: ${message}\n${stack}`,
+    // Logged when a save is skipped because the settings could not be read, or
+    // the form not filled from them, at startup: saving the form then would
+    // write its blank defaults over the file (#1820 review, #2445).
+    SETTINGS_SAVE_SKIPPED: '[settings] Not saved: the form could not be filled from the settings file at startup, and saving now would replace saved settings with blank ones. Restart DoD Studio.',
     settingsSaveFailed: (err) => `Failed to save settings: ${err}`,
     auditFailed: (err) => `Audit failed: ${err}`,
     combineFailed: (err) => `Combining the clips failed: ${err}`,
@@ -132,8 +163,6 @@ export const SHELL_STRINGS = {
     deletionFailed: (err) => `Deletion failed: ${err}`,
     cancelAuditError: (err) => `Cancel audit error: ${err}`,
     folderOpenFailed: (err) => `Could not open folder: ${err}`,
-    previewScanFailed: (err) => `Preview scan failed: ${err}`,
-    previewDeletionFailed: (err) => `Preview deletion failed: ${err}`,
     logFileOpenFailed: (err) => `Could not open the log file: ${err}`,
     updateCheckFailed: (err) => `Update check failed: ${err}`,
     updateInstallFailed: (err) => `Update install failed: ${err}`,
@@ -143,6 +172,8 @@ export const SHELL_STRINGS = {
     NO_STACK: '(no stack)',
     NOT_AN_ERROR_OBJECT: '(not an Error object)',
     uncaughtLog: (source, message, stack) => `[error] Uncaught ${source}: ${message}\n${stack}`,
+    // The same, once every close prompt is answered: most likely a call the window's teardown cut off (#2012).
+    uncaughtWhileClosingLog: (source, message, stack) => `[error] Uncaught ${source} while Studio was closing: ${message}\n${stack}`,
     somethingWentWrong: (message) => `Something went wrong (${message}). Details are in the activity log (Help → View Logs).`,
   },
   // ── Footer ────────────────────────────────────────────────────────────
@@ -245,6 +276,8 @@ export const SHELL_STRINGS = {
   NOTIFICATIONS: {
     CAPTURES_DONE_TITLE: 'Captures complete',
     CAPTURES_ERROR_TITLE: 'Capture error',
+    // A batch Render While Capturing ended for lack of room (#1704).
+    CAPTURES_STOPPED_TITLE: 'Captures stopped early',
     RENDERS_DONE_TITLE: 'Renders complete',
     RENDERS_ERROR_TITLE: 'Render errors',
     patchingStartedTitle: (total) => `Patching ${total} demo${total === 1 ? '' : 's'}`,
@@ -257,11 +290,11 @@ export const SHELL_STRINGS = {
     demoLoadingBody: (clipCount, clipsSoFar, totalBatchClips) => {
       const clipWord = clipCount === 1 ? 'clip' : 'clips';
       const onThisDemo = `${clipCount} ${clipWord} on this demo`;
-      return totalBatchClips ? `${onThisDemo} · ${clipsSoFar} of ${totalBatchClips} clips total` : onThisDemo;
+      return totalBatchClips ? `${onThisDemo} · ${clipsSoFar} of ${counted(totalBatchClips, 'clip', 'clips')} total` : onThisDemo;
     },
     fastForwardToClipBody: (clipIndex, clipCountThisDemo, clipsSoFar, totalBatchClips) => {
       const onThisDemo = `Fast-forwarding to clip ${clipIndex} of ${clipCountThisDemo}`;
-      return totalBatchClips ? `${onThisDemo} · ${clipsSoFar} of ${totalBatchClips} clips total` : onThisDemo;
+      return totalBatchClips ? `${onThisDemo} · ${clipsSoFar} of ${counted(totalBatchClips, 'clip', 'clips')} total` : onThisDemo;
     },
   },
   // A file dialog that is slow to appear (dialog_wait.js).
@@ -277,10 +310,51 @@ export const SHELL_STRINGS = {
     },
     BUSY_TOAST: 'A scan is running. Drop them again when it has finished.',
     // A demo opened from Explorer into the queue during a scan (#528).
-    openedWhileScanningToast: (names) => {
-      const shown = names.slice(0, 3).join(', ');
-      const more = names.length > 3 ? ` and ${names.length - 3} more` : '';
-      return `A scan is running, so ${shown}${more} was not added. Open it again when the scan has finished.`;
+    openedWhileScanningToast: (names) =>
+      `A scan is running, so ${listNames(names)} ${wasOrWere(names)} not added. ` +
+      `Open ${names.length > 1 ? 'them' : 'it'} again when the scan has finished.`,
+  },
+  // Files opened from Explorer together that one window can't take
+  // (launch_files.js, #2079's review): never left out without saying so.
+  OPENED_FILES: {
+    projectsNotOpenedToast: (opened, names) =>
+      `A window holds one project, so ${opened} was opened and ${listNames(names)} ${wasOrWere(names)} not.`,
+    // openProject said no (the unsaved-changes prompt cancelled, or Load
+    // Session's dialog up): none of the batch's projects opened.
+    noProjectOpenedToast: (names) => `${listNames(names)} ${wasOrWere(names)} not opened.`,
+    // The Demo Analyzer opens one demo at a time: asked when several arrive
+    // from Explorer and Settings sends them there (analyzer_demo_choice.js).
+    analyzerChoice: {
+      TITLE: 'Open in the Demo Analyzer',
+      message: (n) => `The Demo Analyzer opens one demo at a time, and there are ${n} demos here. Pick the one to view.`,
+      OPEN_ONE_TITLE: 'Open this demo in the Demo Analyzer',
+      OPEN_IN_STUDIO: 'Open all in Studio instead',
+      openInStudioNote: ({ setting, queue }) => `Adds them all to the queue, and sets "${setting}" to ${queue} from now on.`,
+      CANCEL: 'Cancel',
     },
+    analyzerChoiceLog: {
+      asked: (n) => `Open from Explorer: ${n} demos selected and the Demo Analyzer opens one; asked which to open`,
+      added: (n) => `Open from Explorer: ${n} more ${plural(n, 'demo', 'demos')} joined the open question`,
+      picked: (n) => `Open from Explorer: one of ${n} demos was picked for the Demo Analyzer`,
+      studio: (n, { setting, queue }) => `Open from Explorer: ${n} demos opened in Studio's queue; "${setting}" is now ${queue}`,
+      studioNotQueued: (n, { setting, queue }) => `Open from Explorer: a scan is running, so ${n} demos were not added; "${setting}" is now ${queue}`,
+      lateCopy: (n, kind) => `Open from Explorer: ${counted(n, 'demo', 'demos')} that came too late for the question ${plural(n, 'was', 'were')} not opened (${kind === 'pick' ? 'a demo was picked' : 'it was cancelled'})`,
+      cancelled: (n) => `Open from Explorer: cancelled, none of the ${n} demos opened`,
+    },
+    // "Open all in Studio instead" while a scan keeps the demos out of the queue.
+    studioScanToast: (names, { setting, queue }) =>
+      `A scan is running, so ${listNames(names)} ${wasOrWere(names)} not added. "${setting}" is now ${queue}: ` +
+      `open ${names.length > 1 ? 'them' : 'it'} again when the scan has finished.`,
+    // A demo that was on its way when the question was cancelled.
+    cancelledToast: (names) =>
+      `${listNames(names)} ${wasOrWere(names)} not opened: the question before was cancelled. ` +
+      `Open ${names.length > 1 ? 'them' : 'it'} again.`,
+    pickedToast: (names) =>
+      `${listNames(names)} ${wasOrWere(names)} not opened: another demo was picked while ` +
+      `${names.length > 1 ? 'they were' : 'it was'} on ${names.length > 1 ? 'their' : 'its'} way. ` +
+      `Open ${names.length > 1 ? 'them' : 'it'} again.`,
+    failedLog: (err) => `Open from Explorer: taking or opening the files failed: ${err}`,
+    notOpenedLog: (projects) =>
+      `Open from Explorer: ${counted(projects, 'project', 'projects')} of the batch ${plural(projects, 'was', 'were')} not opened (one project per window)`,
   },
 };

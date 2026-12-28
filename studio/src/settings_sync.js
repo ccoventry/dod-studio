@@ -6,6 +6,7 @@
 
 import { saveSettings, logFrontendEvent } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
+import { showToast } from './toast.js';
 import { getCommandsState, getFastForwardStep, setFastForwardStep } from './capture_pane.js';
 import { renderTimingDiagram } from './timing_diagram.js';
 import { readReviewSettings, applyReviewSettings } from './review_settings.js';
@@ -27,6 +28,7 @@ import { getPlayers, setPlayers } from './players_ui.js';
 import { refreshHookDllRow } from './hook_dll_row.js';
 import { getHiddenInstalls, setHiddenInstalls } from './install_picker.js';
 import { getPickFolders, setPickFolders } from './pick_path.js';
+import { getLocalCopyFolder, setLocalCopyFolder } from './local_copies.js';
 import { savedDemOpenTarget, applyDemOpenTarget } from './file_types_settings.js';
 import { getKeptJsonProjects, setKeptJsonProjects } from './project_convert.js';
 import { getPinnedReviewed, setPinnedReviewed } from './pinned_review.js';
@@ -40,18 +42,38 @@ import { setSelectKeeping, selectValueKeeping } from './select_keep.js';
  *   and currentCaptureMode().
  */
 export function createSettingsSync({ getState, currentCaptureMode }) {
-  // Set when the startup load failed: the form then holds its blank defaults
-  // (Flush Decals off over a saved on, empty paths), so no save may write them
-  // over the file (#1820 review).
+  // Set when the startup load failed, reading the file or filling the form from
+  // it (#2445): some or all of the form then holds its blank defaults (Flush
+  // Decals off over a saved on, empty paths), so no save may write them over
+  // the file (#1820 review).
   let loadFailed = false;
   function settingsLoadFailed() {
     loadFailed = true;
   }
 
+  /** The startup load threw. After a failed read there is nothing to add:
+   *  getSettings has shown its toast. Otherwise the file was read and the
+   *  error came while the form was being filled, so what comes after it is
+   *  still blank: saves stop the same way, and the user is told (#2445). */
+  function settingsFillFailed(err) {
+    console.error('Error loading startup settings:', err);
+    if (loadFailed) return;
+    settingsLoadFailed();
+    const message = err?.message ?? String(err);
+    logFrontendEvent(STRINGS.IPC.settingsFillFailedLog(message, err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
+    // Sticky: it says that this session's changes are not saved.
+    showToast(STRINGS.IPC.SETTINGS_FILL_FAILED, 'error', 0, { sticky: true });
+  }
+
+  /** Saves the settings file. A failed save is toasted by saveSettings and
+   *  never rejects here, since most callers don't wait for it; the answer
+   *  says whether it failed, for the close guard, which keeps Studio open
+   *  then (#2012). A save skipped after a failed startup load is no failure:
+   *  skipping it is what keeps the file. */
   async function persistAppSettings() {
     if (loadFailed) {
       logFrontendEvent(STRINGS.IPC.SETTINGS_SAVE_SKIPPED);
-      return;
+      return { failed: false };
     }
     const state = getState();
     const hlaePath = document.querySelector('#hlae-path-input')?.value?.trim() || "";
@@ -81,7 +103,6 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     const obsExePath = document.querySelector('#config-obs-exe-path')?.value?.trim() || '';
 
     const autoClearLogs = document.querySelector('#config-auto-clear-logs')?.checked || false;
-    const autoClearPreviews = document.querySelector('#config-auto-clear-previews')?.checked || false;
     const autoClearTempDemos = document.querySelector('#config-auto-clear-temp-demos')?.checked ?? true;
 
     // OS notification toggles (issue #98), with the backend's defaults when
@@ -157,7 +178,6 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       obs_password: obsPassword,
       obs_exe_path: obsExePath,
       auto_clear_logs: autoClearLogs,
-      auto_clear_previews: autoClearPreviews,
       auto_clear_temp_demos: autoClearTempDemos,
       notify_patching: notifyPatching,
       notify_demo_loading: notifyDemoLoading,
@@ -205,6 +225,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       players: getPlayers(),
       hidden_installs: getHiddenInstalls(),
       pick_folders: getPickFolders(),
+      local_copy_folder: getLocalCopyFolder(),
       ...readReviewSettings(),
       ...scanRateSettings(),
       // "After a clip is finished" (#644).
@@ -223,10 +244,12 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       await saveSettings(settingsPayload);
     } catch (err) {
       console.error("Error auto-saving settings:", err);
+      return { failed: true, error: err };
     }
+    return { failed: false };
   }
 
-  return { persistAppSettings, settingsLoadFailed };
+  return { persistAppSettings, settingsLoadFailed, settingsFillFailed };
 }
 
 /**
@@ -256,6 +279,7 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   setHiddenInstalls(settings.hidden_installs);
   // Each Browse button's last folder (#936).
   setPickFolders(settings.pick_folders);
+  setLocalCopyFolder(settings.local_copy_folder);
   if (settings.ffmpeg_path) {
     const inputEl = document.querySelector('#ffmpeg-override-path-input');
     if (inputEl) inputEl.value = settings.ffmpeg_path;
@@ -351,8 +375,6 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   // actually about to use it, unlike app launch.
   const autoClearLogsEl = document.querySelector('#config-auto-clear-logs');
   if (autoClearLogsEl) autoClearLogsEl.checked = !!settings.auto_clear_logs;
-  const autoClearPreviewsEl = document.querySelector('#config-auto-clear-previews');
-  if (autoClearPreviewsEl) autoClearPreviewsEl.checked = !!settings.auto_clear_previews;
   const autoClearTempDemosEl = document.querySelector('#config-auto-clear-temp-demos');
   if (autoClearTempDemosEl) autoClearTempDemosEl.checked = settings.auto_clear_temp_demos !== false;
   // Missing reads as the backend default, the same as the save above: off

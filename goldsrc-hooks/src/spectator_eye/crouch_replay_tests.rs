@@ -471,7 +471,7 @@ fn replay(s: &[Snap], setting: &Setting, seed: u64, look_ahead: LookAhead) -> Co
 }
 
 #[test]
-#[ignore]
+#[ignore = "replays the survey's HLTV demos: DOD_ANALYSIS_DEMOS or the PRE and POST installs' dod folders"]
 fn crouch_replay_over_real_hltv_demos() {
     let folders = demo_folders();
     let mut streams = vec![];
@@ -716,7 +716,7 @@ impl MotionSplit {
 ///
 ///     cargo test --release -p goldsrc-hooks --lib crouch_motion_split -- --ignored --nocapture
 #[test]
-#[ignore]
+#[ignore = "re-measures the crouch survey's HLTV demos: DOD_ANALYSIS_DEMOS or the PRE and POST installs' dod folders"]
 fn crouch_motion_split_over_real_hltv_demos() {
     let folders = demo_folders();
     let mut total = MotionSplit::empty();

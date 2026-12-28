@@ -460,6 +460,7 @@ mod tests {
             note: String::new(),
             spectate: None,
             details: Vec::new(),
+            kill_seconds: Vec::new(),
         };
         let short = title(&by("ski"), &progress);
         assert!(short.contains(" | ski | "), "{short}");

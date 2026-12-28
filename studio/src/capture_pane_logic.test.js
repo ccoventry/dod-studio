@@ -1,14 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { markBlockCaptured } from './take_index.js';
-import { formatPreviewSize, batchMarkedText } from './capture_pane_logic.js';
-
-describe('formatPreviewSize', () => {
-  it('shows megabytes to two decimals', () => {
-    expect(formatPreviewSize(0)).toBe('0.00 MB');
-    expect(formatPreviewSize(1024 * 1024)).toBe('1.00 MB');
-    expect(formatPreviewSize(5.5 * 1024 * 1024)).toBe('5.50 MB');
-  });
-});
+import { batchMarkedText } from './capture_pane_logic.js';
 
 describe('batchMarkedText (#1667)', () => {
   const block = (i) => ({ take_key: `s/b${i}`, source_streak_indices: [i] });
@@ -18,7 +10,7 @@ describe('batchMarkedText (#1667)', () => {
     const dispatch = newDispatch();
     [0, 1].forEach((i) => markBlockCaptured(block(i), dispatch, {}));
     [0, 1, 2].forEach((i) => markBlockCaptured(block(i), dispatch, {}));
-    expect(batchMarkedText(dispatch)).toBe(' 3 highlight(s) marked Captured.');
+    expect(batchMarkedText(dispatch)).toBe(' 3 highlights marked Captured.');
   });
 
   it('counts a highlight once when its status was reset between the two passes', () => {
@@ -26,7 +18,7 @@ describe('batchMarkedText (#1667)', () => {
     markBlockCaptured(block(0), dispatch, {});
     delete dispatch.streaks[0].status;
     [0, 1, 2].forEach((i) => markBlockCaptured(block(i), dispatch, {}));
-    expect(batchMarkedText(dispatch)).toBe(' 3 highlight(s) marked Captured.');
+    expect(batchMarkedText(dispatch)).toBe(' 3 highlights marked Captured.');
   });
 
   it('says nothing when no highlight was marked', () => {

@@ -145,6 +145,40 @@ fn every_directory_entry_still_points_at_its_segment_after_injection() {
     assert_eq!(directory + 4 + 2 * DIR_ENTRY_SIZE, patched.len());
 }
 
+/// A demo with no directory (header offset 0) keeps 0 in its patched copy's
+/// header, though the patch injected frames: `0 + injected bytes` would
+/// point the header at frame data as if it were the directory (#2166).
+#[test]
+fn a_demo_with_no_directory_keeps_a_zero_offset_after_injection() {
+    let scratch = Scratch::new("patch_no_directory");
+    let input = scratch.path().join("in.dem");
+    let output = scratch.path().join("out.dem");
+    let original = protocol_47_demo(&[1, 1, 1]);
+    std::fs::write(&input, &original).unwrap();
+    let job = PatchJob {
+        source_demo: input.to_string_lossy().to_string(),
+        output_demo: output.clone(),
+        streaks: Vec::new(),
+        target_player: None,
+        init_commands: vec!["sys_autodir".to_string()],
+        scheduled_commands: Vec::new(),
+        director_events: Vec::new(),
+        block_routes: Vec::new(),
+        blocks: Vec::new(),
+    };
+    let config = PatcherConfig {
+        decal_flush: false,
+        ..PatcherConfig::default()
+    };
+    StreamPatcher::new(&input, &output)
+        .patch(&job, &config, &Arc::new(AtomicBool::new(false)))
+        .unwrap();
+
+    let patched = std::fs::read(&output).unwrap();
+    assert!(patched.len() > original.len(), "the patch injected frames");
+    assert_eq!(&patched[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE], &[0u8; 4]);
+}
+
 /// A protocol-47 demo whose sign-on frame holds `sign_on`, then a few
 /// network frames; no directory.
 fn protocol_47_demo(sign_on: &[u8]) -> Vec<u8> {
@@ -167,12 +201,21 @@ fn protocol_47_demo(sign_on: &[u8]) -> Vec<u8> {
 
 /// Patches `input` into `output` with an empty job.
 fn patch_plain(input: &std::path::Path, output: &std::path::Path) -> std::io::Result<()> {
+    patch_with_init(input, output, Vec::new())
+}
+
+/// Patches `input` into `output` with a job that only has `init_commands`.
+fn patch_with_init(
+    input: &std::path::Path,
+    output: &std::path::Path,
+    init_commands: Vec<String>,
+) -> std::io::Result<()> {
     let job = PatchJob {
         source_demo: input.to_string_lossy().to_string(),
         output_demo: output.to_path_buf(),
         streaks: Vec::new(),
         target_player: None,
-        init_commands: Vec::new(),
+        init_commands,
         scheduled_commands: Vec::new(),
         director_events: Vec::new(),
         block_routes: Vec::new(),
@@ -233,4 +276,68 @@ fn a_protocol_47_demo_with_no_server_info_is_patched_and_left_at_47() {
         crate::demo_split::header_protocol(&patched),
         Some(NETWORK_PROTOCOL_47)
     );
+}
+
+/// `demo` patched with one init command (so the directory is rewritten with
+/// a shift), as written to `<name>_out.dem` in `scratch`.
+fn patch_with_init_only(scratch: &Scratch, name: &str, demo: &[u8]) -> Vec<u8> {
+    let input = scratch.path().join(format!("{name}.dem"));
+    let output = scratch.path().join(format!("{name}_out.dem"));
+    std::fs::write(&input, demo).unwrap();
+    patch_with_init(&input, &output, vec!["sys_autodir".to_string()]).unwrap();
+    std::fs::read(&output).unwrap()
+}
+
+/// A directory count that is garbage (a damaged demo the batch lets through)
+/// is read only up to the file's end, not entry by entry for two billion
+/// failing reads (#2148): the patch finishes at once.
+#[test]
+fn a_garbage_directory_count_does_not_spin_the_patch() {
+    let scratch = Scratch::new("patch_directory_garbage_count");
+    let mut demo = two_segment_demo();
+    let directory = i32::from_le_bytes(
+        demo[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    demo[directory..directory + 4].copy_from_slice(&i32::MAX.to_le_bytes());
+    let started = std::time::Instant::now();
+    patch_with_init_only(&scratch, "garbage", &demo);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// The cap and the stop at the file's end change nothing but how long the
+/// patch takes: with the real count or a garbage one, the copies are the
+/// same bytes but for the count itself (#2148).
+#[test]
+fn a_garbage_directory_count_patches_the_same_bytes() {
+    let scratch = Scratch::new("patch_directory_same_bytes");
+    let real = two_segment_demo();
+    let directory = i32::from_le_bytes(
+        real[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    let mut garbage = real.clone();
+    garbage[directory..directory + 4].copy_from_slice(&i32::MAX.to_le_bytes());
+
+    let from_real = patch_with_init_only(&scratch, "real", &real);
+    let mut from_garbage = patch_with_init_only(&scratch, "garbage", &garbage);
+    assert_eq!(from_real.len(), from_garbage.len());
+    let out_directory = i32::from_le_bytes(
+        from_real[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    assert_eq!(
+        &from_garbage[out_directory..out_directory + 4],
+        &i32::MAX.to_le_bytes(),
+        "the count is copied as it was"
+    );
+    from_garbage[out_directory..out_directory + 4].copy_from_slice(&2i32.to_le_bytes());
+    assert_eq!(from_real, from_garbage);
 }

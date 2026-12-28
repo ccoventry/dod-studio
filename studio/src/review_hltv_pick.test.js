@@ -100,7 +100,8 @@ describe('the pick and the review list', () => {
     const picked = addPickedPlayers([], players.filter((p) => [GORILLA, 'name:oldie'].includes(p.id)));
     const rows = buildReviewQueue(demos, ['h1.dem', 'h2.dem', 'p.dem'], REVIEW_COVERS.ALL,
       hltvPlayersFor(HLTV_PLAYERS.PICKED, [], { picked })).highlights;
-    expect(rows.map((h) => h.player)).toEqual(['gorilla', 'oldie', 'dicE | gorilla', '']);
+    // The POV highlight is named too (#1601).
+    expect(rows.map((h) => h.player)).toEqual(['gorilla', 'oldie', 'dicE | gorilla', 'm00cat']);
   });
 
   it('nobody picked: no HLTV highlight, each counted as left out', () => {

@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { DEFAULT_AGR_FPS } from '../agr_rate.js';
+import { counted } from '../plural.js';
 
 // Demos Review's left-out line names before "and N more".
 const REVIEW_LEFT_OUT_NAMED = 3;
@@ -17,7 +18,6 @@ export const CAPTURE_CONFIG_STRINGS = {
     TITLE_BATCH: 'Day of Defeat Is Already Running',
     BODY_BATCH: 'The Half-Life engine is already running (hl.exe / hlae.exe), and this batch can\'t run in it (the activity log says why). Day of Defeat allows only one instance. Close the running game first, or force a relaunch to close it now.',
     FORCE_RELAUNCH_BUTTON: 'Force Relaunch',
-    COPY_VIEW_COMMAND_BUTTON: 'Copy View Command',
     CANCEL_BUTTON: 'Cancel',
   },
   // ── Export Configuration & Batch Capture Pipeline ────────────────────────
@@ -173,10 +173,10 @@ export const CAPTURE_CONFIG_STRINGS = {
     // deliberately described as such — how each one behaves while competing
     // with the game for cores during a live capture is not measured.
     CAPTURE_CODEC_TITLE:
-        'All lossless: the render pass always re-encodes, so a lossy capture would cost quality for nothing. Ut Video is the only one built for real-time and is the safe default. The others are smaller per frame but heavier to encode, and the capture slows down if the encoder cannot keep up.',
+        'All lossless: the render pass always re-encodes, so a lossy capture would cost quality for nothing. Ut Video is the only one built for real-time and is the safe default. FFV1 is smaller per frame and x264 lossless is about the size of FFV1, but both are heavier to encode, and the capture slows down if the encoder cannot keep up.',
     CODEC_UTVIDEO: 'Ut Video (fastest, recommended)',
     CODEC_FFV1: 'FFV1 (smaller, slower)',
-    CODEC_X264_LOSSLESS: 'x264 lossless (smallest, slowest)',
+    CODEC_X264_LOSSLESS: 'x264 lossless (slowest)',
     CODEC_RAWVIDEO: 'Uncompressed (no CPU cost, huge)',
     // The tooltip above already hedges this, but a hover-only warning is easy
     // to miss — put it where it stays visible regardless of which option is
@@ -213,6 +213,17 @@ export const CAPTURE_CONFIG_STRINGS = {
         `AfxHookGoldSrc.dll isn't beside the HLAE Executable above (expected ${dll}). Capture needs that file — either the path isn't HLAE, or the DLL is missing or quarantined by antivirus.`,
     HLAE_FFMPEG_BAD_OVERRIDE: (why) =>
         `The FFmpeg Override Path above isn't FFmpeg: ${why}. Pick ffmpeg.exe — HLAE can't record with anything else.`,
+    // With no override set (the field empty, or the bare default ffmpeg) there
+    // is nothing "above" to blame: HLAE's own FFmpeg may be fine (Setup says
+    // so), and only Render Studio, which looks on PATH, has none.
+    HLAE_FFMPEG_NO_APP_FFMPEG:
+        "Render Studio has no FFmpeg: none was found on PATH, and no FFmpeg Override Path is set above. Pick ffmpeg.exe there to render clips.",
+    // Also no override set, but PATH has a file called ffmpeg that fails the
+    // check (doesn't answer -version, can't start, says it's something else):
+    // "none was found" would be false, and the reason is the useful part.
+    // `why` names the file.
+    HLAE_FFMPEG_APP_FFMPEG_BROKEN: (why) =>
+        `Render Studio's FFmpeg, found on PATH, doesn't work: ${why}. Pick a working ffmpeg.exe in the FFmpeg Override Path above to render clips.`,
     HLAE_FFMPEG_STALE: (ini, target) =>
         `HLAE reads ${ini} before anything else, and it points at ${target}, which isn't there. Direct-to-video capture will produce no video until that path is fixed or the ini is deleted.`,
     HLAE_FFMPEG_MISSING:
@@ -252,7 +263,7 @@ export const CAPTURE_CONFIG_STRINGS = {
       'Play the original demos and jump straight to each clip, instead of patching a copy of every demo and fast-forwarding through it. Demos on other drives play where they are, with nothing copied (an older hook DLL copies them into the game folder for the batch and removes them afterwards). Needs the DoD Studio hook DLL; a batch that cannot run this way is patched as before. Turn off to patch every batch.',
     KEEP_GAME_BEHIND_LABEL: 'Keep the Game Behind Your Windows While Capturing',
     KEEP_GAME_BEHIND_TITLE:
-      'The game captures behind your other windows and leaves your mouse alone. Off: the game comes to the front while it records each clip, so you can watch. Full speed either way. Only a capture batch does this: reviewing highlights and Launch Preview leave the window alone. Needs the DoD Studio hook DLL.',
+      'The game captures behind your other windows and leaves your mouse alone. Off: the game comes to the front while it records each clip, so you can watch. Full speed either way. Needs the DoD Studio hook DLL. Only a capture batch uses this: a game that Launch Game, Launch Preview or a review starts comes to the front when it opens, and a preview or review sent to a game that is already open leaves it where it is.',
     PRE_ROLL_LABEL: 'Pre-roll (s):',
     PRE_ROLL_HINT: 'Time between the game reaching the clip and capture starting.',
     POST_ROLL_LABEL: 'Post-roll (s):',
@@ -295,6 +306,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     OUTPUT_DIR_PLACEHOLDER: 'Capture output directory path...',
     // The chip at the end of each Capture Output row (#25).
     OUTPUT_ROW_CHECKING: 'Checking…',
+    outputRowsCheckedLog: (folders, bad, ms) => `Capture Output: checked ${counted(folders, 'folder', 'folders')}, ${bad} with a problem, in ${ms} ms`,
     OUTPUT_ROW_OK: 'Found',
     OUTPUT_ROW_WILL_BE_CREATED: 'Will be created',
     OUTPUT_ROW_WILL_BE_CREATED_TITLE: 'This folder does not exist yet, but its drive does, so it is created when a capture first writes to it. Check the spelling if you meant an existing folder.',
@@ -316,7 +328,6 @@ export const CAPTURE_CONFIG_STRINGS = {
     ADD_DIRECTORY_BUTTON: 'Add Directory',
     DESTINATIONS_HELP_TEXT: 'Captures are written here, and Render Studio scans these same locations for takes to render.',
     AUTO_CLEAR_LOGS_LABEL: 'Auto-clear Logs',
-    AUTO_CLEAR_PREVIEWS_LABEL: 'Auto-clear Previews',
     AUTO_CLEAR_TEMP_DEMOS_LABEL: 'Auto-clear Temp Demos',
     // .dem files in Explorer (#528, file_types_settings.js).
     DEM_OPEN_WITH_LABEL: 'Show DoD Studio in Open With for .dem Files',
@@ -333,7 +344,6 @@ export const CAPTURE_CONFIG_STRINGS = {
     scanWorkersHint: (totalGb) => totalGb
       ? `≈1.2 GB per worker; this PC has ${totalGb} GB`
       : '≈1.2 GB per worker',
-    CLEAR_PREVIEWS_BUTTON: 'Clear Previews...',
     NOTIFY_PATCHING_LABEL: 'Patching Started/Complete',
     NOTIFY_PATCHING_TITLE: 'One notification when patching begins, one when your demos are ready and capture is about to start. Not per-demo — decal clearing makes patching take real time now, but a toast per demo patched would be noise.',
     NOTIFY_DEMO_LOADING_LABEL: 'Demo Loading',
@@ -345,7 +355,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     NOTIFY_RENDERS_DONE_LABEL: 'Renders Done',
     NOTIFY_RENDERS_DONE_TITLE: 'Fires once when the whole render batch finishes.',
     NOTIFY_ERROR_LABEL: 'Errors',
-    NOTIFY_ERROR_TITLE: 'Fires immediately if a patch, capture, or render step fails.',
+    NOTIFY_ERROR_TITLE: 'Fires immediately if a patch, capture, or render step fails, or if a capture batch stops early for lack of room.',
     // #442: named sets of both command lists. Row laid out like Render
     // Output's preset row (#108).
     PROFILE_LABEL: 'Profile:',
@@ -386,7 +396,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     SETTING_VALUES_BUTTON: 'Show Setting Values...',
     SETTING_VALUES_BUTTON_TITLE:
       'Lists every setting, its value, its default and where the value comes from: live from the game while one DoD Studio started is open, or from your config files when it is closed.',
-    importedCfgToast: (n) => `Imported ${n} command(s) from the config.`,
+    importedCfgToast: (n) => `Imported ${counted(n, 'command', 'commands')} from the config.`,
     IMPORTED_CFG_EMPTY_TOAST: 'That config had no commands to import.',
     // Both lists on this tab are custom commands; only one is scheduled, so
     // that is what the label says. Paired with INIT_COMMANDS_LABEL's "once at
@@ -679,6 +689,13 @@ export const CAPTURE_CONFIG_STRINGS = {
   // The warning itself comes from the backend (native messages/killfeed_layout.rs).
   KILLFEED_LAYOUT: {
     LINE_TITLE: "The hook DLL said so while the batch ran: clips captured while this shows have the game's own kill-feed layout, not the even one. The activity log has the hook's own words.",
+  },
+  // ── freeze_warning.js: the game drew no frame mid-batch (#2388) ────────
+  GAME_FREEZE: {
+    frozen: (seconds) => `The game hasn't drawn a frame for ${seconds} s and may be frozen. The batch is waiting; Cancel Batch ends it.`,
+    resumed: (seconds) => `The game froze and came back after ${seconds} s without a frame; the batch went on.`,
+    endedFrozen: (seconds) => `The game stopped drawing frames during the batch (none for at least ${seconds} s) and hadn't come back when it ended.`,
+    LINE_TITLE: "The hook DLL said so while the batch ran. Studio doesn't close the game for it. The hook log's HANG: block says where the game was stuck, and the activity log has the times.",
   },
   // ── skipped_demos_line.js: demos the game's batch skipped (#2025) ──────
   SKIPPED_DEMOS: {
@@ -975,7 +992,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     HIDDEN_SOURCE: 'The value is hidden, so it can\'t be matched to what sets it',
     startSets: (stated) => `A newly started game sets ${stated}`,
     startSetsHidden: (where) => `A newly started game sets it: ${where}`,
-    shown: (shown, total) => `${shown} of ${total} setting(s) shown.`,
+    shown: (shown, total) => `${shown} of ${counted(total, 'setting', 'settings')} shown.`,
     notSettings: (names) =>
       `Also in your configs or lists, but with no value to show here, because they are commands and not settings (like HLAE's mirv_fov), or the game doesn't know the name: ${names.join(', ')}`,
     failed: (err) => `Couldn't list the setting values: ${err}`,

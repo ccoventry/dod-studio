@@ -47,6 +47,7 @@ pub fn install() {
     add_command(crate::demo_reload::NAME, crate::demo_reload::command);
     crate::demo_reload::install();
     crate::connect_guard::install();
+    crate::spec_mode_guard::install();
     crate::events::install();
     // The rest of what a review locks is wrapped by its poll as it appears.
     crate::review_lock::console::install();

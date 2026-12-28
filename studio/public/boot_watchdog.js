@@ -23,6 +23,10 @@
   /** Set for the reload this script makes, so the next start knows. */
   const RELOAD_KEY = 'dodstudio.bootReloaded';
   const BANNER_ID = 'boot-watchdog-banner';
+  /** Room in the browser's resource timing buffer: a full boot loads about
+   *  322 scripts, and the default buffer keeps only the first 250 entries, so
+   *  the script count stopped at 246 (#1957). */
+  const TIMING_BUFFER_ENTRIES = 2000;
 
   const TEXT = {
     stuck: (secs, scripts) =>
@@ -84,10 +88,26 @@
     };
   }
 
-  globalThis.dodStudioBootWatchdog = { create: createBootWatchdog, TEXT, RELOAD_KEY, DEADLINE_MS };
+  /** Makes room in `perf`'s resource timing buffer for every script a boot
+   *  loads, so countScripts counts them all (#1957). Run first in the page:
+   *  entries the buffer dropped before it are not recovered. */
+  function raiseTimingBuffer(perf) {
+    try {
+      perf.setResourceTimingBufferSize(TIMING_BUFFER_ENTRIES);
+    } catch {
+      // No such API in this webview: the count stops at the default buffer,
+      // as it did before, and the watchdog works the same.
+    }
+  }
+
+  globalThis.dodStudioBootWatchdog = {
+    create: createBootWatchdog, raiseTimingBuffer, TEXT, RELOAD_KEY, DEADLINE_MS, TIMING_BUFFER_ENTRIES,
+  };
 
   // Only in the page itself: imported by a unit test, this just defines.
   if (typeof document === 'undefined' || !document.currentScript) return;
+
+  raiseTimingBuffer(globalThis.performance);
 
   const store = {
     get: (key) => { try { return sessionStorage.getItem(key); } catch { return null; } },

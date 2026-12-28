@@ -77,6 +77,8 @@ pub enum FetchWadError {
     Write { path: PathBuf, error: String },
     /// The cancel was pressed before it was in place (#1616).
     Cancelled,
+    /// The mirror isn't https, so nothing is fetched from it (#2162).
+    MirrorNotHttps,
 }
 
 impl std::fmt::Display for FetchWadError {
@@ -88,6 +90,7 @@ impl std::fmt::Display for FetchWadError {
             Self::Read { path, error } => msg::could_not_read(path.display(), error),
             Self::Write { path, error } => msg::could_not_write(path.display(), error),
             Self::Cancelled => DownloadError::Cancelled.to_string(),
+            Self::MirrorNotHttps => crate::messages::MAP_MIRRORS_MUST_BE_HTTPS.to_string(),
         };
         f.write_str(&text)
     }
@@ -118,10 +121,14 @@ pub fn is_safe_wad_name(name: &str) -> bool {
 /// Where the mirror keeps a WAD: beside the game folder's own files, in
 /// lower case. The mirror's names are case-sensitive and lower case
 /// (`Anjou2.wad` is a 404 where `anjou2.wad` is there), while a map may spell
-/// the name either way (#1594 review).
+/// the name either way (#1594 review). A mirror that isn't https is refused,
+/// as `map_url` refuses one (#2162).
 pub fn wad_url(mirror: &str, name: &str) -> Result<String, FetchWadError> {
     if !is_safe_wad_name(name) {
         return Err(FetchWadError::NotAWadName(name.to_string()));
+    }
+    if !super::map_fetch::is_https_mirror(mirror) {
+        return Err(FetchWadError::MirrorNotHttps);
     }
     Ok(format!(
         "{}/{}",
@@ -183,6 +190,19 @@ pub fn fetch_wad(
     on_step: &mut dyn FnMut(WadStep),
 ) -> Result<WadOutcome, FetchWadError> {
     let url = wad_url(&sources.mirror, name)?;
+    fetch_wad_from(url, name, addon_dir, &sources.installs, control, on_step)
+}
+
+/// [`fetch_wad`] once the mirror's `url` for `name` is known, so the tests
+/// can point it at a local plain-http mirror that `wad_url` would refuse.
+fn fetch_wad_from(
+    url: String,
+    name: &str,
+    addon_dir: &Path,
+    installs: &[PathBuf],
+    control: Control<'_>,
+    on_step: &mut dyn FnMut(WadStep),
+) -> Result<WadOutcome, FetchWadError> {
     if wads_in(&[addon_dir.to_path_buf()]).contains(&name.to_ascii_lowercase()) {
         return Ok(WadOutcome {
             name: name.to_string(),
@@ -207,7 +227,7 @@ pub fn fetch_wad(
         Err(mirror_error) => {
             let mirror_error = mirror_error.to_string();
             log_markdown(&msg::mirror_failed(name, &mirror_error));
-            let Some(found) = find_wad_on_pc(name, &sources.installs) else {
+            let Some(found) = find_wad_on_pc(name, installs) else {
                 return Err(FetchWadError::NotFound {
                     name: name.to_string(),
                     mirror: mirror_error,

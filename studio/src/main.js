@@ -3,19 +3,20 @@ import { getSettings, openActivityLog, builtinCommandProfiles } from './ipc_brid
 import { createQueueSplit } from './queue_split.js';
 import { renderMasterList, initMasterPane, setRepairDemoHandlers, setSameHighlights, removeQueuedDemo } from './master_pane.js';
 import { startDemoContextMenu } from './demo_context_menu.js';
-import { resetMapWarnings } from './map_warnings.js';
+import { resetMapWarnings, keepMapWarningsFor, renameMapWarningPath } from './map_warnings.js';
 import { initRollFloors } from './roll_floors.js';
 
-import { renderDetailView, initDetailPane, updateStreakVisuals } from './detail_pane.js';
+import { renderDetailView, initDetailPane, shownDemos, updateStreakVisuals } from './detail_pane.js';
 import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
 import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting, configCheckRequest } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
-import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpPending } from './batch_catch_up.js';
+import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpMarking, isCatchUpPending } from './batch_catch_up.js';
 import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
 import { initFinishClips } from './finish_clips.js';
 import { createObsCaptureTest } from './obs_capture_test.js';
 import { createWatchInGame } from './watch_in_game.js';
 import { initTakeCleanup } from './take_cleanup.js';
+import { startLastBatchDeletes } from './batch_results.js';
 import { initRenderWhileCapturing } from './render_while_capturing.js';
 import { initAuditorPane } from './auditor_pane.js';
 import { initAuditorTabs } from './auditor_tabs.js';
@@ -33,7 +34,7 @@ import { initOverviewsPane } from './overviews_pane.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { emptyProjectTeams } from './project_teams.js';
 import { initTeamsPane } from './teams_pane.js';
-import { getCheckedDemoPaths, setCheckedDemoPaths, clearCheckedPaths, renameDemoPath, listedStreaks, getVisibleDemos, getQueueRecorders, queueRecorderOf } from './master_pane.js';
+import { getCheckedDemoPaths, setCheckedDemoPaths, clearCheckedPaths, renameDemoPath, listedStreaks, getShownPaths, inQueueOrder, getQueueRecorders, queueRecorderOf } from './master_pane.js';
 import { initErrorReporter } from './error_reporter.js';
 import { applyStaticStrings } from './apply_strings.js';
 import { initInfoTooltips } from './info_tooltip.js';
@@ -41,6 +42,7 @@ import { initOsNotifications, updateNotificationSettings } from './os_notificati
 import { initUpdater } from './updater_pane.js';
 import { startWhatsNew } from './whats_new.js';
 import { startProblemReport } from './report_problem.js';
+import { startCrashNotice } from './crash_notice.js';
 import { initAppMenu } from './app_menu.js';
 import { initClipNameSettings, getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
 import { clipNamesForTakes, maxNameLength } from './clip_name.js';
@@ -57,6 +59,7 @@ import { readHlPath, startHlPathWatch } from './hl_path_watch.js';
 import { renderQueueFooter } from './queue_footer.js';
 import { startAppShortcuts } from './app_shortcuts.js';
 import { createProjectDemos } from './project_demos.js';
+import { createLocalCopies } from './local_copies.js';
 import { createMissingDemos } from './missing_demos.js';
 import { createReviewMissingDemos } from './review_missing_demos.js';
 import { createQueueState } from './queue_state.js';
@@ -121,7 +124,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     renderList: (demos, idx, onSelect) => renderMasterList(demos, idx, onSelect),
     renderDetail: (demo, idx) => renderDetailView(demo, idx),
     clearChecked: clearCheckedPaths,
-    resetMapWarnings,
+    resetMapWarnings, keepMapWarningsFor,
     updateFooter: (demos) => updateDemoFooter(demos),
     markDirty: () => markProjectDirty(),
     // Match and half per demo (#685), from the analyzer cache; declared
@@ -189,7 +192,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     getDemos: queue.getDemos, replaceDemos: queue.replace, getTakeIndex: () => takeIndex, lookedUp: reviewLibrary.lookedUp, isBroughtIn: reviewLibrary.isBroughtIn,
     isHeld: () => batchGuard.isHeld() || isCatchUpPending() || reviewMode.isReviewing(), replaceInGroup: demoGroups.replacePart,
     checkedRows: { get: getCheckedDemoPaths, set: (paths) => { setCheckedDemoPaths(paths); queue.renderQueue(); } },
-    onMoved: (streaks) => streaks.forEach(updateStreakVisuals), regroupMatches: () => regroupMatches(),
+    onMoved: (streaks) => streaks.forEach(updateStreakVisuals), redrawDemos: (changed) => queue.redrawDemos(changed, shownDemos()), regroupMatches: () => regroupMatches(),
     markDirty: () => markProjectDirty(), saveIfOnlyChange: projectSession.saveIfOnlyChange,
   });
   // File → Open Recent (#935), saved in the settings file.
@@ -231,7 +234,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   startScanWorkers({ persist: () => persistAppSettings() });
 
   // Saving the settings file from the form: settings_sync.js.
-  const { persistAppSettings, settingsLoadFailed } = createSettingsSync({
+  const { persistAppSettings, settingsLoadFailed, settingsFillFailed } = createSettingsSync({
     getState: () => ({
       ...demoFolders.settingsState(),
       ...layoutSplits.settingsState(),
@@ -272,15 +275,15 @@ window.addEventListener("DOMContentLoaded", async () => {
       refreshInitCommandWarnings();
     }
   } catch (err) {
-    console.error("Error loading startup settings:", err);
+    settingsFillFailed(err);
   }
   // Wires the Updates tab's buttons regardless of whether settings loaded —
   // only the startup auto-check itself is conditional on settings being
   // present. Not awaited: a background check shouldn't block startup.
-  const quitSteps = { needsSavePrompt, requestUnsavedChangesConfirmation, persistAppSettings: async () => { await reviewLibrary.flush(); await persistAppSettings(); } }; // close and update buttons alike (#2206)
-  initUpdater({ settings, persistSettings: persistAppSettings, batchGuard, prepareToQuit: () => prepareToQuit(quitSteps), isReviewing: () => reviewMode.isReviewing() });
+  initUpdater({ settings, persistSettings: persistAppSettings, batchGuard, isReviewing: () => reviewMode.isReviewing(),
+    prepareToQuit: () => prepareToQuit({ needsSavePrompt, requestUnsavedChangesConfirmation, flushReviewLibrary: reviewLibrary.flush, persistAppSettings }) });
   startWhatsNew();
-  startProblemReport();
+  startCrashNotice(startProblemReport());
   initAppMenu();
   if (pinnedListCleaned) persistAppSettings();
 
@@ -297,7 +300,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     refreshQueue: queue.refreshAfterRelocation,
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    renameDemoPath, offerOthers: (moved) => offerOthers(moved),
+    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved) => offerOthers(moved), onRelocated: (moves) => followRelocated(moves),
   });
   const { checkMissingDemos, pickedDemosPresent, useFoundCopies, offerIdenticalCopies, locateDemoByHand } = projectDemos;
   // Files that go or come back while Studio is open, and Look again (#1964): missing_demos.js.
@@ -307,6 +310,11 @@ window.addEventListener("DOMContentLoaded", async () => {
     getProjectPath: projectSession.currentPath, isOpening: projectSession.isOpening,
     isHeld: () => batchGuard.isHeld() || isBatchStillRunningInGame(),
   });
+
+  // Demos on Google Drive, copied to this PC before the game plays them (#1993): local_copies.js.
+  const localCopies = createLocalCopies({ getDemos: queue.getDemos, useLocalCopies: projectDemos.useLocalCopies,
+    getGame: () => ({ hlPath: readHlPath(), gameFolder: getGameFolder() }), persist: () => persistAppSettings(),
+    isHeld: batchGuard.isHeld, isInUse: (path) => isCatchUpMarking() || reviewMode.isReviewOf(path) });
 
   // Demos that recorded more than one map (#217): queue_split.js.
   const { splitQueuedDemo, captureDemosReady } = createQueueSplit({
@@ -325,7 +333,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
-    renderQueue: queue.renderQueue,
+    renderQueue: queue.renderQueue, replaceInGroup: demoGroups.replacePart,
   });
   const repairHandlers = {
     repair: (demo, update) => repairQueuedDemo(demo, { update }),
@@ -356,7 +364,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Which match and half each queued demo is (#685): queue_match_groups.js.
   // Runs after a scan and a project load. The Group by dropdown (#823):
   // queue_group_by.js; grouped by match, a regroup also reads uncached demos.
-  const { regroup: regroupMatches } = createQueueMatchGroups({
+  const { regroup: regroupMatches, followRelocated } = createQueueMatchGroups({
     getDemos: queue.getDemos,
     renderQueue: () => queue.renderQueue(),
     parseMissingByDefault: isGroupedByMatch,
@@ -385,7 +393,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     persistAppSettings: () => persistAppSettings(),
     regroupMatches: (opts) => regroupMatches(opts),
     getTakeIndex: () => takeIndex,
-    settleCopies: coveredDemos.settleAdded, noteSaved: projectSession.noteSaved,
+    settleCopies: coveredDemos.settleAdded, noteSaved: projectSession.noteSaved, noteOwnChange: projectSession.noteOwnChange,
   });
 
   // Demos and folders dropped from Windows (#530): demo_drop.js.
@@ -425,15 +433,15 @@ window.addEventListener("DOMContentLoaded", async () => {
   const reviewMode = initReviewMode({
     getDemos: queue.getDemos,
     getCheckedPaths: getCheckedDemoPaths,
-    getShownPaths: () => getVisibleDemos().map((d) => d.path),
+    getShownPaths, inQueueOrder,
     getRecorders: getQueueRecorders,
     recorderOf: queueRecorderOf,
     onChanged: onHighlightStatusChange,
     getGamePath: readHlPath,
     hltvPick,
     // Review reaching a demo whose file is gone asks what to do: review_missing_demos.js.
-    settleMissingDemos: createReviewMissingDemos({ getDemos: queue.getDemos, lookMissing, locateDemoByHand, useFoundCopies,
-      confirmTrackedRemove: (demo) => requestTrackedDeleteConfirm(demo), removeDemo: removeQueuedDemo }),
+    settleMissingDemos: localCopies.thenOffer(createReviewMissingDemos({ getDemos: queue.getDemos, lookMissing, locateDemoByHand, useFoundCopies,
+      confirmTrackedRemove: (demo) => requestTrackedDeleteConfirm(demo), removeDemo: removeQueuedDemo })),
     sameHighlights,
   });
   // Right-click menu on the queue's rows: demo_context_menu.js.
@@ -451,9 +459,9 @@ window.addEventListener("DOMContentLoaded", async () => {
     targetDrives: folderPools.targetDrives(),
     currentScannedDemos: queue.getDemos(),
     projectPath: projectSession.currentPath(),
-  }), persistAppSettings, onHighlightStatusChange, () => takeIndex, folderPools.updateExportPoolIndicator, captureDemosReady);
+  }), persistAppSettings, onHighlightStatusChange, () => takeIndex, folderPools.updateExportPoolIndicator, localCopies.batchReady(captureDemosReady));
   createObsCaptureTest({ getState: () => ({ targetDrives: folderPools.targetDrives() }), persist: () => persistAppSettings() });
-  createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }) });
+  createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }), offerLocalCopies: localCopies.offerFor });
   // Saving, renaming or deleting a profile changes its name in the capture
   // summary strip without touching a field the strip listens to.
   initCommandProfiles({
@@ -489,6 +497,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   });
   // "After a clip is finished" (#644): the setting, and the backend's reports.
   initTakeCleanup({ onSettingsChange: persistAppSettings });
+  startLastBatchDeletes(); // Last Batch hears the takes Studio deletes (#2272)
   // "Render while capturing" (#861): queues each take as the batch records it.
   initRenderWhileCapturing({ onSettingsChange: persistAppSettings });
 
@@ -509,7 +518,8 @@ window.addEventListener("DOMContentLoaded", async () => {
     openProject, startCapture: startCaptureFromOffer, saveIfOnlyChange: projectSession.saveIfOnlyChange }).start();
 
   // Window close and page reload with a batch running or unsaved work: close_guard.js.
-  startCloseGuard(quitSteps);
+  startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation,
+    flushReviewLibrary: reviewLibrary.flush, persistAppSettings });
 
   // Clear Untracked / Selected / All and the tracked-work modal:
   // queue_actions.js.
@@ -559,7 +569,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     // kill range, status, notes) — all of it is part of the `demos` written
     // by saveProjectSession(), so all of it marks the project dirty.
     markProjectDirty();
-  }, { getProjectTeams: () => projectTeams, getTakeIndex: () => takeIndex, ensureDemoFiles, sameHighlights });
+  }, { getProjectTeams: () => projectTeams, getTakeIndex: () => takeIndex, ensureDemoFiles, offerLocalCopies: localCopies.offer, refusePreview: reviewMode.refusePreview, sameHighlights });
 
   // The Demo Analyzer's Explorer shares the pinned folders with Capture Studio.
   demoFolders.startAnalyzerPane();

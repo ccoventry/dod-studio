@@ -1,6 +1,9 @@
 // strings/analyzer.js: the app's text for the Demo Analyzer pane.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { cutOffDemo } from './repair.js';
+import { counted } from '../plural.js';
+
 /**
  * "(2 upgraded, 3 already cached, 1 failed)", or nothing when all are 0
  * (#569). `already` counts the upgraded ones too: they are in the cache by
@@ -109,6 +112,14 @@ export const ANALYZER_STRINGS = {
       + 'Only the first is analysed, and highlights and captures use it too. Split it to use the rest.',
     multiMapAlreadySplit: (maps) => `This demo recorded ${maps.length} maps (${maps.join(', ')}) and was already split. `
       + 'This report covers the first.',
+    // #1938: no one gets a kill on the first map, all the report covers, while
+    // recording (a short warm-up before the map change), so the report looks
+    // broken without it. Worded as what the recording shows, not "no kills": the
+    // Summary's Kills column is the scoreboard, which can carry earlier kills.
+    multiMapNoKills: (maps) => `This demo recorded ${maps.length} maps (${maps.join(', ')}). `
+      + 'Only the first is analysed, and no one gets a kill on it before the map change: everything after it is left out. Split it to use the rest.',
+    multiMapAlreadySplitNoKills: (maps) => `This demo recorded ${maps.length} maps (${maps.join(', ')}) and was already split. `
+      + 'This report covers only the first, where no one gets a kill: open the split demos for the rest.',
     multiMapAlreadySplitTitle: (files) => `Split next to it into: ${files.join(', ')}`,
     MULTI_MAP_SPLIT_BUTTON: 'Split now',
     MULTI_MAP_SPLIT_TITLE: 'Writes each map out as a demo of its own, next to this one, and opens the first. '
@@ -120,6 +131,8 @@ export const ANALYZER_STRINGS = {
     damagedDemoNotice: (clock, rest, reason) => `Damaged demo: read up to ${clock}. `
       + `The rest of the file (${rest}) doesn't parse (${reason}), so everything here stops at ${clock}.`,
     DAMAGED_DEMO_REASON_UNKNOWN: 'no reason given',
+    // #1983: a file cut off before its end.
+    cutOffDemoNotice: cutOffDemo,
 
     NO_PLAYERS_FOUND: 'No players found in this demo.',
     NO_WEAPON_DATA: 'No weapon data.',
@@ -152,7 +165,7 @@ export const ANALYZER_STRINGS = {
     partialRecordingBoth: (fmt) => `Partial recording — demo started with ${fmt} remaining and ended before the match concluded.`,
     partialRecordingStartedLate: (fmt) => `Partial recording — demo started with ${fmt} remaining on the clock.`,
     partialRecordingEndedEarly: (fmt) => `Partial recording — demo ended before the match concluded (${fmt} remaining at cutoff).`,
-    groupLabelWithCount: (label, count) => `${label} — ${count} player(s)`,
+    groupLabelWithCount: (label, count) => `${label} — ${counted(count, 'player', 'players')}`,
     COL_NAME: 'Name',
     COL_CLASS: 'Class',
     COL_SCORE: 'Score',
@@ -206,7 +219,7 @@ export const ANALYZER_STRINGS = {
     AVG_DISTANCE_TITLE: 'Avg. Distance',
     DISTANCE_UNKNOWN_TITLE: 'Position unknown',
     DISTANCE_AVERAGE_NOTE: 'Averaged over the kills where the position of both players is known; team kills are left out.',
-    distanceMeasured: (measured, total) => `${measured} of ${total} kills`,
+    distanceMeasured: (measured, total) => `${measured} of ${counted(total, 'kill', 'kills')}`,
     metres: (m) => `${m.toFixed(1)} m`,
     // #448: how far a player walked.
     TRAVEL_TITLE: 'Distance Walked',
@@ -240,7 +253,7 @@ export const ANALYZER_STRINGS = {
     KILL_MAP_LOADING: 'Loading the map…',
     killMapNoOverview: (map) => `No map picture for ${map}, so deaths can't be placed on it. The app looks in the game's dod\\overviews folder.`,
     KILL_MAP_NO_KILLS: 'No deaths recorded.',
-    killMapCoverage: (placed, total) => `${placed} of ${total} deaths shown.`,
+    killMapCoverage: (placed, total) => `${placed} of ${counted(total, 'death', 'deaths')} shown.`,
     KILL_MAP_POV_NOTE: 'This demo was recorded by a player, and only has positions for enemies that player could see — so some deaths are missing, and some kills have no distance.',
     killMapDiedLegend: (team) => `${team} player died`,
     killMapTooltip: (victim, killer, weapon) => killer ? `${victim} killed by ${killer} (${weapon})` : `${victim} died (${weapon})`,

@@ -116,14 +116,11 @@ pub(super) fn head_for(victim_team: Option<i32>, british_map: bool) -> Head {
 /// newest note wins, and is almost always the same variant.
 pub(super) fn line_key(killer: &[u8], victim: &[u8]) -> u64 {
     let name = |s: &[u8]| -> usize { s.iter().position(|&b| b == 0).unwrap_or(s.len()) };
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let killer = &killer[..name(killer)];
-    let victim = &victim[..name(victim)];
-    for &b in killer.iter().chain(&[0u8]).chain(victim) {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h & KEY_MASK
+    let mut h = analysis::fnv1a::Fnv1a::new();
+    h.update(&killer[..name(killer)]);
+    h.update(&[0]);
+    h.update(&victim[..name(victim)]);
+    h.finish() & KEY_MASK
 }
 
 /// [`line_key`]'s bits: the low byte of a remembered slot holds the variant.
@@ -352,6 +349,9 @@ mod tests {
             "the names are kept apart"
         );
         assert_eq!(key & !KEY_MASK, 0);
+        // The value its own loop gave before it called the shared helper
+        // (#2174).
+        assert_eq!(key, 0x0072_e42e_ebf5_31bf);
         remember(key, 3);
         remember(line_key(b"x", b"someone"), 1);
         assert_eq!(recall(key), Some(3));

@@ -1,10 +1,10 @@
-"""setup_tools.py downloads over https only, redirects included (#2188).
+"""setup_tools.py downloads over https only, redirects included (#2188), and keeps a file only when its SHA-256 matches (#2148).
 
 Standard library only, unlike this folder's other tests, so CI runs it.
 
 usage: python -m unittest test_setup_tools   (from this folder)
 """
-import http.server, threading, unittest, urllib.error, urllib.request
+import hashlib, http.server, threading, unittest, urllib.error, urllib.request
 from unittest import mock
 
 import setup_tools
@@ -79,6 +79,29 @@ class RedirectTests(unittest.TestCase):
         new = handler.redirect_request(
             req, None, 302, "Found", {}, "https://objects.githubusercontent.com/realesrgan.zip")
         self.assertEqual(new.full_url, "https://objects.githubusercontent.com/realesrgan.zip")
+
+
+class FetchTests(unittest.TestCase):
+    """fetch keeps a download only when its SHA-256 matches (#2148)."""
+
+    def test_fetch_refuses_a_plain_http_url_before_any_request(self):
+        with mock.patch.object(setup_tools.OPENER, "open") as opened:
+            with self.assertRaises(SystemExit) as caught:
+                setup_tools.fetch("http://example.com/realesrgan.zip", "0" * 64)
+        self.assertIn("non-https", str(caught.exception.code))
+        opened.assert_not_called()
+
+    def test_fetch_refuses_a_file_whose_hash_differs(self):
+        with mock.patch.object(setup_tools, "download", return_value=b"not the zip"):
+            with self.assertRaises(SystemExit) as caught:
+                setup_tools.fetch(setup_tools.ZIP, setup_tools.ZIP_SHA256)
+        self.assertIn("SHA-256", str(caught.exception.code))
+
+    def test_fetch_returns_a_file_whose_hash_matches(self):
+        data = b"the expected bytes"
+        digest = hashlib.sha256(data).hexdigest()
+        with mock.patch.object(setup_tools, "download", return_value=data):
+            self.assertEqual(setup_tools.fetch(setup_tools.ZIP, digest), data)
 
 
 if __name__ == "__main__":

@@ -45,8 +45,11 @@ LAUNCH_ARGS = "-dodstudio_start_behind +ds_capture_run_in_background 1 +ds_captu
 STAMP = re.compile(r"\[demo\s+(\d+(?:\.\d+)?)\]")
 # The engine looks for the next demo when one ends: on a clean end that line is all it prints.
 NEXT_DEMO = "No demos listed with startdemos"
-END_LINE = re.compile(r"Host_EndGame[^\r\n]*|Host_Error[^\r\n]*|End of demo[^\r\n]*|" + NEXT_DEMO)
-END_WAIT = r"Host_EndGame|Host_Error|End of demo|CRASH:|" + NEXT_DEMO
+# The engine's own end lines carry a colon ("Host_EndGame: End of demo."). The bare names also
+# appear in the hook's start-up line ("demo_damage: watching Host_EndGame (+0x...) and
+# Host_Error (+0x...)"), which game_probe's waitfor sees in the hook log at once (#2069, #1979).
+END_LINE = re.compile(r"Host_EndGame:[^\r\n]*|Host_Error:[^\r\n]*|End of demo[^\r\n]*|" + NEXT_DEMO)
+END_WAIT = r"Host_EndGame:|Host_Error:|End of demo|CRASH:|" + NEXT_DEMO
 KNOWN_BAD = ["Fatal Error", "svc_bad", "without model", "aaatrigger"]
 JUMP_FORWARD_S = 8.0
 JUMP_BACK_S = 1.0
@@ -159,6 +162,7 @@ def summarize(report, bad=KNOWN_BAD):
         "bad_lines": [line.strip() for line in both.splitlines() if any(b in line for b in bad)][:20],
         "alive_at_end": report.get("alive_at_end"),
         "error": report.get("error"),
+        "no_hook_log": report.get("no_hook_log"),
         "failed_steps": [f"{s['step']}" + (f" ({s['note']})" if s.get("note") else "") for s in failed],
     }
 
@@ -173,6 +177,8 @@ def table_line(run, summary):
         flags.append(f"{len(summary['bad_lines'])} bad line(s)")
     if summary.get("error"):
         flags.append(summary["error"])
+    if summary.get("no_hook_log"):
+        flags.append("NO HOOK LOG, crashes unseen")
     return (f"{run['install']:4} {run['demo']:40} last {'-' if last is None else f'{last:8.1f}'} s  "
             f"end: {summary.get('end_line') or '-'}" + (f"  [{', '.join(flags)}]" if flags else ""))
 

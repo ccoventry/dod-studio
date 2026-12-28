@@ -41,9 +41,9 @@ function showNotice(on) {
  * @param {object} deps
  *   isShown() whether a dialog window is on screen; setBusy(on) the cursor;
  *   setNotice(on) the notice; setTimer / clearTimer the timers.
- * @returns {{ set(on): void, around(work): Promise }}  `set(true)` when a
- *   dialog is asked for, `set(false)` when it returns; `around(work)` both,
- *   around an async `work()`. Overlapping waits share one cursor and notice.
+ * @returns {{ set(on): void }}  `set(true)` when a dialog is asked for,
+ *   `set(false)` when it returns. Overlapping waits share one cursor and
+ *   notice.
  */
 export function createDialogWait({
   // Looked up at call time, so a test mocking ipc_bridge.js without it still
@@ -93,19 +93,9 @@ export function createDialogWait({
     setNotice(false);
   }
 
-  async function around(work) {
-    set(true);
-    try {
-      return await work();
-    } finally {
-      set(false);
-    }
-  }
-
-  return { set, around };
+  return { set };
 }
 
-// The app's one instance, shared by pick_path.js and the Save dialogs.
+// The app's one instance: pick_path.js's open and Save dialogs (#1986).
 const shared = createDialogWait();
 export const setDialogWait = (on) => shared.set(on);
-export const whileDialogOpens = (work) => shared.around(work);

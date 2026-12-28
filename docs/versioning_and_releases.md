@@ -5,6 +5,15 @@ channels (`stable`, `experimental`) relate to `main`/`dev`. Written up because
 this isn't obvious from the workflow files alone and is easy to forget
 between releases — refer back here instead of re-deriving it.
 
+## Two kinds of dev build
+
+"Dev" names two different things, and they behave differently, so the docs, issues and PRs use two terms:
+
+- **Local dev:** Studio run from the repo with `npm run tauri dev` or `cargo run`. No installer; resources load from the repo tree.
+- **Experimental build** (the older name was "dev channel build"): the installed, on-demand build the "Release studio (Experimental)" workflow publishes (tag `experimental-latest`, the experimental channel below).
+
+The distinction is load-bearing for anything about resource or localization loading: the weapon-name bug (PRs #176, #177, #178) only ever showed in the installed build, since local dev ran from inside the repo tree. When a report says "the dev build" and the two would behave differently, ask which one before diagnosing.
+
 ## Where a version number lives
 
 Four files carry a `version` field, but they don't all mean the same thing:
@@ -62,7 +71,7 @@ Neither release workflow runs the tests. Every commit on `dev` and `main` arrive
 
 - **On the commit itself, or on a commit with the same tree.** A stable release builds main's `dev` → `main` merge commit, and CI never runs on main, so its CI is on the merge's second parent (`dev`'s tip) or the PR head. That counts because the rulesets require an up-to-date branch: the merge commit's tree equals the PR head's, and CI's pull_request run tested exactly that tree. A commit no CI run tested (an admin push, say) fails.
 - **The latest run per commit counts**, so a re-run replaces a failure. `success`, `neutral` and `skipped` pass, as in the rulesets.
-- **It waits** (up to 45 minutes) while a run is still going, e.g. dev's push CI right after a merge.
+- **It waits** (up to 25 minutes, the workflows' `--timeout`) while a run is still going, e.g. dev's push CI right after a merge.
 
 Locally: `python .github/scripts/require_ci_passed.py --sha <commit> --branch main`.
 
@@ -99,6 +108,20 @@ Matched like the `Release note:` line (case-insensitive, `notes` too, bold or li
     python .github/scripts/release_notes.py --target origin/dev --version 0.2.0
     python -m unittest discover -s .github/scripts -p "test_*.py"
 
+## Symbols for crash reports
+
+A crash report sent to the project (#2147) holds addresses, not names. Sentry turns the addresses in DoD Studio's own code into functions and source lines with the symbols of the exact build that crashed, so both release workflows build with line tables (`CARGO_PROFILE_RELEASE_DEBUG` and `CARGO_PROFILE_RELEASE_STRIP`, set on the job, so nobody's own build changes). The installers don't include the symbols. The game's `hw.dll` and `client.dll` have no public symbols, so they stay as a module and an offset.
+
+After publishing, the run first keeps the symbols as an artifact named `symbols-<version>` for 90 days, since they can't be made again. Then `.github/scripts/upload_symbols.py` checks the app's exe, the hook DLL and the `.pdb` of each, and uploads them with `sentry-cli`, which `.github/sentry_cli/package-lock.json` holds to a hash. Dependabot opens no updates for that folder: to update the tool, change the version in `package.json` and run `npm install --package-lock-only --force` in that folder. A failed upload never fails a release. `release_build_check.yml` makes the same symbols and only checks them.
+
+**The token.** The upload needs the repository secret `SENTRY_AUTH_TOKEN`: an organization token from Sentry (Settings > Developer Settings > Organization Tokens), which can upload build files and can't read reports. Only the upload step sees it. Without it the upload is skipped with a warning.
+
+**When Sentry didn't get them**, download that artifact and unzip it into a folder named `target`. Set `SENTRY_AUTH_TOKEN`, and run (any `sentry-cli` will do):
+
+    python .github/scripts/upload_symbols.py --cli <path to sentry-cli> --root <the folder target is in> --upload
+
+Reports that came in before the symbols did stay as they are. Sentry removes symbols that no report has used for 90 days ([its docs](https://docs.sentry.io/platforms/native/data-management/debug-files/)), so a first crash report from an older release can show addresses only.
+
 ## Bumping to a new minor or major version
 
 Not automatic on either channel — deliberately a human decision. Edit `studio/src-tauri/Cargo.toml`'s `version` field (e.g. `0.1.0` → `0.2.0`) as part of whatever PR is landing the milestone that justifies it, same as any other code change. The next push to `main` after that lands will have no existing `v0.2.*` tags yet, so `release_stable.yml`'s patch computation naturally starts that new line at `0.2.0`.
@@ -113,10 +136,13 @@ A push to `main` also runs `.github/workflows/sync_wiki.yml`, which publishes `d
 
 ## Settled questions
 
-Both were answered by the owner on the standing question list: auto-detect waits until typing the version becomes a pain, and an experimental release is cut only when new work has landed on `dev` since the last one, never in lockstep with a stable release. The reasoning stays below.
+The owner answered these on the standing question list: auto-detect waits until typing the version becomes a pain, an experimental release is cut only when new work has landed on `dev` since the last one, never in lockstep with a stable release, and the app stays unsigned for now. The reasoning stays below.
 
 **Should the experimental channel's version input auto-detect instead of staying manual?** Not yet.
 Right now it asks you to type a version guess every time. It *could* mirror stable's approach — read `dev`'s own `Cargo.toml` major.minor and auto-compute a patch guess the same way (highest existing `v<major>.<minor>.*` tag + 1), making the input optional with that as the default and a manual override still available for a deliberate minor/major signal. The one thing that computation can't know on its own is *intent* — whether the work currently on `dev` is heading toward a patch or a minor/major bump — so it would still occasionally need a manual override, just less often than every single dispatch. Worth doing if the manual entry keeps being a "wait, what number was I on" moment; not worth doing if it rarely comes up. (This would mean editing `release_experimental.yml`, when the owner asks for it.)
 
 **Should a stable release also trigger a matching experimental release, so the experimental channel doesn't fall behind?** No.
 Depends on what "falls behind" means at the moment it happens. Right after a `dev` → `main` merge, `dev` and `main` are usually at the *same commit* (the merge that cut the stable release is the same commit dev was already on) — so re-cutting an experimental release in that exact window would just republish identical code under a different version string. The real risk isn't "the experimental channel is missing what stable has" (it never is, right after a merge) — it's "`experimental-latest` still points at an *older* prerelease build from before that merge," which could look stale to someone checking the experimental channel even though `dev` the branch has already moved on. So the trigger is: cut a fresh experimental release whenever meaningful new work has landed on `dev` *since* the last experimental release — not automatically lockstep with every stable cutover, which would frequently be a same-commit no-op.
+
+**Should the installer, the app and the hook DLL be code-signed?** Not now.
+None of them is, so Windows SmartScreen and antivirus can warn, most of all about a DLL loaded into another program. Signing needs a certificate, usually from a paid service with an account in the owner's name (SignPath Foundation signs some open source projects free, but whether it would take a tool that loads a DLL into a game is unchecked), and a newly signed file still gets the SmartScreen warning until enough people have run it. So the README's "If Windows warns you" tells players what the warnings mean instead. Look at it again if warnings start costing players. The updater's files are a separate thing: they are signed with the project's minisign key (`TAURI_SIGNING_PRIVATE_KEY` in the release workflows, `plugins.updater.pubkey` in `tauri.conf.json`), and an update without that signature isn't installed.

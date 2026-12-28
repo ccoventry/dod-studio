@@ -64,7 +64,7 @@ class PlanTests(unittest.TestCase):
                          (None, None, "Medium", True))
 
     def test_the_standing_lists_become_tasks(self):
-        for number in (1936, 1909):
+        for number in (1936, 1909, 2273):
             self.assertEqual(it.plan_for(node(number, "Owner questions"))["type"], "Task")
 
     def test_only_a_leading_chore_prefix_is_dropped(self):

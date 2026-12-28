@@ -10,6 +10,7 @@ use crate::messages;
 use crate::scan_manager;
 use native::moved_demos::{
     self, FileMatch, KnownDemo, LocateProgress, LocateRequest, MissingDemo, MovedFile,
+    RelocatedDemo,
 };
 use native::sys::file_presence::FilePresence;
 
@@ -95,6 +96,18 @@ pub async fn locate_missing_demos(
 pub async fn match_demo_files(files: Vec<KnownDemo>) -> Result<Vec<FileMatch>, String> {
     messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         Ok(moved_demos::match_files(&files))
+    }))
+    .await
+}
+
+/// Moves the analyzer cache entries of demos the queue now reads from another
+/// file of the same recording (#1973), so the match grouping places them
+/// without a parse. Resolves how many have an entry at their new path; the
+/// line in the activity log is native's.
+#[tauri::command]
+pub async fn follow_relocated_demos(demos: Vec<RelocatedDemo>) -> Result<usize, String> {
+    messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        Ok(moved_demos::follow_cache_entries(&demos))
     }))
     .await
 }

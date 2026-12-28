@@ -10,7 +10,6 @@ const disk = vi.hoisted(() => new Map());
 const saveDialog = vi.hoisted(() => vi.fn());
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ save: saveDialog }));
 vi.mock('./ipc_bridge.js', () => ({
   filesExist: vi.fn(async (paths) => paths.map((p) => disk.has(p))),
   readProjectFile: vi.fn(async (path) => disk.get(path)),
@@ -22,8 +21,10 @@ vi.mock('./ipc_bridge.js', () => ({
   getAppVersion: vi.fn(),
 }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
-vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
-vi.mock('./dialog_wait.js', () => ({ whileDialogOpens: (open) => open() }));
+vi.mock('./pick_path.js', () => ({
+  pickPath: vi.fn(),
+  pickSaveFile: async (options) => saveDialog(typeof options === 'function' ? await options() : options),
+}));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: () => {} }));
 vi.mock('./master_pane.js', () => ({ clearCheckedPaths: () => {} }));
 vi.mock('./nav.js', () => ({ switchNavTab: () => {} }));

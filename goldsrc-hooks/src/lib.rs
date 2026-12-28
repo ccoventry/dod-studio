@@ -160,6 +160,17 @@
 //!   through its event dictionary's lookup cache, the 25th Anniversary crash
 //!   on a second `viewdemo` of an HLTV demo (#1392). On by default for the
 //!   same reason; `GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX=0` turns it off.
+//! - `demo_directory_reset`: a demo cut off before its end loads after another
+//!   demo, not only as the session's first: `Core.dll`'s directory count read
+//!   starts from 0, not the last demo's count (#1983). Every engine build,
+//!   7561 included. On by default;
+//!   `GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0` turns it off.
+//! - `demo_old_updates`: `viewdemo` plays through a long stall in a recorder's
+//!   connection, where the server named a packet it no longer had and
+//!   `Core.dll` built on it: the game stopped with "Server disconnected"
+//!   (#2297). A packet that still comes up short of entities is stored with
+//!   the ones it has. On by default; `GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0` turns
+//!   it off.
 //! - `spectator_chase_pvs`: an HLTV demo's chase cameras draw the players and
 //!   models around them, which the engine culled from the map's origin
 //!   (issue #918), with `ds_spec_fix_chase_culling` (on by default, a fault
@@ -250,10 +261,14 @@
 //! - `cvar_list`: every cvar's value, for Studio's setting values view, over
 //!   `dodstudio-hl-<pid>-cvars` (issue #478); read on the engine's thread,
 //!   changes nothing. Off with `GOLDSRC_HOOKS_REMOTE=0` too.
+//! - `command_mask`: a command the log names shows no password's value
+//!   (`rcon_password <hidden>`, #1955).
 //! - `connect_guard`: refuse `connect`, `retry`, `reconnect` and `listen`
 //!   while the DLL is loaded, since joining a VAC-secured server with it
 //!   loaded is a ban risk (issue #451). `connect local` (`map`) still works;
 //!   `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off.
+//! - `spec_mode_guard`: drop `spec_mode` while no map is loaded, which
+//!   crashes the game in `client.dll` (issue #1965).
 //! - `world_shaders`: the `ds_map_allow_shaders` cvar -- let the 25th
 //!   Anniversary engine draw the world through `platform/gl_shaders` during
 //!   demo playback, which its `sv_allow_shaders` gate otherwise forbids.
@@ -323,6 +338,9 @@
 //! starting value, but the launch line is the better route: it is visible in
 //! the command that started the session.
 
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
+
 mod anim_fix;
 mod batch;
 mod batch_end;
@@ -333,10 +351,13 @@ mod chat_position;
 mod clan_text;
 mod clip_log;
 mod cmd_list;
+mod command_mask;
 mod commands;
 mod connect_guard;
 mod console_tokens;
 mod crash;
+mod crash_dump;
+mod crash_test;
 mod crosshair;
 mod crosshair_gap;
 mod crosshair_outline;
@@ -349,11 +370,14 @@ mod debug;
 mod debug_texture;
 mod decals;
 mod demo_bar_progress;
+mod demo_check;
 mod demo_console_keys;
 mod demo_damage;
+mod demo_directory_reset;
 mod demo_file;
 mod demo_list_folders;
 mod demo_locate;
+mod demo_old_updates;
 mod demo_other_drives;
 mod demo_player_file;
 mod demo_reload;
@@ -410,6 +434,7 @@ mod map_text;
 mod map_weather;
 mod map_wind;
 mod mg_reload_hint;
+mod minidump;
 mod missing_shots;
 mod msglog;
 mod nameplates;
@@ -432,6 +457,9 @@ mod particle_hide;
 mod patch;
 mod pe;
 mod pipe_security;
+mod pipe_server;
+#[cfg(test)]
+mod pipe_squatter;
 mod player_crosshair;
 mod player_info;
 mod player_names;
@@ -454,6 +482,7 @@ mod review_keys;
 mod review_load;
 mod review_lock;
 mod review_progress;
+mod review_queue_file;
 mod review_speed;
 mod run_in_background;
 mod scan;
@@ -463,6 +492,7 @@ mod screen_effects;
 mod server_query;
 mod setting;
 mod settings_tab;
+mod spec_mode_guard;
 mod spec_xray;
 mod spectator_bars;
 mod spectator_buttons;
@@ -491,6 +521,7 @@ mod studio_pipe;
 mod teammate_info;
 mod tempent_fix;
 mod texture_hires;
+mod threads;
 mod voice;
 mod voice_menus;
 mod weapon_list;
@@ -593,6 +624,19 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
     // Only empties a cache the demo player rebuilds, so on unless asked not to.
     demoplayer_dict_cache::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX", true),
+        Ordering::Relaxed,
+    );
+    // Only zeroes a count the read overwrites unless the demo has no
+    // directory, so on unless asked not to.
+    demo_directory_reset::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET", true),
+        Ordering::Relaxed,
+    );
+    // Changes only a demo recorded through such a stall, one with a packet
+    // short of entities, and Studio's repaired copies, so on unless asked not
+    // to.
+    demo_old_updates::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_DEMO_OLD_UPDATES", true),
         Ordering::Relaxed,
     );
     // `ds_spec_fix_chase_culling` decides; see the comment above.

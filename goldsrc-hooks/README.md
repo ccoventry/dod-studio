@@ -309,8 +309,8 @@ is the complete list):
 - **Commands from Studio** (on by default): the game serves a local named
   pipe, `\\.\pipe\dodstudio-hl-<pid>`, and runs each line Studio writes
   to it as a console command on the next frame. Launch Preview uses it when
-  the game is already open, sending `viewdemo <demo>_preview` instead of
-  asking to relaunch. Remote clients are refused and only the same Windows
+  the game is already open, sending `viewdemo` the demo and opening the
+  Highlights tab instead of asking to relaunch. Remote clients are refused and only the same Windows
   user can write to it; `GOLDSRC_HOOKS_REMOTE=0` turns it off. See
   `src/remote.rs` and `native/src/sys/game_remote.rs`.
 - **Events to Studio** (on by default): a second pipe,
@@ -368,12 +368,16 @@ is the complete list):
   From here live in `src/review_ask.rs`. The answer comes from keys on the game screen (Y M N R B Space S,
   ESC for the Review tab), while a highlight plays (#1141) or at its end,
   through `client.dll`'s `HUD_Key_Event`, with a box
-  drawn from `HUD_Redraw` saying which highlight plays, whose, its kill range
-  (with the scan's in grey beside it when it was changed) and its whole
-  note, labels and values in two colours (#660, #1399, #1437,
-  `src/review_keys.rs`, `src/review_header.rs`; where the review is, demo
-  and highlight and overall, in `src/review_progress.rs`, #1583); Up and Down step the speed
-  through 0.25x to 4x while it plays (`src/review_speed.rs`).
+  drawn from `HUD_Redraw` saying which highlight plays, whose, from which
+  demo file, its kill range (with the scan's in grey beside it when it was
+  changed) and how long it lasts, and its whole note, labels and values in
+  two colours (#660, #1399, #1437, #1601, `src/review_keys.rs`,
+  `src/review_keys_draw.rs`, `src/review_header.rs`; where the review is,
+  demo and highlight and overall, in `src/review_progress.rs`, #1583); Up and
+  Down step the speed through 0.25x to 4x while it plays
+  (`src/review_speed.rs`), and PgDn and PgUp jump to the next or previous
+  demo (#1601). The queue file Studio writes is read in
+  `src/review_queue_file.rs`.
   `ds_ui_review_keys 0` pauses on the Review tab instead. A load past a
   minute says so on the box and the tab, and one still loading after three
   is stopped (`disconnect`) and ends the review (#1994), except at the
@@ -408,6 +412,24 @@ All of them live in one DLL since they share the same engine-interface
 bootstrap. Each feature is driven by its `ds_*` cvar or command (see
 [`docs/dodstudio_commands.md`](../docs/dodstudio_commands.md)); a few also have
 a `GOLDSRC_HOOKS_*` environment variable that sets the startup state.
+
+## Console lines
+
+Every line the hook prints to the console on its own starts with
+`[DoD Studio]`, so a player can tell it from the game's: a demo that stopped
+or plays as a converted copy, a `connect` or a command it refused, a setting
+it couldn't apply, a capture batch or review going on. A reply to a command
+the player typed (a `ds_` command's output, its usage or help, a status, a
+setting's new value, a button or key in the DoD Studio window) carries no
+tag, since whoever typed it knows who answers. A refusal by the review lock
+is the review's notice, whatever command it refuses (a stock one or a `ds_`
+one such as `ds_demo_seek_to`), so it is tagged: the review speaks there,
+not the command. Notices go through
+`commands::console_notice`, which adds the tag once, and replies through
+`commands::console_print`; `source-checks/tests/console_notices.rs` fails CI
+on a raw print in a file whose every line is a notice. The batch markers
+Studio reads (`[dod-studio] ...`, `native/src/obs/log_tail.rs`) are not
+notices and keep their own lower-case tag.
 
 ## Engine builds
 
@@ -447,7 +469,9 @@ before it takes a lock, then holds it for one store:
 - **Threads that share no lock with the frame path:** the pipe servers
   (`remote`, `events`, `cvar_list`: channels and atomics; `cvar_list`'s
   watcher only cancels its server's blocked write), the hang watchdog, the frame-times writer,
-  the rosters fill, the damaged-demo walk and tell, the DllMain worker
+  the rosters fill, the damaged-demo walk and tell, the crash dump writer
+  (`crash_dump`: events and atomics; the faulting thread only stores and
+  waits), the DllMain worker
   (`lib.rs`), the protocol-47 answer reader (`old_protocol`), and
   `debug::report`, which any thread may call (one append, no lock).
 - **`patch::WRITE_LOCK`** is shared on purpose with the HLAE window watch
@@ -459,7 +483,11 @@ before it takes a lock, then holds it for one store:
 
 A new thread follows the same pattern: do the slow work outside the lock, hand
 the result over with one store (or a channel), and read it from the frame path
-with `try_lock`/`try_read`, never a blocking `lock`.
+with `try_lock`/`try_read`, never a blocking `lock`. Start it with
+`crate::threads::spawn` (a `std::thread::Builder::spawn`, never
+`std::thread::spawn` or `std::thread::scope`, which panic and end the game when
+Windows can't make the thread), log the error and undo what was set up for it
+(`source-checks/tests/hook_threads.rs`, #2168).
 
 ## Building
 
@@ -512,6 +540,11 @@ Studio and `tools/game_probe.py` do:
 
    `-addons` lets the game read the DoD Studio menu entry the DLL writes into
    `dod_addon`.
+
+   Adding `-ds_crash_test` to `-cmdLine` crashes the game on purpose about
+   300 frames after it reaches the main menu (`src/crash_test.rs`), to check
+   the crash recorder's `CRASH:` block and its dump on an install. Studio
+   never adds it.
 3. Check `%APPDATA%\dod-studio\logs\dodstudio_goldsrc_hooks_<YYYYMMDD>.log`
    for its own diagnostics (it never pops a dialog: it is meant to run inside
    an unattended capture pipeline). `ds_debug_status` in the console lists
@@ -550,6 +583,7 @@ remote pipe, waits, `waitfor`/`expect` checks against the console and hook
 logs, and screenshots (a frame recorded by HLAE, so the game can stay behind
 other windows). It always ends the game it started. Reports and screenshots
 go to `game-probe/<timestamp>/` under the folder named by the `DS_TEST_OUT` environment variable (default: `dodstudio-tests` in the system temp folder), or to `--out`.
+The game gets `dod-studio\` in that run folder as the hook's data folder (`DOD_STUDIO_DATA_DIR`), so its log, players table, analyzer cache and window layout stay out of the user's own `%APPDATA%\dod-studio`, and it reads no Studio settings from there; `--owner-data`, or `DOD_STUDIO_DATA_DIR` already set to a full path, keeps the folder that would be used without the probe (#2038).
 
 It refuses to run unless Steam is signed into the one account in-game tests
 may use -- named in a local file outside the repo,
@@ -668,10 +702,11 @@ saved `0` (the Settings tab's `settings.cfg`, or a config) still turns it off.
 | `src/lightmap_rebuild.rs` | `ds_map_relight_on_gamma` | PRE: a gamma change relights the map (#662). | `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` |
 | `src/anim_fix/recorded_resets.rs` | `ds_spec_skip_recorded_gun_resets` | With `ds_spec_match_pov` driving the view, the gun resets a spectator's recording holds are dropped (#1768). Read only then, so match POV switches it; `0` is for a diagnosis. | none |
 
-### Always-on crash guards
+### Always-on crash and load guards
 
 Each is on by default, because it only acts where the game would otherwise
-crash. Set the variable to `0` to turn it off.
+crash or load nothing. Set the variable to `0` to turn it off, where the row
+names one.
 
 | Module | Stops | Off switch |
 | --- | --- | --- |
@@ -679,9 +714,12 @@ crash. Set the variable to `0` to turn it off.
 | `src/hull_trace_guard.rs` | `hw.dll+0x6c839` stack-overflow crash from a previous map's collision data after `playdemo` (#384). Both engine builds. | `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` |
 | `src/hltv_print_fix.rs` | `ucrtbase.dll` crash reading a small address at a `viewdemo` load with `developer` on (25th Anniversary): the engine prints a demo's `TextMsg` text as a format string, so a `%s` in it reads the stack (#1851). Every engine build patched, 7561 included (`tools/verify_hltv_print_offsets.py`). With `developer` on, such text prints as recorded; the pre-Anniversary build used to print stack data in its place (#1927). `crash_report.py` names the crash. | `GOLDSRC_HOOKS_HLTV_PRINT_FIX=0` |
 | `src/demoplayer_dict_cache.rs` | `DemoPlayer.dll+0x48e0` crash on a second `viewdemo` of an HLTV demo in one session (25th Anniversary): the demo player's event dictionary grows and keeps a lookup cache that points into the freed array (part of #1392). Both builds patched (`tools/verify_demoplayer_dict_cache_offsets.py`). `ds_debug_status` shows how often it cleared the cache. | `GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX=0` |
+| `src/demo_directory_reset.rs` | A demo cut off before its end loading nothing (`ReadDemoPacket: message length > MAX_POSSIBLE_MSG`) when `viewdemo` plays it after another demo in the session: `Core.dll` reads the missing directory's entry count into a field that still holds the last demo's, so it starts at an offset that isn't a frame (#1983). Not a crash: the game loads nothing. Every engine build patched, 7561 included: its `Core.dll` matches the pre-Anniversary signature (`tools/verify_demo_directory_reset_offsets.py`). | `GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0` |
+| `src/demo_old_updates.rs` | `viewdemo` stopping with "Server disconnected" (`svc_bad` under `dem_forcehltv 1`) where the recorder's connection stalled for 64 packets or more (0.64 s at 100 a second): the server built its updates on newer packets than the ones they name, and `Core.dll` believed the names (part of #2297, `analysis::server_frames`). Where the packet a server really used was lost, an update can still be short of entities; its count is lowered to what it holds, so the demo plays on. Both builds patched (`tools/verify_demo_old_updates_offsets.py`); 7561 only when its layout matches. HLTV demos are left alone. | `GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0` |
 | `src/map_file_leak.rs` | `Fatal Error: COM_LoadFile: not enough space for maps/<map>.bsp`, or a silent exit, after about 30 map loads on the pre-Anniversary build: DoD's client leaks a copy of every map's `.bsp` (#1232). `ds_debug_status` shows how many it freed. | `GOLDSRC_HOOKS_MAP_FILE_LEAK_FIX=0` |
 | `src/pmove_guard.rs` | `hw.dll+0x3a77c` crash when the session's first demo sends `InitHUD` before the engine's `pmove` pointer is set (#546). | `GOLDSRC_HOOKS_PMOVE_GUARD=0` |
+| `src/spec_mode_guard.rs` | `client.dll+0x888a9` crash: `spec_mode` with no map loaded, where DoD's client takes the map's base name from an empty one (#1965). The command does nothing then and says why in the console and the hook log. | none |
 
 A crash inside the game leaves no dump, WER record or event-log entry, because
 GoldSrc installs its own unhandled-exception filter. `src/crash.rs` logs the
-faulting address as `module+RVA` so a crash is diagnosable from the log alone. Each distinct breakpoint (`int3`, `0x80000003`) address also gets one `BREAKPOINT:` line, up to 8: usually harmless, but if the game exits with that code, the last one says where. A panic in this DLL ends the game through `panic = "abort"`, which skips that handler, so `src/panic_log.rs` writes a `PANIC:` line (message, source file and line, thread) first. A freeze leaves only Windows' "not responding", so `src/hang.rs` watches for the engine thread drawing no frame for 20 s (`ds_debug_hang_report_seconds`, `0` off) and then logs where it is stuck as a `HANG:` block (`module+offset` frames), writes a minidump to `%APPDATA%\dod-studio\logs\dumps\`, and logs `HANG-END:` if frames come back; a stall where the engine is still loading textures (a first map with HD textures) gets a `SLOW-LOAD:` line instead, with no dump, until no texture has arrived for the threshold or the stall has lasted 6 thresholds. It only reads and never ends the game. `tools/crash_report.py` summarises every crash and freeze on record: grouped by where it happened, with what led up to it, which map was loaded, the engine's own fatal errors from `qconsole.log`, and which crashes are already known.
+faulting address as `module+RVA` so a crash is diagnosable from the log alone. A crash nothing handles also gets a minidump, `crash_<date>_<time>_<pid>.dmp` in `%APPDATA%\dod-studio\logs\dumps\` (one per session, the newest 5 kept): `src/crash_dump.rs` puts an unhandled-exception filter in front of GoldSrc's, so a fault the engine handles never gets one. The pre-Anniversary engine's own handler takes a crash on its thread before that filter, so a fatal-looking fault on the engine's thread is dumped where it is first seen, and the dump is deleted (with a `CRASH:` line saying so) if the game then draws another frame, at most 3 times a session; and its own thread writes the dump while the faulting thread waits, named on a `CRASH:   dump` line that ends with the fault the dump is of (the `CRASH:` block above it may be an earlier fault's, since that block is written only for the first 8 fatal-looking faults). Crash and freeze dumps are small (stacks, modules, the memory the stacks point into and the memory-region list, a few MB, with no environment or command line), enough for a stack trace and well under the 40 MB Sentry takes. With the `DOD_STUDIO_DETAILED_DUMPS` environment variable set to `1` (`setx`, then restart Studio, which hands the game its environment) they also hold the modules' data sections and the process blocks (about 42 MB), for the developer's own PC. Each distinct breakpoint (`int3`, `0x80000003`) address also gets one `BREAKPOINT:` line, up to 8: usually harmless, but if the game exits with that code, the last one says where. A panic in this DLL ends the game through `panic = "abort"`, which skips that handler, so `src/panic_log.rs` writes a `PANIC:` line (message, source file and line, thread) first. A freeze leaves only Windows' "not responding", so `src/hang.rs` watches for the engine thread drawing no frame for 20 s (`ds_debug_hang_report_seconds`, `0` off) and then logs where it is stuck as a `HANG:` block (`module+offset` frames), writes a minidump to `%APPDATA%\dod-studio\logs\dumps\`, and logs `HANG-END:` if frames come back; during a capture batch it also tells Studio, `GAME_FROZEN` / `GAME_RESUMED`, which warns on the Capture page (#2388); a stall where the engine is still loading textures (a first map with HD textures) gets a `SLOW-LOAD:` line instead, with no dump, until no texture has arrived for the threshold or the stall has lasted 6 thresholds. It only reads and never ends the game. `tools/crash_report.py` summarises every crash and freeze on record: grouped by where it happened (a crash inside one of Windows' own modules, the C runtime's included, by the module and its known issue when it has one, else by its first frame outside them, since Windows' offsets move with its updates and the stack is a scan that can hold data words, #1997), with what led up to it, which map was loaded, the engine's own fatal errors from `qconsole.log`, and which crashes are already known.

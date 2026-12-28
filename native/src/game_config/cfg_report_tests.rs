@@ -994,6 +994,107 @@ fn a_nonzero_r_decals_a_config_states_is_not_reported_as_a_flush_noop() {
 }
 
 #[test]
+fn a_fractional_configs_r_decals_sent_again_is_no_conflict() {
+    // #2213's review: Studio sends movie.cfg's `300.5` again as the 300 the
+    // game reads; that is the config's own ring, not a Studio setting.
+    let (_dir, game) = fake_game_with_r_decals("decal_resend_fraction", "300.5");
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), None);
+    assert!(conflict(&r, "r_decals").is_none(), "{:?}", r.conflicts);
+}
+
+#[test]
+fn a_configs_r_decals_past_the_ceiling_sent_again_is_no_conflict() {
+    // `99999` is sent again as the 4096 the game clamps it to.
+    let (_dir, game) = fake_game_with_r_decals("decal_resend_ceiling", "99999");
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), None);
+    assert!(conflict(&r, "r_decals").is_none(), "{:?}", r.conflicts);
+}
+
+#[test]
+fn two_configs_r_decals_sent_again_are_no_conflict_with_studio() {
+    // autoexec.cfg's 500 and movie.cfg's 300 differ only from each other: the
+    // value Studio sends again is the configs' own winner, so no row.
+    let root = Scratch::new(format_args!("cfgrep_decals_resend_two"));
+    let dod = root.join("dod");
+    std::fs::create_dir_all(&dod).unwrap();
+    std::fs::write(dod.join("config.cfg"), "exec movie.cfg\n").unwrap();
+    std::fs::write(dod.join("movie.cfg"), "r_decals 300\n").unwrap();
+    std::fs::write(dod.join("autoexec.cfg"), "r_decals 500\n").unwrap();
+    let exe = root.join("hl.exe");
+    std::fs::write(&exe, b"").unwrap();
+    let game = exe.to_string_lossy().to_string();
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), None);
+    assert!(conflict(&r, "r_decals").is_none(), "{:?}", r.conflicts);
+}
+
+#[test]
+fn initial_commands_r_decals_against_a_configs_is_still_a_conflict() {
+    // No value is sent again here (Initial Commands state one), and the
+    // user's 64 does beat the config's 300.
+    let (_dir, game) = fake_game_with_r_decals("decal_init_vs_config", "300");
+    let init = vec!["r_decals 64".to_string()];
+    let r = report_for(game, init, Vec::new(), Some(120), Some(true), None);
+    let row = conflict(&r, "r_decals").expect("a row for Initial Commands' 64");
+    let values = values_of(row);
+    assert!(values.iter().any(|(v, _)| *v == "64"), "{values:?}");
+    assert!(values.iter().any(|(v, _)| *v == "300"), "{values:?}");
+}
+
+#[test]
+fn an_unreadable_initial_commands_r_decals_leaves_the_configs_re_sent_value_in_effect() {
+    // #2213's round-2 review: Initial Commands' `-1` is no ring, so Studio
+    // sends movie.cfg's 300 again after it, and the game reads 300.
+    let (_dir, game) = fake_game_with_r_decals("decal_init_unread", "300");
+    let init = vec!["r_decals -1".to_string()];
+    let r = report_for(
+        game.clone(),
+        init.clone(),
+        Vec::new(),
+        Some(120),
+        Some(true),
+        None,
+    );
+    let row = conflict(&r, "r_decals").expect("a row for Initial Commands' -1");
+    assert_eq!(row.effective.value, "300", "{:?}", values_of(row));
+    let request = CfgReportRequest {
+        game_path: game,
+        init_commands: init,
+        scheduled_commands: Vec::new(),
+        capture_fps: Some(120),
+        decal_flush: Some(true),
+        hook_runs_batch: None,
+    };
+    assert_eq!(last_stated_r_decals(&request).as_deref(), Some("300"));
+}
+
+#[test]
+fn an_unreadable_r_decals_in_a_file_initial_commands_exec_leaves_the_re_sent_value_in_effect() {
+    // The Seek Between Clips form: an Initial `exec` runs a file stating
+    // `r_decals -1`, and the 300 Studio sends again after it is what counts.
+    let (dir, game) = fake_game_with_r_decals("decal_exec_unread", "300");
+    std::fs::write(dir.join("dod").join("decals.cfg"), "r_decals -1\n").unwrap();
+    let request = CfgReportRequest {
+        game_path: game,
+        init_commands: vec!["exec decals.cfg".to_string()],
+        scheduled_commands: Vec::new(),
+        capture_fps: Some(120),
+        decal_flush: Some(true),
+        hook_runs_batch: Some(true),
+    };
+    assert_eq!(last_stated_r_decals(&request).as_deref(), Some("300"));
+}
+
+/// The last `r_decals` value in the setting values view's pool for `request`.
+fn last_stated_r_decals(request: &CfgReportRequest) -> Option<String> {
+    let view = stated_for_view(request).expect("the game folder is found");
+    let (_, values) = view
+        .pool
+        .iter()
+        .find(|(cvar, _)| cvar.eq_ignore_ascii_case("r_decals"))?;
+    values.last().map(|v| v.value.clone())
+}
+
+#[test]
 fn a_zero_r_decals_is_not_reported_as_a_flush_noop_when_flush_is_off() {
     let (_dir, game) = fake_game("decal_noop_flush_off");
     let r = report_for(

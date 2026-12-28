@@ -66,6 +66,10 @@ pub const KNOWN_CRASHES: &[(&str, &str)] = &[
         "demoplayer.dll+0x48e0",
         "The demo player's event list read a freed array on a second viewdemo (#1392, 25th Anniversary build). The hook guards this; its demoplayer_dict_cache log line says why it didn't.",
     ),
+    (
+        "client.dll+0x888a9",
+        "DoD's client ran `spec_mode` with no map loaded and wrote past the stack (#1965). Not the map's fault. The hook guards this; its spec_mode_guard log line says why it didn't.",
+    ),
 ];
 
 /// What the cause of a crash at `site` is, when it is known.
@@ -217,15 +221,6 @@ pub fn on_maps(dir: &Path, maps: &[String]) -> Vec<CrashMap> {
         .collect()
 }
 
-/// Forgets every remembered crash on `map`.
-pub fn forget(dir: &Path, map: &str) -> std::io::Result<()> {
-    let kept: Vec<CrashMap> = load(dir)
-        .into_iter()
-        .filter(|e| !e.map.eq_ignore_ascii_case(map))
-        .collect();
-    std::fs::write(store_path(dir), serde_json::to_vec_pretty(&kept)?)
-}
-
 /// What to add to a batch's failure message when the hook log in `log_dir`
 /// shows a crash, recording it in `data_dir` when its cause is known. A log
 /// last written before `since` (the batch's start) is an earlier session's:
@@ -288,6 +283,33 @@ mod tests {
         assert_eq!(last_session_crash(&clean), None);
     }
 
+    /// A day's hook log stops taking ordinary lines at its cap but still
+    /// takes the session, build, map and crash lines (goldsrc-hooks
+    /// `debug::is_read_back`, #2164): a session that began after the cap is
+    /// still explained.
+    #[test]
+    fn a_capped_log_still_gives_the_crash_of_a_session_after_the_cap() {
+        let capped = "\
+[09:00:00.000] [dodstudio_goldsrc_hooks] ========== new session, 2026-10-03 ==========
+[09:00:01.000] [dodstudio_goldsrc_hooks] level: maps/dod_old.bsp
+[11:59:59.000] [dodstudio_goldsrc_hooks] this log reached its 50 MB cap for today; from here only the lines Studio reads back (crash, hang, panic, session, map and build lines) are kept in it, up to 60 MB; tomorrow's lines go in tomorrow's file (#2164)
+[13:00:00.000] [dodstudio_goldsrc_hooks] ========== new session, 2026-10-03 ==========
+[13:00:01.000] [dodstudio_goldsrc_hooks] pmove_guard: 25th Anniversary hw.dll -- pmove already set (0x1), nothing to do (#546)
+[13:00:03.000] [demo     3.000] [dodstudio_goldsrc_hooks] level: maps/dod_harrington.bsp
+[13:00:04.000] [demo     4.000] [dodstudio_goldsrc_hooks] CRASH: stack overflow (0xc00000fd) at hw.dll+0x6c839 (0x3d06c839)
+";
+        let crash = last_session_crash(capped).unwrap();
+        assert_eq!(
+            crash,
+            SessionCrash {
+                site: "hw.dll+0x6c839".into(),
+                what: "stack overflow (0xc00000fd)".into(),
+                map: Some("dod_harrington".into()),
+                build: Some("25th Anniversary".into()),
+            }
+        );
+    }
+
     #[test]
     fn remembers_known_crashes_by_map_and_counts_repeats() {
         let dir = Scratch::new("crash_maps_record");
@@ -300,8 +322,6 @@ mod tests {
         assert_eq!(load(&dir).len(), 1);
         assert_eq!(on_maps(&dir, &["DOD_HARRINGTON".to_string()]).len(), 1);
         assert!(on_maps(&dir, &["dod_anzio".to_string()]).is_empty());
-        forget(&dir, "dod_harrington").unwrap();
-        assert!(load(&dir).is_empty());
     }
 
     #[test]

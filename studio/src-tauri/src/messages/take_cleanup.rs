@@ -46,6 +46,7 @@ pub fn take_cleanup_stays_partial(
         PartialTake::StartedLate { ms } => {
             format!("OBS started recording {ms} ms after the clip began")
         }
+        PartialTake::CutByBatchEnd => "the batch ended while this clip recorded".to_string(),
         PartialTake::Salvaged => "OBS's stop failed at the clip's end".to_string(),
         PartialTake::NotStopped => "Studio never saw OBS stop this recording".to_string(),
         PartialTake::Unreadable => "its OBS state file can't be read".to_string(),
@@ -108,6 +109,28 @@ pub fn take_cleanup_room_cancelled(job: impl Display, done: usize, total: usize)
     )
 }
 
+/// A take making room failed to delete, said once while it keeps failing
+/// (#1988): for `secs` (`FAILED_TRIED_LAST_FOR`) the next plans try the takes
+/// behind it first.
+pub fn take_cleanup_tried_last(take_folder: impl Display, secs: u64) -> String {
+    format!(
+        "[take-cleanup] {take_folder} couldn't be deleted, so for the next {secs} s making room tries the other finished takes before it."
+    )
+}
+
+/// A capture or render batch start's making room had `failed` takes that its
+/// plan didn't put last fail to delete, so it plans once more straight away,
+/// with those takes last (#1988).
+pub fn take_cleanup_room_again(job: impl Display, failed: usize) -> String {
+    let takes = match failed {
+        1 => "1 take".to_string(),
+        n => format!("{n} takes"),
+    };
+    format!(
+        "[take-cleanup] Making room for {job}: {takes} couldn't be deleted, so the room is worked out once more with the other finished takes first."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,6 +155,32 @@ mod tests {
         );
     }
 
+    /// #1988 review: the line says how long the take is tried last from the
+    /// value it is given, so it follows `FAILED_TRIED_LAST_FOR`.
+    #[test]
+    fn the_tried_last_line_says_how_long_from_the_value_it_is_given() {
+        assert_eq!(
+            take_cleanup_tried_last("E:/caps/s/b0/take0000", 60),
+            "[take-cleanup] E:/caps/s/b0/take0000 couldn't be deleted, so for the next 60 s making room tries the other finished takes before it."
+        );
+        assert!(take_cleanup_tried_last("t", 90).contains("for the next 90 s"));
+    }
+
+    /// #1988 review: the batch start's second pass says how many takes
+    /// failed, in the singular for one.
+    #[test]
+    fn the_room_again_line_says_how_many_takes_failed() {
+        assert_eq!(
+            take_cleanup_room_again("a capture", 1),
+            "[take-cleanup] Making room for a capture: 1 take couldn't be deleted, so the room is worked out once more with the other finished takes first."
+        );
+        assert!(take_cleanup_room_again("a capture", 2).contains(": 2 takes couldn't"));
+        assert!(
+            take_cleanup_room_again("finishing clips", 1)
+                .starts_with("[take-cleanup] Making room for finishing clips: 1 take couldn't")
+        );
+    }
+
     #[test]
     fn a_partial_take_says_why_it_stays() {
         use native::obs::take_state::PartialTake;
@@ -142,6 +191,10 @@ mod tests {
         assert!(
             take_cleanup_stays_partial("D:/takes/b0", PartialTake::Salvaged)
                 .contains("(OBS's stop failed at the clip's end)")
+        );
+        assert!(
+            take_cleanup_stays_partial("D:/takes/b0", PartialTake::CutByBatchEnd)
+                .contains("(the batch ended while this clip recorded)")
         );
         assert!(
             take_cleanup_stays_partial("D:/takes/b0", PartialTake::NotStopped)

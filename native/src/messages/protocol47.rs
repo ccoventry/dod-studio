@@ -246,9 +246,10 @@ pub const AWAY_OTHER_VOLUME: &str =
     "another drive is at its letter now, and the files there are not the ones Studio converted";
 pub const AWAY_NO_FILES: &str = "none of its files are there now (another drive at its letter, or deleted: Forget stops offering it)";
 
-/// Another convert, Undo or recovery holds the record lock: another Studio's,
-/// or one in this Studio.
-pub const LOCK_HELD: &str = "another protocol-47 convert or Undo is running (in this Studio or another one open on this PC): try again when it ends";
+/// Another convert, Undo or recovery, or a Rename Demos batch (every rename
+/// takes the lock, #1945), holds the record lock: another Studio's, or one
+/// in this Studio.
+pub const LOCK_HELD: &str = "another protocol-47 convert or Undo, or a Rename Demos batch, is running (in this Studio or another one open on this PC): try again when it ends";
 
 pub fn lock_failed(err: impl Display) -> String {
     format!("the protocol-47 convert lock could not be taken: {err}")
@@ -299,8 +300,9 @@ pub fn wait_not_moved(from: impl Display, to: impl Display, err: impl Display) -
     format!("`{from}` could not be moved to `{to}` ({err})")
 }
 
-/// Recovery was not run: another job holds the lock.
-pub const RECOVER_SKIPPED_LOCKED: &str = "[protocol 47] start-up check of earlier converts skipped: another Studio is converting or undoing protocol-47 demos";
+/// Recovery was not run: another job holds the lock (a Rename Demos batch
+/// takes it too, #1945).
+pub const RECOVER_SKIPPED_LOCKED: &str = "[protocol 47] start-up check of earlier converts skipped: another protocol-47 convert or Undo, or a Rename Demos batch, is running (in this Studio or another one open on this PC)";
 
 /// A part file the sweep left because a record names it: recovery's.
 pub fn part_file_left_for_recovery(path: impl Display) -> String {

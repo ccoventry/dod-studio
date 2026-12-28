@@ -901,7 +901,7 @@ fn a_walk_and_key_pass_on_a_hard_disk_find_what_the_pool_finds() {
 /// hl-demo-auditor -- --ignored --nocapture drives_say`.
 #[cfg(windows)]
 #[test]
-#[ignore]
+#[ignore = "prints what this PC's drives say, for a person to read"]
 fn print_what_this_pcs_drives_say() {
     for letter in b'a'..=b'z' {
         let drive = format!("{}:", letter as char);
