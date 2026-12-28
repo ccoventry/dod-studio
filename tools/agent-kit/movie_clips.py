@@ -168,6 +168,7 @@ def candidates(project, movie, cached, shortest, longest):
     """Every highlight that can be used, best first, and why the others can't."""
     install, lead, trail = movie["install"], movie["lead"], movie["trail"]
     # The demo has to play on past the last command, too.
+    settle = max([lead + 10] + [t["offset"] + 2 for t in movie["timed"] if not t["after"]])
     needs_after = max([trail + 1] + [t["offset"] + 1 for t in movie["timed"] if t["after"]])
     takes, good, out = takes_by_uid(project), [], Counter()
     for demo in project.get("demos") or []:
@@ -203,6 +204,11 @@ def candidates(project, movie, cached, shortest, longest):
                     continue
                 last = min(row.get("end_index", len(times) - 1), len(times) - 1)
                 first = min(row.get("start_index", 0), last)
+                # The demo player's clock can start far from zero, so the recording's own start counts too.
+                into = row["kills"][first][0] / row["demo_fps"] if row.get("demo_fps") else None
+                if into is not None and into < settle:
+                    out["too early in the demo"] += 1
+                    continue
                 start, end = times[first] - lead, times[last] + trail
                 left = seconds_left(row, last)
                 if left is not None and left < needs_after:
@@ -283,13 +289,13 @@ def movie_settings(project, settings, videos):
          "fps": from_take("rate", "fps", settings.get("capture_fps") or 300, "capture_fps")}
     if videos:
         (w, h, fps), n = Counter((v["width"], v["height"], v["fps"]) for v in videos).most_common(1)[0]
+        said = f"{n} of the {len(videos)} finished videos looked at"
         if (w, h, fps) != (m["width"], m["height"], m["fps"]):
-            if take:
-                notes.append(f"{n} of the {len(videos)} finished videos looked at are {w}x{h} at {fps}")
-            else:
-                m.update(width=w, height=h, fps=fps)
+            notes.append(f"{said} are {w}x{h} at {fps}")
         if not take:
-            source["size"] = source["rate"] = f"{n} of the {len(videos)} finished videos looked at"
+            m["width"], m["height"], source["size"] = w, h, said
+            if not older_record(project, "capture_fps"):
+                m["fps"], source["rate"] = fps, said
     mode = from_take("capture mode", "mode", settings.get("capture_mode") or "frame_sequence", "capture_mode")
     codec = from_take("capture codec", "codec", settings.get("ffmpeg_capture_codec") or "utvideo")
     if mode != "direct_to_video" or codec not in CAPTURE:
