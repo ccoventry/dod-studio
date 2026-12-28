@@ -400,9 +400,9 @@ Command-line only: `setup_tools.py`, the per-type scripts, `--also` and `--extra
 |---|---|
 | Players | From userinfo. Identity is SteamID64, else `*fid`, else slot. Stats survive reconnects by folding the old session into an accumulated total. |
 | Scoreboard | Score, kills and deaths from the score messages; sorted by team, then score, kills, deaths. |
-| Kill streaks | Each death closes the victim's streak. Team kills and world kills give no credit. A grenade kill after the thrower died joins their previous streak. A round reset closes every streak. |
+| Kill streaks | Each death closes the victim's streak, and so does leaving the server alive, so a rejoin starts a new one (#2364). Team kills and world kills give no credit. A grenade kill after the thrower died joins their previous streak. A round reset closes every streak. |
 | Weapon breakdown | Kills and team kills per weapon per player. |
-| Lifespans | Spawn to death, per player. |
+| Lifespans | Spawn to death, or to leaving the server alive, per player. |
 | Rounds | Start, end, winner, and the winner's kills that round. |
 | Team score timeline | Every team-score change. |
 | Chat | Say and team chat with dead/team tags, plus system messages translated from the game's own strings. |
@@ -502,5 +502,5 @@ Each of these is true on `dev` today. Items with an issue number are tracked; th
 
 **Dead code**
 
-- `DOD_BATCH_DONE` is removed before each batch but nothing creates or reads it.
+- `DOD_BATCH_DONE` is still cleared before each batch, and watched for, but nothing creates it.
 - `dod_quit.cfg` is written but never executed.
