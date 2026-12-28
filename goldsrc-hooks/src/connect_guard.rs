@@ -300,7 +300,7 @@ fn is_local(server: &str) -> bool {
 /// Wraps `real`: refuses, starts a check, or remembers and hands on.
 unsafe fn guard(command: Command, real: &AtomicUsize) {
     let tokens = command_tokens();
-    let argument = join_tokens(&tokens);
+    let argument = typed_argument(&tokens);
     let shown = shown_argument(&tokens);
     let approved = take_approval(command, argument.as_deref());
     match decide(
@@ -319,11 +319,10 @@ unsafe fn guard(command: Command, real: &AtomicUsize) {
             return;
         }
         Action::Check => {
-            start_check(
-                command,
-                address_to_check(&tokens).unwrap_or_default(),
-                shown.unwrap_or_default(),
-            );
+            match address_to_check(&tokens) {
+                Ok(address) => start_check(command, address, shown.unwrap_or_default()),
+                Err(why) => refuse(command, shown.as_deref(), why),
+            }
             return;
         }
         Action::Allow => {}
@@ -341,6 +340,9 @@ unsafe fn guard(command: Command, real: &AtomicUsize) {
 }
 
 /// Whether `poll` reissued exactly this command; used up either way.
+/// `argument` is [`typed_argument`]'s, so an approved address typed in pieces
+/// (`1.2.3.4 5` for `1.2.3.45`) isn't it. Only spaces around the port's colon
+/// (`1.2.3.4 : 27020`) can't be told from none: the tokens are the same.
 fn take_approval(command: Command, argument: Option<&str>) -> bool {
     let Ok(mut approved) = APPROVED.lock() else {
         return false;
@@ -483,9 +485,9 @@ fn refusal_message(line: &str, why: &str) -> String {
 /// The tokens of the command's argument. The engine's own `connect` reads the
 /// rest of the line (`Cmd_Args`), which `cl_enginefunc_t` doesn't offer.
 /// GoldSrc's tokenizer makes `:` a token of its own, so `connect
-/// 1.2.3.4:27020` arrives as `1.2.3.4`, `:`, `27020`; [`join_tokens`] and
-/// [`split_address`] put them back together. Taking only the first token loses
-/// the port (found live, 2026-10-05).
+/// 1.2.3.4:27020` arrives as `1.2.3.4`, `:`, `27020`; [`split_address`] and
+/// [`typed_argument`] put them back together. Taking only the first token
+/// loses the port (found live, 2026-10-05).
 fn command_tokens() -> Vec<String> {
     let Some(engfuncs) = engine::engfuncs() else {
         return Vec::new();
@@ -544,28 +546,48 @@ fn shown_argument<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
 /// words").
 const SPLITTERS: [char; 7] = ['{', '}', '(', ')', '\'', ':', ','];
 
-/// The address [`start_check`] asks and `poll` puts back on a command line:
-/// what was typed after it is left out. Where the next word starts with one of
-/// [`SPLITTERS`], the address was most likely mistyped (`1.2.3.4:2702o`,
-/// `1.2.3.4:27020:1`): that character stays on it, so [`is_plain_address`]
-/// refuses it and no server but the one meant is asked.
-fn address_to_check<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
-    let (mut address, after) = split_address(tokens)?;
+/// Why `connect 1.2.3.4 27020` is refused.
+const PORT_NEEDS_COLON: &str = "a number after the address looks like its port, which needs a \
+                                colon before it and no space (address:port)";
+
+/// The address [`start_check`] asks and `poll` puts back on a command line,
+/// or why there is none: what was typed after it is left out, unless it looks
+/// like part of a mistyped address, since the server asked would then not be
+/// the one meant. A number after an address with no port is refused as its
+/// port typed with a space for the colon. Where the next word starts with one
+/// of [`SPLITTERS`] (`1.2.3.4:2702o`, `1.2.3.4:27020:1`), that character stays
+/// on the address, so [`is_plain_address`] refuses it.
+fn address_to_check<S: AsRef<str>>(tokens: &[S]) -> Result<String, &'static str> {
+    let Some((mut address, after)) = split_address(tokens) else {
+        return Ok(String::new());
+    };
+    if !address.contains(':')
+        && let Some(word) = after.and_then(|text| text.split_whitespace().next())
+        && word.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(PORT_NEEDS_COLON);
+    }
     if let Some(splitter) = after.and_then(|word| word.chars().next())
         && SPLITTERS.contains(&splitter)
     {
         address.push(splitter);
     }
-    Some(address)
+    Ok(address)
 }
 
-/// The tokens after the command name, joined with nothing between them, as
-/// an address is written: what [`decide`] and [`take_approval`] go by, so
-/// `local` or an approved address with anything after it is not let through.
-/// None when there are none.
-fn join_tokens<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
-    let joined: String = tokens.iter().map(AsRef::as_ref).collect();
-    (!joined.is_empty()).then_some(joined)
+/// The text of the tokens after the command name, which [`decide`] and
+/// [`take_approval`] go by. Tokens that are one address are joined with
+/// nothing between them, as it is written. With anything after the address,
+/// they are joined with spaces: the engine's own `connect` reads the line as
+/// it was typed, so `lo cal` must not pass for `local`, nor `1.2.3.4 5` for an
+/// approved `1.2.3.45`. None when there is no text.
+fn typed_argument<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
+    let (_, after) = split_address(tokens)?;
+    let words: Vec<&str> = tokens.iter().map(AsRef::as_ref).collect();
+    if words.iter().all(|word| word.is_empty()) {
+        return None;
+    }
+    Some(words.join(if after.is_some() { " " } else { "" }))
 }
 
 unsafe extern "C" fn wrapped_connect() {
@@ -701,11 +723,12 @@ mod tests {
     #[test]
     fn an_address_split_at_its_colon_is_put_back_together() {
         assert_eq!(
-            join_tokens(&["74.91.112.242", ":", "27020"]).as_deref(),
+            typed_argument(&["74.91.112.242", ":", "27020"]).as_deref(),
             Some("74.91.112.242:27020")
         );
-        assert_eq!(join_tokens(&["local"]).as_deref(), Some("local"));
-        assert_eq!(join_tokens::<&str>(&[]), None);
+        assert_eq!(typed_argument(&["local"]).as_deref(), Some("local"));
+        assert_eq!(typed_argument::<&str>(&[]), None);
+        assert_eq!(typed_argument(&["", ""]), None);
     }
 
     /// The log and the console show the address and nothing typed after
@@ -750,12 +773,34 @@ mod tests {
             (&["1.2.3.4:27015"], "1.2.3.4:27015"),
             (&["1.2.3.4:27015 password x"], "1.2.3.4:27015"),
             (&["1.2.3.4:27015", "password x"], "1.2.3.4:27015"),
+            // A number, but the address has its port already.
+            (&["1.2.3.4", ":", "27015", "27020"], "1.2.3.4:27015"),
+            (&["1.2.3.4:27015", "27020"], "1.2.3.4:27015"),
         ] {
             let checked = address_to_check(tokens).unwrap();
             assert_eq!(checked, address, "{tokens:?}");
             assert!(is_plain_address(&checked), "{tokens:?}");
         }
-        assert_eq!(address_to_check::<&str>(&[]), None);
+    }
+
+    /// `connect 1.2.3.4 27020` means port 27020, so the server on the default
+    /// port is not asked in its place, and the refusal says what to type.
+    #[test]
+    fn a_port_typed_without_its_colon_is_refused() {
+        for tokens in [
+            &["1.2.3.4", "27020"][..],
+            &["1.2.3.4", "27020", "password", "x"],
+            &["hltv.example.com", "27020"],
+            // Quoted: one token, or a second one of its own.
+            &["1.2.3.4 27020"],
+            &["1.2.3.4", "27020 x"],
+        ] {
+            assert_eq!(
+                address_to_check(tokens),
+                Err(PORT_NEEDS_COLON),
+                "{tokens:?}"
+            );
+        }
     }
 
     /// A mistyped address is refused, not cut down to one that reads well.
@@ -777,17 +822,40 @@ mod tests {
     }
 
     /// Text after `local` or after an approved address still asks the server
-    /// first: the engine's own `connect` would be handed that text too.
+    /// first, even where the pieces glued together read `local` or that
+    /// address: the engine's own `connect` is handed the line as typed.
     #[test]
     fn text_after_the_address_never_goes_straight_to_the_engine() {
-        let local = join_tokens(&["local", "x"]);
-        assert_eq!(
-            decide(Command::Connect, local.as_deref(), false, NONE, false),
-            Action::Check
-        );
-        *APPROVED.lock().unwrap() = Some((Command::Connect, "1.2.3.4:27020".to_string()));
-        let typed = join_tokens(&["1.2.3.4", ":", "27020", "x"]);
-        assert!(!take_approval(Command::Connect, typed.as_deref()));
+        for tokens in [["local", "x"], ["lo", "cal"]] {
+            let typed = typed_argument(&tokens);
+            assert_eq!(
+                decide(Command::Connect, typed.as_deref(), false, NONE, false),
+                Action::Check,
+                "{tokens:?}"
+            );
+        }
+        let takes = |approved: &str, tokens: &[&str]| {
+            *APPROVED.lock().unwrap() = Some((Command::Connect, approved.to_string()));
+            take_approval(Command::Connect, typed_argument(tokens).as_deref())
+        };
+        for (approved, tokens) in [
+            ("1.2.3.4:27020", &["1.2.3.4", ":", "27020", "x"][..]),
+            ("1.2.3.45", &["1.2.3.4", "5"]),
+            ("1.2.3.4:27015", &["1.2.3.4", ":", "270", "15"]),
+            ("hltv.example.com", &["hltv.example.co", "m"]),
+            // Quoted, with a space of its own.
+            ("1.2.3.4", &[" 1.2.3.4"]),
+            ("1.2.3.4:27015", &["1.2.3.4", ":27015"]),
+        ] {
+            assert!(!takes(approved, tokens), "{tokens:?} for {approved}");
+        }
+        // What `poll` reissues, as the tokenizer hands it over.
+        for (approved, tokens) in [
+            ("1.2.3.4:27020", &["1.2.3.4", ":", "27020"][..]),
+            ("hltv.example.com", &["hltv.example.com"]),
+        ] {
+            assert!(takes(approved, tokens), "{tokens:?} for {approved}");
+        }
     }
 
     #[test]

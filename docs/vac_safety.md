@@ -119,7 +119,9 @@ type `p`) **and** "VAC off". A game server, a proxy that reports VAC on, an
 address that doesn't answer, or one with anything but plain `host:port`
 characters is refused, with the reason in the console. Text typed after the
 address (`connect <address> password x`) is left out: the DLL asks the address
-alone and joins that address alone. HLAE still asks "You are
+alone and joins that address alone. A number after an address with no port
+(`connect <address> 27020`) is refused, since it is most likely the port with a
+space where its colon belongs. HLAE still asks "You are
 about to connect to a server" on top of that; answer Yes for the proxy.
 
 Read from both builds of `proxy.dll`: the proxy answers the query with type `p`
