@@ -6,12 +6,13 @@
 //! 1. **Listing**: the folders are walked for demos (`sys::folder_walk`,
 //!    system folders skipped, junctions never entered). A folder that isn't
 //!    there (an unplugged drive) is named in the outcome, not walked.
-//! 2. **Keying**: each demo's key (size and the hash of its first 64 KB),
-//!    from the cache when the file is unchanged, else one 64 KB read. Copies
-//!    of one demo share a key and are read once; the search says how many it
-//!    skipped. A demo whose data is only in the cloud (`sys::cloud_file`) is
-//!    left out unless the request allows reading those, since reading one
-//!    downloads it.
+//! 2. **Keying**: each demo's key (size and the hash of its first 64 KB) and
+//!    how it ends (`DemoEnd`), from the cache when the file is unchanged, else
+//!    two 64 KB reads. Copies of one demo share both and are read once; the
+//!    search says how many it skipped. A copy damaged after its start has
+//!    another end, so it is a demo of its own (#1972). A demo whose data is
+//!    only in the cloud (`sys::cloud_file`) is left out unless the request
+//!    allows reading those, since reading one downloads it.
 //! 3. **Reading**: each key the cache has no roster for is read once
 //!    ([`roster::read_roster`]), a few demos at a time, its bytes counted,
 //!    from a copy on this PC when there is one; a demo whose every copy is
@@ -33,14 +34,15 @@ pub mod same_match;
 use lock_recover::lock_or_recover;
 use matching::{MatchKind, PlayerQuery};
 use roster::{DemoType, Roster};
-use roster_cache::RosterCache;
-use std::collections::{BTreeMap, HashSet};
+use roster_cache::{RosterCache, key_and_end, roster_key};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crate::sys::folder_walk::{Step, Walker};
+use crate::utils::demo_hasher::{DemoEnd, demo_key_text};
 
 /// Progress reports at most this often, as CLAUDE.md asks of every
 /// background job.
@@ -98,6 +100,8 @@ pub struct DemoMatch {
     pub copies: Vec<String>,
     /// The demo key's text, as projects save it (`file_key`).
     pub key: String,
+    /// How the file ends, as projects save it (`file_tail`), when known.
+    pub end: Option<String>,
     pub kind: MatchKind,
     pub demo_type: DemoType,
     pub map: String,
@@ -134,6 +138,8 @@ pub struct OtherLength {
     pub copies: Vec<String>,
     /// Its demo key's text, as projects save it (`file_key`).
     pub key: String,
+    /// How it ends, as [`DemoMatch::end`].
+    pub end: Option<String>,
     pub length_secs: Option<f32>,
 }
 
@@ -144,7 +150,7 @@ pub struct SearchOutcome {
     pub matches: Vec<DemoMatch>,
     /// Demo files the listing found.
     pub demos_found: usize,
-    /// Files skipped as copies of another found demo (same key).
+    /// Files skipped as copies of another found demo (same key and end).
     pub copies_skipped: usize,
     /// Demos whose roster came from the cache.
     pub from_cache: usize,
@@ -211,7 +217,8 @@ fn search_with(
     };
 
     let listing = run.list_demos(&request.folders);
-    let keyed = run.key_demos(&listing.demos);
+    let mut keyed = run.key_demos(&listing.demos);
+    run.settle_unknown_ends(&mut keyed);
     let groups = group_by_key(&keyed);
     run.outcome.copies_skipped = keyed.len() - groups.len();
     run.read_missing_rosters(&groups);
@@ -255,6 +262,7 @@ struct Listing {
 /// A demo and its key.
 struct Keyed {
     path: PathBuf,
+    /// Its [`roster_key`]: the demo key, and its end when known.
     key: String,
     size: u64,
 }
@@ -298,9 +306,12 @@ impl SearchRun<'_> {
         }
     }
 
-    /// Each demo's key: from the cache when unchanged, else read (and cached).
-    /// Cloud-only demos are counted and left out unless `read_cloud_only`;
-    /// unreadable ones are counted.
+    /// Each demo's key and end: from the cache when unchanged, else read (and
+    /// cached). Cloud-only demos are counted and left out unless
+    /// `read_cloud_only`; unreadable ones are counted. A demo an older cache
+    /// has a key but no end for is read for its end, or goes by its key alone
+    /// when it can't be read or is only in the cloud: an end isn't worth the
+    /// download.
     fn key_demos(&mut self, demos: &[PathBuf]) -> Vec<Keyed> {
         self.reporter.begin(SearchStep::Keying, demos.len(), 0);
         let mut keyed = Vec::with_capacity(demos.len());
@@ -311,42 +322,73 @@ impl SearchRun<'_> {
                 self.reporter.update(|s| s.done += 1);
                 continue;
             };
-            if let Some(key) = self.cache.key_of(path, stamp) {
-                keyed.push(Keyed {
-                    path: path.clone(),
-                    key: key.to_string(),
-                    size: stamp.size,
-                });
-                self.reporter.update(|s| s.done += 1);
-            } else if !self.read_cloud_only && (self.online_only)(path) {
-                self.outcome.in_cloud += 1;
-                self.reporter.update(|s| s.done += 1);
-            } else {
-                to_read.push((path.clone(), stamp));
+            let cached = self.cache.key_of(path, stamp);
+            let known = cached.map(|(key, end)| Keyed {
+                path: path.clone(),
+                key: roster_key(key, end),
+                size: stamp.size,
+            });
+            let has_end = cached.is_some_and(|(_, end)| end.is_some());
+            let may_download = self.read_cloud_only && known.is_none();
+            if !has_end && (may_download || !(self.online_only)(path)) {
+                to_read.push((path.clone(), stamp, known));
+                continue;
             }
+            match known {
+                Some(known) => keyed.push(known),
+                None => self.outcome.in_cloud += 1,
+            }
+            self.reporter.update(|s| s.done += 1);
         }
         let reporter = &self.reporter;
-        let read = for_each_parallel(&to_read, self.cancel, |(path, _)| {
-            let key = hl_demo_auditor::get_file_key(path).map(|k| k.to_text());
+        let read = for_each_parallel(&to_read, self.cancel, |(path, ..)| {
+            let key = demo_key_text(path).map(|key| (key, DemoEnd::of(path)));
             reporter.update(|s| s.done += 1);
             key
         });
-        for ((path, stamp), key) in to_read.into_iter().zip(read) {
-            match key {
-                Some(Ok(key)) => {
-                    self.cache.put_key(&path, stamp, &key);
+        for ((path, stamp, known), key) in to_read.into_iter().zip(read) {
+            match (key, known) {
+                (Some(Some((key, end))), _) => {
+                    let end = end.as_ref().map(DemoEnd::text);
+                    self.cache.put_key(&path, stamp, &key, end);
                     keyed.push(Keyed {
                         path,
-                        key,
+                        key: roster_key(&key, end),
                         size: stamp.size,
                     });
                 }
-                Some(Err(_)) => self.note_unreadable(&path),
-                None => {} // cancelled before it was read
+                (_, Some(known)) => keyed.push(known),
+                (Some(None), None) => self.note_unreadable(&path),
+                (None, None) => {} // cancelled before it was read
             }
         }
         self.reporter.end_step();
         keyed
+    }
+
+    /// Settles what isn't known of an end: a file without one (only in the
+    /// cloud, say) counts as a copy of the first demo with its key, and a
+    /// roster an older cache has under a key alone is that demo's, when all
+    /// the files with the key end the same. With two ends nothing says which
+    /// of them it was read from, so both demos are read again.
+    fn settle_unknown_ends(&mut self, keyed: &mut [Keyed]) {
+        let mut known: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for demo in keyed.iter() {
+            if let (key, Some(_)) = key_and_end(&demo.key) {
+                let demos = known.entry(key.to_owned()).or_default();
+                demos.insert(demo.key.clone());
+            }
+        }
+        for demo in keyed.iter_mut() {
+            if let Some(first) = known.get(&demo.key).and_then(BTreeSet::first) {
+                demo.key.clone_from(first);
+            }
+        }
+        for (key, demos) in &known {
+            if let (1, Some(only)) = (demos.len(), demos.first()) {
+                self.cache.carry_roster(key, only);
+            }
+        }
     }
 
     fn note_unreadable(&mut self, path: &Path) {
@@ -358,7 +400,7 @@ impl SearchRun<'_> {
         }
     }
 
-    /// Reads the roster of each key the cache lacks, from its first copy that
+    /// Reads the roster of each demo the cache lacks, from its first copy that
     /// reads ([`copies_to_read`]: local copies first), and caches it; a key
     /// whose roster lacks only what its start gives (a version 2 or 3 cache) has just
     /// its start read for it ([`recording`]). A key whose every copy is only
@@ -550,7 +592,7 @@ impl<'a> Reporter<'a> {
     }
 }
 
-/// The demos by key, each key's paths sorted.
+/// The files by demo ([`Keyed::key`]), each demo's paths sorted.
 fn group_by_key(keyed: &[Keyed]) -> BTreeMap<&str, Vec<&Keyed>> {
     let mut groups: BTreeMap<&str, Vec<&Keyed>> = BTreeMap::new();
     for k in keyed {
@@ -641,6 +683,7 @@ fn match_groups(
         .iter()
         .filter_map(|(key, copies)| {
             let roster = cache.roster(key)?;
+            let (file_key, end) = key_and_end(key);
             let found = matching::find_match(roster, &request.query)
                 .filter(|(kind, _)| request.kinds.contains(kind))
                 .map(|(kind, player)| DemoMatch {
@@ -649,7 +692,8 @@ fn match_groups(
                         .iter()
                         .map(|c| c.path.display().to_string())
                         .collect(),
-                    key: key.to_string(),
+                    key: file_key.to_string(),
+                    end: end.map(str::to_owned),
                     kind,
                     demo_type: roster.demo_type,
                     map: roster.map.clone(),
@@ -676,7 +720,8 @@ fn match_groups(
                         .iter()
                         .map(|c| c.path.display().to_string())
                         .collect(),
-                    key: key.to_string(),
+                    key: file_key.to_string(),
+                    end: end.map(str::to_owned),
                     length_secs: roster.length_secs,
                 },
                 size: copies[0].size,
@@ -686,7 +731,8 @@ fn match_groups(
         .collect();
     let mut matches = other_lengths::fold(candidates);
     matches.sort_by(|a, b| a.path.cmp(&b.path));
-    same_match::group(matches, |key| cache.roster(key), cancel)
+    let roster_of = |row: &DemoMatch| cache.roster(&roster_key(&row.key, row.end.as_deref()));
+    same_match::group(matches, roster_of, cancel)
 }
 
 /// `work` over `items`, [`READ_WORKERS`] at a time, results in `items`' order;

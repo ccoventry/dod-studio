@@ -45,6 +45,14 @@ describe('rowsFor', () => {
     expect(row.inProject).toBe(true);
   });
 
+  it('leaves the whole demo not in project when the project holds only a damaged copy of it', () => {
+    const inProject = (end, file_tail) => rowsFor([{ ...match, end }], [{ path: 'D:\\p\\x.dem', file_key: '100-abc', file_tail }])[0].inProject;
+    expect(inProject('whole', 'damaged')).toBe(false);
+    expect(inProject('whole', 'whole')).toBe(true);
+    // An end nobody read says nothing: the key decides.
+    expect([inProject(null, 'whole'), inProject('whole', undefined)]).toEqual([true, true]);
+  });
+
   it('marks one the project holds at a copy\'s path, even without a key', () => {
     const [row] = rowsFor([match], [{ path: 'f:/COPY/mine.dem' }]);
     expect(row.inProject).toBe(true);

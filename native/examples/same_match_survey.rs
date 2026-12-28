@@ -149,6 +149,7 @@ fn row(demo: &Demo) -> DemoMatch {
         path: demo.path.clone(),
         copies: Vec::new(),
         key: demo.path.clone(),
+        end: None,
         kind: MatchKind::Recorded,
         demo_type: demo.roster.demo_type,
         map: demo.roster.map.clone(),
@@ -214,7 +215,7 @@ fn labels<'a>(demos: &[&'a Demo]) -> HashMap<&'a str, usize> {
     rows.sort_by(|a, b| a.path.cmp(&b.path));
     let shown = same_match::group(
         rows,
-        |key| by_path.get(key).map(|d| &d.roster),
+        |row| by_path.get(row.key.as_str()).map(|d| &d.roster),
         &AtomicBool::new(false),
     );
     shown
@@ -348,7 +349,7 @@ fn main() {
     let started = std::time::Instant::now();
     let shown = same_match::group(
         demos.iter().map(row).collect(),
-        |key| by_path.get(key).map(|d| &d.roster),
+        |row| by_path.get(row.key.as_str()).map(|d| &d.roster),
         &AtomicBool::new(false),
     );
     let took = started.elapsed();

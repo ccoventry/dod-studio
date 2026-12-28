@@ -1,7 +1,7 @@
 // demo_identity.js
 // What tells a demo's file from another: its key (`file_key`, the size and a
 // hash of the first 64 KB) and how it ends (`file_tail`, a hash of the last
-// 64 KB, #1972). A copy damaged after its start has the key and another end.
+// 64 KB, #1972, or of what comes before the zeros a file ends in). A copy damaged after its start has the key and another end.
 // The backend reads and compares them (native::moved_demos::KnownDemo); a row
 // from a project saved before ends were has no `file_tail`, and goes by its
 // key alone, or by whether the scan read a file cut off before its end

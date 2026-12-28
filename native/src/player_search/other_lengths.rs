@@ -78,6 +78,7 @@ mod tests {
             path: path.into(),
             copies: vec![format!("{path}.copy")],
             key: format!("key-{path}"),
+            end: None,
             length_secs: secs,
         }
     }
@@ -87,6 +88,7 @@ mod tests {
             path: path.into(),
             copies: vec![format!("{path}.copy")],
             key: format!("key-{path}"),
+            end: None,
             kind: MatchKind::InHltv,
             demo_type: DemoType::Hltv,
             map: "dod_armory_b6".into(),

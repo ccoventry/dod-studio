@@ -7,8 +7,8 @@
 //!
 //! What is read: folder listings, the size of each `.dem`, the first 64 KB of
 //! only those whose size is a missing demo's, and of only those that start as
-//! one the last 64 KB, or the directory for a row that says just that its file
-//! was cut off (#2059). A file in the cloud
+//! one the last 64 KB (more of a file that ends in zeros), or the directory for
+//! a row that says just that its file was cut off (#2059). A file in the cloud
 //! ([`CloudCheck`]: online only on OneDrive or Dropbox, or on Google Drive's
 //! streaming drive) is never opened, since reading any of it may download all
 //! of it; the answer says one was left out instead.

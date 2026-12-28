@@ -2,7 +2,9 @@
 //! queue, or of another file in the same scan. Told by the demo's key (size
 //! and first 64 KB) and how it ends: a copy damaged after its start has the
 //! key and another end, and is a demo of its own (#1972), as is a whole demo
-//! beside a copy of it that was cut off at its full size (#2059).
+//! beside a copy of it that was cut off at its full size (#2059). So are two
+//! copies that both end in zeros but stopped at different points (`DemoEnd`):
+//! each is scanned, so the fuller one's highlights are never left out.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -177,7 +179,8 @@ impl<'k> ScannedFiles<'k> {
 
 /// The one of `twins`, queued demos with `file`'s key, that ends as it does;
 /// else one with no saved end that may, a whole one before one that was cut
-/// off.
+/// off. An older project's end that is only zeros says nothing of where they
+/// begin, so it makes no file a copy: a fuller one would be skipped.
 fn queued_twin<'k>(twins: &[&'k KnownDemo], file: &ScannedFile) -> Option<&'k KnownDemo> {
     let end = file.end.as_ref();
     let no_end = |cut_off| {
@@ -190,7 +193,7 @@ fn queued_twin<'k>(twins: &[&'k KnownDemo], file: &ScannedFile) -> Option<&'k Kn
         .find(|demo| {
             demo.file_tail
                 .as_deref()
-                .is_some_and(|tail| end.is_some_and(|end| end.is(tail)))
+                .is_some_and(|tail| end.is_some_and(|end| end.is_surely(tail)))
         })
         .or_else(|| no_end(false))
         .or_else(|| no_end(true).filter(|demo| demo.ends_as(&file.path) == Some(true)))
@@ -211,7 +214,7 @@ fn name_rank(path: &Path) -> (usize, String) {
 mod tests {
     use super::*;
     use crate::test_support::Scratch;
-    use native::utils::demo_hasher::demo_key_text;
+    use native::utils::demo_hasher::{demo_key_text, fnv1a_hash};
 
     fn whole() -> Vec<u8> {
         (0..100_000).map(|i| (i * 7 % 251) as u8).collect()
@@ -221,6 +224,14 @@ mod tests {
     fn damaged() -> Vec<u8> {
         let mut bytes = whole();
         bytes[99_999] ^= 1;
+        bytes
+    }
+
+    /// The first `from` bytes of a demo, and zeros up to its full size, more
+    /// of them than an end covers when `from` is 230,000 or less.
+    fn stopped_at(from: usize) -> Vec<u8> {
+        let mut bytes: Vec<u8> = (0..from).map(|i| (i * 7 % 251 + 1) as u8).collect();
+        bytes.resize(300_000, 0);
         bytes
     }
 
@@ -289,5 +300,30 @@ mod tests {
             copies_of(&[], &files),
             [("match - Copy.dem".into(), "match.dem".into(), false)]
         );
+    }
+
+    #[test]
+    fn copies_that_stopped_at_different_points_are_each_kept() {
+        let dir = Scratch::new("copies_zeros");
+        let shorter = file(&dir, "a.dem", &stopped_at(100_000));
+        let fuller = file(&dir, "fuller.dem", &stopped_at(200_000));
+        let same = file(&dir, "same.dem", &stopped_at(100_000));
+        let files = [shorter.clone(), fuller.clone(), same.clone()];
+        assert_eq!(
+            copies_of(&[], &files),
+            [("same.dem".into(), "a.dem".into(), false)]
+        );
+        let demo = queued(&shorter.0);
+        assert_eq!(
+            copies_of(std::slice::from_ref(&demo), &[fuller, same]),
+            [("same.dem".into(), "a.dem".into(), true)]
+        );
+        // From a project that saved one end for every file ending in zeros.
+        let older = KnownDemo {
+            file_tail: Some(format!("{:016x}", fnv1a_hash(&[0; 65_536]))),
+            ..demo
+        };
+        let fuller = file(&dir, "fuller.dem", &stopped_at(200_000));
+        assert!(copies_of(&[older], &[fuller]).is_empty());
     }
 }
