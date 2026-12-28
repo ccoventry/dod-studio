@@ -1,3 +1,6 @@
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

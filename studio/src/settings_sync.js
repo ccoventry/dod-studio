@@ -6,6 +6,7 @@
 
 import { saveSettings, logFrontendEvent } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
+import { showToast } from './toast.js';
 import { getCommandsState, getFastForwardStep, setFastForwardStep } from './capture_pane.js';
 import { renderTimingDiagram } from './timing_diagram.js';
 import { readReviewSettings, applyReviewSettings } from './review_settings.js';
@@ -41,18 +42,38 @@ import { setSelectKeeping, selectValueKeeping } from './select_keep.js';
  *   and currentCaptureMode().
  */
 export function createSettingsSync({ getState, currentCaptureMode }) {
-  // Set when the startup load failed: the form then holds its blank defaults
-  // (Flush Decals off over a saved on, empty paths), so no save may write them
-  // over the file (#1820 review).
+  // Set when the startup load failed, reading the file or filling the form from
+  // it (#2445): some or all of the form then holds its blank defaults (Flush
+  // Decals off over a saved on, empty paths), so no save may write them over
+  // the file (#1820 review).
   let loadFailed = false;
   function settingsLoadFailed() {
     loadFailed = true;
   }
 
+  /** The startup load threw. After a failed read there is nothing to add:
+   *  getSettings has shown its toast. Otherwise the file was read and the
+   *  error came while the form was being filled, so what comes after it is
+   *  still blank: saves stop the same way, and the user is told (#2445). */
+  function settingsFillFailed(err) {
+    console.error('Error loading startup settings:', err);
+    if (loadFailed) return;
+    settingsLoadFailed();
+    const message = err?.message ?? String(err);
+    logFrontendEvent(STRINGS.IPC.settingsFillFailedLog(message, err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
+    // Sticky: it says that this session's changes are not saved.
+    showToast(STRINGS.IPC.SETTINGS_FILL_FAILED, 'error', 0, { sticky: true });
+  }
+
+  /** Saves the settings file. A failed save is toasted by saveSettings and
+   *  never rejects here, since most callers don't wait for it; the answer
+   *  says whether it failed, for the close guard, which keeps Studio open
+   *  then (#2012). A save skipped after a failed startup load is no failure:
+   *  skipping it is what keeps the file. */
   async function persistAppSettings() {
     if (loadFailed) {
       logFrontendEvent(STRINGS.IPC.SETTINGS_SAVE_SKIPPED);
-      return;
+      return { failed: false };
     }
     const state = getState();
     const hlaePath = document.querySelector('#hlae-path-input')?.value?.trim() || "";
@@ -223,10 +244,12 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       await saveSettings(settingsPayload);
     } catch (err) {
       console.error("Error auto-saving settings:", err);
+      return { failed: true, error: err };
     }
+    return { failed: false };
   }
 
-  return { persistAppSettings, settingsLoadFailed };
+  return { persistAppSettings, settingsLoadFailed, settingsFillFailed };
 }
 
 /**

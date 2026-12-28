@@ -19,7 +19,7 @@ const holdRepairs = (page) => page.evaluate(() => {
 test('a whole demo shows no warning', async ({ page }) => {
   await show(page, 'whole');
   await expect(warning(page)).toHaveCount(0);
-  await expect(page.locator('#detail-streaks-table')).toBeVisible();
+  await expect(page.locator('#detail-streaks-list')).toBeVisible();
 });
 
 test('a damaged demo says where, above the list, with a Repair that repairs it', async ({ page }) => {
@@ -27,7 +27,7 @@ test('a damaged demo says where, above the list, with a Repair that repairs it',
   await expect(warning(page)).toContainText("Damaged at 5:00: highlights after this aren't listed. Repair may recover some of them.");
   const above = await page.evaluate(() => {
     const w = document.querySelector('.detail-damage-warning');
-    const t = document.querySelector('#detail-streaks-table');
+    const t = document.querySelector('#detail-streaks-list');
     return !!(w.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING);
   });
   expect(above).toBe(true);
@@ -204,19 +204,19 @@ test('after a repair that found nothing to cut out, the pane stops offering Repa
   await expect(warning(page).locator('.damaged-repair-hint')).toBeHidden();
 });
 
-test('in a narrow pane the line, the button and the note stay inside the box, above the table', async ({ page }) => {
+test('in a narrow pane the line, the button and the note stay inside the box, above the list', async ({ page }) => {
   await page.evaluate(() => { document.querySelector('#detail-streaks-container').style.width = '320px'; });
   await show(page, 'half2');
   await show(page, 'broken');
   const fit = await page.evaluate(() => {
     const box = document.querySelector('.detail-damage-warning');
-    const table = document.querySelector('#detail-streaks-table');
+    const list = document.querySelector('#detail-streaks-list');
     const b = box.getBoundingClientRect();
     const inside = [...box.querySelectorAll('span, button, .detail-damage-afterroll')].every((el) => {
       const r = el.getBoundingClientRect();
       return r.left >= b.left - 1 && r.right <= b.right + 1;
     });
-    return { inside, above: b.bottom <= table.getBoundingClientRect().top + 1 };
+    return { inside, above: b.bottom <= list.getBoundingClientRect().top + 1 };
   });
   expect(fit).toEqual({ inside: true, above: true });
 });
@@ -238,13 +238,13 @@ test('the clicked hint is always in its own job, even after many hints were buil
 
 test('typing in Post-roll rebuilds the pane only when it shows a damage warning', async ({ page }) => {
   await show(page, 'whole');
-  await page.evaluate(() => { window.__tableBefore = document.querySelector('#detail-streaks-table'); });
+  await page.evaluate(() => { window.__listBefore = document.querySelector('#detail-streaks-list'); });
   await page.fill('#config-post-roll', '3');
-  expect(await page.evaluate(() => window.__tableBefore === document.querySelector('#detail-streaks-table'))).toBe(true);
+  expect(await page.evaluate(() => window.__listBefore === document.querySelector('#detail-streaks-list'))).toBe(true);
   await show(page, 'broken');
-  await page.evaluate(() => { window.__tableBefore = document.querySelector('#detail-streaks-table'); });
+  await page.evaluate(() => { window.__listBefore = document.querySelector('#detail-streaks-list'); });
   await page.fill('#config-post-roll', '1');
-  expect(await page.evaluate(() => window.__tableBefore === document.querySelector('#detail-streaks-table'))).toBe(false);
+  expect(await page.evaluate(() => window.__listBefore === document.querySelector('#detail-streaks-list'))).toBe(false);
 });
 
 test('a pane redrawn mid-repair says Repairing, not "Repair may recover some of them"', async ({ page }) => {

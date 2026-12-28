@@ -30,11 +30,6 @@ pub const AFTER_KILL_SECONDS: f32 = 2.0;
 /// How long before a gap's next kill the ramp ends: Review's `LEAD`.
 pub const BEFORE_KILL_SECONDS: f32 = 4.0;
 
-/// The fastest the demo player plays a gap, whatever `dem_speed` asks: its
-/// playback bar's top speed. Measured with HLAE: gaps set to 8x recorded at
-/// the length 4x gives.
-const FASTEST_SPEED: f32 = 4.0;
-
 /// One gap's ramp, in the demo's frame ordinals (the scheduled commands'
 /// ticks).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,15 +106,16 @@ pub(super) fn ramps(
 }
 
 /// `ramps` as the take plan's sped-up stretches (#1084's checks), at
-/// `speed` (or [`FASTEST_SPEED`]), where `offset` places a tick in seconds from the recording's
-/// first frame on the clock the batch runs on.
+/// `speed` (`KillGaps::ramp_speed`, so never faster than the game plays),
+/// where `offset` places a tick in seconds from the recording's first frame
+/// on the clock the batch runs on.
 pub(super) fn sped_up(ramps: &[Ramp], speed: f32, offset: impl Fn(i32) -> f64) -> Vec<SpedUp> {
     ramps
         .iter()
         .map(|ramp| SpedUp {
             from_secs: offset(ramp.on_tick),
             to_secs: offset(ramp.off_tick),
-            speed: f64::from(speed.min(FASTEST_SPEED)),
+            speed: f64::from(speed),
         })
         .collect()
 }
@@ -252,18 +248,14 @@ mod tests {
             off_tick: 2600,
         }];
         // Recording starts at tick 500, 100 ticks a second.
-        // The demo player goes no faster than 4x.
-        for (set, speed) in [(2.0, 2.0), (4.0, 4.0), (8.0, 4.0), (16.0, 4.0)] {
-            assert_eq!(
-                sped_up(&ramps, set, |tick| f64::from(tick - 500) / 100.0),
-                vec![SpedUp {
-                    from_secs: 7.0,
-                    to_secs: 21.0,
-                    speed
-                }],
-                "set to {set}x"
-            );
-        }
+        assert_eq!(
+            sped_up(&ramps, 4.0, |tick| f64::from(tick - 500) / 100.0),
+            vec![SpedUp {
+                from_secs: 7.0,
+                to_secs: 21.0,
+                speed: 4.0
+            }]
+        );
     }
 
     #[test]
