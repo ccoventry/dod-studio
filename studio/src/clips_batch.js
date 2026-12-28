@@ -61,6 +61,7 @@ export function createClipsBatch({ onNews }) {
   hear('capture_fast_forward_to_clip', batch.goTo);
   hear('capture_clip_started', batch.started);
   hear('capture_clip_recorded', batch.recorded);
+  hear('capture_batch_held', batch.held);
   hear('capture_demo_skipped', batch.skipped);
   hear('capture_room_status', (payload) => batch.room(payload?.state));
 
@@ -105,17 +106,17 @@ export function createClipsBatch({ onNews }) {
   }
 
   async function stopAfterClip() {
+    const { began, stopping: asked } = batch.run();
     batch.stopping(true);
     onNews({ rows: true });
     try {
-      const { began } = batch.run();
       const here = await stopBatchAfterClip();
       if (here && batch.run()?.began === began) {
         batch.stopping(true, true);
         onNews({ rows: true });
       }
     } catch (err) {
-      batch.stopping(false);
+      batch.stopping(asked);
       logFrontendEvent(S.stopFailedLog(err));
       showToast(S.stopFailed(err), 'error');
       onNews({ rows: true });

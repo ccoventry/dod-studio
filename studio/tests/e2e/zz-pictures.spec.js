@@ -39,6 +39,7 @@ test('held pictures', async ({ page }) => {
   await goTo(page, 1);
   await emit(page, 'capture_clip_recorded', { clip: 1 });
   await emit(page, 'capture_room_status', { state: 'held', short_bytes: 43e9, eta_seconds: 120 });
+  await emit(page, 'capture_batch_held', { held: true });
   await page.waitForTimeout(1200);
   await shoot(page, 'waiting-for-room');
 });

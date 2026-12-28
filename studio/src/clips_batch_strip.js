@@ -104,8 +104,10 @@ export function buildBatchStrip(parent, { news, source, render, only }) {
     const words = captureWords({
       run, position: run && news.position(), held: news.isHeld(), rendering, now: Date.now(), nameOf: (uid) => byUid.get(uid)?.name ?? '',
     });
-    const stopping = !!run?.stopping && run.stage !== 'checking';
-    const here = stopping ? run.stopsHere : news.isHeld();
+    const held = news.isHeld();
+    // Asked for on the way to a clip the batch then waits for: it can still be left out.
+    const stopping = !!run?.stopping && run.stage !== 'checking' && (run.stopsHere || !held);
+    const here = stopping ? run.stopsHere : held;
     const label = stopping ? S.STOPPING : S.stopAfter(1);
     const hereLabel = stopping ? S.STOPPING_NOW : S.STOP_HERE;
     // Not once Stop now was pressed: the batch is ending.
@@ -113,7 +115,7 @@ export function buildBatchStrip(parent, { news, source, render, only }) {
       ? { label: here ? hereLabel : label, title: here ? S.STOP_HERE_TITLE : S.STOP_AFTER_CAPTURE_TITLE } : {});
     // Greyed but still there for the keyboard, which would lose its place.
     stopAfter.setAttribute('aria-disabled', String(stopping));
-    offer(stopNow, cancelBatch().disabled ? {} : { label: S.STOP_NOW, title: S.STOP_CAPTURE_TITLE });
+    offer(stopNow, cancelBatch().disabled ? {} : { label: S.STOP_NOW, title: here ? S.STOP_HELD_TITLE : S.STOP_CAPTURE_TITLE });
     pressed.stopAfter = () => {
       if (stopping) return;
       logFrontendEvent(S.stopAfterLog('capture'));
@@ -141,7 +143,7 @@ export function buildBatchStrip(parent, { news, source, render, only }) {
     pressed.stopAfter = () => { logFrontendEvent(S.stopAfterLog('render')); cancelQueuedRenderJobs().catch(fail); };
     pressed.stopNow = () => { logFrontendEvent(S.stopNowLog('render')); cancelRenderJobs(rows.map(({ id }) => id)).catch(fail); };
     fill.style.width = `${batchProgress(rows) ?? 0}%`;
-    return renderWords({ rows, seconds, names });
+    return renderWords({ rows, seconds, names, unwatched: news.isUnwatched() });
   }
 
   /** The strip's own lines, but for what it says itself. */

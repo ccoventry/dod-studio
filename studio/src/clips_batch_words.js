@@ -35,8 +35,8 @@ const STAGE_TITLES = { starting: S.STARTING_GAME, loading: S.LOADING_DEMO, check
 
 /**
  * The running capture, `{ title, detail }`. `run` and `position` are clip_batch.js's,
- * null while Start Capture Batch only checks; `held`: it waits for room before the next
- * clip; `rendering`: the rows of a render batch that
+ * null while Start Capture Batch only checks; `held`: it waits between two clips for room;
+ * `rendering`: the rows of a render batch that
  * runs beside it; `nameOf(uid)`: a clip's name, or ''.
  */
 export function captureWords({ run, position, held = false, rendering = [], nameOf, now }) {
@@ -55,11 +55,13 @@ export function captureWords({ run, position, held = false, rendering = [], name
   };
 }
 
-/** The running renders, the same. `names`: the clips rendering now. */
-export function renderWords({ rows, seconds, names }) {
+/** The running renders, the same. `names`: the clips rendering now; `unwatched`: a batch
+ *  from before Studio closed may capture beside them. */
+export function renderWords({ rows, seconds, names, unwatched = false }) {
   const { n, total } = renderCounts(rows);
-  if (!total) return { title: S.LOOKING_FOR_TAKES, detail: '' };
-  return { title: S.rendering(n, total), detail: listText(namesText(names), leftText(seconds)) };
+  const beside = unwatched ? S.UNWATCHED_BESIDE : '';
+  if (!total) return { title: S.LOOKING_FOR_TAKES, detail: beside };
+  return { title: S.rendering(n, total), detail: listText(namesText(names), leftText(seconds), beside) };
 }
 
 /** A take the last batch left its clip without. */

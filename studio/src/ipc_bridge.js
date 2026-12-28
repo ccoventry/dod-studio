@@ -1006,8 +1006,7 @@ export async function cancelCaptureBatch() {
     });
 }
 
-/** Ends the running batch once the clip it records is done. Resolves whether it holds
- *  between two clips now, and so ends without another one. */
+/** Ends the running batch once its clip is done, or where it holds (resolves true). */
 export async function stopBatchAfterClip() {
   return invoke("stop_batch_after_clip")
     .catch((err) => {

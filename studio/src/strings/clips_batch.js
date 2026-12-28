@@ -28,6 +28,7 @@ export const CLIPS_BATCH_STRINGS = {
     // A batch that outlived the Studio that started it (batch_catch_up.js).
     UNWATCHED: 'The game may still be capturing',
     UNWATCHED_DETAIL: 'A batch from before Studio closed. Its clips are checked once the game closes.',
+    UNWATCHED_BESIDE: 'and the game may still be capturing',
     alsoRendering: (n, total) => `also rendering ${n} of ${total}`,
 
     // While takes render
@@ -48,6 +49,8 @@ export const CLIPS_BATCH_STRINGS = {
     STOPPING_NOW: 'Stopping…',
     STOP_NOW: 'Stop now',
     STOP_CAPTURE_TITLE: 'Ends the batch at once. The clip being recorded is cut short.',
+    // Between two clips, nothing records.
+    STOP_HELD_TITLE: 'Ends the batch at once.',
     STOP_RENDER_TITLE: 'Cancels every render at once. The takes are kept.',
 
     stopFailed: (err) => `Studio couldn't stop it: ${err}`,

@@ -76,6 +76,7 @@ test('while the batch waits for room, it is stopped without another clip', async
   await goTo(page, 1);
   await emit(page, 'capture_clip_recorded', { clip: 1 });
   await emit(page, 'capture_room_status', { state: 'held', short_bytes: 43e9, eta_seconds: 120 });
+  await emit(page, 'capture_batch_held', { held: true });
   await expect(strip(page).locator('.clips-strip-title').first()).toHaveText('Waiting to capture 3 of 4');
   await expect(page.locator('#batch-status')).toBeVisible();
   await expect(place(page, THIRD)).toHaveText('Next');
@@ -83,12 +84,27 @@ test('while the batch waits for room, it is stopped without another clip', async
   await press(page, 'Stop here');
   await expect(strip(page).locator('.clips-strip-title').first()).toHaveText('Ending the batch');
   await expect(strip(page).getByRole('button', { name: 'Stopping…' })).toHaveAttribute('aria-disabled', 'true');
+  await expect(strip(page).getByRole('button', { name: 'Stop now' })).toHaveAttribute('title', 'Ends the batch at once.');
   // What it waited for no longer matters, and no clip gets a turn.
   await expect(page.locator('#batch-status')).toBeHidden();
   await expect(place(page, THIRD)).not.toContainText('Next');
   await endBatch(page, payload, { results: ['ok', 'ok', 'left', 'left'], stoppedFor: 'after_clip', endedBy: 'after_clip' });
   await expect(strip(page)).toContainText('2 of 4 captured');
   await expect(strip(page)).toContainText('Stopped after a clip. 2 not reached.');
+});
+
+test('a stop asked for on the way to a clip can still leave it out while the batch waits for it', async ({ page }) => {
+  await bootClips(page);
+  await startBatch(page);
+  await goTo(page, 2, { seeking: true });
+  await press(page, 'Stop after this clip');
+  await expect(strip(page).getByRole('button', { name: 'Stopping after this clip…' })).toBeVisible();
+  await emit(page, 'capture_batch_held', { held: true });
+  await expect(place(page, THIRD)).toHaveText('Next');
+  await page.evaluate(() => { window.__mockInvokeHandlers.stop_batch_after_clip = () => true; });
+  await press(page, 'Stop here');
+  expect((await calls(page, 'stop_batch_after_clip')).length).toBe(2);
+  await expect(strip(page).locator('.clips-strip-title').first()).toHaveText('Ending the batch');
 });
 
 test('a batch that ran while Studio was closed is waited for, then said like any other', async ({ page }) => {

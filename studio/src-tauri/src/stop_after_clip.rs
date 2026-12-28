@@ -20,6 +20,7 @@ use native::capture_engine::{StopCause, StopReason};
 use native::log_markdown;
 use native::patch::types::CaptureBlock;
 use serde_json::{Value, json};
+use tauri::Emitter;
 
 use crate::capture_manager::CaptureManager;
 use crate::messages::capture as text;
@@ -40,6 +41,13 @@ pub async fn stop_batch_after_clip(
     let held = running && state.stop_cause.ask_after_clip();
     log_markdown(&text::stop_after_clip_asked(running, held));
     Ok(held)
+}
+
+/// Says to the page that the game holds between two clips, or goes on: a stop
+/// asked for while it holds leaves out the clip it would go to. Render While
+/// Capturing's own word on a hold comes later, and with its figures.
+pub(crate) fn emit_held(app: &tauri::AppHandle, held: bool) {
+    let _ = app.emit("capture_batch_held", json!({ "held": held }));
 }
 
 /// One clip of the batch, in the order the game records them.

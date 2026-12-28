@@ -23,7 +23,8 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
     recording: -1, // the one whose recording started last
     done: new Set(), // the clips the game said it recorded
     skipped: new Map(), // the demos the game skipped, and why
-    room: null, // Render While Capturing's hold (#861): 'holding' or 'held'
+    room: null, // Render While Capturing's word on its hold (#861), or null
+    held: false, // the game waits between two clips
     stopping: false,
     stopsHere: false, // the stop leaves out the clip the game would go to as well
   });
@@ -72,12 +73,20 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
     if (!run?.clips.length) return;
     run.recording = placeIn(payload);
     run.at = run.recording;
-    run.stopsHere = false;
+    Object.assign(run, { held: false, stopsHere: false });
   }
 
   /** `capture_clip_recorded`. */
   function recorded(payload) {
     if (run?.clips.length) run.done.add(placeIn(payload));
+  }
+
+  /** `capture_batch_held`: the game stops between two clips, or goes on. */
+  function held(payload) {
+    if (!run) return;
+    run.held = payload?.held === true;
+    // It does for the stop as well, once the clip that was to be the last is done.
+    run.stopsHere ||= run.held && run.stopping && run.recording >= 0 && run.recording === run.at;
   }
 
   /** `capture_demo_skipped`. */
@@ -110,8 +119,8 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
     return { kind: SPOT.WAITING, place: i + 1, total: run.clips.length };
   }
 
-  /** Whether the batch waits between two clips for renders to free the next one's room. */
-  const isHeld = () => run?.room === 'held' && run.clips.length > 0 && nextPlace() >= 0;
+  /** Whether the batch waits between two clips, with one it would go to. */
+  const isHeld = () => !!run?.held && run.clips.length > 0 && nextPlace() >= 0;
 
   /** Which clip of how many the game is at, or waits to go to, and its highlights' uids. */
   function position() {
@@ -129,7 +138,7 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
   }
 
   return {
-    status, planned, goTo, started, recorded, skipped, spotOf, position, isHeld, canStopAfter,
+    status, planned, goTo, started, recorded, held, skipped, spotOf, position, isHeld, canStopAfter,
     room(state) { if (run) run.room = state || null; },
     /** Whether Stop after this clip was pressed; false again when it could not be asked.
      *  `here`: the batch held, so no other clip records. */

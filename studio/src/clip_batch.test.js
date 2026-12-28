@@ -120,12 +120,10 @@ describe('a running batch, clip by clip', () => {
     batch.status(capturing(0));
     batch.goTo({ demo_index: 1, clip_index: 1 });
     batch.started({ clip: 0 });
-    batch.room('holding');
-    // The clip before the hold still records.
+    batch.recorded({ clip: 0 });
     expect(batch.isHeld()).toBe(false);
     expect(batch.position().n).toBe(1);
-    batch.recorded({ clip: 0 });
-    batch.room('held');
+    batch.held({ held: true });
     // Before the game named the next clip, and after.
     expect(batch.position()).toMatchObject({ n: 2, uids: ['b', 'c'] });
     batch.goTo({ demo_index: 1, clip_index: 2 });
@@ -133,7 +131,6 @@ describe('a running batch, clip by clip', () => {
     batch.stopping(true, true);
     expect(kinds()).toEqual([SPOT.RECORDED, null, null, null, null]);
     // It went on after all: that clip is recorded, and is the last.
-    batch.room(null);
     batch.started({ clip: 1 });
     expect(batch.run().stopsHere).toBe(false);
     expect(kinds()).toEqual([SPOT.RECORDED, SPOT.NOW, SPOT.NOW, null, null]);
@@ -144,10 +141,29 @@ describe('a running batch, clip by clip', () => {
     batch.status(capturing(3));
     batch.goTo({ demo_index: 3, clip_index: 1 });
     expect(batch.canStopAfter()).toBe(false);
-    batch.room('held');
+    batch.held({ held: true });
     expect(batch.canStopAfter()).toBe(true);
-    batch.room(null);
+    batch.held({ held: false });
     expect(batch.canStopAfter()).toBe(false);
+  });
+
+  it('ends where it holds once the clip it was to stop after is done, and not before', () => {
+    const { batch, kinds } = started();
+    batch.status(capturing(0));
+    batch.goTo({ demo_index: 1, clip_index: 1 });
+    batch.started({ clip: 0 });
+    batch.recorded({ clip: 0 });
+    batch.goTo({ demo_index: 1, clip_index: 2 });
+    // Asked for on the way to the second clip, which the hold then comes before.
+    batch.stopping(true);
+    batch.held({ held: true });
+    expect(batch.run().stopsHere).toBe(false);
+    expect(kinds()[1]).toBe(SPOT.NEXT);
+    batch.started({ clip: 1 });
+    batch.recorded({ clip: 1 });
+    batch.held({ held: true });
+    expect(batch.run().stopsHere).toBe(true);
+    expect(kinds()).toEqual([SPOT.RECORDED, SPOT.RECORDED, SPOT.RECORDED, null, null]);
   });
 
   it('is not offered to a batch that runs from patched demos', () => {

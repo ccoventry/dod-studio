@@ -57,6 +57,7 @@ describe('the strip while takes render', () => {
     expect(renderCounts(list)).toEqual({ n: 3, total: 5, now: 2, queued: 1 });
     expect(renderWords({ rows: list, seconds: 200, names: ['x', 'y'] })).toEqual({ title: 'Rendering 3 of 5', detail: 'x and 1 more, about 3 min left' });
     expect(renderWords({ rows: [], seconds: null, names: [] }).title).toBe(S.LOOKING_FOR_TAKES);
+    expect(renderWords({ rows: list, seconds: null, names: ['x'], unwatched: true }).detail).toBe('x, and the game may still be capturing');
     expect(leftText(null)).toBe('');
   });
 });

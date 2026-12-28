@@ -872,11 +872,36 @@ fn a_stop_asked_while_the_batch_waits_for_room_records_no_other_clip() {
     rig.hold.store(false, Ordering::Relaxed);
     assert!(watch.pass().is_continue());
     assert!(watch.hold_sent && watch.hold_retry_at.is_none());
-    // One that went on finishes the clip it goes to.
+}
+
+/// What the game says of the hold is what a stop goes by. The word to go on
+/// that never reached it changes nothing.
+#[test]
+fn a_stop_knows_a_batch_that_holds_from_one_that_went_on() {
+    let rig = Rig::new("watch_pass_held_or_going");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = rig.watch(false, &procs);
+    watch.io.hook_runs_batch = true;
+    watch.hold_sent = true;
+    rig.hold.store(true, Ordering::Relaxed);
+    let mut asked_after = |label: &str| {
+        rig.stop_cause.clear();
+        for line in ["[dod-studio] BATCH_HELD", label] {
+            rig.markers.send(parse_marker(line).unwrap()).unwrap();
+        }
+        assert!(watch.pass().is_continue());
+        rig.stop_cause.ask_after_clip()
+    };
+    assert!(asked_after("[dod-studio] BATCH_HELD"));
+    assert!(!asked_after("[dod-studio] BATCH_GOING"));
     rig.stop_cause.clear();
-    says(&mut watch, "[dod-studio] BATCH_HELD");
-    says(&mut watch, "[dod-studio] BATCH_GOING");
-    assert!(!rig.stop_cause.ask_after_clip());
+    rig.stop_cause.batch_held(true);
+    rig.hold.store(false, Ordering::Relaxed);
+    // There is no game here to take it, so the send fails.
+    assert!(watch.pass().is_continue());
+    assert!(watch.hold_retry_at.is_some());
+    assert!(rig.stop_cause.ask_after_clip());
 }
 
 /// The hook's word that it holds goes over the events pipe only: without one

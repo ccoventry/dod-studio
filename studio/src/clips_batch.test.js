@@ -119,6 +119,8 @@ describe('Stop after this clip', () => {
     expect(clips.canStopAfter()).toBe(true);
     await clips.stopAfterClip();
     expect(clips.run()).toMatchObject({ stopping: true, stopsHere: false });
+    emit('capture_status', { running: false });
+    running();
     stop = async () => { throw new Error('no'); };
     await clips.stopAfterClip();
     expect(clips.run().stopping).toBe(false);
@@ -129,6 +131,10 @@ describe('Stop after this clip', () => {
     stop = async () => true;
     await clips.stopAfterClip();
     expect(clips.run()).toMatchObject({ stopping: true, stopsHere: true });
+    // Asked again and refused, it is still to stop.
+    stop = async () => { throw new Error('no'); };
+    await clips.stopAfterClip();
+    expect(clips.run().stopping).toBe(true);
     let answer;
     stop = () => new Promise((done) => { answer = done; });
     const asked = clips.stopAfterClip();

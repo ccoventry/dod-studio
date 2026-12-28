@@ -37,6 +37,7 @@ import { streakUid } from './take_index.js';
 const UNWATCHED = 'unwatched';
 
 let state = null; // { endedAt, kind, text, noTakeCheck, rows, totals } once a batch ends
+let own = false; // this Studio ran a batch
 let obsClips = []; // OBS mode: each clip's closing drop-rate report, in order
 // Takes Studio deleted since the batch started (`folderKey` -> rendered), kept
 // for a take check that ends after its take went (#2272).
@@ -381,6 +382,7 @@ function render() {
 
 /** A new batch: the last one's results go. */
 export function batchStarted() {
+  own = true;
   state = null;
   obsClips = [];
   deletedTakes = new Map();
@@ -392,6 +394,7 @@ export function batchStarted() {
  *  nothing was left to check, #1899), so the panel shows the footer's line
  *  instead of waiting for one. */
 export function batchEnded(kind, text, { noTakeCheck = false } = {}) {
+  own = true;
   // No take check: nothing of an earlier batch's rows or totals belongs here,
   // a start refused before any batch began included (deliberate, #1899).
   state = { ...(noTakeCheck ? {} : state || {}), endedAt: new Date(), kind, text: text || '', noTakeCheck };
@@ -405,8 +408,10 @@ export function batchVerified(payload, dispatch) {
 }
 
 /** A batch that ran while Studio was closed (batch_catch_up.js), its takes checked now.
- *  `demos`: the queue, for the words of the highlights in it. */
+ *  `demos`: the queue, for the words of the highlights in it. The check can take a while
+ *  on a slow drive: a batch started meanwhile is the newer one, and keeps its place. */
 export function batchCaughtUp(batch, demos) {
+  if (own) return;
   const uids = batch.streak_uids || [];
   const listed = new Map((demos || []).flatMap((demo) => allHighlights(demo).map((streak) => [streakUid(demo.path, streak), streak])));
   obsClips = [];

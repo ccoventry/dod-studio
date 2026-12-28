@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { batchCaughtUp, lastBatch, onLastBatch, resultsOf, takeLabel, preGameLine, deletedTakeKeys, rowAfterDelete, withDeletedTakes } from './batch_results.js';
+import { batchCaughtUp, batchEnded, batchStarted, lastBatch, onLastBatch, resultsOf, takeLabel, preGameLine, deletedTakeKeys, rowAfterDelete, withDeletedTakes } from './batch_results.js';
 import { STRINGS } from './strings.js';
 
 const dispatch = (over = {}) => ({
@@ -272,6 +272,17 @@ describe('a batch that ran while Studio was closed', () => {
       { uids: ['c'], status: 'cut_short', captured: false },
     ]);
     expect(last.rows[1].text).toContain('the game closed');
+  });
+
+  it("never takes the place of this Studio's own, running or ended", () => {
+    vi.stubGlobal('document', { querySelector: () => null });
+    const caught = { streak_uids: ['a'], blocks: [block({ captured: true })] };
+    batchStarted();
+    batchCaughtUp(caught, []);
+    expect(lastBatch()).toBe(null);
+    batchEnded('completed', '');
+    batchCaughtUp(caught, []);
+    expect(lastBatch().kind).toBe('completed');
   });
 });
 

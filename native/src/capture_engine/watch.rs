@@ -729,6 +729,9 @@ impl<'a> BatchWatch<'a> {
                 log_markdown(&messages::hold_sent(super::hold_command(want_hold)));
             }
             other => {
+                if !want_hold {
+                    self.io.stop_cause.still_held();
+                }
                 self.hold_retry_at = Some(Instant::now());
                 log_markdown(&messages::hold_send_failed(
                     super::hold_command(want_hold),

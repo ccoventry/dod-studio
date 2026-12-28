@@ -2071,6 +2071,7 @@ pub async fn start_capture_batch_impl(
                             if let Some(room) = &room {
                                 room.game_held(true);
                             }
+                            crate::stop_after_clip::emit_held(&app_emitter, true);
                             let room = room.clone();
                             after_clip.held(move || room.as_ref().is_some_and(|r| r.settling()));
                         }
@@ -2078,6 +2079,7 @@ pub async fn start_capture_batch_impl(
                             if let Some(room) = &room {
                                 room.game_held(false);
                             }
+                            crate::stop_after_clip::emit_held(&app_emitter, false);
                         }
                         EngineEvent::GameClosed => {
                             game_closed = true;

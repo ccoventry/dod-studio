@@ -107,6 +107,14 @@ impl StopCause {
         !ask.due
     }
 
+    /// The word to go on did not reach the game, so the batch holds still. A
+    /// stop asked for meanwhile ends it here.
+    pub fn still_held(&self) {
+        let mut ask = lock_or_recover(&self.after_clip);
+        ask.held = true;
+        ask.due |= ask.asked;
+    }
+
     /// Whether the batch is to end at the clip boundary it comes to.
     pub fn after_clip_due(&self) -> bool {
         lock_or_recover(&self.after_clip).due
@@ -185,6 +193,24 @@ mod tests {
         assert!(cause.after_clip_due());
         assert!(!cause.may_go_on(), "room that opens up doesn't start it");
         assert!(cause.after_clip_due());
+    }
+
+    /// The game never took the word to go on, or it would wait for good for a
+    /// clip to be finished.
+    #[test]
+    fn a_stop_asked_while_the_word_to_go_on_fails_is_due() {
+        let cause = StopCause::default();
+        cause.batch_held(true);
+        assert!(cause.may_go_on());
+        assert!(!cause.ask_after_clip());
+        cause.still_held();
+        assert!(cause.after_clip_due());
+        let nobody_asked = StopCause::default();
+        nobody_asked.batch_held(true);
+        assert!(nobody_asked.may_go_on());
+        nobody_asked.still_held();
+        assert!(!nobody_asked.after_clip_due());
+        assert!(nobody_asked.ask_after_clip());
     }
 
     /// The word to go on may be on its way to the game when the user asks: the
