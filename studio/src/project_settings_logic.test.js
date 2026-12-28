@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { MAX_KILL_GAP_SPEED } from './kill_gaps_setting.js';
 import {
   PROJECT_FIELDS, resolveSettings, blockFromForm, followFormEdits, keysDifferingFromForm,
   madeWithOf, installFor, installToOffer, withMadeWith,
@@ -96,7 +97,7 @@ describe('resolveSettings', () => {
       clipSettings: { customCommands: [{ command: 'x', relation: 'sideways', offset_seconds: 1 }] },
     };
     const resolved = resolveSettings(appForm(), block, PC);
-    expect(resolved.kill_gaps).toEqual({ mode: 'fast_forward', over_seconds: 10, speed: 16 });
+    expect(resolved.kill_gaps).toEqual({ mode: 'fast_forward', over_seconds: 10, speed: MAX_KILL_GAP_SPEED });
     expect(resolved.custom_commands).toEqual([{ command: 'x', relation: 'Before', offset_seconds: 1 }]);
   });
 
