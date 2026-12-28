@@ -452,7 +452,7 @@ describe('the keyboard focus when what opened a dialog is disabled or gone', () 
 describe('Tab with a dialog drawn over these that keeps its own', () => {
   it.each([['1200', false], ['1000', true]])('at z-index %s: taken by this one is %s', (zIndex, taken) => {
     themedConfirm('Delete 3 takes?');
-    const over = Object.assign(fakeElement(), { zIndex });
+    const over = Object.assign(fakeElement(), { zIndex, hasAttribute: (name) => name === 'data-keeps-tab' });
     document.activeElement = Object.assign(fakeElement(), { closest: () => over });
     expect(key('keydown', 'Tab')).toBe(taken);
   });
@@ -491,6 +491,15 @@ describe('Tab with a plain window opened over a dialog (#2273)', () => {
     } finally {
       delete document.querySelectorAll;
     }
+  });
+
+  it('comes into it over a dialog in a lower layer too (the moved-demos list)', () => {
+    dialog.zIndex = '999';
+    takeDialogFocus(dialog, inDialog);
+    last.focus();
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(first);
+    dialog.zIndex = '1000';
   });
 
   it('counts a radio group as one stop, its picked one', () => {

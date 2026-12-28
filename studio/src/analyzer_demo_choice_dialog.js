@@ -36,6 +36,7 @@ function buildDialog() {
   modal.id = 'analyzer-choice-modal';
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('data-keeps-tab', ''); // for dialog_focus.js
   modal.setAttribute('aria-labelledby', 'analyzer-choice-title');
   const content = element('div', 'modal-content analyzer-choice-content');
   const heading = element('h2', '', S().TITLE);

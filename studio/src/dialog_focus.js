@@ -196,8 +196,8 @@ function trapTab(e) {
   if (!holder) over = plainWindowOver(modal);
   else if (holder !== modal && isDrawnOver(holder, modal)) over = holder;
   if (over) {
-    // A dialog drawn over these that keeps its own Tab (keepTabInside).
-    if (drawnAt(over) > drawnAt(modal)) return;
+    // One that keeps its own Tab (keepTabInside).
+    if (over.hasAttribute?.('data-keeps-tab')) return;
     // A window that never took the focus from code, opened over them (Report
     // a problem, What's new): Tab goes round in it, not behind it.
     modal = over;
