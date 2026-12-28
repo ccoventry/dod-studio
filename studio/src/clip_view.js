@@ -70,7 +70,8 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
   const jobs = byTake.get(keys[0]);
   const status = clipStatus(streak);
   const take = takeFolderOf(takeIndex, keys, byTake);
-  const state = keys.some(isStarting) ? { kind: 'starting' } : renderState(jobs, running);
+  // The take its button acts on, or its newest one while the list knows no folder.
+  const state = isStarting(take?.key ?? keys[0]) ? { kind: 'starting' } : renderState(jobs, running);
   const forBlender = isBlenderTake(takeIndex, take);
   const video = videoOf(takeIndex, keys, byTake);
   const maybe = streak.curation === CURATION.MAYBE ? STRINGS.HIGHLIGHTS.CURATION_MAYBE : '';

@@ -42,7 +42,19 @@ export function createTakeRenders({
   let last = Promise.resolve();
 
   const jobsNow = async () => await ipc.getRenderJobs() || [];
-  const look = (payload) => queueWhenFree(payload, { queue: ipc.queueRenderBatch, wait });
+
+  /** The queue's summary for `payload`, and the rows there were just before as `known`. */
+  async function look(payload) {
+    let known;
+    const summary = await queueWhenFree(payload, {
+      wait,
+      queue: async (asked) => {
+        known = new Set((await jobsNow()).map((job) => job.id));
+        return ipc.queueRenderBatch(asked);
+      },
+    });
+    return { ...summary, known };
+  }
 
   /**
    * The question about takes of other clips that wait with nothing running, since Start
@@ -82,24 +94,38 @@ export function createTakeRenders({
   async function run(takes, payload) {
     const keys = new Set(takes.map((take) => take.key));
     const began = Date.now();
-    // Not one a batch has rendered since the press: that is the render asked for.
-    const ended = (jobs) => jobs.filter((job) => keys.has(job.take_key) && ENDED.includes(job.status)
+    const mine = (jobs) => jobs.filter((job) => keys.has(job.take_key));
+    // Not one a batch has rendered since the press: that is the render asked for. A row's
+    // history is its own video's (the HUD's has another).
+    const ended = (jobs) => mine(jobs).filter((job) => ENDED.includes(job.status)
       && !(job.history || []).some((attempt) => attempt.started_unix_ms >= began)).map((job) => job.id);
     logFrontendEvent(S.renderStartLog(takes.length));
     showToast(S.renderStartToast(takes.length), 'info');
     const endLog = (count) => logFrontendEvent(S.renderEndLog(count, Date.now() - began));
 
-    let queued = await look(payload);
-    const listed = await jobsNow();
-    const found = takes.filter((take) => listed.some((job) => job.take_key === take.key)).length;
-    if (found < takes.length) showToast(S.renderNotFound(takes.length - found, takes.length), 'warning', 8000);
-    if (!found) {
-      endLog(0);
+    let missing = 0;
+    /** Whether any of the takes is in the list, saying so when fewer are than before. */
+    const anyFound = (jobs) => {
+      const now = takes.filter((take) => !jobs.some((job) => job.take_key === take.key)).length;
+      if (now > missing) showToast(S.renderNotFound(now, takes.length), 'warning', 8000);
+      missing = now;
+      if (now === takes.length) endLog(0);
+      return now < takes.length;
+    };
+    /** The question was answered no: what the look added goes again. */
+    const callOff = async () => {
+      const added = mine(await jobsNow()).filter((job) => job.status === JOB_STATUS.QUEUED && !queued.known.has(job.id));
+      if (added.length && !batch.running()) await ipc.removeRenderJobs(added.map((job) => job.id));
+      logFrontendEvent(S.RENDER_CALLED_OFF_LOG);
       return false;
-    }
+    };
+
+    let queued = await look(payload);
+    // A row stays in the list while its folder is there, whatever is left in it.
+    if (!anyFound(queued.total ? await jobsNow() : [])) return false;
     const others = createOthers(keys);
     let jobs = await others.settle();
-    if (!jobs) return false;
+    if (!jobs) return callOff();
 
     // A row found again keeps its codec and FPS; a new one takes the payload's. One
     // rendered before comes back into the list as Finished.
@@ -108,15 +134,16 @@ export function createTakeRenders({
       await ipc.removeRenderJobs(again);
       queued = await look(payload);
       // A scan may have added others meanwhile.
+      if (!anyFound(await jobsNow())) return false;
       jobs = await others.settle();
-      if (!jobs) return false;
+      if (!jobs) return callOff();
     }
     const leftOut = others.answered(jobs, ANSWER.ONLY);
     if (leftOut.length) await ipc.cancelRenderJobs(leftOut);
     const reset = ended(jobs);
     if (reset.length) await ipc.resetRenderJobs(reset);
-    const waiting = jobs.filter((job) => keys.has(job.take_key) && job.status === JOB_STATUS.QUEUED).map((job) => job.id);
-    endLog(found);
+    const waiting = mine(jobs).filter((job) => job.status === JOB_STATUS.QUEUED).map((job) => job.id);
+    endLog(takes.length - missing);
     const toStart = [...reset, ...waiting, ...others.answered(jobs, ANSWER.ALL)];
     // A batch that ran has them already.
     if (!toStart.length) return true;

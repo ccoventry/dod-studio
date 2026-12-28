@@ -146,6 +146,7 @@ export const CLIPS_PAGE_STRINGS = {
       : `${n} of ${total} takes ${plural(n, "wasn't", "weren't")} found, so ${plural(n, "it won't", "they won't")} render.`),
     renderStartLog: (n) => `Clips page: rendering ${counted(n, 'take', 'takes')}.`,
     renderEndLog: (n, ms) => `Clips page: ${counted(n, 'take', 'takes')} queued to render in ${ms} ms.`,
+    RENDER_CALLED_OFF_LOG: 'Clips page: the render was called off at the question about the other takes.',
     renderFailedLog: (err) => `Clips page: the renders were not started: ${err}`,
     tickLog: (n) => `Clips page: ${clipCount(n)} ticked with the Tick menu.`,
     untickLog: (n) => `Clips page: ${clipCount(n)} unticked with Untick all.`,

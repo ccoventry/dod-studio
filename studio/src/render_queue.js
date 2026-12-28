@@ -7,10 +7,11 @@
 
 import { queueRenderBatch, startQueuedRender } from './ipc_bridge.js';
 
-const SCAN_RETRY_MS = 500;
+/** How long to leave a scan that holds the queue before trying again. */
+export const SCAN_RETRY_MS = 500;
 const SCAN_RETRIES = 20;
 
-const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
+export const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
 
 /** Whether an error from `queue_render_batch` means another scan holds it. */
 export function scanBusy(err) {

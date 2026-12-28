@@ -9,15 +9,15 @@ const S = STRINGS.CLIPS_PAGE;
 const AT = new Date(2026, 11, 3, 14, 5).getTime();
 
 /** The row of one captured clip, with `streak`'s fields and the render list's `jobs`. */
-function view(streak = {}, jobs = [], { take = true, warningOf = () => null, running = true, starting = false, mode = 'obs', folder = 'D:/take0015' } = {}) {
+function view(streak = {}, jobs = [], { take = true, warningOf = () => null, running = true, starting = false, startingKey = 's/take0015', keys = ['s/take0015'], mode = 'obs', folder = 'D:/take0015' } = {}) {
   const takeIndex = {};
   if (take) recordTake(takeIndex, 's/take0015', ['u'], { captured_at: AT, capture_mode: mode, ...(folder ? { take_folder: folder } : {}) });
   const clip = {
-    demo: { path: 'd', name: 'd.dem' }, keys: take ? ['s/take0015'] : [], name: 'flash_4k', player: 'Ace', mapName: 'dod_flash', time: '3:20',
+    demo: { path: 'd', name: 'd.dem' }, keys: take ? keys : [], name: 'flash_4k', player: 'Ace', mapName: 'dod_flash', time: '3:20',
     streak: { kill_count: 4, status: 'Captured', ...streak },
   };
   return clipView(clip, {
-    takeIndex, warningOf, running, isStarting: () => starting,
+    takeIndex, warningOf, running, isStarting: (key) => (starting || startingKey !== 's/take0015') && key === startingKey,
     byTake: jobsByTake(jobs.map((job) => ({ take_key: 's/take0015', take_folder: 'D:/take0015', ...job }))),
   });
 }
@@ -65,6 +65,10 @@ describe("a clip's row", () => {
     expect(now.renderReason).toBe(S.STARTING);
     // Its row is out of the list for a moment, and the project knows no folder.
     expect(view({}, [], { starting: true, folder: null }).line).toEqual({ text: S.STARTING });
+  });
+
+  it('an older take that starts for another clip changes nothing', () => {
+    expect(view({}, [], { keys: ['s/take0015', 's/take0002'], startingKey: 's/take0002' }).action.off).toBe(undefined);
   });
 
   it('a take with no known folder asks for a scan', () => {

@@ -182,6 +182,7 @@ function harness({ queueResult = 2, clears = 0 } = {}) {
   const deps = {
     queue: vi.fn(async (payload) => { calls.push(['queue', payload]); return { total: queueResult, clears }; }),
     start: vi.fn(async (queued) => { calls.push(['start', queued]); }),
+    wait: vi.fn(async () => {}),
     onWaiting: vi.fn(),
     onScanning: vi.fn(),
     onStarted: vi.fn(),
@@ -205,6 +206,34 @@ describe('createFinishController', () => {
     await flush();
     expect(calls.map((c) => c[0])).toEqual(['queue', 'start']);
     expect(deps.onStarted).toHaveBeenCalledWith(2);
+  });
+
+  const BUSY = 'A scan for takes is already running — wait for it to finish.';
+
+  it('a scan that is running is waited for', async () => {
+    const { deps, calls, controller } = harness();
+    deps.queue.mockImplementationOnce(async () => { throw new Error(BUSY); });
+    controller.request(request(['D:\\a']));
+    await flush();
+    expect(deps.wait).toHaveBeenCalledWith(500);
+    expect(deps.onFailed).not.toHaveBeenCalled();
+    expect(calls.map((c) => c[0])).toEqual(['queue', 'start']);
+  });
+
+  it('what a scan staged, or a render that started, while this waited is waited for in turn', async () => {
+    for (const status of ['Queued', 'Rendering']) {
+      const { deps, calls, controller } = harness();
+      deps.queue.mockImplementationOnce(async () => { throw new Error(BUSY); });
+      deps.wait.mockImplementationOnce(async () => controller.onJobsSnapshot([job('0', 'D:\\old', status)]));
+      controller.request(request(['D:\\a']));
+      await flush();
+      expect(calls).toEqual([]);
+      expect(deps.onWaiting).toHaveBeenCalledTimes(1);
+      expect(deps.onFailed).not.toHaveBeenCalled();
+      controller.onJobsSnapshot([job('0', 'D:\\old', 'Finished')]);
+      await flush();
+      expect(calls.map((c) => c[0])).toEqual(['queue', 'start']);
+    }
   });
 
   it('says it is looking for the takes before the scan and not while it waits (#954)', async () => {

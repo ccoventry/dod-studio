@@ -5,6 +5,7 @@ vi.mock('./ipc_bridge.js', () => ({
   resetRenderJobs: vi.fn(), startQueuedRender: vi.fn(),
 }));
 import { createTakeRenders } from './render_takes.js';
+import { logFrontendEvent } from './ipc_bridge.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -77,6 +78,7 @@ describe('rendering the takes of a few clips', () => {
     expect(await called.render([TAKES[0]])).toBe(false);
     expect(called.confirm.mock.calls[0][0]).toBe(S.othersWaiting(2));
     expect(called.ipc.startQueuedRender).not.toHaveBeenCalled();
+    // Its row was there before, so it stays.
     expect(statuses(called.list)).toEqual({ a: 'Queued', other: 'Queued', third: 'Queued' });
     expect(called.isStarting('a')).toBe(false);
 
@@ -87,6 +89,24 @@ describe('rendering the takes of a few clips', () => {
     const all = setUp({ jobs: jobs() }, { answer: 'all' });
     expect(await all.render([TAKES[0]])).toBe(true);
     expect(statuses(all.list)).toEqual({ a: 'Queued', other: 'Queued', third: 'Queued' });
+  });
+
+  it('a render called off takes its own new row out of the list again, and is logged as that', async () => {
+    const now = setUp({ jobs: [row(1, 'other', 'Queued')] });
+    expect(await now.render([TAKES[0]])).toBe(false);
+    expect(statuses(now.list)).toEqual({ other: 'Queued' });
+    expect(logFrontendEvent.mock.calls.at(-1)[0]).toBe(S.RENDER_CALLED_OFF_LOG);
+  });
+
+  it('a take with no files left keeps its row and is said not to be found', async () => {
+    const now = setUp({ jobs: [row(1, 'a', 'Finished')], onDisk: [] });
+    expect(await now.render([TAKES[0]])).toBe(false);
+    expect(statuses(now.list)).toEqual({ a: 'Finished' });
+    expect(showToast).toHaveBeenCalledWith(S.renderNotFound(1, 1), 'warning', 8000);
+    const two = setUp({ jobs: [row(1, 'a', 'Finished'), row(2, 'b', 'Finished')], onDisk: ['b'] });
+    expect(await two.render(TAKES)).toBe(true);
+    expect(showToast).toHaveBeenLastCalledWith(S.renderNotFound(1, 2), 'warning', 8000);
+    expect(statuses(two.list)).toEqual({ b: 'Queued' });
   });
 
   it('takes a scan adds while this waits for it are asked about too', async () => {

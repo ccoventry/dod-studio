@@ -14,8 +14,8 @@
 // (finish_clips.test.js); `initFinishClips` is the thin wiring to the page.
 
 import { listen } from '@tauri-apps/api/event';
-import { revealInExplorer } from './ipc_bridge.js';
-import { queueWhenFree, startRenders } from './render_queue.js';
+import { queueRenderBatch, revealInExplorer } from './ipc_bridge.js';
+import { pause, scanBusy, SCAN_RETRY_MS, startRenders } from './render_queue.js';
 import { showToast } from './toast.js';
 import { notify } from './os_notifications.js';
 import { STRINGS } from './strings.js';
@@ -166,6 +166,7 @@ export function finishSkipReason({ enabled, outcome, folders, renderedWhileCaptu
  *                                       summary's `clears` so a Clear Queue
  *                                       in between is refused in its own
  *                                       words (#2023)
+ *   wait(ms) -> Promise                 a pause while another scan holds the queue
  *   onWaiting(request)                  a request is waiting on a busy Render tab
  *   onScanning(request)                 a request is looking for its takes (#954)
  *   onStarted(total)                    a request's jobs are queued and started
@@ -189,6 +190,15 @@ export function createFinishController(deps) {
     try {
       queued = await deps.queue(request.payload);
     } catch (err) {
+      if (scanBusy(err)) {
+        // Back in line, and the list looked at again: that scan may stage takes,
+        // or a render may start, and either is waited for.
+        pending.unshift(request);
+        await deps.wait(SCAN_RETRY_MS);
+        launching = false;
+        pump();
+        return;
+      }
       launching = false;
       deps.onFailed(err);
       pump();
@@ -510,9 +520,9 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
 
   controller = createFinishController({
     // The scan merges into the queue (#772); the controller wants how many
-    // takes it found, and its Start the Clear Queue count (#2023). Another scan
-    // may be looking just as the batch ends, so it is waited for.
-    queue: (payload) => queueWhenFree(payload),
+    // takes it found, and its Start the Clear Queue count (#2023).
+    queue: queueRenderBatch,
+    wait: pause,
     start: (queued) => startRenders({ clearsSeen: queued?.clears ?? null }),
     onWaiting: () => setFooter(STRINGS.FINISH.WAITING_STATUS, null, { indeterminate: true }),
     onScanning: () => setFooter(STRINGS.FINISH.SCANNING_STATUS, null, { indeterminate: true }),
