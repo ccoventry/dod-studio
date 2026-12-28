@@ -43,8 +43,11 @@ describe('the kinds of a highlight', () => {
   });
 
   it('are kept for the library only when a scan can tell them', () => {
-    expect(tagKindsOf(highlight(['K98'], { headshots: [] }))).toBeNull();
-    expect(tagKindsOf(highlight(['K98'], { headshots: ['no'] }))).toEqual([]);
+    const scanned = { headshots: ['no'], shots: [null], through: [null] };
+    expect(tagKindsOf(highlight(['K98'], scanned))).toEqual([]);
+    // An older scan kept some of it only: a noscope there would read as none.
+    ['headshots', 'shots', 'through'].forEach((fact) => expect(tagKindsOf(highlight(['K98'], { ...scanned, [fact]: [] }))).toBeNull());
+    expect(tagKindsOf(highlight(['K98'], { headshots: ['no'] }))).toBeNull();
     expect(tagKindsOf({ tag_kinds: ['headshot'] })).toEqual(['headshot']);
   });
 });
@@ -65,6 +68,15 @@ describe('a review that plays Likely Keeps', () => {
 
   it('leaves out one whose answer shows on it from another copy', () => {
     expect(played({ markOf: (s) => (s.kills.length === 3 ? 'Keep' : s.curation) })).toEqual(['1Knife']);
+  });
+
+  it('plays of an HLTV demo only the players the HLTV box picked, and counts the same', () => {
+    const three = ['K98', 'K98', 'K98'];
+    const hltv = { path: 'h.dem', is_pov: false, streaks: [highlight(three, { steam_id: '1' }), highlight(three, { steam_id: '2' }), highlight(['K98'], { steam_id: '1' })] };
+    const hltvPlayers = [{ id: '1', name: 'Player' }];
+    const queue = buildReviewQueue([demo, hltv], ['a.dem', 'h.dem'], REVIEW_COVERS.LIKELY, hltvPlayers, {});
+    expect(queue.highlights.map((h) => h.demo)).toEqual(['a.dem', 'a.dem', 'h.dem']);
+    expect(countForReview([demo, hltv], ['a.dem', 'h.dem'], { covers: REVIEW_COVERS.LIKELY, hltvPlayers })).toBe(3);
   });
 
   it('leaves the rest for Unmarked', () => {

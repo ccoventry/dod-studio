@@ -59,6 +59,7 @@ export function buildTickBar(parent, { getDemos, reviewMode, persist, undo }) {
   });
   panel.append(coversRow);
   const likely = buildLikelyKeeps(panel, { covers, getDemos, persist, onChange: refresh, undo });
+  toggle.addEventListener('click', likely.comeIntoView);
   panel.append(hltvRows);
   ['#review-tick-yes-cb', '#review-fast-forward-cb'].forEach((id) => undo.push(borrow(find(id).closest('label'), panel)));
   parent.append(panel);

@@ -42,10 +42,10 @@ export const makeKinds = () => [
 ];
 
 /** The review library of someone who keeps wallshots: `[weapons, facts, marked, kept]` a kind. */
-export function makeSavedMarks() {
+export function makeSavedMarks({ headshotsKept = 6 } = {}) {
   const kinds = [
     [['K98', 'K98', 'K98'], {}, 40, 16], [['Knife'], {}, 15, 9], [['Springfield'], { tag_kinds: ['noscope'] }, 3, 1],
-    [['K98'], { tag_kinds: ['wallshot'] }, 20, 9], [['K98'], { tag_kinds: ['headshot'] }, 60, 6], [['BAR'], {}, 40, 5], [['K98'], {}, 50, 2],
+    [['K98'], { tag_kinds: ['wallshot'] }, 20, 9], [['K98'], { tag_kinds: ['headshot'] }, 60, headshotsKept], [['BAR'], {}, 40, 5], [['K98'], {}, 50, 2],
   ];
   const highlights = {};
   let tick = 1_000_000;

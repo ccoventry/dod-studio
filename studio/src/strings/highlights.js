@@ -140,7 +140,7 @@ export const HIGHLIGHTS_STRINGS = {
     CHECKING_DEMOS: 'Checking the review\'s demos…',
     TITLE: 'Play every highlight of the ticked demos in the game, one after another. With none ticked, every demo the list shows (after its search and filters) is reviewed. They play in the order the list shows them. Answer each in the game with Y (Yes), M (Maybe) or N (No); R replays it, B goes back, Space goes on without answering, S stops the review, ESC opens the DoD Studio window\'s Review tab for the kill range and note. Yes marks the row Keep, Maybe marks it Maybe (look again later), No marks it Skip.',
     // #661: which Review marks a review plays.
-    COVERS_TITLE: 'Which highlights the review plays, by their Review mark, always from the first. All plays every highlight, answered or not; Unmarked picks up where an earlier review left off; Keep, Maybe or Skip go back over those; Ticked plays only the highlights ticked for capture, a last look before a batch.',
+    COVERS_TITLE: 'Which highlights the review plays, by their Review mark, always from the first. All plays every highlight, answered or not; Unmarked picks up where an earlier review left off; Likely Keeps, in the unfinished new look, plays the unmarked ones of the kinds you tick; Keep, Maybe or Skip go back over those; Ticked plays only the highlights ticked for capture, a last look before a batch.',
     COVERS_ALL: 'All',
     COVERS_UNMARKED: 'Unmarked',
     COVERS_LIKELY: 'Likely Keeps',
@@ -182,9 +182,9 @@ export const HIGHLIGHTS_STRINGS = {
       return `Nothing to review: the ${n} belong to players the HLTV box didn't pick. Set HLTV to Everyone to see them all.`;
     },
     // Likely Keeps has nothing to play: no tick, or none of its kinds left. `unmarked`: what Unmarked would play.
-    NO_LIKELY_TICKS: 'Likely Keeps has nothing ticked. Tick a kind in the review options.',
+    NO_LIKELY_TICKS: 'Likely Keeps has nothing ticked. Pick another choice for what the review plays, or tick a kind in the new look\'s review options.',
     noLikelyLeft: (unmarked) => (unmarked > 0
-      ? `No likely Keeps left. Set Plays to Unmarked for the other ${counted(unmarked, 'highlight', 'highlights')}.`
+      ? `No likely Keeps left. Pick Unmarked for the other ${counted(unmarked, 'highlight', 'highlights')}.`
       : 'No likely Keeps left, and no unmarked highlights either.'),
     nothingCovered: (covers, ticked) => {
       const which = { unmarked: 'with no Review mark', keep: 'marked Keep', maybe: 'marked Maybe', skip: 'marked Skip', ticked: 'ticked for capture' }[covers] || 'to review';

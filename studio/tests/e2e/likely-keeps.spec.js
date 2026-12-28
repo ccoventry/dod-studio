@@ -78,11 +78,13 @@ test('a review with nothing to play says why', async ({ page }) => {
   await page.locator('#demo-search-input').fill('plain');
   await expect(review(page)).toHaveText('Review 0 highlights');
   await review(page).click();
-  await expect(page.locator('.toast').last()).toContainText('No likely Keeps left. Set Plays to Unmarked for the other 1 highlight.');
+  await expect(page.locator('.toast').last()).toContainText('No likely Keeps left. Pick Unmarked for the other 1 highlight.');
 });
 
 test('a new user sees the starting ticks and no percentages', async ({ page }) => {
-  await bootLikely(page);
+  const demos = makeKinds();
+  demos.forEach((d) => d.streaks.forEach((s) => { delete s.curation; }));
+  await bootLikely(page, { demos });
   for (const name of ['3 or more kills', 'Melee kill', 'Noscope']) await expect(box(page, name)).toBeChecked();
   for (const name of ['Wallshot', 'Headshot', 'Kill with BAR']) await expect(box(page, name)).not.toBeChecked();
   await expect(page.locator('.demos-likely-kept')).toHaveText(['', '', '', '', '', '']);
@@ -92,6 +94,7 @@ test('a new user sees the starting ticks and no percentages', async ({ page }) =
 test('marks from other projects show how often each kind was kept, and offer one tick', async ({ page }) => {
   await bootLikely(page, { saved: makeSavedMarks() });
   await expect(kept(page, 'kills')).toHaveText('39% kept');
+  await expect(box(page, '3 or more kills')).toHaveAccessibleDescription('39% kept');
   await expect(kept(page, 'melee')).toHaveText('60% kept');
   await expect(kept(page, 'noscope')).toHaveText('1 of 3 so far');
   await expect(kept(page, 'wallshot')).toHaveText('45% kept');
@@ -105,6 +108,30 @@ test('marks from other projects show how often each kind was kept, and offer one
   await expect(review(page)).toHaveText('Review 4 highlights');
   await expect(foot(page)).toHaveText('These ticks fit your marks.');
   await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeFocused();
+});
+
+test('a double click takes one offer, not the one that comes after it', async ({ page }) => {
+  await bootLikely(page, { saved: makeSavedMarks({ headshotsKept: 30 }) });
+  await foot(page).getByRole('button', { name: 'Tick Wallshot' }).dblclick();
+  await expect(box(page, 'Wallshot')).toBeChecked();
+  await expect(box(page, 'Headshot')).not.toBeChecked();
+  await expect(foot(page).getByRole('button')).toHaveText('Tick Headshot');
+});
+
+test('the other projects\' marks are read again each time the boxes come into view', async ({ page }) => {
+  await bootLikely(page);
+  await expect(kept(page, 'wallshot')).toHaveText('');
+  const save = (library) => page.evaluate((now) => { window.__mockInvokeHandlers.review_library_all = () => now; }, library);
+  await save(makeSavedMarks());
+  const options = page.getByRole('button', { name: 'Review options' });
+  await options.click();
+  await expect(boxes(page)).toBeHidden();
+  await options.click();
+  await expect(kept(page, 'wallshot')).toHaveText('45% kept');
+  await save({});
+  await covers(page).selectOption('unmarked');
+  await covers(page).selectOption('likely');
+  await expect(kept(page, 'wallshot')).toHaveText('');
 });
 
 test('a library that can\'t be read leaves the ticks working', async ({ page }) => {

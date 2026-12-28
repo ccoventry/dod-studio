@@ -57,10 +57,16 @@ export function fitsLikely(streak, ticks = DEFAULT_LIKELY) {
   return ticks.kinds.some((kind) => isLikelyKind(streak, kind, ticks));
 }
 
+/** The kinds ticked that this build knows. */
+export function tickedKinds(ticks) {
+  return LIKELY_KINDS.filter((kind) => ticks.kinds.includes(kind));
+}
+
 /** The kinds of `streak` that its kills don't tell by themselves, for the review
- *  library, or null when the scan kept none of what tells them. */
+ *  library, or null when an older scan left out any of what tells them: a kind it
+ *  can't tell is not one the highlight isn't. */
 export function tagKindsOf(streak) {
   if (streak.tag_kinds) return streak.tag_kinds;
-  if (!streak.shots && !streak.through && !streak.headshots?.length) return null;
+  if (![streak.shots, streak.through, streak.headshots].every((facts) => facts?.length)) return null;
   return Object.keys(TAG_KINDS).filter((kind) => TAG_KINDS[kind](streak));
 }

@@ -13,6 +13,7 @@ import { startHighlightReview, stopHighlightReview, logFrontendEvent, checkRunni
 import { ensureSteamReady } from './steam_guard.js';
 import { buildReviewQueue, countForReview, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS, REVIEW_COVERS } from './review_queue.js';
 import { likelyTicks } from './review_settings.js';
+import { tickedKinds } from './likely_keeps.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
 import { watchReviewCopies } from './copy_progress.js';
@@ -219,7 +220,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       else if (repeats > 0) why = STRINGS.SAME_HIGHLIGHT.onlyRepeats(repeats);
       else if (notChosen > 0) why = STRINGS.REVIEW.hltvNoneChosen(hltvSelect?.value, notChosen, picked.length);
       else if (paths.length > 0 && covers === REVIEW_COVERS.LIKELY) {
-        why = likely.kinds.length ? STRINGS.REVIEW.noLikelyLeft(countOf(paths, REVIEW_COVERS.UNMARKED)) : STRINGS.REVIEW.NO_LIKELY_TICKS;
+        why = tickedKinds(likely).length ? STRINGS.REVIEW.noLikelyLeft(countOf(paths, REVIEW_COVERS.UNMARKED)) : STRINGS.REVIEW.NO_LIKELY_TICKS;
       } else if (paths.length > 0) why = STRINGS.REVIEW.nothingCovered(covers, tickedAny);
       showToast(why, 'info');
       return why;

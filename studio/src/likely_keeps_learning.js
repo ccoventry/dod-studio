@@ -3,12 +3,18 @@
 // (likely_keeps.js): how often they kept each kind, and at most one change worth
 // offering. Counting, with fixed rules and no score, so the panel can say why.
 //
-// A kind is measured on the marked highlights that no other tick already plays.
-// Otherwise a big streak's Keep would count for every kind in it, and once a
-// review plays likely Keeps first, nearly every mark would be one.
+// A kind is measured on the marked highlights that no other tick already plays:
+// what its own tick adds. Otherwise a big streak's Keep would count for every kind
+// in it, and once a review plays likely Keeps first, nearly every mark would be one.
+//
+// It also keeps the offers from going round in circles. Give what the ticks play a
+// worth, ONE_KEPT_IN times its Keeps less its marks: every offer below is made only
+// when it raises that worth, so no run of offers comes back to ticks it left.
 
-import { fitsLikely, isLikelyKind, killsOf, LIKELY_KINDS, MIN_KILLS_CHOICES, tagKindsOf } from './likely_keeps.js';
+import { fitsLikely, isLikelyKind, killsOf, LIKELY_KINDS, MIN_KILLS_CHOICES, tagKindsOf, tickedKinds } from './likely_keeps.js';
+import { samePlayer } from './split_carry.js';
 import { CURATION } from './take_index.js';
+import { isSameWeapon } from './weapon_kinds.js';
 
 /** Fewer marks than this say nothing yet. */
 export const ENOUGH_MARKS = 10;
@@ -17,25 +23,46 @@ const ONE_KEPT_IN = 4;
 /** Keeps a count may be off by before it changes the answer, so a lucky start doesn't. */
 const SPARE_KEEPS = 2;
 
-/** One recording's highlight, in whichever copy of the demo: its player and kill ticks. */
-function momentOf(streak) {
-  return `${streak.steam_id || streak.target_player || streak.player_index}|${(streak.kills || []).map(([tick]) => tick).join()}`;
+/** Whether two highlights are one moment of a recording: the same player's, the kills
+ *  of one a run of the other's, since a newer scan may have added a kill to it. */
+function isSameMoment(a, b) {
+  const [short, long] = killsOf(a) <= killsOf(b) ? [a, b] : [b, a];
+  const startsAt = (_kill, from) => short.kills.every(([tick, , weapon], i) => {
+    const [otherTick, , otherWeapon] = long.kills[from + i] ?? [];
+    const [victim, otherVictim] = [short.victims?.[i], long.victims?.[from + i]];
+    return tick === otherTick && isSameWeapon(weapon, otherWeapon) && (!victim || !otherVictim || victim === otherVictim);
+  });
+  return samePlayer(a, b) && long.kills.some(startsAt);
 }
 
 /**
  * The marked highlights to learn from, each moment once: the queue's, then those
- * the review library holds from other projects. `library` is reviewLibraryAll's answer.
+ * the review library holds from other projects. `library` is reviewLibraryAll's
+ * answer. The queue's word goes first: one unmarked there has no mark, whatever an
+ * older read of the library says.
  */
 export function markedHighlights(demos, library = {}) {
-  const byMoment = new Map();
+  const byTick = new Map();
+  const note = (streak) => streak.kills.forEach(([tick]) => {
+    const there = byTick.get(tick);
+    if (there) there.push(streak);
+    else byTick.set(tick, [streak]);
+  });
+  const isKnown = (streak) => streak.kills.some(([tick]) => byTick.get(tick)?.some((other) => isSameMoment(other, streak)));
+  const found = [];
   const add = (streak) => {
-    if (!streak.curation || !killsOf(streak)) return;
-    const moment = momentOf(streak);
-    if (!byMoment.has(moment)) byMoment.set(moment, streak);
+    if (!streak.curation || !killsOf(streak) || isKnown(streak)) return;
+    found.push(streak);
+    note(streak);
   };
-  demos.forEach((demo) => (demo.streaks || []).forEach(add));
-  Object.values(library).forEach((demo) => Object.values(demo.highlights || {}).forEach(add));
-  return [...byMoment.values()];
+  const queued = demos.flatMap((demo) => demo.streaks || []);
+  queued.forEach(add);
+  const saved = Object.values(library).flatMap((demo) => Object.values(demo.highlights || {}));
+  // Of a big queue's unmarked highlights, only those the library may hold too.
+  const savedTicks = new Set(saved.flatMap((s) => (s.kills || []).map(([tick]) => tick)));
+  queued.filter((s) => !s.curation && s.kills?.some(([tick]) => savedTicks.has(tick))).forEach(note);
+  saved.forEach(add);
+  return found;
 }
 
 /** `{ marked, kept }` of the marks `wanted` takes. */
@@ -49,24 +76,25 @@ const isNotWorthIt = ({ marked, kept }) => marked >= ENOUGH_MARKS && (kept + SPA
 
 const without = (ticks, kind) => ({ ...ticks, kinds: ticks.kinds.filter((k) => k !== kind) });
 
-/** How often `kind` was kept, `{ marked, kept }`. The kills line counts all its
- *  highlights, since a streak is what most Keeps are for. */
+/** How often `kind` was kept, `{ marked, kept }`, where no other tick plays the highlight. */
 export function keptOf(marks, kind, ticks) {
   const others = without(ticks, kind);
-  return tally(marks, (s) => isLikelyKind(s, kind, ticks) && (kind === 'kills' || !fitsLikely(s, others)));
+  return tally(marks, (s) => isLikelyKind(s, kind, ticks) && !fitsLikely(s, others));
 }
 
-/** A change to the kills number: one lower when the highlights that adds are worth
- *  it by themselves, or the first higher one that is when this one isn't. */
+/** A change to the kills number: when this one isn't worth it, the first higher one
+ *  that is, or none; else one lower when the highlights that adds are worth it by
+ *  themselves. */
 function killsChange(marks, ticks, own) {
-  const lower = ticks.minKills - 1;
-  if (MIN_KILLS_CHOICES.includes(lower)) {
-    const others = without(ticks, 'kills');
-    const added = tally(marks, (s) => killsOf(s) === lower && !fitsLikely(s, others));
-    if (isWorthIt(added)) return { change: 'lower', kind: 'kills', minKills: lower, ...added };
+  const others = without(ticks, 'kills');
+  const ofKills = (isAsked) => tally(marks, (s) => isAsked(killsOf(s)) && !fitsLikely(s, others));
+  if (!isNotWorthIt(own)) {
+    const lower = ticks.minKills - 1;
+    const added = ofKills((n) => n === lower);
+    if (!MIN_KILLS_CHOICES.includes(lower) || !isWorthIt(added)) return null;
+    return { change: 'lower', kind: 'kills', minKills: lower, ...added };
   }
-  if (!isNotWorthIt(own)) return null;
-  const higher = MIN_KILLS_CHOICES.find((n) => n > ticks.minKills && isWorthIt(tally(marks, (s) => killsOf(s) >= n)));
+  const higher = MIN_KILLS_CHOICES.find((min) => min > ticks.minKills && isWorthIt(ofKills((n) => n >= min)));
   return higher ? { change: 'raise', kind: 'kills', minKills: higher, ...own } : { change: 'untick', kind: 'kills', ...own };
 }
 
@@ -95,7 +123,7 @@ function keepsPlainOnes(marks, ticks) {
  *  - 'nothing': none of these.
  */
 export function learnedFrom(marks, ticks) {
-  if (!LIKELY_KINDS.some((kind) => ticks.kinds.includes(kind))) return { state: 'none-ticked' };
+  if (!tickedKinds(ticks).length) return { state: 'none-ticked' };
   const lines = LIKELY_KINDS.map((kind) => ({ kind, ...keptOf(marks, kind, ticks) }));
   if (lines.every(({ marked }) => marked < ENOUGH_MARKS)) return { state: 'few-marks' };
   if (keepsPlainOnes(marks, ticks)) return { state: 'nothing' };

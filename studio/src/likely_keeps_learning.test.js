@@ -6,6 +6,7 @@ let nextTick = 0;
 /** `marked` highlights with these kills, `kept` of them Keep and the rest Skip. Every number here is made up. */
 const marks = (marked, kept, weapons, extra = {}) => Array.from({ length: marked }, (_, i) => ({
   steam_id: '1', curation: i < kept ? 'Keep' : 'Skip', headshots: weapons.map(() => 'no'),
+  shots: weapons.map(() => null), through: weapons.map(() => null),
   kills: weapons.map((w) => [nextTick += 1, 0, w]), ...extra,
 }));
 const RIFLE = ['K98'];
@@ -24,6 +25,31 @@ describe('the marks learned from', () => {
     expect(found).toEqual([a, b, c]);
   });
 
+  it('take the queue\'s word before the library\'s, so a cleared mark leaves the count', () => {
+    const [a, b] = marks(2, 2, THREE);
+    const library = { key: { highlights: { 1: { ...a }, 2: { ...b } } } };
+    expect(markedHighlights([{ streaks: [{ ...a, curation: undefined }] }], library)).toEqual([b]);
+  });
+
+  it('tell two highlights on one tick apart by the weapon and the victim', () => {
+    const [a] = marks(1, 1, RIFLE, { victims: ['Victim One'] });
+    const otherGun = { ...a, kills: [[a.kills[0][0], 0, 'BAR']] };
+    const otherVictim = { ...a, victims: ['Victim Two'] };
+    const sameWithout = { ...a, victims: undefined };
+    expect(markedHighlights([{ streaks: [a, otherGun, otherVictim, sameWithout] }])).toEqual([a, otherGun, otherVictim]);
+  });
+
+  it('count a highlight once when a newer scan added a kill to it, or named its player', () => {
+    const [grown] = marks(1, 1, FOUR, { target_player: 'Player' });
+    const before = { ...grown, kills: grown.kills.slice(0, 3) };
+    const unnamed = { ...grown, steam_id: undefined };
+    const library = { key: { highlights: { 1: before, 2: unnamed } } };
+    expect(markedHighlights([{ streaks: [grown] }], library)).toEqual([grown]);
+    expect(markedHighlights([{ streaks: [before] }], { key: { highlights: { 1: grown } } })).toEqual([before]);
+    const someoneElse = { ...before, steam_id: '2' };
+    expect(markedHighlights([{ streaks: [grown, someoneElse] }])).toEqual([grown, someoneElse]);
+  });
+
   it('leave out the unmarked, and count Maybe as not kept', () => {
     const [a, b] = marks(2, 2, THREE);
     const found = markedHighlights([{ streaks: [a, { ...b, curation: 'Maybe' }, { ...marks(1, 0, THREE)[0], curation: undefined }] }]);
@@ -35,7 +61,8 @@ describe('the marks learned from', () => {
     const small = marks(12, 3, ['Spade']);
     expect(keptOf([...both, ...small], 'melee', DEFAULT_LIKELY)).toEqual({ marked: 12, kept: 3 });
     expect(keptOf([...both, ...small], 'melee', ticks('melee'))).toEqual({ marked: 32, kept: 23 });
-    expect(keptOf([...both, ...small], 'kills', DEFAULT_LIKELY)).toEqual({ marked: 20, kept: 20 });
+    expect(keptOf([...both, ...small], 'kills', DEFAULT_LIKELY)).toEqual({ marked: 0, kept: 0 });
+    expect(keptOf([...both, ...small], 'kills', ticks('kills'))).toEqual({ marked: 20, kept: 20 });
   });
 });
 
@@ -76,6 +103,46 @@ describe('what the marks say', () => {
   it('offers a higher kills number when this one is kept too seldom, else no kills tick', () => {
     expect(say([...marks(80, 4, THREE), ...marks(20, 12, FOUR)])).toMatchObject({ change: 'raise', minKills: 4, marked: 100, kept: 16 });
     expect(say(marks(80, 4, THREE))).toMatchObject({ change: 'untick', kind: 'kills' });
+  });
+
+  it('offers no lower kills number while this one is kept too seldom', () => {
+    expect(say([...marks(100, 5, THREE), ...marks(20, 10, TWO)])).toMatchObject({ change: 'untick', kind: 'kills' });
+  });
+
+  it('offers no kills tick for the big melee highlights that melee already plays', () => {
+    const melee = marks(20, 14, ['K98', 'K98', 'Spade']);
+    expect(say([...melee, ...marks(8, 0, THREE)], ticks('melee', 'noscope'))).toEqual({ state: 'fits' });
+  });
+
+  it('never goes round in circles, whatever the marks, when every offer is taken', () => {
+    let seed = 1;
+    const below = (n) => { seed = (seed * 48_271) % 2_147_483_647; return seed % n; };
+    const SHAPES = [RIFLE, TWO, THREE, FOUR, ['Spade'], ['K98', 'Spade'], ['K98', 'K98', 'Knife'], ['BAR'], ['BAR', 'BAR', 'BAR']];
+    const FACTS = [{}, WALL, HEADSHOT, { tag_kinds: ['noscope'] }, { tag_kinds: ['noscope', 'wallshot', 'headshot'] }];
+    let offers = 0;
+    for (let run = 0; run < 400; run += 1) {
+      const list = Array.from({ length: 8 }, () => {
+        const marked = below(60);
+        return marks(marked, below(marked + 1) >> below(3), SHAPES[below(SHAPES.length)], FACTS[below(FACTS.length)]);
+      }).flat();
+      let now = { ...ticks(...DEFAULT_LIKELY.kinds), minKills: 2 + below(5) };
+      const been = new Set();
+      let last = null;
+      for (;;) {
+        const key = `${[...now.kinds].sort()}|${now.minKills}`;
+        expect(been.has(key)).toBe(false);
+        been.add(key);
+        const learned = say(list, now);
+        if (learned.state !== 'change') break;
+        // Nor is an accepted offer the next one taken back.
+        expect(last === 'lower' && learned.kind === 'kills' && learned.change !== 'lower').toBe(false);
+        expect(last === 'raise' && learned.change === 'lower').toBe(false);
+        last = learned.change;
+        now = withChange(now, learned);
+        offers += 1;
+      }
+    }
+    expect(offers).toBeGreaterThan(400);
   });
 
   it('is quiet for someone who keeps plain highlights as readily', () => {

@@ -48,7 +48,7 @@ export const LIKELY_KEEPS_STRINGS = {
     // How often the player kept a kind.
     kept: (kept, marked) => `${percent(kept, marked)} kept`,
     keptSoFar: (kept, marked) => `${kept} of ${marked} so far`,
-    keptTitle: (kept, marked, kind) => `You marked ${marked} of these and kept ${kept}.${kind === 'kills' ? '' : ' Ones that another tick already plays aren\'t counted here.'}`,
+    keptTitle: (kept, marked) => `You marked ${marked} of these and kept ${kept}. Ones that another tick already plays aren't counted here.`,
 
     // Under the boxes.
     NOTHING_PLAYS: 'Tick at least one, or nothing plays.',

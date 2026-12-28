@@ -8,7 +8,7 @@ const SHOTS = { day: [1440, false, {}], fresh: [1440, true, {}], marks: [1440, t
 for (const [name, [width, change, saved]] of Object.entries(SHOTS)) {
   test(`picture ${name}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await bootList(page, { demos: [...makeKinds(), ...makeList().filter((d) => !d.missing && !d.damage)] });
+    await bootList(page, { demos: [...makeKinds(), ...makeList().filter((d) => !d.missing && !d.damage).map((d) => ({ ...d, file_key: `x${d.file_key}` }))] });
     await page.evaluate((library) => { window.__mockInvokeHandlers.review_library_all = () => library; }, saved);
     await page.getByRole('button', { name: 'Review options' }).click();
     await page.locator('#review-covers-select').selectOption({ label: 'Likely Keeps' });

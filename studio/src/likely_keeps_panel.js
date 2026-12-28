@@ -6,7 +6,7 @@
 
 import { button, el } from './shell_nodes.js';
 import { logFrontendEvent, reviewLibraryAll } from './ipc_bridge.js';
-import { LIKELY_KINDS, MIN_KILLS_CHOICES } from './likely_keeps.js';
+import { LIKELY_KINDS, MIN_KILLS_CHOICES, tickedKinds } from './likely_keeps.js';
 import { ENOUGH_MARKS, keptOf, learnedFrom, markedHighlights, withChange } from './likely_keeps_learning.js';
 import { likelyTicks, setLikelyTicks } from './review_settings.js';
 import { REVIEW_COVERS } from './review_queue.js';
@@ -45,6 +45,8 @@ function buildLine(kind, { onTick, onNumber, onWeapon }) {
     return label;
   };
   const kept = el('span', 'demos-likely-kept');
+  kept.id = `likely-${kind}-kept`;
+  box.setAttribute('aria-describedby', kept.id);
   let inner = null;
   row.append(box);
   if (kind === 'kills') {
@@ -68,7 +70,7 @@ function buildLine(kind, { onTick, onNumber, onWeapon }) {
     kept.classList.toggle('is-few', !enough);
     kept.textContent = '';
     if (marked) kept.textContent = enough ? S.kept(keeps, marked) : S.keptSoFar(keeps, marked);
-    kept.title = marked ? S.keptTitle(keeps, marked, kind) : '';
+    kept.title = marked ? S.keptTitle(keeps, marked) : '';
   }
   return { row, show };
 }
@@ -87,8 +89,10 @@ function footText(learned, ticks) {
 /**
  * Builds the line and the boxes into `parent`, shown while `covers` (the Plays box)
  * is on Likely Keeps, which it offers until `undo` runs. `getDemos()` is the queue,
- * `persist()` saves the settings file and `onChange()` hears of each changed tick.
- * @returns {{ refresh: () => void }}  refresh() after the Plays box or a mark changed.
+ * `persist()` saves the settings file and `onChange()` hears of an accepted offer; a
+ * changed box is a `change` event, which `parent` hears of by itself.
+ * @returns {{ refresh: () => void, comeIntoView: () => void }}  refresh() after the Plays
+ *   box, a tick or a mark changed, comeIntoView() once `parent` is opened.
  */
 export function buildLikelyKeeps(parent, { covers, getDemos, persist, onChange, undo }) {
   const choice = [...covers.options].find((o) => o.value === REVIEW_COVERS.LIKELY);
@@ -114,17 +118,16 @@ export function buildLikelyKeeps(parent, { covers, getDemos, persist, onChange, 
   parent.append(area);
 
   let open = false;
-  // Other projects' marks, read each time the boxes open.
+  // Other projects' marks, read each time the boxes come into view.
   let library = {};
   let learned = { state: 'few-marks' };
-
-  const known = (ticks) => LIKELY_KINDS.filter((kind) => ticks.kinds.includes(kind));
+  // What the boxes were last drawn from: the list is drawn far more often than either changes.
+  let drawn = { ticks: null, marks: [], curations: [] };
 
   function change(ticks) {
     setLikelyTicks(ticks);
-    logFrontendEvent(S.ticksLog(known(ticks), ticks));
+    logFrontendEvent(S.ticksLog(tickedKinds(ticks), ticks));
     persist();
-    onChange();
   }
   const lines = LIKELY_KINDS.map((kind) => buildLine(kind, {
     onTick: (k, on) => change(withChange(likelyTicks(), { change: on ? 'tick' : 'untick', kind: k })),
@@ -132,33 +135,52 @@ export function buildLikelyKeeps(parent, { covers, getDemos, persist, onChange, 
     onWeapon: (weapon) => change({ ...likelyTicks(), weapon }),
   }));
   list.append(...lines.map((line) => line.row));
-  offer.addEventListener('click', () => {
+  offer.addEventListener('click', (e) => {
+    // The button becomes the next offer in place, which a double click's second press hasn't read.
+    if (e.detail > 1) return;
     change(withChange(likelyTicks(), learned));
+    onChange();
     // The button may have gone, and the focus with it.
     if (offer.hidden) toggle.focus();
   });
 
   function drawBoxes(ticks) {
     const marks = markedHighlights(getDemos(), library);
+    const isDrawn = ticks === drawn.ticks && marks.length === drawn.marks.length
+      && marks.every((s, i) => s === drawn.marks[i] && s.curation === drawn.curations[i]);
+    if (isDrawn) return marks.length;
+    drawn = { ticks, marks, curations: marks.map((s) => s.curation) };
     lines.forEach((line) => line.show(ticks, marks));
     learned = learnedFrom(marks, ticks);
-    why.textContent = footText(learned, ticks);
+    const words = footText(learned, ticks);
+    // Set again, a screen reader may say it again.
+    if (why.textContent !== words) why.textContent = words;
     offer.hidden = learned.state !== 'change';
     offer.textContent = offer.hidden ? '' : S.changeButton(learned, ticks);
     return marks.length;
   }
 
+  const inView = () => open && !area.hidden && !parent.hidden;
+
   function refresh() {
+    const wasHidden = area.hidden;
     area.hidden = covers.value !== REVIEW_COVERS.LIKELY;
     if (area.hidden) return;
     const ticks = likelyTicks();
-    said.textContent = open ? S.LEAD : S.summary(known(ticks), ticks) || S.NONE_TICKED;
+    said.textContent = open ? S.LEAD : S.summary(tickedKinds(ticks), ticks) || S.NONE_TICKED;
     toggle.textContent = open ? S.DONE : S.CHANGE;
     toggle.setAttribute('aria-expanded', String(open));
     if (open) toggle.removeAttribute('aria-label');
     else toggle.setAttribute('aria-label', S.CHANGE_LABEL);
     boxes.hidden = !open;
-    if (open) drawBoxes(ticks);
+    if (!inView()) return;
+    drawBoxes(ticks);
+    if (wasHidden) readLibrary();
+  }
+
+  function comeIntoView() {
+    refresh();
+    if (inView()) readLibrary();
   }
 
   async function readLibrary() {
@@ -167,16 +189,15 @@ export function buildLikelyKeeps(parent, { covers, getDemos, persist, onChange, 
     } catch {
       return; // ipc_bridge has shown the error; the queue's own marks still count.
     }
-    if (!open || area.hidden) return;
+    if (!inView()) return;
     const startedAt = performance.now();
     const marks = drawBoxes(likelyTicks());
     logFrontendEvent(S.learnedLog(marks, Math.round(performance.now() - startedAt)));
   }
   toggle.addEventListener('click', () => {
     open = !open;
-    refresh();
-    if (open) readLibrary();
+    comeIntoView();
   });
   refresh();
-  return { refresh };
+  return { refresh, comeIntoView };
 }
