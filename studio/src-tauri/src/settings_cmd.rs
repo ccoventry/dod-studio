@@ -50,11 +50,17 @@ pub fn take_hints_follow_ah_notice(
 }
 
 /// The settings values this build couldn't read, as paths into the settings
-/// file, the first time it is asked after the load; empty after that (#1623).
-/// They show their defaults and are kept in the file until changed.
+/// file (#1623). They show their defaults and are kept in the file until
+/// changed; the window remembers which it has told the player about (#1706).
 #[tauri::command(async)]
-pub fn take_unread_settings_notice(state: tauri::State<'_, SettingsManager>) -> Vec<String> {
-    lock_or_recover(&state.inner).kept.take_unread_notice()
+pub fn unread_settings_paths(state: tauri::State<'_, SettingsManager>) -> Vec<String> {
+    let settings = lock_or_recover(&state.inner);
+    settings
+        .kept
+        .unread_paths()
+        .into_iter()
+        .map(String::from)
+        .collect()
 }
 
 /// True the first time it is asked when the settings file couldn't be read
