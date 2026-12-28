@@ -28,7 +28,9 @@ pub struct CopyOf {
 ///
 /// Reads the last 64 KB, or more of one that ends in zeros, of only the files
 /// whose key is a queued demo's or another file's, as each is added, so the
-/// scan's progress and Cancel cover those reads too (#1992).
+/// scan's progress and Cancel cover those reads too (#1992). One read comes
+/// after them, in `into_copies`: a queued demo's own file, where the end an
+/// older project saved can't say (`own_file_ends_as`).
 pub struct ScannedFiles<'k> {
     /// The queue's demos by key.
     queued: HashMap<&'k str, Vec<&'k QueuedDemo>>,

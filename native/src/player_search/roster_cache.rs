@@ -204,7 +204,8 @@ impl RosterCache {
     /// and the end as well, so their demos aren't read again for it. Only
     /// where all the remembered files with the key, searched now or not, have
     /// their ends known and the same: the roster was read from one of them,
-    /// and nothing says which.
+    /// and nothing says which. One with no length isn't kept: it may be of a
+    /// copy whose directory was in the zeros, made whole since.
     pub fn carry_rosters(&mut self) {
         let mut ends: HashMap<&str, Option<&str>> = HashMap::new();
         for file in self.disk.files.values() {
@@ -217,7 +218,9 @@ impl RosterCache {
             .into_iter()
             .filter_map(|(key, end)| {
                 let to = roster_key(key, Some(end?));
-                let roster = self.roster(key).filter(|_| !self.needs_read(key))?;
+                let roster = self
+                    .roster(key)
+                    .filter(|r| r.length_secs.is_some() && !self.needs_read(key))?;
                 self.roster(&to).is_none().then(|| (to, roster.clone()))
             })
             .collect();
@@ -465,6 +468,23 @@ mod tests {
         cache.put_key(Path::new(b), STAMP, "1-aa", end("e2"));
         cache.carry_rosters();
         assert!(cache.roster("1-aa-e1").is_none() && cache.roster("1-aa-e2").is_none());
+    }
+
+    /// A copy that stopped part way lost its directory, so its roster has no
+    /// length: an older cache can still hold it under the whole demo's key.
+    #[test]
+    fn an_older_roster_with_no_length_is_not_carried() {
+        let mut cache = older_cache(&[r"C:\demo.dem"]);
+        let no_length = Roster {
+            length_secs: None,
+            ..roster("m00cat")
+        };
+        cache.put_roster("1-aa", no_length);
+        cache.put_key(Path::new(r"C:\demo.dem"), STAMP, "1-aa", end("e1"));
+
+        cache.carry_rosters();
+
+        assert!(cache.roster("1-aa-e1").is_none());
     }
 
     /// The roster may have been read from the file that was replaced (an
