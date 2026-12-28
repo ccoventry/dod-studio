@@ -8,6 +8,7 @@
 import { borrow, button, el, find, panelOf } from './shell_nodes.js';
 import { createContextMenu } from './context_menu.js';
 import { createDemoCards } from './demo_card.js';
+import { sayInstead } from './instead_words.js';
 import { createCrashedMaps } from './demos_crashed_maps.js';
 import { buildDemosFilters } from './demos_filters.js';
 import { buildTickBar } from './demos_tick_bar.js';
@@ -102,6 +103,17 @@ function buildScanLine(parent, { undo, onStep }) {
   const line = status.closest('.scan-status-row');
   undo.push(borrow(line, area), borrow(find('#cancel-scan-btn'), line), borrow(find('#scan-progress'), area));
   const spinner = find('#scan-spinner');
+  // Cancel goes when the scan ends or is cancelled, and the focus would go with it.
+  const cancel = find('#cancel-scan-btn');
+  let onCancel = document.activeElement === cancel;
+  const setOnCancel = (e) => { onCancel = e.type === 'focus'; };
+  ['focus', 'blur'].forEach((type) => cancel.addEventListener(type, setOnCancel));
+  const keepFocus = new MutationObserver(() => { if (cancel.disabled && onCancel) find('#demo-search-input').focus(); });
+  keepFocus.observe(cancel, { attributeFilter: ['disabled'] });
+  undo.push(() => {
+    keepFocus.disconnect();
+    ['focus', 'blur'].forEach((type) => cancel.removeEventListener(type, setOnCancel));
+  });
   const close = button('demos-text-btn demos-scan-close', '×', { title: S.HIDE_SCAN_LINE });
   close.setAttribute('aria-label', S.HIDE_SCAN_LINE);
   const update = () => {
@@ -160,6 +172,7 @@ export function createDemosPage({ getDemos, reviewMode }) {
     undo = [];
     // This show's own: an answer that comes after hide() finds another, or none.
     const mine = undo;
+    undo.push(sayInstead(S.INSTEAD));
     const pane = find('#master-pane');
     const list = pane.querySelector('.table-wrapper');
     const page = el('div', 'demos-page');

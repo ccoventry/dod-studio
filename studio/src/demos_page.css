@@ -41,8 +41,8 @@ html.new-ui #master-pane > * {
   flex: none;
 }
 
-/* A list of nothing but its header would be no list: in a low window with a panel
-   open the whole side scrolls instead. */
+/* A list of nothing but its header would be no list: with a panel open that leaves it
+   less than this, the whole side scrolls too. */
 html.new-ui #master-pane > .table-wrapper {
   flex: 1 1 0px;
   min-height: 200px;
@@ -274,6 +274,7 @@ html.new-ui .demos-find #demo-search-input {
 
 .demos-order {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -281,7 +282,6 @@ html.new-ui .demos-find #demo-search-input {
 /* The word and its box as one control, as the design's "Group by: None". */
 .demos-order label {
   flex: 1 1 auto;
-  min-width: 0;
   height: 30px;
   padding-left: 8px;
   border: 1px solid var(--line);
@@ -294,8 +294,10 @@ html.new-ui .demos-find #demo-search-input {
   border-color: var(--accent);
 }
 
+/* As wide as what it says, so both fit beside Filters without a word cut. */
 .demos-page .demos-order select {
-  flex: 1 1 0;
+  flex: 1 0 auto;
+  field-sizing: content;
   padding: 0 20px 0 2px !important;
   border: 0 !important;
   background-color: var(--panel) !important;
@@ -347,7 +349,26 @@ html.new-ui .demos-find #demo-search-input {
   height: 26px;
 }
 
+.demos-filters-on .demos-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+
+.demos-chip-text,
+.demos-hltv .review-hltv-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.demos-hltv .review-hltv-chip {
+  max-width: 100%;
+}
+
 .demos-chip-x {
+  flex: none;
   margin-left: 6px;
   color: var(--muted);
 }
@@ -424,11 +445,13 @@ html.new-ui .demos-tick-bar #review-highlights-btn {
 
 .demos-hltv #review-hltv-pick select {
   flex: 1 1 0;
-  width: auto;
+  width: 0;
 }
 
+/* Not as wide as its longest name. */
 .demos-page .demos-hltv > label {
   flex: 1 1 100%;
+  min-width: 0;
 }
 
 .demos-page .demos-hltv > label select {
@@ -640,7 +663,7 @@ html.new-ui #master-demo-table .queue-match-header {
   font-variant-numeric: tabular-nums;
 }
 
-.demo-card-selected {
+.demo-card-ticked {
   color: var(--info-light);
 }
 
@@ -709,4 +732,38 @@ html.new-ui #master-demo-table .queue-missing-actions button {
   border-top: 1px solid var(--line);
   font-size: 12px;
   color: var(--muted);
+}
+
+/* ── Small windows ─────────────────────────────────────────────────────────── */
+
+/* A low window has room for the header or the list, not both: the side is one scroll,
+   the header going up with the cards, and the totals stay in view. */
+@media (max-height: 760px) {
+  /* The foot covers the last line: a card brought into view stops above it. */
+  html.new-ui #pane-workspace {
+    scroll-padding-bottom: 40px;
+  }
+
+  html.new-ui #master-pane {
+    flex: none;
+  }
+
+  html.new-ui #master-pane > .table-wrapper {
+    flex: none;
+    min-height: 0;
+    overflow: visible;
+  }
+
+  .demos-foot {
+    position: sticky;
+    bottom: 0;
+    background: var(--bg);
+  }
+}
+
+/* A 1440px window at 150% is 960px wide: 20px less here and both sides fit in it. */
+@media (max-width: 970px) {
+  html.new-ui #pane-workspace {
+    min-width: 360px;
+  }
 }
