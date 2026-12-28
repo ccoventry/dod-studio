@@ -259,6 +259,7 @@ fn copies_started_together_end_up_in_one() {
                     }
                     Launch::Forwarded => "forwarded",
                     Launch::Alone(_) => "alone",
+                    Launch::Beside(_) => "beside",
                 }
             })
         })
@@ -599,6 +600,7 @@ fn a_copy_whose_holder_closes_during_the_handover_takes_the_pipe() {
                 Launch::Serving(_) => "serving",
                 Launch::Forwarded => "forwarded",
                 Launch::Alone(_) => "alone",
+                Launch::Beside(_) => "beside",
             },
         )
     };
@@ -816,7 +818,7 @@ fn a_closing_copy_takes_nothing_and_the_sender_opens_its_files() {
         "waited {:?} for an answer from a copy that had let go",
         started.elapsed()
     );
-    assert!(matches!(claim_or_forward(&pipe, &files), Launch::Alone(_)));
+    assert!(matches!(claim_or_forward(&pipe, &files), Launch::Beside(_)));
     assert!(
         rx.recv_timeout(std::time::Duration::from_millis(300))
             .is_err()
@@ -860,7 +862,7 @@ fn a_newer_copy_keeps_its_files_from_an_older_running_copy() {
         forward_within(&pipe, &files, wait, wait),
         Err(HandoverFailed::Failed(5))
     );
-    assert!(matches!(claim_or_forward(&pipe, &files), Launch::Alone(_)));
+    assert!(matches!(claim_or_forward(&pipe, &files), Launch::Beside(_)));
 }
 
 /// The window thread's ping (#2080's review): a thread that runs the
@@ -1292,4 +1294,16 @@ fn another_account_cannot_open_the_pipe() {
     // Safety: a pipe handle nothing else owns.
     let _default = unsafe { OwnedHandle::from_raw_handle(raw) };
     assert_eq!(open_error_as_anonymous(&default), 0);
+}
+
+/// A window opened beside another copy's says so once (#2080): a page that
+/// reloads, or any other window, has nothing to say.
+#[cfg(windows)]
+#[test]
+fn a_window_opened_beside_another_says_so_once() {
+    let beside = OpenedBeside::default();
+    assert!(!beside.take());
+    beside.set();
+    assert!(beside.take());
+    assert!(!beside.take());
 }

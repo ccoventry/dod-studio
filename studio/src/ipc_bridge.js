@@ -74,6 +74,16 @@ export async function takeOpenFiles() {
     });
 }
 
+/** Whether this window opened beside another Studio window that did not take
+ *  its files (#2080, opened_beside.js); true at most once. */
+export async function takeOpenedBeside() {
+  return invoke("take_opened_beside")
+    .catch((err) => {
+      console.error("IPC Execution Error (take_opened_beside):", err);
+      return false;
+    });
+}
+
 /** Tells the backend Studio is closing, so a file opened from Explorer from
  *  now on opens in a new window rather than in this one, which is about to
  *  go (#2080). Best-effort: a failure only leaves that short gap, so it is

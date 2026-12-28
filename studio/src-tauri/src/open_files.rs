@@ -157,6 +157,30 @@ fn is_openable(path: &Path) -> bool {
     })
 }
 
+/// Set when this copy opened its files itself because another copy, still
+/// there, did not take them ([`Launch::Beside`]), until the page has said so.
+#[derive(Default)]
+pub struct OpenedBeside(AtomicBool);
+
+impl OpenedBeside {
+    #[cfg(windows)]
+    pub fn set(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether to say it, once: a page that reloads doesn't say it again.
+    pub fn take(&self) -> bool {
+        self.0.swap(false, Ordering::Relaxed)
+    }
+}
+
+/// Whether this window opened beside another one that did not take its files
+/// (#2080), for the page to tell the user; true at most once.
+#[tauri::command]
+pub fn take_opened_beside(beside: tauri::State<'_, OpenedBeside>) -> bool {
+    beside.take()
+}
+
 #[tauri::command]
 pub fn take_open_files(pending: tauri::State<'_, PendingOpenFiles>) -> Vec<String> {
     pending.take()
@@ -218,12 +242,15 @@ pub enum Launch {
     /// collects the files of every copy started after it.
     Serving(PipeServer),
     /// This copy opens a window of its own: another copy serves the pipe but
-    /// this one has no files for it (a bare launch), or could not reach it,
-    /// or the pipe could not be made. It serves the pipe once it can take it,
+    /// this one has no files for it (a bare launch), or the pipe could not be
+    /// made. It serves the pipe once it can take it,
     /// so a Studio closed and opened again while the old copy is still
     /// closing, or a second window opened beside it, gets files once the
     /// other copy has gone.
     Alone(PipeServer),
+    /// As [`Launch::Alone`], but this copy has files that another copy, still
+    /// there, did not take: its window says why there are now two (#2080).
+    Beside(PipeServer),
 }
 
 /// Why [`forward_to_running`] could not hand the files over.
@@ -286,7 +313,12 @@ pub fn claim_or_forward(pipe: &str, paths: &[PathBuf]) -> Launch {
         handover_reason(failed),
         refused,
     ));
-    Launch::Alone(PipeServer::not_taken(wide_name))
+    let server = PipeServer::not_taken(wide_name);
+    match failed {
+        // No copy serves the pipe: there is no other window to tell of.
+        HandoverFailed::Failed(ERROR_FILE_NOT_FOUND) => Launch::Alone(server),
+        _ => Launch::Beside(server),
+    }
 }
 
 /// The log's words for why a handover failed.
@@ -1002,6 +1034,8 @@ const ERROR_PIPE_CONNECTED: u32 = 535;
 const ERROR_NO_DATA: u32 = 232;
 #[cfg(windows)]
 const ERROR_PIPE_BUSY: i32 = 231;
+#[cfg(windows)]
+const ERROR_FILE_NOT_FOUND: u32 = 2;
 #[cfg(windows)]
 const ASFW_ANY: u32 = u32::MAX;
 #[cfg(windows)]

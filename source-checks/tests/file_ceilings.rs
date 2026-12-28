@@ -107,8 +107,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // flushed reply) took it over the prompt. Its descriptor is in
     // pipe_security.rs and its tests in open_files_tests.rs. Set to its size
     // (1042) plus 3% with the way back for a close that leaves Studio open
-    // (#2012), `take_open_files_again`, beside the flag it clears.
-    ("studio/src-tauri/src/open_files.rs", 1073),
+    // (#2012), `take_open_files_again`, beside the flag it clears; raised
+    // from 1073, its size (1079) plus 3%, with `Launch::Beside`, the copy
+    // whose window says why it opened beside another.
+    ("studio/src-tauri/src/open_files.rs", 1112),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
