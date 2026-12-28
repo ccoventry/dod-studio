@@ -341,7 +341,7 @@ describe('a script an update added is marked New (#2067)', () => {
       .toBe(`${STRINGS.VEGAS_SCRIPTS.buttonNewTitle(1)} ${STRINGS.VEGAS_SCRIPTS.buttonMarkTitle(1)}`);
     expect(page['vegas-script-install-mark'].textContent).toBe('⚠ 1');
     await ui.open();
-    expect(boxOf(rows().kill_markers).attributes['aria-label']).toBe('DoD Studio kill_markers.cs, new');
+    expect(boxOf(rows().kill_markers).attributes['aria-label']).toBe(`${STRINGS.VEGAS_SCRIPTS.SCRIPTS.kill_markers.title}, new`);
     expect(boxOf(rows().nameplates).attributes['aria-label']).toBeUndefined();
   });
 
