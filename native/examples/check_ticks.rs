@@ -1,5 +1,5 @@
 // check_ticks.rs — Diagnostic binary for verifying injected command tick positions.
-#![allow(unused_variables)]
+#![expect(unused_variables, reason = "R&D probe, not shipped code")]
 //
 // Usage:
 //   cargo run -p native --example check_ticks -- <demo.dem>

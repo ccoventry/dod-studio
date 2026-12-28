@@ -1689,7 +1689,10 @@ pub const DECAL_FLUSH_EXPERIMENT_MAP_GEOMETRY_ONLY: &str = "🧪 **EXPERIMENT: `
      captured yet gets watched on a map somebody can watch. Unset the variable for a \
      normal capture.";
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one sentence whose every number is its own argument"
+)]
 pub fn decal_flush_summary(
     demo: impl Display,
     wall_stripped: impl Display,
