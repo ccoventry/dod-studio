@@ -10,6 +10,7 @@
 use serde::Serialize;
 
 use crate::game_config::cfg_scan::{self, CfgScan};
+use crate::game_config::init_commands::delivered_commands;
 
 const CVAR: &str = "gl_max_size";
 /// What the engine starts with when nothing sets it.
@@ -42,8 +43,11 @@ pub struct GlMaxSize {
 }
 
 /// What `scan`'s configs and then `init_commands` leave `gl_max_size` at.
-pub fn effective(scan: &CfgScan, init_commands: &[String]) -> GlMaxSize {
-    let (value, source) = if let Some(value) = cfg_scan::effective_in(init_commands, CVAR) {
+/// `hook_runs_batch` is Seek Between Clips: off, a line the game drops from a
+/// demo sets nothing ([`delivered_commands`]).
+pub fn effective(scan: &CfgScan, init_commands: &[String], hook_runs_batch: bool) -> GlMaxSize {
+    let init_commands = delivered_commands(init_commands, hook_runs_batch);
+    let (value, source) = if let Some(value) = cfg_scan::effective_in(&init_commands, CVAR) {
         (value, Source::InitialCommands)
     } else if let Some(setting) = scan.effective(CVAR) {
         (
@@ -100,7 +104,7 @@ mod tests {
 
     #[test]
     fn nothing_set_is_the_engine_default() {
-        let got = effective(&CfgScan::default(), &[]);
+        let got = effective(&CfgScan::default(), &[], true);
         assert_eq!(got.value, "256");
         assert_eq!(got.shows_at, 256);
         assert_eq!(got.source, Source::EngineDefault);
@@ -114,7 +118,7 @@ mod tests {
             // A config nothing execs sets nothing.
             config("128", "old.cfg", 1, false),
         ]);
-        let got = effective(&scan, &[]);
+        let got = effective(&scan, &[], true);
         assert_eq!(got.value, "2048");
         assert_eq!(got.shows_at, 2048);
         assert_eq!(
@@ -130,9 +134,20 @@ mod tests {
     fn initial_commands_win_over_every_config() {
         let scan = scan_of(vec![config("256", "config.cfg", 40, true)]);
         let init = ["mirv_fov 90".to_string(), "gl_max_size 1024".to_string()];
-        let got = effective(&scan, &init);
+        let got = effective(&scan, &init, true);
         assert_eq!(got.value, "1024");
         assert_eq!(got.source, Source::InitialCommands);
+    }
+
+    #[test]
+    fn a_line_the_game_drops_from_a_patched_demo_sets_nothing() {
+        // The filter drops the whole line for its `exec`.
+        let init = ["exec movie.cfg; gl_max_size 1024".to_string()];
+        let patched = effective(&CfgScan::default(), &init, false);
+        assert_eq!(patched.source, Source::EngineDefault);
+        let seeking = effective(&CfgScan::default(), &init, true);
+        assert_eq!(seeking.value, "1024");
+        assert_eq!(seeking.source, Source::InitialCommands);
     }
 
     #[test]

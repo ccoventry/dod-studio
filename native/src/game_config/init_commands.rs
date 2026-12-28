@@ -1,6 +1,7 @@
 //! The init commands a capture runs at demo load, and the check that each
 //! fits a demo's command frame.
 
+use super::cfg_scan::demo_filter_rule;
 use crate::decals::MAX_RENDER_DECALS;
 use crate::patch::MAX_CONSOLE_CMD_SAFE_LEN;
 use crate::patch::builder::{RUN_IN_BACKGROUND, STAY_BEHIND, obs_game_fps_max};
@@ -15,6 +16,18 @@ pub fn too_long_commands(commands: &[String]) -> Vec<String> {
     commands
         .iter()
         .filter(|c| c.len() > MAX_CONSOLE_CMD_SAFE_LEN)
+        .cloned()
+        .collect()
+}
+
+/// The lines of `commands` the game runs: every one in a Seek Between Clips
+/// batch (`hook_runs_batch`), and in a patched one those the game's demo
+/// filter lets through. It drops a line whole ([`demo_filter_rule`]), so a
+/// setting beside an `exec` never lands.
+pub fn delivered_commands(commands: &[String], hook_runs_batch: bool) -> Vec<String> {
+    commands
+        .iter()
+        .filter(|line| hook_runs_batch || demo_filter_rule(line).is_none())
         .cloned()
         .collect()
 }
