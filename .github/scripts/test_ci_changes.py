@@ -5,7 +5,6 @@
 
 import contextlib
 import io
-import re
 import sys
 import tempfile
 import unittest
@@ -110,25 +109,6 @@ class AreaTests(unittest.TestCase):
 
     def test_windows_separators_are_normalised(self):
         self.assertEqual(on(["studio\\src\\main.js"]), {"frontend", "web_python"})
-
-
-class RustReadsTests(unittest.TestCase):
-    """A Rust file that compiles in one of the hook's Python tools must have its
-    job run when that tool changes, so an exclusion can't outlive its reason (#1798)."""
-
-    INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+\.py)"')
-
-    def test_every_script_a_rust_file_includes_runs_its_job(self):
-        root = Path(__file__).resolve().parents[2]
-        seen = 0
-        for crate, area in (("native", "rust"), ("studio/src-tauri", "rust"), ("goldsrc-hooks", "hooks")):
-            for source in (root / crate).rglob("*.rs"):
-                for name in self.INCLUDE.findall(source.read_text(encoding="utf-8")):
-                    script = (source.parent / name).resolve().relative_to(root).as_posix()
-                    with self.subTest(source=source.name, script=script):
-                        self.assertIn(area, on([script]))
-                    seen += 1
-        self.assertGreater(seen, 0, "found no include of a script: has the pattern gone stale?")
 
 
 class LogLineTests(unittest.TestCase):

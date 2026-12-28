@@ -58,8 +58,8 @@ RUST = [
     "studio/src/render_clear_refusals.js",
     "studio/src/watch_in_game_logic.js",
 ]
-# The hook's own Python tools build into nothing, and the one Rust test that
-# reads any (source-checks' crash_sites.rs) runs on every PR (#1798). Not
+# The hook's own Python tools build into nothing, and only source-checks, which
+# runs on every PR, reads any (hook_tool_reads.rs there holds that, #1798). Not
 # tools/hd/: tests in native/src/hd/ read its scripts, and the app ships them.
 RUST_EXCLUDE = ["goldsrc-hooks/tools/*.py"]
 
