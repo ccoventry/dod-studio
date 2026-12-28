@@ -80,8 +80,8 @@ pub const HANDOVER_NOT_TAKEN: &str =
 pub const STOPPED_TAKING_FILES: &str =
     "Open from Explorer: Studio is closing; files opened from now on open in a new window";
 
-/// The close did not go through and Studio stays open: files opened from
-/// Explorer open in this window again (#2080, #2012).
+/// The close or the update's install did not go through and Studio stays open:
+/// files opened from Explorer open in this window again (#2080, #2012).
 pub const TAKING_FILES_AGAIN: &str =
     "Open from Explorer: Studio stayed open; files opened from now on open in this window again";
 

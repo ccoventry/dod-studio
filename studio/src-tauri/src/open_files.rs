@@ -541,8 +541,9 @@ static STOPPED_TAKING: AtomicBool = AtomicBool::new(false);
 /// between the decision and the window going: the close guard calls it once
 /// every close prompt has said close (it then saves the settings and destroys
 /// the window), the updater's restart before it restarts, and the updater's
-/// install once the update is unpacked, before it quits Studio. A close that
-/// leaves Studio open after all undoes it ([`take_open_files_again`]). Logs it.
+/// install once the update is unpacked, before it quits Studio. Whichever of
+/// them leaves Studio open after all undoes it ([`take_open_files_again`]).
+/// Logs it.
 #[tauri::command]
 pub fn stop_taking_open_files() {
     if !STOPPED_TAKING.swap(true, Ordering::SeqCst) {
@@ -550,9 +551,10 @@ pub fn stop_taking_open_files() {
     }
 }
 
-/// Undoes [`stop_taking_open_files`] for a close that left Studio open: its
-/// settings save failed, or the window did not go (#2012). Files opened from
-/// Explorer open in this window again. Logs it.
+/// Undoes [`stop_taking_open_files`] when Studio stays open: a close's
+/// settings save failed or its window did not go (#2012), or an update's
+/// installer could not be started. Files opened from Explorer open in this
+/// window again. Logs it.
 #[tauri::command]
 pub fn take_open_files_again() {
     if STOPPED_TAKING.swap(false, Ordering::SeqCst) {
