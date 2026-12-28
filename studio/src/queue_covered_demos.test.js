@@ -30,8 +30,12 @@ function setup(demos, { missing = [], changed = [], answer = true, checked = [],
   t.progress = { begin: vi.fn(() => 'job'), end: vi.fn() };
   t.copies = createQueueCoveredDemos({
     getDemos: () => t.demos,
-    // queue_state.js's replace clears the row ticks with the queue.
-    replaceDemos: (next) => { t.demos = next; t.checked = []; t.dirty += 1; },
+    // queue_state.js's replace keeps the ticks of the demos still queued.
+    replaceDemos: (next) => {
+      t.demos = next;
+      t.checked = t.checked.filter((path) => next.some((d) => d.path === path));
+      t.dirty += 1;
+    },
     getTakeIndex: () => t.takeIndex,
     isHeld: () => t.held,
     replaceInGroup: t.replaceInGroup,

@@ -7,7 +7,7 @@
 import { logFrontendEvent } from './ipc_bridge.js';
 import { isDemoTracked } from './take_index.js';
 import { refuseBusyDemos } from './queue_demo_jobs.js';
-import { getCheckedDemoPaths, setCheckedDemoPaths, getVisibleDemos } from './master_pane.js';
+import { getCheckedDemoPaths, getVisibleDemos } from './master_pane.js';
 import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { isDialogAbove, themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
@@ -155,9 +155,9 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
   // both modes (the user explicitly checked them). Whenever any checked
   // demo is tracked, escalate from a plain confirm() to the shared modal.
   // Scoped to visible rows too: a row checked, then hidden by a later
-  // search, is left in the queue AND stays checked — the action never saw
-  // it, so it shouldn't lose that selection just because clearCheckedPaths()
-  // (inside replaceScannedDemos) resets everything by default.
+  // search, is left in the queue AND stays checked (queue_state.js's
+  // replace keeps the ticks of every demo still in the queue): the action
+  // never saw it.
   const clearSelectedBtn = document.querySelector('#clear-selected-btn');
   if (clearSelectedBtn) {
     clearSelectedBtn.addEventListener('click', async () => {
@@ -194,13 +194,7 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
       if (targets.length === 0) return;
       const removePaths = new Set(targets.map((d) => d.path));
       const removedNames = targets.map((d) => d.name || d.path);
-      // Preserve checkboxes on rows the action never touched (checked, but
-      // hidden by the search filter, or kept while a Split or Repair of them
-      // runs) — captured before replaceScannedDemos
-      // wipes the whole checked set via clearCheckedPaths().
-      const survivingHiddenChecked = Array.from(checkedPaths).filter((p) => !removePaths.has(p));
       replaceDemos(getDemos().filter(d => !removePaths.has(d.path)));
-      if (survivingHiddenChecked.length > 0) setCheckedDemoPaths(survivingHiddenChecked);
       showToast(STRINGS.MAIN.removedSelectedToast(savedFirst, targets.length, hiddenNote), 'success');
       logFrontendEvent(STRINGS.MAIN.clearSelectedLog(targets.length, savedFirst ? STRINGS.MAIN.SAVED_SESSION_FIRST_NOTE : '', hiddenNote, removedNames.join(', ')));
     });
