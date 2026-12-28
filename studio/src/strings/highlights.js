@@ -197,6 +197,14 @@ export const HIGHLIGHTS_STRINGS = {
     // `names`: the demos they went to, a single one said by name.
     libraryBroughtInToast: (names, highlights) =>
       `Brought in your saved Review marks: ${highlights} highlight${highlights === 1 ? '' : 's'} in ${names.length === 1 ? names[0] : `${names.length} demos`}.`,
+    // The last save as Studio closes kept failing (#2439). The error is listed under the message.
+    LIBRARY_UNSAVED_TITLE: 'Review marks not saved',
+    libraryUnsavedMessage: (highlights) =>
+      `The latest changes to ${counted(highlights, 'highlight', 'highlights')} couldn't be added to your saved Review marks. If you go on, they are lost, unless they are in a project you saved.`,
+    LIBRARY_TRY_AGAIN: 'Try again',
+    LIBRARY_GO_ON_UNSAVED: 'Go on without saving',
+    libraryLeftUnsavedLog: (highlights, err) =>
+      `[review library] closed without saving the latest changes to ${counted(highlights, 'highlight', 'highlights')}: ${err?.message ?? err}`,
     TICK_YES_LABEL: 'Tick Yes for capture',
     TICK_YES_TITLE: 'Also tick each highlight you answer Yes, ready for a capture batch. Off: Yes only marks it Keep. Maybe never ticks a highlight.',
     FAST_FORWARD_LABEL: 'Fast-forward gaps over',

@@ -64,4 +64,44 @@ test.describe('review_library', () => {
     expect(await page.evaluate(() => window.__demos[0].streaks[0].curation)).toBeUndefined();
     expect(await page.evaluate(() => window.__brought.length)).toBe(0);
   });
+
+  test('a last save that keeps failing asks, and Esc or Try again saves the mark once it can (#2439)', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate((h) => window.__addDemo({ path: 'C:/demos/first.dem', streaks: [h] }), highlight());
+    await page.evaluate(() => {
+      window.__save = window.__mockInvokeHandlers.review_library_update;
+      window.__mockInvokeHandlers.review_library_update = () => { throw new Error('Could not save your Review marks: Access is denied.'); };
+      window.__demos[0].streaks[0].curation = 'Keep';
+      window.__sync();
+      window.__closed = false;
+      window.__flush().then(() => { window.__closed = true; });
+    });
+    const box = page.locator('#themed-confirm-modal');
+    await expect(page.locator('#themed-confirm-title')).toHaveText('Review marks not saved');
+    await expect(page.locator('#themed-confirm-message')).toContainText('1 highlight');
+    await expect(page.locator('#themed-confirm-details')).toContainText('Access is denied.');
+    await page.keyboard.press('Escape');
+    // Still failing: it asks again.
+    await expect(box).toBeVisible();
+    expect(await page.evaluate(() => window.__closed)).toBe(false);
+    await page.evaluate(() => { window.__mockInvokeHandlers.review_library_update = window.__save; });
+    await page.locator('#themed-confirm-cancel-btn').click();
+    await expect.poll(() => page.evaluate(() => window.__closed)).toBe(true);
+    await expect(box).toBeHidden();
+    expect(await page.evaluate((key) => window.__library[key].highlights['3#100#300'].curation, KEY)).toBe('Keep');
+  });
+
+  test('going on without saving ends the last save (#2439)', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate((h) => window.__addDemo({ path: 'C:/demos/first.dem', streaks: [h] }), highlight());
+    await page.evaluate(() => {
+      window.__mockInvokeHandlers.review_library_update = () => { throw new Error('Access is denied.'); };
+      window.__demos[0].streaks[0].curation = 'Keep';
+      window.__sync();
+      window.__flush().then(() => { window.__closed = true; });
+    });
+    await page.locator('#themed-confirm-ok-btn', { hasText: 'Go on without saving' }).click();
+    await expect.poll(() => page.evaluate(() => window.__closed)).toBe(true);
+    expect(await page.evaluate(() => window.__library)).toEqual({});
+  });
 });
