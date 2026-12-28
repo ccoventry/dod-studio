@@ -55,6 +55,7 @@ export const DEMOS_PAGE_STRINGS = {
     reviewPlays: (marks) => `Review plays: ${marks}`,
 
     // A demo's card
+    HLTV_DEMO: 'HLTV demo',
     highlights: (count) => counted(count, 'highlight', 'highlights'),
     toReview: (count) => `${count} to review`,
     REVIEWED: 'all reviewed',

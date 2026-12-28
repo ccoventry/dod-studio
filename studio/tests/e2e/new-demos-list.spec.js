@@ -29,8 +29,11 @@ for (const [width, height] of [[1440, 900], [1000, 700], [800, 600]]) {
     await bootList(page);
     await expect(cards(page).locator('.demo-card-file')).toHaveText(makeList().map((d) => d.name));
     const first = card(page, NAMES.AVALANCHE);
-    await expect(first.locator('.demo-card-map')).toHaveText('dod_avalanche');
-    await expect(first.locator('.demo-card-length')).toHaveText('24:30');
+    // The name and the length on top, then who recorded it and the map.
+    await expect(first.locator('.demo-card-top')).toHaveText(`${NAMES.AVALANCHE}24:30⋯`);
+    await expect(cards(page).locator('.demo-card-who')).toHaveText([
+      'm00cat · dod_avalanche', 'Brain · dod_donner', 'HLTV demo · dod_kalt', 'm00cat · dod_lennon2', 'm00cat · dod_anzio', 'm00cat · dod_flash',
+    ]);
     await expect(first.locator('.demo-card-word')).toHaveText(['5 highlights', '2 to review', '2 in project']);
     await expect(card(page, NAMES.HLTV).locator('.demo-card-length')).toHaveText('1:15:00');
     await expect(card(page, NAMES.LONG).locator('.demo-card-word').last()).toHaveText('Map crashed before');
@@ -197,6 +200,19 @@ test('the review\'s options sit beside it, HLTV\'s only with an HLTV demo in the
   await expect(cards(page)).toHaveCount(5);
   await expect(page.locator('#review-hltv-select')).toBeHidden();
   await expect(page.locator('#review-covers-select')).toBeVisible();
+});
+
+test('a card names its player once a late look-up finds them', async ({ page }) => {
+  const [demo] = makeList();
+  delete demo.recorder_id;
+  delete demo.recorder_name;
+  await bootList(page, { demos: [demo] });
+  const who = cards(page).locator('.demo-card-who');
+  await expect(who).toHaveText('No recording player found · dod_avalanche');
+  await page.evaluate((path) => window.__mockEmit('demo_players', {
+    lane: 'queue', path, players: [{ id: '7', name: 'stealth', recorder: true }],
+  }), demo.path);
+  await expect(who).toHaveText('stealth · dod_avalanche');
 });
 
 test('the list sorts by map and by player, and today\'s look goes back to Order added', async ({ page }) => {

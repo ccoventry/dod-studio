@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cardWords, footText, lengthSecs, tickText } from './demos_page_logic.js';
+import { cardWords, footText, lengthSecs, recorderText, tickText } from './demos_page_logic.js';
 import { queueTotals } from './queue_totals.js';
 import { CURATION } from './take_index.js';
 
@@ -21,6 +21,19 @@ describe('lengthSecs', () => {
     expect(lengthSecs([{ playback_frames: 60_000, tickrate: 100 }, lost])).toBe(null);
     expect(lengthSecs([{}])).toBe(null);
     expect(lengthSecs([])).toBe(null);
+  });
+});
+
+describe('recorderText', () => {
+  it('is the player\'s name, or their id where a scan found no name', () => {
+    expect(recorderText({ is_pov: true }, { id: '1', name: ' m00cat ' })).toBe('m00cat');
+    expect(recorderText({ is_pov: true }, { id: '1', name: '' })).toBe('1');
+  });
+
+  it('says an HLTV demo is one, and that nobody was found for another', () => {
+    expect(recorderText({ is_pov: false }, null)).toBe('HLTV demo');
+    expect(recorderText({ is_pov: true }, null)).toBe('No recording player found');
+    expect(recorderText({}, null)).toBe('No recording player found');
   });
 });
 

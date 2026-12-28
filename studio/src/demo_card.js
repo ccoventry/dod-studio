@@ -1,14 +1,14 @@
 // demo_card.js
-// A demo in the new look's list, as a card: its map and length, its whole file
-// name, then what it holds. The card is today's row (master_pane.js,
+// A demo in the new look's list, as a card: its whole file name and length, who
+// recorded it and its map, then what it holds. The card is today's row (master_pane.js,
 // queue_group_row.js) laid out again: its tick box, warnings and buttons are the
 // row's own, moved, so they work and update as they do there, and the count
 // cells, the bin and the group's own name stay in the row, hidden (demos_page.css);
 // the row's menu presses the bin.
 
 import { button, el } from './shell_nodes.js';
-import { cardWords, lengthSecs } from './demos_page_logic.js';
-import { describeTrackedReasons } from './master_pane.js';
+import { cardWords, lengthSecs, recorderText } from './demos_page_logic.js';
+import { describeTrackedReasons, queueRecorderOf } from './master_pane.js';
 import { queueTotals } from './queue_totals.js';
 import { clockLong } from './time_format.js';
 import { STRINGS } from './strings.js';
@@ -33,12 +33,10 @@ function menuButton(tr, name) {
   return more;
 }
 
-/** `secs`: how long it plays, or null for no length. */
-function topLine(tr, demos, { name, secs }) {
-  const [first] = demos;
-  const map = String(first.map_name || '').trim();
+/** `file` holds the file's name, `name` says it; `secs`: how long it plays, or null for no length. */
+function topLine(tr, file, { name, secs }) {
   const top = el('div', 'demo-card-top');
-  top.append(el('b', map ? 'demo-card-map' : 'demo-card-map demo-card-unknown', map || STRINGS.WORKSPACE.GROUP_NO_MAP));
+  top.append(file);
   if (secs !== null) {
     const length = el('span', 'demo-card-length', clockLong(secs));
     length.title = S.LENGTH_TITLE;
@@ -46,6 +44,16 @@ function topLine(tr, demos, { name, secs }) {
   }
   top.append(menuButton(tr, name));
   return top;
+}
+
+/** Who recorded `demo`, then its map. */
+function whoLine(demo) {
+  const recorder = queueRecorderOf(demo);
+  const who = el('span', recorder ? 'demo-card-recorder' : '', recorderText(demo, recorder));
+  if (recorder) who.title = S.recordedBy(who.textContent);
+  const line = el('div', 'demo-card-who');
+  line.append(who, ' · ', el('span', 'demo-card-map', String(demo.map_name || '').trim() || STRINGS.WORKSPACE.GROUP_NO_MAP));
+  return line;
 }
 
 /** `node`'s file name with a place to wrap after each `_`: a name is one word to
@@ -86,7 +94,7 @@ export function createDemoCards({ clipsOf, crashedMap }) {
     wrapAtUnderscores(name.at(-1));
     // Today's inline layout: the card has its own.
     cell.removeAttribute('style');
-    cell.prepend(topLine(tr, demos, { name: demos[0].name || demos[0].path, secs }), file, line);
+    cell.prepend(topLine(tr, file, { name: demos[0].name || demos[0].path, secs }), whoLine(demos[0]), line);
     tr.classList.add('demo-card');
   }
 

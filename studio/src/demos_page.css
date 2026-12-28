@@ -557,18 +557,19 @@ html.new-ui #master-demo-table .queue-match-header {
   gap: 8px;
 }
 
-.demo-card-map {
+/* The whole name, on as many lines as it takes. */
+.demo-card-file {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
   font-size: 14px;
   font-weight: 600;
+  line-height: 1.35;
   color: var(--text-strong);
 }
 
-.demo-card-unknown {
-  font-weight: 400;
-  color: var(--muted);
+.demo-card-gone .demo-card-file {
+  color: var(--danger-light);
 }
 
 .demo-card-length {
@@ -580,7 +581,7 @@ html.new-ui #master-demo-table .queue-match-header {
 
 .demo-card-menu {
   flex: none;
-  align-self: center;
+  align-self: flex-start;
   height: 20px;
   padding: 0 6px;
   border: 0;
@@ -596,17 +597,15 @@ html.new-ui #master-demo-table .queue-match-header {
   color: var(--text-strong);
 }
 
-/* The whole name, on as many lines as it takes. */
-.demo-card-file {
-  font-family: Consolas, monospace;
+.demo-card-who {
+  overflow-wrap: anywhere;
   font-size: 12px;
   line-height: 1.35;
-  overflow-wrap: anywhere;
   color: var(--muted);
 }
 
-.demo-card-gone .demo-card-file {
-  color: var(--danger-light);
+.demo-card-recorder {
+  color: var(--text);
 }
 
 .demo-card-line {

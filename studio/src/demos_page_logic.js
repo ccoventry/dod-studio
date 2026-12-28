@@ -14,6 +14,13 @@ export function lengthSecs(demos) {
   return each.length && !each.includes(null) ? each.reduce((sum, secs) => sum + secs, 0) : null;
 }
 
+/** What a card says of who recorded `demo`: `recorder` is master_pane.js's
+ *  `{ id, name }`, or null. Group by Player names the ones with none the same way. */
+export function recorderText(demo, recorder) {
+  if (recorder) return String(recorder.name || '').trim() || recorder.id;
+  return demo.is_pov === false ? S.HLTV_DEMO : STRINGS.WORKSPACE.GROUP_NO_RECORDER;
+}
+
 /**
  * The words on a card's bottom line, `[{ kind, text, title }]`, from its
  * highlights' `totals` (queue_totals.js), its `clips` in the project and the
