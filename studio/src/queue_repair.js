@@ -10,11 +10,15 @@
 
 import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
-import { repairProgressView, repairResultText } from './repair_view.js';
+import { repairFailedToast, repairProgressView, repairResultText } from './repair_view.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
-import { applyCarriedWork, carryReport, matchSplitHighlights } from './split_carry.js';
-import { repairThenSplit } from './repair_split.js';
+import { carryReport, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
+import { highlightsSetAside, keepSetAside } from './set_aside.js';
+import { applyMatchedWork } from './set_aside_work.js';
+import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
+import { splitDoneToastType } from './split_left_out.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
+import { ALREADY_REPAIRING, isAlreadyRepairing } from './repair_error.js';
 import { repairCarryReport } from './repair_carry.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
@@ -44,17 +48,22 @@ export function createQueueRepair({
   // The new demos are in the queue now: put the original's highlight work on
   // them, and say what didn't carry, in the activity log. `written` is
   // `[{ path, index }]` (a split's Written list; a repair alone is index 0),
-  // `describe(result)` the toast and log lines for what carried.
-  function carryWork(original, written, describe) {
+  // `describe(result)` the toast and log lines for what carried, `queued` the
+  // paths of pieces that were in the queue before the split, whose own work
+  // stays (#2368).
+  function carryWork(original, written, describe, queued = []) {
     const pieces = written
       .map((w) => {
         const demo = getDemos().find((d) => samePath(d.path, w.path));
         return demo && { path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index };
       })
       .filter(Boolean);
-    const result = matchSplitHighlights(original, pieces);
-    const renames = applyCarriedWork(original, result.carried);
-    result.carried.forEach((c) => updateStreakVisuals(c.to));
+    const result = keepQueuedPieceWork(matchSplitHighlights(original, pieces), queued);
+    const renames = applyMatchedWork(original, result);
+    [...result.carried, ...result.joined].forEach((c) => updateStreakVisuals(c.to));
+    const holder = getDemos().find((d) => d.path === result.holder?.path);
+    // Beside what a rescan set aside with a piece that was queued (#2368).
+    if (holder) keepSetAside(holder, [...highlightsSetAside(holder), ...result.setAside]);
     renameUidsInTakeIndex(getTakeIndex(), renames);
     const report = describe(result);
     report.log.forEach((line) => logFrontendEvent(line));
@@ -69,6 +78,15 @@ export function createQueueRepair({
     showToast(R.queueNotSaved(name, why), 'warning', 8000);
     progress.end(job, R.queueNotSaved(name, why));
     if (result?.verdict === 'not_damaged') renderQueue();
+  }
+
+  // A repair that threw says why: it failed, or one of the same demo was
+  // already running and this one never started. Returns the repair's answer.
+  function notRepaired(name, job, err) {
+    const { text, type } = repairFailedToast(name, err);
+    showToast(text, type, 8000);
+    progress.end(job, text);
+    return isAlreadyRepairing(err) ? ALREADY_REPAIRING : false;
   }
 
   // Runs `job(startedOn)`, the file it starts on, as a `kind` job (a Repair
@@ -89,7 +107,8 @@ export function createQueueRepair({
 
   // The original file is kept; its row goes, and its highlights' work moves
   // to the repaired demo. Resolves to the repaired demo's queue entry (true
-  // when its scan did not add it), or false when it was not repaired.
+  // when its scan did not add it), false when it was not repaired, or
+  // ALREADY_REPAIRING when another repair of it was running.
   function repairQueuedDemo(demo, { update } = {}) {
     return asRepairJob(demo, DEMO_JOB.REPAIR, (startedOn) => repairOne(demo, update, startedOn));
   }
@@ -115,9 +134,7 @@ export function createQueueRepair({
       result = await repairDemo(startedOn);
     } catch (err) {
       noteRepairFailed(startedOn, err);
-      showToast(R.queueFailed(name, err), 'error', 8000);
-      progress.end(job, R.queueFailed(name, err));
-      return false;
+      return notRepaired(name, job, err);
     } finally {
       unlisten();
     }
@@ -171,17 +188,18 @@ export function createQueueRepair({
     try {
       outcome = await repairThenSplit(demo.path, report);
     } catch (err) {
-      showToast(R.queueFailed(name, err), 'error', 8000);
-      progress.end(job, R.queueFailed(name, err));
-      return false;
+      return notRepaired(name, job, err);
     }
-    const { result, written } = outcome;
+    const { result, written, already = [], cutShort = [], leftOut = [] } = outcome;
     if (!written) {
       notSaved(name, job, result);
       return false;
     }
     removeDemo(demo);
-    showToast(R.repairSplitDone(result.holes.length, written.map((w) => fileNameOf(w.path))), 'success', 6000);
+    // A piece may be in the queue already, with work of its own
+    // (queue_split.js).
+    const queued = written.filter((w) => getDemos().some((d) => samePath(d.path, w.path))).map((w) => w.path);
+    showToast(repairSplitDoneText(result, written, leftOut, already, cutShort), splitDoneToastType(leftOut), 6000);
     try {
       await scan(written.map((w) => w.path), {
         pickedFiles: true,
@@ -196,10 +214,10 @@ export function createQueueRepair({
           if (piece) replaceInGroup(demo, piece);
         },
       });
-      carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)));
+      carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)), queued);
     } finally {
       const elapsed = durationTextMs(progress.ms(job));
-      progress.end(job, R.queueRepairSplitDoneLine(elapsed, written.length));
+      progress.end(job, R.queueRepairSplitDoneLine(elapsed, written.length, leftOut.length, already.length));
       logFrontendEvent(R.queueEndLog(name, elapsed));
     }
     return true;

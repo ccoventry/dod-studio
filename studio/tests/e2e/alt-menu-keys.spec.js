@@ -71,6 +71,66 @@ test('Esc after the arrows in a menu the mouse opened leaves no focus on its hid
   await expect(page.locator('#new-session-btn')).not.toBeFocused();
 });
 
+test('Esc on a menu the mouse opened takes the focus off File, so no focus ring is left on it (#2301)', async ({ page }) => {
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  await file.locator('.menu-dropdown-btn').click();
+  await expect(file).toHaveClass(/open/);
+  await page.keyboard.press('Escape');
+  await expect(file).not.toHaveClass(/open/);
+  await expect(file.locator('.menu-dropdown-btn')).not.toBeFocused();
+});
+
+test('Esc on a menu the mouse moved to takes the focus off the button the click left it on (#2301)', async ({ page }) => {
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  const help = page.locator('.menu-dropdown[data-menu="help"]');
+  await file.locator('.menu-dropdown-btn').click();
+  await help.locator('.menu-dropdown-btn').hover();
+  await expect(help).toHaveClass(/open/);
+  await page.keyboard.press('Escape');
+  await expect(help).not.toHaveClass(/open/);
+  const inMenu = await page.evaluate(() => !!document.activeElement?.closest('.menu-dropdown'));
+  expect(inMenu).toBe(false);
+});
+
+test('Alt + H with File open from the mouse, then Esc, puts the focus nowhere, not back on File (#2301)', async ({ page }) => {
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  const help = page.locator('.menu-dropdown[data-menu="help"]');
+  await file.locator('.menu-dropdown-btn').click();
+  await page.keyboard.press('Alt+h');
+  await expect(help).toHaveClass(/open/);
+  await page.keyboard.press('Escape');
+  await expect(help).not.toHaveClass(/open/);
+  const inMenu = await page.evaluate(() => !!document.activeElement?.closest('.menu-dropdown'));
+  expect(inMenu).toBe(false);
+});
+
+test('File reached with the keyboard, opened with Enter, keeps its focus ring after Esc (#2301)', async ({ page }) => {
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  const button = file.locator('.menu-dropdown-btn');
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(file).toHaveClass(/open/);
+  await page.keyboard.press('Escape');
+  await expect(file).not.toHaveClass(/open/);
+  await expect(button).toBeFocused();
+  expect(await button.evaluate((el) => el.matches(':focus-visible'))).toBe(true);
+});
+
+test('File opened from the keyboard, then the mouse moving to Help, keeps File\'s focus ring after Esc (#2301)', async ({ page }) => {
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  const help = page.locator('.menu-dropdown[data-menu="help"]');
+  const button = file.locator('.menu-dropdown-btn');
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(file).toHaveClass(/open/);
+  await help.locator('.menu-dropdown-btn').hover();
+  await expect(help).toHaveClass(/open/);
+  await page.keyboard.press('Escape');
+  await expect(help).not.toHaveClass(/open/);
+  await expect(button).toBeFocused();
+  expect(await button.evaluate((el) => el.matches(':focus-visible'))).toBe(true);
+});
+
 test('the mouse moving to the other menu puts the focus back where it was before the keys', async ({ page }) => {
   await page.locator('#add-folder-btn').focus();
   await page.keyboard.press('Alt+f');

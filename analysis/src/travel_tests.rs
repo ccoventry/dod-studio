@@ -46,7 +46,7 @@ fn p_status(state: &mut AnalyzerState, entity: u8, status: u8) {
     use_position_updates(state, &AnalyzerEvent::UserMessage(msg));
 }
 
-fn server_info(max_players: u8) -> EngineMessage {
+pub(crate) fn server_info(max_players: u8) -> EngineMessage {
     EngineMessage::SvcServerInfo(dem::types::SvcServerInfo {
         protocol: 48,
         spawn_count: 1,

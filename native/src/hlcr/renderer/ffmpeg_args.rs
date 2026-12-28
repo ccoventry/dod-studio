@@ -392,8 +392,7 @@ pub(super) struct FfmpegArgs<'a> {
     pub(super) encode: &'a Encode<'a>,
     pub(super) threads: usize,
     pub(super) out_file: &'a Path,
-    /// The render's DoD Studio tag, when the job has one (#1442).
-    pub(super) clip_tag: Option<&'a str>,
+    pub(super) tags: FileTags<'a>,
 }
 
 impl FfmpegArgs<'_> {
@@ -419,26 +418,47 @@ impl FfmpegArgs<'_> {
             ]
             .map(str::to_string),
         );
-        if let Some(tag) = self.clip_tag {
-            args.extend(tag_args(tag, self.encode.file_ext));
-        }
+        args.extend(tag_args(self.tags, self.encode.file_ext));
         args.push(self.out_file.to_string_lossy().into_owned());
         args
     }
 }
 
-/// The output options that write `tag` into the video (#1442). MOV and MP4
-/// keep a custom key only with `use_metadata_tags` (without it FFmpeg drops
-/// the key); MKV keeps any key as it is. AVI keeps no custom key at all, so an
-/// AVI render is found by its stream tag or fingerprint instead. `-movflags`
-/// is left off every other container so a Custom render's own `-movflags`
-/// stays the only one.
-pub(super) fn tag_args(tag: &str, file_ext: &str) -> Vec<String> {
-    let mut args = vec![
-        "-metadata".to_string(),
-        format!("{}={tag}", crate::hlcr::clip_id::METADATA_KEY),
-    ];
-    if file_ext == ".mov" || file_ext == ".mp4" {
+/// What Studio writes about a render inside its video.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct FileTags<'a> {
+    /// The render's DoD Studio tag, when the job has one (#1442).
+    pub(super) clip: Option<&'a str>,
+    /// Where the kills are in the video (`kill_times`), when the take says.
+    pub(super) kills: Option<&'a str>,
+}
+
+impl<'a> FileTags<'a> {
+    pub(super) fn of(job: &'a super::RenderJob) -> Self {
+        Self {
+            clip: job.config.clip_tag.as_deref(),
+            kills: job.kill_times.as_deref().ok(),
+        }
+    }
+}
+
+/// The output options that write `tags` into the video; none for no tags.
+/// MOV and MP4 keep a custom key only with `use_metadata_tags` (without it
+/// FFmpeg drops the key); MKV keeps any key as it is. AVI keeps no custom key
+/// at all, so an AVI render is found by its stream tag or fingerprint
+/// instead, and its kill times are in `kill_list`. `-movflags` is left off
+/// every other container so a Custom render's own `-movflags` stays the only
+/// one.
+pub(super) fn tag_args(tags: FileTags, file_ext: &str) -> Vec<String> {
+    let mut args: Vec<String> = [
+        (crate::hlcr::clip_id::METADATA_KEY, tags.clip),
+        (crate::hlcr::kill_times::METADATA_KEY, tags.kills),
+    ]
+    .iter()
+    .filter_map(|(key, value)| Some(format!("{key}={}", (*value)?)))
+    .flat_map(|tag| ["-metadata".to_string(), tag])
+    .collect();
+    if !args.is_empty() && (file_ext == ".mov" || file_ext == ".mp4") {
         args.extend(["-movflags".to_string(), "use_metadata_tags".to_string()]);
     }
     args

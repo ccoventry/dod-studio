@@ -68,11 +68,12 @@ export function createDetailDamageWarning({ getHandlers, getTail = configuredTai
       note.className = 'detail-damage-afterroll';
       const near = afterRollsHittingDamage(demo, tail, (streak) => isVisible(demo, streak));
       // Both texts follow the hint's answer (its check runs when it is built).
-      const say = (offer, tried = null) => {
+      const say = (offer, tried = null, missingEnd = false) => {
         const name = demo.name || fileNameOf(demo.path || '');
-        text.textContent = numbers
+        const damaged = numbers
           ? R.detailPartDamaged({ number: numbers[index], count, name }, clock, offer, tried)
           : R.detailDamaged(clock, offer, tried);
+        text.textContent = damaged + (missingEnd ? R.MISSING_END : '');
         note.textContent = near > 0 ? R.detailAfterRoll(near, secondsText(tail), tellsToRepairFirst(offer, tried)) : '';
       };
       say('checking');
