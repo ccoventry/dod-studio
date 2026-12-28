@@ -173,7 +173,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     // deliberately described as such — how each one behaves while competing
     // with the game for cores during a live capture is not measured.
     CAPTURE_CODEC_TITLE:
-        'Ut Video is lossless and built for real time, and is the safe default. HEVC (NVENC) records the finished clip on an NVIDIA card, so nothing is rendered afterwards, but there is no lossless original to render again. The others are lossless like Ut Video: FFV1 is smaller per frame and x264 lossless is about the size of FFV1, but both are heavier to encode, and the capture slows down if the encoder cannot keep up.',
+        'Ut Video is lossless and built for real time, and is the safe default. HEVC (NVENC) records the finished clip on an NVIDIA card, so nothing is rendered afterwards. There is no lossless original to render again, and its colours are fixed, the same as in a render. Its clips are finished even with “When a batch finishes” set to leave the takes. The others are lossless like Ut Video: FFV1 is smaller per frame and x264 lossless is about the size of FFV1, but both are heavier to encode, and the capture slows down if the encoder cannot keep up.',
     CODEC_UTVIDEO: 'Ut Video (fastest, recommended)',
     CODEC_HEVC_NVENC: 'HEVC (NVENC): finished clips, no render',
     CODEC_FFV1: 'FFV1 (smaller, slower)',
@@ -181,7 +181,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     CODEC_RAWVIDEO: 'Uncompressed (no CPU cost, huge)',
     // Shown in place of the hint below while HEVC (NVENC) is picked.
     CAPTURE_CODEC_NVENC_HINT:
-        'Clips come out finished: Studio only adds their sound, in seconds, even with “When a batch finishes” set to leave the takes. Needs an NVIDIA card. There is no lossless original and the colours are fixed, the same as in a render, so pick Ut Video for clips you may render again. A batch with separate HUD, splitstream, another HLAE layer or no sound still records in Ut Video.',
+        'Clips come out finished: Studio only adds their sound. Needs an NVIDIA card. There is no lossless original to render again. A batch with separate HUD, splitstream or no sound still records in Ut Video.',
     // The tooltip above already hedges this, but a hover-only warning is easy
     // to miss, so it stays visible for every lossless codec.
     CAPTURE_CODEC_UNVERIFIED_HINT:
