@@ -26,7 +26,7 @@
 //!   that of the round that killed.
 
 use crate::entity_replay::{ClientDataReplay, EntityFields, field_f32};
-use crate::view_turn::{LONGER_WINDOW, ViewTrack, ViewTurn};
+use crate::view_turn::{LONGER_WINDOW, MOST_VIEWS, ViewTrack, ViewTurn};
 use crate::wire_index::wire_slot;
 use crate::{AnalyzerEvent, AnalyzerState};
 use dem::types::{Delta, EngineMessage, FrameData};
@@ -151,10 +151,11 @@ impl ShotTracker {
         }
         self.zoom.push_back((at, zoomed));
         self.settle();
-        while self
-            .zoom
-            .front()
-            .is_some_and(|(t, _)| at - t > PRESS_WINDOW)
+        while self.zoom.len() > MOST_VIEWS
+            || self
+                .zoom
+                .front()
+                .is_some_and(|(t, _)| at - t > PRESS_WINDOW)
         {
             self.zoom.pop_front();
         }
@@ -547,6 +548,15 @@ mod tests {
         };
         assert!(kill(false).is_some());
         assert!(kill(true).is_none());
+    }
+
+    #[test]
+    fn a_clock_that_stands_still_keeps_no_endless_zoom() {
+        let mut shots = ShotTracker::default();
+        for _ in 0..MOST_VIEWS + 10 {
+            shots.frame(1.0, 0);
+        }
+        assert_eq!(shots.zoom.len(), MOST_VIEWS);
     }
 
     #[test]

@@ -24,7 +24,7 @@ const FULL_FOV: f32 = 90.0;
 const SAME_MOMENT: f32 = 0.0005;
 /// The most frames kept, over twice what a second at the highest frame rates
 /// holds: in a copy whose clock stands still (#920) none is ever too old.
-const MOST_VIEWS: usize = 4096;
+pub(crate) const MOST_VIEWS: usize = 4096;
 
 /// How the view turned into a shot, in degrees as seen on the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]

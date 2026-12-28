@@ -159,7 +159,7 @@ least 70% of the 0.6 s turn in the last 0.25 s.
 
 **What a flick is** is a matter of taste, so the cutoffs come from one player's: the mouse moves really fast, in
 one motion, to hit the target. Measured 2026-12-25 with the probe on branch `rnd/flick-automatics-621` (counted
-by `tag_survey.mjs` on `rnd/highlight-tag-tuning-621`) over 155 POV demo files from six recorders at one event,
+by `tag_survey.mjs` at `4b26ddd51`) over 155 POV demo files from six recorders at one event,
 a kill that is also in a piece cut from its demo counted once:
 
 | Checked against | Tagged |
