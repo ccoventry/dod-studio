@@ -64,6 +64,7 @@ mod packet_limit_manager;
 mod panic_log;
 mod patched_route;
 mod pick_paths;
+mod play_video;
 mod player_index_cmd;
 mod player_search_cmd;
 mod players_tab;
@@ -96,6 +97,7 @@ mod settings_keep;
 mod settings_load;
 mod settings_manager;
 mod settings_migrations;
+mod stop_after_clip;
 mod take_checks_manager;
 mod take_cleanup_manager;
 mod take_delete_manager;
@@ -359,6 +361,7 @@ pub fn run() {
             review_library::review_library_all,
             review_library::review_library_update,
             capture_batch_cmd::cancel_capture_batch,
+            stop_after_clip::stop_batch_after_clip,
             scan_cmd::scan_directory,
             scan_cmd::estimate_rescan,
             scan_cmd::cancel_scan,
@@ -378,6 +381,7 @@ pub fn run() {
             clear_render_queue,
             capture_history_manager::take_capture_states,
             capture_history_manager::locate_rendered_videos,
+            play_video::play_video,
             clip_relink_manager::relink_rendered_clips,
             clip_relink_manager::cancel_relink_rendered_clips,
             take_delete_manager::measure_take_folders,

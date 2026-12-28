@@ -29,7 +29,6 @@ export const NEW_UI_STRINGS = {
       SETTINGS: 'Settings',
     },
     // Beside a page's title while it opens a page of today's under another name.
-    CLIPS_NOTE: "Today's Render tab, until the Clips page is built",
     SETTINGS_NOTE: "Today's Configuration, until the Settings page is built",
     MAP_LIGHTING_NOT_BUILT: 'This page isn\'t built yet. Map light files already work: turn on "Apply map light files" in the game\'s Settings tab.',
     OPEN_GAME: 'Open the game',
