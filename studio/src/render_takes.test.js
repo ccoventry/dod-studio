@@ -84,6 +84,19 @@ describe('rendering the takes of a few clips', () => {
     expect(batch.add).toHaveBeenCalledWith([100, 101]);
   });
 
+  it('Skip stays on for a take whose video is there already, and one that lost it is rendered with the rest', async () => {
+    const jobs = [row(1, 'a', 'Queued', { codec_id: 'source_copy' })];
+    const again = setUp({ jobs, rendered: ['a'] });
+    expect(await again.render([TAKES[0]])).toBe(true);
+    expect(again.list).toEqual([expect.objectContaining({ take_key: 'a', status: 'Queued', codec: 'source_copy' })]);
+
+    const lost = setUp({ jobs });
+    lost.ipc.setRenderJobCodec.mockImplementationOnce(async () => { throw new Error('no sound'); });
+    expect(await lost.render(TAKES)).toBe(true);
+    expect(lost.ipc.startQueuedRender).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenLastCalledWith(S.SKIP_LOST, 'warning', 8000);
+  });
+
   it('a row a running batch has in hand is left to it', async () => {
     const { ipc, render } = setUp({ jobs: [row(1, 'a', 'Queued')] }, { running: true });
     expect(await render([TAKES[0]])).toBe(true);

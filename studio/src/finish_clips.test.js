@@ -468,6 +468,14 @@ describe('createFinishController', () => {
     expect(deps.onRenderedElsewhere).toHaveBeenCalledWith(expect.objectContaining({ finished: 1, total: 1 }));
     expect(deps.onDone).not.toHaveBeenCalled();
     expect(controller.ownsJobs(last)).toBe(false);
+
+    // One that only waited in it, and was cancelled, is counted in its end too.
+    controller.request(request(['D:\\b']));
+    await flush();
+    controller.onJobsSnapshot([job('2', 'D:\\b', 'Rendering'), job('3', 'D:\\other', 'Queued')]);
+    controller.onJobsSnapshot([job('2', 'D:\\b', 'Finished'), job('3', 'D:\\other', 'Cancelled')]);
+    expect(deps.onRenderedElsewhere).toHaveBeenCalledTimes(2);
+    expect(deps.onDone).not.toHaveBeenCalled();
   });
 
   it('runs a second batch only after the first has finished', async () => {

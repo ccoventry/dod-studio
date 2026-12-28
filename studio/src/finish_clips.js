@@ -189,7 +189,7 @@ export function finishSkipReason({ enabled, outcome, folders, renderedWhileCaptu
  */
 export function createFinishController(deps) {
   const pending = [];
-  let active = null; // { folders, seen, shared }: seen once a snapshot has shown its rows, shared once one showed another take rendering
+  let active = null; // { folders, seen, shared }: seen once a snapshot has shown its rows, shared once one showed another take in its batch
   let completed = null; // folders of the last finish that ended
   let launching = null; // the request being queued and started
   let settling = 0;
@@ -312,7 +312,9 @@ export function createFinishController(deps) {
   function observe(jobs) {
     if (!active) return;
     const counts = finishProgress(jobs, active.folders);
-    active.shared ||= jobs.some((job) => job.status === JOB_STATUS.RENDERING && !jobInFolders(job, active.folders));
+    // As the Render tab counts its batch: what renders, and what waits meanwhile.
+    active.shared ||= jobs.some((job) => job.status === JOB_STATUS.RENDERING)
+      && jobs.some((job) => [JOB_STATUS.RENDERING, JOB_STATUS.QUEUED].includes(job.status) && !jobInFolders(job, active.folders));
     if (launching) {
       active.seen ||= counts.total > 0;
       return;
