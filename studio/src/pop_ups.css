@@ -39,7 +39,7 @@ html.new-ui .modal > .find-by-player[style] {
   scroll-padding-block: 24px 76px;
 }
 
-@media (max-height: 700px) {
+@media (max-height: 760px) {
   html.new-ui .modal > .find-by-player > :is(.find-by-player-grid, .find-by-player-kinds, .find-by-player-actions) {
     margin-block: 4px;
   }
@@ -189,7 +189,7 @@ html.new-ui .modal .modal-content .find-by-player-folders {
   max-height: 92px;
 }
 
-@media (max-height: 700px) {
+@media (max-height: 760px) {
   html.new-ui .modal .modal-content .find-by-player-folders {
     max-height: 64px;
   }
@@ -364,7 +364,7 @@ html.new-ui #find-by-player-table th:nth-child(4) {
   }
 
   html.new-ui #find-by-player-table th:nth-child(4) {
-    width: 64px;
+    width: 66px;
   }
 
   html.new-ui #find-by-player-table th:nth-child(5) {

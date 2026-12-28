@@ -198,8 +198,19 @@ test('after a search in the smallest window the first two finds show above the b
   await bootFor(page, 'foundByPlayer');
   const popUp = await openPopUp(page, 'foundByPlayer');
   const footer = await popUp.locator('.find-by-player-footer').boundingBox();
+  const table = await popUp.locator('.find-by-player-table-wrap').boundingBox();
   const second = await popUp.locator('#find-by-player-body tr').nth(1).boundingBox();
-  expect(second.y + second.height).toBeLessThanOrEqual(footer.y);
+  expect(second.y + second.height).toBeLessThanOrEqual(Math.min(footer.y, table.y + table.height));
+});
+
+test('a window a little higher still shows a find above the buttons, its folder list full', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 710 });
+  await bootFor(page, 'foundByPlayer');
+  const popUp = await openPopUp(page, 'foundByPlayer');
+  await fillLists(popUp);
+  const footer = await popUp.locator('.find-by-player-footer').boundingBox();
+  const first = await popUp.locator('#find-by-player-body tr').first().boundingBox();
+  expect(first.y + first.height).toBeLessThanOrEqual(footer.y);
 });
 
 test('a window’s scroll bar stands out from what it is on, 3 to 1', async ({ page }) => {
@@ -221,6 +232,7 @@ test('Find by Player cuts no tick, kind or length', async ({ page }) => {
   await bootFor(page, 'foundByPlayer');
   const popUp = await openPopUp(page, 'foundByPlayer');
   await expect(popUp.locator('#find-by-player-body')).toContainText('2:00:08');
+  await expect(popUp.locator('#find-by-player-body')).toContainText('2:00:00');
   // A long player's name may end in "…".
   const cut = await popUp.locator('#find-by-player-body td:not(:nth-child(5))').evaluateAll((cells) => cells
     .filter((td) => td.scrollWidth > td.clientWidth).map((td) => `${td.cellIndex}: ${td.textContent}`));

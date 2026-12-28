@@ -29,6 +29,7 @@ const FOUND = {
   matches: [
     { path: 'E:\\new\\final_hltv.dem', copies: [], key: '400-bbb', kind: 'inHltv', demoType: 'HLTV', map: 'dod_avalanche', lengthSecs: 7208, recorderName: null, hltvName: 'Philly HLTV', playerName: 'dicE m00cat', sameMatch: 1 },
     { path: 'E:\\new\\their_pov.dem', copies: [], key: '300-aaa', kind: 'inPov', demoType: 'POV', map: 'dod_anzio', lengthSecs: 3640, recorderName: 'jover', hltvName: null, playerName: 'm00cat', sameMatch: 1 },
+    { path: 'E:\\new\\whole_hours.dem', copies: [], key: '200-ccc', kind: 'recorded', demoType: 'POV', map: 'dod_flash', lengthSecs: 7200, recorderName: 'm00cat', hltvName: null, playerName: 'm00cat' },
   ],
   demosFound: 1240, copiesSkipped: 31, fromCache: 1100, readNow: 109, inCloud: 14, unreadable: 3, unreadableExamples: [], cancelled: false, elapsedMs: 900,
 };
