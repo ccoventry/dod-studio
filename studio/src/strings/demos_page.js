@@ -57,12 +57,8 @@ export const DEMOS_PAGE_STRINGS = {
     // A demo's card
     HLTV_DEMO: 'HLTV demo',
     highlights: (count) => counted(count, 'highlight', 'highlights'),
-    toReview: (count) => `${count} to review`,
-    REVIEWED: 'all reviewed',
-    inProject: (count) => `${count} in project`,
-    HAS_WORK: 'Has your work',
-    forCapture: (count) => `${count} for capture`,
-    FOR_CAPTURE_TITLE: 'Highlights ticked for the next capture batch',
+    selected: (count) => `${count} selected`,
+    SELECTED_TITLE: 'Highlights ticked for the next capture batch',
     workTitle: (reasons) => `This demo has ${reasons.join(', ')}. "Clear demos with no work" keeps it.`,
     PARTS_TICK_TITLE: 'Tick every part of this half',
     LENGTH_TITLE: 'How long the demo is',
@@ -72,7 +68,7 @@ export const DEMOS_PAGE_STRINGS = {
 
     // Under the list
     shownDemos: (shown, total) => (shown === total ? counted(total, 'demo', 'demos') : `${shown} of ${counted(total, 'demo', 'demos')}`),
-    totals: (demos, highlights, clips) => `${demos} · ${counted(highlights, 'highlight', 'highlights')} · ${clips} in project`,
+    totals: (demos, highlights, selected) => `${demos} · ${counted(highlights, 'highlight', 'highlights')} · ${selected} selected`,
     totalsTitle: (status, review, selected) => `The demos shown, added up\nStatus: ${status}\nReview: ${review}\nTicked for capture: ${selected}`,
     DROP_HERE: 'Drop demos or folders to add them',
     READING: 'Reading demos…',

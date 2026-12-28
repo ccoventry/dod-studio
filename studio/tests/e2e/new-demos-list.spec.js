@@ -34,11 +34,13 @@ for (const [width, height] of [[1440, 900], [1000, 700], [800, 600]]) {
     await expect(cards(page).locator('.demo-card-who')).toHaveText([
       'm00cat · dod_avalanche', 'Brain · dod_donner', 'HLTV demo · dod_kalt', 'm00cat · dod_lennon2', 'm00cat · dod_anzio', 'm00cat · dod_flash',
     ]);
-    await expect(first.locator('.demo-card-word')).toHaveText(['5 highlights', '2 to review', '2 in project']);
+    await expect(first.locator('.demo-card-word')).toHaveText(['5 highlights', '2 / 2 / 0 / 1', 'C 1 / R 1']);
+    await expect(first.locator('.queue-tracked-badge')).toHaveAttribute('title', /^This demo has a Pending\/Captured\/Rendered status/);
     await expect(card(page, NAMES.HLTV).locator('.demo-card-length')).toHaveText('1:15:00');
     await expect(card(page, NAMES.LONG).locator('.demo-card-word').last()).toHaveText('Map crashed before');
-    await expect(card(page, NAMES.LONG).locator('.demo-card-capture')).toHaveText('1 for capture');
-    await expect(card(page, NAMES.TWO_MAPS).locator('.demo-card-word')).toHaveText(['1 highlight', 'all reviewed', 'Has your work']);
+    await expect(card(page, NAMES.LONG).locator('.demo-card-selected')).toHaveText('1 selected');
+    await expect(card(page, NAMES.LONG).locator('.queue-tracked-badge')).toHaveCount(0);
+    await expect(card(page, NAMES.TWO_MAPS).locator('.demo-card-word')).toHaveText(['1 highlight', '0 / 0 / 0 / 1']);
     // Both panels open and a filter on: the most the side holds.
     await filtersButton(page).click();
     await filterChip(page, 'With kills').click();
@@ -69,6 +71,23 @@ test('a card keeps its row\'s warnings and buttons, and opens its demo', async (
   await expect(page.locator('#detail-pane')).toContainText(NAMES.LONG);
 });
 
+test('the key over the cards says what each number is, with the totals of the demos shown', async ({ page }) => {
+  await bootList(page);
+  const key = pane(page).locator('.demos-key');
+  await expect(key).toHaveText('Review– 9 / K 3 / M 0 / S 2C 1 / R 1');
+  // In words for a screen reader, and for a pointer.
+  await expect(key.getByRole('img', { name: 'Review: 9 not reviewed, 3 Keep, 0 Maybe, 2 Skip', exact: true })).toBeVisible();
+  await expect(card(page, NAMES.HLTV).getByRole('img', { name: 'Review: 1 not reviewed, 1 Keep, 0 Maybe, 0 Skip', exact: true }))
+    .toHaveAttribute('title', 'Review: 1 not reviewed, 1 Keep, 0 Maybe, 0 Skip');
+  // The marks line up under the key's.
+  const left = (node) => node.locator('[role="img"][aria-label^="Review"]').evaluate((n) => n.getBoundingClientRect().left);
+  expect(Math.abs(await left(key) - await left(card(page, NAMES.AVALANCHE)))).toBeLessThan(1);
+  await page.locator('#demo-search-input').fill('kalt');
+  await expect(key).toHaveText('Review– 1 / K 1 / M 0 / S 0');
+  await page.locator('#demo-search-input').fill('nothing by this name');
+  await expect(key).toBeHidden();
+});
+
 test('the filters go on together, each comes off by its own chip, and Done closes the panel', async ({ page }) => {
   await bootList(page);
   await filtersButton(page).click();
@@ -77,7 +96,7 @@ test('the filters go on together, each comes off by its own chip, and Done close
   await filterChip(page, 'Headshot').click();
   await expect(cards(page)).toHaveCount(1);
   await expect(filtersButton(page)).toHaveText('Filters · 2');
-  await expect(pane(page).locator('.demos-foot')).toHaveText('1 of 6 demos · 5 highlights · 2 in project');
+  await expect(pane(page).locator('.demos-foot')).toHaveText('1 of 6 demos · 5 highlights · 0 selected');
   await filtersOn(page).filter({ hasText: 'Headshot' }).click();
   await expect(cards(page)).toHaveCount(5);
   await expect(filterChip(page, 'Headshot')).toHaveAttribute('aria-pressed', 'false');
@@ -88,7 +107,7 @@ test('the filters go on together, each comes off by its own chip, and Done close
   await expect(cards(page)).toHaveCount(6);
   await expect(filtersButton(page)).toHaveText('Filters');
   await filterChip(page, 'Has my work').click();
-  await expect(cards(page).locator('.demo-card-project')).toHaveCount(await cards(page).count());
+  await expect(cards(page).locator('.queue-tracked-badge')).toHaveCount(await cards(page).count());
   await pane(page).getByRole('button', { name: 'Done' }).click();
   await expect(filterChip(page, 'Has my work')).toBeHidden();
   // Still on, and still seen to be.

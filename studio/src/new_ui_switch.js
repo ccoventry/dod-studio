@@ -51,7 +51,7 @@ export async function startNewUi({ session, getDemos, getTakeIndex, reviewMode, 
   const box = document.querySelector(BOX);
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
-  const demosPage = createDemosPage({ getDemos, getTakeIndex, reviewMode });
+  const demosPage = createDemosPage({ getDemos, reviewMode });
   const show = () => { shell.show(); demosPage.show(); };
   const hide = () => { demosPage.hide(); shell.hide(); };
   if (box.checked) show();

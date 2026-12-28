@@ -572,6 +572,11 @@ html.new-ui #master-demo-table .queue-match-header {
   color: var(--danger-light);
 }
 
+.demo-card-file .queue-tracked-badge {
+  margin-left: 6px;
+  vertical-align: -1px;
+}
+
 .demo-card-length {
   flex: none;
   font-family: Consolas, monospace;
@@ -616,13 +621,26 @@ html.new-ui #master-demo-table .queue-match-header {
   font-size: 12px;
 }
 
-.demo-card-count {
+/* Wide enough for "999 highlights", so the marks line up down the list and under the key. */
+.demo-card-highlights {
+  min-width: 82px;
+}
+
+.demo-card-word,
+.demos-key {
+  white-space: nowrap;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
-.demo-card-project,
-.demo-card-capture,
+.demo-card-selected {
+  color: var(--info-light);
+}
+
+.demos-key .count-slash {
+  color: var(--text-dim);
+}
+
 .demo-card-warning,
 .demo-card-line > :not(.demo-card-word, .multimap-hint, .damaged-repair-hint),
 .demo-card-line :is(.multimap-split-btn, .damaged-repair-btn) {
@@ -631,16 +649,6 @@ html.new-ui #master-demo-table .queue-match-header {
   border-radius: 999px !important;
   font-size: 12px !important;
   line-height: 18px;
-}
-
-.demo-card-project {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.demo-card-capture {
-  border-color: var(--info-light);
-  color: var(--info-light);
 }
 
 .demo-card-warning {
@@ -659,7 +667,21 @@ html.new-ui #master-demo-table .queue-missing-actions button {
   font-size: 12px !important;
 }
 
-/* ── Under the cards ───────────────────────────────────────────────────────── */
+/* ── Over and under the cards ──────────────────────────────────────────────── */
+
+/* Its words start where a card's do: past the tick box. */
+.demos-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 6px 16px 6px 46px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.demos-key[hidden] {
+  display: none;
+}
 
 .demos-drop {
   margin: 14px;

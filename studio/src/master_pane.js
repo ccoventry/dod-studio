@@ -27,17 +27,12 @@ import { groupRow, checkState } from './queue_group_row.js';
 import { headingRow, syncHeadingChecks } from './queue_heading.js';
 import { createQueueRowTicks } from './queue_row_ticks.js';
 import { partNeedsALook } from './queue_part_warning.js';
+import { trackedBadge } from './queue_tracked_badge.js';
 import { refuseBusyDemos } from './queue_demo_jobs.js';
 import { highlightsSetAside } from './set_aside.js';
 
-// Feather "bookmark" icon, same stroke="currentColor" pattern as
-// list_editor.js's trash icon — WebView2 renders emoji as a flat monochrome
-// glyph that ignores CSS color, so an inline SVG is what actually themes.
-const TRACKED_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`;
-
 /** Which of the "tracked" reasons (take_index.js's isDemoTracked) apply
- *  anywhere in this demo, for the tracked badge's tooltip (and demo_card.js's
- *  chip). Must stay in sync with isDemoTracked's own checks. */
+ *  anywhere in this demo, for the tracked badge's tooltip (and demo_card.js's). Must stay in sync with isDemoTracked's own checks. */
 export function describeTrackedReasons(demo) {
   const streaks = demo?.streaks || [];
   let hasStatus = false, hasNotes = false, hasClipName = false, hasReview = false, hasRange = false;
@@ -783,15 +778,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
 
     const demoIsTracked = isDemoTracked(demo);
     if (demoIsTracked) {
-      const badge = document.createElement('span');
-      badge.className = 'queue-tracked-badge';
-      badge.innerHTML = TRACKED_ICON_SVG;
-      badge.style.color = 'var(--warn-orange)';
-      badge.style.flexShrink = '0';
-      badge.style.display = 'inline-flex';
-      const reasons = describeTrackedReasons(demo);
-      badge.title = STRINGS.WORKSPACE.trackedBadgeTooltip(reasons);
-      tdName.appendChild(badge);
+      tdName.appendChild(trackedBadge(STRINGS.WORKSPACE.trackedBadgeTooltip(describeTrackedReasons(demo))));
     }
 
     // Col 3: Highlights (total streak count, recording player only)  [M2]

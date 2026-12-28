@@ -13,8 +13,8 @@ import { buildDemosFilters } from './demos_filters.js';
 import { buildTickBar } from './demos_tick_bar.js';
 import { footText } from './demos_page_logic.js';
 import { getVisibleDemos, setQueueLook } from './master_pane.js';
+import { countsSpan } from './queue_counts.js';
 import { queueTotals } from './queue_totals.js';
-import { clipsOf, takenUids } from './take_index.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.DEMOS_PAGE;
@@ -126,6 +126,21 @@ function buildScanLine(parent, { undo, onStep }) {
   update();
 }
 
+/** What heads the cards' counts, with today's totals: a letter and a number per Review
+ *  mark, over the cards' own, then any Status the highlights have. */
+function fillKey(key, totals) {
+  const W = STRINGS.WORKSPACE;
+  const head = el('span', 'demo-card-highlights', W.TABLE_HEADER_REVIEW);
+  head.title = W.TABLE_HEADER_REVIEW_TITLE;
+  const status = totals.status.filter((part) => part.count);
+  key.replaceChildren(
+    head,
+    countsSpan(totals.review, { label: W.TABLE_HEADER_REVIEW, letters: true }),
+    ...(status.length ? [countsSpan(status, { label: W.TABLE_HEADER_STATUS, letters: true })] : []),
+  );
+  key.hidden = totals.demos === 0;
+}
+
 /** Keeps the arrow keys of a menu, a dropdown or a number box from also opening the
  *  next demo, as they do from anywhere on the page (master_pane.js). */
 function keepArrows(undo) {
@@ -138,12 +153,11 @@ function keepArrows(undo) {
 }
 
 /**
- * @param {object} app  getDemos() the queue, getTakeIndex() the project's takes,
- *   reviewMode is review_mode.js's, for the Review button's count.
+ * @param {object} app  getDemos() the queue, reviewMode is review_mode.js's, for the Review button's count.
  * @returns {{ show: () => void, hide: () => void }}  Each does nothing when the
  *   page is already that way.
  */
-export function createDemosPage({ getDemos, getTakeIndex, reviewMode }) {
+export function createDemosPage({ getDemos, reviewMode }) {
   // What hide() undoes, last first; null while hidden.
   let undo = null;
 
@@ -159,6 +173,7 @@ export function createDemosPage({ getDemos, getTakeIndex, reviewMode }) {
     buildHeader(page, undo);
     const drop = el('div', 'demos-drop');
     const foot = el('div', 'demos-foot');
+    const key = el('div', 'demos-key');
     let reading = false;
     const sayDrop = () => {
       const empty = reading ? S.READING : S.EMPTY;
@@ -169,12 +184,10 @@ export function createDemosPage({ getDemos, getTakeIndex, reviewMode }) {
     const tickBar = buildTickBar(page, { getDemos, reviewMode, undo });
     keepArrows(undo);
     list.append(drop);
+    list.before(key);
     list.after(foot);
-    undo.push(() => [page, drop, foot].forEach((node) => node.remove()));
+    undo.push(() => [page, key, drop, foot].forEach((node) => node.remove()));
 
-    // The take index as a set, made once per draw.
-    let taken = null;
-    const clips = (demo) => clipsOf(demo, taken ??= takenUids(getTakeIndex()));
     const crashed = createCrashedMaps({ redraw: () => { if (undo === mine) setQueueLook(look); } });
     let waiting = false;
     function refresh(same) {
@@ -184,7 +197,9 @@ export function createDemosPage({ getDemos, getTakeIndex, reviewMode }) {
       filters.refresh();
       tickBar.refresh();
       const shown = getVisibleDemos();
-      const words = footText({ totals: queueTotals(shown, same), total, clips: shown.reduce((sum, d) => sum + clips(d).length, 0) });
+      const totals = queueTotals(shown, same);
+      fillKey(key, totals);
+      const words = footText({ totals, total });
       foot.textContent = words.text;
       foot.title = words.title;
       foot.hidden = total === 0;
@@ -193,10 +208,9 @@ export function createDemosPage({ getDemos, getTakeIndex, reviewMode }) {
       crashed.look(getDemos());
     }
     const look = {
-      ...createDemoCards({ clipsOf: clips, crashedMap: crashed.chipFor }),
+      ...createDemoCards({ crashedMap: crashed.chipFor }),
       // Once after the draw or the ticks it heard of, however many there were.
       changed({ same }) {
-        taken = null;
         if (waiting) return;
         waiting = true;
         queueMicrotask(() => refresh(same));

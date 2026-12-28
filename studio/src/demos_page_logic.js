@@ -21,31 +21,6 @@ export function recorderText(demo, recorder) {
   return demo.is_pov === false ? S.HLTV_DEMO : STRINGS.WORKSPACE.GROUP_NO_RECORDER;
 }
 
-/**
- * The words on a card's bottom line, `[{ kind, text, title }]`, from its
- * highlights' `totals` (queue_totals.js), its `clips` in the project and the
- * `reasons` it holds work (master_pane.js). The counts today's columns showed one
- * by one are in the titles.
- */
-export function cardWords({ totals, clips, reasons }) {
-  const unmarked = totals.review[0].count;
-  // Neither is left when every highlight is another copy's, which that copy's card counts.
-  const marked = totals.review.slice(1).some((mark) => mark.count > 0);
-  const words = [{ kind: 'count', text: S.highlights(totals.highlights) }];
-  if (unmarked || marked) {
-    words.push({ kind: 'count', text: unmarked ? S.toReview(unmarked) : S.REVIEWED, title: countsTitle(totals.review) });
-  }
-  if (clips || reasons.length) {
-    words.push({
-      kind: 'project',
-      text: clips ? S.inProject(clips) : S.HAS_WORK,
-      title: [countsTitle(totals.status), reasons.length ? S.workTitle(reasons) : ''].filter(Boolean).join('\n'),
-    });
-  }
-  if (totals.selected) words.push({ kind: 'capture', text: S.forCapture(totals.selected), title: S.FOR_CAPTURE_TITLE });
-  return words;
-}
-
 /** The tick bar's words for the `ticked` and `shown` paths of `total` demos. */
 export function tickText({ ticked, shown, total }) {
   if (!ticked.length) return S.TICK_HINT;
@@ -54,9 +29,9 @@ export function tickText({ ticked, shown, total }) {
 }
 
 /** The line under the list for the shown demos' `totals`, of `total` queued. */
-export function footText({ totals, total, clips }) {
+export function footText({ totals, total }) {
   return {
-    text: S.totals(S.shownDemos(totals.demos, total), totals.highlights, clips),
+    text: S.totals(S.shownDemos(totals.demos, total), totals.highlights, totals.selected),
     title: S.totalsTitle(countsTitle(totals.status), countsTitle(totals.review), totals.selected),
   };
 }

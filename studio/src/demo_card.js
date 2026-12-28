@@ -1,15 +1,17 @@
 // demo_card.js
 // A demo in the new look's list, as a card: its whole file name and length, who
-// recorded it and its map, then what it holds. The card is today's row (master_pane.js,
+// recorded it and its map, then its counts as today's columns have them. The card is today's row (master_pane.js,
 // queue_group_row.js) laid out again: its tick box, warnings and buttons are the
 // row's own, moved, so they work and update as they do there, and the count
 // cells, the bin and the group's own name stay in the row, hidden (demos_page.css);
 // the row's menu presses the bin.
 
 import { button, el } from './shell_nodes.js';
-import { cardWords, lengthSecs, recorderText } from './demos_page_logic.js';
+import { lengthSecs, recorderText } from './demos_page_logic.js';
 import { describeTrackedReasons, queueRecorderOf } from './master_pane.js';
+import { countsSpan } from './queue_counts.js';
 import { queueTotals } from './queue_totals.js';
+import { trackedBadge } from './queue_tracked_badge.js';
 import { clockLong } from './time_format.js';
 import { STRINGS } from './strings.js';
 
@@ -33,7 +35,8 @@ function menuButton(tr, name) {
   return more;
 }
 
-/** `file` holds the file's name, `name` says it; `secs`: how long it plays, or null for no length. */
+/** `file` holds the file's name; `name` is what the ⋯ calls the demo; `secs`: how long it
+ *  plays, or null for no length. */
 function topLine(tr, file, { name, secs }) {
   const top = el('div', 'demo-card-top');
   top.append(file);
@@ -46,9 +49,10 @@ function topLine(tr, file, { name, secs }) {
   return top;
 }
 
-/** Who recorded `demo`, then its map. */
-function whoLine(demo) {
-  const recorder = queueRecorderOf(demo);
+/** Who recorded `demos`, one half's parts, then their map. */
+function whoLine(demos) {
+  const [demo] = demos;
+  const recorder = demos.map(queueRecorderOf).find(Boolean) ?? null;
   const who = el('span', recorder ? 'demo-card-recorder' : '', recorderText(demo, recorder));
   if (recorder) who.title = S.recordedBy(who.textContent);
   const line = el('div', 'demo-card-who');
@@ -63,38 +67,55 @@ function wrapAtUnderscores(node) {
   node.replaceChildren(...parts.flatMap((part, i) => (i ? [document.createElement('wbr'), part] : [part])));
 }
 
-function chip({ kind, text, title }) {
-  const node = el('span', `demo-card-word demo-card-${kind}`, text);
-  if (title) node.title = title;
+/** A demo's counts, `totals` (queue_totals.js): the highlights and their Review marks, as
+ *  the list's key (demos_page.js) heads them, then what is selected and which status the
+ *  highlights have, where any are. */
+function countWords(totals) {
+  const W = STRINGS.WORKSPACE;
+  const nodes = [el('span', 'demo-card-highlights', S.highlights(totals.highlights)), countsSpan(totals.review, { label: W.TABLE_HEADER_REVIEW })];
+  if (totals.selected) {
+    const selected = el('span', 'demo-card-selected', S.selected(totals.selected));
+    selected.title = S.SELECTED_TITLE;
+    nodes.push(selected);
+  }
+  const status = totals.status.filter((part) => part.count);
+  if (status.length) nodes.push(countsSpan(status, { label: W.TABLE_HEADER_STATUS, letters: true }));
+  nodes.forEach((node) => node.classList.add('demo-card-word'));
+  return nodes;
+}
+
+function crashChip({ text, title }) {
+  const node = el('span', 'demo-card-word demo-card-warning', text);
+  node.title = title;
   return node;
 }
 
 /**
- * @param {object} app  clipsOf(demo) the demo's highlights that are clips of the
- *   project, crashedMap(demo) `{ text, title }` for a demo on a map the game
+ * @param {object} app  crashedMap(demo) `{ text, title }` for a demo on a map the game
  *   crashed on, or null.
  * @returns {{ demoRow: Function, groupRow: Function }}  master_pane.js's setQueueLook's.
  */
-export function createDemoCards({ clipsOf, crashedMap }) {
+export function createDemoCards({ crashedMap }) {
   /** Lays `tr` out as the card of `demos`; `name` is its file's element, and
    *  `rest` what else of the name cell the card shows, in order. `secs` as topLine's. */
   function layOut(tr, { demos, same, name, rest, secs }) {
     const cell = tr.querySelector('.queue-name-cell');
-    const words = cardWords({
-      totals: queueTotals(demos, same),
-      clips: demos.reduce((sum, d) => sum + clipsOf(d).length, 0),
-      reasons: [...new Set(demos.flatMap(describeTrackedReasons))],
-    });
     const crashed = crashedMap(demos[0]);
-    if (crashed) words.push({ kind: 'warning', ...crashed });
     const line = el('div', 'demo-card-line');
-    line.append(...words.map(chip), ...rest);
+    line.append(...countWords(queueTotals(demos, same)), ...(crashed ? [crashChip(crashed)] : []), ...rest);
     const file = el('div', 'demo-card-file');
     file.append(...name);
     wrapAtUnderscores(name.at(-1));
+    const reasons = [...new Set(demos.flatMap(describeTrackedReasons))];
+    if (reasons.length) {
+      const badge = trackedBadge(S.workTitle(reasons));
+      badge.setAttribute('role', 'img');
+      badge.setAttribute('aria-label', badge.title);
+      file.append(badge);
+    }
     // Today's inline layout: the card has its own.
     cell.removeAttribute('style');
-    cell.prepend(topLine(tr, file, { name: demos[0].name || demos[0].path, secs }), whoLine(demos[0]), line);
+    cell.prepend(topLine(tr, file, { name: demos[0].name || demos[0].path, secs }), whoLine(demos), line);
     tr.classList.add('demo-card');
   }
 
@@ -103,7 +124,7 @@ export function createDemoCards({ clipsOf, crashedMap }) {
       const cell = tr.querySelector('.queue-name-cell');
       const [name, ...rest] = cell.children;
       name.removeAttribute('style');
-      // Its chip says it instead, in the project or not.
+      // The card's own is beside the name, and names this look's Clear.
       const badge = cell.querySelector('.queue-tracked-badge');
       badge?.remove();
       const buttons = cell.querySelector('.queue-missing-actions');

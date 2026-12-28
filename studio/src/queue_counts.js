@@ -66,6 +66,18 @@ export function countsCell(parts) {
   return td;
 }
 
+/** The same counts outside the table (the new look's cards), as a span that says them in
+ *  words to a screen reader too. `label` names the column; `letters` puts each part's
+ *  letter before its number, for where no header explains them. */
+export function countsSpan(parts, { label, letters = false }) {
+  const span = document.createElement('span');
+  span.title = `${label}: ${countsTitle(parts)}`;
+  span.setAttribute('role', 'img');
+  span.setAttribute('aria-label', span.title);
+  fillCounts(span, parts, (p) => (letters ? `${STRINGS.WORKSPACE.COUNT_LETTERS[p.key]} ${p.count}` : `${p.count}`));
+  return span;
+}
+
 /**
  * Fills a header's legend (`.count-legend` inside the th) with the parts'
  * short letters in their colours, never greyed: P / C / R, – / K / M / S.
