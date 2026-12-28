@@ -108,6 +108,7 @@ export function createTakeRenders({
     const keys = new Set(takes.map((take) => take.key));
     const began = Date.now();
     const mine = (jobs) => jobs.filter((job) => keys.has(job.take_key));
+    const isSameRow = (was, job) => was.take_key === job.take_key && was.stream === job.stream;
     // Not one a batch has rendered since the press: that is the render asked for. A row's
     // history is its own video's (the HUD's has another).
     const ended = (jobs) => mine(jobs).filter((job) => ENDED.includes(job.status)
@@ -139,7 +140,7 @@ export function createTakeRenders({
     const skipAgain = async (rows) => {
       if (!rows.length) return;
       const now = mine(await jobsNow()).filter((job) => job.status === JOB_STATUS.QUEUED
-        && rows.some((was) => was.take_key === job.take_key && was.stream === job.stream));
+        && rows.some((was) => isSameRow(was, job)));
       await Promise.all(now.map((job) => ipc.setRenderJobCodec(job.id, SKIP_CODEC).catch((err) => {
         logFrontendEvent(S.skipLostLog(job.take_key, err));
         showToast(S.SKIP_LOST, 'warning', 8000);
@@ -171,6 +172,9 @@ export function createTakeRenders({
       if (!anyFound(await jobsNow())) return false;
       jobs = await others.settle();
       if (!jobs) {
+        // One with a video came back as Finished, though it waited.
+        const back = ended((await jobsNow()).filter((job) => old.some((was) => isSameRow(was, job))));
+        if (back.length) await ipc.resetRenderJobs(back);
         await skipAgain(skipped);
         return callOff();
       }

@@ -115,15 +115,18 @@ describe('rendering the takes of a few clips', () => {
   });
 
   it('called off at the second question, a take that waited before still waits, on Skip if it was', async () => {
-    const now = setUp({ jobs: [row(1, 'a', 'Queued', { codec_id: 'source_copy' })] });
-    const queue = now.ipc.queueRenderBatch.getMockImplementation();
-    now.ipc.queueRenderBatch.mockImplementationOnce(queue).mockImplementationOnce(async (asked) => {
-      now.list.push(row(2, 'other', 'Queued'));
-      return queue(asked);
-    });
-    expect(await now.render([TAKES[0]])).toBe(false);
-    expect(statuses(now.list)).toEqual({ other: 'Queued', a: 'Queued' });
-    expect(now.list.find((job) => job.take_key === 'a').codec).toBe('source_copy');
+    // Also one whose video is there already, whose row comes back as Finished.
+    for (const rendered of [[], ['a']]) {
+      const now = setUp({ jobs: [row(1, 'a', 'Queued', { codec_id: 'source_copy' })], rendered });
+      const queue = now.ipc.queueRenderBatch.getMockImplementation();
+      now.ipc.queueRenderBatch.mockImplementationOnce(queue).mockImplementationOnce(async (asked) => {
+        now.list.push(row(2, 'other', 'Queued'));
+        return queue(asked);
+      });
+      expect(await now.render([TAKES[0]])).toBe(false);
+      expect(statuses(now.list)).toEqual({ other: 'Queued', a: 'Queued' });
+      expect(now.list.find((job) => job.take_key === 'a').codec).toBe('source_copy');
+    }
   });
 
   it('other takes waiting in the list are not started unasked', async () => {
