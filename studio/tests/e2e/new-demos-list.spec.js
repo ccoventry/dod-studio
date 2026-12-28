@@ -14,6 +14,15 @@ const tickWords = (page) => pane(page).locator('.demos-tick-words');
 const review = (page) => page.locator('#review-highlights-btn');
 const menuItem = (page, name) => page.locator('.context-menu-item').filter({ hasText: name });
 
+/** A card's ⋯, once the list is still: a menu closes when the page scrolls,
+ *  and the scroll that brings the button into view is told a frame later. */
+async function cardMenu(page, name) {
+  const more = (name ? card(page, name) : cards(page).first()).locator('.demo-card-menu');
+  await more.scrollIntoViewIfNeeded();
+  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+  return more;
+}
+
 for (const [width, height] of [[1440, 900], [1000, 700], [800, 600]]) {
   test(`a card shows its demo whole and nothing is cut, ${width}px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height });
@@ -111,7 +120,7 @@ test('the review\'s options sit beside it, HLTV\'s only with an HLTV demo in the
   await expect(page.locator('#review-fast-forward-cb')).toBeVisible();
   await page.locator('#review-covers-select').selectOption('unmarked');
   await expect(tickWords(page)).toContainText('Review plays: Unmarked');
-  await card(page, NAMES.HLTV).locator('.demo-card-menu').click();
+  await (await cardMenu(page, NAMES.HLTV)).click();
   await menuItem(page, 'Remove from Queue').click();
   await page.locator('#clear-all-confirm-btn').click();
   await expect(cards(page)).toHaveCount(5);
@@ -183,7 +192,7 @@ test('Esc closes each panel and goes back to its button', async ({ page }) => {
 test('the menus work by key, and leave the open demo open', async ({ page }) => {
   await bootList(page);
   await card(page, NAMES.LONG).locator('.demo-card-file').click();
-  await card(page, NAMES.LONG).locator('.demo-card-menu').press('Enter');
+  await (await cardMenu(page, NAMES.LONG)).press('Enter');
   await expect(menuItem(page, 'Launch Preview')).toBeFocused();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'More for the list' }).press('Enter');
@@ -249,7 +258,7 @@ test('a half in parts is one card, its length and counts added up, that opens an
   await page.locator('#demo-search-input').fill('part_2');
   await expect(cards(page).first().locator('.demo-card-length')).toHaveText('20:00');
   await page.locator('#demo-search-input').fill('');
-  await cards(page).first().locator('.demo-card-menu').click();
+  await (await cardMenu(page)).click();
   await menuItem(page, 'Ungroup').click();
   await expect(cards(page)).toHaveCount(2);
 });
@@ -304,8 +313,10 @@ test('a long group heading wraps and widens nothing', async ({ page }) => {
   await bootList(page);
   await page.locator('#master-group-by-select').selectOption({ label: 'Folder' });
   const label = page.locator('#master-demo-table .queue-match-header span').first();
-  await label.evaluate((el) => { el.textContent = `D:/demos/${'a long folder name/'.repeat(8)}`; });
   const wrapper = pane(page).locator('.table-wrapper');
-  expect(await wrapper.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
-  expect((await label.boundingBox()).height).toBeGreaterThan(30);
+  for (const folder of ['a long folder name/', 'a_long_folder_name_']) {
+    await label.evaluate((el, text) => { el.textContent = text; }, `D:/demos/${folder.repeat(8)}`);
+    expect(await wrapper.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    expect((await label.boundingBox()).height).toBeGreaterThan(30);
+  }
 });
