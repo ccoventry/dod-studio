@@ -305,3 +305,30 @@ test('a long group heading in the queue wraps and widens nothing', async ({ page
   const wrapper = page.locator('#pane-workspace .table-wrapper');
   expect(await wrapper.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
 });
+
+for (const width of [800, 1280, 1920]) {
+  test(`the tracked marker follows the file's name, a cut one too, ${width}px wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await boot(page, { on: true });
+    // Demos with the marker alone: the fixture's second one has every badge.
+    const cells = page.locator('#master-demo-table-body td.queue-name-cell:has(> :nth-child(2):last-child svg)');
+    await expect(cells.nth(1)).toBeVisible();
+    await cells.evaluateAll(([usual, long]) => {
+      usual.firstElementChild.textContent = '2026-09-28_scrim_kalt.dem';
+      long.firstElementChild.textContent = `2026-09-28_${'a_long_event_'.repeat(9)}kalt.dem`;
+    });
+    for (const cell of [cells.nth(0), cells.nth(1)]) {
+      const [name, marker] = [await cell.locator('> span').first().boundingBox(), await cell.locator('svg').boundingBox()];
+      // From the end of the letters: a name's box can be wider than its text.
+      const text = await cell.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el.firstElementChild);
+        return range.getBoundingClientRect().right;
+      });
+      const gap = marker.x - Math.min(text, name.x + name.width);
+      expect(gap).toBeGreaterThanOrEqual(4);
+      expect(gap).toBeLessThanOrEqual(8);
+      expect(Math.abs((marker.y + marker.height / 2) - (name.y + name.height / 2))).toBeLessThan(2);
+    }
+  });
+}

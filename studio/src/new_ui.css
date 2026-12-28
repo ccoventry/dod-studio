@@ -288,6 +288,18 @@ html.new-ui #pane-workspace .table-wrapper {
   container-type: inline-size;
 }
 
+/* A name takes only its own width, so the tracked marker and the badges follow
+   it instead of standing at the column's far edge. A demo's long name leaves the
+   marker its room, 12px and the cell's gap; a group's follows its arrow.
+   !important beats the inline flex (master_pane.js, queue_group_row.js). */
+html.new-ui #master-demo-table td.queue-name-cell > span:first-of-type {
+  flex: 0 1 auto !important;
+}
+
+html.new-ui #master-demo-table td.queue-name-cell > span:first-child:not(:last-child) {
+  max-width: calc(100% - 20px);
+}
+
 @container (max-width: 580px) {
   /* The columns are the whole table's, each at least as wide as its widest
      count: with more than fits, the wrapper scrolls sideways as it does today. */
