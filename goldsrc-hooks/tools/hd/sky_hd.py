@@ -79,7 +79,7 @@ def main():
         C.save_output(big.crop((tw // 4, th // 4, tw // 4 + tw, th // 4 + th)), os.path.join(out_dir, name))
 
     done = S.upscale_batches(work, style, jobs, prepare, finish)
-    print(f"wrote {done} HD sky face(s) to {out_dir}")
+    print(f"wrote {C.counted(done, 'HD sky face', 'HD sky faces')} to {out_dir}")
 
 
 if __name__ == "__main__":

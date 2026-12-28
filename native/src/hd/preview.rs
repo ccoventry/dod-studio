@@ -249,7 +249,7 @@ mod tests {
             "maps: dod_aleutian, dod_armory_b3\r\n\
              skipped dod_nowhere: no HD map textures built for it\r\n\
              skipped model:v_bar.mdl: not found\r\n\
-             wrote C:\\x: y\\compare.png: 13 sample(s)\r\n",
+             wrote C:\\x: y\\compare.png: 13 samples\r\n",
         );
         assert_eq!(maps, ["dod_aleutian", "dod_armory_b3"]);
         assert_eq!(
@@ -306,7 +306,7 @@ mod tests {
             r#"print(f"maps: {', '.join(maps) or '(none with HD map textures built)'}", flush=True)"#,
             r#"print(f"skipped {m}: no HD map textures built for it", flush=True)"#,
             r#"print(f"skipped {spec}: not found")"#,
-            r#"print(f"wrote {out}: {len(rows)} sample(s)")"#,
+            r#"print(f"wrote {out}: {C.counted(len(rows), 'sample', 'samples')}")"#,
             r#"ap.add_argument("--map", action="append", default=[])"#,
             r#"ap.add_argument("--auto", action="store_true")"#,
             r#"ap.add_argument("--styles")"#,

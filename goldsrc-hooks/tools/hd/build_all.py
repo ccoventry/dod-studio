@@ -88,7 +88,7 @@ def main():
     if patterns is not None and ({"world", "sky"} & set(args.types.split(","))):
         names = sorted(os.path.basename(f)[:-4] for f in glob.glob(os.path.join(game, C.game_folder(), "maps", "*.bsp")))
         chosen, unused = C.select_maps(names, patterns)
-        log(f"=== {C.map_list()}: map textures and skies for {len(chosen)} of {len(names)} map(s)"
+        log(f"=== {C.map_list()}: map textures and skies for {len(chosen)} of {C.counted(len(names), 'map', 'maps')}"
             + (f"; matching nothing: {', '.join(unused)}" if unused else ""))
 
     styles = args.styles or STYLE_ORDER + [s for s in S.STYLES if s not in STYLE_ORDER]

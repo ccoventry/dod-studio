@@ -99,7 +99,7 @@ def main():
         C.save_output(Image.fromarray(np.clip(up + 0.5, 0, 255).astype(np.uint8), "RGB"), os.path.join(out_dir, name))
 
     done = S.upscale_batches(work, style, jobs, prepare, finish)
-    print(f"wrote {done} HD detail texture(s) to {out_dir}")
+    print(f"wrote {C.counted(done, 'HD detail texture', 'HD detail textures')} to {out_dir}")
 
 
 if __name__ == "__main__":

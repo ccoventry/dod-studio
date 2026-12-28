@@ -108,6 +108,11 @@ def _save_fnv_cache():
         pass  # only a cache: the next run recomputes
 
 
+def counted(n, one, many):
+    """`n` and its word: "1 map", "2 maps"."""
+    return f"{n} {one if n == 1 else many}"
+
+
 def file_stem_name(name):
     """texture_hires.rs's `file_stem_name`: lowercase, Windows-forbidden
     characters to `_`."""

@@ -145,7 +145,7 @@ def main():
         C.save_output(img, os.path.join(out_dir, key + ".tga"))
 
     done = S.upscale_batches(work, style, jobs, prepare, finish)
-    print(f"wrote {done} model skin replacement(s) to {out_dir}")
+    print(f"wrote {C.counted(done, 'model skin replacement', 'model skin replacements')} to {out_dir}")
 
 
 if __name__ == "__main__":

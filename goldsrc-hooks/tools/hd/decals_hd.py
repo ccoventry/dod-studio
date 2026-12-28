@@ -64,7 +64,8 @@ def main():
             key = f"{C.file_stem_name(decal_name(lump, pal))}_{C.fnv1a32(idx, pal):08x}"
             if not C.built(os.path.join(out_dir, key + ".tga"), C.pot(w * 4), C.pot(h * 4)):
                 jobs.setdefault(key, (cutout, w, h, idx, pal))
-    print(f"{len(jobs)} decal(s) to build from {len(wads)} wad(s)" + (f" ({blank} blank skipped)" if blank else ""))
+    print(f"{C.counted(len(jobs), 'decal', 'decals')} to build from {C.counted(len(wads), 'wad', 'wads')}"
+          + (f" ({blank} blank skipped)" if blank else ""))
 
     masks = {}
 
@@ -103,7 +104,7 @@ def main():
         C.save_output(img, os.path.join(out_dir, key + ".tga"))
 
     done = S.upscale_batches(work, style, jobs, prepare, finish)
-    print(f"wrote {done} decal replacement(s) to {out_dir}")
+    print(f"wrote {C.counted(done, 'decal replacement', 'decal replacements')} to {out_dir}")
 
 
 if __name__ == "__main__":
