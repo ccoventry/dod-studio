@@ -5,7 +5,10 @@
 // whatever is saved. Off by default.
 
 import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
+import { createHelpPage } from './help_page.js';
 import { createPageShell } from './page_shell.js';
+import { createSettingsPage } from './settings_page.js';
+import { createSetupPage } from './setup_page.js';
 import { STRINGS } from './strings.js';
 import { countClips } from './take_index.js';
 
@@ -49,11 +52,15 @@ export async function startNewUi({ session, getDemos, getTakeIndex, persist }) {
   const box = document.querySelector(BOX);
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
-  if (box.checked) shell.show();
+  const pages = [shell, createSettingsPage(), createHelpPage(), createSetupPage(shell)];
+  const show = () => pages.forEach((page) => page.show());
+  // The frame last: the pages stand in it.
+  const hide = () => pages.toReversed().forEach((page) => page.hide());
+  if (box.checked) show();
   box.addEventListener('change', () => {
     saved = box.checked;
-    if (saved) shell.show();
-    else shell.hide();
+    if (saved) show();
+    else hide();
     logFrontendEvent(saved ? STRINGS.NEW_UI.onLog : STRINGS.NEW_UI.offLog);
     persist();
   });

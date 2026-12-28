@@ -6,6 +6,7 @@
 // and its Make a movie copy… button opens movie_copy_ui.js's dialog (#939).
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
+import { doneSummary } from './setup_card.js';
 import { languageFileNote, languageFileButton, isListedFolder, gameFolderOptions } from './game_folder.js';
 import {
   SETUP_STEPS,
@@ -246,10 +247,12 @@ export function createSetupWindow(deps) {
     const checklist = setupChecklist(snap);
     const key = SETUP_STEPS[index];
 
+    // `data-note`: the line under a step's name on the new look's page (setup_page.js).
     stepsEl.innerHTML = checklist.steps.map((s, i) => {
       const cls = [s.done ? 'done' : '', i === index ? 'now' : ''].filter(Boolean).join(' ');
       const tick = s.done ? '✓ ' : '';
-      return `<li class="${cls}" data-index="${i}" title="${escapeHtml(s.required ? S.REQUIRED : S.OPTIONAL)}">${tick}${escapeHtml(S.STEP_TABS[s.key])}</li>`;
+      const note = s.done ? doneSummary(s.key, snap) : S.CARD_TODO[s.key];
+      return `<li class="${cls}" data-index="${i}" data-note="${escapeHtml(note)}" title="${escapeHtml(s.required ? S.REQUIRED : S.OPTIONAL)}">${tick}${escapeHtml(S.STEP_TABS[s.key])}</li>`;
     }).join('');
     stepsEl.querySelectorAll('li').forEach((li) => {
       li.addEventListener('click', () => { index = Number(li.dataset.index); render(); });

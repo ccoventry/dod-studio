@@ -2,15 +2,19 @@
 // The new look's frame: a sidebar and a top bar around today's pages. Today's bars
 // stay in the page, hidden (new_ui.css). A line in the sidebar presses their
 // buttons, so everything that listens to those still hears them, and the sidebar
-// marks the page those buttons say is open, whoever opened it. The File and Help
-// menus and the update button are moved in whole, and moved back on hide.
+// marks the page those buttons say is open, whoever opened it. The File menu and
+// the update button are moved in whole, and moved back on hide. A page that none of
+// today's buttons open (Help, Setup) is one of the frame's own: it covers the page
+// they show until one of them is pressed.
 
 import { STRINGS } from './strings.js';
-import { shellPages, pageAt, configTabFor, isSettingsTab, projectCard } from './page_shell_logic.js';
+import { borrow, el, icon } from './shell_nodes.js';
+import { follow } from './follow.js';
+import { PAGE_PICKED } from './nav.js';
+import { MENU_OPEN_EVENT, PAGE_MENU } from './app_menu.js';
+import { shellPages, pageAt, configTabFor, isSettingsTab, ownPage, projectCard } from './page_shell_logic.js';
 
-const SVG = 'http://www.w3.org/2000/svg';
 const GAME_ICON = 'M7 7h10a5 5 0 0 1 5 5v0a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5v0a5 5 0 0 1 5-5zM7 10v4M5 12h4M15.5 11h.01M18 13h.01';
-const HELP_ICON = 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5M12 17h.01';
 const CHEVRON_ICON = 'M7 10l5-5 5 5M7 14l5 5 5-5';
 
 /** Today's bars, whose active button says where the window is. */
@@ -19,24 +23,6 @@ const BARS = {
   subtab: { bar: '#capture-detail-subtabs', button: '.capture-detail-subtab-btn', key: 'captureSubtab' },
   configTab: { bar: '.config-tabs-nav', button: '.config-tab-btn', key: 'tab' },
 };
-
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function icon(path, className = 'shell-icon') {
-  const svg = document.createElementNS(SVG, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('class', className);
-  svg.setAttribute('aria-hidden', 'true');
-  const shape = document.createElementNS(SVG, 'path');
-  shape.setAttribute('d', path);
-  svg.append(shape);
-  return svg;
-}
 
 /** A line of the sidebar. Its label is its tooltip too, for the narrow window's
  *  icons, unless `title` says more. */
@@ -65,23 +51,22 @@ function openPage(page, lastSettingsTab) {
   Object.keys(BARS).filter((part) => opens[part]).forEach((part) => barButton(part, opens[part])?.click());
 }
 
-/** Moves `node` to the end of `parent`; the answer puts it back where it was. */
-function borrow(node, parent) {
-  const home = document.createComment('');
-  node.before(home);
-  parent.append(node);
-  return () => home.replaceWith(node);
-}
-
 /**
  * @param {object} app  getProject() gives what the project card shows
  *   (`projectCard` in page_shell_logic.js).
- * @returns {{ show: () => void, hide: () => void }}  Each does nothing when
- *   the frame is already that way.
+ * @returns {{ show: () => void, hide: () => void,
+ *   openOwn: (id: string, onLeave?: () => void) => void, closeOwn: (id: string) => void }}
+ *   show and hide do nothing when the frame is already that way. openOwn opens one of
+ *   the frame's own pages; onLeave runs when another page takes its place. closeOwn
+ *   uncovers the page beneath, if that own page is still the open one.
  */
 export function createPageShell({ getProject }) {
   // What hide() undoes, last first; null while hidden.
   let undo = null;
+  // The frame's own page that is open, `{ id, onLeave }`, or null.
+  let own = null;
+  // Marks and names the open page, while the frame shows.
+  let drawPage = () => {};
   // Configuration's tab to go back to after Players: its first until another is open.
   let lastSettingsTab = document.querySelector(BARS.configTab.button).dataset[BARS.configTab.key];
 
@@ -120,9 +105,9 @@ export function createPageShell({ getProject }) {
     const lines = new Map();
     const counts = [];
     const addPage = (page, parent) => {
-      const line = sidebarItem({ label: page.label, iconPath: page.icon, title: page.reason, onPick: () => openPage(page, lastSettingsTab) });
+      const line = sidebarItem({ label: page.label, iconPath: page.icon, title: page.reason, onPick: () => (page.own ? openOwn(page.id) : openPage(page, lastSettingsTab)) });
       line.dataset.page = page.id;
-      line.disabled = !page.opens;
+      line.disabled = !page.opens && !page.own;
       if (page.count) {
         const count = el('span', 'shell-item-count');
         line.append(count);
@@ -138,7 +123,7 @@ export function createPageShell({ getProject }) {
     pages.foot.forEach((page) => addPage(page, foot));
     return {
       mark: (open) => lines.forEach((line, id) => {
-        const isOpen = id === open?.id;
+        const isOpen = id === (open?.under ?? open?.id);
         // Into view only on a change of page: the list may be scrolled meanwhile.
         if (isOpen && !line.hasAttribute('aria-current')) line.scrollIntoView({ block: 'nearest' });
         if (isOpen) line.setAttribute('aria-current', 'page');
@@ -148,7 +133,7 @@ export function createPageShell({ getProject }) {
     };
   }
 
-  /** The foot above Settings: the update button, Open the game and Help. */
+  /** The foot above Help and Settings: the update button and Open the game. */
   function addFoot(foot) {
     undo.push(borrow(document.querySelector('#update-chip'), foot));
     // Presses Highlight Details' Launch Game, and shows what that button does
@@ -162,24 +147,49 @@ export function createPageShell({ getProject }) {
     });
     game.dataset.action = 'open-game';
     foot.append(game);
-    follow(['#btn-launch-standalone-game'], { childList: true, attributeFilter: ['disabled'] }, () => {
+    undo.push(follow(['#btn-launch-standalone-game'], { childList: true, attributeFilter: ['disabled'] }, () => {
       const label = launch.disabled ? launch.textContent : STRINGS.NEW_UI.OPEN_GAME;
       game.disabled = launch.disabled;
       game.querySelector('.shell-item-label').textContent = label;
       game.setAttribute('aria-label', label);
-    });
-    const help = document.querySelector('.menu-dropdown[data-menu="help"]');
-    const helpIcon = icon(HELP_ICON);
-    help.querySelector('.menu-dropdown-btn').prepend(helpIcon);
-    undo.push(borrow(help, foot), () => helpIcon.remove());
+    }));
   }
 
-  /** Runs `update` now, and again whenever `targets` change. */
-  function follow(targets, options, update) {
-    const observer = new MutationObserver(update);
-    targets.forEach((selector) => observer.observe(document.querySelector(selector), options));
-    undo.push(() => observer.disconnect());
-    update();
+  /** Help is a page here, so Alt + H and the arrows from the File menu open no menu
+   *  (app_menu.js). */
+  function openHelpAsPage() {
+    const menu = document.querySelector('.menu-dropdown[data-menu="help"]');
+    const open = () => openOwn('help');
+    menu.dataset[PAGE_MENU] = '';
+    menu.addEventListener(MENU_OPEN_EVENT, open);
+    undo.push(() => {
+      delete menu.dataset[PAGE_MENU];
+      menu.removeEventListener(MENU_OPEN_EVENT, open);
+    });
+  }
+
+  function openOwn(id, onLeave) {
+    if (!undo || own?.id === id) return;
+    const last = own;
+    own = { id, onLeave };
+    last?.onLeave?.();
+    drawPage();
+  }
+
+  function closeOwn(id) {
+    if (own?.id !== id) return;
+    own = null;
+    drawPage();
+    // What it covered may have been drawn while it had no size.
+    window.dispatchEvent(new Event('resize'));
+  }
+
+  /** One of today's pages was picked, by the sidebar or by any of Studio's jumps. */
+  function leaveOwn() {
+    if (!own) return;
+    const { id, onLeave } = own;
+    closeOwn(id);
+    onLeave?.();
   }
 
   function show() {
@@ -206,36 +216,43 @@ export function createPageShell({ getProject }) {
     undo.push(() => {
       sidebar.remove();
       topbar.remove();
-      root.classList.remove('new-ui');
+      root.classList.remove('new-ui', 'shell-own');
       delete root.dataset.page;
     });
 
-    follow(Object.values(BARS).map((b) => b.bar), { subtree: true, attributeFilter: ['class'] }, () => {
+    drawPage = () => {
       const place = currentPlace();
       if (isSettingsTab(place.configTab)) lastSettingsTab = place.configTab;
-      const page = pageAt(pages, place);
+      const page = own ? ownPage(own.id) : pageAt(pages, place);
+      root.classList.toggle('shell-own', !!own);
       root.dataset.page = page?.id ?? '';
       title.textContent = page?.label ?? '';
       note.textContent = page?.note ?? '';
       lines.mark(page);
-    });
+    };
+    undo.push(follow(Object.values(BARS).map((b) => b.bar), { subtree: true, attributeFilter: ['class'] }, drawPage));
+    window.addEventListener(PAGE_PICKED, leaveOwn);
+    undo.push(() => window.removeEventListener(PAGE_PICKED, leaveOwn));
+    openHelpAsPage();
     // The header's session line is written again at every change to the project
     // (project_session.js) and the queue's footer whenever its demos change
     // (queue_footer.js), so they say when the card is out of date.
-    follow(['#session-file-indicator', '#demo-list-footer'], { childList: true }, () => {
+    undo.push(follow(['#session-file-indicator', '#demo-list-footer'], { childList: true }, () => {
       const project = getProject();
       drawCard(project);
       lines.count(project);
-    });
+    }));
     window.dispatchEvent(new Event('resize'));
   }
 
   function hide() {
     if (!undo) return;
+    leaveOwn();
+    drawPage = () => {};
     undo.reverse().forEach((step) => step());
     undo = null;
     window.dispatchEvent(new Event('resize'));
   }
 
-  return { show, hide };
+  return { show, hide, openOwn, closeOwn };
 }
