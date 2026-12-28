@@ -1,6 +1,20 @@
 import { describe, it, expect } from 'vitest';
 import { markBlockCaptured } from './take_index.js';
-import { batchMarkedText } from './capture_pane_logic.js';
+import { batchMarkedText, createDispatches } from './capture_pane_logic.js';
+
+describe('createDispatches', () => {
+  it('reads a report against the batch it is about, the one before the last too', () => {
+    const dispatches = createDispatches();
+    const [first, second, third] = ['s1', 's2', 's3'].map((sessionId) => ({ sessionId }));
+    dispatches.add(first);
+    dispatches.add(second);
+    expect(dispatches.of('s1')).toBe(first);
+    expect(dispatches.of('s2')).toBe(second);
+    dispatches.add(third);
+    expect(dispatches.of('s1')).toBeNull();
+    expect(dispatches.of(undefined)).toBeNull();
+  });
+});
 
 describe('batchMarkedText (#1667)', () => {
   const block = (i) => ({ take_key: `s/b${i}`, source_streak_indices: [i] });

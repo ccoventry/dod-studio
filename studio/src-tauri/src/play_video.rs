@@ -2,13 +2,12 @@
 //! Windows has for it.
 
 use crate::messages::render as say;
+use native::hlcr::clip_id::relink::VIDEO_EXTENSIONS;
 use native::log_markdown;
 use std::path::Path;
 
-/// What a render writes. The path comes from the project file, which anyone
-/// may have sent the user, so nothing else is ever handed to Windows to open.
-const VIDEO_EXTENSIONS: [&str; 4] = ["mov", "mp4", "avi", "mkv"];
-
+/// The path comes from the project file, which anyone may have sent the user,
+/// so nothing but a video is ever handed to Windows to open.
 fn is_video(path: &Path) -> bool {
     path.extension().is_some_and(|ext| {
         VIDEO_EXTENSIONS
@@ -46,7 +45,13 @@ mod tests {
 
     #[test]
     fn only_a_video_is_opened() {
-        for video in ["C:/clips/a.mov", "C:/clips/a.MP4", "a.avi", "a.b.mkv"] {
+        for video in [
+            "C:/clips/a.mov",
+            "C:/clips/a.MP4",
+            "a.avi",
+            "a.b.mkv",
+            "a.m4v",
+        ] {
             assert!(is_video(Path::new(video)), "{video}");
         }
         for other in ["C:/clips/a.exe", "a.mov.bat", "a.lnk", "mov", ""] {

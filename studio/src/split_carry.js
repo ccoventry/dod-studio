@@ -30,7 +30,7 @@ import { clockRound } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
 import { STRINGS } from './strings.js';
-import { carryPick } from './capture_pick.js';
+import { carryPick, isPicked } from './capture_pick.js';
 
 /** Seconds a kill's gap from the first kill may differ by between scans. */
 const KILL_GAP_TOLERANCE = 0.5;
@@ -145,7 +145,8 @@ function rangeTarget(original, place) {
  * worked-on highlight is `uncarried` and nothing is set aside.
  */
 export function matchSplitHighlights(original, pieces) {
-  const own = (original?.streaks || []).filter(hasWork);
+  // Beside the clip a batch is being checked for alone, which needs no work on it.
+  const own = (original?.streaks || []).filter((s) => hasWork(s) || isPicked(s));
   const aside = highlightsSetAside(original);
   const candidates = candidatePieces(original, pieces || []);
   if (candidates.length === 0) {

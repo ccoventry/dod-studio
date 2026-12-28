@@ -199,6 +199,16 @@ describe('createBatchCatchUp', () => {
     expect(d[1].streaks[0].selected).toBe(true);
   });
 
+  it('leaves the tick of a clip captured alone', async () => {
+    const d = demos();
+    d.forEach((demo) => demo.streaks.forEach((s) => { s.selected = true; }));
+    const io = fakeIo({ catchUp: vi.fn(async () => ({ batches: [{ ...batch(d), one_alone: true }], waiting_for_game: false })) });
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.start();
+    expect(d[0].streaks[0].status).toBe(HIGHLIGHT_STATUS.CAPTURED);
+    expect(d.flatMap((demo) => demo.streaks.map((s) => s.selected))).not.toContain(false);
+  });
+
   it('keeps keys this build does not know, backing a schema 1 file up first', async () => {
     const saved = demos();
     const file = JSON.stringify({ version: '0.12.0', demos: saved, settings: { a: 1 }, profile: 'FOTW' });

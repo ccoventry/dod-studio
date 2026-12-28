@@ -190,6 +190,10 @@ pub struct CapturePayload {
     /// with `streaks`, recorded in the manifest (#545).
     #[serde(default)]
     pub streak_uids: Vec<String>,
+    /// One clip captured alone (the Clips page's Capture again), not what is
+    /// ticked, so nothing about it changes a tick.
+    #[serde(default)]
+    pub one_alone: bool,
     /// The project file the batch was started from, when it had one.
     #[serde(default)]
     pub project_path: Option<String>,
@@ -573,6 +577,9 @@ pub struct CaptureManifest {
     /// Each payload highlight's source demo, index-aligned the same way.
     #[serde(default)]
     pub streak_sources: Vec<String>,
+    /// The payload's `one_alone`, for a batch caught up on after a restart.
+    #[serde(default)]
+    pub one_alone: bool,
     /// The project file the batch was started from, when it had one.
     #[serde(default)]
     pub project_path: Option<String>,
@@ -1307,6 +1314,7 @@ pub async fn start_capture_batch_impl(
     let reuse_game_pid = payload.reuse_game_pid;
     // For the manifest (#545): which highlight each payload index is.
     let streak_uids = payload.streak_uids.clone();
+    let one_alone = payload.one_alone;
     let streak_sources: Vec<String> = payload
         .streaks
         .iter()
@@ -1496,6 +1504,7 @@ pub async fn start_capture_batch_impl(
                 agr_fps: patcher_config.effective_agr_fps(),
                 streak_uids,
                 streak_sources,
+                one_alone,
                 project_path,
                 settings: Some(native::hlcr::take_settings::CaptureSettings::from_config(
                     &patcher_config,

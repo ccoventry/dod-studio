@@ -82,37 +82,96 @@ test('a tick here is the highlight\'s own, and the main button starts today\'s b
   await expect(page.locator('.highlight-card .streak-select-cb').first()).toBeChecked();
 });
 
+/** Picks `name` in the ⋯ menu of the clip that holds `text`. */
+async function pick(page, text, name) {
+  await row(page, text).locator('.clip-more').click();
+  await menuItem(page, name).click();
+}
+
+/** The payload of the `n`th batch sent to the backend. */
+async function sentBatch(page, n = 1) {
+  await expect.poll(async () => (await calls(page, 'start_capture_batch')).length).toBe(n);
+  return (await calls(page, 'start_capture_batch')).at(-1).payload;
+}
+
+/** The backend's word that the batch `payload` ended with a take for its first highlight. */
+const endBatch = (page, payload) => page.evaluate((id) => {
+  const block = { take_key: `${id}/take0001`, take_folder: `H:/captures/${id}/take0001`, source_streak_indices: [0], captured: true, renderable: true };
+  window.__mockEmit('capture_takes_verified', { session_id: id, outcome: 'complete', total_count: 1, captured_count: 1, renderable_count: 1, capture_fps: 120, blocks: [block] });
+  window.__mockEmit('capture_status', { running: false, status: 'Finished' });
+}, payload.session_id);
+
 test('Capture again takes one clip alone, whatever is ticked, and leaves the ticks', async ({ page }) => {
   await bootClips(page);
-  await page.evaluate(() => { window.__mockInvokeHandlers.steam_state = () => 'ready'; });
-  const again = row(page, 'Through the window');
   await tick(page, 'Through the window').check();
   await expect(tickWords(page)).toHaveText('2 of 7 ticked');
-  await again.locator('.clip-more').click();
-  await menuItem(page, 'Capture again').click();
-  await expect.poll(async () => (await calls(page, 'start_capture_batch')).length).toBe(1);
-  const [{ payload }] = await calls(page, 'start_capture_batch');
+  await pick(page, 'Through the window', 'Capture again');
+  const payload = await sentBatch(page);
   expect(payload.streaks.map((s) => s.notes)).toEqual(['Through the window, then the flag']);
+  expect(payload.one_alone).toBe(true);
   await expect(tickWords(page)).toHaveText('2 of 7 ticked');
   await expect(run(page)).toHaveAttribute('title', 'A capture batch is running. Its Cancel button is at the bottom.');
   // No second one meanwhile.
   await row(page, 'Garand').locator('.clip-more').click();
   await expect(menuItem(page, /^Capture$/)).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.press('Escape');
-  await page.evaluate((id) => {
-    const block = { take_key: `${id}/take0001`, take_folder: `H:/captures/${id}/take0001`, source_streak_indices: [0], captured: true, renderable: true };
-    window.__mockEmit('capture_takes_verified', { session_id: id, outcome: 'complete', total_count: 1, captured_count: 1, renderable_count: 1, capture_fps: 120, blocks: [block] });
-    window.__mockEmit('capture_status', { running: false, status: 'Finished' });
-  }, payload.session_id);
-  await expect(again.locator('.clip-status')).toContainText('take0001');
+  await endBatch(page, payload);
+  await expect(row(page, 'Through the window').locator('.clip-status')).toContainText('take0001');
   // Its tick is still the user's, as are the others, which the next batch takes.
   await expect(tickWords(page)).toHaveText('2 of 7 ticked');
   await expect(run(page)).toHaveAttribute('aria-disabled', 'false');
+  await run(page).click();
+  const next = await sentBatch(page, 2);
+  expect([next.streaks.length, next.one_alone]).toEqual([2, false]);
+  await endBatch(page, next);
+  await expect(tickWords(page)).toHaveText('1 of 7 ticked');
+});
+
+test('after a Cancel, Capture again waits until the cancelled batch\'s takes are checked', async ({ page }) => {
+  await bootClips(page);
+  await run(page).click();
+  const payload = await sentBatch(page);
+  await page.evaluate(() => window.__mockEmit('capture_status', { running: true, status: 'Capturing' }));
+  await page.locator('#cancel-batch-btn').click();
+  await row(page, 'Through the window').locator('.clip-more').click();
+  await expect(menuItem(page, 'Capture again')).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  await endBatch(page, payload);
+  await expect(row(page, 'MP40 ×5').locator('.clip-status')).toContainText('Captured');
+  await row(page, 'Through the window').locator('.clip-more').click();
+  await expect(menuItem(page, 'Capture again')).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+test('a check that stops Capture again says why, and the ticks and their room are as before', async ({ page }) => {
+  await bootClips(page);
+  await tick(page, 'Through the window').check();
+  await expect(page.locator('.clips-room')).toContainText(/Needs [\d.]+ GB/);
+  const room = await page.locator('.clips-room').textContent();
+  await page.evaluate(() => { document.querySelector('#hlae-path-input').value = ''; });
+  await pick(page, 'Garand', /^Capture$/);
+  await expect(toast(page, 'Set hl.exe and hlae.exe').first()).toBeVisible();
+  await page.evaluate(() => { document.querySelector('#hlae-path-input').value = 'C:/HLAE/hlae.exe'; });
+  await expect(page.locator('.clips-room')).toHaveText(room);
+  // The clip's demo is gone.
+  await page.evaluate(() => { window.__mockInvokeHandlers.locate_missing_demos = ({ demos }) => demos.map(({ path }) => ({ path, candidate: null })); });
+  await pick(page, 'Garand', /^Capture$/);
+  await expect(page.locator('#batch-status')).toContainText("this clip's demo is missing");
+  await expect(tickWords(page)).toHaveText('2 of 7 ticked');
+  expect(await calls(page, 'start_capture_batch')).toEqual([]);
+});
+
+test('Capture again with the game open asks, and then still takes the one clip', async ({ page }) => {
+  await bootClips(page);
+  await page.evaluate(() => { window.__mockInvokeHandlers.check_engine_processes = () => true; });
+  await pick(page, 'Garand', /^Capture$/);
+  await page.locator('#process-modal-force-relaunch-btn').click();
+  const payload = await sentBatch(page);
+  expect([payload.streaks.length, payload.streaks[0].kill_count, payload.one_alone]).toEqual([1, 3, true]);
+  await expect(tickWords(page)).toHaveText('1 of 7 ticked');
 });
 
 test('a clip can be captured alone with nothing ticked, but not one marked Skip', async ({ page }) => {
   await bootClips(page);
-  await page.evaluate(() => { window.__mockInvokeHandlers.steam_state = () => 'ready'; });
   await page.getByRole('button', { name: 'Untick all' }).click();
   await row(page, '· Skip').locator('.clip-more').click();
   await expect(menuItem(page, 'Capture again')).toHaveAttribute('aria-disabled', 'true');

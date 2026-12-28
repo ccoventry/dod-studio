@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { carryPick, isOneAlone, isPicked, withOnly } from './capture_pick.js';
 import { computeRequiredCaptureBytes } from './capture_estimate.js';
 import { picksLostByRepair } from './cut_off_demos.js';
-import { applyCarriedWork } from './split_carry.js';
+import { applyCarriedWork, matchSplitHighlights } from './split_carry.js';
 
-const streak = (at, selected) => ({
-  selected, start_index: 0, end_index: 0, kills: [[at * 100, at, 'BAR']], viewdemo_times: [at], player_index: 1,
+const streak = (at, selected, weapon = 'BAR') => ({
+  selected, start_index: 0, end_index: 0, kills: [[at * 100, at, weapon]], viewdemo_times: [at], player_index: 1,
 });
 const demo = (path, ...streaks) => ({ path, streaks });
 
@@ -39,17 +39,24 @@ describe('what a batch takes', () => {
     expect(all).toBe(2 * one);
   });
 
-  it('follows the clip to the repaired copy of its demo, and is missed when the copy lacks it', async () => {
-    const before = demo('a.dem', streak(10, false));
-    const after = demo('a_repaired.dem', streak(10, false));
+  it('follows a clip with no work on it to the repaired copy of its demo', async () => {
+    const [before, after] = ['a.dem', 'a_repaired.dem'].map((path) => demo(path, streak(10, false), streak(50, false, 'K98')));
     const repaired = new Map([['a.dem', after]]);
     await withOnly(before.streaks[0], async () => {
-      expect(picksLostByRepair([before], [after], repaired)).toEqual([{ name: 'a.dem', missing: false, count: 1 }]);
-      applyCarriedWork(before, [{ from: before.streaks[0], to: after.streaks[0], piece: after, start_index: 0, end_index: 0 }]);
-      expect(isPicked(after.streaks[0])).toBe(true);
+      const { carried } = matchSplitHighlights(before, [{ ...after, splitIndex: 0 }]);
+      expect(carried.map(({ from }) => from)).toEqual([before.streaks[0]]);
+      applyCarriedWork(before, carried);
+      expect(after.streaks.map(isPicked)).toEqual([true, false]);
       expect(picksLostByRepair([before], [after], repaired)).toEqual([]);
     });
     carryPick(before.streaks[0], after.streaks[0]);
     expect(isPicked(after.streaks[0])).toBe(false);
+  });
+
+  it('is missed when the repaired copy lacks it', async () => {
+    const [before, after] = [demo('a.dem', streak(10, false)), demo('a_repaired.dem')];
+    await withOnly(before.streaks[0], async () => {
+      expect(picksLostByRepair([before], [after], new Map([['a.dem', after]]))).toEqual([{ name: 'a.dem', missing: false, count: 1 }]);
+    });
   });
 });

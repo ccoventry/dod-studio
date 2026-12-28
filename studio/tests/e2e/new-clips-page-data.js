@@ -93,6 +93,8 @@ export async function bootClips(page, { project = makeProject(), jobs = [] } = {
       files_exist: ({ paths }) => paths.map(() => true),
       take_capture_states: ({ takeFolders }) => takeFolders.map(() => ({ exists: true, renders: [] })),
       changed_demos: () => [],
+      locate_missing_demos: () => [],
+      steam_state: () => 'ready',
       locate_rendered_videos: ({ paths }) => paths,
       get_render_jobs: () => list,
       queue_render_batch: ({ payload }) => {

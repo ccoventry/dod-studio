@@ -4,7 +4,7 @@
 // take, pressed where they are, so each works and refuses as it does there.
 
 import { createContextMenu } from './context_menu.js';
-import { captureOne, isCaptureBusy } from './capture_pane.js';
+import { captureOne, isCaptureBusy, isCaptureStarting } from './capture_pane.js';
 import { CLIP_ACTION } from './clip_view.js';
 import { capturedBefore } from './clips_page_logic.js';
 import { locateRenderedVideos, logFrontendEvent, playVideo, revealInExplorer } from './ipc_bridge.js';
@@ -62,6 +62,7 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
   /** Why no capture can start now, or ''. */
   function captureReason(view) {
     if (view.locked) return STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE;
+    if (isCaptureStarting()) return S.CHECKING;
     if (isCaptureBusy()) return S.RUNNING;
     return isTryBusy() ? STRINGS.WATCH_IN_GAME.CAPTURE_WAITS_FOR_TRY : '';
   }
