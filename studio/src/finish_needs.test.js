@@ -26,6 +26,14 @@ describe('finishNeeds', () => {
   });
 });
 
+describe('finishNeeds for clips recorded finished (#1863)', () => {
+  it('needs FFmpeg to add their sound, though nothing is encoded', () => {
+    const finished = { codec: 'source_copy', addsSound: true, exportDirs: ['E:\\out'] };
+    expect(finishNeeds({ ...finished, ffmpegFound: true })).toBeNull();
+    expect(finishNeeds({ ...finished, ffmpegFound: false })).toEqual({ ffmpeg: true, folder: false, copy: false });
+  });
+});
+
 describe('finishNeedsSetting', () => {
   it('is the FFmpeg field first, then the export folder', () => {
     expect(finishNeedsSetting({ ffmpeg: true, folder: true }).field).toBe('#ffmpeg-override-path-input');

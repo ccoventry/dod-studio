@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { streakSeconds, streakKillSeconds, rampSavedSeconds, computeRequiredCaptureBytes, AGR_BYTES_PER_FRAME, bytesPerFrameFor, obsBytesPerSecond } from './capture_estimate.js';
+import { streakSeconds, streakKillSeconds, rampSavedSeconds, computeRequiredCaptureBytes, AGR_BYTES_PER_FRAME, bytesPerFrameFor, obsBytesPerSecond, nvencBytesPerSecond } from './capture_estimate.js';
 
 const opts = {
   preRollSeconds: 2, postRollSeconds: 0.6,
@@ -88,6 +88,26 @@ describe('an OBS take is billed by quality and length (#1096)', () => {
 
   it('bills an unknown quality as Standard', () => {
     expect(obsBytesPerSecond('', 2560, 1440, 120)).toBe(obsBytesPerSecond('standard', 2560, 1440, 120));
+  });
+});
+
+describe('a take recorded in HEVC (NVENC) is billed by its length (#1863)', () => {
+  const demos = [{ streaks: [{ selected: true, kills: [[0, 100], [0, 110]], start_index: 0, end_index: 1 }] }];
+  const bill = (w, h, fps) => computeRequiredCaptureBytes(demos, {
+    preRollSeconds: 0, postRollSeconds: 0, recordStartLead: 0, recordStopTrail: 0,
+    captureFps: fps, resWidth: w, resHeight: h, bytesPerSecond: nvencBytesPerSecond(w, h, fps),
+  });
+
+  it('agrees with the backend, figure for figure (builder/tests.rs pins the same numbers)', () => {
+    expect(bill(2560, 1440, 300)).toBe(1_033_333_334);
+    expect(bill(3840, 2160, 600)).toBe(4_650_000_000);
+    expect(bill(1280, 720, 60)).toBe(1_033_333_334);
+  });
+
+  it('is above the largest take measured, within 25%', () => {
+    const minute = nvencBytesPerSecond(2560, 1440, 300) * 60;
+    expect(minute).toBeGreaterThan(5150e6);
+    expect(minute).toBeLessThan(5150e6 * 1.25);
   });
 });
 

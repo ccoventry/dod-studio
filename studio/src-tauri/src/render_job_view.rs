@@ -8,7 +8,7 @@
 
 use super::{HistoryEntry, RenderJobRuntime};
 use native::hlcr::config::RenderCodec;
-use native::hlcr::scanner::{ClipType, clip_is_skip_eligible};
+use native::hlcr::scanner::{ClipType, clip_is_finished_picture, clip_is_skip_eligible};
 use native::hlcr::take_cleanup::attempt_stream;
 use native::shared::paths::take_key;
 use serde::Serialize;
@@ -58,7 +58,7 @@ pub struct RenderJobView {
     pub custom_codec_args: String,
     /// Whether "Skip (keep original)" is an offerable choice for this job —
     /// only true for an OBS-shaped clip (its own muxed-in audio, not HUD/alpha,
-    /// a captured video). `set_render_job_codec` enforces the same rule; this
+    /// a captured video) or one recorded finished (#1863). `set_render_job_codec` enforces the same rule; this
     /// is what lets the frontend decide whether to show the toggle at all.
     pub skip_available: bool,
     /// Every recorded render of this job's stream of the take, oldest first
@@ -81,7 +81,9 @@ impl RenderJobRuntime {
         // Custom's `label()` is just the fixed word "Custom" -- the actual
         // args live in `custom_codec_args`, so the summary has to build them
         // in specially rather than through `label()` alone.
-        let codec_label = if self.codec == RenderCodec::Custom {
+        let codec_label = if is_source_copy && clip_is_finished_picture(&self.clip) {
+            crate::messages::render::FINISHED_PICTURE_SUMMARY.to_string()
+        } else if self.codec == RenderCodec::Custom {
             format!("Custom ({})", self.custom_codec_args)
         } else {
             self.codec.label().to_string()

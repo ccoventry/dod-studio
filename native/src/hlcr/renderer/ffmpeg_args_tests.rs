@@ -529,6 +529,7 @@ fn a_take_with_no_sound_renders_with_a_silent_track_in_a_real_ffmpeg() {
             threads: 2,
             out_file: &out_file,
             tags: FileTags::default(),
+            shortest: true,
         }
         .to_args();
         assert!(
@@ -578,6 +579,7 @@ fn a_whole_command_line_runs_inputs_encoder_threads_audio_then_output() {
         threads: 8,
         out_file: &out_file,
         tags: FileTags::default(),
+        shortest: true,
     }
     .to_args();
     let mut expected: Vec<String> = "-y -hide_banner -probesize 32 -analyzeduration 0 -framerate 30 -i all/%05d.bmp -i sound.wav -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -threads 8 -c:a aac -b:a 192k -shortest -progress pipe:1 -loglevel error"
@@ -604,6 +606,7 @@ fn a_tagged_mov_render_writes_the_tag_as_a_kept_custom_key_before_the_output() {
             clip: Some("v1/s/t/1/all"),
             kills: Some("v1/9.000/4.510,hs,K98"),
         },
+        shortest: true,
     }
     .to_args();
     let tail: Vec<&str> = args[args.len() - 7..].iter().map(String::as_str).collect();

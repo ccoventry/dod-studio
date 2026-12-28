@@ -2632,6 +2632,18 @@ fn a_direct_to_video_take_is_billed_as_compressed_video_not_raw_frames() {
 }
 
 #[test]
+fn a_finished_recording_is_billed_by_its_length_not_by_its_frames() {
+    // Pinned in studio/src/capture_estimate.test.js too, so the Capture tab
+    // and the backend stay in step (#1863).
+    use crate::sys::disk::calculate_nvenc_video_bytes as bytes;
+    assert_eq!(bytes(2560, 1440, 300, 10.0), 1_033_333_334);
+    // A bigger picture or a faster capture scales it up, a smaller one does
+    // not shrink it.
+    assert_eq!(bytes(3840, 2160, 600, 10.0), 4_650_000_000);
+    assert_eq!(bytes(1280, 720, 60, 10.0), 1_033_333_334);
+}
+
+#[test]
 fn an_obs_take_is_billed_by_its_quality_setting_not_as_raw_frames() {
     use crate::patch::{CaptureMode, ObsRecordingQuality as Q};
     // #1096: one clip of a few seconds. The figures are pinned in

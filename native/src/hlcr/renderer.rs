@@ -8,6 +8,7 @@ use super::kill_times::{self, NoKillTimes};
 use super::scanner::{ClipData, ClipType};
 use lock_recover::lock_or_recover;
 
+mod added_sound;
 mod clip_frames;
 mod ffmpeg_args;
 mod ffmpeg_failure;
@@ -77,7 +78,8 @@ fn uncompressed_rgb_extra_bytes(clip: &ClipData, fps: u32) -> u64 {
 
 /// Best-effort required-bytes estimate for one job, whatever its status —
 /// exact for a SourceCopy job (the source file already exists on disk, so
-/// this just measures it). For every other codec: what finished renders of
+/// this just measures it, and the sound a finished picture gets,
+/// `added_sound`). For every other codec: what finished renders of
 /// the same codec, frame size and frame rate (#1918) actually wrote per
 /// frame, plus a margin, once there is one to learn from (#120); until then
 /// the same conservative raw-frame estimate as `estimate_reservation_bytes`
@@ -101,11 +103,8 @@ pub fn job_reservation_estimate(
 /// has read the rate already, like `run_render_job`'s drive routing.
 fn reservation_at_rate(clip: &ClipData, codec: RenderCodec, custom_args: &str, fps: u32) -> u64 {
     if codec == RenderCodec::SourceCopy {
-        let take_folder = PathBuf::from(&clip.take_folder);
-        let video_name = clip.video_file.as_deref().unwrap_or_default();
-        return std::fs::metadata(take_folder.join(&clip.img_folder).join(video_name))
-            .map(|m| m.len())
-            .unwrap_or_else(|_| estimate_reservation_bytes(clip));
+        return added_sound::skipped_clip_bytes(clip, fps)
+            .unwrap_or_else(|| estimate_reservation_bytes(clip));
     }
     let mut raw = estimate_reservation_bytes(clip);
     if codec == RenderCodec::UncompressedRgb {
@@ -440,7 +439,7 @@ pub async fn run_render_job(
         return;
     }
 
-    let encode = match ffmpeg_args::encode_settings(job.is_hud, &job.config) {
+    let encode = match added_sound::encode_for(&job) {
         Ok(encode) => encode,
         Err(reason) => {
             job.refuse(reason);
@@ -473,6 +472,8 @@ pub async fn run_render_job(
         threads,
         out_file: &output.partial,
         tags: ffmpeg_args::FileTags::of(&job),
+        // A silent track has no end of its own.
+        shortest: !job.adds_sound || job.clip.has_no_sound,
     }
     .to_args();
     ffmpeg_run::run_ffmpeg(&job, args, &output).await;
@@ -610,6 +611,9 @@ struct RenderJob {
     /// "Skip" — leave an OBS take as OBS wrote it. No FFmpeg involved at
     /// all, just a copy into the export pool with the pipeline's naming applied.
     is_source_copy: bool,
+    /// Skip on a take whose picture was recorded finished (#1863): FFmpeg
+    /// copies the picture as it is and adds the take's sound.
+    adds_sound: bool,
     /// Where the kills are in the video, or why nobody can say (part of
     /// #2067).
     kill_times: Result<String, NoKillTimes>,
@@ -626,7 +630,8 @@ impl RenderJob {
         let take_folder = PathBuf::from(&clip.take_folder);
         let (fps_used, fps_from_take) = super::take_meta::render_fps(&take_folder, config.fps);
         let is_hud = clip.clip_type == ClipType::HudOnly;
-        let is_source_copy = config.target_codec == RenderCodec::SourceCopy;
+        let is_skipped = config.target_codec == RenderCodec::SourceCopy;
+        let adds_sound = is_skipped && super::scanner::clip_is_finished_picture(&clip);
         // A HUD pass never uses them (`encode_settings`).
         let custom_args = config.custom_args().filter(|_| !is_hud);
         Self {
@@ -640,7 +645,8 @@ impl RenderJob {
             fps_used,
             fps_from_take,
             is_hud,
-            is_source_copy,
+            is_source_copy: is_skipped && !adds_sound,
+            adds_sound,
         }
     }
 

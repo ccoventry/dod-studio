@@ -251,16 +251,44 @@ other by far more than any encoder costs, not which encoder is better.
 - **Gives up the lossless master** (by design): a direct take can't be re-rendered to another codec without
   a second generation of loss. Ut Video stays the choice for HUD passes and alpha.
 
+## In Studio
+
+Configuration > Output Format > Capture Codec > **HEVC (NVENC)**, in Video mode. Ut Video stays the
+default. How a batch goes:
+
+1. **The batch start** settles the codec (`PatcherConfig::settle_capture_codec`): separate HUD,
+   splitstream or a take without sound still needs a render, so such a batch records in Ut Video. Then
+   HLAE's own FFmpeg encodes a few black frames of the batch's size (`shared::encoder_check`), and the
+   batch is refused when it can't: HLAE starts FFmpeg only as a clip records, so without the test every
+   take would come out with sound and no picture.
+2. **The helper cfg** gives every stream Ut Video, then the `main` stream (HLAE's composited `all`
+   picture) the NVENC options and `video.mp4` (`builder::helper_cfg`). A layer that a config turns on in
+   a way step 1 can't see is still recorded lossless.
+3. **The scan** reads the MP4's own frame count and size (`scanner::mov_probe`) and queues the take with
+   Skip on (`scanner::clip_is_finished_picture`).
+4. **The finish** (`renderer::added_sound`) copies the picture, adds the wav and writes a `.mov`: PCM
+   sound in an `.mp4` plays as static in VEGAS. It compares the clip's frame count with the recording's
+   before the take can be deleted, since the recording is the only picture there is. It runs after every
+   such batch, whatever "When a batch finishes" says.
+
+The space check bills 6.2 GB a minute at 2560x1440 and 300 fps, 20% above the largest take measured
+(5.15 GB a minute, #1914's busy clip; quiet clips came to 2.7 to 4.8), scaled up for a bigger picture or a higher rate.
+
+**What it gives up:** FFmpeg writes an MP4's index when the clip ends. A game killed or a PC that loses
+power mid-clip leaves a file nothing can read, so that clip has to be captured again; the clips before
+it are whole.
+
 ## Commands
 
-The NVENC capture, as set in the batch file (`all options` replaces Ut Video's):
+The NVENC capture as these measurements ran it (`all options` replaced Ut Video's; Studio sets it on
+`main` alone, above):
 
     mirv_movie_ffmpeg all enabled 1
     mirv_movie_ffmpeg all options "-c:v hevc_nvenc -preset p4 -tune hq -rc constqp -qp 15 -pix_fmt yuv420p -tag:v hvc1 {QUOTE}{AFX_STREAM_PATH}\video.mp4{QUOTE}"
 
 The finish, in the take folder (`take0000\all\video.mp4`, `take0000\sound.wav`):
 
-    ffmpeg -i all\video.mp4 -i sound.wav -map 0:v -map 1:a -c copy <clip>.mp4
+    ffmpeg -i all\video.mp4 -i sound.wav -map 0:v -map 1:a -c copy <clip>.mov
 
 ## Not measured
 

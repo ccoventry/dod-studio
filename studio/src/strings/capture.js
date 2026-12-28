@@ -181,6 +181,8 @@ export const CAPTURE_STRINGS = {
     finish: (codec) => (codec ? `Finish: ${codec}` : 'Finish: on'),
     FINISH_OFF: 'Finish: off',
     FINISH_KEEP: 'Keep as captured',
+    // Clips recorded in HEVC (NVENC) (#1863).
+    FINISH_RECORDED: 'add the sound, no render',
     NO_DESTINATION: 'No destination folder',
     LINK_TITLE: 'Open this setting in Configuration',
   },

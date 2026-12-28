@@ -16,7 +16,7 @@ import { finishNeedsSetting } from './finish_needs.js';
  * commandProfile, scheduledCount, bannedCount, decalFlush, finish,
  * destinations }`, where `commandProfile` is `{ name, edited }` (name empty
  * when the lists are on no profile) and `finish` is `{ enabled, codecLabel,
- * needs }` for the "When a batch finishes" step (`finishSummary`).
+ * needs, recordedFinished }` for the "When a batch finishes" step (`finishSummary`).
  */
 export function summaryParts(setup) {
   const s = STRINGS.CAPTURE_SUMMARY;
@@ -87,9 +87,12 @@ export function summaryParts(setup) {
 
 /** The finish step's text and the setting it links to: what is missing first
  *  (FFmpeg, then the export folder), else the codec it saves clips with. */
-function finishPart({ enabled, codecLabel, needs }, mode) {
+function finishPart({ enabled, codecLabel, needs, recordedFinished }, mode) {
   const s = STRINGS.CAPTURE_SUMMARY;
   if (!enabled) return { text: s.FINISH_OFF, tab: 'tab-render-output', field: '#config-finish-clips' };
+  // Clips recorded finished (#1863) only get their sound: the Capture Codec
+  // decides that, not the finish codec.
+  if (!needs && recordedFinished) return { text: s.finish(codecLabel), tab: 'tab-output-format', field: '#config-capture-codec' };
   if (!needs) return { text: s.finish(codecLabel || ''), tab: 'tab-render-output', field: finishCodecField(mode) };
   return { text: STRINGS.FINISH_NEEDS.stripPart(needs), ...finishNeedsSetting(needs) };
 }

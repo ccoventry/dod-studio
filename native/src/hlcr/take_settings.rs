@@ -20,7 +20,7 @@
 //! never compared.
 
 use crate::patch::types::{KillGapMode, KillGaps};
-use crate::patch::{CaptureMode, CommandRelation, CustomCommand, PatcherConfig};
+use crate::patch::{CaptureCodec, CaptureMode, CommandRelation, CustomCommand, PatcherConfig};
 use std::path::Path;
 
 /// The scheme of [`CaptureSettings::hash`]. Raise it when the text hashed
@@ -97,6 +97,11 @@ pub struct CaptureSettings {
 }
 
 impl CaptureSettings {
+    /// Whether the takes are finished pictures (#1863).
+    pub fn recorded_finished(&self) -> bool {
+        CaptureCodec::from_str_id(&self.codec).records_finished_picture()
+    }
+
     /// The settings `config` captures with, hash filled in. Reads the game's
     /// configs when Initial Commands don't state the field of view (the
     /// start-up configs cached; a config an Initial `exec` runs read once

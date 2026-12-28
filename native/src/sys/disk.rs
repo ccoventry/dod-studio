@@ -58,6 +58,23 @@ pub fn calculate_obs_bytes(
     (per_second * pixels.max(1.0) * rate.max(1.0) * (duration_secs as f64).ceil()).ceil() as u64
 }
 
+/// What a take recorded straight to HEVC NVENC (`CaptureCodec::HevcNvenc`,
+/// #1863) is billed at, in MB (10^6 bytes) per minute: the largest measured at
+/// 2560x1440 and 300 fps, 5,150 for #1914's busy clip, plus ~20% margin. Quiet
+/// clips came to 2,700 to 4,800 (`docs/nvenc_direct_capture.md`). Mirrored in
+/// `capture_estimate.js`'s `NVENC_MB_PER_MINUTE`.
+const NVENC_MB_PER_MINUTE: u64 = 6_200;
+
+/// What a take of `duration_secs` recorded straight to HEVC NVENC is expected
+/// to need on disk: an upper bound. Like an OBS take's, it is scaled up for a
+/// bigger or faster picture than the measured one, never down.
+pub fn calculate_nvenc_video_bytes(w: i32, h: i32, fps: i32, duration_secs: f32) -> u64 {
+    let pixels = w.max(0) as f64 * h.max(0) as f64 / (2560.0 * 1440.0);
+    let rate = fps.max(0) as f64 / 300.0;
+    let per_second = NVENC_MB_PER_MINUTE as f64 * 1_000_000.0 / 60.0;
+    (per_second * pixels.max(1.0) * rate.max(1.0) * (duration_secs as f64).ceil()).ceil() as u64
+}
+
 /// Bytes one recorded `mirv_agr` frame costs, rounded up. Measured on #403's
 /// test take: 7.3 MB for 32.6 s at 30 fps is ~7.5 KB a frame. It grows with
 /// how many models are on screen, so this is a planning figure, not a bound.

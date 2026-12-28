@@ -723,6 +723,7 @@ fn one_piece(ffmpeg: &str, clip: &ClipData, config: &RenderConfig, out: &Path) {
         threads: 2,
         out_file: out,
         tags: FileTags::default(),
+        shortest: true,
     }
     .to_args();
     // Its own `-y -hide_banner` and progress pipe are harmless here.

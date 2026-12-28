@@ -1891,6 +1891,91 @@ async fn a_take_with_no_sound_is_scanned_and_renders_with_a_sound_track() {
     assert!(report.contains("Duration: 00:00:00.5"), "{report}");
 }
 
+/// A finished recording end to end (#1863): the scan finds it, Skip adds the
+/// sound without encoding, every frame stays although the wav is a little
+/// short, and the picture's packets are the ones recorded. Skipped (passes)
+/// where no FFmpeg runs.
+#[tokio::test]
+async fn a_finished_recording_gets_its_sound_and_keeps_every_frame() {
+    let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
+        eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+        return;
+    };
+    let root = scratch("finished_end_to_end");
+    let take_folder = root.join("dodstudio_chain_01_b0").join("take0000");
+    let video = take_folder.join("all").join("video.mp4");
+    std::fs::create_dir_all(video.parent().unwrap()).unwrap();
+    let ffmpeg_ok = |args: &[&str], out: &Path| {
+        let ran = std::process::Command::new(&ffmpeg)
+            .args(["-y", "-loglevel", "error"])
+            .args(args)
+            .arg(out)
+            .output()
+            .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+    };
+    // Any codec will do: nothing decodes it.
+    ffmpeg_ok(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=64x48:rate=300",
+            "-frames:v",
+            "450",
+            "-c:v",
+            "mpeg4",
+        ],
+        &video,
+    );
+    ffmpeg_ok(
+        &["-f", "lavfi", "-i", "sine=r=22050", "-t", "1.45"],
+        &take_folder.join("sound.wav"),
+    );
+    let export_dir = root.join("export");
+    std::fs::create_dir_all(&export_dir).unwrap();
+
+    let (tx, clips) = mpsc::channel();
+    let (status_tx, _status) = mpsc::channel();
+    super::super::scanner::scan_folder_background(vec![root.to_path_buf()], tx, status_tx);
+    let clips: Vec<ClipData> = clips.try_iter().collect();
+    assert_eq!(clips.len(), 1, "{clips:?}");
+    assert_eq!(clips[0].frame_count, 450);
+
+    let config = RenderConfig {
+        ffmpeg_path: ffmpeg.to_string_lossy().into_owned(),
+        ..source_copy_config(&export_dir)
+    };
+    let updates = run(clips[0].clone(), config, false).await;
+    assert_eq!(last_finished(&updates), Some((true, None)), "{updates:?}");
+    let out = updates
+        .iter()
+        .find_map(|u| match u {
+            RenderUpdate::OutputPath(_, p) => Some(PathBuf::from(p)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(out.extension().unwrap(), "mov");
+    assert_eq!(clip_frames::count_frames(&out, ".mov"), Some(450));
+    let packets = |file: &Path| {
+        let ran = std::process::Command::new(&ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(file)
+            .args(["-map", "0:v", "-c", "copy", "-f", "data", "-"])
+            .output()
+            .unwrap();
+        ran.stdout
+    };
+    assert_eq!(packets(&out), packets(&video), "the picture is untouched");
+    let report = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-i"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&report.stderr);
+    assert!(report.contains("Audio: pcm_s16le"), "{report}");
+}
+
 /// A HUD video is never made with the Custom codec's arguments, so one that
 /// cuts the video there takes the kill times off the clip's render alone.
 #[test]

@@ -155,19 +155,33 @@ const AGR_SOUND_LINES: &str = "\n# AGR capture: sound only, the picture goes to 
 /// ordinary syntax. {QUOTE} is HLAE's own token for a literal quote, which is
 /// what keeps the inner path quoting away from the engine's parser entirely.
 ///
-/// The codec comes from the config — see `CaptureCodec` for why every option
-/// is lossless and RGB/4:4:4, and why the size ranking there is not the
+/// The codec comes from the config — see `CaptureCodec` for which options are
+/// lossless and RGB/4:4:4, and why the size ranking there is not the
 /// real-time-viability ranking.
+///
+/// HLAE keeps the options per stream, so a codec that records the finished
+/// picture (#1863) is given to `main` alone, HLAE's name for the composited
+/// stream. A layer the game's own configs turn on is still written lossless:
+/// 4:2:0 would destroy a HUD matte and blur a green one's edges.
 fn direct_to_video_lines(config: &PatcherConfig) -> String {
-    let codec_args = config.ffmpeg_capture_codec.args();
+    use crate::hlcr::scanner::{FINISHED_VIDEO_FILE, VIDEO_FILE};
+    use crate::patch::CaptureCodec;
+    let options = |streams: &str, codec: CaptureCodec, file: &str| {
+        format!(
+            "mirv_movie_ffmpeg {streams} options \"{} {{QUOTE}}{{AFX_STREAM_PATH}}\\{file}{{QUOTE}}\"\n",
+            codec.args(),
+        )
+    };
+    let codec = config.ffmpeg_capture_codec;
     let mut lines = String::new();
     lines.push_str("\n# Direct-to-video capture\n");
     lines.push_str("mirv_movie_ffmpeg all enabled 1\n");
-    lines.push_str(&format!(
-        "mirv_movie_ffmpeg all options \"{} {{QUOTE}}{{AFX_STREAM_PATH}}\\{}{{QUOTE}}\"\n",
-        codec_args,
-        crate::hlcr::scanner::VIDEO_FILE,
-    ));
+    if codec.records_finished_picture() {
+        lines.push_str(&options("all", CaptureCodec::default(), VIDEO_FILE));
+        lines.push_str(&options("main", codec, FINISHED_VIDEO_FILE));
+    } else {
+        lines.push_str(&options("all", codec, VIDEO_FILE));
+    }
     lines
 }
 

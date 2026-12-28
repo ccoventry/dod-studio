@@ -32,7 +32,8 @@ import { requestFinishClips, finishSummary } from './finish_clips.js';
 import { syncCommandProfileRow, getAllCommandProfiles, getActiveCommandProfile } from './command_profiles_ui.js';
 import { profileState } from './command_profiles.js';
 import { initCaptureSummary, renderCaptureSummary } from './capture_summary_ui.js';
-import { computeRequiredCaptureBytes, bytesPerFrameFor, obsBytesPerSecond } from './capture_estimate.js';
+import { computeRequiredCaptureBytes, bytesPerFrameFor } from './capture_estimate.js';
+import { codecSetup, takeBytesPerSecond, startCodecNotice } from './capture_codec_ui.js';
 import { readKillGaps, estimateKillGaps, wireKillGaps } from './kill_gaps_setting.js';
 import { uiStatusText } from './status_line.js';
 import { createCapturePrecheck } from './capture_precheck.js';
@@ -269,15 +270,10 @@ export async function refreshLaunchGuard(state) {
       resWidthVal,
       resHeightVal,
     ),
-    // An OBS take is billed by its length at its quality's rate (#1096).
-    bytesPerSecond: captureMode === 'obs'
-      ? obsBytesPerSecond(
-        document.querySelector('#config-obs-recording-quality')?.value,
-        resWidthVal,
-        resHeightVal,
-        numberField('#config-obs-capture-fps', 120, { integer: true, positive: true }),
-      )
-      : undefined,
+    bytesPerSecond: takeBytesPerSecond(
+      codecSetup(captureMode, getCommandsState()),
+      { width: resWidthVal, height: resHeightVal, captureFps: captureFpsVal },
+    ),
     // Long gaps between kills recorded sped up write fewer frames (#831).
     killGaps: estimateKillGaps(readKillGaps(), document.querySelector('#config-hook-runs-batch')?.checked ?? true),
   });
@@ -513,7 +509,7 @@ function currentCaptureSetup() {
     scheduledCount: lists.custom_commands.length,
     bannedCount: bannedCommandCount(),
     decalFlush: document.querySelector('#config-decal-flush')?.checked ?? false,
-    finish: finishSummary(mode),
+    finish: finishSummary(mode, codecSetup(mode, lists)),
     destinations: (state.targetDrives || []).filter(Boolean).length > 0,
   };
 }
@@ -801,6 +797,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   startKillfeedLayoutWarning({ el: document.querySelector('#killfeed-layout-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
   startFreezeWarning({ el: document.querySelector('#game-freeze-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
   startSkippedDemosLine({ el: document.querySelector('#skipped-demos-warning'), listen, toast: (text) => showToast(text, 'warning', 20000) });
+  startCodecNotice({ listen, toast: (text) => showToast(text, 'warning', 20000) });
   initCaptureSummary(currentCaptureSetup);
   currentOnSettingsChange = onSettingsChange || null;
   currentOnStatusChange = onStatusChange || null;

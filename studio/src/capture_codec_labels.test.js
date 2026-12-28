@@ -14,7 +14,7 @@ function codecOptions() {
 describe('Capture Codec labels (#1681)', () => {
   it('each option on the page shows its catalog text before the strings load', () => {
     const options = codecOptions();
-    expect(options.map((o) => o.value)).toEqual(['utvideo', 'ffv1', 'x264_lossless', 'rawvideo']);
+    expect(options.map((o) => o.value)).toEqual(['utvideo', 'hevc_nvenc', 'ffv1', 'x264_lossless', 'rawvideo']);
     for (const { key, text } of options) expect(text).toBe(STRINGS.CAPTURE_CONFIG[key]);
   });
 

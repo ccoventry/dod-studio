@@ -233,7 +233,9 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
       endsSeen: queued?.batches_ended,
       cancelsSeen: queued?.cancels,
     }),
-    payloadFor: (clip) => renderPayloadFor([clip.take_folder], clip.capture_fps, clip.capture_mode),
+    payloadFor: (clip) => renderPayloadFor([clip.take_folder], clip.capture_fps, clip.capture_mode, {
+      recordedFinished: !!clip.recorded_finished,
+    }),
     wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     onSkip: (reason) => showToast(
       reason === 'custom_args' ? STRINGS.FINISH.SKIPPED_CUSTOM_ARGS : STRINGS.FINISH.SKIPPED_NO_EXPORT_DIR,

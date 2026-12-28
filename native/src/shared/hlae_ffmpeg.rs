@@ -90,6 +90,19 @@ pub enum HlaeFfmpeg {
 }
 
 impl HlaeFfmpeg {
+    /// The FFmpeg HLAE would start, when it is there.
+    pub fn program(&self) -> Option<&Path> {
+        match self {
+            HlaeFfmpeg::Bundled { path } => Some(path),
+            HlaeFfmpeg::Linked {
+                target,
+                target_exists: true,
+                ..
+            } => Some(target),
+            _ => None,
+        }
+    }
+
     /// Whether HLAE would actually find something usable.
     pub fn is_usable(&self) -> bool {
         match self {

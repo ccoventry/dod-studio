@@ -4,6 +4,7 @@ use std::sync::mpsc;
 use walkdir::WalkDir;
 
 mod media_probe;
+mod mov_probe;
 use media_probe::{avi_dimensions, avi_frame_count, read_bmp_dimensions, video_has_audio};
 
 /// An AVI's frame rate from its header, `(rate, scale)`: see
@@ -17,6 +18,11 @@ pub(crate) fn avi_frame_rate(path: &Path) -> Option<(u32, u32)> {
 /// For checking a segmented render's joined clip (#1451).
 pub(crate) fn avi_video_frames(path: &Path) -> Option<usize> {
     avi_frame_count(path)
+}
+
+/// A MOV's or MP4's frame count from its index: see `mov_probe::video_track`.
+pub(crate) fn mov_video_frames(path: &Path) -> Option<usize> {
+    mov_probe::video_track(path).map(|track| track.frames)
 }
 
 /// What a clip's frames are. Saved renders and settings spell it `"single"`
@@ -123,8 +129,9 @@ pub struct ClipData {
     pub has_no_sound: bool,
 }
 
-/// Whether a clip is eligible for "Skip (keep original)" — no FFmpeg pass at
-/// all, just a copy of `video_file` into the export pool.
+/// Whether a clip is eligible for "Skip (keep original)" — nothing encodes
+/// it: an OBS take's `video_file` is copied into the export pool as it is, and
+/// a finished picture ([`clip_is_finished_picture`]) only gets its sound.
 ///
 /// Shared between the Tauri layer's per-job toggle gate
 /// (`studio/src-tauri/src/render_manager.rs`'s `skip_available`) and
@@ -132,16 +139,33 @@ pub struct ClipData {
 /// apart about which clips qualify — the same reason `is_renderable_take` is
 /// shared between the capture and render sides.
 pub fn clip_is_skip_eligible(clip: &ClipData) -> bool {
-    clip.clip_type != ClipType::HudOnly
+    let has_its_own_sound = clip.clip_type != ClipType::HudOnly
         && clip.wav_file.is_none()
         && !clip.has_no_sound
-        && clip.video_file.is_some()
+        && clip.video_file.is_some();
+    has_its_own_sound || clip_is_finished_picture(clip)
+}
+
+/// Whether the clip's picture was recorded finished (#1863,
+/// `CaptureCodec::records_finished_picture`): it needs its sound beside it,
+/// and no encode. A scan queues such a clip with Skip on. The wav, or the
+/// take's own word that it has none, tells it from an OBS take in an MP4.
+pub fn clip_is_finished_picture(clip: &ClipData) -> bool {
+    clip.clip_type != ClipType::HudOnly
+        && clip.video_file.as_deref() == Some(FINISHED_VIDEO_FILE)
+        && (clip.wav_file.is_some() || clip.has_no_sound)
 }
 
 /// The file `mirv_movie_ffmpeg` is told to write, per stream. Also what the
 /// scanner looks for to tell a video take from a frame sequence, so the two
 /// cannot drift apart.
 pub const VIDEO_FILE: &str = "video.avi";
+
+/// The file a codec that records the finished picture writes instead
+/// (#1863). Another name than [`VIDEO_FILE`], so what is on disk says which it
+/// is, also in a take whose settings nobody recorded; MP4, which holds HEVC as
+/// editors expect it.
+pub const FINISHED_VIDEO_FILE: &str = "video.mp4";
 
 /// `.wav` files sitting directly in a take folder, sorted case-insensitively
 /// so take selection is deterministic.
@@ -234,6 +258,9 @@ fn on_disk_name(folder: &Path) -> String {
 /// that as "fall back to a conservative estimate" rather than a hard error.
 fn stream_dimensions(folder: &Path) -> (u32, u32) {
     if let Some(video) = stream_video_path(folder) {
+        if is_finished_picture(&video) {
+            return mov_probe::video_track(&video).map_or((0, 0), |track| track.size);
+        }
         return avi_dimensions(&video).unwrap_or((0, 0));
     }
     read_bmp_dimensions(folder).unwrap_or((0, 0))
@@ -244,6 +271,9 @@ fn stream_dimensions(folder: &Path) -> (u32, u32) {
 /// render starts (#2300).
 pub(crate) fn stream_frame_count(folder: &Path) -> usize {
     if let Some(video) = stream_video_path(folder) {
+        if is_finished_picture(&video) {
+            return mov_video_frames(&video).unwrap_or(0);
+        }
         // Only AVI carries the count somewhere this cheap to reach. An
         // OBS-written MP4 or MKV keeps it behind a container walk that is not
         // worth doing for a progress bar, so 0 stands — which the UI shows as
@@ -251,6 +281,31 @@ pub(crate) fn stream_frame_count(folder: &Path) -> usize {
         return avi_frame_count(&video).unwrap_or(0);
     }
     count_bmps(folder)
+}
+
+/// Whether `video` is a finished picture HLAE's FFmpeg wrote (#1863): a
+/// [`FINISHED_VIDEO_FILE`] in one of HLAE's numbered takes, with HLAE's wav
+/// beside its stream folder, or, for a take with its sound off, a recorded
+/// Capture Codec that says so. An OBS take can hold a file of that name too,
+/// but never a wav.
+fn is_finished_picture(video: &Path) -> bool {
+    let is_named_so = video
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case(FINISHED_VIDEO_FILE));
+    let Some(take_folder) = video.parent().and_then(Path::parent) else {
+        return false;
+    };
+    is_named_so
+        && is_hlae_take_folder(take_folder)
+        && (take_wav(take_folder).is_some() || recorded_finished_picture(take_folder))
+}
+
+/// Whether the take's `dodstudio_take.json` names a Capture Codec that records
+/// the finished picture.
+fn recorded_finished_picture(take_folder: &Path) -> bool {
+    crate::hlcr::take_meta::read_for_take(take_folder)
+        .and_then(|meta| meta.settings)
+        .is_some_and(|settings| settings.recorded_finished())
 }
 
 /// The video inside a stream folder, when that is what it holds.
@@ -305,7 +360,8 @@ pub fn is_take_folder(folder: &Path) -> bool {
 /// header, a frame sequence's by its files. `None` when no stream there can
 /// be counted this cheaply (an OBS MP4/MKV, an AGR take, no stream at all),
 /// so an unknown length is never taken for a short one (#1105). An AVI whose
-/// header says 0 frames was never finalised and counts as 0.
+/// header says 0 frames was never finalised and counts as 0, and so does a
+/// finished picture (#1863) whose index is missing.
 pub fn take_frame_count(folder: &Path) -> Option<usize> {
     collect_image_folders(folder)
         .iter()
@@ -316,6 +372,9 @@ pub fn take_frame_count(folder: &Path) -> Option<usize> {
                     .is_some_and(|e| e.eq_ignore_ascii_case("avi")) =>
             {
                 Some(avi_frame_count(&video).unwrap_or(0))
+            }
+            Some(video) if is_finished_picture(&video) => {
+                Some(mov_video_frames(&video).unwrap_or(0))
             }
             Some(_) => None,
             None => Some(count_bmps(stream)),
@@ -457,13 +516,15 @@ fn is_hlae_take_folder(folder: &Path) -> bool {
 }
 
 /// Whether HLAE wrote this stream folder: a frame sequence (its
-/// `00000.bmp`), or `mirv_movie_ffmpeg`'s [`VIDEO_FILE`] (#2300). OBS writes
+/// `00000.bmp`), or `mirv_movie_ffmpeg`'s [`VIDEO_FILE`] (#2300) or
+/// [`FINISHED_VIDEO_FILE`] ([`is_finished_picture`], #1863). OBS writes
 /// MP4, MKV or MOV, but its Custom Output (FFmpeg) can write an AVI too, so
 /// [`sound_without_wav`] also asks what the take recorded.
 fn is_hlae_stream(stream: &Path) -> bool {
     stream.join("00000.bmp").exists()
-        || stream_video_path(stream)
-            .is_some_and(|v| v.extension().is_some_and(|e| e.eq_ignore_ascii_case("avi")))
+        || stream_video_path(stream).is_some_and(|v| {
+            v.extension().is_some_and(|e| e.eq_ignore_ascii_case("avi")) || is_finished_picture(&v)
+        })
 }
 
 /// A BMP stream folder: its first frame is there. Never a take itself, and

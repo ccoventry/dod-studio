@@ -20,7 +20,9 @@
 //! `DS_UPDATE_GOLDEN=1` and review the diff.
 
 use super::*;
-use crate::patch::types::{CaptureMode, CommandRelation, CustomCommand, KillGapMode, KillGaps};
+use crate::patch::types::{
+    CaptureCodec, CaptureMode, CommandRelation, CustomCommand, KillGapMode, KillGaps,
+};
 use crate::test_support::Scratch;
 use std::sync::Arc;
 
@@ -222,8 +224,13 @@ pub(super) fn build_golden_batch(
 /// Builds the payload's batch in `mode` and checks it against
 /// `golden/<name>.txt`.
 fn check_golden(name: &str, mode: CaptureMode) {
+    check_golden_recorded_in(name, mode, CaptureCodec::default());
+}
+
+fn check_golden_recorded_in(name: &str, mode: CaptureMode, codec: CaptureCodec) {
     let root = Scratch::new(format!("batch_golden_{name}"));
-    let config = config(&root, mode);
+    let mut config = config(&root, mode);
+    config.ffmpeg_capture_codec = codec;
     let streaks = payload();
     let (jobs, _headroom) = build_golden_batch(&streaks, &config);
     let batch_file = crate::patch::runtime_batch::batch_file_playing(
@@ -275,6 +282,17 @@ fn a_frame_sequence_batch_writes_what_it_always_has() {
 #[test]
 fn a_direct_to_video_batch_writes_what_it_always_has() {
     check_golden("direct_to_video", CaptureMode::DirectToVideo);
+}
+
+/// The finished picture's codec goes to HLAE's composited stream alone, after
+/// the line that gives every stream Ut Video (#1863).
+#[test]
+fn a_batch_recorded_finished_names_its_codec_for_the_picture_alone() {
+    check_golden_recorded_in(
+        "finished_picture",
+        CaptureMode::DirectToVideo,
+        CaptureCodec::HevcNvenc,
+    );
 }
 
 #[test]

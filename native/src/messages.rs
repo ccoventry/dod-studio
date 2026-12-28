@@ -182,6 +182,13 @@ pub fn could_not_run(path: impl Display, err: impl Display) -> String {
     format!("could not run {}: {}", path, err)
 }
 
+// shared/encoder_check.rs (#1863)
+pub const FFMPEG_GAVE_NO_REASON: &str = "FFmpeg gave no reason";
+
+pub fn encoder_test_timed_out(seconds: u64) -> String {
+    format!("FFmpeg did not finish a test within {seconds} s")
+}
+
 pub fn did_not_respond_to_version_flag(path: impl Display) -> String {
     format!("{} did not respond to -version", path)
 }

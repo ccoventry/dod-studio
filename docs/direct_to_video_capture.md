@@ -10,9 +10,11 @@
 > `mirv_movie_separate_hud 1` is typed into Initial Commands (see "Separate HUD does not survive
 > `mirv_movie_ffmpeg`" below; those sections stay as the measurements behind that decision).
 >
-> **Still open:** the stream-copy fast path — remuxing instead of re-encoding for the simple
-> non-HUD case, which was the headline win — is not built; every take still goes through a full
-> render. Capture-time codec throughput is unmeasured. The launch-flag set is bisected down to
+> **The stream-copy fast path** — adding the sound without re-encoding, for the simple non-HUD
+> case — is the Capture Codec HEVC (NVENC) (#1863, [nvenc_direct_capture.md](nvenc_direct_capture.md),
+> "In Studio"). Every take in a lossless codec still goes through a full render.
+>
+> **Still open:** capture-time throughput of FFV1 and x264 lossless is unmeasured. The launch-flag set is bisected down to
 > `-afxForceAlpha8 1` ([#69](https://github.com/ccoventry/dod-studio/issues/69)).
 >
 > Read `docs/goldsrc_dod_quirks.md` and `docs/hlae_protocols.md` first — the engine and HLAE facts
@@ -317,8 +319,9 @@ Four things settled:
 2. **HLAE writes the stream folders lowercase** — `hudcolor`/`hudalpha`, not the camelCase the
    command uses for the stream names. The scanner's lookup is case-insensitive either way.
 3. **`pix_fmt` is `gbrp`** — lossless planar RGB, no chroma subsampling. This is what makes the
-   `extractplanes=r` alpha path safe, and it is the constraint any capture-codec dropdown has to
-   respect: a 4:2:0 codec would destroy the alpha channel silently. Each codec option asks for an
+   `extractplanes=r` alpha path safe, and it is the constraint every codec given to a HUD stream has
+   to respect: a 4:2:0 codec would destroy the alpha channel silently. HEVC (NVENC) is 4:2:0, so only
+   the `main` stream (the `all` picture) gets it, in a batch with no HUD streams (#1863). Each codec option asks for an
    RGB format its encoder accepts (`CaptureCodec::args`): FFmpeg replaces a refused one with its own
    pick and only warns, which is how FFV1 and x264 lossless drifted (#1662).
 4. **All three streams and the audio agree exactly** — 1218 frames, 10.150s video against 10.150023s
@@ -487,4 +490,4 @@ The first capture review (`step_back_reviews.md`) recommended keeping HLAE and t
 - HLAE's own motion blur (`mirv_sample`): 8-25x the capture time (#727). Blending the 300 fps frames afterwards costs no capture time.
 - The hook DLL capturing by itself (frames from the GPU straight to NVENC, without HLAE's readback and pipe): days of 32-bit R&D and a second capture path to keep. Only worth a look if #1816 shows the pipe is the limit.
 
-**Open, in #1816:** a faster render codec (DNxHR HQ; one report says `prores_ks` runs on one thread in fixed-quality mode, unconfirmed here) and capturing straight to NVENC so there is no render. The capture codec list rules out lossy codecs only because the render always re-encodes; with no render, that reason goes away.
+**Open, in #1816:** a faster render codec (DNxHR HQ; one report says `prores_ks` runs on one thread in fixed-quality mode, unconfirmed here). Capturing straight to NVENC so there is no render is #1863.
