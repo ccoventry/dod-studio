@@ -33,9 +33,9 @@
 // one that doesn't play, then one whose kill clock is stuck, then the shorter
 // (lengths within 1% are equal), then a repaired copy beside a whole one
 // (copy_order.js; its Split Maps piece doesn't come first for being a piece, so
-// neither takes the whole one's place), then one being added over one already
-// in the project, the newer file, the path. The
-// owner's work doesn't count: it moves to the copy that stays
+// neither takes the whole one's place), then one with a connection stall, then
+// one being added over one already in the project, the newer file, the path.
+// The owner's work doesn't count: it moves to the copy that stays
 // (covered_demo_work.js).
 //
 // Who takes part: only a demo scanned by this version of highlight detection

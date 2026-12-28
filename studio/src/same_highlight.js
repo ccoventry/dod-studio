@@ -28,13 +28,13 @@
 // Which one is kept: the most complete (most kills); then a Split Maps piece
 // over its original (it plays one map, with no level change, and is what a
 // batch captures anyway, #1374); then one that plays (not damaged, missing
-// or without camera data); then one whose
-// recording has a clock; then a whole copy over a repaired one, whose gap plays as
-// a freeze (givesWayToWhole); then the copy
-// holding the owner's work (mark, note, Kill Range, status, tick); then the
-// longer recording, the older file and the path (copy_order.js), so the choice
-// never flips between runs. The others
-// are repeats: Review and Select All skip them, and they stay tickable by hand.
+// or without camera data); then one whose recording has a clock; then a whole
+// copy over a repaired one, whose gap plays as a freeze (givesWayToWhole);
+// then the copy holding the owner's work (mark, note, Kill Range, status,
+// tick); then the longer recording, one with no connection stall, the older
+// file and the path (copy_order.js), so the choice never flips between runs.
+// The others are repeats: Review and Select All skip them, and they stay
+// tickable by hand.
 //
 // Nothing is ever written onto a highlight here. When both copies have
 // a Review mark or note and they differ, neither is a repeat: both stay, each

@@ -36,8 +36,8 @@ const framesOf = (demo) => demo.playback_frames || 0;
 /**
  * Whether `demo` is a repaired copy beside a whole one in `demos`, all copies
  * of one recording: one that plays with no connection stall to stop it (#2297),
- * was never repaired and is about as long. Not the demo it was repaired from, whatever its scan says: something in it
- * needed the repair.
+ * was never repaired and is about as long. Not the demo it was repaired from,
+ * whatever its scan says: something in it needed the repair.
  */
 export function givesWayToWhole(demo, demos) {
   return wholeCopiesBeside(demo, demos).length > 0;
@@ -70,8 +70,9 @@ function lengthsOf(run, demoOf) {
 /** The length tie-breakers for items equal on everything before them: the
  *  copies within SAME_LENGTH_SHARE of the longest first, as one equal tier,
  *  then the shorter ones longest first; each tier with a repaired
- *  copy after a whole one, then by `tieBreak`, then older file first, then by
- *  path. Measured against the longest rather than pair by pair, so three
+ *  copy after a whole one, then one with a connection stall last (#2297: a
+ *  repair of only a stall leaves the length as it was), then by `tieBreak`,
+ *  then older file first, then by path. Measured against the longest rather than pair by pair, so three
  *  near-equal lengths can't chain into an order that depends on where the sort
  *  starts (#1590). */
 function byLengthThenAge(run, demoOf, tieBreak) {
@@ -80,9 +81,11 @@ function byLengthThenAge(run, demoOf, tieBreak) {
   const equalToLongest = (e) => longest - frames(e) <= longest * SAME_LENGTH_SHARE;
   const demos = run.map(demoOf);
   const byWhole = first((e) => !givesWayToWhole(demoOf(e), demos));
+  const byStall = first((e) => !(demoOf(e).stall_stop_secs > 0));
   return [...run].sort((a, b) => (Number(equalToLongest(b)) - Number(equalToLongest(a)))
     || (equalToLongest(a) ? 0 : frames(b) - frames(a))
     || byWhole(a, b)
+    || byStall(a, b)
     || tieBreak(a, b)
     || (modifiedSecs(demoOf(a)) - modifiedSecs(demoOf(b)))
     || String(demoOf(a).path).localeCompare(String(demoOf(b).path)));

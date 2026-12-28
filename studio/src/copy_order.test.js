@@ -156,4 +156,11 @@ describe('a demo with a connection stall (#2297)', () => {
     expect(leaving([full, cut])).toEqual(['cut.dem']);
     expect(keptIn([full, cut], cut)).toBe('full.dem');
   });
+
+  it('leaves for its repaired copy of the same length', () => {
+    const m = demoOf('m', [1, 2], { stall_stop_secs: 500, modified_unix_secs: 1 });
+    const repaired = demoOf('m_repaired', [1, 2], { modified_unix_secs: 2 });
+    expect(leaving([m, repaired])).toEqual(['m.dem']);
+    expect(keptIn([m, repaired], m)).toBe('m_repaired.dem');
+  });
 });
