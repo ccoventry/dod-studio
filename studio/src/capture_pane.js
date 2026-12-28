@@ -53,6 +53,7 @@ import { usableCaptureBytes, windowsDriveShortWarning, readWindowsDriveKeepFree,
 import { syncCaptureFieldErrors } from './capture_field_errors.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { createBatchUntick } from './batch_untick.js';
+import { isOneAlone, isPicked, withOnly } from './capture_pick.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 
 let listeningForExternalErrors = false;
@@ -88,6 +89,19 @@ let startCaptureClick = null;
  *  batch Studio offers itself (batch_resume.js, #20). */
 export function startCaptureFromOffer() {
   return startCaptureClick ? startCaptureClick() : Promise.resolve();
+}
+
+/** Whether a batch runs, is being checked, or was just handed over and has not
+ *  reported yet: Cancel Batch is on from that moment. */
+export function isCaptureBusy() {
+  return capturingInFlight || isCaptureStarting() || document.querySelector('#cancel-batch-btn')?.disabled === false;
+}
+
+/** Runs Start Capture Batch for `streak` alone, whatever is ticked. */
+export async function captureOne(streak) {
+  if (isCaptureBusy()) return;
+  await withOnly(streak, startCaptureFromOffer);
+  refreshLaunchGuard(); // for what is ticked again
 }
 // getState callback captured from initCaptureUI() so refreshLaunchGuard()
 // can be called with no args from other panes (e.g. main.js after a target
@@ -335,7 +349,7 @@ export async function refreshLaunchGuard(state) {
   // captured nothing. It belongs here rather than in the click handler so the
   // button is simply not live until there is something to capture.
   const selectedHighlights = (resolvedState.currentScannedDemos || []).reduce(
-    (total, demo) => total + (demo.streaks || []).filter((s) => s.selected === true).length,
+    (total, demo) => total + (demo.streaks || []).filter(isPicked).length,
     0
   );
   const noHighlightsSelected = selectedHighlights === 0;
@@ -397,7 +411,7 @@ export async function refreshLaunchGuard(state) {
   const agrFpsMissing = agrMode && agrFpsRaw <= 0;
   const blocked = bannedCommandsPresent || pathsMissing || agrFpsMissing || noHighlightsSelected || noDrivesConfigured || noUsableSpace || (insufficientSpace && !makesRoom);
 
-  if (!capturingInFlight && !precheck?.isChecking()) {
+  if (!isCaptureBusy()) {
     startBtn.disabled = blocked;
   }
   // Every change that can block Start comes through here, so the strip
@@ -477,7 +491,7 @@ export async function refreshLaunchGuard(state) {
     footerRequiredEl.style.color = insufficientSpace ? 'var(--danger)' : 'var(--ok)';
   }
 
-  return { requiredBytes, availableBytes, blocked, noHighlightsSelected, agrFpsMissing, windowsDriveShort };
+  return { requiredBytes, availableBytes, blocked, noHighlightsSelected, bannedCount, pathsMissing, agrFpsMissing, windowsDriveShort };
 }
 
 // ── Custom Engine Commands (Init / Before-After) ──────────────────────────────
@@ -1105,7 +1119,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       if (total === 0) return;
 
       // The captured highlights are done: untick them (short ones stay).
-      if (lastDispatch) {
+      if (lastDispatch && !lastDispatch.keepTicks) {
         createBatchUntick({
           getDemos: () => (currentGetState ? currentGetState() : null)?.currentScannedDemos || [],
           onSelectionChange: () => { if (currentOnStatusChange) currentOnStatusChange(); },
@@ -1165,7 +1179,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           demo.streaks.forEach(streak => {
             // Opt-in model (detail_pane.js) — see computeRequiredCaptureBytes above.
             // A Skip highlight is locked out even if something ticked it (#44).
-            if (streak.selected === true && !isSkipped(streak)) {
+            if (isPicked(streak) && !isSkipped(streak)) {
               selectedStreaks.push(streak);
               selectedDemoPaths.push(demo.path);
             }
@@ -1184,6 +1198,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     lastDispatch = { sessionId, streaks: selectedStreaks, demoPaths: selectedDemoPaths, kill_gaps: settings.kill_gaps };
     // The finish step (#440) picks its codec by the mode this batch used.
     lastDispatch.captureMode = settings.capture_mode;
+    // A clip captured alone was not taken for its tick, so its tick stays.
+    lastDispatch.keepTicks = isOneAlone();
     // The rate the mode really records at, for the take's capture history (#439).
     lastDispatch.captureFps = captureRateOf(settings.capture_mode, settings);
     return {
@@ -1263,6 +1279,11 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           // and it should not arrive behind a modal about closing their game.
           if (guard.noHighlightsSelected) {
             stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
+          } else if (guard.bannedCount > 0) {
+            // These two grey Start out, but a batch Studio starts itself gets here.
+            stopWith(STRINGS.CAPTURE.bannedCommandsWarning(guard.bannedCount));
+          } else if (guard.pathsMissing) {
+            stopWith(STRINGS.CAPTURE.PATHS_MISSING_WARNING);
           } else if (guard.agrFpsMissing) {
             stopWith(STRINGS.CAPTURE.AGR_FPS_REQUIRED_WARNING);
           } else if (guard.windowsDriveShort) {
@@ -1299,7 +1320,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       precheck.step('maps');
       // A demo damaged before its map starts never loads, and the batch would
       // wait minutes on it: it is left out and named (#2228).
-      const tickedOf = (s) => (s.currentScannedDemos || []).filter((d) => (d.streaks || []).some((st) => st.selected === true));
+      const tickedOf = (s) => (s.currentScannedDemos || []).filter((d) => (d.streaks || []).some(isPicked));
       const ticked = tickedOf(state);
       let picked = leaveOutDemosWithNoMap(ticked);
       if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);

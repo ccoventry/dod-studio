@@ -4,8 +4,10 @@
 // take, pressed where they are, so each works and refuses as it does there.
 
 import { createContextMenu } from './context_menu.js';
+import { captureOne, isCaptureBusy } from './capture_pane.js';
 import { CLIP_ACTION } from './clip_view.js';
-import { locateRenderedVideos, revealInExplorer } from './ipc_bridge.js';
+import { capturedBefore } from './clips_page_logic.js';
+import { locateRenderedVideos, logFrontendEvent, playVideo, revealInExplorer } from './ipc_bridge.js';
 import { deleteTakes } from './render_pane.js';
 import { isTryBusy, TRY_EVENT, tryButtonTitle } from './watch_in_game_logic.js';
 import { showToast } from './toast.js';
@@ -20,11 +22,12 @@ const jobButton = (job, name) =>
   document.querySelector(`#render-jobs-tbody tr[data-job-id="${CSS.escape(job.id)}"] .render-job-${name}-btn`);
 
 const reveal = (path) => revealInExplorer(path).catch(() => {}); // it toasts and logs its own failure
+const play = (path) => playVideo(path).catch(() => {}); // so does this
 
-/** Shows a finished video in its folder, wherever it was moved to since. */
-async function showVideo(path) {
+/** Hands a finished video to `show`, wherever it was moved to since. */
+async function withVideo(path, show) {
   const [now] = await locateRenderedVideos([path]) ?? [path];
-  if (now) reveal(now);
+  if (now) show(now);
   else showToast(S.VIDEO_GONE, 'warning', VIDEO_GONE_TOAST_MS);
 }
 
@@ -43,7 +46,7 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
   function run(clip, view, id) {
     if (id === CLIP_ACTION.RENDER) render([view.take]);
     if (id === CLIP_ACTION.CANCEL) press(clip, 'cancel');
-    if (id === CLIP_ACTION.VIDEO) showVideo(view.video);
+    if (id === CLIP_ACTION.VIDEO) withVideo(view.video, reveal);
   }
 
   function tryItem(clip, action, label) {
@@ -53,6 +56,24 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
       title: tryButtonTitle(action),
       disabled: isTryBusy(),
       onSelect: () => document.dispatchEvent(new CustomEvent(TRY_EVENT, { detail: { action, demo, streak } })),
+    };
+  }
+
+  /** Why no capture can start now, or ''. */
+  function captureReason(view) {
+    if (view.locked) return STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE;
+    if (isCaptureBusy()) return S.RUNNING;
+    return isTryBusy() ? STRINGS.WATCH_IN_GAME.CAPTURE_WAITS_FOR_TRY : '';
+  }
+
+  function captureItem(clip, view) {
+    const start = () => {
+      logFrontendEvent(S.CAPTURE_ONE_LOG);
+      captureOne(clip.streak);
+    };
+    return {
+      label: capturedBefore([clip]) ? S.CAPTURE_AGAIN : S.CAPTURE_ONE,
+      title: S.CAPTURE_ONE_TITLE, disabled: captureReason(view), onSelect: start,
     };
   }
 
@@ -72,11 +93,14 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
       label: S.moreFor(view.name),
       focusFirst: byKey,
       items: [
+        captureItem(clip, view),
         view.busy
           ? { label: S.CANCEL_RENDER, onSelect: () => press(clip, 'cancel') }
           : { label: rendered ? S.RENDER_AGAIN : S.RENDER, disabled: view.renderReason, onSelect: () => render([view.take]) },
         view.failed && { label: S.SHOW_LOG, onSelect: () => press(clip, 'view-log') },
-        { label: S.SHOW_VIDEO, title: S.SHOW_VIDEO_TITLE, disabled: !view.video && S.NO_VIDEO, onSelect: () => showVideo(view.video) },
+        { separator: true },
+        { label: S.PLAY, title: S.PLAY_TITLE, disabled: !view.video && S.NO_VIDEO, onSelect: () => withVideo(view.video, play) },
+        { label: S.SHOW_VIDEO, title: S.SHOW_VIDEO_TITLE, disabled: !view.video && S.NO_VIDEO, onSelect: () => withVideo(view.video, reveal) },
         { label: S.OPEN_TAKE, disabled: !view.take && view.renderReason, onSelect: () => reveal(view.take.folder) },
         { separator: true },
         tryItem(clip, 'watch', W.WATCH_BUTTON),

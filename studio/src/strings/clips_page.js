@@ -98,7 +98,12 @@ export const CLIPS_PAGE_STRINGS = {
     RENDER: 'Render',
     RENDER_AGAIN: 'Render again',
     CANCEL_RENDER: 'Cancel render',
-    SHOW_VIDEO: 'Show video',
+    CAPTURE_ONE: 'Capture',
+    CAPTURE_AGAIN: 'Capture again',
+    CAPTURE_ONE_TITLE: 'Captures just this clip, with every check a batch makes. The ticks stay as they are.',
+    PLAY: 'Play',
+    PLAY_TITLE: "Opens the finished video in the PC's own player. A big ProRes file may not play smoothly there.",
+    SHOW_VIDEO: 'Show in folder',
     SHOW_VIDEO_TITLE: 'Shows the finished video in its folder',
     VIDEO_GONE: "The video isn't where it was saved. Find Moved Videos, under ⋯ at the top, looks for it.",
     SHOW_LOG: 'Show render log',
@@ -141,6 +146,8 @@ export const CLIPS_PAGE_STRINGS = {
     ADD_CLIPS_TITLE: 'Opens Demos. A highlight you mark Keep or tick there is a clip here.',
     EMPTY: 'No clips yet. In Demos, mark a highlight Keep or tick it, and it shows here.',
     NONE_MATCH: 'No clip matches the search and filters.',
+
+    CAPTURE_ONE_LOG: 'Clips page: capturing one clip alone, whatever is ticked.',
 
     // render_takes.js
     renderStartToast: (n) => `Looking for ${counted(n, 'take', 'takes')} to render…`,

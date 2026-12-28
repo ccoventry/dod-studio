@@ -30,6 +30,7 @@ import { clockRound } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
 import { STRINGS } from './strings.js';
+import { carryPick } from './capture_pick.js';
 
 /** Seconds a kill's gap from the first kill may differ by between scans. */
 const KILL_GAP_TOLERANCE = 0.5;
@@ -244,6 +245,7 @@ export function applyCarriedWork(original, carried) {
     if (from.status !== undefined) to.status = from.status;
     if (from.statusByHand) to.statusByHand = true;
     if (from.selected !== undefined) to.selected = from.selected;
+    carryPick(from, to);
     if (from.notes !== undefined) to.notes = from.notes;
     if (from.clipName !== undefined) to.clipName = from.clipName;
     if (from.curation !== undefined) to.curation = from.curation;

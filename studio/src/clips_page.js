@@ -107,6 +107,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   const source = createClipsSource({ getDemos, getTakeIndex, getProjectTeams });
   const history = createCaptureHistory({
     getTakeIndex, getDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer,
+    videoLabel: STRINGS.CLIPS_PAGE.SHOW_VIDEO,
   });
   // What hide() undoes, last first; null while hidden.
   let undo = null;

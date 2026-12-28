@@ -1577,6 +1577,16 @@ export async function revealInExplorer(path) {
     });
 }
 
+/** Opens a finished video in the PC's own player. */
+export async function playVideo(path) {
+  return invoke("play_video", { path })
+    .catch((err) => {
+      console.error("IPC Execution Error (play_video):", err);
+      showToast(STRINGS.IPC.videoPlayFailed(err), 'error');
+      throw err;
+    });
+}
+
 /** Opens Windows' Recycle Bin, where the Demo Auditor's deletes go. */
 export async function openRecycleBin() {
   return invoke("open_recycle_bin")

@@ -13,6 +13,18 @@ pub fn videos_located(total: usize, moved: usize, missing: usize, ms: u128) -> S
     )
 }
 
+pub fn video_played(path: &str) -> String {
+    format!("[play-video] opened {path} in the PC's player")
+}
+
+pub fn video_not_played(path: &str, err: impl Display) -> String {
+    format!("[play-video] couldn't open {path}: {err}")
+}
+
+pub fn not_a_video(path: impl Display) -> String {
+    format!("{path} isn't a video Studio renders")
+}
+
 pub fn autosave_write_failed(err: impl Display) -> String {
     format!("[render_autosave] Failed to write lockfile: {err}")
 }
