@@ -674,8 +674,8 @@ fn sound_export_lines_keep_their_wording() {
         ),
         "⚠️ **No sound in this batch's takes**: `mirv_movie_export_sound 0` in `quiet.cfg` line \
          1 (run by `exec quiet.cfg` in Initial Commands) turns HLAE's sound export off, so no \
-         take gets a `sound.wav`, and Render Studio lists only takes with sound. Studio keeps \
-         the value as set. To record sound, remove that line or set it to 1."
+         take gets a `sound.wav`, and Render Studio gives each clip a silent sound track. Studio \
+         keeps the value as set. To record sound, remove that line or set it to 1."
     );
     assert_eq!(
         off(cvar, "0", INITIAL_COMMANDS, true),

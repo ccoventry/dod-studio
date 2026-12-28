@@ -53,7 +53,7 @@ pub fn off(cvar: &str, value: &str, source: impl Display, agr: bool) -> String {
     let lost = if agr {
         "no `.agr` gets its sound beside it as a `.wav`"
     } else {
-        "no take gets a `sound.wav`, and Render Studio lists only takes with sound"
+        "no take gets a `sound.wav`, and Render Studio gives each clip a silent sound track"
     };
     format!(
         "⚠️ **No sound in this batch's takes**: `{cvar} {value}` in {source} turns HLAE's sound \

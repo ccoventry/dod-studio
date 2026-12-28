@@ -307,7 +307,7 @@ fn the_off_warning_names_the_file_an_initial_exec_runs() {
         "{text}"
     );
     assert!(
-        text.contains("Render Studio lists only takes with sound"),
+        text.contains("Render Studio gives each clip a silent sound track"),
         "{text}"
     );
 }
