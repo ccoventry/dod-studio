@@ -1026,6 +1026,8 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "url",
+ "webview2-com",
+ "windows-core 0.62.2",
  "windows-sys 0.61.2",
  "winreg",
  "zip",
