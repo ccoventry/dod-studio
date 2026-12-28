@@ -4,6 +4,7 @@ use std::fmt::Display;
 
 use native::demo_split_run::{LeftOut, SplitDone, Written};
 use native::utils::duration_text::duration_text;
+use native::utils::plural::{counted, plural};
 
 /// A multi-map scan starts.
 pub fn scan_started(folder: impl Display, recursive: bool) -> String {
@@ -23,8 +24,9 @@ pub fn scan_ended(found: usize, secs: f64, cancelled: bool) -> String {
         "done in"
     };
     format!(
-        "[split] scan {how} {}: {found} multi-map demo(s) found",
-        duration_text(secs)
+        "[split] scan {how} {}: {found} multi-map {} found",
+        duration_text(secs),
+        plural(found, "demo", "demos")
     )
 }
 
@@ -45,7 +47,7 @@ pub fn part_removed(part: impl Display) -> String {
 
 /// What a split was asked for: the ticked maps.
 pub fn ticked_maps(n: usize) -> String {
-    format!("{n} map(s) ticked")
+    format!("{} ticked", counted(n, "map", "maps"))
 }
 
 /// What a split was asked for: every map of at least `secs` seconds.
@@ -67,8 +69,9 @@ pub fn split_ended(
         "done in"
     };
     format!(
-        "[split] {demo} {how} {}: {pieces} piece(s) written, {bytes} bytes",
-        duration_text(secs)
+        "[split] {demo} {how} {}: {} written, {bytes} bytes",
+        duration_text(secs),
+        counted(pieces, "piece", "pieces")
     )
 }
 
@@ -160,7 +163,7 @@ mod tests {
         );
         let done = scan_ended(3, 2.0, false);
         assert!(done.starts_with("[split] scan done in "), "{done}");
-        assert!(done.ends_with("3 multi-map demo(s) found"), "{done}");
+        assert!(done.ends_with("3 multi-map demos found"), "{done}");
         assert!(scan_ended(0, 1.0, true).contains("cancelled after"));
         assert_eq!(scan_failed("nope"), "[split] scan failed: nope");
     }
@@ -168,15 +171,15 @@ mod tests {
     #[test]
     fn the_split_lines_say_the_demo_the_pieces_and_the_error() {
         assert_eq!(
-            split_started("a.dem", "2 map(s) ticked"),
-            "[split] splitting a.dem (2 map(s) ticked)"
+            split_started("a.dem", "2 maps ticked"),
+            "[split] splitting a.dem (2 maps ticked)"
         );
         let done = split_ended("a.dem", 2, 1024, 3.0, false);
         assert!(done.starts_with("[split] a.dem done in "), "{done}");
-        assert!(done.ends_with("2 piece(s) written, 1024 bytes"), "{done}");
+        assert!(done.ends_with("2 pieces written, 1024 bytes"), "{done}");
         assert!(split_ended("a.dem", 1, 1, 1.0, true).contains("cancelled after"));
         assert_eq!(split_failed("a.dem", "boom"), "[split] a.dem failed: boom");
-        assert_eq!(ticked_maps(2), "2 map(s) ticked");
+        assert_eq!(ticked_maps(2), "2 maps ticked");
         assert_eq!(maps_of_at_least(60.0), "every map of 60 s or more");
     }
 
@@ -215,7 +218,7 @@ mod tests {
             1.0,
         );
         assert!(
-            done.contains("done in") && done.ends_with("2 piece(s) written, 15 bytes"),
+            done.contains("done in") && done.ends_with("2 pieces written, 15 bytes"),
             "{done}"
         );
         let cut = end_line("a.dem", &Ok(outcome(vec![piece(10)], vec![], true)), 1.0);
@@ -241,7 +244,7 @@ mod tests {
         );
         assert!(
             some.contains("done in")
-                && some.ends_with("1 piece(s) written, 10 bytes; 2 failed: boom; bang"),
+                && some.ends_with("1 piece written, 10 bytes; 2 failed: boom; bang"),
             "{some}"
         );
         let none = end_line(
@@ -271,9 +274,7 @@ mod tests {
         }];
         let line = end_line("a.dem", &Ok(done), 1.0);
         assert!(
-            line.ends_with(
-                "1 piece(s) written, 10 bytes; left out 1 map: dod_railroad2_s9a (7.0 s)"
-            ),
+            line.ends_with("1 piece written, 10 bytes; left out 1 map: dod_railroad2_s9a (7.0 s)"),
             "{line}"
         );
         let two = [
@@ -302,7 +303,7 @@ mod tests {
         done.already = vec![there];
         let line = end_line("a.dem", &Ok(done), 1.0);
         assert!(
-            line.ends_with("1 piece(s) written, 10 bytes; 1 already split: a_split1_armory.dem"),
+            line.ends_with("1 piece written, 10 bytes; 1 already split: a_split1_armory.dem"),
             "{line}"
         );
         assert_eq!(already(&[]), "");

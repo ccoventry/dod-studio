@@ -3,6 +3,8 @@
 
 use std::fmt::Display;
 
+use crate::utils::plural::counted;
+
 /// The demo path has no parent folder to write the parts into.
 pub fn demo_has_no_folder() -> String {
     "the demo has no folder".to_string()
@@ -48,7 +50,10 @@ pub fn piece_name_taken(file: impl Display) -> String {
 /// The written part read back as other than exactly its one map, so it is not
 /// saved.
 pub fn map_read_back_as_other_maps(part: usize, map: &str, maps: usize) -> String {
-    format!("map {part} ({map}) read back as {maps} map(s); it was not saved")
+    format!(
+        "map {part} ({map}) read back as {}; it was not saved",
+        counted(maps, "map", "maps")
+    )
 }
 
 /// Added to a split's error when some maps failed and others were written:
