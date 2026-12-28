@@ -9,6 +9,8 @@
 // - `keepLabels`: today's labels stay (two fields on one line, or a sentence)
 // - `keep`: today's labels that stay, for a second field on the row
 // - `leaveOff`: anything else of today's that the page's own text replaces
+// - `long`: a path or a template needs the row's whole width: `always`, or `narrow` for
+//   one that fits beside its name in a wide window (settings_page.css)
 // - `shownWith`: today's groups that come and go with other settings; the row shows
 //   while one of them does
 
@@ -21,24 +23,24 @@ const LINE = '.inline-controls';
 const seconds = (id, field, more = {}) => ({ id, field, nodes: [[field, STACKED]], leaveOff: [`${STACKED}:has(${field}) .setting-hint`], ...more });
 
 const GAME = [
-  { id: 'halfLife', field: '#hl-install-choice', nodes: [['#hl-install-choice', INPUT_ROW], '#hl-path-warning', '#hl-build-warning'] },
+  { id: 'halfLife', long: 'narrow', field: '#hl-install-choice', nodes: [['#hl-install-choice', INPUT_ROW], '#hl-path-warning', '#hl-build-warning'] },
   { id: 'gameFolder', field: '#config-game-folder', nodes: [['#config-game-folder', INPUT_ROW], '#config-game-folder-warning'] },
-  { id: 'hlae', field: '#hlae-path-input', nodes: [['#hlae-path-input', INPUT_ROW], '#hlae-path-warning'] },
-  { id: 'ffmpeg', field: '#ffmpeg-override-path-input', nodes: [['#ffmpeg-override-path-input', INPUT_ROW], '#ffmpeg-path-warning'] },
+  { id: 'hlae', long: 'narrow', field: '#hlae-path-input', nodes: [['#hlae-path-input', INPUT_ROW], '#hlae-path-warning'] },
+  { id: 'ffmpeg', long: 'narrow', field: '#ffmpeg-override-path-input', nodes: [['#ffmpeg-override-path-input', INPUT_ROW], '#ffmpeg-path-warning'] },
   { id: 'hlaeFfmpeg', nodes: [['#hlae-ffmpeg-status', INPUT_ROW]] },
   { id: 'gameBehind', field: '#config-keep-game-behind', nodes: [['#config-keep-game-behind', GROUP]] },
   { id: 'menuSize', field: '#config-menu-scale', nodes: ['#config-menu-scale-row'], shownWith: ['#config-menu-scale-row'] },
 ];
 
 const FILES = [
-  { id: 'captureFolders', field: '#drive-path-input', nodes: ['#target-drive-list', '#target-drive-same-warning', ['#drive-path-input', INPUT_ROW]] },
-  { id: 'clipFolders', field: '#render-export-dir-input', nodes: ['#render-export-dir-list', '#render-export-dir-same-warning', ['#render-export-dir-input', INPUT_ROW], ['#render-export-pool-free', INPUT_ROW]] },
+  { id: 'captureFolders', long: 'always', field: '#drive-path-input', nodes: ['#target-drive-list', '#target-drive-same-warning', ['#drive-path-input', INPUT_ROW]] },
+  { id: 'clipFolders', long: 'always', field: '#render-export-dir-input', nodes: ['#render-export-dir-list', '#render-export-dir-same-warning', ['#render-export-dir-input', INPUT_ROW], ['#render-export-pool-free', INPUT_ROW]] },
   { id: 'afterFinish', field: '#config-take-after-finish', nodes: [['#config-take-after-finish', GROUP], ['#config-take-delete-when-needed', GROUP], '#config-take-after-finish-hint'], keep: ['label[for="config-take-delete-when-needed"]'] },
   { id: 'windowsDrive', field: '#config-windows-drive-keep-free', nodes: [['#config-windows-drive-keep-free', GROUP]] },
 ];
 
 const OBS = [
-  { id: 'obsPath', field: '#config-obs-exe-path', nodes: [['#config-obs-exe-path', GROUP]] },
+  { id: 'obsPath', long: 'narrow', field: '#config-obs-exe-path', nodes: [['#config-obs-exe-path', GROUP]] },
   { id: 'obsAddress', nodes: [['#config-obs-host', GROUP]], keepLabels: true },
   { id: 'obsPassword', field: '#config-obs-password', nodes: [['#config-obs-password', GROUP], '#obs-status'] },
   { id: 'obsRate', field: '#config-obs-capture-fps', nodes: [['#config-obs-capture-fps', GROUP], '[data-str="CAPTURE_CONFIG.OBS_CAPTURE_FPS_WARNING"]'] },
@@ -68,7 +70,7 @@ const LENGTH = [
   { id: null, nodes: ['#roll-floor-banner'] },
   seconds('startLead', '#config-record-start-lead'),
   seconds('stopTrail', '#config-record-stop-trail'),
-  { id: 'killGaps', nodes: [['#config-kill-gap-seconds', STACKED]], keepLabels: true },
+  { id: 'killGaps', long: 'narrow', nodes: [['#config-kill-gap-seconds', STACKED]], keepLabels: true },
   seconds('preRoll', '#config-pre-roll'),
   seconds('postRoll', '#config-post-roll'),
   seconds('initialDelay', '#config-initial-delay', { shownWith: ['#config-initial-delay-group'] }),
@@ -87,7 +89,7 @@ const RENDER = [
 ];
 
 const NAMES = [
-  { id: 'nameTemplate', field: '#config-clip-name-template', nodes: [['#config-clip-name-template', INPUT_ROW], '#config-clip-name-errors', '#config-clip-name-warnings', '#config-clip-name-preview', '#config-clip-name-chips'] },
+  { id: 'nameTemplate', long: 'narrow', field: '#config-clip-name-template', nodes: [['#config-clip-name-template', INPUT_ROW], '#config-clip-name-errors', '#config-clip-name-warnings', '#config-clip-name-preview', '#config-clip-name-chips'] },
 ];
 
 const ADVANCED = [
@@ -96,7 +98,7 @@ const ADVANCED = [
   { id: 'scanWorkers', field: '#config-scan-workers', nodes: [['#config-scan-workers', INPUT_ROW]] },
   { id: 'tempDemos', field: '#config-auto-clear-temp-demos', nodes: [['#config-auto-clear-temp-demos', GROUP]] },
   { id: 'patchedCopy', field: '#config-save-local-patched', nodes: [['#config-save-local-patched', GROUP]] },
-  { id: 'hookDll', field: '#goldsrc-hooks-dll-choice', nodes: ['#goldsrc-hooks-dll-row', '#goldsrc-hooks-path-warning'], shownWith: ['#goldsrc-hooks-dll-row'] },
+  { id: 'hookDll', long: 'narrow', field: '#goldsrc-hooks-dll-choice', nodes: ['#goldsrc-hooks-dll-row', '#goldsrc-hooks-path-warning'], shownWith: ['#goldsrc-hooks-dll-row'] },
 ];
 
 /**

@@ -211,6 +211,53 @@ for (const width of [800, 1000, 1200, 1440, 1920]) {
   });
 }
 
+for (const width of [800, 1000, 1200, 1440]) {
+  test(`a long folder path and clip name show whole, ${width}px wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const folder = 'D:/dodstudio-captures/season-14/playoffs/raw-takes-here';
+    await openSettings(page, { settings: { target_drives: [folder], render_export_dirs: [folder], clip_name_template: '{date}_{map}_{player}_{kills}k_{weapon}_{n}' } });
+    // The folder's own check has answered, so its label stands beside it.
+    await expect(page.locator('#target-drive-list .output-row-status')).toBeVisible();
+    const cut = await page.locator(':is(#target-drive-list, #render-export-dir-list) input, #config-clip-name-template')
+      .evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => `${el.id} ${el.scrollWidth} in ${el.clientWidth}`));
+    expect(cut).toEqual([]);
+  });
+}
+
+test('the Half-Life list opens over the rows under it, and Tab goes on to Browse', async ({ page }) => {
+  await openSettings(page);
+  await page.locator('#hl-install-choice').focus();
+  const list = page.locator('.page-row[data-row="halfLife"] .search-select-panel');
+  await expect(list).toBeVisible();
+  const onTop = await list.evaluate((el) => {
+    const { left, bottom } = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(left + 10, bottom - 4));
+  });
+  expect(onTop).toBe(true);
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#hl-browse-btn')).toBeFocused();
+});
+
+test('a batch refused for a wrong HLAE path offers its setting', async ({ page }) => {
+  await bootNewLook(page, { demos: 2 });
+  await page.evaluate(() => {
+    const h = window.__mockInvokeHandlers;
+    h.locate_missing_demos = () => [];
+    h.changed_demos = () => [];
+    h.validate_paths = () => { throw new Error('HLAE executable not found at the specified path.'); };
+    h.diagnose_executable_paths = ({ paths }) => paths.map((p) => (/hlae/i.test(p) ? 'not_found' : 'ok'));
+  });
+  await page.locator('#master-demo-table-body tr').first().click();
+  await page.locator('.streak-select-cb').first().check();
+  await page.locator('#start-capture-btn').click();
+  const toast = page.locator('#toast-container .toast', { hasText: 'HLAE executable not found' });
+  await expect(toast).toHaveCount(1);
+  await toast.getByRole('button', { name: 'Open the setting' }).click();
+  await expect(title(page)).toHaveText('Settings');
+  await expect(page.locator('#hlae-path-input')).toBeFocused();
+  await expect(page.locator('.page-row[data-row="hlae"]')).toBeInViewport();
+});
+
 test('Help is a page: what the Help menu holds, by its line or Alt + H', async ({ page }) => {
   await bootNewLook(page);
   await page.keyboard.press('Alt+h');
@@ -290,6 +337,15 @@ test('Setup is a page, its steps listed with what each one found', async ({ page
   await expect(title(page)).toHaveText('Set up DoD Studio');
   await page.locator('#setup-skip-btn').click();
   await expect(title(page)).toHaveText('Analyzer');
+  // From Help it goes back to Help, and from there a line of the sidebar still leaves.
+  await line(page, 'help').click();
+  await page.locator('.help-page .page-row[data-row="setup"] button').click();
+  await page.locator('#setup-skip-btn').click();
+  await expect(title(page)).toHaveText('Help');
+  await expect(page.locator('.help-page')).toBeVisible();
+  await line(page, 'demos').click();
+  await expect(title(page)).toHaveText('Demos');
+  await expect(page.locator('.help-page')).toBeHidden();
 });
 
 test('a page that changes behind an open window leaves the keyboard in it', async ({ page }) => {

@@ -60,12 +60,14 @@ function openPage(page, lastSettingsTab) {
  *   openOwn: (id: string, onLeave?: () => void) => void, closeOwn: (id: string) => void }}
  *   show and hide do nothing when the frame is already that way. openOwn opens one of
  *   the frame's own pages; onLeave runs when another page takes its place. closeOwn
- *   uncovers the page beneath, if that own page is still the open one.
+ *   goes back, if that own page is still the open one: to Help if it was opened there,
+ *   else to the page beneath.
  */
 export function createPageShell({ getProject }) {
   // What hide() undoes, last first; null while hidden.
   let undo = null;
-  // The frame's own page that is open, `{ id, onLeave }`, or null.
+  // The frame's own page that is open, `{ id, onLeave, from }`, or null. `from` is the
+  // own page it was opened from, where that one has nothing to end when it is left.
   let own = null;
   // Marks and names the open page, while the frame shows.
   let drawPage = () => {};
@@ -176,15 +178,18 @@ export function createPageShell({ getProject }) {
   function openOwn(id, onLeave) {
     if (!undo || own?.id === id) return;
     const last = own;
-    own = { id, onLeave };
+    own = { id, onLeave, from: last && !last.onLeave ? last : null };
     last?.onLeave?.();
     drawPage();
     focusTitle();
   }
 
   function closeOwn(id) {
-    if (own?.id !== id) return;
-    own = null;
+    if (own?.id === id) backTo(own.from);
+  }
+
+  function backTo(page) {
+    own = page;
     drawPage();
     focusTitle();
     // What it covered may have been drawn while it had no size.
@@ -198,8 +203,8 @@ export function createPageShell({ getProject }) {
       drawPage();
       return;
     }
-    const { id, onLeave } = own;
-    closeOwn(id);
+    const { onLeave } = own;
+    backTo(null);
     onLeave?.();
   }
 

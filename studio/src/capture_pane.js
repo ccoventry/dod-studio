@@ -13,6 +13,7 @@ import { leaveOutDemosWithNoMap } from './no_map_demos.js';
 import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
 import { bumpBatchSerial, batchStopped, batchChecked } from './batch_serial.js';
 import { showToast } from './toast.js';
+import { openBrokenPath } from './broken_path.js';
 import { requestProcessGuardedLaunch } from './detail_pane.js';
 import { createListEditor } from './list_editor.js';
 import { attachCommandSuggest } from './command_suggest.js';
@@ -1216,8 +1217,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     const runChecksAndStart = async () => {
       let state = getState ? getState() : { scanPaths: [], targetDrives: [], currentScannedDemos: [] };
       // Shows `text` as a toast and on the line, and brings Start back.
-      const stopWith = (text) => {
-        showToast(text, 'error');
+      const stopWith = (text, action) => {
+        showToast(text, 'error', action ? 12000 : undefined, { action });
         precheck.stop(text);
       };
 
@@ -1343,8 +1344,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       try {
         await validatePaths(activePayload.hlae_path, activePayload.game_path);
       } catch (err) {
-        console.error("Executable path validation failed:", err);
-        stopWith(String(err));
+        stopWith(String(err), await openBrokenPath(activePayload.hlae_path));
         return;
       }
       // A map missing a WAD file stops the game as it loads (#1592).
