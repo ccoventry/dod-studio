@@ -84,6 +84,13 @@ describe('the Demos page\'s words in the new look', () => {
     expect(MISSING_DEMOS.result({ name: '2026-09-07_match.dem', missing: 1 })).toBe('2026-09-07_match.dem is still missing.');
   });
 
+  it('say damage alone in plain words, and anything more as today without its sign', () => {
+    const { barText } = INSTEAD.QUEUE_ATTENTION;
+    expect(barText(1, { repair: 1 })).toBe('1 demo is damaged');
+    expect(barText(1204, { repair: 1204 })).toBe('1,204 demos are damaged');
+    expect(barText(2, { repair: 1, group: 1 })).not.toMatch(/⚠|are damaged/);
+  });
+
   it('cut a player\'s many names in a heading, never its counts', () => {
     const heading = INSTEAD.WORKSPACE.groupHeader('an old name / '.repeat(20), 3, 12);
     expect(heading.length).toBeLessThan(115);

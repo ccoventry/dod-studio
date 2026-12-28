@@ -140,23 +140,11 @@ for (const [width, height, scroller] of [[1000, 700, 'pane-workspace'], [800, 60
   test(`one thing scrolls on the left, ${width} by ${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     const demos = longList();
-    // Enough in the totals for a second line of them in the low windows.
-    demos[1].streaks = Array.from({ length: 1204 }, () => ({ ...demos[1].streaks[0], status: 'Pending', selected: true }));
     await bootList(page, { demos });
     const scrolls = await side(page).evaluate((el) => [el, ...el.querySelectorAll('*')]
       .filter((n) => ['auto', 'scroll'].includes(getComputedStyle(n).overflowY) && n.scrollHeight > n.clientHeight)
       .map((n) => n.id || n.className));
     expect(scrolls).toEqual([scroller]);
-    // The totals stay in sight, over the last card or under it.
-    const foot = await pane(page).locator('.demos-foot').boundingBox();
-    const area = await side(page).boundingBox();
-    expect(Math.abs(foot.y + foot.height - (area.y + area.height))).toBeLessThan(2);
-    if (scroller === 'pane-workspace') expect(foot.height).toBeGreaterThan(41);
-    // A card brought into view, as the arrow keys do, stops above them.
-    const card = cards(page).nth(12);
-    await card.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
-    const at = await card.boundingBox();
-    expect(at.y + at.height).toBeLessThanOrEqual((await pane(page).locator('.demos-foot').boundingBox()).y + 1);
   });
 }
 
@@ -170,9 +158,6 @@ for (const [width, height, look] of [[1440, 900, true], [1000, 700, true], [1440
       for (let i = 0; i < 20; i++) await page.keyboard.press(key);
       await expect(open).toContainText(name);
       await expect(open).toBeInViewport({ ratio: 0.98 });
-      if (!look) return;
-      const at = await open.boundingBox();
-      expect(at.y + at.height).toBeLessThanOrEqual((await pane(page).locator('.demos-foot').boundingBox()).y + 1);
     };
     await page.evaluate(() => document.activeElement?.blur());
     await page.locator('#master-demo-table-body tr').first().click();
@@ -190,7 +175,6 @@ test('a short list in a low window still fills its side, which takes a drop', as
   };
   const end = await bottom(side(page));
   expect(Math.abs(await bottom(pane(page)) - end)).toBeLessThan(2);
-  expect(Math.abs(await bottom(pane(page).locator('.demos-foot')) - end)).toBeLessThan(2);
 });
 
 test('a picked player whose demo is gone keeps the tooltip that says so', async ({ page }) => {
@@ -286,11 +270,10 @@ test('a big number has its commas wherever the list says one', async ({ page }) 
     start_highlight_review: ({ highlights }) => ({ count: highlights.length, launched: false, pid: 1 }),
   }));
   const card = cards(page).filter({ hasText: NAMES.LONG });
-  await expect(card.locator('.demo-card-word').first()).toHaveText('1,204 highlights');
-  await expect(card.locator('.demo-card-ticked')).toHaveText('1,100 ticked');
+  await expect(card.locator('.demo-card-highlights')).toHaveText('1,204 highlights');
+  await expect(card.locator('.demo-card-highlights')).toHaveAttribute('title', /^1,100 ticked for capture\./);
   await expect(card.getByRole('img', { name: 'Review: 1,204 not reviewed, 0 Keep, 0 Maybe, 0 Skip', exact: true })).toHaveText('1,204 / 0 / 0 / 0');
-  await expect(pane(page).locator('.demos-key')).toHaveText('Review– 1,206 / K 2 / M 0 / S 1');
-  await expect(pane(page).locator('.demos-foot')).toContainText('2 demos · 1,209 highlights · 1,100 ticked for capture');
+  await expect(pane(page).locator('.demos-tick-bar')).toHaveText('2 demos · 1,209 highlights– 1,206 / K 2 / M 0 / S 1');
   await box(page, '#master-group-by-select').selectOption('map');
   await expect(page.locator('#master-demo-table .queue-match-header').last()).toHaveText('dod_donner · 1 demo, 1,204 highlights');
   // The capture bar's sizes too, and bare again with today's look.
@@ -304,7 +287,7 @@ test('a big number has its commas wherever the list says one', async ({ page }) 
   await page.evaluate(() => document.querySelector('#config-new-ui').click());
   await sizes(/ \d,\d{3}\.\d\d GB$/, '12,345.6');
   await page.locator('#review-highlights-btn').click();
-  await expect(page.locator('#review-highlights-btn')).toHaveText('Review 1,209 highlights');
+  await expect(page.locator('#review-highlights-btn')).toHaveText('Review 1,209 highlights in the game');
   await expect(page.locator('.toast').last()).toContainText('Reviewing 1,209 highlights in Day of Defeat.');
 });
 
