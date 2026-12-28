@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { SETTINGS_GROUPS, sectionOfTab } from './settings_page_rows.js';
+import { SETTINGS_GROUPS, sectionOfTab, tabOfSection } from './settings_page_rows.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.SETTINGS_PAGE;
@@ -22,6 +22,7 @@ describe('the Settings page', () => {
     const lost = tabs.filter((tab) => tab !== 'tab-players' && !ids.includes(sectionOfTab(tab)));
     expect(lost).toEqual([]);
     expect(sectionOfTab('tab-players')).toBe(null);
+    expect([tabOfSection('commands'), tabOfSection('names')]).toEqual(['tab-custom-commands', null]);
   });
 
   it('shows no control twice', () => {

@@ -3,15 +3,15 @@
 // it redraws whenever something of theirs changes on the page.
 
 /**
- * Runs `update` now, and again whenever one of `selectors`' elements changes.
- * @param {string[]} selectors
+ * Runs `update` now, and again whenever one of `targets` changes.
+ * @param {(string | Element)[]} targets  elements, or selectors for them
  * @param {MutationObserverInit} options  which changes count
  * @param {() => void} update
  * @returns {() => void}  stops it
  */
-export function follow(selectors, options, update) {
+export function follow(targets, options, update) {
   const observer = new MutationObserver(update);
-  selectors.forEach((selector) => observer.observe(document.querySelector(selector), options));
+  targets.forEach((target) => observer.observe(typeof target === 'string' ? document.querySelector(target) : target, options));
   update();
   return () => observer.disconnect();
 }

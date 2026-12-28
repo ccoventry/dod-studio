@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { shellPages, pageAt, configTabFor, isSettingsTab, ownPage, projectCard } from './page_shell_logic.js';
+import { coversToday, shellPages, pageAt, configTabFor, isSettingsTab, ownPage, projectCard } from './page_shell_logic.js';
 
 const TABS = ['workspace', 'demo-auditor', 'demo-analyzer', 'hd-textures', 'overviews', 'blender'].map((nav) => ({ nav, label: nav }));
 const ids = (group) => group.pages.map((p) => p.id);
@@ -71,6 +71,13 @@ it('Settings leaves the Players tab for the last tab of its own, and keeps any o
   expect(configTabFor(players, 'tab-paths', 'tab-paths')).toBe('tab-players');
   expect(configTabFor(demos, 'tab-players', 'tab-timing')).toBe(null);
   expect([isSettingsTab('tab-players'), isSettingsTab('tab-paths')]).toEqual([false, true]);
+});
+
+it('covers today’s page with the frame’s own pages, and the queue with Settings and Players', () => {
+  const { groups, foot: [help, settings] } = shellPages(TABS);
+  const [demos, players] = [groups[0].pages[0], groups[1].pages[0]];
+  expect([help, ownPage('setup'), settings, players].map(coversToday)).toEqual([true, true, true, true]);
+  expect([demos, null].map(coversToday)).toEqual([false, false]);
 });
 
 describe('projectCard', () => {

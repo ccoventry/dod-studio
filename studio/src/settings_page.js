@@ -8,7 +8,9 @@
 import { STRINGS } from './strings.js';
 import { borrow, button, el, find } from './shell_nodes.js';
 import { follow } from './follow.js';
-import { SETTINGS_GROUPS, sectionOfTab } from './settings_page_rows.js';
+import { PAGE_PICKED } from './nav.js';
+import { refreshCommandWarningsIfShown } from './nav_tabs.js';
+import { SETTINGS_GROUPS, sectionOfTab, tabOfSection } from './settings_page_rows.js';
 
 const S = STRINGS.SETTINGS_PAGE;
 const TABS = '.config-tabs-nav';
@@ -55,16 +57,21 @@ export function createSettingsPage() {
   function leaveOff(node) {
     node.dataset[LEFT_OFF] = '';
     undo.push(() => delete node.dataset[LEFT_OFF]);
+    // A hidden label still names its field to a screen reader, beside the row's own.
+    const names = node.getAttribute('for');
+    if (names === null) return;
+    node.setAttribute('for', '');
+    undo.push(() => node.setAttribute('for', names));
   }
 
-  /** The row's name and what it does. Its tooltip is the one today's label had. */
+  /** The row's name and what it does. Its tooltip is the one today's label has. */
   function rowHead(row, replaced) {
     const { label, hint } = S.ROWS[row.id];
     const head = el('div', 'page-row-head');
     const name = el(row.field ? 'label' : 'span', 'page-row-label', label);
     if (row.field) name.htmlFor = find(row.field).id;
-    const title = replaced.find((node) => node.title)?.title;
-    if (title) name.title = title;
+    const source = replaced.find((node) => node.title) ?? replaced[0];
+    if (source) undo.push(follow([source], { attributeFilter: ['title'] }, () => { name.title = source.title; }));
     head.append(name);
     if (hint) head.append(el('p', 'page-row-hint', hint));
     return head;
@@ -118,13 +125,13 @@ export function createSettingsPage() {
     return card;
   }
 
-  /** The list of sections; `mark(id)` says which one is being read. */
-  function addNav(nav, cards) {
+  /** The list of sections; the answer, `mark(id)`, says which one is being read. */
+  function addNav(nav, goTo) {
     const links = new Map();
     SETTINGS_GROUPS.forEach(({ group, sections }) => {
       nav.append(el('div', 'settings-nav-group', S.GROUPS[group]));
       sections.forEach(({ id }) => {
-        const link = button('settings-nav-link', S.SECTIONS[id].title, { onClick: () => cards.get(id).scrollIntoView({ block: 'start' }) });
+        const link = button('settings-nav-link', S.SECTIONS[id].title, { onClick: () => goTo(id) });
         link.dataset.section = id;
         links.set(id, link);
         nav.append(link);
@@ -156,23 +163,25 @@ export function createSettingsPage() {
     });
   }
 
-  /** A press of one of today's hidden tabs shows its section. Players is one of those
-   *  tabs too, and takes the page's place: coming back finds it where it was. */
-  function followTabs(scroller, cards) {
+  /** Shows a section by pressing the hidden tab it took the place of, where it has
+   *  one: what listens to the tabs hears it (hints_notice.js, nav_tabs.js). */
+  function goToSection(id, cards) {
+    const tab = tabOfSection(id);
+    if (tab) find(`${TABS} [data-tab="${tab}"]`).click();
+    else cards.get(id).scrollIntoView({ block: 'start' });
+  }
+
+  /** A press of one of those tabs shows its section. Players is one of them too, and
+   *  takes the page's place: coming back finds it where it was (page_shell.js). */
+  function followTabs(cards) {
     const bar = find(TABS);
     const players = bar.querySelector(PLAYERS);
-    let place = 0;
     let back = false;
     // Captured, so before the press has changed anything.
-    const before = () => {
-      back = players.classList.contains('active');
-      if (!back) place = scroller.scrollTop;
-    };
+    const before = () => { back = players.classList.contains('active'); };
     const after = (e) => {
       const section = sectionOfTab(e.target.closest('.config-tab-btn')?.dataset.tab);
-      if (!section) return;
-      if (back) scroller.scrollTop = place;
-      else cards.get(section).scrollIntoView({ block: 'start' });
+      if (section && !back) cards.get(section).scrollIntoView({ block: 'start' });
     };
     bar.addEventListener('click', before, true);
     bar.addEventListener('click', after);
@@ -194,8 +203,11 @@ export function createSettingsPage() {
     undo.push(() => page.remove());
     const cards = new Map(SETTINGS_GROUPS.flatMap((g) => g.sections).map((section) => [section.id, addSection(section, body)]));
     const scroller = find('#pane-details-config');
-    markWhatIsRead(scroller, cards, addNav(nav, cards));
-    followTabs(scroller, cards);
+    markWhatIsRead(scroller, cards, addNav(nav, (id) => goToSection(id, cards)));
+    followTabs(cards);
+    // The game's config files may have changed since the page was last open.
+    window.addEventListener(PAGE_PICKED, refreshCommandWarningsIfShown);
+    undo.push(() => window.removeEventListener(PAGE_PICKED, refreshCommandWarningsIfShown));
     // The Help menu calls it View Logs: here it is a button that says what it opens.
     const logs = find('#view-logs-btn .menu-label');
     const before = logs.textContent;

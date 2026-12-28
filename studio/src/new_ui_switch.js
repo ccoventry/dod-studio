@@ -59,8 +59,11 @@ export async function startNewUi({ session, getDemos, getTakeIndex, persist }) {
   if (box.checked) show();
   box.addEventListener('change', () => {
     saved = box.checked;
+    // The switch itself moves, and takes the keyboard along.
+    const focused = document.activeElement === box;
     if (saved) show();
     else hide();
+    if (focused) box.focus();
     logFrontendEvent(saved ? STRINGS.NEW_UI.onLog : STRINGS.NEW_UI.offLog);
     persist();
   });

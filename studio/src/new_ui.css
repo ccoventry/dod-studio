@@ -256,6 +256,11 @@ html.new-ui .shell-sidebar button:focus-visible {
   color: var(--text-strong);
 }
 
+/* It takes the keyboard's place when a page opens, and is nothing to press. */
+.shell-title:focus {
+  outline: none;
+}
+
 .shell-note {
   font-size: 13px;
   color: var(--muted);
@@ -277,6 +282,12 @@ html.new-ui #export-config-panel > :is(.config-tabs-nav, .panel-header) {
   min-height: 0;
   overflow-y: auto;
   padding: 8px 24px 24px;
+}
+
+@media (max-width: 1150px) {
+  .shell-own-page {
+    padding-inline: 16px;
+  }
 }
 
 html.new-ui.shell-own :is(#main-content-split, #pinned-action-bar) {

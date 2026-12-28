@@ -60,6 +60,9 @@ export function createSetupWindow(deps) {
   let drawnIndex = null;
   // The demo folder Finish scans. Starts as the movie copy's dod folder.
   let demoFolder = null;
+  // Whether that one was picked rather than suggested: a picked one waits for Finish,
+  // through a visit to another page of the new look too (setup_page.js).
+  let folderPicked = false;
 
   function isOpen() {
     return !!modal && modal.style.display !== 'none';
@@ -68,13 +71,15 @@ export function createSetupWindow(deps) {
   function open(step = 0) {
     if (!modal) return;
     index = typeof step === 'number' ? step : Math.max(0, SETUP_STEPS.indexOf(step));
-    demoFolder = null;
+    if (!folderPicked) demoFolder = null;
     drawnIndex = null;
     modal.style.display = 'flex';
     render();
   }
 
   function close() {
+    demoFolder = null;
+    folderPicked = false;
     if (modal) modal.style.display = 'none';
   }
 
@@ -247,12 +252,13 @@ export function createSetupWindow(deps) {
     const checklist = setupChecklist(snap);
     const key = SETUP_STEPS[index];
 
-    // `data-note`: the line under a step's name on the new look's page (setup_page.js).
+    // `data-name` and `data-note`: a step's name and the line under it on the new
+    // look's page (setup_page.js).
     stepsEl.innerHTML = checklist.steps.map((s, i) => {
       const cls = [s.done ? 'done' : '', i === index ? 'now' : ''].filter(Boolean).join(' ');
       const tick = s.done ? '✓ ' : '';
       const note = s.done ? doneSummary(s.key, snap) : S.CARD_TODO[s.key];
-      return `<li class="${cls}" data-index="${i}" data-note="${escapeHtml(note)}" title="${escapeHtml(s.required ? S.REQUIRED : S.OPTIONAL)}">${tick}${escapeHtml(S.STEP_TABS[s.key])}</li>`;
+      return `<li class="${cls}" data-index="${i}" data-name="${escapeHtml(S.STEP_TABS[s.key])}" data-note="${escapeHtml(note)}" title="${escapeHtml(s.required ? S.REQUIRED : S.OPTIONAL)}">${tick}${escapeHtml(S.STEP_TABS[s.key])}</li>`;
     }).join('');
     stepsEl.querySelectorAll('li').forEach((li) => {
       li.addEventListener('click', () => { index = Number(li.dataset.index); render(); });
@@ -292,7 +298,7 @@ export function createSetupWindow(deps) {
     });
     on('setup-demos-browse', async () => {
       const picked = await deps.pickDemoFolder();
-      if (picked) { demoFolder = picked; render(); }
+      if (picked) { demoFolder = picked; folderPicked = true; render(); }
     });
 
     const last = index === SETUP_STEPS.length - 1;
@@ -305,8 +311,9 @@ export function createSetupWindow(deps) {
   });
   nextBtn?.addEventListener('click', () => {
     if (index < SETUP_STEPS.length - 1) { index += 1; render(); return; }
+    const folder = demoFolder || '';
     close();
-    deps.onFinish(demoFolder || '');
+    deps.onFinish(folder);
   });
   skipBtn?.addEventListener('click', () => {
     close();

@@ -139,3 +139,6 @@ const SECTION_OF_TAB = {
 };
 
 export const sectionOfTab = (tab) => SECTION_OF_TAB[tab] ?? null;
+
+/** The tab whose place a section took, or null for one that was part of another tab. */
+export const tabOfSection = (section) => Object.keys(SECTION_OF_TAB).find((tab) => SECTION_OF_TAB[tab] === section) ?? null;

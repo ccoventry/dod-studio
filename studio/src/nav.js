@@ -8,6 +8,15 @@
  *  page these buttons open, and make way for it (page_shell.js). */
 export const PAGE_PICKED = 'pagepicked';
 
+let covered = false;
+
+/** Whether one of the new look's pages stands over the one today's buttons opened
+ *  (page_shell.js says so): that page's keys are off meanwhile. */
+export const isPageCovered = () => covered;
+export function setPageCovered(on) {
+  covered = on;
+}
+
 const announce = () => globalThis.window?.dispatchEvent?.(new Event(PAGE_PICKED));
 
 // In-workflow Studio phase — dev's SelectTab::Highlights/Configuration live

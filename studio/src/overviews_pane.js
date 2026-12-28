@@ -23,6 +23,7 @@ import {
 } from './overview_draw.js';
 import { THEMES, themeOf } from './overview_themes.js';
 import { fitEdits } from './overview_fit.js';
+import { isPageCovered } from './nav.js';
 import { startOverviewKeys } from './overview_keys.js';
 
 const INSTALL_KEY = 'overviews.install';
@@ -264,7 +265,7 @@ export function initOverviewsPane() {
   let pan = null;
   let spaceDown = false;
   document.addEventListener('keydown', (event) => {
-    if (event.code !== 'Space' || pane.style.display === 'none' || event.target.closest('input, select, textarea, button')) return;
+    if (event.code !== 'Space' || pane.style.display === 'none' || isPageCovered() || event.target.closest('input, select, textarea, button')) return;
     event.preventDefault();
     spaceDown = true;
     setCursor('grab');
@@ -410,7 +411,7 @@ export function initOverviewsPane() {
   });
 
   startOverviewKeys({
-    isEditing: () => pane.style.display !== 'none' && !!scene,
+    isEditing: () => pane.style.display !== 'none' && !isPageCovered() && !!scene,
     undo,
     deleteLabel: () => {
       if (!selectedLabel) return;

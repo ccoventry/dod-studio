@@ -302,6 +302,11 @@ export function initAppMenu() {
   function openByKey(name) {
     const menu = document.querySelector(`.menu-dropdown[data-menu="${name}"]`);
     if (!menu) return;
+    if (isPageMenu(menu)) {
+      closeOpenMenu(focusBeforeKeys);
+      showMenu(menu);
+      return;
+    }
     if (!menu.classList.contains('open')) {
       // Alt + H with File already open from the keys keeps where the
       // focus was before File, not File's item. With File open from the
@@ -312,10 +317,6 @@ export function initAppMenu() {
       closeAll();
       focusBeforeKeys = before;
       showMenu(menu);
-    }
-    if (isPageMenu(menu)) {
-      focusBeforeKeys = null;
-      return;
     }
     menu.classList.add(MENU_KEYS_CLASS);
     // Alt + F again from inside Open Recent starts over at File's own items.

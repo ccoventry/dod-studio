@@ -6,8 +6,6 @@
 html.new-ui[data-page="settings"] #pane-details-config {
   padding: 0;
   background: var(--bg);
-  /* The section list stays put, so it is the page that scrolls. */
-  display: block;
 }
 
 html.new-ui[data-page="settings"] #export-config-panel {
@@ -135,8 +133,9 @@ html.new-ui .settings-page .menu-dropdown-item {
   align-items: center;
 }
 
-html.new-ui .settings-page #clip-name-preview {
+html.new-ui .settings-page #config-clip-name-preview {
   flex: 1 1 100%;
+  font-weight: 400;
 }
 
 @media (max-width: 1150px) {

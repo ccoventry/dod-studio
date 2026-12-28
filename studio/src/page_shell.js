@@ -8,11 +8,12 @@
 // they show until one of them is pressed.
 
 import { STRINGS } from './strings.js';
-import { borrow, el, icon } from './shell_nodes.js';
+import { borrow, el, find, icon } from './shell_nodes.js';
 import { follow } from './follow.js';
-import { PAGE_PICKED } from './nav.js';
+import { PAGE_PICKED, setPageCovered } from './nav.js';
+import { createScrollPlaces } from './scroll_places.js';
 import { MENU_OPEN_EVENT, PAGE_MENU } from './app_menu.js';
-import { shellPages, pageAt, configTabFor, isSettingsTab, ownPage, projectCard } from './page_shell_logic.js';
+import { shellPages, pageAt, coversToday, configTabFor, isSettingsTab, ownPage, projectCard } from './page_shell_logic.js';
 
 const GAME_ICON = 'M7 7h10a5 5 0 0 1 5 5v0a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5v0a5 5 0 0 1 5-5zM7 10v4M5 12h4M15.5 11h.01M18 13h.01';
 const CHEVRON_ICON = 'M7 10l5-5 5 5M7 14l5 5 5-5';
@@ -67,6 +68,8 @@ export function createPageShell({ getProject }) {
   let own = null;
   // Marks and names the open page, while the frame shows.
   let drawPage = () => {};
+  // Puts the keyboard on the page's title when what it was on is gone.
+  let focusTitle = () => {};
   // Configuration's tab to go back to after Players: its first until another is open.
   let lastSettingsTab = document.querySelector(BARS.configTab.button).dataset[BARS.configTab.key];
 
@@ -174,19 +177,25 @@ export function createPageShell({ getProject }) {
     own = { id, onLeave };
     last?.onLeave?.();
     drawPage();
+    focusTitle();
   }
 
   function closeOwn(id) {
     if (own?.id !== id) return;
     own = null;
     drawPage();
+    focusTitle();
     // What it covered may have been drawn while it had no size.
     window.dispatchEvent(new Event('resize'));
   }
 
   /** One of today's pages was picked, by the sidebar or by any of Studio's jumps. */
   function leaveOwn() {
-    if (!own) return;
+    if (!own) {
+      // Now, not when the bars are next looked at: a jump scrolls to its setting next.
+      drawPage();
+      return;
+    }
     const { id, onLeave } = own;
     closeOwn(id);
     onLeave?.();
@@ -202,6 +211,7 @@ export function createPageShell({ getProject }) {
     const foot = el('div', 'shell-foot');
     const topbar = el('div', 'shell-topbar');
     const title = el('h1', 'shell-title');
+    title.tabIndex = -1;
     const note = el('span', 'shell-note');
     topbar.append(title, note);
 
@@ -220,17 +230,31 @@ export function createPageShell({ getProject }) {
       delete root.dataset.page;
     });
 
+    const places = createScrollPlaces(find('#pane-details-config'), () => root.dataset.page);
+    undo.push(places.stop);
     drawPage = () => {
       const place = currentPlace();
       if (isSettingsTab(place.configTab)) lastSettingsTab = place.configTab;
       const page = own ? ownPage(own.id) : pageAt(pages, place);
       root.classList.toggle('shell-own', !!own);
-      root.dataset.page = page?.id ?? '';
+      setPageCovered(coversToday(page));
+      const id = page?.id ?? '';
+      const another = root.dataset.page !== id;
+      root.dataset.page = id;
+      if (another) places.goTo(id);
       title.textContent = page?.label ?? '';
       note.textContent = page?.note ?? '';
       lines.mark(page);
     };
     undo.push(follow(Object.values(BARS).map((b) => b.bar), { subtree: true, attributeFilter: ['class'] }, drawPage));
+    focusTitle = () => {
+      if (!sidebar.contains(document.activeElement)) title.focus({ preventScroll: true });
+    };
+    // Players and Settings differ by one of Configuration's tabs, which sends no
+    // PAGE_PICKED: drawn as it is pressed, for the same reason as leaveOwn's.
+    const configTabs = find(BARS.configTab.bar);
+    configTabs.addEventListener('click', drawPage);
+    undo.push(() => configTabs.removeEventListener('click', drawPage));
     window.addEventListener(PAGE_PICKED, leaveOwn);
     undo.push(() => window.removeEventListener(PAGE_PICKED, leaveOwn));
     openHelpAsPage();
@@ -249,6 +273,8 @@ export function createPageShell({ getProject }) {
     if (!undo) return;
     leaveOwn();
     drawPage = () => {};
+    focusTitle = () => {};
+    setPageCovered(false);
     undo.reverse().forEach((step) => step());
     undo = null;
     window.dispatchEvent(new Event('resize'));

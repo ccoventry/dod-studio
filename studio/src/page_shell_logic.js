@@ -107,6 +107,10 @@ export function configTabFor(page, configTab, lastSettingsTab) {
   return page.id === SETTINGS_PAGE.id && configTab === PLAYERS_TAB ? lastSettingsTab : null;
 }
 
+/** Whether a page hides the one whose keys today's bars leave on: the frame's own do,
+ *  and Settings and Players the queue beside them. */
+export const coversToday = (page) => !!page?.own || page?.opens?.subtab === 'configuration';
+
 /** Whether a Configuration tab is one of Settings' own. */
 export const isSettingsTab = (configTab) => configTab !== PLAYERS_TAB;
 

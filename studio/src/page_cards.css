@@ -138,6 +138,9 @@ html.new-ui [data-left-off] {
 .page-row-control .search-select-action {
   height: auto;
   padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-raised);
   font-size: 12px;
   font-weight: 400;
 }
@@ -162,7 +165,7 @@ html.new-ui [data-left-off] {
   min-width: 0;
 }
 
-.page-row-control button:not(.list-editor-browse-btn, .list-editor-move-btn, .list-editor-remove-btn, .page-link) {
+.page-row-control button:not(.list-editor-browse-btn, .list-editor-move-btn, .list-editor-remove-btn, .placeholder-chip, .path-warning-action, .search-select-action, .page-link) {
   min-height: 34px;
   padding: 0 14px;
   border: 1px solid var(--line);
@@ -173,7 +176,7 @@ html.new-ui [data-left-off] {
   font-weight: 600;
 }
 
-.page-row-control button:not(.list-editor-browse-btn, .list-editor-move-btn, .list-editor-remove-btn, .page-link):hover:not(:disabled) {
+.page-row-control button:not(.list-editor-browse-btn, .list-editor-move-btn, .list-editor-remove-btn, .placeholder-chip, .path-warning-action, .search-select-action, .page-link):hover:not(:disabled) {
   border-color: var(--border-accent);
   background: var(--panel-raised);
 }

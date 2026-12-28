@@ -1,29 +1,6 @@
-/* setup_page.css: the new look's Setup and Help pages (setup_page.js, help_page.js).
-   A rule on something of today's is under `html.new-ui`, and the `.setup-page` and
-   `.help-` classes are only in the page while the look is on (new_ui_css.test.js). */
-
-html.new-ui[data-page="help"] .help-page {
-  display: block;
-}
-
-.help-page > .page-card {
-  max-width: 860px;
-  padding-top: 0;
-}
-
-.help-page .page-row:first-child {
-  border-top: 0;
-}
-
-.help-page .page-row {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.help-moved {
-  margin-top: 14px;
-  font-size: 13px;
-  color: var(--muted);
-}
+/* setup_page.css: the new look's Setup page (setup_page.js). A rule on something of
+   today's is under `html.new-ui`, and the `.setup-page` classes are only in the page
+   while the look is on (new_ui_css.test.js). */
 
 html.new-ui[data-page="setup"] .setup-page {
   display: grid;
@@ -190,9 +167,5 @@ html.new-ui .setup-page .setup-modal-content :is(button, select):focus-visible {
   html.new-ui[data-page="setup"] .setup-page {
     grid-template-columns: 230px minmax(0, 1fr);
     gap: 14px;
-  }
-
-  .shell-own-page {
-    padding-inline: 16px;
   }
 }

@@ -14,7 +14,7 @@ const TICK = '✓';
 
 /** What one of the window's step labels says: `{ name, note, title, done, now }`. */
 const stepOf = (li) => ({
-  name: li.textContent.replace(TICK, '').trim(),
+  name: li.dataset.name,
   note: li.dataset.note,
   title: li.title,
   done: li.classList.contains('done'),
@@ -62,7 +62,11 @@ export function createSetupPage({ openOwn, closeOwn }) {
     list.setAttribute('aria-label', S.STEPS);
     steps.append(el('h2', 'page-card-title', S.STEPS), list);
     page.append(steps);
-    undo.push(borrow(find('#setup-modal .setup-modal-content'), page));
+    const box = find('#setup-modal .setup-modal-content');
+    undo.push(borrow(box, page));
+    // Part of a page here, no dialog.
+    box.setAttribute('role', 'region');
+    undo.push(() => box.setAttribute('role', 'dialog'));
     find('#app-container').append(page);
     undo.push(() => page.remove());
 
@@ -83,7 +87,6 @@ export function createSetupPage({ openOwn, closeOwn }) {
 
   function hide() {
     if (!undo) return;
-    // The page goes back into the window from the end: its box before the page.
     undo.reverse().forEach((step) => step());
     undo = null;
   }

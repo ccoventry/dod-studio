@@ -25,6 +25,12 @@ test('Settings holds every control of today\'s Configuration but Players', async
     .filter((control) => !control.closest('.settings-page'))
     .map((control) => control.id || control.outerHTML.slice(0, 120)));
   expect(lost).toEqual([]);
+  // Nor anything else that could say something, a warning's line say: only the OBS group,
+  // whose rows moved out of it.
+  const left = await page.evaluate(() => [...document.querySelectorAll('.config-tab-content:not(#tab-players, #tab-custom-commands) [id]')]
+    .filter((node) => !node.closest('.settings-page')).map((node) => node.id));
+  expect(left).toEqual(['obs-settings-group']);
+  expect(await page.locator('#update-modal :is(input, select)').count()).toBe(0);
   // The three update settings came from the update window, two items from the Help menu.
   for (const id of ['#config-update-channel', '#config-auto-check-updates', '#config-notify-updates', '#update-check-btn', '#view-logs-btn']) {
     await expect(section(page, 'app').locator(id)).toHaveCount(1);
@@ -40,6 +46,16 @@ test('every row has a name, and a field\'s name belongs to its field', async ({ 
     return r.contains(name.control) ? [] : [`${r.dataset.row}: names no field of its own`];
   }));
   expect(problems).toEqual([]);
+});
+
+test('a field has the row\'s name and no other, and its tooltip follows today\'s', async ({ page }) => {
+  await openSettings(page);
+  await expect(row(page, 'startLead').locator('input')).toHaveAccessibleName('Before the first kill');
+  const others = await page.evaluate(() => [...document.querySelectorAll('.settings-page label.page-row-label')]
+    .filter((label) => label.control.labels.length !== 1).map((label) => label.textContent));
+  expect(others).toEqual([]);
+  await page.evaluate(() => { document.querySelector('#config-menu-scale-row label[data-left-off]').title = 'Changed since'; });
+  await expect(page.locator('.page-row[data-row="menuSize"] .page-row-label')).toHaveAttribute('title', 'Changed since');
 });
 
 test('a setting changed here is saved as it is in today\'s tabs', async ({ page }) => {
@@ -106,20 +122,64 @@ test('Studio\'s own jumps to a setting land on it, from any page', async ({ page
   await expect(title(page)).toHaveText('Settings');
   await expect(page.locator('#config-capture-mode')).toBeFocused();
   await expect(page.locator('#config-capture-mode')).toBeInViewport();
+  await expect(section(page, 'picture').locator('.page-card-head')).toBeInViewport({ ratio: 1 });
 });
 
-test('Settings is where it was after another page, Players too', async ({ page }) => {
-  await openSettings(page);
+test('each page is where it was after another, though they share a scrolling pane', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 600 });
+  await openSettings(page, { demos: 1 });
+  const pane = page.locator('#pane-details-config');
+  const scrolled = () => pane.evaluate((el) => el.scrollTop);
+  await line(page, 'demos').click();
+  await expect(page.locator('#detail-streaks-list .highlight-card')).toHaveCount(6);
+  expect(await scrolled()).toBe(0);
+  await pane.evaluate((el) => { el.scrollTop = 40; });
+  await line(page, 'settings').click();
+  await expect(section(page, 'game').locator('.page-card-head')).toBeInViewport();
   await page.locator('.settings-nav-link[data-section="render"]').click();
   const top = () => section(page, 'render').evaluate((el) => Math.round(el.getBoundingClientRect().top));
   const before = await top();
-  for (const other of ['players', 'analyzer']) {
+  for (const other of ['players', 'analyzer', 'demos', 'clips', 'help']) {
     await line(page, other).click();
     await expect(section(page, 'render')).toBeHidden();
     await line(page, 'settings').click();
     await expect(section(page, 'render')).toBeVisible();
     expect(Math.abs(await top() - before)).toBeLessThanOrEqual(2);
   }
+  await line(page, 'demos').click();
+  expect(await scrolled()).toBe(40);
+});
+
+test('the Commands section checks the game\'s config files again when Settings opens', async ({ page }) => {
+  await openSettings(page);
+  const checks = () => page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'scan_game_configs').length);
+  await line(page, 'demos').click();
+  const before = await checks();
+  await line(page, 'settings').click();
+  await expect.poll(checks).toBeGreaterThan(before);
+});
+
+test('keys on Settings, Help and Setup stay off the page beneath', async ({ page }) => {
+  await bootNewLook(page, { demos: 3 });
+  const picked = () => page.evaluate(() => [...document.querySelectorAll('#master-demo-table-body tr')].findIndex((tr) => tr.classList.contains('table-row-selected')));
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  const before = await picked();
+  expect(before).toBeGreaterThan(0);
+  await line(page, 'settings').click();
+  await row(page, 'captureMode').locator('select').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(row(page, 'captureMode').locator('select')).not.toHaveValue('frame_sequence');
+  await line(page, 'demos').click();
+  await line(page, 'help').click();
+  await page.keyboard.press('ArrowDown');
+  await page.evaluate(() => document.querySelector('#setup-menu-btn').click());
+  await page.locator('#setup-game-folder').focus();
+  await page.keyboard.press('ArrowUp');
+  expect(await picked()).toBe(before);
+  await line(page, 'demos').click();
+  await page.keyboard.press('ArrowUp');
+  expect(await picked()).not.toBe(before);
 });
 
 for (const width of [800, 1000, 1200, 1440, 1920]) {
@@ -149,6 +209,9 @@ test('Help is a page: what the Help menu holds, by its line or Alt + H', async (
   await page.keyboard.press('Alt+h');
   await expect(title(page)).toHaveText('Help');
   await expect(line(page, 'help')).toHaveAttribute('aria-current', 'page');
+  // A menu item added later needs a row here, or a place on Settings.
+  const items = await page.evaluate(() => [...document.querySelectorAll('.menu-dropdown[data-menu="help"] .menu-dropdown-item')].map((item) => item.id));
+  expect(items.sort()).toEqual(['about-menu-btn', 'report-menu-btn', 'setup-menu-btn', 'whats-new-menu-btn']);
   await expect(page.locator('.help-page .page-row-label')).toHaveText([
     'Set up DoD Studio', "What's new", 'Report a problem or suggest something', 'About DoD Studio',
   ]);
@@ -175,6 +238,25 @@ test('the arrows in the File menu stay in it, with Help a page', async ({ page }
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('#new-session-btn')).toBeVisible();
   await expect(page.locator('.help-page')).toBeHidden();
+  // Alt + H from there leaves nothing of the closed menu under the keyboard.
+  await page.keyboard.press('Alt+h');
+  await expect(title(page)).toHaveText('Help');
+  await expect(page.locator('.menu-dropdown-panel :focus')).toHaveCount(0);
+});
+
+test('the keyboard goes along to a page that opens, and with the switch', async ({ page }) => {
+  await bootNewLook(page);
+  await line(page, 'help').click();
+  await page.locator('.help-page .page-row[data-row="setup"] button').press('Enter');
+  await expect(title(page)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.setup-page :focus')).toHaveCount(1);
+  await line(page, 'settings').click();
+  await page.locator('#config-new-ui').press('Space');
+  await expect(page.locator('.settings-page')).toHaveCount(0);
+  await expect(page.locator('#config-new-ui')).toBeFocused();
+  await page.locator('#config-new-ui').press('Space');
+  await expect(page.locator('.settings-page #config-new-ui')).toBeFocused();
 });
 
 test('Setup is a page, its steps listed with what each one found', async ({ page }) => {
@@ -185,7 +267,9 @@ test('Setup is a page, its steps listed with what each one found', async ({ page
   await expect(page.locator('#setup-modal')).toBeHidden();
   const steps = page.locator('.setup-page-step');
   await expect(steps).toHaveCount(6);
+  await expect(steps.nth(1).locator('.setup-page-step-name')).toHaveText('HLAE');
   await expect(steps.nth(1)).toContainText('D:/HLAE/HLAE.exe');
+  await expect(page.getByRole('region', { name: /^1\./ })).toBeVisible();
   await steps.nth(1).click();
   await expect(steps.nth(1)).toHaveAttribute('aria-current', 'step');
   await expect(steps.nth(1)).toBeFocused();
@@ -206,6 +290,28 @@ test('a first start opens Setup as a page', async ({ page }) => {
   await expect(title(page)).toHaveText('Set up DoD Studio');
   await expect(page.locator('#setup-step-title')).toHaveText('1. Set up Day of Defeat for movies');
   await expect(page.locator('.setup-page-mark').first()).toHaveText('1');
+});
+
+test('leaving Setup skips nothing and keeps the folder picked for Finish', async ({ page }) => {
+  await bootNewLook(page, { settings: { setup_dismissed: false, hl_path: '', hlae_path: '', target_drives: [] }, demos: 0 });
+  const saved = () => page.evaluate(() => window.__saved.map((s) => s.setup_dismissed).filter((d) => d !== undefined));
+  const openSetup = () => page.evaluate(() => document.querySelector('#setup-menu-btn').click());
+  const last = page.locator('.setup-page-step').last();
+  await last.click();
+  await page.locator('#setup-demos-browse').click();
+  await expect(page.locator('#setup-step-content')).toContainText('D:/demos');
+  await line(page, 'demos').click();
+  await expect(title(page)).toHaveText('Demos');
+  expect(await saved()).not.toContain(true);
+  await openSetup();
+  await last.click();
+  await expect(page.locator('#setup-step-content')).toContainText('D:/demos');
+  await page.locator('#setup-next-btn').click();
+  await expect(title(page)).toHaveText('Demos');
+  await expect.poll(() => page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'scan_directory').length)).toBe(1);
+  await openSetup();
+  await page.locator('#setup-skip-btn').click();
+  await expect.poll(saved).toContain(true);
 });
 
 for (const size of [{ width: 800, height: 600 }, { width: 1200, height: 800 }]) {
