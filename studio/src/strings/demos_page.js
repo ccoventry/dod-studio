@@ -5,14 +5,27 @@
 import { withCommas } from '../number_text.js';
 import { plural } from '../plural.js';
 import { HIGHLIGHTS_STRINGS } from './highlights.js';
+import { MISSING_DEMOS_STRINGS } from './missing_demos.js';
+import { QUEUE_ATTENTION_STRINGS } from './queue_attention.js';
+import { WORKSPACE_STRINGS } from './workspace.js';
 
 /** "1 demo", "43,053 demos". */
 const counted = (n, one, many) => `${withCommas(n)} ${plural(n, one, many)}`;
 
-const { startedToast } = HIGHLIGHTS_STRINGS.REVIEW;
+/** Today's texts `keys` of an area, their big numbers with commas. Only for texts that
+ *  hold no name or path, whose digits are not a count. */
+const withBigNumbers = (area, keys) => Object.fromEntries(keys.map((key) => {
+  const say = area[key];
+  return [key, (...args) => say(...args).replace(/\d{4,}/g, withCommas)];
+}));
+
 // A player's group is named by every name they used.
 const HEADING_CHARS = 80;
-const headingName = (label) => (label.length > HEADING_CHARS ? `${label.slice(0, HEADING_CHARS).trimEnd()}…` : label);
+const headingName = (label) => {
+  // By whole characters: an emoji is two of a text's own.
+  const chars = [...label];
+  return chars.length > HEADING_CHARS ? `${chars.slice(0, HEADING_CHARS).join('').trimEnd()}…` : label;
+};
 
 export const DEMOS_PAGE_STRINGS = {
   DEMOS_PAGE: {
@@ -98,6 +111,11 @@ export const DEMOS_PAGE_STRINGS = {
           `${headingName(label)} · ${counted(demos, 'demo', 'demos')}, ${counted(highlights, 'highlight', 'highlights')}`,
       },
       MAIN: {
+        ...withBigNumbers(WORKSPACE_STRINGS.MAIN, [
+          'scanDoneLine', 'scanCancelledLine', 'skippedStatusSuffix', 'projectOpenedLine', 'lookingForMissingDemos',
+          'scanCompleteToast', 'scanCancelledToast', 'removedSelectedToast', 'removeAllConfirm', 'clearedAllToast',
+          'clearSummaryTracked', 'clearSummaryUntracked', 'filterScopeNote', 'removedUntrackedToast', 'keptWithTrackedWork',
+        ]),
         CLEAR_SELECTED_TITLE: 'Clear Ticked Demos',
         CLEAR_SELECTED_ANYWAY: 'Clear Ticked Anyway',
         NO_DEMOS_SELECTED: 'No demos ticked. Tick one in the list first.',
@@ -105,9 +123,9 @@ export const DEMOS_PAGE_STRINGS = {
         hiddenCheckedNote: (count) => ` (${counted(count, 'other ticked demo', 'other ticked demos')} hidden by the search or the filters ${plural(count, 'stays', 'stay')} in the list)`,
         removeSelectedConfirm: (count, hiddenNote) => `Remove ${counted(count, 'ticked demo', 'ticked demos')} from the queue?${hiddenNote}`,
       },
-      REVIEW: {
-        startedToast: (count, ...rest) => startedToast(count, ...rest).replace(String(count), withCommas(count)),
-      },
+      REVIEW: withBigNumbers(HIGHLIGHTS_STRINGS.REVIEW, ['startedToast']),
+      MISSING_DEMOS: withBigNumbers(MISSING_DEMOS_STRINGS.MISSING_DEMOS, ['line']),
+      QUEUE_ATTENTION: withBigNumbers(QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION, ['barText']),
     },
 
     EMPTY: 'No demos yet. Add some with + Add demos, or drop demos or folders here.',

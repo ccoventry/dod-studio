@@ -92,6 +92,27 @@ function buildHeader(parent, undo) {
   buildAddMenu(header, undo);
 }
 
+/** Cancel goes when the scan ends or is cancelled: a focus it had goes to the search. */
+function keepCancelFocus(undo) {
+  const cancel = find('#cancel-scan-btn');
+  let onCancel = false;
+  // Leaving it is a blur too, but not one that comes of the button going off, or of
+  // another window coming up: there the button is still the page's focus.
+  const stillOn = () => cancel.disabled || document.activeElement === cancel;
+  const setOnCancel = (e) => { onCancel = e.type === 'focus' || (onCancel && stillOn()); };
+  ['focus', 'blur'].forEach((type) => cancel.addEventListener(type, setOnCancel));
+  const observer = new MutationObserver(() => {
+    if (!cancel.disabled || !onCancel) return;
+    find('#demo-search-input').focus();
+    onCancel = false;
+  });
+  observer.observe(cancel, { attributeFilter: ['disabled'] });
+  undo.push(() => {
+    observer.disconnect();
+    ['focus', 'blur'].forEach((type) => cancel.removeEventListener(type, setOnCancel));
+  });
+}
+
 /**
  * The scan's line and bar, there while a scan runs and with what it found until
  * that is closed. `onStep(busy)` hears of each change, `busy` while it runs.
@@ -103,22 +124,7 @@ function buildScanLine(parent, { undo, onStep }) {
   const line = status.closest('.scan-status-row');
   undo.push(borrow(line, area), borrow(find('#cancel-scan-btn'), line), borrow(find('#scan-progress'), area));
   const spinner = find('#scan-spinner');
-  // Cancel goes when the scan ends or is cancelled, and the focus would go with it.
-  const cancel = find('#cancel-scan-btn');
-  let onCancel = document.activeElement === cancel;
-  // A blur of the button once it is off is the loss this makes good, not someone leaving it.
-  const setOnCancel = (e) => { onCancel = e.type === 'focus' || (onCancel && cancel.disabled); };
-  ['focus', 'blur'].forEach((type) => cancel.addEventListener(type, setOnCancel));
-  const keepFocus = new MutationObserver(() => {
-    if (!cancel.disabled || !onCancel) return;
-    find('#demo-search-input').focus();
-    onCancel = false;
-  });
-  keepFocus.observe(cancel, { attributeFilter: ['disabled'] });
-  undo.push(() => {
-    keepFocus.disconnect();
-    ['focus', 'blur'].forEach((type) => cancel.removeEventListener(type, setOnCancel));
-  });
+  keepCancelFocus(undo);
   const close = button('demos-text-btn demos-scan-close', '×', { title: S.HIDE_SCAN_LINE });
   close.setAttribute('aria-label', S.HIDE_SCAN_LINE);
   const update = () => {

@@ -77,8 +77,8 @@ export function buildTickBar(parent, { getDemos, reviewMode, undo }) {
     plays.textContent = covers.value === REVIEW_COVERS.ALL ? '' : S.reviewPlays(covers.selectedOptions[0]?.textContent ?? '');
     review.textContent = demos.length ? S.reviewButton(reviewMode.countNow()) : STRINGS.REVIEW.BUTTON;
     hltvRows.hidden = !demos.some(hasHltv);
-    // A picked player's names are cut to a line.
-    names().forEach((name) => { name.title = name.textContent; });
+    // A picked player's names are cut to a line. Over the chip's own tooltip, so with it.
+    names().forEach((name) => { name.title = [name.textContent, name.parentElement.title].filter(Boolean).join('\n'); });
   }
   // The marks and HLTV boxes there change what a review plays, and none of them draws the list. The
   // picker's own listeners are on the boxes, so they have run by the time it gets here.

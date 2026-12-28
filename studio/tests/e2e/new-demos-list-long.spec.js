@@ -83,6 +83,7 @@ test('a group of a player with many names has a short heading that still counts'
   await box(page, '#master-group-by-select').selectOption('player');
   const heading = page.locator('#master-demo-table .queue-match-header').first();
   await expect(heading).toHaveText(/^an old name of theirs 1 \/ .*… · 24 demos, 120 highlights$/);
+  await expect(heading.locator('td')).toHaveAttribute('title', /^an old name of theirs 1 \/ .*theirs 24 .*\(STEAM_/);
   await expect(heading.getByRole('checkbox')).toHaveAccessibleName(/^Tick every demo in an old name/);
 });
 
@@ -135,10 +136,51 @@ for (const [width, height, scroller] of [[1000, 700, 'pane-workspace'], [800, 60
     const foot = await pane(page).locator('.demos-foot').boundingBox();
     const area = await side(page).boundingBox();
     expect(Math.abs(foot.y + foot.height - (area.y + area.height))).toBeLessThan(2);
-    await cards(page).last().scrollIntoViewIfNeeded();
-    await expect(cards(page).last()).toBeInViewport({ ratio: 1 });
+    // A card brought into view, as the arrow keys do, stops above them.
+    const card = cards(page).nth(12);
+    await card.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
+    const at = await card.boundingBox();
+    expect(at.y + at.height).toBeLessThanOrEqual((await pane(page).locator('.demos-foot').boundingBox()).y + 1);
   });
 }
+
+test('a short list in a low window still fills its side, which takes a drop', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 740 });
+  await bootList(page, { demos: makeList().slice(0, 1) });
+  const bottom = async (locator) => {
+    const at = await locator.boundingBox();
+    return at.y + at.height;
+  };
+  const end = await bottom(side(page));
+  expect(Math.abs(await bottom(pane(page)) - end)).toBeLessThan(2);
+  expect(Math.abs(await bottom(pane(page).locator('.demos-foot')) - end)).toBeLessThan(2);
+});
+
+test('a picked player whose demo is gone keeps the tooltip that says so', async ({ page }) => {
+  const hltv = makeList()[2];
+  const watched = (name, target_player, steam_id) => ({
+    ...hltv, name, path: `D:/demos/${name}`, file_key: name, streaks: [{ ...hltv.streaks[0], target_player, steam_id }],
+  });
+  const gone = watched('gone_soon.dem', 'Brain', '76561198000000011');
+  await bootList(page, { demos: [gone, watched('stays.dem', 'm00cat', '76561198000000009')] });
+  await page.getByRole('button', { name: 'Review options' }).click();
+  await box(page, '#review-hltv-select').selectOption('picked');
+  await box(page, '#review-hltv-add-player').selectOption('76561198000000011');
+  const chip = page.locator('.review-hltv-chip');
+  const name = chip.locator('span');
+  await expect(name).toHaveAttribute('title', /^Brain[^\n]*$/);
+  await page.getByRole('checkbox', { name: `Tick ${gone.name}` }).check();
+  await page.getByRole('button', { name: 'More for the list' }).click();
+  await page.locator('.context-menu-item').filter({ hasText: 'Clear ticked demos' }).click();
+  await page.locator('#clear-all-confirm-btn, #themed-confirm-ok-btn').filter({ visible: true }).click();
+  await expect(cards(page)).toHaveCount(1);
+  const why = /No highlights in the queue's HLTV demos/;
+  await expect(name).toHaveAttribute('title', why);
+  await expect(name).toHaveAttribute('title', /^Brain/);
+  await page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await expect(name).not.toHaveAttribute('title', /./);
+  await expect(chip).toHaveAttribute('title', why);
+});
 
 test('Enter on Clear all keeps the focus in the panel', async ({ page }) => {
   await bootList(page);
@@ -173,6 +215,14 @@ test('Cancel Scan hands the focus to the search, pressed or gone with the scan',
 
   await scan();
   await cancel.focus();
+  await page.evaluate(() => window.__endScan());
+  await expect(cancel).toBeHidden();
+  await expect(search).toBeFocused();
+
+  // Another window up in front blurs the button too, and it is still the page's focus.
+  await scan();
+  await cancel.focus();
+  await cancel.evaluate((el) => el.dispatchEvent(new FocusEvent('blur')));
   await page.evaluate(() => window.__endScan());
   await expect(cancel).toBeHidden();
   await expect(search).toBeFocused();

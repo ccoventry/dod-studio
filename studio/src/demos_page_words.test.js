@@ -7,7 +7,7 @@ import { STRINGS } from './strings.js';
 const { INSTEAD } = STRINGS.DEMOS_PAGE;
 const swapped = Object.entries(INSTEAD).flatMap(([area, texts]) => Object.keys(texts).map((key) => [area, key]));
 const texts = () => swapped.map(([area, key]) => STRINGS[area][key]);
-const TICKS = swapped.filter(([, key]) => !['groupHeader', 'startedToast'].includes(key));
+const TICKS = swapped.filter(([area, key]) => /tick/i.test(String(INSTEAD[area][key])));
 const said = (area, key) => {
   const text = STRINGS[area][key];
   return typeof text === 'function' ? text(2, '') : text;
@@ -16,6 +16,7 @@ const said = (area, key) => {
 describe('the Demos page\'s words in the new look', () => {
   it('say tick where today\'s say select, and today\'s are back after', () => {
     const today = texts();
+    expect(TICKS).toHaveLength(8);
     TICKS.forEach(([area, key]) => expect(said(area, key)).toMatch(/select/i));
     const back = sayInstead(INSTEAD);
     TICKS.forEach(([area, key]) => {
@@ -36,9 +37,40 @@ describe('the Demos page\'s words in the new look', () => {
     expect(INSTEAD.MAIN.hiddenCheckedNote(1)).toBe(' (1 other ticked demo hidden by the search or the filters stays in the list)');
   });
 
+  it('write every other count of the page with commas too', () => {
+    const { MAIN, REVIEW, MISSING_DEMOS, QUEUE_ATTENTION } = INSTEAD;
+    const n = 1204;
+    const all = {
+      done: MAIN.scanDoneLine('4 s', { added: n, rescanned: n, unchanged: n, leftOut: n, replaced: n }),
+      cancelled: MAIN.scanCancelledLine('4 s', n),
+      skipped: MAIN.skippedStatusSuffix(n),
+      opened: MAIN.projectOpenedLine(n),
+      looking: MAIN.lookingForMissingDemos(n),
+      complete: MAIN.scanCompleteToast(n, n),
+      cancelledToast: MAIN.scanCancelledToast(n),
+      removed: MAIN.removedSelectedToast(false, n, ''),
+      removeAll: MAIN.removeAllConfirm(n, ''),
+      cleared: MAIN.clearedAllToast(false, n, ''),
+      tracked: MAIN.clearSummaryTracked('removes', n, n),
+      untracked: MAIN.clearSummaryUntracked('removes', n),
+      scope: MAIN.filterScopeNote(n, n),
+      removedUntracked: MAIN.removedUntrackedToast(n, '', ''),
+      kept: MAIN.keptWithTrackedWork(n),
+      older: REVIEW.startedToast(5, false, n),
+      missing: MISSING_DEMOS.line(n),
+      attention: QUEUE_ATTENTION.barText(n, { damaged: n }),
+    };
+    Object.entries(all).forEach(([what, text]) => {
+      expect(text, what).toContain('1,204');
+      expect(text, what).not.toMatch(/\d{4}/);
+    });
+  });
+
   it('cut a player\'s many names in a heading, never its counts', () => {
     const heading = INSTEAD.WORKSPACE.groupHeader('an old name / '.repeat(20), 3, 12);
     expect(heading.length).toBeLessThan(115);
     expect(heading).toMatch(/… · 3 demos, 12 highlights$/);
+    // Never through the middle of a character.
+    expect(INSTEAD.WORKSPACE.groupHeader(`${'x'.repeat(79)}😀 name`, 1, 1)).toContain('x😀…');
   });
 });
