@@ -101,16 +101,21 @@ struct EngineCopy {
 
 impl EngineCopy {
     /// The copy loaded now, or `None` while there is none, or before our
-    /// hook is in. Safe from any thread, also while the engine unloads:
-    /// memory that has gone is a failed read, not a fault.
+    /// hook is in.
     fn now() -> Option<Self> {
-        use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-        use windows_sys::Win32::System::Threading::GetCurrentProcess;
         let slot = GET_PROC_ADDRESS_SLOT.load(Ordering::Acquire);
         if slot == 0 {
             return None;
         }
-        let base = engine_module_base()?;
+        Self::read(engine_module_base()?, slot)
+    }
+
+    /// The copy at `base`, its import `slot` bytes in. Safe from any thread,
+    /// also while the engine unloads: memory that has gone is a failed read,
+    /// not a fault.
+    fn read(base: usize, slot: usize) -> Option<Self> {
+        use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
         let mut import = 0usize;
         // Safety: `import` holds the bytes asked for, and a bad address fails.
         let ok = unsafe {
@@ -142,7 +147,7 @@ pub(super) fn note_engine_at_shutdown() {
 
 /// Whether the engine has restarted itself in this process, which a video
 /// mode change does (#2354): `hw.dll` was loaded again after the client shut
-/// down, without our hooks. Safe from any thread; two atomic loads until
+/// down, without our hooks. Safe from any thread; one atomic load until
 /// `HUD_Shutdown`.
 pub fn engine_loaded_again() -> bool {
     let base = SHUTDOWN_BASE.load(Ordering::Acquire);
@@ -379,6 +384,28 @@ pub fn install() {
 #[cfg(test)]
 mod tests {
     use super::{EngineCopy, is_another_engine};
+
+    #[test]
+    fn an_engine_copy_is_read_from_memory_that_may_be_gone() {
+        let mut module = [0usize, 0x5000_0010];
+        let base = &raw mut module as usize;
+        let ours = EngineCopy::read(base, size_of::<usize>());
+        assert_eq!(
+            ours,
+            Some(EngineCopy {
+                base,
+                import: 0x5000_0010
+            })
+        );
+        // Safety: the array above, through the pointer it was read by.
+        unsafe { (base as *mut usize).add(1).write_volatile(0x7700_1230) };
+        assert!(is_another_engine(
+            ours,
+            EngineCopy::read(base, size_of::<usize>())
+        ));
+        // The first 64 KB are never mapped.
+        assert_eq!(EngineCopy::read(0x1000, 8), None);
+    }
 
     #[test]
     fn only_an_engine_loaded_anew_counts_as_another() {
