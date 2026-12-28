@@ -128,6 +128,11 @@ html.new-ui .modal .modal-content :is(.report-scroll, .whats-new-scroll) {
   padding-left: 4px;
 }
 
+/* Its files, and what is in a ready report, can have long names. */
+html.new-ui .report-scroll {
+  overflow-wrap: break-word;
+}
+
 /* The small ones inside a list's row. */
 html.new-ui .modal .modal-content :is(.combine-row, .rescan-recent-row, .find-by-player-folders, .teams-also, .report-file, .report-waiting-list, td) button {
   min-height: 26px;
