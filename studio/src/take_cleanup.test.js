@@ -150,6 +150,17 @@ describe('the reports', () => {
     const [failed] = doneToasts({ reason: 'finished', method: 'delete', deleted: [], failed: [{ take_folder: 'x', error: 'in use' }] }, gb);
     expect(failed.level).toBe('error');
     expect(failed.message).toContain('in use');
+    expect(failed.message).toMatch(/Scan for Takes to list it again\.$/);
+  });
+
+  // #2273: a take too big for the Recycle Bin never leaves the list.
+  it('does not send anyone to scan for a take that is still listed', () => {
+    const [toast] = doneToasts({
+      reason: 'finished', method: 'recycle', deleted: [],
+      failed: [{ take_folder: 'x', error: 'too big', still_listed: true }],
+    }, gb);
+    expect(toast.message)
+      .toBe("Couldn't delete a finished take: too big. It stays on disk. Delete Take on the Render tab can delete it for good.");
   });
 
   it('a pass that deleted a take and failed on another says both', () => {

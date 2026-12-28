@@ -962,7 +962,7 @@ test.describe('issue #644 — Delete Take', () => {
     await expect(page.locator('tr[data-job-id="1"] .render-job-delete-take-btn')).toBeDisabled();
 
     await page.locator('#themed-confirm-ok-btn').click();
-    await expect.poll(() => invocationsFor(page, 'delete_take_folders')).toEqual([{ takeFolders: [TAKE] }]);
+    await expect.poll(() => invocationsFor(page, 'delete_take_folders')).toEqual([{ takeFolders: [TAKE], forGood: [] }]);
     expect(await invocationsFor(page, 'measure_take_folders')).toEqual([{ takeFolders: [TAKE] }]);
     await expect(page.locator('#toast-container')).toContainText('Take moved to the Recycle Bin (3.00 GB).');
     await expect(page.locator('#render-take-delete-progress')).toBeHidden();

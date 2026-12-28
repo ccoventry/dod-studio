@@ -41,10 +41,11 @@ use native::hlcr::take_cleanup::{
     volume_of,
 };
 use native::hlcr::take_delete::{
-    TakeDeletion, Tidied, delete_take_permanently, plan_take_deletion, recycle_take,
-    remove_emptied_session,
+    TakeDeletion, Tidied, bin_refusal_text, delete_take_permanently, plan_take_deletion,
+    recycle_take, remove_emptied_session,
 };
 use native::log_markdown;
+use native::sys::recycle_bin_check::BinCheck;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -162,6 +163,8 @@ impl Removed {
 struct Failure {
     take_folder: String,
     error: String,
+    /// Its rows are still in the Render tab's list.
+    still_listed: bool,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -229,14 +232,18 @@ impl Done {
                     removes_block: plan.removes_block,
                 });
             }
-            Err(error) => {
-                log_markdown(&crate::messages::take_cleanup::take_cleanup_failed(&error));
-                self.failed.push(Failure {
-                    take_folder: take_folder.to_string_lossy().into_owned(),
-                    error,
-                });
-            }
+            Err(error) => self.record_failure(take_folder, error, false),
         }
+    }
+
+    /// Logs and lists a take that stays, and why.
+    fn record_failure(&mut self, take_folder: &Path, error: String, still_listed: bool) {
+        log_markdown(&crate::messages::take_cleanup::take_cleanup_failed(&error));
+        self.failed.push(Failure {
+            take_folder: take_folder.to_string_lossy().into_owned(),
+            error,
+            still_listed,
+        });
     }
 
     /// One line of counts for the whole run, when any block folder went.
@@ -477,11 +484,23 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             // The Delete Take check first, so a take that won't be deleted
             // (say, rendered from outside the Destinations folders) keeps its
             // rows.
-            if let Err(e) = plan_take_deletion(path, &dirs) {
-                log_markdown(&crate::messages::take_cleanup::take_cleanup_stays(
-                    path.display(),
-                    e,
-                ));
+            let plan = match plan_take_deletion(path, &dirs) {
+                Ok(plan) => plan,
+                Err(e) => {
+                    log_markdown(&crate::messages::take_cleanup::take_cleanup_stays(
+                        path.display(),
+                        e,
+                    ));
+                    continue;
+                }
+            };
+            // Each take on its own: a bin that is full drops its oldest, which
+            // the setting has always meant, but one the whole bin can't hold
+            // would stop at Windows' question with nobody there (#2273).
+            if method == AfterFinish::Recycle
+                && let Some(refusal) = bin_refusal_text(&plan, &mut BinCheck::default())
+            {
+                done.record_failure(path, refusal, true);
                 continue;
             }
             // Marked leaving only now, right before its rows go: a take still

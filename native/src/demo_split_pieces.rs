@@ -181,7 +181,10 @@ fn is_cut_short(path: &Path) -> bool {
 /// Sends the file at `path` to the Recycle Bin, or says why it can't.
 pub(crate) fn to_recycle_bin(path: &Path) -> Result<(), String> {
     let mut outcome = crate::sys::recycle_bin::recycle(vec![path.to_path_buf()], |_| {});
-    outcome.pop().flatten().map_or(Ok(()), Err)
+    outcome
+        .pop()
+        .flatten()
+        .map_or(Ok(()), |why| Err(why.to_string()))
 }
 
 /// The temporary file a piece named `name` is written to.

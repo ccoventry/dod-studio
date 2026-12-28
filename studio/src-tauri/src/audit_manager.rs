@@ -731,6 +731,9 @@ pub fn delete_audit_files_impl(
     } else {
         let list = deletable.iter().map(PathBuf::from).collect();
         native::sys::recycle_bin::recycle(list, &mut report)
+            .into_iter()
+            .map(|kept| kept.map(|why| why.to_string()))
+            .collect()
     };
     for (path, error) in deletable.into_iter().zip(errors) {
         match error {

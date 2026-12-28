@@ -3,6 +3,16 @@
 
 import { counted, plural } from '../plural.js';
 
+/** " (2 moved to the Recycle Bin, 1 deleted for good)", or nothing when no
+ *  take went. */
+const takesThatWent = (moved, forGood) => {
+  const parts = [
+    ...(moved > 0 ? [`${moved} moved to the Recycle Bin`] : []),
+    ...(forGood > 0 ? [`${forGood} deleted for good`] : []),
+  ];
+  return parts.length > 0 ? ` (${parts.join(', ')})` : '';
+};
+
 export const RENDER_STRINGS = {
   // ── Render Studio panel + render_pane.js ─────────────────────────────────
   RENDER: {
@@ -258,6 +268,18 @@ export const RENDER_STRINGS = {
     deleteTakeConfirmMessage: (n, size) => (n === 1
       ? `Move this take (${size}) to the Recycle Bin?`
       : `Move these ${n} takes (${size}) to the Recycle Bin?`),
+    // #2273: a take its drive's Recycle Bin wouldn't keep is deleted for good.
+    deleteTakeForGoodMessage: (n, size) => (n === 1
+      ? `Delete this take (${size}) for good? It doesn't fit in the Recycle Bin on its drive, or that drive has none.`
+      : `Delete these ${n} takes (${size}) for good? They don't fit in the Recycle Bin on their drive, or that drive has none.`),
+    deleteTakeMixedMessage: (kept, keptSize, gone, goneSize) =>
+      `Move ${counted(kept, 'take', 'takes')} (${keptSize}) to the Recycle Bin, and delete ${counted(gone, 'take', 'takes')} (${goneSize}) for good? The Recycle Bin has no room for ${gone === 1 ? 'that one' : 'those'}, or the drive has none.`,
+    DELETE_TAKE_FOR_GOOD: 'Deleted for good',
+    DELETE_TAKE_FOR_GOOD_FOOTER: "A take deleted for good can't be restored. The render history stays.",
+    DELETE_TAKE_FOR_GOOD_BUTTON: 'Delete for good',
+    DELETE_TAKE_MIXED_BUTTON: 'Move and delete',
+    deleteTakeDeleting: (done, total) => `Deleting takes: ${done} of ${total}`,
+    takesDeletedForGood: (n, size) => `${n === 1 ? 'Take' : `${n} takes`} deleted for good (${size}).`,
     DELETE_TAKE_CONFIRM_FOOTER: 'The space comes back when the Recycle Bin is emptied. The render history stays.',
     deleteTakeQueuedNote: (n) => (n === 1
       ? 'Its queued render is removed from the queue.'
@@ -266,8 +288,8 @@ export const RENDER_STRINGS = {
     deleteTakeMeasuring: (done, total) => `Measuring takes: ${done} of ${total}`,
     deleteTakeRecycling: (done, total) => `Moving to the Recycle Bin: ${done} of ${total}`,
     takesDeleted: (n, size) => `${n === 1 ? 'Take' : `${n} takes`} moved to the Recycle Bin (${size}).`,
-    takesDeleteFailed: (deleted, failed, firstError) =>
-      `${failed} take${failed === 1 ? '' : 's'} not deleted${deleted > 0 ? ` (${deleted} moved to the Recycle Bin)` : ''}: ${firstError}. Scan for Takes to list ${failed === 1 ? 'it' : 'them'} again.`,
+    takesDeleteFailed: (moved, forGood, failed, firstError) =>
+      `${failed} take${failed === 1 ? '' : 's'} not deleted${takesThatWent(moved, forGood)}: ${firstError}. Scan for Takes to list ${failed === 1 ? 'it' : 'them'} again.`,
     deleteTakeRefused: (err) => `Couldn't delete the take: ${err}`,
     // #1527: Tidy Take Folders, the one-off clean-up of folders older
     // versions left holding only dodstudio_take.json.
@@ -501,8 +523,11 @@ export const RENDER_STRINGS = {
       if (reason === 'finish') return `Deleted ${takes} (${size}) to make room for the renders.`;
       return `Deleted ${takes} for good (${size}).`;
     },
-    failedToast: (n, error) =>
-      `Couldn't delete ${n === 1 ? 'a finished take' : `${n} finished takes`}: ${error}. Scan for Takes to list it again.`,
+    /** `offList`: a take that stays has left the Render tab's list. */
+    failedToast: (n, error, offList = true) =>
+      `Couldn't delete ${n === 1 ? 'a finished take' : `${n} finished takes`}: ${error}. ${offList
+        ? 'Scan for Takes to list it again.'
+        : 'It stays on disk. Delete Take on the Render tab can delete it for good.'}`,
     shortToast: (reason, needed, available, movedTakes = 0) =>
       `${reason === 'capture' ? 'The capture needs' : 'The renders need'} ${needed} free on one drive, and deleting every finished take would leave at most ${available} on any one drive.${
         movedTakes === 1 ? ' 1 finished take stays because its clip isn\'t where it was rendered (moved or renamed).'

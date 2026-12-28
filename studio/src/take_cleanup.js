@@ -88,7 +88,8 @@ export function doneToasts(payload, formatSize) {
     });
   }
   if (failed.length > 0) {
-    toasts.push({ message: STRINGS.TAKE_CLEANUP.failedToast(failed.length, failed[0].error), level: 'error' });
+    const offList = !failed.every((f) => f.still_listed);
+    toasts.push({ message: STRINGS.TAKE_CLEANUP.failedToast(failed.length, failed[0].error, offList), level: 'error' });
   } else if (payload?.short) {
     toasts.push({
       message: STRINGS.TAKE_CLEANUP.shortToast(

@@ -27,6 +27,8 @@ use crate::hlcr::take_meta::{self, SessionMeta};
 use crate::hlcr::{scanner, take_record};
 use crate::shared::paths::take_key;
 use crate::sys::file_in_use::{IN_USE_PAUSE, IN_USE_TRIES, retry_while_in_use};
+use crate::sys::recycle_bin::{NotRecycled, size_on_disk};
+use crate::sys::recycle_bin_check::BinCheck;
 
 /// One take, checked and measured, ready to go to the Recycle Bin.
 #[derive(Debug, Clone, PartialEq)]
@@ -287,30 +289,39 @@ fn recycle_list(take_folder: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(list)
 }
 
-/// The total size of the files at or under `path`. Links are not followed,
-/// matching what the Recycle Bin moves.
-pub fn size_on_disk(path: &Path) -> u64 {
-    walkdir::WalkDir::new(path)
-        .into_iter()
-        .flatten()
-        .filter(|e| e.file_type().is_file())
-        .filter_map(|e| e.metadata().ok())
-        .map(|m| m.len())
-        .sum()
+/// Why the Recycle Bin wouldn't keep a checked take, `None` when it would.
+/// `bins` counts it in with the takes asked about before, so one that would
+/// push them out of the bin again doesn't fit.
+pub fn bin_refusal(deletion: &TakeDeletion, bins: &mut BinCheck) -> Option<NotRecycled> {
+    bins.count_in(&deletion.take_folder, deletion.size_bytes)
+        .refusal()
 }
 
-/// Sends a checked take to the Recycle Bin, its record kept first. A path the
+/// [`bin_refusal`] as the message that names the take.
+pub fn bin_refusal_text(deletion: &TakeDeletion, bins: &mut BinCheck) -> Option<String> {
+    let why = bin_refusal(deletion, bins)?;
+    Some(crate::messages::take_delete::could_not_recycle(
+        deletion.take_folder.display(),
+        why,
+    ))
+}
+
+/// Sends a checked take to the Recycle Bin, its record kept first. A take the
+/// bin wouldn't keep is refused whole, before anything moves. A path the
 /// shell refuses is tried again, as a permanent delete's file in use is
 /// (`retry_while_in_use`, #2013): the shell's error doesn't say why it
 /// refused, and trying a path again is safe, since one already gone counts as
 /// done. Blocking.
 pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
+    if let Some(refusal) = bin_refusal_text(deletion, &mut BinCheck::default()) {
+        return Err(refusal);
+    }
     keep_record(deletion)?;
     let mut pending = deletion.recycle.clone();
     let mut tries = 1;
     loop {
         let outcome = crate::sys::recycle_bin::recycle(pending.clone(), |_| {});
-        let (failed, errors): (Vec<PathBuf>, Vec<String>) = pending
+        let (failed, errors): (Vec<PathBuf>, Vec<NotRecycled>) = pending
             .into_iter()
             .zip(outcome)
             .filter_map(|(path, error)| error.map(|e| (path, e)))
@@ -318,7 +329,8 @@ pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
         if failed.is_empty() {
             return Ok(());
         }
-        if tries >= IN_USE_TRIES {
+        if tries >= IN_USE_TRIES || !errors.iter().all(NotRecycled::worth_another_try) {
+            let errors: Vec<String> = errors.iter().map(NotRecycled::to_string).collect();
             return Err(crate::messages::take_delete::could_not_recycle(
                 deletion.take_folder.display(),
                 errors.join("; "),
@@ -807,6 +819,21 @@ mod tests {
         })
         .join()
         .unwrap();
+    }
+
+    /// #2273: Windows would ask whether to delete it for good, and a Yes would
+    /// read as a move to the bin.
+    #[cfg(windows)]
+    #[test]
+    fn a_take_the_bin_cannot_hold_is_refused_before_anything_moves() {
+        let _records = records("too_big_for_bin");
+        let (capture, take) = capture_with_take("too_big_for_bin");
+        let mut plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        assert_eq!(bin_refusal(&plan, &mut BinCheck::default()), None);
+        plan.size_bytes = u64::MAX;
+        let err = recycle_take(&plan).unwrap_err();
+        assert!(err.contains("doesn't fit in the Recycle Bin"), "{err}");
+        assert!(take.join("all").join("00001.bmp").is_file(), "all there");
     }
 
     #[test]

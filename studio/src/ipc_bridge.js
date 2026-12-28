@@ -1202,8 +1202,9 @@ export async function cancelRelinkRenderedClips() {
 }
 
 /** Delete Take (#644): checks each take folder and measures it for the
- *  confirm. Resolves to `[{ take_folder, take_key, size_bytes }]`; rejects
- *  with the reason when any take can't be deleted. */
+ *  confirm. Resolves to `[{ take_folder, take_key, size_bytes, for_good }]`,
+ *  `for_good` when its drive's Recycle Bin wouldn't keep it; rejects with the
+ *  reason when any take can't be deleted. */
 export async function measureTakeFolders(takeFolders) {
   return invoke("measure_take_folders", { takeFolders })
     .catch((err) => {
@@ -1212,10 +1213,11 @@ export async function measureTakeFolders(takeFolders) {
     });
 }
 
-/** Delete Take (#644): sends the take folders to the Recycle Bin and takes
- *  their rows out of the list. Resolves to `{ deleted, failed }`. */
-export async function deleteTakeFolders(takeFolders) {
-  return invoke("delete_take_folders", { takeFolders })
+/** Delete Take (#644): sends the take folders to the Recycle Bin, the ones in
+ *  `forGood` deleted for good instead, and takes their rows out of the list.
+ *  Resolves to `{ deleted, failed }`. */
+export async function deleteTakeFolders(takeFolders, forGood) {
+  return invoke("delete_take_folders", { takeFolders, forGood })
     .catch((err) => {
       console.error("IPC Execution Error (delete_take_folders):", err);
       throw err;
