@@ -496,7 +496,8 @@ pub fn plan_findings(
         _ => duration_secs,
     };
     if let Some(video_secs) = video_secs {
-        let outside = take_plan::kills_outside(plan, video_secs);
+        let recorded = rate.map_or_else(|| plan.clone(), |rate| plan.as_recorded_at(rate));
+        let outside = take_plan::kills_outside(&recorded, video_secs);
         if let Some(&first) = outside.first() {
             out.push(Finding {
                 at_secs: Some(first),
@@ -526,10 +527,16 @@ fn frame_rate(
 }
 
 /// A take's plan and the rate it was captured at, from the file beside it.
-fn recorded_plan(take_folder: &Path) -> (Option<TakePlan>, Option<f64>) {
+/// An OBS take whose plan predates its lead-in gets the one its saved
+/// settings say it recorded (`take_plan::with_old_obs_lead`, #2357); a take
+/// with no settings saved keeps its plan as written.
+pub(crate) fn recorded_plan(take_folder: &Path) -> (Option<TakePlan>, Option<f64>) {
     match super::take_meta::read_for_take(take_folder) {
         Some(meta) => (
-            meta.plan,
+            meta.plan.map(|plan| match &meta.settings {
+                Some(s) => take_plan::with_old_obs_lead(plan, &s.mode, f64::from(s.before)),
+                None => plan,
+            }),
             Some(f64::from(meta.capture_fps)).filter(|f| *f > 0.0),
         ),
         None => (None, None),

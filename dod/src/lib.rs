@@ -386,6 +386,25 @@ impl Weapon {
     pub fn is_projectile(&self) -> bool {
         self.is_grenade() || self.is_rocket()
     }
+
+    /// A blade, a spade or a rifle's butt.
+    pub fn is_melee(&self) -> bool {
+        matches!(
+            self,
+            Self::Kabar
+                | Self::GermanKnife
+                | Self::BritishKnife
+                | Self::Spade
+                | Self::K98Bayonet
+                | Self::EnfieldBayonet
+                | Self::ButtStock
+        )
+    }
+
+    /// A gun: its kill is a bullet's.
+    pub fn fires_bullets(&self) -> bool {
+        !self.is_projectile() && !self.is_melee() && !matches!(self, Self::Mortar | Self::Unknown)
+    }
 }
 
 /// Ammunition used by a [Weapon].

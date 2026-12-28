@@ -74,7 +74,9 @@ mod tests {
                 recording: false,
                 started_late_ms: None,
                 salvaged: true,
+                not_recorded: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
     }

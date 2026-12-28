@@ -7,12 +7,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const h = vi.hoisted(() => ({ written: [] }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('./ipc_bridge.js', () => ({
-  logFrontendEvent: vi.fn(), splitDemoAuto: async () => h.written, demoSplitStatus: vi.fn(), demoRepairable: vi.fn(),
+  logFrontendEvent: vi.fn(), splitDemoAuto: async () => ({ written: h.written, left_out: [], cancelled: false }), demoSplitStatus: vi.fn(), demoRepairable: vi.fn(),
 }));
 vi.mock('./split_pane.js', () => ({ SHORT_MAP_SECONDS: 60 }));
 vi.mock('./split_carry.js', async (orig) => ({
-  ...(await orig()), matchSplitHighlights: () => ({ carried: [] }), applyCarriedWork: () => [], carryReport: () => ({ log: [], toast: null }),
+  ...(await orig()), matchSplitHighlights: () => ({ carried: [], joined: [], setAside: [], holder: null }), carryReport: () => ({ log: [], toast: null }),
 }));
+vi.mock('./set_aside_work.js', () => ({ applyMatchedWork: () => new Map() }));
 vi.mock('./take_index.js', () => ({ renameUidsInTakeIndex: vi.fn() }));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
@@ -61,7 +62,7 @@ describe('splitting a grouped queued demo', () => {
     expect(await t.split.splitQueuedDemo(p2)).toBe(true);
     expect(order).toEqual([['replace', 'p2.dem', 'p2_dod_anzio.dem'], 'grouping']);
     expect(t.replaceInGroup).toHaveBeenCalledTimes(1);
-    expect(t.demos.map((d) => d.name)).toEqual(['p1.dem', 'p3.dem', 'p2_dod_flash.dem', 'p2_dod_anzio.dem']);
+    expect(t.demos.map((d) => d.name)).toEqual(['p1.dem', 'p3.dem', 'p2_dod_anzio.dem', 'p2_dod_flash.dem']);
   });
 
   it('touches no group when no piece was written for the first map', async () => {

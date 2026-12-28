@@ -597,8 +597,8 @@ pub(super) fn apply(rules: &[Rule], bytes: [u8; 3]) -> Outcome {
         Outcome::Unresolved(n, who) => {
             let bit = 1u64 << n.min(63);
             if UNRESOLVED_SAID.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
-                crate::commands::console_print(&format!(
-                    "{COMMAND} replace {}: {who} isn't in this demo, so the kill feed shows {k} -> {v} as recorded\n",
+                crate::commands::console_notice(&format!(
+                    "{who} isn't in this demo, so the kill feed shows {k} -> {v} as recorded ({COMMAND} replace rule {})\n",
                     n + 1
                 ));
             }

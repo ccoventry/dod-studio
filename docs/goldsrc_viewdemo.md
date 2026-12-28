@@ -118,6 +118,77 @@ outputs and three others -- found every entry's offset and length equal to the
 real segment boundaries. Studio's Launch Preview sends `viewdemo` the
 original demo over the hook DLL's pipe (#434).
 
+### Updates that name a packet the server no longer had (#2297)
+
+`svc_deltapacketentities` and `svc_clientdata` name the packet they build on
+by the low byte of its sequence number. The server takes that packet from a
+ring of its last 64 for the client, by the low six bits, and never checks its
+age (`SV_CreatePacketEntities`, `SV_WriteClientdataToMessage` in ReHLDS). When
+the recorder's acknowledgements stall for 64 packets or more (0.64 s at 100
+packets a second), the slot has been written again: the update is built on the
+newer packet, and names the old one. (A server for one player keeps 8 packets,
+not 64; the fix below leaves a stall there alone.)
+
+`playdemo` throws away an update that names a packet 63 or more back
+(`CL_FlushEntityPacket`), as the live game did. `Core.dll`'s `Server` keeps
+the last 256 packets by low byte (`m_SeqNrMap`), finds the old one and builds
+on it. When that gives fewer entities than the update declares, the demo
+player sends the game that many blank ones, and playback stops with "Server
+disconnected" (`Illegible server message - svc_bad` under `dem_forcehltv 1`),
+wherever a play or a seek step lands on such an update; a jump clean over
+them gets past.
+
+Measured (2026-12-24, both builds) on `solifotw-greetz1`, which stopped at
+5:35:53: eight updates (88001 to 88019) name packet 87935, 66 to 84 back, whose
+slot had held 87999 since. They list 5 entities and declare 54; built on 87935
+they hold 47, and on 87998 (87999 never reached the recorder) all 54. Of 438
+POV files from 35 recorders, 8 from 6 recorders hold such updates, and only
+that one comes up short: the others play on, with players where the older
+packet had them for a moment.
+
+`goldsrc-hooks/src/demo_old_updates.rs` puts it right before each packet is
+read: every name 64 or more back leads to the newest recorded packet that was
+in that slot or before it (`analysis::server_frames`). When the slot's own
+packet was lost, what changed in it is lost too: a player can be off by that
+packet's movement, and an entity that entered in it is missing until an update
+lists it, or, if it changed since, is built from only the fields that changed,
+as in the stock game. When one is missing the hook lowers the packet's entity
+count to what it holds (`World::AddFrame`'s argument), since blank entities are
+what stops playback; `ds_debug_status` counts these. An entity that left in the
+lost packet stays, and the highest-numbered one is dropped in its place for
+those packets.
+
+A name 1 to 63 back always leads where `Core.dll` itself has it, so a demo with
+no older name builds as before. (Names are one byte: in a stall of 256 packets
+one names itself, and gets the packet before it.) An HLTV demo is left alone:
+the proxy that wrote it finds the packet it builds on by its whole number, and
+sends a full update when it no longer has it (`World::WriteFrame`), so its
+names are always right. The hook keeps its own list of the packets read, and
+starts it over when the demo player clears its table (the next demo) or
+restarts its numbers. Studio's repaired copies do hold old names without a
+stall: the frames that fill a hole carry client data (the recorder's weapon,
+health and view) that names one packet for the whole hole
+(`analysis/src/repair/snapshot.rs`), and the fix builds those on the packet the
+game's own ring of 64 would. `analysis/examples/old_base_probe.rs` lists a
+demo's old names and what each update holds with and without the fix.
+
+Repair writes the same thing into a copy (`analysis/src/repair/old_names.rs`),
+for a player without the hook, with two differences, since `playdemo` plays the
+copy too. An update exactly 63 back gets a nearer name as well (the oldest
+recorded packet less than 63 back): `playdemo` throws it away otherwise, and in
+`solifotw-greetz1` that packet, 87998, is the one the eight updates after it
+are built on. And each count is set to what its update holds, more or fewer,
+since `hw.dll` allocates the packet from it. Where nothing recorded is near
+enough (the connection dropped completely for 62 packets or more), the update
+keeps its name and only gets its count: `playdemo` throws it away as before.
+When packets are lost late in a stall of 256 packets or more (such a drop, or
+acknowledgements that still arrive but that late), the name looks recent again,
+`playdemo` doesn't throw such an update away and holds other entities than
+`viewdemo`, so no count fits both and the repair is refused. Only a demo with a
+place where `viewdemo` stops is offered it (`server_frames::stall_stop_secs`,
+kept with the scan); a demo repaired for holes or a cut gets the step too.
+`playdemo` then builds on updates it threw away before.
+
 ## 3. The camera: still DoD's client
 
 `viewdemo` does not compute the view for an HLTV demo, so it does not get

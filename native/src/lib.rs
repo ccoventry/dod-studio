@@ -51,6 +51,7 @@ pub mod demo_cache;
 pub mod demo_maps_scan;
 /// Splitting a demo that recorded more than one map (#624).
 pub mod demo_split;
+mod demo_split_pieces;
 /// Whether a demo's maps were already split next to it.
 pub mod demo_split_status;
 
@@ -95,6 +96,9 @@ pub mod overview;
 /// Players tab, "Add a crosshair file…": a made crosshair into the addon
 /// folder's sprites (#842).
 pub mod crosshair_import;
+/// Copies on this PC of demos that are on Google Drive, where the game reads
+/// them slowly (#1993).
+pub mod local_copies;
 /// Configuration › Paths: the Anniversary menus at the pre-Anniversary size,
 /// through a scheme copy in the addon folder (#985).
 pub mod menu_scale;

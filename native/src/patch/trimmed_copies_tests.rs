@@ -8,7 +8,7 @@ fn a_copy_is_named_for_its_demo_key_and_target() {
     let demo = dir.join("wsod25_grp3_h1_hltv.dem");
     std::fs::write(&demo, b"HLDEMO\0\0 some bytes").unwrap();
     let path = copy_path(&dir.join("root"), &demo, 256).unwrap();
-    let key = crate::utils::demo_hasher::demo_key_text(&demo).unwrap();
+    let key = crate::utils::demo_hasher::key_and_end_text(&demo).unwrap();
     assert_eq!(
         path,
         dir.join("root")
@@ -29,6 +29,13 @@ fn a_different_file_under_the_same_name_gets_its_own_copy() {
     let first = copy_path(&dir, &demo, 256).unwrap();
     std::fs::write(&demo, b"HLDEMO\0\0 second, longer").unwrap();
     assert_ne!(copy_path(&dir, &demo, 256).unwrap(), first);
+    // The same size and start, damaged at its end.
+    let mut bytes = vec![7u8; 100_000];
+    std::fs::write(&demo, &bytes).unwrap();
+    let whole = copy_path(&dir, &demo, 256).unwrap();
+    bytes[99_999] = 1;
+    std::fs::write(&demo, &bytes).unwrap();
+    assert_ne!(copy_path(&dir, &demo, 256).unwrap(), whole);
 }
 
 #[test]
