@@ -25,6 +25,8 @@ const NAMES = {
 
 export const LIKELY_KEEPS_STRINGS = {
   LIKELY_KEEPS: {
+    // The Plays box's tooltip (REVIEW.COVERS_TITLE) with this choice in it.
+    COVERS_TITLE: 'Which highlights the review plays, by their Review mark, always from the first. All plays every highlight, answered or not; Unmarked picks up where an earlier review left off; Likely Keeps plays the unmarked ones of the kinds you tick; Keep, Maybe or Skip go back over those; Ticked plays only the highlights ticked for capture, a last look before a batch.',
     CHANGE: 'Change',
     CHANGE_LABEL: 'Change what counts as a likely Keep',
     DONE: 'Done',
@@ -56,8 +58,10 @@ export const LIKELY_KEEPS_STRINGS = {
     FITS: 'These ticks fit your marks.',
     NO_CHANGE: 'Your marks don\'t call for a change.',
     /** Why a change is offered, `{ change, kind, minKills, kept, marked }`, under `ticks`. */
-    changeWhy: ({ change, kind, minKills, kept, marked }, ticks) =>
-      `You keep ${percent(kept, marked)} of ${change === 'lower' ? `highlights with ${minKills} kills` : MANY[kind](ticks)}.`,
+    changeWhy: ({ change, kind, minKills, kept, marked }, ticks) => {
+      const others = ticks.kinds.some((ticked) => ticked !== kind) ? ' that no other tick plays' : '';
+      return `You keep ${percent(kept, marked)} of ${change === 'lower' ? `highlights with ${minKills} kills` : MANY[kind](ticks)}${others}.`;
+    },
     changeButton: ({ change, kind, minKills }, ticks) => {
       if (change === 'lower' || change === 'raise') return `Use ${minKills} or more`;
       return `${change === 'tick' ? 'Tick' : 'Untick'} ${kind === 'weapon' ? ticks.weapon : NAMES[kind](ticks)}`;

@@ -24,7 +24,8 @@ const ONE_KEPT_IN = 4;
 const SPARE_KEEPS = 2;
 
 /** Whether two highlights are one moment of a recording: the same player's, the kills
- *  of one a run of the other's, since a newer scan may have added a kill to it. */
+ *  of one a run of the other's, since a newer scan may have added a kill at either end
+ *  (one added in the middle counts twice, too rare to look for). */
 function isSameMoment(a, b) {
   const [short, long] = killsOf(a) <= killsOf(b) ? [a, b] : [b, a];
   const startsAt = (_kill, from) => short.kills.every(([tick, , weapon], i) => {
@@ -38,10 +39,11 @@ function isSameMoment(a, b) {
 /**
  * The marked highlights to learn from, each moment once: the queue's, then those
  * the review library holds from other projects. `library` is reviewLibraryAll's
- * answer. The queue's word goes first: one unmarked there has no mark, whatever an
- * older read of the library says.
+ * answer, and `isCleared(streak)` says whether an unmarked highlight of the queue had
+ * a mark when the library was read, which that copy still holds. One never marked
+ * here leaves another project's mark in.
  */
-export function markedHighlights(demos, library = {}) {
+export function markedHighlights(demos, library = {}, isCleared = () => false) {
   const byTick = new Map();
   const note = (streak) => streak.kills.forEach(([tick]) => {
     const there = byTick.get(tick);
@@ -57,11 +59,8 @@ export function markedHighlights(demos, library = {}) {
   };
   const queued = demos.flatMap((demo) => demo.streaks || []);
   queued.forEach(add);
-  const saved = Object.values(library).flatMap((demo) => Object.values(demo.highlights || {}));
-  // Of a big queue's unmarked highlights, only those the library may hold too.
-  const savedTicks = new Set(saved.flatMap((s) => (s.kills || []).map(([tick]) => tick)));
-  queued.filter((s) => !s.curation && s.kills?.some(([tick]) => savedTicks.has(tick))).forEach(note);
-  saved.forEach(add);
+  queued.filter((s) => !s.curation && isCleared(s)).forEach(note);
+  Object.values(library).forEach((demo) => Object.values(demo.highlights || {}).forEach(add));
   return found;
 }
 

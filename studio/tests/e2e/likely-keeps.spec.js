@@ -99,7 +99,7 @@ test('marks from other projects show how often each kind was kept, and offer one
   await expect(kept(page, 'noscope')).toHaveText('1 of 3 so far');
   await expect(kept(page, 'wallshot')).toHaveText('45% kept');
   await expect(kept(page, 'wallshot')).toHaveAttribute('title', /^You marked 20 of these and kept 9\./);
-  await expect(foot(page).getByRole('status')).toHaveText('You keep 45% of wallshots.');
+  await expect(foot(page).getByRole('status')).toHaveText('You keep 45% of wallshots that no other tick plays.');
   // Nothing changes until it is pressed.
   await expect(box(page, 'Wallshot')).not.toBeChecked();
   await expect(review(page)).toHaveText('Review 3 highlights');
@@ -134,6 +134,31 @@ test('the other projects\' marks are read again each time the boxes come into vi
   await expect(kept(page, 'wallshot')).toHaveText('');
 });
 
+test('a cleared mark stops counting at once, and a mark that leaves with its demo goes on counting', async ({ page }) => {
+  const demos = makeKinds();
+  const skipped = demos[0].streaks[3];
+  const library = { saved: { name: 'saved.dem', highlights: { 1: skipped } } };
+  await bootLikely(page, { demos, saved: library });
+  const mark = page.locator('#detail-pane .streak-curation-select');
+  await expect(kept(page, 'kills')).toHaveText('0 of 1 so far');
+  await mark.nth(3).selectOption('');
+  await expect(kept(page, 'kills')).toHaveText('');
+  await mark.nth(0).selectOption('Keep');
+  await expect(kept(page, 'kills')).toHaveText('1 of 1 so far');
+  // Taken out of the queue, as with another project: the library has the new mark by then.
+  await page.evaluate((keep) => {
+    window.__mockInvokeHandlers.review_library_all = () => ({ saved: { name: 'saved.dem', highlights: { 1: keep } } });
+  }, { ...demos[0].streaks[0], curation: 'Keep' });
+  const more = page.locator('.demo-card', { hasText: 'monday_scrim' }).locator('.demo-card-menu');
+  await more.scrollIntoViewIfNeeded();
+  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+  await more.click();
+  await page.locator('.context-menu-item', { hasText: 'Remove from Queue' }).click();
+  await page.locator('#clear-all-confirm-btn').click();
+  await expect(page.locator('#master-demo-table-body tr')).toHaveCount(2);
+  await expect(kept(page, 'kills')).toHaveText('1 of 1 so far');
+});
+
 test('a library that can\'t be read leaves the ticks working', async ({ page }) => {
   await bootLikely(page, { change: false });
   await page.evaluate(() => { window.__mockInvokeHandlers.review_library_all = () => Promise.reject(new Error('damaged')); });
@@ -146,7 +171,9 @@ test('a library that can\'t be read leaves the ticks working', async ({ page }) 
 test('today\'s look doesn\'t offer it, and a review there still plays it when it was left on', async ({ page }) => {
   await bootLikely(page);
   const flip = () => page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await expect(covers(page)).toHaveAttribute('title', /Likely Keeps plays the unmarked ones/);
   await flip();
+  await expect(covers(page)).toHaveAttribute('title', /^Which highlights the review plays(?!.*Likely Keeps)/);
   await expect(page.locator('.demos-likely')).toHaveCount(0);
   await expect(covers(page)).toHaveValue('likely');
   await expect(covers(page).locator('option[value="likely"]')).toHaveJSProperty('hidden', true);

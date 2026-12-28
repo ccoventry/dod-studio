@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { DEFAULT_LIKELY, fitsLikely, isLikelyKind, LIKELY_KINDS, tagKindsOf } from './likely_keeps.js';
+import { DEFAULT_LIKELY, fitsLikely, isLikelyKind, LIKELY_KINDS, tagKindsOf, tickedKinds } from './likely_keeps.js';
 import { buildReviewQueue, countForReview, REVIEW_COVERS } from './review_queue.js';
 
 /** A highlight with a kill per weapon, ten seconds apart. */
@@ -40,6 +40,8 @@ describe('the kinds of a highlight', () => {
     const many = highlight(['K98', 'K98', 'K98', 'Spade']);
     expect(fitsLikely(many, only())).toBe(false);
     expect(fitsLikely(many, only('a_newer_kind'))).toBe(false);
+    expect(tickedKinds(only('a_newer_kind'))).toEqual([]);
+    expect(tickedKinds(only('melee', 'a_newer_kind', 'kills'))).toEqual(['kills', 'melee']);
   });
 
   it('are kept for the library only when a scan can tell them', () => {
