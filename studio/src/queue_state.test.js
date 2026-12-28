@@ -81,6 +81,23 @@ describe('createQueueState', () => {
     expect(deps.renderDetail).toHaveBeenCalledWith(b, 1);
   });
 
+  it('redrawDemos draws the rows, and the details only when they show one of the demos', () => {
+    const { queue, deps } = setup();
+    const [a, b, c] = [demo('a'), demo('b'), demo('c')];
+    queue.load([a, b, c]);
+    const detailsDrawn = (changed, shown) => {
+      deps.renderDetail.mockClear();
+      deps.renderList.mockClear();
+      queue.redrawDemos(changed, shown);
+      expect(deps.renderList).toHaveBeenCalledTimes(1);
+      return deps.renderDetail.mock.calls.length;
+    };
+    expect(detailsDrawn([a, b], [a])).toBe(1);
+    expect(detailsDrawn([b, c], [a])).toBe(0);
+    expect(detailsDrawn([b, c], [a, b])).toBe(1); // the two halves of a match
+    expect(detailsDrawn([b, c], [])).toBe(0);
+  });
+
   it('renderQueue redraws the list with the current selection', () => {
     const { queue, deps } = setup();
     const [a, b] = [demo('a'), demo('b')];

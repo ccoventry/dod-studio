@@ -22,8 +22,9 @@ import { JOB_STATUS } from './render_jobs.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { nvencSessionWarning } from './nvenc_sessions.js';
 import { isClearRefusal } from './render_clear_refusals.js';
-import { finishNeeds, finishNeedsSetting, lookForFfmpeg, ffmpegLastFound } from './finish_needs.js';
-import { openSetting, renderCaptureSummary } from './capture_summary_ui.js';
+import { finishNeeds, lookForFfmpeg, ffmpegLastFound } from './finish_needs.js';
+import { showFinishNeeds, clearFinishNeeds, noteRendered, noteDeleted } from './finish_needs_message.js';
+import { renderCaptureSummary } from './capture_summary_ui.js';
 
 /** Finish-codec value meaning "whatever Render Settings' own codec is". */
 const FINISH_CODEC_RENDER_TAB = 'render_tab';
@@ -108,6 +109,15 @@ export function finishProgress(jobs, folders) {
   });
   counts.done = counts.finished + counts.failed + counts.cancelled;
   return counts;
+}
+
+/** The `folders` with a take still to render: no job of theirs in this jobs
+ *  snapshot, or one that isn't finished. */
+export function foldersLeftToRender(folders, jobs) {
+  return folders.filter((folder) => {
+    const own = finishProgress(jobs, [folder]);
+    return own.total === 0 || own.finished < own.total;
+  });
 }
 
 /** Whether the Render tab has anything staged or running that a new batch would clobber. */
@@ -366,30 +376,12 @@ function openRenderTab() {
   setCaptureDetailSubtab('render');
 }
 
-let needsToast = null;
-
-/**
- * Says a batch ended with `clips` clips not finished, what is missing
- * (`finishNeeds`) and what to do. The toast stays up, since nobody may be
- * watching when a batch ends; the next batch's check takes it down. Its button
- * opens the first setting to fill in, and the footer line stays after it.
- */
-function showFinishNeeds(needs, clips) {
-  setFooter(STRINGS.FINISH_NEEDS.status(needs), null);
-  hideFooterBar();
-  needsToast?.remove(); // two batches can end during one slow look
-  needsToast = showToast(STRINGS.FINISH_NEEDS.toast(needs, clips), 'warning', 0, {
-    sticky: true,
-    action: {
-      label: STRINGS.FINISH_NEEDS.SET_IT_UP,
-      onClick: () => {
-        const { tab, field } = finishNeedsSetting(needs);
-        switchNavTab('workspace');
-        openSetting(tab, field);
-      },
-    },
-  });
-}
+/** The footer, as finish_needs_message.js writes to it. */
+const footer = {
+  text: () => document.querySelector('#batch-status')?.textContent,
+  set: (text) => setFooter(text, null),
+  hideBar: hideFooterBar,
+};
 
 /** `finishNeeds` from a new look for FFmpeg, which the summary strip then
  *  shows too. A plain copy runs no FFmpeg, so it isn't looked for. */
@@ -429,7 +421,7 @@ export async function requestFinishClips(verified, captureMode) {
   const renderedAlready = reason === 'rendered_while_capturing';
   if (reason && !renderedAlready) return;
 
-  needsToast?.remove(); // the last batch's
+  clearFinishNeeds(); // the last batch's
   const exportDirs = exportDirsNow();
   const { codec, customArgs } = finishCodecFor(captureMode, settings.codecs);
   if (codec === 'custom' && !customArgs) {
@@ -448,7 +440,7 @@ export async function requestFinishClips(verified, captureMode) {
     // Render While Capturing queues nothing without an export folder, but
     // with only FFmpeg missing each clip is a failed row by now.
     const failedRows = renderedAlready && !needs.folder;
-    showFinishNeeds({ ...needs, failedRows }, folders.length);
+    showFinishNeeds({ ...needs, failedRows }, folders, footer);
     return;
   }
   if (renderedAlready) return;
@@ -553,7 +545,12 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
 
   listen('render_jobs_snapshot', (event) => {
     controller.onJobsSnapshot(event.payload || []);
+    noteRendered((folders) => foldersLeftToRender(folders, event.payload || []), footer);
   }).catch((err) => console.error('Failed to register render_jobs_snapshot listener (finish):', err));
+
+  listen('takes_deleted', (event) => {
+    noteDeleted(event.payload, (a, b) => normPath(a) === normPath(b), footer);
+  }).catch((err) => console.error('Failed to register takes_deleted listener (finish):', err));
 
   listen('capture_status', (event) => {
     captureRunning = !!(event.payload || {}).running;

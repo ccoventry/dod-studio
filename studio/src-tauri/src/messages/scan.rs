@@ -24,6 +24,16 @@ pub fn cancel_ignored(asked: impl Display, running: impl Display) -> String {
     format!("[scan] Cancel for scan {asked} does not match the running scan {running}")
 }
 
+/// Queued demos whose file is another of the same size now (#1972).
+pub fn replaced_demos(count: usize) -> String {
+    let which = if count == 1 {
+        "1 demo in the queue has".to_string()
+    } else {
+        format!("{count} demos in the queue have")
+    };
+    format!("[scan] {which} another file of the same size now: read in full, not from the cache")
+}
+
 /// The rescan estimate finished (#1619): `(cached, upgradable, to parse)`.
 pub fn rescan_estimate_line(
     demos: usize,
@@ -74,6 +84,14 @@ mod tests {
 
     #[test]
     fn scan_lines_keep_their_wording() {
+        assert_eq!(
+            replaced_demos(1),
+            "[scan] 1 demo in the queue has another file of the same size now: read in full, not from the cache"
+        );
+        assert_eq!(
+            replaced_demos(2),
+            "[scan] 2 demos in the queue have another file of the same size now: read in full, not from the cache"
+        );
         assert_eq!(
             skipped_missing_paths("a, b"),
             "[scan] Skipped paths that no longer exist: a, b"

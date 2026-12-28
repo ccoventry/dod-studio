@@ -19,8 +19,8 @@ import { setAuditorFooter } from './auditor_footer.js';
 import { fileNameOf } from './path_display.js';
 import { durationTextMs } from './time_format.js';
 import { sizeText } from './analyzer_damage.js';
-import { repairProgressBar, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
-import { repairThenSplit } from './repair_split.js';
+import { repairProgressBar, repairFailedText, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
+import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
@@ -221,7 +221,7 @@ export function createRepairPane() {
       return false;
     } catch (err) {
       noteRepairFailed(d.path, err);
-      row.result.textContent = R.failed(err);
+      row.result.textContent = repairFailedText(err);
       return false;
     } finally {
       bar.el.remove();
@@ -247,16 +247,16 @@ export function createRepairPane() {
     row.cell.appendChild(bar.el);
     splitting.add(d.path);
     try {
-      const { result, written } = await repairThenSplit(d.path, bar.update);
+      const { result, written, already, cutShort, leftOut } = await repairThenSplit(d.path, bar.update);
       showResult(row, result);
       if (written) {
-        row.result.textContent = R.repairSplitDone(result.holes.length, written.map((w) => fileNameOf(w.path)));
+        row.result.textContent = repairSplitDoneText(result, written, leftOut, already, cutShort);
         repairedCount += 1;
         updateFooter();
       }
       return result.verdict === 'repaired';
     } catch (err) {
-      row.result.textContent = R.repairSplitFailed(err);
+      row.result.textContent = repairFailedText(err, R.repairSplitFailed);
       return false;
     } finally {
       bar.el.remove();

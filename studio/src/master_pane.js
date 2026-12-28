@@ -22,21 +22,22 @@ import { sortDemos, currentSortBy } from './queue_sort_by.js';
 import { makeClearable } from './clearable_input.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { countsCell, statusCounts, reviewCounts, initCountLegends } from './queue_counts.js';
-import { arrangeQueueRows } from './demo_groups_logic.js';
+import { arrangeQueueRows, demosInRowOrder } from './demo_groups_logic.js';
 import { groupRow, checkState } from './queue_group_row.js';
 import { headingRow, syncHeadingChecks } from './queue_heading.js';
 import { createQueueRowTicks } from './queue_row_ticks.js';
 import { partNeedsALook } from './queue_part_warning.js';
 import { refuseBusyDemos } from './queue_demo_jobs.js';
+import { highlightsSetAside } from './set_aside.js';
 
 // Feather "bookmark" icon, same stroke="currentColor" pattern as
 // list_editor.js's trash icon — WebView2 renders emoji as a flat monochrome
 // glyph that ignores CSS color, so an inline SVG is what actually themes.
 const TRACKED_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`;
 
-/** Which of the three "tracked" reasons (take_index.js's isHighlightTracked)
- *  apply anywhere in this demo, for the tracked badge's tooltip. Must stay
- *  in sync with isHighlightTracked's own checks. */
+/** Which of the "tracked" reasons (take_index.js's isDemoTracked) apply
+ *  anywhere in this demo, for the tracked badge's tooltip. Must stay in sync
+ *  with isDemoTracked's own checks. */
 function describeTrackedReasons(demo) {
   const streaks = demo?.streaks || [];
   let hasStatus = false, hasNotes = false, hasClipName = false, hasReview = false, hasRange = false;
@@ -53,6 +54,7 @@ function describeTrackedReasons(demo) {
   if (hasClipName) reasons.push(STRINGS.WORKSPACE.REASON_CLIP_NAME);
   if (hasReview) reasons.push(STRINGS.WORKSPACE.REASON_REVIEW);
   if (hasRange) reasons.push(STRINGS.WORKSPACE.REASON_RANGE);
+  if (highlightsSetAside(demo).length > 0) reasons.push(STRINGS.WORKSPACE.reasonSetAside(highlightsSetAside(demo).length));
   return reasons;
 }
 
@@ -240,6 +242,32 @@ function matchesSearch(demo, term) {
  *  touches, not just what's on screen. */
 export function getVisibleDemos() {
   return currentDemos.filter((d) => matchesSearch(d, currentSearchTerm) && matchesPlayer(d) && matchesQuickFilters(d, quickFilters));
+}
+
+/** `demos` as the queue draws them: sorted, under Group by's header lines (#685,
+ *  #823), a demo group one row, its parts under it while it is open (#1646). */
+function queueRows(demos) {
+  const sortedDemos = sortDemos(demos, currentSortBy());
+  const groups = groupDemos(sortedDemos, currentGroupBy(), { matches: matchesInQueue(), recorderOf });
+  const rows = groups
+    ? groups.flatMap((g) => [{ header: g }, ...g.demos.map((demo) => ({ demo }))])
+    : sortedDemos.map((demo) => ({ demo }));
+  return arrangeQueueRows(rows, currentGroups.viewOf, currentGroups.isExpanded);
+}
+
+const pathsInRowOrder = (demos, options) => demosInRowOrder(queueRows(demos), options).map((d) => d.path);
+
+/** The paths of the visible demos (getVisibleDemos), from the top row down. */
+export function getShownPaths() {
+  return pathsInRowOrder(getVisibleDemos());
+}
+
+/** `paths` in the queue's order: the visible demos from the top row down, a demo
+ *  group's hidden parts with it, then the others the filters hide, sorted alike. */
+export function inQueueOrder(paths) {
+  const visible = new Set(getVisibleDemos());
+  const wanted = new Set(paths);
+  return [...new Set([...pathsInRowOrder([...visible], { hiddenParts: true }), ...pathsInRowOrder(currentDemos.filter((d) => !visible.has(d)))])].filter((p) => wanted.has(p));
 }
 
 /** Sets what a damaged demo's buttons run (#15): `{ repair, repairSplit }`,
@@ -613,20 +641,11 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
   Array.from(checkedPaths).forEach(p => { if (!allPaths.has(p)) checkedPaths.delete(p); });
   syncClearSelectedButtonState();
 
-  // Sort by, then Group by (#685, #823): the visible demos in groups, a header
-  // line before each group, sorted inside each. Either way the same demos.
-  const sortedDemos = sortDemos(filteredDemos, currentSortBy());
-  const groups = groupDemos(sortedDemos, currentGroupBy(), { matches: matchesInQueue(), recorderOf });
-  const rows = groups
-    ? groups.flatMap((g) => [{ header: g }, ...g.demos.map((demo) => ({ demo }))])
-    : sortedDemos.map((demo) => ({ demo }));
-
-  // A demo group is one row, its parts under it while it is open (#1646).
-  const arranged = arrangeQueueRows(rows, currentGroups.viewOf, currentGroups.isExpanded);
+  const arranged = queueRows(filteredDemos);
   shownDemos = filteredDemos;
   // What a shift-click covers: the demos in the order drawn (a folded
   // group's parts count, a part listed twice once).
-  ticks.startDraw([...new Set(arranged.flatMap(({ demo, group, shown }) => (group ? shown : demo ? [demo] : [])).map((d) => d.path))]);
+  ticks.startDraw(demosInRowOrder(arranged).map((d) => d.path));
   let headingCount = 0;
   arranged.forEach(({ header, demo, group, shown, part }) => {
     if (group) {
@@ -643,7 +662,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     }
     const originalIdx = currentDemos.indexOf(demo);
     // Every count column counts only the recording player's own streaks,
-    // matching the Highlight Details table's rows.
+    // matching Highlight Details' cards.
     const ownStreaks = listedStreaks(demo);
 
     // ── Derive live column values ─────────────────────────────────────────

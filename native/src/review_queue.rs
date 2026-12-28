@@ -42,7 +42,7 @@ pub struct ReviewHighlight {
     #[serde(default)]
     pub kills: Vec<ReviewKill>,
     /// Each kill's time in the recording (a scan's `kills[i][1]`), which
-    /// Highlight Details' Dur. column measures with, so the game's box says
+    /// a Highlight Details card's duration is measured with, so the game's box says
     /// the same duration (#1601). Empty, or not one finite time per kill,
     /// sends none, and the game measures on `kill_times` instead.
     #[serde(default)]

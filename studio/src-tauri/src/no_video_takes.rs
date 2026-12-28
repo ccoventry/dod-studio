@@ -195,7 +195,7 @@ mod tests {
         let manifest = manifest("direct_to_video", &[block]);
         let mut verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
         assert!(!verified[0].no_video, "unfinished sound: not judged");
-        crate::capture_manager::mark_cut_short(
+        crate::clip_verdicts::mark_cut_short(
             &manifest,
             &mut verified,
             one_recording(),
@@ -217,7 +217,7 @@ mod tests {
         let manifest = manifest("direct_to_video", &[block]);
         let mut verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
         assert!(verified[0].no_video, "judged before the end is known");
-        crate::capture_manager::mark_cut_short(
+        crate::clip_verdicts::mark_cut_short(
             &manifest,
             &mut verified,
             one_recording(),

@@ -7,6 +7,9 @@
 //! text, without comments and strings, so it runs in the fast `Source
 //! checks` CI job.
 
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
+
 mod source_tree;
 
 use source_tree::{TEST_PLACES, non_test_code, read, relative, rust_files, workspace_root};

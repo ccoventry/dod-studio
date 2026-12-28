@@ -12,7 +12,7 @@ export const highlightOf = (k, extra = {}) => {
     steam_id: RECORDER, target_player: 'm00cat', player_index: 4, status: 'None', selected: false,
     kills: secs.map((s) => [Math.round(s * 392), s, 'K98']),
     victims: secs.map((_, i) => `victim ${k}.${i}`),
-    viewdemo_times: secs, spectated: [], headshots: [], flag_tags: [],
+    viewdemo_times: secs, spectated: [], headshots: [], flag_tags: [], shots: [], through: [],
     kill_count: 3, start_index: 0, end_index: 2, ...extra,
   };
 };
