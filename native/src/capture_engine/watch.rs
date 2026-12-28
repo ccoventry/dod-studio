@@ -525,7 +525,10 @@ impl<'a> BatchWatch<'a> {
     /// too coarse to act on them — hence the shorter sleep chosen
     /// for OBS mode (`poll_interval`).
     fn drain_markers(&mut self) {
-        for marker in self.io.marker_rx.try_iter() {
+        // Every pass, with or without new markers: an open game's source
+        // that never brought the echo is let go by time (#725).
+        let read: Vec<_> = self.io.marker_rx.try_iter().collect();
+        for marker in self.leave_out_earlier(read) {
             // The open game's word that it ran the early lines (#2121) is
             // the handoff's, not the batch's. One a cancelled batch left
             // unread is nobody's: counted as this batch's first marker, it
@@ -563,6 +566,52 @@ impl<'a> BatchWatch<'a> {
             if let Some(event) = marker_event(&marker) {
                 let _ = self.io.tx.send(event);
             }
+        }
+    }
+
+    /// This batch's markers of those `read`, in order: in the game that is
+    /// already open (#725) what came before a source's own copy of this
+    /// batch's early-lines echo is an earlier batch's and is left out, and
+    /// what a source brings before its echo is held till then
+    /// ([`GameHandoff::sort`]). The activity log says how many were left out,
+    /// and which source never brought the echo in time.
+    pub(super) fn leave_out_earlier(
+        &mut self,
+        read: Vec<crate::obs::Marker>,
+    ) -> Vec<crate::obs::Marker> {
+        let Some(handoff) = self.handoff.as_mut() else {
+            return read;
+        };
+        let sorted = handoff.sort(read);
+        if sorted.left_out > 0 {
+            log_markdown(&messages::earlier_batch_lines_left_out(sorted.left_out));
+        }
+        if !sorted.never_echoed.is_empty() {
+            log_markdown(&messages::open_game_echo_never_came(
+                &sorted.never_echoed,
+                crate::game_handoff::echo_grace_text(),
+            ));
+        }
+        sorted.markers
+    }
+
+    /// The freeze lines an open game's sources still hold behind lines with
+    /// no echo yet, for the stop to send on
+    /// ([`GameHandoff::take_held_freezes`]).
+    pub(super) fn take_held_freezes(&mut self) -> Vec<crate::obs::Marker> {
+        self.handoff
+            .as_mut()
+            .map(GameHandoff::take_held_freezes)
+            .unwrap_or_default()
+    }
+
+    /// Logs how many lines an open game's sources still held, with no echo
+    /// yet, when the batch stopped ([`GameHandoff::still_held`]): the stop
+    /// drops them.
+    pub(super) fn log_held_lines_dropped(&self) {
+        let dropped = self.handoff.as_ref().map_or(0, GameHandoff::still_held);
+        if dropped > 0 {
+            log_markdown(&messages::open_game_held_lines_dropped_at_stop(dropped));
         }
     }
 

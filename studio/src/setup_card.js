@@ -6,8 +6,7 @@
 // (setup_wiring.js supplies both).
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
-import { formatBytes } from './setup_checklist.js';
-import { driveLabel } from './path_display.js';
+import { folderDrive, formatBytes } from './setup_checklist.js';
 
 /** The one-line summary of a step that is done. */
 export function doneSummary(key, snapshot) {
@@ -21,7 +20,7 @@ export function doneSummary(key, snapshot) {
       const list = (key === 'captures' ? snapshot.targetDrives : snapshot.renderExportDirs) || [];
       const spaces = list
         .filter((f) => typeof f.freeBytes === 'number' && f.freeBytes > 0)
-        .map((f) => S.freeOn(formatBytes(f.freeBytes), driveLabel(f.path)));
+        .map((f) => S.freeOn(formatBytes(f.freeBytes), folderDrive(f)));
       return [S.foldersSummary(list.length), ...spaces].join(' · ');
     }
     case 'demos':

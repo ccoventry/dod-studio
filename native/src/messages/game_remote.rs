@@ -14,6 +14,7 @@ pub fn command_too_long(len: usize) -> String {
 
 /// A line break or other control character would split the command.
 pub fn command_has_control_character(command: &str) -> String {
+    let command = crate::game_config::command_mask::masked(command);
     format!("console command {command:?} contains a line break or control character")
 }
 

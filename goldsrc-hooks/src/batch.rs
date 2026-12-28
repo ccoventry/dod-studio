@@ -502,8 +502,17 @@ fn lock() -> std::sync::MutexGuard<'static, Option<Batch>> {
     lock_or_recover(&BATCH)
 }
 
+/// A reply to a `ds_capture_batch` command: its usage, its state, its
+/// start.
 fn say(line: &str) {
     crate::commands::console_print(&format!("{NAME}: {line}\n"));
+    unsafe { crate::debug::report(&format!("batch: {line}")) };
+}
+
+/// What the batch says on its own as it runs: a demo skipped, held, going
+/// on, done.
+fn notice(line: &str) {
+    crate::commands::console_notice(&format!("Capture batch: {line}\n"));
     unsafe { crate::debug::report(&format!("batch: {line}")) };
 }
 
@@ -519,9 +528,14 @@ fn run(line: &str) -> bool {
     let ok =
         std::ffi::CString::new(format!("{line}\n")).is_ok_and(|l| crate::engine::client_cmd(&l));
     if !ok {
-        trace(&format!("the engine refused: {line}"));
+        trace(&refused_line(line));
     }
     ok
+}
+
+/// The log's line for a refused command, a password's value hidden (#1955).
+fn refused_line(line: &str) -> String {
+    format!("the engine refused: {}", crate::command_mask::masked(line))
 }
 
 /// Loads demo `at`, or ends the batch after the last. One that isn't the
@@ -565,7 +579,7 @@ fn skip(guard: &mut Option<Batch>, why: String) {
         batch.at + 1,
         batch.plan.demos.len()
     );
-    say(&line);
+    notice(&line);
     crate::events::send(&format!("BATCH_PROBLEM\t{line}"));
     batch.skipped.push(line);
     // Whatever this demo was recording is not a clip.
@@ -583,7 +597,7 @@ fn skip(guard: &mut Option<Batch>, why: String) {
 /// and lets the game quit as after a batch Studio stopped watching.
 fn end_without_studio(guard: &mut Option<Batch>, why: &str) {
     let _ = crate::demo_seek::set_paused(false);
-    say(why);
+    notice(why);
     crate::clip_log::batch_stopped();
     finish(guard);
     crate::batch_end::batch_ended();
@@ -591,7 +605,7 @@ fn end_without_studio(guard: &mut Option<Batch>, why: &str) {
 
 fn finish(guard: &mut Option<Batch>) {
     let Some(batch) = guard.take() else { return };
-    say(&format!(
+    notice(&format!(
         "done: {} demo(s) in {:.0} s{}{}",
         batch.plan.demos.len(),
         batch.started.elapsed().as_secs_f64(),
@@ -743,7 +757,7 @@ pub fn poll() {
             };
             if holds_at(&then, &lines, HOLD.load(Ordering::Relaxed)) {
                 let _ = crate::demo_seek::set_paused(true);
-                say(&format!(
+                notice(&format!(
                     "held before {} (demo {}, clock {:.1})",
                     if then == Then::Next {
                         "the next demo"
@@ -830,7 +844,7 @@ pub fn poll() {
                 }
                 RecordingWait::TimedOut => {
                     let _ = crate::demo_seek::set_paused(false);
-                    say(&format!(
+                    notice(&format!(
                         "no word from Studio that OBS is recording after {} s: playing on (demo {})",
                         RECORDING_WAIT_MAX.as_secs(),
                         batch.at + 1
@@ -898,7 +912,7 @@ pub fn poll() {
                 return;
             }
             let _ = crate::demo_seek::set_paused(false);
-            say("going on");
+            notice("going on");
             crate::events::send("BATCH_GOING");
             // The next demo needs nothing from this one's clock.
             if then == Then::Next {

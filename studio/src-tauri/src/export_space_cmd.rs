@@ -21,6 +21,25 @@ fn export_pool_space(paths: Vec<String>) -> Result<u64, String> {
     Ok(native::sys::disk::pool_free_bytes(&paths))
 }
 
+/// The drive each of `paths` really writes to, for the line that says how much
+/// is free on it (Setup's folder steps): the folder its volume is mounted at,
+/// past a `subst` drive and a junction, so a folder on `G:` linked to `F:`
+/// reads as on `F:` (#2056). `None` for a share or a path Windows can't place.
+/// On the blocking pool for the same reason as `calculate_export_pool_space`.
+#[tauri::command]
+pub async fn capture_folder_drives(paths: Vec<String>) -> Result<Vec<Option<String>>, String> {
+    messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
+        paths
+            .iter()
+            .map(|p| {
+                native::sys::disk::landing_mount(std::path::Path::new(p))
+                    .map(|m| m.display().to_string())
+            })
+            .collect::<Vec<_>>()
+    }))
+    .await
+}
+
 /// The capture folders' free space and the part captures may use, which
 /// leaves out what "Keep free on the Windows drive" keeps there (#1430), so
 /// Start Capture Batch's check can name the setting when it's what's short.

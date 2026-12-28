@@ -1367,10 +1367,10 @@ mod hook {
                 && super::refuse_load(bar_line, &name, enabled())
             {
                 let line = format!(
-                    "demo_list_folders: {name} not loaded -- this game's demo bar can't take a name that long or with a `;` (its {bar_line}-byte viewdemo line is unchecked); rename the file or move it to a shorter path"
+                    "{name} not loaded -- this game's demo bar can't take a name that long or with a `;` (its {bar_line}-byte viewdemo line is unchecked); rename the file or move it to a shorter path"
                 );
-                crate::debug::report(&line);
-                crate::commands::console_print(&format!("{line}\n"));
+                crate::debug::report(&format!("demo_list_folders: {line}"));
+                crate::commands::console_notice(&format!("{line}\n"));
                 return;
             }
             if load {
