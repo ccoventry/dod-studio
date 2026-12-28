@@ -458,11 +458,13 @@ fn a_copied_take_still_reads_its_render() {
     assert_eq!(kept_after_finish(&take, a_file), None);
 }
 
-/// A take recorded at 0 in `X/take0000`, with `history` in `X`.
+/// A take recorded at 0 in `X/take0000`, with `history` in `X`, each attempt
+/// saved under the take's name (#2316): one saved without it only holds the
+/// take back, and never stands in for another.
 fn take_at_zero_with(capture: &Scratch, history: Vec<RenderAttempt>) -> PathBuf {
     let folder = capture.join("X");
     let mut meta = take_meta::SessionMeta::new(String::new(), 0);
-    meta.renders = history;
+    meta.renders = history.into_iter().map(|a| named("take0000", a)).collect();
     std::fs::create_dir_all(&folder).unwrap();
     take_meta::write(&folder, &meta).unwrap();
     let take = folder.join("take0000");
@@ -601,9 +603,7 @@ fn of_takes_side_by_side_only_the_rendered_one_is_finished() {
     let folder = capture.join("movies");
     let takes: Vec<PathBuf> = (0..2).map(|i| folder.join(format!("take000{i}"))).collect();
     for take in &takes {
-        std::fs::create_dir_all(take.join("all")).unwrap();
-        std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
-        std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+        recorded_take(take);
     }
     let out = rendered(&capture, "movies_take0001_all_ab12.mp4");
     let started = attempt("all", 100, RenderOutcome::Started, "");
@@ -638,9 +638,7 @@ fn two_takes_side_by_side(capture: &Scratch) -> (PathBuf, Vec<PathBuf>) {
     let folder = capture.join("movies");
     let takes: Vec<PathBuf> = (0..2).map(|i| folder.join(format!("take000{i}"))).collect();
     for take in &takes {
-        std::fs::create_dir_all(take.join("all")).unwrap();
-        std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
-        std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+        recorded_take(take);
     }
     (folder, takes)
 }
@@ -918,9 +916,7 @@ fn a_lone_take_rendered_before_take_names_stays_until_rendered_again() {
         .join("session_x")
         .join("chain_01_b0")
         .join("take0000");
-    std::fs::create_dir_all(take.join("all")).unwrap();
-    std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
-    std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+    recorded_take(&take);
     let old = rendered(&capture, "m00cat 3k.mp4");
     save_history(
         take.parent().unwrap(),
@@ -960,9 +956,7 @@ fn a_take_two_folders_down_is_never_finished_by_a_same_named_takes_render() {
     let near = folder.join("take0000");
     let far = folder.join("clips").join("take0000");
     for take in [&near, &far] {
-        std::fs::create_dir_all(take.join("all")).unwrap();
-        std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
-        std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+        recorded_take(take);
     }
     let out = rendered(&capture, "movies_take0000_all_ab12.mp4");
     save_history(
@@ -977,11 +971,10 @@ fn a_take_two_folders_down_is_never_finished_by_a_same_named_takes_render() {
     );
 }
 
-/// A frame-sequence take with a sound at `take`.
+/// A frame-sequence take with a sound at `take`, recorded before every
+/// attempt the tests give it (at 0).
 fn recorded_take(take: &Path) {
-    std::fs::create_dir_all(take.join("all")).unwrap();
-    std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
-    std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+    take_recorded_at(take, 0);
 }
 
 /// #2316 review: a take renamed by hand to a name that starts with the

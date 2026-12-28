@@ -780,6 +780,7 @@ mod tests {
             output_path: video.to_string_lossy().into_owned(),
             output_size_bytes: Some(4),
             error: None,
+            take: None,
             take_recorded_unix_ms: None,
         };
         let staged = |started_unix_ms: u64| {
