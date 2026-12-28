@@ -196,6 +196,23 @@ test('keys on Settings, Help and Setup stay off the page beneath', async ({ page
   expect(await picked()).not.toBe(before);
 });
 
+test('in today\'s look the arrows change a list of Configuration, not the demo picked', async ({ page }) => {
+  await bootNewLook(page, { settings: { ...NEW_LOOK_SETTINGS, new_ui: false }, demos: 3 });
+  const second = page.locator('#master-demo-table-body tr').nth(1);
+  await second.click();
+  await page.locator('[data-capture-subtab="configuration"]').click();
+  await page.locator('.config-tab-btn[data-tab="tab-output-format"]').click();
+  const mode = page.locator('#config-capture-mode');
+  await mode.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(mode).not.toHaveValue('frame_sequence');
+  await expect(second).toHaveClass(/table-row-selected/);
+  // Off the field they are the queue's again.
+  await mode.blur();
+  await page.keyboard.press('ArrowDown');
+  await expect(second).not.toHaveClass(/table-row-selected/);
+});
+
 for (const width of [800, 1000, 1200, 1440, 1920]) {
   test(`Settings fits, ${width}px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
