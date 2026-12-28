@@ -47,7 +47,9 @@ async function gameRunning() {
  *  - getDemos(): the queue's demos
  *  - getCheckedPaths(): the ticked rows' paths
  *  - getShownPaths(): the paths the queue shows under its search and filters,
- *    reviewed when nothing is ticked
+ *    from the top row down, reviewed when nothing is ticked
+ *  - inQueueOrder(paths): `paths` in the queue's order, ticked ones the
+ *    filters hide last (#1741)
  *  - getRecorders(): every player who recorded a demo in the queue, for the
  *    HLTV box (master_pane.js's getQueueRecorders)
  *  - recorderOf(demo): who recorded a demo, `{ id, name }` or null, to tell
@@ -75,7 +77,7 @@ async function gameRunning() {
  * the fourth whether a review running in the game refuses Launch Preview,
  * which it then says, with Stop.
  */
-export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
+export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQueueOrder = (paths) => paths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
   const btn = document.querySelector('#review-highlights-btn');
   if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false, isReviewOf: () => false, refusePreview: () => false };
   let answers = 0;
@@ -159,7 +161,8 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
 
   /**
    * Sends the review of `paths`' highlights (those `covers` takes in, with
-   * the HLTV, order and fast-forward boxes as they stand) to the game.
+   * the HLTV, order and fast-forward boxes as they stand) to the game, one
+   * demo after another as `paths` lists them, whatever the queue does since.
    * `tickedAny`: the paths are the ticked rows, for the "nothing covered"
    * message. `startFrom`: the game starts at the first highlight at or after
    * this demo time (#1142). `fromGame`: the game itself asked, so a running
@@ -205,8 +208,9 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       // gone is asked about, and the queue is built again without a skipped
       // one, or with a located one's new path.
       const reviewed = new Set(highlights.map((h) => h.demo));
-      const asked = getDemos().filter((d) => paths.includes(d.path));
-      const settled = await settleMissingDemos(getDemos().filter((d) => reviewed.has(d.path)), { fromGame });
+      const byPath = new Map(getDemos().map((d) => [d.path, d]));
+      const asked = paths.map((p) => byPath.get(p)).filter(Boolean);
+      const settled = await settleMissingDemos(asked.filter((d) => reviewed.has(d.path)), { fromGame });
       if (!settled.ok) return STRINGS.REVIEW.NOT_STARTED;
       let keptPaths = paths;
       if (settled.touched) {
@@ -271,7 +275,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
 
   btn.addEventListener('click', () => {
     const ticked = getCheckedPaths();
-    startReview(reviewDemoPaths(ticked, getShownPaths()), {
+    startReview(inQueueOrder(reviewDemoPaths(ticked, getShownPaths())), {
       covers: document.querySelector('#review-covers-select')?.value,
       tickedAny: ticked.length > 0,
     });

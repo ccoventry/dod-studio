@@ -83,6 +83,17 @@ test('a failed repair says why and leaves the button usable', async ({ page }) =
   await expect(page.locator('#analyzer-current-file')).toHaveText('monday-wsod25_r07_m1_h1.dem');
 });
 
+test('a repair asked for while another of the demo runs says so, not that it failed', async ({ page }) => {
+  await open(page);
+  await page.evaluate((path) => {
+    window.__mockInvokeHandlers.repair_demo_cmd = () => Promise.reject({ message: `${path} is already being repaired`, already_running: true });
+  }, DEMO);
+  const banner = page.locator('#analyzer-damage-banner');
+  await banner.locator('.analyzer-damage-repair').click();
+  await expect(banner.locator('.analyzer-damage-status')).toHaveText('Not started: a repair of this demo is already running.');
+  await expect(banner.locator('.analyzer-damage-repair')).toBeEnabled();
+});
+
 test('a damaged demo with more than one map greys out Split now and offers Repair & Split', async ({ page }) => {
   const both = report('monday-wsod25_r07_m1_h2.dem', DAMAGE);
   both.state.signon_maps = ['dod_anzio', 'dod_pandemic_aim'];
@@ -98,10 +109,14 @@ test('a damaged demo with more than one map greys out Split now and offers Repai
     });
     window.__mockInvokeHandlers.split_demo_auto = ({ path }) => new Promise((resolve) => {
       window.__splitPath = path;
-      window.__finishSplit = () => resolve([
-        { index: 0, path: 'C:/demos/monday-wsod25_r07_m1_h2_repaired_split1_anzio.dem', map: 'dod_anzio', seconds: 1479, size_bytes: 1 },
-        { index: 1, path: 'C:/demos/monday-wsod25_r07_m1_h2_repaired_split2_pandemic_aim.dem', map: 'dod_pandemic_aim', seconds: 48, size_bytes: 1 },
-      ]);
+      window.__finishSplit = () => resolve({
+        written: [
+          { index: 0, path: 'C:/demos/monday-wsod25_r07_m1_h2_repaired_split1_anzio.dem', map: 'dod_anzio', seconds: 1479, size_bytes: 1 },
+          { index: 1, path: 'C:/demos/monday-wsod25_r07_m1_h2_repaired_split2_pandemic_aim.dem', map: 'dod_pandemic_aim', seconds: 148, size_bytes: 1 },
+        ],
+        left_out: [],
+        cancelled: false,
+      });
     });
   }, { both, piece });
   await page.evaluate(() => window.__openDemo('C:/demos/monday-wsod25_r07_m1_h2.dem'));

@@ -1373,6 +1373,21 @@ pub async fn start_capture_batch_impl(
             );
         }
 
+        // One unplugged capture drive doesn't cost the batch: the plan, the
+        // room made for it and the folder links all go by the folders left
+        // (#2446).
+        if let Err(e) =
+            native::patch::capture_folders::leave_out_unusable_folders(&mut patcher_config)
+        {
+            log_markdown(&crate::messages::capture::capture_error_line(&e));
+            return end_before_game(
+                &app_handle_clone,
+                &is_running_arc,
+                None,
+                PreGameEnd::Failed(e.to_string()),
+            );
+        }
+
         // #644: with "Only when space is needed", finished takes make room on
         // the capture drives before build_batch_queue routes blocks to them,
         // once more when a delete failed (#1988). The Capture footer shows

@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const h = vi.hoisted(() => ({ cutOffRepair: null }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn(), repairDemo: vi.fn() }));
-vi.mock('./repair_split.js', () => ({ repairThenSplit: vi.fn() }));
+vi.mock('./repair_split.js', () => ({ repairThenSplit: vi.fn(), repairSplitDoneText: vi.fn(() => 'Repaired and split') }));
 vi.mock('./repair_status.js', () => ({ noteRepairFailed: vi.fn(), noteRepairResult: vi.fn() }));
 vi.mock('./cut_off_demos.js', () => ({ setCutOffRepair: (repair) => { h.cutOffRepair = repair; } }));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
@@ -19,12 +19,16 @@ vi.mock('./queue_progress.js', () => ({
 }));
 
 const { createQueueRepair } = await import('./queue_repair.js');
-const { repairDemo } = await import('./ipc_bridge.js');
+const { repairDemo, logFrontendEvent } = await import('./ipc_bridge.js');
 const { listen } = await import('@tauri-apps/api/event');
 const { repairThenSplit } = await import('./repair_split.js');
 const { showToast } = await import('./toast.js');
+const { queueProgress } = await import('./queue_progress.js');
 const { DEMO_JOB, demoJobOf } = await import('./queue_demo_jobs.js');
 const { noteRepairFailed, noteRepairResult } = await import('./repair_status.js');
+const { ALREADY_REPAIRING, repairError } = await import('./repair_error.js');
+const { STRINGS } = await import('./strings.js');
+const { fileNameOf } = await import('./path_display.js');
 
 const damaged = { path: 'C:/demos/damaged.dem', name: 'damaged.dem', streaks: [] };
 
@@ -108,6 +112,43 @@ describe('repairing a queued demo', () => {
   });
 });
 
+// Repair & Split of a demo whose first map's piece, from an earlier split,
+// is in the queue with work done on it since: the piece keeps its own, the
+// notes are joined, and the log says what stayed behind (#2368).
+describe("Repair & Split onto a piece already in the queue", () => {
+  // Written again over a cut-short file, it is in the queue all the same.
+  it.each([['already there', true], ['written again', false]])("keeps a piece's own work over the original's, joining the notes: %s", async (_, there) => {
+    const player = { player_index: 3, target_player: 'm00cat', steam_id: '76561197972576011' };
+    const kills = [[9000, 90, 'K98'], [9300, 93, 'BAR']];
+    const lost = { ...player, kills: [[700, 7, 'Colt']], notes: 'not in the piece' };
+    const older = { ...player, kills: [[800, 8, 'MP40']], notes: 'set aside with the original' };
+    const original = {
+      path: 'C:/demos/cut.dem', tickrate: 100, setAside: [older],
+      streaks: [{ ...player, kills, curation: 'Skip', notes: 'from the original' }, lost],
+    };
+    const first = { index: 0, path: 'C:/demos/cut_repaired_split1_armory.dem', map: 'dod_armory', seconds: 900, size_bytes: 1 };
+    const second = { index: 1, path: 'C:/demos/cut_repaired_split2_anzio.dem', map: 'dod_anzio', seconds: 600, size_bytes: 1 };
+    const own = { ...player, kills, curation: 'Keep', notes: 'my own' };
+    const aside = { ...player, kills: [[500, 5, 'BAR']], notes: 'set aside by a rescan' };
+    const piece = { path: first.path, map_name: 'dod_armory', tickrate: 100, streaks: [own], setAside: [aside] };
+    const result = { verdict: 'repaired', written: 'C:/demos/cut_repaired.dem', holes: [{}], percent_kept: 98, seconds_lost: 1 };
+    repairThenSplit.mockResolvedValueOnce({ result, written: [first, second], already: there ? [first] : [], leftOut: [] });
+    const end = vi.fn();
+    queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end, ms: () => 0 });
+    await createQueueRepair({
+      getDemos: () => [original, piece], removeDemo: vi.fn(), scan: vi.fn(), getTakeIndex: () => ({}),
+      refreshQueue: vi.fn(), renderQueue: vi.fn(),
+    }).repairAndSplitQueuedDemo(original);
+    expect(own.curation).toBe('Keep');
+    expect(piece.setAside).toEqual([aside, lost, older]);
+    expect(own.notes).toContain('my own');
+    expect(own.notes).toContain('from the original');
+    expect(logFrontendEvent.mock.calls.map((c) => c[0])).toContainEqual(expect.stringMatching(
+      /cut_repaired_split1_armory\.dem was already in the queue and kept its own Review mark\. The split demo had: Review: Skip; /));
+    expect(end.mock.calls.at(-1)[1]).toMatch(there ? /split it into 2; 1 map already split$/ : /: repaired 1 demo and split it into 2$/);
+  });
+});
+
 const demo = { path: 'C:/demos/a.dem', streaks: [] };
 
 function make() {
@@ -125,6 +166,17 @@ describe("a queued demo's repair remembers what it came to (#1974)", () => {
     expect(await repairQueuedDemo(demo)).toBe(false);
     expect(noteRepairFailed).toHaveBeenCalledWith(demo.path, err);
     expect(noteRepairResult).not.toHaveBeenCalled();
+    expect(app.removeDemo).not.toHaveBeenCalled();
+  });
+
+  it('does not call a repair failed when one of the demo was already running, alone or with its split', async () => {
+    const running = () => repairError({ message: 'x is already being repaired', already_running: true });
+    const { app, repairQueuedDemo, repairAndSplitQueuedDemo } = make();
+    repairDemo.mockRejectedValueOnce(running());
+    expect(await repairQueuedDemo(demo)).toBe(ALREADY_REPAIRING);
+    repairThenSplit.mockRejectedValueOnce(running());
+    expect(await repairAndSplitQueuedDemo(demo)).toBe(ALREADY_REPAIRING);
+    expect(showToast.mock.calls.map(([text, type]) => [text, type])).toEqual(Array(2).fill([STRINGS.REPAIR.alreadyRunningFor(fileNameOf(demo.path)), 'info']));
     expect(app.removeDemo).not.toHaveBeenCalled();
   });
 
