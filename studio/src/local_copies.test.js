@@ -103,10 +103,10 @@ describe('the question', () => {
 
 describe('the copy', () => {
   it('points the rows at their copies, never at a file another row uses', async () => {
-    const t = setUp([demo('G:\\a.dem'), demo('C:\\b.dem')]);
+    const t = setUp([demo('G:\\a.dem', { file_tail: 'e1' }), demo('C:\\b.dem')]);
     expect(await t.copies.offer(t.demos)).toBe(true);
     expect(t.jobs[0]).toMatchObject({
-      folder: 'C:\\Games\\Half-Life\\dod', demos: [{ path: 'G:\\a.dem', file_key: 'k-G:\\a.dem' }], taken: ['G:\\a.dem', 'C:\\b.dem'],
+      folder: 'C:\\Games\\Half-Life\\dod', demos: [{ path: 'G:\\a.dem', file_key: 'k-G:\\a.dem', file_tail: 'e1', cut_off: false }], taken: ['G:\\a.dem', 'C:\\b.dem'],
     });
     expect(t.demos.map((d) => d.path)).toEqual(['C:\\Games\\Half-Life\\dod\\a.dem', 'C:\\b.dem']);
     expect(t.toasts).toEqual([['success', S.copiedToast(1, 'C:\\Games\\Half-Life\\dod')]]);

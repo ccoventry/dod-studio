@@ -17,7 +17,7 @@ pub(crate) struct BatchEnd<'a> {
     pub(crate) outcome: &'a str,
     /// The batch failed: the line and toasts say so.
     pub(crate) error: bool,
-    /// The clip recordings the markers reported, for `capture_manager::mark_cut_short`.
+    /// The clip recordings the markers reported, for `clip_verdicts::mark_cut_short`.
     pub(crate) records: Records,
     pub(crate) cut_by: CutBy,
     /// Set when Render While Capturing stopped the batch before this clip

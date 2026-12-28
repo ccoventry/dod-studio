@@ -47,13 +47,13 @@ const OLDER_PROTOCOL: i32 = 47;
 const ASKING: &str = "{name} is an older protocol-47 demo, which viewdemo can't play: \
                       asking DoD Studio for a converted copy...\n";
 /// The console line once the copy plays; `{copy}` is its path.
-const PLAYING: &str = "Playing DoD Studio's converted copy: {copy}\n";
+const PLAYING: &str = "Playing the converted copy: {copy}\n";
 /// The console line when Studio isn't running.
 const NO_STUDIO: &str = "This older protocol-47 demo can't play with viewdemo, and DoD Studio \
                          isn't running to convert it. Open DoD Studio and load it again (it plays \
                          a converted copy), or start it with playdemo, which plays it with a warning.\n";
 /// The console line when Studio couldn't make the copy; `{why}` is its answer.
-const FAILED: &str = "DoD Studio couldn't convert this older protocol-47 demo: {why}\n";
+const FAILED: &str = "Couldn't convert this older protocol-47 demo: {why}\n";
 /// The centre print for both failures.
 const CENTRE_CANNOT_PLAY: &str =
     "This is an older protocol-47 demo, which viewdemo can't play.\nSee the console.";
@@ -114,7 +114,7 @@ pub(crate) fn take_over_viewdemo(name: &str) -> bool {
         return false;
     }
     let demo = crate::review_ask::demo_path(&opened);
-    crate::commands::console_print(&ASKING.replace("{name}", name));
+    crate::commands::console_notice(&ASKING.replace("{name}", name));
     log(&format!(
         "{} is protocol 47: asking Studio for a copy",
         demo.display()
@@ -292,7 +292,7 @@ fn play_copy(copy: &Path) {
                 return;
             }
         };
-    crate::commands::console_print(&PLAYING.replace("{copy}", &copy.display().to_string()));
+    crate::commands::console_notice(&PLAYING.replace("{copy}", &copy.display().to_string()));
     let sent = std::ffi::CString::new(line).is_ok_and(|l| crate::engine::client_cmd(&l));
     log(&format!(
         "playing {}: {}",
@@ -308,7 +308,7 @@ fn play_copy(copy: &Path) {
 /// Says why the demo didn't play: the console line, and the centre print
 /// unless something is being captured.
 fn cannot_play(console_line: &str) {
-    crate::commands::console_print(console_line);
+    crate::commands::console_notice(console_line);
     if crate::demo_damage::tell::capturing() {
         return;
     }
@@ -462,5 +462,20 @@ mod tests {
         for line in [ASKING, PLAYING, NO_STUDIO, FAILED] {
             assert!(line.ends_with('\n'));
         }
+    }
+
+    /// Each is a notice: the tag says who speaks, so no line opens by
+    /// naming DoD Studio again.
+    #[test]
+    fn the_lines_are_tagged_once() {
+        for line in [ASKING, PLAYING, NO_STUDIO, FAILED] {
+            let shown = crate::commands::notice_line(line);
+            assert!(shown.starts_with("[DoD Studio] "), "{shown}");
+            assert!(!shown.starts_with("[DoD Studio] DoD Studio"), "{shown}");
+        }
+        assert_eq!(
+            crate::commands::notice_line(&FAILED.replace("{why}", "the disk is full")),
+            "[DoD Studio] Couldn't convert this older protocol-47 demo: the disk is full\n"
+        );
     }
 }

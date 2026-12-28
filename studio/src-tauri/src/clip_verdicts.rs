@@ -3,6 +3,8 @@
 //! `check_takes`) first asks the disk; this then adds what only the batch's
 //! own reports know:
 //!
+//! - The batch ended while a clip recorded (#1081, `mark_cut_short`, which
+//!   `check_takes` runs first): that clip is cut short, with what ended it.
 //! - OBS started recording a clip after its first frame (#1109): the take is
 //!   missing its opening, so it isn't captured.
 //! - A clip's OBS recording did not start (#2271): the clip played on
@@ -14,17 +16,22 @@
 //!   but flagged on Last Batch, in a toast and in the activity log.
 //! - The game skipped a clip's demo (#2025): no take, with the hook's reason
 //!   on Last Batch.
+//! - The game froze and came back while an OBS clip recorded (#2388): OBS
+//!   records the window on the wall clock, so the take holds a still
+//!   picture for as long as the freeze. Captured, since the rest of the
+//!   take is whole, with the freeze's length on Last Batch.
 //!
 //! The verdicts themselves are `native::capture_engine::clip_verdict`'s.
 
 use std::path::Path;
 
 use native::capture_engine::ClipSummary;
-use native::capture_engine::clip_verdict::{self, ClipVerdict};
+use native::capture_engine::GameFreeze;
+use native::capture_engine::clip_verdict::{self, ClipVerdict, demo_ordinals, recording_order};
 use native::hlcr::take_plan::TakePlan;
 use native::log_markdown;
 
-use crate::capture_manager::{CaptureManifest, VerifiedBlock};
+use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock};
 
 /// What the batch's listener heard about its clips while it ran.
 #[derive(Debug, Default)]
@@ -39,9 +46,49 @@ pub(crate) struct ClipEvidence {
     pub reports: Vec<ClipSummary>,
     /// The demos the hook's batch skipped, and why (#2025).
     pub skipped_demos: Vec<SkippedDemo>,
+    /// The freezes the game came back from while a clip recorded (#2388).
+    pub freezes: Vec<ClipFreeze>,
+    /// The markers' count when the game said it froze, if a clip was
+    /// recording then: the clip a freeze still going holds still.
+    pub frozen_in: Option<Records>,
+}
+
+/// A freeze the game came back from while a clip recorded (#2388): the
+/// markers' count when the game said it froze, which finds the clip
+/// ([`recording_block`]), and how long the game drew none.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ClipFreeze {
+    pub records: Records,
+    pub stalled: std::time::Duration,
 }
 
 impl ClipEvidence {
+    /// Keeps a freeze the game came back from while a clip recorded
+    /// (#2388). The clip is the one recording when `GAME_FROZEN` arrived:
+    /// the hook queues that line while the engine thread is stuck, so
+    /// nothing the game says can come between the freeze's start and it,
+    /// and a clip recording then started before the freeze and can't stop
+    /// until the game draws again, so the whole freeze is in it.
+    /// `GAME_RESUMED` gives only the length: the watchdog notices frames
+    /// coming back up to half a second late (more while it writes a hang's
+    /// dump), and by then the clip may have stopped, or the next one
+    /// started. The hook sends `GAME_RESUMED` only after a `GAME_FROZEN` it
+    /// sent. A freeze still going when the batch ends leaves the clip
+    /// without its stop: the batch's end cuts it short (`mark_cut_short`),
+    /// which says why on its own, so only the end of a freeze is kept.
+    pub(crate) fn note_freeze(&mut self, freeze: GameFreeze, records: Records) {
+        match freeze {
+            GameFreeze::Frozen(_) => {
+                self.frozen_in = records.recording().then_some(records);
+            }
+            GameFreeze::Resumed(stalled) => {
+                if let Some(records) = self.frozen_in.take() {
+                    self.freezes.push(ClipFreeze { records, stalled });
+                }
+            }
+        }
+    }
+
     /// Keeps the demo the hook's batch skipped (#2025) and returns the
     /// `capture_demo_skipped` payload for the Capture page. `demo_names` are
     /// the batch's demo files in `DEMO_START` order. A number outside them
@@ -236,7 +283,7 @@ fn mark_skipped_demos(
     verified: &mut [VerifiedBlock],
     skipped: &[SkippedDemo],
 ) {
-    let ordinals = clip_verdict::demo_ordinals(&manifest.blocks);
+    let ordinals = demo_ordinals(&manifest.blocks);
     for skip in skipped {
         let mut count = 0;
         for (block, _) in verified
@@ -255,6 +302,102 @@ fn mark_skipped_demos(
     }
 }
 
+/// The position in `manifest.blocks` of the clip `records` says is
+/// recording, if one is (more starts than stops). It is the block of the
+/// demo playing whose `record_start_tick` is the tick the last
+/// `START_RECORD` named. Without a demo, the first block from position
+/// `stopped` in recording order with that tick: a demo the hook's batch
+/// skipped sends no markers, so the recording clip can sit further on than
+/// the count says (#861's `resolve_block` does the same). With no tick, or
+/// none matching, the block at `stopped`. Without markers both counts are 0
+/// and there is none. The clip the batch's end cut short (#1081), and the
+/// one a freeze held still (#2388, `mark_frozen`).
+pub(crate) fn recording_block(manifest: &CaptureManifest, records: Records) -> Option<usize> {
+    if !records.recording() {
+        return None;
+    }
+    let order = recording_order(&manifest.blocks);
+    let demo = demo_ordinals(&manifest.blocks);
+    let by_tick = records.last_start_tick().and_then(|tick| {
+        let starts_at = |i: usize| i64::from(manifest.blocks[i].record_start_tick) == tick;
+        match records.last_start_demo() {
+            Some(d) => order.iter().find(|&&i| demo[i] == d && starts_at(i)),
+            None => order
+                .iter()
+                .skip(records.stopped())
+                .find(|&&i| starts_at(i)),
+        }
+    });
+    by_tick.or_else(|| order.get(records.stopped())).copied()
+}
+
+/// Marks the clip the batch's end cut short (#1081), with what ended it:
+/// the one still recording ([`recording_block`]).
+pub(crate) fn mark_cut_short(
+    manifest: &CaptureManifest,
+    verified: &mut [VerifiedBlock],
+    records: Records,
+    cut_by: CutBy,
+) {
+    let Some(block) = recording_block(manifest, records).and_then(|i| verified.get_mut(i)) else {
+        return;
+    };
+    // A cut clip's take is short too: the batch's end is the reason it gives,
+    // also for a take with no video yet (#2082) or one salvaged after OBS's
+    // stop failed (#2066): the end is why.
+    block.cut_short = block.captured || block.cut_short || block.no_video || block.obs_salvaged;
+    block.no_video = false;
+    block.obs_salvaged = false;
+    if block.cut_short {
+        block.cut_by = Some(cut_by);
+        // The session's last stop succeeded, so the take's own state reads
+        // whole: the Render tab and take cleanup only see the disk (#2115).
+        if manifest.capture_mode == native::patch::CaptureMode::Obs.to_str_id() {
+            native::obs::take_state::note_cut_by_batch_end(Path::new(&block.take_folder));
+        }
+    }
+    block.short_take = None;
+    block.captured = false;
+    block.renderable = false;
+}
+
+/// Whether a take of this batch records a game freeze as a still picture
+/// (#2388). OBS records the game's window on the wall clock while the demo
+/// plays at real time (`host_framerate 0`), so a freeze adds its length of
+/// unchanging picture to the file. HLAE's frame sequence and direct-to-video
+/// and AGR record one frame per frame the game draws, on a fixed step of
+/// demo time (`mirv_movie_fps`, `host_framerate`): a freeze draws no frame,
+/// so it adds nothing to the take and the demo doesn't move on meanwhile;
+/// their takes come out whole and are left unmarked.
+fn holds_still_pictures(manifest: &CaptureManifest) -> bool {
+    manifest.capture_mode == native::patch::CaptureMode::Obs.to_str_id()
+}
+
+/// Puts each freeze the game came back from on the OBS take recording when
+/// it ended (#2388). Only a captured take is marked: one that isn't already
+/// says why (cut short, started late, salvaged, failed), and a take gets one
+/// reason. A clip held still by two freezes keeps both lengths.
+fn mark_frozen(manifest: &CaptureManifest, verified: &mut [VerifiedBlock], freezes: &[ClipFreeze]) {
+    if !holds_still_pictures(manifest) {
+        return;
+    }
+    for freeze in freezes {
+        let Some(block) =
+            recording_block(manifest, freeze.records).and_then(|i| verified.get_mut(i))
+        else {
+            continue;
+        };
+        if !block.captured {
+            continue;
+        }
+        let secs = freeze.stalled.as_secs_f64();
+        block.freeze_secs.push(secs);
+        log_markdown(
+            &crate::messages::capture::take_verify_recorded_across_freeze(&block.take_key, secs),
+        );
+    }
+}
+
 /// Applies everything in `evidence` to `verified`. Returns how many
 /// captured takes are shorter than planned, for the batch's last line.
 pub(crate) fn apply(
@@ -267,6 +410,8 @@ pub(crate) fn apply(
     mark_not_recorded(verified, &evidence.not_recorded);
     let short = mark_verdicts(manifest, verified, &evidence.reports);
     mark_skipped_demos(manifest, verified, &evidence.skipped_demos);
+    // Last, once every reason a take isn't captured is on it.
+    mark_frozen(manifest, verified, &evidence.freezes);
     short
 }
 
@@ -340,6 +485,7 @@ mod tests {
                 no_video: false,
                 obs_salvaged: false,
                 obs_not_recorded: false,
+                freeze_secs: Vec::new(),
             })
             .collect()
     }
@@ -385,6 +531,8 @@ mod tests {
             }],
             salvaged: vec![],
             not_recorded: vec![],
+            freezes: vec![],
+            frozen_in: None,
         };
         apply(&m, &mut blocks, &evidence);
         let got: Vec<_> = blocks
@@ -459,6 +607,8 @@ mod tests {
             skipped_demos: vec![],
             salvaged: vec![],
             not_recorded: vec![],
+            freezes: vec![],
+            frozen_in: None,
         };
         apply(&m, &mut blocks, &evidence);
         let got: Vec<_> = blocks
@@ -484,6 +634,8 @@ mod tests {
             skipped_demos: vec![],
             salvaged: vec!["a_b1".into(), "a_b2".into()],
             not_recorded: vec![],
+            freezes: vec![],
+            frozen_in: None,
         };
         apply(&m, &mut blocks, &evidence);
         let got: Vec<_> = blocks
@@ -569,6 +721,8 @@ mod tests {
             skipped_demos: vec![],
             salvaged: vec![],
             not_recorded: vec![],
+            freezes: vec![],
+            frozen_in: None,
         };
         assert_eq!(apply(&m, &mut blocks, &evidence), 0);
         assert!(blocks[0].captured && blocks[0].clip_verdict.is_none());
@@ -592,6 +746,8 @@ mod tests {
             skipped_demos: vec![],
             salvaged: vec![],
             not_recorded: vec![],
+            freezes: vec![],
+            frozen_in: None,
         };
         assert_eq!(apply(&m, &mut blocks, &evidence), 1);
         assert!(blocks[0].captured);
@@ -618,9 +774,175 @@ mod tests {
             skipped_demos: vec![],
             salvaged: vec![],
             not_recorded: vec![],
+            freezes: vec![],
+            frozen_in: None,
         };
         apply(&m, &mut blocks, &evidence);
         assert_eq!(blocks[0].clip_verdict, None);
+    }
+
+    /// The markers' count while clip `n` (1-based) of demo 1 records, its
+    /// block starting at tick `n * 100` ([`freeze_manifest`]).
+    fn recording_clip(n: usize) -> Records {
+        let mut records = Records::default();
+        records.demo_started(1);
+        for i in 0..n {
+            if i > 0 {
+                records.clip_stopped();
+            }
+            records.clip_started(Some(i as i64 * 100 + 100));
+        }
+        records
+    }
+
+    /// Three clips of one demo, each starting at its own tick.
+    fn freeze_manifest(mode: &str) -> CaptureManifest {
+        let mut m = manifest(mode, &[None, None, None]);
+        for (i, block) in m.blocks.iter_mut().enumerate() {
+            block.record_start_tick = i as i32 * 100 + 100;
+        }
+        m
+    }
+
+    /// A freeze of `secs` the game came back from while clip `n` recorded.
+    fn freeze_in_clip(n: usize, secs: u64) -> ClipFreeze {
+        ClipFreeze {
+            records: recording_clip(n),
+            stalled: std::time::Duration::from_secs(secs),
+        }
+    }
+
+    /// #2388: OBS went on recording a frozen game, so the clip the freeze
+    /// came in holds a still picture that long: captured, with the length.
+    #[test]
+    fn an_obs_clip_recorded_across_a_freeze_is_captured_with_its_length() {
+        let m = freeze_manifest("obs");
+        let mut blocks = on_disk(&m);
+        let evidence = ClipEvidence {
+            freezes: vec![freeze_in_clip(2, 40)],
+            ..ClipEvidence::default()
+        };
+        apply(&m, &mut blocks, &evidence);
+        let got: Vec<_> = blocks
+            .iter()
+            .map(|b| (b.captured, b.renderable, b.freeze_secs.clone()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (true, true, vec![]),
+                (true, true, vec![40.0]),
+                (true, true, vec![])
+            ]
+        );
+    }
+
+    /// #2388: HLAE's movie modes and AGR record one frame per frame the
+    /// game draws, so a freeze adds nothing to the take: no mark.
+    #[test]
+    fn a_freeze_marks_no_take_of_the_frame_locked_modes() {
+        for mode in ["frame_sequence", "direct_to_video", "agr"] {
+            let m = freeze_manifest(mode);
+            let mut blocks = on_disk(&m);
+            let evidence = ClipEvidence {
+                freezes: vec![freeze_in_clip(2, 40)],
+                ..ClipEvidence::default()
+            };
+            apply(&m, &mut blocks, &evidence);
+            assert!(blocks.iter().all(|b| b.freeze_secs.is_empty()), "{mode}");
+        }
+    }
+
+    /// #2388: a take that isn't captured already says why; it gets no
+    /// second reason.
+    #[test]
+    fn a_take_not_captured_gets_no_freeze_mark() {
+        let m = freeze_manifest("obs");
+        let mut blocks = on_disk(&m);
+        let evidence = ClipEvidence {
+            late_starts: vec![native::obs::LateStart {
+                take_folder: "a_b1".into(),
+                late: std::time::Duration::from_millis(240),
+            }],
+            freezes: vec![freeze_in_clip(2, 40)],
+            ..ClipEvidence::default()
+        };
+        apply(&m, &mut blocks, &evidence);
+        assert_eq!(blocks[1].started_late_ms, Some(240));
+        assert!(blocks[1].freeze_secs.is_empty());
+    }
+
+    /// #2388: two freezes in one clip each keep their length.
+    #[test]
+    fn a_clip_held_still_twice_keeps_both_lengths() {
+        let m = freeze_manifest("obs");
+        let mut blocks = on_disk(&m);
+        let evidence = ClipEvidence {
+            freezes: vec![freeze_in_clip(3, 25), freeze_in_clip(3, 30)],
+            ..ClipEvidence::default()
+        };
+        apply(&m, &mut blocks, &evidence);
+        assert_eq!(blocks[2].freeze_secs, vec![25.0, 30.0]);
+        assert!(blocks[..2].iter().all(|b| b.freeze_secs.is_empty()));
+    }
+
+    /// The markers' count once clip `n` (1-based) of demo 1 has stopped.
+    fn after_clip(n: usize) -> Records {
+        let mut records = recording_clip(n);
+        records.clip_stopped();
+        records
+    }
+
+    const FROZEN: GameFreeze = GameFreeze::Frozen(std::time::Duration::from_secs(20));
+    const RESUMED: GameFreeze = GameFreeze::Resumed(std::time::Duration::from_secs(40));
+
+    /// #2406's review, finding 1 (a): the watchdog notices frames coming
+    /// back late, so clip 2 may have stopped by the time `GAME_RESUMED`
+    /// arrives. The freeze began while clip 2 recorded, so it is clip 2's.
+    #[test]
+    fn a_freeze_is_the_clip_that_recorded_when_it_began() {
+        let mut evidence = ClipEvidence::default();
+        evidence.note_freeze(FROZEN, recording_clip(2));
+        evidence.note_freeze(RESUMED, after_clip(2));
+        assert_eq!(evidence.freezes.len(), 1);
+        assert_eq!(evidence.freezes[0].stalled.as_secs(), 40);
+        let m = freeze_manifest("obs");
+        assert_eq!(recording_block(&m, evidence.freezes[0].records), Some(1));
+    }
+
+    /// Finding 1 (b): a freeze that began between clips was recorded by no
+    /// clip, though the next one started before the game's end of it came.
+    #[test]
+    fn a_freeze_that_began_between_clips_is_no_clips() {
+        let mut evidence = ClipEvidence::default();
+        evidence.note_freeze(FROZEN, after_clip(2));
+        evidence.note_freeze(RESUMED, recording_clip(3));
+        assert!(evidence.freezes.is_empty());
+    }
+
+    /// Finding 1 (c): an end with no freeze before it is kept by no clip.
+    #[test]
+    fn a_freezes_end_with_no_start_is_not_kept() {
+        let mut evidence = ClipEvidence::default();
+        evidence.note_freeze(RESUMED, recording_clip(1));
+        assert!(evidence.freezes.is_empty());
+    }
+
+    /// #2388: only a freeze's end is kept, once, for the clip recording when
+    /// it began. A freeze still going is no length yet, and one with no clip
+    /// recording when it began was recorded by no clip.
+    #[test]
+    fn a_freeze_is_kept_once_for_the_clip_recording_when_it_began() {
+        let mut evidence = ClipEvidence::default();
+        evidence.note_freeze(FROZEN, recording_clip(1));
+        assert!(evidence.freezes.is_empty());
+        evidence.note_freeze(RESUMED, recording_clip(1));
+        assert_eq!(evidence.freezes.len(), 1);
+        evidence.note_freeze(RESUMED, recording_clip(1));
+        assert_eq!(evidence.freezes.len(), 1, "one end per freeze");
+        evidence.note_freeze(FROZEN, Records::default());
+        evidence.note_freeze(RESUMED, Records::default());
+        assert_eq!(evidence.freezes.len(), 1);
     }
 
     #[test]

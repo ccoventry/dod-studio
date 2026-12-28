@@ -528,8 +528,13 @@ export const RENDER_STRINGS = {
       `Will wait after this clip for renders to free ${short || 'room'} for the next one`,
     heldLine: (short, minutes) =>
       `Waiting for renders to free ${short || 'room'} for the next clip${minutes ? ` (about ${minutes} min)` : ''}`,
-    stoppedToast: (clip, reason) =>
-      `The batch stopped before clip ${clip}: ${reason}. The clips recorded so far are kept.`,
+    // Also the Windows notification's text (#1704), whose one-line entry in the
+    // notification centre is cut after a few words: the clip and what it is
+    // short come first.
+    stoppedToast: (clip, reason) => {
+      const why = String(reason || 'there was no room').replace(/\.$/, '');
+      return `${why[0].toUpperCase()}${why.slice(1)}. The batch stopped before clip ${clip}. The clips recorded so far are kept.`;
+    },
     // A capture drive unplugged mid-batch (#2014).
     driveGoneHoldingLine: (clip, drive) =>
       `Clip ${clip}'s capture drive ${drive} is unplugged: the batch waits for it before that clip`,

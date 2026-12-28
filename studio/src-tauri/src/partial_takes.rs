@@ -6,7 +6,8 @@
 //! (`VerifiedBlock::short_take`), so Finish clips and the take clean-up
 //! leave it alone.
 
-use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock, mark_cut_short};
+use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock};
+use crate::clip_verdicts::mark_cut_short;
 use native::hlcr::take_length::{self, PartialTake};
 
 /// What the take check does with a watched batch's takes once it has found

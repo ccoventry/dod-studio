@@ -6,7 +6,7 @@ import { startDemoContextMenu } from './demo_context_menu.js';
 import { resetMapWarnings, keepMapWarningsFor, renameMapWarningPath } from './map_warnings.js';
 import { initRollFloors } from './roll_floors.js';
 
-import { renderDetailView, initDetailPane, updateStreakVisuals } from './detail_pane.js';
+import { renderDetailView, initDetailPane, shownDemos, updateStreakVisuals } from './detail_pane.js';
 import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
 import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting, configCheckRequest } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
@@ -34,7 +34,7 @@ import { initOverviewsPane } from './overviews_pane.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { emptyProjectTeams } from './project_teams.js';
 import { initTeamsPane } from './teams_pane.js';
-import { getCheckedDemoPaths, setCheckedDemoPaths, clearCheckedPaths, renameDemoPath, listedStreaks, getVisibleDemos, getQueueRecorders, queueRecorderOf } from './master_pane.js';
+import { getCheckedDemoPaths, setCheckedDemoPaths, clearCheckedPaths, renameDemoPath, listedStreaks, getShownPaths, inQueueOrder, getQueueRecorders, queueRecorderOf } from './master_pane.js';
 import { initErrorReporter } from './error_reporter.js';
 import { applyStaticStrings } from './apply_strings.js';
 import { initInfoTooltips } from './info_tooltip.js';
@@ -192,7 +192,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     getDemos: queue.getDemos, replaceDemos: queue.replace, getTakeIndex: () => takeIndex, lookedUp: reviewLibrary.lookedUp, isBroughtIn: reviewLibrary.isBroughtIn,
     isHeld: () => batchGuard.isHeld() || isCatchUpPending() || reviewMode.isReviewing(), replaceInGroup: demoGroups.replacePart,
     checkedRows: { get: getCheckedDemoPaths, set: (paths) => { setCheckedDemoPaths(paths); queue.renderQueue(); } },
-    onMoved: (streaks) => streaks.forEach(updateStreakVisuals), regroupMatches: () => regroupMatches(),
+    onMoved: (streaks) => streaks.forEach(updateStreakVisuals), redrawDemos: (changed) => queue.redrawDemos(changed, shownDemos()), regroupMatches: () => regroupMatches(),
     markDirty: () => markProjectDirty(), saveIfOnlyChange: projectSession.saveIfOnlyChange,
   });
   // File → Open Recent (#935), saved in the settings file.
@@ -234,7 +234,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   startScanWorkers({ persist: () => persistAppSettings() });
 
   // Saving the settings file from the form: settings_sync.js.
-  const { persistAppSettings, settingsLoadFailed } = createSettingsSync({
+  const { persistAppSettings, settingsLoadFailed, settingsFillFailed } = createSettingsSync({
     getState: () => ({
       ...demoFolders.settingsState(),
       ...layoutSplits.settingsState(),
@@ -275,7 +275,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       refreshInitCommandWarnings();
     }
   } catch (err) {
-    console.error("Error loading startup settings:", err);
+    settingsFillFailed(err);
   }
   // Wires the Updates tab's buttons regardless of whether settings loaded —
   // only the startup auto-check itself is conditional on settings being
@@ -392,7 +392,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     persistAppSettings: () => persistAppSettings(),
     regroupMatches: (opts) => regroupMatches(opts),
     getTakeIndex: () => takeIndex,
-    settleCopies: coveredDemos.settleAdded, noteSaved: projectSession.noteSaved,
+    settleCopies: coveredDemos.settleAdded, noteSaved: projectSession.noteSaved, noteOwnChange: projectSession.noteOwnChange,
   });
 
   // Demos and folders dropped from Windows (#530): demo_drop.js.
@@ -432,7 +432,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   const reviewMode = initReviewMode({
     getDemos: queue.getDemos,
     getCheckedPaths: getCheckedDemoPaths,
-    getShownPaths: () => getVisibleDemos().map((d) => d.path),
+    getShownPaths, inQueueOrder,
     getRecorders: getQueueRecorders,
     recorderOf: queueRecorderOf,
     onChanged: onHighlightStatusChange,
@@ -518,7 +518,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Window close and page reload with a batch running or unsaved work: close_guard.js.
   startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation,
-    persistAppSettings: async () => { await reviewLibrary.flush(); await persistAppSettings(); } });
+    flushReviewLibrary: reviewLibrary.flush, persistAppSettings });
 
   // Clear Untracked / Selected / All and the tracked-work modal:
   // queue_actions.js.

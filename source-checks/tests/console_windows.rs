@@ -20,6 +20,9 @@
 //! (`creation_flags(f & !CREATE_NO_WINDOW)`) and a flag set inside a closure
 //! passed in the chain all pass the check.
 
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
+
 mod source_tree;
 
 use source_tree::{

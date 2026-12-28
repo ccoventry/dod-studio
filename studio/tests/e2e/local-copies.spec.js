@@ -63,7 +63,7 @@ test('Copy to this PC shows the copy, points the rows at the copies and reviews 
   await expect(page.locator('#queue li')).toHaveText([...COPIES, LOCAL]);
   await expect.poll(() => sent(page)).toEqual([[...COPIES, LOCAL]]);
   const [job] = await calls(page, 'start_local_copies');
-  expect(job.demos).toEqual([{ path: DRIVE[0], file_key: 'k-10' }, { path: DRIVE[1], file_key: 'k-20' }]);
+  expect(job.demos).toEqual([{ path: DRIVE[0], file_key: 'k-10', cut_off: false }, { path: DRIVE[1], file_key: 'k-20', cut_off: false }]);
   expect(job.taken).toEqual([...DRIVE, LOCAL]);
   expect(await page.evaluate(() => window.__folder())).toBe('C:\\Games\\Half-Life\\dod');
 
