@@ -14,6 +14,10 @@ use std::sync::mpsc::Sender;
 
 pub(super) struct CaptureCleanupGuard {
     exit_trigger: PathBuf,
+    /// Whether `exit_trigger`'s name was free when the batch started, so the
+    /// guard clears it: one the batch couldn't start over (#2273) is reported
+    /// once, by the stop, not again by the clean-up.
+    exit_trigger_was_free: bool,
     session_junction: PathBuf,
     /// Whether this batch linked `session_junction`, so the guard unlinks
     /// it: a name the batch refused to link (#2273) is reported once, by the
@@ -40,8 +44,8 @@ pub(super) struct CaptureCleanupGuard {
 }
 
 impl CaptureCleanupGuard {
-    /// Arms the guard; what a previous batch left is cleared before this
-    /// ([`Workspace::prepare`]).
+    /// Arms the guard. [`Workspace::prepare`] does it before anything can
+    /// stop the batch, then says which names are the guard's to clear.
     pub(super) fn new(
         exit_trigger: PathBuf,
         session_junction: PathBuf,
@@ -49,6 +53,7 @@ impl CaptureCleanupGuard {
     ) -> Self {
         Self {
             exit_trigger,
+            exit_trigger_was_free: false,
             session_junction,
             session_linked: false,
             scratch,
@@ -81,7 +86,9 @@ impl Drop for CaptureCleanupGuard {
 
         // Only Studio's own signal folder and link go: a real folder of
         // either name may be someone's (#2273).
-        clear_signal_folder(&self.exit_trigger);
+        if self.exit_trigger_was_free {
+            clear_signal_folder(&self.exit_trigger);
+        }
         if self.session_linked {
             unlink_batch_link(&self.session_junction);
         }
@@ -127,14 +134,7 @@ impl Workspace {
         // `launch::start_game`), so one that isn't Studio's is only logged.
         clear_signal_folder(&hl_exe_parent.join("DOD_BATCH_DONE"));
 
-        // A previous batch's signal folder would read as this one done at
-        // once; one that isn't Studio's, or can't be cleared, is left, so the
-        // batch can't start.
         let exit_trigger = hl_exe_parent.join("DOD_STUDIO_EXIT_TRIGGER");
-        if let Some(msg) = signal_folder_stop(&exit_trigger) {
-            abort(tx, &msg);
-            return None;
-        }
         let session_junction = hl_exe_parent.join("dodstudio_session");
 
         let scratch = ScratchClear {
@@ -147,6 +147,16 @@ impl Workspace {
         if let Some(batch) = runtime_batch {
             cleanup.source_copies = batch.source_copies.clone();
         }
+
+        // A previous batch's signal folder would read as this one done at
+        // once; one that isn't Studio's, or can't be cleared, is left, so the
+        // batch can't start. After the guard, which takes the demos already
+        // copied for this batch with it.
+        if let Some(msg) = signal_folder_stop(&exit_trigger) {
+            abort(tx, &msg);
+            return None;
+        }
+        cleanup.exit_trigger_was_free = true;
 
         #[expect(
             clippy::expect_used,

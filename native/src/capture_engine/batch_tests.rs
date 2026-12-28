@@ -12,6 +12,7 @@
 //! don't exist, so a test that went wrong still couldn't launch anything.
 
 use super::{CaptureJob, EngineEvent, spawn_capture_engine};
+use crate::patch::runtime_batch::RuntimeBatch;
 use crate::test_support::Scratch;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -86,6 +87,8 @@ struct Run {
     /// Never on a timer, which a slow runner outlasts (#2139).
     cancel: Arc<AtomicBool>,
     obs_take_folders: Vec<PathBuf>,
+    /// Set for a batch the hook DLL runs (Seek Between Clips).
+    runtime_batch: Option<RuntimeBatch>,
 }
 
 impl Run {
@@ -96,6 +99,7 @@ impl Run {
             drive_headroom: Vec::new(),
             cancel: Arc::default(),
             obs_take_folders: Vec::new(),
+            runtime_batch: None,
         }
     }
 
@@ -112,7 +116,7 @@ impl Run {
             self.config,
             self.drive_headroom,
             self.obs_take_folders,
-            None,
+            self.runtime_batch,
             Arc::new(crate::game_handoff::BatchStart::default()),
             Arc::new(AtomicBool::new(false)),
             Vec::new(),
@@ -151,6 +155,20 @@ fn exists(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
+/// How long the activity log is now, for [`logged_since`].
+fn log_len() -> usize {
+    std::fs::read_to_string(crate::activity_log_path())
+        .map(|body| body.len())
+        .unwrap_or(0)
+}
+
+/// What the activity log gained since it was `before` long, other tests'
+/// lines included; all of it when it was started over in between.
+fn logged_since(before: usize) -> String {
+    let body = std::fs::read_to_string(crate::activity_log_path()).unwrap_or_default();
+    body.get(before..).unwrap_or(&body).to_string()
+}
+
 #[test]
 fn an_hl_exe_path_with_no_folder_is_refused() {
     let folders = Folders::new("no_parent");
@@ -185,22 +203,33 @@ fn a_batch_with_nothing_to_play_completes_without_launching() {
 
 /// #2273: a stale exit-trigger folder was deleted with whatever was in it.
 /// One that holds more than the game writes there is left as it is, and the
-/// batch stops before it links anything: it would read as already done.
+/// batch stops before it links anything: it would read as already done. The
+/// demos copied for the batch go, and the log names the folder once.
 #[test]
 fn an_exit_trigger_folder_that_isnt_the_games_stops_the_batch() {
     let folders = Folders::new("trigger_in_the_way");
     let trigger = folders.game().join("DOD_STUDIO_EXIT_TRIGGER");
     std::fs::create_dir_all(&trigger).unwrap();
     std::fs::write(trigger.join("notes.txt"), b"mine").unwrap();
-    assert_eq!(
-        Run::new(&folders).events(Vec::new()),
-        [
-            "Starting(0)".to_string(),
-            aborted(&crate::messages::batch_links::signal_folder_in_the_way(
-                trigger.display()
-            )),
-        ]
-    );
+    let copy = folders
+        .game()
+        .join("dod")
+        .join("dodstudio_src_01_match.dem");
+    std::fs::write(&copy, b"x").unwrap();
+    let mut run = Run::new(&folders);
+    run.runtime_batch = Some(RuntimeBatch {
+        source_copies: vec![copy.clone()],
+        ..RuntimeBatch::default()
+    });
+    let log_before = log_len();
+    let events = run.events(Vec::new());
+    let stop = crate::messages::batch_links::signal_folder_in_the_way(trigger.display());
+    assert_eq!(events, ["Starting(0)".to_string(), aborted(&stop)]);
+    assert!(!copy.exists(), "the batch's demo copy is left");
+    let logged = logged_since(log_before);
+    let left = crate::messages::batch_links::signal_folder_left(trigger.display());
+    assert_eq!(logged.matches(&stop).count(), 1, "{logged}");
+    assert_eq!(logged.matches(&left).count(), 1, "{logged}");
     assert!(trigger.join("notes.txt").is_file());
     assert!(!exists(&folders.game().join("dodstudio_session")));
 }
@@ -247,14 +276,11 @@ fn a_real_session_folder_stops_the_batch_with_one_line() {
     let folders = Folders::new("session_real_folder");
     let session = folders.game().join("dodstudio_session");
     std::fs::create_dir_all(session.join("dodstudio_chain_01_b1")).unwrap();
-    let log_before = std::fs::read_to_string(crate::activity_log_path())
-        .map(|body| body.len())
-        .unwrap_or(0);
+    let log_before = log_len();
     let events = Run::new(&folders).events(Vec::new());
     let stop = crate::messages::batch_links::batch_link_name_taken(session.display());
     assert_eq!(events, ["Starting(0)".to_string(), aborted(&stop)]);
-    let body = std::fs::read_to_string(crate::activity_log_path()).unwrap_or_default();
-    let logged = body.get(log_before..).unwrap_or(&body);
+    let logged = logged_since(log_before);
     assert!(logged.contains(&stop), "{logged}");
     let left = crate::messages::batch_links::cleanup_left_real_folder(session.display());
     assert!(!logged.contains(&left), "{logged}");
