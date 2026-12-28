@@ -13,6 +13,8 @@ vi.mock('./repair_status.js', () => ({ noteRepairFailed: vi.fn(), noteRepairResu
 vi.mock('./cut_off_demos.js', () => ({ setCutOffRepair: (repair) => { h.cutOffRepair = repair; } }));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
+// Whose marks to use, when a queued copy's differ (queue_marks_question.js).
+vi.mock('./themed_confirm_turn.js', () => ({ confirmInTurn: vi.fn(async () => 'queued'), waitMs: vi.fn() }));
 vi.mock('./queue_progress.js', () => ({
   SPLIT_SHARE: 70, nest: vi.fn(), placed: vi.fn(),
   queueProgress: vi.fn(() => ({ begin: vi.fn(), show: vi.fn(), end: vi.fn(), ms: () => 0 })),
@@ -23,6 +25,7 @@ const { repairDemo, logFrontendEvent } = await import('./ipc_bridge.js');
 const { listen } = await import('@tauri-apps/api/event');
 const { repairThenSplit } = await import('./repair_split.js');
 const { showToast } = await import('./toast.js');
+const { confirmInTurn } = await import('./themed_confirm_turn.js');
 const { queueProgress } = await import('./queue_progress.js');
 const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf } = await import('./queue_demo_jobs.js');
 const { noteRepairFailed, noteRepairResult } = await import('./repair_status.js');
@@ -208,6 +211,43 @@ describe("Repair & Split onto a piece already in the queue", () => {
     expect(logFrontendEvent.mock.calls.map((c) => c[0])).toContainEqual(expect.stringMatching(
       /cut_repaired_split1_armory\.dem was already in the queue and kept its own Review mark\. The split demo had: Review: Skip; /));
     expect(end.mock.calls.at(-1)[1]).toMatch(there ? /split it into 2; 1 map already split$/ : /: repaired 1 demo and split it into 2$/);
+  });
+});
+
+// The question is asked with both rows still queued (queue_marks_question.js).
+describe("Add its repair onto a queued copy whose marks differ from the original's (#1735)", () => {
+  function setUp() {
+    const player = { player_index: 3, target_player: 'm00cat', steam_id: '76561197972576011' };
+    const kills = [[9000, 90, 'K98'], [9300, 93, 'BAR']];
+    const original = { path: 'C:/demos/cut.dem', tickrate: 100, streaks: [{ ...player, kills, curation: 'Skip' }] };
+    const own = { ...player, kills, curation: 'Keep' };
+    const copy = { path: 'C:/demos/cut_repaired.dem', tickrate: 100, streaks: [own] };
+    const q = { demos: [original, copy] };
+    const { addQueuedRepair } = createQueueRepair({
+      getDemos: () => q.demos, removeDemo: (d) => { q.demos = q.demos.filter((x) => x !== d); },
+      scan: vi.fn(async () => ({ ok: true, cancelled: false, added: [] })),
+      getTakeIndex: () => ({}), refreshQueue: vi.fn(), renderQueue: vi.fn(), copies: { remember: vi.fn() },
+    });
+    return { original, own, copy, q, add: () => addQueuedRepair(original, copy.path) };
+  }
+
+  it("Use the old row's puts the original's mark on the copy", async () => {
+    const { own, copy, q, add } = setUp();
+    confirmInTurn.mockResolvedValueOnce('original');
+    expect(await add()).toBe(copy);
+    expect(q.demos).toEqual([copy]);
+    expect(own.curation).toBe('Skip');
+    expect(logFrontendEvent.mock.calls.map((c) => c[0])).toContainEqual(expect.stringContaining(
+      "the damaged demo's work replaced the Review mark of cut_repaired.dem, as chosen. It had: Review: Keep"));
+  });
+
+  it('Cancel keeps both rows and says so', async () => {
+    const { original, own, copy, q, add } = setUp();
+    confirmInTurn.mockResolvedValueOnce(false);
+    expect(await add()).toBe(true);
+    expect(q.demos).toEqual([original, copy]);
+    expect(own.curation).toBe('Keep');
+    expect(showToast).toHaveBeenLastCalledWith(STRINGS.COVERED_DEMOS.marksCancelled('cut.dem'), 'warning', 10000);
   });
 });
 

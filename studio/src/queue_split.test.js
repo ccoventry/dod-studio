@@ -8,12 +8,15 @@ vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn(), splitDemoAuto: vi
 vi.mock('./split_pane.js', () => ({ SHORT_MAP_SECONDS: 60 }));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
+// Whose marks to use, when a queued piece's differ (queue_marks_question.js).
+vi.mock('./themed_confirm_turn.js', () => ({ confirmInTurn: vi.fn(async () => 'queued'), waitMs: vi.fn() }));
 vi.mock('./queue_progress.js', () => ({ SPLIT_SHARE: 70, nest: vi.fn(), placed: vi.fn(), queueProgress: vi.fn(() => ({})) }));
 
 const { createQueueSplit, FIRST_MAP_LINES_MAX } = await import('./queue_split.js');
 const { logFrontendEvent, splitDemoAuto } = await import('./ipc_bridge.js');
 const { showToast } = await import('./toast.js');
 const { listen } = await import('@tauri-apps/api/event');
+const { confirmInTurn } = await import('./themed_confirm_turn.js');
 const { queueProgress } = await import('./queue_progress.js');
 const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf } = await import('./queue_demo_jobs.js');
 const { JOB, jobOutcome } = await import('./queue_multimap.js');
@@ -268,6 +271,7 @@ describe('splitting a queued demo', () => {
       pickedDemosPresent: vi.fn(async () => true),
     });
     expect(await splitQueuedDemo(two)).toBe(true);
+    expect(confirmInTurn).toHaveBeenCalledTimes(1);
     expect(own).toMatchObject({ curation: 'Keep', selected: true });
     expect(own.notes).toContain('my own');
     expect(own.notes).toContain('from the original');
@@ -275,6 +279,45 @@ describe('splitting a queued demo', () => {
     expect(lines).toContainEqual(expect.stringMatching(
       /^\[split\] .*two_split1_armory\.dem was already in the queue and kept its own Review mark\. The split demo had: Review: Skip; /));
     expect(showToast).toHaveBeenLastCalledWith(expect.stringContaining('a piece already in the queue kept its own work'), 'warning', 10000);
+  });
+
+  describe("onto a queued piece whose marks differ from the original's (#1735)", () => {
+    const player = { player_index: 3, target_player: 'm00cat', steam_id: '76561197972576011' };
+    const kills = [[9000, 90, 'K98'], [9300, 93, 'BAR']];
+    const files = ['two_split1_armory.dem', 'two_split2_anzio.dem'];
+
+    function setUp() {
+      queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end: vi.fn(), ms: () => 0 });
+      const two = { ...demo('two.dem', ['dod_armory', 'dod_anzio'], false), tickrate: 100, streaks: [{ ...player, kills, curation: 'Skip', notes: 'old' }] };
+      const own = { ...player, kills, curation: 'Keep', notes: 'new', clipName: 'ace' };
+      const q = { demos: [two, { path: `C:/demos/${files[0]}`, map_name: 'dod_armory', tickrate: 100, streaks: [own] }] };
+      const { addSplitPieces } = createQueueSplit({
+        getDemos: () => q.demos, removeDemo: (d) => { q.demos = q.demos.filter((x) => x !== d); },
+        scan: (paths) => scanInto(q.demos)(paths), getTakeIndex: () => ({}), refreshQueue: vi.fn(), pickedDemosPresent: vi.fn(),
+      });
+      return { two, own, q, add: () => addSplitPieces(two, files) };
+    }
+
+    it("Use the old row's puts the original's marks there, fills in from the piece's, joins the notes and says what it replaced", async () => {
+      const { two, own, q, add } = setUp();
+      confirmInTurn.mockResolvedValueOnce('original');
+      expect(await add()).toBe(true);
+      expect(q.demos).not.toContain(two);
+      expect(own).toMatchObject({ curation: 'Skip', notes: 'old / new', clipName: 'ace' });
+      expect(logFrontendEvent.mock.calls.map((c) => c[0])).toContainEqual(expect.stringMatching(
+        /^\[split\] .*the split demo's work replaced the Review mark of two_split1_armory\.dem, as chosen\. It had: Review: Keep; /));
+      expect(showToast).toHaveBeenLastCalledWith(expect.stringContaining('it replaced what a piece already in the queue had, as you chose'), 'success', 10000);
+    });
+
+    it('Cancel keeps both rows and their marks, takes out what the scan added, and says so', async () => {
+      const { two, own, q, add } = setUp();
+      const before = [...q.demos];
+      confirmInTurn.mockResolvedValueOnce(false);
+      expect(await add()).toBe(false);
+      expect(q.demos).toEqual(before);
+      expect([own.curation, two.streaks[0].curation]).toEqual(['Keep', 'Skip']);
+      expect(showToast).toHaveBeenLastCalledWith(STRINGS.COVERED_DEMOS.marksCancelled('two.dem'), 'warning', 10000);
+    });
   });
 
   // A cut-short file from an older split may be in the queue: the piece is

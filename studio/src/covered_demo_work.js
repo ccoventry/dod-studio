@@ -164,6 +164,29 @@ export function moveWorkOverSaved(from, to, at) {
   return { ...result, gaveWay: parts.length > 0 ? { parts, saved } : null };
 }
 
+/** The fields that hold a highlight's work. */
+const WORK_FIELDS = ['curation', 'notes', 'start_index', 'end_index', 'clipName', 'status', 'statusByHand', 'selected'];
+
+/**
+ * moveWork with `from`'s work winning over `to`'s own, which only fills in
+ * what `from` lacks: the same rules, the other way round (the notes are
+ * joined, and a status a capture or render set on `to` still stands over one
+ * set by hand). `behind` are then the parts of `to`'s own that gave way,
+ * `overruled` is `from`'s status when `to`'s stood, and `own` is `to` as it
+ * was.
+ */
+export function moveWorkWinning(from, to, at) {
+  const own = { ...to };
+  const { start, end } = rangeIn(from, at);
+  const both = { ...from, kills: to.kills, start_index: start, end_index: end };
+  const { behind, overruled } = moveWork(own, both, 0);
+  WORK_FIELDS.forEach((field) => {
+    if (both[field] === undefined) delete to[field];
+    else to[field] = both[field];
+  });
+  return { behind, overruled, own };
+}
+
 /**
  * Old uid -> new uid for every highlight of a leaving demo, worked on or not:
  * a take captured from it stays in the project, on the copy's highlight.

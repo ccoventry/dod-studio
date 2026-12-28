@@ -44,6 +44,11 @@ import { STRINGS } from './strings.js';
  * with nothing new never calls runScan's, so it then runs just before the
  * original's row comes out.
  *
+ * `opts.beforeSwap(row, queued)`, when given, is awaited once the scan ended
+ * and every one of `paths` is in, with the original's row still queued: a
+ * question it asks loses nothing to a save or a close meanwhile. Resolving
+ * false keeps the original as above. `queued` is as in the result.
+ *
  * Resolves null when the original was kept, else `{ from, queued }`: `from`
  * the original's row that came out, which is the one to carry the work
  * from, or null when its row had already left the queue (nothing is carried
@@ -77,24 +82,30 @@ export async function swapInScanned(app, original, paths, opts = {}) {
     const undo = opts.beforeGrouping();
     if (typeof undo === 'function') giveBack = undo;
   });
+  const rowNow = () => getDemos().find((d) => d === original)
+    ?? getDemos().find((d) => samePath(d.path, original.path))
+    ?? null;
+  const queuedBefore = () => paths.filter((p) => !added.some((a) => samePath(a, p)));
   let result;
+  let finished;
   try {
-    result = await scan(paths, { ...opts, beforeGrouping, inPlaceOf: original, onAdded: (p) => { added = p; } });
+    const { beforeSwap, ...scanOpts } = opts;
+    result = await scan(paths, { ...scanOpts, beforeGrouping, inPlaceOf: original, onAdded: (p) => { added = p; } });
+    if (Array.isArray(result?.added)) added = result.added;
+    finished = Boolean(result?.ok && !result.cancelled && paths.length > 0);
+    if (finished && beforeSwap && allIn() && rowNow()) finished = await beforeSwap(rowNow(), queuedBefore());
   } catch (err) {
     takeBack();
     throw err;
   }
-  if (Array.isArray(result?.added)) added = result.added;
-  if (result?.ok && !result.cancelled && paths.length > 0) {
+  if (finished) {
     const missing = paths.filter((p) => !getDemos().some((d) => samePath(d.path, p)));
     if (missing.length === 0) {
       if (!placed) opts.beforeGrouping?.();
-      const row = getDemos().find((d) => d === original)
-        ?? getDemos().find((d) => samePath(d.path, original.path))
-        ?? null;
+      const row = rowNow();
       if (row) removeDemo(row);
       else logFrontendEvent(STRINGS.MAIN.queueSwapRowGoneLog(name));
-      return { from: row, queued: paths.filter((p) => !added.some((a) => samePath(a, p))) };
+      return { from: row, queued: queuedBefore() };
     }
     const { files, copies } = splitByCopy(missing, result.copies);
     if (files.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapMissingLog(name, files));

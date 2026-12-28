@@ -129,6 +129,17 @@ function rangeTarget(original, place) {
   };
 }
 
+/** `written` (a split's Written list, `[{ path, index }]`; a repair alone is
+ *  index 0) as matchSplitHighlights' pieces: those in `demos`, the queue. */
+export function scannedPieces(written, demos) {
+  return written
+    .map((w) => {
+      const demo = demos.find((d) => samePath(d.path, w.path));
+      return demo && { path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index };
+    })
+    .filter(Boolean);
+}
+
 /**
  * Matches the original demo's worked-on highlights to the pieces' highlights.
  * `pieces` are the scanned demos, each with `splitIndex` (the split's
@@ -268,9 +279,12 @@ export function workText(s) {
 }
 
 /** On how many highlights a queued piece's or repaired demo's own work kept
- *  the original's out: that isn't work set aside earlier. */
-export function keptOwnCount(result) {
-  return result.joined.filter((j) => j.queued && j.behind?.length > 0).length;
+ *  the original's out (`keptOwn`), or gave way to it, as the user answered
+ *  (`replaced`, queue_marks_question.js): neither is work set aside earlier. */
+export function queuedPieceCounts(result) {
+  const met = result.joined.filter((j) => j.queued && j.behind?.length > 0);
+  const replaced = met.filter((j) => j.originalWins).length;
+  return { keptOwn: met.length - replaced, replaced };
 }
 
 /**
@@ -282,8 +296,8 @@ export function keptOwnCount(result) {
 export function carryReport(original, result, piecePaths) {
   const name = fileNameOf(original.path);
   const kept = result.carried.length + result.joined.length;
-  const keptOwn = keptOwnCount(result);
-  const gaveWay = gaveWayCount(result) - keptOwn;
+  const { keptOwn, replaced } = queuedPieceCounts(result);
+  const gaveWay = gaveWayCount(result) - keptOwn - replaced;
   const total = result.withWork;
   if (total === 0) return { toast: null, log: [] };
   const log = [
@@ -297,7 +311,7 @@ export function carryReport(original, result, piecePaths) {
   return {
     toast: {
       text: STRINGS.MAIN.splitCarryToast(name, kept, total, result.holder && fileNameOf(result.holder.path)) + STRINGS.MAIN.leftOutNote(gaveWay)
-        + STRINGS.COVERED_DEMOS.queuedPieceNote(keptOwn),
+        + STRINGS.COVERED_DEMOS.queuedPieceNote(keptOwn) + STRINGS.COVERED_DEMOS.queuedPieceReplacedNote(replaced),
       type: kept === total && gaveWay === 0 && keptOwn === 0 ? 'success' : 'warning',
     },
     log,
@@ -307,10 +321,16 @@ export function carryReport(original, result, piecePaths) {
 /** The activity log lines for work set aside earlier, or the original's work
  *  onto a piece already in the queue (`queued`), that met other work on its
  *  highlight: what it left alone, and what it replaced. */
-function joinedLines({ from, to, piece, behind = [], overruled = null, gaveWay = null, queued = false }, time, player, repaired) {
+function joinedLines({ from, to, piece, behind = [], overruled = null, gaveWay = null, queued = false, originalWins = false, own = null }, time, player, repaired) {
   const S = STRINGS.COVERED_DEMOS;
   if (queued) {
     const pieceName = fileNameOf(piece.path);
+    if (originalWins) {
+      return [
+        behind.length > 0 && S.queuedPieceReplacedLog(time, player, pieceName, behind, workText(own), repaired),
+        overruled && S.queuedPieceClipLog(time, player, pieceName, { ...overruled, now: to.status }, repaired),
+      ].filter(Boolean);
+    }
     return [
       behind.length > 0 && S.queuedPieceBehindLog(time, player, pieceName, behind, workText(from), repaired),
       overruled && S.queuedPieceStatusLog(time, player, pieceName, { ...overruled, now: to.status }, repaired),

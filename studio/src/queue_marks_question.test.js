@@ -1,0 +1,61 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
+import { MARKS, createMarksQuestion } from './queue_marks_question.js';
+import { STRINGS } from './strings.js';
+
+const S = STRINGS.COVERED_DEMOS;
+const kills = [[9000, 90, 'K98'], [9300, 93, 'BAR']];
+const hl = (extra) => ({ player_index: 3, target_player: 'm00cat', steam_id: '76561197972576011', kills, ...extra });
+const PIECE = 'C:/demos/two_split1_armory.dem';
+const written = [{ path: PIECE, index: 0 }, { path: 'C:/demos/two_split2_anzio.dem', index: 1 }];
+const log = vi.fn();
+
+/** The question for an original with highlight `old` and a queued piece with `own`, answered `answer`. */
+async function ask(old, own, answer) {
+  const original = { path: 'C:/demos/two.dem', tickrate: 100, streaks: [hl(old)] };
+  const demos = [original, { path: PIECE, tickrate: 100, streaks: [hl(own)] }];
+  const confirm = vi.fn(async () => answer);
+  const question = createMarksQuestion(written, () => demos, { confirm, log });
+  const before = JSON.stringify(demos);
+  const goAhead = await question.beforeSwap(original, [PIECE]);
+  expect(JSON.stringify(demos)).toBe(before); // asking changes no highlight
+  return { question, goAhead, confirm, demos };
+}
+
+beforeEach(() => vi.clearAllMocks());
+
+describe('createMarksQuestion (#1735)', () => {
+  it('asks once, naming both demos and what each has on the highlight that differs', async () => {
+    const { question, goAhead, confirm } = await ask({ curation: 'Skip' }, { curation: 'Keep' }, 'original');
+    expect([goAhead, question.answer]).toEqual([true, MARKS.ORIGINAL]);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    const [message, options] = confirm.mock.calls[0];
+    expect(message).toBe('two_split1_armory.dem was already in the queue and takes the place of two.dem. 1 highlight has a different mark, Kill Range, clip name, status or tick on each. Which do you want to use?');
+    expect(options.choices.map((c) => c.id)).toEqual([MARKS.QUEUED, MARKS.ORIGINAL]);
+    expect(options.details).toHaveLength(1);
+    expect(options.details[0].primary).toContain('m00cat');
+    expect(options.details[0].secondary).toEqual([S.marksNew('Review: Keep'), S.marksOld('Review: Skip')]);
+    expect(log).toHaveBeenCalledWith("[queue] two_split1_armory.dem, in the queue already, and two.dem differ on 1 highlight; chose the old row's");
+  });
+
+  it('asks nothing when the two fit together: notes to join, or marks only one has', async () => {
+    const { question, goAhead, confirm } = await ask({ curation: 'Keep', notes: 'a' }, { notes: 'b', clipName: 'ace' }, 'original');
+    expect([goAhead, question.answer]).toEqual([true, MARKS.QUEUED]);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('keeps the original in place on Cancel', async () => {
+    const { question, goAhead } = await ask({ curation: 'Skip' }, { curation: 'Keep' }, false);
+    expect([goAhead, question.answer]).toEqual([false, MARKS.CANCEL]);
+  });
+
+  it('is dropped, leaving the rest to the swap, once one of the rows left the queue', async () => {
+    const { question, goAhead, confirm, demos } = await ask({ curation: 'Skip' }, { curation: 'Keep' }, null);
+    expect([goAhead, question.answer]).toEqual([true, MARKS.QUEUED]);
+    const { stillWanted } = confirm.mock.calls[0][2];
+    expect(stillWanted()).toBe(true);
+    demos.pop();
+    expect(stillWanted()).toBe(false);
+  });
+});

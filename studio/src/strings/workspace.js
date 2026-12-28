@@ -415,7 +415,7 @@ export const WORKSPACE_STRINGS = {
     // The scan of the maps was cancelled or failed: the demo's row stays
     // (queue_swap.js, #1735).
     queueSplitKept: (name) => `${name} stays in the queue: its maps were saved next to it, but their scan did not finish. Press Add its maps on its row to add them.`,
-    queueSplitKeptLog: (name, elapsed) => `[split] queue: ${name} kept in the queue after ${elapsed}, the scan of its maps was cancelled or failed`,
+    queueSplitKeptLog: (name, elapsed) => `[split] queue: ${name} kept in the queue after ${elapsed}, its maps not put in its place`,
     // Add its maps: a row whose maps are already split next to it puts
     // those files in its place, without splitting again (queue_split.js).
     queueAddPiecesHead: (name) => `Adding the maps of ${name}`,

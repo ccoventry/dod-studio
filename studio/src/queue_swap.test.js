@@ -15,7 +15,8 @@ vi.mock('./repair_split.js', () => ({ repairThenSplit: vi.fn(), repairSplitDoneT
 vi.mock('./repair_status.js', () => ({ noteRepairResult: vi.fn() }));
 // The carry itself is split_carry.js's (its own tests): here, which row it
 // reads and which pieces it is given.
-vi.mock('./split_carry.js', () => ({
+vi.mock('./split_carry.js', async (orig) => ({
+  ...(await orig()),
   matchSplitHighlights: vi.fn(() => ({ carried: [], joined: [], uncarried: [], setAside: [], holder: null })),
   keepQueuedPieceWork: vi.fn((result) => result),
   applyCarriedWork: vi.fn(() => new Map()),
@@ -196,6 +197,38 @@ describe('swapInScanned', () => {
     expect(await swapInScanned(q, original, paths)).toEqual({ from: null, queued: [] });
     expect(q.demos).toEqual([piece1, piece2]);
     expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.MAIN.queueSwapRowGoneLog('two_maps.dem'));
+  });
+});
+
+describe("swapInScanned's beforeSwap, a question asked before the original's row leaves (#1735)", () => {
+  const original = demo('two_maps.dem');
+  const piece1 = demo('two_maps_1_dod_anzio.dem');
+  const piece2 = demo('two_maps_2_dod_flash.dem');
+  const paths = [piece1.path, piece2.path];
+
+  it('asks with every demo in and the original still queued, naming those queued before, and swaps on yes', async () => {
+    const q = queueWith([original, piece1], { adds: [piece2] });
+    const beforeSwap = vi.fn(async () => { expect(q.demos).toEqual([original, piece1, piece2]); return true; });
+    expect(await swapInScanned(q, original, paths, { beforeSwap })).toEqual({ from: original, queued: [piece1.path] });
+    expect(beforeSwap.mock.calls).toEqual([[original, [piece1.path]]]);
+    expect(q.demos).toEqual([piece1, piece2]);
+  });
+
+  it('keeps the original on no, taking out only what its scan added and giving its group place back', async () => {
+    const q = queueWith([original, piece1], { adds: [piece2] });
+    const { scan } = q;
+    q.scan = async (p, opts) => { const r = await scan(p, opts); opts.beforeGrouping([piece2], { cancelled: false }); return r; };
+    const giveBack = vi.fn();
+    expect(await swapInScanned(q, original, paths, { beforeSwap: async () => false, beforeGrouping: () => giveBack })).toBeNull();
+    expect(q.demos).toEqual([original, piece1]);
+    expect(giveBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks nothing after a Cancel Scan, nor while a piece is missing', async () => {
+    const beforeSwap = vi.fn();
+    await swapInScanned(queueWith([original], { adds: [piece1, piece2], result: { ok: true, cancelled: true } }), original, paths, { beforeSwap });
+    await swapInScanned(queueWith([original], { adds: [piece2] }), original, paths, { beforeSwap });
+    expect(beforeSwap).not.toHaveBeenCalled();
   });
 });
 

@@ -16,7 +16,7 @@ import { SHORT_MAP_SECONDS } from './split_pane.js';
 import { splitProgressView } from './split_progress.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
 import { durationTextMs } from './time_format.js';
-import { carryReport, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
+import { carryReport, keepQueuedPieceWork, matchSplitHighlights, scannedPieces } from './split_carry.js';
 import { highlightsSetAside, keepSetAside } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { renameUidsInTakeIndex } from './take_index.js';
@@ -24,6 +24,7 @@ import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { swapInScanned } from './queue_swap.js';
+import { MARKS, createMarksQuestion } from './queue_marks_question.js';
 import { piecesNextTo } from './split_status.js';
 import { isRepairing } from './queue_repair_hint.js';
 import { ALREADY_REPAIRING } from './repair_error.js';
@@ -51,16 +52,11 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   // paths of pieces that were in the queue already, not put in by its scan,
   // whose own work stays (#2368): one that was there, or one written again
   // under the name of a cut-short file, whose row the scan reads again and
-  // keeps the work of.
-  function carryWork(original, written, queued) {
-    const pieces = written
-      .map((w) => {
-        const demo = getDemos().find((d) => samePath(d.path, w.path));
-        return demo && { path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index };
-      })
-      .filter(Boolean);
-    const result = keepQueuedPieceWork(matchSplitHighlights(original, pieces), queued);
-    const renames = applyMatchedWork(original, result);
+  // keeps the work of. Unless `marks` (queue_marks_question.js) is ORIGINAL:
+  // the user chose the original's where both have some.
+  function carryWork(original, written, queued, marks) {
+    const result = keepQueuedPieceWork(matchSplitHighlights(original, scannedPieces(written, getDemos())), queued);
+    const renames = applyMatchedWork(original, result, { originalWins: marks === MARKS.ORIGINAL });
     [...result.carried, ...result.joined].forEach((c) => updateStreakVisuals(c.to));
     const holder = getDemos().find((d) => d.path === result.holder?.path);
     // Beside what a rescan set aside with a piece that was queued (#2368).
@@ -150,10 +146,11 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     const name = fileNameOf(demo.path);
     let swap = null;
     let missing = null;
+    const question = createMarksQuestion(written, getDemos);
     try {
       swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (...left) => { missing = left; } },
-        demo, written.map((w) => w.path), { pickedFiles: true, within });
-      if (swap?.from) carryWork(swap.from, written, swap.queued);
+        demo, written.map((w) => w.path), { pickedFiles: true, within, beforeSwap: question.beforeSwap });
+      if (swap?.from) carryWork(swap.from, written, swap.queued, question.answer);
     } finally {
       const elapsed = durationTextMs(progress.ms(job));
       if (swap) {
@@ -162,7 +159,8 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
       } else {
         // A piece deleted since: the row offers Split again, not Add its maps.
         // One that copies another row is still there, and the text names that row.
-        const kept = missing ? STRINGS.MAIN.queueKeptMissing(name, ...missing) : STRINGS.MAIN.queueSplitKept(name);
+        const kept = missing ? STRINGS.MAIN.queueKeptMissing(name, ...missing)
+          : question.answer === MARKS.CANCEL ? STRINGS.COVERED_DEMOS.marksCancelled(name) : STRINGS.MAIN.queueSplitKept(name);
         progress.end(job, kept);
         showToast(kept, 'warning', 10000);
         logFrontendEvent(STRINGS.MAIN.queueSplitKeptLog(name, elapsed));
