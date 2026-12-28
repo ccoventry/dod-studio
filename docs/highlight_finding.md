@@ -149,6 +149,37 @@ this leaves open:
   ways: it takes how an entity is drawn from the demo, the app from the map, and it counts any break message
   that fits, also for a brush that had left the snapshot before. In all 28 every breakable missing at the end had been sent before, so "not sent yet" is untested.
 
+## Flicks (#621)
+
+`RecorderShot::turn` (`analysis/src/view_turn.rs`): how far the recording player's view turned into each of
+their kills in a POV demo, over the last 0.25 s and 0.6 s, and its fastest moment, all as seen on the screen (a
+turn through a scope is scaled by 90 over the field of view). The **Flick (WIP)** tag is told from it, for
+rifles and sniper rifles only: 16 degrees or more, a peak of 240 degrees a second or more, and at least 70% of
+the 0.6 s turn in the last 0.25 s.
+
+**What a flick is** is a matter of taste, so the cutoffs come from one player's: the mouse moves really fast, in
+one motion, to hit the target. Measured 2026-12-25 with the probe on branch `rnd/highlight-tags-probe-2095`,
+over the whole recordings of 155 POV demos:
+
+| Checked against | Tagged |
+|---|---|
+| Clips the player called a flick, on seeing them | 3 of 3 |
+| Clips they called maybe one | 1 of 2 |
+| Clips they said were none | 1 of 6 |
+| Kills a movie note calls a flick | 12 of 15 |
+| All rifle and sniper rifle kills | 74 of 2,306 (3%) |
+
+- **Why it says work in progress.** Only five of the tagged kills were judged: three yes, one maybe, one no.
+  That is no rate. The one wrong tag turned 22 degrees at 369 a second, more than one clip that got a yes and
+  faster than another, so no line through turn and speed leaves it out and keeps those two.
+- **Most of the notes and of the tagged kills are one recorder's**, so another player's style is hardly tested.
+- **The three notes it misses** are without a scope, at peaks of 176 to 210. The peak could be anywhere from
+  226 to 243 with the same answers on every judged clip.
+- **A looser line** (16 degrees at 200, without the one motion) finds 13 of the notes and tags 116 kills.
+- **Automatics are left out.** None of the notes is on one. With the same rule 24 of 844 automatic kills are
+  tagged when the turn is measured to the round that killed, 36 to the first round of the burst and 17 both
+  ways: which of the two is a flick isn't settled. Of 141 pistol kills 3 pass.
+
 ## Alternatives checked
 
 | Alternative | Decision | Why |

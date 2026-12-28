@@ -597,6 +597,13 @@ fn the_recorders_kills_carry_their_shot() {
     assert!(others.iter().all(|k| k.shot.is_none()));
     // No scope on a Garand, a Colt, a knife or a grenade.
     assert!(own.iter().all(|k| k.shot.unwrap().zoomed == Some(false)));
+    // How the view turned into each: the longer look back holds the shorter.
+    for kill in &own {
+        let turn = kill.shot.unwrap().turn.unwrap();
+        assert!(turn.degrees_longer >= turn.degrees, "{turn:?}");
+        assert!(turn.degrees_longer <= 180.0, "{turn:?}");
+    }
+    assert!(own.iter().any(|k| k.shot.unwrap().turn.unwrap().peak > 0.0));
     // Seconds the gun was quiet before and after the round that killed, as
     // the demo's `CurWeapon` messages time them, by gun kill in demo order.
     let quiet: Vec<_> = own
