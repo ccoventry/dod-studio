@@ -61,6 +61,7 @@ export async function bootList(page, { demos = makeList(), half = false } = {}) 
       blender_status: () => ({ blender: { exe: null, scripts: false }, maps: [], styles: [] }),
       'plugin:dialog|open': () => 'D:/demos',
       scan_directory: () => ({ demos: list, unchanged: 0, copies: [], cancelled: false }),
+      calculate_export_pool_space: () => 512_000_000_000,
       queue_match_groups: () => ({
         demos: [], matches: [],
         split_halves: oneHalf ? [{

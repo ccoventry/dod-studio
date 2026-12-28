@@ -92,6 +92,7 @@ test('ticks outlast a search, and say how many it hides', async ({ page }) => {
   await search.fill('avalanche');
   const [box, cross] = [await search.boundingBox(), await pane(page).locator('.clearable-x').boundingBox()];
   expect(Math.abs((cross.y + cross.height / 2) - (box.y + box.height / 2))).toBeLessThan(3);
+  await expect(review(page)).toHaveText('Review 1 in game');
   await cards(page).getByRole('checkbox').check();
   await search.fill('kalt');
   await cards(page).getByRole('checkbox').check();
@@ -149,6 +150,13 @@ test('"+ Add demos" opens today\'s ways to add, and closes on Escape or a press 
   await add.click();
   await pane(page).locator('.demos-title').click();
   await expect(page.locator('#add-files-btn')).toBeHidden();
+  // Tab past its last box closes it, and a button in it hands the focus back.
+  await add.click();
+  await page.locator('#scan-include-subfolders').press('Tab');
+  await expect(page.locator('#add-files-btn')).toBeHidden();
+  await add.click();
+  await page.locator('#add-folder-btn').press('Enter');
+  await expect(add).toBeFocused();
 });
 
 test('the list\'s menu clears the demos with no work, and says what to tick first', async ({ page }) => {
@@ -174,7 +182,7 @@ test('Esc closes each panel and goes back to its button', async ({ page }) => {
 
 test('the menus work by key, and leave the open demo open', async ({ page }) => {
   await bootList(page);
-  await card(page, NAMES.AVALANCHE).locator('.demo-card-file').click();
+  await card(page, NAMES.LONG).locator('.demo-card-file').click();
   await card(page, NAMES.LONG).locator('.demo-card-menu').press('Enter');
   await expect(menuItem(page, 'Launch Preview')).toBeFocused();
   await page.keyboard.press('Escape');
@@ -182,7 +190,10 @@ test('the menus work by key, and leave the open demo open', async ({ page }) => 
   await expect(menuItem(page, 'Clear demos with no work')).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(menuItem(page, 'Clear all demos')).toBeFocused();
-  await expect(card(page, NAMES.AVALANCHE)).toHaveClass(/table-row-selected/);
+  await page.keyboard.press('Escape');
+  // On its first choice, so the key changes nothing there either.
+  await page.locator('#master-group-by-select').press('ArrowUp');
+  await expect(card(page, NAMES.LONG)).toHaveClass(/table-row-selected/);
 });
 
 test('a capture batch holds the list\'s menu, as it does today\'s buttons', async ({ page }) => {
@@ -263,6 +274,12 @@ test('the scan\'s line goes when it is closed, and comes back with the next scan
   await line.getByRole('button', { name: 'Hide this line' }).click();
   await expect(line).toBeHidden();
   await expect(page.locator('#demo-search-input')).toBeFocused();
+  // A job that ends with no words of its own leaves it closed.
+  await page.evaluate(async () => {
+    const progress = (await import('/src/queue_progress.js')).queueProgress();
+    progress.end(progress.begin());
+  });
+  await expect(line).toBeHidden();
   await page.evaluate(() => {
     window.__mockInvokeHandlers.scan_directory = () => new Promise(() => {});
     document.querySelector('#add-folder-btn').click();

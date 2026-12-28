@@ -101,21 +101,17 @@ function buildScanLine(parent, { undo, onStep }) {
   const line = status.closest('.scan-status-row');
   undo.push(borrow(line, area), borrow(find('#cancel-scan-btn'), line), borrow(find('#scan-progress'), area));
   const spinner = find('#scan-spinner');
-  // What the closed line said. It comes back while something runs, then with other
-  // words: a job that ends with none puts back the ones from before it.
-  let closed = STRINGS.WORKSPACE.SCAN_STATUS_READY;
   const close = button('demos-text-btn demos-scan-close', '×', { title: S.HIDE_SCAN_LINE });
   close.setAttribute('aria-label', S.HIDE_SCAN_LINE);
   const update = () => {
     const busy = spinner.style.display !== 'none';
-    const text = status.textContent;
-    if (!busy && text !== closed) closed = STRINGS.WORKSPACE.SCAN_STATUS_READY;
-    area.hidden = !busy && text === closed;
+    area.hidden = !busy && status.textContent === STRINGS.WORKSPACE.SCAN_STATUS_READY;
     close.hidden = busy;
     onStep(busy);
   };
   close.addEventListener('click', () => {
-    closed = status.textContent;
+    // For good: a job that ends with no words of its own puts back the ones before it.
+    status.textContent = STRINGS.WORKSPACE.SCAN_STATUS_READY;
     update();
     // The button is gone, and the focus with it.
     find('#demo-search-input').focus();

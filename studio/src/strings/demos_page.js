@@ -50,7 +50,8 @@ export const DEMOS_PAGE_STRINGS = {
     // With none ticked, a review takes every demo shown.
     reviewButton: (ticked, shown) => {
       if (ticked) return `Review ${ticked} in game`;
-      return shown ? `Review all ${shown} in game` : 'Review in game';
+      if (shown > 1) return `Review all ${shown} in game`;
+      return shown ? 'Review 1 in game' : 'Review in game';
     },
     REVIEW_OPTIONS_LABEL: 'Review options',
     REVIEW_OPTIONS_TITLE: 'What a review in the game plays, and how',
@@ -67,6 +68,7 @@ export const DEMOS_PAGE_STRINGS = {
     forCapture: (count) => `${count} for capture`,
     FOR_CAPTURE_TITLE: 'Highlights ticked for the next capture batch',
     workTitle: (reasons) => `This demo has ${reasons.join(', ')}. "Clear demos with no work" keeps it.`,
+    PARTS_TICK_TITLE: 'Tick every part of this half',
     LENGTH_TITLE: 'How long the demo is',
     moreFor: (name) => `More for ${name}`,
     CRASHED_MAP: 'Map crashed before',

@@ -105,6 +105,7 @@ export function createDemoCards({ clipsOf, crashedMap }) {
     },
 
     groupRow(tr, { view, shown, same }) {
+      tr.querySelector('.demo-group-cb').title = S.PARTS_TICK_TITLE; // Today's names a button this look has in a menu.
       const [toggle, name, ...rest] = tr.querySelector('.queue-name-cell').children;
       name.removeAttribute('style');
       // The whole recording's, whichever parts a filter shows; a part that isn't in the queue has no length here.

@@ -28,6 +28,7 @@ for (const [name, [width, height, set, demos]] of Object.entries(SHOTS)) {
     await bootList(page, demos ? { demos } : {});
     if (!demos) await row(page, NAMES.AVALANCHE).locator('.demo-card-file').click();
     await set?.(page);
+    await page.locator('#toast-container').evaluate((n) => n.replaceChildren()).catch(() => {});
     await page.waitForTimeout(600);
     const text = (await page.screenshot({ type: 'jpeg', quality: 80 })).toString('base64');
     const parts = text.match(/.{1,6000}/g);
