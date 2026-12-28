@@ -1,0 +1,114 @@
+// likely_keeps_learning.js
+// What the player's own Review marks say about the Likely Keeps ticks
+// (likely_keeps.js): how often they kept each kind, and at most one change worth
+// offering. Counting, with fixed rules and no score, so the panel can say why.
+//
+// A kind is measured on the marked highlights that no other tick already plays.
+// Otherwise a big streak's Keep would count for every kind in it, and once a
+// review plays likely Keeps first, nearly every mark would be one.
+
+import { fitsLikely, isLikelyKind, killsOf, LIKELY_KINDS, MIN_KILLS_CHOICES, tagKindsOf } from './likely_keeps.js';
+import { CURATION } from './take_index.js';
+
+/** Fewer marks than this say nothing yet. */
+export const ENOUGH_MARKS = 10;
+/** A kind is worth a tick when one in this many is kept. */
+const ONE_KEPT_IN = 4;
+/** Keeps a count may be off by before it changes the answer, so a lucky start doesn't. */
+const SPARE_KEEPS = 2;
+
+/** One recording's highlight, in whichever copy of the demo: its player and kill ticks. */
+function momentOf(streak) {
+  return `${streak.steam_id || streak.target_player || streak.player_index}|${(streak.kills || []).map(([tick]) => tick).join()}`;
+}
+
+/**
+ * The marked highlights to learn from, each moment once: the queue's, then those
+ * the review library holds from other projects. `library` is reviewLibraryAll's answer.
+ */
+export function markedHighlights(demos, library = {}) {
+  const byMoment = new Map();
+  const add = (streak) => {
+    if (!streak.curation || !killsOf(streak)) return;
+    const moment = momentOf(streak);
+    if (!byMoment.has(moment)) byMoment.set(moment, streak);
+  };
+  demos.forEach((demo) => (demo.streaks || []).forEach(add));
+  Object.values(library).forEach((demo) => Object.values(demo.highlights || {}).forEach(add));
+  return [...byMoment.values()];
+}
+
+/** `{ marked, kept }` of the marks `wanted` takes. */
+function tally(marks, wanted) {
+  const of = marks.filter(wanted);
+  return { marked: of.length, kept: of.filter((s) => s.curation === CURATION.KEEP).length };
+}
+
+const isWorthIt = ({ marked, kept }) => marked >= ENOUGH_MARKS && (kept - SPARE_KEEPS) * ONE_KEPT_IN >= marked;
+const isNotWorthIt = ({ marked, kept }) => marked >= ENOUGH_MARKS && (kept + SPARE_KEEPS) * ONE_KEPT_IN < marked;
+
+const without = (ticks, kind) => ({ ...ticks, kinds: ticks.kinds.filter((k) => k !== kind) });
+
+/** How often `kind` was kept, `{ marked, kept }`. The kills line counts all its
+ *  highlights, since a streak is what most Keeps are for. */
+export function keptOf(marks, kind, ticks) {
+  const others = without(ticks, kind);
+  return tally(marks, (s) => isLikelyKind(s, kind, ticks) && (kind === 'kills' || !fitsLikely(s, others)));
+}
+
+/** A change to the kills number: one lower when the highlights that adds are worth
+ *  it by themselves, or the first higher one that is when this one isn't. */
+function killsChange(marks, ticks, own) {
+  const lower = ticks.minKills - 1;
+  if (MIN_KILLS_CHOICES.includes(lower)) {
+    const others = without(ticks, 'kills');
+    const added = tally(marks, (s) => killsOf(s) === lower && !fitsLikely(s, others));
+    if (isWorthIt(added)) return { change: 'lower', kind: 'kills', minKills: lower, ...added };
+  }
+  if (!isNotWorthIt(own)) return null;
+  const higher = MIN_KILLS_CHOICES.find((n) => n > ticks.minKills && isWorthIt(tally(marks, (s) => killsOf(s) >= n)));
+  return higher ? { change: 'raise', kind: 'kills', minKills: higher, ...own } : { change: 'untick', kind: 'kills', ...own };
+}
+
+/** The change to offer for one line, or null. */
+function changeFor(marks, kind, ticks) {
+  const own = keptOf(marks, kind, ticks);
+  if (!ticks.kinds.includes(kind)) return isWorthIt(own) ? { change: 'tick', kind, ...own } : null;
+  if (kind === 'kills') return killsChange(marks, ticks, own);
+  return isNotWorthIt(own) ? { change: 'untick', kind, ...own } : null;
+}
+
+/** Someone who keeps highlights of no kind here as readily has nothing to put first. */
+function keepsPlainOnes(marks, ticks) {
+  // By the lowest kills number, since the panel may still offer that one.
+  const everyKind = { ...ticks, kinds: LIKELY_KINDS, minKills: MIN_KILLS_CHOICES[0] };
+  return isWorthIt(tally(marks, (s) => tagKindsOf(s) && !fitsLikely(s, everyKind)));
+}
+
+/**
+ * What the panel says under the ticks. `state`:
+ *  - 'none-ticked': nothing would play;
+ *  - 'few-marks': no line has enough marks yet;
+ *  - 'change': one change to offer, `{ change: 'tick' | 'untick' | 'lower' | 'raise',
+ *    kind, minKills?, marked, kept }`;
+ *  - 'fits': a ticked line is kept often enough, and none calls for a change;
+ *  - 'nothing': none of these.
+ */
+export function learnedFrom(marks, ticks) {
+  if (!LIKELY_KINDS.some((kind) => ticks.kinds.includes(kind))) return { state: 'none-ticked' };
+  const lines = LIKELY_KINDS.map((kind) => ({ kind, ...keptOf(marks, kind, ticks) }));
+  if (lines.every(({ marked }) => marked < ENOUGH_MARKS)) return { state: 'few-marks' };
+  if (keepsPlainOnes(marks, ticks)) return { state: 'nothing' };
+  for (const { kind } of lines) {
+    const change = changeFor(marks, kind, ticks);
+    if (change) return { state: 'change', ...change };
+  }
+  return { state: lines.some((line) => ticks.kinds.includes(line.kind) && isWorthIt(line)) ? 'fits' : 'nothing' };
+}
+
+/** `ticks` with an offered change made. */
+export function withChange(ticks, { change, kind, minKills }) {
+  if (change === 'untick') return without(ticks, kind);
+  if (change === 'tick') return { ...ticks, kinds: [...ticks.kinds, kind] };
+  return { ...ticks, minKills };
+}

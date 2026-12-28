@@ -356,6 +356,7 @@ pub fn run() {
             review_manager::game_review_progress,
             review_manager::game_review_finished,
             review_library::review_library_get,
+            review_library::review_library_all,
             review_library::review_library_update,
             capture_batch_cmd::cancel_capture_batch,
             scan_cmd::scan_directory,

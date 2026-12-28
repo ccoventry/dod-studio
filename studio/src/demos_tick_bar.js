@@ -4,6 +4,7 @@
 // panel under the bar. The boxes and the Review button are today's own, moved.
 
 import { borrow, button, el, find, icon, panelOf, retext } from './shell_nodes.js';
+import { buildLikelyKeeps } from './likely_keeps_panel.js';
 import { tickText } from './demos_page_logic.js';
 import { getCheckedDemoPaths, getVisibleDemos } from './master_pane.js';
 import { isHltvHighlight, REVIEW_COVERS } from './review_queue.js';
@@ -17,12 +18,12 @@ const hasHltv = (demo) => demo.is_pov === false || (demo.streaks || []).some((s)
 
 /**
  * Builds the bar and its panel into `parent`, which is in the page. `getDemos()` is the queue,
- * `reviewMode` is review_mode.js's, whose count the Review button says; `undo` collects what puts
- * today's controls back.
+ * `reviewMode` is review_mode.js's, whose count the Review button says; `persist()` saves the
+ * settings file; `undo` collects what puts today's controls back.
  * @returns {{ refresh: () => void }}  refresh() after each draw of the list and
  *   each change of the ticks.
  */
-export function buildTickBar(parent, { getDemos, reviewMode, undo }) {
+export function buildTickBar(parent, { getDemos, reviewMode, persist, undo }) {
   const bar = el('div', 'demos-tick-bar');
   bar.setAttribute('role', 'toolbar');
   bar.setAttribute('aria-label', S.TICK_BAR_LABEL);
@@ -56,7 +57,9 @@ export function buildTickBar(parent, { getDemos, reviewMode, undo }) {
     const control = find(id);
     undo.push(borrow(control.closest('label') ?? control, hltvRows));
   });
-  panel.append(coversRow, hltvRows);
+  panel.append(coversRow);
+  const likely = buildLikelyKeeps(panel, { covers, getDemos, persist, onChange: refresh, undo });
+  panel.append(hltvRows);
   ['#review-tick-yes-cb', '#review-fast-forward-cb'].forEach((id) => undo.push(borrow(find(id).closest('label'), panel)));
   parent.append(panel);
 
@@ -71,6 +74,7 @@ export function buildTickBar(parent, { getDemos, reviewMode, undo }) {
     plays.textContent = covers.value === REVIEW_COVERS.ALL ? '' : S.reviewPlays(covers.selectedOptions[0]?.textContent ?? '');
     review.textContent = demos.length ? S.reviewButton(reviewMode.countNow()) : STRINGS.REVIEW.BUTTON;
     hltvRows.hidden = !demos.some(hasHltv);
+    likely.refresh();
   }
   // The marks and HLTV boxes there change what a review plays, and none of them draws the list. The
   // picker's own listeners are on the boxes, so they have run by the time it gets here.

@@ -26,6 +26,7 @@
 // looking at, and could outlive it.
 
 import { reviewLibraryGet, reviewLibraryUpdate, logFrontendEvent } from './ipc_bridge.js';
+import { tagKindsOf } from './likely_keeps.js';
 import { matchRescanHighlights } from './rescan_carry.js';
 import { applyCarriedWork, hasWork } from './split_carry.js';
 import { isRangeModified } from './take_index.js';
@@ -87,6 +88,9 @@ export function libraryEntry(streak) {
   if (streak.victims) entry.victims = streak.victims;
   if (streak.curation) entry.curation = streak.curation;
   if (streak.notes && streak.notes.trim()) entry.notes = streak.notes;
+  // What its kills don't say by themselves, for Likely Keeps to learn from once the demo is gone.
+  const tagKinds = tagKindsOf(streak);
+  if (tagKinds) entry.tag_kinds = tagKinds;
   return entry;
 }
 
