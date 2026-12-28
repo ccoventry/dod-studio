@@ -235,6 +235,7 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
     }
     renderResults();
     modal.style.display = 'flex';
+    modal.querySelector('.modal-content').scrollTop = 0; // a low window kept its place while closed
     $('#find-by-player-query').focus();
   });
   $('#find-by-player-close-btn').addEventListener('click', () => { modal.style.display = 'none'; });

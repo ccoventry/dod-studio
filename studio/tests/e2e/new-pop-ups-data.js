@@ -23,13 +23,14 @@ const REPORT_FILES = [
   { path: 'D/hl.exe.5328.dmp', name: 'hl.exe.5328.dmp', kind: 'crash_dump', size_bytes: 46 * 1024 ** 2, kept_bytes: null, modified_unix_secs: 1 },
 ];
 
-/** What Find by Player finds: a demo longer than an hour, and one another player recorded. */
+/** What Find by Player finds: a demo longer than an hour and one another player recorded, both
+ *  of one match, and enough else to say that the line about it wraps in a small window. */
 const FOUND = {
   matches: [
-    { path: 'E:\\new\\final_hltv.dem', copies: [], key: '400-bbb', kind: 'inHltv', demoType: 'HLTV', map: 'dod_avalanche', lengthSecs: 7208, recorderName: null, hltvName: 'Philly HLTV', playerName: 'dicE m00cat' },
-    { path: 'E:\\new\\their_pov.dem', copies: [], key: '300-aaa', kind: 'inPov', demoType: 'POV', map: 'dod_anzio', lengthSecs: 3640, recorderName: 'jover', hltvName: null, playerName: 'm00cat' },
+    { path: 'E:\\new\\final_hltv.dem', copies: [], key: '400-bbb', kind: 'inHltv', demoType: 'HLTV', map: 'dod_avalanche', lengthSecs: 7208, recorderName: null, hltvName: 'Philly HLTV', playerName: 'dicE m00cat', sameMatch: 1 },
+    { path: 'E:\\new\\their_pov.dem', copies: [], key: '300-aaa', kind: 'inPov', demoType: 'POV', map: 'dod_anzio', lengthSecs: 3640, recorderName: 'jover', hltvName: null, playerName: 'm00cat', sameMatch: 1 },
   ],
-  demosFound: 40, copiesSkipped: 0, fromCache: 38, readNow: 2, inCloud: 0, unreadable: 0, unreadableExamples: [], cancelled: false, elapsedMs: 900,
+  demosFound: 1240, copiesSkipped: 31, fromCache: 1100, readNow: 109, inCloud: 14, unreadable: 3, unreadableExamples: [], cancelled: false, elapsedMs: 900,
 };
 
 const NOTES = '## New\n\n- **Highlight cards:** each highlight is a card with its tags. (#2370)\n- Demos on Google Drive can be copied to this PC first. (#1993)\n\n## Fixed\n\n- `ds_hud_deathmsg` keeps its size. (#710)';
@@ -57,6 +58,9 @@ export async function bootPopUps(page, { on = true, settings = {}, recovery = nu
       scan_directory: () => ({ demos: list, unchanged: 0, copies: [], cancelled: false }),
       queue_match_groups: () => ({ demos: [], matches: [] }),
       scan_demo_folders: () => [],
+      diagnose_executable_paths: ({ paths }) => paths.map((p) => (p ? 'ok' : 'empty')),
+      list_game_folders: () => ['dod', 'dod_movies'],
+      game_folder_language_file: () => null,
       check_engine_processes: () => false,
       steam_state: () => 'ready',
       combine_plan: ({ clips }) => ({ stream_copy: true, total_secs: clips.length * 17, clips: clips.map((path) => ({ path, width: 2560, height: 1440, fps: '120' })) }),
@@ -208,7 +212,8 @@ export const POP_UPS = {
     await page.locator('#report-send-btn').click();
     await page.locator('#report-ready').waitFor();
   }],
-  setup: ['#setup-modal', press('#setup-menu-btn')],
+  // Its longest usual first step: Steam's own install with its dod folder.
+  setup: ['#setup-modal', press('#setup-menu-btn'), { settings: { hl_path: 'C:/Steam/steamapps/common/Half-Life/hl.exe' } }],
 };
 
 /** Opens `name` and answers its window. */
@@ -239,12 +244,14 @@ export const stretchNames = (popUp) => popUp.evaluate((modal) => {
 });
 
 /** Repeats the last row of every list and table a window shows, as a big project fills
- *  them. */
+ *  them. Answers how many it filled. */
 export const fillLists = (popUp) => popUp.evaluate((modal) => {
   const rows = '.themed-confirm-detail, .moved-demos-list > *, .pinned-review-list > *, .rescan-recent-row, .combine-row, .report-file, .analyzer-choice-demo, .find-by-player-folders li, .whats-new-version, tbody tr';
-  for (const list of new Set([...modal.querySelectorAll(rows)].map((row) => row.parentElement))) {
+  const lists = new Set([...modal.querySelectorAll(rows)].map((row) => row.parentElement));
+  for (const list of lists) {
     for (let i = 0; i < 12; i += 1) list.append(list.lastElementChild.cloneNode(true));
   }
+  return lists.size;
 });
 
 /** Shows one message of each kind in the corner. */

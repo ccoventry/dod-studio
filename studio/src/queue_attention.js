@@ -361,6 +361,7 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   function open() {
     if (!modal) return;
     modal.style.display = 'flex';
+    modal.querySelector('.modal-content').scrollTop = 0; // a low window kept its place while closed
     $('#queue-attention-close-btn')?.focus();
     const items = itemsFor(getDemos());
     logFrontendEvent(A.openedLog(items.length + visibleMapProblems().length));

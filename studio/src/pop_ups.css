@@ -8,7 +8,7 @@
 /* ── The box ──────────────────────────────────────────────────────────────── */
 
 html.new-ui .modal {
-  scrollbar-color: var(--border-accent) transparent;
+  scrollbar-color: var(--text-dim) transparent;
 }
 
 html.new-ui .modal > .modal-content {
@@ -43,14 +43,29 @@ html.new-ui .modal > .find-by-player[style] {
   html.new-ui .modal > .find-by-player > :is(.find-by-player-grid, .find-by-player-kinds, .find-by-player-actions) {
     margin-block: 4px;
   }
+
+  /* What was found comes before the line that explains its bands, and a few rows of it
+     show at a time. */
+  html.new-ui .modal > .find-by-player > .find-by-player-table-wrap {
+    order: 1;
+    min-height: 180px;
+  }
+
+  html.new-ui .modal > .find-by-player > .find-by-player-match-legend {
+    order: 2;
+  }
+
+  html.new-ui .modal > .find-by-player > .find-by-player-footer {
+    order: 3;
+  }
 }
 
 html.new-ui .modal > .find-by-player > .find-by-player-footer {
   position: sticky;
   bottom: 0;
   z-index: 2;
-  margin: 0;
-  padding: 12px 0 24px;
+  margin: 0 -4px;
+  padding: 12px 4px 24px;
   background: var(--panel);
 }
 
@@ -138,6 +153,12 @@ html.new-ui .modal .modal-content :is(button, input, select, textarea, summary, 
   outline-offset: 1px;
 }
 
+/* A cell that says more to the keyboard and the mouse (Find by Player's Type). */
+html.new-ui .modal .modal-content td[tabindex="0"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 /* A switch's own tick box has no size, so what is drawn for it carries the ring. */
 html.new-ui .modal .setting-switch input:focus-visible + .setting-switch-slider {
   outline: 2px solid var(--accent);
@@ -150,8 +171,8 @@ html.new-ui .modal .modal-content .update-modal-notes summary:focus-visible {
 }
 
 /* A part that scrolls cuts what is drawn past its edge: room for that ring on every
-   side, taken from the box's own so nothing moves. The scroll padding keeps as much
-   when the keyboard scrolls to a control, and under a table's header, which stays put. */
+   side, the sides' taken from the box's own. The scroll padding keeps as much when the
+   keyboard scrolls to a control, and more under a table's header, which stays put. */
 html.new-ui .modal .modal-content :is(.queue-attention-body, .find-by-player-folders) {
   margin-inline: -4px;
   padding: 4px;
@@ -175,7 +196,7 @@ html.new-ui .modal .modal-content :is(.report-scroll, .whats-new-scroll) {
   scroll-padding-block: 4px;
 }
 
-html.new-ui .modal .modal-content :is(#themed-confirm-details, .moved-demos-list, .pinned-review-list, .rescan-recent-list, .combine-list) {
+html.new-ui .modal .modal-content :is(#themed-confirm-details, .moved-demos-list, .pinned-review-list, .rescan-recent-list, .combine-list, .setup-content) {
   scroll-padding-block: 9px;
 }
 
@@ -331,10 +352,14 @@ html.new-ui #find-by-player-table th:nth-child(4) {
   width: 72px;
 }
 
-/* A small window: the file's name needs the room more than the player's. */
+/* A small window: the file's name needs the room more than the map's and the player's. */
 @media (max-width: 900px) {
+  html.new-ui #find-by-player-table th:nth-child(3) {
+    width: 104px;
+  }
+
   html.new-ui #find-by-player-table th:nth-child(5) {
-    width: 100px;
+    width: 92px;
   }
 }
 

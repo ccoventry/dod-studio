@@ -4,7 +4,12 @@
 import { test, expect } from './fixtures.js';
 import { bootPopUps, fillLists, openPopUp, POP_UPS, showMessages, stretchNames } from './new-pop-ups-data.js';
 
+// With the scroll bars drawn, as in Studio: they take room from what they scroll.
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+
 const names = Object.keys(POP_UPS);
+/** The windows that show a list or a table. */
+const LISTS = ['question', 'movedDemos', 'localCopies', 'whichDemo', 'pinnedFolders', 'rescan', 'combine', 'settingValues', 'needsAttention', 'findByPlayer', 'foundByPlayer', 'teams', 'whatsNew', 'report', 'reportReady'];
 const bootFor = (page, name, more = {}) => bootPopUps(page, { ...POP_UPS[name][2], ...more });
 
 /** What of a window sits outside the room its box leaves it, or is wider than its own
@@ -30,25 +35,42 @@ const misfits = (popUp) => popUp.evaluate((modal) => {
   return found;
 });
 
-/** What the keyboard can't use as it should in a window: a control it scrolls to that is
- * still covered or out of sight, or whose ring is cut by a part that scrolls or clips. */
+/** What the keyboard can't use as it should in a window, going down through its controls
+ * and up again: one it scrolls to that is still covered or out of sight, or whose ring is
+ * under what stays put, or cut by a part that scrolls or clips. */
 const keyboardTrouble = async (popUp) => {
   // The ring shows for the keyboard only; a message in the corner may cover any window.
   await popUp.page().keyboard.press('Shift');
-  return popUp.evaluate((modal) => {
+  const { checked, found } = await popUp.evaluate((modal) => {
     document.querySelector('#toast-container')?.remove();
     const called = (el) => `${el.tagName} ${el.id || el.className || el.textContent.trim().slice(0, 40)}`;
+    const controls = [...modal.querySelectorAll('button, input, select, textarea, summary, a[href], [tabindex="0"]')]
+      .filter((el) => !el.disabled && el.offsetWidth && el.getClientRects().length);
     const found = new Set();
-    for (const el of modal.querySelectorAll('button, input, select, textarea, summary, a[href]')) {
-      if (el.disabled || !el.getClientRects().length || !el.offsetWidth) continue;
+    /** The table header or row of buttons that stays put over a point beside `el`. */
+    const under = (el, x, y) => {
+      for (let part = document.elementFromPoint(x, y); part && part !== modal && !part.contains(el); part = part.parentElement) {
+        if (getComputedStyle(part).position === 'sticky') return part;
+      }
+      return null;
+    };
+    for (const el of [...controls, ...controls.toReversed()]) {
       el.focus();
-      if (document.activeElement !== el) continue;
+      if (document.activeElement !== el) {
+        found.add(`${called(el)} takes no focus`);
+        continue;
+      }
       const at = el.getBoundingClientRect();
-      const top = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2);
+      const middle = at.left + at.width / 2;
+      const top = document.elementFromPoint(middle, at.top + at.height / 2);
       if (!top || !(el.contains(top) || top.contains(el))) found.add(`${called(el)} is covered${top ? ` by ${called(top)}` : ''}`);
       const style = getComputedStyle(el);
       if (style.outlineStyle !== 'solid') found.add(`${called(el)} has no ring`);
       const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      for (const y of [at.top - ring + 0.5, at.bottom + ring - 0.5]) {
+        const cover = under(el, middle, y);
+        if (cover) found.add(`the ring of ${called(el)} is under ${called(cover)}`);
+      }
       for (let part = el.parentElement; part && part !== modal; part = part.parentElement) {
         if (getComputedStyle(part).overflowY === 'visible') continue;
         const edge = part.getBoundingClientRect();
@@ -61,8 +83,10 @@ const keyboardTrouble = async (popUp) => {
         if (cut.length) found.add(`the ring of ${called(el)} is cut at the ${cut.join(', ')} by ${called(part)}`);
       }
     }
-    return [...found];
+    return { checked: controls.length, found: [...found] };
   });
+  expect(checked).toBeGreaterThan(0);
+  return found;
 };
 
 /** The buttons drawn filled: the one a window's answer is on. */
@@ -79,10 +103,12 @@ for (const [width, height] of [[1440, 900], [800, 600]]) {
       // One look for all of them, and one answer that stands out.
       const box = popUp.locator('.modal-content');
       await expect(box).toHaveCSS('border-radius', '16px');
-      if (name !== 'setup') await expect(box).toHaveCSS('padding-top', '24px');
+      // Find by Player's and Needs attention's last buttons bring their own room.
+      const lastButtonsStay = ['findByPlayer', 'foundByPlayer', 'needsAttention'].includes(name);
+      if (name !== 'setup') await expect(box).toHaveCSS('padding', lastButtonsStay ? '24px 24px 0px' : '24px');
       expect((await filledButtons(popUp)).length).toBeLessThanOrEqual(1);
       // Again with its lists full, by keyboard.
-      await fillLists(popUp);
+      expect(await fillLists(popUp) > 0).toBe(LISTS.includes(name));
       expect(await misfits(popUp)).toEqual([]);
       expect(await keyboardTrouble(popUp)).toEqual([]);
     });
@@ -99,34 +125,96 @@ for (const name of ['question', 'answers', 'unsaved', 'removeDemos', 'recovery',
   });
 }
 
-test('the check by keyboard sees a ring that a list cuts', async ({ page }) => {
+test('the check by keyboard sees a ring that a list cuts, and a control under a header', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
   await bootFor(page, 'foundByPlayer');
   const popUp = await openPopUp(page, 'foundByPlayer');
+  await fillLists(popUp);
+  expect(await keyboardTrouble(popUp)).toEqual([]);
   await popUp.locator('#find-by-player-folders').evaluate((list) => { list.style.padding = '0'; });
-  expect((await keyboardTrouble(popUp)).join()).toMatch(/ring of BUTTON find-by-player-remove is cut at the left, top/);
+  await popUp.locator('.find-by-player-table-wrap').evaluate((wrap) => { wrap.style.scrollPadding = '0'; });
+  const found = (await keyboardTrouble(popUp)).join('\n');
+  expect(found).toMatch(/ring of BUTTON find-by-player-remove is cut at the left, top/);
+  expect(found).toMatch(/INPUT find-by-player-row-cb is (covered by|under) TH/);
 });
+
+test('Setup’s long first step is whole by keyboard in a very low window', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 420 });
+  await bootFor(page, 'setup');
+  const popUp = await openPopUp(page, 'setup');
+  expect(await popUp.locator('.setup-content').evaluate((step) => step.scrollHeight > step.clientHeight)).toBe(true);
+  expect(await keyboardTrouble(popUp)).toEqual([]);
+});
+
+/** Expects a window's last buttons whole inside its box and on screen. */
+async function expectButtonsOnScreen(popUp, count) {
+  const buttons = popUp.locator('.find-by-player-footer button');
+  await expect(buttons).toHaveCount(count);
+  const box = await popUp.locator('.modal-content').boundingBox();
+  for (const button of await buttons.all()) {
+    const at = await button.boundingBox();
+    expect(at.y + at.height).toBeLessThanOrEqual(box.y + box.height);
+    await expect(button).toBeInViewport({ ratio: 1 });
+  }
+}
 
 // 960 by 600 is a 1440 by 900 window at 150% Windows scaling.
 for (const [width, height] of [[800, 600], [960, 600], [800, 420]]) {
   test(`Find by Player and Needs attention keep their buttons on screen at ${width} by ${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await bootFor(page, 'foundByPlayer');
-    for (const [name, buttons] of [['foundByPlayer', 3], ['needsAttention', 1]]) {
-      const popUp = await openPopUp(page, name);
-      await fillLists(popUp);
-      const footer = popUp.locator('.find-by-player-footer button');
-      await expect(footer).toHaveCount(buttons);
-      const box = await popUp.locator('.modal-content').boundingBox();
-      for (const button of await footer.all()) {
-        const at = await button.boundingBox();
-        expect(at.y + at.height).toBeLessThanOrEqual(box.y + box.height);
-        await expect(button).toBeInViewport({ ratio: 1 });
-      }
-      await footer.last().click();
-      await expect(popUp).toBeHidden();
-    }
+    const found = await openPopUp(page, 'foundByPlayer');
+    await fillLists(found);
+    await expect(found.locator('#find-by-player-match-legend')).toBeVisible();
+    // More than the box can show at once, or this shows nothing.
+    const box = found.locator('.modal-content');
+    expect(await box.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    await expectButtonsOnScreen(found, 3);
+    // The wheel brings the results up, and the buttons stay.
+    await box.hover({ position: { x: 100, y: 40 } });
+    await page.mouse.wheel(0, 2000);
+    await expect.poll(() => box.evaluate((el) => Math.ceil(el.scrollTop + el.clientHeight) >= el.scrollHeight)).toBe(true);
+    await expectButtonsOnScreen(found, 3);
+    // Opened again it starts at its name.
+    await found.locator('#find-by-player-close-btn').click();
+    await expect(found).toBeHidden();
+    await openPopUp(page, 'findByPlayer');
+    await expect(found.locator('h2')).toBeInViewport({ ratio: 1 });
+    // And while it searches, with the bar shown.
+    await page.evaluate(() => { window.__mockInvokeHandlers.find_demos_by_player = () => new Promise(() => {}); });
+    await found.locator('#find-by-player-search-btn').click();
+    await expect(found.locator('#find-by-player-progress')).toBeVisible();
+    await expectButtonsOnScreen(found, 3);
+    await found.locator('#find-by-player-close-btn').click();
+
+    const attention = await openPopUp(page, 'needsAttention');
+    await fillLists(attention);
+    await expectButtonsOnScreen(attention, 1);
   });
 }
+
+test('after a search in the smallest window the first two finds show above the buttons', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await bootFor(page, 'foundByPlayer');
+  const popUp = await openPopUp(page, 'foundByPlayer');
+  const footer = await popUp.locator('.find-by-player-footer').boundingBox();
+  const second = await popUp.locator('#find-by-player-body tr').nth(1).boundingBox();
+  expect(second.y + second.height).toBeLessThanOrEqual(footer.y);
+});
+
+test('a window’s scroll bar stands out from what it is on, 3 to 1', async ({ page }) => {
+  await bootFor(page, 'foundByPlayer');
+  const popUp = await openPopUp(page, 'foundByPlayer');
+  const ratios = await popUp.locator('.modal-content').evaluate((box) => {
+    const light = (colour) => {
+      const [r, g, b] = colour.match(/[\d.]+/g).slice(0, 3).map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const thumb = light(getComputedStyle(box).scrollbarColor.match(/rgba?\([^)]*\)/)[0]);
+    return [box, box.querySelector('.table-wrapper')].map((el) => (thumb + 0.05) / (light(getComputedStyle(el).backgroundColor) + 0.05));
+  });
+  for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(3);
+});
 
 test('Find by Player cuts no tick, kind or length', async ({ page }) => {
   await bootFor(page, 'foundByPlayer');
@@ -142,6 +230,7 @@ test('Find by Player leaves a file’s name room in the smallest window', async 
   await page.setViewportSize({ width: 800, height: 600 });
   await bootFor(page, 'foundByPlayer');
   const popUp = await openPopUp(page, 'foundByPlayer');
+  await fillLists(popUp); // so both the box and its table have a scroll bar
   expect(await popUp.locator('#find-by-player-body td:nth-child(6)').first().evaluate((td) => td.clientWidth)).toBeGreaterThanOrEqual(90);
 });
 
