@@ -84,6 +84,7 @@ const areSharing = ({ codec, fps }) => codec === CLIP_SETTINGS.sharing.codec && 
 export function onSetupUsePicked(run) {
   const select = document.querySelector(SELECT);
   select?.addEventListener('change', () => {
+    replaced = null;
     if (select.value !== 'capture') run(select.value);
     else run(areSharing(clipSettings()) ? 'sharing' : 'editing');
   });
@@ -115,4 +116,5 @@ export function applyClipSettings(answer, { before, forClips }) {
   } else if (before === 'sharing' && replaced && areSharing(now)) {
     useClipSettings(replaced);
   }
+  if (answer !== 'sharing') replaced = null;
 }

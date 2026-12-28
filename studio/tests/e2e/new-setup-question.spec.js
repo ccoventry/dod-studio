@@ -2,6 +2,7 @@
 // and which steps that leaves.
 import { test, expect } from './fixtures.js';
 import { bootNewLook } from './new-settings-pages-data.js';
+import { HIGHLIGHTS_VERSION } from '../../src/scan_version.js';
 
 const FRESH = { setup_use: '', setup_dismissed: false, hl_path: '', hlae_path: '', ffmpeg_path: '', target_drives: [], render_export_dirs: [], capture_fps: 120, render_codec: 'prores_422' };
 const title = (page) => page.locator('.shell-title');
@@ -99,6 +100,7 @@ test('a start that finds everything there is done with Setup, Finish or not', as
 test('someone set up without the question is not asked it', async ({ page }) => {
   // The window coming to the front mid-check must not make Studio look unset.
   await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+    window.__mockInvokeHandlers['plugin:app|version'] = () => '1.0.0';
     const slow = window.__mockInvokeHandlers.diagnose_executable_paths;
     let first = true;
     window.__mockInvokeHandlers.diagnose_executable_paths = async (args) => {
@@ -107,7 +109,11 @@ test('someone set up without the question is not asked it', async ({ page }) => 
       return slow(args);
     };
   }));
-  await bootNewLook(page, { settings: { ...FRESH, ...SET_UP, target_drives: ['D:/captures'] } });
+  // The start-up's other one-time looks ran before, so none of them saves.
+  const before = { pinned_folders_reviewed: true, rescan_offered_for: `1.0.0+h${HIGHLIGHTS_VERSION}` };
+  await bootNewLook(page, { settings: { ...FRESH, ...SET_UP, ...before, target_drives: ['D:/captures'] } });
+  // Saved, so that something missing later asks nothing either.
+  await expect.poll(() => saved(page, 'setup_use')).toBe('capture');
   await page.waitForTimeout(400);
   await expect(title(page)).toHaveText('Demos');
   await page.evaluate(() => document.querySelector('#setup-menu-btn').click());

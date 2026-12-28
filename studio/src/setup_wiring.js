@@ -376,6 +376,7 @@ export function createSetup({
     if (readSetupUse() === '' && setupChecklist({ ...snapshot, use: 'capture' }).allRequiredDone) {
       neverAskSetupUse();
       checklist = draw();
+      await persistAppSettings();
     }
     if (isNewUiShown()) {
       if (isTodays() || isSetupClosed()) return;

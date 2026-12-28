@@ -98,6 +98,16 @@ describe('the codec and frame rate that go with an answer', () => {
   });
 });
 
+it('what was put back once is not put back again', () => {
+  applyClipSettings('sharing', { before: 'editing', forClips: true });
+  applyClipSettings('commands', { before: 'sharing', forClips: false });
+  // Set by hand, which Settings then calls watching and sharing.
+  page['#render-codec-select'].value = 'h264';
+  page['#config-capture-fps'].value = '60';
+  applyClipSettings('demos', { before: 'sharing', forClips: false });
+  expect(clips()).toEqual(['h264', '60']);
+});
+
 it('an answer from an earlier start takes no codec with it', () => {
   applySetupUseSettings({ setup_use: 'sharing' });
   page['#render-codec-select'].value = 'h264';
