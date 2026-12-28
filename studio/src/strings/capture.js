@@ -45,6 +45,9 @@ export const CAPTURE_STRINGS = {
     // Render While Capturing stopped the batch for lack of room: nobody pressed
     // Cancel (#1685). Its toast is RENDER_WHILE_CAPTURING.stoppedToast.
     STOPPED_FOR_ROOM: 'Stopped: no room',
+    // The user had the batch stop after a clip (the new look's Clips page).
+    STOPPED_AFTER_CLIP: 'Stopped after a clip',
+    BATCH_STOPPED_AFTER_CLIP_TOAST: 'Batch capture stopped after a clip, as you asked. The rest were not started.',
     BATCH_COMPLETED_TOAST: 'Batch capture completed successfully!',
     // A batch that ran to its end but left clips uncaptured, or short (#1401).
     batchFinishedWithFailures: (failed, total) => `Batch capture finished, but ${failed} of ${total} clip${total === 1 ? '' : 's'} failed: not marked Captured. See Last Batch and the activity log.`,
@@ -60,8 +63,8 @@ export const CAPTURE_STRINGS = {
     // Nor is a clip the batch ended before reaching (#1434): `endedBy` says why.
     // The counts are takes_shortfall_toast.js's `takeShortfall`.
     takesFoundMissing: (captured, total, { missing = 0, cutShort = 0, cutBy, stoppedEarly = 0, startedLate = 0, obsSalvaged = 0, failed = 0, noVideo = 0, notReached = 0, endedBy } = {}) => {
-      const cutWhen = { game_closed: 'when the game closed', stopped: 'when the batch stopped', room: 'when the batch stopped for lack of room', studio_closed: 'when DoD Studio closed' }[cutBy] || 'by Cancel';
-      const endedWhy = { game_closed: 'the game closed', stopped: 'the batch stopped', room: 'the batch stopped for lack of room', studio_closed: 'DoD Studio closed' }[endedBy] || 'batch cancelled';
+      const cutWhen = { game_closed: 'when the game closed', stopped: 'when the batch stopped', room: 'when the batch stopped for lack of room', after_clip: 'when the batch stopped after a clip', studio_closed: 'when DoD Studio closed' }[cutBy] || 'by Cancel';
+      const endedWhy = { game_closed: 'the game closed', stopped: 'the batch stopped', room: 'the batch stopped for lack of room', after_clip: 'the batch was stopped after a clip', studio_closed: 'DoD Studio closed' }[endedBy] || 'batch cancelled';
       const parts = [];
       if (missing > 0) parts.push(`${missing} missing`);
       if (notReached > 0) parts.push(`${notReached} not reached (${endedWhy})`);
@@ -197,6 +200,7 @@ export const CAPTURE_STRINGS = {
       completed: 'Completed.',
       cancelled: 'Cancelled.',
       room_stop: 'Stopped: no room for the next clip.',
+      clip_stop: 'Stopped after a clip.',
       error: /[.!?]$/.test(text) ? `Stopped: ${text}` : `Stopped: ${text || 'see the activity log'}.`,
     })[kind] || '',
     totals: (captured, takes, size, notRenderable) => `${captured} of ${takes} take${takes === 1 ? '' : 's'} on disk, ${size}${notRenderable > 0 ? `; ${notRenderable} Render Studio can't use yet` : ''}.`,
@@ -229,6 +233,7 @@ export const CAPTURE_STRINGS = {
       game_closed: 'Cut short: the game closed (partial take, not captured)',
       stopped: 'Cut short: the batch stopped (partial take, not captured)',
       room: 'Cut short: the batch stopped for lack of room (partial take, not captured)',
+      after_clip: 'Cut short: the batch stopped after a clip (partial take, not captured)',
       // An OBS recording nobody stopped: Studio closed mid-clip (#20).
       studio_closed: 'Cut short: DoD Studio closed while OBS recorded it (not captured)',
     })[cutBy] || 'Cut short by Cancel (partial take, not captured)',
@@ -237,6 +242,7 @@ export const CAPTURE_STRINGS = {
       game_closed: 'Not reached: the game closed first',
       stopped: 'Not reached: the batch stopped first',
       room: 'Not reached: the batch stopped for lack of room first',
+      after_clip: 'Not reached: the batch was stopped after an earlier clip',
       studio_closed: 'Not reached: DoD Studio closed first',
     })[endedBy] || 'Not reached: the batch was cancelled first',
     // A clip whose demo the game's batch skipped, with the hook's reason (#2025).
@@ -334,7 +340,7 @@ export const CAPTURE_STRINGS = {
     endLog: (outcome, elapsed, captured, total, short = 0) => {
       const failed = outcome === 'completed' && total != null ? total - captured : 0;
       const counts = total == null ? '' : `: ${captured} of ${counted(total, 'clip', 'clips')} captured`;
-      const word = outcome === 'room_stop' ? 'stopped for lack of room' : outcome;
+      const word = { room_stop: 'stopped for lack of room', clip_stop: 'stopped after a clip' }[outcome] ?? outcome;
       return `[capture] ${word} after ${elapsed}${counts}${failed > 0 ? `, ${failed} failed` : ''}${short > 0 ? `, ${short} shorter than planned` : ''}`;
     },
   },

@@ -97,6 +97,7 @@ mod settings_keep;
 mod settings_load;
 mod settings_manager;
 mod settings_migrations;
+mod stop_after_clip;
 mod take_checks_manager;
 mod take_cleanup_manager;
 mod take_delete_manager;
@@ -359,6 +360,7 @@ pub fn run() {
             review_library::review_library_get,
             review_library::review_library_update,
             capture_batch_cmd::cancel_capture_batch,
+            stop_after_clip::stop_batch_after_clip,
             scan_cmd::scan_directory,
             scan_cmd::estimate_rescan,
             scan_cmd::cancel_scan,

@@ -110,7 +110,7 @@ test('Capture again takes one clip alone, whatever is ticked, and leaves the tic
   expect(payload.streaks.map((s) => s.notes)).toEqual(['Through the window, then the flag']);
   expect(payload.one_alone).toBe(true);
   await expect(tickWords(page)).toHaveText('2 of 7 ticked');
-  await expect(run(page)).toHaveAttribute('title', 'A capture batch is running. Its Cancel button is at the bottom.');
+  await expect(run(page)).toHaveAttribute('title', 'A capture batch is running. Its Stop buttons are over the list.');
   // No second one meanwhile.
   await row(page, 'Garand').locator('.clip-more').click();
   await expect(menuItem(page, /^Capture$/)).toHaveAttribute('aria-disabled', 'true');
@@ -132,7 +132,7 @@ test('after a Cancel, Capture again waits until the cancelled batch\'s takes are
   await run(page).click();
   const payload = await sentBatch(page);
   await page.evaluate(() => window.__mockEmit('capture_status', { running: true, status: 'Capturing' }));
-  await page.locator('#cancel-batch-btn').click();
+  await page.getByRole('button', { name: 'Stop now' }).click();
   await row(page, 'Through the window').locator('.clip-more').click();
   await expect(menuItem(page, 'Capture again')).toHaveAttribute('aria-disabled', 'true');
   await expect(menuItem(page, 'Capture again')).toHaveAttribute('title', /still ending/);
@@ -148,7 +148,7 @@ test('a cancelled clip\'s take is its own, though the main button was pressed si
   await pick(page, 'Garand', /^Capture$/);
   const alone = await sentBatch(page);
   await page.evaluate(() => window.__mockEmit('capture_status', { running: true, status: 'Capturing' }));
-  await page.locator('#cancel-batch-btn').click();
+  await page.getByRole('button', { name: 'Stop now' }).click();
   // A session is named by the second it started in.
   await page.waitForTimeout(1100);
   await run(page).click();
@@ -575,7 +575,7 @@ test('hundreds of clips open and filter without a wait', async ({ page }) => {
   expect(ms).toBeLessThan(400);
 });
 
-test('the bottom bar has a batch\'s words only once it has some', async ({ page }) => {
+test('a batch\'s words are over the list only once it has some', async ({ page }) => {
   await bootClips(page);
   await expect(page.locator('#capture-summary-strip')).toBeVisible();
   await expect(page.locator('#start-capture-btn')).toBeHidden();

@@ -103,7 +103,7 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
         { separator: true },
         { label: S.PLAY, title: S.PLAY_TITLE, disabled: !view.video && S.NO_VIDEO, onSelect: () => withVideo(view.video, play) },
         { label: S.SHOW_VIDEO, title: S.SHOW_VIDEO_TITLE, disabled: !view.video && S.NO_VIDEO, onSelect: () => withVideo(view.video, reveal) },
-        { label: S.OPEN_TAKE, disabled: !view.take && view.renderReason, onSelect: () => reveal(view.take.folder) },
+        { label: S.OPEN_TAKE, disabled: !view.take && !view.partial && view.renderReason, onSelect: () => reveal(view.partial || view.take.folder) },
         { separator: true },
         tryItem(clip, 'watch', W.WATCH_BUTTON),
         tryItem(clip, 'test', W.TEST_BUTTON),

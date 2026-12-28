@@ -1,7 +1,8 @@
 // clips_page.js
 // The new look's Clips page, in the Render tab's place: every clip of the project with
 // what comes next for it, from its capture to its video. A header with the tabs, the
-// menus and the one main button; search and filters; the tick bar; the list
+// menus and the one main button; the running batch, or how the last one ended
+// (clips_batch_strip.js); search and filters; the tick bar; the list
 // (clips_table.js); and under it the way to today's render list, which stays whole on
 // the page behind "Render list". The highlights are the project's own and the renders
 // the Render tab's, so nothing here is kept twice. Off, everything is back where it was.
@@ -11,6 +12,8 @@ import { createCaptureHistory } from './capture_history.js';
 import { createClipDetails } from './clip_details.js';
 import { createClipMenu } from './clip_menu.js';
 import { refreshClipNamePreview } from './clip_name_ui.js';
+import { createClipsBatch } from './clips_batch.js';
+import { buildBatchStrip } from './clips_batch_strip.js';
 import { buildClipsFilters, buildTabs } from './clips_filters.js';
 import { buildClipsMenus, buildWorkStrip } from './clips_menus.js';
 import { clipStatus, passesFilters, sortClips } from './clips_page_logic.js';
@@ -104,7 +107,10 @@ function follow(selector, options, { work, undo }) {
  */
 export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markDirty, queue, sameHighlights }) {
   const root = document.documentElement;
-  const source = createClipsSource({ getDemos, getTakeIndex, getProjectTeams });
+  const drawSoon = oncePerFrame(draw);
+  const stripSoon = oncePerFrame(() => { if (open) parts.batch.refresh(); });
+  const batch = createClipsBatch({ onNews: ({ rows }) => (rows ? drawSoon : stripSoon)() });
+  const source = createClipsSource({ getDemos, getTakeIndex, getProjectTeams, batch });
   const history = createCaptureHistory({
     getTakeIndex, getDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer,
     videoLabel: STRINGS.CLIPS_PAGE.SHOW_VIDEO,
@@ -114,6 +120,8 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   // The page's parts, each made by show().
   let parts = null;
   let tab = '';
+  // The highlights' uids the list is cut down to by Show just these, or null.
+  let only = null;
   let shown = [];
   // Whether it is the page in the window, and not only there to open.
   let open = false;
@@ -129,6 +137,18 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     const kept = parts.rows.openStreak();
     const listed = new Set(tab ? passing.filter(({ streak }) => clipStatus(streak) === tab) : passing);
     return all.filter((clip) => listed.has(clip) || clip.streak === kept);
+  }
+
+  const passes = (clip) => (!only || only.has(clip.uid)) && passesFilters(clip, parts.filters.value());
+
+  /** Cuts the list down to the clips of these uids, all of them in sight; null: no longer. */
+  function showOnly(uids) {
+    only = uids;
+    if (uids) {
+      tab = '';
+      parts.filters.empty();
+    }
+    filtered();
   }
 
   /** Draws what is known now: after a tick or a render's news. A box taken out of the
@@ -152,13 +172,14 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     source.readRenders();
     const all = source.all();
     parts.filters.refresh(all);
-    const passing = all.filter((clip) => passesFilters(clip, parts.filters.value()));
+    const passing = all.filter(passes);
     parts.drawTabs(passing, tab);
     shown = sortClips(inList(all, passing), parts.filters.sort(), getTakeIndex());
     parts.rows.draw(shown, source.viewOf);
     parts.table.sayEmpty(shown.length, all.length);
     parts.tickBar.refresh();
     parts.run.refresh();
+    parts.batch.refresh();
     const renders = renderJobs().length;
     const counted = (clips) => clips.filter((clip) => clip.counted).length;
     const uncounted = all.filter((clip) => !clip.counted);
@@ -173,7 +194,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   function filtered() {
     const streak = parts.rows.openStreak();
     const clip = source.all().find((one) => one.streak === streak);
-    if (clip && !(passesFilters(clip, parts.filters.value()) && (!tab || clipStatus(streak) === tab))) parts.rows.close();
+    if (clip && !(passes(clip) && (!tab || clipStatus(streak) === tab))) parts.rows.close();
     draw();
   }
 
@@ -225,6 +246,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     const drawTabs = buildTabs(header, (id) => { tab = id; filtered(); });
     buildClipsMenus(header);
     const run = buildClipsRun(header, { getTicked: source.ticked, viewOf: source.viewOf, render, undo });
+    const batchStrip = buildBatchStrip(page, { news: batch, source, render, only: { get: () => only, set: showOnly }, undo });
     const filters = buildClipsFilters(page, filtered);
     const tickBar = buildClipsTickBar(page, {
       source, getShown: () => shown, getTakeIndex, same: sameHighlights, onTick: changed, renderJobs, deleteTakes, undo,
@@ -241,7 +263,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
       onMenu: (clip, where) => menu.open(clip, source.viewOf(clip), where),
     });
     const drawFoot = buildFoot(panel, { undo, onSwitch: () => { root.classList.toggle(RENDER_LIST); draw(); } });
-    return { drawTabs, run, filters, tickBar, strip, table, rows, drawFoot };
+    return { drawTabs, run, batch: batchStrip, filters, tickBar, strip, table, rows, drawFoot };
   }
 
   /** The window came to the page, or left it. */
@@ -256,6 +278,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     }
     parts.giveBack();
     parts.rows.close();
+    only = null;
     source.letGo();
     root.classList.remove(RENDER_LIST, HAS_RENDERS, NONE_TICKED);
     if (behind) redrawToday();
@@ -273,6 +296,9 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     const renders = oncePerFrame(draw);
     follow('#render-jobs-tbody', { childList: true, subtree: true }, { work: renders, undo });
     undo.push(watchRenderStarts(renders));
+    // Its clock redraws it every second, and the time left in the strip with it.
+    follow('#batch-status', { childList: true }, { work: stripSoon, undo });
+    follow('#cancel-batch-btn', { attributeFilter: ['disabled'] }, { work: stripSoon, undo });
     const look = () => turn(root.dataset.page === PAGE);
     follow(':root', { attributeFilter: ['data-page'] }, { work: look, undo });
     // The arrow keys open the next demo from anywhere on the Studio tab (master_pane.js);

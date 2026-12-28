@@ -30,7 +30,7 @@ export const CLIPS_PAGE_STRINGS = {
       ? `${plural(n, 'The ticked clip was captured already, and is captured again as a new take', `All ${n} ticked clips were captured already, and are captured again as new takes`)}.`
       : `${n} of the ${total} ticked clips ${plural(n, 'was captured already, and is captured again as a new take', 'were captured already, and are captured again as new takes')}.`),
     RENDER_WHILE_CAPTURING: 'Start rendering while the game captures',
-    RUNNING: 'A capture batch is running. Its Cancel button is at the bottom.',
+    RUNNING: 'A capture batch is running. Its Stop buttons are over the list.',
     TICK_FIRST: 'Tick a clip first.',
     ENDING: 'The last batch is still ending: its takes are being checked.',
     CHECKING: 'Studio is checking the demos and settings first.',

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { CLIP_ACTION, clipView } from './clip_view.js';
+import { SPOT } from './clip_batch.js';
 import { jobsByTake } from './clips_page_logic.js';
 import { recordTake } from './take_index.js';
 import { formatWhen } from './render_history.js';
@@ -9,7 +10,7 @@ const S = STRINGS.CLIPS_PAGE;
 const AT = new Date(2026, 11, 3, 14, 5).getTime();
 
 /** The row of one captured clip, with `streak`'s fields and the render list's `jobs`. */
-function view(streak = {}, jobs = [], { take = true, warningOf = () => null, running = true, starting = false, startingKey = 's/take0015', keys = ['s/take0015'], mode = 'obs', folder = 'D:/take0015' } = {}) {
+function view(streak = {}, jobs = [], { take = true, warningOf = () => null, running = true, starting = false, startingKey = 's/take0015', keys = ['s/take0015'], mode = 'obs', folder = 'D:/take0015', spot = null, trouble = null } = {}) {
   const takeIndex = {};
   if (take) recordTake(takeIndex, 's/take0015', ['u'], { captured_at: AT, capture_mode: mode, ...(folder ? { take_folder: folder } : {}) });
   const clip = {
@@ -17,7 +18,7 @@ function view(streak = {}, jobs = [], { take = true, warningOf = () => null, run
     streak: { kill_count: 4, status: 'Captured', ...streak },
   };
   return clipView(clip, {
-    takeIndex, warningOf, running, isStarting: (key) => (starting || startingKey !== 's/take0015') && key === startingKey,
+    takeIndex, warningOf, running, spot, trouble, isStarting: (key) => (starting || startingKey !== 's/take0015') && key === startingKey,
     byTake: jobsByTake(jobs.map((job) => ({ take_key: 's/take0015', take_folder: 'D:/take0015', ...job }))),
   });
 }
@@ -27,6 +28,34 @@ describe("a clip's row", () => {
     expect(view().about).toBe('Ace · dod_flash');
     expect(view({ curation: 'Maybe' }).about).toBe('Ace · dod_flash · Maybe');
     expect(view({ notes: ' nice ' }).note).toBe('nice');
+  });
+
+  it('in a running batch says where it is in place of its status, with nothing to press', () => {
+    const pending = (spot) => view({ status: 'Pending' }, [], { take: false, spot });
+    expect(pending({ kind: SPOT.NOW }).place).toEqual({ kind: SPOT.NOW, word: 'Recording now' });
+    expect(pending({ kind: SPOT.NEXT }).place.word).toBe('Next');
+    expect(pending({ kind: SPOT.WAITING, place: 5, total: 9 }).place.word).toBe('Waiting, 5th of 9');
+    expect(pending({ kind: SPOT.RECORDED }).line.text).toBe('Checked when the batch ends');
+    const skipped = pending({ kind: SPOT.SKIPPED, why: 'the file changed' });
+    expect([skipped.place.word, skipped.line]).toEqual(['Skipped by the game', { text: 'the file changed', problem: true }]);
+    // Captured before: the old take's Render waits too, and its line is not the news.
+    const again = view({}, [], { spot: { kind: SPOT.NOW } });
+    expect([again.action, again.line, again.status]).toEqual([null, null, 'Captured']);
+    // Render While Capturing has it already.
+    expect(view({}, [], { spot: { kind: SPOT.RECORDED } })).toMatchObject({ place: null, action: { id: CLIP_ACTION.RENDER } });
+  });
+
+  it('says why the last batch did not capture it, and opens what that left', () => {
+    const trouble = { text: 'Failed', title: '', captured: false, folder: 'D:/take0016', muted: false };
+    const failed = view({ status: 'Pending' }, [], { take: false, trouble });
+    expect(failed.problems).toEqual([{ label: 'Failed', title: '', muted: false }]);
+    expect(failed.partial).toBe('D:/take0016');
+    // Recorded once before: it is still Captured, and the new try failed.
+    expect(view({}, [], { trouble }).problems).toHaveLength(1);
+    // Left out by the user's own stop: no news for a clip that has a take.
+    const left = { ...trouble, text: 'Not reached', folder: '', muted: true };
+    expect(view({}, [], { trouble: left }).problems).toEqual([]);
+    expect(view({ status: 'Pending' }, [], { take: false, trouble: left }).problems[0].muted).toBe(true);
   });
 
   it('offers what comes next', () => {

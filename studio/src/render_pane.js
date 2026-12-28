@@ -87,6 +87,7 @@ let lastJobsFingerprint = null;
 // clock redraws the line every second (`redrawBatchLine`, set by
 // initRenderUI).
 let redrawBatchLine = () => {};
+let lastRenderEnd = null;
 const renderBatch = createRenderBatch({ redraw: () => redrawBatchLine(), log: logFrontendEvent });
 // Delete Take (#644), set up by initRenderUI.
 let takeDelete = null;
@@ -102,6 +103,12 @@ let takeRenders = null;
 export const renderJobs = () => jobs;
 export const isRenderBatchRunning = () => renderBatch.running() || isRenderStarting();
 export const renderTakes = (takes, onChange) => takeRenders?.render(takes, onChange);
+/** The running batch's rows and the seconds they have left (null: not known yet), and how
+ *  the last one ended (`finish()`'s result), until the next starts. */
+export function renderBatchNow() {
+  const rows = rowsOf(jobs, renderBatch.ids());
+  return { rows, left: secondsLeft(batchFrames(rows), renderBatch.ms()), ended: renderBatch.running() ? null : lastRenderEnd };
+}
 export const isTakeStarting = (key) => !!takeRenders?.isStarting(key);
 export const deleteTakes = (folders, notes) => takeDelete?.deleteTakes(folders, notes);
 
@@ -944,6 +951,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     // of cancelling the takes you did not want and letting the rest run, where
     // it read as though nothing had rendered at all.
     const ended = renderBatch.finish(jobs);
+    lastRenderEnd = ended;
     const { rows: batch, finished, failed, cancelled } = ended;
     updateBatchProgress();
 

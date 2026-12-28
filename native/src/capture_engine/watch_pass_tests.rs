@@ -818,6 +818,30 @@ fn the_cancel_line_tells_a_room_stop_from_the_users_cancel() {
         cancel_line(None, "6 min"),
         "[HLAE] Cancelled by user after 6 min"
     );
+    assert_eq!(
+        cancel_line(Some(&StopReason::AfterClip), "6 min"),
+        "[HLAE] Stopped after the clip it was recording, as asked, after 6 min"
+    );
+}
+
+/// "Stop after this clip" wants the batch held, but only once the batch runs
+/// in the game: its hook starts a batch with no hold, whatever came before.
+#[test]
+fn a_stop_after_the_clip_wants_a_hold_once_the_batch_runs() {
+    let rig = Rig::new("watch_pass_after_clip");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = rig.watch(false, &procs);
+    rig.stop_cause.ask_after_clip();
+    assert!(watch.pass().is_continue());
+    assert!(!watch.stops_after_clip(), "no marker yet");
+    rig.markers
+        .send(parse_marker("[dod-studio] DEMO_START 1 1 1").unwrap())
+        .unwrap();
+    assert!(watch.pass().is_continue());
+    assert!(watch.stops_after_clip());
+    rig.stop_cause.drop_after_clip();
+    assert!(!watch.stops_after_clip());
 }
 
 /// A batch that never saw its game (cancelled while HLAE was starting it)

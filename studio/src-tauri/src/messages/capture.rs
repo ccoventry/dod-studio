@@ -459,6 +459,17 @@ pub fn room_clip_recorded(clip: usize, size: impl Display) -> String {
     format!("[render-while-capturing] Clip {clip} recorded ({size}); queueing its render")
 }
 
+/// "Stop after this clip" was pressed. `running`: a batch was there to stop.
+pub fn stop_after_clip_asked(running: bool) -> String {
+    format!("[capture] Stop after this clip requested (is_running={running})")
+}
+
+pub const STOP_AFTER_CLIP_HELD: &str =
+    "[capture] The game is holding between two clips; ending the batch here, as asked";
+
+pub const STOP_AFTER_CLIP_WAS_LAST: &str =
+    "[capture] That was the batch's last clip, so nothing is left to stop; going on to its end";
+
 pub const ROOM_BATCH_HOLDING: &str = "[render-while-capturing] The batch is holding between clips";
 
 /// Room opened up and the batch goes on.

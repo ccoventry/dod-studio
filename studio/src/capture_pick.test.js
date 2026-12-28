@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { carryPick, isOneAlone, isPicked, withOnly } from './capture_pick.js';
+import { carryPick, isNarrowed, isOneAlone, isPicked, withJust, withOnly } from './capture_pick.js';
 import { computeRequiredCaptureBytes } from './capture_estimate.js';
 import { picksLostByRepair } from './cut_off_demos.js';
 import { applyMatchedWork } from './set_aside_work.js';
@@ -22,6 +22,13 @@ describe('what a batch takes', () => {
     expect(during).toEqual([false, true, true]);
     expect([ticked.selected, one.selected]).toEqual([true, false]);
     expect([isPicked(ticked), isPicked(one), isOneAlone()]).toEqual([true, false, false]);
+  });
+
+  it('is just the clips asked for, as if they were what is ticked', async () => {
+    const [ticked, one, other] = [streak(1, true), streak(2, false), streak(3, true)];
+    const during = await withJust([one, other], async () => [isPicked(ticked), isPicked(one), isPicked(other), isOneAlone(), isNarrowed()]);
+    expect(during).toEqual([false, true, true, false, true]);
+    expect([isPicked(ticked), isPicked(one), isNarrowed()]).toEqual([true, false, false]);
   });
 
   it('is what is ticked again after a check that threw', async () => {

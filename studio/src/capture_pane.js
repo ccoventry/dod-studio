@@ -53,7 +53,7 @@ import { usableCaptureBytes, windowsDriveShortWarning, readWindowsDriveKeepFree,
 import { syncCaptureFieldErrors } from './capture_field_errors.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { createBatchUntick } from './batch_untick.js';
-import { isOneAlone, isPicked, withOnly } from './capture_pick.js';
+import { isNarrowed, isOneAlone, isPicked, withJust, withOnly } from './capture_pick.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 
 let listeningForExternalErrors = false;
@@ -93,15 +93,20 @@ export function startCaptureFromOffer(one = null) {
   return startCaptureClick ? startCaptureClick() : Promise.resolve();
 }
 
-/** Runs Start Capture Batch for `streak` alone, whatever is ticked. */
-export async function captureOne(streak) {
+async function startNarrowed(start) {
   if (!startCaptureClick || isCaptureBusy()) return;
   try {
-    await withOnly(streak, startCaptureClick);
+    await start();
   } finally {
     refreshLaunchGuard(); // for what is ticked again
   }
 }
+
+/** Runs Start Capture Batch for `streak` alone, whatever is ticked. */
+export const captureOne = (streak) => startNarrowed(() => withOnly(streak, startCaptureClick));
+
+/** Runs Start Capture Batch for `streaks` and no other, as if only they were ticked. */
+export const captureJust = (streaks) => startNarrowed(() => withJust(streaks, startCaptureClick));
 
 // Whether Start stays grey: a batch runs, is being checked, or was just handed
 // over and has not reported yet (Cancel Batch is on from that moment).
@@ -262,7 +267,7 @@ export async function refreshLaunchGuard(state) {
   const startBtn = document.querySelector('#start-capture-btn') || document.querySelector('#start-batch-btn');
   const warningEl = document.querySelector('#disk-space-warning-banner');
   if (!startBtn) return null;
-  const forOne = isOneAlone();
+  const narrowed = isNarrowed();
 
   const resolvedState = state || (currentGetState ? currentGetState() : null) || { targetDrives: [], currentScannedDemos: [] };
 
@@ -348,9 +353,9 @@ export async function refreshLaunchGuard(state) {
     }
   }
 
-  // Sized for a clip that was to be captured alone, and that is over: the
-  // refresh captureOne ends with is the one to show.
-  if (forOne && !isOneAlone()) return null;
+  // Sized for clips that were to be captured without the ticked ones, and that
+  // is over: the refresh startNarrowed ends with is the one to show.
+  if (narrowed && !isNarrowed()) return null;
 
   // Zero configured (or zero-space) drives must lock the button on its own —
   // `requiredBytes > availableBytes` alone would pass with requiredBytes 0.
@@ -1025,7 +1030,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           const errorBody = STRINGS.CAPTURE.captureErrorToast(uiStatusText(payload.status) || STRINGS.CAPTURE.CAPTURE_ERROR_STATUS_DEFAULT);
           showToast(errorBody, "error");
           notify('error', STRINGS.NOTIFICATIONS.CAPTURES_ERROR_TITLE, errorBody);
-        } else if (kind === 'cancelled' || kind === 'room_stop') {
+        } else if (kind !== 'completed') {
           const t = stopToast(kind, payload); showToast(t.text, t.type, t.ms);
           if (t.notifyTitle) notify('error', t.notifyTitle, t.text);
         } else {

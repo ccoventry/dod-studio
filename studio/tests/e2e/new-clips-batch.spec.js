@@ -1,0 +1,180 @@
+// A batch on the new look's Clips page (clips_batch.js, clips_batch_strip.js): the strip
+// over the list and each clip's place in it while it runs, and what came of it after. The
+// real app shell with a project open; the backend's events are sent by hand.
+import { test, expect } from './fixtures.js';
+import { bootClips, job, sendJobs } from './new-clips-page-data.js';
+import { emit, endBatch, goTo, startBatch, status, TICKS } from './new-clips-batch-data.js';
+
+const strip = (page) => page.locator('.clips-strip');
+const press = (page, name) => strip(page).getByRole('button', { name, exact: true }).click();
+const place = (page, name) => page.locator('.clip-item').filter({ hasText: name }).locator('.clip-status');
+const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c).map((i) => i.args), cmd);
+const [FIRST, SECOND, THIRD, FOURTH] = TICKS;
+
+test('while it runs, the strip says which clip, and each row where it is', async ({ page }) => {
+  await bootClips(page);
+  await expect(strip(page)).toBeHidden();
+  await startBatch(page);
+  await expect(strip(page)).toContainText('Getting ready to capture');
+  await expect(place(page, FIRST)).toHaveText('Next');
+  await expect(place(page, FOURTH)).toHaveText('Waiting, 4th of 4');
+  await goTo(page, 2);
+  await expect(strip(page).locator('.clips-strip-title').first()).toHaveText('Capturing 3 of 4');
+  await expect(strip(page)).toContainText('About 4 min left');
+  await expect(strip(page).locator('#capture-progress-container')).toBeVisible();
+  // The bottom bar's line would say it twice.
+  await expect(page.locator('#batch-status')).toBeHidden();
+  // Captured before, so it still has a take.
+  await expect(place(page, FIRST)).toContainText('Captured');
+  await expect(place(page, SECOND)).toHaveText('RecordedChecked when the batch ends');
+  await expect(place(page, THIRD)).toHaveText('Recording now');
+  await expect(place(page, FOURTH)).toHaveText('Next');
+  await expect(page.locator('.clip-now')).toHaveCount(1);
+  // One not in the batch keeps its own words.
+  await expect(place(page, 'avalanche_opening_6k')).toContainText('Rendered');
+  await press(page, 'Stop now');
+  await expect.poll(async () => (await calls(page, 'cancel_capture_batch')).length).toBe(1);
+});
+
+test('Stop after this clip asks once, and what is left is one press away', async ({ page }) => {
+  await bootClips(page);
+  const payload = await startBatch(page);
+  await goTo(page, 1);
+  await press(page, 'Stop after this clip');
+  await expect(strip(page).getByRole('button', { name: 'Stopping after this clip…' })).toBeDisabled();
+  expect((await calls(page, 'stop_batch_after_clip')).length).toBe(1);
+  await expect(place(page, SECOND)).toHaveText('Recording now');
+  await expect(place(page, THIRD)).not.toContainText('Next');
+  await endBatch(page, payload, { results: ['ok', 'ok', 'left', 'left'], stoppedFor: 'after_clip', endedBy: 'after_clip' });
+  await expect(strip(page)).toContainText('2 of 4 captured');
+  await expect(strip(page)).toContainText('Stopped after a clip. 2 not reached.');
+  await expect(strip(page).getByRole('button', { name: 'Capture the 2 left' })).toBeEnabled();
+  // Their own stop is no fault.
+  await expect(place(page, THIRD).locator('.clip-problem')).toHaveCount(0);
+  await expect(place(page, THIRD)).toContainText('Not reached: the batch was stopped after an earlier clip');
+});
+
+test('a stop that could not be asked for is offered again', async ({ page }) => {
+  await bootClips(page);
+  await startBatch(page);
+  await goTo(page, 0);
+  await page.evaluate(() => { window.__mockInvokeHandlers.stop_batch_after_clip = () => { throw new Error('no'); }; });
+  await press(page, 'Stop after this clip');
+  await expect(page.locator('#toast-container')).toContainText("Studio couldn't stop it");
+  await expect(strip(page).getByRole('button', { name: 'Stop after this clip' })).toBeEnabled();
+});
+
+test('when it ends, one line says what came of it, shows the failed ones and captures them again', async ({ page }) => {
+  await bootClips(page);
+  const payload = await startBatch(page);
+  await goTo(page, 3);
+  // Nothing comes after the last one.
+  await expect(strip(page).getByRole('button', { name: 'Stop after this clip' })).toBeHidden();
+  await endBatch(page, payload, { results: ['ok', 'no_frames', 'ok', 'short'] });
+  await expect(strip(page)).toContainText('2 of 4 captured');
+  await expect(strip(page)).toContainText('2 need another go. Took');
+  await expect(page.locator('#batch-status')).toBeHidden();
+  await expect(place(page, SECOND).locator('.clip-problem')).toContainText('Failed: the game recorded no frames');
+  await expect(place(page, FOURTH).locator('.clip-problem')).toContainText('Video stops early: 3.0 s of 12.0 s');
+  await expect(place(page, FIRST)).toContainText('Captured');
+
+  await page.locator('.clips-search').fill('nothing like it');
+  await press(page, 'Show just these');
+  await expect(page.locator('.clip-item')).toHaveCount(2);
+  await expect(page.locator('.clips-search')).toHaveValue('');
+  await press(page, 'Show all clips');
+  await expect(page.locator('.clip-item')).toHaveCount(8);
+
+  // The partial take can be looked at.
+  await page.locator('.clip-item').filter({ hasText: FOURTH }).locator('.clip-more').click();
+  await expect(page.locator('.context-menu-item').filter({ hasText: 'Open take folder' })).not.toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+
+  // A tick made since is not in it.
+  await page.locator('.clip-item').filter({ hasText: 'Through the window' }).locator('.clip-tick').check();
+  await press(page, 'Capture the 2 again');
+  await expect.poll(async () => (await calls(page, 'start_capture_batch')).length).toBe(2);
+  const next = (await calls(page, 'start_capture_batch')).at(-1).payload;
+  expect(next.streak_uids).toEqual([payload.streak_uids[1], payload.streak_uids[3]]);
+  expect(next.one_alone).toBe(false);
+  await status(page, { stage: 'preparing' });
+  await expect(strip(page)).not.toContainText('2 of 4 captured');
+  await expect(place(page, SECOND).locator('.clip-problem')).toHaveCount(0);
+});
+
+test('the line stays until it is closed, and the reasons go with it', async ({ page }) => {
+  await bootClips(page);
+  const payload = await startBatch(page);
+  await goTo(page, 3);
+  await endBatch(page, payload, { results: ['ok', 'no_frames', 'ok', 'ok'] });
+  await page.locator('.shell-item[data-page="demos"]').click();
+  await expect(page.locator('#footer-capture-studio #batch-status')).toHaveCount(1);
+  await page.locator('.shell-item[data-page="clips"]').click();
+  await expect(strip(page)).toContainText('3 of 4 captured');
+  await expect(strip(page).getByRole('button', { name: 'Capture it again' })).toBeEnabled();
+  await strip(page).getByRole('button', { name: 'Close' }).click();
+  await expect(strip(page)).toBeHidden();
+  await expect(place(page, SECOND).locator('.clip-problem')).toHaveCount(0);
+  // Studio's take cleanup is news of the batch, but not a new one.
+  await emit(page, 'takes_deleted', [{ take_folder: `H:/captures/${payload.session_id}/take0001`, block_folder: `H:/captures/${payload.session_id}/take0001`, rendered: true }]);
+  await expect(strip(page)).toBeHidden();
+});
+
+test('a warning about the batch is in the strip, and one about its end can be closed', async ({ page }) => {
+  await bootClips(page);
+  const payload = await startBatch(page);
+  await goTo(page, 2);
+  await emit(page, 'capture_demo_skipped', { demo: 'kalt.dem', number: 4, why: 'the file changed' });
+  await expect(strip(page)).toContainText('the file changed');
+  await expect(place(page, FOURTH)).toHaveText('Skipped by the gamethe file changed');
+  await endBatch(page, payload, { results: ['ok', 'ok', 'ok', 'ok'] });
+  await strip(page).getByRole('button', { name: 'Close' }).click();
+  await expect(strip(page)).toBeHidden();
+});
+
+test('renders have the same strip, and can stop after the one at work', async ({ page }) => {
+  await bootClips(page);
+  const jobs = [job(2, { status: 'Finished', output_path: 'E:/clips/a.mov' }), job(3, { status: 'Rendering', progress: 40 }), job(4), job(5)];
+  await sendJobs(page, jobs.map((one) => ({ ...one, status: one.id === '2' ? 'Rendering' : 'Queued' })));
+  await sendJobs(page, jobs);
+  await expect(strip(page).locator('.clips-strip-title').first()).toHaveText('Rendering 2 of 4');
+  await expect(strip(page)).toHaveAttribute('data-work', 'render');
+  await expect(page.locator('#render-batch-progress')).toBeHidden();
+  await press(page, 'Stop after this clip');
+  expect((await calls(page, 'cancel_queued_render_jobs')).length).toBe(1);
+  await press(page, 'Stop now');
+  expect((await calls(page, 'cancel_render_jobs')).at(-1)).toEqual({ jobIds: ['2', '3', '4', '5'] });
+  await sendJobs(page, jobs.map((one, i) => ({ ...one, status: ['Finished', 'Error', 'Cancelled', 'Cancelled'][i] })));
+  await emit(page, 'render_batch_finished', null);
+  await expect(strip(page)).toContainText('1 of 2 rendered');
+  await expect(strip(page)).toContainText('1 render failed. Took');
+  await press(page, 'Show just these');
+  await expect(page.locator('.clip-item')).toHaveCount(1);
+  await press(page, 'Render it again');
+  await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBe(1);
+});
+
+test('a batch that began before the page was opened is known there', async ({ page }) => {
+  await bootClips(page);
+  await startBatch(page);
+  await page.locator('.shell-item[data-page="demos"]').click();
+  await goTo(page, 1);
+  await page.locator('.shell-item[data-page="clips"]').click();
+  await expect(strip(page)).toContainText('Capturing 2 of 4');
+  await expect(place(page, SECOND)).toHaveText('Recording now');
+});
+
+test('in the smallest window the strip and its buttons are in view', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await bootClips(page);
+  const payload = await startBatch(page);
+  await goTo(page, 1);
+  for (const name of ['Stop after this clip', 'Stop now']) {
+    await expect(strip(page).getByRole('button', { name })).toBeInViewport({ ratio: 1 });
+  }
+  await endBatch(page, payload, { results: ['ok', 'no_frames', 'ok', 'short'] });
+  for (const name of ['Show just these', 'Capture the 2 again', 'Close']) {
+    await expect(strip(page).getByRole('button', { name })).toBeInViewport({ ratio: 1 });
+  }
+  expect(await page.locator('#pane-details-config').evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+});

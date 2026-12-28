@@ -67,8 +67,9 @@ function fillChoices(select, choices) {
 /**
  * @param {HTMLElement} parent
  * @param {() => void} onChange  after each change of them
- * @returns {{ refresh: (clips) => void, value: () => object, sort: () => string }}
- *   refresh() with all the page's clips, for the players and demos to pick from.
+ * @returns {{ refresh: (clips) => void, value: () => object, sort: () => string, empty: () => void }}
+ *   refresh() with all the page's clips, for the players and demos to pick from; empty()
+ *   clears the search and the filters without a word to onChange.
  */
 export function buildClipsFilters(parent, onChange) {
   const row = el('div', 'clips-find');
@@ -83,15 +84,14 @@ export function buildClipsFilters(parent, onChange) {
   const demo = labelledSelect(row, S.DEMO, onChange);
   const sort = labelledSelect(row, S.SORT, onChange);
   fillChoices(sort, SORTS);
-  const clearBtn = button('clips-text-btn', S.CLEAR_FILTERS, { onClick: () => { clear(); search.focus(); } });
+  const clearBtn = button('clips-text-btn', S.CLEAR_FILTERS, { onClick: () => { empty(); onChange(); search.focus(); } });
   row.append(clearBtn);
   parent.append(row);
 
   const value = () => ({ search: search.value, recorder: recorder.value, demo: demo.value });
 
-  function clear() {
+  function empty() {
     [search, recorder, demo].forEach((box) => { box.value = ''; });
-    onChange();
   }
 
   function refresh(clips) {
@@ -107,5 +107,5 @@ export function buildClipsFilters(parent, onChange) {
     clearBtn.hidden = !Object.values(value()).some((text) => text.trim());
   }
 
-  return { refresh, value, sort: () => sort.value };
+  return { refresh, value, sort: () => sort.value, empty };
 }

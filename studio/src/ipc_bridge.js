@@ -1006,6 +1006,15 @@ export async function cancelCaptureBatch() {
     });
 }
 
+/** Ends the running batch once the clip it records is done. */
+export async function stopBatchAfterClip() {
+  return invoke("stop_batch_after_clip")
+    .catch((err) => {
+      console.error("IPC Execution Error (stop_batch_after_clip):", err);
+      throw err;
+    });
+}
+
 export async function calculateExportPoolSpace(paths) {
   return invoke("calculate_export_pool_space", { paths: paths })
     .catch((err) => {

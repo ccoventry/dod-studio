@@ -1,0 +1,191 @@
+// clips_batch_strip.js
+// The strip over the new look's clip list while a batch captures or renders, and the line
+// it becomes when one ends: what is being done, how far it is, how to stop it, then what
+// came of it and the way to do the rest. What Studio's own lines and warnings say of a
+// batch in the bottom bar is moved in here while the page is open, and shown where the
+// strip doesn't say it already.
+
+import { captureJust, isCaptureBusy } from './capture_pane.js';
+import { againLabel, captureWords, endWords, renderCounts, renderWords } from './clips_batch_words.js';
+import { cancelQueuedRenderJobs, cancelRenderJobs, logFrontendEvent } from './ipc_bridge.js';
+import { batchProgress, JOB_STATUS } from './render_jobs.js';
+import { isRenderBatchRunning, renderBatchNow } from './render_pane.js';
+import { borrow, button, el, find } from './shell_nodes.js';
+import { isSaidElsewhere } from './status_line.js';
+import { isSkipped } from './take_index.js';
+import { showToast } from './toast.js';
+import { isTryBusy } from './watch_in_game_logic.js';
+import { STRINGS } from './strings.js';
+
+const S = STRINGS.CLIPS_BATCH;
+
+const LINES = ['#batch-status', '#obs-drop-rate', '#killfeed-layout-warning', '#game-freeze-warning', '#skipped-demos-warning'];
+
+/** Sets a node's text and hides it while there is none. */
+function say(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+  node.hidden = !text;
+}
+
+/** A button's text, tooltip and whether it is there and can be pressed. */
+function offer(node, { label, title = '', off = false } = {}) {
+  if (label) node.textContent = label;
+  node.hidden = !label;
+  node.title = title;
+  node.disabled = off;
+}
+
+/**
+ * @param {HTMLElement} parent
+ * @param {object} app  news (clips_batch.js), source (clips_source.js), render(takes),
+ *   only: `{ get(), set(uids) }`, the clips the list is cut down to, or null for all of
+ *   them; `undo` collects what gives the borrowed lines back.
+ * @returns {{ refresh: () => void }}
+ */
+export function buildBatchStrip(parent, { news, source, render, only, undo }) {
+  const strip = el('section', 'clips-strip');
+  strip.setAttribute('aria-label', S.LABEL);
+
+  const work = el('div', 'clips-strip-row');
+  const title = el('b', 'clips-strip-title');
+  title.setAttribute('role', 'status');
+  const name = el('span', 'clips-strip-name');
+  const left = el('span', 'clips-strip-detail');
+  const stopAfter = button('clips-control', undefined, { onClick: () => pressed.stopAfter() });
+  const stopNow = button('clips-text-btn', S.STOP_NOW, { onClick: () => pressed.stopNow() });
+  work.append(title, name, left, stopAfter, stopNow);
+  const bar = el('div', 'progress-bar-container clips-strip-bar');
+  const fill = el('div', 'progress-bar-fill');
+  bar.append(fill);
+
+  const lines = el('div', 'clips-strip-lines');
+
+  const end = el('div', 'clips-strip-row');
+  const endTitle = el('b', 'clips-strip-title');
+  endTitle.setAttribute('role', 'status');
+  const endDetail = el('span', 'clips-strip-detail');
+  const endNote = el('span', 'clips-strip-note');
+  const showOnly = button('clips-text-btn', undefined, { onClick: () => pressed.showOnly() });
+  const renderBtn = button('clips-control', undefined, { onClick: () => pressed.render() });
+  const again = button('clips-strip-again', undefined, { onClick: () => pressed.again() });
+  const close = button('clips-text-btn clips-strip-close', '×', { title: S.CLOSE_TITLE, onClick: () => pressed.close() });
+  close.setAttribute('aria-label', S.CLOSE);
+  end.append(endTitle, endDetail, showOnly, renderBtn, again, close, endNote);
+
+  strip.append(work, bar, lines, end);
+  parent.append(strip);
+  undo.push(borrow(find('#capture-progress-container'), strip));
+  strip.insertBefore(find('#capture-progress-container'), lines);
+  LINES.forEach((id) => undo.push(borrow(find(id), lines)));
+  undo.push(() => find('#batch-status').classList.remove('clips-said'));
+
+  // What each button does now, set as the strip is drawn.
+  let pressed = {};
+  // What the lines said when the strip was closed.
+  let closedLines = '';
+
+  const cancelBatch = () => find('#cancel-batch-btn');
+
+  function fail(err) {
+    logFrontendEvent(S.stopFailedLog(err));
+    showToast(S.stopFailed(err), 'error');
+  }
+
+  function drawCapture(rendering, byUid) {
+    const run = news.run();
+    const words = captureWords({
+      run, position: run && news.position(), rendering, now: Date.now(), nameOf: (uid) => byUid.get(uid)?.name ?? '',
+    });
+    const stopping = !!run?.stopping && run.stage !== 'checking';
+    offer(stopAfter, stopping || news.canStopAfter()
+      ? { label: stopping ? S.STOPPING : S.stopAfter(1), title: S.STOP_AFTER_CAPTURE_TITLE, off: stopping } : {});
+    offer(stopNow, cancelBatch().disabled ? {} : { label: S.STOP_NOW, title: S.STOP_CAPTURE_TITLE });
+    pressed.stopAfter = () => { logFrontendEvent(S.stopAfterLog('capture')); news.stopAfterClip(); };
+    pressed.stopNow = () => { logFrontendEvent(S.stopNowLog('capture')); cancelBatch().click(); };
+    return words;
+  }
+
+  function drawRender({ rows, left: seconds }, all) {
+    const rendering = new Set(rows.filter(({ status }) => status === JOB_STATUS.RENDERING).map((job) => job.take_key));
+    const names = all.filter((clip) => rendering.has(clip.keys[0])).map((clip) => clip.name);
+    const { now, queued } = renderCounts(rows);
+    offer(stopAfter, queued && now ? { label: S.stopAfter(now), title: S.STOP_AFTER_RENDER_TITLE } : {});
+    offer(stopNow, rows.length ? { label: S.STOP_NOW, title: S.STOP_RENDER_TITLE } : {});
+    pressed.stopAfter = () => { logFrontendEvent(S.stopAfterLog('render')); cancelQueuedRenderJobs().catch(fail); };
+    pressed.stopNow = () => { logFrontendEvent(S.stopNowLog('render')); cancelRenderJobs(rows.map(({ id }) => id)).catch(fail); };
+    fill.style.width = `${batchProgress(rows) ?? 0}%`;
+    return renderWords({ rows, seconds, names });
+  }
+
+  /** The strip's own lines, but for what it says itself. */
+  function linesText(run) {
+    const status = find('#batch-status');
+    const said = isSaidElsewhere(status) || (run?.stage === 'capturing' && !run.room && !run.test);
+    status.classList.toggle('clips-said', said);
+    return [...lines.children]
+      .filter((line) => !line.hidden && !line.matches('.clips-said, .clips-idle'))
+      .map((line) => line.textContent.trim()).filter(Boolean).join('\n');
+  }
+
+  /** The buttons for what the last batch left undone. */
+  function drawRest({ batch, renders, busy, byUid, all }) {
+    const clipsOf = (rows) => rows.flatMap(({ uids }) => uids.map((uid) => byUid.get(uid)).filter(Boolean));
+    const canCapture = (row) => clipsOf([row]).some(({ streak }) => !isSkipped(streak));
+    const rows = (batch?.rows ?? []).filter((row) => !row.captured && canCapture(row));
+    const failedTakes = new Set((renders?.rows ?? []).filter(({ status }) => status === JOB_STATUS.ERROR).map((job) => job.take_key));
+    const failed = all.filter((clip) => failedTakes.has(clip.keys[0]) && source.viewOf(clip).failed);
+    const rest = rows.length ? clipsOf(rows) : failed;
+    const waits = isCaptureBusy() || isTryBusy();
+    offer(showOnly, rest.length && { label: only.get() ? S.SHOW_ALL : S.SHOW_THESE });
+    pressed.showOnly = () => only.set(only.get() ? null : new Set(rest.map(({ uid }) => uid)));
+    offer(again, rows.length && { label: againLabel(rows), title: S.CAPTURE_AGAIN_TITLE, off: waits });
+    pressed.again = () => {
+      logFrontendEvent(S.againLog(rows.length));
+      captureJust(clipsOf(rows).filter(({ streak }) => !isSkipped(streak)).map(({ streak }) => streak));
+    };
+    // A batch that ended early is not rendered by itself, whatever is set (finish_clips.js).
+    const waiting = batch?.kind && batch.kind !== 'completed' && find('#config-finish-clips').value === 'finish'
+      ? clipsOf(batch.rows?.filter((row) => row.captured) ?? []).filter((clip) => source.viewOf(clip).renderable) : [];
+    const takes = new Map((waiting.length ? waiting : failed).map(source.viewOf).map(({ take }) => [take?.key, take]));
+    takes.delete(undefined);
+    offer(renderBtn, takes.size && !busy ? { label: (waiting.length ? S.renderCaptured : S.renderAgain)(takes.size) } : {});
+    pressed.render = () => render([...takes.values()]);
+  }
+
+  function refresh() {
+    const run = news.run();
+    const all = source.all();
+    const byUid = new Map(all.map((clip) => [clip.uid, clip]));
+    const capturing = !!run || isCaptureBusy();
+    const rendering = isRenderBatchRunning();
+    const now = renderBatchNow();
+    const mode = (capturing && 'capture') || (rendering && 'render') || '';
+    pressed = {};
+    strip.dataset.work = mode;
+    work.hidden = !mode;
+    bar.hidden = mode !== 'render';
+    if (mode) {
+      const words = capturing ? drawCapture(rendering ? now.rows : [], byUid) : drawRender(now, all);
+      say(title, words.title);
+      say(name, words.name);
+      say(left, words.left);
+    }
+    const said = linesText(run);
+    if (said !== closedLines) closedLines = '';
+    lines.hidden = !said || said === closedLines;
+
+    const batch = capturing ? null : news.result();
+    const renders = capturing || rendering ? null : news.renders();
+    const words = endWords({ batch, renders });
+    end.hidden = !words && (!!mode || lines.hidden);
+    say(endTitle, words?.title ?? '');
+    say(endDetail, words?.detail ?? '');
+    say(endNote, words?.note ?? '');
+    drawRest({ batch: words && batch, renders: words && renders, busy: rendering, byUid, all });
+    pressed.close = () => { closedLines = said; news.close(); };
+    strip.hidden = !mode && end.hidden;
+    if (only.get() && showOnly.hidden) only.set(null);
+  }
+
+  return { refresh };
+}

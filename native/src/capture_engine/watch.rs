@@ -256,6 +256,7 @@ fn stall_texts(stalled_for: Duration, never_started: bool) -> (String, &'static 
 fn cancel_line(stop: Option<&super::StopReason>, after: impl std::fmt::Display) -> String {
     match stop {
         Some(super::StopReason::Room { clip, .. }) => messages::stopped_for_room(after, *clip),
+        Some(super::StopReason::AfterClip) => messages::stopped_after_clip(after),
         None => messages::cancelled_by_user(after),
     }
 }
@@ -636,10 +637,17 @@ impl<'a> BatchWatch<'a> {
         }
     }
 
-    /// Render While Capturing (#861): tell the hook's batch when the
-    /// hold changes. A failed send tries again a second later.
+    /// Whether "Stop after this clip" wants the batch held. Not before the
+    /// first marker: the hook drops a hold sent ahead of the batch's start.
+    fn stops_after_clip(&self) -> bool {
+        self.clock.last_marker_at.is_some() && self.io.stop_cause.after_clip_asked()
+    }
+
+    /// Tell the hook's batch when the hold changes: for Render While
+    /// Capturing (#861), or to stop after the clip it records. A failed send
+    /// tries again a second later.
     fn send_hold(&mut self) {
-        let want_hold = self.io.hold.load(Ordering::Relaxed);
+        let want_hold = self.io.hold.load(Ordering::Relaxed) || self.stops_after_clip();
         if !hold_send_due(
             self.io.hook_runs_batch,
             want_hold,
