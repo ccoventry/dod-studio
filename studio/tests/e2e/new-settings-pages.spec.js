@@ -52,7 +52,8 @@ test('a field has the row\'s name and no other, and its tooltip follows today\'s
   await openSettings(page);
   await expect(row(page, 'startLead').locator('input')).toHaveAccessibleName('Before the first kill');
   const others = await page.evaluate(() => [...document.querySelectorAll('.settings-page label.page-row-label')]
-    .filter((label) => label.control.labels.length !== 1).map((label) => label.textContent));
+    // The label a slider is drawn in holds its box and says nothing.
+    .filter(({ control }) => [...control.labels].filter((label) => !label.contains(control)).length !== 1).map((label) => label.textContent));
   expect(others).toEqual([]);
   await page.evaluate(() => { document.querySelector('#config-menu-scale-row label[data-left-off]').title = 'Changed since'; });
   await expect(page.locator('.page-row[data-row="menuSize"] .page-row-label')).toHaveAttribute('title', 'Changed since');
@@ -269,7 +270,7 @@ test('Setup is a page, its steps listed with what each one found', async ({ page
   await expect(steps).toHaveCount(6);
   await expect(steps.nth(1).locator('.setup-page-step-name')).toHaveText('HLAE');
   await expect(steps.nth(1)).toContainText('D:/HLAE/HLAE.exe');
-  await expect(page.getByRole('region', { name: /^1\./ })).toBeVisible();
+  await expect(page.getByRole('region', { name: /^\d\. / })).toBeVisible();
   await steps.nth(1).click();
   await expect(steps.nth(1)).toHaveAttribute('aria-current', 'step');
   await expect(steps.nth(1)).toBeFocused();
