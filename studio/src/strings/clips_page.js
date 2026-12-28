@@ -27,8 +27,8 @@ export const CLIPS_PAGE_STRINGS = {
     runLabel: (label, count, again) => `${label}, ${clipCount(count)}${again ? `, ${again} again` : ''}`,
     runAgain: (n) => `${n} again`,
     capturesAgain: (n, total) => (n === total
-      ? `${plural(n, 'The ticked clip has', `All ${n} ticked clips have`)} a take already, and ${plural(n, 'is captured again as a new one', 'are captured again as new ones')}.`
-      : `${n} of the ${total} ticked clips ${plural(n, 'has', 'have')} a take already, and ${plural(n, 'is captured again as a new one', 'are captured again as new ones')}.`),
+      ? `${plural(n, 'The ticked clip was captured already, and is captured again as a new take', `All ${n} ticked clips were captured already, and are captured again as new takes`)}.`
+      : `${n} of the ${total} ticked clips ${plural(n, 'was captured already, and is captured again as a new take', 'were captured already, and are captured again as new takes')}.`),
     RENDER_WHILE_CAPTURING: 'Start rendering while the game captures',
     RUNNING: 'A capture batch is running. Its Cancel button is at the bottom.',
     TICK_FIRST: 'Tick a clip first.',
@@ -126,10 +126,12 @@ export const CLIPS_PAGE_STRINGS = {
     TAKE_PICTURE_TITLE: 'Nine frames across the take',
 
     // Under the list
-    // `skipped`: listed for their takes only, and counted nowhere else.
-    clipsShown: (shown, total, skipped) => {
+    // Then the rows that are no clip: `skipped` listed for their takes, `left` unticked
+    // or skipped here and listed until the page is left.
+    clipsShown: (shown, total, { skipped, left }) => {
       const all = clipCount(total);
-      return `${shown === total ? all : `${shown} shown of ${all}`}${skipped ? `, and ${skipped} skipped with a take` : ''}`;
+      const rest = [skipped && `${skipped} skipped with a take`, left && `${left} you took out just now`].filter(Boolean);
+      return [shown === total ? all : `${shown} shown of ${all}`, ...rest].join(', ');
     },
     RENDER_LIST: 'Render list',
     renderList: (n) => (n ? `Render list · ${n}` : 'Render list'),

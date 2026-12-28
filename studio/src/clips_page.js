@@ -71,8 +71,8 @@ function buildFoot(parent, { undo, onSwitch }) {
   foot.append(total, renderList);
   undo.push(() => foot.remove(), borrow(find('#scan-render-btn'), foot));
   foot.append(button('clips-text-btn clips-add', S.ADD_CLIPS, { title: S.ADD_CLIPS_TITLE, onClick: openDemos }));
-  return ({ shown, all, skipped, renders, inRenderList }) => {
-    total.textContent = S.clipsShown(shown, all, skipped);
+  return ({ shown, all, rest, renders, inRenderList }) => {
+    total.textContent = S.clipsShown(shown, all, rest);
     renderList.textContent = inRenderList ? S.BACK_TO_CLIPS : S.renderList(renders);
   };
 }
@@ -160,8 +160,10 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     parts.run.refresh();
     const renders = renderJobs().length;
     const counted = (clips) => clips.filter((clip) => clip.counted).length;
-    const skipped = all.filter(({ streak }) => isSkipped(streak)).length;
-    parts.drawFoot({ shown: counted(shown), all: counted(all), skipped, renders, inRenderList: root.classList.contains(RENDER_LIST) });
+    const uncounted = all.filter((clip) => !clip.counted);
+    const skipped = uncounted.filter(({ streak, keys }) => isSkipped(streak) && keys.length).length;
+    const rest = { skipped, left: uncounted.length - skipped };
+    parts.drawFoot({ shown: counted(shown), all: counted(all), rest, renders, inRenderList: root.classList.contains(RENDER_LIST) });
     root.classList.toggle(HAS_RENDERS, renders > 0);
     root.classList.toggle(NONE_TICKED, source.ticked().length === 0);
   }

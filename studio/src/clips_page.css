@@ -250,7 +250,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-width: 206px;
+  min-width: 244px;
   padding: 0 10px 0 16px;
   border-radius: 10px 0 0 10px;
   background: linear-gradient(90deg, var(--run-from), var(--run-to));
@@ -530,7 +530,8 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 }
 
 /* Greyed by colour, not see-through, so its words stay readable. */
-.clip-dimmed {
+/* Not its buttons: they work as any other row's. */
+.clip-dimmed > :not(.clip-actions) {
   --text-strong: var(--muted);
   --text: var(--muted);
 }

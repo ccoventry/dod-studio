@@ -123,9 +123,9 @@ describe('before a capture', () => {
   it('counts the clips it records again', () => {
     const clips = [['t1'], []].flatMap((keys) => ['Pending', 'Captured'].map((status) => ({ keys, streak: { status } })));
     expect(capturedBefore(clips)).toBe(3);
-    expect(S.capturesAgain(1, 1)).toBe('The ticked clip has a take already, and is captured again as a new one.');
-    expect(S.capturesAgain(2, 2)).toBe('All 2 ticked clips have a take already, and are captured again as new ones.');
-    expect(S.capturesAgain(1, 3)).toBe('1 of the 3 ticked clips has a take already, and is captured again as a new one.');
+    expect(S.capturesAgain(1, 1)).toBe('The ticked clip was captured already, and is captured again as a new take.');
+    expect(S.capturesAgain(2, 2)).toBe('All 2 ticked clips were captured already, and are captured again as new takes.');
+    expect(S.capturesAgain(1, 3)).toBe('1 of the 3 ticked clips was captured already, and is captured again as a new take.');
   });
 
   it("words Capture's own readouts of the room, and leaves an error alone", () => {
@@ -133,6 +133,13 @@ describe('before a capture', () => {
     const { exportPoolFree, EXPORT_POOL_ERROR } = STRINGS.MAIN;
     expect(roomTexts(footerRequiredSpace('21.63'), exportPoolFree('476.8'))).toEqual(['Needs 21.63 GB', '476.8 GB free']);
     expect(roomTexts(footerRequiredSpace('21.63'), EXPORT_POOL_ERROR)[1]).toBe(EXPORT_POOL_ERROR);
+  });
+});
+
+describe('the line under the list', () => {
+  it('counts the clips, and names the rows that are none', () => {
+    expect(S.clipsShown(7, 7, { skipped: 0, left: 0 })).toBe('7 clips');
+    expect(S.clipsShown(4, 7, { skipped: 1, left: 2 })).toBe('4 shown of 7 clips, 1 skipped with a take, 2 you took out just now');
   });
 });
 
