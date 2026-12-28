@@ -318,6 +318,78 @@ fn the_header_carries_the_fast_forward_options() {
 }
 
 #[test]
+fn the_header_carries_each_demos_file_as_studio_saw_it() {
+    let text = format!(
+        "{QUEUE_HEADER}\tgap=8\tcheck=52428800:1766620800123456700:C:/d=1/a b.dem\tcheck=bad:1:C:/b.dem\tfrom=3\nC:/d=1/a b.dem\t1\tp\t5\t1\t1\t-\t"
+    );
+    let checks = crate::review_queue_file::parse_checks(&text);
+    let (queue, options) = parse_queue(&text).unwrap();
+    assert_eq!(checks.len(), 1, "{checks:?}");
+    let stamp = crate::demo_check::DemoStamp::parse("52428800:1766620800123456700");
+    assert!(stamp.is_some());
+    assert_eq!(checks.get(&queue[0].demo).copied(), stamp);
+    // The other options are read as before.
+    assert_eq!((options.gap, options.from), (8.0, Some(3.0)));
+    // An older Studio's queue.
+    assert!(crate::review_queue_file::parse_checks(&queue_text(&[])).is_empty());
+}
+
+/// A demo saved over while the review ran is another recording: the review
+/// says so and never tells the engine to open it.
+#[test]
+fn a_demo_changed_since_studio_checked_it_is_not_loaded() {
+    // A file that is there, with a stamp it can't have.
+    let demo = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let mut h = highlight(demo, None);
+    h.player = "m00cat".to_string();
+    // Answered in a fast-forwarded gap, at a speed of the keys' choosing.
+    let mut phase = playing();
+    if let Phase::Playing { fast, .. } = &mut phase {
+        *fast = true;
+    }
+    let mut review = review_of(vec![h], phase);
+    review.loaded = None;
+    review.speed = Some(2.0);
+    let stamp = crate::demo_check::DemoStamp::parse("1:1").unwrap();
+    review.handed.insert(demo.to_string(), stamp);
+    go_to(&mut review, 0);
+    assert!(!RAN.with(|ran| ran.borrow().iter().any(|l| l.contains("viewdemo"))));
+    assert!(!sped(&review), "nothing plays on sped up behind the tab");
+    // Why, on one line of the Review tab.
+    let line = detail(&review.queue[0], &review.phase);
+    assert!(line.contains(crate::demo_check::CHANGED), "{line}");
+    assert!(line.chars().count() <= 85, "{line}");
+}
+
+/// None of a changed demo's highlights can play, so one Next or Back leaves
+/// it; a highlight that failed on its own is passed alone.
+#[test]
+fn only_a_changed_demo_is_left_whole() {
+    let mut review = review_of(vec![highlight("a", None)], Phase::Waiting);
+    assert!(!demo_changed(&review));
+    review.phase = Phase::Failed("the demo stopped".into());
+    assert!(!demo_changed(&review));
+    fail(&mut review, crate::demo_check::CHANGED.into());
+    assert!(demo_changed(&review));
+}
+
+#[test]
+fn next_out_of_a_changed_demo_lands_on_the_next_demo_or_ends_the_review() {
+    let changed = |queue: Vec<Highlight>| {
+        let mut review = review_of(queue, Phase::Waiting);
+        fail(&mut review, crate::demo_check::CHANGED.into());
+        Some(review)
+    };
+    let queue = ["a", "a", "a", "b"].map(|demo| highlight(demo, None));
+    let mut guard = changed(queue.to_vec());
+    advance(&mut guard);
+    assert_eq!(guard.as_ref().expect("the review goes on").at, 3);
+    let mut guard = changed(queue[..3].to_vec());
+    advance(&mut guard);
+    assert!(guard.is_none(), "no later demo: the review is over");
+}
+
+#[test]
 fn from_here_on_the_header_starts_at_the_first_highlight_after_it() {
     let text = format!("{QUEUE_HEADER}\tfrom=400.5\nd.dem\t1\tp\t5\t1\t1\t-\t");
     let (_, options) = parse_queue(&text).unwrap();
@@ -533,6 +605,7 @@ fn review_of(queue: Vec<Highlight>, phase: Phase) -> Review {
         speed: None,
         places: crate::review_progress::demo_places(&queue),
         left: unanswered(&queue),
+        handed: Default::default(),
         queue,
     }
 }

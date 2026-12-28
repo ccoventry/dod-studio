@@ -24,7 +24,7 @@ usage: python models_hd.py <out_dir> <source> [<source> ...]
   list of .mdl paths, one per line, relative ones read from <game>/valve/models
 env:    HD_STYLE (default ultrasharp), HD_GAME, HD_WORK, HD_BATCH
 """
-import glob, os, sys
+import glob, ntpath, os, sys
 import numpy as np
 from PIL import Image
 from scipy.ndimage import distance_transform_edt, label
@@ -49,7 +49,9 @@ HELD = ("v_", "p_")
 
 
 def is_held(f):
-    return os.path.basename(f).lower().startswith(HELD)
+    # ntpath splits on both \ and /: the same as os.path on Windows, where
+    # the scripts run, and right for a Windows path on CI's Linux too (#1797).
+    return ntpath.basename(f).lower().startswith(HELD)
 
 
 def specks(mask, max_px=SPECK_PX):

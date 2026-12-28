@@ -165,8 +165,8 @@ fn kill_range_line(h: &Highlight) -> Line {
     line
 }
 
-/// Seconds from the range's first kill to its last, as Highlight Details'
-/// Dur. column measures them (`highlightDurationSeconds` in
+/// Seconds from the range's first kill to its last, as a Highlight
+/// Details card measures them (`highlightDurationSeconds` in
 /// `studio/src/highlight_time.js`): on each kill's time in the recording,
 /// which Studio queues (#1601), or on the demo player's clock from an older
 /// Studio that queues none. `None` for a one-kill range.
@@ -482,8 +482,8 @@ mod tests {
 
     #[test]
     fn the_duration_uses_the_recording_times_highlight_details_uses() {
-        // The demo player's clock says 3 s; the recording's times, which the
-        // Dur. column measures, 2.6 s: the box says what the column says.
+        // The demo player's clock says 3 s; the recording's times, which
+        // the card measures, 2.6 s: the box says what the card says.
         let mut h = highlight(&[10.0, 13.0]);
         h.kill_seconds = vec![500.2, 502.8];
         assert_eq!(range_seconds(&h), Some(502.8 - 500.2));

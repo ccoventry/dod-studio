@@ -528,7 +528,7 @@ fn a_take_with_no_sound_renders_with_a_silent_track_in_a_real_ffmpeg() {
             encode: &encode,
             threads: 2,
             out_file: &out_file,
-            clip_tag: None,
+            tags: FileTags::default(),
         }
         .to_args();
         assert!(
@@ -577,7 +577,7 @@ fn a_whole_command_line_runs_inputs_encoder_threads_audio_then_output() {
         encode: &encode,
         threads: 8,
         out_file: &out_file,
-        clip_tag: None,
+        tags: FileTags::default(),
     }
     .to_args();
     let mut expected: Vec<String> = "-y -hide_banner -probesize 32 -analyzeduration 0 -framerate 30 -i all/%05d.bmp -i sound.wav -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -threads 8 -c:a aac -b:a 192k -shortest -progress pipe:1 -loglevel error"
@@ -600,16 +600,21 @@ fn a_tagged_mov_render_writes_the_tag_as_a_kept_custom_key_before_the_output() {
         encode: &encode,
         threads: 8,
         out_file: &out_file,
-        clip_tag: Some("v1/s/t/1/all"),
+        tags: FileTags {
+            clip: Some("v1/s/t/1/all"),
+            kills: Some("v1/9.000/4.510,hs,K98"),
+        },
     }
     .to_args();
-    let tail: Vec<&str> = args[args.len() - 5..].iter().map(String::as_str).collect();
+    let tail: Vec<&str> = args[args.len() - 7..].iter().map(String::as_str).collect();
     let out = out_file.to_string_lossy();
     assert_eq!(
         tail,
         [
             "-metadata",
             "dodstudio_clip=v1/s/t/1/all",
+            "-metadata",
+            "dodstudio_kills=v1/9.000/4.510,hs,K98",
             "-movflags",
             "use_metadata_tags",
             &out
@@ -727,9 +732,18 @@ fn a_hud_take_renders_with_a_yuv_or_an_rgb_alpha_video() {
 
 #[test]
 fn only_mov_and_mp4_get_the_movflags() {
-    assert_eq!(tag_args("t", ".mp4").len(), 4);
-    assert_eq!(tag_args("t", ".mkv"), ["-metadata", "dodstudio_clip=t"]);
-    assert_eq!(tag_args("t", ".avi").len(), 2);
+    let tags = FileTags {
+        clip: Some("t"),
+        kills: None,
+    };
+    assert_eq!(tag_args(tags, ".mp4").len(), 4);
+    assert_eq!(tag_args(tags, ".mkv"), ["-metadata", "dodstudio_clip=t"]);
+    assert_eq!(tag_args(tags, ".avi").len(), 2);
+}
+
+#[test]
+fn a_render_with_no_tags_gets_no_metadata_options() {
+    assert!(tag_args(FileTags::default(), ".mov").is_empty());
 }
 
 /// The tag args as a real FFmpeg takes them, read back by Studio's own
@@ -749,18 +763,30 @@ fn a_real_ffmpeg_render_keeps_the_tag_where_studio_reads_it() {
         let encode = encode_settings(is_hud, &config).unwrap();
         let out = dir.path().join(format!("clip_{is_hud}{}", encode.file_ext));
         let tag = format!("v1/s/t/{}/all", out.display().to_string().len());
+        let kills = "v1/0.200/0.050,hs,M1 Carbine/0.100,,";
+        let tags = FileTags {
+            clip: Some(&tag),
+            kills: Some(kills),
+        };
         let status = std::process::Command::new(&ffmpeg)
             .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
             .args(["-i", "testsrc2=size=64x48:rate=30:duration=0.2"])
             .args(&encode.video_args)
-            .args(tag_args(&tag, encode.file_ext))
+            .args(tag_args(tags, encode.file_ext))
             .arg(&out)
             .status()
             .unwrap();
         assert!(status.success(), "{}", out.display());
+        let read = |key| crate::hlcr::clip_id::mov_tags::read_mov_tag(&out, key);
         assert_eq!(
-            crate::hlcr::clip_id::mov_tags::read_mov_tag(&out, crate::hlcr::clip_id::METADATA_KEY),
+            read(crate::hlcr::clip_id::METADATA_KEY),
             Some(tag),
+            "{}",
+            out.display()
+        );
+        assert_eq!(
+            read(crate::hlcr::kill_times::METADATA_KEY).as_deref(),
+            Some(kills),
             "{}",
             out.display()
         );
