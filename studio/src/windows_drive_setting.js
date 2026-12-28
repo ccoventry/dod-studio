@@ -52,10 +52,15 @@ export function applyWindowsDriveKeepFree(value) {
  * space and `room` (capture_pool_room's `{ free_bytes, usable_bytes }`): the
  * free space less what the setting keeps on the Windows drive. The free space
  * itself when `room` is unknown (the call failed).
+ *
+ * What is kept is worked out inside `room`, never against `freeBytes`: the two
+ * are read one after the other, and a few KB written in between looked like
+ * space the setting held back, on a drive that isn't the Windows one.
  */
 export function usableCaptureBytes(freeBytes, room) {
   const usable = room?.usable_bytes;
-  return Number.isFinite(usable) ? Math.min(usable, freeBytes) : freeBytes;
+  if (!Number.isFinite(usable)) return freeBytes;
+  return usable > 0 ? Math.max(0, freeBytes - (room.free_bytes - usable)) : 0;
 }
 
 /**

@@ -39,6 +39,18 @@ describe("Start Capture Batch's check (#1430 live test)", () => {
     expect(usableCaptureBytes(5 * GIB, null)).toBe(5 * GIB);
   });
 
+  it('a drive written to between the two reads is not one the setting holds back', () => {
+    const free = 108 * GIB;
+    for (const drift of [-4096, 4096]) {
+      const usable = usableCaptureBytes(free, { free_bytes: free + drift, usable_bytes: free + drift });
+      expect(usable).toBe(free);
+      expect(windowsDriveShortWarning({ requiredBytes: 900 * GIB, freeBytes: free, usableBytes: usable, keepFreeGb: 50 })).toBe(null);
+      // What it does hold back is the same through the drift, all of it or a part.
+      expect(usableCaptureBytes(2 * GIB, { free_bytes: 2 * GIB + drift, usable_bytes: 0 })).toBe(0);
+      expect(usableCaptureBytes(70 * GIB, { free_bytes: 70 * GIB + drift, usable_bytes: 20 * GIB + drift })).toBe(20 * GIB);
+    }
+  });
+
   it('a Windows drive below the setting is short of room, not "no free space", and the banner says why', () => {
     const text = windowsDriveShortWarning({ requiredBytes: 10 * GIB, freeBytes: 2 * GIB, usableBytes: 0, keepFreeGb: 50 });
     expect(text).toContain('2.00 GB, below the 50 GB');
