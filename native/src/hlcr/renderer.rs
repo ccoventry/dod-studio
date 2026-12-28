@@ -1033,7 +1033,7 @@ async fn copy_source_video(job: &RenderJob, output_folder: &Path, naming: &Outpu
 /// dependency — `native` already depends on it (see
 /// `capture_engine.rs::CaptureCleanupGuard`'s own wake lock, the
 /// capture-side equivalent of this).
-pub struct RenderWakeLock(#[allow(dead_code)] keepawake::KeepAwake);
+pub struct RenderWakeLock(#[expect(dead_code, reason = "held, never read")] keepawake::KeepAwake);
 
 pub fn hold_render_wake_lock() -> Option<RenderWakeLock> {
     keepawake::Builder::default()
