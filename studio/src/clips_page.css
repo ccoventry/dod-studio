@@ -666,8 +666,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 }
 
 /* What is brought into sight stops under the column names, which stay on top. */
-.clip-item,
-.clip-item :is(button, input, select, textarea) {
+.clip-item :is(.clip-row, button, input, select, textarea) {
   scroll-margin-top: 40px;
 }
 
@@ -851,8 +850,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
     display: none;
   }
 
-  .clip-item,
-  .clip-item :is(button, input, select, textarea) {
+  .clip-item :is(.clip-row, button, input, select, textarea) {
     scroll-margin-top: 0;
   }
 
