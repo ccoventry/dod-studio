@@ -647,11 +647,13 @@ fn a_noted_plan_is_there_for_the_render_and_leaves_the_rate_unknown() {
 }
 
 /// A render that starts while the batch's end writes the file reads it
-/// whole, not the half that is there.
+/// whole, not the half that is there, and so does a scan or a take cleanup
+/// reading the take's history (#2316).
 #[test]
 fn a_read_waits_for_a_write_in_progress() {
     let (_root, block, take) = block_with_take("read_waits", "session_w", "dodstudio_chain_01_b0");
-    let whole = SessionMeta::new("session_w".to_string(), 120);
+    let mut whole = SessionMeta::new("session_w".to_string(), 120);
+    whole.renders.push(attempt_at(5, "all"));
     let json = serde_json::to_vec(&whole).unwrap();
     let (writing, half_written) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
@@ -664,7 +666,9 @@ fn a_read_waits_for_a_write_in_progress() {
             });
         });
         half_written.recv().unwrap();
+        let history = scope.spawn(|| read_history(&take));
         assert_eq!(render_fps(&take, 300), (120, true));
+        assert_eq!(history.join().unwrap().len(), 1);
     });
 }
 
