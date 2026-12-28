@@ -451,6 +451,23 @@ fn the_rescan_offer_stamp_roundtrips_and_an_older_file_has_none() {
     assert_eq!(older.rescan_offered_for, "");
 }
 
+#[test]
+fn the_new_look_roundtrips_and_an_older_file_has_it_off() {
+    let original = AppSettings {
+        new_ui: true,
+        ..AppSettings::default()
+    };
+    let json = serde_json::to_string(&original).unwrap();
+    let restored: AppSettings = serde_json::from_str(&json).unwrap();
+    assert!(restored.new_ui);
+    let older: AppSettings = serde_json::from_str(
+        r#"{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+            "language": "en", "pre_roll_seconds": 2.0, "post_roll_seconds": 0.6}"#,
+    )
+    .expect("a settings file");
+    assert!(!older.new_ui);
+}
+
 /// A settings file from before migration 3, with this Players table.
 fn file_with_players(players: &str) -> AppSettings {
     serde_json::from_str(&format!(
