@@ -99,6 +99,13 @@ for (const name of ['question', 'answers', 'unsaved', 'removeDemos', 'recovery',
   });
 }
 
+test('the check by keyboard sees a ring that a list cuts', async ({ page }) => {
+  await bootFor(page, 'foundByPlayer');
+  const popUp = await openPopUp(page, 'foundByPlayer');
+  await popUp.locator('#find-by-player-folders').evaluate((list) => { list.style.padding = '0'; });
+  expect((await keyboardTrouble(popUp)).join()).toMatch(/ring of BUTTON find-by-player-remove is cut at the left, top/);
+});
+
 // 960 by 600 is a 1440 by 900 window at 150% Windows scaling.
 for (const [width, height] of [[800, 600], [960, 600], [800, 420]]) {
   test(`Find by Player and Needs attention keep their buttons on screen at ${width} by ${height}`, async ({ page }) => {

@@ -39,6 +39,12 @@ html.new-ui .modal > .find-by-player[style] {
   scroll-padding-block: 24px 76px;
 }
 
+@media (max-height: 700px) {
+  html.new-ui .modal > .find-by-player > :is(.find-by-player-grid, .find-by-player-kinds, .find-by-player-actions) {
+    margin-block: 4px;
+  }
+}
+
 html.new-ui .modal > .find-by-player > .find-by-player-footer {
   position: sticky;
   bottom: 0;
@@ -46,12 +52,6 @@ html.new-ui .modal > .find-by-player > .find-by-player-footer {
   margin: 0;
   padding: 12px 0 24px;
   background: var(--panel);
-}
-
-@media (max-height: 700px) {
-  html.new-ui .modal > .find-by-player > :is(.find-by-player-grid, .find-by-player-kinds, .find-by-player-actions:not(.find-by-player-footer)) {
-    margin-block: 4px;
-  }
 }
 
 /* Setup's box has a head, a body and a foot with room of their own. */
