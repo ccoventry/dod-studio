@@ -179,8 +179,8 @@ fn a_profile_outside_users_is_masked_after_its_own_folder_in_both_widths() {
 
 #[test]
 fn a_url_encoded_or_flattened_path_is_masked_in_both_widths() {
-    let text = "f=C%3A%5CUsers%5CName%5Cx g=%2fusers%2F%2fname h=c--Users-Name-Repos";
-    let want = "f=C%3A%5CUsers%5Cxxxx%5Cx g=%2fusers%2F%2fxxxx h=c--Users-xxxx-Repos";
+    let text = "f:C%3A%5CUsers%5CName%5Cx g:%2fusers%2F%2fname h:c--Users-Name-Repos";
+    let want = "f:C%3A%5CUsers%5Cxxxx%5Cx g:%2fusers%2F%2fxxxx h:c--Users-xxxx-Repos";
     let mut narrow = text.as_bytes().to_vec();
     assert_eq!(mask_bytes(&mut narrow, &identity()), 3);
     assert_eq!(narrow, want.as_bytes());

@@ -6,9 +6,10 @@
 //! it, so what is hidden is overwritten with as many `x`s instead and the
 //! file keeps its length. Hidden, in both the 8-bit and the UTF-16 forms
 //! Windows keeps text in, at any offset:
-//! - the values of the environment variables, whatever their name, but for a
-//!   few that name no one ([`environment`]), and those that name the account,
-//!   the PC or the Steam sign-in anywhere ([`variables`]);
+//! - the values of the environment variables, whatever their name and whatever
+//!   stands before it, but for a few that name no one, and with them any other
+//!   text after a `=` ([`environment`]); and those that name the account, the
+//!   PC or the Steam sign-in anywhere ([`variables`]);
 //! - the value of any other setting named like a password ([`settings`]), and
 //!   email addresses ([`emails`]) and sign-in tokens ([`tokens`]) wherever
 //!   they stand;
@@ -47,10 +48,10 @@ mod units;
 mod variables;
 mod words;
 
-use std::ops::Range;
+use std::collections::BTreeSet;
 
 use super::identity::Identity;
-use environment::Learned;
+use memory::{FilePiece, PieceKind};
 use paths::{PathTargets, mask_profile_paths};
 use units::{Units, Width};
 use variables::mask_account_variables;
@@ -183,11 +184,11 @@ pub(super) enum Mode {
 fn words_for(
     identity: &Identity,
     sign_ins: &[String],
-    secrets: &Learned,
+    secrets: &BTreeSet<String>,
     width: Width,
 ) -> WordList {
     let mut names: Vec<&str> = Vec::new();
-    let held = sign_ins.iter().chain(&secrets.values);
+    let held = sign_ins.iter().chain(secrets);
     for name in identity.steam_logins.iter().chain(held) {
         if !names.iter().any(|s| s.eq_ignore_ascii_case(name)) {
             names.push(name);
@@ -223,7 +224,7 @@ pub fn mask_bytes_with_progress(
 /// A dump's or a text's bytes, in the pieces the passes go over one by one.
 struct Pieces<'a> {
     bytes: &'a mut [u8],
-    pieces: Vec<Range<usize>>,
+    pieces: Vec<FilePiece>,
     ticker: Ticker<'a>,
 }
 
@@ -233,15 +234,24 @@ impl Pieces<'_> {
         &mut self,
         mut pass: impl FnMut(&mut Units<'_>, &mut Ticker<'_>) -> usize,
     ) -> usize {
+        self.in_each_width_by_kind(|units, _, ticker| pass(units, ticker))
+    }
+
+    /// [`in_each_width`](Self::in_each_width) for a pass that goes by what
+    /// the piece is.
+    fn in_each_width_by_kind(
+        &mut self,
+        mut pass: impl FnMut(&mut Units<'_>, PieceKind, &mut Ticker<'_>) -> usize,
+    ) -> usize {
         let mut masked = 0;
         for width in WIDTHS {
             for piece in &self.pieces {
-                self.ticker.piece = piece.start;
+                self.ticker.piece = piece.range.start;
                 let mut units = Units {
-                    bytes: &mut self.bytes[piece.clone()],
+                    bytes: &mut self.bytes[piece.range.clone()],
                     width,
                 };
-                masked += pass(&mut units, &mut self.ticker);
+                masked += pass(&mut units, piece.kind, &mut self.ticker);
             }
             self.ticker.end_pass();
         }
@@ -251,17 +261,17 @@ impl Pieces<'_> {
 
 /// Masks what a dump holds that no name of this PC's leads to: every
 /// environment variable's value, password-like settings, email addresses and
-/// tokens. Returns how many, and what the variables held.
-fn mask_secrets(dump: &mut Pieces<'_>) -> (usize, Learned) {
-    let mut learned = Learned::default();
+/// tokens. Returns how many, and the variables' values that look like a
+/// password, a token or an ID.
+fn mask_secrets(dump: &mut Pieces<'_>) -> (usize, BTreeSet<String>) {
+    let mut secrets = BTreeSet::new();
     let mut masked =
-        dump.in_each_width(|units, ticker| environment::mask_blocks(units, &mut learned, ticker));
-    masked += dump
-        .in_each_width(|units, ticker| environment::mask_single_variables(units, &learned, ticker));
+        dump.in_each_width(|units, ticker| environment::mask_blocks(units, &mut secrets, ticker));
+    masked += dump.in_each_width_by_kind(environment::mask_values);
     masked += dump.in_each_width(settings::mask_secret_settings);
     masked += dump.in_each_width(|units, ticker| emails::mask_emails(units, Mode::Dump, ticker));
     masked += dump.in_each_width(tokens::mask_tokens);
-    (masked, learned)
+    (masked, secrets)
 }
 
 /// [`mask_bytes_with_progress`] for a dump or a text file ([`Mode`]).
@@ -273,7 +283,7 @@ fn mask_in_mode(
 ) -> usize {
     let (passes, pieces) = match mode {
         Mode::Dump => (DUMP_PASSES, memory::pieces(bytes)),
-        Mode::Text => (TEXT_PASSES, std::iter::once(0..bytes.len()).collect()),
+        Mode::Text => (TEXT_PASSES, vec![memory::whole(bytes)]),
     };
     let mut text = Pieces {
         ticker: Ticker::new(&mut *progress, passes, bytes.len()),
@@ -286,11 +296,11 @@ fn mask_in_mode(
         sign_ins.extend(found.steam_logins);
         found.count
     });
-    let mut secrets = Learned::default();
+    let mut secrets = BTreeSet::new();
     if mode == Mode::Dump {
-        let (count, learned) = mask_secrets(&mut text);
+        let (count, found) = mask_secrets(&mut text);
         masked += count;
-        secrets = learned;
+        secrets = found;
     }
     masked += text.in_each_width(|units, ticker| {
         let targets = PathTargets::new(identity, units.width, mode);

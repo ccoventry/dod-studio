@@ -6,14 +6,18 @@
 //!
 //! A variable is `NAME=value` and a NUL. Windows keeps them as one block, one
 //! right after the other ([`mask_blocks`]); the game's C runtime also keeps
-//! each as a string of its own ([`mask_single_variables`]). A small dump
-//! takes pieces of memory around the addresses on the stacks, so a block's
-//! first variable can have lost its start, name included, and its last one
-//! its end.
+//! each as a string of its own, in memory whose other bytes can read as text:
+//! the one right before a name is often the memory manager's, and any value.
+//! So a variable on its own is found by its `=`, not by where its name seems
+//! to start ([`mask_values`]), and text that only reads like one loses what
+//! follows the `=` too: rather that than a password left in. A small dump
+//! takes pieces of memory around the addresses on the stacks, so a piece can
+//! start or end anywhere in a variable.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
 
+use super::memory::PieceKind;
 use super::units::{Units, Width, run_end};
 use super::{PROGRAM_EXTENSIONS, Ticker};
 
@@ -52,24 +56,20 @@ const MAX_NAME_UNITS: usize = 128;
 /// The longest value Windows takes.
 const MAX_VALUE_UNITS: usize = 32_767;
 
-/// The shortest name that makes a string on its own a variable. One that no
-/// block held must be in capitals (`MY_API_KEY=`), one of
-/// [`KNOWN_VARIABLES`] or named like a password ([`SECRET_WORDS`]):
-/// `name=value` is common in other data.
-const MIN_SINGLE_NAME_CHARS: usize = 3;
+/// The fewest units of text, name, `=` and value together, that are a
+/// variable on its own when a NUL or the piece's end follows (`ABC=1`). Code
+/// and numbers hold the odd shorter one.
+const MIN_ENDED_TEXT_UNITS: usize = 5;
 
-/// Variables that aren't in capitals and often hold something private.
-const KNOWN_VARIABLES: [&str; 6] = [
-    "all_proxy",
-    "ftp_proxy",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "path",
-];
+/// The fewest units of text that are a variable, or what is left of one, when
+/// nothing else says so: other data overwrote its end or its name, or the
+/// piece starts in its value.
+const MIN_TEXT_UNITS: usize = 8;
 
-/// What the name of a variable that holds a password has in it.
-const SECRET_WORDS: [&str; 6] = ["apikey", "api_key", "passwd", "password", "secret", "token"];
+/// [`MIN_TEXT_UNITS`] outside the program's memory, where Windows keeps no
+/// variables: a program file's ID there is 16 or 20 bytes of any value, and a
+/// debugger finds no names without it.
+const MIN_TABLE_TEXT_UNITS: usize = 24;
 
 /// The shortest value also masked where it stands without its name.
 const MIN_REPEATED_VALUE_CHARS: usize = 12;
@@ -77,16 +77,6 @@ const MIN_REPEATED_VALUE_CHARS: usize = 12;
 /// The most values looked for elsewhere: far more than any environment holds,
 /// and a limit for data that only reads like one.
 const MAX_REPEATED_VALUES: usize = 1_000;
-
-/// What the passes over the blocks learned.
-#[derive(Default)]
-pub(super) struct Learned {
-    /// The names of the variables, in capitals.
-    names: BTreeSet<String>,
-    /// The values that look like a password, a token or an ID: the program
-    /// can have copied one elsewhere ([`looks_secret`]).
-    pub(super) values: BTreeSet<String>,
-}
 
 /// One variable, by where its name, its value and the NUL after it are.
 struct Variable {
@@ -109,7 +99,8 @@ fn is_value_unit(unit: u16) -> bool {
     unit >= 0x20 || [0x09, 0x0A, 0x0D, 0x1B].contains(&unit)
 }
 
-/// Whether `unit` can be in the name of a variable that starts a block.
+/// Whether `unit` can be in the name of a variable that starts a block or
+/// stands on its own.
 fn is_name_unit(unit: u16) -> bool {
     u8::try_from(unit).is_ok_and(|b| b.is_ascii_alphanumeric() || b"_().-:{}#".contains(&b))
 }
@@ -188,13 +179,10 @@ impl<'u, 'b> Reader<'u, 'b> {
         })
     }
 
-    /// Whether a string starts at `at`: no text right before it. A line that
-    /// starts there is still the same string's.
-    fn starts_a_string(&self, at: usize) -> bool {
-        !self
-            .units
-            .before(at)
-            .is_some_and(|u| is_western_text(u, self.units.width) || (u < 0x20 && is_value_unit(u)))
+    /// Whether a name can start at `at`: whatever stands before it, unless
+    /// that belongs to the name.
+    fn starts_a_name(&self, at: usize) -> bool {
+        !self.units.before(at).is_some_and(is_name_unit)
     }
 
     /// The variables in a row from `at` on, and whether they are a block and
@@ -278,41 +266,90 @@ impl<'u, 'b> Reader<'u, 'b> {
     }
 
     /// Masks the values of `block` and what is left of a variable before it,
-    /// and adds its names and values to `learned`. Returns how many it masked.
-    fn mask_block(&mut self, block: &[Variable], learned: &mut Learned) -> usize {
+    /// and adds the values that look like a password, a token or an ID to
+    /// `secrets`. Returns how many it masked.
+    fn mask_block(&mut self, block: &[Variable], secrets: &mut BTreeSet<String>) -> usize {
         let rest = self.rest_before(block[0].name.start);
         let mut masked = usize::from(self.mask(&rest));
         for variable in block {
             if self.is_kept(variable) {
                 continue;
             }
-            if let Some(name) = self
-                .ascii(&variable.name)
-                .filter(|n| n.len() >= MIN_SINGLE_NAME_CHARS)
-            {
-                learned.names.insert(name.to_ascii_uppercase());
-            }
-            if learned.values.len() < MAX_REPEATED_VALUES
+            if secrets.len() < MAX_REPEATED_VALUES
                 && let Some(value) = self.ascii(&variable.value).filter(|v| looks_secret(v))
             {
-                learned.values.insert(value);
+                secrets.insert(value);
             }
             masked += usize::from(self.mask(&variable.value));
         }
         masked
     }
 
-    /// Whether `variable`, a string on its own, is an environment variable: a
-    /// block held its name, or the name says so ([`MIN_SINGLE_NAME_CHARS`]).
-    fn is_single_variable(&self, variable: &Variable, learned: &Learned) -> bool {
-        self.ascii(&variable.name).is_some_and(|name| {
-            let lower = name.to_ascii_lowercase();
-            learned.names.contains(&name.to_ascii_uppercase())
-                || KNOWN_VARIABLES.contains(&lower.as_str())
-                || SECRET_WORDS.iter().any(|word| lower.contains(word))
-                || (name.len() >= MIN_SINGLE_NAME_CHARS
-                    && name.contains(|c: char| c.is_ascii_uppercase())
-                    && !name.contains(|c: char| c.is_ascii_lowercase()))
+    /// The variable whose name ends at the `=` at `equals`, by the longest
+    /// name that can stand there (blanks after it aside), or `None` when
+    /// nothing follows the `=`.
+    fn variable_around(&mut self, equals: usize) -> Option<Variable> {
+        let value_from = equals + self.step();
+        let value_end = self
+            .value_end(value_from)
+            .min(value_from + MAX_VALUE_UNITS * self.step());
+        if value_end == value_from {
+            return None;
+        }
+        let blanks = self.run_before(equals, |u| u == u16::from(b' '));
+        Some(Variable {
+            name: self.run_before(blanks.start, is_name_unit),
+            value: value_from..value_end,
+        })
+    }
+
+    /// The units right before `at` that `belongs` takes, at most
+    /// [`MAX_NAME_UNITS`] of them.
+    fn run_before(&self, at: usize, belongs: impl Fn(u16) -> bool) -> Range<usize> {
+        let mut start = at;
+        while (at - start) / self.step() < MAX_NAME_UNITS
+            && self.units.before(start).is_some_and(&belongs)
+        {
+            start -= self.step();
+        }
+        start..at
+    }
+
+    /// How many units of text `range` starts with, counted up to
+    /// [`MIN_TABLE_TEXT_UNITS`].
+    fn text_units(&self, range: &Range<usize>) -> usize {
+        let width = self.units.width;
+        let end = run_end(self.units, range.start, MIN_TABLE_TEXT_UNITS, |u| {
+            is_western_text(u, width)
+        });
+        (end.min(range.end) - range.start) / self.step()
+    }
+
+    /// Whether a NUL or the piece's end follows `range`.
+    fn is_ended(&self, range: &Range<usize>) -> bool {
+        self.units.get(range.end).is_none_or(|u| u == 0)
+    }
+
+    /// Whether `variable`, found by its `=`, is text and not code or numbers
+    /// that hold a `=`.
+    fn is_text(&self, variable: &Variable, kind: PieceKind) -> bool {
+        let name = variable.name.len() / self.step();
+        let text = name + 1 + self.text_units(&variable.value);
+        if kind == PieceKind::Tables {
+            return text >= MIN_TABLE_TEXT_UNITS;
+        }
+        text >= MIN_TEXT_UNITS
+            || (name >= MIN_BLOCK_NAME_UNITS
+                && text >= MIN_ENDED_TEXT_UNITS
+                && self.is_ended(&variable.value))
+    }
+
+    /// Masks the text the piece starts with: it can be the end of a
+    /// variable's value. Returns whether there was any.
+    fn mask_first_text(&mut self) -> bool {
+        (0..self.step()).any(|at| {
+            let text = at..self.value_end(at);
+            self.text_units(&text) >= MIN_TEXT_UNITS && self.mask(&text)
         })
     }
 }
@@ -335,10 +372,12 @@ fn looks_secret(value: &str) -> bool {
 }
 
 /// Masks the values in every block of environment variables in a piece of a
-/// dump, and adds what they hold to `learned`. Returns how many it masked.
+/// dump, and adds those that look like a password, a token or an ID to
+/// `secrets`: the program can have copied one elsewhere ([`looks_secret`]).
+/// Returns how many it masked.
 pub(super) fn mask_blocks(
     units: &mut Units<'_>,
-    learned: &mut Learned,
+    secrets: &mut BTreeSet<String>,
     ticker: &mut Ticker<'_>,
 ) -> usize {
     let len = units.bytes.len();
@@ -347,13 +386,13 @@ pub(super) fn mask_blocks(
     let mut at = 0;
     while at < len {
         ticker.at(at);
-        let (row, is_block) = if reader.starts_a_string(at) {
+        let (row, is_block) = if reader.starts_a_name(at) {
             reader.row(at)
         } else {
             (Vec::new(), false)
         };
         if is_block {
-            masked += reader.mask_block(&row, learned);
+            masked += reader.mask_block(&row, secrets);
         }
         // Past a row that is no block too: one that starts later in it isn't
         // one either.
@@ -362,36 +401,43 @@ pub(super) fn mask_blocks(
     masked
 }
 
-/// Masks the value of every variable that stands on its own in a piece of a
-/// dump ([`Reader::is_single_variable`]), and what is left of one before it
-/// where the piece starts. Returns how many it masked.
-pub(super) fn mask_single_variables(
+/// Masks what follows every `=` in a piece of a dump, whatever stands before
+/// the name, but for the variables that stay ([`KEPT_VARIABLES`]) and what
+/// isn't text ([`Reader::is_text`]); and, in a piece of memory, the end of a
+/// value it starts with. Returns how many it masked.
+pub(super) fn mask_values(
     units: &mut Units<'_>,
-    learned: &Learned,
+    kind: PieceKind,
     ticker: &mut Ticker<'_>,
 ) -> usize {
     let len = units.bytes.len();
+    let step = units.width.bytes();
     let mut reader = Reader::new(units);
     let mut masked = 0;
     let mut is_first = true;
     let mut at = 0;
     while at < len {
         ticker.at(at);
-        let found = reader
-            .starts_a_string(at)
-            .then(|| reader.variable(at, is_name_unit))
+        let found = (reader.units.get(at) == Some(u16::from(b'=')))
+            .then(|| reader.variable_around(at))
             .flatten()
-            .filter(|v| reader.is_single_variable(v, learned) && !reader.is_kept(v));
+            .filter(|v| reader.is_text(v, kind));
         if let Some(variable) = found {
             let rest = reader.rest_before(variable.name.start);
-            if is_first && rest.start == 0 {
+            if is_first && rest.start < step {
                 masked += usize::from(reader.mask(&rest));
             }
-            masked += usize::from(reader.mask(&variable.value));
+            if !(reader.is_kept(&variable) && reader.is_ended(&variable.value)) {
+                masked += usize::from(reader.mask(&variable.value));
+            }
             at = variable.value.end;
             is_first = false;
+        } else {
+            at += 1;
         }
-        at += 1;
+    }
+    if kind == PieceKind::Memory {
+        masked += usize::from(reader.mask_first_text());
     }
     masked
 }

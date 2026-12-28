@@ -23,6 +23,26 @@ const MEMORY64_LIST: u32 = 9;
 /// `MINIDUMP_MEMORY_DESCRIPTOR` and `MINIDUMP_MEMORY_DESCRIPTOR64`.
 const DESCRIPTOR_BYTES: usize = 16;
 
+/// What a piece of the file is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PieceKind {
+    /// A piece of the program's memory, which can start in the middle of
+    /// anything.
+    Memory,
+    /// The dump's own tables and strings (threads, modules), whose numbers a
+    /// debugger needs.
+    Tables,
+    /// The whole of a file that lists no memory: it can be either.
+    Unknown,
+}
+
+/// A piece of the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct FilePiece {
+    pub(super) range: Range<usize>,
+    pub(super) kind: PieceKind,
+}
+
 /// A piece of memory: its address in the program and its place in the file.
 struct Piece {
     address: u64,
@@ -107,28 +127,60 @@ fn listed_memory(bytes: &[u8]) -> Vec<Piece> {
         .collect()
 }
 
-/// The whole file in order, split where a piece of memory starts or ends.
-/// Two that also follow one another in the program are one. A file
-/// that isn't a dump is one piece.
-pub(super) fn pieces(bytes: &[u8]) -> Vec<Range<usize>> {
+/// The pieces of memory in the file's order. Two that also follow one another
+/// in the program are one, and two that lie over one another are too.
+fn joined_memory(bytes: &[u8]) -> Vec<Range<usize>> {
     let mut listed = listed_memory(bytes);
     listed.sort_by_key(|p| p.file.start);
-    let mut cuts = BTreeSet::from([0, bytes.len()]);
-    let mut previous: Option<Piece> = None;
+    let mut joined: Vec<Range<usize>> = Vec::new();
+    let mut next_address = None;
     for piece in listed {
-        let goes_on = previous.as_ref().is_some_and(|p| {
-            p.file.end == piece.file.start
-                && p.address.checked_add(p.file.len() as u64) == Some(piece.address)
-        });
-        if !goes_on {
-            cuts.insert(piece.file.start);
-            cuts.extend(previous.map(|p| p.file.end));
+        let after = piece.address.checked_add(piece.file.len() as u64);
+        match joined.last_mut() {
+            Some(last)
+                if piece.file.start < last.end
+                    || (piece.file.start == last.end && next_address == Some(piece.address)) =>
+            {
+                last.end = last.end.max(piece.file.end);
+            }
+            _ => joined.push(piece.file),
         }
-        previous = Some(piece);
+        next_address = after;
     }
-    cuts.extend(previous.map(|p| p.file.end));
-    let cuts: Vec<usize> = cuts.into_iter().collect();
-    cuts.windows(2).map(|w| w[0]..w[1]).collect()
+    joined
+}
+
+/// The whole file in order, split where a piece of memory starts or ends. A
+/// file that isn't a dump is one piece.
+pub(super) fn pieces(bytes: &[u8]) -> Vec<FilePiece> {
+    let memory = joined_memory(bytes);
+    if memory.is_empty() {
+        return vec![whole(bytes)];
+    }
+    let mut out = Vec::new();
+    let mut at = 0;
+    let end = bytes.len()..bytes.len();
+    for range in memory.into_iter().chain([end]) {
+        out.push(FilePiece {
+            range: at..range.start,
+            kind: PieceKind::Tables,
+        });
+        at = range.end;
+        out.push(FilePiece {
+            range,
+            kind: PieceKind::Memory,
+        });
+    }
+    out.retain(|p| !p.range.is_empty());
+    out
+}
+
+/// `bytes` as one piece of which nothing is known.
+pub(super) fn whole(bytes: &[u8]) -> FilePiece {
+    FilePiece {
+        range: 0..bytes.len(),
+        kind: PieceKind::Unknown,
+    }
 }
 
 #[cfg(test)]
@@ -140,9 +192,19 @@ mod tests {
     fn a_dump_is_split_where_its_memory_is() {
         for list in [MemoryList::Listed, MemoryList::InARun] {
             let bytes = dump_of(&[(0x1000, b"first"), (0x9000, b"second")], list);
-            let held: Vec<&[u8]> = pieces(&bytes).into_iter().map(|r| &bytes[r]).collect();
+            let held: Vec<(&[u8], PieceKind)> = pieces(&bytes)
+                .into_iter()
+                .map(|p| (&bytes[p.range], p.kind))
+                .collect();
             assert_eq!(held.len(), 3);
-            assert_eq!(held[1..], [b"first".as_slice(), b"second"]);
+            assert_eq!(held[0].1, PieceKind::Tables);
+            assert_eq!(
+                held[1..],
+                [
+                    (b"first".as_slice(), PieceKind::Memory),
+                    (b"second", PieceKind::Memory)
+                ]
+            );
         }
     }
 
@@ -152,14 +214,13 @@ mod tests {
             &[(0x1000, b"first"), (0x1005, b"second")],
             MemoryList::Listed,
         );
-        assert_eq!(&bytes[pieces(&bytes)[1].clone()], b"firstsecond");
+        assert_eq!(&bytes[pieces(&bytes)[1].range.clone()], b"firstsecond");
     }
 
     #[test]
     fn a_file_that_is_no_dump_is_one_piece() {
         for bytes in [b"no dump at all".as_slice(), b"MDMP"] {
-            let found = pieces(bytes);
-            assert_eq!((found.len(), found[0].clone()), (1, 0..bytes.len()));
+            assert_eq!(pieces(bytes), [whole(bytes)]);
         }
     }
 
@@ -173,7 +234,10 @@ mod tests {
             let mut bytes = whole.clone();
             bytes[at] = 0xFF;
             let found = pieces(&bytes);
-            assert_eq!(found.iter().map(|r| r.len()).sum::<usize>(), bytes.len());
+            assert_eq!(
+                found.iter().map(|p| p.range.len()).sum::<usize>(),
+                bytes.len()
+            );
             pieces(&whole[..at]);
         }
     }

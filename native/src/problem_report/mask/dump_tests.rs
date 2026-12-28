@@ -47,19 +47,37 @@ fn environment() -> String {
     .join("\0")
 }
 
-/// Masks `text` alone in a piece of memory, in both widths, and gives back
-/// what is left of it.
+/// Masks `text` in a piece of memory that starts before it, in both widths,
+/// and gives back what is left of it.
 fn masked(text: &str) -> String {
-    let narrow = masked_memory(text.as_bytes());
-    let utf16 = masked_memory(&wide(text));
+    in_both_widths(text, masked_memory)
+}
+
+/// [`masked`] with `text` right where the piece starts.
+fn masked_at_an_edge(text: &str) -> String {
+    in_both_widths(text, masked_piece)
+}
+
+fn in_both_widths(text: &str, mask: impl Fn(&[u8]) -> Vec<u8>) -> String {
+    let narrow = mask(text.as_bytes());
+    let utf16 = mask(&wide(text));
     assert_eq!(utf16, wide(&String::from_utf8(narrow.clone()).unwrap()));
     String::from_utf8(narrow).unwrap()
 }
 
-/// Masks `memory` between two other pieces, and checks that those, the dump's
-/// tables and its length stay.
+/// Masks `memory` in a piece that starts with something else, and checks that
+/// it stays.
 fn masked_memory(memory: &[u8]) -> Vec<u8> {
-    let (before, after) = (b"text before".as_slice(), b"text after=1".as_slice());
+    let start = [1, 0];
+    let left = masked_piece(&[&start, memory].concat());
+    assert_eq!(left[..2], start);
+    left[2..].to_vec()
+}
+
+/// Masks `memory`, a whole piece between two others, and checks that those,
+/// the dump's tables and its length stay.
+fn masked_piece(memory: &[u8]) -> Vec<u8> {
+    let (before, after) = (b"before".as_slice(), b"after".as_slice());
     let mut bytes = dump_of(
         &[(0x1000, before), (0x5000, memory), (0x9000, after)],
         MemoryList::Listed,
@@ -69,8 +87,8 @@ fn masked_memory(memory: &[u8]) -> Vec<u8> {
     assert_eq!(bytes.len(), original.len());
     let end = bytes.len() - after.len();
     let start = end - memory.len();
-    assert_eq!(bytes[..start], original[..start]);
-    assert_eq!(bytes[end..], original[end..]);
+    assert!(bytes[..start] == original[..start]);
+    assert!(bytes[end..] == original[end..]);
     bytes[start..end].to_vec()
 }
 
@@ -103,7 +121,7 @@ fn a_block_keeps_its_names_and_only_the_values_that_name_no_one() {
     let names = |block: &str| -> Vec<String> {
         block
             .split('\0')
-            .filter_map(|v| v.rsplit_once('=').map(|(name, _)| name.to_string()))
+            .filter_map(|v| v.split_once('=').map(|(name, _)| name.to_string()))
             .collect()
     };
     assert_eq!(names(&masked(&environment())), names(&environment()));
@@ -117,7 +135,7 @@ fn a_piece_that_starts_or_ends_anywhere_in_a_block_holds_nothing_private() {
     for cut in 0..bytes.len() {
         let (first, second) = (&block[..cut], &block[cut..]);
         for piece in [first, second] {
-            let left = masked(piece);
+            let left = masked_at_an_edge(piece);
             for private in [
                 NAME,
                 EMAIL,
@@ -132,7 +150,7 @@ fn a_piece_that_starts_or_ends_anywhere_in_a_block_holds_nothing_private() {
         }
         // What a cut leaves of the token and the address, too: at least the
         // half of it that another variable stands next to.
-        let left = masked(second);
+        let left = masked_at_an_edge(second);
         for private in [EMAIL, TOKEN, ACCOUNT_ID] {
             let half = &private[private.len() / 2..];
             assert!(!left.contains(half), "{cut}: {left:?}");
@@ -144,12 +162,12 @@ fn a_piece_that_starts_or_ends_anywhere_in_a_block_holds_nothing_private() {
 fn a_variable_overwritten_at_its_start_loses_its_value() {
     for lost in ["\x01\x02\x03", "\u{7}"] {
         let text = format!("{lost}AT_TOKEN={TOKEN}\0OS=Windows_NT\0USERNAME=jkessler\0");
-        let left = masked(&text);
+        let left = masked_at_an_edge(&text);
         assert_eq!(
             left,
             format!("{lost}AT_TOKEN=xxxxxxxxxxxxxxxx\0OS=Windows_NT\0USERNAME=xxxxxxxx\0")
         );
-        let left = masked(&format!(
+        let left = masked_at_an_edge(&format!(
             "{lost}{TOKEN}\0NUMBER_OF_PROCESSORS=8\0OS=Windows_NT\0"
         ));
         assert_eq!(
@@ -163,21 +181,162 @@ fn a_variable_overwritten_at_its_start_loses_its_value() {
 fn the_end_of_a_longer_name_is_not_a_kept_one() {
     // `SECRET_OS=`, cut off where the memory starts.
     assert_eq!(
-        masked("OS=my own words\0OS=Windows_NT\0"),
-        "OS=xxxxxxxxxxxx\0OS=Windows_NT\0"
+        masked_at_an_edge("OS=mine\0OS=Windows_NT\0"),
+        "OS=xxxx\0OS=Windows_NT\0"
+    );
+}
+
+/// What a made-up variable's value holds in the tests below: no token's or
+/// address's shape, so only the rule for variables can find it.
+const VALUE: &str = "zq words of mine";
+
+/// Masks pieces of memory that each start with one of `starts`, hold `rest`
+/// and end with a NUL, all in one dump, and gives back what is left of each.
+fn masked_after(starts: &[Vec<u8>], rest: &[u8]) -> Vec<Vec<u8>> {
+    let pieces: Vec<Vec<u8>> = starts
+        .iter()
+        .map(|start| [start, rest, &[0, 0]].concat())
+        .collect();
+    let memory: Vec<(u64, &[u8])> = (0x1_0000..)
+        .step_by(0x1000)
+        .zip(pieces.iter().map(Vec::as_slice))
+        .collect();
+    let mut bytes = dump_of(&memory, MemoryList::Listed);
+    mask_bytes(&mut bytes, &identity());
+    let mut at = bytes.len() - pieces.iter().map(Vec::len).sum::<usize>();
+    pieces
+        .iter()
+        .map(|piece| {
+            at += piece.len();
+            bytes[at - piece.len()..at].to_vec()
+        })
+        .collect()
+}
+
+/// The names a variable can have in the tests below.
+const NAMES: [&str; 9] = [
+    "APP_MODE",
+    "Notes",
+    "speed",
+    "http_proxy",
+    "ProgramFiles(x86)",
+    "odd name",
+    "set by hand ",
+    "CLÉ",
+    "X",
+];
+
+#[test]
+fn a_variables_value_goes_whatever_byte_stands_before_its_name() {
+    // One and two bytes, since Windows keeps some of its own there.
+    let starts: Vec<Vec<u8>> = (0..=u8::MAX)
+        .flat_map(|b| [vec![b], vec![0, b], vec![b, 0], vec![b'A', b], vec![b, b]])
+        .collect();
+    for name in NAMES {
+        let variable = format!("{name}={VALUE}");
+        for rest in [variable.clone().into_bytes(), wide(&variable)] {
+            for (start, left) in starts.iter().zip(masked_after(&starts, &rest)) {
+                assert!(!holds(&left, "words"), "{name:?} after {start:?}");
+                assert!(!holds(&left, "mine"), "{name:?} after {start:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_utf16_variables_value_goes_whatever_unit_stands_before_its_name() {
+    let starts: Vec<Vec<u8>> = (0..=u16::MAX).map(|u| u.to_le_bytes().to_vec()).collect();
+    let left = masked_after(&starts, &wide(&format!("APP_MODE={VALUE}")));
+    for (start, left) in starts.iter().zip(left) {
+        assert!(!holds(&left, "words") && !holds(&left, "mine"), "{start:?}");
+    }
+}
+
+#[test]
+fn a_short_value_goes_whatever_byte_stands_before_its_name() {
+    let starts: Vec<Vec<u8>> = (0..=u8::MAX).map(|b| vec![b]).collect();
+    for rest in ["ABC=5", "PIN=5071", "Mode=q"] {
+        let (name, value) = rest.split_once('=').unwrap();
+        for rest in [rest.as_bytes().to_vec(), wide(rest)] {
+            for (start, left) in starts.iter().zip(masked_after(&starts, &rest)) {
+                let value = format!("={value}");
+                assert!(!holds(&left, &value), "{name} after {start:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_block_after_any_byte_loses_every_value() {
+    let starts: Vec<Vec<u8>> = (0..=u8::MAX).map(|b| vec![b]).collect();
+    let block = format!("One={VALUE}\0b={VALUE}\0Two={VALUE}\0OS=Windows_NT\0\0");
+    for rest in [block.clone().into_bytes(), wide(&block)] {
+        for (start, left) in starts.iter().zip(masked_after(&starts, &rest)) {
+            assert!(!holds(&left, "words") && !holds(&left, "mine"), "{start:?}");
+            assert!(holds(&left, "OS=Windows_NT"), "{start:?}");
+        }
+    }
+}
+
+#[test]
+fn a_variable_cut_anywhere_by_the_edge_of_its_memory_loses_its_value() {
+    // Seven letters of a value with nothing else to tell it by can stay.
+    const LONGEST_LEFT: usize = 7;
+    for before in ["", "\n", "$", "Q"] {
+        let text = format!("{before}APP_MODE={VALUE}\0");
+        let equals = text.find('=').unwrap();
+        for cut in 1..text.len() {
+            let start = masked_at_an_edge(&text[..cut]);
+            assert!(cut <= equals + 1 || !start.contains("=z"), "{start:?}");
+            let end = masked_at_an_edge(&text[cut..]);
+            let left = VALUE.len().min(text.len() - 1 - cut);
+            assert!(left <= LONGEST_LEFT || !end.contains("mine"), "{end:?}");
+        }
+    }
+}
+
+#[test]
+fn a_variable_whose_end_other_data_overwrote_loses_what_is_left() {
+    for (text, want) in [
+        ("\nAPP_MODE=zq wor\x05\0", "\nAPP_MODE=xxxxxx\x05\0"),
+        ("\x05=zq words\x05\0", "\x05=xxxxxxxx\x05\0"),
+        ("\x05DE=zq wo\x05\0", "\x05DE=xxxxx\x05\0"),
+    ] {
+        assert_eq!(masked(text), want);
+    }
+}
+
+#[test]
+fn only_a_whole_kept_name_keeps_its_value() {
+    for before in ["\x01", "\n", "A", "$"] {
+        assert_eq!(
+            masked(&format!("{before}windir=C:\\Win\0")),
+            format!("{before}windir=xxxxxx\0")
+        );
+    }
+    assert_eq!(masked("\0windir=C:\\Win\0"), "\0windir=C:\\Win\0");
+    // Other data wrote over its end.
+    assert_eq!(
+        masked("\0windir=C:\\Win mine\x05"),
+        "\0windir=xxxxxxxxxxx\x05"
     );
 }
 
 #[test]
-fn a_variable_on_its_own_is_masked_by_its_capitals_or_by_the_block() {
-    let block = "Notes=ab\0CHAT_ID=5\0\0";
-    let alone = "\x01\x08Notes=my own\0\x01\x08MY_KEY=5 6\0\x01\x08speed=fast\0";
+fn numbers_that_read_like_a_variable_stay_in_the_dumps_own_tables() {
+    // Two addresses in the dump's table, and the same bytes in its memory.
+    let text = *b"\0AB=mine";
+    let numbers = [u64::from_le_bytes(text), u64::from_le_bytes(*b"ABCD=one")];
+    let memory = [&text[..], b"\0"].concat();
     let mut bytes = dump_of(
-        &[(0x1000, &wide(block)), (0x9000, alone.as_bytes())],
-        MemoryList::InARun,
+        &[(numbers[0], &memory), (numbers[1], b"\x01")],
+        MemoryList::Listed,
     );
+    let tables = bytes.len() - memory.len() - 1;
+    let original = bytes.clone();
     mask_bytes(&mut bytes, &identity());
-    assert!(bytes.ends_with(b"\x01\x08Notes=xxxxxx\0\x01\x08MY_KEY=xxx\0\x01\x08speed=fast\0"));
+    assert!(bytes[..tables] == original[..tables]);
+    assert_eq!(&bytes[tables..], b"\0AB=xxxx\0\x01");
 }
 
 #[test]
@@ -244,7 +403,7 @@ fn email_addresses_are_masked_wherever_they_stand() {
         ("to jo@mail.example.", "to xxxxxxxxxxxxxxx."),
         ("<j.k+a@a-b.mail.example>", "<xxxxxxxxxxxxxxxxxxxxxx>"),
         ("'jo@mail.example'", "'xxxxxxxxxxxxxxx'"),
-        ("?u=jo%40mail.example&x", "?u=xxxxxxxxxxxxxxxxx&x"),
+        ("?u:jo%40mail.example&x", "?u:xxxxxxxxxxxxxxxxx&x"),
         ("jo@mail.example:27015", "xxxxxxxxxxxxxxx:27015"),
         ("jo\\u0040mail.example,", "xxxxxxxxxxxxxxxxxxxx,"),
         ("jo@mail.xn--p1ai,", "xxxxxxxxxxxxxxxx,"),
@@ -308,7 +467,6 @@ fn tokens_are_masked_by_how_they_start() {
         "basic settings",
         "authorization settings",
         "Authorization: required",
-        "authorization = disabled",
         "ASIA-Cup-2026-dod_anzio-finals.dem",
     ] {
         assert_eq!(masked(kept), kept);
@@ -337,8 +495,8 @@ fn a_token_right_after_a_url_encoded_character_is_masked() {
             format!("eyA{tail}.eyA"),
         ] {
             assert_eq!(
-                masked(&format!("Secure=7650{between}{token}")),
-                format!("Secure=7650{between}{}", "x".repeat(token.len()))
+                masked(&format!("Secure:7650{between}{token}")),
+                format!("Secure:7650{between}{}", "x".repeat(token.len()))
             );
         }
     }
@@ -352,8 +510,8 @@ fn what_a_web_request_signs_in_with_is_masked() {
             "authorization: bearer xxxxxxxxxxxxxxxx;",
         ),
         (
-            "Authorization: Basic am86d29yZHM=;",
-            "Authorization: Basic xxxxxxxxxxxx;",
+            "Authorization: Basic am86d29yZHM=\0;",
+            "Authorization: Basic xxxxxxxxxxxx\0;",
         ),
         (
             "\"Authorization\":\"a1b2c3d4\"",
@@ -464,19 +622,13 @@ fn an_odd_variable_in_a_block_loses_its_value() {
 }
 
 #[test]
-fn a_variable_on_its_own_is_known_by_what_it_holds() {
-    for name in ["http_proxy", "Path", "_authToken", "npm_config_password"] {
-        assert_eq!(
-            masked(&format!("\x01{name}=my own\0")),
-            format!("\x01{name}=xxxxxx\0")
-        );
-    }
-}
-
-#[test]
-fn a_line_that_reads_like_a_variable_leaves_the_text_after_it() {
-    let console = "\x01the console\nFPS=100\nline two\nline three\0";
-    assert_eq!(masked(console), console);
+fn a_line_that_reads_like_a_variable_takes_the_text_after_it_along() {
+    // The line break can be the memory manager's byte before a name, and a
+    // value can have several lines.
+    assert_eq!(
+        masked("\x01the console\nFPS=100\nline two\0then\0"),
+        "\x01the console\nFPS=xxxxxxxxxxxx\0then\0"
+    );
 }
 
 #[test]
@@ -492,7 +644,7 @@ fn a_path_cut_anywhere_keeps_at_most_two_letters_of_the_user_name() {
     let path = r"D:\Users\jkessler\Desktop";
     for cut in 1..path.len() {
         for piece in [&path[..cut], &path[cut..]] {
-            let left = masked(piece);
+            let left = masked_at_an_edge(piece);
             for three in ["jke", "kes", "ess", "ssl", "sle", "ler"] {
                 assert!(!left.contains(three), "{piece}: {left}");
             }
