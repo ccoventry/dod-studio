@@ -57,7 +57,7 @@ test('a folder whose free space is unknown is not said to be on a missing drive'
   });
   await expect(page.locator('#setup-step-content .setup-free')).toHaveText("Drive can't be used");
   await page.evaluate(() => window.__win.open('renders'));
-  await expect(page.locator('#setup-step-content .setup-free')).toHaveText('Free space unknown');
+  await expect(page.locator('#setup-step-content .setup-free')).toHaveText("Drive not connected, or its free space can't be read");
 });
 
 test('the card hides once every required step is set', async ({ page }) => {

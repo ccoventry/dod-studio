@@ -28,14 +28,14 @@ describe('the Scheduled Commands warning', () => {
 
   it('sends mirv_movie_fps to Capture FPS and calls nothing harmless', () => {
     const fps = about('mirv_movie_fps', 'fps_max,');
-    expect(fps).toContain('Capture FPS: change it there');
+    expect(fps).toContain('Capture FPS (AGR FPS in AGR mode): change it there');
     expect(fps).not.toContain('Initial Commands');
     expect(advice).not.toMatch(/not dangerous|short-lived/);
   });
 
   it('gives Initial Commands for the sound export and the fast-forward settings', () => {
     expect(about('mirv_movie_export_sound', 'mirv_movie_fps')).toContain('Set it in Initial Commands');
-    expect(about('fps_max,')).toContain('Set those three in Initial Commands');
+    expect(about('fps_max,')).toContain('Set those three in Initial Commands instead (OBS mode always uses its own)');
   });
 
   it('says OBS captures keep their sound, and so does the type-ahead', () => {

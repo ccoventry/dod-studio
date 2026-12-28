@@ -118,6 +118,8 @@ pub fn ramp_alias_lines(config: &PatcherConfig) -> String {
 
 /// The two alias lines the helper cfg carries. Of `init_commands`, only the
 /// lines this batch delivers count: a clip never had what a dropped one sets.
+/// That is as planned: a batch that can't seek and falls back to patching keeps
+/// the lines a seeking one delivers.
 pub fn speed_alias_lines(
     config: &PatcherConfig,
     init_commands: &[String],
