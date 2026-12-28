@@ -345,8 +345,12 @@ test('Demos says how a batch ended, until Clips was opened', async ({ page }) =>
   const payload = await startBatch(page);
   await page.locator('.shell-item[data-page="demos"]').click();
   await goTo(page, 3);
-  await endBatch(page, payload, { results: ['ok', 'no_frames', 'ok', 'ok'] });
   const foot = page.locator('.highlights-foot');
+  // While its takes are checked, when it can no longer be cancelled, it still runs.
+  await status(page, { stage: 'checking', index: 4 });
+  await expect(page.locator('#cancel-batch-btn')).toBeDisabled();
+  await expect(foot).toContainText('A capture batch is running.');
+  await endBatch(page, payload, { results: ['ok', 'no_frames', 'ok', 'ok'] });
   await expect(foot).toContainText('The batch ended. 3 of 4 captured. 1 needs another go.');
   await foot.getByRole('button', { name: 'Open Clips' }).click();
   await expect(strip(page)).toContainText('3 of 4 captured');

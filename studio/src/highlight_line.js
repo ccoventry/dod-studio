@@ -77,7 +77,8 @@ function buildRange(streak, onChange) {
     to.value = streak.end_index + 1;
     const cut = isRangeModified(streak);
     if (!cut && document.activeElement === reset) from.focus({ preventScroll: true });
-    reset.hidden = !cut;
+    // Out of sight in its place: what is under it stays put while it is pressed.
+    reset.disabled = !cut;
   };
   wireKillRange(node, streak, () => {
     draw();
@@ -175,7 +176,7 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
       },
     });
     node.append(kills, fields, slot, clip.node);
-    let noted = '';
+    let noted = { words: '', other: null };
     return {
       node,
       refresh() {
@@ -186,8 +187,9 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
         // Only where the two copies differ is there something to do here.
         const conflict = same.conflictOf(streak);
         const words = conflict ? sameHighlightNote(streak, same, row.isShown) : '';
-        if (words === noted) return;
-        noted = words;
+        // The same words can be of another copy: a rescan of its demo makes a new one.
+        if (words === noted.words && conflict?.other === noted.other) return;
+        noted = { words, other: conflict?.other };
         if (slot.contains(document.activeElement)) node.querySelector('.streak-notes-input').focus({ preventScroll: true });
         slot.innerHTML = words;
         wireUseOnBoth(slot, { streak, demo: part, conflict, stillInQueue: (s) => same.holds(s), onChanged: row.redraw });
@@ -261,7 +263,6 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
     const state = buildState(row);
     const watch = button('streak-try-btn highlights-watch', S.WATCH);
     watch.dataset.try = 'watch';
-    watch.disabled = isTryBusy();
     watch.setAttribute('aria-label', S.watch(rowNum));
     const marks = createMarkWords({
       label: S.marks(rowNum),
@@ -284,6 +285,7 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
       const count = Number(streak.kill_count) || 0;
       kills.replaceChildren(String(count), el('small', '', H.KILLS_UNIT));
       kills.title = H.killsTitle(count);
+      watch.disabled = isTryBusy();
       item.classList.toggle('highlights-is-dim', !!rowDim(isSkipped(streak), row.same.repeatOf(streak)));
       [words, state, marks, open].forEach((piece) => piece?.refresh());
     }

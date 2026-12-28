@@ -30,7 +30,7 @@ html.new-ui #detail-pane {
 html.new-ui #detail-pane > :is(.panel-header, .batch-results),
 .highlights-header[hidden],
 .highlights-foot[hidden],
-.highlights-item [hidden] {
+html.new-ui #detail-pane .highlights-item [hidden][hidden] {
   display: none;
 }
 
@@ -408,6 +408,11 @@ html.new-ui #detail-pane :is(.highlights-watch, .highlights-mark, .highlights-ar
   color: var(--text-strong);
 }
 
+/* The chosen mark's colour is made for the line's own ground. */
+html.new-ui #detail-pane .highlights-mark[aria-pressed="true"]:hover:not(:disabled) {
+  background: none;
+}
+
 /* ── Under an open line ────────────────────────────────────────────────────── */
 
 .highlights-is-open {
@@ -506,6 +511,10 @@ html.new-ui #detail-pane .kr-reset-btn {
   min-width: 26px;
   min-height: 26px;
   border-radius: 6px;
+}
+
+html.new-ui #detail-pane .highlights-range .kr-reset-btn:disabled {
+  visibility: hidden;
 }
 
 html.new-ui #detail-pane .highlights-open > .same-highlight-slot {

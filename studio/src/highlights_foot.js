@@ -3,43 +3,39 @@
 // way from it to the Clips page: where a Keep goes and how many went, that a capture batch
 // runs, and how one ended that nobody has looked at on Clips yet.
 
-import { button, el, find } from './shell_nodes.js';
-import { lastBatch, onLastBatch } from './batch_results.js';
+import { button, el } from './shell_nodes.js';
 import { endWords } from './clips_batch_words.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.HIGHLIGHTS_SIDE;
 
+/** Whether a `batch` that ended is still to be said: `seen` is when the last one ended that
+ *  the Clips page showed, and `paths` are the project's demos. One with highlights of none
+ *  of them is another project's. */
+export function isNews(batch, { seen, paths }) {
+  if (!batch || batch.ended === seen) return false;
+  return !batch.uids.length || paths.some((path) => batch.uids.some((uid) => uid.startsWith(`${path}#`)));
+}
+
 /**
- * @param {object} app  getDemos() the project's, and openClips() for its button.
+ * @param {object} app  getDemos() the project's, batch what the Clips page knows of the
+ *   capture batch (clips_page.js), and openClips() for the button.
  * @returns {{ show: (pane, undo) => Function, saysBatch: () => boolean }}  show() puts the
  *   line at the end of `pane` and answers with what draws it: refresh({ demos, clips }) with
  *   the demos listed and a function that counts their clips. saysBatch(): whether the line
  *   is about a batch, running or ended.
  */
-export function createHighlightsFoot({ getDemos, openClips }) {
+export function createHighlightsFoot({ getDemos, batch, openClips }) {
   // When the batch ended whose end was there to see on the Clips page.
   let seen = null;
   let refresh = null;
-  onLastBatch(() => refresh?.());
-
-  const isRunning = () => !find('#cancel-batch-btn').disabled;
-
-  /** The last batch, until Clips was opened after it. One with no highlight of this
-   *  project is another project's. */
-  function news() {
-    const batch = lastBatch();
-    if (document.documentElement.dataset.page === 'clips') seen = batch?.ended ?? seen;
-    if (!batch || batch.ended === seen) return null;
-    const uids = (batch.rows ?? []).flatMap((row) => row.uids);
-    const isOurs = !uids.length || getDemos().some(({ path }) => uids.some((uid) => uid.startsWith(`${path}#`)));
-    return isOurs ? batch : null;
-  }
+  batch.onNews(() => refresh?.());
 
   function batchText() {
-    if (isRunning()) return S.CAPTURING;
-    const batch = news();
-    return batch ? S.batchEnded(endWords({ batch, renders: null })) : '';
+    if (batch.isRunning()) return S.CAPTURING;
+    const last = batch.last();
+    if (document.documentElement.dataset.page === 'clips') seen = last?.ended ?? seen;
+    return isNews(last, { seen, paths: getDemos().map(({ path }) => path) }) ? S.batchEnded(endWords({ batch: last, renders: null })) : '';
   }
 
   function show(pane, undo) {
@@ -58,7 +54,6 @@ export function createHighlightsFoot({ getDemos, openClips }) {
       if (!foot.hidden && words.textContent !== text) words.textContent = text;
     };
     const observer = new MutationObserver(() => refresh?.());
-    observer.observe(find('#cancel-batch-btn'), { attributeFilter: ['disabled'] });
     observer.observe(document.documentElement, { attributeFilter: ['data-page'] });
     undo.push(() => { refresh = null; }, () => foot.remove(), () => observer.disconnect());
     return refresh;

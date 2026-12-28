@@ -15,6 +15,7 @@ import { confirmMissingWads } from './missing_wads.js';
 import { highlightStartSeconds, highlightDurationSeconds } from './highlight_time.js';
 import { clockFloor, durationText } from './time_format.js';
 import { playersOf, matchesPlayer } from './detail_player_filter.js';
+import { createLookList } from './look_list.js';
 import { highlightCardHtml } from './highlight_card.js';
 import { fillKillRange, wireClipName, wireKillRange, wireNote, wireStatus } from './highlight_fields.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
@@ -198,10 +199,12 @@ export function tickShownForCapture() {
   return changed;
 }
 
-/** Unticks `streaks` again, those the project still has. */
+/** Unticks `streaks` again, those the project still has; how many that were. */
 export function untickAgain(streaks) {
-  streaks.filter((s) => currentSame.holds(s)).forEach((s) => { s.selected = false; });
-  redrawAndTell();
+  const here = streaks.filter((s) => currentSame.holds(s));
+  here.forEach((s) => { s.selected = false; });
+  if (here.length) redrawAndTell();
+  return here.length;
 }
 
 /** Deselects every streak in `currentDemo` — the Select All box's
@@ -408,6 +411,7 @@ export const shownDemos = () => currentParts;
 
 // The new look's, or null for today's (highlights_side.js).
 let currentLook = null;
+const lookList = createLookList((hltvDemo) => listBar(null, hltvDemo));
 
 /** Sets the look of Highlight Details and draws it again. `list(rows)` makes the list in
  *  place of today's cards, or gives the one there is, brought up to date: a row is a
@@ -452,8 +456,7 @@ function readyToList(streak) {
 }
 
 /** Fills `container` with the look's list of `rows`, under the demo's warning and an HLTV
- *  demo's Player box. A list that is there already isn't taken out of the page: what is
- *  being typed in it goes on. */
+ *  demo's Player box (look_list.js). */
 function drawLookList(container, rows, { groupView, showPlayer, damageWarning }) {
   const shown = rows.filter(({ part, streak }) => isVisibleStreak(part, streak));
   const list = currentLook.list(shown.map(({ part, partIdx, streak }, i) => {
@@ -463,10 +466,8 @@ function drawLookList(container, rows, { groupView, showPlayer, damageWarning })
       partChip: groupView ? partChipHtml(part, groupView.numbers[partIdx], groupView.count) : '',
     };
   }));
-  [...container.childNodes].forEach((node) => { if (node !== list) node.remove(); });
-  if (!list.isConnected) container.append(list);
   const hltvDemo = showPlayer ? currentParts.find(listsEveryPlayer) : null;
-  list.before(...[damageWarning, hltvDemo && listBar(null, hltvDemo)].filter(Boolean));
+  lookList.fill(container, { list, warning: damageWarning, hltvDemo, picked: detailPlayer });
 }
 
 function drawDetailView(demo, selectedDemoIdx) {

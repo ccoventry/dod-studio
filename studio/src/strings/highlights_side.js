@@ -62,7 +62,7 @@ export const HIGHLIGHTS_SIDE_STRINGS = {
     CAPTURING: 'A capture batch is running. Clips shows how far it is.',
     batchEnded: ({ title, detail }) => `The batch ended. ${title}.${detail ? ` ${detail}` : ''}`,
     OPEN_CLIPS: 'Open Clips',
-    OPEN_CLIPS_TITLE: 'Opens the Clips page: with just this demo\'s clips when it has some and no batch runs',
+    OPEN_CLIPS_TITLE: 'Opens the Clips page: with this demo\'s clips when it has some, or with all of them for a batch',
 
     // After what a review's end says.
     answersInClips({ keeps, maybes }) {

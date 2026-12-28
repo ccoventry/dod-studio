@@ -70,19 +70,20 @@ function greyWhileSending(review) {
 
 /**
  * @param {object} app  getDemos(), reviewMode (review_mode.js), getTakeIndex(), and
- *   openClips(pick) of the Clips page (clips_page.js).
+ *   the Clips page's openClips(pick) and what it knows of the capture batch, `batch`
+ *   (clips_page.js).
  * @returns {{ show: () => void, hide: () => void }}  Each does nothing when the
  *   side is already that way.
  */
-export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, openClips }) {
+export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, batch, openClips }) {
   // What hide() undoes, last first; null while hidden.
   let undo = null;
   // The demos listed and what their list is called.
   let shown = { demos: [], name: '' };
-  // streak -> its clip, per demo, for those the Clips page lists; read again after a
-  // draw and after each change, as a take or a mark may have come since.
+  // streak -> its clip, per demo, for those the Clips page lists; read again before
+  // each draw and after each change, as a take or a mark may have come since.
   let clips = new Map();
-  const foot = createHighlightsFoot({ getDemos, openClips: showClips });
+  const foot = createHighlightsFoot({ getDemos, batch, openClips: showClips });
 
   const clipsOf = (demo) => {
     if (!clips.has(demo)) clips.set(demo, new Map(collectClips([demo], getTakeIndex()).map((clip) => [clip.streak, clip])));
@@ -103,10 +104,7 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, openC
     logFrontendEvent(S.tickAllLog(ticked.length));
     const undoTicks = {
       label: STRINGS.HIGHLIGHTS.UNDO,
-      onClick() {
-        untickAgain(ticked);
-        logFrontendEvent(S.tickAllUndoneLog(ticked.length));
-      },
+      onClick: () => logFrontendEvent(S.tickAllUndoneLog(untickAgain(ticked))),
     };
     const open = { label: S.OPEN_CLIPS, onClick: () => showClips() };
     showToast(S.tickedAll(ticked.length), 'info', TICKED_TOAST_MS, { actions: ticked.length ? [undoTicks, open] : [open] });

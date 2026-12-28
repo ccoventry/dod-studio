@@ -26,7 +26,7 @@ async function answer(page, { n, verdict, note }) {
   await page.evaluate(([said, edit]) => {
     if (edit) window.__mockEmit('review_event', edit);
     window.__mockEmit('review_event', said);
-  }, [{ kind: 'answer', verdict, ...range }, note && { kind: 'edit', note, ...range }]);
+  }, [{ kind: 'answer', verdict, note, ...range }, note && { kind: 'edit', note, ...range }]);
 }
 
 /** The words of `line` with less than 4.5 to 1 between them and what is behind them. */
@@ -86,6 +86,9 @@ test('a highlight is one line: what it is, Watch, three marks and an arrow', asy
   await page.setViewportSize({ width: 1600, height: 900 });
   await bootSide(page);
   await expect(lines(page)).toHaveCount(6);
+  // The word that isn't there is no stop for the Tab key either.
+  await expect(lines(page).nth(4).locator('.highlights-state-word')).toHaveCSS('display', 'none');
+  await expect(lines(page).nth(2).getByRole('group', { name: 'Review, highlight 3', exact: true })).toBeVisible();
   const first = lines(page).first();
   await expect(first.locator('.highlights-what')).toHaveText(/^3:20\s*\S+.*Thompson ×4$/);
   // What a line has to press, and nothing that is kept out of sight.
@@ -111,6 +114,7 @@ test('the arrow opens its kills, which of them to clip, and the note, where they
   await arrow(line).click();
   await expect(arrow(line)).toHaveAttribute('aria-expanded', 'true');
   await expect(arrow(line)).toBeFocused();
+  await expect(line.getByRole('group', { name: 'Highlight 4', exact: true })).toBeVisible();
   const kills = line.getByRole('list', { name: 'Kills' }).getByRole('listitem');
   await expect(kills).toHaveText(['11:05K98', '11:08Stick', '11:08Stick', '11:14Spade', '11:17Luger', '11:21K98', '11:21K98']);
   const [from, to] = ['First kill', 'Last kill'].map((name) => line.getByRole('spinbutton', { name }));
@@ -283,9 +287,12 @@ test('a note being typed goes on while the game answers for others, and the arro
   const note = line.getByRole('textbox', { name: 'Note' });
   await note.click();
   await page.keyboard.type('Across the ');
+  // The foot's words are left as they are: written again, they would be read out again.
+  const said = await foot(page).locator('p').evaluateHandle((p) => p.firstChild);
   await answer(page, { n: 0, verdict: 'maybe' });
   await expect(chosen(lines(page).nth(0))).toHaveText('Maybe');
   await expect(note).toBeFocused();
+  expect(await said.evaluate((node) => node.isConnected)).toBe(true);
   await page.keyboard.type('bridge');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowUp');
@@ -324,6 +331,47 @@ test('a press right after typing does what it was on', async ({ page }) => {
   await expect(line.getByRole('textbox', { name: 'Note' })).toHaveValue('Typed, and the box not left');
 });
 
+test('Watch is there again after a start that ended while another demo was open', async ({ page }) => {
+  await bootSide(page);
+  const watch = lines(page).first().locator('.highlights-watch');
+  await page.evaluate(async () => {
+    const { setTryBusy } = await import('/src/watch_in_game_logic.js');
+    window.__busy = (on) => {
+      setTryBusy(on);
+      document.querySelectorAll('.streak-try-btn').forEach((btn) => { btn.disabled = on; });
+    };
+    window.__busy(true);
+  });
+  await expect(watch).toBeDisabled();
+  await openDemo(page, NAMES.NONE);
+  await page.evaluate(() => window.__busy(false));
+  await openDemo(page, NAMES.AVALANCHE);
+  await expect(watch).toBeEnabled();
+});
+
+test('Use on both answers for the copy that is there now, after a rescan of its demo too', async ({ page }) => {
+  await page.goto('/tests/e2e/same-highlight.html');
+  await page.waitForFunction(() => window.__harnessReady === true);
+  await page.evaluate(async () => {
+    const { setDetailLook } = await import('/src/detail_pane.js');
+    const { createHighlightLines } = await import('/src/highlight_line.js');
+    const { list } = createHighlightLines({ clipOf: () => null, openInClips() {}, onChange() {} });
+    window.__demos[1].streaks[1].curation = 'Skip';
+    setDetailLook({ list, drawn() {} });
+    window.__show(1);
+  });
+  await arrow(lines(page).nth(1)).click();
+  await expect(page.locator('.same-highlight-use-btn')).toHaveCount(1);
+  // New highlights with the same answers, so the line says the same.
+  await page.evaluate(() => {
+    window.__demos[0].streaks = structuredClone(window.__demos[0].streaks);
+    window.__show(1);
+  });
+  await page.locator('.same-highlight-use-btn').click();
+  expect(await page.evaluate(() => window.__demos[0].streaks[1].curation)).toBe('Skip');
+  await expect(page.locator('.same-highlight-use-btn')).toHaveCount(0);
+});
+
 test('Open Clips in a message from before the look was off changes nothing in it later', async ({ page }) => {
   await bootSide(page);
   await side(page).locator('.highlights-more').click();
@@ -338,8 +386,16 @@ test('Open Clips in a message from before the look was off changes nothing in it
 test('an HLTV demo\'s lines name their player, and the Player box shows one\'s', async ({ page }) => {
   await bootSide(page, { name: NAMES.HLTV });
   await expect(lines(page).locator('.highlights-player')).toHaveText(PLAYERS);
-  await page.locator('#detail-player-filter').selectOption(PLAYERS[0]);
+  const box = page.locator('#detail-player-filter');
+  await box.focus();
+  // The game's word on another demo draws this one again too, and the box keeps the focus.
+  await answer(page, { n: 4, verdict: 'yes' });
+  await expect(page.locator('.shell-item[data-page="clips"] .shell-item-count')).toHaveText('6');
+  await expect(box).toBeFocused();
+  await box.selectOption(PLAYERS[0]);
   await expect(lines(page)).toHaveCount(1);
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue(PLAYERS[0]);
   await openDemo(page, NAMES.AVALANCHE);
   await expect(lines(page).locator('.highlights-player')).toHaveCount(0);
   await expect(page.locator('#detail-player-filter')).toBeHidden();
