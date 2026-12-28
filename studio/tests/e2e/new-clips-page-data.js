@@ -43,7 +43,7 @@ export const makeDemos = () => [
     streak(665, of('MP40', 5), { ...keep, selected: true }),
     streak(200, of('Thompson', 4), { curation: 'Maybe', status: 'Captured' }),
     streak(1200, of('MP40', 3), { curation: 'Skip', status: 'Captured' }),
-  ], { recorder_id: '76561198000000002', recorder_name: 'Brain' }),
+  ].map((s) => ({ ...s, target_player: 'Brain' })), { recorder_id: '76561198000000002', recorder_name: 'Brain' }),
   demo('2026-09-14_match_kalt', 'dod_kalt', [
     streak(1300, of('Spring', 6), { ...keep, start_index: 1, end_index: 5, kill_count: 5, status: 'Captured', target_player: 'stealth' }),
   ], { is_pov: false, local_player_index: null, recorder_id: null, recorder_name: null }),
