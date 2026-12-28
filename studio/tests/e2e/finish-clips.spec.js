@@ -120,6 +120,19 @@ test('waits for a busy Render tab instead of replacing its batch', async ({ page
   await expect.poll(() => invocations(page, 'queue_render_batch')).toHaveLength(1);
 });
 
+test('a batch take that a Scan for Takes queued is taken out and queued as the finish step wants it', async ({ page }) => {
+  await gotoHarness(page);
+  await page.selectOption('#config-finish-clips', 'finish');
+  await emit(page, 'render_jobs_snapshot', [job('0', 'D:\\older', 'Queued'), job('1', BLOCK_A, 'Queued')]);
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(page.locator('#batch-status')).toContainText('waiting for the Render tab');
+
+  await emit(page, 'render_jobs_snapshot', [job('0', 'D:\\older', 'Cancelled'), job('1', BLOCK_A, 'Queued')]);
+  await expect.poll(() => invocations(page, 'start_queued_render')).toHaveLength(1);
+  expect(await invocations(page, 'remove_render_jobs')).toEqual([{ jobIds: ['1'] }]);
+  expect((await invocations(page, 'queue_render_batch'))[0].payload.render_directories).toEqual([BLOCK_A, BLOCK_B]);
+});
+
 test('a cancelled batch is not finished', async ({ page }) => {
   await gotoHarness(page);
   await page.selectOption('#config-finish-clips', 'finish');

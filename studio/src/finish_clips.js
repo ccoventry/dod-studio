@@ -14,7 +14,7 @@
 // (finish_clips.test.js); `initFinishClips` is the thin wiring to the page.
 
 import { listen } from '@tauri-apps/api/event';
-import { queueRenderBatch, revealInExplorer } from './ipc_bridge.js';
+import { queueRenderBatch, removeRenderJobs, revealInExplorer } from './ipc_bridge.js';
 import { pause, scanBusy, SCAN_RETRY_MS, startRenders } from './render_queue.js';
 import { showToast } from './toast.js';
 import { notify } from './os_notifications.js';
@@ -121,9 +121,14 @@ export function foldersLeftToRender(folders, jobs) {
   });
 }
 
-/** Whether the Render tab has anything staged or running that a new batch would clobber. */
-function renderQueueBusy(jobs) {
-  return (jobs || []).some((j) => j.status === JOB_STATUS.QUEUED || j.status === JOB_STATUS.RENDERING);
+/**
+ * Whether the Render tab has anything running, or staged by somebody else, that a new
+ * batch would clobber. `ownFolders` are the takes that wait to be finished: a Scan for
+ * Takes pressed as their batch ended stages them too, and they'd wait for themselves.
+ */
+function renderQueueBusy(jobs, ownFolders = []) {
+  return (jobs || []).some((j) => j.status === JOB_STATUS.RENDERING
+    || (j.status === JOB_STATUS.QUEUED && !jobInFolders(j, ownFolders)));
 }
 
 /**
@@ -155,8 +160,8 @@ export function finishSkipReason({ enabled, outcome, folders, renderedWhileCaptu
  * be tested without Tauri or a DOM.
  *
  * Requests wait in order while the Render tab is busy — a running batch, or
- * one staged but not started (starting that would start somebody else's
- * batch). The next request goes the
+ * one of other takes staged but not started (starting that would start
+ * somebody else's batch). The next request goes the
  * moment a jobs snapshot shows the queue idle.
  *
  * deps:
@@ -166,6 +171,7 @@ export function finishSkipReason({ enabled, outcome, folders, renderedWhileCaptu
  *                                       summary's `clears` so a Clear Queue
  *                                       in between is refused in its own
  *                                       words (#2023)
+ *   remove(ids) -> Promise              takes rows out of the Render tab's list
  *   wait(ms) -> Promise                 a pause while another scan holds the queue
  *   onWaiting(request)                  a request is waiting on a busy Render tab
  *   onScanning(request)                 a request is looking for its takes (#954)
@@ -183,11 +189,25 @@ export function createFinishController(deps) {
   let launching = false;
   let lastJobs = [];
 
+  const foldersOf = (requests) => requests.flatMap((request) => request.payload.render_directories);
+
   async function launch(request) {
+    const own = request.payload.render_directories;
+    if (foldersLeftToRender(own, lastJobs).length === 0) {
+      deps.onDone(finishProgress(lastJobs, own), lastJobs);
+      pump();
+      return;
+    }
     launching = true;
     deps.onScanning?.(request);
     let queued = null;
     try {
+      // Rows a scan by hand made of these takes have the Render tab's codec, and are
+      // cancelled along with the rest by Cancel Queued: queued afresh, they have the
+      // finish step's. The next requests' go too, or this Start would render them.
+      const mine = foldersOf([request, ...pending]);
+      const stale = lastJobs.filter((job) => job.status !== JOB_STATUS.FINISHED && jobInFolders(job, mine));
+      if (stale.length) await deps.remove(stale.map((job) => job.id));
       queued = await deps.queue(request.payload);
     } catch (err) {
       if (scanBusy(err)) {
@@ -231,7 +251,7 @@ export function createFinishController(deps) {
 
   function pump() {
     if (launching || active || pending.length === 0) return;
-    if (renderQueueBusy(lastJobs)) {
+    if (renderQueueBusy(lastJobs, foldersOf(pending))) {
       deps.onWaiting(pending[0]);
       return;
     }
@@ -522,6 +542,7 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
     // The scan merges into the queue (#772); the controller wants how many
     // takes it found, and its Start the Clear Queue count (#2023).
     queue: queueRenderBatch,
+    remove: removeRenderJobs,
     wait: pause,
     start: (queued) => startRenders({ clearsSeen: queued?.clears ?? null }),
     onWaiting: () => setFooter(STRINGS.FINISH.WAITING_STATUS, null, { indeterminate: true }),

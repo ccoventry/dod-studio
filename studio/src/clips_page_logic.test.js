@@ -81,6 +81,18 @@ describe('what a take is doing', () => {
     expect(videoOf(takeIndex, [], listed)).toBe('');
   });
 
+  it("a HUD's own video is not the clip's, listed or recorded", () => {
+    const takeIndex = {};
+    recordTake(takeIndex, 'a', ['u'], { captured_at: 1 });
+    recordRender(takeIndex, 'a', { started_unix_ms: 6, stream: 'hud:hudcolor', output_path: 'E:/a_hud.mov' });
+    const hud = job('Finished', { take_key: 'a', output_path: 'E:/a_hud.mov', stream: 'HUD ONLY' });
+    expect(videoOf(takeIndex, ['a'], new Map())).toBe('');
+    expect(videoOf(takeIndex, ['a'], jobsByTake([hud]))).toBe('');
+    recordRender(takeIndex, 'a', { started_unix_ms: 5, stream: 'all', output_path: 'E:/a.mov' });
+    expect(videoOf(takeIndex, ['a'], new Map())).toBe('E:/a.mov');
+    expect(videoOf(takeIndex, ['a'], jobsByTake([hud, job('Finished', { take_key: 'a', output_path: 'E:/a2.mov', stream: 'all' })]))).toBe('E:/a2.mov');
+  });
+
   it('lets Render take only a captured clip with a take that nothing renders yet', () => {
     const take = { key: 't', folder: 'D:/t' };
     const captured = { status: 'Captured' };

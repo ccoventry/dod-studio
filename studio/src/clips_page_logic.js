@@ -6,9 +6,10 @@
 
 import { CURATION, isClipInProject, isSkipped, streakUid } from './take_index.js';
 import { capturedAtOf, captureOf } from './take_record.js';
-import { rendersOf } from './take_renders.js';
+import { isHudRender, rendersOf } from './take_renders.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { JOB_STATUS } from './render_jobs.js';
+import { HUD_STREAM } from './vegas_edl.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
@@ -103,11 +104,11 @@ export function takeFolderOf(takeIndex, keys, byTake) {
   return null;
 }
 
-/** The newest finished video of a clip's takes, or ''. */
+/** The newest finished video of a clip's takes, or ''. The HUD's own is not the clip's. */
 export function videoOf(takeIndex, keys, byTake) {
   for (const key of keys) {
-    const listed = byTake.get(key)?.find((job) => job.status === JOB_STATUS.FINISHED && job.output_path);
-    const path = listed?.output_path || rendersOf(takeIndex, key).at(-1)?.output_path;
+    const listed = byTake.get(key)?.find((job) => job.status === JOB_STATUS.FINISHED && job.output_path && job.stream !== HUD_STREAM);
+    const path = listed?.output_path || rendersOf(takeIndex, key).findLast((render) => !isHudRender(render))?.output_path;
     if (path) return path;
   }
   return '';

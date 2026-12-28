@@ -838,7 +838,10 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
   // even after a restart or re-scan replaced the original streak objects:
   // it was recorded by uid at capture time, not by a live object reference.
   listen('render_take_finished', (event) => {
-    const { take_key: takeKey } = event.payload || {};
+    const { take_key: takeKey, clip_type: clipType } = event.payload || {};
+    // Separate HUD renders two videos of one take, and the small HUD one is
+    // often first: the clip is rendered once the picture's own video is done.
+    if (clipType === 'hud_only') return;
     // Folder has no session parent to derive a key from (e.g. copied out of
     // its session folder): a documented limitation, not an error. The
     // backend's `[render-take-finished]` line already logs the missing key
@@ -858,9 +861,6 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     demos.forEach(demo => {
       allHighlights(demo).forEach(streak => {
         if (!uids.has(streakUid(demo.path, streak))) return;
-        // Idempotent: separate_hud produces two render jobs (all + hudcolor)
-        // sharing one take_key, so this fires twice per take — the second
-        // pass is just a no-op instead of a double-toast.
         if (streak.statusByHand) markCleared = true;
         if (setVerifiedStatus(streak, HIGHLIGHT_STATUS.RENDERED)) advanced += 1;
       });

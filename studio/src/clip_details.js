@@ -72,7 +72,9 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
       edited();
     });
     wireStatus(node, streak, edited);
-    wireKillRange(node, streak, edited);
+    // Once the key or click that left the box has put the focus in the next one: a redraw
+    // in between takes that box away, and the focus with it.
+    wireKillRange(node, streak, () => setTimeout(edited));
     wireClipName(node, { demo, streak, projectTeams: getProjectTeams(), onChange: edited });
     const wireSame = () => wireUseOnBoth(node, {
       streak, demo, conflict: same.conflictOf(streak), stillInQueue: (s) => same.holds(s), onChanged: answered,
@@ -138,6 +140,8 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
     const box = (name && shown.node.querySelector(`.${name}`)) || instead;
     box.focus({ preventScroll: true });
     if (caret && box.value === value) box.setSelectionRange(...caret);
+    // As a Tab into a Kill Range box leaves it: what is typed next takes the number's place.
+    if (box.type === 'number') box.select();
   }
 
   return { of, settleFocus };

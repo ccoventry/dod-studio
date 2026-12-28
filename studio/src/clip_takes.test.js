@@ -63,6 +63,8 @@ describe('a clip that counts as rendered', () => {
     const takeIndex = {};
     recordTake(takeIndex, 'a', [1], { captured_at: 1 });
     expect(isRendered(clip(1, ['a'], 'Rendered'), nowOf([], takeIndex))).toBe(false);
+    recordRender(takeIndex, 'a', { started_unix_ms: 4, stream: 'hud:hudcolor', output_path: 'E:/a_hud.mov' });
+    expect(isRendered(clip(1, ['a'], 'Rendered'), nowOf([], takeIndex))).toBe(false);
     recordRender(takeIndex, 'a', { started_unix_ms: 5, stream: 'main', output_path: 'E:/a.mov' });
     expect(isRendered(clip(1, ['a'], 'Rendered'), nowOf([], takeIndex))).toBe(true);
     expect(isRendered(clip(1, [], 'Rendered'), nowOf([]))).toBe(true);

@@ -312,6 +312,24 @@ test('a row\'s Render sends its own take and follows it to the video', async ({ 
   await expect(page.locator('#render-error-log-body')).toHaveText('ffmpeg said no');
 });
 
+test('with Separate HUD a clip turns Rendered with its picture\'s video, not the HUD\'s', async ({ page }) => {
+  await bootClips(page);
+  const clip = row(page, 'Through the window');
+  const finished = (n, stream, clip_type) => page.evaluate(([started, of, type]) => window.__mockEmit('render_take_finished', {
+    take_key: 'session_1/take0003', clip_type: type,
+    render: { started_unix_ms: started, stream: of, codec: 'prores_422', fps: 120, output_path: `E:/clips/${type}.mov`, outcome: 'finished' },
+  }), [Date.UTC(2026, 11, 21) + n, stream, clip_type]);
+  await clip.locator('.clip-open').click();
+  const videos = page.locator('.clip-details .capture-history-line').getByRole('button', { name: 'Show in folder' });
+  await finished(1, 'hud:hudcolor', 'hud_only');
+  await expect(videos).toHaveCount(1);
+  await expect(clip.locator('.clip-status-word')).toHaveText('Captured');
+  await expect(clip.locator('.clip-action')).toHaveText('Render');
+  await finished(0, 'all', 'single');
+  await expect(clip.locator('.clip-status-word')).toHaveText('Rendered');
+  await expect(clip.locator('.clip-action')).toHaveText('Show in folder');
+});
+
 test('a render\'s news leaves the button under the pointer in place', async ({ page }) => {
   await bootClips(page, { jobs: [job(2, { status: 'Rendering', progress: 1 }), job(3)] });
   const rendering = rows(page).filter({ hasText: 'Rendering, 1%' });
@@ -423,6 +441,12 @@ test('an open clip changes what Highlight Details does, and shows every take', a
   await named.locator('.kr-start-input').fill('2');
   await named.locator('.kr-start-input').press('Tab');
   await expect(named.locator('.clip-kills')).toContainText('Kills 2–5 of 5');
+  // Tab goes on from there, though the change draws the details again.
+  await expect(named.locator('.kr-end-input')).toBeFocused();
+  await named.locator('.kr-end-input').fill('4');
+  await named.locator('.kr-end-input').press('Shift+Tab');
+  await expect(named.locator('.clip-kills')).toContainText('Kills 2–4 of 5');
+  await expect(named.locator('.kr-start-input')).toBeFocused();
   // Skipped here, it stays until the page is left.
   await named.locator('.streak-curation-select').selectOption('Skip');
   await expect(named.locator('.clip-row')).toHaveClass(/clip-dimmed/);

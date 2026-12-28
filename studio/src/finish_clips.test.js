@@ -182,6 +182,7 @@ function harness({ queueResult = 2, clears = 0 } = {}) {
   const deps = {
     queue: vi.fn(async (payload) => { calls.push(['queue', payload]); return { total: queueResult, clears }; }),
     start: vi.fn(async (queued) => { calls.push(['start', queued]); }),
+    remove: vi.fn(async (ids) => { calls.push(['remove', ids]); }),
     wait: vi.fn(async () => {}),
     onWaiting: vi.fn(),
     onScanning: vi.fn(),
@@ -282,6 +283,54 @@ describe('createFinishController', () => {
     controller.request(request(['D:\\a']));
     await flush();
     expect(calls).toEqual([]);
+  });
+
+  // A Scan for Takes pressed in a batch's last second finds the batch's own take as well.
+  it('a take of its own that a scan queued is not waited for, and is queued afresh', async () => {
+    const { deps, calls, controller } = harness({ queueResult: 1 });
+    controller.onJobsSnapshot([job('0', 'D:\\old', 'Queued'), job('1', 'D:\\a', 'Queued')]);
+    controller.request(request(['D:\\a']));
+    await flush();
+    expect(calls).toEqual([]);
+    expect(deps.onWaiting).toHaveBeenCalledTimes(1);
+
+    controller.onJobsSnapshot([job('0', 'D:\\old', 'Cancelled'), job('1', 'D:\\a', 'Queued')]);
+    await flush();
+    expect(calls.map((c) => c[0])).toEqual(['remove', 'queue', 'start']);
+    expect(deps.remove).toHaveBeenCalledWith(['1']);
+  });
+
+  it('renders its take though Cancel Queued cancelled the row a scan made of it', async () => {
+    const { deps, calls, controller } = harness({ queueResult: 1 });
+    controller.onJobsSnapshot([job('0', 'D:\\old', 'Queued'), job('1', 'D:\\a', 'Queued')]);
+    controller.request(request(['D:\\a']));
+    controller.onJobsSnapshot([job('0', 'D:\\old', 'Cancelled'), job('1', 'D:\\a', 'Cancelled')]);
+    await flush();
+    expect(calls.map((c) => c[0])).toEqual(['remove', 'queue', 'start']);
+    expect(deps.remove).toHaveBeenCalledWith(['1']);
+    expect(deps.onFailed).not.toHaveBeenCalled();
+  });
+
+  it('two batches whose takes a scan queued do not wait for each other', async () => {
+    const { deps, calls, controller } = harness({ queueResult: 1 });
+    controller.onJobsSnapshot([job('0', 'D:\\old', 'Rendering'), job('1', 'D:\\a', 'Queued'), job('2', 'D:\\b', 'Queued')]);
+    controller.request(request(['D:\\a']));
+    controller.request(request(['D:\\b']));
+    controller.onJobsSnapshot([job('0', 'D:\\old', 'Finished'), job('1', 'D:\\a', 'Queued'), job('2', 'D:\\b', 'Queued')]);
+    await flush();
+    expect(deps.remove).toHaveBeenCalledWith(['1', '2']);
+    expect(calls.filter((c) => c[0] === 'queue').map((c) => c[1].render_directories)).toEqual([['D:\\a']]);
+  });
+
+  it('a take rendered by hand while it waited is done, not queued again', async () => {
+    const { deps, calls, controller } = harness();
+    controller.onJobsSnapshot([job('0', 'D:\\a', 'Rendering')]);
+    controller.request(request(['D:\\a']));
+    controller.onJobsSnapshot([job('0', 'D:\\a', 'Finished')]);
+    await flush();
+    expect(calls).toEqual([]);
+    expect(deps.onDone).toHaveBeenCalledWith(expect.objectContaining({ finished: 1, total: 1 }), expect.anything());
+    expect(controller.isActive()).toBe(false);
   });
 
   it('runs a second batch only after the first has finished', async () => {
