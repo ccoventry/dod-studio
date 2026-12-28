@@ -22,7 +22,7 @@ import { markClipCaptured, showCaptureRoomLine } from './capture_pane.js';
 import { STRINGS } from './strings.js';
 import { showToast } from './toast.js';
 import { isClearRefusal } from './render_clear_refusals.js';
-import { queueWhenFree, startRenders } from './render_queue.js';
+import { handOver, queueWhenFree } from './render_queue.js';
 import { renderSizeText } from './byte_size.js';
 
 /** The line under the setting, from it and "After a clip is finished". */
@@ -216,12 +216,7 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
 
   const renders = createClipRenderQueue({
     queue: queueRenderBatch,
-    start: (queued) => startRenders({
-      handoff: true,
-      clearsSeen: queued?.clears,
-      endsSeen: queued?.batches_ended,
-      cancelsSeen: queued?.cancels,
-    }),
+    start: (queued) => handOver(queued),
     payloadFor: (clip) => renderPayloadFor([clip.take_folder], clip.capture_fps, clip.capture_mode),
     wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     onSkip: (reason) => showToast(

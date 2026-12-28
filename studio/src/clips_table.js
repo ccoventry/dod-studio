@@ -20,6 +20,8 @@ const S = STRINGS.CLIPS_PAGE;
 export function createClipsTable(list, { details, same, onTick, onAction, onMenu }) {
   /** streak -> { item, row, from, clip } for the rows in the page. */
   let drawn = new Map();
+  /** The same for every row drawn so far, so one a filter hid comes back as it was. */
+  const made = new WeakMap();
   let openStreak = null;
   let redraw = () => {};
 
@@ -56,7 +58,8 @@ export function createClipsTable(list, { details, same, onTick, onAction, onMenu
   }
 
   function drawOne(clip, view) {
-    const entry = drawn.get(clip.streak) ?? { item: el('div', 'clip-item'), row: null, from: '' };
+    const entry = made.get(clip.streak) ?? { item: el('div', 'clip-item'), row: null, from: '' };
+    made.set(clip.streak, entry);
     entry.clip = clip;
     const open = clip.streak === openStreak;
     const live = view.line?.live ? view.line.text : null;

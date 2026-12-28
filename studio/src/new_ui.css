@@ -384,8 +384,8 @@ html.new-ui .setting-switch input:checked + .setting-switch-slider::before {
   }
 }
 
-/* The Demos page's panes and the icon sidebar need 968px, and the window can be
-   800px wide: the rest scrolls into view, and the Analyzer's tabs wrap. */
+/* The Demos page's panes and the icon sidebar need 958px (demos_page.css narrows
+   the left one here), and the window can be 800px wide: the rest scrolls into view, and the Analyzer's tabs wrap. */
 @media (max-width: 970px) {
   html.new-ui #main-content-split {
     overflow-x: auto;

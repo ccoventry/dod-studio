@@ -4,7 +4,7 @@ import {
   capturedBefore, countPageClips, isBlenderTake, roomTexts, sortClips, tabCounts, takeFolderOf, tickWords, videoOf, waitingText,
 } from './clips_page_logic.js';
 import { recordTake } from './take_index.js';
-import { recordRender } from './take_renders.js';
+import { forgetRender, recordRender } from './take_renders.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
@@ -79,6 +79,20 @@ describe('what a take is doing', () => {
     expect(videoOf(takeIndex, keys, listed)).toBe('E:/new.mov');
     expect(takeFolderOf(takeIndex, [], listed)).toBe(null);
     expect(videoOf(takeIndex, [], listed)).toBe('');
+  });
+
+  it("a HUD's own video is not the clip's, listed or recorded, and a forgotten video is not either", () => {
+    const takeIndex = {};
+    recordTake(takeIndex, 'a', ['u'], { captured_at: 1 });
+    recordRender(takeIndex, 'a', { started_unix_ms: 6, stream: 'hud:hudcolor', output_path: 'E:/a_hud.mov' });
+    const hud = job('Finished', { take_key: 'a', output_path: 'E:/a_hud.mov', stream: 'HUD ONLY' });
+    expect(videoOf(takeIndex, ['a'], new Map())).toBe('');
+    expect(videoOf(takeIndex, ['a'], jobsByTake([hud]))).toBe('');
+    recordRender(takeIndex, 'a', { started_unix_ms: 5, stream: 'all', output_path: 'E:/a.mov' });
+    recordRender(takeIndex, 'a', { started_unix_ms: 7, stream: 'all', output_path: 'E:/gone.mov' });
+    forgetRender(takeIndex, 'a', { started_unix_ms: 7, stream: 'all' });
+    expect(videoOf(takeIndex, ['a'], new Map())).toBe('E:/a.mov');
+    expect(videoOf(takeIndex, ['a'], jobsByTake([hud, job('Finished', { take_key: 'a', output_path: 'E:/a2.mov', stream: 'all' })]))).toBe('E:/a2.mov');
   });
 
   it('lets Render take only a captured clip with a take that nothing renders yet', () => {

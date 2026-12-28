@@ -1,7 +1,6 @@
 import { listen } from '@tauri-apps/api/event';
 import {
   queueRenderBatch,
-  startQueuedRender,
   cancelRenderJob,
   resetRenderJob,
   removeRenderJob,
@@ -40,7 +39,7 @@ import { queueSummaryText, batchEndStatus } from './render_batch_status.js';
 import { scanMergeMessage, scanFailureMessage } from './render_scan_summary.js';
 import { getCustomCodecArgs, getSelectedCodec, scanPayload } from './render_scan_payload.js';
 import { createTakeRenders } from './render_takes.js';
-import { isRenderStarting } from './render_queue.js';
+import { isRenderStarting, startRenders } from './render_queue.js';
 import { toastRenderFailure } from './render_clear_refusals.js';
 import { rowsOf, batchFrames, secondsLeft, renderingLine, scanEndLine, createRenderBatch } from './render_batch_progress.js';
 import { createClock, hideBar, showBar } from './progress_view.js';
@@ -71,6 +70,9 @@ import { renderSizeText } from './byte_size.js';
 
 /** How often the crash-recovery prompt looks again while another dialog is open. */
 const STARTUP_PROMPT_POLL_MS = 500;
+
+/** A finished render's `clip_type` when it is the HUD's own video (Separate HUD). */
+const HUD_CLIP_TYPE = 'hud_only';
 
 let jobs = []; // RenderJobView[] — latest snapshot from 'render_jobs_snapshot'
 // The ticked rows (#70), set up by initRenderUI.
@@ -845,7 +847,10 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
   // even after a restart or re-scan replaced the original streak objects:
   // it was recorded by uid at capture time, not by a live object reference.
   listen('render_take_finished', (event) => {
-    const { take_key: takeKey } = event.payload || {};
+    const { take_key: takeKey, clip_type: clipType } = event.payload || {};
+    // Separate HUD renders two videos of one take, and the small HUD one is
+    // often first: the clip is rendered once the picture's own video is done.
+    if (clipType === HUD_CLIP_TYPE) return;
     // Folder has no session parent to derive a key from (e.g. copied out of
     // its session folder): a documented limitation, not an error. The
     // backend's `[render-take-finished]` line already logs the missing key
@@ -865,9 +870,6 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     demos.forEach(demo => {
       allHighlights(demo).forEach(streak => {
         if (!uids.has(streakUid(demo.path, streak))) return;
-        // Idempotent: separate_hud produces two render jobs (all + hudcolor)
-        // sharing one take_key, so this fires twice per take — the second
-        // pass is just a no-op instead of a double-toast.
         if (streak.statusByHand) markCleared = true;
         if (setVerifiedStatus(streak, HIGHLIGHT_STATUS.RENDERED)) advanced += 1;
       });
@@ -1064,7 +1066,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
       startRenderBtn.disabled = true;
       if (cancelRenderBtn) cancelRenderBtn.disabled = false;
 
-      startQueuedRender()
+      startRenders()
         .then(() => {
           showToast(STRINGS.RENDER.RENDER_BATCH_QUEUED, 'success');
         })

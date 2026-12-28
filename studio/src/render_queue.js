@@ -3,7 +3,8 @@
 // for Takes and Start Render Batch: "When a batch finishes" (finish_clips.js), Render
 // While Capturing (render_while_capturing.js) and the new look's Clips page
 // (render_takes.js). One scan can run at a time, so each waits for the other's; and while
-// a Start is on its way, others know that what waits in the list is taken care of.
+// a Start is on its way, or the Clips page is about to make one, others know that what
+// waits in the list is taken care of.
 
 import { queueRenderBatch, startQueuedRender } from './ipc_bridge.js';
 
@@ -32,29 +33,49 @@ export async function queueWhenFree(payload, { queue = queueRenderBatch, wait = 
 }
 
 let starting = 0;
+let inHand = 0;
 const watchers = new Set();
 
 /** Whether a Start is on its way: it may first delete finished takes to make room, and
  *  no row renders until then. */
 export const isRenderStarting = () => starting > 0;
 
-/** Runs `watcher` when isRenderStarting() may have changed; returns what stops it. */
+/** Whether somebody is about to start takes that are in the list, or is starting them. */
+export const isRenderInHand = () => starting > 0 || inHand > 0;
+
+/** Runs `watcher` when either answer may have changed; returns what stops it. */
 export function watchRenderStarts(watcher) {
   watchers.add(watcher);
   return () => watchers.delete(watcher);
 }
 
-function count(by) {
-  starting += by;
-  watchers.forEach((watcher) => watcher());
+const tellWatchers = () => watchers.forEach((watcher) => watcher());
+
+/** Does `work`, which ends in a Start, with isRenderInHand() true from now on. */
+export async function keepInHand(work) {
+  inHand += 1;
+  try {
+    return await work();
+  } finally {
+    inHand -= 1;
+    tellWatchers();
+  }
 }
 
 /** start_queued_render with ipc_bridge.js's `options`. */
 export async function startRenders(options, start = startQueuedRender) {
-  count(1);
+  starting += 1;
+  tellWatchers();
   try {
     return await start(options);
   } finally {
-    count(-1);
+    starting -= 1;
+    tellWatchers();
   }
 }
+
+/** startRenders for the takes `queued` (queue_render_batch's summary) is about: a batch
+ *  that already runs, or ran and ended since, may have taken them. */
+export const handOver = (queued, start) => startRenders({
+  handoff: true, clearsSeen: queued?.clears, endsSeen: queued?.batches_ended, cancelsSeen: queued?.cancels,
+}, start);

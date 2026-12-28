@@ -68,15 +68,15 @@ function wrapAtUnderscores(node) {
 }
 
 /** A demo's counts, `totals` (queue_totals.js): the highlights and their Review marks, as
- *  the list's key (demos_page.js) heads them, then what is selected and which status the
+ *  the list's key (demos_page.js) heads them, then how many are ticked for capture and which status the
  *  highlights have, where any are. */
 function countWords(totals) {
   const W = STRINGS.WORKSPACE;
   const nodes = [el('span', 'demo-card-highlights', S.highlights(totals.highlights)), countsSpan(totals.review, { label: W.TABLE_HEADER_REVIEW })];
   if (totals.selected) {
-    const selected = el('span', 'demo-card-selected', S.selected(totals.selected));
-    selected.title = S.SELECTED_TITLE;
-    nodes.push(selected);
+    const ticked = el('span', 'demo-card-ticked', S.ticksForCapture(totals.selected));
+    ticked.title = S.TICKS_FOR_CAPTURE_TITLE;
+    nodes.push(ticked);
   }
   nodes.push(...statusSpans(totals.status));
   nodes.forEach((node) => node.classList.add('demo-card-word'));

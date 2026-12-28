@@ -41,8 +41,8 @@ html.new-ui #master-pane > * {
   flex: none;
 }
 
-/* A list of nothing but its header would be no list: in a low window with a panel
-   open the whole side scrolls instead. */
+/* A list of nothing but its header would be no list: with a panel open that leaves it
+   less than this, the whole side scrolls too. */
 html.new-ui #master-pane > .table-wrapper {
   flex: 1 1 0px;
   min-height: 200px;
@@ -274,16 +274,16 @@ html.new-ui .demos-find #demo-search-input {
 
 .demos-order {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 /* The word and its box as one control, as the design's "Group by: None". */
 .demos-order label {
   flex: 1 1 auto;
-  min-width: 0;
   height: 30px;
-  padding-left: 8px;
+  padding-left: 6px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--panel);
@@ -294,16 +294,19 @@ html.new-ui .demos-find #demo-search-input {
   border-color: var(--accent);
 }
 
+/* As wide as what it says, so both fit beside Filters, with its count of the ones on,
+   at the side's narrowest with a scroll bar on it, without a word cut. */
 .demos-page .demos-order select {
-  flex: 1 1 0;
-  padding: 0 20px 0 2px !important;
+  flex: 1 0 auto;
+  field-sizing: content;
+  padding: 0 14px 0 2px !important;
   border: 0 !important;
   background-color: var(--panel) !important;
 }
 
 .demos-filters-btn {
   height: 30px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: 8px;
   font-size: 12px;
 }
@@ -344,10 +347,27 @@ html.new-ui .demos-find #demo-search-input {
 }
 
 .demos-filters-on .demos-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
   height: 26px;
 }
 
+.demos-chip-text,
+.demos-hltv .review-hltv-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.demos-hltv :is(.review-hltv-chips, .review-hltv-chip) {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .demos-chip-x {
+  flex: none;
   margin-left: 6px;
   color: var(--muted);
 }
@@ -362,6 +382,7 @@ html.new-ui .demos-find #demo-search-input {
 
 .demos-page :is(.demos-recorded-by, .demos-option) select {
   flex: 1;
+  min-width: 0;
   max-width: none !important;
 }
 
@@ -424,15 +445,18 @@ html.new-ui .demos-tick-bar #review-highlights-btn {
 
 .demos-hltv #review-hltv-pick select {
   flex: 1 1 0;
-  width: auto;
+  width: 0;
 }
 
+/* Not as wide as its longest name. */
 .demos-page .demos-hltv > label {
   flex: 1 1 100%;
+  min-width: 0;
 }
 
 .demos-page .demos-hltv > label select {
   flex: 1;
+  min-width: 0;
   max-width: none !important;
 }
 
@@ -640,7 +664,7 @@ html.new-ui #master-demo-table .queue-match-header {
   font-variant-numeric: tabular-nums;
 }
 
-.demo-card-selected {
+.demo-card-ticked {
   color: var(--info-light);
 }
 
@@ -709,4 +733,41 @@ html.new-ui #master-demo-table .queue-missing-actions button {
   border-top: 1px solid var(--line);
   font-size: 12px;
   color: var(--muted);
+}
+
+/* ── Small windows ─────────────────────────────────────────────────────────── */
+
+/* A low window has room for the header or the list, not both: the side is one scroll,
+   the header going up with the cards, and the totals stay in view. */
+@media (max-height: 760px) {
+  /* The foot covers the list's end, on up to three lines: a card brought into view
+     stops above it. */
+  html.new-ui #pane-workspace {
+    scroll-padding-bottom: 72px;
+  }
+
+  /* As high as its cards, and never less than the side, which takes a drop of demos. */
+  html.new-ui #master-pane {
+    flex: 1 0 auto;
+  }
+
+  html.new-ui #master-pane > .table-wrapper {
+    flex: 1 0 auto;
+    min-height: 0;
+    overflow: visible;
+  }
+
+  .demos-foot {
+    position: sticky;
+    bottom: 0;
+    background: var(--bg);
+  }
+}
+
+/* A 1440px window at 150% is 960px wide: 10px less here and both sides fit in it,
+   with Group by, Sort by and Filters still on one line. */
+@media (max-width: 970px) {
+  html.new-ui #pane-workspace {
+    min-width: 370px;
+  }
 }

@@ -7,7 +7,7 @@ import { finishedTakeFolders } from './render_selection.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { renderingTakeFolders } from './take_delete.js';
 import { resolveTake } from './take_index.js';
-import { rendersOf } from './take_renders.js';
+import { isHudRender, rendersOf } from './take_renders.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
@@ -54,5 +54,5 @@ export function isRendered({ streak, keys }, { byTake, takeIndex, finished }) {
   if (clipStatus(streak) !== HIGHLIGHT_STATUS.RENDERED) return false;
   if (!keys.length) return true;
   const listed = byTake.get(keys[0]);
-  return listed ? foldersOf(listed).some((folder) => finished.has(folder)) : rendersOf(takeIndex, keys[0]).some((render) => !render.forgotten);
+  return listed ? foldersOf(listed).some((folder) => finished.has(folder)) : rendersOf(takeIndex, keys[0]).some((render) => !render.forgotten && !isHudRender(render));
 }

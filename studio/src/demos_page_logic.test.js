@@ -45,8 +45,8 @@ describe('footText', () => {
   const totals = queueTotals([demo([{ status: 'Pending', selected: true }, {}])]);
 
   it('adds up the demos shown, and says so when some are not', () => {
-    expect(footText({ totals, total: 1 }).text).toBe('1 demo · 2 highlights · 1 selected');
-    expect(footText({ totals, total: 4 }).text).toBe('1 of 4 demos · 2 highlights · 1 selected');
+    expect(footText({ totals, total: 1 }).text).toBe('1 demo · 2 highlights · 1 ticked for capture');
+    expect(footText({ totals, total: 4 }).text).toBe('1 of 4 demos · 2 highlights · 1 ticked for capture');
   });
 
   it('keeps today\'s other totals in its tooltip', () => {

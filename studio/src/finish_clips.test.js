@@ -179,9 +179,17 @@ describe('finishSkipReason', () => {
 
 function harness({ queueResult = 2, clears = 0 } = {}) {
   const calls = [];
+  // The Render tab's list, as the last snapshot or a remove left it.
+  const shown = { jobs: [] };
   const deps = {
+    jobs: vi.fn(async () => shown.jobs),
     queue: vi.fn(async (payload) => { calls.push(['queue', payload]); return { total: queueResult, clears }; }),
     start: vi.fn(async (queued) => { calls.push(['start', queued]); }),
+    remove: vi.fn(async (ids) => {
+      calls.push(['remove', ids]);
+      shown.jobs = shown.jobs.filter((one) => !ids.includes(one.id));
+    }),
+    inHand: vi.fn(() => false),
     wait: vi.fn(async () => {}),
     onWaiting: vi.fn(),
     onScanning: vi.fn(),
@@ -191,7 +199,13 @@ function harness({ queueResult = 2, clears = 0 } = {}) {
     onFailed: vi.fn(),
     onNothingFound: vi.fn(),
   };
-  return { deps, calls, controller: createFinishController(deps) };
+  const controller = createFinishController(deps);
+  const { onJobsSnapshot } = controller;
+  controller.onJobsSnapshot = (jobs) => {
+    shown.jobs = jobs;
+    onJobsSnapshot(jobs);
+  };
+  return { deps, calls, shown, controller };
 }
 
 const request = (folders) => ({ payload: { render_directories: folders, codec: 'prores' } });
@@ -282,6 +296,146 @@ describe('createFinishController', () => {
     controller.request(request(['D:\\a']));
     await flush();
     expect(calls).toEqual([]);
+  });
+
+  // A Scan for Takes pressed in a batch's last second finds the batch's own take as well.
+  it('a take of its own that a scan queued is not waited for, and is queued afresh', async () => {
+    const { deps, calls, controller } = harness({ queueResult: 1 });
+    controller.onJobsSnapshot([job('0', 'D:\\old', 'Queued'), job('1', 'D:\\a', 'Queued')]);
+    controller.request(request(['D:\\a']));
+    await flush();
+    expect(calls).toEqual([]);
+    expect(deps.onWaiting).toHaveBeenCalledTimes(1);
+
+    controller.onJobsSnapshot([job('0', 'D:\\old', 'Cancelled'), job('1', 'D:\\a', 'Queued')]);
+    await flush();
+    expect(calls.map((c) => c[0])).toEqual(['remove', 'queue', 'start']);
+    expect(deps.remove).toHaveBeenCalledWith(['1']);
+  });
+
+  it('renders its take though Cancel Queued cancelled the row a scan made of it', async () => {
+    const { deps, calls, controller } = harness({ queueResult: 1 });
+    controller.onJobsSnapshot([job('0', 'D:\\old', 'Queued'), job('1', 'D:\\a', 'Queued')]);
+    controller.request(request(['D:\\a']));
+    controller.onJobsSnapshot([job('0', 'D:\\old', 'Cancelled'), job('1', 'D:\\a', 'Cancelled')]);
+    await flush();
+    expect(calls.map((c) => c[0])).toEqual(['remove', 'queue', 'start']);
+    expect(deps.remove).toHaveBeenCalledWith(['1']);
+    expect(deps.onFailed).not.toHaveBeenCalled();
+    // Its old row says Cancelled until the next snapshot: that is not this render's end.
+    expect(deps.onDone).not.toHaveBeenCalled();
+    expect(controller.isActive()).toBe(true);
+  });
+
+  it('leaves its take to somebody who is about to start it, and looks again after', async () => {
+    const { deps, calls, controller } = harness({ queueResult: 1 });
+    deps.inHand.mockImplementation(() => true);
+    controller.onJobsSnapshot([job('1', 'D:\\a', 'Queued')]);
+    controller.request(request(['D:\\a']));
+    await flush();
+    expect(calls).toEqual([]);
+    expect(deps.onWaiting).toHaveBeenCalledTimes(1);
+    // That Start was refused: the row still waits.
+    deps.inHand.mockImplementation(() => false);
+    controller.lookAgain();
+    await flush();
+    expect(calls.map((c) => c[0])).toEqual(['remove', 'queue', 'start']);
+  });
+
+  it('two batches whose takes a scan queued do not wait for each other', async () => {
+    const { deps, calls, controller } = harness({ queueResult: 1 });
+    controller.onJobsSnapshot([job('0', 'D:\\old', 'Rendering'), job('1', 'D:\\a', 'Queued'), job('2', 'D:\\b', 'Queued')]);
+    controller.request(request(['D:\\a']));
+    controller.request(request(['D:\\b']));
+    controller.onJobsSnapshot([job('0', 'D:\\old', 'Finished'), job('1', 'D:\\a', 'Queued'), job('2', 'D:\\b', 'Queued')]);
+    await flush();
+    expect(deps.remove).toHaveBeenCalledWith(['1', '2']);
+    expect(calls.filter((c) => c[0] === 'queue').map((c) => c[1].render_directories)).toEqual([['D:\\a']]);
+  });
+
+  it('a take rendered by hand while it waited is done, not queued again', async () => {
+    const { deps, calls, controller } = harness();
+    controller.onJobsSnapshot([job('0', 'D:\\a', 'Rendering')]);
+    controller.request(request(['D:\\a']));
+    controller.onJobsSnapshot([job('0', 'D:\\a', 'Finished')]);
+    // At once: the end of that batch asks straight after its last snapshot.
+    expect(controller.ownsJobs([job('0', 'D:\\a', 'Finished')])).toBe(true);
+    await flush();
+    expect(calls).toEqual([]);
+    expect(deps.onDone).toHaveBeenCalledWith(expect.objectContaining({ finished: 1, total: 1 }), expect.anything());
+    expect(controller.ownsJobs([job('0', 'D:\\a', 'Finished')])).toBe(true);
+    expect(controller.isActive()).toBe(false);
+  });
+
+  it('leaves its takes to a Start that was answered but does not show in the list yet', async () => {
+    const { deps, calls, shown, controller } = harness();
+    const old = [job('1', 'D:\\a', 'Queued'), job('2', 'D:\\b', 'Queued')];
+    deps.inHand.mockImplementation(() => true);
+    controller.onJobsSnapshot(old);
+    controller.request(request(['D:\\a', 'D:\\b']));
+    deps.inHand.mockImplementation(() => false);
+    let settled;
+    deps.wait.mockImplementationOnce(() => new Promise((done) => { settled = done; }));
+    controller.lookAgain();
+    controller.onJobsSnapshot(old);
+    await flush();
+    expect(calls).toEqual([]);
+    // It renders by now, though no snapshot said so.
+    shown.jobs = [job('1', 'D:\\a', 'Rendering'), job('2', 'D:\\b', 'Queued')];
+    settled();
+    await flush();
+    expect(calls).toEqual([]);
+    controller.onJobsSnapshot([job('1', 'D:\\a', 'Finished'), job('2', 'D:\\b', 'Finished')]);
+    await flush();
+    expect(calls).toEqual([]);
+    expect(deps.onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('notices a Start made while it reads the list', async () => {
+    const { deps, calls, controller } = harness({ queueResult: 1 });
+    controller.onJobsSnapshot([job('1', 'D:\\a', 'Queued')]);
+    deps.jobs.mockImplementationOnce(async () => {
+      deps.inHand.mockImplementation(() => true);
+      return [job('1', 'D:\\a', 'Queued')];
+    });
+    controller.request(request(['D:\\a']));
+    await flush();
+    expect(calls).toEqual([]);
+    deps.inHand.mockImplementation(() => false);
+    await controller.lookAgain();
+    await flush();
+    expect(calls.map((c) => c[0])).toEqual(['remove', 'queue', 'start']);
+  });
+
+  it('a take another batch finished during the scan is done, not a failure', async () => {
+    const { deps, shown, controller } = harness({ queueResult: 1 });
+    deps.queue.mockImplementationOnce(async () => {
+      shown.jobs = [job('1', 'D:\\a', 'Finished')];
+      return { total: 1, clears: 0 };
+    });
+    controller.request(request(['D:\\a']));
+    await flush();
+    expect(deps.start).not.toHaveBeenCalled();
+    expect(deps.onDone).toHaveBeenCalledTimes(1);
+    expect(controller.isActive()).toBe(false);
+  });
+
+  it('a list cleared during the Start, or a Start refused, holds up no later batch', async () => {
+    const { deps, calls, controller } = harness({ queueResult: 1 });
+    deps.start.mockImplementationOnce(async () => {
+      controller.onJobsSnapshot([job('1', 'D:\\a', 'Queued')]);
+      controller.onJobsSnapshot([]);
+    });
+    controller.request(request(['D:\\a']));
+    await flush();
+    expect(controller.isActive()).toBe(false);
+
+    deps.start.mockImplementationOnce(async () => { throw new Error('no'); });
+    controller.request(request(['D:\\b']));
+    controller.request(request(['D:\\c']));
+    await flush();
+    expect(deps.onFailed).toHaveBeenCalledTimes(1);
+    expect(calls.filter((c) => c[0] === 'queue').at(-1)[1].render_directories).toEqual(['D:\\c']);
   });
 
   it('runs a second batch only after the first has finished', async () => {

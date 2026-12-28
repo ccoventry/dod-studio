@@ -27,7 +27,10 @@ export function buildTickBar(parent, { getDemos, reviewMode, undo }) {
   bar.setAttribute('role', 'toolbar');
   bar.setAttribute('aria-label', S.TICK_BAR_LABEL);
   parent.append(bar);
-  undo.push(borrow(find('#master-select-all-cb'), bar));
+  const tickAll = find('#master-select-all-cb');
+  const { title } = tickAll;
+  tickAll.title = S.TICK_ALL_TITLE;
+  undo.push(borrow(tickAll, bar), () => { tickAll.title = title; });
   const words = el('div', 'demos-tick-words');
   const ticks = el('span');
   // Which marks a review plays, while it isn't all of them.
@@ -60,6 +63,9 @@ export function buildTickBar(parent, { getDemos, reviewMode, undo }) {
   ['#review-tick-yes-cb', '#review-fast-forward-cb'].forEach((id) => undo.push(borrow(find(id).closest('label'), panel)));
   parent.append(panel);
 
+  const names = () => hltvRows.querySelectorAll('.review-hltv-chip > span');
+  undo.push(() => names().forEach((name) => name.removeAttribute('title')));
+
   function refresh() {
     const demos = getDemos();
     const ticked = getCheckedDemoPaths();
@@ -71,6 +77,8 @@ export function buildTickBar(parent, { getDemos, reviewMode, undo }) {
     plays.textContent = covers.value === REVIEW_COVERS.ALL ? '' : S.reviewPlays(covers.selectedOptions[0]?.textContent ?? '');
     review.textContent = demos.length ? S.reviewButton(reviewMode.countNow()) : STRINGS.REVIEW.BUTTON;
     hltvRows.hidden = !demos.some(hasHltv);
+    // A picked player's names are cut to a line. Over the chip's own tooltip, so with it.
+    names().forEach((name) => { name.title = [name.textContent, name.parentElement.title].filter(Boolean).join('\n'); });
   }
   // The marks and HLTV boxes there change what a review plays, and none of them draws the list. The
   // picker's own listeners are on the boxes, so they have run by the time it gets here.

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ queueRenderBatch: vi.fn(), startQueuedRender: vi.fn() }));
-import { isRenderStarting, queueWhenFree, scanBusy, startRenders, watchRenderStarts } from './render_queue.js';
+import { handOver, isRenderInHand, isRenderStarting, keepInHand, queueWhenFree, scanBusy, startRenders, watchRenderStarts } from './render_queue.js';
 
 const BUSY = 'A scan for takes is already running — wait for it to finish.';
 
@@ -47,5 +47,28 @@ describe('a Start on its way', () => {
     await expect(startRenders({}, async () => { throw new Error('no'); })).rejects.toThrow('no');
     expect(isRenderStarting()).toBe(false);
     expect(heard).toHaveBeenCalledTimes(2);
+  });
+
+  it('takes are in hand from before the Start until it answered', async () => {
+    const heard = vi.fn(() => isRenderInHand());
+    const stop = watchRenderStarts(heard);
+    let go;
+    const work = keepInHand(async () => {
+      await new Promise((done) => { go = done; });
+      await startRenders({}, async () => { throw new Error('no'); });
+    });
+    expect(isRenderInHand()).toBe(true);
+    expect(isRenderStarting()).toBe(false);
+    go();
+    await expect(work).rejects.toThrow('no');
+    expect(isRenderInHand()).toBe(false);
+    expect(heard.mock.results.at(-1).value).toBe(false);
+    stop();
+  });
+
+  it('a hand-over names the counts of the queue it follows', async () => {
+    const start = vi.fn(async () => {});
+    await handOver({ total: 1, clears: 1, batches_ended: 2, cancels: 3 }, start);
+    expect(start).toHaveBeenCalledWith({ handoff: true, clearsSeen: 1, endsSeen: 2, cancelsSeen: 3 });
   });
 });

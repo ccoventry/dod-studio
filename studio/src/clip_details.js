@@ -31,6 +31,25 @@ const drawnFrom = ({ streak, keys }, takeIndex) => JSON.stringify([
 /** The caret's place in a text box, or null: a number box or a button has none to read. */
 export const caretOf = (box) => (box.selectionStart == null ? null : [box.selectionStart, box.selectionEnd]);
 
+/** What takes the focus when a redraw takes away the button that had it: where the work
+ *  goes on. "Use on both" goes with its line, and the whole range has no reset. */
+const NEXT_BOX = { 'same-highlight-use-btn': 'streak-notes-input', 'kr-reset-btn': 'streak-clip-name-input' };
+
+/** Runs `redraw` once the key or press that left a box is over: a redraw in the middle
+ *  takes away the box a Tab goes to, or the button before its click. */
+function afterMove(redraw) {
+  if (!document.querySelector(':active')) {
+    setTimeout(redraw);
+    return;
+  }
+  const ends = ['pointerup', 'pointercancel', 'click'];
+  const over = () => {
+    ends.forEach((kind) => document.removeEventListener(kind, over, true));
+    setTimeout(redraw);
+  };
+  ends.forEach((kind) => document.addEventListener(kind, over, true));
+}
+
 /**
  * @param {object} app  same (queue_same_highlights.js), getTakeIndex(), getProjectTeams(), history
  *   (capture_history.js), thumbOf(clip) the render list's picture of its take or null,
@@ -72,7 +91,7 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
       edited();
     });
     wireStatus(node, streak, edited);
-    wireKillRange(node, streak, edited);
+    wireKillRange(node, streak, () => afterMove(edited));
     wireClipName(node, { demo, streak, projectTeams: getProjectTeams(), onChange: edited });
     const wireSame = () => wireUseOnBoth(node, {
       streak, demo, conflict: same.conflictOf(streak), stillInQueue: (s) => same.holds(s), onChanged: answered,
@@ -114,7 +133,7 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
   /** Keeps the focus on the box it was in, and its caret, when the details are drawn again. */
   function redraw(clip, from) {
     const box = shown.node?.contains(document.activeElement) ? document.activeElement : null;
-    const refocus = box && { name: box.classList[0], value: box.value, caret: caretOf(box) };
+    const refocus = box && { name: box.classList[0], value: box.value, caret: caretOf(box), typed: box.value !== box.defaultValue };
     shown = { streak: clip.streak, from, ...build(clip), refocus };
   }
 
@@ -131,13 +150,23 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
    *  that was on something that is gone or can't be told apart. */
   function settleFocus(row) {
     if (!shown.refocus) return;
-    const { name, value, caret } = shown.refocus;
+    const { name, value, caret, typed } = shown.refocus;
     shown.refocus = null;
-    // "Use on both" goes with its line; the note it wrote is where the work goes on.
-    const instead = name === 'same-highlight-use-btn' ? shown.node.querySelector('.streak-notes-input') : row;
-    const box = (name && shown.node.querySelector(`.${name}`)) || instead;
+    const find = (className) => className && shown.node.querySelector(`.${className}`);
+    const box = find(name) || find(NEXT_BOX[name]) || row;
     box.focus({ preventScroll: true });
     if (caret && box.value === value) box.setSelectionRange(...caret);
+    // As a Tab into a Kill Range box leaves it: what is typed next takes the number's place.
+    if (box.type !== 'number') return;
+    if (!typed) {
+      box.select();
+      return;
+    }
+    // After Enter or an arrow key, typing goes on behind the number: setting the value
+    // moves the caret to its end.
+    const number = box.value;
+    box.value = '';
+    box.value = number;
   }
 
   return { of, settleFocus };

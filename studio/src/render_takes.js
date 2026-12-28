@@ -11,7 +11,7 @@ import {
 } from './ipc_bridge.js';
 import { JOB_STATUS } from './render_jobs.js';
 import { toastRenderFailure } from './render_clear_refusals.js';
-import { queueWhenFree, startRenders } from './render_queue.js';
+import { handOver, keepInHand, queueWhenFree } from './render_queue.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -151,9 +151,7 @@ export function createTakeRenders({
     batch.add(toStart);
     try {
       // As Render While Capturing hands a take over: a batch that already runs takes them.
-      await startRenders({
-        handoff: true, clearsSeen: queued.clears, endsSeen: queued.batches_ended, cancelsSeen: queued.cancels,
-      }, ipc.startQueuedRender);
+      await handOver(queued, ipc.startQueuedRender);
     } catch (err) {
       batch.refused();
       throw err;
@@ -174,7 +172,7 @@ export function createTakeRenders({
     takes.forEach((take) => starting.add(take.key));
     onChange();
     const shortest = wait(STARTING_MS);
-    const mine = last.then(() => run(takes, payload)).catch((err) => {
+    const mine = keepInHand(() => last.then(() => run(takes, payload))).catch((err) => {
       logFrontendEvent(S.renderFailedLog(err));
       toastRenderFailure(showToast, err, STRINGS.RENDER.renderBatchError);
       return false;
