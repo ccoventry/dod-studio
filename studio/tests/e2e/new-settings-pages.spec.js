@@ -48,8 +48,8 @@ test('a setting changed here is saved as it is in today\'s tabs', async ({ page 
   await row(page, 'startLead').locator('input').fill('3');
   await row(page, 'startLead').locator('input').blur();
   await expect.poll(() => saved('record_start_lead')).toBe(3);
-  await page.getByLabel('Keep the game behind your windows').click();
-  await expect.poll(() => saved('keep_game_behind')).toBe(false);
+  await page.getByLabel('Clear old logs automatically').click();
+  await expect.poll(() => saved('auto_clear_logs')).toBe(true);
   await row(page, 'updates').locator('select').selectOption('experimental');
   await expect.poll(() => saved('update_channel')).toBe('experimental');
 });
@@ -71,8 +71,11 @@ test('a row comes and goes with the setting it belongs to', async ({ page }) => 
 });
 
 test('a field\'s error shows on its row, and is on the field\'s own line again with the look off', async ({ page }) => {
-  // With a demo queued and no HLAE, Start Capture's reasons are on the fields.
-  await openSettings(page, { settings: { hlae_path: '' }, demos: 1 });
+  // With a highlight ticked and no HLAE, Start Capture's reason is on the field.
+  await bootNewLook(page, { settings: { hlae_path: '' }, demos: 1 });
+  await page.locator('#master-demo-table-body tr').first().click();
+  await page.locator('#detail-streaks-list .streak-select-cb').first().check();
+  await line(page, 'settings').click();
   const error = row(page, 'hlae').locator('.field-error-line');
   await expect(error).toBeVisible();
   const text = await error.textContent();

@@ -25,7 +25,7 @@ export const HELP_SETUP_PAGES_STRINGS = {
       button: 'About',
     },
     MOVED: 'Updates and the activity log are in Settings, under App.',
-    MOVED_LINK: 'Open them',
+    MOVED_LINK: 'Open App settings',
   },
   SETUP_PAGE: {
     STEPS: 'Steps',

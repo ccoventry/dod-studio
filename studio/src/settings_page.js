@@ -12,7 +12,7 @@ import { SETTINGS_GROUPS, sectionOfTab } from './settings_page_rows.js';
 
 const S = STRINGS.SETTINGS_PAGE;
 const TABS = '.config-tabs-nav';
-const PLAYERS_ACTIVE = '[data-tab="tab-players"].active';
+const PLAYERS = '[data-tab="tab-players"]';
 /** On a label of today's that the page's own text replaces (page_cards.css). */
 const LEFT_OFF = 'leftOff';
 /** How far under the top of the page a section still counts as the one being read. */
@@ -136,31 +136,50 @@ export function createSettingsPage() {
     });
   }
 
-  /** Marks the section at the top of the page as it scrolls: the last one, at its end. */
+  /** Marks the section at the top of the page as it scrolls: the last one, at its end.
+   *  Again whenever the page changes size, which being shown is too. */
   function markWhatIsRead(scroller, cards, mark) {
+    const body = cards.get('game').parentElement;
     const update = () => {
+      if (!body.offsetHeight) return;
       const { top } = scroller.getBoundingClientRect();
       const atEnd = scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
       const passed = [...cards].filter(([, card]) => card.getBoundingClientRect().top - top <= READING_LINE_PX);
       mark((atEnd ? [...cards].at(-1) : passed.at(-1) ?? [...cards][0])[0]);
     };
     scroller.addEventListener('scroll', update, { passive: true });
-    undo.push(() => scroller.removeEventListener('scroll', update));
-    update();
+    const sized = new ResizeObserver(update);
+    sized.observe(body);
+    undo.push(() => {
+      scroller.removeEventListener('scroll', update);
+      sized.disconnect();
+    });
   }
 
-  /** A press of one of today's hidden tabs shows its section, but coming back from
-   *  Players, which presses one too, finds the page where it was. */
-  function followTabs(cards) {
+  /** A press of one of today's hidden tabs shows its section. Players is one of those
+   *  tabs too, and takes the page's place: coming back finds it where it was. */
+  function followTabs(scroller, cards) {
     const bar = find(TABS);
-    const onPress = (e) => {
-      const section = sectionOfTab(e.target.closest('.config-tab-btn')?.dataset.tab);
-      if (!section || bar.querySelector(PLAYERS_ACTIVE)) return;
-      cards.get(section).scrollIntoView({ block: 'start' });
+    const players = bar.querySelector(PLAYERS);
+    let place = 0;
+    let back = false;
+    // Captured, so before the press has changed anything.
+    const before = () => {
+      back = players.classList.contains('active');
+      if (!back) place = scroller.scrollTop;
     };
-    // Captured, so Players is still marked open if it was.
-    bar.addEventListener('click', onPress, true);
-    undo.push(() => bar.removeEventListener('click', onPress, true));
+    const after = (e) => {
+      const section = sectionOfTab(e.target.closest('.config-tab-btn')?.dataset.tab);
+      if (!section) return;
+      if (back) scroller.scrollTop = place;
+      else cards.get(section).scrollIntoView({ block: 'start' });
+    };
+    bar.addEventListener('click', before, true);
+    bar.addEventListener('click', after);
+    undo.push(() => {
+      bar.removeEventListener('click', before, true);
+      bar.removeEventListener('click', after);
+    });
   }
 
   function show() {
@@ -174,8 +193,9 @@ export function createSettingsPage() {
     find('#export-config-panel').append(page);
     undo.push(() => page.remove());
     const cards = new Map(SETTINGS_GROUPS.flatMap((g) => g.sections).map((section) => [section.id, addSection(section, body)]));
-    markWhatIsRead(find('#pane-details-config'), cards, addNav(nav, cards));
-    followTabs(cards);
+    const scroller = find('#pane-details-config');
+    markWhatIsRead(scroller, cards, addNav(nav, cards));
+    followTabs(scroller, cards);
     // The Help menu calls it View Logs: here it is a button that says what it opens.
     const logs = find('#view-logs-btn .menu-label');
     const before = logs.textContent;

@@ -169,13 +169,14 @@ html.new-ui .setup-page .setup-path {
   padding: 8px 10px;
 }
 
-html.new-ui .setup-page :is(.setup-path-row select, button:not(.setup-skip)) {
+html.new-ui .setup-page .setup-path-row select,
+html.new-ui .setup-page .setup-modal-content button:not(.setup-skip) {
   min-height: 34px;
   border-radius: 9px;
   font-size: 13px;
 }
 
-html.new-ui .setup-page button:not(.setup-skip) {
+html.new-ui .setup-page .setup-modal-content button:not(.setup-skip) {
   padding: 0 14px;
   font-weight: 600;
 }

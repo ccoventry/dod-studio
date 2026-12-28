@@ -40,7 +40,7 @@
 .page-row {
   display: grid;
   grid-template-columns: minmax(0, 230px) minmax(0, 1fr);
-  align-items: center;
+  align-items: start;
   gap: 8px 24px;
   padding: 12px 0;
   border-top: 1px solid var(--line);
@@ -60,6 +60,14 @@
   display: none;
 }
 
+/* A name alone sits level with a one-line control. */
+.page-row-head {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 34px;
+}
+
 .page-row-label {
   display: block;
   font-size: 14px;
@@ -77,6 +85,7 @@
   align-items: center;
   gap: 8px 14px;
   min-width: 0;
+  min-height: 34px;
   font-size: 13px;
 }
 
@@ -297,9 +306,19 @@ html.new-ui [data-left-off] {
 
 /* ── Narrow windows: the control under its name ────────────────────────────── */
 
+/* A folder that is fine says so in plain words: the outline is for one that isn't. */
+.page-row-control .output-row-status:not(.output-row-status-bad) {
+  border-color: transparent;
+}
+
 @media (max-width: 950px) {
   .page-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .page-row-head,
+  .page-row-control {
+    min-height: 0;
   }
 
   .page-card {

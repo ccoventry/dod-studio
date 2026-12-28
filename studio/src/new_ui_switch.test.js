@@ -2,13 +2,21 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('./ipc_bridge.js', () => ({ hookDllOverrideAllowed: vi.fn(), logFrontendEvent: vi.fn() }));
 vi.mock('./page_shell.js', () => ({ createPageShell: vi.fn() }));
+vi.mock('./settings_page.js', () => ({ createSettingsPage: vi.fn() }));
+vi.mock('./help_page.js', () => ({ createHelpPage: vi.fn() }));
+vi.mock('./setup_page.js', () => ({ createSetupPage: vi.fn() }));
 
 import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
+import { createHelpPage } from './help_page.js';
 import { createPageShell } from './page_shell.js';
+import { createSettingsPage } from './settings_page.js';
+import { createSetupPage } from './setup_page.js';
 import { applyNewUi, projectSummary, readNewUi, startNewUi } from './new_ui_switch.js';
 
 let page;
 let shell;
+let order;
+const PAGES = { shell: createPageShell, settings: createSettingsPage, help: createHelpPage, setup: createSetupPage };
 const app = () => ({ session: {}, getDemos: () => [], getTakeIndex: () => ({}), persist: vi.fn() });
 
 beforeEach(() => {
@@ -18,8 +26,12 @@ beforeEach(() => {
     '#new-ui-row': { style: { display: 'none' } },
   };
   vi.stubGlobal('document', { querySelector: (s) => page[s] ?? null });
-  shell = { show: vi.fn(), hide: vi.fn() };
-  createPageShell.mockReturnValue(shell);
+  order = [];
+  for (const [name, create] of Object.entries(PAGES)) {
+    create.mockReturnValue({ show: vi.fn(() => order.push(`${name} on`)), hide: vi.fn(() => order.push(`${name} off`)) });
+  }
+  shell = createPageShell();
+  createPageShell.mockClear();
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
@@ -64,6 +76,18 @@ describe('startNewUi', () => {
     expect(a.persist).toHaveBeenCalledTimes(2);
     expect(logFrontendEvent.mock.calls).toEqual([['New look turned on.'], ['New look turned off.']]);
   });
+});
+
+it('puts each page in the frame once it is there, and takes them out before it', async () => {
+  hookDllOverrideAllowed.mockResolvedValue(true);
+  applyNewUi(false);
+  await startNewUi(app());
+  page['#config-new-ui'].flip();
+  expect(order).toEqual(['shell on', 'settings on', 'help on', 'setup on']);
+  order.length = 0;
+  page['#config-new-ui'].flip();
+  expect(order).toEqual(['setup off', 'help off', 'settings off', 'shell off']);
+  expect(createSetupPage).toHaveBeenCalledWith(shell);
 });
 
 it('projectSummary counts the project’s demos and takes the unsaved mark from the save prompt', () => {

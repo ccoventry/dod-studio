@@ -21,6 +21,9 @@ const SHOTS = {
   'settings-commands': [1440, 900, (p) => settings(p, 'commands')],
   'settings-render': [1440, 900, (p) => settings(p, 'render')],
   'settings-advanced': [1440, 900, (p) => settings(p, 'advanced')],
+  'settings-app': [1440, 900, (p) => settings(p, 'app')],
+  'settings-names': [1440, 900, (p) => settings(p, 'names')],
+  'settings-wide': [1920, 1000, (p) => settings(p, 'length')],
   'help-normal': [1440, 900, help],
   'help-small': [800, 600, help],
   'setup-normal': [1440, 900, (p) => setup(p, 1)],
@@ -34,6 +37,7 @@ for (const [name, [width, height, go, own]] of Object.entries(SHOTS)) {
     await bootNewLook(page, { settings: own, demos: 3 });
     await go(page);
     await page.waitForTimeout(700);
+    await page.evaluate(() => document.querySelectorAll('.toast, #toast-container > *').forEach((t) => t.remove()));
     const text = (await page.screenshot({ type: 'jpeg', quality: 80 })).toString('base64');
     const parts = text.match(/.{1,6000}/g);
     parts.forEach((part, i) => console.log(`SHOT ${name} ${i} ${parts.length} ${part} END`));

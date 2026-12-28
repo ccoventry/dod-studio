@@ -109,6 +109,19 @@ html.new-ui .settings-page #tab-custom-commands .list-editor-list {
   margin: 4px 0 10px;
 }
 
+html.new-ui .settings-page .control-group:has(> :is(#config-obs-exe-path, #config-obs-password)) {
+  flex: 1 1 100%;
+}
+
+/* The three kinds' lists line up. */
+html.new-ui .settings-page [data-row="finishCodecs"] label {
+  min-width: 150px;
+}
+
+html.new-ui .settings-page #hlae-ffmpeg-status {
+  font-weight: 400;
+}
+
 html.new-ui .settings-page #obs-test-demo-name {
   color: var(--text-strong);
 }
