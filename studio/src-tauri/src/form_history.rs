@@ -3,12 +3,15 @@
 //! The window is a WebView2 one, whose browser saves what is typed into a
 //! text box and offers it again, whatever the box's `autocomplete` says. A
 //! Scheduled Command can hold a password, so `generalAutofillEnabled` is off
-//! in `tauri.conf.json`, and nothing new is saved. What earlier versions
-//! saved is cleared here, once: only the form history, in Studio's own
-//! browser folder, never the settings, the window's stored data or anything
+//! in `tauri.conf.json`, and this version saves nothing. Each start clears
+//! what a version without that setting saved: they all share one browser
+//! folder, so going back to an older one fills it again. Only the form
+//! history goes, never the window's stored choices, the settings or anything
 //! of the browsers the player uses.
 
-use std::path::{Path, PathBuf};
+use std::io::ErrorKind;
+use std::path::Path;
+use std::time::Instant;
 
 use native::log_markdown;
 use tauri::Manager;
@@ -21,43 +24,56 @@ use windows_core::Interface;
 
 use crate::messages::form_history as text;
 
-/// The empty file that says the history was cleared. It sits beside the
-/// browser folder it is about, so a folder removed by hand takes it along.
-const CLEARED_MARKER: &str = "form_history_cleared";
+/// The app's identifier before the rename to DoD Studio (#258), which named
+/// its browser folder. The installer copies the pane choices out of it and
+/// leaves the rest, which nothing uses any more.
+const OLD_IDENTIFIER: &str = "com.dodtools.studio";
 
-/// Clears the form history earlier versions saved, unless an earlier start
-/// did. Returns at once: the browser clears in the background, and a clear
-/// that fails is logged and tried again at the next start.
-pub(crate) fn clear_saved_once(app: &tauri::AppHandle) {
-    // Tauri keeps the window's browser folder here.
-    let marker = match app.path().app_local_data_dir() {
-        Ok(folder) => folder.join(CLEARED_MARKER),
-        Err(e) => return log_markdown(&text::not_cleared(e)),
-    };
-    if marker.exists() {
+/// The files of a browser profile that hold its form history.
+const FORM_HISTORY_FILES: &[&str] = &["Web Data", "Web Data-journal"];
+
+/// Moves the browser folder of a WebView2 app elsewhere, as a test's
+/// throwaway Studio does. The old name's folder isn't that Studio's to touch.
+const BROWSER_FOLDER_ENV: &str = "WEBVIEW2_USER_DATA_FOLDER";
+
+/// Clears the form history of earlier versions, today's name's and the old
+/// one's. Returns at once: both go on in the background, and one that fails
+/// is logged and tried again at the next start.
+pub(crate) fn clear_at_start(app: &tauri::AppHandle) {
+    match app.get_webview_window("main") {
+        Some(window) => {
+            let asked = window.with_webview(|webview| {
+                if let Err(e) = start_clearing(&webview.controller()) {
+                    log_markdown(&text::not_cleared(e));
+                }
+            });
+            if let Err(e) = asked {
+                log_markdown(&text::not_cleared(e));
+            }
+        }
+        None => log_markdown(&text::not_cleared(text::NO_WINDOW)),
+    }
+    if std::env::var_os(BROWSER_FOLDER_ENV).is_some() {
         return;
     }
-    let Some(window) = app.get_webview_window("main") else {
-        return log_markdown(&text::not_cleared(text::NO_WINDOW));
-    };
-    let asked = window.with_webview(move |webview| {
-        if let Err(e) = start_clearing(&webview.controller(), marker) {
-            log_markdown(&text::not_cleared(e));
+    match app.path().local_data_dir() {
+        Ok(local) => {
+            std::thread::spawn(move || remove_old_names(&local));
         }
-    });
-    if let Err(e) = asked {
-        log_markdown(&text::not_cleared(e));
+        Err(e) => log_markdown(&text::old_not_removed(e)),
     }
 }
 
-/// Asks the browser of `controller` to clear its form history, and notes the
-/// end at `marker`. Fails on a WebView2 too old to be asked.
-fn start_clearing(
-    controller: &ICoreWebView2Controller,
-    marker: PathBuf,
-) -> windows_core::Result<()> {
+/// Asks the browser of `controller` to clear its form history, and logs how
+/// that ended. Fails on a WebView2 too old to be asked.
+fn start_clearing(controller: &ICoreWebView2Controller) -> windows_core::Result<()> {
+    log_markdown(text::CLEARING);
+    let started = Instant::now();
     let done = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
-        note_cleared(&marker, result);
+        log_markdown(&match result {
+            Ok(()) => text::cleared(started.elapsed()),
+            Err(e) => text::not_cleared(e),
+        });
         Ok(())
     }));
     // SAFETY: COM calls on the window's own browser, on the window's thread,
@@ -72,14 +88,20 @@ fn start_clearing(
     }
 }
 
-/// Logs how the clear ended, and writes `marker` once it worked.
-fn note_cleared(marker: &Path, result: windows_core::Result<()>) {
-    if let Err(e) = result {
-        return log_markdown(&text::not_cleared(e));
+/// Deletes the form history in the old name's browser folder under `local`
+/// (`%LOCALAPPDATA%`), and nothing else there.
+fn remove_old_names(local: &Path) {
+    let profile = local.join(OLD_IDENTIFIER).join("EBWebView").join("Default");
+    let mut removed = 0;
+    for name in FORM_HISTORY_FILES {
+        match std::fs::remove_file(profile.join(name)) {
+            Ok(()) => removed += 1,
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => log_markdown(&text::old_not_removed(e)),
+        }
     }
-    log_markdown(text::CLEARED);
-    if let Err(e) = std::fs::write(marker, "") {
-        log_markdown(&text::marker_not_written(marker, e));
+    if removed > 0 {
+        log_markdown(text::OLD_REMOVED);
     }
 }
 
@@ -102,12 +124,19 @@ mod tests {
     }
 
     #[test]
-    fn a_clear_that_failed_is_tried_again_at_the_next_start() {
-        let folder = Scratch::new("form_history_failed");
-        let marker = folder.path().join(CLEARED_MARKER);
-        note_cleared(&marker, Err(windows_core::Error::empty()));
-        assert!(!marker.exists());
-        note_cleared(&marker, Ok(()));
-        assert!(marker.exists());
+    fn the_old_names_form_history_goes_and_its_pane_choices_stay() {
+        let local = Scratch::new("form_history_old_name");
+        let profile = |app: &str| local.path().join(app).join("EBWebView").join("Default");
+        for app in [OLD_IDENTIFIER, "com.dodstudio.app"] {
+            std::fs::create_dir_all(profile(app).join("Local Storage")).unwrap();
+            std::fs::write(profile(app).join("Web Data"), "typed").unwrap();
+        }
+        remove_old_names(local.path());
+        assert!(!profile(OLD_IDENTIFIER).join("Web Data").exists());
+        assert!(profile(OLD_IDENTIFIER).join("Local Storage").is_dir());
+        assert!(
+            profile("com.dodstudio.app").join("Web Data").exists(),
+            "the browser clears its own while it runs"
+        );
     }
 }

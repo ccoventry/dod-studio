@@ -58,6 +58,8 @@ struct BoxSeen {
     steam_box: bool,
     /// A Visual C++ "Assertion failed!" box.
     assert_box: bool,
+    /// HLAE's question whether to go on waiting for its injection.
+    injection_question: bool,
 }
 
 impl BoxSeen {
@@ -72,6 +74,7 @@ impl BoxSeen {
             },
             steam_box: dialog.is_steam_auth_failure(),
             assert_box: dialog.is_assertion_failure(),
+            injection_question: dialog.is_injection_question(),
         }
     }
 }
@@ -88,9 +91,10 @@ enum BoxAction {
     /// The launch goes on: a game can survive a box, such as `hl.exe`'s own
     /// about OpenGL (#1726), and fails the launch by closing.
     Report,
-    /// The same for a box of the launcher's with no game of the launch's
-    /// running: there is nothing left to survive it, so the launch is marked
-    /// failed too.
+    /// The same for a box of the launcher's, and the launch is marked failed:
+    /// HLAE lets the game go on without its hooks and then says so, and such
+    /// a game never takes a review. HLAE's question whether to go on waiting
+    /// is a plain `Report` while the game is there to wait for.
     ReportAndFail,
     /// The game's Steam box (#1598): logged, the launch ended before the
     /// game's own exit raises the Anniversary engine's `!m_bMounted` assert
@@ -288,8 +292,8 @@ impl ErrorBoxWatch {
     }
 
     /// The launch's game, the one time it is found to have been gone for
-    /// `LINGER`. The launcher can still be up then: an HLAE box left open
-    /// keeps it, and with it the watch, going (#1726).
+    /// `LINGER`. The launcher can still be up then: HLAE's question left
+    /// open keeps it, and with it the watch, going (#1726).
     fn take_closed_game(&mut self, now: Instant) -> Option<u32> {
         let last_alive = self.game_last_alive?;
         let closed = !self.game_close_noted
@@ -350,7 +354,7 @@ impl ErrorBoxWatch {
         let steam_exit = self.needs_steam(seen, now) && steam_ready == Some(false);
         self.handled.push(seen.window);
         if seen.from == BoxFrom::Launcher {
-            return if self.game_running {
+            return if seen.injection_question && self.game_running {
                 BoxAction::Report
             } else {
                 BoxAction::ReportAndFail
@@ -425,6 +429,7 @@ fn pass(watch: &mut ErrorBoxWatch, env: &mut impl LaunchEnv, now: Instant) -> bo
         env.act(&dialog, action, &launcher_pids);
     }
     if watch.is_over(now) {
+        env.fail_launch();
         return true;
     }
     if let Some(pid) = watch.take_closed_game(now) {
@@ -443,8 +448,8 @@ pub(crate) struct LaunchWatch {
 
 impl LaunchWatch {
     /// True once the launch has failed: its game closed or never came, or an
-    /// error box that ends it was read. A box the game may survive doesn't
-    /// fail it (#1726).
+    /// error box that ends it was read, Steam's or HLAE's. A box the game may
+    /// survive doesn't fail it (#1726).
     pub(crate) fn failed(&self) -> bool {
         self.failed.load(Ordering::SeqCst)
     }
@@ -591,7 +596,6 @@ pub(crate) fn watch_for_error_dialogs(
                     launcher_pid,
                     watch.game_pid(),
                 ));
-                env.told.fail();
                 break;
             }
         }

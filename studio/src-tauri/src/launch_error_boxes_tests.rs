@@ -27,6 +27,7 @@ fn game_box(window: isize) -> BoxSeen {
         from: BoxFrom::Game,
         steam_box: false,
         assert_box: false,
+        injection_question: false,
     }
 }
 
@@ -269,7 +270,7 @@ fn a_batch_in_this_game_has_its_boxes() {
     };
     assert_eq!(
         watch.decide(launcher_box, t0, batch, None),
-        BoxAction::Report
+        BoxAction::ReportAndFail
     );
     assert_eq!(watch.decide(game_box(2), t0, None, None), BoxAction::Report);
 }
@@ -392,10 +393,10 @@ fn an_assert_with_steam_ready_is_only_reported() {
     assert_eq!(watch.decide(game_box(3), t0, None, None), BoxAction::Report);
 }
 
-/// The launcher's boxes (HLAE's AfxHook error) are reported, never answered
-/// or taken for the game's, even after a Steam end.
+/// The launcher's boxes (HLAE's AfxHook error) are reported and fail the
+/// launch, never answered or taken for the game's, even after a Steam end.
 #[test]
-fn a_launcher_box_is_only_reported() {
+fn a_launcher_box_is_reported_and_never_answered() {
     let t0 = Instant::now();
     let mut watch = watching(t0);
     let launcher_box = BoxSeen {
@@ -407,7 +408,7 @@ fn a_launcher_box_is_only_reported() {
     assert!(!watch.needs_steam(launcher_box, t0));
     assert_eq!(
         watch.decide(launcher_box, t0, None, None),
-        BoxAction::Report
+        BoxAction::ReportAndFail
     );
     watch.decide(steam_box(6), t0, None, None);
     assert_eq!(
@@ -420,7 +421,7 @@ fn a_launcher_box_is_only_reported() {
             None,
             Some(false)
         ),
-        BoxAction::Report
+        BoxAction::ReportAndFail
     );
 }
 
@@ -638,7 +639,7 @@ fn a_box_the_game_survives_is_told_and_does_not_fail_the_launch() {
 
 /// #1726: a box that did end the game fails the launch once the game is gone.
 #[test]
-fn a_game_that_closes_after_its_box_ends_the_watch() {
+fn a_game_that_closes_after_its_box_fails_the_launch() {
     let t0 = Instant::now();
     let mut watch = ErrorBoxWatch::start(LAUNCHER, Vec::new(), t0);
     let mut env = FakeEnv {
@@ -648,25 +649,31 @@ fn a_game_that_closes_after_its_box_ends_the_watch() {
         ..Default::default()
     };
     assert!(!pass(&mut watch, &mut env, t0));
+    assert!(!env.launch_failed);
     env.games.clear();
     assert!(pass(&mut watch, &mut env, t0 + Duration::from_secs(6)));
+    assert!(env.launch_failed);
 }
 
-/// #1726: an HLAE box left open keeps the watch going after its game closed.
-/// The launch has failed all the same, logged once.
+/// HLAE's question while the game waits, suspended, to be started.
+const INJECTION_QUESTION: &str = "Image injection problem.\nContinue waiting?";
+
+/// #1726: HLAE's question left open keeps the watch going after its game
+/// closed. The launch has failed all the same, logged once.
 #[test]
-fn a_closed_game_fails_the_launch_while_the_launchers_box_is_still_up() {
+fn a_closed_game_fails_the_launch_while_hlaes_question_is_still_up() {
     let t0 = Instant::now();
     let mut watch = ErrorBoxWatch::start(LAUNCHER, Vec::new(), t0);
     let mut env = FakeEnv {
         games: vec![ours()],
         launcher_running: true,
-        shown: vec![dialog(1, LAUNCHER, "AfxHook error")],
+        shown: vec![dialog(1, LAUNCHER, INJECTION_QUESTION)],
         ..Default::default()
     };
     let at = |secs: u64| t0 + Duration::from_secs(secs);
     pass(&mut watch, &mut env, t0);
     assert_eq!(env.acted, vec![(1, BoxAction::Report)]);
+    assert!(!env.launch_failed, "Yes goes on with the game");
     env.games.clear();
     assert!(!pass(&mut watch, &mut env, at(5)));
     assert!(!env.launch_failed, "the process list can lag a look behind");
@@ -677,16 +684,33 @@ fn a_closed_game_fails_the_launch_while_the_launchers_box_is_still_up() {
     assert!(env.logged[0].contains("PID 12"), "{}", env.logged[0]);
 }
 
-/// #1726: with no game of the launch's running, a launcher's box leaves
-/// nothing to wait for: HLAE couldn't start the game.
+/// #1726's review: HLAE says that it couldn't hook the game after it let the
+/// game go on, so the game runs and can never take a review.
 #[test]
-fn a_launchers_box_with_no_game_fails_the_launch() {
+fn an_hlae_error_fails_the_launch_though_its_game_runs() {
+    let t0 = Instant::now();
+    let mut watch = ErrorBoxWatch::start(LAUNCHER, Vec::new(), t0);
+    let mut env = FakeEnv {
+        games: vec![ours()],
+        launcher_running: true,
+        shown: vec![dialog(1, LAUNCHER, "AfxHook error")],
+        ..Default::default()
+    };
+    pass(&mut watch, &mut env, t0);
+    assert_eq!(env.acted, vec![(1, BoxAction::ReportAndFail)]);
+    assert!(env.launch_failed);
+}
+
+/// #1726: with no game of the launch's there, HLAE's question has nothing to
+/// wait for either.
+#[test]
+fn hlaes_question_with_no_game_fails_the_launch() {
     let t0 = Instant::now();
     let mut watch = ErrorBoxWatch::start(LAUNCHER, Vec::new(), t0);
     let mut env = FakeEnv {
         games: vec![BY_HAND],
         launcher_running: true,
-        shown: vec![dialog(1, LAUNCHER, "AfxHook error")],
+        shown: vec![dialog(1, LAUNCHER, INJECTION_QUESTION)],
         ..Default::default()
     };
     pass(&mut watch, &mut env, t0);

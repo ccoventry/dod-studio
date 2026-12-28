@@ -46,6 +46,17 @@ impl ErrorDialog {
             .contains("assertion failed")
     }
 
+    /// HLAE's own question while it starts the game, "Image injection
+    /// problem. Continue waiting?": the game is still there, and Yes goes on
+    /// with it. HLAE's other boxes come once it has given up. A translated
+    /// HLAE's question isn't recognised.
+    pub fn is_injection_question(&self) -> bool {
+        self.lines
+            .join(" ")
+            .to_lowercase()
+            .contains("continue waiting?")
+    }
+
     /// The whole box on one line, for the log.
     pub fn full_text(&self) -> String {
         format!("\"{}\": {}", self.title, self.lines.join(" | "))
@@ -298,6 +309,18 @@ mod tests {
         assert!(assert_box.is_assertion_failure());
         assert!(!steam.is_assertion_failure());
         assert!(!hlae.is_assertion_failure());
+    }
+
+    /// HLAE's question (its Loader.cs) is told from its errors.
+    #[test]
+    fn hlaes_injection_question_is_told_from_its_errors() {
+        let question = dialog(
+            "injector Warning",
+            &["Image injection problem.\nContinue waiting?"],
+        );
+        assert!(question.is_injection_question());
+        let error = dialog("HLAE Error", &["AfxHook error", "Code:", "1"]);
+        assert!(!error.is_injection_question());
     }
 
     #[test]

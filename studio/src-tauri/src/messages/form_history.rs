@@ -4,21 +4,28 @@
 // the log.
 
 use std::fmt::Display;
+use std::time::Duration;
 
-pub const CLEARED: &str = "[form history] Cleared what earlier versions of DoD Studio's window had saved of typed text, once; nothing new is saved";
+pub const CLEARING: &str = "[form history] Clearing what older versions of DoD Studio's window saved of typed text; this version saves none";
 
 /// Why the history couldn't be cleared, when the app has no window yet.
 pub const NO_WINDOW: &str = "DoD Studio's window isn't there";
 
+pub const OLD_REMOVED: &str =
+    "[form history] Removed what DoD Tools Studio, the app's old name, had saved of typed text";
+
+pub fn cleared(took: Duration) -> String {
+    format!("[form history] Cleared in {} ms", took.as_millis())
+}
+
 pub fn not_cleared(why: impl Display) -> String {
     format!(
-        "[form history] Could not clear what earlier versions of DoD Studio's window had saved of typed text: {why}. Studio tries again the next time it starts"
+        "[form history] Could not clear what older versions of DoD Studio's window saved of typed text: {why}. Studio tries again the next time it starts"
     )
 }
 
-pub fn marker_not_written(marker: &std::path::Path, e: impl Display) -> String {
+pub fn old_not_removed(why: impl Display) -> String {
     format!(
-        "[form history] Could not write {}: {e}. Studio clears the history again the next time it starts",
-        marker.display()
+        "[form history] Could not remove what DoD Tools Studio, the app's old name, had saved of typed text: {why}. Studio tries again the next time it starts"
     )
 }
