@@ -291,11 +291,11 @@ describe('splitting a queued demo', () => {
       const two = { ...demo('two.dem', ['dod_armory', 'dod_anzio'], false), tickrate: 100, streaks: [{ ...player, kills, curation: 'Skip', notes: 'old' }] };
       const own = { ...player, kills, curation: 'Keep', notes: 'new', clipName: 'ace' };
       const q = { demos: [two, { path: `C:/demos/${files[0]}`, map_name: 'dod_armory', tickrate: 100, streaks: [own] }] };
-      const { addSplitPieces } = createQueueSplit({
+      const { addSplitPieces, splitQueuedDemo } = createQueueSplit({
         getDemos: () => q.demos, removeDemo: (d) => { q.demos = q.demos.filter((x) => x !== d); },
         scan: (paths) => scanInto(q.demos)(paths), getTakeIndex: () => ({}), refreshQueue: vi.fn(), pickedDemosPresent: vi.fn(),
       });
-      return { two, own, q, add: () => addSplitPieces(two, files) };
+      return { two, own, q, add: () => addSplitPieces(two, files), split: () => splitQueuedDemo(two) };
     }
 
     it("Use the old row's puts the original's marks there, fills in from the piece's, joins the notes and says what it replaced", async () => {
@@ -313,10 +313,19 @@ describe('splitting a queued demo', () => {
       const { two, own, q, add } = setUp();
       const before = [...q.demos];
       confirmInTurn.mockResolvedValueOnce(false);
-      expect(await add()).toBe(false);
+      expect(jobOutcome(await add())).toBe(JOB.CANCELLED);
       expect(q.demos).toEqual(before);
       expect([own.curation, two.streaks[0].curation]).toEqual(['Keep', 'Skip']);
       expect(showToast).toHaveBeenLastCalledWith(STRINGS.COVERED_DEMOS.marksCancelled('two.dem'), 'warning', 10000);
+    });
+
+    it("a Split cancelled at the question isn't a failed one, so Split all counts it as cancelled", async () => {
+      const { two, q, split } = setUp();
+      listen.mockResolvedValueOnce(() => {});
+      splitDemoAuto.mockResolvedValueOnce({ written: [], already: files.map((f, index) => ({ path: `C:/demos/${f}`, index })), left_out: [], cancelled: false });
+      confirmInTurn.mockResolvedValueOnce(false);
+      expect(jobOutcome(await split())).toBe(JOB.CANCELLED);
+      expect(q.demos).toContain(two);
     });
   });
 

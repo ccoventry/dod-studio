@@ -74,7 +74,8 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
 
   // The file is kept; its row goes once the pieces are in, and its
   // highlights' work moves to them. Resolves whether it split: false too
-  // when the pieces' scan was cancelled or failed, and the row stayed.
+  // when the pieces' scan was cancelled or failed, and the row stayed, and
+  // 'cancelled' when the user kept the row at the question whose marks to use.
   // A second split of a demo already being split would write its pieces
   // twice (#2065). While it runs, the demo can't be removed (#2137). The
   // job registry is the one record of both, matched by pathKey.
@@ -141,7 +142,9 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   // that came out. Ends the line with `doneLine(elapsed)` and logs
   // `endLog(name, elapsed)` when given, or, when the row was kept
   // (queue_swap.js), ends it with a line, toast and log line saying so, also
-  // when the scan threw. Resolves whether the pieces took its place.
+  // when the scan threw. Resolves whether the pieces took its place, or
+  // 'cancelled' (queue_multimap.js's jobOutcome) when the user answered
+  // `question` with Cancel: Split all counts that apart from a failure.
   async function swapPieces(demo, written, job, within, { doneLine, endLog = null }) {
     const name = fileNameOf(demo.path);
     let swap = null;
@@ -166,6 +169,7 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
         logFrontendEvent(STRINGS.MAIN.queueSplitKeptLog(name, elapsed));
       }
     }
+    if (!swap && question.answer === MARKS.CANCEL) return 'cancelled';
     return Boolean(swap);
   }
 
