@@ -29,7 +29,9 @@ for (const [name, [width, height, panels]] of Object.entries(SHOTS)) {
       await page.locator('#review-hltv-select').selectOption('picked');
       for (const id of ['76561198000000011', '76561198000000009']) await page.locator('#review-hltv-add-player').selectOption(id);
     }
-    if (name === 'chip') await page.locator('#master-player-filter').selectOption('76561198000000009');
+    if (name !== 'panels') await page.locator('.demos-filters-btn').click();
+    if (name !== 'panels') await page.locator('#master-player-filter').selectOption('76561198000000009');
+    if (name !== 'panels') await page.getByRole('button', { name: 'Done' }).click();
     await page.evaluate(() => {
       document.querySelector('#toast-container')?.replaceChildren();
       document.activeElement?.blur();

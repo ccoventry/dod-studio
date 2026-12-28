@@ -363,7 +363,8 @@ html.new-ui .demos-find #demo-search-input {
   white-space: nowrap;
 }
 
-.demos-hltv .review-hltv-chip {
+.demos-hltv :is(.review-hltv-chips, .review-hltv-chip) {
+  min-width: 0;
   max-width: 100%;
 }
 
@@ -383,6 +384,7 @@ html.new-ui .demos-find #demo-search-input {
 
 .demos-page :is(.demos-recorded-by, .demos-option) select {
   flex: 1;
+  min-width: 0;
   max-width: none !important;
 }
 
@@ -456,6 +458,7 @@ html.new-ui .demos-tick-bar #review-highlights-btn {
 
 .demos-page .demos-hltv > label select {
   flex: 1;
+  min-width: 0;
   max-width: none !important;
 }
 
@@ -761,9 +764,18 @@ html.new-ui #master-demo-table .queue-missing-actions button {
   }
 }
 
-/* A 1440px window at 150% is 960px wide: 20px less here and both sides fit in it. */
+/* A 1440px window at 150% is 960px wide: 10px less here and both sides fit in it,
+   with Group by, Sort by and Filters still on one line. */
 @media (max-width: 970px) {
   html.new-ui #pane-workspace {
-    min-width: 360px;
+    min-width: 370px;
+  }
+
+  .demos-order label {
+    padding-left: 6px;
+  }
+
+  .demos-page .demos-order select {
+    padding-right: 16px !important;
   }
 }

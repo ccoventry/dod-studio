@@ -27,6 +27,15 @@ function longList() {
 /** How far the left side and its list scroll sideways. */
 const sideways = (page) => side(page).evaluate((el) => [el, el.querySelector('.table-wrapper')].map((n) => n.scrollWidth - n.clientWidth));
 
+async function inside(page, panel, selector) {
+  const outer = await panel.boundingBox();
+  for (const inner of await page.locator(selector).all()) {
+    const { x, width } = await inner.boundingBox();
+    expect(x).toBeGreaterThanOrEqual(outer.x);
+    expect(x + width).toBeLessThanOrEqual(outer.x + outer.width);
+  }
+}
+
 for (const [width, height] of [[1440, 900], [960, 640], [800, 600]]) {
   test(`players with long names and with many keep every box in its panel, ${width}px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height });
@@ -34,22 +43,14 @@ for (const [width, height] of [[1440, 900], [960, 640], [800, 600]]) {
     await page.getByRole('button', { name: 'Review options' }).click();
     const panel = pane(page).getByRole('group', { name: 'Review options' });
     const hltv = box(page, '#review-hltv-select');
-    const inPanel = async (selector) => {
-      const outer = await panel.boundingBox();
-      for (const inner of await page.locator(selector).all()) {
-        const { x, width: w } = await inner.boundingBox();
-        expect(x).toBeGreaterThanOrEqual(outer.x);
-        expect(x + w).toBeLessThanOrEqual(outer.x + outer.width);
-      }
-    };
-    await inPanel('#review-hltv-select');
+    await inside(page, panel, '#review-hltv-select');
     expect(await sideways(page)).toEqual([0, 0]);
 
     await hltv.selectOption('picked');
     for (const id of ['76561198000000011', '76561198000000009']) await box(page, '#review-hltv-add-player').selectOption(id);
     const picked = page.locator('.review-hltv-chip');
     await expect(picked).toHaveCount(2);
-    await inPanel('#review-hltv-select, #review-hltv-add-player, #review-hltv-add-team, .review-hltv-chip, .review-hltv-chip-x');
+    await inside(page, panel, '#review-hltv-select, #review-hltv-add-player, #review-hltv-add-team, .review-hltv-chip, .review-hltv-chip-x');
     for (const chip of await picked.all()) expect((await chip.boundingBox()).height).toBeLessThan(30);
     await expect(picked.last().locator('span')).toHaveAttribute('title', /an old name of theirs 24/);
     expect(await sideways(page)).toEqual([0, 0]);
@@ -58,7 +59,10 @@ for (const [width, height] of [[1440, 900], [960, 640], [800, 600]]) {
   test(`Recorded by a player with many names is a chip of one line, ${width}px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await bootList(page, { demos: longList() });
+    await pane(page).locator('.demos-filters-btn').click();
     await box(page, '#master-player-filter').selectOption('76561198000000009');
+    await inside(page, pane(page).getByRole('group', { name: 'Filters', exact: true }), '#master-player-filter');
+    await pane(page).getByRole('button', { name: 'Done' }).click();
     const chip = pane(page).getByRole('group', { name: 'Filters on' }).getByRole('button');
     await expect(chip).toHaveAttribute('title', /^Recorded by an old name of theirs 1 .*theirs 24/);
     const [at, bar] = [await chip.boundingBox(), await pane(page).locator('.demos-tick-bar').boundingBox()];
@@ -150,13 +154,16 @@ test('Cancel Scan hands the focus to the search, pressed or gone with the scan',
   await bootList(page);
   const cancel = pane(page).locator('#cancel-scan-btn');
   const search = page.locator('#demo-search-input');
-  const scan = () => page.evaluate(() => {
-    window.__mockInvokeHandlers.scan_directory = () => new Promise((resolve) => {
-      window.__endScan = () => resolve({ demos: [], unchanged: 0, copies: [], cancelled: true });
+  const scan = async () => {
+    await page.evaluate(() => {
+      window.__mockInvokeHandlers.scan_directory = () => new Promise((resolve) => {
+        window.__endScan = () => resolve({ demos: [], unchanged: 0, copies: [], cancelled: true });
+      });
+      window.__mockInvokeHandlers.cancel_scan = () => null;
+      document.querySelector('#add-folder-btn').click();
     });
-    window.__mockInvokeHandlers.cancel_scan = () => null;
-    document.querySelector('#add-folder-btn').click();
-  });
+    await expect(cancel).toBeVisible();
+  };
   await scan();
   await cancel.press('Enter');
   await expect(cancel).toBeHidden();
