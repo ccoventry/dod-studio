@@ -20,7 +20,7 @@ test('while it runs, the strip says which clip, and each row where it is', async
   await expect(place(page, FOURTH)).toHaveText('Waiting, 4th of 4');
   await goTo(page, 2);
   await expect(strip(page).locator('.clips-strip-title').first()).toHaveText('Capturing 3 of 4');
-  await expect(strip(page)).toContainText('About 4 min left');
+  await expect(strip(page)).toContainText('about 4 min left');
   await expect(strip(page).locator('#capture-progress-container')).toBeVisible();
   // The bottom bar's line would say it twice.
   await expect(page.locator('#batch-status')).toBeHidden();
@@ -79,8 +79,11 @@ test('when it ends, one line says what came of it, shows the failed ones and cap
   await expect(place(page, FIRST)).toContainText('Captured');
 
   await page.locator('.clips-search').fill('nothing like it');
-  await press(page, 'Show just these');
-  await expect(page.locator('.clip-item')).toHaveCount(2);
+  await press(page, 'Show just these 4');
+  await expect(page.locator('.clip-item')).toHaveCount(4);
+  // What is left to do comes first.
+  await expect(page.locator('.clip-item').nth(0)).toContainText(SECOND);
+  await expect(page.locator('.clip-item').nth(1)).toContainText(FOURTH);
   await expect(page.locator('.clips-search')).toHaveValue('');
   await press(page, 'Show all clips');
   await expect(page.locator('.clip-item')).toHaveCount(8);
@@ -148,8 +151,8 @@ test('renders have the same strip, and can stop after the one at work', async ({
   await emit(page, 'render_batch_finished', null);
   await expect(strip(page)).toContainText('1 of 2 rendered');
   await expect(strip(page)).toContainText('1 render failed. Took');
-  await press(page, 'Show just these');
-  await expect(page.locator('.clip-item')).toHaveCount(1);
+  await press(page, 'Show just these 4');
+  await expect(page.locator('.clip-item')).toHaveCount(4);
   await press(page, 'Render it again');
   await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBe(1);
 });
@@ -173,7 +176,7 @@ test('in the smallest window the strip and its buttons are in view', async ({ pa
     await expect(strip(page).getByRole('button', { name })).toBeInViewport({ ratio: 1 });
   }
   await endBatch(page, payload, { results: ['ok', 'no_frames', 'ok', 'short'] });
-  for (const name of ['Show just these', 'Capture the 2 again', 'Close']) {
+  for (const name of ['Show just these 4', 'Capture the 2 again', 'Close']) {
     await expect(strip(page).getByRole('button', { name })).toBeInViewport({ ratio: 1 });
   }
   expect(await page.locator('#pane-details-config').evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);

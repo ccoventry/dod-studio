@@ -391,8 +391,22 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 14px;
-  min-height: 32px;
+  gap: 8px 16px;
+  min-height: 34px;
+}
+
+/* What it says takes the room its buttons leave, or a line of its own. */
+.clips-strip-doing,
+.clips-strip-row > .clips-strip-words {
+  flex: 1 1 340px;
+  min-width: 0;
+}
+
+.clips-strip-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
 }
 
 .clips-strip-title {
@@ -400,20 +414,9 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   color: var(--text-strong);
 }
 
-.clips-strip[data-work]:not([data-work=""]) > .clips-strip-row:first-child > .clips-strip-title {
-  color: var(--strip-colour);
-}
-
-.clips-strip-name {
+.clips-strip-detail {
   min-width: 0;
   overflow-wrap: anywhere;
-  font-weight: 600;
-  color: var(--text-strong);
-}
-
-.clips-strip-detail {
-  flex: 1;
-  min-width: 160px;
   color: var(--muted);
 }
 
@@ -462,7 +465,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 }
 
 .clips-strip .progress-bar-container {
-  margin: 0 !important;
+  margin: 8px 0 0 !important;
 }
 
 .clips-strip .progress-bar-fill {
@@ -471,7 +474,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 
 /* Today's bar is the capture's; "When a batch finishes" uses it too, and the strip
    has a bar of its own for renders. */
-.clips-strip:not([data-work="capture"]) > #capture-progress-container {
+.clips-strip:not([data-work="capture"]) #capture-progress-container {
   display: none !important;
 }
 
@@ -596,6 +599,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 }
 
 .clips-work:not(:has(> :not([hidden], :empty, .clips-idle, [style*="display: none"]))),
+html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"]) .clips-work:not(:has(> :not([hidden], :empty, .clips-idle, [style*="display: none"], #render-status))),
 .clips-work > p:empty {
   display: none;
 }
@@ -764,7 +768,8 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   color: var(--clip-status);
 }
 
-/* Where it is in the running batch: a dot only for the clip at work and the next. */
+/* Where it is in the running batch: a dot only for the clip at work and what the status
+   colours have a word for. */
 .clip-place-now { --clip-status: var(--status-captured); }
 .clip-place-next { --clip-status: var(--status-pending); }
 .clip-place-skipped { --clip-status: var(--danger-light); }
@@ -775,7 +780,11 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 }
 
 .clip-status-word:is(.clip-place-waiting, .clip-place-recorded)::before {
-  visibility: hidden;
+  display: none;
+}
+
+.clip-status:has(> :is(.clip-place-waiting, .clip-place-recorded)) > .clip-second {
+  padding-left: 0;
 }
 
 .clip-item:has(> .clip-now) {

@@ -120,7 +120,8 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   // The page's parts, each made by show().
   let parts = null;
   let tab = '';
-  // The highlights' uids the list is cut down to by Show just these, or null.
+  // What Show just these cut the list down to, `{ uids, first }`, or null. Those of
+  // `first` are at the top: they are what is left to do.
   let only = null;
   let shown = [];
   // Whether it is the page in the window, and not only there to open.
@@ -139,12 +140,12 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     return all.filter((clip) => listed.has(clip) || clip.streak === kept);
   }
 
-  const passes = (clip) => (!only || only.has(clip.uid)) && passesFilters(clip, parts.filters.value());
+  const passes = (clip) => (!only || only.uids.has(clip.uid)) && passesFilters(clip, parts.filters.value());
 
-  /** Cuts the list down to the clips of these uids, all of them in sight; null: no longer. */
-  function showOnly(uids) {
-    only = uids;
-    if (uids) {
+  /** Cuts the list down to a batch's clips, all of them in sight; null: no longer. */
+  function showOnly(wanted) {
+    only = wanted;
+    if (only) {
       tab = '';
       parts.filters.empty();
     }
@@ -175,6 +176,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     const passing = all.filter(passes);
     parts.drawTabs(passing, tab);
     shown = sortClips(inList(all, passing), parts.filters.sort(), getTakeIndex());
+    if (only) shown = [...shown.filter(({ uid }) => only.first.has(uid)), ...shown.filter(({ uid }) => !only.first.has(uid))];
     parts.rows.draw(shown, source.viewOf);
     parts.table.sayEmpty(shown.length, all.length);
     parts.tickBar.refresh();

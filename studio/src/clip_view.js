@@ -71,7 +71,7 @@ function placeInBatch(spot, status) {
  *  so since. */
 function batchProblem(trouble, status) {
   if (!trouble || (!trouble.captured && status !== HIGHLIGHT_STATUS.PENDING && trouble.muted)) return [];
-  return [{ label: trouble.text, title: trouble.title, muted: trouble.muted }];
+  return [{ label: status === HIGHLIGHT_STATUS.PENDING ? B.underPending(trouble.text) : trouble.text, title: trouble.title, muted: trouble.muted }];
 }
 
 /** Why its take can't be rendered or opened here, or ''. */

@@ -22,7 +22,7 @@ export const CLIPS_BATCH_STRINGS = {
     capturing: (n, total) => `Capturing ${n} of ${total}`,
     CHECKING_TAKES: 'Checking the takes',
     TEST: 'Test capture',
-    alsoRendering: (n, total) => `Also rendering ${n} of ${total}`,
+    alsoRendering: (n, total) => `also rendering ${n} of ${total}`,
 
     // While takes render
     LOOKING_FOR_TAKES: 'Getting ready to render',
@@ -30,8 +30,8 @@ export const CLIPS_BATCH_STRINGS = {
 
     // A name of a take that covers more highlights, or of more renders at once.
     andMore: (name, more) => `${name} and ${more} more`,
-    minutesLeft: (minutes) => `About ${minutes} min left`,
-    UNDER_A_MINUTE_LEFT: 'Under a minute left',
+    minutesLeft: (minutes) => `about ${minutes} min left`,
+    UNDER_A_MINUTE_LEFT: 'under a minute left',
 
     stopAfter: (n) => plural(n, 'Stop after this clip', `Stop after these ${n}`),
     STOP_AFTER_CAPTURE_TITLE: 'Finishes the clip the game is recording, then ends the batch. The rest stay ticked.',
@@ -53,7 +53,7 @@ export const CLIPS_BATCH_STRINGS = {
     alsoRendered: (n) => `${n} rendered.`,
     minutes: (n) => `${n} min`,
     took: (duration) => `Took ${duration}.`,
-    SHOW_THESE: 'Show just these',
+    showThese: (n) => plural(n, 'Show just this one', `Show just these ${n}`),
     SHOW_ALL: 'Show all clips',
     // `left`: none of them was tried yet.
     captureAgain: (n, left) => (left
@@ -73,6 +73,9 @@ export const CLIPS_BATCH_STRINGS = {
     RECORDED: 'Recorded',
     RECORDED_LINE: 'Checked when the batch ends',
     SKIPPED: 'Skipped by the game',
+
+    // Last Batch's reason, under a status that says already that it isn't captured.
+    underPending: (reason) => reason.replace(/ \((partial take, )?not captured\)$/, ''),
 
     // The activity log
     stopAfterLog: (what) => `Clips page: stop after this clip pressed (${what}).`,

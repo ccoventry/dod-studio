@@ -17,30 +17,30 @@ const batch = (more) => ({ kind: 'completed', outcome: 'Completed.', obsLine: ''
 
 describe('the strip while the game captures', () => {
   it('says the step until the clips are counted', () => {
-    expect(words(null)).toEqual({ title: S.GETTING_READY, name: '', left: '' });
+    expect(words(null)).toEqual({ title: S.GETTING_READY, detail: '' });
     expect(words({ stage: 'preparing' }).title).toBe(S.GETTING_READY);
     expect(words({ stage: 'starting' }).title).toBe(S.STARTING_GAME);
     expect(words({ stage: 'loading' }).title).toBe(S.LOADING_DEMO);
     expect(words({ stage: 'checking' }).title).toBe(S.CHECKING_TAKES);
-    expect(words({ test: true })).toEqual({ title: S.TEST, name: '', left: '' });
+    expect(words({ test: true })).toEqual({ title: S.TEST, detail: '' });
   });
 
   it('says which clip, its name and the time left, counted down since it was told', () => {
-    expect(words({ left: { seconds: 300, at: 0 } })).toEqual({ title: 'Capturing 3 of 9', name: 'avalanche_6k', left: 'About 4 min left' });
-    expect(words({ left: { seconds: 70, at: 0 } }).left).toBe(S.UNDER_A_MINUTE_LEFT);
-    expect(words({}).left).toBe('');
+    expect(words({ left: { seconds: 300, at: 0 } })).toEqual({ title: 'Capturing 3 of 9', detail: 'avalanche_6k, about 4 min left' });
+    expect(words({ left: { seconds: 70, at: 0 } }).detail).toBe('avalanche_6k, under a minute left');
+    expect(words({}).detail).toBe('avalanche_6k');
     // The time was the whole batch's.
-    expect(words({ left: { seconds: 300, at: 0 }, stopping: true }).left).toBe('');
+    expect(words({ left: { seconds: 300, at: 0 }, stopping: true }).detail).toBe('avalanche_6k');
   });
 
   it('names one take of two highlights once, and a clip that is no longer listed not at all', () => {
-    expect(words({}, { position: { n: 1, total: 2, uids: ['a', 'b'] } }).name).toBe('avalanche_6k and 1 more');
-    expect(words({}, { position: { n: 1, total: 2, uids: ['gone'] } }).name).toBe('');
+    expect(words({}, { position: { n: 1, total: 2, uids: ['a', 'b'] } }).detail).toBe('avalanche_6k and 1 more');
+    expect(words({}, { position: { n: 1, total: 2, uids: ['gone'] } }).detail).toBe('');
   });
 
   it('adds the renders that run beside it', () => {
     const rendering = [{ status: 'Finished' }, { status: 'Rendering' }, { status: 'Queued' }, { status: 'Cancelled' }];
-    expect(words({ left: { seconds: 300, at: 0 } }, { rendering }).left).toBe('About 4 min left · Also rendering 2 of 3');
+    expect(words({ left: { seconds: 300, at: 0 } }, { rendering }).detail).toBe('avalanche_6k, about 4 min left, also rendering 2 of 3');
   });
 });
 
@@ -48,7 +48,7 @@ describe('the strip while takes render', () => {
   it('counts what is done, at work and waiting', () => {
     const list = [{ status: 'Finished' }, { status: 'Error' }, { status: 'Rendering' }, { status: 'Rendering' }, { status: 'Queued' }];
     expect(renderCounts(list)).toEqual({ n: 3, total: 5, now: 2, queued: 1 });
-    expect(renderWords({ rows: list, seconds: 200, names: ['x', 'y'] })).toEqual({ title: 'Rendering 3 of 5', name: 'x and 1 more', left: 'About 3 min left' });
+    expect(renderWords({ rows: list, seconds: 200, names: ['x', 'y'] })).toEqual({ title: 'Rendering 3 of 5', detail: 'x and 1 more, about 3 min left' });
     expect(renderWords({ rows: [], seconds: null, names: [] }).title).toBe(S.LOOKING_FOR_TAKES);
     expect(leftText(null)).toBe('');
   });

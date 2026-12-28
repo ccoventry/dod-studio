@@ -8,7 +8,7 @@ import { durationTextMs } from './time_format.js';
 
 const S = STRINGS.CLIPS_BATCH;
 
-/** "About 4 min left", or '' with nothing to go by. */
+/** "about 4 min left", or '' with nothing to go by. */
 export function leftText(seconds) {
   if (seconds == null || !Number.isFinite(seconds)) return '';
   return seconds < 60 ? S.UNDER_A_MINUTE_LEFT : S.minutesLeft(Math.round(seconds / 60));
@@ -19,6 +19,8 @@ const tookText = (ms) => S.took(ms < 90_000 ? durationTextMs(ms) : S.minutes(Mat
 
 /** The first name, and how many more. */
 const namesText = (names) => (names.length > 1 ? S.andMore(names[0], names.length - 1) : names[0] ?? '');
+
+const listText = (...parts) => parts.filter(Boolean).join(', ');
 
 /** The renders of a running batch, `{ n, total, now, queued }`: the one it is on of how
  *  many, how many run at once, and how many still wait. */
@@ -32,30 +34,29 @@ export function renderCounts(rows) {
 const STAGE_TITLES = { starting: S.STARTING_GAME, loading: S.LOADING_DEMO, checking: S.CHECKING_TAKES };
 
 /**
- * The running capture, `{ title, name, left }`. `run` and `position` are clip_batch.js's,
+ * The running capture, `{ title, detail }`. `run` and `position` are clip_batch.js's,
  * null while Start Capture Batch only checks; `rendering`: the rows of a render batch that
  * runs beside it; `nameOf(uid)`: a clip's name, or ''.
  */
 export function captureWords({ run, position, rendering = [], nameOf, now }) {
-  if (!run) return { title: S.GETTING_READY, name: '', left: '' };
-  if (run.test) return { title: S.TEST, name: '', left: '' };
+  if (!run) return { title: S.GETTING_READY, detail: '' };
+  if (run.test) return { title: S.TEST, detail: '' };
   const beside = rendering.length ? renderCounts(rendering) : null;
   const also = beside ? S.alsoRendering(beside.n, beside.total) : '';
-  if (run.stage !== 'capturing' || !position.total) return { title: STAGE_TITLES[run.stage] ?? S.GETTING_READY, name: '', left: also };
+  if (run.stage !== 'capturing' || !position.total) return { title: STAGE_TITLES[run.stage] ?? S.GETTING_READY, detail: also };
   // The time left is the whole batch's, which a stop makes shorter.
   const left = run.left && !run.stopping ? Math.max(0, run.left.seconds - (now - run.left.at) / 1000) : null;
   return {
     title: S.capturing(position.n, position.total),
-    name: namesText(position.uids.map(nameOf).filter(Boolean)),
-    left: [leftText(left), also].filter(Boolean).join(' · '),
+    detail: listText(namesText(position.uids.map(nameOf).filter(Boolean)), leftText(left), also),
   };
 }
 
 /** The running renders, the same. `names`: the clips rendering now. */
 export function renderWords({ rows, seconds, names }) {
   const { n, total } = renderCounts(rows);
-  if (!total) return { title: S.LOOKING_FOR_TAKES, name: '', left: '' };
-  return { title: S.rendering(n, total), name: namesText(names), left: leftText(seconds) };
+  if (!total) return { title: S.LOOKING_FOR_TAKES, detail: '' };
+  return { title: S.rendering(n, total), detail: listText(namesText(names), leftText(seconds)) };
 }
 
 /** A take the last batch left its clip without. */

@@ -223,7 +223,7 @@ export function preGameLine(kind, text) {
 }
 
 /** What a row says of its take. */
-export function rowText(row) {
+function rowText(row) {
   const S = STRINGS.BATCH_RESULTS;
   const text = row.lateMs
     ? S.startedLate(row.lateMs)
