@@ -513,8 +513,23 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-.clip-dimmed > :not(.clip-actions) {
-  opacity: 0.55;
+/* Greyed by colour, not see-through, so its words stay readable. */
+.clip-dimmed {
+  --text-strong: var(--muted);
+  --text: var(--muted);
+}
+
+.clip-dimmed .clip-name {
+  font-weight: 500;
+}
+
+.clip-dimmed .clip-status-word {
+  color: var(--muted);
+}
+
+.clip-dimmed :is(.clip-badge, .clip-tick:disabled),
+.clip-dimmed .clip-status-word::before {
+  opacity: 0.6;
 }
 
 .clip-open {

@@ -225,7 +225,11 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     follow('#render-jobs-tbody', { childList: true, subtree: true }, { work: oncePerFrame(draw), undo });
     const look = () => turn(root.dataset.page === PAGE);
     follow(':root', { attributeFilter: ['data-page'] }, { work: look, undo });
-    undo.push(() => turn(false));
+    // The arrow keys open the next demo from anywhere on the Studio tab (master_pane.js);
+    // here they scroll, or move in the box they are in.
+    const keepArrows = (e) => { if (open && ['ArrowUp', 'ArrowDown'].includes(e.key)) e.stopPropagation(); };
+    document.addEventListener('keydown', keepArrows);
+    undo.push(() => document.removeEventListener('keydown', keepArrows), () => turn(false));
     look();
   }
 

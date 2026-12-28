@@ -184,6 +184,15 @@ test('typing a note keeps the caret and shows it on the row', async ({ page }) =
   await expect(note).toHaveValue('good one');
 });
 
+test('the arrow keys stay on the page, and do not open another demo behind it', async ({ page }) => {
+  await bootClips(page);
+  const selected = () => page.evaluate(() => [...document.querySelectorAll('#master-demo-table-body tr')].findIndex((tr) => tr.classList.contains('table-row-selected')));
+  const before = await selected();
+  await page.keyboard.press('ArrowDown');
+  await row(page, 'Through the window').locator('.clip-open').press('ArrowDown');
+  expect(await selected()).toBe(before);
+});
+
 test('Delete takes asks first, for the ticked clips the render list has', async ({ page }) => {
   await bootClips(page);
   const remove = page.getByRole('button', { name: 'Delete takes…' });

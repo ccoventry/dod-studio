@@ -94,7 +94,7 @@ describe('what a row says of its kills', () => {
   it('counts the weapons of the Kill Range', () => {
     expect(killsWords({ kills })).toEqual({ range: 'Kills 1–4 of 4', weapons: 'Garand ×2 · Colt · Unknown' });
     expect(killsWords({ kills, start_index: 1, end_index: 2 })).toEqual({ range: 'Kills 2–3 of 4', weapons: 'Colt · Garand' });
-    expect(killsWords({ kills, start_index: 2, end_index: 2 }).range).toBe('Kills 3 of 4');
+    expect(killsWords({ kills, start_index: 2, end_index: 2 }).range).toBe('Kill 3 of 4');
     expect(killsWords({ kills: kills.slice(0, 1) }).range).toBe('Kill 1 of 1');
   });
 
