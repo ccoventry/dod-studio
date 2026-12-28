@@ -67,7 +67,10 @@ const MODE_RVA: usize = 0xe8_8d4;
 const TARGET_RVA: usize = 0xe8_8d8;
 
 /// `IN_AttackDown`'s call: `mov ecx, imm32; push 1 (IN_ATTACK); call rel32`.
-const OBJECT_PATTERN: &str = "B9 ?? ?? ?? ?? 6A 01 E8";
+/// Only four fixed bytes, so not enough on its own: on some starts a second
+/// place matched too (`+0x1ffc5`, #2363). [`attack_call`] takes the match
+/// whose call reaches the spectator buttons.
+const OBJECT_PATTERN: &str = "B9 ?? ?? ?? ?? 6A 01 E8 ?? ?? ?? ??";
 /// Where the spectator HUD's address sits in [`OBJECT_PATTERN`].
 const OBJECT_AT: usize = 1;
 /// Where the call's `rel32` sits in [`OBJECT_PATTERN`].
@@ -122,23 +125,41 @@ pub fn camera_addresses(base: usize) -> (usize, usize) {
 /// or why it can't be trusted: what `+attack` hands the spectator buttons.
 pub(crate) fn spectator_hud(base: usize) -> Result<usize, String> {
     let function = crate::spectator_buttons::address()?;
-    // Safety: `base` is client.dll's, mapped for the session; the match lies
-    // in its code, and the reads stay inside it (the call's rel32 is the four
-    // bytes after the pattern's E8).
+    // Safety: `base` is client.dll's, mapped for the session; each match lies
+    // in its code, and the reads stay inside the match.
     unsafe {
-        let call = scan::find_unique(base, OBJECT_PATTERN)
-            .map_err(|why| format!("+attack's call -- {why}"))?;
-        let object = std::ptr::read_unaligned((call + OBJECT_AT) as *const u32) as usize;
-        let rel = std::ptr::read_unaligned((call + CALL_REL_AT) as *const i32);
-        let target = (call + CALL_REL_AT + 4).wrapping_add_signed(rel as isize);
-        if target != function {
-            return Err(format!(
-                "+attack calls +{:#x}, not the spectator buttons at +{:#x}",
-                target.wrapping_sub(base),
+        let calls: Vec<(usize, usize)> = scan::find_all(base, OBJECT_PATTERN)
+            .map_err(|why| format!("+attack's call -- {why}"))?
+            .into_iter()
+            .map(|at| (at, call_target(at)))
+            .collect();
+        let call = attack_call(&calls, function).map_err(|found| {
+            format!(
+                "+attack's call -- {found} of {} places that look like it reach the spectator \
+                 buttons at +{:#x}, expected 1",
+                calls.len(),
                 function - base
-            ));
-        }
-        Ok(object)
+            )
+        })?;
+        Ok(std::ptr::read_unaligned((call + OBJECT_AT) as *const u32) as usize)
+    }
+}
+
+/// Where the call in a match of [`OBJECT_PATTERN`] at `at` goes.
+///
+/// Safety: the match's twelve bytes at `at` are readable.
+unsafe fn call_target(at: usize) -> usize {
+    let rel = unsafe { std::ptr::read_unaligned((at + CALL_REL_AT) as *const i32) };
+    (at + CALL_REL_AT + 4).wrapping_add_signed(rel as isize)
+}
+
+/// Of `calls`, each a match of [`OBJECT_PATTERN`] and where it calls, the one
+/// that calls `function`; or how many do, when that isn't one.
+fn attack_call(calls: &[(usize, usize)], function: usize) -> Result<usize, usize> {
+    let mut reaching = calls.iter().filter(|(_, target)| *target == function);
+    match (reaching.next(), reaching.count()) {
+        (Some((at, _)), 0) => Ok(*at),
+        (first, more) => Err(usize::from(first.is_some()) + more),
     }
 }
 
@@ -205,6 +226,30 @@ pub fn poll() {
 mod tests {
     use super::*;
 
+    /// #2363: on some starts a second place matched the pattern too, and the
+    /// spectator fixes that need this were off for the whole game.
+    #[test]
+    fn a_second_match_that_calls_elsewhere_does_not_hide_the_attack_call() {
+        const BUTTONS: usize = 0x386a0;
+        let attack = (0x3c5cb, BUTTONS);
+        let stray = (0x1ffc5, 0x7_1234);
+        assert_eq!(attack_call(&[attack], BUTTONS), Ok(0x3c5cb));
+        assert_eq!(attack_call(&[stray, attack], BUTTONS), Ok(0x3c5cb));
+        assert_eq!(attack_call(&[], BUTTONS), Err(0));
+        assert_eq!(attack_call(&[stray], BUTTONS), Err(0));
+        assert_eq!(attack_call(&[attack, attack], BUTTONS), Err(2));
+    }
+
+    #[test]
+    fn a_calls_target_is_read_from_after_its_four_offset_bytes() {
+        // mov ecx, 0x01a15da8; push 1; call -0x20
+        let code = [
+            0xb9u8, 0xa8, 0x5d, 0xa1, 0x01, 0x6a, 0x01, 0xe8, 0xe0, 0xff, 0xff, 0xff,
+        ];
+        let at = code.as_ptr() as usize;
+        assert_eq!(unsafe { call_target(at) }, at + code.len() - 0x20);
+    }
+
     #[test]
     fn offsets_are_four_bytes_apart() {
         // g_iUser1 and g_iUser2 are adjacent dwords -- confirmed independently
@@ -231,7 +276,8 @@ mod tests {
                 .iter()
                 .all(|token| *token == "??")
         );
-        // The call's rel32 follows the pattern's E8.
-        assert_eq!(tokens.len(), CALL_REL_AT);
+        // The call's rel32 follows the E8 and ends the pattern.
+        assert_eq!(tokens[CALL_REL_AT - 1], "E8");
+        assert_eq!(tokens[CALL_REL_AT..], ["??"; 4]);
     }
 }
