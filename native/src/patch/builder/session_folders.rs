@@ -2,15 +2,17 @@
 //! (no drive has the room, a link can't be made) takes the ones it made away
 //! again, so no empty folder is left where the takes would have gone.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::route_links::session_dir;
 use crate::hlcr::take_delete::remove_emptied_folder;
+use crate::messages::batch_links::refused_session_folders;
 use crate::patch::PatcherConfig;
 
 /// The session folders that weren't there before the build. Dropped before
 /// [`NewSessionFolders::keep`], as every early return does, it removes those
-/// that are there now and empty; a folder with anything in it stays.
+/// that are there now and empty; a folder with anything in it stays. The
+/// activity log gets one line when there were any.
 pub(super) struct NewSessionFolders(Vec<PathBuf>);
 
 impl NewSessionFolders {
@@ -42,10 +44,23 @@ impl NewSessionFolders {
 
 impl Drop for NewSessionFolders {
     fn drop(&mut self) {
-        for folder in &self.0 {
-            remove_emptied_folder(folder, |_| false);
+        let (mut gone, mut left) = (0, 0);
+        for folder in self.0.iter().filter(|folder| is_empty(folder)) {
+            if remove_emptied_folder(folder, |_| false) {
+                gone += 1;
+            } else {
+                left += 1;
+            }
+        }
+        if gone + left > 0 {
+            crate::log_markdown(&refused_session_folders(gone, left));
         }
     }
+}
+
+/// Whether `folder` is there and holds nothing.
+fn is_empty(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
 }
 
 #[cfg(test)]
