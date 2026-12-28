@@ -117,6 +117,19 @@ pub fn rendering_with_silent_track(job_id: impl Display, take_folder: impl Displ
     )
 }
 
+/// FFmpeg couldn't be asked whether it can take the chroma location tag off
+/// the take's frames, so the render runs without that step (#1680).
+pub fn chroma_tag_not_checked(job_id: impl Display, why: impl Display) -> String {
+    format!(
+        "[render] job {job_id}: couldn't ask FFmpeg about its setparams filter ({why}). On FFmpeg 9.1 an x264 take's colours may come out slightly different"
+    )
+}
+
+/// Why asking FFmpeg something was given up.
+pub fn ffmpeg_did_not_answer(limit: std::time::Duration) -> String {
+    format!("no answer in {} s", limit.as_secs())
+}
+
 /// Why a render is refused when no export folder has room for it: `needed`
 /// is the job's estimate plus the usual safety margin; `note` is added after
 /// (the Windows-drive note, #1430, or nothing).
