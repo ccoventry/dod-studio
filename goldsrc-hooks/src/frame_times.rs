@@ -39,7 +39,7 @@ static COUNT: AtomicUsize = AtomicUsize::new(0);
 static LAST_US: AtomicU64 = AtomicU64::new(0);
 static BUFFER: OnceLock<Box<[AtomicU32]>> = OnceLock::new();
 static EPOCH: OnceLock<Instant> = OnceLock::new();
-/// The writer thread's summary line, for the engine thread to print.
+/// The summary line, or why there is none, for the engine thread to print.
 static SUMMARY: AtomicPtr<String> = AtomicPtr::new(std::ptr::null_mut());
 
 fn now_us() -> u64 {
@@ -52,7 +52,7 @@ fn now_us() -> u64 {
 pub fn poll() {
     let line = SUMMARY.swap(std::ptr::null_mut(), Ordering::AcqRel);
     if !line.is_null() {
-        // Safety: made by `Box::into_raw` in `stop`, taken exactly once.
+        // Safety: made by `Box::into_raw` in `hand_over`, taken exactly once.
         let line = unsafe { Box::from_raw(line) };
         crate::commands::console_print(&line);
         unsafe { crate::debug::report(line.trim_end()) };
@@ -109,22 +109,30 @@ fn stop() {
         .iter()
         .map(|f| f.load(Ordering::Relaxed))
         .collect();
-    let _ = std::thread::Builder::new()
-        .name("ds_frame_times".into())
-        .spawn(move || {
-            let summary = Summary::of(&frames);
-            let mut line = format!("{NAME}: {}", summary.line());
-            match write_file(&frames, &summary) {
-                Ok(path) => line.push_str(&format!(", written to {}", path.display())),
-                Err(why) => line.push_str(&format!(", not written: {why}")),
-            }
-            line.push('\n');
-            let old = SUMMARY.swap(Box::into_raw(Box::new(line)), Ordering::AcqRel);
-            if !old.is_null() {
-                // Safety: an unprinted earlier line, ours to drop.
-                drop(unsafe { Box::from_raw(old) });
-            }
-        });
+    let spawned = crate::threads::spawn("ds_frame_times", move || {
+        let summary = Summary::of(&frames);
+        let mut line = format!("{NAME}: {}", summary.line());
+        match write_file(&frames, &summary) {
+            Ok(path) => line.push_str(&format!(", written to {}", path.display())),
+            Err(why) => line.push_str(&format!(", not written: {why}")),
+        }
+        hand_over(line);
+    });
+    if let Err(e) = spawned {
+        hand_over(format!(
+            "{NAME}: frame times not written: could not start the writer ({e})"
+        ));
+    }
+}
+
+/// Leaves `line` for [`poll`] to print and log on the engine's next frame.
+fn hand_over(mut line: String) {
+    line.push('\n');
+    let old = SUMMARY.swap(Box::into_raw(Box::new(line)), Ordering::AcqRel);
+    if !old.is_null() {
+        // Safety: an unprinted earlier line, ours to drop.
+        drop(unsafe { Box::from_raw(old) });
+    }
 }
 
 fn write_file(frames: &[u32], summary: &Summary) -> Result<std::path::PathBuf, String> {
@@ -208,6 +216,21 @@ mod tests {
         assert_eq!(s.low01_fps, 50.0);
         assert_eq!(s.max_ms, 20.0);
         assert!(s.line().starts_with("1000 frames, "));
+    }
+
+    /// The times are lost when Windows can't make the writer's thread, and
+    /// the console and the log say so.
+    #[test]
+    fn a_writer_thread_that_did_not_start_is_said() {
+        start();
+        let ((), refused) = crate::threads::failing(stop);
+        assert_eq!(refused, 1);
+        let line = SUMMARY.swap(std::ptr::null_mut(), Ordering::AcqRel);
+        assert!(!line.is_null());
+        // Safety: made by `Box::into_raw` in `hand_over`, taken exactly once.
+        let line = unsafe { Box::from_raw(line) };
+        assert!(line.contains("frame times not written: "), "{line}");
+        assert!(line.ends_with(")\n"), "{line}");
     }
 
     #[test]

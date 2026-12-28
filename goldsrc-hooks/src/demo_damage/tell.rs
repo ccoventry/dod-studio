@@ -117,9 +117,7 @@ pub(super) fn tell_studio(seconds: Option<f64>, reason: &'static str, path: Opti
         return;
     };
     let line = studio_line(seconds, reason, &path);
-    let spawned = std::thread::Builder::new()
-        .name("demo-damage-studio".into())
-        .spawn(move || log(&ask(&line)));
+    let spawned = crate::threads::spawn("demo-damage-studio", move || log(&ask(&line)));
     if let Err(e) = spawned {
         log(&format!("Studio not told: no thread ({e})"));
     }

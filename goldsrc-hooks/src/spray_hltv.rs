@@ -688,47 +688,45 @@ fn kick_prepare() {
     if PREPARING.swap(true, Ordering::AcqRel) {
         return;
     }
-    let spawned = std::thread::Builder::new()
-        .name("dodstudio-hltv-sprays".into())
-        .spawn(|| {
-            loop {
-                while PREPARE_AGAIN.swap(false, Ordering::AcqRel) {
-                    let Some(table) = current_table() else {
+    let spawned = crate::threads::spawn("dodstudio-hltv-sprays", || {
+        loop {
+            while PREPARE_AGAIN.swap(false, Ordering::AcqRel) {
+                let Some(table) = current_table() else {
+                    continue;
+                };
+                for source in &sources(&table) {
+                    let done = PREPARED
+                        .read()
+                        .is_ok_and(|p| p.get(source).is_some_and(Result::is_ok));
+                    if done {
                         continue;
+                    }
+                    let result = prepare(source, table.spray_side()).map(Arc::new);
+                    let line = match &result {
+                        Ok(lump) => format!(
+                            "spray: built {source}: {}x{}, key {}",
+                            lump.width,
+                            lump.height,
+                            spray::hex(&lump.key)
+                        ),
+                        Err(why) => format!("spray: {source} not used -- {why}"),
                     };
-                    for source in &sources(&table) {
-                        let done = PREPARED
-                            .read()
-                            .is_ok_and(|p| p.get(source).is_some_and(Result::is_ok));
-                        if done {
-                            continue;
-                        }
-                        let result = prepare(source, table.spray_side()).map(Arc::new);
-                        let line = match &result {
-                            Ok(lump) => format!(
-                                "spray: built {source}: {}x{}, key {}",
-                                lump.width,
-                                lump.height,
-                                spray::hex(&lump.key)
-                            ),
-                            Err(why) => format!("spray: {source} not used -- {why}"),
-                        };
-                        unsafe { crate::debug::report(&line) };
-                        if let Ok(mut prepared) = PREPARED.write() {
-                            prepared.insert(source.clone(), result);
-                        }
+                    unsafe { crate::debug::report(&line) };
+                    if let Ok(mut prepared) = PREPARED.write() {
+                        prepared.insert(source.clone(), result);
                     }
                 }
-                PREPARING.store(false, Ordering::Release);
-                // A change between the last look and the line above.
-                if !PREPARE_AGAIN.load(Ordering::Acquire) || PREPARING.swap(true, Ordering::AcqRel)
-                {
-                    break;
-                }
             }
-        });
-    if spawned.is_err() {
+            PREPARING.store(false, Ordering::Release);
+            // A change between the last look and the line above.
+            if !PREPARE_AGAIN.load(Ordering::Acquire) || PREPARING.swap(true, Ordering::AcqRel) {
+                break;
+            }
+        }
+    });
+    if let Err(e) = spawned {
         PREPARING.store(false, Ordering::Release);
+        unsafe { crate::debug::report(&format!("spray: couldn't start building the sprays: {e}")) };
     }
 }
 

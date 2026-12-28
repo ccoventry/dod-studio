@@ -279,30 +279,28 @@ pub fn poll() {
 /// meanwhile. A lambda that arrives first is treated as nobody's.
 fn start_read(path: PathBuf) {
     let ticket = LATEST_READ.fetch_add(1, Ordering::AcqRel) + 1;
-    let spawned = std::thread::Builder::new()
-        .name("ds_spray_lambda".into())
-        .spawn(move || {
-            crate::lookahead::lower_priority();
-            let start = std::time::Instant::now();
-            match read_plan(&path, ticket) {
-                Ok(found) => {
-                    report(&format!(
-                        "{}: {}, read in {:.1} s",
-                        path.display(),
-                        found.summary(),
-                        start.elapsed().as_secs_f64()
-                    ));
-                    let mut plan = write_or_recover(&PLAN);
-                    if LATEST_READ.load(Ordering::Acquire) == ticket {
-                        *plan = Some((path, Arc::new(found)));
-                    }
-                }
-                Err(ReadError::Superseded) => {}
-                Err(ReadError::NotADemo) => {
-                    report(&format!("{} has no demo directory to read", path.display()));
+    let spawned = crate::threads::spawn("ds_spray_lambda", move || {
+        crate::lookahead::lower_priority();
+        let start = std::time::Instant::now();
+        match read_plan(&path, ticket) {
+            Ok(found) => {
+                report(&format!(
+                    "{}: {}, read in {:.1} s",
+                    path.display(),
+                    found.summary(),
+                    start.elapsed().as_secs_f64()
+                ));
+                let mut plan = write_or_recover(&PLAN);
+                if LATEST_READ.load(Ordering::Acquire) == ticket {
+                    *plan = Some((path, Arc::new(found)));
                 }
             }
-        });
+            Err(ReadError::Superseded) => {}
+            Err(ReadError::NotADemo) => {
+                report(&format!("{} has no demo directory to read", path.display()));
+            }
+        }
+    });
     if let Err(e) = spawned {
         report(&format!("couldn't start the reading thread: {e}"));
     }

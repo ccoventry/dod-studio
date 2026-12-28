@@ -90,11 +90,9 @@ enum WalkState {
 /// watch.
 pub(super) fn started(name: String, path: std::path::PathBuf) {
     let (send, receive) = std::sync::mpsc::channel();
-    let spawned = std::thread::Builder::new()
-        .name("demo-damage-walk".into())
-        .spawn(move || {
-            let _ = send.send(crate::demo_file::walk(&path));
-        });
+    let spawned = crate::threads::spawn("demo-damage-walk", move || {
+        let _ = send.send(crate::demo_file::walk(&path));
+    });
     if let Err(e) = spawned {
         unsafe {
             crate::debug::report(&format!(
