@@ -29,7 +29,7 @@ use crate::shared::paths::take_key;
 use crate::sys::file_in_use::{IN_USE_PAUSE, IN_USE_TRIES, retry_while_in_use};
 pub use crate::sys::recycle_bin::Went;
 use crate::sys::recycle_bin::{NotRecycled, size_on_disk};
-use crate::sys::recycle_bin_check::BinCheck;
+use crate::sys::recycle_bin_check::{BinCheck, path_too_long};
 
 /// One take, checked and measured, ready to go to the Recycle Bin.
 #[derive(Debug, Clone, PartialEq)]
@@ -300,11 +300,23 @@ pub fn bin_refusal(deletion: &TakeDeletion, bins: &mut BinCheck) -> Option<NotRe
 
 /// [`bin_refusal`] as the message that names the take.
 pub fn bin_refusal_text(deletion: &TakeDeletion, bins: &mut BinCheck) -> Option<String> {
-    let why = bin_refusal(deletion, bins)?;
-    Some(crate::messages::take_delete::could_not_recycle(
-        deletion.take_folder.display(),
-        why,
-    ))
+    bin_refusal(deletion, bins).map(|why| not_recycled_text(deletion, why))
+}
+
+/// Why the automatic clean-up leaves a checked take where it is, as the
+/// message that names it: the bin wouldn't keep it, or Windows would stop to
+/// ask about it, with nobody there to answer and the takes behind it waiting.
+pub fn unattended_refusal_text(deletion: &TakeDeletion) -> Option<String> {
+    bin_refusal(deletion, &mut BinCheck::unattended())
+        .or_else(|| {
+            let too_long = deletion.recycle.iter().any(|path| path_too_long(path));
+            too_long.then_some(NotRecycled::PathTooLong)
+        })
+        .map(|why| not_recycled_text(deletion, why))
+}
+
+fn not_recycled_text(deletion: &TakeDeletion, why: NotRecycled) -> String {
+    crate::messages::take_delete::could_not_recycle(deletion.take_folder.display(), why)
 }
 
 /// Sends a checked take to the Recycle Bin, its record kept first. A take the
@@ -820,6 +832,21 @@ mod tests {
         let err = recycle_take(&plan).unwrap_err();
         assert!(err.contains("has no room for it"), "{err}");
         assert!(take.join("all").join("00001.bmp").is_file(), "all there");
+    }
+
+    /// The clean-up leaves a take Windows would ask about; Delete Take, with
+    /// somebody there, still tries.
+    #[test]
+    fn a_take_with_a_path_too_long_for_the_bin_stays_in_an_unattended_cleanup() {
+        let (capture, take) = capture_with_take("path_too_long");
+        let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
+        assert_eq!(unattended_refusal_text(&plan), None);
+        // Made in the resolved folder, which on Windows takes any length.
+        let real = take.canonicalize().unwrap();
+        std::fs::write(real.join("n".repeat(250)), b"x").unwrap();
+        let why = unattended_refusal_text(&plan).unwrap();
+        assert!(why.contains("too long for the Recycle Bin"), "{why}");
+        assert_eq!(bin_refusal(&plan, &mut BinCheck::default()), None);
     }
 
     #[test]

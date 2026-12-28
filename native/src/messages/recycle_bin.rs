@@ -9,6 +9,9 @@ pub const NO_BIN: &str = "its drive has no Recycle Bin, so it would be deleted f
 pub const BIN_TOO_SMALL: &str =
     "the Recycle Bin on its drive has no room for it, so it would be deleted for good";
 
+pub const PATH_TOO_LONG: &str =
+    "a path in it is too long for the Recycle Bin, so it would be deleted for good";
+
 /// Windows asked all the same, and the user kept it.
 pub const SAID_NO: &str = "Windows asked whether to delete it for good, and the answer was No";
 

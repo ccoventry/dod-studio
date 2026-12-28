@@ -41,11 +41,10 @@ use native::hlcr::take_cleanup::{
     volume_of,
 };
 use native::hlcr::take_delete::{
-    TakeDeletion, Tidied, Went, bin_refusal_text, delete_take_permanently, plan_take_deletion,
-    recycle_take, remove_emptied_session,
+    TakeDeletion, Tidied, Went, delete_take_permanently, plan_take_deletion, recycle_take,
+    remove_emptied_session, unattended_refusal_text,
 };
 use native::log_markdown;
-use native::sys::recycle_bin_check::BinCheck;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -520,10 +519,11 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
                 }
             };
             // Each take on its own: a bin that is full drops its oldest, which
-            // the setting has always meant, but one the whole bin can't hold
-            // would stop at Windows' question with nobody there (#2273).
+            // the setting has always meant, but one Windows would ask about
+            // (too big, a path too long) would stop here with nobody there, and
+            // its question could come up over a running capture (#2273).
             if method == AfterFinish::Recycle
-                && let Some(refusal) = bin_refusal_text(&plan, &mut BinCheck::default())
+                && let Some(refusal) = unattended_refusal_text(&plan)
             {
                 if toasts_bin_refusal(report, &BIN_REFUSAL_TOLD) {
                     done.record_failure(path, refusal, true);

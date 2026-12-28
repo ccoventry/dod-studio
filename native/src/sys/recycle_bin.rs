@@ -35,6 +35,8 @@ pub enum NotRecycled {
     NoBin,
     /// The bin on its drive can't hold it.
     BinTooSmall,
+    /// Something in it has a path too long for the bin.
+    PathTooLong,
     /// Windows asked whether to delete it for good, and the user said No.
     SaidNo,
     /// Windows refused it, with its own words.
@@ -54,6 +56,7 @@ impl fmt::Display for NotRecycled {
         f.write_str(match self {
             Self::NoBin => msg::NO_BIN,
             Self::BinTooSmall => msg::BIN_TOO_SMALL,
+            Self::PathTooLong => msg::PATH_TOO_LONG,
             Self::SaidNo => msg::SAID_NO,
             Self::Failed(why) => why,
         })

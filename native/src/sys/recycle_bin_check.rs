@@ -5,9 +5,10 @@
 //! asks whether to delete for good, so callers ask here first.
 //!
 //! A drive whose bin can't be told counts as having none. What isn't seen here
-//! (a size set by policy, a path too long for the bin, a drive whose own size
-//! can't be read) is left to Windows, which asks, and `recycle_bin` looks
-//! afterwards whether the file is in the bin.
+//! (a path too long for the bin, a drive whose own size can't be read) is left
+//! to Windows, which asks, and `recycle_bin` looks afterwards whether the file
+//! is in the bin. With nobody there to answer, callers leave those out too:
+//! [`BinCheck::unattended`] and [`path_too_long`].
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -41,7 +42,8 @@ impl BinAnswer {
 struct Bin {
     /// The drive's volume: its folders share the bin.
     volume: String,
-    max_bytes: u64,
+    /// `None` when Windows doesn't tell.
+    max_bytes: Option<u64>,
 }
 
 /// Tells for each file whether its drive's bin would keep it, together with
@@ -53,9 +55,20 @@ pub struct BinCheck {
     folders: HashMap<PathBuf, Option<Bin>>,
     /// The bytes said yes to, by volume.
     counted: HashMap<String, u64>,
+    /// A bin of unknown size counts as too small.
+    unattended: bool,
 }
 
 impl BinCheck {
+    /// For a delete with nobody there to answer Windows' question: a file is
+    /// kept only in a bin known to hold it.
+    pub fn unattended() -> Self {
+        Self {
+            unattended: true,
+            ..Self::default()
+        }
+    }
+
     /// What becomes of `file` (`size` bytes) in the Recycle Bin once the ones
     /// before it are there. One that is kept is counted as in it.
     pub fn count_in(&mut self, file: &Path, size: u64) -> BinAnswer {
@@ -75,12 +88,44 @@ impl BinCheck {
         };
         let counted = self.counted.entry(bin.volume.clone()).or_default();
         let total = counted.saturating_add(size);
-        if total > bin.max_bytes {
+        let max_bytes = bin
+            .max_bytes
+            .unwrap_or(if self.unattended { 0 } else { u64::MAX });
+        if total > max_bytes {
             return BinAnswer::BinTooSmall;
         }
         *counted = total;
         BinAnswer::Kept
     }
+}
+
+/// Windows' longest path to a file and to a folder, in UTF-16 units: `MAX_PATH`
+/// less the end mark, and less a file name of 8.3 for a folder.
+const LONGEST_FILE: usize = 259;
+const LONGEST_FOLDER: usize = 247;
+
+/// Whether `path`, or anything in it, has a path too long for the Recycle Bin:
+/// Windows asks whether to delete that for good. Measured on the real folder,
+/// which a junction or a `subst` drive can make longer than it is written. A
+/// path that can't be resolved has nothing to move.
+pub fn path_too_long(path: &Path) -> bool {
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    walkdir::WalkDir::new(real)
+        .into_iter()
+        .flatten()
+        .any(|entry| {
+            let length = hl_demo_auditor::shown_path(entry.path())
+                .encode_utf16()
+                .count();
+            length
+                > if entry.file_type().is_dir() {
+                    LONGEST_FOLDER
+                } else {
+                    LONGEST_FILE
+                }
+        })
 }
 
 /// Whether `path` is written as a network path (`\\server\share\…`, `\\?\`
@@ -103,6 +148,8 @@ struct BinFacts {
     turned_off: bool,
     /// The bin's maximum size, once one was set.
     max_size_mb: Option<u32>,
+    /// The policy "Maximum allowed Recycle Bin size", in percent of the drive.
+    policy_percent: Option<u32>,
     /// The size of the drive, `None` when it can't be read.
     drive_bytes: Option<u64>,
 }
@@ -122,16 +169,24 @@ const MB: u64 = 1024 * 1024;
 
 #[cfg(any(windows, test))]
 impl BinFacts {
-    /// How much the bin holds, `None` for no bin.
+    /// Whether there is a bin.
+    fn has_bin(self) -> bool {
+        self.fixed_drive && !self.turned_off
+    }
+
+    /// How much the bin holds, the smaller of its own size and the policy's,
+    /// `None` when neither can be told.
     fn max_bytes(self) -> Option<u64> {
-        if !self.fixed_drive || self.turned_off {
-            return None;
-        }
-        let max_mb = self
+        let own = self
             .max_size_mb
             .map(u64::from)
-            .or_else(|| self.drive_bytes.map(default_max_mb));
-        Some(max_mb.map_or(u64::MAX, |mb| mb * MB))
+            .or_else(|| self.drive_bytes.map(default_max_mb))
+            .map(|mb| mb * MB);
+        let policy = self
+            .policy_percent
+            .zip(self.drive_bytes)
+            .map(|(percent, drive)| drive / 100 * u64::from(percent));
+        own.into_iter().chain(policy).min()
     }
 }
 
@@ -139,8 +194,10 @@ impl BinFacts {
 #[cfg(windows)]
 fn bin_of(folder: &Path) -> Option<Bin> {
     let (volume, facts) = win::facts(folder)?;
-    let max_bytes = facts.max_bytes()?;
-    Some(Bin { volume, max_bytes })
+    facts.has_bin().then(|| Bin {
+        volume,
+        max_bytes: facts.max_bytes(),
+    })
 }
 
 /// The desktop's own trash, which has none of these limits.
@@ -148,7 +205,7 @@ fn bin_of(folder: &Path) -> Option<Bin> {
 fn bin_of(_: &Path) -> Option<Bin> {
     Some(Bin {
         volume: String::new(),
-        max_bytes: u64::MAX,
+        max_bytes: Some(u64::MAX),
     })
 }
 
@@ -177,6 +234,8 @@ mod win {
 
     const EXPLORER: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer";
     const POLICIES: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
+    /// Where Windows' own list of policies has the bin's size; both are read.
+    const SIZE_POLICIES: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\Network";
 
     /// The volume `folder` is on and its bin's facts. `None` when Windows doesn't
     /// tell which volume that is: its bin's settings can't be read then.
@@ -196,8 +255,13 @@ mod win {
         let settings = bin_settings(&volume)?;
         let facts = BinFacts {
             fixed_drive,
-            turned_off: settings.turned_off || off_by_policy(),
+            turned_off: settings.turned_off
+                || policies(POLICIES, "NoRecycleFiles").any(|on| on != 0),
             max_size_mb: settings.max_size_mb,
+            policy_percent: [POLICIES, SIZE_POLICIES]
+                .into_iter()
+                .flat_map(|key| policies(key, "RecycleBinSize"))
+                .min(),
             drive_bytes: drive_bytes(&root),
         };
         Some((volume, facts))
@@ -240,12 +304,12 @@ mod win {
         })
     }
 
-    fn off_by_policy() -> bool {
+    /// What the policies in `key`, the user's and the PC's, set `name` to.
+    fn policies(key: &'static str, name: &'static str) -> impl Iterator<Item = u32> {
         [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
             .into_iter()
-            .filter_map(|hive| RegKey::predef(hive).open_subkey(POLICIES).ok())
-            .filter_map(|key| key.get_value::<u32, _>("NoRecycleFiles").ok())
-            .any(|on| on != 0)
+            .filter_map(move |hive| RegKey::predef(hive).open_subkey(key).ok())
+            .filter_map(move |key| key.get_value::<u32, _>(name).ok())
     }
 }
 
@@ -259,8 +323,10 @@ mod tests {
             fixed_drive: true,
             turned_off: false,
             max_size_mb: Some(1),
+            policy_percent: None,
             drive_bytes: Some(1000 * MB),
         };
+        assert!(on.has_bin());
         assert_eq!(on.max_bytes(), Some(1024 * 1024));
         let unset = BinFacts {
             max_size_mb: None,
@@ -271,17 +337,73 @@ mod tests {
             drive_bytes: None,
             ..unset
         };
-        assert_eq!(unknown.max_bytes(), Some(u64::MAX));
+        assert_eq!(unknown.max_bytes(), None);
         let stick = BinFacts {
             fixed_drive: false,
             ..on
         };
-        assert_eq!(stick.max_bytes(), None);
+        assert!(!stick.has_bin());
         let off = BinFacts {
             turned_off: true,
             ..on
         };
-        assert_eq!(off.max_bytes(), None);
+        assert!(!off.has_bin());
+    }
+
+    #[test]
+    fn a_size_set_by_policy_counts_where_it_is_the_smaller() {
+        let facts = |max_size_mb, policy_percent| BinFacts {
+            fixed_drive: true,
+            turned_off: false,
+            max_size_mb,
+            policy_percent: Some(policy_percent),
+            drive_bytes: Some(1000 * MB),
+        };
+        assert_eq!(facts(Some(50), 2).max_bytes(), Some(20 * MB));
+        assert_eq!(facts(Some(50), 10).max_bytes(), Some(50 * MB));
+        assert_eq!(facts(None, 2).max_bytes(), Some(20 * MB));
+    }
+
+    /// Nobody is there to answer Windows, so only a bin known to hold it will do.
+    #[test]
+    fn a_bin_of_unknown_size_is_left_alone_when_unattended() {
+        let answer = |mut check: BinCheck| {
+            let bin = Bin {
+                volume: "c".into(),
+                max_bytes: None,
+            };
+            check.folders.insert("one".into(), Some(bin));
+            check.count_in(Path::new("one/a.dem"), 1)
+        };
+        assert_eq!(answer(BinCheck::default()), BinAnswer::Kept);
+        assert_eq!(answer(BinCheck::unattended()), BinAnswer::BinTooSmall);
+    }
+
+    /// The folder and a file in it, each at the limit and one past it.
+    #[test]
+    fn a_path_past_windows_limits_is_too_long_for_the_bin() {
+        let dir = crate::test_support::Scratch::new("bin_path_length");
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        // The `\\?\` form of `root` makes paths past the limit too.
+        let used = hl_demo_auditor::shown_path(&root).encode_utf16().count() + 1;
+        let folder = |length: usize| root.join("d".repeat(length - used));
+
+        let longest = folder(LONGEST_FOLDER);
+        std::fs::create_dir(&longest).unwrap();
+        assert!(!path_too_long(&longest));
+        std::fs::write(
+            longest.join("f".repeat(LONGEST_FILE - LONGEST_FOLDER - 1)),
+            b"",
+        )
+        .unwrap();
+        assert!(!path_too_long(&longest));
+        std::fs::write(longest.join("f".repeat(LONGEST_FILE - LONGEST_FOLDER)), b"").unwrap();
+        assert!(path_too_long(&longest));
+
+        let longer = folder(LONGEST_FOLDER + 1);
+        std::fs::create_dir(&longer).unwrap();
+        assert!(path_too_long(&longer));
+        assert!(!path_too_long(&root.join("gone")));
     }
 
     #[test]
@@ -297,7 +419,7 @@ mod tests {
         for (folder, volume) in [("one", "c"), ("two", "c"), ("three", "d")] {
             let bin = Bin {
                 volume: volume.into(),
-                max_bytes: 10,
+                max_bytes: Some(10),
             };
             check.folders.insert(folder.into(), Some(bin));
         }
