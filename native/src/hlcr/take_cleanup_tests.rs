@@ -632,6 +632,40 @@ fn of_takes_side_by_side_only_the_rendered_one_is_finished() {
     assert_eq!(found, vec![takes[1].clone()]);
 }
 
+/// #2316 with #2365: takes recorded side by side a minute apart share one
+/// history, and each render in it stores its own take's time. A render of
+/// take0001, which carries another time than take0000's files, is no sign that
+/// take0000 was recorded over, so both rendered takes are finished.
+#[test]
+fn takes_side_by_side_recorded_apart_are_each_finished_by_their_own_render() {
+    let capture = Scratch::new("take_cleanup_side_by_side_times");
+    let (_folder, takes) = two_takes_side_by_side(&capture);
+    for (i, take) in (0u64..).zip(&takes) {
+        recorded_at(take, 1_000_000 + i * 60_000);
+        let started = 2_000_000 + i * 60_000;
+        let out = rendered(&capture, &format!("movies_take000{i}_all_ab12.mp4"));
+        let attempt = attempt("all", started, RenderOutcome::Started, "");
+        take_meta::record_render_start(take, &attempt).unwrap();
+        take_meta::record_render_end(
+            take,
+            started,
+            "all",
+            RenderOutcome::Finished,
+            &out,
+            None,
+            None,
+        )
+        .unwrap();
+    }
+
+    let mut finished = found(&capture);
+    finished.sort();
+    assert_eq!(finished, takes);
+    for take in &takes {
+        assert_eq!(kept_after_finish(take, is_file), None, "{}", take.display());
+    }
+}
+
 /// Two takes HLAE recorded side by side in `movies` (#2316), each with a
 /// frame and a sound; the file they share goes in `movies`.
 fn two_takes_side_by_side(capture: &Scratch) -> (PathBuf, Vec<PathBuf>) {
