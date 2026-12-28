@@ -128,6 +128,8 @@ html.new-ui #detail-pane .detail-damage-warning button {
 /* An HLTV demo's Player box. The lines go by under it, so it is the page's own colour
    from edge to edge. */
 html.new-ui #detail-pane .highlight-list-bar {
+  /* One line, whose height #pane-details-config's scroll-padding counts on. */
+  flex-wrap: nowrap;
   gap: 6px 8px;
   margin: 0 -24px;
   padding: 4px 24px 10px;
@@ -137,10 +139,12 @@ html.new-ui #detail-pane .highlight-list-bar {
 }
 
 html.new-ui #detail-pane .highlight-list-bar > label:first-child {
+  flex: none;
   margin: 0;
 }
 
 html.new-ui #detail-player-filter {
+  min-width: 0;
   height: 28px;
   border-radius: 8px;
 }

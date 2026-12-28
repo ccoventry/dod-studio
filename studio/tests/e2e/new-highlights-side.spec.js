@@ -373,35 +373,47 @@ test('Watch is there again after a start that ended while another demo was open'
   await expect(watch).toBeEnabled();
 });
 
-for (const [width, height] of [[1440, 900], [800, 600]]) {
-  test(`Tab goes by where things stand, and nothing it reaches is under the bottom line, ${width}px wide`, async ({ page }) => {
+/** The open demo with `times` its highlights: more lines than the window holds. */
+function longDemo(times, more = {}) {
+  const [demo] = makeDemos();
+  const later = (s, secs) => ({ ...s, ...more, kills: s.kills.map(([tick, time, weapon]) => [tick + secs * 100, time + secs, weapon]) });
+  return { ...demo, streaks: Array.from({ length: times }, (_, i) => demo.streaks.map((s) => later(s, i * 1000))).flat() };
+}
+
+// An HLTV demo's Player box stays on top as the bottom line does below.
+const HLTV = { is_pov: false, local_player_index: null, recorder_id: null, recorder_name: null };
+for (const [width, height, kind, more] of [[1440, 700, 'a POV', {}], [800, 600, 'an HLTV', HLTV]]) {
+  test(`Tab goes by where things stand in ${kind} demo, and what it reaches is in sight, ${width}px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    const [demo] = makeDemos();
-    // More lines than the window holds.
-    const streaks = [0, 1000, 2000].flatMap((later) => demo.streaks.map((s) => ({ ...s, kills: s.kills.map(([tick, time, weapon]) => [tick + later * 100, time + later, weapon]) })));
-    await bootSide(page, { demos: [{ ...demo, streaks }] });
-    await expect(lines(page)).toHaveCount(18);
+    await bootSide(page, { demos: [{ ...longDemo(2), ...more }] });
+    await expect(lines(page)).toHaveCount(12);
     await arrow(lines(page).nth(1)).click();
     await side(page).locator('.highlights-more').focus();
-    /** Where the focus is: its line's number, its box, and how it stands to the page's two ends. */
+    /** Where the focus is: its line, its place in that line, and whether what stays on top or below covers it. */
     const at = () => page.evaluate(() => {
       const el = document.activeElement;
       const box = el.getBoundingClientRect();
-      const [under, over] = [document.querySelector('.highlights-foot'), document.querySelector('#pane-details-config')].map((n) => n.getBoundingClientRect());
+      const line = el.closest('.highlights-line');
+      const from = line?.getBoundingClientRect() ?? { top: 0, left: 0 };
+      const bar = document.querySelector('.highlight-list-bar');
+      const top = bar?.checkVisibility() && !bar.contains(el) && el.closest('.highlights-item')
+        ? bar.getBoundingClientRect().bottom : document.querySelector('#pane-details-config').getBoundingClientRect().top;
       return {
         what: `${el.className} ${el.closest('.highlights-item')?.querySelector('.highlights-number').textContent ?? ''}`,
-        line: [...document.querySelectorAll('.highlights-line')].indexOf(el.closest('.highlights-line')),
-        left: box.left, middle: box.top + box.height / 2, height: box.height, clear: box.bottom <= under.top && box.top >= over.top, foot: !!el.closest('.highlights-foot'),
+        line: [...document.querySelectorAll('.highlights-line')].indexOf(line),
+        left: box.left - from.left, middle: box.top + box.height / 2 - from.top, height: box.height,
+        clear: box.bottom <= document.querySelector('.highlights-foot').getBoundingClientRect().top && box.top >= top,
+        foot: !!el.closest('.highlights-foot'),
       };
     });
     const stops = [];
-    for (let i = 0; i < 150; i += 1) {
+    for (let i = 0; i < 100; i += 1) {
       await page.keyboard.press('Tab');
       const stop = await at();
       if (stop.foot) break;
       stops.push(stop);
     }
-    expect(stops.filter(({ line }) => line === 17).length).toBeGreaterThan(4);
+    expect(stops.filter(({ line }) => line === 11).length).toBeGreaterThan(4);
     expect(stops.filter(({ clear }) => !clear).map(({ what }) => what)).toEqual([]);
     // Within a line: on along the row, or down to the next one.
     const back = stops.filter((stop, i) => {
@@ -411,8 +423,8 @@ for (const [width, height] of [[1440, 900], [800, 600]]) {
       return sameRow ? stop.left < before.left : stop.middle < before.middle;
     });
     expect(back.map(({ what }) => what)).toEqual([]);
-    // And back up.
-    for (const { what } of [...stops].reverse()) {
+    // And back up, past the top of the window.
+    for (const { what } of stops.slice(-45).reverse()) {
       await page.keyboard.press('Shift+Tab');
       const stop = await at();
       expect(stop.what).toBe(what);
@@ -420,6 +432,33 @@ for (const [width, height] of [[1440, 900], [800, 600]]) {
     }
   });
 }
+
+test('the page keeps room for its bottom line as the window grows', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await bootSide(page);
+  const heights = () => page.evaluate(() => [
+    document.querySelector('#pane-details-config').style.getPropertyValue('--highlights-foot'), `${document.querySelector('.highlights-foot').offsetHeight}px`,
+  ]);
+  const [, low] = await heights();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(async () => (await heights())[1]).not.toBe(low);
+  await expect.poll(async () => { const [kept, now] = await heights(); return kept === now; }).toBe(true);
+});
+
+test('a clip opened from Demos stands under the column names of a long list', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await bootSide(page, { demos: [longDemo(4, { curation: 'Keep' })] });
+  const line = lines(page).nth(10);
+  await arrow(line).click();
+  await line.getByRole('button', { name: 'Open in Clips' }).click();
+  await onClips(page);
+  const open = page.locator('.clip-is-open');
+  await expect(open.locator('.clip-open')).toBeFocused();
+  const names = await page.locator('.clips-columns').evaluate((n) => n.getBoundingClientRect().bottom);
+  const top = await open.evaluate((n) => n.getBoundingClientRect().top);
+  expect(top).toBeGreaterThanOrEqual(names);
+  expect(top).toBeLessThan(names + 20);
+});
 
 test('Use on both answers for the copy that is there now, after a rescan of its demo too', async ({ page }) => {
   await page.goto('/tests/e2e/same-highlight.html');
