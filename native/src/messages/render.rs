@@ -129,7 +129,7 @@ pub fn chroma_tag_not_checked(job_id: impl Display, why: impl Display) -> String
 /// none and the chroma location tag stays on the take's frames (#1680).
 pub fn chroma_tag_left_to_own_filter(job_id: impl Display) -> String {
     format!(
-        "[render] job {job_id}: the custom FFmpeg arguments have a filter of their own, so Studio adds none. On FFmpeg 9.1 an x264 take's colours may come out slightly different; setparams=chroma_location=unspecified at the start of that filter keeps them the same"
+        "[render] job {job_id}: the custom FFmpeg arguments have a filter of their own, so Studio adds none. On FFmpeg 9.1 an x264 take's colours may come out slightly different; there, starting the picture's own filter with setparams=chroma_location=unspecified keeps them the same"
     )
 }
 

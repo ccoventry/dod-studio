@@ -125,7 +125,8 @@ async fn an_ffmpeg_that_fails_the_question_is_an_error_not_an_answer() {
 }
 
 /// Cancel is seen while the FFmpeg that was asked is still silent, well
-/// before [`ASK_LIMIT`].
+/// before [`ASK_LIMIT`], and the job ends there: it looks for no export
+/// folder, which with none set would end it as an error.
 #[tokio::test]
 async fn cancel_ends_the_wait_for_an_ffmpeg_that_does_not_answer() {
     let folder = Scratch::new("chroma_siting_hangs");
@@ -138,16 +139,29 @@ async fn cancel_ends_the_wait_for_an_ffmpeg_that_does_not_answer() {
         ..config(RenderCodec::ProRes422, "")
     };
     let cancel = Arc::new(AtomicBool::new(false));
-    let (tx, _rx) = mpsc::channel();
+    let (tx, rx) = mpsc::channel();
     let video = clip(folder.path(), Some("video.avi"), 10);
-    let job = RenderJob::new("1680".to_string(), video, config, tx, cancel.clone());
+    std::fs::write(folder.join("sound.wav"), b"").unwrap();
+    let reservations = Arc::new(Mutex::new(HashMap::new()));
+    let id = "1680".to_string();
     let started = std::time::Instant::now();
-    let (filter, ()) = tokio::join!(filter_for(&job), async {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        cancel.store(true, Ordering::Relaxed);
-    });
-    assert_eq!(filter, None);
+    tokio::join!(
+        run_render_job(id, video, config, tx, cancel.clone(), reservations),
+        async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            cancel.store(true, Ordering::Relaxed);
+        }
+    );
     assert!(started.elapsed() < ASK_LIMIT / 2, "{:?}", started.elapsed());
+    let updates: Vec<RenderUpdate> = rx.try_iter().collect();
+    assert!(
+        matches!(
+            &updates[..],
+            [RenderUpdate::Status(_, status), RenderUpdate::Finished(_, false, _)]
+                if status == "Cancelled"
+        ),
+        "{updates:?}"
+    );
 }
 
 /// FFmpeg 6.1 and 7.0 have a `setparams` without the option and would refuse

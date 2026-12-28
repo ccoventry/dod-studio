@@ -27,7 +27,7 @@ def missed(source):
     """What in one Rust file's text uses an FFmpeg in a way the finder doesn't
     know, so the job would leave its test out and still pass."""
     found = [m["reason"] for m in IGNORED.finditer(source)
-             if "DODSTUDIO_TEST_FFMPEG" in (m["reason"] or "")
+             if "ffmpeg" in (m["reason"] or "").lower()
              and not m["reason"].startswith(FFMPEG_REASONS) and m["reason"] not in LEFT_OUT]
     # An ignored test goes by its reason, checked above. Any other use has to
     # be the skip, in a test itself: `test_every_ignored_...` counts those.
@@ -100,8 +100,8 @@ class NamesTests(unittest.TestCase):
                 self.assertEqual(missed(path.read_text(encoding="utf-8")), [])
 
     def test_a_new_reason_or_a_helper_that_finds_ffmpeg_counts_as_missed(self):
-        reason = "needs FFmpeg with libx264rgb: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"
-        self.assertEqual(missed(f'#[test]\n#[ignore = "{reason}"]\nfn a() {{\n}}\n'), [reason])
+        for reason in ("needs FFmpeg with libx264rgb: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH", "needs an ffmpeg"):
+            self.assertEqual(missed(f'#[test]\n#[ignore = "{reason}"]\nfn a() {{\n}}\n'), [reason])
         self.assertEqual(len(missed("fn exe() -> Option<PathBuf> {\n    let e = test_ffmpeg()?;\n    Some(e)\n}\n")), 1)
         self.assertEqual(missed(f'#[test]\n#[ignore = "{LEFT_OUT[0]}"]\nfn a() {{\n    let f = test_ffmpeg();\n}}\n'), [])
 

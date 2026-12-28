@@ -420,6 +420,15 @@ pub async fn run_render_job(
         ));
     }
     job.picture_filter = chroma_siting::filter_for(&job).await;
+    // Both give the question up with "no filter", which would read as other
+    // settings and clear the segments a stopped render left to resume.
+    if is_exiting() {
+        return;
+    }
+    if job.cancel.load(Ordering::Relaxed) {
+        job.finish_cancelled();
+        return;
+    }
     // A deleted take's segments go whatever this render is (#1451), the
     // setting off included: turning it off to save space gets the space back.
     segmented::remove_orphans(&job).await;
