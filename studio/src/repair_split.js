@@ -12,6 +12,7 @@ import { listen } from '@tauri-apps/api/event';
 import { repairDemo, splitDemoAuto } from './ipc_bridge.js';
 import { repairProgressView, repairSplitDidText } from './repair_view.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
+import { splitStatus } from './split_status.js';
 import { splitProgressView } from './split_progress.js';
 import { SHORT_MAP_SECONDS } from './split_pane.js';
 import { alreadySentence, cutShortSentence, leftOutSentence, splitPieces } from './split_left_out.js';
@@ -56,7 +57,8 @@ async function withProgress(event, path, on, job) {
  * repair saved nothing (then nothing was split); the pieces already there;
  * the cut-short files it wrote again; and the maps the split left out as
  * under a minute (#2368). A "not damaged" verdict is remembered
- * (repair_status.js), so the demo is no longer offered Repair. Throws when
+ * (repair_status.js), so the demo is no longer offered Repair, and "Already
+ * split" is asked anew once the split ends (split_status.js). Throws when
  * either step fails outright; a repair that throws is remembered as failed
  * (#1974).
  */
@@ -71,7 +73,9 @@ export async function repairThenSplit(path, update = () => {}) {
   if (result.verdict !== 'repaired') return { result, written: null, already: [], cutShort: [], leftOut: [] };
   update(splitStepView({ fraction: 0, stage: 'reading' }));
   const done = await withProgress('split_progress', result.written, (p) => update(splitStepView(p)),
-    () => splitDemoAuto(result.written, SHORT_MAP_SECONDS));
+    () => splitDemoAuto(result.written, SHORT_MAP_SECONDS))
+    // Told also when it failed or was cancelled: some maps may be split.
+    .finally(() => splitStatus.forget(path));
   return {
     result,
     written: splitPieces(done),

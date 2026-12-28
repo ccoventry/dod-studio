@@ -3,48 +3,64 @@
 // short while: the queue redraws its rows on every search, filter, sort and
 // scan, and each redraw asks again. Two checks of one demo at once share one
 // call, and a failed call answers null and is not remembered, so the caller
-// keeps what it shows by default. Used by split_status.js (already split?)
-// and repair_status.js (anything for Repair to cut out?).
+// keeps what it shows by default. A demo is one demo however its path is
+// spelled (either slash, any case), so its answer is found under any spelling;
+// the backend is asked with the path as given. Used by split_status.js
+// (already split?) and repair_status.js (anything for Repair to cut out?).
+
+import { pathKey } from './path_display.js';
 
 /**
  * @param {object} deps
  *   ask(key, ...args) resolves the backend's answer for `key` (a demo path);
  *   keepMs how long an answer is reused before asking again;
  *   now() the clock in ms (tests pass their own).
- * @returns {{ last(key): any, check(key, ...args): Promise<any>, remember(key, answer): void }}
+ * @returns {{ last(key): any, check(key, ...args): Promise<any>, remember(key, answer): void, forget(key): void, onForgotten(listener): void }}
  *   `last` is the answer already known for `key`, or null; `check` resolves
  *   a fresh one (or the last, while it is under `keepMs` old), and null when
  *   the backend could not tell; `remember` stores an answer learned another
- *   way (a repair's own verdict), as if a check had just returned it.
+ *   way (a repair's own verdict), as if a check had just returned it;
+ *   `forget` drops the answer when something just changed it (a split ended),
+ *   with the check under way, whose answer may be the old one, and tells each
+ *   `onForgotten` listener the `key`, so what shows the answer can ask again.
  */
 export function createCachedCheck({ ask, keepMs, now = () => Date.now() }) {
-  const known = new Map(); // key -> { answer, at }
-  const pending = new Map(); // key -> Promise
+  const known = new Map(); // pathKey -> { answer, at }
+  const pending = new Map(); // pathKey -> Promise
+  const listeners = new Set();
 
   function last(key) {
-    return known.get(key)?.answer ?? null;
+    return known.get(pathKey(key))?.answer ?? null;
   }
 
   function remember(key, answer) {
-    known.set(key, { answer, at: now() });
+    known.set(pathKey(key), { answer, at: now() });
+  }
+
+  function forget(key) {
+    known.delete(pathKey(key));
+    pending.delete(pathKey(key));
+    listeners.forEach((listener) => listener(key));
   }
 
   function check(key, ...args) {
-    if (pending.has(key)) return pending.get(key);
-    const entry = known.get(key);
+    const id = pathKey(key);
+    if (pending.has(id)) return pending.get(id);
+    const entry = known.get(id);
     if (entry && now() - entry.at < keepMs) return Promise.resolve(entry.answer);
     const call = Promise.resolve()
       .then(() => ask(key, ...args))
       .then((answer) => {
-        remember(key, answer);
+        // Not one asked before a `forget`: it may say what no longer holds.
+        if (pending.get(id) === call) remember(key, answer);
         return answer;
       })
       // A demo that can't be read now keeps its default; nothing to remember.
       .catch(() => null)
-      .finally(() => pending.delete(key));
-    pending.set(key, call);
+      .finally(() => { if (pending.get(id) === call) pending.delete(id); });
+    pending.set(id, call);
     return call;
   }
 
-  return { last, check, remember };
+  return { last, check, remember, forget, onForgotten: (listener) => { listeners.add(listener); } };
 }

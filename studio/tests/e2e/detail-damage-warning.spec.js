@@ -308,6 +308,54 @@ test('a repair of the demo that ends elsewhere changes the line in place, the li
   expect(await page.evaluate(() => window.__listBefore === document.querySelector('#detail-streaks-list'))).toBe(true);
 });
 
+test('a Repair & Split of the demo that ends elsewhere takes both offers away in place, the list not redrawn', async ({ page }) => {
+  await page.evaluate(() => {
+    const h = window.__mockInvokeHandlers;
+    window.__splitDone = false;
+    h.demo_split_status = () => ({ split: window.__splitDone, files: [] });
+    h.repair_demo_cmd = () => ({ verdict: 'repaired', written: 'C:/demos/multi_repaired.dem', holes: [{}], reasons: [] });
+    h.split_demo_auto = () => new Promise((resolve) => {
+      window.__endSplit = () => { window.__splitDone = true; resolve({ written: [], left_out: [], cancelled: false }); };
+    });
+  });
+  await show(page, 'multi');
+  const both = warning(page).locator('.damaged-repair-btn', { hasText: 'Repair & Split' });
+  await expect(both).toBeVisible();
+  // As the Analyzer and the Damaged Demos tab run it, neither of which
+  // touches the pane; its list holds this path, spelled another way.
+  await page.evaluate(async () => {
+    const { repairThenSplit } = await import('/src/repair_split.js');
+    window.__containerBefore = document.querySelector('.detail-damage-warning');
+    window.__ran = repairThenSplit('c:\\demos\\multi.dem');
+  });
+  await expect(warning(page)).toContainText('Repair saved multi_repaired.dem next to it.');
+  await expect(both).toBeVisible();
+  await page.evaluate(async () => { window.__endSplit(); await window.__ran; });
+  await expect(warning(page)).toContainText('Its repair is already split next to it.');
+  await expect(warning(page).locator('.damaged-repair-hint')).toBeHidden();
+  await expect(warning(page).locator('.detail-damage-line')).toHaveCount(1);
+  expect(await page.evaluate(() => window.__containerBefore === document.querySelector('.detail-damage-warning'))).toBe(true);
+});
+
+test("the pane's own Repair & Split ends with the line saying it is split", async ({ page }) => {
+  await page.evaluate(async () => {
+    const { splitStatus } = await import('/src/split_status.js');
+    window.__splitDone = false;
+    window.__mockInvokeHandlers.demo_split_status = () => ({ split: window.__splitDone, files: [] });
+    // The split ends, then the queue's job goes on (it scans the pieces).
+    window.__splitEnds = () => { window.__splitDone = true; splitStatus.forget('C:/demos/multi.dem'); };
+  });
+  await show(page, 'multi');
+  await holdRepairs(page);
+  await warning(page).locator('.damaged-repair-btn', { hasText: 'Repair & Split' }).click();
+  await expect(warning(page)).toContainText('Repairing...');
+  await page.evaluate(() => window.__splitEnds());
+  await expect(warning(page).locator('.multimap-split-progress')).toHaveCount(1);
+  await page.evaluate(() => window.__release());
+  await expect(warning(page)).toContainText('Its repair is already split next to it.');
+  await expect(warning(page).locator('.damaged-repair-hint')).toBeHidden();
+});
+
 test('until the repair check answers, the line says nothing of what Repair can do (#1974)', async ({ page }) => {
   await page.evaluate(() => {
     window.__answerCheck = null;

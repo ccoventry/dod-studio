@@ -3,10 +3,12 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock('./ipc_bridge.js', () => ({ repairDemo: vi.fn(), splitDemoAuto: vi.fn() }));
 vi.mock('./repair_status.js', () => ({ noteRepairFailed: vi.fn(), noteRepairResult: vi.fn() }));
+vi.mock('./split_status.js', () => ({ splitStatus: { forget: vi.fn() } }));
 
 import { REPAIR_SHARE, repairStepView, splitStepView, repairThenSplit, repairSplitDoneText } from './repair_split.js';
 import { repairDemo, splitDemoAuto } from './ipc_bridge.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
+import { splitStatus } from './split_status.js';
 
 describe('Repair & Split\'s one bar (#15)', () => {
   it('runs the repair over the first share, saying which step it is on', () => {
@@ -37,6 +39,33 @@ describe('Repair & Split remembers what its repair came to', () => {
     repairDemo.mockResolvedValueOnce(result);
     expect(await repairThenSplit('C:/demos/b.dem')).toEqual({ result, written: null, already: [], cutShort: [], leftOut: [] });
     expect(noteRepairResult).toHaveBeenCalledWith('C:/demos/b.dem', result);
+  });
+});
+
+// Highlight Details asks "Already split" again then (part of #2273).
+describe('Repair & Split drops the old "Already split" answer', () => {
+  const result = { verdict: 'repaired', written: 'C:/demos/d_repaired.dem', holes: [], ends_at_last_hole: false };
+
+  it('once its split ended, not at the end of its repair', async () => {
+    splitStatus.forget.mockClear();
+    repairDemo.mockResolvedValueOnce(result);
+    splitDemoAuto.mockImplementationOnce(async () => {
+      expect(splitStatus.forget).not.toHaveBeenCalled();
+      return { written: [], left_out: [], cancelled: false };
+    });
+    await repairThenSplit('C:/demos/d.dem');
+    expect(splitStatus.forget.mock.calls).toEqual([['C:/demos/d.dem']]);
+  });
+
+  it('also when the split failed partway, and not when nothing was split', async () => {
+    splitStatus.forget.mockClear();
+    repairDemo.mockResolvedValueOnce({ verdict: 'refused', reasons: ['x'], holes: [] });
+    await repairThenSplit('C:/demos/d.dem');
+    expect(splitStatus.forget).not.toHaveBeenCalled();
+    repairDemo.mockResolvedValueOnce(result);
+    splitDemoAuto.mockRejectedValueOnce('disk full');
+    await expect(repairThenSplit('C:/demos/d.dem')).rejects.toBe('disk full');
+    expect(splitStatus.forget).toHaveBeenCalledTimes(1);
   });
 });
 

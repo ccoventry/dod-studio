@@ -207,6 +207,15 @@ describe('noteRepairResult', () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
+  it('finds a "not damaged" verdict under either slash and any case, keeping the maps the scan found', async () => {
+    const { ask, status } = checker({ repairable: true, maps: ['a', 'b'] });
+    await status.check(DAMAGED.path);
+    noteRepairResult('c:\\demos\\A.dem', { verdict: 'not_damaged' }, status);
+    expect(status.last(DAMAGED.path)).toBe(false);
+    expect(status.lastMaps(DAMAGED.path)).toEqual(['a', 'b']);
+    expect(ask.mock.calls).toEqual([[DAMAGED.path]]);
+  });
+
   it('leaves the answer alone for any other verdict', () => {
     const { status } = checker();
     noteRepairResult(DAMAGED.path, { verdict: 'refused' }, status);
