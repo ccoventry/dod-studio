@@ -157,7 +157,9 @@ html.new-ui #detail-pane .highlight-card:has(.streak-select-cb:checked) {
 }
 
 /* A Skip card is dimmed, all but the mark, which is how it is changed back. */
-html.new-ui #detail-pane :is(.highlight-card > :not(.capture-history-list), .highlight-weapons, .highlight-head > :not(.highlights-marks)) {
+html.new-ui #detail-pane .highlight-card > :not(.capture-history-list),
+html.new-ui #detail-pane .highlight-weapons,
+html.new-ui #detail-pane .highlight-head > :not(.highlights-marks) {
   opacity: max(var(--card-dim, 1), 0.65);
 }
 
