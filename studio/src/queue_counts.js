@@ -8,6 +8,7 @@
 
 import { HIGHLIGHT_STATUS, STATUS_COLORS, statusCountColor, REVIEW_COLORS, reviewCountColor } from './status_colors.js';
 import { CURATION } from './take_index.js';
+import { withCommas } from './number_text.js';
 import { STRINGS } from './strings.js';
 
 /** A highlight's status as the queue counts it: unset counts as None. */
@@ -36,9 +37,9 @@ export function reviewCounts(streaks, isRepeat = () => false, markOf = (s) => s.
   });
 }
 
-/** "2 Pending, 5 Captured, 0 Rendered": a count cell's tooltip. */
-export function countsTitle(parts) {
-  return parts.map((p) => `${p.count} ${p.label}`).join(', ');
+/** "2 Pending, 5 Captured, 0 Rendered": a count cell's tooltip. `say` writes a number. */
+export function countsTitle(parts, say = String) {
+  return parts.map((p) => `${say(p.count)} ${p.label}`).join(', ');
 }
 
 /** Spans for `parts`, each number in its colour, joined by grey slashes. */
@@ -71,10 +72,10 @@ export function countsCell(parts) {
  *  letter before its number, for where no header explains them. */
 export function countsSpan(parts, { label, letters = false }) {
   const span = document.createElement('span');
-  span.title = `${label}: ${countsTitle(parts)}`;
+  span.title = `${label}: ${countsTitle(parts, withCommas)}`;
   span.setAttribute('role', 'img');
   span.setAttribute('aria-label', span.title);
-  fillCounts(span, parts, (p) => (letters ? `${STRINGS.WORKSPACE.COUNT_LETTERS[p.key]} ${p.count}` : `${p.count}`));
+  fillCounts(span, parts, (p) => `${letters ? `${STRINGS.WORKSPACE.COUNT_LETTERS[p.key]} ` : ''}${withCommas(p.count)}`);
   return span;
 }
 

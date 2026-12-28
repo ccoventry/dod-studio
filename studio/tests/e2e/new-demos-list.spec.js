@@ -38,7 +38,7 @@ for (const [width, height] of [[1440, 900], [1000, 700], [800, 600]]) {
     await expect(first.locator('.queue-tracked-badge')).toHaveAttribute('title', /^This demo has a Pending\/Captured\/Rendered status/);
     await expect(card(page, NAMES.HLTV).locator('.demo-card-length')).toHaveText('1:15:00');
     await expect(card(page, NAMES.LONG).locator('.demo-card-word').last()).toHaveText('Map crashed before');
-    await expect(card(page, NAMES.LONG).locator('.demo-card-selected')).toHaveText('1 selected');
+    await expect(card(page, NAMES.LONG).locator('.demo-card-ticked')).toHaveText('1 ticked');
     await expect(card(page, NAMES.LONG).locator('.queue-tracked-badge')).toHaveCount(0);
     await expect(card(page, NAMES.TWO_MAPS).locator('.demo-card-word')).toHaveText(['1 highlight', '0 / 0 / 0 / 1']);
     // Both panels open and a filter on: the most the side holds.
@@ -88,7 +88,7 @@ test('the key over the cards says what each number is, with the totals of the de
   await bootList(page);
   const key = pane(page).locator('.demos-key');
   await expect(key).toHaveText('Review– 9 / K 3 / M 0 / S 2');
-  await expect(pane(page).locator('.demos-foot')).toHaveText('6 demos · 14 highlights · 1 selectedC 1 / R 1');
+  await expect(pane(page).locator('.demos-foot')).toHaveText('6 demos · 14 highlights · 1 ticked for captureC 1 / R 1');
   // In words for a screen reader, and for a pointer.
   await expect(key.getByRole('img', { name: 'Review, all the demos shown: 9 not reviewed, 3 Keep, 0 Maybe, 2 Skip', exact: true })).toBeVisible();
   await expect(card(page, NAMES.HLTV).getByRole('img', { name: 'Review: 1 not reviewed, 1 Keep, 0 Maybe, 0 Skip', exact: true }))
@@ -121,7 +121,7 @@ test('the filters go on together, each comes off by its own chip, and Done close
   await filterChip(page, 'Headshot').click();
   await expect(cards(page)).toHaveCount(1);
   await expect(filtersButton(page)).toHaveText('Filters · 2');
-  await expect(pane(page).locator('.demos-foot')).toHaveText('1 of 6 demos · 5 highlights · 0 selectedC 1 / R 1');
+  await expect(pane(page).locator('.demos-foot')).toHaveText('1 of 6 demos · 5 highlights · 0 ticked for captureC 1 / R 1');
   await filtersOn(page).filter({ hasText: 'Headshot' }).click();
   await expect(cards(page)).toHaveCount(5);
   await expect(filterChip(page, 'Headshot')).toHaveAttribute('aria-pressed', 'false');
