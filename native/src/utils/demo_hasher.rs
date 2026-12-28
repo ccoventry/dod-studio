@@ -84,6 +84,79 @@ pub fn recording_keys(path: &Path) -> Option<RecordingKeys> {
     })
 }
 
+/// How a demo's file ends: a hash of its last `KEY_BYTES`, less any of them
+/// the file key already covers. The key alone takes a copy damaged after its
+/// first 64 KB, its size unchanged, for the demo itself (#1972).
+///
+/// Damage between the two is not seen; that takes a read of the whole file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DemoEnd {
+    own: String,
+    /// The end the recording has in the other protocol, when an in-place
+    /// conversion (#1553) changes bytes there.
+    other: Option<String>,
+}
+
+impl DemoEnd {
+    /// The end of the demo at `path`, or `None` when it can't be read. Reads
+    /// at most 64 KB.
+    pub fn of(path: &Path) -> Option<Self> {
+        let end = read_end(path)?;
+        Some(Self {
+            own: end_text(&end),
+            other: crate::patch::protocol47::with_server_infos_swapped(&end)
+                .map(|other| end_text(&other)),
+        })
+    }
+
+    /// Its text, 16 hex digits, as saved in project files (`file_tail`).
+    pub fn text(&self) -> &str {
+        &self.own
+    }
+
+    /// Whether this is the end saved as `text`, in either protocol.
+    pub fn is(&self, text: &str) -> bool {
+        self.own == text || self.other.as_deref() == Some(text)
+    }
+}
+
+/// The key and the end of the demo at `path` as one text, for a name that
+/// also tells a damaged copy from the demo. `None` when it can't be read.
+pub fn key_and_end_text(path: &Path) -> Option<String> {
+    let end = DemoEnd::of(path)?;
+    Some(format!("{}-{}", demo_key_text(path)?, end.text()))
+}
+
+/// Whether the demo at `path` ends as `saved` says. Nothing saved (a project
+/// from before #1972) is a yes, without a read. `None` when it can't be read.
+pub fn ends_as(path: &Path, saved: Option<&str>) -> Option<bool> {
+    match saved {
+        None => Some(true),
+        Some(text) => DemoEnd::of(path).map(|end| end.is(text)),
+    }
+}
+
+fn end_text(end: &[u8]) -> String {
+    format!("{:016x}", fnv1a_hash(end))
+}
+
+/// The last `KEY_BYTES` of `path`, less what [`read_head`] reads (nothing,
+/// then, of a file no longer than that), or `None` when it can't be read.
+/// Not `hl_demo_auditor`'s `tail_hash`, whose window overlaps the key's in a
+/// file under 128 KB: a conversion changes bytes there, and an end holds only
+/// what the key doesn't. The two hashes are never compared.
+fn read_end(path: &Path) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let key_bytes = hl_demo_auditor::KEY_BYTES;
+    let mut file = std::fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    let from = size.saturating_sub(key_bytes).max(key_bytes).min(size);
+    let mut end = vec![0; (size - from) as usize];
+    file.seek(SeekFrom::Start(from)).ok()?;
+    file.read_exact(&mut end).ok()?;
+    Some(end)
+}
+
 /// The key text the demo at `path` has in the other protocol, and its own:
 /// `(other, own)`. After an in-place conversion (or its Undo) `other` is the
 /// key the file had before, so what is saved under it can follow (#1553).
@@ -150,6 +223,71 @@ mod tests {
         );
         assert_eq!(is_same_recording(&dir.join("gone.dem"), &key47), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The end is what the key leaves unread, 64 KB at most: a byte changed
+    /// there is another end, one changed before it is not seen, and a file
+    /// the key covers whole has the same (empty) end as any other such file.
+    #[test]
+    fn an_end_covers_the_last_64_kb_past_the_key() {
+        let dir = crate::test_support::Scratch::new("demo_end");
+        let path = dir.join("a.dem");
+        let end_with = |len: usize, changed: Option<usize>| {
+            let mut bytes: Vec<u8> = (0..len).map(|i| (i * 7 % 251) as u8).collect();
+            if let Some(at) = changed {
+                bytes[at] ^= 1;
+            }
+            std::fs::write(&path, &bytes).unwrap();
+            DemoEnd::of(&path).unwrap()
+        };
+        const KB: usize = 1024;
+        // (length, first byte the end covers)
+        for (len, from) in [(100 * KB, 64 * KB), (300 * KB, 236 * KB)] {
+            let whole = end_with(len, None);
+            assert_eq!(whole.text().len(), 16);
+            assert!(whole.is(whole.text()));
+            for (changed, seen) in [(len - 1, true), (from, true), (from - 1, false)] {
+                assert_eq!(
+                    end_with(len, Some(changed)) != whole,
+                    seen,
+                    "{len} bytes, byte {changed} changed"
+                );
+            }
+        }
+        assert_eq!(end_with(10, None), end_with(64 * KB, Some(0)));
+        assert_eq!(DemoEnd::of(&dir.join("gone.dem")), None);
+    }
+
+    /// A demo that loaded a map just before its end has a server info there,
+    /// which an in-place conversion changes: still the same end.
+    #[test]
+    fn an_end_with_a_server_info_is_the_same_in_either_protocol() {
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        );
+        // A sign-on as the end: the fixture's first 64 KB hold its server info.
+        let p48 = std::fs::read(fixture).unwrap();
+        let p47 = crate::patch::protocol47::tests_support::as_protocol_47(&p48);
+        let head = hl_demo_auditor::KEY_BYTES as usize;
+        let dir = crate::test_support::Scratch::new("demo_end_swap");
+        let end_of = |name: &str, demo: &[u8]| {
+            let mut bytes = vec![0; head];
+            bytes.extend_from_slice(&demo[crate::patch::DEMO_HEADER_SIZE..head]);
+            std::fs::write(dir.join(name), &bytes).unwrap();
+            DemoEnd::of(&dir.join(name)).unwrap()
+        };
+        let (end48, end47) = (end_of("48.dem", &p48), end_of("47.dem", &p47));
+        assert_ne!(end48.text(), end47.text());
+        assert!(end48.is(end47.text()));
+        assert!(end47.is(end48.text()));
+    }
+
+    #[test]
+    fn an_end_nobody_saved_is_never_another_one() {
+        let gone = Path::new("no such demo.dem");
+        assert_eq!(ends_as(gone, None), Some(true));
+        assert_eq!(ends_as(gone, Some("0123456789abcdef")), None);
     }
 
     #[test]

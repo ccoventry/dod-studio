@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::download_cancel::CancelledJob;
 use native::hd::build::{BuildOutcome, BuildRequest};
 use native::hd::my_styles::{self, StyleDef};
 use native::hd::{
@@ -16,13 +17,13 @@ use native::hd::{
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
-/// One download or build at a time, and a way to stop it. They share the
-/// flag: a build must not start while its Python is still being fetched.
-/// The style preview only reads, so it has its own.
+/// One download or build at a time: they share `running`, since a build
+/// must not start while its Python is still being fetched. Either is stopped
+/// by its job id ([`CANCELLED`]). The style preview only reads, so it has its
+/// own flag.
 #[derive(Default)]
 pub struct HdManager {
     running: Arc<AtomicBool>,
-    cancel: Arc<AtomicBool>,
     previewing: Arc<AtomicBool>,
     /// The map coverage scan (#426): it only reads, so it has its own flag.
     covering: Arc<AtomicBool>,
@@ -152,26 +153,33 @@ pub async fn hd_world_coverage(
     result
 }
 
+/// The tool download or build job a Cancel was last pressed on (#1712). A
+/// job id from the page rather than a flag that `start` clears, so a Cancel
+/// that reaches the backend before the job does still stops it, and one
+/// pressed after a job ended never stops the next (`download_cancel`).
+static CANCELLED: CancelledJob = CancelledJob::new();
+
 /// Marks a download or build as running, or says one already is.
-fn start(state: &HdManager) -> Result<(Arc<AtomicBool>, Arc<AtomicBool>), String> {
+fn start(state: &HdManager) -> Result<Arc<AtomicBool>, String> {
     if state.running.swap(true, Ordering::SeqCst) {
         return Err(crate::messages::HD_ALREADY_RUNNING.to_string());
     }
-    state.cancel.store(false, Ordering::SeqCst);
-    Ok((Arc::clone(&state.running), Arc::clone(&state.cancel)))
+    Ok(Arc::clone(&state.running))
 }
 
 /// Downloads the upscaler and style models into the app's own folder when
 /// no complete upscaler folder is found elsewhere, plus the app's own Python
 /// when the PC has none the build can use, skipping what is already there.
-/// Emits `hd_setup_progress` at most ~30 times a second.
+/// Emits `hd_setup_progress` at most ~30 times a second. `job` (the page's
+/// `downloadJobId`) is what [`hd_cancel`] stops it by.
 #[tauri::command]
 pub async fn hd_setup_tools(
     app: AppHandle,
     state: State<'_, HdManager>,
+    job: u64,
 ) -> Result<SetupOutcome, String> {
     let scripts = scripts_dir(&app);
-    let (running, cancel) = start(&state)?;
+    let running = start(&state)?;
     native::log_markdown(crate::messages::hd::HD_TOOL_DOWNLOAD_STARTED);
 
     let result = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
@@ -187,7 +195,7 @@ pub async fn hd_setup_tools(
             &hd_tools,
             need_upscaler,
             need_python,
-            &cancel,
+            &|| CANCELLED.is_cancelled(job),
             &mut |progress| {
                 let now = std::time::Instant::now();
                 // Always pass on a new file or the unpack step, so the line never
@@ -239,26 +247,30 @@ fn build_end_log(result: &Result<BuildOutcome, String>) -> String {
     }
 }
 
-/// Stops a running download or build: a download at its next chunk (what was
+/// Stops the download or build `job`: a download at its next chunk (what was
 /// complete stays), a build by ending its processes (what was built stays).
+/// A Cancel that arrives before the job starts still stops it; a job that
+/// already ended is not touched.
 #[tauri::command]
-pub fn hd_cancel(state: State<'_, HdManager>) {
-    state.cancel.store(true, Ordering::SeqCst);
+pub fn hd_cancel(job: u64) {
+    CANCELLED.cancel(job);
 }
 
 /// Builds the chosen styles and asset types with `build_all.py`, skipping
 /// files that already exist. Emits `hd_build_progress` at each step and log
-/// line.
+/// line. `job` (the page's `downloadJobId`) is what [`hd_cancel`] stops it
+/// by.
 #[tauri::command]
 pub async fn hd_build(
     app: AppHandle,
     state: State<'_, HdManager>,
     game_path: String,
     request: BuildRequest,
+    job: u64,
 ) -> Result<BuildOutcome, String> {
     let game = game_exe(&game_path)?;
     let scripts = scripts_dir(&app).ok_or_else(|| crate::messages::HD_NO_SCRIPTS.to_string())?;
-    let (running, cancel) = start(&state)?;
+    let running = start(&state)?;
     native::log_markdown(&build_start_log(&request));
 
     let result = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
@@ -274,7 +286,7 @@ pub async fn hd_build(
             &realesrgan,
             &scripts,
             &game,
-            &cancel,
+            &|| CANCELLED.is_cancelled(job),
             &mut |progress| {
                 let _ = app.emit("hd_build_progress", progress);
             },
@@ -473,5 +485,22 @@ mod log_tests {
             setup_end_log(&fetched),
             "[hd] tool download done: 2 file(s)"
         );
+    }
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+
+    /// #1712: the page's Cancel can reach the backend before the download or
+    /// build it is for has started; starting it must not forget that Cancel.
+    /// The only test that writes `CANCELLED`, so no other can overwrite it
+    /// mid-test.
+    #[test]
+    fn a_cancel_that_arrives_before_the_job_starts_still_stops_it() {
+        let state = HdManager::default();
+        hd_cancel(1_712_001);
+        let _running = start(&state).unwrap();
+        assert!(CANCELLED.is_cancelled(1_712_001));
     }
 }

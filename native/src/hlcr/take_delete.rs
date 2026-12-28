@@ -341,7 +341,7 @@ fn keep_record(deletion: &TakeDeletion) -> Result<(), String> {
         return Ok(());
     };
     let take_folder = deletion.take_folder.as_path();
-    take_meta::with_history_lock(|| {
+    take_meta::with_file_lock(|| {
         let meta = match take_meta::read_exact(&[take_folder, block]) {
             Ok(Some(meta)) => meta,
             // Gone since the plan: what the plan read is the last word.

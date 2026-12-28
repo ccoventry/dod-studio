@@ -5,6 +5,8 @@ pub mod capture_room;
 pub mod clip_id;
 pub mod combine;
 pub mod config;
+pub mod kill_list;
+pub mod kill_times;
 pub mod render_locate;
 pub mod renderer;
 pub mod scanner;
@@ -21,4 +23,4 @@ pub mod take_settings;
 pub mod take_tidy;
 pub mod test_capture;
 
-pub use autosave::{RenderJob, RenderJobStatus, RenderSessionData};
+pub use autosave::{EndedRow, RenderJob, RenderJobStatus, RenderSessionData};

@@ -415,7 +415,7 @@ export const RENDER_STRINGS = {
     SECTION_TITLE: 'When a batch finishes',
     WHEN_LABEL: 'When a batch finishes:',
     WHEN_TITLE:
-        'Finish clips automatically turns every take the batch captured into one video with its sound, in the export folder below, as soon as the batch ends. The jobs show up in the Render tab like any other. Leave the takes to render them yourself from the Render tab.',
+        'Finish clips automatically turns every take the batch captured into one video with its sound, in the export folder below, as soon as the batch ends. The jobs show up in the Render tab like any other. It needs FFmpeg and an export folder: until both are set, the takes wait for the Render tab. Leave the takes to render them yourself from the Render tab.',
     WHEN_LEAVE: 'Leave the takes for the Render tab',
     WHEN_FINISH: 'Finish clips automatically',
     CODEC_OBS_LABEL: 'OBS clips:',
@@ -528,8 +528,13 @@ export const RENDER_STRINGS = {
       `Will wait after this clip for renders to free ${short || 'room'} for the next one`,
     heldLine: (short, minutes) =>
       `Waiting for renders to free ${short || 'room'} for the next clip${minutes ? ` (about ${minutes} min)` : ''}`,
-    stoppedToast: (clip, reason) =>
-      `The batch stopped before clip ${clip}: ${reason}. The clips recorded so far are kept.`,
+    // Also the Windows notification's text (#1704), whose one-line entry in the
+    // notification centre is cut after a few words: the clip and what it is
+    // short come first.
+    stoppedToast: (clip, reason) => {
+      const why = String(reason || 'there was no room').replace(/\.$/, '');
+      return `${why[0].toUpperCase()}${why.slice(1)}. The batch stopped before clip ${clip}. The clips recorded so far are kept.`;
+    },
     renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
     CLIP_RENDER_CLEARED:
         "A recorded clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",
