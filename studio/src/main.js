@@ -235,7 +235,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   startScanWorkers({ persist: () => persistAppSettings() });
 
   // Saving the settings file from the form: settings_sync.js.
-  const { persistAppSettings, settingsLoadFailed } = createSettingsSync({
+  const { persistAppSettings, settingsLoadFailed, settingsFillFailed } = createSettingsSync({
     getState: () => ({
       ...demoFolders.settingsState(),
       ...layoutSplits.settingsState(),
@@ -276,7 +276,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       refreshInitCommandWarnings();
     }
   } catch (err) {
-    console.error("Error loading startup settings:", err);
+    settingsFillFailed(err);
   }
   // Wires the Updates tab's buttons regardless of whether settings loaded —
   // only the startup auto-check itself is conditional on settings being
