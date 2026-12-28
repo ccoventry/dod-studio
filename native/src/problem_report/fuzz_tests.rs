@@ -12,7 +12,7 @@ use super::user_name::hide_user_name;
 /// Pieces a path to a profile is made of, whole driveless paths, and
 /// multi-byte characters of 2, 3 and 4 bytes to put around and between
 /// them.
-const FRAGMENTS: [&str; 44] = [
+const FRAGMENTS: [&str; 48] = [
     "D:",
     "E:",
     "/",
@@ -57,6 +57,10 @@ const FRAGMENTS: [&str; 44] = [
     "%40",
     "eyJabcdefghij.klmnopqrstuv",
     "Bearer abcdefghijklmnop",
+    "Authorization: Basic ",
+    "abcdefgh",
+    "\\u0040",
+    "\u{7}",
 ];
 
 /// A small deterministic generator (an LCG), so a failure repeats.

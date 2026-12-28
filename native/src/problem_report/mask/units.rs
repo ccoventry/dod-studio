@@ -120,6 +120,38 @@ pub(super) fn match_literal(units: &Units<'_>, at: usize, literal: &[u16]) -> Op
     Some(pos)
 }
 
+/// The offset past the units from `at` on that `belongs` takes, at most
+/// `max` of them.
+pub(super) fn run_end(
+    units: &Units<'_>,
+    at: usize,
+    max: usize,
+    belongs: impl Fn(u16) -> bool,
+) -> usize {
+    let mut end = at;
+    let mut count = 0;
+    while count < max && units.get(end).is_some_and(&belongs) {
+        end += units.width.bytes();
+        count += 1;
+    }
+    end
+}
+
+/// Whether a URL-encoded character (`%3D`) ends right before `at`: its last
+/// unit reads as a letter or a digit, but what comes after starts a word.
+pub(super) fn follows_an_encoded_character(units: &Units<'_>, at: usize) -> bool {
+    let step = units.width.bytes();
+    let is_hex = |pos| {
+        units
+            .get(pos)
+            .and_then(|u| u8::try_from(u).ok())
+            .is_some_and(|b| b.is_ascii_hexdigit())
+    };
+    at.checked_sub(3 * step).is_some_and(|start| {
+        unit_is(units, start, b'%') && is_hex(start + step) && is_hex(start + 2 * step)
+    })
+}
+
 /// Whether the unit at `at` is `ch`.
 pub(super) fn unit_is(units: &Units<'_>, at: usize, ch: u8) -> bool {
     units.get(at) == Some(u16::from(ch))

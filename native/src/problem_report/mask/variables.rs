@@ -46,7 +46,7 @@ const TEXT_VALUE_ENDS: &[u8] = b" &;,\"'";
 /// at most [`MAX_VALUE_UNITS`]. In text, blanks after the `=` are skipped,
 /// a value in quotes runs to the matching quote, and any other value also
 /// ends at one of [`TEXT_VALUE_ENDS`] (`username="bob smith"`,
-/// `USERNAME= chris`, #2193 review).
+/// `USERNAME= jane`, #2193 review).
 fn value_span(units: &Units<'_>, at: usize, mode: Mode) -> (usize, usize) {
     let step = units.width.bytes();
     let mut start = at;

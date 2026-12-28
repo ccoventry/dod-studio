@@ -495,9 +495,9 @@ fn the_name_beside_the_pc_name_is_masked() {
         computer_name: Some("DESKTOP-A1B2C3D".to_string()),
         ..identity()
     };
-    let mut bytes = br"DESKTOP-A1B2C3D\Name name@desktop-a1b2c3d".to_vec();
+    let mut bytes = br"DESKTOP-A1B2C3D\Name name@desktop-a1b2c3d, x".to_vec();
     mask_bytes(&mut bytes, &ident);
-    assert_eq!(&bytes, br"xxxxxxxxxxxxxxx\xxxx xxxx@xxxxxxxxxxxxxxx");
+    assert_eq!(&bytes, br"xxxxxxxxxxxxxxx\xxxx xxxx@xxxxxxxxxxxxxxx, x");
     let ident = Identity {
         computer_name: Some("BOX7".to_string()),
         ..identity()
@@ -583,7 +583,7 @@ fn text_masks_a_pc_name_or_sign_in_only_where_it_names_the_pc_or_the_account() {
             "Steam user fragmaster42 signed in",
             "Steam user xxxxxxxxxxxx signed in",
         ),
-        ("chris@AVALANCHE: ok", "chris@xxxxxxxxx: ok"),
+        ("jane@AVALANCHE: ok", "jane@xxxxxxxxx: ok"),
         (
             "\"AccountName\"\t\t\"FragMaster42\"",
             "\"AccountName\"\t\t\"xxxxxxxxxxxx\"",
@@ -627,7 +627,7 @@ fn text_masks_an_account_variables_quoted_or_spaced_value() {
     // quoted value, or the next token (#2193 review).
     for (text, want) in [
         ("username=\"bob smith\" then", "username=\"xxxxxxxxx\" then"),
-        ("USERNAME= chris", "USERNAME= xxxxx"),
+        ("USERNAME= jane", "USERNAME= xxxx"),
         ("computername='AVALANCHE' ok", "computername='xxxxxxxxx' ok"),
     ] {
         assert_eq!(mask_text(text.to_string(), &identity()), want, "{text}");

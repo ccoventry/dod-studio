@@ -558,7 +558,10 @@ mod tests {
         let token = format!("{}{}", "ghp_", "a1B2c3D4".repeat(5));
         std::fs::write(
             &log,
-            format!("Jo: mail me, jo@mail.example\nérable: {token}\nplayed jane@2.dem\n"),
+            format!(
+                "Jo: mail me, “jo@mail.example” or иван@почта.example, jo@mail.com.py\n\
+                 érable: {token}\nplayed jane@2.dem\n"
+            ),
         )
         .unwrap();
         let files = [report_file(log, ReportFileKind::HookLog, None)];
@@ -572,7 +575,9 @@ mod tests {
         assert_eq!(
             String::from_utf8(entry(&dest, "logs/qconsole.log")).unwrap(),
             format!(
-                "Jo: mail me, xxxxxxxxxxxxxxx\nérable: {}\nplayed jane@2.dem\n",
+                "Jo: mail me, “xxxxxxxxxxxxxxx” or {}, xxxxxxxxxxxxxx\n\
+                 érable: {}\nplayed jane@2.dem\n",
+                "x".repeat("иван@почта.example".len()),
                 "x".repeat(token.len())
             )
         );

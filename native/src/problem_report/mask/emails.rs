@@ -1,7 +1,7 @@
 //! Email addresses in a crash dump or a log: masked whole, wherever they
 //! stand.
 
-use super::units::{Units, Width, match_literal};
+use super::units::{Units, Width, match_literal, run_end};
 use super::{Mode, PROGRAM_EXTENSIONS, Ticker};
 use crate::problem_report::cut_paths::FILE_EXTENSIONS;
 
@@ -10,8 +10,14 @@ use crate::problem_report::cut_paths::FILE_EXTENSIONS;
 const MAX_LOCAL_UNITS: usize = 64;
 const MAX_DOMAIN_UNITS: usize = 253;
 
-/// A file's ending that is a domain's too.
-const DOMAIN_LIKE_EXTENSION: &str = "com";
+/// The files' endings that are domains' too.
+const DOMAIN_LIKE_EXTENSIONS: [&str; 5] = ["com", "md", "mov", "py", "zip"];
+
+/// How an address's `@` is written in a URL and in JSON.
+const ENCODED_AT: [&str; 2] = ["%40", "\\u0040"];
+
+/// How a domain's last name starts when it is in another script.
+const ENCODED_NAME_START: &str = "xn--";
 
 /// Whether `ending` makes `a@b.<ending>` a file's name (`jane@2x.png`).
 fn names_a_file(ending: &str, mode: Mode) -> bool {
@@ -19,7 +25,7 @@ fn names_a_file(ending: &str, mode: Mode) -> bool {
         Mode::Dump => &PROGRAM_EXTENSIONS,
         Mode::Text => &FILE_EXTENSIONS,
     };
-    ending != DOMAIN_LIKE_EXTENSION && files.contains(&ending)
+    !DOMAIN_LIKE_EXTENSIONS.contains(&ending) && files.contains(&ending)
 }
 
 /// Whether the unit at `at` can be in the part before the `@`: a letter, a
@@ -46,7 +52,7 @@ fn is_local_unit(units: &Units<'_>, at: usize) -> bool {
     }
 }
 
-/// Where the part before the `@` at `at` starts, or `None` when there is
+/// Where the part before the `@` at `at` in a dump starts, or `None` when there is
 /// none. It starts with a letter or a digit: a mark before that is the
 /// text's (`'jane@mail.example'`).
 fn local_start(units: &Units<'_>, at: usize) -> Option<usize> {
@@ -83,7 +89,8 @@ fn domain_len(text: &str, mode: Mode) -> Option<usize> {
             break;
         }
         end += name.len() + usize::from(i > 0);
-        let is_an_ending = name.len() >= 2 && name.bytes().all(|b| b.is_ascii_alphabetic());
+        let is_an_ending = name.starts_with(ENCODED_NAME_START)
+            || (name.len() >= 2 && name.chars().all(char::is_alphabetic));
         if i > 0 && is_an_ending {
             best = (!names_a_file(&name.to_ascii_lowercase(), mode)).then_some(end);
         }
@@ -91,35 +98,67 @@ fn domain_len(text: &str, mode: Mode) -> Option<usize> {
     best
 }
 
-/// Where the domain at `at` ends, or `None` when none starts there.
-fn domain_end(units: &Units<'_>, at: usize, mode: Mode) -> Option<usize> {
+/// Where the domain at `at` ends in a dump, or `None` when none starts there.
+/// One that runs to the end of its piece of memory counts without an ending:
+/// the rest is lost.
+fn domain_end(units: &Units<'_>, at: usize) -> Option<usize> {
     let step = units.width.bytes();
-    let text: String = (0..MAX_DOMAIN_UNITS)
-        .map_while(|k| units.get(at + k * step))
-        .map_while(|u| u8::try_from(u).ok())
-        .take_while(|b| b.is_ascii_alphanumeric() || b".-".contains(b))
+    let end = run_end(units, at, MAX_DOMAIN_UNITS, |u| {
+        is_alphanumeric(u) || u == u16::from(b'.') || u == u16::from(b'-')
+    });
+    let text: String = (at..end)
+        .step_by(step)
+        .filter_map(|k| units.get(k).and_then(|u| u8::try_from(u).ok()))
         .map(char::from)
         .collect();
-    domain_len(&text, mode).map(|len| at + len * step)
+    let len = if units.get(end).is_none() {
+        Some(text.trim_end_matches('.').len()).filter(|&len| len > 0)
+    } else {
+        domain_len(&text, Mode::Dump)
+    };
+    len.map(|len| at + len * step)
 }
 
-/// Masks every email address, its `@` URL-encoded (`%40`) or not. Returns how
-/// many.
+/// Where the address in a text with its `@` from `at` to `after` starts and
+/// ends: like [`local_start`] and [`domain_end`], but a text is known to be
+/// one, so the letters of every script count.
+fn address_in_text(text: &[u8], at: usize, after: usize) -> Option<(usize, usize)> {
+    const MAX_CHAR_BYTES: usize = 4;
+    let is_boundary = |&k: &usize| text.get(k).is_none_or(|b| b & 0xC0 != 0x80);
+    let from = (at.saturating_sub(MAX_LOCAL_UNITS * MAX_CHAR_BYTES)..=at).find(is_boundary)?;
+    let local = std::str::from_utf8(&text[from..at]).ok()?;
+    let start = local
+        .char_indices()
+        .rev()
+        .take(MAX_LOCAL_UNITS)
+        .take_while(|(_, c)| c.is_alphanumeric() || "._%+-'".contains(*c))
+        .filter(|(_, c)| c.is_alphanumeric())
+        .last()
+        .map(|(k, _)| from + k)?;
+    let to = (after..=text.len().min(after + MAX_DOMAIN_UNITS)).rfind(is_boundary)?;
+    let domain = std::str::from_utf8(&text[after..to]).ok()?;
+    let is_in_domain = |c: char| c.is_alphanumeric() || c == '.' || c == '-';
+    let domain = &domain[..domain.find(|c| !is_in_domain(c)).unwrap_or(domain.len())];
+    domain_len(domain, Mode::Text).map(|len| (start, after + len))
+}
+
+/// Masks every email address, its `@` encoded ([`ENCODED_AT`]) or not.
+/// Returns how many.
 pub(super) fn mask_emails(units: &mut Units<'_>, mode: Mode, ticker: &mut Ticker<'_>) -> usize {
     let step = units.width.bytes();
-    let encoded_at = units.width.encode("%40");
+    let encoded = ENCODED_AT.map(|e| units.width.encode(e));
     let mut masked = 0;
     let mut at = 0;
     while at < units.bytes.len() {
         ticker.at(at);
         let after = match units.bytes[at] {
             b'@' => units.get(at).filter(|&u| u == 0x40).map(|_| at + step),
-            b'%' => match_literal(units, at, &encoded_at),
+            b'%' | b'\\' => encoded.iter().find_map(|e| match_literal(units, at, e)),
             _ => None,
         };
-        let found = after.and_then(|after| {
-            let end = domain_end(units, after, mode)?;
-            Some((local_start(units, at)?, end))
+        let found = after.and_then(|after| match mode {
+            Mode::Text => address_in_text(units.bytes, at, after),
+            Mode::Dump => Some((local_start(units, at)?, domain_end(units, after)?)),
         });
         match found {
             Some((start, end)) => {

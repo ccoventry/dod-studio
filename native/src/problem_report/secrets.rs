@@ -108,28 +108,21 @@ fn value_after(text: &[u8], name_end: usize, blank_assigns: bool) -> Option<Rang
     if text[at..].starts_with(DEBUG_VALUE_START) {
         at += DEBUG_VALUE_START.len();
     }
-    let line_end = text[at..]
-        .iter()
-        .position(|&b| b == b'\n' || b == b'\r')
-        .map_or(text.len(), |p| at + p);
+    // Looks no further than the value: a line can be all of a JSON file, with
+    // a setting in every part of it.
+    let end_from = |start: usize, ends_value: &dyn Fn(usize) -> bool| {
+        (start..text.len())
+            .find(|&i| matches!(text[i], b'\n' | b'\r') || ends_value(i))
+            .unwrap_or(text.len())
+    };
     let (start, end) = if text[at..].starts_with(b"\\\"") {
-        let start = at + 2;
-        let end = text[start..line_end]
-            .windows(2)
-            .position(|w| w == b"\\\"")
-            .map_or(line_end, |p| start + p);
-        (start, end)
+        let ends = |i: usize| text[i..].starts_with(b"\\\"");
+        (at + 2, end_from(at + 2, &ends))
     } else if text.get(at) == Some(&b'"') {
-        let start = at + 1;
-        let end = (start..line_end)
-            .find(|&i| text[i] == b'"' && text[i - 1] != b'\\')
-            .unwrap_or(line_end);
-        (start, end)
+        let ends = |i: usize| text[i] == b'"' && text[i - 1] != b'\\';
+        (at + 1, end_from(at + 1, &ends))
     } else {
-        let end = (at..line_end)
-            .find(|&i| ends_a_bare_value(text[i]))
-            .unwrap_or(line_end);
-        (at, end)
+        (at, end_from(at, &|i| ends_a_bare_value(text[i])))
     };
     (end > start).then_some(start..end)
 }

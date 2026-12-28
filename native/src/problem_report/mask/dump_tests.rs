@@ -246,6 +246,10 @@ fn email_addresses_are_masked_wherever_they_stand() {
         ("'jo@mail.example'", "'xxxxxxxxxxxxxxx'"),
         ("?u=jo%40mail.example&x", "?u=xxxxxxxxxxxxxxxxx&x"),
         ("jo@mail.example:27015", "xxxxxxxxxxxxxxx:27015"),
+        ("jo\\u0040mail.example,", "xxxxxxxxxxxxxxxxxxxx,"),
+        ("jo@mail.xn--p1ai,", "xxxxxxxxxxxxxxxx,"),
+        // Cut off where the memory ends.
+        ("to jo@mai", "to xxxxxx"),
         (
             "a@b @mail.example jo@1.2.3.4 _func@12.dll ?x@y@@Z",
             "a@b @mail.example jo@1.2.3.4 _func@12.dll ?x@y@@Z",
@@ -296,11 +300,66 @@ fn tokens_are_masked_by_how_they_start() {
     );
     for kept in [
         "sk-anzio-vs-kalt",
+        "sk-gaming-vs-others-dod_anzio-2026-12-01-first-half",
         "risk-a1B2c3D4a1B2",
-        "eyJ.a.b",
+        "eyJ.a.b,",
         "Bearer of news",
+        "a bearer misconfiguration",
+        "basic settings",
+        "authorization settings",
+        "ASIA-Cup-2026-dod_anzio-finals.dem",
     ] {
         assert_eq!(masked(kept), kept);
+    }
+}
+
+#[test]
+fn an_amazon_key_is_masked() {
+    let key = format!("{}{}", "ASIA", "A1B2C3D4E5F6G7H8");
+    assert_eq!(
+        masked(&format!("id {key};")),
+        format!("id {};", "x".repeat(20))
+    );
+}
+
+#[test]
+fn a_token_right_after_a_url_encoded_character_is_masked() {
+    let tail = "a1B2c3D4".repeat(5);
+    let key = format!("ghp_{tail}");
+    let text = format!("?t%3D{key}&x");
+    assert_eq!(masked(&text), format!("?t%3D{}&x", "x".repeat(key.len())));
+    for between in ["%7C%7C", "||"] {
+        for token in [
+            format!("eyA{tail}.eyA{tail}.{tail}"),
+            format!("eyA{tail}.eyA{tail}.a1"),
+            format!("eyA{tail}.eyA"),
+        ] {
+            assert_eq!(
+                masked(&format!("Secure=7650{between}{token}")),
+                format!("Secure=7650{between}{}", "x".repeat(token.len()))
+            );
+        }
+    }
+}
+
+#[test]
+fn what_a_web_request_signs_in_with_is_masked() {
+    for (text, want) in [
+        (
+            "authorization: bearer a1b2c3d4e5f6g7h8;",
+            "authorization: bearer xxxxxxxxxxxxxxxx;",
+        ),
+        (
+            "Authorization: Basic am86d29yZHM=;",
+            "Authorization: Basic xxxxxxxxxxxx;",
+        ),
+        (
+            "\"Authorization\":\"abcdefgh\"",
+            "\"Authorization\":\"xxxxxxxx\"",
+        ),
+        ("a Bearer a1b2c3d4e5f6g7h8;", "a Bearer xxxxxxxxxxxxxxxx;"),
+    ] {
+        assert_eq!(masked(text), want);
     }
 }
 
@@ -349,4 +408,99 @@ fn a_whole_dump_keeps_nothing_private() {
 fn code_that_reads_like_short_variables_stays() {
     let code = b"\x03g=\xBC\0h=\xBC\x90\0\0A=\xDA\0";
     assert_eq!(masked_memory(code), code);
+}
+
+#[test]
+fn a_password_with_a_letter_that_is_not_ascii_is_masked_whole() {
+    for (utf16, want) in [
+        (
+            "rcon_password zoé2word rest\0",
+            "rcon_password xxxxxxxx rest\0",
+        ),
+        ("\"api_key\":\"é two\",", "\"api_key\":\"xxxxx\","),
+    ] {
+        assert_eq!(masked_memory(&wide(utf16)), wide(want));
+    }
+    // UTF-8 and the ANSI code page.
+    assert_eq!(
+        masked_memory("rcon_password zoé2word rest\0".as_bytes()),
+        b"rcon_password xxxxxxxxx rest\0"
+    );
+    assert_eq!(
+        masked_memory(b"rcon_password zo\xE92word rest\0"),
+        b"rcon_password xxxxxxxx rest\0"
+    );
+}
+
+#[test]
+fn an_odd_variable_in_a_block_loses_its_value() {
+    for (odd, left) in [
+        ("ПАРОЛЬ=my private words", "ПАРОЛЬ="),
+        ("CLÉ=my private words", "CLÉ="),
+        ("DD=my pri\x07vate words", "DD="),
+        ("CC_X=my pri\x02vate words\0DD=other words", "CC_X="),
+    ] {
+        let text = format!("AA=1\0BB=2\0{odd}\0\0");
+        for bytes in [text.clone().into_bytes(), wide(&text)] {
+            let masked = masked_memory(&bytes);
+            assert!(holds(&masked, left));
+            for private in ["pri", "vate", "words"] {
+                assert!(!holds(&masked, private), "{odd:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_variable_on_its_own_is_known_by_what_it_holds() {
+    for name in ["http_proxy", "Path", "_authToken", "npm_config_password"] {
+        assert_eq!(
+            masked(&format!("\x01{name}=my own\0")),
+            format!("\x01{name}=xxxxxx\0")
+        );
+    }
+}
+
+#[test]
+fn a_line_that_reads_like_a_variable_leaves_the_text_after_it() {
+    let console = "\x01the console\nFPS=100\nline two\nline three\0";
+    assert_eq!(masked(console), console);
+}
+
+#[test]
+fn a_program_files_name_in_a_variable_stays_elsewhere() {
+    assert_eq!(
+        masked("LIB_A=physics_api64.dll\0LIB_B=x\0\0 loads physics_api64.dll,"),
+        "LIB_A=xxxxxxxxxxxxxxxxx\0LIB_B=x\0\0 loads physics_api64.dll,"
+    );
+}
+
+#[test]
+fn a_path_cut_anywhere_keeps_at_most_two_letters_of_the_user_name() {
+    let path = r"D:\Users\jkessler\Desktop";
+    for cut in 1..path.len() {
+        for piece in [&path[..cut], &path[cut..]] {
+            let left = masked(piece);
+            for three in ["jke", "kes", "ess", "ssl", "sle", "ler"] {
+                assert!(!left.contains(three), "{piece}: {left}");
+            }
+        }
+    }
+}
+
+#[test]
+fn data_that_reads_like_variables_or_settings_takes_no_longer_by_its_size() {
+    // Each took minutes when a row was read again from every place in it.
+    let pixels = [0x2E, 0x3D, 0x44, 0].repeat(64 * 1024);
+    let high = [0x90, 0x41, 0x3D].repeat(80 * 1024);
+    let json = r#"{"key":"abc","id":5},"#.repeat(12 * 1024).into_bytes();
+    let ids: Vec<u8> = (0..8_000)
+        .flat_map(|i| format!("id{i}=1f0c5a7e-90ab-4cde-{i:012}\0").into_bytes())
+        .collect();
+    let started = std::time::Instant::now();
+    for bytes in [pixels, high, json, ids] {
+        masked_memory(&bytes);
+    }
+    let secs = started.elapsed().as_secs_f64();
+    assert!(secs < 60.0, "{secs}");
 }

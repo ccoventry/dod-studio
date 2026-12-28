@@ -3,7 +3,7 @@
 //! where they name the PC or the account ([`names_the_pc_or_account`]).
 
 use super::units::{
-    Units, Width, encoded_separators, first_units, is_name_unit, is_word_unit, match_literal,
+    Units, Width, encoded_separators, folded, is_name_unit, is_word_unit, match_literal,
     match_separators, separators_before, unit_is,
 };
 use super::{Mode, Ticker};
@@ -261,7 +261,7 @@ fn ends_a_folder(units: &Units<'_>, end: usize, encoded: &[Vec<u16>]) -> bool {
 }
 
 /// Whether the PC name from `at` to `end` starts Windows' `PC\user`
-/// account form (`Access is denied: AVALANCHE\Chris`, #2193 review): a
+/// account form (`Access is denied: AVALANCHE\Jane`, #2193 review): a
 /// `\` right after it, and a blank, a quote, a line break or the start
 /// right before it.
 fn starts_a_pc_and_user(units: &Units<'_>, at: usize, end: usize) -> bool {
@@ -294,22 +294,47 @@ fn names_the_pc_or_account(
         || (is_pc && starts_a_pc_and_user(units, at, end))
 }
 
+/// The words to mask in one width, by the unit they start with.
+pub(super) struct WordList {
+    width: Width,
+    /// The words whose folded first unit ends in each byte.
+    by_first: Vec<Vec<Word>>,
+}
+
+impl WordList {
+    pub(super) fn new(words: Vec<Word>, width: Width) -> Self {
+        let mut by_first: Vec<Vec<Word>> = Vec::new();
+        by_first.resize_with(256, Vec::new);
+        for word in words {
+            by_first[Self::place(folded(word.units[0], width))].push(word);
+        }
+        Self { width, by_first }
+    }
+
+    fn place(first: u32) -> usize {
+        (first & 0xFF) as usize
+    }
+
+    /// The words that can start with `first`.
+    fn starting_with(&self, first: u32) -> &[Word] {
+        &self.by_first[Self::place(first)]
+    }
+}
+
 /// Masks each of `words` wherever it stands as a word of its own, in the
 /// place it is masked in, but not as a module's name; in a text file
 /// ([`Mode::Text`]) only where it names the PC or the account. Returns how
 /// many were masked.
 pub(super) fn mask_words(
     units: &mut Units<'_>,
-    words: &[Word],
+    words: &WordList,
     mode: Mode,
     ticker: &mut Ticker<'_>,
 ) -> usize {
-    if words.is_empty() {
+    if words.by_first.iter().all(Vec::is_empty) {
         return 0;
     }
-    let width = units.width;
-    let refs: Vec<&[u16]> = words.iter().map(|w| w.units.as_slice()).collect();
-    let firsts = first_units(&refs, width);
+    let width = words.width;
     let encoded = encoded_separators(width);
     let unc = width.encode(r"\\?\UNC\");
     let extensions: Vec<Vec<u16>> = MODULE_EXTENSIONS.iter().map(|e| width.encode(e)).collect();
@@ -317,11 +342,9 @@ pub(super) fn mask_words(
     let mut at = 0;
     while at < units.bytes.len() {
         ticker.at(at);
-        if !units.folded_at(at).is_some_and(|u| firsts.contains(&u)) {
-            at += 1;
-            continue;
-        }
-        let hit = words.iter().find_map(|w| {
+        let first = units.folded_at(at);
+        let can_start = first.map_or(&[][..], |first| words.starting_with(first));
+        let hit = can_start.iter().find_map(|w| {
             let end = match_literal(units, at, &w.units)?;
             // A share's host is never a module's name (`\\BOX7.exe\share`).
             let host = is_share_host(units, at, &encoded, &unc);

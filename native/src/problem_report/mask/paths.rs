@@ -257,9 +257,57 @@ fn profile_before_data(
     (len > 0 && !is_a_variable && !units.is_masked(start, len)).then_some((start, len))
 }
 
+/// The fewest units of the user's name masked where the rest is lost: fewer
+/// can be the start or the end of any word.
+const MIN_CUT_NAME_UNITS: usize = 3;
+
+/// The start and length (in units) of what the end of a piece of memory left
+/// of the user's name after a `Users` folder at `at`, or `None`.
+fn cut_name_at_the_end(
+    units: &Units<'_>,
+    at: usize,
+    targets: &PathTargets,
+    encoded: &[Vec<u16>],
+) -> Option<(usize, usize)> {
+    let lead_ends = targets.leads.iter().filter(|lead| !lead.name_follows);
+    lead_ends
+        .filter_map(|lead| {
+            let end = match_literal(units, at, &lead.units)?;
+            match_separators(units, end, encoded)
+        })
+        .find_map(|start| {
+            let len = (units.bytes.len() - start) / units.width.bytes();
+            let is_a_start = |name: &Vec<u16>| {
+                name.len() > len && match_literal(units, start, &name[..len]).is_some()
+            };
+            (len >= MIN_CUT_NAME_UNITS && targets.names.iter().any(is_a_start))
+                .then_some((start, len))
+        })
+}
+
+/// The length (in units) of what the start of a piece of memory left of the
+/// user's name in a path (`ssler\Desktop`), or `None`.
+fn cut_name_at_the_start(
+    units: &Units<'_>,
+    targets: &PathTargets,
+    encoded: &[Vec<u16>],
+) -> Option<usize> {
+    targets.names.iter().find_map(|name| {
+        (1..name.len())
+            .map(|lost| &name[lost..])
+            .take_while(|rest| rest.len() >= MIN_CUT_NAME_UNITS)
+            .find(|rest| {
+                match_literal(units, 0, rest)
+                    .is_some_and(|end| match_separators(units, end, encoded).is_some())
+            })
+            .map(<[u16]>::len)
+    })
+}
+
 /// Masks the user's own name wherever it follows a lead (see
 /// [`PathTargets`]) or comes before `@<PC>`, and the folder right before
-/// `\AppData`. Returns how many were masked.
+/// `\AppData`. Of a name that a piece of a dump cuts off it masks what is left.
+/// Returns how many were masked.
 pub(super) fn mask_profile_paths(
     units: &mut Units<'_>,
     targets: &PathTargets,
@@ -276,6 +324,12 @@ pub(super) fn mask_profile_paths(
     let step = width.bytes();
     let mut masked = 0;
     let mut at = 0;
+    if targets.data_folder.is_some()
+        && let Some(len) = cut_name_at_the_start(units, targets, &encoded)
+    {
+        units.mask_run(0, len);
+        masked += 1;
+    }
     while at < units.bytes.len() {
         ticker.at(at);
         if !units.folded_at(at).is_some_and(|u| firsts.contains(&u)) {
@@ -284,7 +338,8 @@ pub(super) fn mask_profile_paths(
         }
         let hit = name_after_lead(units, at, targets, &encoded)
             .or_else(|| name_before_pc(units, at, targets).map(|len| (at, len)))
-            .or_else(|| profile_before_data(units, at, targets, &encoded));
+            .or_else(|| profile_before_data(units, at, targets, &encoded))
+            .or_else(|| cut_name_at_the_end(units, at, targets, &encoded));
         match hit {
             Some((start, len)) => {
                 units.mask_run(start, len);

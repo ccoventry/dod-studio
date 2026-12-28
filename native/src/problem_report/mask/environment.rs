@@ -14,8 +14,8 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use super::Ticker;
-use super::units::{Units, Width};
+use super::units::{Units, Width, run_end};
+use super::{PROGRAM_EXTENSIONS, Ticker};
 
 /// Variables whose value stays: Windows' own folders and version, the
 /// processor, the game's Steam number and the compatibility settings a crash
@@ -53,12 +53,30 @@ const MAX_NAME_UNITS: usize = 128;
 const MAX_VALUE_UNITS: usize = 32_767;
 
 /// The shortest name that makes a string on its own a variable. One that no
-/// block held must be in capitals (`MY_API_KEY=`): `name=value` is common in
-/// other data.
+/// block held must be in capitals (`MY_API_KEY=`), one of
+/// [`KNOWN_VARIABLES`] or named like a password ([`SECRET_WORDS`]):
+/// `name=value` is common in other data.
 const MIN_SINGLE_NAME_CHARS: usize = 3;
+
+/// Variables that aren't in capitals and often hold something private.
+const KNOWN_VARIABLES: [&str; 6] = [
+    "all_proxy",
+    "ftp_proxy",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "path",
+];
+
+/// What the name of a variable that holds a password has in it.
+const SECRET_WORDS: [&str; 6] = ["apikey", "api_key", "passwd", "password", "secret", "token"];
 
 /// The shortest value also masked where it stands without its name.
 const MIN_REPEATED_VALUE_CHARS: usize = 12;
+
+/// The most values looked for elsewhere: far more than any environment holds,
+/// and a limit for data that only reads like one.
+const MAX_REPEATED_VALUES: usize = 1_000;
 
 /// What the passes over the blocks learned.
 #[derive(Default)]
@@ -79,6 +97,10 @@ struct Variable {
 /// A piece of a dump, read for variables.
 struct Reader<'u, 'b> {
     units: &'u mut Units<'b>,
+    /// The run of value units read last, from an even and from an odd offset:
+    /// every variable that starts in it ends where it does, so none is read
+    /// twice.
+    last_run: [Range<usize>; 2],
 }
 
 /// Whether `unit` can be in a value: anything but a control character that
@@ -102,23 +124,32 @@ fn is_western_text(unit: u16, width: Width) -> bool {
     }
 }
 
-impl Reader<'_, '_> {
+impl<'u, 'b> Reader<'u, 'b> {
+    fn new(units: &'u mut Units<'b>) -> Self {
+        Self {
+            units,
+            last_run: [0..0, 0..0],
+        }
+    }
+
     fn step(&self) -> usize {
         self.units.width.bytes()
     }
 
-    /// The offset past the units from `at` on that `belongs` takes, at most
-    /// `max`.
-    fn run_end(&self, at: usize, max: usize, belongs: impl Fn(u16) -> bool) -> usize {
-        let count = (0..max)
-            .take_while(|k| self.units.get(at + k * self.step()).is_some_and(&belongs))
-            .count();
-        at + count * self.step()
+    /// Where the value at `at` ends.
+    fn value_end(&mut self, at: usize) -> usize {
+        let run = &self.last_run[at % 2];
+        if run.contains(&at) {
+            return run.end;
+        }
+        let end = run_end(self.units, at, usize::MAX, is_value_unit);
+        self.last_run[at % 2] = at..end;
+        end
     }
 
     /// The variable at `at` with a name `belongs` takes. Its value runs to a
     /// NUL or to where the piece ends; anything else is no variable.
-    fn variable(&self, at: usize, belongs: impl Fn(u16) -> bool) -> Option<Variable> {
+    fn variable(&mut self, at: usize, belongs: impl Fn(u16) -> bool) -> Option<Variable> {
         let equals = u16::from(b'=');
         // Windows' own `=C:=C:\Games` starts with a `=`.
         let name_from = if self.units.get(at) == Some(equals) {
@@ -126,51 +157,75 @@ impl Reader<'_, '_> {
         } else {
             at
         };
-        let name_end = self.run_end(name_from, MAX_NAME_UNITS, |u| u != equals && belongs(u));
+        let name_end = run_end(self.units, name_from, MAX_NAME_UNITS, |u| {
+            u != equals && belongs(u)
+        });
         if name_end == name_from || self.units.get(name_end) != Some(equals) {
             return None;
         }
         let value_from = name_end + self.step();
-        let value_end = self.run_end(value_from, MAX_VALUE_UNITS, is_value_unit);
-        self.units
-            .get(value_end)
-            .is_none_or(|u| u == 0)
-            .then_some(Variable {
-                name: at..name_end,
-                value: value_from..value_end,
-            })
+        let value_end = self.value_end(value_from);
+        let is_whole = self.units.get(value_end).is_none_or(|u| u == 0)
+            && (value_end - value_from) / self.step() <= MAX_VALUE_UNITS;
+        is_whole.then_some(Variable {
+            name: at..name_end,
+            value: value_from..value_end,
+        })
     }
 
-    /// Whether a string starts at `at`: no text right before it.
+    /// The string at `at` as a variable, whatever units it holds, as long as
+    /// a `=` is in it: for one in a block, where nothing else can be.
+    fn any_variable(&self, at: usize) -> Option<Variable> {
+        let equals = u16::from(b'=');
+        let name_end = run_end(self.units, at, MAX_NAME_UNITS, |u| u != 0 && u != equals);
+        if name_end == at || self.units.get(name_end) != Some(equals) {
+            return None;
+        }
+        let value_from = name_end + self.step();
+        Some(Variable {
+            name: at..name_end,
+            value: value_from..run_end(self.units, value_from, MAX_VALUE_UNITS, |u| u != 0),
+        })
+    }
+
+    /// Whether a string starts at `at`: no text right before it. A line that
+    /// starts there is still the same string's.
     fn starts_a_string(&self, at: usize) -> bool {
         !self
             .units
             .before(at)
-            .is_some_and(|u| is_western_text(u, self.units.width))
+            .is_some_and(|u| is_western_text(u, self.units.width) || (u < 0x20 && is_value_unit(u)))
     }
 
-    /// The variables in a row from `at` on.
-    fn block(&self, at: usize) -> Vec<Variable> {
+    /// The variables in a row from `at` on, and whether they are a block and
+    /// not data that only reads like one.
+    fn row(&mut self, at: usize) -> (Vec<Variable>, bool) {
         let mut found = Vec::new();
+        let mut counted = 0;
+        let width = self.units.width;
         let mut next = self.variable(at, is_name_unit);
         while let Some(variable) = next {
-            // In a block even an odd name (`MY VAR`) is one.
-            next = self.variable(variable.value.end + self.step(), |u| {
-                is_western_text(u, self.units.width)
-            });
+            let after = variable.value.end + self.step();
+            counted += usize::from(self.counts_towards_a_block(&variable));
             found.push(variable);
+            // In a row even an odd name (`MY VAR`) is one, and in a block one
+            // in another script.
+            next = self
+                .variable(after, |u| is_western_text(u, width))
+                .or_else(|| {
+                    (counted >= MIN_BLOCK_VARIABLES)
+                        .then(|| self.any_variable(after))
+                        .flatten()
+                });
         }
-        found
+        (found, counted >= MIN_BLOCK_VARIABLES)
     }
 
-    /// Whether `found` is a block and not data that only reads like one. A
-    /// name counts however short it is where the piece starts, since the rest
-    /// of it can be lost.
-    fn is_block(&self, found: &[Variable]) -> bool {
-        let counted = found
-            .iter()
-            .filter(|v| v.name.start == 0 || v.name.len() >= MIN_BLOCK_NAME_UNITS * self.step());
-        counted.count() >= MIN_BLOCK_VARIABLES
+    /// Whether `variable`'s name is long enough to count towards a block. It
+    /// is however short where the piece starts, since the rest of it can be
+    /// lost.
+    fn counts_towards_a_block(&self, variable: &Variable) -> bool {
+        variable.name.start == 0 || variable.name.len() >= MIN_BLOCK_NAME_UNITS * self.step()
     }
 
     /// The text right before the block at `at`: what is left of a variable
@@ -237,7 +292,9 @@ impl Reader<'_, '_> {
             {
                 learned.names.insert(name.to_ascii_uppercase());
             }
-            if let Some(value) = self.ascii(&variable.value).filter(|v| looks_secret(v)) {
+            if learned.values.len() < MAX_REPEATED_VALUES
+                && let Some(value) = self.ascii(&variable.value).filter(|v| looks_secret(v))
+            {
                 learned.values.insert(value);
             }
             masked += usize::from(self.mask(&variable.value));
@@ -246,10 +303,13 @@ impl Reader<'_, '_> {
     }
 
     /// Whether `variable`, a string on its own, is an environment variable: a
-    /// block held its name, or the name is one in capitals.
+    /// block held its name, or the name says so ([`MIN_SINGLE_NAME_CHARS`]).
     fn is_single_variable(&self, variable: &Variable, learned: &Learned) -> bool {
         self.ascii(&variable.name).is_some_and(|name| {
+            let lower = name.to_ascii_lowercase();
             learned.names.contains(&name.to_ascii_uppercase())
+                || KNOWN_VARIABLES.contains(&lower.as_str())
+                || SECRET_WORDS.iter().any(|word| lower.contains(word))
                 || (name.len() >= MIN_SINGLE_NAME_CHARS
                     && name.contains(|c: char| c.is_ascii_uppercase())
                     && !name.contains(|c: char| c.is_ascii_lowercase()))
@@ -259,9 +319,15 @@ impl Reader<'_, '_> {
 
 /// Whether `value` reads as a password, a token or an ID rather than a word,
 /// a setting or a folder: letters and digits, long enough to be no one else's,
-/// in one word.
+/// in one word, and no program file's name, which a debugger needs.
 fn looks_secret(value: &str) -> bool {
-    value.len() >= MIN_REPEATED_VALUE_CHARS
+    let is_program_file = value.rsplit_once('.').is_some_and(|(_, ending)| {
+        PROGRAM_EXTENSIONS
+            .iter()
+            .any(|e| e.eq_ignore_ascii_case(ending))
+    });
+    !is_program_file
+        && value.len() >= MIN_REPEATED_VALUE_CHARS
         && value.contains(|c: char| c.is_ascii_digit())
         && value.contains(|c: char| c.is_ascii_alphabetic())
         && !value.contains(|c: char| c.is_ascii_whitespace() || c.is_ascii_control())
@@ -276,21 +342,22 @@ pub(super) fn mask_blocks(
     ticker: &mut Ticker<'_>,
 ) -> usize {
     let len = units.bytes.len();
-    let mut reader = Reader { units };
+    let mut reader = Reader::new(units);
     let mut masked = 0;
     let mut at = 0;
     while at < len {
         ticker.at(at);
-        let block = if reader.starts_a_string(at) {
-            reader.block(at)
+        let (row, is_block) = if reader.starts_a_string(at) {
+            reader.row(at)
         } else {
-            Vec::new()
+            (Vec::new(), false)
         };
-        if reader.is_block(&block) {
-            masked += reader.mask_block(&block, learned);
-            at = block.last().map_or(at, |v| v.value.end);
+        if is_block {
+            masked += reader.mask_block(&row, learned);
         }
-        at += 1;
+        // Past a row that is no block too: one that starts later in it isn't
+        // one either.
+        at = row.last().map_or(at, |v| v.value.end) + 1;
     }
     masked
 }
@@ -304,7 +371,7 @@ pub(super) fn mask_single_variables(
     ticker: &mut Ticker<'_>,
 ) -> usize {
     let len = units.bytes.len();
-    let mut reader = Reader { units };
+    let mut reader = Reader::new(units);
     let mut masked = 0;
     let mut is_first = true;
     let mut at = 0;

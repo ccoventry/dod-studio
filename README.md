@@ -186,8 +186,8 @@ its text and logs before that.
   when the problem was in the game or in a capture. Games started outside DoD
   Studio, such as from Steam, are left out.
 - **Taken out of the logs first:** your Windows user name, your PC name, email
-  addresses and folder paths (`D:\Videos\Match 1\a.mp4` becomes `a.mp4`). It can
-  miss one now and then, so look before you send.
+  addresses, sign-in tokens and folder paths (`D:\Videos\Match 1\a.mp4` becomes
+  `a.mp4`). It can miss one now and then, so look before you send.
 - **Passwords:** DoD Studio doesn't write your passwords to its logs. The game's
   console can show one, like after `rcon_password` or in chat, and it is hidden
   where DoD Studio recognizes it. One written another way can stay, so look

@@ -10,9 +10,17 @@ use crate::problem_report::secrets::secret_values;
 /// The shortest text that can hold a setting and its value (`pw=a`).
 const MIN_TEXT_UNITS: usize = 4;
 
-/// Whether `unit` can be in a line of text. Only ASCII: a setting's name is.
-fn is_line_unit(unit: u16) -> bool {
-    (0x20..0x7F).contains(&unit) || unit == 0x09
+/// Stands in a line for each unit that isn't ASCII, so a value keeps going
+/// past one (`zoé2word`) and one character of the line is one unit.
+const NOT_ASCII: char = '\x7F';
+
+/// `unit` as a character of a line of text, or `None` when it ends one.
+fn line_char(unit: u16) -> Option<char> {
+    match u8::try_from(unit) {
+        Ok(b) if (0x20..0x7F).contains(&b) || b == b'\t' => Some(char::from(b)),
+        Ok(b) if b.is_ascii() => None,
+        _ => Some(NOT_ASCII),
+    }
 }
 
 /// Masks the value of every password-like setting. Returns how many.
@@ -25,13 +33,18 @@ pub(super) fn mask_secret_settings(units: &mut Units<'_>, ticker: &mut Ticker<'_
         ticker.at(at);
         line.clear();
         let mut end = at;
-        while let Some(unit) = units.get(end).filter(|&u| is_line_unit(u)) {
-            line.extend(char::from_u32(u32::from(unit)));
+        // A setting's name is ASCII, so nothing before the first such unit
+        // matters.
+        while let Some(c) = units
+            .get(end)
+            .and_then(line_char)
+            .filter(|&c| c != NOT_ASCII || !line.is_empty())
+        {
+            line.push(c);
             end += step;
         }
         if line.len() >= MIN_TEXT_UNITS {
             for value in secret_values(&line) {
-                // One character of the line is one unit of the dump.
                 let from = at + value.start * step;
                 if !units.is_masked(from, value.len()) {
                     units.mask_run(from, value.len());

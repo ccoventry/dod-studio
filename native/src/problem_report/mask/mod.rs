@@ -54,7 +54,7 @@ use environment::Learned;
 use paths::{PathTargets, mask_profile_paths};
 use units::{Units, Width};
 use variables::mask_account_variables;
-use words::{Word, mask_words};
+use words::{Word, WordList, mask_words};
 
 const WIDTHS: [Width; 2] = [Width::Narrow, Width::Wide];
 
@@ -185,7 +185,7 @@ fn words_for(
     sign_ins: &[String],
     secrets: &Learned,
     width: Width,
-) -> Vec<Word> {
+) -> WordList {
     let mut names: Vec<&str> = Vec::new();
     let held = sign_ins.iter().chain(&secrets.values);
     for name in identity.steam_logins.iter().chain(held) {
@@ -193,19 +193,18 @@ fn words_for(
             names.push(name);
         }
     }
-    identity
+    let pc = identity
         .computer_name
         .as_deref()
-        .and_then(|pc| Word::pc_name(pc, width))
-        .into_iter()
-        .chain(names.into_iter().filter_map(|s| Word::sign_in(s, width)))
-        .collect()
+        .and_then(|pc| Word::pc_name(pc, width));
+    let others = names.into_iter().filter_map(|s| Word::sign_in(s, width));
+    WordList::new(pc.into_iter().chain(others).collect(), width)
 }
 
 /// [`mask_bytes`], calling `progress` with the share done (0 to 1) every
 /// [`PROGRESS_STEP_BYTES`] of each pass and at the end, so a report's
 /// progress bar moves meanwhile. Measured 2026-12-28 in a release build: 37 MB
-/// of program code, random bytes and text took 5.1 s, and 2.7 s before the
+/// of program code, random bytes and text took 6.5 s, and 2.7 s before the
 /// variables, addresses and tokens were masked too. Each pass skips an offset
 /// on its first unit.
 ///
@@ -297,9 +296,10 @@ fn mask_in_mode(
         let targets = PathTargets::new(identity, units.width, mode);
         mask_profile_paths(units, &targets, ticker)
     });
+    let words = WIDTHS.map(|width| (width, words_for(identity, &sign_ins, &secrets, width)));
     masked += text.in_each_width(|units, ticker| {
-        let words = words_for(identity, &sign_ins, &secrets, units.width);
-        mask_words(units, &words, mode, ticker)
+        let of_width = words.iter().find(|(width, _)| *width == units.width);
+        of_width.map_or(0, |(_, words)| mask_words(units, words, mode, ticker))
     });
     if mode == Mode::Dump {
         masked +=
