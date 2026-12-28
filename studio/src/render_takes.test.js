@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('./ipc_bridge.js', () => ({
   logFrontendEvent: vi.fn(), cancelRenderJobs: vi.fn(), getRenderJobs: vi.fn(), queueRenderBatch: vi.fn(), removeRenderJobs: vi.fn(),
-  resetRenderJobs: vi.fn(), startQueuedRender: vi.fn(),
+  resetRenderJobs: vi.fn(), setRenderJobCodec: vi.fn(), startQueuedRender: vi.fn(),
 }));
 import { createTakeRenders } from './render_takes.js';
 import { logFrontendEvent } from './ipc_bridge.js';
@@ -27,6 +27,7 @@ function backend({ jobs = [], onDisk = ['a', 'b'], rendered = [] } = {}) {
     removeRenderJobs: vi.fn(async (ids) => { ids.forEach((id) => list.splice(list.findIndex((job) => job.id === id), 1)); }),
     cancelRenderJobs: vi.fn(async (ids) => each(ids, 'Cancelled')),
     resetRenderJobs: vi.fn(async (ids) => each(ids, 'Queued')),
+    setRenderJobCodec: vi.fn(async (id, codec) => { Object.assign(list.find((job) => job.id === id), { codec_id: codec, codec }); }),
     queueRenderBatch: vi.fn(async ({ render_directories: folders, codec }) => {
       const found = onDisk.filter((key) => folders.includes(`D:/${key}`));
       found.filter((key) => !list.some((job) => job.take_key === key))
@@ -77,11 +78,10 @@ describe('rendering the takes of a few clips', () => {
     const jobs = [row(1, 'a', 'Queued', { codec: 'prores' }), row(2, 'b', 'Queued', { codec_id: 'source_copy' })];
     const { ipc, list, batch, render } = setUp({ jobs });
     expect(await render(TAKES)).toBe(true);
-    expect(ipc.removeRenderJobs.mock.calls).toEqual([[[1]]]);
-    // Skip is picked on the row itself, so that one stays.
-    expect(list.map((job) => [job.id, job.take_key, job.status])).toEqual([[2, 'b', 'Queued'], [100, 'a', 'Queued']]);
-    expect(list[1].codec).toBe('h264');
-    expect(batch.add).toHaveBeenCalledWith([2, 100]);
+    expect(ipc.removeRenderJobs.mock.calls).toEqual([[[1, 2]]]);
+    // Skip is picked on the row itself, so it stays on.
+    expect(list.map((job) => [job.id, job.take_key, job.codec])).toEqual([[100, 'a', 'h264'], [101, 'b', 'source_copy']]);
+    expect(batch.add).toHaveBeenCalledWith([100, 101]);
   });
 
   it('a row a running batch has in hand is left to it', async () => {

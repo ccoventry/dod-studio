@@ -179,8 +179,9 @@ export function finishSkipReason({ enabled, outcome, folders, renderedWhileCaptu
  *   onScanning(request)                 a request is looking for its takes (#954)
  *   onStarted(total)                    a request's jobs are queued and started
  *   onProgress(counts)                  an active finish's counts changed
- *   onRenderedElsewhere(counts)         a request's takes were rendered by hand
- *                                       while it waited
+ *   onRenderedElsewhere(counts)         a request's takes were rendered in a batch
+ *                                       with an end message of its own: by hand
+ *                                       while it waited, or beside other takes
  *   onDone(counts, jobs)                every job of the active finish ended
  *   onFailed(err)                       queueing or starting failed
  *                                       (a Clear Queue in between included)
@@ -188,7 +189,7 @@ export function finishSkipReason({ enabled, outcome, folders, renderedWhileCaptu
  */
 export function createFinishController(deps) {
   const pending = [];
-  let active = null; // { folders, seen } — seen once a snapshot has shown its rows
+  let active = null; // { folders, seen, shared }: seen once a snapshot has shown its rows, shared once one showed another take rendering
   let completed = null; // folders of the last finish that ended
   let launching = null; // the request being queued and started
   let settling = 0;
@@ -311,6 +312,7 @@ export function createFinishController(deps) {
   function observe(jobs) {
     if (!active) return;
     const counts = finishProgress(jobs, active.folders);
+    active.shared ||= jobs.some((job) => job.status === JOB_STATUS.RENDERING && !jobInFolders(job, active.folders));
     if (launching) {
       active.seen ||= counts.total > 0;
       return;
@@ -324,8 +326,14 @@ export function createFinishController(deps) {
     }
     active.seen = true;
     if (counts.queued + counts.rendering === 0) {
-      completed = active.folders;
+      const { folders, shared } = active;
       active = null;
+      // A batch that rendered other takes too has an end of its own, which says it all.
+      if (shared) {
+        deps.onRenderedElsewhere(counts);
+        return;
+      }
+      completed = folders;
       deps.onDone(counts, jobs);
       return;
     }
@@ -338,11 +346,19 @@ export function createFinishController(deps) {
       pending.push(request);
       pump();
     },
-    /** The payload of the request that waits to finish the take in `folder`, or null. */
-    waitingFor(folder) {
+    /**
+     * `folders` by the request that waits to finish their takes: `waiting` is
+     * `[{ payload, folders }]`, and `rest` are those no request waits for.
+     */
+    split(folders) {
       const requests = launching ? [launching, ...pending] : pending;
-      return requests.map((request) => request.payload)
-        .find((payload) => jobInFolders({ take_folder: folder }, payload.render_directories)) ?? null;
+      const waiting = requests.map(({ payload }) => ({ payload, folders: [] }));
+      const rest = folders.filter((folder) => {
+        const its = waiting.find(({ payload }) => jobInFolders({ take_folder: folder }, payload.render_directories));
+        its?.folders.push(folder);
+        return !its;
+      });
+      return { waiting: waiting.filter((one) => one.folders.length > 0), rest };
     },
     /** What `inHand` says may have changed. */
     lookAgain,
@@ -593,14 +609,8 @@ export function renderPayloadFor(folders, captureFps, captureMode, { settings = 
  * the other `folders`.
  */
 export function splitWaitingTakes(folders) {
-  const byPayload = new Map();
-  const rest = [];
-  folders.forEach((folder) => {
-    const payload = controller?.waitingFor(folder);
-    if (payload) byPayload.set(payload, [...(byPayload.get(payload) ?? []), folder]);
-    else rest.push(folder);
-  });
-  const payloads = [...byPayload].map(([payload, own]) => ({
+  const { waiting, rest } = controller?.split(folders) ?? { waiting: [], rest: folders };
+  const payloads = waiting.map(({ payload, folders: own }) => ({
     ...payload, render_directories: own, clip_names: getClipNamesFn?.(payload.export_directories) ?? payload.clip_names,
   }));
   return { payloads, rest };

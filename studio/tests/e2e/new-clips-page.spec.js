@@ -406,6 +406,10 @@ async function finishWaits(page) {
         window.__send();
         return { total: payload.render_directories.length, clears: 0, batches_ended: 0, cancels: 0 };
       },
+      start_queued_render: () => {
+        window.__list.forEach((one) => { if (one.status === 'Queued') one.status = 'Rendering'; });
+        window.__send();
+      },
     });
   });
   await pick(page, 'Garand', /^Capture$/);
@@ -421,17 +425,17 @@ async function finishWaits(page) {
   return folder;
 }
 
-/** The backend renders `folder`'s take and ends the batch, as it sends it. */
+/** The backend is done with `folder`'s take and the batch, as it sends it. */
 const renderAndEnd = (page, folder) => page.evaluate((own) => {
   const mine = window.__list.find((one) => one.take_folder === own);
-  mine.status = 'Rendering';
-  window.__send();
   Object.assign(mine, { status: 'Finished', progress: 100, output_path: 'E:/clips/garand.mp4' });
   window.__send();
   window.__mockEmit('render_batch_finished', null);
 }, folder);
 
-const endToasts = (page) => page.locator('#toast-container').getByText(/clip ready|Render batch completed/);
+/** The end messages said so far: a toast goes after a few seconds, its line in the log stays. */
+const endMessages = async (page) => (await calls(page, 'log_frontend_event')).map((args) => JSON.stringify(args))
+  .flatMap((line) => line.match(/clips? ready|Render batch completed/g) ?? []);
 
 test('Render on a clip that waits for its batch to finish uses the finish codec and its name, and ends with one message', async ({ page }) => {
   const folder = await finishWaits(page);
@@ -439,14 +443,13 @@ test('Render on a clip that waits for its batch to finish uses the finish codec 
   await page.locator('#themed-confirm-modal').getByRole('button', { name: 'Only the one I picked' }).click();
   await expect.poll(async () => (await calls(page, 'start_queued_render')).length).toBe(1);
   const own = await page.evaluate((mine) => window.__list.find((one) => one.take_folder === mine), folder);
-  expect(own).toMatchObject({ status: 'Queued', codec_id: 'h264' });
+  expect(own).toMatchObject({ status: 'Rendering', codec_id: 'h264' });
   expect(own.name).toBeTruthy();
   expect(own.name).not.toBe('raw_take_name');
   await renderAndEnd(page, folder);
-  await expect(endToasts(page)).toHaveText(['Render batch completed successfully!']);
-  // The finish step looks again a moment later, and only its line in the bar is left to say.
+  // The finish step looks again a moment later, and has only its line in the bar left to say.
   await expect(page.locator('#batch-status')).toHaveText('1 clip ready.');
-  await expect(endToasts(page)).toHaveCount(1);
+  await expect.poll(() => endMessages(page)).toEqual(['Render batch completed']);
   expect(await calls(page, 'start_queued_render')).toHaveLength(1);
 });
 
@@ -456,7 +459,7 @@ test('a finished batch ends with one message, though old takes were cancelled in
   await expect.poll(async () => (await calls(page, 'start_queued_render')).length).toBe(1);
   await renderAndEnd(page, folder);
   await expect(page.locator('#batch-status')).toHaveText('1 clip ready.');
-  await expect(endToasts(page)).toHaveText(['1 clip ready.']);
+  await expect.poll(() => endMessages(page)).toEqual(['clip ready']);
 });
 
 test('Undo after leaving the page shows the ticks on Demos', async ({ page }) => {

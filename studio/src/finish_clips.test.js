@@ -439,19 +439,35 @@ describe('createFinishController', () => {
     expect(calls.filter((c) => c[0] === 'queue').at(-1)[1].render_directories).toEqual(['D:\\c']);
   });
 
-  it('knows the payload of a take that waits, by its block folder or a take in it', async () => {
-    const { controller } = harness();
-    const waits = request(['D:\\a']);
+  it('sorts takes by the request that waits for them, by block folder or a take in it', async () => {
+    const { controller } = harness({ queueResult: 1 });
+    const [first, second] = [request(['D:\\a', 'D:\\b']), request(['D:\\c'])];
     controller.onJobsSnapshot([job('0', 'D:\\old', 'Rendering')]);
-    controller.request(waits);
-    expect(controller.waitingFor('D:/a')).toBe(waits.payload);
-    expect(controller.waitingFor('D:\\a\\take0000')).toBe(waits.payload);
-    expect(controller.waitingFor('D:\\b')).toBe(null);
+    controller.request(first);
+    controller.request(second);
+    const sorted = {
+      waiting: [{ payload: first.payload, folders: ['D:/a', 'D:\\b\\take0000'] }, { payload: second.payload, folders: ['D:/c'] }],
+      rest: ['D:/old'],
+    };
+    const folders = ['D:/a', 'D:/old', 'D:/c', 'D:\\b\\take0000'];
+    expect(controller.split(folders)).toEqual(sorted);
     controller.onJobsSnapshot([]);
-    // Being queued, then started: its rows are its own from there on.
-    expect(controller.waitingFor('D:\\a')).toBe(waits.payload);
+    // The first is being queued: still the finish step's. Once started its rows are its own.
+    expect(controller.split(folders)).toEqual(sorted);
     await flush();
-    expect(controller.waitingFor('D:\\a')).toBe(null);
+    expect(controller.split(folders).waiting).toEqual([sorted.waiting[1]]);
+  });
+
+  it('leaves the end message to a batch that rendered other takes too', async () => {
+    const { deps, controller } = harness({ queueResult: 1 });
+    controller.request(request(['D:\\a']));
+    await flush();
+    controller.onJobsSnapshot([job('0', 'D:\\a', 'Rendering'), job('1', 'D:\\other', 'Rendering')]);
+    const last = [job('0', 'D:\\a', 'Finished'), job('1', 'D:\\other', 'Finished')];
+    controller.onJobsSnapshot(last);
+    expect(deps.onRenderedElsewhere).toHaveBeenCalledWith(expect.objectContaining({ finished: 1, total: 1 }));
+    expect(deps.onDone).not.toHaveBeenCalled();
+    expect(controller.ownsJobs(last)).toBe(false);
   });
 
   it('runs a second batch only after the first has finished', async () => {

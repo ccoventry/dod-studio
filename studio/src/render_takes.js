@@ -3,12 +3,12 @@
 // Start as the Render tab's Scan for Takes and Start Render Batch, for these takes'
 // own folders. A take whose row ended (finished, failed or cancelled), or waits since an
 // earlier scan, is queued afresh: with the codec and FPS that apply now, and its clip's
-// name, which a scan made while it was still being captured doesn't know. Only a row set
-// to Skip in the list stays as it is. Start renders every row that waits (#70), so takes
+// name, which a scan made while it was still being captured doesn't know. A row set
+// to Skip in the list stays on Skip. Start renders every row that waits (#70), so takes
 // of other clips that wait in the list are asked about first.
 
 import {
-  cancelRenderJobs, getRenderJobs, logFrontendEvent, queueRenderBatch, removeRenderJobs, resetRenderJobs, startQueuedRender,
+  cancelRenderJobs, getRenderJobs, logFrontendEvent, queueRenderBatch, removeRenderJobs, resetRenderJobs, setRenderJobCodec, startQueuedRender,
 } from './ipc_bridge.js';
 import { JOB_STATUS } from './render_jobs.js';
 import { toastRenderFailure } from './render_clear_refusals.js';
@@ -26,7 +26,7 @@ const STARTING_MS = 800;
 const SKIP_CODEC = 'source_copy';
 const ANSWER = { ALL: 'all', ONLY: 'only' };
 
-const BACKEND = { cancelRenderJobs, getRenderJobs, queueRenderBatch, removeRenderJobs, resetRenderJobs, startQueuedRender };
+const BACKEND = { cancelRenderJobs, getRenderJobs, queueRenderBatch, removeRenderJobs, resetRenderJobs, setRenderJobCodec, startQueuedRender };
 
 /**
  * @param {object} deps  payloadsFor(folders) are the payloads that queue them, one per
@@ -148,14 +148,19 @@ export function createTakeRenders({
     // rendered before comes back into the list as Finished. A batch that runs has those
     // that wait in hand.
     const old = batch.running() ? [] : mine(jobs).filter((job) => job.status === JOB_STATUS.QUEUED
-      && known.has(job.id) && job.codec_id !== SKIP_CODEC);
+      && known.has(job.id));
+    const sameRow = (a, b) => a.take_key === b.take_key && a.stream === b.stream;
     old.forEach((job) => waited.add(job.take_key));
     const again = [...ended(jobs), ...old.map((job) => job.id)];
     if (again.length) {
       await ipc.removeRenderJobs(again);
       queued = await look(payloads);
+      const found = await jobsNow();
       // A scan may have added others meanwhile.
-      if (!anyFound(await jobsNow())) return false;
+      if (!anyFound(found)) return false;
+      const skipped = old.filter((job) => job.codec_id === SKIP_CODEC);
+      const toSkip = found.filter((job) => job.status === JOB_STATUS.QUEUED && skipped.some((was) => sameRow(was, job)));
+      await Promise.all(toSkip.map((job) => ipc.setRenderJobCodec(job.id, SKIP_CODEC)));
       jobs = await others.settle();
       if (!jobs) return callOff();
     }
