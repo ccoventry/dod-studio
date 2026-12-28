@@ -41,6 +41,13 @@ describe('createCrashedMaps', () => {
     expect(redraw).toHaveBeenCalledTimes(1);
   });
 
+  it('names every cause a map has crashed with', async () => {
+    const ask = async () => [crash('dod_anzio'), { ...crash('dod_anzio'), cause: 'Out of memory.' }];
+    const crashed = createCrashedMaps({ redraw: () => {}, ask });
+    await crashed.look([list[2]]);
+    expect(crashed.chipFor(list[2]).title).toMatch(/Too many models\.[^]*\n[^]*Out of memory\./);
+  });
+
   it('asks with a demo that is there, and shows no chip when it can\'t be answered', async () => {
     const gone = demo('gone', 'dod_donner', { missing: true });
     const ask = vi.fn(async () => { throw new Error('no backend'); });

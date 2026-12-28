@@ -6,6 +6,7 @@
 // ones Review highlights and the bulk actions act on, stay getVisibleDemos'
 // job. The pure parts come first, so they can be tested on their own.
 
+import { groupPlayers } from './player_filter.js';
 import { listedStreaks } from './queue_filters.js';
 
 export const SORT_BY = {
@@ -47,6 +48,15 @@ const byText = (textOf) => (a, b) => {
   return x.localeCompare(y, undefined, { sensitivity: 'base', numeric: true });
 };
 
+/** By the player who recorded each, in the player box's order: by id, so a changed
+ *  name splits nobody up. Demos without one last. */
+function byPlayer(demos, recorderOf) {
+  const players = groupPlayers(demos.map(recorderOf));
+  const placeOf = new Map(players.map(({ id }, i) => [id, i]));
+  const place = (demo) => placeOf.get(recorderOf(demo)?.id) ?? players.length;
+  return (a, b) => place(a) - place(b);
+}
+
 const COMPARE = {
   [SORT_BY.NAME]: byName,
   [SORT_BY.NEWEST]: byDate(true),
@@ -64,9 +74,7 @@ const COMPARE = {
 export function sortDemos(demos, by, { recorderOf = () => null } = {}) {
   const list = [...(demos || [])];
   const order = parseSortBy(by);
-  const compare = order === SORT_BY.PLAYER
-    ? byText((d) => (recorderOf(d)?.name || '').trim())
-    : COMPARE[order];
+  const compare = order === SORT_BY.PLAYER ? byPlayer(list, recorderOf) : COMPARE[order];
   if (!compare) return list;
   const at = new Map(list.map((d, i) => [d, i]));
   return list.sort((a, b) => compare(a, b) || (compare === byName ? 0 : byName(a, b)) || at.get(a) - at.get(b));

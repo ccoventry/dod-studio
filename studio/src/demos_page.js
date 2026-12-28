@@ -5,7 +5,7 @@
 // master_pane.js's, and every control here is today's own, moved or pressed, so what
 // each does is decided in one place. Off, everything is back where it was.
 
-import { borrow, el } from './shell_nodes.js';
+import { borrow, button, el, find, panelOf } from './shell_nodes.js';
 import { createContextMenu } from './context_menu.js';
 import { createDemoCards } from './demo_card.js';
 import { createCrashedMaps } from './demos_crashed_maps.js';
@@ -19,44 +19,30 @@ import { STRINGS } from './strings.js';
 
 const S = STRINGS.DEMOS_PAGE;
 
-const box = (id) => document.querySelector(id);
-
-function button(className, text, title) {
-  const node = el('button', className, text);
-  node.type = 'button';
-  node.title = title;
-  return node;
-}
-
 // Each part goes into the page before it borrows, so a control it has just moved
 // is still found by its id.
 
 /** "+ Add demos" and what it opens: today's three add buttons and their subfolders box. */
 function buildAddMenu(parent, undo) {
   const holder = el('div', 'demos-add');
-  const toggle = button('demos-control demos-add-btn', S.ADD_BUTTON, S.ADD_TITLE);
+  const toggle = button('demos-control demos-add-btn', S.ADD_BUTTON, { title: S.ADD_TITLE });
   const panel = el('div', 'demos-panel demos-add-panel');
   panel.setAttribute('role', 'group');
   panel.setAttribute('aria-label', S.ADD_PANEL_LABEL);
-  const adds = ['#add-files-btn', '#add-folder-btn', '#find-by-player-btn'].map(box);
+  const adds = ['#add-files-btn', '#add-folder-btn', '#find-by-player-btn'].map(find);
   adds.forEach((add) => undo.push(borrow(add, panel)));
-  undo.push(borrow(box('#scan-include-subfolders').closest('label'), panel));
-  const open = (show) => {
-    panel.hidden = !show;
-    toggle.setAttribute('aria-expanded', String(show));
+  undo.push(borrow(find('#scan-include-subfolders').closest('label'), panel));
+  const open = panelOf(toggle, panel);
+  const closeAfterAdd = () => {
+    // Before the button that has the focus goes.
+    if (panel.contains(document.activeElement)) toggle.focus();
+    open(false);
   };
-  open(false);
-  toggle.addEventListener('click', () => open(panel.hidden));
-  const closeAfterAdd = () => open(false);
   adds.forEach((add) => add.addEventListener('click', closeAfterAdd));
+  // It floats over the search and Review, so it goes once the pointer or Tab is elsewhere.
   const outside = (e) => { if (!holder.contains(e.target)) open(false); };
   document.addEventListener('pointerdown', outside, true);
-  holder.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || panel.hidden) return;
-    e.stopPropagation();
-    open(false);
-    toggle.focus();
-  });
+  holder.addEventListener('focusout', (e) => { if (e.relatedTarget && !holder.contains(e.relatedTarget)) open(false); });
   undo.push(() => {
     document.removeEventListener('pointerdown', outside, true);
     adds.forEach((add) => add.removeEventListener('click', closeAfterAdd));
@@ -68,12 +54,14 @@ function buildAddMenu(parent, undo) {
 /** The list's own ⋯ menu: today's three Clear buttons, pressed where they are. */
 function buildListMenu(parent) {
   const menu = createContextMenu();
-  const toggle = button('demos-control demos-icon-btn', '⋯', S.LIST_MENU_LABEL);
+  const toggle = button('demos-control demos-icon-btn', '⋯', { title: S.LIST_MENU_LABEL });
   toggle.setAttribute('aria-label', S.LIST_MENU_LABEL);
   toggle.setAttribute('aria-haspopup', 'menu');
-  const item = (id, label, title, reason, danger = false) => {
-    const target = box(id);
-    return { label, title, danger, disabled: target.disabled ? reason : false, onSelect: () => target.click() };
+  const item = (id, { label, title, reason, danger = false }) => {
+    const target = find(id);
+    // A capture batch holds it, with its reason as the tooltip (batch_guard.js).
+    const held = target.getAttribute('aria-disabled') === 'true' && target.title;
+    return { label, title, danger, disabled: held || (target.disabled && reason), onSelect: () => target.click() };
   };
   toggle.addEventListener('click', (e) => {
     const at = toggle.getBoundingClientRect();
@@ -83,10 +71,10 @@ function buildListMenu(parent) {
       // A key press, which has no pointer to wait for.
       focusFirst: e.detail === 0,
       items: [
-        item('#clear-untracked-btn', S.REMOVE_NO_WORK, S.REMOVE_NO_WORK_TITLE, S.LIST_EMPTY),
-        item('#clear-selected-btn', S.REMOVE_TICKED, S.REMOVE_TICKED_TITLE, S.REMOVE_TICKED_NONE),
+        item('#clear-untracked-btn', { label: S.CLEAR_NO_WORK, title: S.CLEAR_NO_WORK_TITLE, reason: S.LIST_EMPTY }),
+        item('#clear-selected-btn', { label: S.CLEAR_TICKED, title: S.CLEAR_TICKED_TITLE, reason: S.CLEAR_TICKED_NONE }),
         { separator: true },
-        item('#clear-all-btn', S.REMOVE_ALL, S.REMOVE_ALL_TITLE, S.LIST_EMPTY, true),
+        item('#clear-all-btn', { label: S.CLEAR_ALL, title: S.CLEAR_ALL_TITLE, reason: S.LIST_EMPTY, danger: true }),
       ],
     });
   });
@@ -97,33 +85,40 @@ function buildHeader(parent, undo) {
   const header = el('div', 'demos-header');
   parent.append(header);
   header.append(el('h1', 'demos-title', STRINGS.NEW_UI.PAGES.DEMOS));
-  undo.push(borrow(box('#teams-btn'), header));
+  undo.push(borrow(find('#teams-btn'), header));
   buildListMenu(header);
   buildAddMenu(header, undo);
 }
 
-/** The scan's line and bar, there while a scan runs and with what it found until that is closed. */
-function buildScanLine(parent, undo) {
+/**
+ * The scan's line and bar, there while a scan runs and with what it found until
+ * that is closed. `onStep(busy)` hears of each change, `busy` while it runs.
+ */
+function buildScanLine(parent, { undo, onStep }) {
   const area = el('div', 'demos-scan');
   parent.append(area);
-  const status = box('#scan-status');
+  const status = find('#scan-status');
   const line = status.closest('.scan-status-row');
-  undo.push(borrow(line, area), borrow(box('#cancel-scan-btn'), line), borrow(box('#scan-progress'), area));
-  const spinner = box('#scan-spinner');
-  // What the closed line said: it comes back with other words.
+  undo.push(borrow(line, area), borrow(find('#cancel-scan-btn'), line), borrow(find('#scan-progress'), area));
+  const spinner = find('#scan-spinner');
+  // What the closed line said. It comes back while something runs, then with other
+  // words: a job that ends with none puts back the ones from before it.
   let closed = STRINGS.WORKSPACE.SCAN_STATUS_READY;
-  const close = button('demos-text-btn demos-scan-close', '×', S.HIDE_SCAN_LINE);
+  const close = button('demos-text-btn demos-scan-close', '×', { title: S.HIDE_SCAN_LINE });
   close.setAttribute('aria-label', S.HIDE_SCAN_LINE);
   const update = () => {
     const busy = spinner.style.display !== 'none';
     const text = status.textContent;
-    if (busy || text !== closed) closed = STRINGS.WORKSPACE.SCAN_STATUS_READY;
+    if (!busy && text !== closed) closed = STRINGS.WORKSPACE.SCAN_STATUS_READY;
     area.hidden = !busy && text === closed;
     close.hidden = busy;
+    onStep(busy);
   };
   close.addEventListener('click', () => {
     closed = status.textContent;
     update();
+    // The button is gone, and the focus with it.
+    find('#demo-search-input').focus();
   });
   line.append(close);
   undo.push(() => close.remove());
@@ -132,6 +127,17 @@ function buildScanLine(parent, undo) {
   observer.observe(spinner, { attributeFilter: ['style'] });
   undo.push(() => observer.disconnect());
   update();
+}
+
+/** Keeps the arrow keys of a menu, a dropdown or a number box from also opening the
+ *  next demo, as they do from anywhere on the page (master_pane.js). */
+function keepArrows(undo) {
+  const keep = (e) => {
+    if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    if (e.target.closest?.('.context-menu, select, input[type="number"]')) e.stopPropagation();
+  };
+  document.addEventListener('keydown', keep);
+  undo.push(() => document.removeEventListener('keydown', keep));
 }
 
 /**
@@ -146,16 +152,24 @@ export function createDemosPage({ getDemos, getTakeIndex }) {
   function show() {
     if (undo) return;
     undo = [];
-    const pane = box('#master-pane');
+    // This show's own: an answer that comes after hide() finds another, or none.
+    const mine = undo;
+    const pane = find('#master-pane');
     const list = pane.querySelector('.table-wrapper');
     const page = el('div', 'demos-page');
     pane.prepend(page);
     buildHeader(page, undo);
-    buildScanLine(page, undo);
-    const filters = buildDemosFilters(page, undo);
-    const tickBar = buildTickBar(page, { getDemos, undo });
     const drop = el('div', 'demos-drop');
     const foot = el('div', 'demos-foot');
+    let reading = false;
+    const sayDrop = () => {
+      const empty = reading ? S.READING : S.EMPTY;
+      drop.textContent = getDemos().length ? S.DROP_HERE : empty;
+    };
+    buildScanLine(page, { undo, onStep: (busy) => { reading = busy; sayDrop(); } });
+    const filters = buildDemosFilters(page, undo);
+    const tickBar = buildTickBar(page, { getDemos, undo });
+    keepArrows(undo);
     list.append(drop);
     list.after(foot);
     undo.push(() => [page, drop, foot].forEach((node) => node.remove()));
@@ -163,11 +177,11 @@ export function createDemosPage({ getDemos, getTakeIndex }) {
     // The take index as a set, made once per draw.
     let taken = null;
     const clips = (demo) => clipsOf(demo, taken ??= takenUids(getTakeIndex()));
-    const crashed = createCrashedMaps({ redraw: () => { if (undo) setQueueLook(look); } });
+    const crashed = createCrashedMaps({ redraw: () => { if (undo === mine) setQueueLook(look); } });
     let waiting = false;
     function refresh(same) {
       waiting = false;
-      if (!undo) return;
+      if (undo !== mine) return;
       const total = getDemos().length;
       filters.refresh();
       tickBar.refresh();
@@ -176,7 +190,7 @@ export function createDemosPage({ getDemos, getTakeIndex }) {
       foot.textContent = words.text;
       foot.title = words.title;
       foot.hidden = total === 0;
-      drop.textContent = total ? S.DROP_HERE : S.EMPTY;
+      sayDrop();
       pane.classList.toggle('demos-none', total === 0);
       crashed.look(getDemos());
     }

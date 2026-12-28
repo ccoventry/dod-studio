@@ -39,14 +39,21 @@ export const makeList = () => [
   demo(5, NAMES.SINGLES, { map_name: 'dod_flash', mins: 18 }, [{ kill_count: 1 }]),
 ];
 
-/** Boots the real shell with the new look on, or `on: false`, and `demos` queued. */
-export async function bootList(page, { demos = makeList(), on = true } = {}) {
-  await page.addInitScript(([list, newUi]) => {
+/** One half recorded in two parts, which Studio asks to group. */
+export const makeHalf = () => [
+  demo(0, 'half_part_1.dem', { map_name: 'dod_flash', mins: 12 }, [{}, {}]),
+  demo(1, 'half_part_2.dem', { map_name: 'dod_flash', mins: 8 }, [{}]),
+];
+
+/** Boots the real shell with the new look on and `demos` queued; `half` offers
+ *  them as one half in parts. */
+export async function bootList(page, { demos = makeList(), half = false } = {}) {
+  await page.addInitScript(([list, oneHalf]) => {
     window.__mockInvokeHandlers = {
       // Set up, so no setup card takes the list's room.
       get_settings: () => ({
         pinned_folders: [], setup_dismissed: true, target_drives: ['D:/captures'], render_export_dirs: [],
-        hl_path: 'C:/Games/Half-Life/hl.exe', hlae_path: 'C:/HLAE/hlae.exe', new_ui: newUi,
+        hl_path: 'C:/Games/Half-Life/hl.exe', hlae_path: 'C:/HLAE/hlae.exe', new_ui: true,
       }),
       diagnose_executable_paths: ({ paths }) => paths.map(() => 'ok'),
       hook_dll_override_allowed: () => true,
@@ -54,13 +61,18 @@ export async function bootList(page, { demos = makeList(), on = true } = {}) {
       blender_status: () => ({ blender: { exe: null, scripts: false }, maps: [], styles: [] }),
       'plugin:dialog|open': () => 'D:/demos',
       scan_directory: () => ({ demos: list, unchanged: 0, copies: [], cancelled: false }),
-      queue_match_groups: () => ({ demos: [], matches: [] }),
+      queue_match_groups: () => ({
+        demos: [], matches: [],
+        split_halves: oneHalf ? [{
+          paths: list.map((d) => d.path), map: 'dod_flash', recorder: '1', recorder_name: 'm00cat', server: 'A server', confidence: 'Strong', reason: 'test',
+        }] : [],
+      }),
       scan_demo_folders: () => [],
       crash_map_warnings: ({ demoPaths }) => demoPaths.filter((path) => path.includes('donner')).map((path) => ({
         demo_name: path, map: 'dod_donner', cause: 'Too many models.', build: 'pre-Anniversary', count: 2, last_unix_secs: 1_790_000_000,
       })),
     };
-  }, [demos, on]);
+  }, [demos, half]);
   await page.goto('/index.html');
   await waitForBoot(page);
   if (!demos.length) return;

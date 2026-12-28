@@ -21,9 +21,22 @@ export function createCrashedMaps({ redraw, ask = crashMapWarnings }) {
   // Each crashed map's chip, by its name in lower case.
   const chips = new Map();
 
-  function chipOf(entry) {
-    const seen = STRINGS.CRASH_MAPS.seen(entry.count, new Date(entry.lastUnixSecs * 1000).toLocaleDateString(), entry.build);
-    return { text: STRINGS.DEMOS_PAGE.CRASHED_MAP, title: STRINGS.DEMOS_PAGE.crashedMapTitle(entry.map, entry.cause, seen) };
+  /** Takes up the answers, a line per cause; true when a chip changed. */
+  function takeUp(entries) {
+    const lines = new Map();
+    entries.forEach((entry) => {
+      const seen = STRINGS.CRASH_MAPS.seen(entry.count, new Date(entry.lastUnixSecs * 1000).toLocaleDateString(), entry.build);
+      const key = entry.map.toLowerCase();
+      lines.set(key, [...(lines.get(key) ?? []), STRINGS.DEMOS_PAGE.crashedMapTitle(entry.map, entry.cause, seen)]);
+    });
+    let changed = false;
+    lines.forEach((causes, key) => {
+      const title = causes.join('\n');
+      if (chips.get(key)?.title === title) return;
+      chips.set(key, { text: STRINGS.DEMOS_PAGE.CRASHED_MAP, title });
+      changed = true;
+    });
+    return changed;
   }
 
   async function look(demos, { again = false } = {}) {
@@ -43,9 +56,7 @@ export function createCrashedMaps({ redraw, ask = crashMapWarnings }) {
     } catch {
       return; // ipc_bridge has logged it; a list with no chip is today's.
     }
-    const before = chips.size;
-    groupByMap(warnings).forEach((entry) => chips.set(entry.map.toLowerCase(), chipOf(entry)));
-    if (chips.size !== before) redraw();
+    if (takeUp(groupByMap(warnings))) redraw();
   }
 
   return { look, chipFor: (demo) => chips.get(keyOf(demo)) ?? null };

@@ -31,6 +31,12 @@ describe('cardWords', () => {
     expect(texts(words([]))).toEqual(['0 highlights']);
   });
 
+  it('claims no review of highlights that are all another copy\'s', () => {
+    const copies = { repeatOf: () => 'the other copy', markOf: (s) => s.curation };
+    const totals = queueTotals([demo([{}, {}])], copies);
+    expect(texts(cardWords({ totals, clips: 0, reasons: [] }))).toEqual(['2 highlights']);
+  });
+
   it('says how many clips are in the project, or that there is other work', () => {
     const inProject = words([{ status: 'Captured' }], 1, ['a highlight with a status']);
     expect(inProject.at(-1)).toMatchObject({ kind: 'project', text: '1 in project' });
@@ -47,7 +53,7 @@ describe('cardWords', () => {
 
 describe('tickText', () => {
   it('counts every tick, and says how many a search or filter hides', () => {
-    expect(tickText({ ticked: [], shown: ['a', 'b'], total: 2 })).toBe('Tick demos to review');
+    expect(tickText({ ticked: [], shown: ['a', 'b'], total: 2 })).toBe('None ticked');
     expect(tickText({ ticked: ['a'], shown: ['a', 'b'], total: 2 })).toBe('1 of 2 ticked');
     expect(tickText({ ticked: ['a', 'b', 'c'], shown: ['a'], total: 5 })).toBe('3 of 5 ticked, 2 hidden');
   });

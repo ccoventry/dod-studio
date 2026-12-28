@@ -48,6 +48,15 @@ describe('sortDemos', () => {
     expect(names(sortDemos(list, SORT_BY.PLAYER, { recorderOf }))).toEqual(['a.dem', 'd.dem', 'c.dem', 'b.dem']);
   });
 
+  it('Player keeps the demos of one who changed name together', () => {
+    const list = [
+      { ...demo('a.dem', 1), by: { id: '7', name: 'Alf' } },
+      { ...demo('b.dem', 2), by: { id: '8', name: 'Mo' } },
+      { ...demo('c.dem', 3), by: { id: '7', name: 'Zed' } },
+    ];
+    expect(names(sortDemos(list, SORT_BY.PLAYER, { recorderOf: (d) => d.by }))).toEqual(['a.dem', 'c.dem', 'b.dem']);
+  });
+
   it('does not change the array it was given', () => {
     const copy = [...queue];
     sortDemos(queue, SORT_BY.NAME);

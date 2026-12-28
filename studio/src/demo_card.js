@@ -6,7 +6,7 @@
 // cells, the bin and the group's own name stay in the row, hidden (demos_page.css);
 // the row's menu presses the bin.
 
-import { el } from './shell_nodes.js';
+import { button, el } from './shell_nodes.js';
 import { cardWords, lengthSecs } from './demos_page_logic.js';
 import { describeTrackedReasons } from './master_pane.js';
 import { queueTotals } from './queue_totals.js';
@@ -17,25 +17,28 @@ const S = STRINGS.DEMOS_PAGE;
 
 /** The ⋯ that opens the row's own right-click menu, under itself. */
 function menuButton(tr, name) {
-  const button = el('button', 'demo-card-menu', '⋯');
-  button.type = 'button';
-  button.title = S.moreFor(name);
-  button.setAttribute('aria-label', S.moreFor(name));
-  button.setAttribute('aria-haspopup', 'menu');
-  button.addEventListener('click', (e) => {
+  const more = button('demo-card-menu', '⋯', { title: S.moreFor(name) });
+  more.setAttribute('aria-label', S.moreFor(name));
+  more.setAttribute('aria-haspopup', 'menu');
+  more.addEventListener('click', (e) => {
     e.stopPropagation(); // do not select the row
-    const box = button.getBoundingClientRect();
+    // Pressed by key: the row's own Menu key, which starts on the first item.
+    if (e.detail === 0) {
+      tr.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true }));
+      return;
+    }
+    const box = more.getBoundingClientRect();
     tr.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left, clientY: box.bottom }));
   });
-  return button;
+  return more;
 }
 
-function topLine(tr, demos, name) {
+/** `secs`: how long it plays, or null for no length. */
+function topLine(tr, demos, { name, secs }) {
   const [first] = demos;
   const map = String(first.map_name || '').trim();
   const top = el('div', 'demo-card-top');
   top.append(el('b', map ? 'demo-card-map' : 'demo-card-map demo-card-unknown', map || STRINGS.WORKSPACE.GROUP_NO_MAP));
-  const secs = lengthSecs(demos);
   if (secs !== null) {
     const length = el('span', 'demo-card-length', clockLong(secs));
     length.title = S.LENGTH_TITLE;
@@ -66,8 +69,8 @@ function chip({ kind, text, title }) {
  */
 export function createDemoCards({ clipsOf, crashedMap }) {
   /** Lays `tr` out as the card of `demos`; `name` is its file's element, and
-   *  `rest` what else of the name cell the card shows, in order. */
-  function layOut(tr, { demos, same, name, rest }) {
+   *  `rest` what else of the name cell the card shows, in order. `secs` as topLine's. */
+  function layOut(tr, { demos, same, name, rest, secs }) {
     const cell = tr.querySelector('.queue-name-cell');
     const words = cardWords({
       totals: queueTotals(demos, same),
@@ -83,7 +86,7 @@ export function createDemoCards({ clipsOf, crashedMap }) {
     wrapAtUnderscores(name.at(-1));
     // Today's inline layout: the card has its own.
     cell.removeAttribute('style');
-    cell.prepend(topLine(tr, demos, demos[0].name || demos[0].path), file, line);
+    cell.prepend(topLine(tr, demos, { name: demos[0].name || demos[0].path, secs }), file, line);
     tr.classList.add('demo-card');
   }
 
@@ -96,15 +99,17 @@ export function createDemoCards({ clipsOf, crashedMap }) {
       const badge = cell.querySelector('.queue-tracked-badge');
       badge?.remove();
       const buttons = cell.querySelector('.queue-missing-actions');
-      layOut(tr, { demos: [demo], same, name: [name], rest: rest.filter((node) => node !== badge && node !== buttons) });
+      layOut(tr, { demos: [demo], same, secs: lengthSecs([demo]), name: [name], rest: rest.filter((node) => node !== badge && node !== buttons) });
       tr.classList.toggle('demo-card-gone', !!demo.missing);
       tr.classList.toggle('demo-card-part', !!part);
     },
 
-    groupRow(tr, { shown, same }) {
+    groupRow(tr, { view, shown, same }) {
       const [toggle, name, ...rest] = tr.querySelector('.queue-name-cell').children;
       name.removeAttribute('style');
-      layOut(tr, { demos: shown, same, name: [toggle, name], rest });
+      // The whole recording's, whichever parts a filter shows; a part that isn't in the queue has no length here.
+      const secs = view.parts.length === view.count ? lengthSecs(view.parts) : null;
+      layOut(tr, { demos: shown, same, secs, name: [toggle, name], rest });
     },
   };
 }

@@ -6,7 +6,7 @@
 // say, so they set master_pane.js's filter themselves; the others press today's
 // tick boxes, which stay in the page, hidden.
 
-import { borrow, el } from './shell_nodes.js';
+import { borrow, button, el, find, panelOf } from './shell_nodes.js';
 import { KILLS_FILTER } from './queue_filters.js';
 import { offerNewLookSorts, SORT_BY } from './queue_sort_by.js';
 import { setKillsFilter } from './master_pane.js';
@@ -25,73 +25,40 @@ const NEW_LOOK_SORTS = [
   { value: SORT_BY.PLAYER, label: S.SORT_BY_PLAYER },
 ];
 
-const box = (id) => document.querySelector(id);
-
-function button(className, text, onClick) {
-  const node = el('button', className, text);
-  node.type = 'button';
-  node.addEventListener('click', onClick);
-  return node;
-}
-
 /** Today's box for a filter, pressed as a click on it would. */
 function change(input, value) {
   input.value = value;
   input.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-/**
- * Builds the rows into `parent`, which is in the page. `undo` collects what puts today's controls back.
- * @returns {{ refresh: () => void }}  refresh() after each draw of the list.
- */
-export function buildDemosFilters(parent, undo) {
-  const killsSelect = box('#master-kills-filter');
-  const povOnly = box('#master-owner-only-cb');
-  const trackedOnly = box('#master-tracked-only-cb');
-  const player = box('#master-player-filter');
-  const search = box('#demo-search-input');
+/** The kills filters, which can be on together. */
+function killsFilters(undo) {
+  const select = find('#master-kills-filter');
+  // The ones that are on, the newest last: the one today's dropdown goes back to.
+  let kills = select.value === KILLS_FILTER.ALL ? [] : [select.value];
+  undo.push(() => {
+    // Today's dropdown holds one.
+    select.value = kills.at(-1) ?? KILLS_FILTER.ALL;
+    if (kills.length > 1) setKillsFilter(select.value);
+  });
+  return KILLS_CHIPS.map(({ kills: kind, label, title }) => ({
+    label,
+    title: () => title,
+    isOn: () => kills.includes(kind),
+    set: (on) => {
+      kills = on ? [...kills, kind] : kills.filter((k) => k !== kind);
+      setKillsFilter(kills);
+    },
+  }));
+}
 
-  // The kills filters that are on, the newest last: the one today's dropdown goes back to.
-  let kills = killsSelect.value === KILLS_FILTER.ALL ? [] : [killsSelect.value];
-  const setKills = (next) => {
-    kills = next;
-    setKillsFilter(kills);
-  };
-
-  const area = el('div', 'demos-find');
-  area.setAttribute('role', 'search');
-  parent.append(area);
-  const placeholder = search.placeholder;
-  search.placeholder = S.SEARCH_PLACEHOLDER;
-  undo.push(() => { search.placeholder = placeholder; });
-  undo.push(borrow(search.closest('.clearable-input') ?? search, area));
-
-  const row = el('div', 'demos-order');
-  area.append(row);
-  undo.push(borrow(box('#master-group-by-select').closest('label'), row));
-  undo.push(borrow(box('#master-sort-by-select').closest('label'), row));
-  undo.push(offerNewLookSorts(NEW_LOOK_SORTS));
-
-  const panel = el('div', 'demos-panel');
-  panel.setAttribute('role', 'group');
-  panel.setAttribute('aria-label', S.FILTERS_LABEL);
-  panel.hidden = true;
-  const toggle = button('demos-control demos-filters-btn', '', () => open(panel.hidden));
-  const open = (show) => {
-    panel.hidden = !show;
-    toggle.setAttribute('aria-expanded', String(show));
-  };
-  open(false);
-  row.append(toggle);
-
-  // Each filter: its chip in the panel, whether it is on, and how it is set.
-  const filters = [
-    ...KILLS_CHIPS.map(({ kills: kind, label, title }) => ({
-      label,
-      title: () => title,
-      isOn: () => kills.includes(kind),
-      set: (on) => setKills(on ? [...kills, kind] : kills.filter((k) => k !== kind)),
-    })),
+/** Every filter with a chip in the panel: `{ label, title, isOn, isOff, set }`,
+ *  `isOff` for one that can't be picked now. */
+function chipFilters(undo) {
+  const povOnly = find('#master-owner-only-cb');
+  const trackedOnly = find('#master-tracked-only-cb');
+  return [
+    ...killsFilters(undo),
     {
       label: STRINGS.WORKSPACE.OWNER_ONLY_LABEL,
       title: () => STRINGS.WORKSPACE.OWNER_ONLY_TITLE,
@@ -106,38 +73,111 @@ export function buildDemosFilters(parent, undo) {
       set: () => trackedOnly.click(),
     },
   ];
+}
+
+/** The search box and the row under it, which it answers. */
+function buildFindRow(area, undo) {
+  const search = find('#demo-search-input');
+  const placeholder = search.placeholder;
+  search.placeholder = S.SEARCH_PLACEHOLDER;
+  undo.push(() => { search.placeholder = placeholder; });
+  undo.push(borrow(search.closest('.clearable-input') ?? search, area));
+
+  const row = el('div', 'demos-order');
+  area.append(row);
+  undo.push(borrow(find('#master-group-by-select').closest('label'), row));
+  undo.push(borrow(find('#master-sort-by-select').closest('label'), row));
+  undo.push(offerNewLookSorts(NEW_LOOK_SORTS));
+  return row;
+}
+
+/**
+ * The panel with a chip per filter and the player box. `filtersOn()` is every
+ * filter that is on; `onChange()` hears of each one set here.
+ * @returns {{ panel: HTMLElement, done: HTMLElement, refresh: Function }}  refresh(on count)
+ */
+function buildPanel({ filters, player, filtersOn, onChange, undo }) {
+  const panel = el('div', 'demos-panel');
+  panel.setAttribute('role', 'group');
+  panel.setAttribute('aria-label', S.FILTERS_LABEL);
   const chips = el('div', 'demos-chips');
-  filters.forEach((filter) => {
-    filter.chip = button('demos-chip', filter.label, () => {
+  const buttons = filters.map((filter) => button('demos-chip', filter.label, {
+    onClick: () => {
       filter.set(!filter.isOn());
-      refresh();
-    });
-    chips.append(filter.chip);
-  });
+      onChange();
+    },
+  }));
+  chips.append(...buttons);
   const recordedBy = el('label', 'demos-recorded-by', S.RECORDED_BY);
   undo.push(borrow(player, recordedBy));
+  const clearAll = button('demos-text-btn', S.CLEAR_FILTERS, {
+    onClick: () => {
+      filtersOn().forEach(({ clear }) => clear());
+      onChange();
+    },
+  });
+  const done = button('demos-text-btn demos-done', S.CLOSE_FILTERS);
   const actions = el('div', 'demos-panel-actions');
-  const clearAll = button('demos-text-btn', S.CLEAR_FILTERS, () => {
-    filters.filter((f) => f.isOn()).forEach((f) => f.set(false));
-    if (player.value) change(player, '');
-    refresh();
-  });
-  const done = button('demos-text-btn demos-done', S.CLOSE_FILTERS, () => {
-    open(false);
-    toggle.focus();
-  });
   actions.append(clearAll, done);
   panel.append(chips, recordedBy, actions);
 
-  const onRow = el('div', 'demos-chips demos-filters-on');
-  onRow.setAttribute('role', 'group');
-  onRow.setAttribute('aria-label', S.FILTERS_ON_LABEL);
+  function refresh(onCount) {
+    filters.forEach(({ isOn, isOff, title }, i) => {
+      buttons[i].setAttribute('aria-pressed', String(isOn()));
+      buttons[i].disabled = isOff?.() ?? false;
+      buttons[i].title = title();
+    });
+    // "All players" alone leaves nothing to pick.
+    recordedBy.hidden = player.options.length <= 1 && !player.value;
+    clearAll.disabled = onCount === 0;
+  }
+  return { panel, done, refresh };
+}
 
-  area.append(panel, onRow);
+/** The row with a chip per filter that is on; pressing one takes it off, then `onRemove()`. */
+function buildOnRow(onRemove) {
+  const row = el('div', 'demos-chips demos-filters-on');
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', S.FILTERS_ON_LABEL);
+  // The labels it shows now.
+  let shown = '';
 
-  // The labels the row of chips shows now.
-  let shownOn = '';
+  function chip({ label, clear }) {
+    const node = button('demos-chip', label, {
+      onClick: () => {
+        clear();
+        onRemove();
+      },
+    });
+    node.setAttribute('aria-label', S.removeFilter(label));
+    const cross = el('span', 'demos-chip-x', '×');
+    cross.setAttribute('aria-hidden', 'true');
+    node.append(cross);
+    return node;
+  }
 
+  function refresh(on) {
+    row.hidden = on.length === 0;
+    // Left alone while the same filters are on, so a redraw takes no focus.
+    const labels = on.map((f) => f.label).join('\n');
+    if (labels !== shown) row.replaceChildren(...on.map(chip));
+    shown = labels;
+  }
+  return { row, refresh };
+}
+
+/**
+ * Builds the rows into `parent`, which is in the page. `undo` collects what puts today's controls back.
+ * @returns {{ refresh: () => void }}  refresh() after each draw of the list.
+ */
+export function buildDemosFilters(parent, undo) {
+  const area = el('div', 'demos-find');
+  area.setAttribute('role', 'search');
+  parent.append(area);
+  const row = buildFindRow(area, undo);
+
+  const player = find('#master-player-filter');
+  const filters = chipFilters(undo);
   /** The filters that are on, as `{ label, clear }`. */
   function filtersOn() {
     const on = filters.filter((f) => f.isOn()).map((f) => ({ label: f.label, clear: () => f.set(false) }));
@@ -147,43 +187,27 @@ export function buildDemosFilters(parent, undo) {
     return on;
   }
 
-  function onChip({ label, clear }) {
-    const chip = button('demos-chip', label, () => {
-      clear();
-      refresh();
-      // The chip is gone, and the focus with it.
-      toggle.focus();
-    });
-    chip.setAttribute('aria-label', S.removeFilter(label));
-    const cross = el('span', 'demos-chip-x', '×');
-    cross.setAttribute('aria-hidden', 'true');
-    chip.append(cross);
-    return chip;
-  }
+  const toggle = button('demos-control demos-filters-btn', '');
+  row.append(toggle);
+  const { panel, done, refresh: refreshPanel } = buildPanel({ filters, player, filtersOn, onChange: refresh, undo });
+  const open = panelOf(toggle, panel);
+  done.addEventListener('click', () => {
+    open(false);
+    toggle.focus();
+  });
+  const { row: onRow, refresh: refreshOnRow } = buildOnRow(() => {
+    refresh();
+    // The chip is gone, and the focus with it.
+    toggle.focus();
+  });
+  area.append(panel, onRow);
 
   function refresh() {
-    filters.forEach(({ chip, isOn, isOff, title }) => {
-      chip.setAttribute('aria-pressed', String(isOn()));
-      chip.disabled = isOff?.() ?? false;
-      chip.title = title();
-    });
-    // "All players" and one name leave nothing to pick.
-    recordedBy.hidden = player.options.length <= 2 && !player.value;
     const on = filtersOn();
     toggle.textContent = S.filtersButton(on.length);
     toggle.classList.toggle('is-on', on.length > 0);
-    clearAll.disabled = on.length === 0;
-    onRow.hidden = on.length === 0;
-    // Left alone while the same filters are on, so a redraw takes no focus.
-    const labels = on.map((f) => f.label).join('\n');
-    if (labels !== shownOn) onRow.replaceChildren(...on.map(onChip));
-    shownOn = labels;
+    refreshPanel(on.length);
+    refreshOnRow(on);
   }
-
-  undo.push(() => {
-    // Today's dropdown holds one.
-    killsSelect.value = kills.at(-1) ?? KILLS_FILTER.ALL;
-    if (kills.length > 1) setKillsFilter(killsSelect.value);
-  });
   return { refresh };
 }

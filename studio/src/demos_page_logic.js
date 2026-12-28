@@ -22,8 +22,10 @@ export function lengthSecs(demos) {
  */
 export function cardWords({ totals, clips, reasons }) {
   const unmarked = totals.review[0].count;
+  // Neither is left when every highlight is another copy's, which that copy's card counts.
+  const marked = totals.review.slice(1).some((mark) => mark.count > 0);
   const words = [{ kind: 'count', text: S.highlights(totals.highlights) }];
-  if (totals.highlights) {
+  if (unmarked || marked) {
     words.push({ kind: 'count', text: unmarked ? S.toReview(unmarked) : S.REVIEWED, title: countsTitle(totals.review) });
   }
   if (clips || reasons.length) {

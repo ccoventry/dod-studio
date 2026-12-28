@@ -2,7 +2,7 @@
 // on together, ticks a search hides, and everything today's queue could do still in
 // reach. The switch itself and the pages around it are new-look.spec.js's.
 import { test, expect } from './fixtures.js';
-import { NAMES, bootList, makeList } from './new-demos-list-data.js';
+import { NAMES, bootList, makeHalf, makeList } from './new-demos-list-data.js';
 
 const pane = (page) => page.locator('#master-pane');
 const cards = (page) => page.locator('#master-demo-table-body .demo-card');
@@ -31,6 +31,8 @@ for (const [width, height] of [[1440, 900], [1000, 700], [800, 600]]) {
     await filtersButton(page).click();
     await filterChip(page, 'With kills').click();
     await page.getByRole('button', { name: 'Review options' }).click();
+    await page.locator('#review-hltv-select').selectOption({ label: 'Players I pick' });
+    await expect(page.locator('#review-hltv-add-team')).toBeVisible();
     const outside = await pane(page).evaluate((side) => {
       const edge = side.getBoundingClientRect();
       return [...side.querySelectorAll('*')].filter((node) => {
@@ -83,10 +85,13 @@ test('the filters go on together, each comes off by its own chip, and Done close
 
 test('ticks outlast a search, and say how many it hides', async ({ page }) => {
   await bootList(page);
-  await expect(tickWords(page)).toHaveText('Tick demos to review');
-  await expect(review(page)).toHaveText('Review in game');
+  await expect(tickWords(page)).toHaveText('None ticked');
+  // What a review with none ticked takes.
+  await expect(review(page)).toHaveText('Review all 6 in game');
   const search = page.locator('#demo-search-input');
   await search.fill('avalanche');
+  const [box, cross] = [await search.boundingBox(), await pane(page).locator('.clearable-x').boundingBox()];
+  expect(Math.abs((cross.y + cross.height / 2) - (box.y + box.height / 2))).toBeLessThan(3);
   await cards(page).getByRole('checkbox').check();
   await search.fill('kalt');
   await cards(page).getByRole('checkbox').check();
@@ -146,13 +151,95 @@ test('"+ Add demos" opens today\'s ways to add, and closes on Escape or a press 
   await expect(page.locator('#add-files-btn')).toBeHidden();
 });
 
-test('the list\'s menu takes out the demos with no work, and says what to tick first', async ({ page }) => {
+test('the list\'s menu clears the demos with no work, and says what to tick first', async ({ page }) => {
   await bootList(page);
   await page.getByRole('button', { name: 'More for the list' }).click();
-  await expect(menuItem(page, 'Remove ticked demos')).toHaveAttribute('aria-disabled', 'true');
-  await menuItem(page, 'Remove demos with no work').click();
+  await expect(menuItem(page, 'Clear ticked demos')).toHaveAttribute('aria-disabled', 'true');
+  await menuItem(page, 'Clear demos with no work').click();
   await expect(card(page, NAMES.SINGLES)).toHaveCount(0);
   await expect(card(page, NAMES.TWO_MAPS)).toHaveCount(1);
+});
+
+test('Esc closes each panel and goes back to its button', async ({ page }) => {
+  await bootList(page);
+  for (const [name, inside] of [['Filters', '#master-player-filter'], ['Review options', '#review-covers-select']]) {
+    const toggle = pane(page).getByRole('button', { name, exact: true });
+    await toggle.click();
+    await page.locator(inside).focus();
+    await page.keyboard.press('Escape');
+    await expect(page.locator(inside)).toBeHidden();
+    await expect(toggle).toBeFocused();
+  }
+});
+
+test('the menus work by key, and leave the open demo open', async ({ page }) => {
+  await bootList(page);
+  await card(page, NAMES.AVALANCHE).locator('.demo-card-file').click();
+  await card(page, NAMES.LONG).locator('.demo-card-menu').press('Enter');
+  await expect(menuItem(page, 'Launch Preview')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'More for the list' }).press('Enter');
+  await expect(menuItem(page, 'Clear demos with no work')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(menuItem(page, 'Clear all demos')).toBeFocused();
+  await expect(card(page, NAMES.AVALANCHE)).toHaveClass(/table-row-selected/);
+});
+
+test('a capture batch holds the list\'s menu, as it does today\'s buttons', async ({ page }) => {
+  await bootList(page);
+  await page.evaluate(() => window.__mockEmit('capture_status', { running: true }));
+  await page.getByRole('button', { name: 'More for the list' }).click();
+  await expect(page.locator('.context-menu-item[aria-disabled="true"]')).toHaveCount(3);
+  await expect(menuItem(page, 'Clear all demos')).toHaveAttribute('title', /capture batch/i);
+});
+
+test('one player\'s demos can still be picked out of a list with an HLTV demo in it', async ({ page }) => {
+  await bootList(page, { demos: makeList().filter((d) => d.recorder_name !== 'Brain') });
+  await filtersButton(page).click();
+  await page.locator('#master-player-filter').selectOption('1');
+  await expect(cards(page)).toHaveCount(4);
+  await expect(card(page, NAMES.HLTV)).toHaveCount(0);
+});
+
+test('an answer about crashed maps that comes after the look was off and on leaves it working', async ({ page }) => {
+  await bootList(page);
+  const answer = await page.evaluateHandle(() => {
+    const waiting = [];
+    window.__mockInvokeHandlers.crash_map_warnings = () => new Promise((resolve) => { waiting.push(resolve); });
+    return waiting;
+  });
+  const flip = () => page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await flip();
+  await flip();
+  await expect.poll(() => answer.evaluate((w) => w.length)).toBeGreaterThan(0);
+  await flip();
+  await flip();
+  await answer.evaluate((w) => w[0]([{ demo_name: 'x', map: 'dod_kalt', cause: 'Too many models.', build: 'x', count: 1, last_unix_secs: 1 }]));
+  await cards(page).getByRole('checkbox').first().check();
+  await expect(tickWords(page)).toHaveText('1 of 6 ticked');
+});
+
+test('a half in parts is one card, its length and counts added up, that opens and ungroups', async ({ page }) => {
+  await bootList(page, { demos: makeHalf(), half: true });
+  await page.locator('#queue-attention-review-btn').click();
+  await page.locator('#queue-attention-rows').getByRole('button', { name: 'Group', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(cards(page)).toHaveCount(1);
+  const group = cards(page).first();
+  await expect(group.locator('.demo-card-file')).toContainText('half_part_1.dem + 1 more');
+  await expect(group.locator('.demo-card-length')).toHaveText('20:00');
+  await expect(group.locator('.demo-card-word').first()).toHaveText('3 highlights');
+  await group.getByRole('checkbox').check();
+  await expect(tickWords(page)).toHaveText('2 of 2 ticked');
+  await group.locator('.demo-group-toggle').click();
+  await expect(cards(page)).toHaveCount(3);
+  // A filter that shows one part shortens no recording.
+  await page.locator('#demo-search-input').fill('part_2');
+  await expect(cards(page).first().locator('.demo-card-length')).toHaveText('20:00');
+  await page.locator('#demo-search-input').fill('');
+  await cards(page).first().locator('.demo-card-menu').click();
+  await menuItem(page, 'Ungroup').click();
+  await expect(cards(page)).toHaveCount(2);
 });
 
 test('an empty list says how to fill it and has nothing else under the header', async ({ page }) => {
@@ -162,6 +249,11 @@ test('an empty list says how to fill it and has nothing else under the header', 
   await expect(pane(page).locator('.demos-foot')).toBeHidden();
   await expect(page.locator('#master-demo-table')).toBeHidden();
   await expect(pane(page).locator('.demos-scan')).toBeHidden();
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.scan_directory = () => new Promise(() => {});
+    document.querySelector('#add-folder-btn').click();
+  });
+  await expect(pane(page).locator('.demos-drop')).toHaveText('Reading demos…');
 });
 
 test('the scan\'s line goes when it is closed, and comes back with the next scan', async ({ page }) => {
@@ -170,7 +262,11 @@ test('the scan\'s line goes when it is closed, and comes back with the next scan
   await expect(line).toContainText('6 demos');
   await line.getByRole('button', { name: 'Hide this line' }).click();
   await expect(line).toBeHidden();
-  await page.evaluate(() => document.querySelector('#add-folder-btn').click());
+  await expect(page.locator('#demo-search-input')).toBeFocused();
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.scan_directory = () => new Promise(() => {});
+    document.querySelector('#add-folder-btn').click();
+  });
   await expect(line).toBeVisible();
 });
 

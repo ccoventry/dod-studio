@@ -33,6 +33,10 @@ html.new-ui #master-pane {
   background: none;
 }
 
+html.new-ui #master-pane.drop-zone-hover {
+  background: var(--focus-wash);
+}
+
 html.new-ui #master-pane > * {
   flex: none;
 }
@@ -255,7 +259,7 @@ html.new-ui .demos-scan #cancel-scan-btn:disabled {
 }
 
 .demos-find .clearable-input {
-  display: block;
+  display: flex;
 }
 
 html.new-ui .demos-find #demo-search-input {
@@ -414,6 +418,15 @@ html.new-ui .demos-tick-bar #review-highlights-btn {
   gap: 8px;
 }
 
+.demos-hltv #review-hltv-pick {
+  flex: 1 1 100%;
+}
+
+.demos-hltv #review-hltv-pick select {
+  flex: 1 1 0;
+  width: auto;
+}
+
 .demos-page .demos-hltv > label {
   flex: 1 1 100%;
 }
@@ -486,7 +499,8 @@ html.new-ui #master-demo-table tr {
 
 html.new-ui #master-demo-table tr.demo-card {
   gap: 10px;
-  padding: 11px 16px;
+  /* The ⋯'s own padding makes up the rest of the 16px. */
+  padding: 11px 10px 11px 16px;
 }
 
 html.new-ui #master-demo-table tr.demo-card-part {
@@ -568,7 +582,6 @@ html.new-ui #master-demo-table .queue-match-header {
   flex: none;
   align-self: center;
   height: 20px;
-  margin-right: -6px;
   padding: 0 6px;
   border: 0;
   border-radius: 6px;

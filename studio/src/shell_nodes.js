@@ -1,6 +1,6 @@
 // shell_nodes.js
 // The new look's element helpers (page_shell.js, demos_page.js): making its own
-// elements, and borrowing today's: a control the new look shows somewhere else is
+// elements and panels, and borrowing today's: a control the new look shows somewhere else is
 // today's own, moved, so its listeners, state and tooltip come with it.
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -11,6 +11,41 @@ export function el(tag, className, text) {
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+/** The page's one element for `selector`. */
+export function find(selector) {
+  return document.querySelector(selector);
+}
+
+export function button(className, text, { title, onClick } = {}) {
+  const node = el('button', className, text);
+  node.type = 'button';
+  if (title) node.title = title;
+  if (onClick) node.addEventListener('click', onClick);
+  return node;
+}
+
+/**
+ * Makes `panel` one that `toggle` opens and closes, shut to begin with. Esc in
+ * either shuts it and goes back to `toggle`.
+ * @returns {(show: boolean) => void}  opens or shuts it
+ */
+export function panelOf(toggle, panel) {
+  const open = (show) => {
+    panel.hidden = !show;
+    toggle.setAttribute('aria-expanded', String(show));
+  };
+  open(false);
+  toggle.addEventListener('click', () => open(panel.hidden));
+  const shut = (e) => {
+    if (e.key !== 'Escape' || panel.hidden) return;
+    e.stopPropagation(); // One press, one thing shut.
+    open(false);
+    toggle.focus();
+  };
+  [toggle, panel].forEach((node) => node.addEventListener('keydown', shut));
+  return open;
 }
 
 /** One of the design's line icons, from its path. */
