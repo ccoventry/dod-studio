@@ -7,8 +7,8 @@ compiled fine, wrong in game. Every constant is read out of the Rust.
 
   1. Of `OBJECT_PATTERN`'s matches in `.text`, one `call` reaches
      `HandleButtonsDown` (found with `spectator_buttons.rs`'s pattern). At the
-     file's own load address it is the only match; elsewhere another place can
-     match too (#2363).
+     file's own load address it is the only match; on some starts the hook met
+     a second one (#2363), maybe because Windows had loaded the DLL elsewhere.
   2. `GATE_PATTERN` matches once, inside that function (`GATE_WITHIN`), and
      is `fld dword [esi+disp32]` with esi = `this` (`mov esi, ecx` before it).
   3. The function stores the same field with `fstp dword [esi+disp32]` after

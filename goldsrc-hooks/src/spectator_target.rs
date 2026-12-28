@@ -56,7 +56,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-use crate::{engine, scan};
+use crate::{engine, pe, scan};
 
 /// `g_iUser1` -- the spectator interface mode (1..4). See #269's survey,
 /// `docs/goldsrc_client_dll_survey.md` §10.
@@ -136,12 +136,35 @@ pub(crate) fn spectator_hud(base: usize) -> Result<usize, String> {
         let call = attack_call(&calls, function).map_err(|found| {
             format!(
                 "+attack's call -- {found} of {} places that look like it reach the spectator \
-                 buttons at +{:#x}, expected 1",
+                 buttons at +{:#x}, expected 1{} ({})",
                 calls.len(),
-                function - base
+                function - base,
+                places(base, &calls),
+                pe::identity_text(pe::image_identity(base as *mut u8))
             )
         })?;
         Ok(std::ptr::read_unaligned((call + OBJECT_AT) as *const u32) as usize)
+    }
+}
+
+/// `": +0x1ffc5 calls +0x71234, ..."` for the first few of `calls`, or nothing
+/// when there are none.
+fn places(base: usize, calls: &[(usize, usize)]) -> String {
+    const SHOWN: usize = 4;
+    let list: Vec<String> = calls
+        .iter()
+        .take(SHOWN)
+        .map(|(at, target)| {
+            // A stray match can call to below the module.
+            let target = target.wrapping_sub(base) as isize;
+            let sign = if target < 0 { '-' } else { '+' };
+            format!("+{:#x} calls {sign}{:#x}", at - base, target.unsigned_abs())
+        })
+        .collect();
+    match list.is_empty() {
+        true => String::new(),
+        false if calls.len() > SHOWN => format!(": {}, ...", list.join(", ")),
+        false => format!(": {}", list.join(", ")),
     }
 }
 
@@ -238,6 +261,68 @@ mod tests {
         assert_eq!(attack_call(&[], BUTTONS), Err(0));
         assert_eq!(attack_call(&[stray], BUTTONS), Err(0));
         assert_eq!(attack_call(&[attack, attack], BUTTONS), Err(2));
+    }
+
+    /// [`spectator_hud`] over a made-up client: `sites` are (where, what it
+    /// calls, the object it passes), each code like `+attack`'s call.
+    fn hud_in_a_client_with(sites: &[(usize, usize, u32)]) -> Result<usize, String> {
+        let mut image = vec![0u8; IMAGE];
+        let mut put = |at: usize, bytes: &[u8]| image[at..at + bytes.len()].copy_from_slice(bytes);
+        // The PE headers `pe::code_range` reads: one executable section.
+        const NT: usize = 0x80;
+        const SECTION: usize = NT + 24 + 0xe0;
+        put(0, b"MZ");
+        put(0x3c, &(NT as u32).to_le_bytes());
+        put(NT, b"PE\0\0");
+        put(NT + 6, &1u16.to_le_bytes());
+        put(NT + 20, &0xe0u16.to_le_bytes());
+        put(SECTION + 8, &((IMAGE - CODE) as u32).to_le_bytes());
+        put(SECTION + 12, &(CODE as u32).to_le_bytes());
+        put(SECTION + 36, &0x6000_0020u32.to_le_bytes());
+        let buttons: Vec<u8> = crate::spectator_buttons::PATTERN
+            .split_whitespace()
+            .map(|token| u8::from_str_radix(token, 16).unwrap_or(0))
+            .collect();
+        put(BUTTONS, &buttons);
+        for &(at, calls, object) in sites {
+            put(at, &[0xb9]);
+            put(at + OBJECT_AT, &object.to_le_bytes());
+            put(at + 5, &[0x6a, 1, 0xe8]);
+            let rel = calls as i32 - (at + CALL_REL_AT + 4) as i32;
+            put(at + CALL_REL_AT, &rel.to_le_bytes());
+        }
+        let base = image.leak().as_mut_ptr();
+        engine::set_client_module_for_test(base.cast());
+        spectator_hud(base as usize)
+    }
+
+    const IMAGE: usize = 0x4000;
+    const CODE: usize = 0x1000;
+    const BUTTONS: usize = 0x2000;
+
+    fn finds_the_call_that_reaches_the_buttons() {
+        const LAST: usize = IMAGE - 12;
+        const ELSEWHERE: usize = 0x1500;
+        let stray_first = [(0x1100, ELSEWHERE, 0x11), (0x3000, BUTTONS, 0x22)];
+        assert_eq!(hud_in_a_client_with(&stray_first), Ok(0x22));
+        let stray_last = [(0x3000, BUTTONS, 0x33), (LAST, ELSEWHERE, 0x11)];
+        assert_eq!(hud_in_a_client_with(&stray_last), Ok(0x33));
+
+        let why = hud_in_a_client_with(&[(0x1100, ELSEWHERE, 0x11)]).unwrap_err();
+        assert!(why.contains("0 of 1 places"), "{why}");
+        assert!(why.contains(": +0x1100 calls +0x1500 (timestamp"), "{why}");
+        let why = hud_in_a_client_with(&[]).unwrap_err();
+        assert!(why.contains("expected 1 (timestamp"), "{why}");
+        let twice = [(0x1100, BUTTONS, 0x11), (0x3000, BUTTONS, 0x22)];
+        assert!(hud_in_a_client_with(&twice).is_err());
+    }
+
+    #[test]
+    fn the_attack_call_is_found_among_other_matches_in_the_clients_code() {
+        crate::own_process::in_own_process(
+            "spectator_target::tests::the_attack_call_is_found_among_other_matches_in_the_clients_code",
+            finds_the_call_that_reaches_the_buttons,
+        );
     }
 
     #[test]
