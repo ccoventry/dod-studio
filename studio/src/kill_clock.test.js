@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { hasKillClock } from './kill_clock.js';
+import { hasKillClock, hasServerClock } from './kill_clock.js';
 
 /** A demo with one highlight per list of `[seconds, tick]`; the tick follows
  *  from the seconds when it is left out. */
@@ -43,5 +43,23 @@ describe('whether a demo\'s kill clock runs', () => {
     const inTurn = (...secs) => demo(secs.map((s, i) => [s, 100 + i]));
     expect(hasKillClock(inTurn(100, 100.015, 130, 160, 190))).toBe(true);
     expect(hasKillClock(inTurn(100, 100.015, 100.5))).toBe(false);
+  });
+});
+
+describe('whether a demo\'s kills carry the server\'s clock', () => {
+  const onServer = (timeAt) => {
+    const d = timed(() => 0.0009);
+    d.streaks.forEach((s, i) => { s.viewdemo_times = s.kills.map((_, j) => timeAt(i, j)); });
+    return d;
+  };
+
+  it('does when every kill has a time and they run, whatever the recording\'s clock says (#920)', () => {
+    expect(hasServerClock(onServer((i, j) => 300 + TIMES[i][j]))).toBe(true);
+  });
+
+  it('does not when they are stuck, or a kill has none', () => {
+    expect(hasServerClock(onServer(() => 300))).toBe(false);
+    expect(hasServerClock(onServer((i, j) => (i + j ? 300 + TIMES[i][j] : null)))).toBe(false);
+    expect(hasServerClock(timed((i, j) => TIMES[i][j]))).toBe(false);
   });
 });

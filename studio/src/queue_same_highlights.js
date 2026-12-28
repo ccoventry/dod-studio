@@ -87,12 +87,14 @@ export function createQueueSameHighlights({ getDemos, log = logFrontendEvent, no
   const repeatOf = (streak) => current().repeats.get(streak) || null;
   /** The other copy of a highlight whose mark or note differs there, or null. */
   const conflictOf = (streak) => current().conflicts.get(streak) || null;
-  /** The answer a repeat of this kept highlight was given, or null. */
+  /** The answer a repeat of this kept highlight was given, `{ differ }` when
+   *  its repeats were marked differently, or null. */
   const answeredElsewhereOf = (streak) => current().answeredElsewhere.get(streak) || null;
 
   /** A highlight's Review mark as Review's box reads it: its own, else the
    *  mark shown on it from another copy (answeredElsewhereOf), so a kept
-   *  highlight answered on its other copy isn't asked again. Writes nothing. */
+   *  highlight answered on its other copy isn't asked again. None when its
+   *  other copies were marked differently (#1590). Writes nothing. */
   const markOf = (streak) => streak.curation || answeredElsewhereOf(streak)?.curation || undefined;
 
   /** Review key (streakUid) -> the kept highlight's key, for every repeat
@@ -112,7 +114,8 @@ export function createQueueSameHighlights({ getDemos, log = logFrontendEvent, no
   function logChanges() {
     const found = current();
     const pieces = [...found.repeats.values()].filter((r) => r.piece).length;
-    const counts = { highlights: found.repeats.size, demos: found.demos, pieces, conflicts: found.conflicts.size };
+    const differ = [...found.answeredElsewhere.values()].filter((a) => a.differ).length;
+    const counts = { highlights: found.repeats.size, demos: found.demos, pieces, conflicts: found.conflicts.size, differ };
     const key = JSON.stringify(counts);
     if (key === logged) return;
     const nothing = counts.highlights === 0 && counts.conflicts === 0;

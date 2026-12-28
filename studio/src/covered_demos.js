@@ -30,7 +30,9 @@
 // proves that is all the original holds (#2008: a repair can still fail).
 //
 // Which copy is worst: one that isn't a Split Maps piece of another here, then one
-// that doesn't play, then the shorter (lengths within 1% are equal), then one
+// that doesn't play, then the shorter (lengths within 1% are equal), then a
+// repaired copy beside a whole one (copy_order.js; its Split Maps piece doesn't
+// come first for being a piece, so neither takes the whole one's place), then one
 // being added over one already in the project, the newer file, the path. The
 // owner's work doesn't count: it moves to the copy that stays
 // (covered_demo_work.js).
@@ -45,7 +47,9 @@
 //
 // Pure: nothing here touches the page, the disk or the queue.
 
-import { bestFirst, fileStem, first, heldByCopies, isPieceNameOfMap, isSplitPieceOf, recordingKind } from './same_highlight.js';
+import { bestFirst, first, givesWayToWhole } from './copy_order.js';
+import { fileStem } from './repaired_names.js';
+import { heldByCopies, isPieceNameOfMap, isSplitPieceOf, recordingKind } from './same_highlight.js';
 import { scanIsCurrent } from './scan_version.js';
 import { eitherIsDamaged } from './demo_identity.js';
 import { scannedCutOff } from './repair_view.js';
@@ -150,7 +154,8 @@ function canStandIn(keeper, demo, gone) {
 
 /** One recording's copies, best first (the file's header says why this order). */
 function copiesBestFirst(set, { gone, added }) {
-  const byPiece = first((d) => set.some((o) => o !== d && isSplitPieceOf(d, o, REPAIRED)));
+  const there = set.filter((d) => !gone.has(d));
+  const byPiece = first((d) => set.some((o) => o !== d && isSplitPieceOf(d, o, REPAIRED)) && !givesWayToWhole(d, there));
   const byPlaying = first((d) => !gone.has(d) && !d.damage && d.no_camera_data !== true);
   return bestFirst(set, (a, b) => byPiece(a, b) || byPlaying(a, b), {
     demoOf: (d) => d,
