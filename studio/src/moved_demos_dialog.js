@@ -1,13 +1,16 @@
 // moved_demos_dialog.js
 // The list of missing demos that were found somewhere else, a tick on each
 // (#1964): use them all, some of them, or none. A dialog of its own rather
-// than themed_confirm.js's, whose lists have no ticks.
+// than themed_confirm.js's, whose lists have no ticks. Find Moved Videos
+// lists the videos it still didn't find in it too, to forget the ticked ones
+// (#1866).
 //
 // It is about rows of the open project, so project_session.js closes it
 // when another project takes its place: the next project's own questions
 // must not open on top of it. It stays under every other dialog (styles.css),
 // so one that opens by itself meanwhile is answered first.
 
+import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
 import { isDialogOpenBesides } from './themed_confirm.js';
@@ -39,12 +42,12 @@ function element(tag, className, text) {
   return el;
 }
 
-function tickRow(entry) {
+function tickRow(entry, ticked) {
   const label = element('label', 'moved-demos-row');
   if (entry.title) label.title = entry.title;
   const box = element('input');
   box.type = 'checkbox';
-  box.checked = true;
+  box.checked = ticked;
   const lines = element('span', 'moved-demos-lines');
   lines.append(element('span', 'moved-demos-name', entry.primary));
   if (entry.secondary) lines.append(element('span', 'moved-demos-folder', entry.secondary));
@@ -53,11 +56,16 @@ function tickRow(entry) {
 }
 
 /**
- * Shows `entries` (movedDemoEntry's), all ticked. Resolves to the indexes of
- * the ones to use: none when it was cancelled, closed with Esc, or closed by
- * closeMovedDemosDialog.
+ * Shows `entries` (`{ primary, secondary?, title? }`, movedDemoEntry's), all
+ * ticked unless `tickedAtStart` is false. `useLabel(ticked, total)` names the
+ * button that uses the ticked ones. Resolves to the indexes of the ones to
+ * use: none when it was cancelled, closed with Esc, or closed by
+ * closeMovedDemosDialog. `returnTo()` is where the focus goes back to when
+ * what opened the list is gone or disabled (dialog_focus.js's takeDialogFocus).
  */
-export function askMovedDemos(entries, { title, message, cancelLabel }) {
+export function askMovedDemos(entries, {
+  title, message, cancelLabel, useLabel = STRINGS.MISSING_DEMOS.useLabel, tickedAtStart = true, returnTo = null,
+}) {
   closeMovedDemosDialog();
   const S = STRINGS.MISSING_DEMOS;
   const modal = element('div', 'modal');
@@ -65,13 +73,16 @@ export function askMovedDemos(entries, { title, message, cancelLabel }) {
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-modal', 'true');
   modal.setAttribute('aria-labelledby', 'moved-demos-title');
+  modal.setAttribute('aria-describedby', 'moved-demos-message');
   const content = element('div', 'modal-content moved-demos-content');
   const heading = element('h2', '', title);
   heading.id = 'moved-demos-title';
+  const explanation = element('p', '', message);
+  explanation.id = 'moved-demos-message';
   const list = element('div', 'moved-demos-list');
-  const rows = entries.map(tickRow);
+  const rows = entries.map((entry) => tickRow(entry, tickedAtStart));
   list.append(...rows.map((r) => r.label));
-  const all = tickRow({ primary: S.ALL });
+  const all = tickRow({ primary: S.ALL }, tickedAtStart);
   all.label.classList.add('moved-demos-all');
   all.label.hidden = entries.length < 2;
   const use = element('button', 'primary-btn');
@@ -82,13 +93,13 @@ export function askMovedDemos(entries, { title, message, cancelLabel }) {
   cancel.type = 'button';
   const buttons = element('div', 'moved-demos-buttons');
   buttons.append(use, cancel);
-  content.append(heading, element('p', '', message), all.label, list, buttons);
+  content.append(heading, explanation, all.label, list, buttons);
   modal.append(content);
 
   const ticked = () => rows.flatMap((r, i) => (r.box.checked ? [i] : []));
   const sync = () => {
     const n = ticked().length;
-    use.textContent = S.useLabel(n, rows.length);
+    use.textContent = useLabel(n, rows.length);
     use.disabled = n === 0;
     all.box.checked = n === rows.length;
     all.box.indeterminate = n > 0 && n < rows.length;
@@ -100,18 +111,24 @@ export function askMovedDemos(entries, { title, message, cancelLabel }) {
   });
   sync();
   document.body.append(modal);
-  use.focus();
+  // Tab stays inside until it closes (dialog_focus.js), which also leaves the
+  // focus with a dialog drawn over this one. Nothing ticked yet: the use
+  // button is greyed out and can't take focus.
+  takeDialogFocus(modal, use.disabled ? cancel : use, { returnTo });
 
   return new Promise((resolve) => {
     const close = (answer) => {
       closeOpen = null;
       window.removeEventListener('keydown', onKey, true);
+      modal.style.display = 'none';
+      returnDialogFocus(modal);
       modal.remove();
       resolve(answer);
     };
     function onKey(e) {
-      // Esc is for the dialog on top.
-      if (e.key === 'Escape' && !isDialogOpenBesides(modal)) close([]);
+      // Esc is for the dialog on top. A held Esc's repeats are not: the first
+      // press closed a box above this one.
+      if (e.key === 'Escape' && !e.repeat && !isDialogOpenBesides(modal)) close([]);
     }
     closeOpen = close;
     // Capturing, so it runs before a dialog above closes itself on this key.

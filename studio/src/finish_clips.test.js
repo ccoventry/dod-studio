@@ -4,6 +4,7 @@ import {
   finishFolders,
   jobInFolders,
   finishProgress,
+  foldersLeftToRender,
   finishSkipReason,
   createFinishController,
   finishCodecsInUse,
@@ -12,6 +13,21 @@ import {
   showFinishFailure,
 } from './finish_clips.js';
 import { STRINGS } from './strings.js';
+
+describe('foldersLeftToRender', () => {
+  const job = (take_folder, status) => ({ take_folder, status });
+
+  it('leaves out a folder only once every job of it is finished', () => {
+    const folders = ['D:\\cap\\b0', 'D:\\cap\\b1', 'D:\\cap\\b2'];
+    const jobs = [
+      job('D:\\cap\\b0\\take0000', 'Finished'),
+      job('D:\\cap\\b1\\take0000', 'Finished'),
+      job('D:\\cap\\b1\\take0000', 'Error'), // its second layer
+    ];
+    expect(foldersLeftToRender(folders, jobs)).toEqual(['D:\\cap\\b1', 'D:\\cap\\b2']);
+    expect(foldersLeftToRender(folders, [])).toEqual(folders);
+  });
+});
 
 describe('finishCodecsInUse', () => {
   it('lists each mode\'s finish codec only while finishing is on (#1853)', () => {
@@ -127,7 +143,7 @@ describe('finishProgress', () => {
 });
 
 describe('finishSkipReason', () => {
-  const ok = { enabled: true, outcome: 'complete', folders: ['D:\\a'], exportDirs: ['E:\\out'] };
+  const ok = { enabled: true, outcome: 'complete', folders: ['D:\\a'] };
 
   it('finishes a completed batch when switched on', () => {
     expect(finishSkipReason(ok)).toBeNull();
@@ -145,9 +161,12 @@ describe('finishSkipReason', () => {
     expect(finishSkipReason({ ...ok, outcome: 'stopped' })).toBe('stopped');
   });
 
-  it('needs at least one renderable take and an export folder', () => {
+  it('needs at least one renderable take', () => {
     expect(finishSkipReason({ ...ok, folders: [] })).toBe('nothing');
-    expect(finishSkipReason({ ...ok, exportDirs: [] })).toBe('no_export_dir');
+    // Also when cancelled or stopped before the first clip, or in AGR mode:
+    // "render the takes" would name takes that don't exist.
+    expect(finishSkipReason({ ...ok, folders: [], outcome: 'cancelled' })).toBe('nothing');
+    expect(finishSkipReason({ ...ok, folders: [], outcome: 'stopped' })).toBe('nothing');
   });
 
   it('stays out of a batch that rendered while capturing, cancelled or not', () => {

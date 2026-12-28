@@ -1,6 +1,9 @@
 use super::*;
-use crate::demo_split::{header_protocol, quick_demo_segments, quick_maps};
-use crate::test_support::{Scratch, ci_fixture, ci_fixture_with_an_empty_directory, two_map_demo};
+use crate::demo_split::{demo_segments, header_protocol, quick_demo_segments, quick_maps};
+use crate::test_support::{
+    Scratch, asks_for_repair, ci_fixture, ci_fixture_with_an_empty_directory, demo_in_own_folder,
+    two_map_demo,
+};
 
 /// Damage inside one network frame's messages, its header intact: the
 /// repair finds no hole in it, so Studio offers no Repair and leaves
@@ -70,10 +73,10 @@ fn a_split_keeps_the_maps_of_a_minute_or_more() {
 #[test]
 fn a_cancelled_split_writes_nothing_and_says_so() {
     let (dir, demo) = scratch_with_fixture("cancel");
-    let (written, cancelled) =
+    let done =
         split_file_cancellable(&demo, Keep::These(&[0]), &[], &mut |_| {}, &|| true).unwrap();
-    assert!(cancelled);
-    assert!(written.is_empty());
+    assert!(done.cancelled);
+    assert!(done.written.is_empty());
     let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
     assert_eq!(left.len(), 1, "only the original");
 }
@@ -108,7 +111,7 @@ fn each_map_gets_its_own_outcome_and_one_failing_does_not_stop_another() {
     assert!(report.failed[0].error.contains("no map 6"));
     // Callers that treat a failed map as the split failing are told the
     // file map 1 still wrote.
-    let error = report.clone().into_written().unwrap_err();
+    let error = report.clone().unless_failed().unwrap_err();
     assert!(error.contains("no map 6"), "{error}");
     assert!(error.contains("(still written: m_split1_"), "{error}");
 
@@ -279,110 +282,17 @@ fn a_check_that_panics_ends_the_split_rather_than_hang_it() {
     });
 }
 
-#[test]
-fn a_saved_map_never_takes_a_name_already_there() {
-    let dir = Scratch::new("split_save");
-    std::fs::write(dir.join("m_split1_anzio.dem"), b"old").unwrap();
-    let p = save_new(&dir, "m_split1_anzio", b"new").unwrap();
-    assert_eq!(p, dir.join("m_split1_anzio (2).dem"));
-    assert_eq!(
-        std::fs::read(dir.join("m_split1_anzio.dem")).unwrap(),
-        b"old"
-    );
-    assert_eq!(std::fs::read(&p).unwrap(), b"new");
-    let files = std::fs::read_dir(dir.path()).unwrap().count();
-    assert_eq!(files, 2, "the old one and the new one, no part file");
-}
-
-/// Studio closed while a map was being written: what is left is not a demo,
-/// and the map does not count as already split.
-#[test]
-fn a_map_cut_off_midway_does_not_count_as_already_split() {
-    let dir = Scratch::new("split_cut_off");
-    let target = dir.join("m_split1_anzio.dem");
-    let part = write_part(&target, b"half a map").unwrap();
-    assert!(part.is_file() && !target.exists());
-    assert_ne!(part.extension(), target.extension());
-    let found = crate::demo_maps_scan::split_files(&dir.join("m.dem"), &["dod_anzio".into()]);
-    assert_eq!(found, [None]);
-}
-
-/// Only a split's own part files go, and only once nothing can still be
-/// writing them.
-#[test]
-fn a_split_clears_the_part_files_splits_cut_off_left() {
-    use crate::patch::protocol47_files::recover::ORPHAN_PART_AGE;
-    let dir = Scratch::new("split_sweep");
-    // No process has this id.
-    let left = |name: &str| dir.join(format!("{name}.999999999-0.part"));
-    let own = dir.join(format!("m_split2_flash.dem.{}-0.part", std::process::id()));
-    let gone = [left("m_split1_anzio.dem"), left("other_split12_flash.dem")];
-    let stay = [
-        // A convert's, one a convert record names, one being written.
-        left("m.dem"),
-        left("m_split3_named.dem"),
-        own,
-        dir.join("m_split1_anzio.dem.999999999-0.undo.part"),
-        // Not Studio's part naming, and demos.
-        dir.join("m_split1_anzio.part"),
-        dir.join("m_split1_anzio.dem"),
-        dir.join("m.dem"),
-    ];
-    for file in gone.iter().chain(&stay) {
-        std::fs::write(file, b"x").unwrap();
-    }
-    let named = std::iter::once(hl_demo_auditor::comparable_path(&stay[1])).collect();
-    let demo = dir.join("m.dem");
-    let now = std::time::SystemTime::now();
-    assert!(sweep_left_parts(&demo, &named, now).is_empty(), "too new");
-    let mut removed = sweep_left_parts(&demo, &named, now + 2 * ORPHAN_PART_AGE);
-    removed.sort();
-    assert_eq!(removed, gone);
-    assert!(stay.iter().all(|file| file.exists()));
-}
-
-#[test]
-fn a_map_that_cannot_be_placed_leaves_no_part_file() {
-    let dir = Scratch::new("split_not_placed");
-    let part = write_part(&dir.join("m_split1_anzio.dem"), b"a map").unwrap();
-    let err = place_part(&part, &dir.join("no such folder"), "m_split1_anzio").unwrap_err();
-    assert!(err.contains("no such folder"), "{err}");
-    assert!(!part.exists());
-}
-
-/// A virus scan opens the part file just written: the save waits for it.
-#[cfg(windows)]
-#[test]
-fn a_part_file_held_for_a_moment_is_still_placed() {
-    use std::os::windows::fs::OpenOptionsExt;
-    let dir = Scratch::new("split_part_held");
-    let part = write_part(&dir.join("m_split1_anzio.dem"), b"a map").unwrap();
-    // Shared for reading and writing, not for a rename.
-    let held = std::fs::File::options()
-        .read(true)
-        .share_mode(3)
-        .open(&part)
-        .unwrap();
-    assert!(move_no_replace(&part, &dir.join("refused.dem")).is_err());
-    let scan = std::thread::spawn(move || {
-        std::thread::sleep(crate::sys::file_in_use::IN_USE_PAUSE);
-        drop(held);
-    });
-    let placed = place_part(&part, &dir, "m_split1_anzio").unwrap();
-    scan.join().unwrap();
-    assert_eq!(std::fs::read(placed).unwrap(), b"a map");
-}
-
 /// Split now on such a demo fails with the reason and writes nothing, so the
 /// queue keeps the demo rather than counting an empty split as done.
 #[test]
 fn splitting_a_demo_whose_directory_lists_nothing_fails_and_writes_nothing() {
     let dir = Scratch::new("split_empty_directory_split");
     let demo = dir.path().join("empty.dem");
-    std::fs::write(&demo, ci_fixture_with_an_empty_directory()).unwrap();
+    let bytes = ci_fixture_with_an_empty_directory();
+    std::fs::write(&demo, &bytes).unwrap();
     let err = split_file_with_progress(&demo, Keep::AtLeast(60.0), &[], &mut |_| {})
         .expect_err("nothing to split");
-    assert_eq!(err, crate::messages::demo_split::demo_directory_is_empty());
+    assert_eq!(err, asks_for_repair(&bytes));
     let files: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().collect();
     assert_eq!(files.len(), 1, "only the demo itself");
 }
@@ -391,7 +301,7 @@ fn splitting_a_demo_whose_directory_lists_nothing_fails_and_writes_nothing() {
 fn two_maps_of_one_demo_are_both_written_and_each_reads_back_alone() {
     let dir = Scratch::new("split_two_maps");
     let demo = dir.join("m.dem");
-    std::fs::write(&demo, two_map_demo()).unwrap();
+    std::fs::write(&demo, two_map_demo(f32::MAX, false)).unwrap();
     let maps = quick_demo_segments(&demo).unwrap();
     assert_eq!(maps.len(), 2);
     let mut events = Vec::new();
@@ -424,7 +334,7 @@ fn two_maps_of_one_demo_are_both_written_and_each_reads_back_alone() {
 fn a_cancel_while_the_second_map_is_checked_leaves_only_what_the_report_lists() {
     let dir = Scratch::new("split_two_maps_cancel");
     let demo = dir.join("m.dem");
-    std::fs::write(&demo, two_map_demo()).unwrap();
+    std::fs::write(&demo, two_map_demo(f32::MAX, false)).unwrap();
     // Cancel comes while map 2 is checked: map 1 may have been saved by then
     // or not, so the disk is held to what the report says.
     let stop = std::sync::atomic::AtomicBool::new(false);
@@ -449,4 +359,117 @@ fn a_cancel_while_the_second_map_is_checked_leaves_only_what_the_report_lists() 
         1 + report.written.len(),
         "the demo and what it saved"
     );
+}
+
+#[test]
+fn a_two_map_demo_splits_into_both_maps() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_both", &two_map_demo(f32::MAX, false));
+    let segs = demo_segments(&demo).unwrap();
+    assert_eq!(segs.len(), 2, "{segs:?}");
+    assert!(segs.iter().all(|s| s.seconds() >= 60.0), "{segs:?}");
+    let done =
+        split_file_cancellable(&demo, Keep::AtLeast(60.0), &[], &mut |_| {}, &|| false).unwrap();
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, [0, 1]);
+    assert!(done.left_out.is_empty(), "{:?}", done.left_out);
+    let files = std::fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(files, 3, "the demo and a piece for each map");
+}
+
+/// A map a split leaves out as too short is named in what it returns, with
+/// its length, so the message that ends the split can say so (#2368).
+#[test]
+fn a_split_names_the_map_it_left_out_as_too_short() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_short", &two_map_demo(10.0, false));
+    let done =
+        split_file_cancellable(&demo, Keep::AtLeast(60.0), &[], &mut |_| {}, &|| false).unwrap();
+    assert!(!done.cancelled);
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, [0]);
+    let [left] = &done.left_out[..] else {
+        panic!("{:?}", done.left_out);
+    };
+    assert_eq!(left.index, 1);
+    assert_eq!(left.map, done.written[0].map, "the fixture's map again");
+    assert!((9.0..=10.0).contains(&left.seconds), "{left:?}");
+    let files = std::fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(files, 2, "the demo and its first map's piece");
+}
+
+/// A cut-off demo of two maps, closed on a frame stamped 0 s as a repair
+/// made it: its second map, minutes long, read as 0 s and only the first
+/// was written. Both are (#2368).
+#[test]
+fn a_cut_off_two_map_demo_closed_at_0_s_splits_into_both_maps() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_cut", &two_map_demo(f32::MAX, true));
+    let segs = demo_segments(&demo).unwrap();
+    assert_eq!(segs.len(), 2, "{segs:?}");
+    let done =
+        split_file_cancellable(&demo, Keep::AtLeast(60.0), &[], &mut |_| {}, &|| false).unwrap();
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, [0, 1], "{done:?}");
+    assert!(done.left_out.is_empty(), "{:?}", done.left_out);
+    // The piece closes on its own last frame, so it reads its real length.
+    assert!(done.written[1].seconds > 60.0, "{:?}", done.written[1]);
+    let pieces = std::fs::read_dir(dir.path()).unwrap().count() - 1;
+    assert_eq!(pieces, 2);
+}
+
+/// A cut-off demo whose last map is only its signon, cut before its first
+/// full snapshot (the recording stopped as the next map loaded), closed on
+/// a frame stamped 0 s as a repair made it before #2368. That map has
+/// nothing to cut out: it is left out and named, and the split goes on.
+#[test]
+fn a_cut_off_demo_whose_last_map_is_only_a_signon_still_splits() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_signon", &two_map_demo(-1.0, true));
+    let segs = demo_segments(&demo).unwrap();
+    assert_eq!(segs.len(), 2, "{segs:?}");
+    let done =
+        split_file_cancellable(&demo, Keep::AtLeast(60.0), &[], &mut |_| {}, &|| false).unwrap();
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, [0], "{done:?}");
+    let left: Vec<usize> = done.left_out.iter().map(|l| l.index).collect();
+    assert_eq!(left, [1], "{done:?}");
+    let files = std::fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(files, 2, "the demo and its first map's piece");
+}
+
+/// A cut-off demo closed at 0 s whose last map is a real stub of a few
+/// seconds: it is left out as too short, named with its real length, not
+/// written as a piece of its own (#2368).
+#[test]
+fn a_cut_off_demo_leaves_out_a_short_last_map_with_its_real_length() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_cut_short", &two_map_demo(10.0, true));
+    let done =
+        split_file_cancellable(&demo, Keep::AtLeast(60.0), &[], &mut |_| {}, &|| false).unwrap();
+    let written: Vec<usize> = done.written.iter().map(|w| w.index).collect();
+    assert_eq!(written, [0], "{done:?}");
+    let [left] = &done.left_out[..] else {
+        panic!("{:?}", done.left_out);
+    };
+    assert_eq!(left.index, 1);
+    assert!((9.0..=10.0).contains(&left.seconds), "{left:?}");
+    let files = std::fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(files, 2, "the demo and its first map's piece");
+}
+
+/// Each piece is written under a temporary name and renamed into place, so
+/// a split that fails after writing one leaves the pieces it wrote, each
+/// whole, and no temporary file (#2368).
+#[test]
+fn a_split_that_fails_after_a_map_leaves_no_part_file() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_fails", &two_map_demo(f32::MAX, false));
+    let err = split_file_cancellable(&demo, Keep::These(&[0, 99]), &[], &mut |_| {}, &|| false)
+        .unwrap_err();
+    assert!(!err.is_empty());
+    let files: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(
+        files.len(),
+        2,
+        "the demo and its first map's piece: {files:?}"
+    );
+    assert!(!files.iter().any(|f| f.ends_with(".part")), "{files:?}");
 }

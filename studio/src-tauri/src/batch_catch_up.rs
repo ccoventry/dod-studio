@@ -18,8 +18,8 @@ use crate::capture_manager::{
     CaptureManifest, VerifiedBlock, record_capture_settings, verify_capture_takes_settling,
 };
 use crate::catch_up_takes::{
-    apply_console_log, apply_obs_take_states, apply_unfinished_takes, follow_moved_takes,
-    read_console_log,
+    apply_console_log, apply_obs_not_recorded, apply_obs_take_states, apply_unfinished_takes,
+    follow_moved_takes, read_console_log,
 };
 use native::log_markdown;
 use serde::Serialize;
@@ -90,9 +90,15 @@ fn catch_up_one(
     log: Option<&str>,
     log_path: &Path,
 ) -> CaughtUpBatch {
+    // A build before #2450 planned the batch with passwords as typed.
+    if let Some(settings) = &mut manifest.settings {
+        settings.hide_passwords();
+    }
     follow_moved_takes(&mut manifest);
     // The batch ended long ago: no take is still being flushed.
     let mut blocks = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    // Before the console log: a clip OBS did not record has no partial take.
+    apply_obs_not_recorded(&manifest, &mut blocks);
     apply_console_log(&manifest, &mut blocks, log, log_path);
     apply_unfinished_takes(&manifest, &mut blocks);
     apply_obs_take_states(&manifest, &mut blocks);
@@ -364,6 +370,34 @@ mod tests {
         );
         let beside = native::hlcr::take_meta::read_for_take(&done).expect("take file");
         assert_eq!(beside.settings, Some(settings));
+    }
+
+    #[test]
+    fn a_batch_planned_by_an_older_build_is_caught_up_without_its_password() {
+        let manifests = Scratch::new("catch_up_password");
+        let takes = Scratch::new("catch_up_password_takes");
+        let done = takes.path().join("b0");
+        std::fs::create_dir_all(&done).unwrap();
+        std::fs::write(done.join("00000.tga"), b"x").unwrap();
+        let mut m = manifest("session_p", vec![block(&done, 0, vec![0])], &["u0"]);
+        m.capture_fps = 120;
+        m.capture_mode = "frame_sequence".to_string();
+        let mut as_typed = native::hlcr::take_settings::CaptureSettings {
+            lines: vec!["rcon_password madeup1".to_string()],
+            ..Default::default()
+        };
+        as_typed.hash = as_typed.hash_of();
+        let old_hash = as_typed.hash.clone();
+        m.settings = Some(as_typed);
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+
+        let batches = catch_up_in(&manifests, None, &no_log());
+        let sent = batches[0].capture_settings.as_ref().expect("settings");
+        assert_eq!(sent.lines, ["rcon_password <hidden>"]);
+        assert_eq!(sent.hash, sent.hash_of());
+        assert_ne!(sent.hash, old_hash, "the old one was over the password");
+        let beside = native::hlcr::take_meta::read_for_take(&done).expect("take file");
+        assert_eq!(beside.settings.as_ref(), Some(sent));
     }
 
     #[test]

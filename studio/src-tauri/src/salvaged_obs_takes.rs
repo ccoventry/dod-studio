@@ -73,7 +73,8 @@ fn mark(v: &mut VerifiedBlock) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capture_manager::{CutBy, Records, mark_cut_short, verify_capture_takes_settling};
+    use crate::capture_manager::{CutBy, Records, verify_capture_takes_settling};
+    use crate::clip_verdicts::mark_cut_short;
     use crate::test_support::Scratch;
     use native::obs::take_state::{self, ObsTakeState};
 
@@ -128,6 +129,9 @@ mod tests {
             recording: false,
             started_late_ms,
             salvaged: true,
+            not_recorded: false,
+            cut_by_batch_end: false,
+            lead_ms: None,
         })
     }
 

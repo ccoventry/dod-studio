@@ -1,14 +1,12 @@
 //! Running a split (#624): the demo is read once, then each map asked for is
 //! cut out ([`extract`]), written next to the demo and
 //! checked by reading it back, with each map's own progress and outcome
-//! (#876). What the maps are and how one is cut out is `demo_split.rs`.
+//! (#876). What the maps are and how one is cut out is `demo_split.rs`; the
+//! files next to the demo are `demo_split_pieces.rs`.
 
-use crate::demo_split::{MapSegment, extract, found_segments, read_error, segments, split_name_at};
-use crate::patch::protocol47::new_part_file;
-use crate::patch::protocol47_files::recover::sweep_part_files_named;
-use crate::patch::protocol47_files::swap::ASIDE_SUFFIX;
-use crate::sys::file_in_use::retry_while_in_use;
-use crate::sys::file_move::move_no_replace;
+use crate::demo_split::{MapSegment, extract, read_error, segments, split_name_at};
+pub use crate::demo_split_pieces::{CutShort, sweep_left_parts};
+use crate::demo_split_pieces::{InTheWay, Pieces, already_split, to_recycle_bin, write_piece};
 
 /// One demo a split wrote.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -95,18 +93,56 @@ pub struct MapFailure {
     pub error: String,
 }
 
-/// What a split did with each map it was asked for (#876): one map failing
-/// no longer stops the others.
+/// A map a split did not write: unticked, or under [`Keep::AtLeast`]'s
+/// length. It is still in the demo that was split, and the message that
+/// ends the split names it, so a map is never left out without a word
+/// (#2368).
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct LeftOut {
+    /// [`MapSegment::index`].
+    pub index: usize,
+    pub map: String,
+    /// Its length as the split read it ([`MapSegment::seconds`]).
+    pub seconds: f32,
+}
+
+/// The maps of `segs` that `keep` doesn't name, in map order.
+fn left_out(segs: &[MapSegment], keep: &[usize]) -> Vec<LeftOut> {
+    segs.iter()
+        .filter(|s| !keep.contains(&s.index))
+        .map(|s| LeftOut {
+            index: s.index,
+            map: s.map.clone(),
+            seconds: s.seconds(),
+        })
+        .collect()
+}
+
+/// What [`split_file_report`] did: the demos it wrote, the pieces already
+/// there, the cut-short ones it replaced, the maps it left out by choice and
+/// the ones that failed (one failing doesn't stop the others, #876), and
+/// whether Cancel stopped any. Every map of the demo is in `left_out`,
+/// `written`, `already` or `failed`, unless Cancel stopped it.
 #[derive(Clone, Debug, Default, serde::Serialize)]
-pub struct SplitReport {
+pub struct SplitDone {
     /// In the order the maps were asked for.
     pub written: Vec<Written>,
+    /// [`Keep::AtLeast`]'s maps whose piece is already next to the demo
+    /// (`demo_split_pieces::already_split`), so not written again: an
+    /// earlier split, such as one by an older build that left out a repaired
+    /// demo's last map (#2368). Each with the map's length as the demo reads
+    /// it. Empty for [`Keep::These`].
+    pub already: Vec<Written>,
+    /// The files it found cut short under the name of a piece it wrote.
+    /// Empty for [`Keep::These`].
+    pub cut_short: Vec<CutShort>,
+    pub left_out: Vec<LeftOut>,
     pub failed: Vec<MapFailure>,
     /// Cancel stopped at least one map.
     pub cancelled: bool,
 }
 
-impl SplitReport {
+impl SplitDone {
     /// Why each map that failed did, on one line.
     pub fn errors(&self) -> String {
         self.failed
@@ -116,14 +152,13 @@ impl SplitReport {
             .join("; ")
     }
 
-    /// The written maps and whether Cancel stopped it, or an error naming
-    /// every map that failed, for callers that treat any failure as the
-    /// split's. The other maps still run, so the error also names the files
-    /// they wrote: the caller drops them (the queue keeps the demo), and they
-    /// would otherwise sit next to it unmentioned.
-    pub fn into_written(self) -> Result<(Vec<Written>, bool), String> {
+    /// This, or an error naming every map that failed, for callers that treat
+    /// any failure as the split's. The other maps still run, so the error also
+    /// names the files they wrote: the caller drops them (the queue keeps the
+    /// demo), and they would otherwise sit next to it unmentioned.
+    pub fn unless_failed(self) -> Result<Self, String> {
         if self.failed.is_empty() {
-            return Ok((self.written, self.cancelled));
+            return Ok(self);
         }
         let mut error = self.errors();
         if !self.written.is_empty() {
@@ -232,93 +267,10 @@ fn run_bounded<J: Send, R: Send>(
     running.results.into_iter().map(|(_, r)| r).collect()
 }
 
-/// Saves `bytes` as `dir/name.dem`, or `name (2).dem` and so on when that
-/// exists. Written to a part file first, so a Studio closed midway leaves no
-/// cut-off demo that [`split_files`](crate::demo_maps_scan::split_files)
-/// would take for the map already split.
-fn save_new(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
-    let part = write_part(&dir.join(format!("{name}.dem")), bytes)?;
-    place_part(&part, dir, name)
-}
-
-/// Writes `bytes` to a part file of its own beside `target` and returns its
-/// path. Named by [`new_part_file`], so two splits of one demo never share
-/// one; one a closed Studio left is cleared by [`sweep_left_parts`]. A failed
-/// one is removed.
-fn write_part(target: &std::path::Path, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
-    use std::io::Write as _;
-    let failed = |e| crate::messages::could_not_write(target.display(), e);
-    let (part, mut file) = new_part_file(target).map_err(failed)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&part);
-        return Err(failed(e));
-    }
-    Ok(part)
-}
-
-/// Whether `name`, a part file's, is of a map a split writes: the name it was
-/// for has `_split<N>_` in it ([`split_name_at`]). Undo's moved-aside demos
-/// (`.undo.part`) are not.
-fn is_split_part(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    let Some((stem, rest)) = lower.rsplit_once(".dem.") else {
-        return false;
-    };
-    let is_split_name = stem.match_indices("_split").any(|(at, tag)| {
-        let after = &stem[at + tag.len()..];
-        after
-            .split_once('_')
-            .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-    });
-    is_split_name && !rest.ends_with(ASIDE_SUFFIX)
-}
-
-/// Removes, in the folder of `demo`, the part files that splits cut off (a
-/// closed Studio, a crash) left: before a new split writes there, since each
-/// can be as large as a map's demo. Only by the rules of
-/// `protocol47_files::recover::sweep_part_files`: Studio's own part naming,
-/// its process gone, not written just now, in no program and not in `named`
-/// (the ones a convert record names). Returns the removed ones.
-pub fn sweep_left_parts(
-    demo: &std::path::Path,
-    named: &std::collections::HashSet<String>,
-    now: std::time::SystemTime,
-) -> Vec<std::path::PathBuf> {
-    sweep_part_files_named(demo.parent(), &is_split_part, named, now).removed
-}
-
-/// Moves `part` to `dir/name.dem`, or to the first of `name (2).dem` and so
-/// on that is free. The move itself claims the name, so two maps saved at
-/// once can never take the same one. When it can't be moved, it is removed.
-fn place_part(
-    part: &std::path::Path,
-    dir: &std::path::Path,
-    name: &str,
-) -> Result<std::path::PathBuf, String> {
-    for n in 1.. {
-        let path = if n == 1 {
-            dir.join(format!("{name}.dem"))
-        } else {
-            dir.join(format!("{name} ({n}).dem"))
-        };
-        // A virus scan can hold the file just written for a moment (#2013).
-        match retry_while_in_use(|| move_no_replace(part, &path)) {
-            Ok(()) => return Ok(path),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => {
-                let _ = std::fs::remove_file(part);
-                return Err(crate::messages::could_not_write(path.display(), e));
-            }
-        }
-    }
-    unreachable!("an unused name")
-}
-
 /// What happened to one map.
 enum MapOutcome {
-    Written(Written),
+    /// With the cut-short file it took the place of, if there was one.
+    Written(Written, Option<CutShort>),
     Failed(String),
     Cancelled,
 }
@@ -333,15 +285,19 @@ struct CutMap<'a> {
     /// Where it is saved, and under what name (without the `.dem`).
     dir: &'a std::path::Path,
     name: String,
+    /// The file under that name now.
+    there: Option<&'a InTheWay>,
 }
 
 /// Reads `cut` back and, when it is a demo of exactly its one map, saves it.
 /// `report` hears the map's own share of the split, from 0.5 (the write was
 /// the first half) to 1.0. `cancel` is asked once more just before the save.
+/// `recycle` takes a cut-short file under its name ([`write_piece`]).
 fn check_and_save(
     cut: &CutMap,
     report: &dyn Fn(f32),
     cancel: &(dyn Fn() -> bool + Sync),
+    recycle: &Recycle,
 ) -> MapOutcome {
     report(0.5);
     let back = match dem::open_demo_from_bytes_with_progress(&cut.bytes, &mut |read, total| {
@@ -367,14 +323,17 @@ fn check_and_save(
     if cancel() {
         return MapOutcome::Cancelled;
     }
-    match save_new(cut.dir, &cut.name, &cut.bytes) {
-        Ok(target) => MapOutcome::Written(Written {
-            index: cut.index,
-            path: target.to_string_lossy().to_string(),
-            map: cut.map.to_string(),
-            seconds: back_segs[0].seconds(),
-            size_bytes: cut.bytes.len() as u64,
-        }),
+    match write_piece(cut.dir, &cut.name, &cut.bytes, cut.there, recycle) {
+        Ok((target, cut_short)) => MapOutcome::Written(
+            Written {
+                index: cut.index,
+                path: target.to_string_lossy().to_string(),
+                map: cut.map.to_string(),
+                seconds: back_segs[0].seconds(),
+                size_bytes: cut.bytes.len() as u64,
+            },
+            cut_short,
+        ),
         Err(e) => MapOutcome::Failed(e),
     }
 }
@@ -416,7 +375,7 @@ impl Reporter<'_> {
             map_fraction,
             done: self.done,
             file: match outcome {
-                Some(MapOutcome::Written(w)) => Some(w.clone()),
+                Some(MapOutcome::Written(w, _)) => Some(w.clone()),
                 _ => None,
             },
             error: match outcome {
@@ -440,19 +399,19 @@ pub fn split_file_with_progress(
     map_dirs: &[std::path::PathBuf],
     progress: &mut (dyn FnMut(SplitProgress) + Send),
 ) -> Result<Vec<Written>, String> {
-    split_file_cancellable(path, keep, map_dirs, progress, &|| false).map(|(written, _)| written)
+    split_file_cancellable(path, keep, map_dirs, progress, &|| false).map(|done| done.written)
 }
 
 /// [`split_file_report`] for callers that treat any map failing as the
-/// split failing. Returns what was written and whether Cancel stopped it.
+/// split failing ([`SplitDone::unless_failed`]).
 pub fn split_file_cancellable(
     path: &std::path::Path,
     keep: Keep,
     map_dirs: &[std::path::PathBuf],
     progress: &mut (dyn FnMut(SplitProgress) + Send),
     cancel: &(dyn Fn() -> bool + Sync),
-) -> Result<(Vec<Written>, bool), String> {
-    split_file_report(path, keep, map_dirs, progress, cancel)?.into_written()
+) -> Result<SplitDone, String> {
+    split_file_report(path, keep, map_dirs, progress, cancel)?.unless_failed()
 }
 
 /// Writes maps `keep` of the demo at `path` as demos of their own, reading
@@ -467,13 +426,36 @@ pub fn split_file_cancellable(
 /// is saved; a map already saved stays. Every map asked for ends with a
 /// "finished", "failed" or "cancelled" `progress` call. `Err` only when the
 /// demo can't be read at all.
+///
+/// With [`Keep::AtLeast`], a kept map whose piece is already next to the
+/// demo isn't written again: it is in [`SplitDone::already`], so a second
+/// Split now doesn't write `name (2).dem`, a copy of the first (#2368). A
+/// file cut short under a piece's name goes to the Recycle Bin once the
+/// piece is ready to take its place ([`SplitDone::cut_short`]).
 pub fn split_file_report(
     path: &std::path::Path,
     keep: Keep,
     map_dirs: &[std::path::PathBuf],
     progress: &mut (dyn FnMut(SplitProgress) + Send),
     cancel: &(dyn Fn() -> bool + Sync),
-) -> Result<SplitReport, String> {
+) -> Result<SplitDone, String> {
+    split_file_recycling(path, keep, map_dirs, progress, cancel, &to_recycle_bin)
+}
+
+/// Sends a file to the Recycle Bin, or says why it can't. Called from the
+/// thread that saves a map, so maps saved at once can call it at once.
+pub(crate) type Recycle = dyn Fn(&std::path::Path) -> Result<(), String> + Sync;
+
+/// [`split_file_report`], with `recycle` sending a file to the Recycle Bin,
+/// so a test needs none.
+pub(crate) fn split_file_recycling(
+    path: &std::path::Path,
+    keep: Keep,
+    map_dirs: &[std::path::PathBuf],
+    progress: &mut (dyn FnMut(SplitProgress) + Send),
+    cancel: &(dyn Fn() -> bool + Sync),
+    recycle: &Recycle,
+) -> Result<SplitDone, String> {
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     let demo = dem::open_demo_from_bytes_with_progress(&bytes, &mut |read, total| {
@@ -492,7 +474,8 @@ pub fn split_file_report(
         })
     })
     .map_err(|e| read_error(&bytes, e))?;
-    let segs = found_segments(&demo)?;
+    let segs = segments(&demo);
+    let auto = matches!(keep, Keep::AtLeast(_));
     let mut keep: Vec<usize> = match keep {
         Keep::These(k) => k.to_vec(),
         Keep::AtLeast(min) => keep_at_least(&segs, min),
@@ -500,6 +483,7 @@ pub fn split_file_report(
     // A map asked for twice is written once.
     let mut seen = std::collections::HashSet::new();
     keep.retain(|i| seen.insert(*i));
+    let left_out = left_out(&segs, &keep);
     let dir = path
         .parent()
         .ok_or_else(crate::messages::demo_split::demo_has_no_folder)?;
@@ -507,6 +491,24 @@ pub fn split_file_report(
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
+    let pieces = if auto {
+        let maps: Vec<String> = segs.iter().map(|s| s.map.clone()).collect();
+        already_split(
+            &segs,
+            keep,
+            &crate::demo_maps_scan::split_files(path, &maps),
+            dir,
+            &stem,
+        )
+    } else {
+        Pieces {
+            already: Vec::new(),
+            missing: keep,
+            in_the_way: Vec::new(),
+        }
+    };
+    let keep = pieces.missing;
+    let in_the_way = pieces.in_the_way;
     let mut dirs = vec![dir.join("maps")];
     dirs.extend(map_dirs.iter().cloned());
     let find_bsp = |map: &str| {
@@ -566,6 +568,7 @@ pub fn split_file_report(
                     bytes,
                     dir,
                     name: split_name_at(&stem, &map_names, i),
+                    there: in_the_way.iter().find(|f| f.index == i),
                 },
             ),
             Ok(None) => Job::Settled(k, i, MapOutcome::Cancelled),
@@ -581,11 +584,15 @@ pub fn split_file_report(
             Job::Settled(k, i, outcome) => (k, i, outcome),
             Job::Check(k, cut) => {
                 let checked = |fraction| report(k, cut.index, "checking", fraction, None);
-                (k, cut.index, check_and_save(&cut, &checked, cancel))
+                (
+                    k,
+                    cut.index,
+                    check_and_save(&cut, &checked, cancel, recycle),
+                )
             }
         };
         let stage = match &outcome {
-            MapOutcome::Written(_) => "finished",
+            MapOutcome::Written(..) => "finished",
             MapOutcome::Failed(_) => "failed",
             MapOutcome::Cancelled => "cancelled",
         };
@@ -603,10 +610,17 @@ pub fn split_file_report(
         Job::Check(_, cut) => cut.bytes.len(),
     };
 
-    let mut out = SplitReport::default();
+    let mut out = SplitDone {
+        already: pieces.already,
+        left_out,
+        ..SplitDone::default()
+    };
     for (i, outcome) in run_bounded(limits, jobs, &bytes_of, &work) {
         match outcome {
-            MapOutcome::Written(w) => out.written.push(w),
+            MapOutcome::Written(w, cut_short) => {
+                out.written.push(w);
+                out.cut_short.extend(cut_short);
+            }
             MapOutcome::Failed(error) => out.failed.push(MapFailure {
                 index: i,
                 map: map_name(i),

@@ -1,5 +1,5 @@
 //! The folder links a capture batch makes beside `hl.exe`
-//! (`dodstudio_session`, `dod_pool_N`, `_route_N`): the junction `mklink /J`
+//! (`dodstudio_session`, `dod_pool_N`, `_dodstudio_capture_link_N`): the junction `mklink /J`
 //! makes, written through the Win32 reparse-point call (`sys::junction`)
 //! rather than by running `cmd /C mklink /J` (#1915).
 //!
@@ -267,9 +267,12 @@ mod link_tests {
         let root = Scratch::new("folder_link_missing_parent");
         let target = root.join("caps");
         std::fs::create_dir_all(&target).unwrap();
-        let link = root.join("no_game").join("_route_0");
+        let link = root.join("no_game").join("_dodstudio_capture_link_0");
         let refused = link_junction(&link, &target).unwrap_err();
         let line = refused.line(&link, &target);
-        assert!(line.contains("_route_0") && line.contains("caps"), "{line}");
+        assert!(
+            line.contains("_dodstudio_capture_link_0") && line.contains("caps"),
+            "{line}"
+        );
     }
 }

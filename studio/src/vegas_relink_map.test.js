@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { recordRender, relocateRender, rendersOf } from './take_renders.js';
+import { recordRender, relocateRender, rendersOf, forgetRender } from './take_renders.js';
 import {
   movesFromRecord, movesFromBackup, mergeMoves,
   relinkMap, moveCounts, relinkDefaultPath,
@@ -14,6 +14,9 @@ function move(index, takeKey, started, to) {
   const known = rendersOf(index, takeKey).find((r) => r.started_unix_ms === started);
   relocateRender(index, takeKey, known, { output_path: to });
 }
+
+/** A project file's text with these renders, as a backup holds them. */
+const backup = (takeRenders) => JSON.stringify({ version: '0.12.0', takeIndex: {}, takeRenders });
 
 const fromRecord = (index) => mergeMoves(index, movesFromRecord(index)).moves;
 const reusedFromRecord = (index) => mergeMoves(index, movesFromRecord(index)).reused;
@@ -163,9 +166,101 @@ describe('names reused across rename passes (#1526)', () => {
   });
 });
 
-describe('the relink list from a project backup', () => {
-  const backup = (takeRenders) => JSON.stringify({ version: '0.12.0', takeIndex: {}, takeRenders });
+describe('a forgotten video (#1866)', () => {
+  it('gets no move: it was deleted on purpose, and Find Moved Videos no longer looks for it', () => {
+    const index = { a: ['u1'], b: ['u2'] };
+    recordRender(index, 'a', render(1, 'E:/a.mov'));
+    recordRender(index, 'b', render(2, 'E:/b.mov'));
+    move(index, 'a', 1, 'H:/a.mov');
+    move(index, 'b', 2, 'H:/b.mov');
+    forgetRender(index, 'a', rendersOf(index, 'a')[0]);
+    expect(fromRecord(index)).toEqual([{ from: 'E:/b.mov', to: 'H:/b.mov', why: 'moved' }]);
+    expect(reusedFromRecord(index)).toEqual([]);
+  });
 
+  it('a path it had is still reused, not mapped to the other video that had it (#1526)', () => {
+    const index = { a: ['u1'], b: ['u2'] };
+    recordRender(index, 'a', render(1, 'E:/clip.mov'));
+    move(index, 'a', 1, 'H:/a.mov');
+    recordRender(index, 'b', render(5, 'E:/clip.mov'));
+    move(index, 'b', 5, 'H:/b.mov');
+    forgetRender(index, 'a', rendersOf(index, 'a')[0]);
+    expect(fromRecord(index)).toEqual([]);
+    expect(reusedFromRecord(index)).toEqual([{ path: 'E:/clip.mov', could_be: ['H:/b.mov'] }]);
+  });
+
+  it('a backup matches it but maps nothing to it, and the paths it had there stay reused', () => {
+    const index = { a: ['u1'], b: ['u2'] };
+    recordRender(index, 'a', render(1, 'H:/a.mov'));
+    recordRender(index, 'b', render(2, 'H:/b.mov'));
+    forgetRender(index, 'a', rendersOf(index, 'a')[0]);
+    const { moves, matched, unmatched, unmatchedPaths } = movesFromBackup(index, backup({
+      a: [render(1, 'E:/clip.mov')],
+      b: [render(2, 'E:/clip.mov')],
+    }));
+    expect({ matched, unmatched, unmatchedPaths }).toEqual({ matched: 2, unmatched: 0, unmatchedPaths: [] });
+    expect(moves.filter((m) => !m.forgotten).map((m) => m.to)).toEqual(['H:/b.mov']);
+    const merged = mergeMoves(index, moves, unmatchedPaths);
+    expect(merged.moves).toEqual([]);
+    expect(merged.reused).toEqual([{ path: 'E:/clip.mov', could_be: ['H:/b.mov'] }]);
+  });
+
+  it('a path it had that a later video was saved at, never moved, is still reused (#1526)', () => {
+    const index = { a: ['u1'], b: ['u2'] };
+    recordRender(index, 'a', render(1, 'E:/clip.mov'));
+    move(index, 'a', 1, 'H:/a.mov');
+    recordRender(index, 'b', render(5, 'E:/clip.mov'));
+    forgetRender(index, 'a', rendersOf(index, 'a')[0]);
+    expect(fromRecord(index)).toEqual([]);
+    expect(reusedFromRecord(index)).toEqual([{ path: 'E:/clip.mov', could_be: ['E:/clip.mov'] }]);
+  });
+
+  it('the same from a backup: its old path, where a later video now is, is still reused', () => {
+    const index = { a: ['u1'], b: ['u2'] };
+    recordRender(index, 'a', render(1, 'H:/a.mov'));
+    recordRender(index, 'b', render(5, 'E:/clip.mov'));
+    forgetRender(index, 'a', rendersOf(index, 'a')[0]);
+    const { moves, matched, unmatchedPaths } = movesFromBackup(index, backup({ a: [render(1, 'E:/clip.mov')] }));
+    expect(matched).toBe(1);
+    const merged = mergeMoves(index, moves, unmatchedPaths);
+    expect(merged.moves).toEqual([]);
+    expect(merged.reused).toEqual([{ path: 'E:/clip.mov', could_be: ['E:/clip.mov'] }]);
+  });
+
+  it('a path only it had gives no move and no reused name, from the record or a backup', () => {
+    const index = { a: ['u1'] };
+    recordRender(index, 'a', render(1, 'E:/clip.mov'));
+    move(index, 'a', 1, 'H:/a.mov');
+    forgetRender(index, 'a', rendersOf(index, 'a')[0]);
+    const fromCopy = movesFromBackup(index, backup({ a: [render(1, 'F:/old.mov')] }));
+    const merged = mergeMoves(index, [...movesFromRecord(index), ...fromCopy.moves], fromCopy.unmatchedPaths);
+    expect(merged).toEqual({ moves: [], reused: [] });
+  });
+
+  it('a path only forgotten videos had gives no move and no reused name: no clip there can be pointed anywhere', () => {
+    const index = { a: ['u1'], b: ['u2'] };
+    recordRender(index, 'a', render(1, 'E:/clip.mov'));
+    move(index, 'a', 1, 'H:/a.mov');
+    recordRender(index, 'b', render(5, 'E:/clip.mov'));
+    forgetRender(index, 'a', rendersOf(index, 'a')[0]);
+    forgetRender(index, 'b', rendersOf(index, 'b')[0]);
+    expect(mergeMoves(index, movesFromRecord(index))).toEqual({ moves: [], reused: [] });
+  });
+
+  it('the same for a path a forgotten video and a backup render no longer in the project had', () => {
+    const index = { a: ['u1'] };
+    recordRender(index, 'a', render(1, 'H:/a.mov'));
+    forgetRender(index, 'a', rendersOf(index, 'a')[0]);
+    const { moves, unmatchedPaths } = movesFromBackup(index, backup({
+      a: [render(1, 'E:/clip.mov')],
+      gone: [render(9, 'E:/clip.mov')],
+    }));
+    expect(unmatchedPaths).toEqual(['E:/clip.mov']);
+    expect(mergeMoves(index, moves, unmatchedPaths)).toEqual({ moves: [], reused: [] });
+  });
+});
+
+describe('the relink list from a project backup', () => {
   it('matches renders by take key, start and stream and maps backup path to path now', () => {
     const index = { a: ['u1'], b: ['u2'] };
     recordRender(index, 'a', render(1, 'H:/movie/a.mov'));

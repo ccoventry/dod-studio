@@ -1,5 +1,7 @@
 use super::*;
-use crate::test_support::{Scratch, ci_fixture, ci_fixture_with_an_empty_directory, two_map_demo};
+use crate::test_support::{
+    Scratch, asks_for_repair, ci_fixture, ci_fixture_with_an_empty_directory, two_map_demo,
+};
 
 #[test]
 fn a_damaged_demo_split_points_at_the_repair() {
@@ -127,6 +129,118 @@ fn a_garbage_entry_after_the_playback_does_not_end_the_map() {
     assert_eq!(full, plain);
     assert!(full[0].seconds() > 60.0, "{full:?}");
     assert_eq!(quick_segments(&hlae), Some(full));
+}
+
+/// `bytes` with its playback entry's closing `NextSection` stamped 0 s, as
+/// a repair made before #2368 closed a demo that was cut off before its end.
+fn with_closing_frame_at_zero(mut bytes: Vec<u8>) -> Vec<u8> {
+    let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let playback = i32_at(540) + 4 + 92;
+    let closing = i32_at(playback + 84) + i32_at(playback + 88) - 9;
+    assert_eq!(
+        bytes[closing], 5,
+        "the playback entry ends with a NextSection"
+    );
+    bytes[closing + 1..closing + 5].copy_from_slice(&0f32.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_closing_frame_at_0_s_does_not_end_the_last_map() {
+    let bytes = ci_fixture();
+    let plain = segments(&dem::open_demo_from_bytes(&bytes).unwrap());
+    let old_repair = with_closing_frame_at_zero(bytes);
+    let full = segments(&dem::open_demo_from_bytes(&old_repair).unwrap());
+    let last = full.last().unwrap();
+    assert!(last.seconds() > 60.0, "{full:?}");
+    // The frame before the closing one, a moment earlier than the engine's.
+    assert!(
+        (0.0..0.1).contains(&(plain.last().unwrap().end_seconds - last.end_seconds)),
+        "{plain:?} {full:?}"
+    );
+    assert_eq!(quick_segments(&old_repair), Some(full));
+}
+
+#[test]
+fn a_map_ends_at_its_closing_frame_unless_that_is_stamped_earlier() {
+    // The engine's: a moment after the last frame.
+    assert_eq!(map_end(300.5, true, Some(300.25), 0.0), 300.5);
+    // A repair's from before #2368, for a single map and for a later one.
+    assert_eq!(map_end(0.0, true, Some(212.5), 0.0), 212.5);
+    assert_eq!(map_end(0.0, true, Some(546.0), 390.0), 546.0);
+    // A map that ends before the next one's signon, not on a closing frame.
+    assert_eq!(map_end(100.0, false, Some(120.0), 0.0), 100.0);
+    assert_eq!(map_end(0.0, true, None, 0.0), 0.0);
+}
+
+#[test]
+fn a_right_closing_frame_is_kept_when_the_frame_before_is_stamped_far_ahead() {
+    // A frame header the damage reached, stamped far ahead of the rest.
+    assert_eq!(map_end(300.5, true, Some(50_000.0), 0.0), 300.5);
+    assert_eq!(map_end(546.0, true, Some(50_000.0), 390.0), 546.0);
+}
+
+/// Where each frame of the entry whose frames start at `at` begins, up to
+/// and including its closing `NextSection`, walked by the frames' headers
+/// as [`quick_segments`] walks them.
+fn frame_starts(bytes: &[u8], mut at: usize) -> Vec<usize> {
+    let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let mut starts = Vec::new();
+    loop {
+        starts.push(at);
+        let kind = bytes[at];
+        let body = at + 9;
+        at = match kind {
+            0 | 1 => body + 468 + i32_at(body + 464),
+            2 | 5 => body,
+            3 => body + 64,
+            4 => body + 32,
+            6 => body + 84,
+            7 => body + 8,
+            8 => body + 8 + i32_at(body + 4) + 16,
+            9 => body + 4 + i32_at(body),
+            _ => panic!("frame type {kind} at {at}"),
+        };
+        if kind == 5 {
+            return starts;
+        }
+    }
+}
+
+/// `bytes` with the frame before its playback entry's closing
+/// `NextSection` stamped `time`, the closing frame left as the engine wrote
+/// it.
+fn with_frame_before_closing_at(mut bytes: Vec<u8>, time: f32) -> Vec<u8> {
+    let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let playback = i32_at(540) + 4 + 92;
+    let starts = frame_starts(&bytes, i32_at(playback + 84));
+    let [.., before, closing] = starts[..] else {
+        panic!("{} playback frames", starts.len());
+    };
+    assert_eq!(
+        bytes[closing], 5,
+        "the playback entry ends with a NextSection"
+    );
+    bytes[before + 1..before + 5].copy_from_slice(&time.to_le_bytes());
+    bytes
+}
+
+/// A time bit-flip alone doesn't stop the walk, so such a demo isn't called
+/// damaged and goes straight to Split: its right closing frame still ends
+/// the last map.
+#[test]
+fn a_frame_before_the_closing_one_stamped_far_ahead_does_not_end_the_last_map() {
+    let bytes = ci_fixture();
+    let plain = segments(&dem::open_demo_from_bytes(&bytes).unwrap());
+    let flipped = with_frame_before_closing_at(bytes, 50_000.0);
+    let full = segments(&dem::open_demo_from_bytes(&flipped).unwrap());
+    assert_eq!(
+        full.last().unwrap().end_seconds,
+        plain.last().unwrap().end_seconds,
+        "{plain:?} {full:?}"
+    );
+    assert!(full.last().unwrap().end_seconds < 1000.0, "{full:?}");
+    assert_eq!(quick_segments(&flipped), Some(full));
 }
 
 /// The directory's track times, summed, read from the file's bytes.
@@ -292,19 +406,26 @@ fn split_names_match_the_table_the_studio_matches_pieces_by() {
     }
 }
 
-/// The strict parse accepts such a directory and gives a demo with no
-/// entries: its maps are none rather than a read of an entry that isn't
-/// there.
+/// A copy that stopped after Windows gave the file its full size (#2059): the
+/// directory is among the zeros, but the recording itself breaks where they
+/// start, so the split says where and points at the repair.
 #[test]
-fn a_demo_whose_directory_lists_nothing_has_no_maps() {
-    let demo = dem::open_demo_from_bytes(&ci_fixture_with_an_empty_directory())
-        .expect("the strict parse accepts a count of 0");
-    assert!(demo.directory.entries.is_empty());
-    assert!(segments(&demo).is_empty());
+fn the_maps_of_a_copy_that_stopped_at_full_size_ask_for_a_repair() {
+    let mut bytes = ci_fixture();
+    let stopped = bytes.len() * 2 / 3;
+    bytes[stopped..].fill(0);
+    assert!(quick_segments(&bytes).is_none());
+    let dir = Scratch::new("split_stopped_copy_maps");
+    let demo = dir.path().join("stopped.dem");
+    std::fs::write(&demo, &bytes).unwrap();
+    let err = quick_demo_segments(&demo).unwrap_err();
+    assert_eq!(err, asks_for_repair(&bytes));
+    assert_eq!(demo_segments(&demo).unwrap_err(), err);
 }
 
-/// The quick walk refuses a count of 0, and the full parse it falls back to
-/// says why the maps can't be found instead of listing none.
+/// The quick walk and the full parse it falls back to both refuse a count of
+/// 0, and the error points at the repair, which writes a new directory
+/// (#1983).
 #[test]
 fn the_maps_of_a_demo_whose_directory_lists_nothing_are_an_error() {
     let bytes = ci_fixture_with_an_empty_directory();
@@ -313,7 +434,7 @@ fn the_maps_of_a_demo_whose_directory_lists_nothing_are_an_error() {
     let demo = dir.path().join("empty.dem");
     std::fs::write(&demo, &bytes).unwrap();
     let err = quick_demo_segments(&demo).unwrap_err();
-    assert_eq!(err, crate::messages::demo_split::demo_directory_is_empty());
+    assert_eq!(err, asks_for_repair(&bytes));
     assert_eq!(demo_segments(&demo).unwrap_err(), err);
 }
 
@@ -322,7 +443,7 @@ fn the_maps_of_a_demo_whose_directory_lists_nothing_are_an_error() {
 /// the whole demo cut down afterwards would keep room for the other map's.
 #[test]
 fn a_map_cut_out_copies_only_its_own_frames() {
-    let demo = dem::open_demo_from_bytes(&two_map_demo()).unwrap();
+    let demo = dem::open_demo_from_bytes(&two_map_demo(f32::MAX, false)).unwrap();
     let maps = segments(&demo);
     assert_eq!(maps.len(), 2);
     let frames = |d: &Demo| -> usize { d.directory.entries.iter().map(|e| e.frames.len()).sum() };

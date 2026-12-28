@@ -208,30 +208,49 @@ fn last_playback_entry(types: impl Iterator<Item = i32>) -> usize {
     last.unwrap_or(count.saturating_sub(1))
 }
 
-/// The maps of a parsed demo: none for a demo whose directory lists no
-/// entries, which the strict parse accepts from a zero-filled directory
-/// (#2059's file shape; #2148).
+/// When a map that starts at `start` ends: its last frame's time, or the
+/// time of the frame before it when the last one is a closing `NextSection`
+/// stamped at or before the map's start. The engine stamps its closing frame
+/// a moment after the frame before it, but a repair made before #2368
+/// stamped its own 0 s, which gave the last map a length of 0 and Repair &
+/// Split left that map out as too short. A closing frame past the start is
+/// kept even when the frame before carries a later time: that one may be a
+/// frame the damage reached, stamped far ahead.
+fn map_end(last: f32, closing: bool, before: Option<f32>, start: f32) -> f32 {
+    match before {
+        Some(before) if closing && last <= start && before > last => before,
+        _ => last,
+    }
+}
+
+/// The maps of a parsed demo.
 pub fn segments(demo: &Demo) -> Vec<MapSegment> {
-    let Some(first) = demo.directory.entries.first() else {
-        return Vec::new();
-    };
+    let entry_frames =
+        |i: usize| -> usize { demo.directory.entries.get(i).map_or(0, |e| e.frames.len()) };
     let starts = starts(demo);
     let header_map = header_map(&demo.header.map_name.0);
     let last = last_playback_entry(demo.directory.entries.iter().map(|e| e.type_));
     let end_of = |i: usize| -> (usize, usize) {
-        starts.get(i + 1).copied().unwrap_or((
-            last,
-            demo.directory
-                .entries
-                .get(last)
-                .map_or(0, |e| e.frames.len()),
-        ))
+        starts
+            .get(i + 1)
+            .copied()
+            .unwrap_or((last, entry_frames(last)))
     };
     let frame_time = |(ei, fi): (usize, usize)| {
         demo.directory
             .entries
             .get(ei)
             .and_then(|e| e.frames.get(fi).or_else(|| e.frames.last()).map(|f| f.time))
+    };
+    let end_time = |(ei, fi): (usize, usize), start: f32| {
+        let frames = &demo.directory.entries.get(ei)?.frames;
+        let at = fi.min(frames.len().checked_sub(1)?);
+        Some(map_end(
+            frames[at].time,
+            matches!(frames[at].frame_data, FrameData::NextSection),
+            at.checked_sub(1).map(|b| frames[b].time),
+            start,
+        ))
     };
     starts
         .iter()
@@ -251,8 +270,13 @@ pub fn segments(demo: &Demo) -> Vec<MapSegment> {
                 )
             };
             let end = end_of(i);
+            let start = if i == 0 {
+                0.0
+            } else {
+                frame_time((ei, fi)).unwrap_or(0.0)
+            };
             let frames = if i == 0 {
-                first.frames.len() + if end.0 >= 1 { end.1 } else { 0 }
+                entry_frames(0) + if end.0 >= 1 { end.1 } else { 0 }
             } else {
                 end.1.saturating_sub(fi)
             };
@@ -260,19 +284,15 @@ pub fn segments(demo: &Demo) -> Vec<MapSegment> {
                 index: i,
                 map,
                 map_checksum: crc,
-                start_seconds: if i == 0 {
-                    0.0
-                } else {
-                    frame_time((ei, fi)).unwrap_or(0.0)
-                },
-                end_seconds: frame_time((end.0, end.1.saturating_sub(1))).unwrap_or(0.0),
+                start_seconds: start,
+                end_seconds: end_time((end.0, end.1.saturating_sub(1)), start).unwrap_or(0.0),
                 frames,
             }
         })
         .collect()
 }
 
-fn next_section(time: f32, frame: i32) -> Frame {
+pub(crate) fn next_section(time: f32, frame: i32) -> Frame {
     Frame {
         time,
         frame,
@@ -460,7 +480,9 @@ pub fn old_split_name_at(demo_stem: &str, maps: &[&str], index: usize) -> String
 
 /// Why the demo in `bytes` does not read. A damaged one (#15) says where it
 /// breaks and points at the repair, which a split of the repaired copy
-/// follows; anything else keeps the parser's reason.
+/// follows; so does one whose directory alone is lost (its count reads 0, its
+/// frames whole, #2148), where its frames end (#1983). Anything else keeps the
+/// parser's reason.
 pub(crate) fn read_error(bytes: &[u8], err: impl std::fmt::Display) -> String {
     match analysis::repair::find_first_hole(bytes) {
         Some(hole) => crate::messages::repair::split_needs_repair(&analysis::integrity::clock(
@@ -479,11 +501,16 @@ pub(crate) fn read_error(bytes: &[u8], err: impl std::fmt::Display) -> String {
 pub fn quick_demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, String> {
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
-    match quick_segments(&bytes) {
+    segments_in(&bytes)
+}
+
+/// [`quick_demo_segments`] of a demo already read.
+pub(crate) fn segments_in(bytes: &[u8]) -> Result<Vec<MapSegment>, String> {
+    match quick_segments(bytes) {
         Some(segs) => Ok(segs),
         None => {
-            let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
-            found_segments(&demo)
+            let demo = dem::open_demo_from_bytes(bytes).map_err(|e| read_error(bytes, e))?;
+            Ok(segments(&demo))
         }
     }
 }
@@ -493,6 +520,8 @@ pub fn quick_demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, St
 struct QuickFrame {
     time: f32,
     signon: Option<(String, u32)>,
+    /// A `NextSection`: the frame that closes its entry.
+    closing: bool,
 }
 
 /// [`segments`] from the file's bytes: each directory entry's frames walked
@@ -543,7 +572,11 @@ pub fn quick_segments(bytes: &[u8]) -> Option<Vec<MapSegment>> {
                 9 => (body + 4 + usize::try_from(i32_at(body)?).ok()?, None),
                 _ => return None,
             };
-            frames.push(QuickFrame { time, signon });
+            frames.push(QuickFrame {
+                time,
+                signon,
+                closing: kind == 5,
+            });
             at = next;
             if kind == 5 {
                 break;
@@ -612,6 +645,16 @@ fn segments_from_frames(
             .get(ei)
             .and_then(|e| e.get(fi).or_else(|| e.last()).map(|f| f.time))
     };
+    let end_time = |(ei, fi): (usize, usize), start: f32| {
+        let frames = entries.get(ei)?;
+        let at = fi.min(frames.len().checked_sub(1)?);
+        Some(map_end(
+            frames[at].time,
+            frames[at].closing,
+            at.checked_sub(1).map(|b| frames[b].time),
+            start,
+        ))
+    };
     starts
         .iter()
         .enumerate()
@@ -622,6 +665,11 @@ fn segments_from_frames(
                 entries[ei][fi].signon.clone().unwrap_or_default()
             };
             let end = end_of(i);
+            let start = if i == 0 {
+                0.0
+            } else {
+                frame_time((ei, fi)).unwrap_or(0.0)
+            };
             let frames = if i == 0 {
                 entries.first().map_or(0, Vec::len) + if end.0 >= 1 { end.1 } else { 0 }
             } else {
@@ -631,12 +679,8 @@ fn segments_from_frames(
                 index: i,
                 map,
                 map_checksum: crc,
-                start_seconds: if i == 0 {
-                    0.0
-                } else {
-                    frame_time((ei, fi)).unwrap_or(0.0)
-                },
-                end_seconds: frame_time((end.0, end.1.saturating_sub(1))).unwrap_or(0.0),
+                start_seconds: start,
+                end_seconds: end_time((end.0, end.1.saturating_sub(1)), start).unwrap_or(0.0),
                 frames,
             }
         })
@@ -648,18 +692,7 @@ pub fn demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, String> 
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
-    found_segments(&demo)
-}
-
-/// [`segments`], or an error for a demo whose directory lists no entries:
-/// its signons still mark it as multi-map (the scan reads the bytes, not the
-/// directory), so "no maps" would read as a split with nothing in it
-/// (#2148).
-pub(crate) fn found_segments(demo: &Demo) -> Result<Vec<MapSegment>, String> {
-    if demo.directory.entries.is_empty() {
-        return Err(crate::messages::demo_split::demo_directory_is_empty());
-    }
-    Ok(segments(demo))
+    Ok(segments(&demo))
 }
 
 #[cfg(test)]

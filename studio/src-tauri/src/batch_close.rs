@@ -2,8 +2,8 @@
 // What Studio's close prompt needs to know about a running batch (#545).
 //
 // After Start, Studio launches the game, waits for the hook's pipe and sends
-// the batch's start about 5 s later (`native::game_handoff`). Closed in that
-// window, Studio would leave the game at its main menu with no batch. So on
+// the batch's start about 5 s later, or sooner in a game that was already open
+// (`native::game_handoff`). Closed in that window, Studio would leave the game at its main menu with no batch. So on
 // close, `batch_close_prompt.js` waits here, a bounded time, for the start to
 // reach the game: then the batch runs without Studio and the next start's
 // catch-up marks it. If it never gets there, the prompt says the batch has not

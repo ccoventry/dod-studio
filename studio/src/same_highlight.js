@@ -41,14 +41,7 @@
 
 import { hasWork } from './split_carry.js';
 import { fileNameOf } from './path_display.js';
-
-/** Seconds two kill times may differ by and still be the same kill. Every
- *  real piece/copy pair agrees to 0.0000 s. A lone kill of two different
- *  recordings can look alike closer than this (0.0056 s in a project of 444
- *  demos, 176 of them HLTV), which is why one is never enough: see
- *  MIN_SHARED_KILLS and isShortCutOf. studio/scripts/copy_survey.mjs
- *  measures both. */
-export const KILL_TIME_TOLERANCE_SECONDS = 0.02;
+import { CUT_FRAME_TOLERANCE, KILL_TIME_TOLERANCE_SECONDS, hasKillClock } from './kill_clock.js';
 
 /** Kills two demos must share before they count as one recording, unless
  *  one is named as the other's Split Maps piece or is a short cut of it
@@ -95,24 +88,30 @@ export function splitPieceStems(stem, maps, index) {
  * True when `piece` is a Split Maps piece of `original`: the piece plays one
  * map, the original more than one, and the piece's file has the name a split
  * of the original gives one of its maps. The folder doesn't count: the
- * owner's pieces sit in another install than their originals.
+ * owner's pieces sit in another install than their originals. With
+ * `repaired`, a piece of the original's repaired copy counts too
+ * (`isPieceNameOfMap`).
  */
-export function isSplitPieceOf(piece, original) {
+export function isSplitPieceOf(piece, original, options = {}) {
   const maps = original?.signon_maps || [];
   if ((piece?.signon_maps || []).length !== 1 || maps.length < 2) return false;
   const stem = fileStem(original.path);
   const pieceStem = fileStem(piece.path);
-  return maps.some((_, i) => splitPieceStems(stem, maps, i).includes(pieceStem));
+  return maps.some((_, i) => isPieceNameOfMap(pieceStem, stem, maps, i, options));
 }
 
 /**
  * Whether `pieceStem` is a name Split Maps gives map `index` of the demo with
  * file stem `stem` and maps `maps`; with `repaired`, also of that demo's
- * repaired copy (`<stem>_repaired`, `demo_split_status.rs`). The one place the
- * per-map name test lives, for Find by Player and the covered-demos check.
+ * repaired copy (`<stem>_repaired`, or a later repair's `<stem>_repaired-<n>`,
+ * `demo_split_status.rs`). `splitPieceTable` files a later repair's pieces
+ * under `<stem>_repaired`, so a lookup by name finds them by that name. The
+ * one place the per-map name test lives, for Find by Player and the
+ * covered-demos check.
  */
 export function isPieceNameOfMap(pieceStem, stem, maps, index, options = {}) {
-  return pieceNamesOfMap(stem, maps, index, options).includes(pieceStem);
+  const names = pieceNamesOfMap(stem, maps, index, options);
+  return names.includes(pieceStem) || (!!options.repaired && names.includes(withoutRepairNumber(pieceStem)));
 }
 
 /** Every name `isPieceNameOfMap` accepts for map `index`, for a lookup by name. */
@@ -122,17 +121,26 @@ function pieceNamesOfMap(stem, maps, index, { repaired = false } = {}) {
 }
 
 /** `stem` without the ` (2)` that Split Maps adds to a piece's name when
- *  that name is taken (`free_path`, a second split of the same demo). */
+ *  that name is taken (`place_part`, a second split of the same demo). */
 function withoutCollisionSuffix(stem) {
   return stem.replace(/ \(\d+\)$/, '');
+}
+
+/** A piece's `stem` with the number of a later repair taken out, `_repaired-2`
+ *  read as `_repaired`: the numbers 2 to 1000 with no leading zero that a
+ *  repair gives its copy when `_repaired` is taken (hl_demo_auditor's
+ *  `repair_number`). */
+function withoutRepairNumber(stem) {
+  return stem.replace(/_repaired-([2-9]|[1-9]\d{1,2}|1000)(?=_split)/i, '_repaired');
 }
 
 /**
  * The Split Maps pieces in `demos`, looked up by file stem: the demos that play
  * one map (or whose map list an old project never saved), each under its file
- * stem, and under it without a ` (2)` collision suffix. One pass, so many
- * sources are checked against a big queue without walking it for each (a
- * search can list thousands of demos).
+ * stem, under it without a ` (2)` collision suffix, and a later repair's
+ * piece (`<stem>_repaired-<n>_split…`) under its name with `_repaired`. One
+ * pass, so many sources are checked against a big queue without walking it
+ * for each (a search can list thousands of demos).
  */
 export function splitPieceTable(demos) {
   const table = new Map();
@@ -147,6 +155,8 @@ export function splitPieceTable(demos) {
     file(stem, d);
     const plain = withoutCollisionSuffix(stem);
     if (plain !== stem) file(plain, d);
+    const firstRepair = withoutRepairNumber(plain);
+    if (firstRepair !== plain) file(firstRepair, d);
   }
   return table;
 }
@@ -216,38 +226,6 @@ export function killsContainedAt(inner, outer) {
   return -1;
 }
 
-/** Share of a demo's kill ticks that may carry a time another tick also
- *  carries (within KILL_TIME_TOLERANCE_SECONDS: matching can't tell them
- *  apart either) before the demo counts as having no clock. A real clock
- *  gives every tick its own time. */
-const SHARED_TIME_SHARE = 0.5;
-
-/**
- * False when `demo`'s kill clock doesn't tick: half or more of its kills at
- * different ticks carry a time another of them carries too, to within the
- * matching tolerance (a damaged or re-saved demo, #920; one whose few
- * values differ by a hair is as stuck as one with a single value, #1590).
- * Kills at one tick (a grenade's two) count once. True for a demo with
- * fewer than two kill ticks, which has nothing to contradict it. A demo of
- * four or fewer kill ticks with one such pair counts as stuck, on purpose:
- * its highlights are then reviewed twice, never hidden. Over 158 real demos
- * (7 recorders, 10,763 kill ticks) no pair of ticks sat that close.
- */
-export function hasKillClock(demo) {
-  const timeOfTick = new Map();
-  (demo?.streaks || []).forEach((s) => (s.kills || []).forEach((kill) => {
-    timeOfTick.set(kill?.[0], Number(kill?.[1]));
-  }));
-  if (timeOfTick.size < 2) return true;
-  const times = [...timeOfTick.values()].sort((a, b) => a - b);
-  const near = (a, b) => b - a <= KILL_TIME_TOLERANCE_SECONDS;
-  let shared = 0;
-  times.forEach((time, i) => {
-    if ((i > 0 && near(times[i - 1], time)) || (i < times.length - 1 && near(time, times[i + 1]))) shared += 1;
-  });
-  return shared < times.length * SHARED_TIME_SHARE;
-}
-
 /** Every highlight with what matching needs, indexed by each kill. */
 function indexKills(demos) {
   const entries = [];
@@ -283,10 +261,6 @@ function containedPairs({ entries, byKill }) {
   });
   return pairs;
 }
-
-/** Frames a kill in a short cut may be off the full demo's: cutting a file
- *  off can drop or add one at its start (2 of 12 test cuts were 1 off). */
-const CUT_FRAME_TOLERANCE = 2;
 
 /** True when each of `inner`'s kills has the very time of `outer`'s, `at`
  *  on, not just one within the tolerance, and the same frame number (within

@@ -2,7 +2,7 @@
 
 use std::fmt::Display;
 
-use native::demo_split_run::SplitReport;
+use native::demo_split_run::{LeftOut, SplitDone, Written};
 use native::utils::duration_text::duration_text;
 
 /// A multi-map scan starts.
@@ -73,32 +73,70 @@ pub fn split_ended(
 }
 
 /// The one line a split's result leaves: its end, with each map that failed
-/// and why (the others still run, #876), or its failure when nothing came of
-/// it.
-pub fn end_line(demo: &str, result: &Result<SplitReport, String>, secs: f64) -> String {
-    let report = match result {
-        Ok(report) => report,
+/// and why (the others still run, #876), the pieces that were already there
+/// and the maps it left out, or its failure when nothing came of it.
+pub fn end_line(demo: &str, result: &Result<SplitDone, String>, secs: f64) -> String {
+    let done = match result {
+        Ok(done) => done,
         Err(e) => return split_failed(demo, e),
     };
-    if report.written.is_empty() && !report.failed.is_empty() && !report.cancelled {
-        return split_failed(demo, report.errors());
+    if done.written.is_empty() && !done.failed.is_empty() && !done.cancelled {
+        return split_failed(demo, done.errors());
     }
-    let mut line = split_ended(
+    let ended = split_ended(
         demo,
-        report.written.len(),
-        report.written.iter().map(|w| w.size_bytes).sum(),
+        done.written.len(),
+        done.written.iter().map(|w| w.size_bytes).sum(),
         secs,
-        report.cancelled,
+        done.cancelled,
     );
-    if !report.failed.is_empty() {
-        line.push_str(&maps_failed(report.failed.len(), &report.errors()));
-    }
-    line
+    let failed = if done.failed.is_empty() {
+        String::new()
+    } else {
+        maps_failed(done.failed.len(), &done.errors())
+    };
+    format!(
+        "{ended}{failed}{}{}",
+        already(&done.already),
+        left_out(&done.left_out)
+    )
 }
 
 /// Added to a split's end when some of its maps failed.
 fn maps_failed(maps: usize, errors: &str) -> String {
     format!("; {maps} failed: {errors}")
+}
+
+/// The maps a split left out, with their lengths, for the end of its line;
+/// nothing when it wrote every map (#2368).
+pub fn left_out(maps: &[LeftOut]) -> String {
+    if maps.is_empty() {
+        return String::new();
+    }
+    let word = if maps.len() == 1 { "map" } else { "maps" };
+    let list: Vec<String> = maps
+        .iter()
+        .map(|m| format!("{} ({})", m.map, duration_text(f64::from(m.seconds))))
+        .collect();
+    format!("; left out {} {word}: {}", maps.len(), list.join(", "))
+}
+
+/// The pieces an auto split found already next to the demo and didn't
+/// write again, for the end of its line; nothing when there were none
+/// (#2368).
+pub fn already(pieces: &[Written]) -> String {
+    if pieces.is_empty() {
+        return String::new();
+    }
+    let names: Vec<String> = pieces
+        .iter()
+        .map(|p| {
+            std::path::Path::new(&p.path)
+                .file_name()
+                .map_or_else(|| p.path.clone(), |n| n.to_string_lossy().to_string())
+        })
+        .collect();
+    format!("; {} already split: {}", pieces.len(), names.join(", "))
 }
 
 /// A split of one demo failed.
@@ -109,7 +147,7 @@ pub fn split_failed(demo: impl Display, err: impl Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use native::demo_split_run::{MapFailure, Written};
+    use native::demo_split_run::MapFailure;
 
     #[test]
     fn the_scan_lines_say_where_how_many_and_how_long() {
@@ -160,11 +198,12 @@ mod tests {
         }
     }
 
-    fn report(written: Vec<Written>, failed: Vec<MapFailure>, cancelled: bool) -> SplitReport {
-        SplitReport {
+    fn outcome(written: Vec<Written>, failed: Vec<MapFailure>, cancelled: bool) -> SplitDone {
+        SplitDone {
             written,
             failed,
             cancelled,
+            ..SplitDone::default()
         }
     }
 
@@ -172,14 +211,14 @@ mod tests {
     fn the_end_line_covers_done_cancelled_and_failed() {
         let done = end_line(
             "a.dem",
-            &Ok(report(vec![piece(10), piece(5)], vec![], false)),
+            &Ok(outcome(vec![piece(10), piece(5)], vec![], false)),
             1.0,
         );
         assert!(
             done.contains("done in") && done.ends_with("2 piece(s) written, 15 bytes"),
             "{done}"
         );
-        let cut = end_line("a.dem", &Ok(report(vec![piece(10)], vec![], true)), 1.0);
+        let cut = end_line("a.dem", &Ok(outcome(vec![piece(10)], vec![], true)), 1.0);
         assert!(cut.contains("cancelled after"), "{cut}");
         assert_eq!(
             end_line("a.dem", &Err("boom".into()), 1.0),
@@ -193,7 +232,7 @@ mod tests {
     fn the_end_line_names_each_map_that_failed() {
         let some = end_line(
             "a.dem",
-            &Ok(report(
+            &Ok(outcome(
                 vec![piece(10)],
                 vec![failure("boom"), failure("bang")],
                 false,
@@ -207,18 +246,65 @@ mod tests {
         );
         let none = end_line(
             "a.dem",
-            &Ok(report(vec![], vec![failure("boom")], false)),
+            &Ok(outcome(vec![], vec![failure("boom")], false)),
             1.0,
         );
         assert_eq!(none, "[split] a.dem failed: boom");
         let cut = end_line(
             "a.dem",
-            &Ok(report(vec![], vec![failure("boom")], true)),
+            &Ok(outcome(vec![], vec![failure("boom")], true)),
             1.0,
         );
         assert!(
             cut.contains("cancelled after") && cut.ends_with("; 1 failed: boom"),
             "{cut}"
         );
+    }
+
+    #[test]
+    fn the_end_line_names_the_maps_left_out() {
+        let mut done = outcome(vec![piece(10)], vec![], false);
+        done.left_out = vec![LeftOut {
+            index: 1,
+            map: "dod_railroad2_s9a".into(),
+            seconds: 7.0,
+        }];
+        let line = end_line("a.dem", &Ok(done), 1.0);
+        assert!(
+            line.ends_with(
+                "1 piece(s) written, 10 bytes; left out 1 map: dod_railroad2_s9a (7.0 s)"
+            ),
+            "{line}"
+        );
+        let two = [
+            LeftOut {
+                index: 1,
+                map: "dod_a".into(),
+                seconds: 7.0,
+            },
+            LeftOut {
+                index: 2,
+                map: "dod_b".into(),
+                seconds: 3.0,
+            },
+        ];
+        assert_eq!(
+            left_out(&two),
+            "; left out 2 maps: dod_a (7.0 s), dod_b (3.0 s)"
+        );
+    }
+
+    #[test]
+    fn the_end_line_counts_the_pieces_already_there() {
+        let mut done = outcome(vec![piece(10)], vec![], false);
+        let mut there = piece(7);
+        there.path = "E:/demos/a_split1_armory.dem".into();
+        done.already = vec![there];
+        let line = end_line("a.dem", &Ok(done), 1.0);
+        assert!(
+            line.ends_with("1 piece(s) written, 10 bytes; 1 already split: a_split1_armory.dem"),
+            "{line}"
+        );
+        assert_eq!(already(&[]), "");
     }
 }

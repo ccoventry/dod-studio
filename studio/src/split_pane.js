@@ -26,6 +26,26 @@ import { fileNameOf } from './path_display.js';
  *  map loading as the recording stopped. */
 export const SHORT_MAP_SECONDS = 60;
 
+/** A map's length in seconds from its MapSegment, or null when there is no
+ *  segment. A repaired demo's last map reads its real length: native's
+ *  segments end it on the frame before a closing frame an older repair
+ *  stamped 0 s (#2368), so it is ticked or not by its length like any map. */
+export function mapLength(seg) {
+  return seg ? seg.end_seconds - seg.start_seconds : null;
+}
+
+/** Whether a demo is split: each map worth keeping has its piece in
+ *  `splitFiles`, by `lengths` (one per map, null when unknown). One under a
+ *  minute isn't, unless every map is (native's keep_at_least). Pure. */
+export function everyMapSplit(splitFiles, lengths) {
+  const short = (len) => len !== null && len < SHORT_MAP_SECONDS;
+  const allShort = lengths.every(short);
+  return lengths.length > 0 && lengths.every((len, k) => Boolean(splitFiles?.[k]) || (short(len) && !allShort));
+}
+
+/** The "Already split" chip of a demo's heading. */
+const splitChip = () => `<span class="split-done-chip" title="${escapeHtml(STRINGS.SPLIT.ALREADY_SPLIT_DEMO_TITLE)}">${escapeHtml(STRINGS.SPLIT.ALREADY_SPLIT_CHIP)}</span>`;
+
 const folderOf = (path) => path.slice(0, path.length - fileNameOf(path).length).replace(/[\\/]$/, '');
 /** `name` in the folder of `path`, with `path`'s own separator. */
 const besidePath = (path, name) => path.slice(0, path.length - fileNameOf(path).length) + name;
@@ -60,10 +80,11 @@ export function initSplitPane() {
   const refresh = () => { findBtn.disabled = !folderInput?.value?.trim() || scanning || splitting > 0; };
   let scanning = false;
   let splitting = 0;
-  // The listed demos, for the status bar's line (#844).
+  // The listed demos with their maps' lengths, for the status bar's line
+  // (#844).
   let shownDemos = [];
   const updateFooter = () => setAuditorFooter('split', STRINGS.SPLIT.footer(
-    shownDemos.length, shownDemos.filter((d) => (d.split_files || []).some(Boolean)).length));
+    shownDemos.length, shownDemos.filter(({ demo, lengths }) => everyMapSplit(demo.split_files, lengths)).length));
   folderInput?.addEventListener('input', refresh);
   refresh();
 
@@ -138,10 +159,7 @@ export function initSplitPane() {
   /// Adds `d`'s card with its maps' lengths from `segs` (ticks final: a map
   /// under a minute or already split starts unticked), or `failed`'s reason.
   function addCard(d, i, segs, failed) {
-    const length = (k) => {
-      const seg = segs?.find((s) => s.index === k);
-      return seg ? seg.end_seconds - seg.start_seconds : null;
-    };
+    const lengths = d.maps.map((_, k) => mapLength(segs?.find((s) => s.index === k)));
     const box = document.createElement('div');
     box.className = 'split-demo';
     box.dataset.demo = String(i);
@@ -149,7 +167,7 @@ export function initSplitPane() {
         <div class="split-demo-head">
           <strong class="split-demo-name" title="${escapeHtml(d.path)}">${escapeHtml(fileNameOf(d.path))}</strong>
           <span class="split-demo-meta" title="${escapeHtml(STRINGS.SPLIT.SOURCE_TITLE[d.source] || '')}">${mb(d.size_bytes)} MB · ${escapeHtml(STRINGS.SPLIT.mapsCount(d.maps.length))} · ${escapeHtml(folderOf(d.path))}</span>
-          ${(d.split_files || []).some(Boolean) ? `<span class="split-done-chip" title="${escapeHtml(STRINGS.SPLIT.ALREADY_SPLIT_TITLE)}">${escapeHtml(STRINGS.SPLIT.ALREADY_SPLIT_CHIP)}</span>` : ''}
+          ${everyMapSplit(d.split_files, lengths) ? splitChip() : ''}
         </div>
         <table class="split-maps analyzer-table">
           <thead>
@@ -167,7 +185,7 @@ export function initSplitPane() {
           </thead>
           <tbody>
             ${d.maps.map((m, k) => {
-              const len = length(k);
+              const len = lengths[k];
               const done = d.split_files?.[k];
               const short = len !== null && len < SHORT_MAP_SECONDS;
               const cls = [done ? 'split-done' : '', short ? 'split-short' : ''].filter(Boolean).join(' ');
@@ -194,7 +212,7 @@ export function initSplitPane() {
           </div>
           <span class="split-result">${failed ? escapeHtml(STRINGS.SPLIT.detailsFailed(failed)) : ''}</span>
         </div>`;
-    box.querySelector('.split-go').addEventListener('click', () => split(d, box));
+    box.querySelector('.split-go').addEventListener('click', () => split(d, box, lengths));
     box.querySelector('.split-cancel').addEventListener('click', (e) => {
       e.currentTarget.disabled = true;
       const note = box.querySelector('.split-cancel-note');
@@ -207,7 +225,7 @@ export function initSplitPane() {
     });
     updateGo(box);
     list.appendChild(box);
-    shownDemos = [...shownDemos, d];
+    shownDemos = [...shownDemos, { demo: d, lengths }];
     updateFooter();
   }
 
@@ -253,7 +271,7 @@ export function initSplitPane() {
     }
   }
 
-  async function split(demo, box) {
+  async function split(demo, box, lengths) {
     const keep = [...box.querySelectorAll('.split-keep:checked')].map((c) => Number(c.dataset.map));
     const result = box.querySelector('.split-result');
     const go = box.querySelector('.split-go');
@@ -288,6 +306,9 @@ export function initSplitPane() {
       demo.split_files = demo.split_files || demo.maps.map(() => null);
       for (const w of (outcome?.written ?? []).filter((x) => Number.isInteger(x.index))) {
         demo.split_files[w.index] = fileNameOf(w.path);
+      }
+      if (everyMapSplit(demo.split_files, lengths) && !box.querySelector('.split-done-chip')) {
+        box.querySelector('.split-demo-head').insertAdjacentHTML('beforeend', splitChip());
       }
       updateFooter();
     } catch (err) {

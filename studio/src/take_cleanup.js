@@ -9,7 +9,8 @@
 // may go: only ones whose every render finished with the clip file still
 // there. This module is the setting (its hint, the option that needs the
 // permanent choice, and the confirm when that choice is turned on) and what
-// the backend reports: a progress bar in the Render tab, then one toast.
+// the backend reports: a progress bar in the Render tab, then what went and
+// what couldn't, as toasts.
 //
 // Everything above the page wiring is DOM-free so it can be unit tested
 // (take_cleanup.test.js).
@@ -70,17 +71,26 @@ export function progressText({ step, done, total } = {}) {
 }
 
 /**
- * The toast for a `take_cleanup_done` payload: `{ message, level }`, or `null`
- * when nothing went and nothing needs saying.
+ * The toasts for a `take_cleanup_done` payload, each `{ message, level }`:
+ * what went, then what couldn't go or what the job is short of. A pass that
+ * deleted some takes and failed on others says both. Empty when nothing went
+ * and nothing needs saying.
  */
-export function doneToast(payload, formatSize) {
+export function doneToasts(payload, formatSize) {
   const deleted = payload?.deleted || [];
   const failed = payload?.failed || [];
-  if (failed.length > 0) {
-    return { message: STRINGS.TAKE_CLEANUP.failedToast(failed.length, failed[0].error), level: 'error' };
+  const toasts = [];
+  if (deleted.length > 0) {
+    const total = deleted.reduce((sum, d) => sum + (Number(d.size_bytes) || 0), 0);
+    toasts.push({
+      message: STRINGS.TAKE_CLEANUP.doneToast(deleted.length, formatSize(total), payload.reason, payload.method),
+      level: 'success',
+    });
   }
-  if (payload?.short) {
-    return {
+  if (failed.length > 0) {
+    toasts.push({ message: STRINGS.TAKE_CLEANUP.failedToast(failed.length, failed[0].error), level: 'error' });
+  } else if (payload?.short) {
+    toasts.push({
       message: STRINGS.TAKE_CLEANUP.shortToast(
         payload.reason,
         formatSize(payload.short.needed_bytes),
@@ -88,14 +98,9 @@ export function doneToast(payload, formatSize) {
         Number(payload.short.moved_takes) || 0,
       ),
       level: 'warning',
-    };
+    });
   }
-  if (deleted.length === 0) return null;
-  const total = deleted.reduce((sum, d) => sum + (Number(d.size_bytes) || 0), 0);
-  return {
-    message: STRINGS.TAKE_CLEANUP.doneToast(deleted.length, formatSize(total), payload.reason, payload.method),
-    level: 'success',
-  };
+  return toasts;
 }
 
 /**
@@ -150,10 +155,11 @@ export function createTakeCleanupSetting({ confirm, render, onChange }) {
 
 /**
  * Subscribes to the backend's reports. `showProgress(progress | null)` paints
- * the bar; `toast(message, level)` shows the end. `deleteTakeOwnsBar()` says
- * a Delete Take the user started is running: the bar is shared, and while it
- * runs clean-up neither paints it nor takes it down, so a held capture's room
- * request can't hide the user's delete (#1684).
+ * the bar; `toast(message, level)` shows each of the end's toasts
+ * (`doneToasts`). `deleteTakeOwnsBar()` says a Delete Take the user started is
+ * running: the bar is shared, and while it runs clean-up neither paints it nor
+ * takes it down, so a held capture's room request can't hide the user's delete
+ * (#1684).
  */
 export function createTakeCleanupReports({
   listen: subscribe, showProgress, toast, formatSize, deleteTakeOwnsBar = () => false,
@@ -164,8 +170,7 @@ export function createTakeCleanupReports({
   });
   subscribe('take_cleanup_done', (event) => {
     if (!deleteTakeOwnsBar()) showProgress(null);
-    const result = doneToast(event?.payload, formatSize);
-    if (result) toast(result.message, result.level);
+    doneToasts(event?.payload, formatSize).forEach(({ message, level }) => toast(message, level));
   });
 }
 

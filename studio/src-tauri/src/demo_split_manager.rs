@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use native::demo_maps_scan::{DemoMaps, find_multi_map_demos};
 use native::demo_split::{MapSegment, quick_demo_segments};
 use native::demo_split_run::{
-    Keep, MapFailure, SplitProgress, SplitReport, Written, split_file_report, sweep_left_parts,
+    Keep, MapFailure, SplitDone, SplitProgress, Written, split_file_report, sweep_left_parts,
 };
 use native::demo_split_status::{SplitStatus, split_status};
 use native::patch::protocol47_files::record::named_part_files;
@@ -140,11 +140,11 @@ pub async fn split_demo_maps(
     let key = path.clone();
     let result = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let stop = || cancel.load(Ordering::Relaxed);
-        split_with_events(&app_handle, &path, Keep::These(&keep), &map_dirs, &stop).map(|r| {
+        split_with_events(&app_handle, &path, Keep::These(&keep), &map_dirs, &stop).map(|done| {
             SplitOutcome {
-                written: r.written,
-                failed: r.failed,
-                cancelled: r.cancelled,
+                written: done.written,
+                failed: done.failed,
+                cancelled: done.cancelled,
             }
         })
     }))
@@ -166,14 +166,16 @@ pub fn cancel_demo_split(
 }
 
 /// Split now (#217): every map at least `min_seconds` long, with one parse of
-/// the demo (the maps' lengths come from it too).
+/// the demo (the maps' lengths come from it too). Answers what it wrote and
+/// the maps it left out as shorter, so the message that ends it names them
+/// (#2368), or fails when any map did.
 #[tauri::command]
 pub async fn split_demo_auto(
     app_handle: AppHandle,
     settings: tauri::State<'_, SettingsManager>,
     path: String,
     min_seconds: f32,
-) -> Result<Vec<Written>, String> {
+) -> Result<SplitDone, String> {
     let map_dirs = game_map_dirs(&settings);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         split_with_events(
@@ -183,8 +185,7 @@ pub async fn split_demo_auto(
             &map_dirs,
             &|| false,
         )
-        .and_then(|r| r.into_written())
-        .map(|(written, _)| written)
+        .and_then(SplitDone::unless_failed)
     }))
     .await
 }
@@ -215,7 +216,7 @@ fn split_with_events(
     keep: Keep,
     map_dirs: &[PathBuf],
     cancel: &(dyn Fn() -> bool + Sync),
-) -> Result<SplitReport, String> {
+) -> Result<SplitDone, String> {
     let started = std::time::Instant::now();
     let what = match &keep {
         Keep::These(maps) => crate::messages::split::ticked_maps(maps.len()),
