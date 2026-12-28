@@ -74,10 +74,13 @@ impl BinCheck {
     /// What becomes of `file` (`size` bytes) in the Recycle Bin once the ones
     /// before it are there. One that is kept is counted as in it.
     pub fn count_in(&mut self, file: &Path, size: u64) -> BinAnswer {
-        // A link can lead to a share.
+        // Not asked about: a share that is offline waits on the network.
+        if is_network_path(file) {
+            return BinAnswer::NoBin;
+        }
         let real = self.unattended.then(|| std::fs::canonicalize(file).ok());
         let file = real.as_ref().and_then(Option::as_deref).unwrap_or(file);
-        // Not asked about: a share that is offline waits on the network.
+        // A link can lead to a share.
         if is_network_path(file) {
             return BinAnswer::NoBin;
         }
@@ -112,11 +115,11 @@ const LONGEST_FOLDER: usize = 247;
 /// Whether `path`, or anything in it, has a path too long for the Recycle Bin:
 /// Windows asks whether to delete that for good. Measured on the real folder,
 /// which a junction or a `subst` drive can make longer than it is written. A
-/// path that can't be resolved has nothing to move; a folder in it that can't
-/// be listed may hold a longer one, so it counts.
+/// path that is gone has nothing to move; one that is there but can't be
+/// opened, or holds a folder that can't be listed, counts as too long.
 pub fn path_too_long(path: &Path) -> bool {
     let Ok(real) = std::fs::canonicalize(path) else {
-        return false;
+        return path.symlink_metadata().is_ok();
     };
     walkdir::WalkDir::new(real).into_iter().any(|entry| {
         let Ok(entry) = entry else {
@@ -368,7 +371,11 @@ mod tests {
         assert_eq!(facts(Some(50), 2).max_bytes(), Some(20 * MB));
         assert_eq!(facts(Some(50), 10).max_bytes(), Some(50 * MB));
         assert_eq!(facts(None, 2).max_bytes(), Some(20 * MB));
-        assert_eq!(facts(Some(50), u32::MAX).max_bytes(), Some(50 * MB));
+        let no_sense = BinFacts {
+            drive_bytes: Some(1024 * 1024 * MB),
+            ..facts(Some(50), u32::MAX)
+        };
+        assert_eq!(no_sense.max_bytes(), Some(50 * MB));
         let unknown = BinFacts {
             drive_bytes: None,
             ..facts(Some(50), 2)
