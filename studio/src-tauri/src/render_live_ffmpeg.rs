@@ -1,23 +1,18 @@
 //! Configuration > Paths' FFmpeg as Settings has it now (#1658). A render
 //! batch used to keep the FFmpeg path resolved when its takes were queued, so
 //! Retry and Reset kept failing "FFmpeg not found" after the user fixed the
-//! setting, until Clear Queue and a rescan. Start reads it again, and so does
-//! each render as it starts, which also looks whether the file is still there
-//! (#2455: its drive can go away while a batch runs). A picked path whose
-//! file is gone is not an error when another FFmpeg exists (the bundled one,
-//! then the Windows PATH): renders use it, and the activity log and one toast
-//! per batch say so. Only with no other FFmpeg do renders fail, naming the
-//! picked path.
-//!
-//! Every look at the disk is on the blocking pool, and a render's own is in
-//! that render's task: a drive that doesn't answer can take 20 seconds, which
-//! would hold up the scheduler's loop and with it every other render.
+//! setting, until Clear Queue and a rescan. Start and each scheduler pass
+//! read it again, the way the export folders (#1430, `render_export_dirs.rs`)
+//! are followed. A picked path whose file is gone is not an error when
+//! another FFmpeg exists (the bundled one, then the Windows PATH): renders use
+//! it, and the activity log and one toast per batch say so. Only with no
+//! other FFmpeg do renders fail, naming the picked path.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
-use native::hlcr::config::{RenderCodec, RenderConfig};
+use native::hlcr::config::RenderConfig;
 use native::shared::hlae_ffmpeg::{bare_name_found, resolve_absolute};
 use tauri::{AppHandle, Emitter};
 
@@ -164,12 +159,13 @@ fn announce_missing(app: &AppHandle, choice: &Choice) {
     );
 }
 
-/// What Settings saved last, and what was last announced as missing. The
-/// setting is `None` until Settings load, when the path a batch was queued
-/// with stands; `Some(None)` is "no override".
+/// What Settings saved last, with how many times it has changed, and what
+/// was last announced as missing. The setting is `None` until Settings load,
+/// when the path a batch was queued with stands; `Some(None)` is "no
+/// override".
 #[derive(Clone, Default)]
 pub(crate) struct LiveFfmpegPath {
-    setting: Arc<RwLock<Option<Option<String>>>>,
+    setting: Arc<RwLock<(u64, Option<Option<String>>)>>,
     announced: Arc<Mutex<Option<Choice>>>,
 }
 
@@ -177,12 +173,17 @@ impl LiveFfmpegPath {
     /// Settings were loaded or saved with `setting`. Returns whether that
     /// changed it, for the activity log.
     pub fn saved(&self, setting: &Option<String>) -> bool {
-        let before = write_or_recover(&self.setting).replace(setting.clone());
-        before.is_some_and(|old| old != *setting)
+        let mut live = write_or_recover(&self.setting);
+        let changed = live.1.as_ref().is_some_and(|old| old != setting);
+        if changed {
+            live.0 += 1;
+        }
+        live.1 = Some(setting.clone());
+        changed
     }
 
     /// Cloned out so no lock is held while the path is worked out.
-    fn snapshot(&self) -> Option<Option<String>> {
+    fn snapshot(&self) -> (u64, Option<Option<String>>) {
         read_or_recover(&self.setting).clone()
     }
 
@@ -229,7 +230,8 @@ impl LiveFfmpegPath {
         &self,
         mut config: RenderConfig,
     ) -> (RenderConfig, FfmpegInUse, Option<Choice>) {
-        let choice = self.snapshot().map(|setting| choose(&setting));
+        let (count, setting) = self.snapshot();
+        let choice = setting.map(|setting| choose(&setting));
         if let Some(choice) = &choice
             && choice.path != config.ffmpeg_path
         {
@@ -241,64 +243,70 @@ impl LiveFfmpegPath {
         }
         let follower = FfmpegInUse {
             live: self.clone(),
-            choose,
-            last: Arc::new(Mutex::new(LastUsed {
-                known: choice.clone(),
-                path: config.ffmpeg_path.clone(),
-            })),
+            seen: Some(count),
+            known: choice.clone(),
+            path: config.ffmpeg_path.clone(),
         };
         (config, follower, choice)
     }
 }
 
-/// What a batch's renders ran last, so that a change is said once.
-struct LastUsed {
+/// An FFmpeg change a pass took.
+pub(crate) struct Change {
+    pub old: String,
+    pub now: Choice,
+}
+
+/// The FFmpeg one render batch runs, following [`LiveFfmpegPath`].
+pub(crate) struct FfmpegInUse {
+    live: LiveFfmpegPath,
+    /// The change count last taken.
+    seen: Option<u64>,
     /// The choice last taken, so a pick that goes missing is a change even
     /// when the FFmpeg that runs is the same.
     known: Option<Choice>,
     path: String,
 }
 
-/// An FFmpeg change a render took.
-struct Change {
-    old: String,
-    now: Choice,
-}
-
-/// The FFmpeg one render batch runs, following [`LiveFfmpegPath`] and the
-/// disk. Every render of the batch has a clone and asks it as it starts.
-#[derive(Clone)]
-pub(crate) struct FfmpegInUse {
-    live: LiveFfmpegPath,
-    /// [`choose`], which the tests replace: what it finds is the machine's.
-    choose: fn(&Option<String>) -> Choice,
-    last: Arc<Mutex<LastUsed>>,
-}
-
 impl FfmpegInUse {
-    /// [`apply_logged`](Self::apply_logged) saying a missing pick as the app does.
-    pub async fn apply_for(&self, app: &AppHandle, config: &mut RenderConfig) {
-        self.apply_logged(&|c| announce_missing(app, c), config)
-            .await;
+    /// Puts the FFmpeg for renders starting now into `config` and returns the
+    /// change when there is one: once per pass for every job of it. The path
+    /// is worked out here, with no lock held.
+    pub fn apply(&mut self, config: &mut RenderConfig) -> Option<Change> {
+        let (count, setting) = self.live.snapshot();
+        let setting = setting?;
+        if self.seen == Some(count) {
+            return None;
+        }
+        self.seen = Some(count);
+        let now = choose(&setting);
+        let differs = match self.known.replace(now.clone()) {
+            Some(before) => before != now,
+            None => now.path != self.path,
+        };
+        if !differs {
+            return None;
+        }
+        self.path = now.path.clone();
+        let old = std::mem::replace(&mut config.ffmpeg_path, now.path.clone());
+        Some(Change { old, now })
     }
 
-    /// Puts the FFmpeg there is now into `config`, the config of a render
-    /// about to start, once the disk has been looked at. The batch's first
-    /// render to find a change logs it, with the new FFmpeg's version line (as
-    /// a batch's start does, #1492), and says a missing pick. A Skip render
-    /// runs no FFmpeg, so nothing is looked at for it.
-    pub async fn apply_logged(&self, say: &(dyn Fn(&Choice) + Sync), config: &mut RenderConfig) {
-        if config.target_codec == RenderCodec::SourceCopy {
-            return;
-        }
-        let batch = self.clone();
-        // Only a panic in the look ends the task without an answer; the render
-        // then runs the FFmpeg the batch ran last.
-        let change = tokio::task::spawn_blocking(move || batch.look())
-            .await
-            .unwrap_or(None);
-        config.ffmpeg_path = lock_or_recover(&self.last).path.clone();
-        let Some(change) = change else {
+    /// [`apply_logged`](Self::apply_logged) saying a missing pick as the app does.
+    pub fn apply_for(&mut self, app: &AppHandle, config: &mut RenderConfig, resumable: bool) {
+        self.apply_logged(&|c| announce_missing(app, c), config, resumable);
+    }
+
+    /// [`apply`](Self::apply), logging the swap and the new FFmpeg's version
+    /// line (as a batch's start does, #1492) on the blocking pool when the
+    /// FFmpeg that runs changed, and a missing pick once.
+    pub fn apply_logged(
+        &mut self,
+        say: &(dyn Fn(&Choice) + Sync),
+        config: &mut RenderConfig,
+        resumable: bool,
+    ) {
+        let Some(change) = self.apply(config) else {
             return;
         };
         if self.live.take_announce(&change.now) {
@@ -310,7 +318,6 @@ impl FfmpegInUse {
                 &change.now.path,
             ));
             let now = change.now.path;
-            let resumable = config.resumable_renders;
             tokio::task::spawn_blocking(move || {
                 native::log_markdown(&native::hlcr::renderer::render_batch_start_line(
                     &now, resumable,
@@ -318,39 +325,11 @@ impl FfmpegInUse {
             });
         }
     }
-
-    /// Works out the FFmpeg for the setting as it is now, with no lock held,
-    /// and takes it as the batch's. Returns the change when there is one.
-    /// Stats the disk, so on the blocking pool only.
-    fn look(&self) -> Option<Change> {
-        let mut setting = self.live.snapshot()?;
-        let now = loop {
-            let now = (self.choose)(&setting);
-            // Saved again during a slow look: its answer is out of date, and
-            // another render may have taken the newer one already.
-            let latest = self.live.snapshot()?;
-            if latest == setting {
-                break now;
-            }
-            setting = latest;
-        };
-        let mut last = lock_or_recover(&self.last);
-        let differs = match last.known.replace(now.clone()) {
-            Some(before) => before != now,
-            None => now.path != last.path,
-        };
-        if !differs {
-            return None;
-        }
-        let old = std::mem::replace(&mut last.path, now.path.clone());
-        Some(Change { old, now })
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A file that exists, standing in for a picked ffmpeg.exe.
     fn existing_file() -> String {
@@ -384,24 +363,11 @@ mod tests {
         (live, config, follower)
     }
 
-    /// The path the batch's next render runs, with every missing pick said
-    /// counted in `said`.
-    async fn next_render(batch: &FfmpegInUse, said: &AtomicUsize) -> String {
-        let mut config = RenderConfig::default();
-        let say = |_: &Choice| {
-            said.fetch_add(1, Ordering::SeqCst);
-        };
-        batch.apply_logged(&say, &mut config).await;
-        config.ffmpeg_path
-    }
-
-    #[tokio::test]
-    async fn the_queued_path_stands_until_settings_are_read() {
-        let (_, config, batch) = started(None, "queued.exe");
+    #[test]
+    fn the_queued_path_stands_until_settings_are_read() {
+        let (_, mut config, mut follower) = started(None, "queued.exe");
         assert_eq!(config.ffmpeg_path, "queued.exe");
-        let said = AtomicUsize::new(0);
-        assert_eq!(next_render(&batch, &said).await, "queued.exe");
-        assert_eq!(said.load(Ordering::SeqCst), 0);
+        assert!(follower.apply(&mut config).is_none());
     }
 
     /// Start takes the setting over the path the takes were queued with.
@@ -421,124 +387,37 @@ mod tests {
     }
 
     /// The bug: a path queued as `ffmpeg` is replaced by the one chosen later,
-    /// for the renders a running batch starts next (#1658).
+    /// for the renders a running batch starts next, once.
     #[test]
-    fn a_path_picked_after_queueing_reaches_the_next_render_and_is_one_change() {
-        let (live, _, batch) = started(Some(None), "ffmpeg");
-        assert!(batch.look().is_none());
+    fn a_path_picked_after_queueing_reaches_the_next_pass_once() {
+        let (live, mut config, mut follower) = started(Some(None), "ffmpeg");
+        assert!(follower.apply(&mut config).is_none());
         live.saved(&Some(existing_file()));
-        let change = batch.look().expect("a change");
+        let change = follower.apply(&mut config).expect("a change");
         assert_eq!(change.now.path, existing_file());
-        assert_eq!(lock_or_recover(&batch.last).path, existing_file());
-        assert!(batch.look().is_none(), "taken once");
+        assert_eq!(config.ffmpeg_path, existing_file());
+        assert!(follower.apply(&mut config).is_none(), "taken once");
     }
 
-    /// Start read "no override"; before the first render the user saves a path
+    /// Start read one setting, the user saved another before the scheduler's
+    /// first pass: that pass takes it.
+    #[test]
+    fn a_save_between_start_and_the_first_pass_is_not_missed() {
+        let (live, mut config, mut follower) = started(Some(None), "ffmpeg");
+        live.saved(&Some(existing_file()));
+        assert!(follower.apply(&mut config).is_some());
+        assert_eq!(config.ffmpeg_path, existing_file());
+    }
+
+    /// Start read "no override"; before the first pass the user saves a path
     /// with a typo. The FFmpeg that runs is the same, but the pick is
     /// reported.
     #[test]
     fn a_pick_that_goes_missing_after_start_is_reported_though_the_ffmpeg_is_the_same() {
-        let (live, _, batch) = started(Some(None), "ffmpeg");
+        let (live, mut config, mut follower) = started(Some(None), "ffmpeg");
         live.saved(&Some(GONE.to_string()));
-        let change = batch.look().expect("a change");
+        let change = follower.apply(&mut config).expect("a change");
         assert_eq!(change.now.missing.as_deref(), Some(GONE));
-    }
-
-    /// A batch started on a picked file in `dir`, on a PC whose other FFmpeg
-    /// is `C:/bundled/ffmpeg.exe`.
-    fn started_on_a_file_in(dir: &Path) -> (PathBuf, FfmpegInUse) {
-        let file = dir.join("ffmpeg.exe");
-        std::fs::write(&file, b"").unwrap();
-        let picked = file.to_string_lossy().into_owned();
-        let (_, _, mut batch) = started(Some(Some(picked)), "ffmpeg");
-        batch.choose = |s| choose_with(s, "C:/bundled/ffmpeg.exe", true, &none_on_path);
-        (file, batch)
-    }
-
-    /// #2455: the picked file goes away while a batch runs and the setting
-    /// stays the same. The renders that start later run the other FFmpeg, with
-    /// one warning for all of them.
-    #[tokio::test]
-    async fn renders_started_after_the_picked_file_goes_run_the_other_ffmpeg() {
-        let dir = crate::test_support::Scratch::new("ffmpeg_goes_mid_batch");
-        let (file, batch) = started_on_a_file_in(dir.path());
-        let said = AtomicUsize::new(0);
-        assert_eq!(next_render(&batch, &said).await, file.to_string_lossy());
-        std::fs::remove_file(&file).unwrap();
-        // Two at once, as two render slots start them, and one later.
-        let both = tokio::join!(next_render(&batch, &said), next_render(&batch, &said));
-        let later = next_render(&batch, &said).await;
-        for path in [both.0, both.1, later] {
-            assert_eq!(path, "C:/bundled/ffmpeg.exe");
-        }
-        assert_eq!(said.load(Ordering::SeqCst), 1);
-    }
-
-    /// The drive comes back: the picked file is used again, and going away a
-    /// second time is said again.
-    #[tokio::test]
-    async fn the_picked_file_is_used_again_once_it_is_back() {
-        let dir = crate::test_support::Scratch::new("ffmpeg_comes_back");
-        let (file, batch) = started_on_a_file_in(dir.path());
-        let said = AtomicUsize::new(0);
-        std::fs::remove_file(&file).unwrap();
-        next_render(&batch, &said).await;
-        std::fs::write(&file, b"").unwrap();
-        assert_eq!(next_render(&batch, &said).await, file.to_string_lossy());
-        assert_eq!(said.load(Ordering::SeqCst), 1);
-        std::fs::remove_file(&file).unwrap();
-        next_render(&batch, &said).await;
-        assert_eq!(said.load(Ordering::SeqCst), 2);
-    }
-
-    /// With no other FFmpeg the render keeps the picked path, so it fails
-    /// naming it.
-    #[tokio::test]
-    async fn a_picked_file_that_goes_with_no_other_ffmpeg_stays_the_renders_path() {
-        let dir = crate::test_support::Scratch::new("ffmpeg_goes_no_other");
-        let (file, mut batch) = started_on_a_file_in(dir.path());
-        batch.choose = |s| choose_with(s, "ffmpeg", false, &none_on_path);
-        std::fs::remove_file(&file).unwrap();
-        let said = AtomicUsize::new(0);
-        assert_eq!(next_render(&batch, &said).await, file.to_string_lossy());
-        assert_eq!(said.load(Ordering::SeqCst), 1);
-    }
-
-    /// A Skip render copies its file: no look at the disk, and no warning
-    /// about an FFmpeg it doesn't run.
-    #[tokio::test]
-    async fn a_skip_render_looks_for_no_ffmpeg() {
-        let (_, _, mut batch) = started(Some(Some(GONE.to_string())), "ffmpeg");
-        batch.choose = |_| panic!("looked at the disk");
-        let mut config = RenderConfig {
-            target_codec: RenderCodec::SourceCopy,
-            ffmpeg_path: "as queued".to_string(),
-            ..RenderConfig::default()
-        };
-        batch
-            .apply_logged(&|_| panic!("said something"), &mut config)
-            .await;
-        assert_eq!(config.ffmpeg_path, "as queued");
-    }
-
-    /// The setting is saved again while a render looks at a drive that is
-    /// slow to answer: the render runs what the setting says now.
-    #[test]
-    fn a_save_during_a_slow_look_is_looked_at_too() {
-        static LIVE: std::sync::OnceLock<LiveFfmpegPath> = std::sync::OnceLock::new();
-        let (live, _, mut batch) = started(Some(None), "ffmpeg");
-        LIVE.set(live.clone()).ok().unwrap();
-        live.saved(&Some("slow".to_string()));
-        batch.choose = |setting| {
-            if setting.as_deref() == Some("slow") {
-                LIVE.get().unwrap().saved(&Some("new".to_string()));
-            }
-            Choice {
-                path: setting.clone().unwrap_or_default(),
-                ..Default::default()
-            }
-        };
-        assert_eq!(batch.look().expect("a change").now.path, "new");
     }
 
     /// The finish step's question, answered as the renderer would: a file by
@@ -654,9 +533,9 @@ mod tests {
     async fn start_says_a_stale_pick_once_across_many_starts() {
         let live = LiveFfmpegPath::default();
         live.saved(&Some(GONE.to_string()));
-        let said = AtomicUsize::new(0);
+        let said = std::sync::atomic::AtomicUsize::new(0);
         let say = |_: &Choice| {
-            said.fetch_add(1, Ordering::SeqCst);
+            said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         };
         for _ in 0..300 {
             live.clone()
@@ -664,28 +543,31 @@ mod tests {
                 .await
                 .unwrap();
         }
-        assert_eq!(said.load(Ordering::SeqCst), 1);
+        assert_eq!(said.load(std::sync::atomic::Ordering::SeqCst), 1);
         live.saved(&Some("Z:/other/ffmpeg.exe".to_string()));
         live.clone()
             .start(&say, RenderConfig::default())
             .await
             .unwrap();
-        assert_eq!(said.load(Ordering::SeqCst), 2);
+        assert_eq!(said.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
-    /// A setting saved mid-batch that names no file is said once, though the
-    /// FFmpeg that runs did not change.
+    /// A pick that goes missing mid-batch is said once, and when the FFmpeg
+    /// that runs did not change there is no "changed" line to write.
     #[tokio::test]
     async fn a_pick_that_goes_missing_mid_batch_is_said_once() {
-        let (live, _, batch) = started(Some(None), "ffmpeg");
-        let said = AtomicUsize::new(0);
+        let (live, mut config, mut follower) = started(Some(None), "ffmpeg");
+        let said = std::sync::atomic::AtomicUsize::new(0);
+        let say = |_: &Choice| {
+            said.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        };
         live.saved(&Some(GONE.to_string()));
-        next_render(&batch, &said).await;
-        next_render(&batch, &said).await;
-        assert_eq!(said.load(Ordering::SeqCst), 1);
+        follower.apply_logged(&say, &mut config, true);
+        follower.apply_logged(&say, &mut config, true);
+        assert_eq!(said.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
-    /// Once per batch and choice, through the manager's own handle.
+    /// The same, through the manager's own handle.
     #[test]
     fn the_live_handle_remembers_what_it_announced() {
         let live = LiveFfmpegPath::default();
