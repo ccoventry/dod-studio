@@ -16,7 +16,7 @@ import { SHORT_MAP_SECONDS } from './split_pane.js';
 import { splitProgressView } from './split_progress.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
 import { durationTextMs } from './time_format.js';
-import { carryReport, firstMapPieceAdded, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
+import { carryReport, firstMapPieceIn, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
 import { highlightsSetAside, keepSetAside } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { renameUidsInTakeIndex } from './take_index.js';
@@ -122,6 +122,13 @@ export function createQueueSplit({
     // there, or one written again under the name of a cut-short file, whose
     // row the scan reads again and keeps the work of.
     const queued = written.filter((w) => getDemos().some((d) => samePath(d.path, w.path))).map((w) => w.path);
+    const keepInGroup = (demos) => {
+      const piece = firstMapPieceIn(written, demos);
+      if (piece) replaceInGroup(demo, piece);
+    };
+    // The scan doesn't add a piece that is in the queue already (#2368), so
+    // that one takes the original's place in its group here.
+    keepInGroup(getDemos());
     showToast(STRINGS.MAIN.queueSplitDone(name, written.map((w) => fileNameOf(w.path))) + alreadySentence(already)
       + cutShortSentence(cutShort) + leftOutSentence(leftOut, name), splitDoneToastType(leftOut), 6000);
     try {
@@ -133,10 +140,7 @@ export function createQueueSplit({
         // demo group inside the scan, before the scan's match grouping would
         // ask to group the parts again (#2263), as Repair & Split's does
         // (queue_repair.js); later maps' pieces are rows of their own.
-        beforeGrouping: (added) => {
-          const piece = firstMapPieceAdded(written, added);
-          if (piece) replaceInGroup(demo, piece);
-        },
+        beforeGrouping: keepInGroup,
       });
       carryWork(demo, written, queued);
     } finally {

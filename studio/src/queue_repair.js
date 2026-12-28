@@ -12,7 +12,7 @@ import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
 import { repairFailedToast, repairProgressView, repairResultText } from './repair_view.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
-import { carryReport, firstMapPieceAdded, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
+import { carryReport, firstMapPieceIn, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
 import { highlightsSetAside, keepSetAside } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
@@ -196,6 +196,12 @@ export function createQueueRepair({
     // A piece may be in the queue already, with work of its own
     // (queue_split.js).
     const queued = written.filter((w) => getDemos().some((d) => samePath(d.path, w.path))).map((w) => w.path);
+    const keepInGroup = (demos) => {
+      const piece = firstMapPieceIn(written, demos);
+      if (piece) replaceInGroup(demo, piece);
+    };
+    // The scan doesn't add a piece that is in the queue already.
+    keepInGroup(getDemos());
     showToast(repairSplitDoneText(result, written, leftOut, already, cutShort), splitDoneToastType(leftOut), 6000);
     try {
       await scan(written.map((w) => w.path), {
@@ -205,10 +211,7 @@ export function createQueueRepair({
         // piece written for map 0 is the same part: it takes the original's
         // place in its group, as a repair's demo does (#2081); later maps'
         // pieces are rows of their own.
-        beforeGrouping: (added) => {
-          const piece = firstMapPieceAdded(written, added);
-          if (piece) replaceInGroup(demo, piece);
-        },
+        beforeGrouping: keepInGroup,
       });
       carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)), queued);
     } finally {

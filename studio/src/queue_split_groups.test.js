@@ -65,6 +65,19 @@ describe('splitting a grouped queued demo', () => {
     expect(t.demos.map((d) => d.name)).toEqual(['p1.dem', 'p3.dem', 'p2_dod_anzio.dem', 'p2_dod_flash.dem']);
   });
 
+  it('puts a first map\'s piece that was in the queue already in its place, though the scan does not add it (#2368)', async () => {
+    const [p1, p2, piece] = [demo('p1'), demo('p2'), demo('p2_dod_anzio')];
+    h.written = [
+      { path: 'C:\\demos\\p2_dod_anzio.dem', index: 0 },
+      { path: 'C:\\demos\\p2_dod_flash.dem', index: 1 },
+    ];
+    const order = [];
+    const t = make([p1, p2, piece], order, ['C:\\demos\\p2_dod_anzio.dem']);
+    expect(await t.split.splitQueuedDemo(p2)).toBe(true);
+    expect(order).toEqual([['replace', 'p2.dem', 'p2_dod_anzio.dem'], 'grouping']);
+    expect(t.replaceInGroup).toHaveBeenCalledWith(p2, piece);
+  });
+
   it('touches no group when no piece was written for the first map', async () => {
     const p2 = demo('p2');
     h.written = [{ path: 'C:\\demos\\p2_dod_flash.dem', index: 1 }];

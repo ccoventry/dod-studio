@@ -32,8 +32,9 @@ function make(queued, order) {
     getDemos: () => t.demos,
     removeDemo: (d) => { t.demos = t.demos.filter((x) => x !== d); },
     // The scan queues the new demos, runs the hook, then its grouping.
+    // A demo queued already is not scanned again.
     scan: async (paths, { beforeGrouping }) => {
-      const added = paths.map((path) => demo(path.replace(/^.*\\|\.dem$/g, '')));
+      const added = paths.filter((p) => !t.demos.some((d) => d.path === p)).map((path) => demo(path.replace(/^.*\\|\.dem$/g, '')));
       t.demos.push(...added);
       beforeGrouping?.(added);
       order.push('grouping');
@@ -80,6 +81,21 @@ describe('repairing a queued demo', () => {
     });
     const order = [];
     const t = make([p1, p2, p3], order);
+    expect(await t.repair.repairAndSplitQueuedDemo(p2)).toBe(true);
+    expect(order).toEqual([['replace', 'p2.dem', 'p2_repaired_dod_anzio.dem'], 'grouping']);
+  });
+
+  it('Repair & Split puts a first map\'s piece that was in the queue already in its place (#2263)', async () => {
+    const [p1, p2, piece] = [demo('p1'), demo('p2'), demo('p2_repaired_dod_anzio')];
+    repairThenSplit.mockResolvedValue({
+      result: { verdict: 'repaired', written: 'C:\\demos\\p2_repaired.dem', holes: [{}] },
+      written: [
+        { path: 'C:\\demos\\p2_repaired_dod_anzio.dem', index: 0 },
+        { path: 'C:\\demos\\p2_repaired_dod_flash.dem', index: 1 },
+      ],
+    });
+    const order = [];
+    const t = make([p1, p2, piece], order);
     expect(await t.repair.repairAndSplitQueuedDemo(p2)).toBe(true);
     expect(order).toEqual([['replace', 'p2.dem', 'p2_repaired_dod_anzio.dem'], 'grouping']);
   });
