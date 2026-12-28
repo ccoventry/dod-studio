@@ -137,7 +137,7 @@ test.describe('master_pane Status and Review counts', () => {
   test('a count is in its colour token (the harness loads no stylesheet), and grey at zero', async ({ page }) => {
     await gotoHarness(page);
     const numbers = cells(page).nth(0).locator('span:not(.count-slash)');
-    await expect(numbers.nth(0)).toHaveAttribute('style', /color: var\(--warn-orange\)/);
+    await expect(numbers.nth(0)).toHaveAttribute('style', /color: var\(--status-pending\)/);
     await expect(numbers.nth(2)).toHaveAttribute('style', /color: var\(--text-dim\)/);
   });
 

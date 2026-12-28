@@ -297,6 +297,13 @@ export function isClipInProject(demoPath, streak, takenUids) {
   return isHighlightTracked(streak) || takenUids.has(streakUid(demoPath, streak));
 }
 
+/** How many highlights of `demos` are clips of the project. */
+export function countClips(demos, takeIndex) {
+  const taken = new Set(Object.values(takeIndex || {}).flat());
+  return (demos || []).reduce((sum, demo) =>
+    sum + (demo.streaks || []).filter((s) => isClipInProject(demo.path, s, taken)).length, 0);
+}
+
 /** True if any of a demo's highlights are tracked (see isHighlightTracked), or
  *  it holds work its last scan had no highlight for (set_aside.js). */
 export function isDemoTracked(demo) {

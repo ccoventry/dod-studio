@@ -98,7 +98,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
-    ("studio/src-tauri/src/settings_manager.rs", 860),
+    // Raised to 865 by the new look's switch (#2454), one more such field.
+    ("studio/src-tauri/src/settings_manager.rs", 865),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit).
     ("studio/src-tauri/src/capture_room_manager.rs", 1245),
@@ -152,7 +153,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app. Raised from
     // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
-    ("native/src/messages.rs", 2300),
+    // Raised again by #2302: the arguments that pick a word by its count.
+    ("native/src/messages.rs", 2351),
     // Raised to 1957 by #2247, its size (1900) plus 3%: the 188 lines after
     // its `mod tests;` (`CameraView` and the camera pose lookups) went
     // uncounted until the count stopped ending at an out-of-line test module.

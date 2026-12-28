@@ -43,12 +43,14 @@ describe('studio/src exports', () => {
   it('every exported name is read by another file', () => {
     const srcFiles = jsFilesIn(SRC).filter((f) => f.endsWith('.js'));
     const texts = new Map([...srcFiles, ...OTHER_ROOTS.flatMap(jsFilesIn)].map((f) => [f, readFileSync(f, 'utf8')]));
+    // Each file is split into its words once: searching every file for every
+    // name took most of Vitest's five seconds, and all of them on a busy PC.
+    const words = new Map([...texts].map(([file, text]) => [file, new Set(text.match(/[A-Za-z0-9_$]+/g))]));
     const unused = [];
     for (const file of srcFiles) {
       if (file.endsWith('.test.js')) continue;
       for (const name of exportedNames(texts.get(file))) {
-        const word = new RegExp(`(?<![A-Za-z0-9_$])${name.replace(/\$/g, '\\$')}(?![A-Za-z0-9_$])`);
-        const used = [...texts].some(([other, text]) => other !== file && word.test(text));
+        const used = [...words].some(([other, inFile]) => other !== file && inFile.has(name));
         if (!used) unused.push(`${path.basename(file)}: ${name}`);
       }
     }

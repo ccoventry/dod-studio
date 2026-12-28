@@ -129,7 +129,10 @@ fn a_read_only_demo_is_skipped_unchanged() {
     perms.set_readonly(true);
     std::fs::set_permissions(&path, perms.clone()).unwrap();
     let result = convert_and_swap(&path, None, &mut no_record);
-    #[allow(clippy::permissions_set_readonly_false)]
+    #[expect(
+        clippy::permissions_set_readonly_false,
+        reason = "writable again, so the test's folder can be removed"
+    )]
     perms.set_readonly(false);
     std::fs::set_permissions(&path, perms).unwrap();
     assert!(matches!(result, Err(SwapError::ReadOnly)), "{result:?}");
