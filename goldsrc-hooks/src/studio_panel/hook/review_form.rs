@@ -212,7 +212,7 @@ unsafe fn form(vgui: &Vgui) -> Option<(*mut c_void, Vpanel)> {
 
 /// The top of the panel chain GameUI hangs from (`StaticPanel`), which stays
 /// shown with the menu closed.
-unsafe fn root(vgui: &Vgui) -> Result<Vpanel, String> {
+pub(super) unsafe fn root(vgui: &Vgui) -> Result<Vpanel, String> {
     unsafe {
         let mut panel = vpanel_of(base_panel(vgui)?);
         for _ in 0..32 {

@@ -48,7 +48,7 @@
 //! `<game>\dod_addon\dodstudio_ui\` (or `dod\dodstudio_ui\` without
 //! `-addons`, or while only that one exists: [`res_dir`]): `DodStudio.res` for the window, then one per
 //! tab in [`PAGES`] (`Playback.res`, `Demos.res`, `Highlights.res`,
-//! `Console.res`, `Settings.res`, `Commands.res`, `Studio.res`), and
+//! `Console.res`, `Settings.res`, `Commands.res`, `Review.res`), and
 //! `ReviewForm.res` for the review's kill range and note form (#1139, its own
 //! small window over the demo, `hook::review_form`). Our own folder beside
 //! `dodstudio_hd` -- never `dod\resource`, which is the user's. Each default
@@ -84,6 +84,9 @@ mod demos_tab;
 mod panel_toggles;
 /// The layout files, and what the Settings tab used to save.
 mod saved_settings;
+/// Where a tab's controls go at the tab's size now.
+#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+mod tab_fit;
 /// The Settings tab's changes, for this session only.
 mod tried_settings;
 /// The game's own console and VCR bar kept in use where the window can't open.
@@ -130,7 +133,7 @@ pub struct Page {
 }
 
 /// The tabs, in strip order.
-pub const PAGES: [Page; 8] = [
+pub const PAGES: [Page; 7] = [
     Page {
         name: c"Playback",
         title: c"Playback",
@@ -183,15 +186,6 @@ pub const PAGES: [Page; 8] = [
             c"dodstudio_ui/Commands.res",
             "Commands.res",
             include_str!("../ui/Commands.res"),
-        ),
-    },
-    Page {
-        name: c"Studio",
-        title: c"Studio",
-        res: (
-            c"dodstudio_ui/Studio.res",
-            "Studio.res",
-            include_str!("../ui/Studio.res"),
         ),
     },
     Page {
@@ -616,7 +610,7 @@ const STREAKS_PAGE: usize = 2;
 const CONSOLE_PAGE: usize = 3;
 const SETTINGS_PAGE: usize = 4;
 /// The review mode's tab (#623).
-const REVIEW_PAGE: usize = 7;
+const REVIEW_PAGE: usize = 6;
 /// A check box named `cvar_<name>` on the Settings tab is bound to cvar
 /// `<name>`: it shows the cvar's value and sets it when clicked. Any tab
 /// layout can add more in build mode.
@@ -921,36 +915,37 @@ fn action_moves_the_demo(action: &Action) -> bool {
 
 /// Where the tab strip goes in a window whose client area is `client`
 /// (x, y, wide, tall): all of it, inset by [`SHEET_MARGIN`], less the help
-/// line along the bottom.
-fn sheet_bounds(client: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+/// line along the bottom, `help_tall`.
+fn sheet_bounds(client: (i32, i32, i32, i32), help_tall: i32) -> (i32, i32, i32, i32) {
     let (x, y, w, h) = client;
     (
         x + SHEET_MARGIN,
         y + SHEET_MARGIN,
         (w - 2 * SHEET_MARGIN).max(1),
-        (h - 2 * SHEET_MARGIN - HELP_TALL).max(1),
+        (h - 2 * SHEET_MARGIN - help_tall).max(1),
     )
 }
 
 /// The help line under the tab strip: what the control under the mouse does.
-fn help_bounds(sheet: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+fn help_bounds(sheet: (i32, i32, i32, i32), help_tall: i32) -> (i32, i32, i32, i32) {
     let (x, y, w, h) = sheet;
-    (x + 2, y + h + 2, (w - 4).max(1), HELP_TALL - 2)
+    (x + 2, y + h + 2, (w - 4).max(1), help_tall - 2)
 }
 
 /// The help line's panel name, in `DodStudio.res`.
 const HELP_LINE: &str = "HelpLine";
-const HELP_TALL: i32 = 22;
+/// Its text is 16 px tall, and in a window laid out bigger, as much bigger.
+const HELP_TALL: i32 = 24;
 
 /// The loading strip's panel name, in `DodStudio.res` (#797).
 const LOAD_STRIP: &str = "LoadStrip";
 /// How far the pages' controls move down while the strip shows.
 const LOAD_STRIP_TALL: i32 = 20;
 
-/// Where the loading strip goes on a page `page_wide` across: along its top,
-/// above the controls, which [`LOAD_STRIP_TALL`] pushes down.
-fn load_strip_bounds(page_wide: i32) -> (i32, i32, i32, i32) {
-    (8, 2, (page_wide - 16).max(1), LOAD_STRIP_TALL - 2)
+/// Where the loading strip goes on a page `page_wide` across: along the top,
+/// above the controls, which its `tall` pixels push down.
+fn load_strip_bounds(page_wide: i32, tall: i32) -> (i32, i32, i32, i32) {
+    (8, 2, (page_wide - 16).max(1), tall - 2)
 }
 
 /// What the loading strip says: how far the demo player has read the demo
@@ -1101,6 +1096,7 @@ mod hook {
     mod sort_arrows;
     /// The Highlights tab (#565).
     mod streaks_tab;
+    mod tab_layout;
     /// The hidden VCR bar's slider kept in step with playback (#663).
     mod vcr_sync;
 
@@ -1798,7 +1794,9 @@ mod hook {
             if vp == 0 {
                 return;
             }
-            let want = sheet_bounds((x, y, w, h));
+            tab_layout::update_size(vgui, vpanel_of(frame));
+            let help_tall = tab_layout::enlarged(HELP_TALL);
+            let want = sheet_bounds((x, y, w, h), help_tall);
             let now = vgui.rect(vp);
             if (now.0, now.1) != (want.0, want.1) {
                 let set_pos: XyFn = slot(vgui.panel, IPANEL_SET_POS);
@@ -1810,7 +1808,7 @@ mod hook {
             }
             let frame_vp = vpanel_of(frame);
             if let Some(line) = vgui.child_named(frame_vp, HELP_LINE) {
-                vgui.place(line, help_bounds(want));
+                vgui.place(line, help_bounds(want, help_tall));
             }
         }
     }
@@ -1992,98 +1990,6 @@ mod hook {
                             focus(vgui.panel, entry, 0);
                         }
                     }
-                }
-            }
-        }
-    }
-
-    /// Keeps each tab's controls fitted to the tab's size, by #410's rule: a
-    /// control spanning at least half the tab stretches with it, one near the
-    /// right or bottom edge keeps its distance from it, the rest stay. The
-    /// empty slots follow too, so what is borrowed into them does -- the
-    /// console's history grows with the window.
-    unsafe fn fit_pages(vgui: &Vgui, lent: &mut Lent) {
-        unsafe {
-            for stored in &PAGE_OBJECTS {
-                let page = vpanel_of(stored.load(Ordering::Acquire) as *mut c_void);
-                if page == 0 {
-                    continue;
-                }
-                let (_, _, w, h) = vgui.rect(page);
-                if w <= 0 || h <= 0 {
-                    continue;
-                }
-                let sheet = vpanel_of(SHEET.load(Ordering::Acquire) as *mut c_void);
-                let window_now = window(vgui).map(|(_, vp)| vgui.rect(vp));
-                let window_design = *lock_or_recover(&WINDOW_DESIGN);
-                let settings_page =
-                    vpanel_of(PAGE_OBJECTS[SETTINGS_PAGE].load(Ordering::Acquire) as *mut c_void);
-                if page == settings_page {
-                    let scroll = lent.settings_scroll;
-                    let Some(design) = lent.designs.iter_mut().find(|d| d.page == page) else {
-                        continue;
-                    };
-                    let (scroll, content) = place_settings(vgui, &design.controls, scroll, w, h);
-                    if design.logged != Some((w, h)) {
-                        design.logged = Some((w, h));
-                        crate::debug::report(&format!(
-                            "studio_panel: tab Settings is {w}x{h}, its rows {content} tall ({})",
-                            if content > h - load_strip::inset() {
-                                "it scrolls"
-                            } else {
-                                "all in view"
-                            }
-                        ));
-                    }
-                    lent.settings_scroll = scroll;
-                    continue;
-                }
-                let Some(design) = lent.designs.iter_mut().find(|d| d.page == page) else {
-                    continue;
-                };
-                if design.size.is_none() {
-                    // Laid out by the sheet: nearly as wide as it, and as tall
-                    // as it less the tab row.
-                    let (_, _, sw, sh) = vgui.rect(sheet);
-                    let (Some((_, _, fw, fh)), Some((dw, dh))) = (window_now, window_design) else {
-                        continue;
-                    };
-                    if w < sw - 24 || h < sh - 64 {
-                        continue;
-                    }
-                    design.size = Some((w - (fw - dw), h - (fh - dh)));
-                }
-                let Some(size) = design.size else { continue };
-                // Measured from where the controls end, so a tab that came out
-                // bigger than drawn still keeps its bottom row at the bottom
-                // (#609).
-                let rects: Vec<_> = design.controls.iter().map(|&(_, at)| at).collect();
-                // The loading strip takes the top of the tab (#797): fit the
-                // controls to the rest and move them down under it.
-                let inset = load_strip::inset();
-                let (fit_design, fit_now) =
-                    crate::window_layout::content_frame(&rects, size, (w, (h - inset).max(1)));
-                if design.logged != Some((w, h)) {
-                    design.logged = Some((w, h));
-                    crate::debug::report(&format!(
-                        "studio_panel: tab {} is {w}x{h}, laid out for {}x{}, fitted as {}x{} of {}x{}",
-                        vgui.name(page),
-                        size.0,
-                        size.1,
-                        fit_now.0,
-                        fit_now.1,
-                        fit_design.0,
-                        fit_design.1
-                    ));
-                }
-                for &(control, at) in &design.controls {
-                    // A tab's list fills whatever height the tab gains (#612).
-                    let want = if FILL_HEIGHT.contains(&vgui.name(control).as_str()) {
-                        crate::window_layout::fit_rect_tall(at, fit_design, fit_now)
-                    } else {
-                        crate::window_layout::fit_rect(at, fit_design, fit_now)
-                    };
-                    vgui.place(control, (want.0, want.1 + inset, want.2, want.3));
                 }
             }
         }
@@ -2856,7 +2762,7 @@ mod hook {
                 hold_minimum(&vgui, frame, vp, &mut lent);
                 if vgui.visible(vp) {
                     load_strip::update(&vgui, vp);
-                    fit_pages(&vgui, &mut lent);
+                    tab_layout::fit_pages(&vgui, &mut lent);
                     sync_settings(&vgui, &mut lent);
                     settings_notes::update(&vgui);
                     update_help(&vgui, vp, &mut lent);

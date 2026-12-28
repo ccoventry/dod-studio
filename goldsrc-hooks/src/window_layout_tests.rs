@@ -1,52 +1,5 @@
 use super::*;
 
-/// #609: the Console tab, drawn for 536x240, came out 60 px taller. Its
-/// input line must still follow the bottom when the window grows, and
-/// the history above it stretch.
-#[test]
-fn a_taller_tab_still_keeps_the_bottom_row_at_the_bottom() {
-    let controls = [(8, 6, 520, 196), (8, 208, 436, 24), (452, 208, 76, 24)];
-    let (design, now) = content_frame(&controls, (536, 300), (536, 400));
-    assert_eq!(design, (536, 240));
-    assert_eq!(now, (536, 340));
-    assert_eq!(fit_rect(controls[1], design, now), (8, 308, 436, 24));
-    assert_eq!(fit_rect(controls[0], design, now), (8, 6, 520, 296));
-    // Without it, the line stays put and the history runs under it.
-    assert_eq!(
-        fit_rect(controls[1], (536, 300), (536, 400)),
-        (8, 208, 436, 24)
-    );
-}
-
-#[test]
-fn a_layout_that_fills_its_tab_is_unchanged() {
-    let controls = [(8, 6, 520, 226)];
-    assert_eq!(
-        content_frame(&controls, (536, 240), (700, 500)),
-        ((536, 240), (700, 500))
-    );
-}
-
-/// The Studio tab's two rows end far above its bottom on purpose: its
-/// height is left as drawn. (Its width ends 40 px short, which is margin.)
-#[test]
-fn a_short_layout_is_left_as_drawn() {
-    let controls = [(8, 8, 160, 24), (8, 44, 480, 24)];
-    let ((_, design_h), (_, now_h)) = content_frame(&controls, (536, 240), (536, 400));
-    assert_eq!((design_h, now_h), (240, 400));
-}
-
-#[test]
-fn a_tab_list_takes_the_height_whatever_its_share() {
-    // Under half the design height: the half rule leaves it alone...
-    assert_eq!(fit_rect((8, 106, 520, 96), (536, 240), (900, 600)).3, 96);
-    // ...the list rule doesn't, and keeps its top and the width rule.
-    let r = fit_rect_tall((8, 106, 520, 96), (536, 240), (900, 600));
-    assert_eq!(r, (8, 106, 520 + 364, 96 + 360));
-    // Shrinking never goes below a pixel.
-    assert_eq!(fit_rect_tall((8, 106, 520, 96), (536, 240), (536, 10)).3, 1);
-}
-
 #[test]
 fn the_layout_file_round_trips() {
     let mut saved = BTreeMap::new();

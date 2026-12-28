@@ -839,13 +839,18 @@ matched anything this session, so a typo no longer fails silently. See
 Opens DoD Studio's own window in the game, or closes it if it's open. It sits
 with GameUI's windows, so press ESC for the menu to see it. Real tabs, like the
 Options and Find Servers windows (Playback, Demos, Highlights, Console,
-Settings, Commands, Studio), and never
-narrower than its tabs. The Playback buttons do what the VCR bar's do, so a
-demo has to be playing under `viewdemo`; the tab also shows the bar's own time
-slider and time label, and while the demo player is still reading the demo,
-how far it has got (#465). The Console tab holds the real console's history, input
-line and Submit button (Enter submits). Both are the original controls, lent
-by their windows while ours is open and handed back when it closes.
+Settings, Commands, Review), and never narrower than its tabs. In a bigger
+window the lists, the console and the long boxes grow, and everything else
+stays beside its label. On the 25th Anniversary build, whose text grows with
+the screen above 720 lines, the whole layout grows with the text as far as the
+window has room for it (#899). The Playback buttons do what the VCR bar's do,
+so a demo has to be playing under `viewdemo`; the tab also shows the bar's own
+time slider and time label, and while the demo player is still reading the
+demo, how far it has got (#465). The Console tab holds the real console's
+history, input line and Submit button (Enter submits), and a **Hook status**
+button that runs `ds_debug_status` (on a Studio tab of its own until #899).
+The slider, the time label and the console's controls are the original ones,
+lent by their windows while ours is open and handed back when it closes.
 The Demos tab lists the demos, with each one's map and date, and loads one
 with no demo playing. Click a column heading to sort by it; the boxes above
 filter by name or map (Search), map, HLTV or POV, and age in days.
@@ -918,7 +923,7 @@ is launched with `-addons` (#412); `dod\resource`'s menu is never written, and a
 `dod_addon` menu without the "DoD Studio" mark is left alone.
 
 The layouts are in `dod_addon\dodstudio_ui\` (or `dod\dodstudio_ui\` when the game has no `-addons`, or while only that one exists, as before #415): `DodStudio.res` for the window and
-one per tab (`Playback.res`, `Demos.res`, `Console.res`, `Studio.res`, `Review.res`), and `ReviewForm.res` for the review's kill range and note form (#1139), written
+one per tab (`Playback.res`, `Demos.res`, `Highlights.res`, `Console.res`, `Settings.res`, `Commands.res`, `Review.res`), and `ReviewForm.res` for the review's kill range and note form (#1139), written
 the first time and never overwritten. The empty `...Slot` controls in
 `Playback.res` and `Console.res` mark where the lent controls go. Edit a tab in-game with Ctrl+Shift+Alt+B on it, then
 Save. A button's `Command` can be a VCR command (`play`, `pause`, `faster`,

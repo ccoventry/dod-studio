@@ -173,6 +173,8 @@ fn the_command_takes_1_0_or_reset() {
     assert_eq!(request(Some("highlights")), Ok(Request::Tab(STREAKS_PAGE)));
     assert_eq!(request(Some("demos")), Ok(Request::Tab(DEMOS_PAGE)));
     assert!(request(Some("2")).is_err());
+    // The tab removed by #899.
+    assert!(request(Some("studio")).is_err());
 }
 
 #[test]
@@ -245,20 +247,17 @@ fn the_loading_strip_keeps_a_damaged_demos_line() {
 
 #[test]
 fn the_loading_strip_sits_above_the_controls_it_pushes_down() {
-    let (x, y, w, h) = load_strip_bounds(540);
+    let (x, y, w, h) = load_strip_bounds(540, LOAD_STRIP_TALL);
     assert_eq!((x, w), (8, 524));
     assert!(y >= 0 && y + h <= LOAD_STRIP_TALL);
-    assert!(load_strip_bounds(4).2 >= 1);
+    assert!(load_strip_bounds(4, LOAD_STRIP_TALL).2 >= 1);
 }
 
 #[test]
 fn the_tab_strip_fills_the_client_area_inside_a_margin() {
-    assert_eq!(
-        sheet_bounds((2, 28, 516, 210)),
-        (6, 32, 508, 202 - HELP_TALL)
-    );
+    assert_eq!(sheet_bounds((2, 28, 516, 210), 24), (6, 32, 508, 202 - 24));
     // Never inverted, however small the window gets.
-    let tiny = sheet_bounds((0, 0, 3, 3));
+    let tiny = sheet_bounds((0, 0, 3, 3), 24);
     assert!(tiny.2 >= 1 && tiny.3 >= 1);
 }
 
@@ -304,6 +303,7 @@ fn every_loan_has_its_slot_on_its_tab() {
     assert_eq!(PAGES[CONSOLE_PAGE].name, c"Console");
     assert_eq!(PAGES[SETTINGS_PAGE].name, c"Settings");
     assert_eq!(PAGES[COMMANDS_PAGE].name, c"Commands");
+    assert_eq!(PAGES[REVIEW_PAGE].name, c"Review");
 }
 
 #[test]

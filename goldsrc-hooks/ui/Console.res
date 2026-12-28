@@ -20,7 +20,7 @@
 		"fieldName"		"ConsoleEntrySlot"
 		"xpos"		"8"
 		"ypos"		"208"
-		"wide"		"436"
+		"wide"		"332"
 		"tall"		"24"
 		"visible"		"1"
 		"enabled"		"1"
@@ -32,7 +32,7 @@
 	{
 		"ControlName"		"Label"
 		"fieldName"		"ConsoleSubmitSlot"
-		"xpos"		"452"
+		"xpos"		"348"
 		"ypos"		"208"
 		"wide"		"76"
 		"tall"		"24"
@@ -56,5 +56,20 @@
 		"textAlignment"		"center"
 		"Command"		"engine ds_ui_console_in_panel 1"
 		"helptext"		"Turns on ds_ui_console_in_panel: the console key opens this tab."
+	}
+	"StatusButton"
+	{
+		"ControlName"		"Button"
+		"fieldName"		"StatusButton"
+		"xpos"		"432"
+		"ypos"		"208"
+		"wide"		"96"
+		"tall"		"24"
+		"visible"		"1"
+		"enabled"		"1"
+		"labelText"		"Hook status"
+		"textAlignment"		"center"
+		"Command"		"engine ds_debug_status"
+		"helptext"		"Print what DoD Studio's hook is doing to the console (ds_debug_status)."
 	}
 }
