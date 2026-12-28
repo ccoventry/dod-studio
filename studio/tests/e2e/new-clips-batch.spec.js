@@ -88,6 +88,8 @@ test('while the batch waits for room, it is stopped without another clip', async
   // What it waited for no longer matters, and no clip gets a turn.
   await expect(page.locator('#batch-status')).toBeHidden();
   await expect(place(page, THIRD)).not.toContainText('Next');
+  await status(page, { stage: 'checking', index: 2 });
+  await expect(strip(page).locator('.clips-strip-title').first()).toHaveText('Checking the takes');
   await endBatch(page, payload, { results: ['ok', 'ok', 'left', 'left'], stoppedFor: 'after_clip', endedBy: 'after_clip' });
   await expect(strip(page)).toContainText('2 of 4 captured');
   await expect(strip(page)).toContainText('Stopped after a clip. 2 not reached.');
@@ -111,6 +113,11 @@ test('a batch that ran while Studio was closed is waited for, then said like any
   await bootClips(page, { gameRuns: true });
   await expect(strip(page)).toContainText('The game may still be capturing');
   await expect(strip(page).getByRole('button')).toHaveCount(0);
+  await sendJobs(page, [job(2, { status: 'Rendering', progress: 40 })]);
+  await expect(strip(page)).toContainText('Rendering 1 of 1');
+  await expect(strip(page)).toContainText('and the game may still be capturing');
+  await sendJobs(page, []);
+  await emit(page, 'render_batch_finished', null);
   const [, anzio, flash, kalt] = makeDemos();
   const uids = [uid(anzio, anzio.streaks[1]), uid(flash, flash.streaks[0]), uid(kalt, kalt.streaks[0])];
   const block = (n, more) => ({ demo_name: `demo ${n}`, take_key: `session_9/take000${n}`, take_folder: `H:/captures/session_9/take000${n}`, source_streak_indices: [n - 1], bytes: 2e9, ...more });

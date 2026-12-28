@@ -164,6 +164,9 @@ describe('a running batch, clip by clip', () => {
     batch.held({ held: true });
     expect(batch.run().stopsHere).toBe(true);
     expect(kinds()).toEqual([SPOT.RECORDED, SPOT.RECORDED, SPOT.RECORDED, null, null]);
+    // It ended as it held: the game never says that it goes on.
+    batch.status({ running: true, stage: 'checking', index: 2, total: 4 });
+    expect(batch.isHeld()).toBe(false);
   });
 
   it('is not offered to a batch that runs from patched demos', () => {

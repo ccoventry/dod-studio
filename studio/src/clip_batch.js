@@ -44,7 +44,7 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
       run.total = Number(payload.total) || 0;
     }
     if (payload.seconds_left != null) run.left = { seconds: payload.seconds_left, at: now() };
-    if (run.stage === 'checking') Object.assign(run, { left: null, room: null });
+    if (run.stage === 'checking') Object.assign(run, { left: null, room: null, held: false });
     return null;
   }
 

@@ -48,6 +48,8 @@ struct AfterClipAsk {
     due: bool,
     /// The game said the batch holds, and it was not told to go on since.
     held: bool,
+    /// It held when it was last told to go on.
+    going: bool,
 }
 
 impl StopCause {
@@ -102,17 +104,19 @@ impl StopCause {
     pub fn may_go_on(&self) -> bool {
         let mut ask = lock_or_recover(&self.after_clip);
         if !ask.due {
-            ask.held = false;
+            ask.going = std::mem::take(&mut ask.held);
         }
         !ask.due
     }
 
-    /// The word to go on did not reach the game, so the batch holds still. A
-    /// stop asked for meanwhile ends it here.
+    /// The word to go on did not reach the game, so a batch that held still
+    /// does. A stop asked for meanwhile ends it here.
     pub fn still_held(&self) {
         let mut ask = lock_or_recover(&self.after_clip);
-        ask.held = true;
-        ask.due |= ask.asked;
+        if std::mem::take(&mut ask.going) {
+            ask.held = true;
+            ask.due |= ask.asked;
+        }
     }
 
     /// Whether the batch is to end at the clip boundary it comes to.
@@ -211,6 +215,18 @@ mod tests {
         nobody_asked.still_held();
         assert!(!nobody_asked.after_clip_due());
         assert!(nobody_asked.ask_after_clip());
+    }
+
+    /// Room can open up before the clip that records is done: the word that
+    /// lifts the hold is then sent to a game that never held.
+    #[test]
+    fn a_word_to_go_on_that_fails_holds_no_batch_that_records() {
+        let cause = StopCause::default();
+        cause.clip_started();
+        assert!(cause.may_go_on());
+        cause.still_held();
+        assert!(!cause.ask_after_clip());
+        assert!(cause.after_clip_due());
     }
 
     /// The word to go on may be on its way to the game when the user asks: the

@@ -37,7 +37,8 @@ import { streakUid } from './take_index.js';
 const UNWATCHED = 'unwatched';
 
 let state = null; // { endedAt, kind, text, noTakeCheck, rows, totals } once a batch ends
-let own = false; // this Studio ran a batch
+// This Studio ran a batch, or was refused one: its line is what the panel shows.
+let own = false;
 let obsClips = []; // OBS mode: each clip's closing drop-rate report, in order
 // Takes Studio deleted since the batch started (`folderKey` -> rendered), kept
 // for a take check that ends after its take went (#2272).
