@@ -82,8 +82,10 @@ use crate::names::console_name;
 mod demos_tab;
 /// `viewdemo`, the console key and the main menu opening the window.
 mod panel_toggles;
-/// The Settings tab's changes and the layout files, kept between launches.
+/// The layout files, and what the Settings tab used to save.
 mod saved_settings;
+/// The Settings tab's changes, for this session only.
+mod tried_settings;
 /// The game's own console and VCR bar kept in use where the window can't open.
 mod unavailable;
 
@@ -94,10 +96,9 @@ pub use panel_toggles::{
     CONSOLE_IN_PANEL, CONSOLE_NAME, VIEWDEMO_IN_PANEL, VIEWDEMO_NAME, after_viewdemo,
     bare_viewdemo, engine_toggleconsole, write_game_menu,
 };
-#[cfg(test)]
-pub(crate) use saved_settings::READ_AT_START;
-pub(crate) use saved_settings::start_value;
 use saved_settings::*;
+pub(crate) use tried_settings::demo_started;
+use tried_settings::*;
 
 pub const NAME: &str = console_name!("ui_panel");
 
@@ -785,24 +786,15 @@ fn parse_time(text: &str) -> Result<f64, String> {
     Ok(seconds)
 }
 
-/// How far down the Settings tab is scrolled after `lines` (the wheel) and
-/// `pages` (its buttons): a page is the view less one line, so a line stays
-/// in sight across it, and the scroll stays between the top and where the
-/// last row is just in view.
-fn settings_scroll(scroll: i32, lines: i32, pages: i32, line: i32, view: i32, content: i32) -> i32 {
-    let page = (view - line).max(line);
-    let most = (content - view).max(0);
-    scroll
-        .saturating_add(lines.saturating_mul(line))
-        .saturating_add(pages.saturating_mul(page))
-        .clamp(0, most)
-}
-
 /// The cvar a Settings check box is bound to, from its name.
 fn bound_cvar(control: &str) -> Option<&str> {
-    control.strip_prefix(CVAR_BOX_PREFIX).filter(|name| {
-        !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    })
+    plain_cvar_name(control.strip_prefix(CVAR_BOX_PREFIX)?)
+}
+
+/// `name` when it is a plain cvar name: letters, digits and `_`.
+fn plain_cvar_name(name: &str) -> Option<&str> {
+    (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .then_some(name)
 }
 
 /// What a bound check box needs: `Some(value)` to set the cvar to (the user
@@ -855,8 +847,12 @@ enum Action<'a> {
     Engine(&'a str),
     /// Jump to the time typed in the Playback tab's time box.
     Goto,
-    /// Put every setting saved from the Settings tab back to its default.
+    /// Put every setting changed on the Settings tab back.
     ResetSettings,
+    /// Copy the settings changed on the Settings tab as commands (#1825).
+    CopySettings,
+    /// Copy what the tab saved in an earlier version (#1825).
+    CopySavedSettings,
     /// The Settings tab's scroll buttons: a page up (-1) or down (1).
     ScrollSettings(i32),
     /// Forget the players picked on the Demos tab.
@@ -887,6 +883,12 @@ fn action(command: &str) -> Action<'_> {
     }
     if command.eq_ignore_ascii_case("reset_settings") {
         return Action::ResetSettings;
+    }
+    if command.eq_ignore_ascii_case(crate::settings_tab::COPY_COMMAND) {
+        return Action::CopySettings;
+    }
+    if command.eq_ignore_ascii_case(crate::settings_tab::COPY_SAVED_COMMAND) {
+        return Action::CopySavedSettings;
     }
     if command.eq_ignore_ascii_case(crate::settings_tab::SCROLL_UP_COMMAND) {
         return Action::ScrollSettings(-1);
@@ -1093,6 +1095,8 @@ mod hook {
     mod review_form;
     /// The Review tab (#623).
     pub(super) mod review_tab;
+    /// The Settings tab's lines that change (#1825).
+    mod settings_notes;
     /// The sort arrow in the lists' headings (#611).
     mod sort_arrows;
     /// The Highlights tab (#565).
@@ -2093,8 +2097,9 @@ mod hook {
     /// those wholly in view show. The scroll buttons stay at the tab's right
     /// edge, top and bottom, greyed out at either end and hidden while every
     /// row fits. The folder boxes that need another one on also stay hidden
-    /// (#787). Returns the scroll, after this frame's wheel and buttons, and
-    /// how tall the rows are.
+    /// (#787), and so does the line about saved settings when there are none.
+    /// Returns the scroll, after this frame's wheel and buttons, and how tall
+    /// the rows are.
     unsafe fn place_settings(
         vgui: &Vgui,
         controls: &[(Vpanel, Rect)],
@@ -2102,7 +2107,9 @@ mod hook {
         w: i32,
         h: i32,
     ) -> (i32, i32) {
-        use crate::settings_tab::{SCROLL_DOWN, SCROLL_UP};
+        use crate::settings_tab::{
+            COPY_SAVED_BUTTON, SAVED_NOTE, SCROLL_DOWN, SCROLL_UP, settings_scroll,
+        };
         let inset = load_strip::inset();
         let named: Vec<(String, Vpanel, Rect)> = controls
             .iter()
@@ -2121,7 +2128,11 @@ mod hook {
         };
         let folders = crate::demo_list_folders::enabled();
         let counts = crate::demo_list_folders::SHOW_COUNTS.on();
+        let saved_waiting = unused_count() > 0;
         let shown = |name: &str| {
+            if [SAVED_NOTE, COPY_SAVED_BUTTON].contains(&name) {
+                return saved_waiting;
+            }
             bound_cvar(name)
                 .and_then(|cvar| {
                     folder_box_shown(&crate::names::current_name(cvar), folders, counts)
@@ -2352,7 +2363,7 @@ mod hook {
     }
 
     /// Keeps every `cvar_<name>` control on the Settings tab and its cvar in
-    /// step: a click or a pick sets the cvar and saves it, and a cvar set
+    /// step: a click or a pick sets the cvar for this session, and a cvar set
     /// elsewhere (the console, a config) moves the control. A check box is
     /// on/off; a dropdown shows its row's choices (#899).
     unsafe fn sync_settings(vgui: &Vgui, lent: &mut Lent) {
@@ -2402,13 +2413,7 @@ mod hook {
                 let (set, redraw) = settle(checked, last, cvar_on);
                 let now = match set {
                     Some(value) => {
-                        let before = cvar_text(&c_name);
-                        if let Ok(line) =
-                            std::ffi::CString::new(format!("{cvar} {}\n", value as u8))
-                        {
-                            crate::engine::client_cmd(&line);
-                        }
-                        save_setting(cvar, if value { "1" } else { "0" }, before);
+                        try_setting(cvar, if value { "1" } else { "0" });
                         value
                     }
                     None if redraw => {
@@ -2475,11 +2480,7 @@ mod hook {
                 // Text that is none of the choices is a value set elsewhere,
                 // shown as itself: nothing to set.
                 if let Some(picked) = crate::settings_tab::choice_value(choices, &shown) {
-                    let before = cvar_text(c_name);
-                    if let Ok(line) = std::ffi::CString::new(format!("{cvar} {picked}\n")) {
-                        crate::engine::client_cmd(&line);
-                    }
-                    save_setting(cvar, picked, before);
+                    try_setting(cvar, picked);
                 }
                 shown
             }
@@ -2857,6 +2858,7 @@ mod hook {
                     load_strip::update(&vgui, vp);
                     fit_pages(&vgui, &mut lent);
                     sync_settings(&vgui, &mut lent);
+                    settings_notes::update(&vgui);
                     update_help(&vgui, vp, &mut lent);
                     filter_demo_list(&vgui);
                     streaks_tab::update(&vgui);
@@ -3008,7 +3010,15 @@ mod hook {
             Action::DemoForward => unsafe { navigate(crate::demo_list_folders::go_forward) },
             Action::DemoUp => unsafe { navigate(crate::demo_list_folders::go_up) },
             Action::ResetSettings => {
-                crate::commands::console_print(&format!("{NAME}: {}\n", reset_settings()));
+                reset_tried();
+                Ok(())
+            }
+            Action::CopySettings => {
+                copy_tried();
+                Ok(())
+            }
+            Action::CopySavedSettings => {
+                copy_saved_settings();
                 Ok(())
             }
             Action::ScrollSettings(pages) => {
@@ -3385,7 +3395,7 @@ pub(crate) fn close_for_playback() {
 /// the window has been opened.
 pub fn poll() {
     wrap_toggleconsole();
-    apply_saved_settings();
+    tell_about_saved_settings();
     #[cfg(target_arch = "x86")]
     {
         hook::poll();

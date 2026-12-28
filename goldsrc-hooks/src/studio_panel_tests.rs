@@ -189,20 +189,10 @@ fn button_commands_are_sorted_into_what_they_do() {
     assert_eq!(action("Demo_Forward"), Action::DemoForward);
     assert_eq!(action("demo_up"), Action::DemoUp);
     assert_eq!(action("reset_settings"), Action::ResetSettings);
+    assert_eq!(action("copy_settings"), Action::CopySettings);
+    assert_eq!(action("copy_saved_settings"), Action::CopySavedSettings);
     assert_eq!(action("settings_up"), Action::ScrollSettings(-1));
     assert_eq!(action("settings_down"), Action::ScrollSettings(1));
-}
-
-#[test]
-fn the_settings_tab_scrolls_between_its_top_and_its_last_row() {
-    // 22-pixel lines, a 244-pixel view of 800 pixels of rows.
-    assert_eq!(settings_scroll(0, 3, 0, 22, 244, 800), 66);
-    assert_eq!(settings_scroll(0, -3, 0, 22, 244, 800), 0);
-    assert_eq!(settings_scroll(0, 0, 1, 22, 244, 800), 222);
-    assert_eq!(settings_scroll(500, 0, 1, 22, 244, 800), 556);
-    assert_eq!(settings_scroll(556, 3, 0, 22, 244, 800), 556);
-    // A window tall enough for every row doesn't scroll.
-    assert_eq!(settings_scroll(100, 3, 1, 22, 900, 800), 0);
 }
 
 /// Every Playback tab button that moves the demo is refused during a

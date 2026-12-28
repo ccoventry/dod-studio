@@ -688,13 +688,14 @@ the fix out of the session for a diagnosis, whatever the cvar says.
 
 Each changes the picture, but fixes a fault nobody would choose rather than a
 look, so its cvar is `1` by default (docs/hook_setting_rules.md, "Stock look by default"). A
-saved `0` (the Settings tab's `settings.cfg`, or a config) still turns it off.
+`0` in a config still turns it off: in `autoexec.cfg` for a demo named on the
+launch line, whose map loads before `config.cfg` runs.
 
 | Module | cvar | What `1` does | Session off switch |
 | --- | --- | --- | --- |
 | `src/lightmap_gamma.rs` | `ds_map_fix_dark_first_load` | PRE: the session's first demo has the lighting every later demo has (#365). Read as a map loads. | `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` |
 | `src/spectator_stuck_pitch.rs` | `ds_spec_fix_stuck_pitch` | An HLTV demo's first-person view no longer stays level after a POV demo that ended with its recorder dead (#1958). No code patch; `tools/verify_stuck_pitch_offsets.py`. | none |
-| `src/sprite_blend.rs` | `ds_view_fix_dark_sprites` | No dark, dotted crosshair and sprites after `gl_spriteblend 0` at the first sprite load (#467). Both builds; reaches sprites loaded after it is set, so it is read at start-up from `settings.cfg`. | `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` |
+| `src/sprite_blend.rs` | `ds_view_fix_dark_sprites` | No dark, dotted crosshair and sprites after `gl_spriteblend 0` at the first sprite load (#467). Both builds; reaches sprites loaded after it is set, so a `0` belongs in `autoexec.cfg`. | `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` |
 | `src/strafe_twitch.rs` | `ds_player_fix_model_flicker` | An HLTV demo's strafing players' models no longer flicker round for a frame (#927). | none |
 | `src/spectator_chase_pvs.rs` | `ds_spec_fix_chase_culling` | An HLTV demo's chase cameras draw the players and models the engine culled from the map's origin (#918). | `GOLDSRC_HOOKS_CHASE_PVS=0` |
 | `src/env_models.rs` | `ds_map_fix_forcehltv_models` | A POV demo played as HLTV draws the map's own models. | `GOLDSRC_HOOKS_ENV_MODELS=0` |
