@@ -37,6 +37,7 @@ import { NEW_UI_STRINGS } from './strings/new_ui.js';
 import { DEMOS_PAGE_STRINGS } from './strings/demos_page.js';
 import { CLIPS_BATCH_STRINGS } from './strings/clips_batch.js';
 import { CLIPS_PAGE_STRINGS } from './strings/clips_page.js';
+import { HIGHLIGHTS_SIDE_STRINGS } from './strings/highlights_side.js';
 import { FIND_BY_PLAYER_STRINGS } from './strings/find_by_player.js';
 import { WATCH_IN_GAME_STRINGS } from './strings/watch_in_game.js';
 import { QUEUE_ATTENTION_STRINGS } from './strings/queue_attention.js';
@@ -69,6 +70,7 @@ export const STRINGS = {
   ...DEMOS_PAGE_STRINGS,
   ...CLIPS_BATCH_STRINGS,
   ...CLIPS_PAGE_STRINGS,
+  ...HIGHLIGHTS_SIDE_STRINGS,
   ...FIND_BY_PLAYER_STRINGS,
   ...WATCH_IN_GAME_STRINGS,
   ...QUEUE_ATTENTION_STRINGS,

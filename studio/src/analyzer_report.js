@@ -29,7 +29,7 @@ import {
 const host = {
   getWeaponDisplayNames: async () => ({}),
   loadMapOverview: async () => null,
-  emptyText: STRINGS.ANALYZER.EMPTY_PICK_DEMO_JS_FALLBACK,
+  emptyText: null, // The catalog's, read as it is drawn: the new look words it differently.
 };
 
 /** Hands the report what its app has: `getWeaponDisplayNames()` (loc-file
@@ -145,7 +145,7 @@ export function renderActiveTab() {
   const container = document.querySelector('#analyzer-tab-content');
   if (!container) return;
   if (!report) {
-    container.innerHTML = `<p class="analyzer-empty">${esc(host.emptyText)}</p>`;
+    container.innerHTML = `<p class="analyzer-empty">${esc(host.emptyText ?? STRINGS.ANALYZER.EMPTY_PICK_DEMO_JS_FALLBACK)}</p>`;
     return;
   }
   switch (activeSubTab) {

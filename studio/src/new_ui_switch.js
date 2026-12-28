@@ -8,6 +8,7 @@ import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
 import { createClipsPage } from './clips_page.js';
 import { countPageClips } from './clips_page_logic.js';
 import { createDemosPage } from './demos_page.js';
+import { createHighlightsSide } from './highlights_side.js';
 import { createPageShell } from './page_shell.js';
 import { STRINGS } from './strings.js';
 
@@ -44,8 +45,9 @@ export function projectSummary({ session, demos, takeIndex }) {
 /**
  * Shows the switch where it applies and the new look while it is on.
  * @param {object} app  session from project_session.js, getDemos(),
- *   getTakeIndex(), reviewMode (review_mode.js's, for its count), `clips` with what
- *   else clips_page.js needs of the project, and persist() to save the settings file.
+ *   getTakeIndex(), reviewMode (review_mode.js's, for its count and to start one),
+ *   `clips` with what else clips_page.js needs of the project, and persist() to
+ *   save the settings file.
  */
 export async function startNewUi({ session, getDemos, getTakeIndex, reviewMode, clips, persist }) {
   if (!await hookDllOverrideAllowed()) return;
@@ -53,7 +55,8 @@ export async function startNewUi({ session, getDemos, getTakeIndex, reviewMode, 
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
   const demosPage = createDemosPage({ getDemos, reviewMode });
-  const pages = [shell, demosPage, createClipsPage({ getDemos, getTakeIndex, ...clips })];
+  const highlightsSide = createHighlightsSide({ startReview: reviewMode.startReview });
+  const pages = [shell, demosPage, highlightsSide, createClipsPage({ getDemos, getTakeIndex, ...clips })];
   const show = () => pages.forEach((page) => page.show());
   // The frame last: the pages stand in it.
   const hide = () => pages.toReversed().forEach((page) => page.hide());
