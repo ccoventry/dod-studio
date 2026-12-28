@@ -29,8 +29,9 @@ const VERSION: u32 = 4;
 /// rosters lack the map list (`Roster::maps_read` false) and are read again
 /// whole; version 2's lack the recording key (`Roster::recording_read`
 /// false, #2075) and version 3's the server (`Roster::server`, #2119), and
-/// both are read again from their start only. Either way the demos stored
-/// only in the cloud stay listed as they were.
+/// both are read again from their start only, where they are carried
+/// (`RosterCache::carry_rosters`). Either way the demos stored only in the
+/// cloud stay listed as they were.
 const COMPATIBLE: [u32; 3] = [1, 2, 3];
 
 /// The last version whose rosters lack the server: their start is read again.
