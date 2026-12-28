@@ -659,7 +659,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     // (goldsrc-hooks/ui/Settings.res).
     SAVED_IN_GAME_TITLE: "Settings you saved in the game's Settings tab are no longer used:",
     SAVED_IN_GAME_ADVICE:
-      "That tab only tries settings now, so your configs and the commands here decide how a clip looks. To keep one, add it to Initial Commands, to autoexec.cfg or to a config of your own (not config.cfg: the game rewrites it as it closes). The tab's Copy old settings button copies them as commands, and then this list goes away. DoD Studio doesn't delete them.",
+      "That tab only tries settings now, so your configs and the commands here decide how a clip looks. To keep one, add it to Initial Commands, to autoexec.cfg or to a config of your own that one of your configs runs (not config.cfg: the game rewrites it as it closes). If config.cfg or a config it runs, such as movie.cfg, sets it too, change it there: they run after autoexec.cfg. The tab's Copy old settings button copies them as commands, and then this list goes away. DoD Studio doesn't delete them.",
     savedInGameRow: (cvar, value) => `${cvar} ${value}`,
     // #679: the engine's filter for commands a demo carries.
     FILTERED_TITLE: 'The game drops these commands without running them:',

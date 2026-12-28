@@ -4,6 +4,7 @@
 
 use lock_recover::lock_or_recover;
 use std::ffi::{CStr, CString};
+use std::time::{Duration, Instant};
 
 use crate::setting_commands::{SettingValue, as_commands, is_plain_value};
 use crate::settings_tab::same_value;
@@ -16,9 +17,10 @@ struct Tried {
     /// not be read): the last one something other than the tab gave it, as
     /// far as a click could tell.
     before: Option<String>,
-    /// What the last click set, and the value it found.
+    /// What the last click set, the value it found, and when it was.
     set: String,
     found: Option<String>,
+    at: Instant,
     /// A demo started since the last click, so its Initial Commands and cfgs
     /// may have set the setting again.
     demo_since: bool,
@@ -75,7 +77,13 @@ pub(super) fn live_text(name: &str) -> Option<String> {
 /// Sets `name` to `value` for this session, as a click on the tab does, and
 /// remembers it for [`copy_tried`] and [`reset_tried`].
 pub(super) fn try_setting(name: &str, value: &str) {
-    remember(&mut lock_or_recover(&TRIED), name, value, live_value(name));
+    remember(
+        &mut lock_or_recover(&TRIED),
+        name,
+        value,
+        live_value(name),
+        Instant::now(),
+    );
     *lock_or_recover(&OUTCOME) = None;
     let ran = run(name, value);
     unsafe {
@@ -90,25 +98,28 @@ fn run(name: &str, value: &str) -> bool {
     CString::new(format!("{name} {value}\n")).is_ok_and(|line| crate::engine::client_cmd(&line))
 }
 
-/// Notes in `tried` that a click set `name` to `value` and found it at
-/// `found`.
-fn remember(tried: &mut Vec<Tried>, name: &str, value: &str, found: Option<String>) {
+/// The engine runs a click's command a moment later: a second click within
+/// this long may still find the value from before the first.
+const QUICK_CLICK: Duration = Duration::from_secs(1);
+
+/// Notes in `tried` that a click at `at` set `name` to `value` and found it
+/// at `found`.
+fn remember(tried: &mut Vec<Tried>, name: &str, value: &str, found: Option<String>, at: Instant) {
     let Some(entry) = tried.iter_mut().find(|t| t.name == name) else {
         tried.push(Tried {
             name: name.to_string(),
             before: found.clone(),
             set: value.to_string(),
             found,
+            at,
             demo_since: false,
             unsure: false,
         });
         return;
     };
-    // The engine runs a click's command a moment later, so a quick second
-    // click still finds what the first one did.
-    let is_ours = found.as_ref().is_some_and(|now| {
-        same_value(now, &entry.set) || entry.found.as_ref().is_some_and(|was| same_value(now, was))
-    });
+    let is = |value: &String| found.as_ref().is_some_and(|now| same_value(now, value));
+    let quick = !entry.demo_since && at.duration_since(entry.at) < QUICK_CLICK;
+    let is_ours = is(&entry.set) || (quick && entry.found.as_ref().is_some_and(is));
     if is_ours {
         entry.unsure |= entry.demo_since;
     } else {
@@ -118,14 +129,17 @@ fn remember(tried: &mut Vec<Tried>, name: &str, value: &str, found: Option<Strin
     }
     entry.set = value.to_string();
     entry.found = found;
+    entry.at = at;
     entry.demo_since = false;
 }
 
 /// Notes that a demo starts: its Initial Commands and cfgs run with it.
 pub(crate) fn demo_started() {
-    for entry in lock_or_recover(&TRIED).iter_mut() {
-        entry.demo_since = true;
-    }
+    note_demo(&mut lock_or_recover(&TRIED));
+}
+
+fn note_demo(tried: &mut [Tried]) {
+    tried.iter_mut().for_each(|t| t.demo_since = true);
 }
 
 /// The settings in `tried` that aren't at their old value now, each with the
@@ -216,7 +230,8 @@ fn reset_text(put_back: usize, left: usize) -> String {
 mod tests {
     use super::*;
 
-    /// What the tab remembers after `clicks`: (name, value set, value found).
+    /// What the tab remembers after `clicks`, (name, value set, value found),
+    /// each well after the one before.
     fn after(clicks: &[(&str, &str, &str)]) -> Vec<Tried> {
         let mut tried = Vec::new();
         click(&mut tried, clicks);
@@ -225,12 +240,10 @@ mod tests {
 
     fn click(tried: &mut Vec<Tried>, clicks: &[(&str, &str, &str)]) {
         for (name, value, found) in clicks {
-            remember(tried, name, value, Some(found.to_string()));
+            let last = tried.iter().map(|t| t.at).max();
+            let at = last.unwrap_or_else(Instant::now) + 2 * QUICK_CLICK;
+            remember(tried, name, value, Some(found.to_string()), at);
         }
-    }
-
-    fn start_demo(tried: &mut [Tried]) {
-        tried.iter_mut().for_each(|t| t.demo_since = true);
     }
 
     /// What is copied while every setting is at `live`.
@@ -270,8 +283,38 @@ mod tests {
     #[test]
     fn quick_clicks_keep_the_value_from_before_the_first() {
         // The second pick comes before the engine ran the first.
-        let list = after(&[("a", "1", "0"), ("a", "2", "0"), ("a", "3", "2")]);
+        let mut list = Vec::new();
+        let at = Instant::now();
+        for (value, found) in [("1", "0"), ("2", "0"), ("3", "2")] {
+            remember(&mut list, "a", value, Some(found.to_string()), at);
+        }
         assert_eq!(list[0].before.as_deref(), Some("0"));
+    }
+
+    /// A box has two values, so one the console set is also the one the click
+    /// before found.
+    #[test]
+    fn a_box_the_console_ticked_goes_back_to_ticked() {
+        let list = after(&[("a", "1", "0"), ("a", "0", "1"), ("a", "0", "1")]);
+        assert_eq!(list[0].before.as_deref(), Some("1"));
+        assert_eq!(copied(&list, "0"), [setting("a", "0")]);
+    }
+
+    #[test]
+    fn a_box_a_demo_ticked_goes_back_to_ticked() {
+        let mut list = after(&[("a", "1", "0"), ("a", "0", "1")]);
+        note_demo(&mut list);
+        click(&mut list, &[("a", "0", "1")]);
+        assert_eq!(list[0].before.as_deref(), Some("1"));
+        assert_eq!(copied(&list, "0"), [setting("a", "0")]);
+    }
+
+    #[test]
+    fn a_box_a_demo_put_back_and_clicked_twice_is_not_copied() {
+        let mut list = after(&[("a", "1", "0")]);
+        note_demo(&mut list);
+        click(&mut list, &[("a", "1", "0"), ("a", "0", "1")]);
+        assert_eq!(copied(&list, "0"), []);
     }
 
     #[test]
@@ -286,7 +329,7 @@ mod tests {
     #[test]
     fn a_setting_changed_back_after_a_demo_load_is_still_copied() {
         let mut list = after(&[("a", "1", "0")]);
-        start_demo(&mut list);
+        note_demo(&mut list);
         click(&mut list, &[("a", "0", "1")]);
         assert_eq!(copied(&list, "0"), [setting("a", "0")]);
 
@@ -297,14 +340,14 @@ mod tests {
     #[test]
     fn a_demo_that_sets_a_setting_back_leaves_nothing_to_copy() {
         let mut list = after(&[("a", "1", "0")]);
-        start_demo(&mut list);
+        note_demo(&mut list);
         assert_eq!(copied(&list, "0"), []);
     }
 
     #[test]
     fn a_setting_whose_old_value_was_not_plain_is_still_copied() {
         let mut list = Vec::new();
-        remember(&mut list, "a", "1", None);
+        remember(&mut list, "a", "1", None, Instant::now());
         assert_eq!(copied(&list, "1"), [setting("a", "1")]);
     }
 

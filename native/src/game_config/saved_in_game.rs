@@ -142,8 +142,19 @@ mod tests {
 
     /// What the report lists for `saved` with `config` and `init`.
     fn reported(tag: &str, saved: &str, config: &str, init: &[&str]) -> Vec<SavedInGameRow> {
+        reported_with(tag, saved, &[("config.cfg", config)], init)
+    }
+
+    fn reported_with(
+        tag: &str,
+        saved: &str,
+        configs: &[(&str, &str)],
+        init: &[&str],
+    ) -> Vec<SavedInGameRow> {
         let (root, dod) = game(tag);
-        std::fs::write(dod.join("config.cfg"), config).unwrap();
+        for (file, text) in configs {
+            std::fs::write(dod.join(file), text).unwrap();
+        }
         save(&root.join("dod_addon"), saved);
         cfg_report(CfgReportRequest {
             game_path: root.join("hl.exe").to_string_lossy().to_string(),
@@ -168,6 +179,32 @@ mod tests {
         assert_eq!(
             reported("config", "hud_draw 0\nr_drawviewmodel 0\n", config, &[]),
             [row("hud_draw", "0")]
+        );
+    }
+
+    /// `config.cfg` runs after `autoexec.cfg`, so its value is the one a clip
+    /// records with.
+    #[test]
+    fn a_line_in_autoexec_does_not_hide_one_config_cfg_overrides() {
+        let with = |tag: &str, autoexec: &str, movie: &str| {
+            let configs = [
+                ("autoexec.cfg", autoexec),
+                ("config.cfg", "exec movie.cfg\n"),
+                ("movie.cfg", movie),
+            ];
+            reported_with(tag, "r_drawviewmodel 0\n", &configs, &[])
+        };
+        assert_eq!(
+            with(
+                "autoexec_loses",
+                "r_drawviewmodel 0\n",
+                "r_drawviewmodel 1\n"
+            ),
+            [row("r_drawviewmodel", "0")]
+        );
+        assert_eq!(
+            with("config_wins", "r_drawviewmodel 1\n", "r_drawviewmodel 0\n"),
+            []
         );
     }
 

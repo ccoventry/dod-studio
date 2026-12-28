@@ -45,6 +45,26 @@ fn an_exec_chain_is_followed_and_the_last_value_wins() {
     assert_eq!(scan.effective("mirv_fov").unwrap().value, "105");
 }
 
+/// The game runs `autoexec.cfg` as it starts, and `config.cfg` once it is done
+/// with its command line (docs/goldsrc_dod_quirks.md, "Command Precedence").
+#[test]
+fn config_cfg_has_the_last_word_over_autoexec_cfg() {
+    let dir = scratch("config_after_autoexec");
+    std::fs::write(dir.join("autoexec.cfg"), "mirv_fov 100\nexec movie.cfg\n").unwrap();
+    std::fs::write(
+        dir.join("config.cfg"),
+        "mirv_fov 90\nr_decals 300\nexec movie.cfg\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("movie.cfg"), "r_decals 0\n").unwrap();
+    let scan = scan(&dir);
+    assert_eq!(scan.effective("mirv_fov").unwrap().value, "90");
+    // Both exec movie.cfg, and it runs last from config.cfg.
+    assert_eq!(scan.effective("r_decals").unwrap().value, "0");
+    let from_movie = |s: &&CvarSetting| s.file_name() == "movie.cfg";
+    assert_eq!(scan.settings.iter().filter(from_movie).count(), 1);
+}
+
 #[test]
 fn a_bound_key_is_not_a_setting() {
     // `bind "F7" "r_decals 4000"` changes nothing until F7 is pressed.

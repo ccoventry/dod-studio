@@ -28,9 +28,11 @@ use std::path::{Path, PathBuf};
 /// app's init commands, is worth telling the user about.
 pub const WATCHED_CVARS: &[&str] = &["r_decals", "mirv_fov", "default_fov"];
 
-/// Configs the engine executes on its own at start-up. Everything else is only
-/// reached by being `exec`'d from one of these.
-const ENTRY_POINTS: &[&str] = &["valve.rc", "config.cfg", "autoexec.cfg", "userconfig.cfg"];
+/// Configs the engine executes on its own at start-up, in that order:
+/// `config.cfg`, and what it execs, runs after `autoexec.cfg` and has the last
+/// word (docs/goldsrc_dod_quirks.md, "Command Precedence"). Everything else is
+/// only reached by being `exec`'d from one of these.
+const ENTRY_POINTS: &[&str] = &["valve.rc", "autoexec.cfg", "config.cfg", "userconfig.cfg"];
 
 /// Bounds on following `exec` chains, so a config that execs itself — or a
 /// folder of hundreds — cannot turn a scan into a hang.
@@ -999,14 +1001,20 @@ pub fn scan(game_dir: &Path) -> CfgScan {
         return out;
     }
 
-    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut reached: HashSet<PathBuf> = HashSet::new();
     let dirs = [game_dir.to_path_buf()];
     for entry in ENTRY_POINTS {
         let path = game_dir.join(entry);
         if path.is_file() {
+            // A set of its own: a `movie.cfg` that `autoexec.cfg` and
+            // `config.cfg` both exec counts where it runs last.
+            let mut visited = HashSet::new();
             read_config(&path, &dirs, 0, &mut visited, &mut out, true);
+            reached.extend(visited);
         }
     }
+    // One read twice is still one file.
+    out.files_read = reached.len();
 
     // Configs sitting in the folder that nothing reached.
     if let Ok(dir) = std::fs::read_dir(game_dir) {
@@ -1015,7 +1023,7 @@ pub fn scan(game_dir: &Path) -> CfgScan {
             .filter(|p| {
                 p.is_file()
                     && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cfg"))
-                    && !visited.contains(&normalise(p))
+                    && !reached.contains(&normalise(p))
             })
             .collect();
         loose.sort();
@@ -1161,7 +1169,8 @@ fn resolve_exec(dirs: &[PathBuf], target: &str) -> Option<PathBuf> {
     })
 }
 
-/// `dirs` are the folders an `exec` inside the file is looked for in.
+/// `dirs` are the folders an `exec` inside the file is looked for in. What an
+/// earlier read of the file added to `out` moves to the end.
 fn read_config(
     path: &Path,
     dirs: &[PathBuf],
@@ -1183,6 +1192,8 @@ fn read_config(
         return;
     };
     out.files_read += 1;
+    out.settings.retain(|s| s.file != path);
+    out.renamed.retain(|r| r.file != path);
 
     for (index, raw) in text.lines().enumerate() {
         for command in commands_in(raw) {

@@ -45,6 +45,23 @@ fn unused_settings(text: &str, live: impl Fn(&str) -> Option<String>) -> Vec<Set
         .collect()
 }
 
+/// Why the file `text` is retired without asking, for the log: with the lines
+/// in it whose setting the game doesn't know, since nothing else names them.
+fn retired_unasked(text: &str, live: impl Fn(&str) -> Option<String>) -> String {
+    let unknown: Vec<String> = text
+        .lines()
+        .filter_map(settings_line)
+        .filter(|(name, _)| live(name).is_none())
+        .map(|(name, value)| format!("{name} {value}"))
+        .collect();
+    let why = "the game is at everything in it that it knows";
+    if unknown.is_empty() {
+        why.to_string()
+    } else {
+        format!("{why}, and doesn't know {}", unknown.join(", "))
+    }
+}
+
 /// Where the Settings tab used to save.
 fn settings_path() -> PathBuf {
     res_dir().join("settings.cfg")
@@ -55,27 +72,40 @@ static UNUSED: std::sync::Mutex<Vec<SettingValue>> = std::sync::Mutex::new(Vec::
 /// How many [`UNUSED`] holds, for the tab to read every frame.
 static UNUSED_COUNT: AtomicUsize = AtomicUsize::new(0);
 static LOOKED: AtomicBool = AtomicBool::new(false);
-/// When the first frame that had our cvars was drawn.
-static FIRST_FRAME: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-/// How long after it to look. The game runs `config.cfg`, and the configs it
-/// execs, only once it is done with its command line
+/// How long the game has drawn frames for, and when the last one was.
+static DRAWN: std::sync::Mutex<(Duration, Option<Instant>)> =
+    std::sync::Mutex::new((Duration::ZERO, None));
+/// How long it has to have drawn before looking. The game runs `config.cfg`,
+/// and the configs it execs, only once it is done with its command line
 /// (docs/goldsrc_dod_quirks.md, "Command Precedence"), which can be after the
 /// first frames when a demo is named there.
 const LOOK_AFTER: Duration = Duration::from_secs(5);
+/// The most one frame counts for, so that a long map load, one frame to the
+/// hook, can't use the wait up before the configs run.
+const LONGEST_FRAME: Duration = Duration::from_millis(100);
+
+/// Counts a frame drawn at `now` into `drawn`; whether that makes
+/// [`LOOK_AFTER`].
+fn drawn_long_enough(drawn: &mut (Duration, Option<Instant>), now: Instant) -> bool {
+    if let Some(last) = drawn.1.replace(now) {
+        drawn.0 += now.duration_since(last).min(LONGEST_FRAME);
+    }
+    drawn.0 >= LOOK_AFTER
+}
 
 /// How many saved settings wait to be copied.
 pub(super) fn unused_count() -> usize {
     UNUSED_COUNT.load(Ordering::Relaxed)
 }
 
-/// Looks once, [`LOOK_AFTER`] the first frame that has our cvars, when the
+/// Looks once, after [`LOOK_AFTER`] of frames with our cvars there, when the
 /// game's configs have run, for settings an earlier version's Settings tab
 /// saved, and tells the player that they aren't used any more.
 pub(super) fn tell_about_saved_settings() {
     if LOOKED.load(Ordering::Relaxed) || live_value(VIEWDEMO_NAME).is_none() {
         return;
     }
-    if FIRST_FRAME.get_or_init(Instant::now).elapsed() < LOOK_AFTER {
+    if !drawn_long_enough(&mut lock_or_recover(&DRAWN), Instant::now()) {
         return;
     }
     LOOKED.store(true, Ordering::Relaxed);
@@ -85,7 +115,7 @@ pub(super) fn tell_about_saved_settings() {
     };
     let unused = unused_settings(&text, live_text);
     if unused.is_empty() {
-        retire_file("the game is at everything in it that it knows");
+        retire_file(&retired_unasked(&text, live_text));
         return;
     }
     let list = unused
@@ -100,8 +130,7 @@ pub(super) fn tell_about_saved_settings() {
         ))
     };
     crate::commands::console_notice(&format!("{}: {list}\n", unused_text(unused.len())));
-    let layout = std::fs::read_to_string(res_dir().join("Settings.res")).unwrap_or_default();
-    crate::commands::console_notice(&copy_hint(&layout));
+    crate::commands::console_notice(&copy_hint(settings_layout_is_edited()));
     UNUSED_COUNT.store(unused.len(), Ordering::Relaxed);
     *lock_or_recover(&UNUSED) = unused;
 }
@@ -114,17 +143,33 @@ pub(super) fn unused_text(count: usize) -> String {
     }
 }
 
-/// How to keep them, with the tab laid out by `layout` (`Settings.res`): one
-/// the player edited before the button existed doesn't have it.
-fn copy_hint(layout: &str) -> String {
-    let button = "\"Copy old settings\" button copies them as commands, for autoexec.cfg or a cfg of your own (not config.cfg: the game rewrites it)";
-    if layout.contains(crate::settings_tab::COPY_SAVED_COMMAND) {
-        format!("The Settings tab only tries settings now. Its {button}.\n")
-    } else {
+/// How to keep them. `edited`: the player's own `Settings.res`, from before
+/// the button existed, stands.
+fn copy_hint(edited: bool) -> String {
+    let reset = if edited {
         format!(
-            "The Settings tab only tries settings now. Type \"{NAME} reset\" for its new layout: its {button}.\n"
+            " Your edited layout of the tab doesn't have the button: \"{NAME} reset\" puts every tab's own layout back."
         )
-    }
+    } else {
+        String::new()
+    };
+    format!(
+        "The Settings tab only tries settings now. Its \"Copy old settings\" button copies them as commands, for autoexec.cfg or a cfg of your own. If config.cfg or a cfg it runs sets one too, change it there: they run after autoexec.cfg.{reset}\n"
+    )
+}
+
+/// Whether the tab keeps a `Settings.res` the player edited, without the
+/// button. An unedited older one is replaced as the window opens.
+fn settings_layout_is_edited() -> bool {
+    let (_, file, default) = PAGES[SETTINGS_PAGE].res;
+    let on_disk = std::fs::read_to_string(res_dir().join(file)).ok();
+    let noted = noted_layouts().into_iter().find(|(f, _)| f == file);
+    lacks_the_button(on_disk.as_deref(), noted.map(|(_, hash)| hash), default)
+}
+
+fn lacks_the_button(on_disk: Option<&str>, noted: Option<u32>, default: &str) -> bool {
+    on_disk.is_some_and(|text| !text.contains(crate::settings_tab::COPY_SAVED_COMMAND))
+        && !res_to_write(false, on_disk, noted, default)
 }
 
 /// Copies the saved settings no longer in use to the clipboard as commands,
@@ -181,6 +226,18 @@ fn kept_name(taken: impl Fn(&str) -> bool) -> Option<String> {
 /// `<file> <fnv1a>` per line, in `dodstudio_ui/defaults.txt`.
 const DEFAULTS_FILE: &str = "defaults.txt";
 
+/// What [`DEFAULTS_FILE`] notes: each layout file and its hash as written.
+fn noted_layouts() -> Vec<(String, u32)> {
+    std::fs::read_to_string(res_dir().join(DEFAULTS_FILE))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let (file, hash) = l.split_once(' ')?;
+            Some((file.to_string(), u32::from_str_radix(hash.trim(), 16).ok()?))
+        })
+        .collect()
+}
+
 /// FNV-1a 32 of `text` with its `\r`s left out, so a layout file whose line
 /// endings changed still matches what was written.
 fn fnv1a(text: &str) -> u32 {
@@ -212,15 +269,7 @@ pub(super) fn ensure_res(reset: bool) -> Result<Option<String>, String> {
     let dir = res_dir();
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
-    let stamps_path = dir.join(DEFAULTS_FILE);
-    let mut stamps: Vec<(String, u32)> = std::fs::read_to_string(&stamps_path)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| {
-            let (file, hash) = l.split_once(' ')?;
-            Some((file.to_string(), u32::from_str_radix(hash.trim(), 16).ok()?))
-        })
-        .collect();
+    let mut stamps = noted_layouts();
     let mut written = Vec::new();
     let layouts = [WINDOW_RES, FORM_RES]
         .into_iter()
@@ -250,7 +299,7 @@ pub(super) fn ensure_res(reset: bool) -> Result<Option<String>, String> {
         .iter()
         .map(|(f, h)| format!("{f} {h:08x}\n"))
         .collect();
-    let _ = std::fs::write(&stamps_path, text);
+    let _ = std::fs::write(dir.join(DEFAULTS_FILE), text);
     Ok((!written.is_empty()).then(|| format!("wrote {} to {}", written.join(", "), dir.display())))
 }
 
@@ -320,10 +369,37 @@ mod tests {
     }
 
     #[test]
-    fn the_hint_names_the_way_to_a_button_the_layout_lacks() {
-        let ours = include_str!("../../ui/Settings.res");
-        assert!(!copy_hint(ours).contains("reset"));
-        assert!(copy_hint("an edited layout").contains("ds_ui_panel reset"));
+    fn only_a_player_with_an_edited_layout_is_told_to_reset() {
+        let (old, ours) = ("an old layout", include_str!("../../ui/Settings.res"));
+        assert!(!lacks_the_button(None, None, ours));
+        assert!(!lacks_the_button(Some(ours), Some(fnv1a(ours)), ours));
+        // As an earlier version wrote it: replaced as the window opens.
+        assert!(!lacks_the_button(Some(old), Some(fnv1a(old)), ours));
+        assert!(lacks_the_button(Some("edited"), Some(fnv1a(old)), ours));
+        assert!(copy_hint(true).contains("ds_ui_panel reset"));
+        assert!(!copy_hint(false).contains("reset"));
+    }
+
+    #[test]
+    fn a_long_load_does_not_use_the_wait_up() {
+        let start = Instant::now();
+        let mut drawn = (Duration::ZERO, None);
+        assert!(!drawn_long_enough(&mut drawn, start));
+        let loaded = start + Duration::from_secs(30);
+        assert!(!drawn_long_enough(&mut drawn, loaded));
+        // The load counted as 0.1 s: 4.9 s of 10 ms frames to go.
+        let frame = Duration::from_millis(10);
+        let wait = (1..).find(|n| drawn_long_enough(&mut drawn, loaded + frame * *n));
+        assert_eq!(wait, Some(490));
+    }
+
+    #[test]
+    fn a_file_retired_unasked_logs_the_settings_the_game_does_not_know() {
+        let live = |name: &str| (name == "hud_draw").then(|| "1".to_string());
+        assert!(!retired_unasked("hud_draw 1\n", live).contains("doesn't know"));
+        assert!(
+            retired_unasked("hud_draw 1\nds_gone 1\n", live).ends_with("doesn't know ds_gone 1")
+        );
     }
 
     #[test]
