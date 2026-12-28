@@ -49,7 +49,8 @@ export const makeDemos = () => [
   ], { is_pov: false, local_player_index: null, recorder_id: null, recorder_name: null }),
 ];
 
-const uid = (d, s) => `${d.path}#${s.player_index}#${s.kills[0][0]}#${s.kills.at(-1)[0]}`;
+/** A highlight's id, as take_index.js makes it. */
+export const uid = (d, s) => `${d.path}#${s.player_index}#${s.kills[0][0]}#${s.kills.at(-1)[0]}`;
 
 /** Every captured or rendered highlight's take: `session_1/take0001` and up. */
 function takesOf(demos) {
@@ -81,9 +82,9 @@ export const job = (n, more = {}) => ({
 });
 
 /** Boots the shell in the new look with a project open, on its Clips page. `jobs` are the
- *  render list's rows. */
-export async function bootClips(page, { project = makeProject(), jobs = [] } = {}) {
-  await bootList(page, { demos: [] });
+ *  render list's rows; `gameRuns`: a game may still capture a batch from before. */
+export async function bootClips(page, { project = makeProject(), jobs = [], gameRuns = false } = {}) {
+  await bootList(page, { demos: [], gameRuns });
   await page.evaluate((json) => {
     // The backend's list: a take queued by its folder is in it from then on.
     const list = [];

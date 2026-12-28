@@ -820,7 +820,7 @@ fn the_cancel_line_tells_a_room_stop_from_the_users_cancel() {
     );
     assert_eq!(
         cancel_line(Some(&StopReason::AfterClip), "6 min"),
-        "[HLAE] Stopped after the clip it was recording, as asked, after 6 min"
+        "[HLAE] Stopped after a clip, as asked, after 6 min"
     );
 }
 
@@ -845,6 +845,38 @@ fn a_stop_after_the_clip_asks_for_a_hold_once_that_clip_records() {
     says(&mut watch, "[dod-studio] START_RECORD - Tick 900");
     // There is no game here to take it, so the send is tried and fails.
     assert!(watch.hold_retry_at.is_some(), "a hold while it records");
+}
+
+/// A batch that waits for room is ended where it holds: with a full drive the
+/// next clip can be tens of GB more.
+#[test]
+fn a_stop_asked_while_the_batch_waits_for_room_records_no_other_clip() {
+    let rig = Rig::new("watch_pass_stop_while_held");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = rig.watch(false, &procs);
+    watch.io.hook_runs_batch = true;
+    let says = |watch: &mut BatchWatch<'_>, line: &str| {
+        rig.markers.send(parse_marker(line).unwrap()).unwrap();
+        assert!(watch.pass().is_continue());
+    };
+    says(&mut watch, "[dod-studio] START_RECORD - Tick 900");
+    says(&mut watch, "[dod-studio] STOP_RECORD - Tick 1900");
+    says(&mut watch, "[dod-studio] NEXT_CLIP 1 1 2 2");
+    // Render While Capturing's hold is on, and its room opens up as the user
+    // presses Stop: the game is not told to go on.
+    watch.hold_sent = true;
+    rig.hold.store(true, Ordering::Relaxed);
+    says(&mut watch, "[dod-studio] BATCH_HELD");
+    assert!(rig.stop_cause.ask_after_clip());
+    rig.hold.store(false, Ordering::Relaxed);
+    assert!(watch.pass().is_continue());
+    assert!(watch.hold_sent && watch.hold_retry_at.is_none());
+    // One that went on finishes the clip it goes to.
+    rig.stop_cause.clear();
+    says(&mut watch, "[dod-studio] BATCH_HELD");
+    says(&mut watch, "[dod-studio] BATCH_GOING");
+    assert!(!rig.stop_cause.ask_after_clip());
 }
 
 /// The hook's word that it holds goes over the events pipe only: without one

@@ -8,7 +8,8 @@
 //! reach the disk and ends the batch. Only a batch the hook runs can hold, so
 //! only there is it offered ([`BatchPlan::event`]'s `can_stop_after_clip`).
 //! Two clips so close together that the game records them without a run-up
-//! between have no boundary, so the second is recorded too.
+//! between have no boundary, so the second is recorded too. A batch that holds
+//! already, for room, ends without another clip.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,15 +30,16 @@ const FLUSH: Duration = Duration::from_secs(2);
 /// How often a take that Render While Capturing still waits for is looked at.
 const POLL: Duration = Duration::from_millis(250);
 
-/// Asks the running batch to stop once the clip it records is done.
+/// Asks the running batch to stop once the clip it records is done. Returns
+/// whether it holds between two clips now, and so ends without another one.
 #[tauri::command]
-pub async fn stop_batch_after_clip(state: tauri::State<'_, CaptureManager>) -> Result<(), String> {
+pub async fn stop_batch_after_clip(
+    state: tauri::State<'_, CaptureManager>,
+) -> Result<bool, String> {
     let running = state.is_running();
-    log_markdown(&text::stop_after_clip_asked(running));
-    if running {
-        state.stop_cause.ask_after_clip();
-    }
-    Ok(())
+    let held = running && state.stop_cause.ask_after_clip();
+    log_markdown(&text::stop_after_clip_asked(running, held));
+    Ok(held)
 }
 
 /// One clip of the batch, in the order the game records them.

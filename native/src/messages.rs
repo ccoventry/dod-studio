@@ -893,7 +893,7 @@ pub fn stopped_for_room(after: impl Display, clip: usize) -> String {
 }
 
 pub fn stopped_after_clip(after: impl Display) -> String {
-    format!("[HLAE] Stopped after the clip it was recording, as asked, after {after}")
+    format!("[HLAE] Stopped after a clip, as asked, after {after}")
 }
 
 pub const LAUNCHER_CLOSED_TOO: &str =

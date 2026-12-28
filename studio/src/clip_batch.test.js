@@ -115,6 +115,41 @@ describe('a running batch, clip by clip', () => {
     expect(batch.canStopAfter()).toBe(false);
   });
 
+  it('while the batch holds for room, it stops without the clip it would go to', () => {
+    const { batch, kinds } = started();
+    batch.status(capturing(0));
+    batch.goTo({ demo_index: 1, clip_index: 1 });
+    batch.started({ clip: 0 });
+    batch.room('holding');
+    // The clip before the hold still records.
+    expect(batch.isHeld()).toBe(false);
+    expect(batch.position().n).toBe(1);
+    batch.recorded({ clip: 0 });
+    batch.room('held');
+    // Before the game named the next clip, and after.
+    expect(batch.position()).toMatchObject({ n: 2, uids: ['b', 'c'] });
+    batch.goTo({ demo_index: 1, clip_index: 2 });
+    expect(batch.position().n).toBe(2);
+    batch.stopping(true, true);
+    expect(kinds()).toEqual([SPOT.RECORDED, null, null, null, null]);
+    // It went on after all: that clip is recorded, and is the last.
+    batch.room(null);
+    batch.started({ clip: 1 });
+    expect(batch.run().stopsHere).toBe(false);
+    expect(kinds()).toEqual([SPOT.RECORDED, SPOT.NOW, SPOT.NOW, null, null]);
+  });
+
+  it('can stop while it holds before the last clip, which is one to leave out', () => {
+    const { batch } = started();
+    batch.status(capturing(3));
+    batch.goTo({ demo_index: 3, clip_index: 1 });
+    expect(batch.canStopAfter()).toBe(false);
+    batch.room('held');
+    expect(batch.canStopAfter()).toBe(true);
+    batch.room(null);
+    expect(batch.canStopAfter()).toBe(false);
+  });
+
   it('is not offered to a batch that runs from patched demos', () => {
     const { batch } = started({ ...PLAN, can_stop_after_clip: false });
     batch.status(capturing(0));

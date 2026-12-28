@@ -5,6 +5,7 @@
 // keeps count: clips_batch_strip.js draws it, and the rows ask it where each clip is.
 
 import { listen } from '@tauri-apps/api/event';
+import { isBatchStillRunningInGame, onGameWait } from './batch_catch_up.js';
 import { lastBatch, onLastBatch } from './batch_results.js';
 import { createClipBatch } from './clip_batch.js';
 import { logFrontendEvent, stopBatchAfterClip } from './ipc_bridge.js';
@@ -69,6 +70,8 @@ export function createClipsBatch({ onNews }) {
     onNews({ rows: true });
   });
 
+  onGameWait(() => onNews({ rows: false }));
+
   listen('render_batch_finished', () => setTimeout(() => {
     // render_pane.js has counted it by now, whichever of the two heard first.
     const { ended } = renderBatchNow();
@@ -105,7 +108,12 @@ export function createClipsBatch({ onNews }) {
     batch.stopping(true);
     onNews({ rows: true });
     try {
-      await stopBatchAfterClip();
+      const { began } = batch.run();
+      const here = await stopBatchAfterClip();
+      if (here && batch.run()?.began === began) {
+        batch.stopping(true, true);
+        onNews({ rows: true });
+      }
     } catch (err) {
       batch.stopping(false);
       logFrontendEvent(S.stopFailedLog(err));
@@ -119,6 +127,9 @@ export function createClipsBatch({ onNews }) {
     position: batch.position,
     spotOf: batch.spotOf,
     canStopAfter: batch.canStopAfter,
+    isHeld: batch.isHeld,
+    /** Whether a batch from before Studio closed may still capture in the open game. */
+    isUnwatched: isBatchStillRunningInGame,
     stopAfterClip,
     result,
     /** The renders that ended since the batch began, or on their own; null once closed. */

@@ -86,7 +86,7 @@ pub(super) fn marker_event(marker: &crate::obs::Marker) -> Option<EngineEvent> {
 }
 
 pub(super) const BATCH_HELD: &str = "BATCH_HELD";
-const BATCH_GOING: &str = "BATCH_GOING";
+pub(super) const BATCH_GOING: &str = "BATCH_GOING";
 
 /// The hook's `BATCH_` labels the capture loop reads (`BATCH_COMPLETE` has a
 /// kind of its own, `BATCH_PROBLEM` its parser); any other is logged.

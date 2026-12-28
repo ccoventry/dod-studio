@@ -8,7 +8,9 @@
 //!
 //! "Stop after this clip" travels here too: the user asks, the engine has the
 //! hook's batch hold at the next clip boundary, and Studio ends the held batch
-//! with [`StopReason::AfterClip`], so no clip is cut short.
+//! with [`StopReason::AfterClip`], so no clip is cut short. A batch that holds
+//! already, for Render While Capturing's room, is ended where it is: it may be
+//! holding because the drive is full, and nothing records while it does.
 
 use lock_recover::lock_or_recover;
 use std::sync::Mutex;
@@ -44,6 +46,8 @@ struct AfterClipAsk {
     /// The batch is to hold at its next clip boundary. It stays once set: the
     /// next clip is announced while the batch already holds.
     due: bool,
+    /// The game said the batch holds, and it was not told to go on since.
+    held: bool,
 }
 
 impl StopCause {
@@ -57,11 +61,13 @@ impl StopCause {
         lock_or_recover(&self.reason).clone()
     }
 
-    /// The user asked for the batch to stop after the clip it is at.
-    pub fn ask_after_clip(&self) {
+    /// The user asked for the batch to stop after the clip it is at. Returns
+    /// whether it holds between two clips, so that it ends with no other one.
+    pub fn ask_after_clip(&self) -> bool {
         let mut ask = lock_or_recover(&self.after_clip);
         ask.asked = true;
-        ask.due |= ask.at_a_clip;
+        ask.due |= ask.at_a_clip || ask.held;
+        ask.held
     }
 
     /// Nothing is left to stop: the clip was the batch's last, so it goes on
@@ -81,7 +87,24 @@ impl StopCause {
     pub fn clip_started(&self) {
         let mut ask = lock_or_recover(&self.after_clip);
         ask.at_a_clip = true;
+        ask.held = false;
         ask.due |= ask.asked;
+    }
+
+    /// The game said that the batch holds (`true`), or that it goes on.
+    pub fn batch_held(&self, held: bool) {
+        lock_or_recover(&self.after_clip).held = held;
+    }
+
+    /// Whether a held batch may be told to go on: not when it is to end here.
+    /// From a yes on it counts as gone on, so a stop asked for while the word
+    /// is on its way to the game waits for the clip that comes.
+    pub fn may_go_on(&self) -> bool {
+        let mut ask = lock_or_recover(&self.after_clip);
+        if !ask.due {
+            ask.held = false;
+        }
+        !ask.due
     }
 
     /// Whether the batch is to end at the clip boundary it comes to.
@@ -149,5 +172,36 @@ mod tests {
         assert!(!cause.after_clip_due(), "a new batch starts without it");
         cause.clip_started();
         assert!(!cause.after_clip_due());
+    }
+
+    /// A batch that waits for room before clip 2 is not made to record it.
+    #[test]
+    fn a_stop_asked_while_the_batch_holds_is_due_at_once() {
+        let cause = StopCause::default();
+        cause.clip_started();
+        cause.clip_announced();
+        cause.batch_held(true);
+        assert!(cause.ask_after_clip(), "no other clip");
+        assert!(cause.after_clip_due());
+        assert!(!cause.may_go_on(), "room that opens up doesn't start it");
+        assert!(cause.after_clip_due());
+    }
+
+    /// The word to go on may be on its way to the game when the user asks: the
+    /// clip it goes to is then finished, as on any run-up.
+    #[test]
+    fn a_stop_asked_as_a_held_batch_goes_on_waits_for_the_next_clip() {
+        let told = StopCause::default();
+        told.batch_held(true);
+        assert!(told.may_go_on());
+        let heard = StopCause::default();
+        heard.batch_held(true);
+        heard.batch_held(false);
+        for cause in [told, heard] {
+            assert!(!cause.ask_after_clip());
+            assert!(!cause.after_clip_due());
+            cause.clip_started();
+            assert!(cause.after_clip_due());
+        }
     }
 }

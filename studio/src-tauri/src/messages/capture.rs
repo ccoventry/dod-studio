@@ -459,9 +459,10 @@ pub fn room_clip_recorded(clip: usize, size: impl Display) -> String {
     format!("[render-while-capturing] Clip {clip} recorded ({size}); queueing its render")
 }
 
-/// "Stop after this clip" was pressed. `running`: a batch was there to stop.
-pub fn stop_after_clip_asked(running: bool) -> String {
-    format!("[capture] Stop after this clip requested (is_running={running})")
+/// "Stop after this clip" was pressed. `running`: a batch was there to stop;
+/// `held`: it holds between two clips, so it ends without another one.
+pub fn stop_after_clip_asked(running: bool, held: bool) -> String {
+    format!("[capture] Stop after this clip requested (is_running={running}, held={held})")
 }
 
 pub const STOP_AFTER_CLIP_HELD: &str =

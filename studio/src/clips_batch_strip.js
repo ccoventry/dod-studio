@@ -102,12 +102,15 @@ export function buildBatchStrip(parent, { news, source, render, only }) {
   function drawCapture(rendering, byUid) {
     const run = news.run();
     const words = captureWords({
-      run, position: run && news.position(), rendering, now: Date.now(), nameOf: (uid) => byUid.get(uid)?.name ?? '',
+      run, position: run && news.position(), held: news.isHeld(), rendering, now: Date.now(), nameOf: (uid) => byUid.get(uid)?.name ?? '',
     });
     const stopping = !!run?.stopping && run.stage !== 'checking';
+    const here = stopping ? run.stopsHere : news.isHeld();
+    const label = stopping ? S.STOPPING : S.stopAfter(1);
+    const hereLabel = stopping ? S.STOPPING_NOW : S.STOP_HERE;
     // Not once Stop now was pressed: the batch is ending.
     offer(stopAfter, !cancelBatch().disabled && (stopping || news.canStopAfter())
-      ? { label: stopping ? S.STOPPING : S.stopAfter(1), title: S.STOP_AFTER_CAPTURE_TITLE } : {});
+      ? { label: here ? hereLabel : label, title: here ? S.STOP_HERE_TITLE : S.STOP_AFTER_CAPTURE_TITLE } : {});
     // Greyed but still there for the keyboard, which would lose its place.
     stopAfter.setAttribute('aria-disabled', String(stopping));
     offer(stopNow, cancelBatch().disabled ? {} : { label: S.STOP_NOW, title: S.STOP_CAPTURE_TITLE });
@@ -118,6 +121,14 @@ export function buildBatchStrip(parent, { news, source, render, only }) {
     };
     pressed.stopNow = () => { logFrontendEvent(S.stopNowLog('capture')); cancelBatch().click(); };
     return words;
+  }
+
+  /** A batch from before Studio closed: nothing is known of its clips, and it is the
+   *  game's own to end. */
+  function drawUnwatched() {
+    offer(stopAfter);
+    offer(stopNow);
+    return { title: S.UNWATCHED, detail: S.UNWATCHED_DETAIL };
   }
 
   function drawRender({ rows, left: seconds }, all) {
@@ -136,7 +147,7 @@ export function buildBatchStrip(parent, { news, source, render, only }) {
   /** The strip's own lines, but for what it says itself. */
   function linesText(run) {
     const status = find('#batch-status');
-    const said = isSaidElsewhere(status) || (run?.stage === 'capturing' && !run.room && !run.test);
+    const said = isSaidElsewhere(status) || (run?.stage === 'capturing' && !run.test && (!run.room || run.stopsHere));
     status.classList.toggle('clips-said', said);
     return [...lines.children]
       .filter((line) => !line.hidden && !line.matches('.clips-said, .clips-idle'))
@@ -183,13 +194,13 @@ export function buildBatchStrip(parent, { news, source, render, only }) {
     const capturing = !!run || isCaptureBusy();
     const rendering = isRenderBatchRunning();
     const now = renderBatchNow();
-    const mode = (capturing && 'capture') || (rendering && 'render') || '';
+    const mode = (capturing && 'capture') || (rendering && 'render') || (news.isUnwatched() && 'unwatched') || '';
     pressed = {};
     strip.dataset.work = mode;
     work.hidden = !mode;
     bar.hidden = mode !== 'render';
     if (mode) {
-      const said = capturing ? drawCapture(rendering ? now.rows : [], byUid) : drawRender(now, all);
+      const said = { capture: () => drawCapture(rendering ? now.rows : [], byUid), render: () => drawRender(now, all), unwatched: drawUnwatched }[mode]();
       say(title, said.title);
       say(detail, said.detail);
     }

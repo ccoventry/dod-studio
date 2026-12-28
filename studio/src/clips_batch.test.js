@@ -7,6 +7,9 @@ let ended = null;
 let stop = async () => {};
 vi.mock('@tauri-apps/api/event', () => ({ listen: async (event, take) => { heard.set(event, take); } }));
 vi.mock('./batch_results.js', () => ({ lastBatch: () => last, onLastBatch: (watcher) => { lastChanged = watcher; } }));
+let waiting = false;
+let waitChanged = () => {};
+vi.mock('./batch_catch_up.js', () => ({ isBatchStillRunningInGame: () => waiting, onGameWait: (watcher) => { waitChanged = watcher; } }));
 vi.mock('./render_pane.js', () => ({ renderBatchNow: () => ({ rows: [], left: null, ended }) }));
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: () => {}, stopBatchAfterClip: () => stop() }));
 vi.mock('./toast.js', () => ({ showToast: () => {} }));
@@ -115,9 +118,34 @@ describe('Stop after this clip', () => {
     emit('capture_batch_planned', { can_stop_after_clip: true, clips: [{ demo: 1, uids: ['a'] }, { demo: 1, uids: ['b'] }] });
     expect(clips.canStopAfter()).toBe(true);
     await clips.stopAfterClip();
-    expect(clips.run().stopping).toBe(true);
+    expect(clips.run()).toMatchObject({ stopping: true, stopsHere: false });
     stop = async () => { throw new Error('no'); };
     await clips.stopAfterClip();
     expect(clips.run().stopping).toBe(false);
   });
+
+  it('leaves out the next clip when the batch held as it was asked, but not in the batch after', async () => {
+    running();
+    stop = async () => true;
+    await clips.stopAfterClip();
+    expect(clips.run()).toMatchObject({ stopping: true, stopsHere: true });
+    let answer;
+    stop = () => new Promise((done) => { answer = done; });
+    const asked = clips.stopAfterClip();
+    emit('capture_status', { running: false });
+    vi.advanceTimersByTime(10);
+    running();
+    answer(true);
+    await asked;
+    expect(clips.run()).toMatchObject({ stopping: false, stopsHere: false });
+  });
+});
+
+it('says when a batch from before Studio closed is waited for, and when no longer', () => {
+  waiting = true;
+  waitChanged();
+  expect(news).toHaveBeenLastCalledWith({ rows: false });
+  expect(clips.isUnwatched()).toBe(true);
+  waiting = false;
+  expect(clips.isUnwatched()).toBe(false);
 });

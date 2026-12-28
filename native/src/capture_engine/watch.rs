@@ -12,7 +12,9 @@
 
 use super::EngineEvent;
 use super::game::{BatchGame, end_game, kill_hl_exe_and_wait, wait_for_hl_exe_to_exit};
-use super::markers::{BATCH_HELD, RecordingGoAhead, console_log_len, is_game_freeze, marker_event};
+use super::markers::{
+    BATCH_GOING, BATCH_HELD, RecordingGoAhead, console_log_len, is_game_freeze, marker_event,
+};
 use super::processes::Processes;
 use crate::game_handoff::{BatchStart, GameHandoff, StartState, is_early_lines_echo};
 use crate::log_markdown;
@@ -669,7 +671,13 @@ impl<'a> BatchWatch<'a> {
                 self.clip_ended_at = None;
                 self.io.stop_cause.drop_after_clip();
             }
-            MarkerKind::Other if marker.label == BATCH_HELD => self.clip_ended_at = None,
+            MarkerKind::Other if marker.label == BATCH_HELD => {
+                self.clip_ended_at = None;
+                self.io.stop_cause.batch_held(true);
+            }
+            MarkerKind::Other if marker.label == BATCH_GOING => {
+                self.io.stop_cause.batch_held(false);
+            }
             _ => {}
         }
     }
@@ -702,6 +710,10 @@ impl<'a> BatchWatch<'a> {
             self.hold_sent,
             self.hold_retry_at,
         ) {
+            return;
+        }
+        // The user may have asked for the stop since the look above.
+        if !want_hold && !self.io.stop_cause.may_go_on() {
             return;
         }
         let sent = self.game.pid_in(&*self.procs).map(|pid| {

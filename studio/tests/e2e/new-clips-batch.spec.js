@@ -2,7 +2,7 @@
 // over the list and each clip's place in it while it runs, and what came of it after. The
 // real app shell with a project open; the backend's events are sent by hand.
 import { test, expect } from './fixtures.js';
-import { bootClips, job, makeDemos, makeProject, sendJobs } from './new-clips-page-data.js';
+import { bootClips, job, makeDemos, makeProject, sendJobs, uid } from './new-clips-page-data.js';
 import { emit, endBatch, goTo, startBatch, status, TICKS } from './new-clips-batch-data.js';
 
 const strip = (page) => page.locator('.clips-strip');
@@ -68,6 +68,56 @@ test('Stop after this clip asks once, and what is left is one press away', async
   // Their own stop is no fault.
   await expect(place(page, THIRD).locator('.clip-problem')).toHaveCount(0);
   await expect(place(page, THIRD)).toContainText('Not reached: the batch was stopped after an earlier clip');
+});
+
+test('while the batch waits for room, it is stopped without another clip', async ({ page }) => {
+  await bootClips(page);
+  const payload = await startBatch(page);
+  await goTo(page, 1);
+  await emit(page, 'capture_clip_recorded', { clip: 1 });
+  await emit(page, 'capture_room_status', { state: 'held', short_bytes: 43e9, eta_seconds: 120 });
+  await expect(strip(page).locator('.clips-strip-title').first()).toHaveText('Waiting to capture 3 of 4');
+  await expect(page.locator('#batch-status')).toBeVisible();
+  await expect(place(page, THIRD)).toHaveText('Next');
+  await page.evaluate(() => { window.__mockInvokeHandlers.stop_batch_after_clip = () => true; });
+  await press(page, 'Stop here');
+  await expect(strip(page).locator('.clips-strip-title').first()).toHaveText('Ending the batch');
+  await expect(strip(page).getByRole('button', { name: 'Stopping…' })).toHaveAttribute('aria-disabled', 'true');
+  // What it waited for no longer matters, and no clip gets a turn.
+  await expect(page.locator('#batch-status')).toBeHidden();
+  await expect(place(page, THIRD)).not.toContainText('Next');
+  await endBatch(page, payload, { results: ['ok', 'ok', 'left', 'left'], stoppedFor: 'after_clip', endedBy: 'after_clip' });
+  await expect(strip(page)).toContainText('2 of 4 captured');
+  await expect(strip(page)).toContainText('Stopped after a clip. 2 not reached.');
+});
+
+test('a batch that ran while Studio was closed is waited for, then said like any other', async ({ page }) => {
+  await bootClips(page, { gameRuns: true });
+  await expect(strip(page)).toContainText('The game may still be capturing');
+  await expect(strip(page).getByRole('button')).toHaveCount(0);
+  const [, anzio, flash, kalt] = makeDemos();
+  const uids = [uid(anzio, anzio.streaks[1]), uid(flash, flash.streaks[0]), uid(kalt, kalt.streaks[0])];
+  const block = (n, more) => ({ demo_name: `demo ${n}`, take_key: `session_9/take000${n}`, take_folder: `H:/captures/session_9/take000${n}`, source_streak_indices: [n - 1], bytes: 2e9, ...more });
+  await emit(page, 'batch_catch_up', [{
+    session_id: 'session_9', project_path: null, streak_uids: uids, capture_mode: 'obs', capture_fps: 120,
+    blocks: [block(1, { captured: true, renderable: true }), block(2, { cut_short: true, cut_by: 'game_closed' }), block(3, { captured: true, renderable: true })],
+  }]);
+  await page.locator('#themed-confirm-cancel-btn').click();
+  await expect(strip(page)).toContainText('2 of 3 captured');
+  await expect(strip(page)).toContainText('Ran while Studio was closed. 1 needs another go.');
+  await expect(place(page, SECOND)).toContainText('Captured');
+  await expect(place(page, THIRD).locator('.clip-problem')).toContainText('Cut short: the game closed');
+  await expect(strip(page).getByRole('button', { name: 'Capture it again' })).toBeEnabled();
+  await page.locator('.shell-item[data-page="demos"]').click();
+  await expect(page.locator('#batch-results')).toContainText('Last batch, checked');
+  // Today's look has no such panel after a restart.
+  await page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await expect(page.locator('#batch-results')).toHaveCSS('display', 'none');
+  await page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await expect(page.locator('.shell-item[data-page="clips"]')).toBeVisible();
+  await page.locator('.shell-item[data-page="clips"]').click();
+  await strip(page).getByRole('button', { name: 'Close' }).click();
+  await expect(strip(page)).toBeHidden();
 });
 
 test('Stop now ends a batch that was to stop after its clip', async ({ page }) => {

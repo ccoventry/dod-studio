@@ -14,6 +14,10 @@
 // The new look's Clips page says the same in its own list: `lastBatch()` is what it
 // reads, and `onLastBatch()` tells it when that changed.
 //
+// A batch that ran while Studio was closed comes in whole, from the catch-up
+// (`batchCaughtUp()`). Only the new look shows that one: styles.css hides the
+// panel that says so in today's.
+//
 // The rows are a snapshot from the take check, so a take Studio deletes later
 // (take cleanup, Render While Capturing, Delete Take) comes in through the
 // backend's `takes_deleted` event (`startLastBatchDeletes`) and its row stops
@@ -26,7 +30,11 @@ import { highlightStartSeconds } from './highlight_time.js';
 import { clockFloor } from './time_format.js';
 import { STRINGS } from './strings.js';
 import { gbOrMbText } from './byte_size.js';
+import { allHighlights } from './set_aside.js';
 import { streakUid } from './take_index.js';
+
+/** `kind` of a batch that ran while Studio was closed: how it ended isn't known. */
+const UNWATCHED = 'unwatched';
 
 let state = null; // { endedAt, kind, text, noTakeCheck, rows, totals } once a batch ends
 let obsClips = []; // OBS mode: each clip's closing drop-rate report, in order
@@ -73,8 +81,10 @@ export function takeLabel(block, dispatch) {
   return label;
 }
 
-/** The uids (take_index.js) of the highlights a take covers. */
+/** The uids (take_index.js) of the highlights a take covers: the batch's own
+ *  record of them when `dispatch` has one (`uids`). */
 function uidsOf(block, dispatch) {
+  if (dispatch?.uids) return (block.source_streak_indices || []).map((i) => dispatch.uids[i]).filter(Boolean);
   const covered = (block.source_streak_indices || []).filter((i) => dispatch?.streaks?.[i]);
   return covered.map((i) => streakUid(dispatch.demoPaths?.[i], dispatch.streaks[i]));
 }
@@ -301,7 +311,8 @@ function render() {
   const head = document.createElement('div');
   head.className = 'batch-results-head';
   const title = document.createElement('strong');
-  title.textContent = S.title(state.endedAt.toLocaleTimeString());
+  // When an unwatched one ended isn't known, only when it was checked.
+  title.textContent = (state.kind === UNWATCHED ? S.titleChecked : S.title)(state.endedAt.toLocaleTimeString());
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'batch-results-close';
@@ -390,6 +401,17 @@ export function batchEnded(kind, text, { noTakeCheck = false } = {}) {
 /** What landed on disk, from capture_takes_verified. */
 export function batchVerified(payload, dispatch) {
   state = { endedAt: new Date(), ...(state || {}), ...applyDeletes(resultsOf(payload, dispatch)) };
+  changed();
+}
+
+/** A batch that ran while Studio was closed (batch_catch_up.js), its takes checked now.
+ *  `demos`: the queue, for the words of the highlights in it. */
+export function batchCaughtUp(batch, demos) {
+  const uids = batch.streak_uids || [];
+  const listed = new Map((demos || []).flatMap((demo) => allHighlights(demo).map((streak) => [streakUid(demo.path, streak), streak])));
+  obsClips = [];
+  const results = resultsOf({ blocks: batch.blocks }, { uids, streaks: uids.map((uid) => listed.get(uid)) });
+  state = { endedAt: new Date(), kind: UNWATCHED, text: '', noTakeCheck: false, ...applyDeletes(results) };
   changed();
 }
 

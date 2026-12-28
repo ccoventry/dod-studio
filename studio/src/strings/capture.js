@@ -195,12 +195,14 @@ export const CAPTURE_STRINGS = {
   // ── batch_results.js: the Last Batch panel (#172) ──────────────────────
   BATCH_RESULTS: {
     title: (time) => `Last batch, ended ${time}`,
+    titleChecked: (time) => `Last batch, checked ${time}`,
     DISMISS: 'Hide until the next batch',
     outcome: (kind, text) => ({
       completed: 'Completed.',
       cancelled: 'Cancelled.',
       room_stop: 'Stopped: no room for the next clip.',
       clip_stop: 'Stopped after a clip.',
+      unwatched: 'Ran while Studio was closed.',
       error: /[.!?]$/.test(text) ? `Stopped: ${text}` : `Stopped: ${text || 'see the activity log'}.`,
     })[kind] || '',
     totals: (captured, takes, size, notRenderable) => `${captured} of ${takes} take${takes === 1 ? '' : 's'} on disk, ${size}${notRenderable > 0 ? `; ${notRenderable} Render Studio can't use yet` : ''}.`,

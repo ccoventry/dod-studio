@@ -20,8 +20,14 @@ export const CLIPS_BATCH_STRINGS = {
     STARTING_GAME: 'Starting the game',
     LOADING_DEMO: 'Loading the demo',
     capturing: (n, total) => `Capturing ${n} of ${total}`,
+    // It holds between two clips until renders free the next one's room.
+    waitingToCapture: (n, total) => `Waiting to capture ${n} of ${total}`,
+    STOPPING_HERE: 'Ending the batch',
     CHECKING_TAKES: 'Checking the takes',
     TEST: 'Test capture',
+    // A batch that outlived the Studio that started it (batch_catch_up.js).
+    UNWATCHED: 'The game may still be capturing',
+    UNWATCHED_DETAIL: 'A batch from before Studio closed. Its clips are checked once the game closes.',
     alsoRendering: (n, total) => `also rendering ${n} of ${total}`,
 
     // While takes render
@@ -35,8 +41,11 @@ export const CLIPS_BATCH_STRINGS = {
 
     stopAfter: (n) => plural(n, 'Stop after this clip', `Stop after these ${n}`),
     STOP_AFTER_CAPTURE_TITLE: 'Finishes the clip the game is recording, then ends the batch. The rest stay ticked.',
+    STOP_HERE: 'Stop here',
+    STOP_HERE_TITLE: 'Ends the batch without another clip. The takes so far are kept, and the rest stay ticked.',
     STOP_AFTER_RENDER_TITLE: 'Finishes what is rendering now and leaves the rest. Their takes are kept.',
     STOPPING: 'Stopping after this clip…',
+    STOPPING_NOW: 'Stopping…',
     STOP_NOW: 'Stop now',
     STOP_CAPTURE_TITLE: 'Ends the batch at once. The clip being recorded is cut short.',
     STOP_RENDER_TITLE: 'Cancels every render at once. The takes are kept.',

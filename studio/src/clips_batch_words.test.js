@@ -33,6 +33,13 @@ describe('the strip while the game captures', () => {
     expect(words({ left: { seconds: 300, at: 0 }, stopping: true }).detail).toBe('avalanche_6k');
   });
 
+  it('says that it waits for room before the next clip, and that a stop leaves that one out', () => {
+    expect(words({}, { held: true })).toEqual({ title: 'Waiting to capture 3 of 9', detail: 'avalanche_6k' });
+    expect(words({ stage: 'loading' }, { held: true }).title).toBe('Waiting to capture 3 of 9');
+    expect(words({ stopping: true, stopsHere: true }, { held: true })).toEqual({ title: S.STOPPING_HERE, detail: '' });
+    expect(words({ stage: 'checking', stopsHere: true }).title).toBe(S.CHECKING_TAKES);
+  });
+
   it('names one take of two highlights once, and a clip that is no longer listed not at all', () => {
     expect(words({}, { position: { n: 1, total: 2, uids: ['a', 'b'] } }).detail).toBe('avalanche_6k and 1 more');
     expect(words({}, { position: { n: 1, total: 2, uids: ['gone'] } }).detail).toBe('');
@@ -69,6 +76,11 @@ describe('how the last batch ended', () => {
     expect(againLabel(rows(0, 2))).toBe('Capture the 2 again');
     expect(againLabel(rows(0, 1))).toBe('Capture it again');
     expect(rows(1, 1, 1).map(isNotReached)).toEqual([false, false, true]);
+  });
+
+  it('says of one Studio did not watch only what is on disk', () => {
+    const unwatched = batch({ kind: 'unwatched', outcome: STRINGS.BATCH_RESULTS.outcome('unwatched'), rows: rows(5, 1), ms: null });
+    expect(endWords({ batch: unwatched })).toEqual({ title: '5 of 6 captured', detail: 'Ran while Studio was closed. 1 needs another go.', note: '' });
   });
 
   it('waits for the take check, or says that none comes', () => {

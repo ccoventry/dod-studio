@@ -35,14 +35,17 @@ const STAGE_TITLES = { starting: S.STARTING_GAME, loading: S.LOADING_DEMO, check
 
 /**
  * The running capture, `{ title, detail }`. `run` and `position` are clip_batch.js's,
- * null while Start Capture Batch only checks; `rendering`: the rows of a render batch that
+ * null while Start Capture Batch only checks; `held`: it waits for room before the next
+ * clip; `rendering`: the rows of a render batch that
  * runs beside it; `nameOf(uid)`: a clip's name, or ''.
  */
-export function captureWords({ run, position, rendering = [], nameOf, now }) {
+export function captureWords({ run, position, held = false, rendering = [], nameOf, now }) {
   if (!run) return { title: S.GETTING_READY, detail: '' };
   if (run.test) return { title: S.TEST, detail: '' };
   const beside = rendering.length ? renderCounts(rendering) : null;
   const also = beside ? S.alsoRendering(beside.n, beside.total) : '';
+  if (run.stopsHere && run.stage !== 'checking') return { title: S.STOPPING_HERE, detail: also };
+  if (held) return { title: S.waitingToCapture(position.n, position.total), detail: listText(namesText(position.uids.map(nameOf).filter(Boolean)), also) };
   if (run.stage !== 'capturing' || !position.total) return { title: STAGE_TITLES[run.stage] ?? S.GETTING_READY, detail: also };
   // The time left is the whole batch's, which a stop makes shorter.
   const left = run.left && !run.stopping ? Math.max(0, run.left.seconds - (now - run.left.at) / 1000) : null;

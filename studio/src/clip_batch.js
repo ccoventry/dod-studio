@@ -25,6 +25,7 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
     skipped: new Map(), // the demos the game skipped, and why
     room: null, // Render While Capturing's hold (#861): 'holding' or 'held'
     stopping: false,
+    stopsHere: false, // the stop leaves out the clip the game would go to as well
   });
 
   /** A `capture_status`; `test`: of a test's batch. Returns the run it ended, with how
@@ -71,6 +72,7 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
     if (!run?.clips.length) return;
     run.recording = placeIn(payload);
     run.at = run.recording;
+    run.stopsHere = false;
   }
 
   /** `capture_clip_recorded`. */
@@ -102,26 +104,36 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
     if (i < run.at) return { kind: SPOT.RECORDED };
     if (run.stage === 'checking') return null;
     if (i === run.recording) return { kind: SPOT.NOW };
-    // A stop still finishes the clip the game goes to.
-    if (run.stopping && i !== run.at) return null;
+    // A stop still finishes the clip the game goes to, unless the batch held before it.
+    if (run.stopping && (run.stopsHere || i !== run.at)) return null;
     if (i === nextPlace()) return { kind: SPOT.NEXT };
     return { kind: SPOT.WAITING, place: i + 1, total: run.clips.length };
   }
 
-  /** Which clip of how many the game is at, and its highlights' uids. */
+  /** Whether the batch waits between two clips for renders to free the next one's room. */
+  const isHeld = () => run?.room === 'held' && run.clips.length > 0 && nextPlace() >= 0;
+
+  /** Which clip of how many the game is at, or waits to go to, and its highlights' uids. */
   function position() {
     const total = run.clips.length || run.total;
+    if (isHeld()) return { n: nextPlace() + 1, total, uids: run.clips[nextPlace()].uids };
     if (run.at >= 0) return { n: run.at + 1, total, uids: run.clips[run.at].uids };
     return { n: Math.min(run.index + 1, total), total, uids: [] };
   }
 
+  /** Whether the batch can be ended after the clip it is at, or where it holds, with
+   *  clips left out by it. */
+  function canStopAfter() {
+    if (!run?.canStopAfter || run.test || !['loading', 'capturing'].includes(run.stage)) return false;
+    return isHeld() || firstLeft(run.at + 1) >= 0;
+  }
+
   return {
-    status, planned, goTo, started, recorded, skipped, spotOf, position,
+    status, planned, goTo, started, recorded, skipped, spotOf, position, isHeld, canStopAfter,
     room(state) { if (run) run.room = state || null; },
-    /** Whether Stop after this clip was pressed; false again when it could not be asked. */
-    stopping(on) { if (run) run.stopping = on; },
-    /** Whether the batch can be ended after the clip it is at, with clips left out by it. */
-    canStopAfter: () => !!run?.canStopAfter && !run.test && ['loading', 'capturing'].includes(run.stage) && firstLeft(run.at + 1) >= 0,
+    /** Whether Stop after this clip was pressed; false again when it could not be asked.
+     *  `here`: the batch held, so no other clip records. */
+    stopping(on, here = false) { if (run) Object.assign(run, { stopping: on, stopsHere: on && here }); },
     run: () => run,
   };
 }
