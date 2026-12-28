@@ -4,9 +4,12 @@
 
 import { withCommas } from '../number_text.js';
 import { plural } from '../plural.js';
+import { CAPTURE_STRINGS } from './capture.js';
+import { CAPTURE_CONFIG_STRINGS } from './capture_config.js';
 import { HIGHLIGHTS_STRINGS } from './highlights.js';
 import { MISSING_DEMOS_STRINGS } from './missing_demos.js';
 import { QUEUE_ATTENTION_STRINGS } from './queue_attention.js';
+import { RENDER_STRINGS } from './render.js';
 import { WORKSPACE_STRINGS } from './workspace.js';
 
 /** "1 demo", "43,053 demos". */
@@ -120,6 +123,7 @@ export const DEMOS_PAGE_STRINGS = {
           'scanDoneLine', 'scanCancelledLine', 'skippedStatusSuffix', 'projectOpenedLine', 'loadedDemosToast', 'lookingForMissingDemos',
           'scanCompleteToast', 'scanCancelledToast', 'removedSelectedToast', 'removeAllConfirm', 'clearedAllToast',
           'clearSummaryTracked', 'clearSummaryUntracked', 'filterScopeNote', 'removedUntrackedToast', 'keptWithTrackedWork',
+          'exportPoolFree',
         ]),
         CLEAR_SELECTED_TITLE: 'Clear Ticked Demos',
         CLEAR_SELECTED_ANYWAY: 'Clear Ticked Anyway',
@@ -128,6 +132,13 @@ export const DEMOS_PAGE_STRINGS = {
         hiddenCheckedNote: (count) => ` (${counted(count, 'other ticked demo', 'other ticked demos')} hidden by the search or the filters ${plural(count, 'stays', 'stay')} in the list)`,
         removeSelectedConfirm: (count, hiddenNote) => `Remove ${counted(count, 'ticked demo', 'ticked demos')} from the queue?${hiddenNote}`,
       },
+      // The capture bar under the list, and what a card's badges say.
+      CAPTURE: withBigNumbers(CAPTURE_STRINGS.CAPTURE, [
+        'insufficientSpaceWarning', 'insufficientSpaceMakesRoom', 'insufficientSpaceRendersMakeRoom', 'insufficientDiskSpaceToast',
+      ]),
+      CAPTURE_CONFIG: withBigNumbers(CAPTURE_CONFIG_STRINGS.CAPTURE_CONFIG, ['footerRequiredSpace']),
+      WINDOWS_DRIVE: withBigNumbers(RENDER_STRINGS.WINDOWS_DRIVE, ['noneUsableWarning', 'someUsableWarning', 'keptFreeNote']),
+      ENTITY_LIMIT: withBigNumbers(CAPTURE_CONFIG_STRINGS.ENTITY_LIMIT, ['badgeTitle']),
       REVIEW: withBigNumbers(HIGHLIGHTS_STRINGS.REVIEW, ['startedToast']),
       MISSING_DEMOS: {
         ...missingCounts,

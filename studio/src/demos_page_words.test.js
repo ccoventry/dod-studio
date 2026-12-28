@@ -38,7 +38,7 @@ describe('the Demos page\'s words in the new look', () => {
   });
 
   it('write every other count of the page with commas too', () => {
-    const { MAIN, REVIEW, MISSING_DEMOS, QUEUE_ATTENTION } = INSTEAD;
+    const { MAIN, REVIEW, MISSING_DEMOS, QUEUE_ATTENTION, CAPTURE, CAPTURE_CONFIG, WINDOWS_DRIVE, ENTITY_LIMIT } = INSTEAD;
     const n = 1204;
     const all = {
       done: MAIN.scanDoneLine('4 s', { added: n, rescanned: n, unchanged: n, leftOut: n, replaced: n }),
@@ -64,7 +64,15 @@ describe('the Demos page\'s words in the new look', () => {
       othersSkipped: MISSING_DEMOS.othersSkipped(n, 'a project is opening'),
       samePlace: MISSING_DEMOS.samePlace(n, n),
       useLabel: MISSING_DEMOS.useLabel(n, n),
+      entities: ENTITY_LIMIT.badgeTitle(n, n),
+      poolFree: MAIN.exportPoolFree('1204.5'),
+      required: CAPTURE_CONFIG.footerRequiredSpace('1204.90'),
+      noneUsable: WINDOWS_DRIVE.noneUsableWarning('1204.90', '1204.90', n),
+      someUsable: WINDOWS_DRIVE.someUsableWarning('1204.90', '1204.90', '1204.90', n),
+      keptFree: WINDOWS_DRIVE.keptFreeNote(n),
     };
+    ['insufficientSpaceWarning', 'insufficientSpaceMakesRoom', 'insufficientSpaceRendersMakeRoom', 'insufficientDiskSpaceToast']
+      .forEach((key) => { all[key] = CAPTURE[key]('1204.90', '1204.90'); });
     ['line', 'checking', 'searching', 'searchingNear', 'checkingFound', 'onlineOnlyNote', 'damagedFoundNote',
       'foundNote', 'othersOnlineOnly', 'othersStillOnlineOnly', 'movedMessage'].forEach((key) => { all[key] = MISSING_DEMOS[key](n); });
     Object.entries(all).forEach(([what, text]) => {

@@ -6,6 +6,7 @@
 // each does is decided in one place. Off, everything is back where it was.
 
 import { borrow, button, el, find, panelOf } from './shell_nodes.js';
+import { refreshLaunchGuard } from './capture_pane.js';
 import { createContextMenu } from './context_menu.js';
 import { createDemoCards } from './demo_card.js';
 import { sayInstead } from './instead_words.js';
@@ -13,6 +14,7 @@ import { createCrashedMaps } from './demos_crashed_maps.js';
 import { buildDemosFilters } from './demos_filters.js';
 import { buildTickBar } from './demos_tick_bar.js';
 import { footText } from './demos_page_logic.js';
+import { withCommas } from './number_text.js';
 import { getVisibleDemos, setQueueLook } from './master_pane.js';
 import { countsSpan, statusSpans } from './queue_counts.js';
 import { queueTotals } from './queue_totals.js';
@@ -90,6 +92,20 @@ function buildHeader(parent, undo) {
   undo.push(borrow(find('#teams-btn'), header));
   buildListMenu(header);
   buildAddMenu(header, undo);
+}
+
+/** Has the app say this page's words, with the capture bar's sizes said again in them:
+ *  they are otherwise only drawn with the next change to the queue or the folders. */
+function sayPageWords(undo) {
+  const free = find('#export-pool-free-indicator');
+  // Last of what is undone, so after today's words are back.
+  undo.push(() => {
+    refreshLaunchGuard();
+    free.textContent = free.textContent.replace(/(\d),(?=\d{3})/g, '$1');
+  });
+  undo.push(sayInstead(S.INSTEAD));
+  refreshLaunchGuard();
+  free.textContent = free.textContent.replace(/\d{4,}/, withCommas);
 }
 
 /** Cancel goes when the scan ends or is cancelled: a focus it had goes to the search. */
@@ -183,7 +199,7 @@ export function createDemosPage({ getDemos, reviewMode }) {
     undo = [];
     // This show's own: an answer that comes after hide() finds another, or none.
     const mine = undo;
-    undo.push(sayInstead(S.INSTEAD));
+    sayPageWords(undo);
     const pane = find('#master-pane');
     const list = pane.querySelector('.table-wrapper');
     const page = el('div', 'demos-page');

@@ -96,7 +96,7 @@ const saysItWhole = (select) => select.evaluate((el) => {
   return pen.measureText(el.selectedOptions[0].textContent).width <= room + 0.5;
 });
 
-for (const width of [800, 960, 1440]) {
+for (const width of [800, 960, 1152, 1440]) {
   test(`Group by and Sort by say their choice whole, ${width}px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height: 700 });
     await bootList(page);
@@ -104,12 +104,21 @@ for (const width of [800, 960, 1440]) {
     const group = box(page, '#master-group-by-select');
     expect(await saysItWhole(sort)).toBe(true);
     expect(await saysItWhole(group)).toBe(true);
-    // With Filters beside them on one line, at the choices they start with.
-    const tops = await Promise.all([sort, group, pane(page).locator('.demos-filters-btn')].map(async (n) => {
-      const at = await n.boundingBox();
-      return at.y + at.height / 2;
-    }));
-    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(4);
+    // With Filters beside them on one line, at the choices they start with and with one on.
+    const filters = pane(page).locator('.demos-filters-btn');
+    const apart = async () => {
+      const middles = await Promise.all([sort, group, filters].map(async (n) => {
+        const at = await n.boundingBox();
+        return at.y + at.height / 2;
+      }));
+      return Math.max(...middles) - Math.min(...middles);
+    };
+    expect(await apart()).toBeLessThan(4);
+    await filters.click();
+    await pane(page).getByRole('button', { name: 'Multi-kill' }).click();
+    await pane(page).getByRole('button', { name: 'Done' }).click();
+    await expect(filters).toHaveText(/1/);
+    expect(await apart()).toBeLessThan(4);
     await sort.selectOption('highlights');
     await group.selectOption('type');
     expect(await saysItWhole(sort)).toBe(true);
@@ -145,6 +154,27 @@ for (const [width, height, scroller] of [[1000, 700, 'pane-workspace'], [800, 60
     await card.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
     const at = await card.boundingBox();
     expect(at.y + at.height).toBeLessThanOrEqual((await pane(page).locator('.demos-foot').boundingBox()).y + 1);
+  });
+}
+
+for (const [width, height, look] of [[1440, 900, true], [1000, 700, true], [1440, 900, false]]) {
+  test(`the list follows the arrow keys, ${width} by ${height}, the new look ${look ? 'on' : 'off'}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await bootList(page, { demos: longList() });
+    if (!look) await page.evaluate(() => document.querySelector('#config-new-ui').click());
+    const open = page.locator('#master-demo-table-body .table-row-selected');
+    const step = async (key, name) => {
+      for (let i = 0; i < 20; i++) await page.keyboard.press(key);
+      await expect(open).toContainText(name);
+      await expect(open).toBeInViewport({ ratio: 1 });
+      if (!look) return;
+      const at = await open.boundingBox();
+      expect(at.y + at.height).toBeLessThanOrEqual((await pane(page).locator('.demos-foot').boundingBox()).y + 1);
+    };
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.locator('#master-demo-table-body tr').first().click();
+    await step('ArrowDown', 'half_20.dem');
+    await step('ArrowUp', 'half_0.dem');
   });
 }
 
@@ -260,6 +290,13 @@ test('a big number has its commas wherever the list says one', async ({ page }) 
   await expect(pane(page).locator('.demos-foot')).toContainText('2 demos · 1,209 highlights · 1,100 ticked for capture');
   await box(page, '#master-group-by-select').selectOption('map');
   await expect(page.locator('#master-demo-table .queue-match-header').last()).toHaveText('dod_donner · 1 demo, 1,204 highlights');
+  // The capture bar's sizes too, and bare again with today's look.
+  const required = page.locator('#footer-required-space');
+  await expect(required).toHaveText(/\d,\d{3}\.\d\d GB$/);
+  await page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await expect(required).toHaveText(/ \d{4,}\.\d\d GB$/);
+  await page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await expect(required).toHaveText(/\d,\d{3}\.\d\d GB$/);
   await page.locator('#review-highlights-btn').click();
   await expect(page.locator('#review-highlights-btn')).toHaveText('Review 1,209 highlights');
   await expect(page.locator('.toast').last()).toContainText('Reviewing 1,209 highlights in Day of Defeat.');
