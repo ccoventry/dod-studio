@@ -88,12 +88,12 @@ mod saved_settings;
 mod unavailable;
 
 use demos_tab::*;
-pub(crate) use panel_toggles::viewdemo_in_panel;
 use panel_toggles::*;
 pub use panel_toggles::{
     CONSOLE_IN_PANEL, CONSOLE_NAME, VIEWDEMO_IN_PANEL, VIEWDEMO_NAME, after_viewdemo,
     bare_viewdemo, engine_toggleconsole, write_game_menu,
 };
+pub(crate) use panel_toggles::{show_console, viewdemo_in_panel};
 #[cfg(test)]
 pub(crate) use saved_settings::READ_AT_START;
 pub(crate) use saved_settings::start_value;

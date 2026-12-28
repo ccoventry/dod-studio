@@ -131,6 +131,12 @@ so do a server's redirect and a Steam join request; the server browser's Join
 button queues `connect <address>` (`ServerBrowser.dll`). So refusing `connect`
 covers the server browser too, though that hasn't been tried live.
 
+**The engine can't restart itself either** (#2354): a change of video mode ends
+in `_restart`, which starts the engine again inside the same `hl.exe`. On the
+pre-Anniversary build that game came back with both DLLs loaded and none of our
+commands, so most likely without this refusal too. `src/restart_guard.rs` makes `_restart` do
+nothing and says to start the game again.
+
 What is still allowed:
 
 - **`connect local`**, which is how `map` joins the game's own listen server.

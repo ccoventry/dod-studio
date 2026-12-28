@@ -98,6 +98,25 @@ unsafe extern "C" fn wrapped_toggleconsole() {
     unsafe { crate::cmd_list::call_real(&REAL_TOGGLECONSOLE) };
 }
 
+/// Opens our window on its Console tab, so a player who isn't looking at the
+/// console sees a notice just printed there. Where the window can't open, the
+/// console line stands alone.
+pub(crate) fn show_console() {
+    #[cfg(target_arch = "x86")]
+    {
+        if hook::lasting_reason().is_some() {
+            return;
+        }
+        if let Err(why) = hook::open_on(CONSOLE_PAGE, false) {
+            unsafe {
+                crate::debug::report(&format!(
+                    "studio_panel: could not show a notice on the Console tab -- {why}"
+                ))
+            };
+        }
+    }
+}
+
 pub(crate) fn viewdemo_in_panel() -> bool {
     VIEWDEMO_IN_PANEL.on()
 }
