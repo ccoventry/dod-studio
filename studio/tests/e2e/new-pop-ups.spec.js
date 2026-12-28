@@ -7,16 +7,20 @@ import { bootPopUps, openPopUp, POP_UPS, showMessages } from './new-pop-ups-data
 const names = Object.keys(POP_UPS);
 const bootFor = (page, name, more = {}) => bootPopUps(page, { ...POP_UPS[name][2], ...more });
 
-/** What of a window's box, buttons and boxes to type in sits outside it. */
+/** What of a window's buttons, boxes to type in and words sits outside the room its box
+ * leaves them, and whether the box itself sits outside Studio's window. */
 const misfits = (popUp) => popUp.evaluate((modal) => {
   const content = modal.querySelector('.modal-content');
   const box = content.getBoundingClientRect();
+  const { paddingLeft, paddingRight } = getComputedStyle(content);
+  const left = box.left + parseFloat(paddingLeft);
+  const right = box.right - parseFloat(paddingRight);
   const found = [];
   if (box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight) found.push(`the box, ${[box.left, box.top, box.right, box.bottom].map(Math.round)}`);
   if (content.scrollWidth > content.clientWidth) found.push(`the box scrolls sideways, ${content.scrollWidth} in ${content.clientWidth}`);
   for (const el of content.querySelectorAll('button, input, select, textarea, h2, p')) {
     const at = el.getBoundingClientRect();
-    if (at.width && (at.left < box.left || at.right > box.right)) found.push(`${el.tagName} ${el.id || el.textContent.trim()}`);
+    if (at.width && (at.left < left - 1 || at.right > right + 1)) found.push(`${el.tagName} ${el.id || el.textContent.trim()}`);
     if (el.tagName === 'BUTTON' && el.scrollWidth > el.clientWidth) found.push(`the words of ${el.id || el.textContent.trim()}`);
   }
   return found;

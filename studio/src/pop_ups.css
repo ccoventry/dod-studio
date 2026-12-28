@@ -22,6 +22,10 @@ html.new-ui .modal > .modal-content[style] {
   padding: 24px !important;
 }
 
+html.new-ui #analyzer-choice-modal .analyzer-choice-content {
+  padding: 24px;
+}
+
 /* Setup's box has a head, a body and a foot with room of their own. */
 html.new-ui .modal > .setup-modal-content {
   padding: 0;
