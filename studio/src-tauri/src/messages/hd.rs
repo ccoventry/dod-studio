@@ -4,6 +4,7 @@
 // and the map list (#237). Each function returns the line only; the caller
 // still writes it to the log.
 
+use native::utils::plural::counted;
 use std::fmt::Display;
 
 pub const HD_TOOL_DOWNLOAD_STARTED: &str = "[hd] tool download started";
@@ -11,7 +12,10 @@ pub const HD_TOOL_DOWNLOAD_STARTED: &str = "[hd] tool download started";
 pub const HD_TOOLS_ALREADY_THERE: &str = "[hd] tools already there, nothing to download";
 
 pub fn hd_tool_download_done(files: usize) -> String {
-    format!("[hd] tool download done: {files} file(s)")
+    format!(
+        "[hd] tool download done: {}",
+        counted(files, "file", "files")
+    )
 }
 
 pub fn hd_tool_download_stopped(err: impl Display) -> String {
@@ -23,7 +27,10 @@ pub fn hd_build_started(styles: &str, types: &str, cap: impl Display) -> String 
 }
 
 pub fn hd_build_done(steps: impl Display, secs: impl Display, details: impl Display) -> String {
-    format!("[hd] build done: {steps} step(s) in {secs} s, details in {details}")
+    format!(
+        "[hd] build done: {} in {secs} s, details in {details}",
+        counted(steps, "step", "steps")
+    )
 }
 
 pub fn hd_build_stopped(err: impl Display) -> String {
