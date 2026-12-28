@@ -605,7 +605,7 @@ returns the authoritative path.
 
 **Recommendation: fold it back into the take-folder shape.** After `StopRecord` returns, move the
 file to `<block take_folder>/take0000/all/video.<ext>`. On the same volume that is a rename, i.e.
-free. The block's `take_folder` is already computed at dispatch (`native/src/patch/builder.rs:788`),
+free. The block's `take_folder` is already computed at dispatch (`native/src/patch/builder/mod.rs`),
 and `shared::paths::take_key` already matches across the `take0000` nesting.
 
 The payoff is large and mostly consists of *not writing code*:

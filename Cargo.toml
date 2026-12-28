@@ -107,6 +107,9 @@ expect_used = "warn"
 # false)`: name them with an options struct or small enums (#1812;
 # docs/coding_standards.md). Clippy's default limit, 3 bools, is the gate.
 fn_params_excessive_bools = "warn"
+# Every `#[allow(...)]` and `#[expect(...)]` says why, as `reason = "..."` in the
+# attribute (#2034; docs/coding_standards.md).
+allow_attributes_without_reason = "warn"
 
 [patch.crates-io]
 dem = { path = "./dem-patch" }
