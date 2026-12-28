@@ -49,7 +49,7 @@ pub fn repair_started(path: &str) -> String {
 
 /// `report.ends_at_last_hole`: the recording breaks and the rest could not be
 /// read, so the repair ends there. That break is not one of the `holes`, so a
-/// repair with none says only that, not "0 gap(s) cut out" (#2138).
+/// repair with none says only that, not "0 gaps cut out" (#2138).
 pub fn repair_done(
     path: &str,
     written: &str,
@@ -157,7 +157,7 @@ mod tests {
         };
         assert_eq!(
             repair_done("a.dem", "a_repaired.dem", &with_gaps, "3 s"),
-            "[repair] done in 3 s: a.dem -> a_repaired.dem, 1 update of a connection stall put right, 2 gap(s) cut out, 42 s of recording lost"
+            "[repair] done in 3 s: a.dem -> a_repaired.dem, 1 update of a connection stall put right, 2 gaps cut out, 42 s of recording lost"
         );
     }
 

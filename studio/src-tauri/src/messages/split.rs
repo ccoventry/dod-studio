@@ -209,9 +209,7 @@ mod tests {
         }];
         let line = end_line("a.dem", &Ok(done), 1.0);
         assert!(
-            line.ends_with(
-                "1 piece(s) written, 10 bytes; left out 1 map: dod_railroad2_s9a (7.0 s)"
-            ),
+            line.ends_with("1 piece written, 10 bytes; left out 1 map: dod_railroad2_s9a (7.0 s)"),
             "{line}"
         );
         let two = [
@@ -240,7 +238,7 @@ mod tests {
         done.already = vec![there];
         let line = end_line("a.dem", &Ok(done), 1.0);
         assert!(
-            line.ends_with("1 piece(s) written, 10 bytes; 1 already split: a_split1_armory.dem"),
+            line.ends_with("1 piece written, 10 bytes; 1 already split: a_split1_armory.dem"),
             "{line}"
         );
         assert_eq!(already(&[]), "");
