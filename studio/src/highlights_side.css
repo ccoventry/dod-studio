@@ -102,8 +102,9 @@ html.new-ui #detail-pane .detail-damage-warning {
 
 html.new-ui #detail-pane .detail-damage-warning button {
   min-height: 26px;
-  padding: 0 10px;
-  border-radius: 8px;
+  padding: 0 10px !important;
+  border-radius: 8px !important;
+  font-size: 12px !important;
 }
 
 /* ── Over the cards ────────────────────────────────────────────────────────── */
@@ -134,12 +135,17 @@ html.new-ui #detail-pane .highlight-list-bar > label[for="detail-player-filter"]
   color: var(--muted);
 }
 
+html.new-ui #detail-player-filter {
+  height: 28px;
+  border-radius: 8px;
+}
+
 /* ── A highlight ───────────────────────────────────────────────────────────── */
 
 html.new-ui #detail-pane .highlight-card {
   /* None and a grey count still have to be read at this size. */
   --text-dim: var(--text-faint);
-  grid-template-columns: 20px 52px minmax(0, 1fr) auto 144px;
+  grid-template-columns: 20px 52px minmax(0, 1fr) auto 152px;
   column-gap: 14px;
   padding: 12px;
   border-color: var(--line);
@@ -180,6 +186,9 @@ html.new-ui #detail-pane :is(.streak-curation-select, .streak-status-select) {
 }
 
 html.new-ui #detail-pane .streak-curation-select {
+  /* As wide as its word, or Keep's arrow stands where Not reviewed would end. */
+  field-sizing: content;
+  margin-left: -6px;
   padding: 0 20px 0 6px;
   border: 1px solid transparent;
 }
@@ -190,6 +199,8 @@ html.new-ui #detail-pane .streak-curation-select:hover {
 
 /* The dot every status has in this look; None has none. */
 html.new-ui #detail-pane .streak-status-select {
+  /* Never narrower than Rendered: its marks go under it instead. */
+  flex: 1 0 118px;
   height: 32px;
   padding: 0 24px 0 26px;
   border: 1px solid var(--line);
@@ -245,6 +256,7 @@ html.new-ui #detail-pane .highlight-try {
 html.new-ui #detail-pane .capture-history-toggle {
   min-width: 24px;
   min-height: 24px;
+  font-size: 14px;
 }
 
 /* What you type about it. */
@@ -275,7 +287,16 @@ html.new-ui #detail-pane .highlight-fields ::placeholder {
 }
 
 html.new-ui #detail-pane .highlight-range input {
-  width: 48px;
+  width: 40px;
+}
+
+/* All three on one line in a window of the usual width. */
+html.new-ui #detail-pane .highlight-clip-name {
+  flex-basis: 200px;
+}
+
+html.new-ui #detail-pane .streak-notes-input {
+  flex-basis: 180px;
 }
 
 html.new-ui #detail-pane .kr-reset-btn {
@@ -304,7 +325,7 @@ html.new-ui #detail-pane .highlight-tag {
   background: none;
   color: var(--text-secondary);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 html.new-ui #detail-pane .highlight-tag + .highlight-tag::before {
@@ -334,7 +355,7 @@ html.new-ui #detail-pane .batch-results {
 /* The try buttons go on a line of their own; the status keeps its corner. */
 @container highlight-list (max-width: 620px) {
   html.new-ui #detail-pane .highlight-card {
-    grid-template-columns: 20px 52px minmax(0, 1fr) 144px;
+    grid-template-columns: 20px 52px minmax(0, 1fr) 152px;
     grid-template-areas:
       "pick kills main state"
       ". . try try"
@@ -356,7 +377,7 @@ html.new-ui #detail-pane .batch-results {
 /* The smallest window: everything under the badge takes the whole card. */
 @container highlight-list (max-width: 440px) {
   html.new-ui #detail-pane .highlight-card {
-    grid-template-columns: 20px 48px minmax(0, 1fr) 124px;
+    grid-template-columns: 20px 48px minmax(0, 1fr) 152px;
     column-gap: 10px;
     grid-template-areas:
       "pick kills main main"

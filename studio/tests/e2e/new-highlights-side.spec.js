@@ -20,8 +20,15 @@ const problems = (page) => cards(page).evaluateAll((all) => all.flatMap((card, n
     const [p, q] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
     return p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1;
   }).map((b) => `${a.className} over ${b.className}`));
-  // A select's own text is cut when the box is narrower than it needs to be.
-  const cut = [...card.querySelectorAll('select, button')].filter((el) => el.scrollWidth > el.clientWidth + 1);
+  // A select says nothing of a cut text of its own, so its word is measured.
+  const pen = document.createElement('canvas').getContext('2d');
+  const needs = (el) => {
+    if (el.tagName !== 'SELECT') return el.scrollWidth;
+    const style = getComputedStyle(el);
+    pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return pen.measureText(el.selectedOptions[0].textContent).width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+  };
+  const cut = [...card.querySelectorAll('select, button')].filter((el) => needs(el) > el.clientWidth + 1);
   return [...past.map((el) => `${el.className} past the edge`), ...over, ...cut.map((el) => `${el.className} cut`)].map((what) => `card ${n + 1}: ${what}`);
 }));
 
