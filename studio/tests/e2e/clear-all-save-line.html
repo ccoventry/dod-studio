@@ -12,13 +12,17 @@
   <link rel="stylesheet" href="/src/styles.css" />
 </head>
 <body>
+  <button id="opener">Remove</button>
+  <button id="behind">Start Game</button>
   <div id="clear-all-modal" class="modal" style="display: none;">
+    <div class="modal-content">
     <h2 id="clear-all-title"></h2>
     <p id="clear-all-summary"></p>
     <p id="clear-all-target"></p>
     <button id="clear-all-save-first-btn">Save Session First</button>
     <button id="clear-all-confirm-btn">Clear Anyway</button>
     <button id="clear-all-cancel-btn">Cancel</button>
+    </div>
   </div>
   <script type="module">
     import { createQueueActions } from '/src/queue_actions.js';
@@ -31,6 +35,9 @@
     });
     window.__ask = () => { window.__answer = requestTrackedClearConfirmation(
       [{ path: 'C:/demos/a.dem', streaks: [] }], { title: 'Clear All Demos', verb: 'removes' }); };
+    window.__pressed = { opener: 0, behind: 0 };
+    document.querySelector('#opener').addEventListener('click', () => { window.__pressed.opener += 1; window.__ask(); });
+    document.querySelector('#behind').addEventListener('click', () => { window.__pressed.behind += 1; });
     window.__harnessReady = true;
   </script>
 </body>

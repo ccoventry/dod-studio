@@ -168,7 +168,20 @@ pub struct RenderAttempt {
     pub error: Option<String>,
 }
 
-/// Writes a take's capture settings into its block folder.
+/// Writes a take's capture settings into its block folder at the batch's end,
+/// keeping the renders its file already lists: a take can be rendered while
+/// the batch runs (#861). One step to the file's other writers and readers.
+pub fn write_keeping_renders(block_folder: &Path, meta: SessionMeta) -> std::io::Result<()> {
+    with_file_lock(|| {
+        let renders = read_unlocked(block_folder)
+            .map(|on_disk| on_disk.renders)
+            .unwrap_or_default();
+        write(block_folder, &SessionMeta { renders, ..meta })
+    })
+}
+
+/// Writes a take's capture settings into its block folder. The caller holds
+/// the file lock ([`with_file_lock`]).
 ///
 /// Best-effort by design: a capture that succeeded must not be reported as
 /// failed because a metadata file could not be written, so callers log the
@@ -186,6 +199,33 @@ pub fn write(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
     std::fs::write(block_folder.join(TAKE_FILE), json)
 }
 
+/// Adds what a take was planned to hold, and what it was captured with, to
+/// its file while its batch still runs, for a render that starts before the
+/// batch's end writes the whole record (Render While Capturing, #861): its
+/// kill times come from the plan. The capture rate stays unknown (#2010)
+/// and the history as it is. A file that already has a plan keeps it: the
+/// batch's end got there first, and knows more (a clip that came up short).
+/// Logged, not returned, when it can't be saved: the video then only lacks
+/// its kill times.
+pub fn note_plan(
+    block_folder: &Path,
+    plan: Option<super::take_plan::TakePlan>,
+    settings: Option<super::take_settings::CaptureSettings>,
+) {
+    let saved = update_file(block_folder, |meta| {
+        if meta.plan.is_none() {
+            meta.plan = plan;
+            meta.settings = settings;
+        }
+    });
+    if let Err(e) = saved {
+        crate::log_markdown(&crate::messages::render::plan_not_noted(
+            block_folder.display(),
+            e,
+        ));
+    }
+}
+
 /// The capture settings recorded for a take, or `None` when there are none.
 ///
 /// `None` is the normal answer for every take captured before this existed, and
@@ -194,7 +234,16 @@ pub fn write(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
 ///
 /// A take whose folder Studio removed (#1527) answers from the record kept in
 /// app data, so its history and capture rate outlive the folder.
+///
+/// Waits for a write in progress: a write empties the file first, and a
+/// render that starts at the batch's end reads it just as the end writes it.
+/// Never call it inside [`with_file_lock`].
 pub fn read_for_take(take_folder: &Path) -> Option<SessionMeta> {
+    with_file_lock(|| read_unlocked(take_folder))
+}
+
+/// [`read_for_take`] for a caller that holds the file lock.
+fn read_unlocked(take_folder: &Path) -> Option<SessionMeta> {
     read_on_disk(take_folder).or_else(|| super::take_record::read_for_take(take_folder))
 }
 
@@ -223,10 +272,12 @@ pub fn read_exact(dirs: &[&Path]) -> Result<Option<SessionMeta>, PathBuf> {
     Ok(found)
 }
 
-/// Holds off every history write while `f` runs, so what `f` reads is not
-/// overtaken by a render ending at the same moment.
-pub fn with_history_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = lock_or_recover(&HISTORY_WRITE);
+/// Holds off every other read and write of a take's file while `f` runs, so
+/// what `f` reads is whole and not overtaken by a render ending at the same
+/// moment. `f` must not call what takes the lock itself: [`read_for_take`]
+/// and all that reads through it, or a history write.
+pub fn with_file_lock<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = lock_or_recover(&TAKE_FILES);
     f()
 }
 
@@ -249,9 +300,9 @@ fn read_on_disk(take_folder: &Path) -> Option<SessionMeta> {
 
 // ── Render history (#438) ────────────────────────────────────────────────────
 
-/// Serialises history writes: a take's colour and HUD streams render as two
-/// jobs at once, and both update the same file.
-static HISTORY_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Serialises the reads and writes of the takes' files: a take's colour and
+/// HUD streams render as two jobs at once, and both update the same file.
+static TAKE_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Where a take's history is saved.
 enum HistoryTarget {
@@ -301,7 +352,12 @@ fn update_history(
     take_folder: &Path,
     change: impl FnOnce(&mut Vec<RenderAttempt>),
 ) -> std::io::Result<()> {
-    let _guard = lock_or_recover(&HISTORY_WRITE);
+    update_file(take_folder, |meta| change(&mut meta.renders))
+}
+
+/// Applies `change` to a take's record, new when it has none, and saves it.
+fn update_file(take_folder: &Path, change: impl FnOnce(&mut SessionMeta)) -> std::io::Result<()> {
+    let _guard = lock_or_recover(&TAKE_FILES);
     let Some((target, mut meta)) = history_file(take_folder) else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -309,7 +365,7 @@ fn update_history(
         ));
     };
     meta.format = FORMAT;
-    change(&mut meta.renders);
+    change(&mut meta);
     match target {
         HistoryTarget::Kept(block) => super::take_record::keep(&block, &meta),
         HistoryTarget::File(path) => {
@@ -571,6 +627,92 @@ mod tests {
         assert_eq!(history[1].error.as_deref(), Some("ffmpeg exited 1"));
         let meta = read_for_take(&take).expect("meta");
         assert_eq!((meta.capture_fps, meta.format), (120, FORMAT));
+    }
+
+    /// #2067: a take rendered while its batch runs has its plan before its
+    /// render starts, keeps it through the render's history, and still has no
+    /// capture rate of its own.
+    #[test]
+    fn a_noted_plan_is_there_for_the_render_and_leaves_the_rate_unknown() {
+        let (_root, block, take) =
+            block_with_take("noted_plan", "session_x", "dodstudio_chain_01_b0");
+        let plan = super::super::take_plan::TakePlan {
+            length_secs: 10.0,
+            kill_offsets_secs: vec![2.0],
+            sped_up: Vec::new(),
+            lead_secs: None,
+            kills: Vec::new(),
+        };
+        note_plan(&block, Some(plan.clone()), None);
+        record_render_start(&take, &attempt_at(5, "all")).expect("start");
+        let meta = read_for_take(&take).expect("a record");
+        assert_eq!(meta.plan, Some(plan));
+        assert_eq!(meta.renders.len(), 1);
+        assert_eq!(recorded_fps(&take), None);
+    }
+
+    /// A render that starts while the batch's end writes the file reads it
+    /// whole, not the half that is there.
+    #[test]
+    fn a_read_waits_for_a_write_in_progress() {
+        let (_root, block, take) =
+            block_with_take("read_waits", "session_w", "dodstudio_chain_01_b0");
+        let whole = SessionMeta::new("session_w".to_string(), 120);
+        let json = serde_json::to_vec(&whole).unwrap();
+        let (writing, half_written) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                with_file_lock(|| {
+                    std::fs::write(block.join(TAKE_FILE), &json[..json.len() / 2]).unwrap();
+                    writing.send(()).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    std::fs::write(block.join(TAKE_FILE), &json).unwrap();
+                });
+            });
+            half_written.recv().unwrap();
+            assert_eq!(render_fps(&take, 300), (120, true));
+        });
+    }
+
+    #[test]
+    fn the_batchs_end_keeps_the_renders_made_while_it_ran() {
+        let (_root, block, take) =
+            block_with_take("keeps_renders", "session_k", "dodstudio_chain_01_b0");
+        record_render_start(&take, &attempt_at(5, "all")).expect("start");
+        write_keeping_renders(&block, SessionMeta::new("session_k".to_string(), 120)).unwrap();
+        let meta = read_for_take(&take).expect("a record");
+        assert_eq!(meta.renders.len(), 1);
+        assert_eq!(meta.capture_fps, 120);
+    }
+
+    /// A `note_plan` that comes after the batch's end (its last clip) changes
+    /// nothing: not the rate, and not a plan whose kills the end took out.
+    #[test]
+    fn a_plan_noted_after_the_batchs_end_leaves_its_record_as_it_is() {
+        let (_root, block, _take) =
+            block_with_take("noted_late", "session_y", "dodstudio_chain_01_b0");
+        let ended = super::super::take_plan::TakePlan {
+            length_secs: 10.0,
+            kill_offsets_secs: vec![2.0],
+            sped_up: Vec::new(),
+            lead_secs: None,
+            kills: Vec::new(),
+        };
+        let noted = super::super::take_plan::TakePlan {
+            kills: vec![super::super::take_plan::PlannedKill {
+                at_secs: 2.0,
+                headshot: false,
+                weapon: String::new(),
+            }],
+            ..ended.clone()
+        };
+        let mut record = SessionMeta::new("session_y".to_string(), 300);
+        record.plan = Some(ended.clone());
+        write(&block, &record).expect("the batch's end");
+        note_plan(&block, Some(noted), None);
+        let meta = read_for_take(&block).expect("a record");
+        assert_eq!(meta.plan, Some(ended));
+        assert_eq!(meta.capture_fps, 300);
     }
 
     /// A started attempt is written as `started`, and one an older build

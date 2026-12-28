@@ -157,8 +157,14 @@ test('download progress, then cancel', async ({ page }) => {
   await expect(page.locator('#hd-setup-bar .progress-bar-step')).toHaveAttribute('style', /left: 25%; width: 25%/);
 
   await page.click('#hd-setup-cancel-btn');
-  const cancelled = await page.evaluate(() => window.__mockInvocations.some((c) => c.cmd === 'hd_cancel'));
-  expect(cancelled).toBe(true);
+  // #1712: the Cancel names the download's own job, so the backend can stop
+  // it even when the Cancel arrives first.
+  const jobs = await page.evaluate(() => ({
+    started: window.__mockInvocations.find((c) => c.cmd === 'hd_setup_tools')?.args.job,
+    cancelled: window.__mockInvocations.find((c) => c.cmd === 'hd_cancel')?.args.job,
+  }));
+  expect(jobs.started).toBeGreaterThan(0);
+  expect(jobs.cancelled).toBe(jobs.started);
   await page.evaluate(() => window.__finishSetup.reject('cancelled'));
   await expect(page.locator('#hd-setup-progress')).toContainText('Cancelled');
   await expect(page.locator('#hd-setup-btn')).toBeEnabled();
@@ -229,6 +235,7 @@ test('build choices: AI styles wait for the upscaler, and the request carries wh
   expect(request).toEqual({
     gamePath: 'C:/games/Half-Life/hl.exe',
     request: { styles: ['plain'], types: ['sky', 'decals', 'sprites', 'models', 'detail'], cap: 1024 },
+    job: expect.any(Number),
   });
 });
 
@@ -317,7 +324,9 @@ test('build progress, the finished line, and cancel', async ({ page }) => {
   await expect(page.locator('#hd-build-line')).toHaveText('plain      world   exit 0, 12 new');
 
   await page.click('#hd-build-cancel-btn');
-  await expect.poll(() => page.evaluate(() => window.__mockInvocations.some((c) => c.cmd === 'hd_cancel'))).toBe(true);
+  // #1712: the build's own job, not the download's.
+  await expect.poll(() => page.evaluate(() => window.__mockInvocations.find((c) => c.cmd === 'hd_cancel')?.args.job))
+    .toBe(await page.evaluate(() => window.__mockInvocations.find((c) => c.cmd === 'hd_build')?.args.job));
   await page.evaluate(() => window.__finishBuild.reject('cancelled'));
   await expect(page.locator('#hd-build-progress')).toContainText('Stopped. Files already built are kept');
   await expect(page.locator('#hd-build-btn')).toBeEnabled();

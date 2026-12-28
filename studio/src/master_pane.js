@@ -7,7 +7,7 @@ import { isDemoTracked, isRangeModified } from './take_index.js';
 import { logFrontendEvent, indexDemoPlayers } from './ipc_bridge.js';
 import { listen } from '@tauri-apps/api/event';
 import { groupPlayers } from './player_filter.js';
-import { themedConfirm } from './themed_confirm.js';
+import { isAnyDialogOpen, themedConfirm } from './themed_confirm.js';
 import { TRASH_ICON_SVG } from './list_editor.js';
 import { STRINGS } from './strings.js';
 import { overLimitBadge } from './packet_entity_limit.js';
@@ -22,20 +22,22 @@ import { sortDemos, currentSortBy } from './queue_sort_by.js';
 import { makeClearable } from './clearable_input.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { countsCell, statusCounts, reviewCounts, initCountLegends } from './queue_counts.js';
-import { arrangeQueueRows } from './demo_groups_logic.js';
+import { arrangeQueueRows, demosInRowOrder } from './demo_groups_logic.js';
 import { groupRow, checkState } from './queue_group_row.js';
 import { headingRow, syncHeadingChecks } from './queue_heading.js';
 import { createQueueRowTicks } from './queue_row_ticks.js';
 import { partNeedsALook } from './queue_part_warning.js';
+import { refuseBusyDemos } from './queue_demo_jobs.js';
+import { highlightsSetAside } from './set_aside.js';
 
 // Feather "bookmark" icon, same stroke="currentColor" pattern as
 // list_editor.js's trash icon — WebView2 renders emoji as a flat monochrome
 // glyph that ignores CSS color, so an inline SVG is what actually themes.
 const TRACKED_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`;
 
-/** Which of the three "tracked" reasons (take_index.js's isHighlightTracked)
- *  apply anywhere in this demo, for the tracked badge's tooltip. Must stay
- *  in sync with isHighlightTracked's own checks. */
+/** Which of the "tracked" reasons (take_index.js's isDemoTracked) apply
+ *  anywhere in this demo, for the tracked badge's tooltip. Must stay in sync
+ *  with isDemoTracked's own checks. */
 function describeTrackedReasons(demo) {
   const streaks = demo?.streaks || [];
   let hasStatus = false, hasNotes = false, hasClipName = false, hasReview = false, hasRange = false;
@@ -52,6 +54,7 @@ function describeTrackedReasons(demo) {
   if (hasClipName) reasons.push(STRINGS.WORKSPACE.REASON_CLIP_NAME);
   if (hasReview) reasons.push(STRINGS.WORKSPACE.REASON_REVIEW);
   if (hasRange) reasons.push(STRINGS.WORKSPACE.REASON_RANGE);
+  if (highlightsSetAside(demo).length > 0) reasons.push(STRINGS.WORKSPACE.reasonSetAside(highlightsSetAside(demo).length));
   return reasons;
 }
 
@@ -241,6 +244,32 @@ export function getVisibleDemos() {
   return currentDemos.filter((d) => matchesSearch(d, currentSearchTerm) && matchesPlayer(d) && matchesQuickFilters(d, quickFilters));
 }
 
+/** `demos` as the queue draws them: sorted, under Group by's header lines (#685,
+ *  #823), a demo group one row, its parts under it while it is open (#1646). */
+function queueRows(demos) {
+  const sortedDemos = sortDemos(demos, currentSortBy());
+  const groups = groupDemos(sortedDemos, currentGroupBy(), { matches: matchesInQueue(), recorderOf });
+  const rows = groups
+    ? groups.flatMap((g) => [{ header: g }, ...g.demos.map((demo) => ({ demo }))])
+    : sortedDemos.map((demo) => ({ demo }));
+  return arrangeQueueRows(rows, currentGroups.viewOf, currentGroups.isExpanded);
+}
+
+const pathsInRowOrder = (demos, options) => demosInRowOrder(queueRows(demos), options).map((d) => d.path);
+
+/** The paths of the visible demos (getVisibleDemos), from the top row down. */
+export function getShownPaths() {
+  return pathsInRowOrder(getVisibleDemos());
+}
+
+/** `paths` in the queue's order: the visible demos from the top row down, a demo
+ *  group's hidden parts with it, then the others the filters hide, sorted alike. */
+export function inQueueOrder(paths) {
+  const visible = new Set(getVisibleDemos());
+  const wanted = new Set(paths);
+  return [...new Set([...pathsInRowOrder([...visible], { hiddenParts: true }), ...pathsInRowOrder(currentDemos.filter((d) => !visible.has(d)))])].filter((p) => wanted.has(p));
+}
+
 /** Sets what a damaged demo's buttons run (#15): `{ repair, repairSplit }`,
  *  each `(demo, update)`, from queue_repair.js. */
 export function setRepairDemoHandlers(handlers) {
@@ -417,7 +446,7 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const activeTab = document.querySelector('.nav-tab-btn.active')?.dataset.nav;
-    if (activeTab !== 'workspace') return;
+    if (activeTab !== 'workspace' || isAnyDialogOpen()) return;
 
     // Group header lines (#685, #823) are not demos, so the arrows step over them.
     const rows = Array.from(document.querySelectorAll('#master-demo-table-body tr:not(.queue-match-header)'));
@@ -454,13 +483,16 @@ export function getCheckedDemoPaths() {
  * Takes one demo out of the queue, as its row's remove button does: the other
  * rows keep their ticks and the selection follows its demo. Asks nothing; a
  * caller confirms a tracked demo first. Review's missing-demo Remove uses it
- * too (#1376). Returns false when the demo had already left the queue.
+ * too (#1376). Returns false when the demo had already left the queue, or
+ * when a Split or Repair of it runs, which a toast says (#2137).
  */
 export function removeQueuedDemo(demo) {
   // By identity, not a row index captured earlier: a confirm awaited before
   // this call lets another delete or a Clear button shift every index.
   const idx = currentDemos.indexOf(demo);
   if (idx === -1) return false;
+  // A Split or Repair of it may have started during that confirm (#2137).
+  if (!refuseBusyDemos([demo]).length) return false;
   currentDemos.splice(idx, 1);
   // queue_state.js's remove returns the surviving selectedDemoIdx (the same
   // demo, shifted down; or a fresh default if the removed row was the one
@@ -479,6 +511,8 @@ export function removeQueuedDemo(demo) {
  * if that was never wired up. Resolves whether the demo was removed.
  */
 export async function removeQueuedDemoAsking(demo) {
+  // Refused before the confirm, not after it (#2137).
+  if (!refuseBusyDemos([demo]).length) return false;
   if (isDemoTracked(demo)) {
     const proceed = currentOnRequestTrackedDeleteConfirm
       ? await currentOnRequestTrackedDeleteConfirm(demo)
@@ -607,20 +641,11 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
   Array.from(checkedPaths).forEach(p => { if (!allPaths.has(p)) checkedPaths.delete(p); });
   syncClearSelectedButtonState();
 
-  // Sort by, then Group by (#685, #823): the visible demos in groups, a header
-  // line before each group, sorted inside each. Either way the same demos.
-  const sortedDemos = sortDemos(filteredDemos, currentSortBy());
-  const groups = groupDemos(sortedDemos, currentGroupBy(), { matches: matchesInQueue(), recorderOf });
-  const rows = groups
-    ? groups.flatMap((g) => [{ header: g }, ...g.demos.map((demo) => ({ demo }))])
-    : sortedDemos.map((demo) => ({ demo }));
-
-  // A demo group is one row, its parts under it while it is open (#1646).
-  const arranged = arrangeQueueRows(rows, currentGroups.viewOf, currentGroups.isExpanded);
+  const arranged = queueRows(filteredDemos);
   shownDemos = filteredDemos;
   // What a shift-click covers: the demos in the order drawn (a folded
   // group's parts count, a part listed twice once).
-  ticks.startDraw([...new Set(arranged.flatMap(({ demo, group, shown }) => (group ? shown : demo ? [demo] : [])).map((d) => d.path))]);
+  ticks.startDraw(demosInRowOrder(arranged).map((d) => d.path));
   let headingCount = 0;
   arranged.forEach(({ header, demo, group, shown, part }) => {
     if (group) {
@@ -637,7 +662,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     }
     const originalIdx = currentDemos.indexOf(demo);
     // Every count column counts only the recording player's own streaks,
-    // matching the Highlight Details table's rows.
+    // matching Highlight Details' cards.
     const ownStreaks = listedStreaks(demo);
 
     // ── Derive live column values ─────────────────────────────────────────

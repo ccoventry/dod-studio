@@ -12,9 +12,9 @@
 //! folder name becomes `<user>`.
 //! Crash dumps are binary and masked instead ([`super::mask`]).
 //!
-//! Only path forms are replaced: the same word as a player's spray or clip
-//! name stays, and so do player names and SteamIDs, which are public in
-//! every demo (#934's decisions). Folder paths stay too; only the name goes.
+//! Only path forms are replaced here; [`super::user_name`] takes out the rest
+//! of the user's own name. Other player names and SteamIDs stay: they are
+//! public in every demo (#934's decisions). Folder paths stay too; only the name goes.
 
 use super::identity::{ENCODED_SEPARATORS, Identity, USERS_FOLDER, flattened, percent_encoded};
 
@@ -29,7 +29,7 @@ const SHARED_PROFILES: [&str; 4] = ["Public", "Default", "All Users", "Default U
 
 /// The byte length of one separator at the start of `text`: `\`, `/`, or
 /// URL-encoded `%5C` / `%2F` in any case; 0 when there is none.
-fn separator_len(text: &str) -> usize {
+pub(super) fn separator_len(text: &str) -> usize {
     match text.as_bytes().first() {
         Some(b'\\' | b'/') => 1,
         Some(b'%') => ENCODED_SEPARATORS
@@ -45,7 +45,7 @@ fn separator_len(text: &str) -> usize {
 
 /// The byte length of the run of separators at the start of `text` (a JSON
 /// or `{:?}` path doubles its backslashes): 0 when it starts with none.
-fn separators_len(text: &str) -> usize {
+pub(super) fn separators_len(text: &str) -> usize {
     let mut len = 0;
     loop {
         let one = separator_len(&text[len..]);
@@ -61,7 +61,7 @@ fn same_letter(a: char, b: char) -> bool {
 }
 
 /// The byte length of `word` at the start of `text`, in any case, or `None`.
-fn match_word(text: &str, word: &str) -> Option<usize> {
+pub(super) fn match_word(text: &str, word: &str) -> Option<usize> {
     let mut chars = text.char_indices();
     for want in word.chars() {
         let (_, got) = chars.next()?;
@@ -129,7 +129,7 @@ enum FolderLead {
 }
 
 /// Whether `before` ends with `%5C` or `%2F`.
-fn ends_with_encoded_separator(before: &str) -> bool {
+pub(super) fn ends_with_encoded_separator(before: &str) -> bool {
     let tail = before
         .len()
         .checked_sub(3)
@@ -653,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn the_same_word_as_a_spray_or_clip_name_is_kept() {
+    fn a_name_outside_a_folder_path_is_left_for_the_next_pass() {
         let line =
             r"[hooks] spray: built name_teamwork.png; clip wh_ply3_m1_h1_Name_r10_6k_10.0.avi";
         assert_eq!(scrub(line), line);

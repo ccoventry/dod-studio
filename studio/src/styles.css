@@ -955,18 +955,6 @@ button.danger-btn {
   color: var(--text-subtle);
 }
 
-/* Highlight table "Details" column (weapon/timing chain) — wraps instead of
-   truncating so multi-kill timelines remain fully readable without relying
-   on the title="" hover tooltip. */
-.details-cell {
-  padding: 8px;
-  font-size: 0.8em;
-  white-space: normal;
-  word-break: break-word;
-  /* Wide enough that a timeline line isn't broken mid-number beside Notes (#46). */
-  min-width: 7em;
-}
-
 .table-row-selected {
   background: var(--accent-wash-30) !important;
 }
@@ -1423,6 +1411,19 @@ button.danger-btn {
   display: none;
 }
 
+/* The game drew no frame mid-batch (#2388), under the status line. */
+#game-freeze-warning {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--warn);
+  font-weight: 600;
+}
+
+#game-freeze-warning[hidden] {
+  display: none;
+}
+
 /* Demos the game's batch skipped, and why (#2025), one line each. */
 #skipped-demos-warning {
   margin: 0;
@@ -1635,6 +1636,12 @@ button.danger-btn {
   justify-content: center;
 }
 
+/* A dialog's box takes the focus as it opens (dialog_focus.js) only to keep
+   it off the page beneath; the box itself is nothing to press. */
+.modal-content:focus {
+  outline: none;
+}
+
 /* A confirmation opens on top of whichever modal asked for it (#356). With
    every .modal at 1000, DOM order decides, and a modal declared after this
    one would cover the confirm it opens. */
@@ -1653,6 +1660,12 @@ button.danger-btn {
    question included. Under a themed confirm, which its Save may open. */
 #unsaved-changes-modal {
   z-index: 1070;
+}
+
+/* The question before tracked demos leave the queue. The Needs attention
+   window asks it too, and is declared after it. */
+#clear-all-modal {
+  z-index: 1055;
 }
 
 /* The list of moved demos (moved_demos_dialog.js): under every other dialog,
@@ -1709,6 +1722,64 @@ button.danger-btn {
   gap: 8px;
   margin-top: 16px;
   justify-content: flex-end;
+}
+
+/* Demos on Google Drive, before the game plays them (#1993). */
+.local-copies-content {
+  width: 560px;
+  max-width: 92vw;
+  padding: 20px;
+}
+
+.local-copies-list {
+  max-height: 30vh;
+}
+
+.local-copies-demo {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 12px;
+  word-break: break-word;
+}
+
+.local-copies-demo .moved-demos-folder {
+  grid-column: 1 / -1;
+}
+
+.local-copies-size {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.local-copies-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 6px;
+}
+
+.local-copies-label {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.local-copies-folder {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+/* The copy reports often enough to restart the bar's easing each time, which
+   held it near the start while the numbers ran on. */
+.local-copies-content .progress-bar-fill {
+  transition: none;
+}
+
+/* Two lines' room, so a longer file name doesn't move the bar. */
+.local-copies-status {
+  min-height: 2.6em;
+  margin-top: 10px;
+  word-break: break-word;
 }
 
 #analyzer-choice-modal .analyzer-choice-content {
@@ -2215,7 +2286,8 @@ button.danger-btn {
 .batch-results-row-late td:first-child,
 .batch-results-row-obs_salvaged td:first-child,
 .batch-results-row-short td:first-child,
-.batch-results-row-short_plan td:first-child {
+.batch-results-row-short_plan td:first-child,
+.batch-results-row-frozen td:first-child {
   color: var(--warn);
 }
 
@@ -3440,29 +3512,358 @@ input[type="checkbox"].hd-box-pattern {
   color: var(--text-muted);
 }
 
-/* Highlight Details' Notes (#605): notes are clip descriptions of a sentence
-   or two, so the column takes the room and the box wraps; drag its corner
-   to make it bigger. A class, not a column position, so a new column doesn't
-   move the width onto the wrong one. */
-#detail-streaks-table th.col-notes {
-  width: 30%;
+/* Highlight Details' cards (highlight_card.js), laid out as the UI facelift
+   draws them: a badge with the kill count, what the highlight is beside it,
+   the actions on the right, then what you type about it, and its tags along
+   the bottom. In the app's own colours, so the facelift's tokens change them
+   with everything else. */
+.highlight-list-bar {
+  /* Sticky: an HLTV demo lists 150+ highlights. */
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  background: var(--bg-panel);
+  font-size: 12px;
 }
 
-/* Watch in Game and Test Capture (#2113): two small buttons, side by side. */
-#detail-streaks-table td.col-try {
+.highlight-list-bar > label:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 16px;
+}
+
+#detail-player-filter {
+  max-width: 260px;
+  padding: 3px 6px;
+  font-size: 12px;
+}
+
+/* The layout follows the list's own width, not the window's, since the
+   queue/details split moves it (#46). */
+#detail-streaks-list {
+  container: highlight-list / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.highlight-card {
+  display: grid;
+  grid-template-columns: 34px 52px minmax(0, 1fr) auto 124px;
+  grid-template-areas:
+    "pick kills main try state"
+    ". . fields fields fields"
+    ". . same same same"
+    ". . tags tags tags"
+    "history history history history history";
+  align-items: center;
+  column-gap: 12px;
+  padding: 10px 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  font-size: 12px;
+}
+
+/* A Skip card or a repeat (#44, #1584): --card-dim is set by dimCard. Not the
+   open capture history, whose deleted takes have a dim of their own. */
+.highlight-card > :not(.capture-history-list) {
+  opacity: var(--card-dim, 1);
+}
+
+.highlight-card:has(.streak-select-cb:checked) {
+  border-color: var(--accent-line);
+}
+
+.highlight-pick {
+  grid-area: pick;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.highlight-number {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.streak-kills {
+  grid-area: kills;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  background: var(--surface-control);
+  border-radius: 10px;
+  font-size: 20px;
+  font-weight: bold;
+  color: var(--text-strong);
+}
+
+.streak-kills small {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.highlight-main {
+  grid-area: main;
+  min-width: 0;
+}
+
+.highlight-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+}
+
+.streak-time {
+  font-size: 14px;
+  color: var(--text-strong);
+}
+
+.streak-duration,
+.streak-player {
+  color: var(--text-subtle);
+}
+
+.streak-duration::before,
+.streak-player::before {
+  content: '· ';
+}
+
+/* A long name is cut; its tooltip has all of it. */
+.streak-player {
+  min-width: 0;
+  max-width: 22em;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-#detail-streaks-table .streak-try-btn {
-  padding: 0 5px;
-  min-width: 0;
-  font-size: 0.85em;
-  line-height: 1.6;
+
+/* The Review mark is a box drawn as the facelift's pill, in the mark's own
+   colour (status_colors.js). */
+.streak-curation-select {
+  padding: 1px 20px 1px 8px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  background-color: transparent;
+  background-position: right 7px center;
+  background-size: 8px 5px;
+  font-size: 11px;
 }
 
-/* Clip names are long (demo, player, kills), so the Clip Name column grows
-   with the row instead of staying at the input's minimum (#46). */
-#detail-streaks-table th.col-clip-name {
-  width: 25%;
+/* The open list is drawn on the page's own surface, not the pill's. */
+.streak-curation-select option {
+  background: var(--surface-inset);
+  color: var(--text);
+}
+
+/* The weapon chain wraps instead of being cut, so a long life stays readable. */
+.highlight-weapons {
+  margin-top: 3px;
+  font-family: Consolas, monospace;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.highlight-try {
+  grid-area: try;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.highlight-card .streak-try-btn {
+  padding: 1px 8px;
+  text-align: left;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.highlight-state {
+  grid-area: state;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.streak-status-select {
+  flex: 1 1 80px;
+  min-width: 0;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.status-by-hand-mark {
+  color: var(--text-subtle);
+  cursor: help;
+}
+
+.highlight-merged-badge {
+  padding: 1px 4px;
+  border: 1px solid var(--warn-deep);
+  border-radius: 2px;
+  color: var(--warn-deep);
+  font-size: 0.8em;
+  overflow-wrap: anywhere;
+  cursor: help;
+}
+
+.highlight-fields {
+  grid-area: fields;
+  display: flex;
+  flex-wrap: wrap;
+  /* A note grows downwards, so the boxes beside it stay on its first line. */
+  align-items: flex-start;
+  gap: 6px 14px;
+  margin-top: 8px;
+}
+
+.highlight-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.highlight-range input {
+  width: 42px;
+  padding: 3px 4px;
+}
+
+.highlight-range-narrowed,
+.highlight-range-narrowed input {
+  color: var(--warn-deep);
+}
+
+.kr-reset-btn {
+  padding: 0 5px;
+  background: transparent;
+  color: var(--text-subtle);
+}
+
+/* Clip names are long (demo, player, kills), so the box takes the room (#46). */
+.highlight-clip-name {
+  flex: 3 1 220px;
+  min-width: 0;
+}
+
+.streak-clip-name-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Notes are clip descriptions of a sentence or two (#605): the box wraps and
+   grows with the text, and its corner still drags it taller. */
+.streak-notes-input {
+  flex: 2 1 200px;
+  resize: vertical;
+  min-width: 0;
+  min-height: 24px;
+  field-sizing: content;
+  padding: 3px 6px;
+  background: var(--surface-inset);
+  color: var(--text-strong);
+  border: 1px solid var(--border-mid);
+  border-radius: 3px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.highlight-tags {
+  grid-area: tags;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--border-soft);
+  list-style: none;
+}
+
+.highlight-tag {
+  padding: 1px 9px;
+  border: 1px solid var(--border-accent);
+  border-radius: 999px;
+  background: var(--surface-control);
+  color: var(--text-soft);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.highlight-tag-flag {
+  border-color: var(--warn-border);
+}
+
+.capture-history-toggle {
+  flex: none;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: inherit;
+}
+
+.capture-history-list {
+  grid-area: history;
+  margin-top: 8px;
+  padding: 4px 8px 8px;
+  background: var(--surface-subrow);
+  border-radius: 8px;
+  font-size: 0.95em;
+}
+
+/* A narrow pane puts the actions on a line of their own under the weapons,
+   so the player and the weapons keep the card's width. */
+@container highlight-list (max-width: 620px) {
+  .highlight-card {
+    grid-template-columns: 34px 52px minmax(0, 1fr) 124px;
+    grid-template-areas:
+      "pick kills main main"
+      ". . try state"
+      ". . fields fields"
+      ". . same same"
+      ". . tags tags"
+      "history history history history";
+  }
+
+  .highlight-try {
+    flex-flow: row wrap;
+    margin-top: 6px;
+  }
+
+  .highlight-state {
+    margin-top: 6px;
+  }
+}
+
+/* Narrower still, everything under the badge takes the whole card. */
+@container highlight-list (max-width: 440px) {
+  .highlight-card {
+    grid-template-columns: 34px 52px minmax(0, 1fr);
+    grid-template-areas:
+      "pick kills main"
+      "try try try"
+      "state state state"
+      "fields fields fields"
+      "same same same"
+      "tags tags tags"
+      "history history history";
+  }
 }
 
 /* Full-row hints under a setting are not the 260 px captions of the grid ones. */
@@ -3471,139 +3872,26 @@ input[type="checkbox"].hd-box-pattern {
   max-width: none;
 }
 
-#detail-streaks-table td.streak-duration {
-  white-space: nowrap;
-}
-
-/* Narrow panes stack Player, Time and Dur. into one column (#46): the separate
-   columns need about 1200 px with a long HLTV player name (1100 at 1920's
-   default split scrolled sideways). The wide layout keeps them. Switched on
-   the table wrapper's own width, not the window's, since the queue/details
-   split moves it. */
-#detail-pane .table-wrapper {
-  container: detail-table / inline-size;
-}
-
-#detail-streaks-table .col-stack {
-  display: none;
-}
-
-/* Cell padding and the Clip Name box's minimum live here, not inline, so the
-   narrow layout below can tighten them without !important. */
-#detail-streaks-table td {
-  padding: 8px;
-}
-
-/* A row that grows (a flag wraps in a narrow Kills column) must not move
-   the box being typed in. */
-#detail-streaks-table td:has(> .streak-notes-input) {
-  vertical-align: top;
-}
-
-#detail-streaks-table .streak-clip-name-input {
-  min-width: 14em;
-}
-
-#detail-streaks-table .streak-stack-player {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-#detail-streaks-table .streak-stack-when {
-  font-size: 0.85em;
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-@container detail-table (max-width: 1200px) {
-  #detail-streaks-table .col-wide {
-    display: none;
-  }
-
-  #detail-streaks-table .col-stack {
-    display: table-cell;
-  }
-
-  /* The stacked player line is cut to this; its tooltip has the full name. */
-  #detail-streaks-table .streak-stack-player {
-    max-width: 14em;
-  }
-
-  /* Measured in the real window at 1280 with flag chips beside the kill
-     counts: these minimums are what lets the table fit a 699 px pane. */
-  #detail-streaks-table .streak-notes-input {
-    min-width: 50px;
-  }
-
-  #detail-streaks-table .streak-clip-name-input {
-    min-width: 5em;
-  }
-
-  #detail-streaks-table .streak-status-select {
-    max-width: 80px;
-  }
-
-  #detail-streaks-table th,
-  #detail-streaks-table td {
-    padding-left: 4px;
-    padding-right: 4px;
-  }
-}
-
-/* Below this the table cannot take the Details column (weapon/timing chain,
-   also on the stacked cell's tooltip). Lower than the stacking threshold, so a
-   1920 window's default split still shows it. */
-@container detail-table (max-width: 800px) {
-  /* Tighter again where the Details column is gone too (measured at 699 px). */
-  #detail-streaks-table .streak-stack-player {
-    max-width: 6em;
-  }
-
-  #detail-streaks-table .col-details {
-    display: none;
-  }
-
-  /* The Try buttons stack (#2113): side by side they pushed a 699 px pane
-     23 px past its edge. */
-  #detail-streaks-table td.col-try {
-    white-space: normal;
-  }
-
-  #detail-streaks-table .streak-try-btn {
-    display: block;
-  }
-}
-
-/* What was going on at the flags at the highlight's kills (#1132,
-   flag_tags.js): small chips after the kill count. */
-.flag-tag-chip {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 0 6px;
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  font-size: 0.75em;
-  white-space: nowrap;
-  color: var(--text-muted);
-  cursor: help;
-}
-
 /* A highlight another copy of its recording holds (#1584,
-   queue_same_highlights.js): under the kill count. */
+   queue_same_highlights.js): under the card's fields. */
 .same-highlight-badge {
-  margin-top: 2px;
-  /* Never wider than the Kills column, whatever the demo's name. */
+  /* The other copy's name follows on the same line while there is room. */
+  display: flex;
+  gap: 6px;
+  /* Never wider than the card, whatever the demo's name. */
   max-width: 100%;
-  font-size: 0.75em;
+  min-width: 0;
+  font-size: 0.95em;
+  white-space: nowrap;
   color: var(--text-subtle);
   cursor: help;
 }
 
-/* The other copy's name, on one line under the text. Its start gives way to
-   an ellipsis; its end, where copies' names differ, always shows. */
+/* The other copy's name. Its start gives way to an ellipsis; its end, where
+   copies' names differ, always shows. */
 .same-highlight-name {
   display: flex;
+  min-width: 0;
   white-space: pre;
 }
 
@@ -3613,70 +3901,40 @@ input[type="checkbox"].hd-box-pattern {
   text-overflow: ellipsis;
 }
 
-/* The slot a row's note goes in (detail_pane.js redraws it while a note is
-   typed): nothing at all when empty, so it never moves the part chip that
-   follows it onto a line of its own. */
+/* The slot a card's note goes in (detail_pane.js redraws it while a note is
+   typed): under the box being typed in, so a note that appears never moves
+   it (#1590). Nothing at all when empty. */
 .same-highlight-slot {
-  /* Sized by the cell, never the cell by it: a flag typed into a note must
-     not widen the Kills column and move the box being typed in. */
-  width: 0;
-  min-width: 100%;
+  grid-area: same;
+  min-width: 0;
+  margin-top: 6px;
 }
 
 .same-highlight-slot:empty {
   display: none;
 }
 
-/* The Kills column keeps room for a flag's longest word even while no row
-   shows a flag, so a flag wraps over a few lines, not many; the slot
-   itself adds nothing to the column's width (above). */
-.streak-kills {
-  min-width: 5rem;
-}
-
-/* Two copies' marks or notes differ: the owner has to settle it. The flag
-   and its button share one line when the Kills column has room, and wrap
-   when it has not: a nowrap line made the first flag typed into a note
-   widen the column and shift every column after it under the caret. */
+/* Two copies' marks or notes differ: the owner has to settle it. */
 .same-highlight-conflict-line {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  margin-top: 2px;
+  gap: 8px;
 }
 
 .same-highlight-badge.same-highlight-conflict {
-  margin-top: 0;
   color: var(--warn-deep);
   font-weight: bold;
 }
 
 .same-highlight-use-btn {
-  font-size: 0.75em;
+  flex: none;
+  font-size: 0.95em;
   padding: 1px 4px;
   background: transparent;
   color: var(--warn-deep);
   border: 1px solid var(--warn-deep);
   border-radius: 2px;
   cursor: pointer;
-}
-
-.streak-notes-input {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 200px;
-  min-height: 3.2em;
-  resize: both;
-  padding: 2px 4px;
-  background: var(--surface-inset);
-  color: var(--text-strong);
-  border: 1px solid var(--border-mid);
-  border-radius: 3px;
-  font-family: inherit;
-  font-size: 12px;
-  line-height: 1.35;
 }
 
 /* Demo Auditor: Rename Demos (#469). */
@@ -3813,8 +4071,11 @@ input[type="checkbox"].hd-box-pattern {
 }
 
 /* ── Setup window and checklist card (#599) ─────────────────────────────── */
+/* The min-height keeps a short step's window from jumping in size, and gives
+   way in a very low window, so only the step ever scrolls. */
 .setup-modal-content {
   max-width: 600px;
+  min-height: min(410px, 85vh);
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -3870,12 +4131,16 @@ input[type="checkbox"].hd-box-pattern {
 .setup-steps li.now::before { background: var(--info); }
 .setup-steps li.now { color: var(--text-strong); }
 
+/* The step scrolls between the header and the footer when the window is too
+   low for it: the footer's buttons were drawn over its end otherwise (#2408's
+   PC run, at 800x600). */
 .setup-content {
+  flex: 1 1 auto;
+  overflow-y: auto;
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  min-height: 280px;
 }
 
 .setup-content p {
@@ -4608,8 +4873,10 @@ button.setup-skip:hover:not(:disabled) {
   opacity: 0.6;
 }
 
-/* A partial OBS take (#2110): the mark beside its name. */
-.rj-partial {
+/* A partial OBS take (#2110), or a take with no sound (#2300): the mark
+   beside its name. */
+.rj-partial,
+.rj-no-sound {
   color: var(--warn-amber);
   font-size: 0.8em;
   font-weight: 600;
@@ -4711,14 +4978,39 @@ button.setup-skip:hover:not(:disabled) {
   color: var(--text-muted);
 }
 
+/* base.css draws the one-line boxes only: without this the text was light on
+   the browser's own white. */
 .report-description {
   width: 100%;
   box-sizing: border-box;
   resize: vertical;
+  background: var(--bg-input);
+  color: var(--text-strong);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  padding: 4px 8px;
+}
+
+.report-description:focus {
+  outline: none;
+  border-color: var(--primary-accent);
+}
+
+.report-discord {
+  width: 100%;
+  max-width: 300px;
+  box-sizing: border-box;
+}
+
+.report-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .report-files,
-.report-versions {
+.report-versions,
+.report-waiting-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -4762,9 +5054,27 @@ button.setup-skip:hover:not(:disabled) {
 }
 
 .report-privacy {
-  margin: 12px 0 4px;
+  margin: 12px 0;
   font-size: 12px;
+  line-height: 1.5;
   color: var(--text-muted);
+}
+
+.report-privacy p {
+  margin: 6px 0;
+}
+
+.report-privacy ul {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+
+.report-privacy summary {
+  cursor: pointer;
+}
+
+.report-privacy summary:hover {
+  color: var(--text-soft);
 }
 
 .report-progress,
@@ -4776,6 +5086,49 @@ button.setup-skip:hover:not(:disabled) {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* The report that is ready to send (report_send.js). */
+.report-ready {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: 6px;
+}
+
+.report-ready > p {
+  margin: 0;
+}
+
+.report-ready > ul {
+  margin: 6px 0 10px;
+  padding-left: 20px;
+}
+
+.report-ready > .report-too-big {
+  margin-bottom: 10px;
+}
+
+.report-send-result {
+  margin-top: 10px;
+}
+
+#report-waiting h3 {
+  margin: 12px 0 6px;
+  font-size: 14px;
+}
+
+.report-waiting-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.report-waiting-list span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .report-too-big,

@@ -153,9 +153,11 @@ work (Tier 4), that's the first thing to instrument.
 - **Tier 2, dead code.** `parse_with_diagnostics`, `ParseDiagnostics` and
   `check_states_equal` are deleted.
 - **Tier 3, cache warm-up from the scan.** `scan_demo_for_highlights_with_analysis`
-  returns the `Analysis` its parse already built, and `scan_directory_impl`
-  passes it to `native::warm_analyzer_cache`, so a Capture folder scan fills the
-  cache for the Analyzer (#512 made the scan read the same cache it writes).
+  reads the demo through `run_analyzer_cached`, so a Capture folder scan fills the
+  cache for the Analyzer (#512). The separate `native::warm_analyzer_cache`
+  write after it saved the same entry again, stamped after the parse, and was
+  removed with #1971: a demo finished copying meanwhile kept the analysis of
+  its first part.
 - **Free off the calling thread (#511).** The decoded demo is dropped on a
   background thread, taking the drop row of the baseline off the open path.
 

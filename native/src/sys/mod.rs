@@ -67,11 +67,6 @@ pub mod modules;
 pub mod packet_limit;
 pub mod pe;
 pub mod process;
-
-/// `CREATE_NO_WINDOW`: a console program Studio runs opens no window of its
-/// own (#2148).
-#[cfg(windows)]
-pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub mod recycle_bin;
 /// The primary screen's size, for a new install's capture resolution.
 pub mod screen;
@@ -82,6 +77,8 @@ pub mod streaming_drive;
 /// game (#1235).
 #[cfg(windows)]
 pub mod studio_pipe;
+/// Which folder a `subst` drive letter stands for (#2274).
+pub mod subst_drive;
 /// Which volume a folder is on, by its serial number: another USB stick at
 /// the same drive letter is another volume (#1553).
 pub mod volume;
@@ -95,3 +92,8 @@ pub mod windows_drive;
 pub mod wmi_late_start;
 /// Starts a process through WMI, outside every job of Studio's (#545).
 pub mod wmi_launch;
+
+/// `CREATE_NO_WINDOW`: a console program Studio runs opens no window of its
+/// own (#2148).
+#[cfg(windows)]
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;

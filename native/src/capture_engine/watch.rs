@@ -12,9 +12,9 @@
 
 use super::EngineEvent;
 use super::game::{BatchGame, end_game, kill_hl_exe_and_wait, wait_for_hl_exe_to_exit};
-use super::markers::{RecordingGoAhead, console_log_len, marker_event};
+use super::markers::{RecordingGoAhead, console_log_len, is_game_freeze, marker_event};
 use super::processes::Processes;
-use crate::game_handoff::{BatchStart, GameHandoff, StartState};
+use crate::game_handoff::{BatchStart, GameHandoff, StartState, is_early_lines_echo};
 use crate::log_markdown;
 use crate::messages;
 use crate::utils::duration_text::duration_text;
@@ -100,6 +100,12 @@ fn marker_stall_deadline(longest_gap: Duration) -> Duration {
 fn poll_interval(obs_mode: bool) -> Duration {
     Duration::from_millis(if obs_mode { 16 } else { 500 })
 }
+
+/// How often a pass runs while the start waits on the open game's echo
+/// (#2121): the start goes on the pass after the echo, and a game runs the
+/// early lines within a few frames, so the usual 500 ms would be most of
+/// the wait.
+const ECHO_POLL: Duration = Duration::from_millis(16);
 
 /// Whether a check last run at `last` (never, when `None`) is due again.
 fn is_due(last: Option<Instant>, every: Duration) -> bool {
@@ -468,7 +474,15 @@ impl<'a> BatchWatch<'a> {
     /// Runs passes until one ends the batch.
     pub(super) fn run(&mut self) {
         while self.pass().is_continue() {
-            std::thread::sleep(poll_interval(self.io.obs_mode));
+            let waits_on_echo = self
+                .handoff
+                .as_ref()
+                .is_some_and(GameHandoff::waits_on_echo);
+            std::thread::sleep(if waits_on_echo {
+                ECHO_POLL
+            } else {
+                poll_interval(self.io.obs_mode)
+            });
         }
     }
 
@@ -511,7 +525,36 @@ impl<'a> BatchWatch<'a> {
     /// too coarse to act on them — hence the shorter sleep chosen
     /// for OBS mode (`poll_interval`).
     fn drain_markers(&mut self) {
-        for marker in self.io.marker_rx.try_iter() {
+        // Every pass, with or without new markers: an open game's source
+        // that never brought the echo is let go by time (#725).
+        let read: Vec<_> = self.io.marker_rx.try_iter().collect();
+        for marker in self.leave_out_earlier(read) {
+            // The open game's word that it ran the early lines (#2121) is
+            // the handoff's, not the batch's. One a cancelled batch left
+            // unread is nobody's: counted as this batch's first marker, it
+            // would turn off the check for a demo that never starts (#1214).
+            if is_early_lines_echo(&marker.label) {
+                if let Some(took) = self
+                    .handoff
+                    .as_mut()
+                    .and_then(|handoff| handoff.on_echo(&marker.label))
+                {
+                    log_markdown(&messages::open_game_ran_early_lines(took.as_millis()));
+                }
+                continue;
+            }
+            // The hook's word that the game froze or came back (#2388) is
+            // about the game, not the batch's progress: counted by the clock,
+            // a freeze before the first marker would turn off the check for a
+            // demo that never starts (#1214), and in OBS mode it would start
+            // the stall deadline again. Only its warning goes on; the OBS
+            // session and the end checks have nothing to do with it.
+            if is_game_freeze(&marker.label) {
+                if let Some(event) = marker_event(&marker) {
+                    let _ = self.io.tx.send(event);
+                }
+                continue;
+            }
             self.clock.on_marker(Instant::now(), self.hold_sent);
             if let Some(session) = self.obs_session.as_mut() {
                 // Before the marker's own event below, so Render While
@@ -523,6 +566,52 @@ impl<'a> BatchWatch<'a> {
             if let Some(event) = marker_event(&marker) {
                 let _ = self.io.tx.send(event);
             }
+        }
+    }
+
+    /// This batch's markers of those `read`, in order: in the game that is
+    /// already open (#725) what came before a source's own copy of this
+    /// batch's early-lines echo is an earlier batch's and is left out, and
+    /// what a source brings before its echo is held till then
+    /// ([`GameHandoff::sort`]). The activity log says how many were left out,
+    /// and which source never brought the echo in time.
+    pub(super) fn leave_out_earlier(
+        &mut self,
+        read: Vec<crate::obs::Marker>,
+    ) -> Vec<crate::obs::Marker> {
+        let Some(handoff) = self.handoff.as_mut() else {
+            return read;
+        };
+        let sorted = handoff.sort(read);
+        if sorted.left_out > 0 {
+            log_markdown(&messages::earlier_batch_lines_left_out(sorted.left_out));
+        }
+        if !sorted.never_echoed.is_empty() {
+            log_markdown(&messages::open_game_echo_never_came(
+                &sorted.never_echoed,
+                crate::game_handoff::echo_grace_text(),
+            ));
+        }
+        sorted.markers
+    }
+
+    /// The freeze lines an open game's sources still hold behind lines with
+    /// no echo yet, for the stop to send on
+    /// ([`GameHandoff::take_held_freezes`]).
+    pub(super) fn take_held_freezes(&mut self) -> Vec<crate::obs::Marker> {
+        self.handoff
+            .as_mut()
+            .map(GameHandoff::take_held_freezes)
+            .unwrap_or_default()
+    }
+
+    /// Logs how many lines an open game's sources still held, with no echo
+    /// yet, when the batch stopped ([`GameHandoff::still_held`]): the stop
+    /// drops them.
+    pub(super) fn log_held_lines_dropped(&self) {
+        let dropped = self.handoff.as_ref().map_or(0, GameHandoff::still_held);
+        if dropped > 0 {
+            log_markdown(&messages::open_game_held_lines_dropped_at_stop(dropped));
         }
     }
 
@@ -628,6 +717,11 @@ impl<'a> BatchWatch<'a> {
             Handoff::JustSent(pid) => {
                 self.foreground_lock.release();
                 self.io.batch_start.set(StartState::Sent);
+                if let Some(waited) = handoff.echo_missing_for() {
+                    log_markdown(&messages::open_game_never_echoed(duration_text(
+                        waited.as_secs_f64(),
+                    )));
+                }
                 log_markdown(&messages::game_up_batch_started(
                     pid,
                     handoff.lines.join("; "),
