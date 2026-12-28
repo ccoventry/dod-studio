@@ -307,6 +307,8 @@ fn tokens_are_masked_by_how_they_start() {
         "a bearer misconfiguration",
         "basic settings",
         "authorization settings",
+        "Authorization: required",
+        "authorization = disabled",
         "ASIA-Cup-2026-dod_anzio-finals.dem",
     ] {
         assert_eq!(masked(kept), kept);
@@ -354,7 +356,7 @@ fn what_a_web_request_signs_in_with_is_masked() {
             "Authorization: Basic xxxxxxxxxxxx;",
         ),
         (
-            "\"Authorization\":\"abcdefgh\"",
+            "\"Authorization\":\"a1b2c3d4\"",
             "\"Authorization\":\"xxxxxxxx\"",
         ),
         ("a Bearer a1b2c3d4e5f6g7h8;", "a Bearer xxxxxxxxxxxxxxxx;"),
@@ -430,6 +432,15 @@ fn a_password_with_a_letter_that_is_not_ascii_is_masked_whole() {
         masked_memory(b"rcon_password zo\xE92word rest\0"),
         b"rcon_password xxxxxxxx rest\0"
     );
+}
+
+#[test]
+fn a_password_in_utf16_is_found_after_stray_bytes_at_any_offset() {
+    for before in [b"\0\0A\0\x05".as_slice(), b"A\0\x05", b"A\0\x05\x90"] {
+        let mut memory = before.to_vec();
+        memory.extend(wide("rcon_password hunter2 a\0"));
+        assert!(!holds(&masked_memory(&memory), "hunter2"));
+    }
 }
 
 #[test]

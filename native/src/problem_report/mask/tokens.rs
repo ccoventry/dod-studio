@@ -148,25 +148,29 @@ fn authorization(units: &Units<'_>, at: usize) -> Option<(usize, usize)> {
             is_name_unit(u) || u8::try_from(u).is_ok_and(|b| b".~+/=".contains(&b))
         })
     };
+    let is_no_word = |from: usize, end: usize| {
+        holds(units, from, end, |b| {
+            b.is_ascii_digit() || b.is_ascii_uppercase()
+        })
+    };
     if let Some(header_end) = match_any_case(units, at, AUTHORIZATION) {
         let value = run_end(units, header_end, usize::MAX, |u| {
             u8::try_from(u).is_ok_and(|b| b"\"' :=\t".contains(&b))
         });
-        let from = SCHEMES
+        if !holds(units, header_end, value, |b| matches!(b, b':' | b'=')) {
+            return None;
+        }
+        let scheme_end = SCHEMES
             .iter()
-            .find_map(|scheme| match_any_case(units, value, scheme))
-            .unwrap_or(value);
+            .find_map(|scheme| match_any_case(units, value, scheme));
+        let from = scheme_end.unwrap_or(value);
         let end = credentials_end(from);
-        let is_a_header = holds(units, header_end, value, |b| matches!(b, b':' | b'='))
-            && (end - from) / step >= MIN_AUTHORIZATION;
-        return is_a_header.then_some((from, end));
+        let is_long = (end - from) / step >= MIN_AUTHORIZATION;
+        return (is_long && (scheme_end.is_some() || is_no_word(from, end))).then_some((from, end));
     }
     let from = match_any_case(units, at, SCHEMES[0])?;
     let end = credentials_end(from);
-    let is_a_token = (end - from) / step >= MIN_BEARER_TOKEN
-        && holds(units, from, end, |b| {
-            b.is_ascii_digit() || b.is_ascii_uppercase()
-        });
+    let is_a_token = (end - from) / step >= MIN_BEARER_TOKEN && is_no_word(from, end);
     is_a_token.then_some((from, end))
 }
 

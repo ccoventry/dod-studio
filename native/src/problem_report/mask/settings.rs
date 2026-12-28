@@ -23,6 +23,17 @@ fn line_char(unit: u16) -> Option<char> {
     }
 }
 
+/// Whether the units at `at` are two of ASCII text in UTF-16 read one byte
+/// off (`r` as 0x7200): the text starts at the next byte, so a line that goes
+/// on over it would hide it from the search.
+fn is_text_one_byte_off(units: &Units<'_>, at: usize) -> bool {
+    [at, at + units.width.bytes()].into_iter().all(|pos| {
+        units
+            .get(pos)
+            .is_some_and(|u| u & 0xFF == 0 && (0x20..0x7F).contains(&(u >> 8)))
+    })
+}
+
 /// Masks the value of every password-like setting. Returns how many.
 pub(super) fn mask_secret_settings(units: &mut Units<'_>, ticker: &mut Ticker<'_>) -> usize {
     let step = units.width.bytes();
@@ -38,7 +49,7 @@ pub(super) fn mask_secret_settings(units: &mut Units<'_>, ticker: &mut Ticker<'_
         while let Some(c) = units
             .get(end)
             .and_then(line_char)
-            .filter(|&c| c != NOT_ASCII || !line.is_empty())
+            .filter(|&c| c != NOT_ASCII || !(line.is_empty() || is_text_one_byte_off(units, end)))
         {
             line.push(c);
             end += step;
