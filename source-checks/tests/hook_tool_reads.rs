@@ -40,17 +40,21 @@ fn scripts_in(folder: &str) -> Vec<String> {
     names
 }
 
-/// The lines of `src` (1-based), comments aside, with a string that is or ends
-/// in the path of one of `scripts`.
+/// The lines of `src` (1-based), comments aside, with a string that is the path
+/// of one of `scripts` or ends it. A string with a space before the name is text
+/// for people, not a path.
 fn reads_of(src: &str, scripts: &[String]) -> Vec<usize> {
     let names_one = |line: &str| {
         scripts.iter().any(|script| {
-            line.match_indices(&format!("{script}\""))
-                .any(|(at, _)| line[..at].ends_with(['"', '/', '\\']))
+            line.match_indices(&format!("{script}\"")).any(|(at, _)| {
+                let string = line[..at].rsplit('"').next().unwrap_or_default();
+                !string.contains(' ') && line[..at].ends_with(['"', '/', '\\'])
+            })
         })
     };
     src.lines()
         .enumerate()
+        .map(|(at, line)| (at, line.split(" // ").next().unwrap_or_default()))
         .filter(|(_, line)| line.contains(".py\"") && !line.trim_start().starts_with("//"))
         .filter(|(_, line)| names_one(line))
         .map(|(at, _)| at + 1)
@@ -76,7 +80,7 @@ fn no_rust_outside_this_crate_reads_a_hook_tool() {
     }
     assert!(
         problems.is_empty(),
-        "these read one of the hook's Python tools, but a change to that tool alone runs no job that tests them. Put the check in source-checks/tests/, which runs on every pull request (#1798):\n{}",
+        "these read one of the hook's Python tools, but a change to that tool alone skips a CI job that builds or tests them. Put the check in source-checks/tests/, which runs on every pull request (#1798):\n{}",
         problems.join("\n")
     );
 }
@@ -101,6 +105,8 @@ fn a_comment_a_message_and_a_longer_name_pass() {
     let scripts = ["crash_report.py".to_string()];
     let src = "// include_str!(\"../tools/crash_report.py\")\n\
                \"goldsrc-hooks/tools/crash_report.py shows what led up to it.\"\n\
+               assert!(ok, \"run goldsrc-hooks/tools/crash_report.py\");\n\
+               let a = 1; // \"tools/crash_report.py\"\n\
                \"test_crash_report.py\"\n";
     assert!(reads_of(src, &scripts).is_empty());
 }
