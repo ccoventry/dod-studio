@@ -13,12 +13,19 @@
 //! follows the `=` too: rather that than a password left in. A small dump
 //! takes pieces of memory around the addresses on the stacks, so a piece can
 //! start or end anywhere in a variable.
+//!
+//! What can stay of a value: up to seven letters with neither its name nor
+//! its `=` next to them; one of a few letters after a one-letter name; what
+//! follows a control character that a piece starts or ends next to; and
+//! 8-bit text in which letters outside ASCII leave no eight others in a row,
+//! when its name is lost, is not ASCII or its end was overwritten. That last
+//! one can't be told from code and numbers.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::memory::PieceKind;
-use super::units::{Units, Width, run_end};
+use super::units::{Units, Width, match_literal, run_end};
 use super::{PROGRAM_EXTENSIONS, Ticker};
 
 /// Variables whose value stays: Windows' own folders and version, the
@@ -56,14 +63,14 @@ const MAX_NAME_UNITS: usize = 128;
 /// The longest value Windows takes.
 const MAX_VALUE_UNITS: usize = 32_767;
 
-/// The fewest units of text, name, `=` and value together, that are a
-/// variable on its own when a NUL or the piece's end follows (`ABC=1`). Code
-/// and numbers hold the odd shorter one.
-const MIN_ENDED_TEXT_UNITS: usize = 5;
+/// The fewest units that are a variable on its own, name, `=` and value
+/// together, when a NUL or the piece's end follows (`ABC=1`). Code and numbers
+/// hold the odd shorter one.
+const MIN_ENDED_UNITS: usize = 5;
 
-/// The fewest units of text that are a variable, or what is left of one, when
-/// nothing else says so: other data overwrote its end or its name, or the
-/// piece starts in its value.
+/// The fewest units of text in a row that are a variable, or what is left of
+/// one, when nothing else says so: other data overwrote its end or its name,
+/// or the piece starts in its value.
 const MIN_TEXT_UNITS: usize = 8;
 
 /// [`MIN_TEXT_UNITS`] outside the program's memory, where Windows keeps no
@@ -84,42 +91,54 @@ struct Variable {
     value: Range<usize>,
 }
 
+/// A run of units that a value can be: every value that starts in it ends
+/// where it does.
+#[derive(Clone, Default)]
+struct Run {
+    units: Range<usize>,
+    /// The last text in it with at least [`Reader::min_text`] units.
+    text: Range<usize>,
+}
+
 /// A piece of a dump, read for variables.
 struct Reader<'u, 'b> {
     units: &'u mut Units<'b>,
-    /// The run of value units read last, from an even and from an odd offset:
-    /// every variable that starts in it ends where it does, so none is read
-    /// twice.
-    last_run: [Range<usize>; 2],
+    kind: PieceKind,
+    /// The run read last, from an even and from an odd offset, so that none
+    /// is read twice.
+    last_run: [Run; 2],
 }
 
 /// Whether `unit` can be in a value: anything but a control character that
 /// text doesn't hold (a value can have several lines).
 fn is_value_unit(unit: u16) -> bool {
-    unit >= 0x20 || [0x09, 0x0A, 0x0D, 0x1B].contains(&unit)
+    unit >= 0x20 || is_text_control(unit)
 }
 
-/// Whether `unit` can be in the name of a variable that starts a block or
-/// stands on its own.
+/// Whether `unit` is a tab, a line break or an escape.
+fn is_text_control(unit: u16) -> bool {
+    [0x09, 0x0A, 0x0D, 0x1B].contains(&unit)
+}
+
+/// Whether `unit` can be in the name of a variable that starts a block.
 fn is_name_unit(unit: u16) -> bool {
     u8::try_from(unit).is_ok_and(|b| b.is_ascii_alphanumeric() || b"_().-:{}#".contains(&b))
 }
 
-/// Whether `unit` is a letter, a digit or a mark of Western text. Binary
-/// data read as UTF-16 is full of letters of other scripts, so one before a
-/// string doesn't belong to it.
-fn is_western_text(unit: u16, width: Width) -> bool {
-    match width {
-        Width::Narrow => (0x20..0x7F).contains(&unit),
-        Width::Wide => (0x20..0x7F).contains(&unit) || (0xA0..0x250).contains(&unit),
-    }
+/// Whether `unit` is a letter, a digit or a mark of a European alphabet.
+/// Binary data read as UTF-16 is full of letters of the other scripts, and
+/// 8-bit data of bytes that are a letter in some code page, so those say
+/// nothing.
+fn is_text_unit(unit: u16, width: Width) -> bool {
+    (0x20..0x7F).contains(&unit) || (width == Width::Wide && (0xA0..0x590).contains(&unit))
 }
 
 impl<'u, 'b> Reader<'u, 'b> {
-    fn new(units: &'u mut Units<'b>) -> Self {
+    fn new(units: &'u mut Units<'b>, kind: PieceKind) -> Self {
         Self {
             units,
-            last_run: [0..0, 0..0],
+            kind,
+            last_run: Default::default(),
         }
     }
 
@@ -127,15 +146,71 @@ impl<'u, 'b> Reader<'u, 'b> {
         self.units.width.bytes()
     }
 
+    /// The fewest units of text in a row that say what they are by
+    /// themselves.
+    fn min_text(&self) -> usize {
+        match self.kind {
+            PieceKind::Tables => MIN_TABLE_TEXT_UNITS,
+            PieceKind::Memory | PieceKind::Unknown => MIN_TEXT_UNITS,
+        }
+    }
+
+    /// Whether `unit`, at `at`, is a control character between two units of
+    /// text.
+    fn is_inside_text(&self, unit: u16, at: usize) -> bool {
+        let is_text = |unit: Option<u16>| unit.is_some_and(|u| is_text_unit(u, self.units.width));
+        unit != 0
+            && unit < 0x20
+            && is_text(self.units.before(at))
+            && is_text(self.units.get(at + self.step()))
+    }
+
+    /// The run of value units from `at` on. A control character in the middle
+    /// of text doesn't end it.
+    fn read_run(&self, at: usize) -> Run {
+        let step = self.step();
+        let mut text = at..at;
+        let mut text_from = at;
+        let mut end = at;
+        while let Some(unit) = self.units.get(end) {
+            let is_in_text = is_text_unit(unit, self.units.width)
+                || is_text_control(unit)
+                || self.is_inside_text(unit, end);
+            if !is_in_text && !is_value_unit(unit) {
+                break;
+            }
+            end += step;
+            if !is_in_text {
+                text_from = end;
+            } else if (end - text_from) / step >= self.min_text() {
+                text = text_from..end;
+            }
+        }
+        Run {
+            units: at..end,
+            text,
+        }
+    }
+
+    /// The run of value units that `at` is in, from `at` or earlier on.
+    fn run_at(&mut self, at: usize) -> &Run {
+        let last = at % 2;
+        if !self.last_run[last].units.contains(&at) {
+            self.last_run[last] = self.read_run(at);
+        }
+        &self.last_run[last]
+    }
+
     /// Where the value at `at` ends.
     fn value_end(&mut self, at: usize) -> usize {
-        let run = &self.last_run[at % 2];
-        if run.contains(&at) {
-            return run.end;
-        }
-        let end = run_end(self.units, at, usize::MAX, is_value_unit);
-        self.last_run[at % 2] = at..end;
-        end
+        self.run_at(at).units.end
+    }
+
+    /// Whether the value at `at` holds text enough to say what it is
+    /// ([`min_text`](Self::min_text)).
+    fn holds_text(&mut self, at: usize) -> bool {
+        let text = self.run_at(at).text.clone();
+        text.end.saturating_sub(text.start.max(at)) / self.step() >= self.min_text()
     }
 
     /// The variable at `at` with a name `belongs` takes. Its value runs to a
@@ -199,7 +274,7 @@ impl<'u, 'b> Reader<'u, 'b> {
             // In a row even an odd name (`MY VAR`) is one, and in a block one
             // in another script.
             next = self
-                .variable(after, |u| is_western_text(u, width))
+                .variable(after, |u| is_text_unit(u, width))
                 .or_else(|| {
                     (counted >= MIN_BLOCK_VARIABLES)
                         .then(|| self.any_variable(after))
@@ -245,9 +320,17 @@ impl<'u, 'b> Reader<'u, 'b> {
     }
 
     /// Whether `variable`'s value stays. A name with no NUL before it can be
-    /// the end of a longer one (`MY_OS`), so it says nothing.
+    /// the end of a longer one (`MY_OS`), so it says nothing. None of these
+    /// values holds a `=` or a control character: with one, the NUL after it
+    /// is lost and something else follows.
     fn is_kept(&self, variable: &Variable) -> bool {
+        let value = &variable.value;
+        let plain_end = run_end(self.units, value.start, value.len(), |u| {
+            u >= 0x20 && u != u16::from(b'=')
+        });
         self.units.before(variable.name.start) == Some(0)
+            && plain_end == value.end
+            && self.is_ended(value)
             && self.ascii(&variable.name).is_some_and(|name| {
                 KEPT_VARIABLES
                     .iter()
@@ -286,19 +369,22 @@ impl<'u, 'b> Reader<'u, 'b> {
     }
 
     /// The variable whose name ends at the `=` at `equals`, by the longest
-    /// name that can stand there (blanks after it aside), or `None` when
+    /// word of text that stands there (blanks after it aside), or `None` when
     /// nothing follows the `=`.
     fn variable_around(&mut self, equals: usize) -> Option<Variable> {
         let value_from = equals + self.step();
-        let value_end = self
-            .value_end(value_from)
-            .min(value_from + MAX_VALUE_UNITS * self.step());
+        let value_end = self.value_end(value_from);
         if value_end == value_from {
             return None;
         }
-        let blanks = self.run_before(equals, |u| u == u16::from(b' '));
+        let blank = u16::from(b' ');
+        let is_in_a_word = {
+            let width = self.units.width;
+            move |u| u != blank && u != u16::from(b'=') && is_text_unit(u, width)
+        };
+        let blanks = self.run_before(equals, |u| u == blank);
         Some(Variable {
-            name: self.run_before(blanks.start, is_name_unit),
+            name: self.run_before(blanks.start, is_in_a_word),
             value: value_from..value_end,
         })
     }
@@ -315,14 +401,15 @@ impl<'u, 'b> Reader<'u, 'b> {
         start..at
     }
 
-    /// How many units of text `range` starts with, counted up to
-    /// [`MIN_TABLE_TEXT_UNITS`].
-    fn text_units(&self, range: &Range<usize>) -> usize {
+    /// How many units of text stand right after the `=` before `value`, and
+    /// that `=`, up to [`min_text`](Self::min_text).
+    fn first_text_units(&self, value: &Range<usize>) -> usize {
+        let from = value.start - self.step();
         let width = self.units.width;
-        let end = run_end(self.units, range.start, MIN_TABLE_TEXT_UNITS, |u| {
-            is_western_text(u, width)
+        let end = run_end(self.units, from, self.min_text(), |u| {
+            is_text_unit(u, width) || is_text_control(u)
         });
-        (end.min(range.end) - range.start) / self.step()
+        (end - from) / self.step()
     }
 
     /// Whether a NUL or the piece's end follows `range`.
@@ -332,25 +419,45 @@ impl<'u, 'b> Reader<'u, 'b> {
 
     /// Whether `variable`, found by its `=`, is text and not code or numbers
     /// that hold a `=`.
-    fn is_text(&self, variable: &Variable, kind: PieceKind) -> bool {
+    fn is_text(&mut self, variable: &Variable) -> bool {
         let name = variable.name.len() / self.step();
-        let text = name + 1 + self.text_units(&variable.value);
-        if kind == PieceKind::Tables {
-            return text >= MIN_TABLE_TEXT_UNITS;
+        let value = &variable.value;
+        let text = name + self.first_text_units(value);
+        if self.kind == PieceKind::Tables {
+            // A program file in a folder with a `=` in its name.
+            return (text >= self.min_text() || self.holds_text(value.start))
+                && !self.ends_as_a_program_file(value);
         }
-        text >= MIN_TEXT_UNITS
-            || (name >= MIN_BLOCK_NAME_UNITS
-                && text >= MIN_ENDED_TEXT_UNITS
-                && self.is_ended(&variable.value))
+        let units = name + 1 + value.len() / self.step();
+        let is_named = (name >= MIN_BLOCK_NAME_UNITS && units >= MIN_ENDED_UNITS)
+            || (name > 0 && units >= MIN_TEXT_UNITS);
+        text >= self.min_text()
+            || self.holds_text(value.start)
+            || ((is_named || text >= MIN_ENDED_UNITS) && self.is_ended(value))
+    }
+
+    /// Whether `value` ends with the ending of a program's own file.
+    fn ends_as_a_program_file(&self, value: &Range<usize>) -> bool {
+        PROGRAM_EXTENSIONS.iter().any(|ending| {
+            let ending = self.units.width.encode(&format!(".{ending}"));
+            value
+                .end
+                .checked_sub(ending.len() * self.step())
+                .is_some_and(|at| match_literal(self.units, at, &ending) == Some(value.end))
+        })
     }
 
     /// Masks the text the piece starts with: it can be the end of a
-    /// variable's value. Returns whether there was any.
-    fn mask_first_text(&mut self) -> bool {
-        (0..self.step()).any(|at| {
-            let text = at..self.value_end(at);
-            self.text_units(&text) >= MIN_TEXT_UNITS && self.mask(&text)
-        })
+    /// variable's value. Returns how many it masked.
+    fn mask_first_text(&mut self) -> usize {
+        let mut masked = 0;
+        for at in 0..self.step() {
+            if self.holds_text(at) {
+                let text = at..self.value_end(at);
+                masked += usize::from(self.mask(&text));
+            }
+        }
+        masked
     }
 }
 
@@ -377,11 +484,12 @@ fn looks_secret(value: &str) -> bool {
 /// Returns how many it masked.
 pub(super) fn mask_blocks(
     units: &mut Units<'_>,
+    kind: PieceKind,
     secrets: &mut BTreeSet<String>,
     ticker: &mut Ticker<'_>,
 ) -> usize {
     let len = units.bytes.len();
-    let mut reader = Reader::new(units);
+    let mut reader = Reader::new(units, kind);
     let mut masked = 0;
     let mut at = 0;
     while at < len {
@@ -395,7 +503,8 @@ pub(super) fn mask_blocks(
             masked += reader.mask_block(&row, secrets);
         }
         // Past a row that is no block too: one that starts later in it isn't
-        // one either.
+        // one either (in UTF-16, at the same byte of a unit; at the other one
+        // `mask_values` still finds each variable).
         at = row.last().map_or(at, |v| v.value.end) + 1;
     }
     masked
@@ -412,7 +521,7 @@ pub(super) fn mask_values(
 ) -> usize {
     let len = units.bytes.len();
     let step = units.width.bytes();
-    let mut reader = Reader::new(units);
+    let mut reader = Reader::new(units, kind);
     let mut masked = 0;
     let mut is_first = true;
     let mut at = 0;
@@ -421,13 +530,13 @@ pub(super) fn mask_values(
         let found = (reader.units.get(at) == Some(u16::from(b'=')))
             .then(|| reader.variable_around(at))
             .flatten()
-            .filter(|v| reader.is_text(v, kind));
+            .filter(|v| reader.is_text(v));
         if let Some(variable) = found {
             let rest = reader.rest_before(variable.name.start);
             if is_first && rest.start < step {
                 masked += usize::from(reader.mask(&rest));
             }
-            if !(reader.is_kept(&variable) && reader.is_ended(&variable.value)) {
+            if !reader.is_kept(&variable) {
                 masked += usize::from(reader.mask(&variable.value));
             }
             at = variable.value.end;
@@ -437,7 +546,7 @@ pub(super) fn mask_values(
         }
     }
     if kind == PieceKind::Memory {
-        masked += usize::from(reader.mask_first_text());
+        masked += reader.mask_first_text();
     }
     masked
 }

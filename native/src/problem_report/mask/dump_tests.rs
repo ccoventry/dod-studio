@@ -68,10 +68,10 @@ fn in_both_widths(text: &str, mask: impl Fn(&[u8]) -> Vec<u8>) -> String {
 /// Masks `memory` in a piece that starts with something else, and checks that
 /// it stays.
 fn masked_memory(memory: &[u8]) -> Vec<u8> {
-    let start = [1, 0];
+    let start = [1, 0, 0];
     let left = masked_piece(&[&start, memory].concat());
-    assert_eq!(left[..2], start);
-    left[2..].to_vec()
+    assert_eq!(left[..start.len()], start);
+    left[start.len()..].to_vec()
 }
 
 /// Masks `memory`, a whole piece between two others, and checks that those,
@@ -307,6 +307,78 @@ fn a_variable_whose_end_other_data_overwrote_loses_what_is_left() {
 }
 
 #[test]
+fn a_value_with_line_breaks_or_other_letters_goes_with_or_without_its_name() {
+    let starts: Vec<Vec<u8>> = (0..=u8::MAX).map(|b| vec![b]).collect();
+    for value in [
+        "ab\nmy private words",
+        "\r\nmy private words",
+        "\tab\u{1B}[0mmy private words",
+        "\u{E9}t\u{E9} priv\u{E9}, my private words",
+        "ab\u{7}c my\u{1} private words",
+        "a=b=my private words",
+    ] {
+        for name in ["X", "KEY", "Notes", "CL\u{C9}"] {
+            let variable = format!("{name}={value}");
+            for rest in [variable.clone().into_bytes(), wide(&variable)] {
+                for (start, left) in starts.iter().zip(masked_after(&starts, &rest)) {
+                    assert!(!holds(&left, "private"), "{variable:?} after {start:?}");
+                    assert!(!holds(&left, "words"), "{variable:?} after {start:?}");
+                }
+            }
+        }
+        for rest in [value.as_bytes().to_vec(), wide(value)] {
+            let left = masked_piece(&[&rest[..], &[0, 0]].concat());
+            assert!(
+                !holds(&left, "private") && !holds(&left, "words"),
+                "{value:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_named_value_in_another_script_goes() {
+    let value = "\u{43F}\u{430}\u{440}\u{43E}\u{43B}\u{44C} \u{434}\u{43B}\u{44F} me";
+    let variable = format!("\nKEY={value}\0");
+    for (memory, name) in [
+        (variable.clone().into_bytes(), b"\nKEY=".to_vec()),
+        (wide(&variable), wide("\nKEY=")),
+    ] {
+        let left = masked_memory(&memory);
+        assert!(left.starts_with(&name));
+        assert!(!holds(&left, value) && !holds(&left, " me"));
+        assert!(!holds(&left, "\u{43F}\u{430}"));
+    }
+}
+
+#[test]
+fn a_value_longer_than_windows_takes_goes_whole() {
+    let text = format!("log a={}\nMY_KEY={VALUE}\0", "b".repeat(32_754));
+    let left = masked(&text);
+    assert!(!left.contains("words") && !left.contains("bb"));
+}
+
+#[test]
+fn a_short_value_goes_whatever_its_name() {
+    for text in ["X=12345", "CL\u{C9}=abcdef", "MY$=abcdef", "\u{5}=1234"] {
+        let (_, value) = text.split_once('=').unwrap();
+        for memory in [format!("{text}\0").into_bytes(), wide(&format!("{text}\0"))] {
+            assert!(!holds(&masked_memory(&memory), value), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_program_file_in_a_folder_with_an_equals_sign_keeps_its_name() {
+    let path = wide(r"C:\Games\mods=my very old folder\Half-Life\hw.dll");
+    let mut bytes = dump_of(&[(0x1000, b"\x01")], MemoryList::Listed);
+    // After the memory, as the dump's own strings are.
+    bytes.extend(&path);
+    mask_bytes(&mut bytes, &identity());
+    assert!(bytes.ends_with(&path));
+}
+
+#[test]
 fn only_a_whole_kept_name_keeps_its_value() {
     for before in ["\x01", "\n", "A", "$"] {
         assert_eq!(
@@ -315,6 +387,14 @@ fn only_a_whole_kept_name_keeps_its_value() {
         );
     }
     assert_eq!(masked("\0windir=C:\\Win\0"), "\0windir=C:\\Win\0");
+    assert_eq!(
+        masked("\0OS=Windows_NT\nmy own\0"),
+        "\0OS=xxxxxxxxxxxxxxxxx\0"
+    );
+    assert_eq!(
+        masked("\0OS=Windows_NTxMY_KEY=my own\0"),
+        "\0OS=xxxxxxxxxxxxxxxxxxxxxxxx\0"
+    );
     // Other data wrote over its end.
     assert_eq!(
         masked("\0windir=C:\\Win mine\x05"),
@@ -454,8 +534,8 @@ fn tokens_are_masked_by_how_they_start() {
     let cut_off = format!("eyA{tail}.{tail}");
     assert_eq!(masked(&cut_off), "x".repeat(cut_off.len()));
     assert_eq!(
-        masked(&format!("Authorization: Bearer {tail}+/=\r")),
-        format!("Authorization: Bearer {}\r", "x".repeat(tail.len() + 3))
+        masked(&format!("Authorization: Bearer {tail}+/=\0")),
+        format!("Authorization: Bearer {}\0", "x".repeat(tail.len() + 3))
     );
     for kept in [
         "sk-anzio-vs-kalt",

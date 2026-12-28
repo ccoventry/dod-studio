@@ -101,10 +101,18 @@ fn pieces_in_a_run(bytes: &[u8], at: usize) -> Vec<Piece> {
         .map_while(|i| {
             let entry = at + 16 + i * DESCRIPTOR_BYTES;
             let (address, size) = (u64_at(bytes, entry)?, u64_at(bytes, entry + 8)?);
-            let file = file_range(bytes, offset, size)?;
+            // An empty one lies nowhere, and the others still follow it.
+            let piece = match size {
+                0 => None,
+                _ => Some(Piece {
+                    address,
+                    file: file_range(bytes, offset, size)?,
+                }),
+            };
             offset = offset.checked_add(size)?;
-            Some(Piece { address, file })
+            Some(piece)
         })
+        .flatten()
         .collect()
 }
 
@@ -114,11 +122,15 @@ fn listed_memory(bytes: &[u8]) -> Vec<Piece> {
     }
     let field = |at| u32_at(bytes, at).unwrap_or(0) as usize;
     let directory = field(DIRECTORY_OFFSET_AT);
-    (0..field(STREAM_COUNT_AT))
+    // Each once, however often a broken dump lists it.
+    let streams: BTreeSet<(u32, usize)> = (0..field(STREAM_COUNT_AT))
         .map_while(|i| {
             let entry = directory + i * DIRECTORY_ENTRY_BYTES;
             Some((u32_at(bytes, entry)?, u32_at(bytes, entry + 8)? as usize))
         })
+        .collect();
+    streams
+        .into_iter()
         .flat_map(|(stream, at)| match stream {
             MEMORY_LIST => listed_pieces(bytes, at),
             MEMORY64_LIST => pieces_in_a_run(bytes, at),
@@ -128,24 +140,30 @@ fn listed_memory(bytes: &[u8]) -> Vec<Piece> {
 }
 
 /// The pieces of memory in the file's order. Two that also follow one another
-/// in the program are one, and two that lie over one another are too.
+/// in the program are one; one that starts inside another (a broken dump)
+/// splits it there.
 fn joined_memory(bytes: &[u8]) -> Vec<Range<usize>> {
     let mut listed = listed_memory(bytes);
     listed.sort_by_key(|p| p.file.start);
     let mut joined: Vec<Range<usize>> = Vec::new();
     let mut next_address = None;
     for piece in listed {
-        let after = piece.address.checked_add(piece.file.len() as u64);
-        match joined.last_mut() {
-            Some(last)
-                if piece.file.start < last.end
-                    || (piece.file.start == last.end && next_address == Some(piece.address)) =>
-            {
-                last.end = last.end.max(piece.file.end);
+        let mut file = piece.file;
+        next_address = match (joined.last_mut(), next_address) {
+            (Some(last), Some(next)) if last.end == file.start && next == piece.address => {
+                last.end = file.end;
+                piece.address.checked_add(file.len() as u64)
             }
-            _ => joined.push(piece.file),
-        }
-        next_address = after;
+            (last, _) => {
+                let after = piece.address.checked_add(file.len() as u64);
+                if let Some(last) = last.filter(|last| last.end > file.start) {
+                    file.end = file.end.max(last.end);
+                    last.end = file.start;
+                }
+                joined.push(file);
+                after
+            }
+        };
     }
     joined
 }
@@ -215,6 +233,40 @@ mod tests {
             MemoryList::Listed,
         );
         assert_eq!(&bytes[pieces(&bytes)[1].range.clone()], b"firstsecond");
+    }
+
+    #[test]
+    fn an_empty_piece_hides_none_after_it() {
+        let bytes = dump_of(
+            &[(0x1000, b"first"), (0x5000, b""), (0x9000, b"second")],
+            MemoryList::InARun,
+        );
+        let held: Vec<&[u8]> = pieces(&bytes)[1..]
+            .iter()
+            .map(|p| &bytes[p.range.clone()])
+            .collect();
+        assert_eq!(held, [b"first".as_slice(), b"second"]);
+    }
+
+    #[test]
+    fn a_piece_that_starts_inside_another_is_one_of_its_own() {
+        let mut bytes = dump_of(
+            &[(0x1000, b"first"), (0x9000, b"second")],
+            MemoryList::Listed,
+        );
+        let first = pieces(&bytes)[1].range.start;
+        // The second one's offset, the last field of its entry.
+        let offset = u32::try_from(first + 2).unwrap();
+        bytes[first - 4..first].copy_from_slice(&offset.to_le_bytes());
+        let found: Vec<Range<usize>> = pieces(&bytes)[1..]
+            .iter()
+            .map(|p| p.range.clone())
+            .collect();
+        let end = bytes.len();
+        assert_eq!(
+            found,
+            [first..first + 2, first + 2..first + 8, first + 8..end]
+        );
     }
 
     #[test]

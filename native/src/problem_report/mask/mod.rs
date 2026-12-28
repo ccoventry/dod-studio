@@ -265,8 +265,9 @@ impl Pieces<'_> {
 /// password, a token or an ID.
 fn mask_secrets(dump: &mut Pieces<'_>) -> (usize, BTreeSet<String>) {
     let mut secrets = BTreeSet::new();
-    let mut masked =
-        dump.in_each_width(|units, ticker| environment::mask_blocks(units, &mut secrets, ticker));
+    let mut masked = dump.in_each_width_by_kind(|units, kind, ticker| {
+        environment::mask_blocks(units, kind, &mut secrets, ticker)
+    });
     masked += dump.in_each_width_by_kind(environment::mask_values);
     masked += dump.in_each_width(settings::mask_secret_settings);
     masked += dump.in_each_width(|units, ticker| emails::mask_emails(units, Mode::Dump, ticker));
