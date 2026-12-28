@@ -11,8 +11,13 @@
 // the line under the table says how far it is. Delete Take pauses it, as it
 // does the pictures; a render or a capture batch stops it until it ends,
 // since the pass reads a whole take and decodes it on several cores.
+//
+// A checked take is asked about again after a while (`RECHECK_MS`, as its
+// picture is), so a video replaced while Studio is open gets a new result: the
+// backend answers at once from the saved one while the take's files are the
+// ones it was made from, and runs the pass again when they aren't.
 import { STRINGS } from './strings.js';
-import { previewKey } from './take_preview.js';
+import { RECHECK_MS, previewKey } from './take_preview.js';
 
 export const CHECK_STATE = { WAITING: 'waiting', CHECKING: 'checking', DONE: 'done', FAILED: 'failed' };
 
@@ -90,8 +95,9 @@ export function checksProgress(states, current = null) {
  * @param {() => boolean} [deps.isBlocked]  true while the picture pass or a render runs: no check starts
  * @param {() => boolean} [deps.mustStop]  true while a render runs: the check running now stops too
  * @param {() => void} deps.onChange  a result or the progress changed
+ * @param {() => number} [deps.now]  the clock, in ms
  */
-export function createTakeChecks({ check, cancel, listen, getFps, isBlocked = () => false, mustStop = () => false, onChange }) {
+export function createTakeChecks({ check, cancel, listen, getFps, isBlocked = () => false, mustStop = () => false, onChange, now = () => Date.now() }) {
   const states = new Map();
   let running = false;
   let paused = false;
@@ -113,6 +119,10 @@ export function createTakeChecks({ check, cancel, listen, getFps, isBlocked = ()
     const { take_folder: take, done, total } = event?.payload || {};
     if (!running || !current || take !== current.take) return;
     current = { ...current, done, total };
+    // Progress on a take asked about again: its saved result was made from
+    // other files, so it is being checked anew and the old result is void.
+    const state = states.get(current.key);
+    if (state?.status === CHECK_STATE.DONE) state.status = CHECK_STATE.CHECKING;
     yieldIfHeld();
     onChange();
   });
@@ -129,8 +139,9 @@ export function createTakeChecks({ check, cancel, listen, getFps, isBlocked = ()
     }
   });
 
-  /** Lists every row's take stream, drops the ones no longer listed, and
-   *  starts the pass when there is something to check. */
+  /** Lists every row's take stream, drops the ones no longer listed, marks
+   *  the ones checked a while ago to be asked about again, and starts the
+   *  pass when there is something to check. */
   function sync(jobs) {
     const keys = new Map();
     for (const j of jobs || []) {
@@ -139,7 +150,9 @@ export function createTakeChecks({ check, cancel, listen, getFps, isBlocked = ()
     }
     for (const key of [...states.keys()]) if (!keys.has(key)) states.delete(key);
     for (const [key, j] of keys) {
-      if (!states.has(key)) states.set(key, { status: CHECK_STATE.WAITING, take: j.take_folder, stream: j.stream_folder });
+      const state = states.get(key);
+      if (!state) states.set(key, { status: CHECK_STATE.WAITING, take: j.take_folder, stream: j.stream_folder });
+      else if (state.status === CHECK_STATE.DONE && now() - state.checkedAt >= RECHECK_MS) state.recheck = true;
     }
     // A take no longer listed (another project, removed) isn't read on.
     if (running && current && !states.has(current.key)) cancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
@@ -153,12 +166,17 @@ export function createTakeChecks({ check, cancel, listen, getFps, isBlocked = ()
     try {
       for (;;) {
         if (held() || isBlocked()) break;
-        const entry = [...states.entries()].find(([, s]) => s.status === CHECK_STATE.WAITING);
+        const entry = [...states.entries()].find(([, s]) => s.status === CHECK_STATE.WAITING)
+          ?? [...states.entries()].find(([, s]) => s.recheck);
         if (!entry) break;
         const [key, state] = entry;
-        state.status = CHECK_STATE.CHECKING;
         current = { key, take: state.take, done: 0, total: 0 };
-        onChange();
+        // A take asked about again keeps showing its result, and isn't
+        // counted, until the backend reports it is reading the take.
+        if (!state.recheck) {
+          state.status = CHECK_STATE.CHECKING;
+          onChange();
+        }
         try {
           state.result = (await check(state.take, state.stream, getFps())) || null;
           state.status = CHECK_STATE.DONE;
@@ -167,12 +185,17 @@ export function createTakeChecks({ check, cancel, listen, getFps, isBlocked = ()
           if (String(err) === CANCELLED) {
             // Checked again later: the loop's top stops while held, and goes
             // on to the next take when this one was dropped from the list.
-            state.status = CHECK_STATE.WAITING;
+            if (state.status === CHECK_STATE.CHECKING) {
+              state.status = CHECK_STATE.WAITING;
+              state.recheck = false;
+            }
             continue;
           }
           state.status = CHECK_STATE.FAILED;
           state.error = String(err);
         }
+        state.recheck = false;
+        state.checkedAt = now();
       }
     } finally {
       running = false;
