@@ -100,6 +100,15 @@ fn console_command(command: &[u8]) -> Option<&[u8]> {
     (!rest.is_empty()).then_some(rest)
 }
 
+/// The hook log's line for the command a window's button ran: a password's
+/// value is hidden (#1955), since a `.res` file a person edits holds it.
+fn ran_line(command: &[u8]) -> String {
+    format!(
+        "engine_buttons: a window's button ran \"{}\"",
+        crate::command_mask::masked(&String::from_utf8_lossy(command)).escape_debug()
+    )
+}
+
 #[cfg(target_arch = "x86")]
 mod hook {
     use std::ffi::{CStr, CString, c_char, c_void};
@@ -132,10 +141,7 @@ mod hook {
             }
             let client_cmd: ClientCmdFn = std::mem::transmute(slot);
             client_cmd(line.as_ptr());
-            crate::debug::report(&format!(
-                "engine_buttons: a window's button ran \"{}\"",
-                String::from_utf8_lossy(command).escape_debug()
-            ));
+            crate::debug::report(&super::ran_line(command));
         }
     }
 
@@ -222,6 +228,20 @@ pub fn poll() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A button's command can set a password; the log keeps the command and
+    /// hides the value (#1955).
+    #[test]
+    fn a_password_command_is_logged_without_its_value() {
+        assert_eq!(
+            ran_line(b"rcon_password hunter2"),
+            "engine_buttons: a window's button ran \"rcon_password <hidden>\""
+        );
+        assert_eq!(
+            ran_line(b"echo hi"),
+            "engine_buttons: a window's button ran \"echo hi\""
+        );
+    }
 
     #[test]
     fn only_engine_commands_are_taken() {

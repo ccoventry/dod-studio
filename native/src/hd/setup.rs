@@ -12,7 +12,6 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
@@ -207,12 +206,16 @@ fn file_name(url: &str) -> &str {
 }
 
 /// Fetches whatever is missing under `hd_tools`. `progress` is called often
-/// (every chunk); throttling it is the caller's job.
+/// (every chunk); throttling it is the caller's job. `is_cancelled` is asked
+/// at every chunk and while a zip unpacks; once it answers yes the run stops
+/// with [`crate::messages::HD_SETUP_CANCELLED`]. It is a question rather than
+/// a flag so the caller can answer it from a Cancel that arrived before the
+/// run began (#1712).
 pub fn run(
     hd_tools: &Path,
     need_upscaler: bool,
     need_python: bool,
-    cancel: &AtomicBool,
+    is_cancelled: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(&SetupProgress),
 ) -> Result<SetupOutcome, String> {
     let dir = &realesrgan_dir(hd_tools);
@@ -240,7 +243,7 @@ pub fn run(
             &job.url,
             &job.target,
             job.sha256,
-            cancel,
+            is_cancelled,
             &mut |done, total| {
                 report.bytes_done = done;
                 report.bytes_total = total;
@@ -253,9 +256,9 @@ pub fn run(
             std::fs::create_dir_all(dest)
                 .map_err(|e| crate::messages::labeled(dest.display(), e))?;
             let unpacked = if job.staged {
-                unpack_staged(&job.target, dest, cancel)
+                unpack_staged(&job.target, dest, is_cancelled)
             } else {
-                unzip(&job.target, dest, cancel)
+                unzip(&job.target, dest, is_cancelled)
             };
             let _ = std::fs::remove_file(&job.target);
             unpacked?;
@@ -280,17 +283,17 @@ fn download(
     url: &str,
     target: &Path,
     sha256: Option<&str>,
-    cancel: &AtomicBool,
+    is_cancelled: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<(), String> {
-    download_with_stall(url, target, sha256, cancel, STALL_LIMIT, progress)
+    download_with_stall(url, target, sha256, is_cancelled, STALL_LIMIT, progress)
 }
 
 fn download_with_stall(
     url: &str,
     target: &Path,
     sha256: Option<&str>,
-    cancel: &AtomicBool,
+    is_cancelled: &dyn Fn() -> bool,
     stall: Duration,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<(), String> {
@@ -307,14 +310,13 @@ fn download_with_stall(
     let mut done = 0u64;
     let mut total = None;
 
-    let is_cancelled = || cancel.load(Ordering::Relaxed);
     let result = (|| {
         crate::utils::download::download_to(
             url,
             MAX_DOWNLOAD_BYTES,
             Control {
                 stall,
-                is_cancelled: &is_cancelled,
+                is_cancelled,
             },
             &mut |stated| total = stated,
             &mut |chunk| {
@@ -367,12 +369,12 @@ fn download_with_stall(
 /// top-level entries into `dest`. A cancelled or failed unpack leaves nothing
 /// in `dest`, so a half-unpacked package never looks installed; the next run
 /// clears the scratch folder and starts again.
-fn unpack_staged(zip: &Path, dest: &Path, cancel: &AtomicBool) -> Result<(), String> {
+fn unpack_staged(zip: &Path, dest: &Path, is_cancelled: &dyn Fn() -> bool) -> Result<(), String> {
     let staging = dest.with_extension("unpacking");
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging)
         .map_err(|e| crate::messages::labeled(staging.display(), e))?;
-    let result = unzip(zip, &staging, cancel).and_then(|()| {
+    let result = unzip(zip, &staging, is_cancelled).and_then(|()| {
         let entries = std::fs::read_dir(&staging)
             .map_err(|e| crate::messages::labeled(staging.display(), e))?;
         for entry in entries.flatten() {
@@ -391,7 +393,7 @@ fn unpack_staged(zip: &Path, dest: &Path, cancel: &AtomicBool) -> Result<(), Str
 
 /// Unpacks `zip` into `dest` with Windows' own `tar.exe` (bsdtar, which reads
 /// zips; in every Windows 10 1803+ install), so no zip library is needed.
-fn unzip(zip: &Path, dest: &Path, cancel: &AtomicBool) -> Result<(), String> {
+fn unzip(zip: &Path, dest: &Path, is_cancelled: &dyn Fn() -> bool) -> Result<(), String> {
     let tar = std::env::var_os("SystemRoot")
         .map(|root| PathBuf::from(root).join("System32").join("tar.exe"))
         .filter(|p| p.is_file())
@@ -407,7 +409,7 @@ fn unzip(zip: &Path, dest: &Path, cancel: &AtomicBool) -> Result<(), String> {
         .spawn()
         .map_err(|e| crate::messages::labeled(tar.display(), e))?;
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        if is_cancelled() {
             let _ = child.kill();
             let _ = child.wait();
             return Err(crate::messages::HD_SETUP_CANCELLED.to_string());
@@ -458,7 +460,7 @@ mod tests {
             &url,
             &target,
             Some(&sha_of(&data)),
-            &AtomicBool::new(false),
+            &|| false,
             Duration::from_secs(5),
             &mut |done, total| last = (done, total),
         )
@@ -481,7 +483,7 @@ mod tests {
             &url,
             &target,
             Some("00"),
-            &AtomicBool::new(false),
+            &|| false,
             Duration::from_secs(5),
             &mut |_, _| {},
         )
@@ -506,7 +508,7 @@ mod tests {
             &url,
             &target,
             None,
-            &AtomicBool::new(false),
+            &|| false,
             Duration::from_millis(300),
             &mut |_, _| {},
         )
@@ -533,7 +535,7 @@ mod tests {
                 &url,
                 &target,
                 None,
-                &AtomicBool::new(false),
+                &|| false,
                 Duration::from_secs(5),
                 &mut |_, _| {},
             );
@@ -542,10 +544,35 @@ mod tests {
         }
     }
 
+    /// A Cancel pressed before the download began (#1712) stops it before
+    /// anything is kept.
+    #[test]
+    fn a_cancel_already_pressed_when_the_download_begins_keeps_nothing() {
+        use crate::test_support::http_server::{headers, serve};
+        let dir = Scratch::new("hd_dl_cancel_first");
+        let target = dir.join("model.bin");
+        let url = serve(|mut s| {
+            headers(&mut s, 150_000);
+            let _ = s.write_all(&[9u8; 150_000]);
+        });
+        let err = download_with_stall(
+            &url,
+            &target,
+            None,
+            &|| true,
+            Duration::from_secs(5),
+            &mut |_, _| {},
+        )
+        .unwrap_err();
+        assert_eq!(err, crate::messages::HD_SETUP_CANCELLED);
+        assert!(!target.exists() && !part_of(&target).exists());
+    }
+
     #[test]
     fn a_cancel_mid_stall_answers_at_once_and_removes_the_part_file() {
         use crate::test_support::http_server::{headers, hold, serve};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
         let dir = Scratch::new("hd_dl_cancel");
         let target = dir.join("model.bin");
         let url = serve(|mut s| {
@@ -563,7 +590,7 @@ mod tests {
             &url,
             &target,
             None,
-            &cancel,
+            &|| cancel.load(Ordering::SeqCst),
             Duration::from_secs(30),
             &mut |_, _| {},
         )
@@ -691,7 +718,7 @@ mod tests {
 
         let out = dir.join("out");
         std::fs::create_dir_all(&out).unwrap();
-        unzip(&zip, &out, &AtomicBool::new(false)).unwrap();
+        unzip(&zip, &out, &|| false).unwrap();
         assert_eq!(std::fs::read(upscaler_exe(&out)).unwrap(), b"exe");
         assert!(out.join("models/realesrgan-x4plus.bin").is_file());
     }
@@ -704,7 +731,7 @@ mod tests {
         let tools = Scratch::new("hd_setup_real");
         let dir = realesrgan_dir(&tools);
         let mut steps_seen = std::collections::BTreeSet::new();
-        let outcome = run(&tools, true, false, &AtomicBool::new(false), &mut |p| {
+        let outcome = run(&tools, true, false, &|| false, &mut |p| {
             steps_seen.insert(p.step);
         })
         .unwrap();
@@ -726,7 +753,7 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
         // A second run finds everything in place.
-        let again = run(&tools, true, false, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        let again = run(&tools, true, false, &|| false, &mut |_| {}).unwrap();
         assert!(again.already_there);
     }
 
@@ -742,10 +769,7 @@ mod tests {
             }
         }
         let mut calls = 0;
-        let outcome = run(&tools, true, false, &AtomicBool::new(false), &mut |_| {
-            calls += 1
-        })
-        .unwrap();
+        let outcome = run(&tools, true, false, &|| false, &mut |_| calls += 1).unwrap();
         assert!(outcome.already_there);
         assert!(outcome.fetched.is_empty());
         assert_eq!(calls, 0);
@@ -800,7 +824,7 @@ mod tests {
 
         let dest = dir.join("site-packages");
         std::fs::create_dir_all(&dest).unwrap();
-        unpack_staged(&zip, &dest, &AtomicBool::new(false)).unwrap();
+        unpack_staged(&zip, &dest, &|| false).unwrap();
         assert!(dest.join("numpy/__init__.py").is_file());
         assert!(dest.join("numpy-2.5.3.dist-info").is_file());
         assert!(!dest.with_extension("unpacking").exists());
@@ -808,7 +832,7 @@ mod tests {
         // Cancelled before it starts: nothing lands in dest.
         let other = dir.join("other");
         std::fs::create_dir_all(&other).unwrap();
-        assert!(unpack_staged(&zip, &other, &AtomicBool::new(true)).is_err());
+        assert!(unpack_staged(&zip, &other, &|| true).is_err());
         assert_eq!(std::fs::read_dir(&other).unwrap().count(), 0);
         assert!(!other.with_extension("unpacking").exists());
     }
@@ -829,7 +853,7 @@ mod tests {
                 std::fs::write(dir.join(format!("models/{model}.{ext}")), b"").unwrap();
             }
         }
-        let outcome = run(&tools, true, true, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        let outcome = run(&tools, true, true, &|| false, &mut |_| {}).unwrap();
         assert_eq!(outcome.fetched.len(), 1 + python::WHEELS.len());
         assert!(python::app_python_complete(&tools));
 

@@ -240,6 +240,14 @@ export function arrangeQueueRows(rows, viewOf, isExpanded) {
   return out;
 }
 
+/** The demos of `arrangeQueueRows`' rows from the top down, each once: a
+ *  group's shown parts stand where its row does, open or folded; with
+ *  `hiddenParts`, the parts the filters hide as well, in the group's order. */
+export function demosInRowOrder(arranged, { hiddenParts = false } = {}) {
+  const partsOf = ({ group, shown }) => (hiddenParts ? group.parts : shown);
+  return [...new Set(arranged.flatMap((row) => (row.group ? partsOf(row) : row.demo ? [row.demo] : [])))];
+}
+
 /** The part of a group Launch Preview plays (a preview plays one demo
  *  file): the one holding the first ticked highlight, else the first part
  *  with any highlight, else the first part; null for no parts. */

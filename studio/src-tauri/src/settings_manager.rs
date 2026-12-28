@@ -279,8 +279,9 @@ pub struct AppSettings {
     /// "When a batch finishes" (#440): `true` queues and starts a Render
     /// Studio job for every take the batch verified, so each clip ends up as
     /// one video with audio in the export folder without a Render tab visit.
-    /// Off by default, and for every settings file written before it existed,
-    /// so nobody's machine starts encoding after a batch without being asked.
+    /// On for a fresh install, so a first batch ends in videos, not only
+    /// takes. Off for every settings file written before it existed, so an
+    /// update never starts encoding on a PC that didn't before.
     #[serde(default)]
     pub finish_clips_after_batch: bool,
     /// The codec each capture mode's clips are finished with, as a
@@ -396,6 +397,11 @@ pub struct AppSettings {
     /// starts there instead of wherever any other picker last was.
     #[serde(default)]
     pub pick_folders: BTreeMap<String, String>,
+    /// Where demos on Google Drive are copied to on this PC (#1993,
+    /// `studio/src/local_copies.js`); empty until the first copy, when the
+    /// game folder is suggested.
+    #[serde(default)]
+    pub local_copy_folder: String,
     /// The update Rescan Recent Sessions' start-up offer last ran for
     /// (`studio/src/rescan_recent.js`'s `offerStamp`, #938): the app version
     /// plus the highlight detection version. Empty until it has run once.
@@ -648,7 +654,8 @@ impl Default for AppSettings {
             notify_updates: default_notify_updates(),
             update_channel: default_update_channel(),
             auto_check_updates: default_auto_check_updates(),
-            finish_clips_after_batch: false,
+            // On for a fresh install only: see the field.
+            finish_clips_after_batch: true,
             finish_codec_obs: default_finish_codec_obs(),
             finish_codec_video: default_finish_codec_render_tab(),
             finish_codec_frames: default_finish_codec_render_tab(),
@@ -675,6 +682,7 @@ impl Default for AppSettings {
             review_fast_forward_gap: default_review_fast_forward_gap(),
             scan_read_bytes_per_sec: 0.0,
             pick_folders: BTreeMap::new(),
+            local_copy_folder: String::new(),
             rescan_offered_for: String::new(),
             kept: crate::settings_keep::KeptFields::default(),
         }
