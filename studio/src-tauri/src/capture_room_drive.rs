@@ -7,7 +7,7 @@
 //! volume the clip was given (a different stick that took the letter is
 //! not), and the clip's folder link, when it has one, still leads to a
 //! folder. Free space it can't read does not count against it: a
-//! network share or a `subst` letter has none and is there all the same.
+//! network share has none and is there all the same.
 
 use super::lines::drive_label;
 use native::hlcr::take_cleanup::volume_of;

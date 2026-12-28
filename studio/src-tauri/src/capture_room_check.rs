@@ -49,8 +49,7 @@ pub(super) trait RoomDrive {
     /// `block`'s capture drive is there for its take: not unplugged, not
     /// another volume on its letter, its folder link not leading nowhere
     /// (#2014, `drive::clip_drive_there`). A drive can be there with its
-    /// free space unknown ([`free_bytes`] `None`), as a network share or a
-    /// `subst` letter is.
+    /// free space unknown ([`free_bytes`] `None`), as a network share is.
     ///
     /// [`free_bytes`]: RoomDrive::free_bytes
     fn drive_is_there(&self, block: &RoomBlock) -> bool;

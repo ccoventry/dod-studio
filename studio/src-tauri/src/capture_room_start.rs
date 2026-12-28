@@ -114,7 +114,7 @@ pub(super) fn after_watch(env: &impl StartEnv) {
 /// the clip can't go on: until it has room, or, when its drive isn't there
 /// and no other capture drive took it, until that drive is back (#2014).
 /// Going on then would record the clip into nothing. A drive that is there
-/// with its free space unknown (a share, a `subst` letter) goes on unheld:
+/// with its free space unknown (a network share) goes on unheld:
 /// no hold on a guess (#1613).
 fn check_and_hold(env: &impl StartEnv, next: usize) {
     let check = match env.measure(next) {
