@@ -26,6 +26,7 @@ import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, folderSpaces } fr
 import { renderSetupCard } from './setup_card.js';
 import { prefillSingleInstall } from './install_picker.js';
 import { createSetupWindow } from './setup_window.js';
+import { follow } from './follow.js';
 import { renderSetupLine } from './setup_line.js';
 import { applyClipSettings, closeSetup, isSetupClosed, neverAskSetupUse, onSetupUsePicked, readSetupUse, setSetupUse } from './setup_use.js';
 import { isNewUiShown, newUiStarted } from './new_ui_switch.js';
@@ -61,6 +62,8 @@ export function createSetup({
   };
   // A slow refresh must not overwrite a newer one's answer, and answers with it.
   let latest = null;
+  // Whether `snapshot` holds an answer yet.
+  let gathered = false;
 
   // Each folder with the drive its line names, past a junction (#2056), and
   // its free space.
@@ -160,6 +163,7 @@ export function createSetup({
     const mine = gather().then((next) => {
       if (mine !== latest) return latest;
       snapshot = next;
+      gathered = true;
       return draw();
     });
     latest = mine;
@@ -338,8 +342,14 @@ export function createSetup({
     document.querySelector(sel)?.addEventListener('change', () => refresh());
   }
   window.addEventListener('focus', () => refresh());
-  // The two looks draw what is missing in their own way.
-  document.querySelector('#config-new-ui')?.addEventListener('change', () => refresh());
+  // The two looks draw what is missing in their own way: as one takes the other's
+  // place, but for the first time once there is something to draw.
+  let drawnNew = isNewUiShown();
+  follow([document.documentElement], { attributeFilter: ['class'] }, () => {
+    if (drawnNew === isNewUiShown()) return;
+    drawnNew = !drawnNew;
+    if (gathered) draw();
+  });
   onSetupUsePicked(async (use) => {
     setSetupUse(use);
     // An answer given in Settings brings no Setup up at the next start.
