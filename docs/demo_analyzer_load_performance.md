@@ -141,7 +141,7 @@ work (Tier 4), that's the first thing to instrument.
 - **Tier 1a, on-disk analyzer cache.** One JSON file per demo under
   `%APPDATA%\dod-studio\analyzer_cache\v<SCHEMA_VERSION>\<fnv1a of the canonical path>.json`,
   valid while the demo's size and modified time match. The code is
-  `analysis/src/cache.rs` (`SCHEMA_VERSION`, currently 4), used by
+  `analysis/src/cache.rs` (`SCHEMA_VERSION`), used by
   `native::run_analyzer_cached`; write errors never fail the analysis. A warm
   open is about 10-15 ms; a cold one still costs the full parse. **Bump
   `SCHEMA_VERSION` whenever what gets computed changes**, or an old entry
@@ -362,7 +362,7 @@ above — still accurate for a cold/cache-miss parse, since the benchmark
 exercises the parse path directly and doesn't go through the Tier 1a cache.
 
 **The cache:** open a demo in the Demo Analyzer tab, check
-`%APPDATA%\dod-studio\analyzer_cache\v4\` (the current `SCHEMA_VERSION`)
+`%APPDATA%\dod-studio\analyzer_cache\v<SCHEMA_VERSION>\`
 gets a `<16-hex-digit>.json` file, then re-open the same demo and confirm it is
 near-instant with no progress bar. A Capture folder scan fills it too, before
 you ever open the Analyzer tab.

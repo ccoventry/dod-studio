@@ -18,7 +18,6 @@ let analyzerShown = true;
 const queueRows = [0, 1].map((i) => ({
   classList: { contains: () => i === 0 },
   querySelector: () => null,
-  scrollIntoView: () => {},
   click: vi.fn(),
 }));
 vi.stubGlobal('CSS', { escape: (text) => text });

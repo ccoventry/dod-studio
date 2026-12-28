@@ -1,5 +1,4 @@
-//! Joining rendered clips into one video (#107), the first piece of the
-//! Rough Cut page idea (#585), which will reuse it as its export step.
+//! Joining rendered clips into one video (#107).
 //!
 //! When every clip has the same video codec, size, frame rate and pixel
 //! format, and the same audio, they are joined without re-encoding (FFmpeg's
@@ -613,12 +612,11 @@ mod tests {
     }
 
     /// Joins two short generated clips for real, both ways. Needs an FFmpeg:
-    /// `DODSTUDIO_TEST_FFMPEG=<path to ffmpeg.exe>`.
+    /// `DODSTUDIO_TEST_FFMPEG=<path to ffmpeg.exe>`, else ffmpeg on PATH.
     #[tokio::test]
-    #[ignore = "needs an FFmpeg: DODSTUDIO_TEST_FFMPEG"]
+    #[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
     async fn joins_real_clips() {
-        let ffmpeg =
-            PathBuf::from(std::env::var("DODSTUDIO_TEST_FFMPEG").expect("DODSTUDIO_TEST_FFMPEG"));
+        let ffmpeg = crate::test_support::required_test_ffmpeg();
         let dir = crate::test_support::Scratch::new("combine_real");
         let make = |name: &str, size: &str, rate: &str| {
             let out = dir.join(name);
@@ -689,12 +687,11 @@ mod tests {
     /// A ProRes 422 render from before #1854 (`prores_ks`) and one after it
     /// (`prores_aw`) carry the same `apcn` tag, so they join without a
     /// re-encode and the joined file holds both. Needs an FFmpeg:
-    /// `DODSTUDIO_TEST_FFMPEG=<path to ffmpeg.exe>`.
+    /// `DODSTUDIO_TEST_FFMPEG=<path to ffmpeg.exe>`, else ffmpeg on PATH.
     #[tokio::test]
-    #[ignore = "needs an FFmpeg: DODSTUDIO_TEST_FFMPEG"]
+    #[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
     async fn joins_a_prores_ks_and_a_prores_aw_render_without_re_encoding() {
-        let ffmpeg =
-            PathBuf::from(std::env::var("DODSTUDIO_TEST_FFMPEG").expect("DODSTUDIO_TEST_FFMPEG"));
+        let ffmpeg = crate::test_support::required_test_ffmpeg();
         let dir = crate::test_support::Scratch::new("combine_prores_ks_aw");
         let make = |name: &str, encoder: [&str; 4]| {
             let out = dir.join(name);

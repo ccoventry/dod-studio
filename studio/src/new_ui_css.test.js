@@ -12,7 +12,7 @@ function selectors(css) {
 }
 
 // With the new look off, none of its stylesheets may paint anything: its classes
-// (`shell-…`) are only in the page while it is on, and every rule on something of
+// (`shell-…`, `demos-…`, `demo-card…`) are only in the page while it is on, and every rule on something of
 // today's is under `new-ui`. The switch's own row is the one exception.
 describe('the new look’s stylesheets touch nothing while it is off', () => {
   it('tokens.css sets everything under :root.new-ui', () => {
@@ -26,5 +26,10 @@ describe('the new look’s stylesheets touch nothing while it is off', () => {
 
   it('pop_ups.css', () => {
     expect(selectors(read('pop_ups.css')).filter((s) => !/^html\.new-ui /.test(s))).toEqual([]);
+  });
+
+  it('demos_page.css', () => {
+    const loose = selectors(read('demos_page.css')).filter((s) => !/^html\.new-ui\b/.test(s) && !/^\.(demos-|demo-card)/.test(s));
+    expect(loose).toEqual([]);
   });
 });
