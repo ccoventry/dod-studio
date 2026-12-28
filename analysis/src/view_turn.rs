@@ -2,13 +2,14 @@
 //! flick tag on a highlight's card is told from it, with the cutoffs in
 //! `studio/src/highlight_tags.js`. A flick is the mouse moving really fast,
 //! in one motion, to hit the target (`docs/highlight_finding.md`, "Flicks"),
-//! so three numbers are kept: the turn that ended at the shot,
-//! the turn over a longer time before it (much more than the first means the
-//! view was swinging already), and the fastest moment.
+//! so three numbers are kept: the turn that ended at the shot, the turn over a
+//! longer time before it (much more than the first means the view was swinging
+//! already), and the fastest moment.
 //!
-//! Turns are as big as they look: through a scope the same movement of the
-//! mouse crosses the screen in a smaller angle, so a zoomed shot's are scaled
-//! by how far it was zoomed in.
+//! Turns are as big as they look: zoomed in, a small angle crosses much of the
+//! screen. So a shot fired zoomed has its whole turn scaled by how far it was
+//! zoomed in, also the part from before the scope was up: the cutoffs were set
+//! on turns measured that way.
 
 use std::collections::VecDeque;
 
@@ -18,9 +19,12 @@ const TURN_WINDOW: f32 = 0.25;
 pub(crate) const LONGER_WINDOW: f32 = 0.6;
 /// The field of view of an unzoomed game.
 const FULL_FOV: f32 = 90.0;
-/// Two frames closer than this say nothing about speed: a frame time holds
-/// no more than milliseconds.
+/// Two frames this close say nothing about speed: the client read two packets
+/// at once, and a turn over no time would be any speed.
 const SAME_MOMENT: f32 = 0.0005;
+/// The most frames kept, over twice what a second at the highest frame rates
+/// holds: in a copy whose clock stands still (#920) none is ever too old.
+const MOST_VIEWS: usize = 4096;
 
 /// How the view turned into a shot, in degrees as seen on the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -57,7 +61,8 @@ impl ViewTrack {
             self.0.clear();
         }
         self.0.push_back(View { at, angles, fov });
-        while self.0.front().is_some_and(|first| at - first.at > keep) {
+        while self.0.len() > MOST_VIEWS || self.0.front().is_some_and(|first| at - first.at > keep)
+        {
             self.0.pop_front();
         }
     }
@@ -70,7 +75,7 @@ impl ViewTrack {
                 .iter()
                 .filter(move |view| view.at <= shot + SAME_MOMENT && shot - view.at <= span)
         };
-        let end = before(f32::INFINITY).last()?;
+        let end = before(f32::INFINITY).next_back()?;
         let largest = |span: f32| {
             before(span)
                 .map(|view| angle_between(view.angles, end.angles))
@@ -192,12 +197,59 @@ mod tests {
             .turn_into(2.0)
             .unwrap();
         assert!(near(scoped.degrees, 22.5), "{scoped:?}");
+        assert!(near(scoped.degrees_longer, 22.5), "{scoped:?}");
         assert!(near(scoped.peak, 225.0), "{scoped:?}");
         // The demo hasn't said what they saw: as it is.
         let unknown = track(2.0, 0.0, swing(5.0, 2.0, 0.1))
             .turn_into(2.0)
             .unwrap();
         assert!(near(unknown.degrees, 5.0), "{unknown:?}");
+    }
+
+    #[test]
+    fn the_zoom_is_the_shots_own_for_the_whole_turn() {
+        // Scoped in halfway through the turn, 0.05 s before the shot.
+        let mut track = ViewTrack::default();
+        let yaw = swing(5.0, 2.0, 0.1);
+        for frame in 0..=200u16 {
+            let at = f32::from(frame) / 100.0;
+            let fov = if at < 1.945 { 90.0 } else { 20.0 };
+            track.push(at, [0.0, yaw(at)], fov, 2.0);
+        }
+        let turn = track.turn_into(2.0).unwrap();
+        assert!(near(turn.degrees, 22.5), "{turn:?}");
+        // A shot before it was scoped is as it is.
+        let turn = track.turn_into(1.94).unwrap();
+        assert!(near(turn.degrees, 2.0), "{turn:?}");
+    }
+
+    #[test]
+    fn each_window_holds_its_own_time() {
+        // 40 degrees fast at `at`, then 5 slow ones into the shot at 2.0.
+        let ending_slow = |at: f32| {
+            let (fast, slow) = (swing(40.0, at, 0.1), swing(5.0, 2.0, 0.2));
+            track(2.0, 90.0, move |t| fast(t) + slow(t))
+                .turn_into(2.0)
+                .unwrap()
+        };
+        // 0.4 s before the shot: only in the longer turn, and not its peak.
+        let turn = ending_slow(1.6);
+        assert!(near(turn.degrees, 5.0), "{turn:?}");
+        assert!(near(turn.degrees_longer, 45.0), "{turn:?}");
+        assert!(near(turn.peak, 25.0), "{turn:?}");
+        // Before the longer turn too.
+        let turn = ending_slow(1.38);
+        assert!(near(turn.degrees_longer, 5.0), "{turn:?}");
+    }
+
+    #[test]
+    fn a_clock_that_stands_still_keeps_no_more_than_the_most() {
+        let mut track = ViewTrack::default();
+        for _ in 0..MOST_VIEWS + 10 {
+            track.push(1.0, [0.0, 0.0], 90.0, 1.0);
+        }
+        assert_eq!(track.0.len(), MOST_VIEWS);
+        assert_eq!(track.turn_into(1.0), Some(ViewTurn::default()));
     }
 
     #[test]

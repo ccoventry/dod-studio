@@ -42,7 +42,7 @@ export function scanIsCurrent(demo) {
 /** Whether a highlight's `shots` hold all a scan now says of a shot: `turn`
  *  came after the rest. `null` is a kill the demo's recorder didn't make. */
 function shotsAreCurrent(shots) {
-  return shots !== undefined && shots.every((shot) => !shot || shot.turn !== undefined);
+  return Array.isArray(shots) && shots.every((shot) => !shot || shot.turn !== undefined);
 }
 
 /** The demos a rescan would bring up to date; a missing file can't be read. */

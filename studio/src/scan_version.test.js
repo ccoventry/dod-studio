@@ -49,6 +49,7 @@ describe('which demos an older Studio scanned', () => {
     const shot = { zoomed: false, quiet_before: 10, quiet_after: 10, distance: 900 };
     const withShots = (...shots) => scanIsCurrent(current('a.dem', { streaks: [hl({ shots })] }));
     expect(withShots(null, shot)).toBe(false);
+    expect(scanIsCurrent(current('a.dem', { streaks: [hl({ shots: null })] }))).toBe(false);
     expect(withShots(null, { ...shot, turn: null })).toBe(true);
     expect(withShots({ ...shot, turn: { degrees: 3, degrees_longer: 5, peak: 40 } })).toBe(true);
   });

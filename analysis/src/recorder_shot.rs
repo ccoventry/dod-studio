@@ -1,7 +1,8 @@
 //! The shot behind each kill the recording player made in a POV demo: whether
 //! they were looking through a scope, how long the gun was quiet around it,
 //! and how the view turned into it (#621). It is what the noscope, one-bullet
-//! and flick tags on a highlight's card are told from (`studio/src/highlight_tags.js`, which holds the cutoffs).
+//! and flick tags on a highlight's card are told from
+//! (`studio/src/highlight_tags.js`, which holds the cutoffs).
 //!
 //! Only a POV demo has it, and only for its recorder: an HLTV demo carries
 //! nobody's ammo or zoom, and its proxy's slot can be a player's too.
@@ -164,6 +165,12 @@ impl ShotTracker {
         self.held = held;
     }
 
+    /// The recorder's view pointed at `angles`, a pitch and a yaw.
+    fn look(&mut self, at: f32, angles: [f32; 2]) {
+        let fov = self.fov.current().map_or(0.0, |Fov(fov)| *fov);
+        self.views.push(at, angles, fov, VIEWS_KEPT);
+    }
+
     /// The recorder killed `kill` at `at`.
     fn killed(&mut self, kill: usize, at: f32) {
         let pressed = self
@@ -254,12 +261,11 @@ pub fn use_recorder_shot_updates(state: &mut AnalyzerState, event: &AnalyzerEven
                     .fov
                     .begin_frame(bt.1.sequence_info.incoming_sequence);
                 state.shots.frame(now, bt.1.info.usercmd.buttons);
-                let [pitch, yaw] = [0, 1].map(|axis| {
-                    let angles = &bt.1.info.refparams.cl_viewangles;
-                    angles.get(axis).copied().unwrap_or_default()
-                });
-                let fov = state.shots.fov.current().map_or(0.0, |Fov(fov)| *fov);
-                state.shots.views.push(now, [pitch, yaw], fov, VIEWS_KEPT);
+                let angles = &bt.1.info.refparams.cl_viewangles;
+                state.shots.look(
+                    now,
+                    [0, 1].map(|axis| angles.get(axis).copied().unwrap_or_default()),
+                );
             }
         }
         // A new signon: the snapshots `fov` is a delta against start over.
@@ -466,6 +472,24 @@ mod tests {
         let stale = client_data(Some(5), delta(&[("origin[0]", 1.0)]));
         use_recorder_shot_updates(&mut state, &AnalyzerEvent::EngineMessage(&stale));
         assert!(state.shots.fov.current().is_none());
+    }
+
+    #[test]
+    fn a_turn_through_a_scope_is_scaled_by_the_servers_zoom() {
+        use crate::entity_replay::tests::delta;
+        use crate::position::tests::client_data;
+        let turned = |fov| {
+            let mut state = AnalyzerState::default();
+            state.shots.fov.begin_frame(1);
+            let message = client_data(None, delta(&[("fov", fov)]));
+            use_recorder_shot_updates(&mut state, &AnalyzerEvent::EngineMessage(&message));
+            state.shots.look(1.0, [0.0, 0.0]);
+            state.shots.look(1.1, [0.0, 6.0]);
+            state.shots.killed(0, 1.1);
+            state.shots.pending[0].turn.unwrap().degrees
+        };
+        assert_eq!(turned(90.0), 6.0);
+        assert_eq!(turned(20.0), 27.0);
     }
 
     #[test]

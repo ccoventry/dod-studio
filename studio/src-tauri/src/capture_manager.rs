@@ -339,7 +339,8 @@ pub struct SerializedStreak {
     /// The shot behind each kill (#621): zoomed or not, how long the gun was
     /// quiet around it, how the view turned into it, and how far. `None` for a
     /// kill the demo's recorder didn't make. Empty on a demo scanned before it
-    /// existed: `scanIsCurrent` rescans it.
+    /// existed, and without `turn` on one from before that: `scanIsCurrent`
+    /// rescans both.
     #[serde(default)]
     pub shots: Vec<Option<native::clip_facts::KillShot>>,
     /// What each kill's bullet went through first (#621): `wall`, `corner` or
