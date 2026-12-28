@@ -620,7 +620,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     bannedRowDetailed: (command, reason) => (reason ? `${command} — not allowed: ${reason}` : `${command} — not allowed`),
     HAZARD_TITLE: 'These Scheduled Commands are better set elsewhere:',
     HAZARD_ADVICE:
-      "mirv_movie_export_sound decides whether a clip records its sound: after a scheduled 0, clips record without any. mirv_movie_fps is already pinned every capture from Output Format's own Capture FPS setting, so a scheduled one just fights it. fps_max, fps_override and gl_vsync are set by the fast-forward between clips and put back to your Initial Commands (or config) value at every clip's pre-roll, so a scheduled one lasts only until the next clip. Those are not dangerous, just short-lived. Set them in Initial Commands instead.",
+      "mirv_movie_export_sound decides whether HLAE records a clip's sound: after a scheduled 0, its clips record without any (OBS captures keep theirs). Set it in Initial Commands instead. mirv_movie_fps is Output Format's Capture FPS: change it there. DoD Studio sets it once per demo, so a scheduled one changes the frame rate HLAE records that demo's later clips at. fps_max, fps_override and gl_vsync are set by the fast-forward between clips and put back to your Initial Commands (or config) value at every clip's pre-roll, so a scheduled one lasts only until the next clip. Set those three in Initial Commands instead.",
     hazardRow: (command) => `${command} — runs during playback`,
     DECAL_DEFAULT_TITLE: 'No r_decals value is set anywhere:',
     // `ring` is what the flush sets (`decal_default_ring`). Without it a demo runs at
@@ -751,7 +751,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     droppedFromDemo: (pattern) => `Does nothing while Seek Between Clips is off: the game drops any command from a demo with '${pattern}' in it.`,
     NOOP_IN_INIT: 'Does nothing here: DoD Studio sets it before anything reads it.',
     HAS_A_SETTING: 'DoD Studio has a setting for this; typing it here is flagged.',
-    SOUND_EXPORT_SCHEDULED: 'Set this in Initial Commands: after a scheduled 0, clips record without sound.',
+    SOUND_EXPORT_SCHEDULED: "Set this in Initial Commands: after a scheduled 0, HLAE's clips record without sound (OBS captures keep theirs).",
     FAST_FORWARD_RESTORED: "Lasts until the next clip: the fast-forward between clips sets this, and every clip's pre-roll puts your Initial Commands value back.",
     describe: (source, kind, builds) => {
       const what = source === 'hlae' ? 'HLAE' : source === 'dodstudio' ? 'DoD Studio' : kind === 'cvar' ? 'setting' : 'command';

@@ -473,7 +473,7 @@ pub fn stated_values(
 /// route aliases start it into each block's own file and `sys_record_stop`
 /// ends it, so a scheduled one would end a take early or start one into a file
 /// nobody planned. `mirv_movie_export_sound` decides whether a take gets a
-/// `sound.wav`, so after a scheduled `0` clips record without sound.
+/// `sound.wav`, so after a scheduled `0` HLAE's clips record without sound.
 ///
 /// `mirv_movie_separate_hud` deliberately is NOT here. It used to be, but the
 /// only reason was that the pipeline always re-appended its own value to

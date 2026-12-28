@@ -22,6 +22,29 @@ describe('the Flush Decals notice', () => {
   });
 });
 
+describe('the Scheduled Commands warning', () => {
+  const advice = STRINGS.CFG.HAZARD_ADVICE;
+  const about = (from, to) => advice.slice(advice.indexOf(from), to ? advice.indexOf(to) : undefined);
+
+  it('sends mirv_movie_fps to Capture FPS and calls nothing harmless', () => {
+    const fps = about('mirv_movie_fps', 'fps_max,');
+    expect(fps).toContain('Capture FPS: change it there');
+    expect(fps).not.toContain('Initial Commands');
+    expect(advice).not.toMatch(/not dangerous|short-lived/);
+  });
+
+  it('gives Initial Commands for the sound export and the fast-forward settings', () => {
+    expect(about('mirv_movie_export_sound', 'mirv_movie_fps')).toContain('Set it in Initial Commands');
+    expect(about('fps_max,')).toContain('Set those three in Initial Commands');
+  });
+
+  it('says OBS captures keep their sound, and so does the type-ahead', () => {
+    for (const text of [advice, STRINGS.COMMAND_SUGGEST.SOUND_EXPORT_SCHEDULED]) {
+      expect(text).toContain('OBS captures keep theirs');
+    }
+  });
+});
+
 describe('scanCompleteToast', () => {
   it('says how many demos were found', () => {
     expect(STRINGS.MAIN.scanCompleteToast(12)).toBe('Scan complete (12 demos found)');
