@@ -183,6 +183,7 @@ function harness({ queueResult = 2, clears = 0 } = {}) {
     queue: vi.fn(async (payload) => { calls.push(['queue', payload]); return { total: queueResult, clears }; }),
     start: vi.fn(async (queued) => { calls.push(['start', queued]); }),
     remove: vi.fn(async (ids) => { calls.push(['remove', ids]); }),
+    inHand: vi.fn(() => false),
     wait: vi.fn(async () => {}),
     onWaiting: vi.fn(),
     onScanning: vi.fn(),
@@ -309,6 +310,24 @@ describe('createFinishController', () => {
     expect(calls.map((c) => c[0])).toEqual(['remove', 'queue', 'start']);
     expect(deps.remove).toHaveBeenCalledWith(['1']);
     expect(deps.onFailed).not.toHaveBeenCalled();
+    // Its old row says Cancelled until the next snapshot: that is not this render's end.
+    expect(deps.onDone).not.toHaveBeenCalled();
+    expect(controller.isActive()).toBe(true);
+  });
+
+  it('leaves its take to somebody who is about to start it, and looks again after', async () => {
+    const { deps, calls, controller } = harness({ queueResult: 1 });
+    deps.inHand.mockImplementation(() => true);
+    controller.onJobsSnapshot([job('1', 'D:\\a', 'Queued')]);
+    controller.request(request(['D:\\a']));
+    await flush();
+    expect(calls).toEqual([]);
+    expect(deps.onWaiting).toHaveBeenCalledTimes(1);
+    // That Start was refused: the row still waits.
+    deps.inHand.mockImplementation(() => false);
+    controller.lookAgain();
+    await flush();
+    expect(calls.map((c) => c[0])).toEqual(['remove', 'queue', 'start']);
   });
 
   it('two batches whose takes a scan queued do not wait for each other', async () => {
@@ -330,6 +349,7 @@ describe('createFinishController', () => {
     await flush();
     expect(calls).toEqual([]);
     expect(deps.onDone).toHaveBeenCalledWith(expect.objectContaining({ finished: 1, total: 1 }), expect.anything());
+    expect(controller.ownsJobs([job('0', 'D:\\a', 'Finished')])).toBe(true);
     expect(controller.isActive()).toBe(false);
   });
 

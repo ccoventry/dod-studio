@@ -108,7 +108,7 @@ export function takeFolderOf(takeIndex, keys, byTake) {
 export function videoOf(takeIndex, keys, byTake) {
   for (const key of keys) {
     const listed = byTake.get(key)?.find((job) => job.status === JOB_STATUS.FINISHED && job.output_path && job.stream !== HUD_STREAM);
-    const path = listed?.output_path || rendersOf(takeIndex, key).findLast((render) => !isHudRender(render))?.output_path;
+    const path = listed?.output_path || rendersOf(takeIndex, key).findLast((render) => !render.forgotten && !isHudRender(render))?.output_path;
     if (path) return path;
   }
   return '';

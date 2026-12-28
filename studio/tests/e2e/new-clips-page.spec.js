@@ -447,6 +447,20 @@ test('an open clip changes what Highlight Details does, and shows every take', a
   await named.locator('.kr-end-input').press('Shift+Tab');
   await expect(named.locator('.clip-kills')).toContainText('Kills 2–4 of 5');
   await expect(named.locator('.kr-start-input')).toBeFocused();
+  // The whole range again: its reset goes, so the next box is the name's.
+  await named.locator('.kr-start-input').fill('1');
+  await named.locator('.kr-start-input').press('Tab');
+  await expect(named.locator('.clip-kills')).toContainText('Kills 1–4 of 5');
+  await named.locator('.kr-end-input').fill('5');
+  await named.locator('.kr-end-input').press('Tab');
+  await expect(named.locator('.clip-kills')).toContainText('Kills 1–5 of 5');
+  await expect(named.locator('.streak-clip-name-input')).toBeFocused();
+  // A press on a button right after typing still counts.
+  await named.locator('.kr-start-input').fill('2');
+  await named.locator('.clip-more').click();
+  await expect(named.locator('.clip-kills')).toContainText('Kills 2–5 of 5');
+  await expect(menuItem(page, 'Show in Demos')).toBeVisible();
+  await page.keyboard.press('Escape');
   // Skipped here, it stays until the page is left.
   await named.locator('.streak-curation-select').selectOption('Skip');
   await expect(named.locator('.clip-row')).toHaveClass(/clip-dimmed/);
@@ -511,6 +525,24 @@ test('while a Start is on its way, what waits is taken care of', async ({ page }
   });
   await expect(clip.locator('.clip-status')).toContainText('Waiting to render');
   await expect(clip.locator('.clip-action')).toHaveText('Cancel render');
+});
+
+test('a row a search hid comes back as it was, with what changed meanwhile', async ({ page }) => {
+  await bootClips(page);
+  const clip = row(page, 'Through the window');
+  const search = page.locator('.clips-search');
+  await clip.evaluate((node) => { node.dataset.before = 'yes'; });
+  await clip.locator('.clip-open').click();
+  await search.fill('avalanche_opening');
+  await expect(rows(page)).toHaveCount(1);
+  await page.evaluate(() => window.__mockEmit('render_take_finished', {
+    take_key: 'session_1/take0003', clip_type: 'single',
+    render: { started_unix_ms: Date.UTC(2026, 11, 21), stream: 'all', codec: 'prores_422', fps: 120, output_path: 'E:/clips/window.mov', outcome: 'finished' },
+  }));
+  await search.fill('');
+  await expect(clip).toHaveAttribute('data-before', 'yes');
+  await expect(clip.locator('.clip-status-word')).toHaveText('Rendered');
+  await expect(clip.locator('.clip-action')).toHaveText('Show in folder');
 });
 
 test('the arrow keys stay on the page, and do not open another demo behind it', async ({ page }) => {

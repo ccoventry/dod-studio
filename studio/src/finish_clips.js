@@ -15,7 +15,7 @@
 
 import { listen } from '@tauri-apps/api/event';
 import { queueRenderBatch, removeRenderJobs, revealInExplorer } from './ipc_bridge.js';
-import { pause, scanBusy, SCAN_RETRY_MS, startRenders } from './render_queue.js';
+import { handOver, isRenderInHand, pause, scanBusy, SCAN_RETRY_MS, watchRenderStarts } from './render_queue.js';
 import { showToast } from './toast.js';
 import { notify } from './os_notifications.js';
 import { STRINGS } from './strings.js';
@@ -167,10 +167,11 @@ export function finishSkipReason({ enabled, outcome, folders, renderedWhileCaptu
  * deps:
  *   queue(payload) -> Promise<summary> queue_render_batch's summary
  *                                       ({ total, clears, ... })
- *   start(summary) -> Promise<void>     start_queued_render, told the
- *                                       summary's `clears` so a Clear Queue
- *                                       in between is refused in its own
- *                                       words (#2023)
+ *   start(summary) -> Promise<void>     hands the summary's takes over, so a
+ *                                       Clear Queue in between is refused in
+ *                                       its own words (#2023)
+ *   inHand() -> boolean                 whether somebody else is starting, or
+ *                                       about to start, what is in the list
  *   remove(ids) -> Promise              takes rows out of the Render tab's list
  *   wait(ms) -> Promise                 a pause while another scan holds the queue
  *   onWaiting(request)                  a request is waiting on a busy Render tab
@@ -194,6 +195,7 @@ export function createFinishController(deps) {
   async function launch(request) {
     const own = request.payload.render_directories;
     if (foldersLeftToRender(own, lastJobs).length === 0) {
+      completed = own;
       deps.onDone(finishProgress(lastJobs, own), lastJobs);
       pump();
       return;
@@ -207,7 +209,10 @@ export function createFinishController(deps) {
       // finish step's. The next requests' go too, or this Start would render them.
       const mine = foldersOf([request, ...pending]);
       const stale = lastJobs.filter((job) => job.status !== JOB_STATUS.FINISHED && jobInFolders(job, mine));
-      if (stale.length) await deps.remove(stale.map((job) => job.id));
+      if (stale.length) {
+        await deps.remove(stale.map((job) => job.id));
+        lastJobs = lastJobs.filter((job) => !stale.includes(job));
+      }
       queued = await deps.queue(request.payload);
     } catch (err) {
       if (scanBusy(err)) {
@@ -251,7 +256,7 @@ export function createFinishController(deps) {
 
   function pump() {
     if (launching || active || pending.length === 0) return;
-    if (renderQueueBusy(lastJobs, foldersOf(pending))) {
+    if (deps.inHand() || renderQueueBusy(lastJobs, foldersOf(pending))) {
       deps.onWaiting(pending[0]);
       return;
     }
@@ -284,6 +289,8 @@ export function createFinishController(deps) {
       pending.push(request);
       pump();
     },
+    /** What `inHand` says may have changed. */
+    lookAgain: pump,
     /** Feed every `render_jobs_snapshot` payload here. */
     onJobsSnapshot(jobs) {
       lastJobs = jobs || [];
@@ -544,7 +551,8 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
     queue: queueRenderBatch,
     remove: removeRenderJobs,
     wait: pause,
-    start: (queued) => startRenders({ clearsSeen: queued?.clears ?? null }),
+    start: (queued) => handOver(queued),
+    inHand: isRenderInHand,
     onWaiting: () => setFooter(STRINGS.FINISH.WAITING_STATUS, null, { indeterminate: true }),
     onScanning: () => setFooter(STRINGS.FINISH.SCANNING_STATUS, null, { indeterminate: true }),
     onStarted: (total) => {
@@ -575,6 +583,8 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
       showToast(STRINGS.FINISH.NOTHING_FOUND, 'info');
     },
   });
+
+  watchRenderStarts(() => controller.lookAgain());
 
   listen('render_jobs_snapshot', (event) => {
     controller.onJobsSnapshot(event.payload || []);
