@@ -8,9 +8,11 @@
 import { button, el } from './shell_nodes.js';
 import { fieldsHtml, reviewSelectHtml, stateHtml } from './highlight_card.js';
 import { fillKillRange, wireClipName, wireKillRange, wireNote, wireStatus } from './highlight_fields.js';
+import { clipStatus } from './clips_page_logic.js';
 import { highlightTagsHtml } from './highlight_tags.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
 import { redrawSameRow, rememberSameNote, wireUseOnBoth } from './same_highlight_rows.js';
+import { statusColor } from './status_colors.js';
 import { isSkipped, setCuration } from './take_index.js';
 import { STRINGS } from './strings.js';
 
@@ -45,8 +47,12 @@ export function createClipDetails({ same, getProjectTeams, history, thumbOf, onE
       ${fieldsHtml(streak)}
       <div class="same-highlight-slot"></div>
       ${highlightTagsHtml(streak)}`;
-    const picture = el('div', 'clip-details-picture');
-    node.prepend(picture);
+    node.prepend(el('div', 'clip-details-picture'));
+    // A clip with no status is Pending on this page (clipStatus), so the box says so too.
+    const status = node.querySelector('.streak-status-select');
+    status.querySelector(`option[value="${STRINGS.HIGHLIGHTS.STATUS_UNSET_DEFAULT}"]`)?.remove();
+    status.value = clipStatus(streak);
+    status.style.color = statusColor(status.value);
 
     const edited = () => onEdit(clip);
     node.querySelector('.streak-curation-select').addEventListener('change', (e) => {

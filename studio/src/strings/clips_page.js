@@ -81,7 +81,7 @@ export const CLIPS_PAGE_STRINGS = {
     moreFor: (name) => `More for ${name}`,
     killRange: (first, last, total) => (total === 1 ? 'Kill 1 of 1' : `Kills ${first === last ? first : `${first}–${last}`} of ${total}`),
     weaponCount: (weapon, count) => `${weapon} ×${count}`,
-    takeOf: (name, when) => (when ? `${name} · ${when}` : name),
+    takeOf: (name, day) => `${name} · ${day}`,
     rendering: (percent) => `Rendering, ${percent}%`,
     WAITING: 'Waiting to render',
     RENDER_FAILED: 'Render failed',
@@ -105,7 +105,11 @@ export const CLIPS_PAGE_STRINGS = {
     TAKE_PICTURE_TITLE: 'Nine frames across the take',
 
     // Under the list
-    clipsShown: (shown, total) => (shown === total ? clipCount(total) : `${shown} of ${clipCount(total)}`),
+    // `skipped`: listed for their takes only, and counted nowhere else.
+    clipsShown: (shown, total, skipped) => {
+      const all = clipCount(total - skipped);
+      return `${shown === total ? all : `${shown} shown of ${all}`}${skipped ? `, and ${skipped} skipped with a take` : ''}`;
+    },
     RENDER_LIST: 'Render list',
     renderList: (n) => (n ? `Render list · ${n}` : 'Render list'),
     RENDER_LIST_TITLE: 'Every take that was found, with its render settings, speed, size and history',

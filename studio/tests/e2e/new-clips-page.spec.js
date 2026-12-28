@@ -7,6 +7,7 @@ import { bootClips, job, makeDemos, makeProject, sendJobs } from './new-clips-pa
 const rows = (page) => page.locator('.clip-item');
 const row = (page, name) => rows(page).filter({ hasText: name });
 const tick = (page, name) => row(page, name).locator('.clip-tick');
+const filters = (page) => page.locator('.clips-find');
 const run = (page) => page.locator('.clips-run-btn');
 const tickWords = (page) => page.locator('.clips-tick-words');
 const tab = (page, name) => page.locator('.clips-tab').filter({ hasText: name });
@@ -17,7 +18,7 @@ const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filte
 test('lists the project\'s clips, each with its take and what comes next', async ({ page }) => {
   await bootClips(page);
   await expect(rows(page)).toHaveCount(8);
-  await expect(page.locator('.clips-total')).toHaveText('8 clips');
+  await expect(page.locator('.clips-total')).toHaveText('7 clips, and 1 skipped with a take');
   await expect(page.locator('.clips-tab')).toHaveText(['All8', 'Pending2', 'Captured5', 'Rendered1']);
   const opening = row(page, 'avalanche_opening_6k');
   await expect(opening.locator('.clip-kills')).toHaveText('Kills 1–6 of 6Thompson ×4 · Grenade · Colt');
@@ -38,7 +39,7 @@ test('the tabs, the search and the boxes narrow the list, and Clear filters brin
   await bootClips(page);
   await tab(page, 'Captured').click();
   await expect(rows(page)).toHaveCount(5);
-  await expect(page.locator('.clips-total')).toHaveText('5 of 8 clips');
+  await expect(page.locator('.clips-total')).toHaveText('5 shown of 7 clips, and 1 skipped with a take');
   await page.locator('.clips-search').fill('bar anzio');
   await expect(rows(page)).toHaveCount(1);
   await expect(tab(page, 'All')).toHaveText('All1');
@@ -46,10 +47,10 @@ test('the tabs, the search and the boxes narrow the list, and Clear filters brin
   await expect(page.locator('.clips-empty')).toHaveText('No clip matches the search and filters.');
   await page.getByRole('button', { name: 'Clear filters' }).click();
   await tab(page, 'All').click();
-  await page.getByLabel('Recorded by').selectOption({ label: 'Brain' });
+  await filters(page).getByLabel('Recorded by').selectOption({ label: 'Brain' });
   await expect(rows(page)).toHaveCount(3);
-  await page.getByLabel('Recorded by').selectOption({ label: 'anyone' });
-  await page.getByLabel('Sort').selectOption({ label: 'most kills' });
+  await filters(page).getByLabel('Recorded by').selectOption({ label: 'anyone' });
+  await filters(page).getByLabel('Sort').selectOption({ label: 'most kills' });
   await expect(rows(page).first()).toContainText('avalanche_opening_6k');
 });
 
@@ -155,6 +156,7 @@ test('an open clip changes what Highlight Details does, and shows every take', a
   await details.locator('.streak-clip-name-input').press('Enter');
   const named = row(page, 'anzio_window');
   await expect(named.locator('.clip-name')).toHaveText('anzio_window');
+  await named.locator('.streak-status-select').focus();
   await named.locator('.streak-status-select').selectOption('Pending');
   await expect(named.locator('.clip-status-word')).toContainText('Pending');
   // The box it was changed in keeps the focus.
@@ -190,9 +192,13 @@ test('Delete takes asks first, for the ticked clips the render list has', async 
   await expect(remove).toHaveAttribute('title', /Scan for Takes first/);
   await sendJobs(page, [job(3), job(2)]);
   await expect(remove).toBeEnabled();
-  await page.evaluate(() => { window.__mockInvokeHandlers.measure_takes = ({ takeFolders }) => { window.__measured = takeFolders; return []; }; });
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.measure_take_folders = ({ takeFolders }) => takeFolders.map((f) => ({ take_folder: f, take_key: 'k', size_bytes: 1024 }));
+  });
   await remove.click();
-  await expect(page.locator('#themed-confirm-modal, #toast-container .toast').first()).toBeVisible();
+  await expect(page.locator('#themed-confirm-modal')).toBeVisible();
+  // The one ticked clip's take, not the other one listed.
+  expect(await calls(page, 'measure_take_folders')).toEqual([{ takeFolders: ['H:/captures/session_1/take0003'] }]);
 });
 
 test('the render list is one press away, whole, and Scan for Takes is on the page', async ({ page }) => {
@@ -248,6 +254,18 @@ test('hundreds of clips open and filter without a wait', async ({ page }) => {
   });
   await expect(rows(page)).toHaveCount(10);
   expect(ms).toBeLessThan(400);
+});
+
+test('the bottom bar has a batch\'s words only once it has some', async ({ page }) => {
+  await bootClips(page);
+  await expect(page.locator('#capture-summary-strip')).toBeVisible();
+  await expect(page.locator('#start-capture-btn')).toBeHidden();
+  await expect(page.locator('#batch-status')).toBeHidden();
+  await expect(page.locator('#footer-render-studio')).toBeHidden();
+  await page.evaluate(() => { document.querySelector('#batch-status').textContent = 'Status: Capturing'; });
+  await expect(page.locator('#batch-status')).toBeVisible();
+  await sendJobs(page, [job(3)]);
+  await expect(page.locator('#footer-render-studio')).toBeVisible();
 });
 
 test('at the smallest window every part of a clip is in view', async ({ page }) => {

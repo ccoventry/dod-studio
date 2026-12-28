@@ -21,6 +21,7 @@ import { buildClipsTickBar } from './clips_tick_bar.js';
 import { refreshLaunchGuard } from './capture_pane.js';
 import { locateRenderedVideos, revealInExplorer, takeCaptureStates } from './ipc_bridge.js';
 import { deleteTakes, renderJobs } from './render_pane.js';
+import { isSkipped } from './take_index.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
@@ -68,8 +69,8 @@ function buildFoot(parent, { undo, onSwitch }) {
   foot.append(total, renderList);
   undo.push(() => foot.remove(), borrow(find('#scan-render-btn'), foot));
   foot.append(button('clips-text-btn clips-add', S.ADD_CLIPS, { title: S.ADD_CLIPS_TITLE, onClick: openDemos }));
-  return ({ shown, all, renders, inRenderList }) => {
-    total.textContent = S.clipsShown(shown, all);
+  return ({ shown, all, skipped, renders, inRenderList }) => {
+    total.textContent = S.clipsShown(shown, all, skipped);
     renderList.textContent = inRenderList ? S.BACK_TO_CLIPS : S.renderList(renders);
   };
 }
@@ -132,7 +133,8 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     parts.tickBar.refresh();
     parts.run.refresh();
     const renders = renderJobs().length;
-    parts.drawFoot({ shown: shown.length, all: all.length, renders, inRenderList: root.classList.contains(RENDER_LIST) });
+    const skipped = all.filter(({ streak }) => isSkipped(streak)).length;
+    parts.drawFoot({ shown: shown.length, all: all.length, skipped, renders, inRenderList: root.classList.contains(RENDER_LIST) });
     root.classList.toggle(HAS_RENDERS, renders > 0);
     root.classList.toggle(NONE_TICKED, source.ticked().length === 0);
   }

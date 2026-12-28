@@ -12,6 +12,7 @@ const SHOTS = {
   normal: [1440, 900, async () => {}],
   menu: [1440, 900, (page) => page.locator('.clips-run-more').click()],
   open: [1440, 900, (page) => page.locator('.clip-open').nth(2).click()],
+  quiet: [1440, 900, async () => {}],
   narrow: [1000, 700, async () => {}],
   small: [800, 600, async () => {}],
   list: [1440, 900, (page) => page.getByRole('button', { name: /^Render list/ }).click()],
@@ -19,11 +20,14 @@ const SHOTS = {
 for (const [name, [width, height, act]] of Object.entries(SHOTS)) {
   test(`picture ${name}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await bootClips(page, { jobs: JOBS });
+    await bootClips(page, { jobs: name.startsWith('quiet') ? [] : JOBS });
+    // As a fresh install has it.
+    await page.locator('#config-finish-clips').evaluate((box) => { box.value = 'finish'; box.dispatchEvent(new Event('change', { bubbles: true })); });
     await page.locator('.clip-tick').nth(3).check();
     await page.locator('.clip-tick').nth(4).check();
     await act(page);
     await page.evaluate(() => { document.querySelector('#toast-container')?.replaceChildren(); });
+    await page.locator('.clips-table').evaluate((node) => node.scrollTo(0, 0));
     await page.waitForTimeout(600);
     const text = (await page.screenshot({ type: 'jpeg', quality: 80 })).toString('base64');
     const parts = text.match(/.{1,6000}/g);

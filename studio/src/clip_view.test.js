@@ -39,7 +39,7 @@ describe("a clip's row", () => {
   });
 
   it('says what its render is doing, else which take it has', () => {
-    expect(view().line).toEqual({ text: `take0015 · ${formatWhen(AT)}` });
+    expect(view().line).toEqual({ text: 'take0015 · 2026-12-03', title: formatWhen(AT) });
     expect(view({}, [{ status: 'Rendering', progress: 45 }]).line).toEqual({ text: 'Rendering, 45%' });
     expect(view({}, [{ status: 'Queued' }]).line).toEqual({ text: S.WAITING });
     expect(view({}, [{ status: 'Error' }]).line).toEqual({ text: S.RENDER_FAILED, problem: true });

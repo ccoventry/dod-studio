@@ -8,7 +8,7 @@ const NOW = Date.UTC(2026, 11, 20, 18, 0);
 
 /** A highlight at `at` seconds with a kill by each of `weapons`, 4 seconds apart. */
 function streak(at, weapons, more = {}) {
-  const kills = weapons.map((weapon, i) => [at * 100 + i * 400, at + i * 4, `Weapon::${weapon}`]);
+  const kills = weapons.map((weapon, i) => [at * 100 + i * 400, at + i * 4, weapon]);
   return {
     start_tick: kills[0][0], end_tick: kills.at(-1)[0], target_player: 'm00cat', player_index: 2, kill_count: kills.length,
     kills, viewdemo_times: kills.map(([, time]) => time), headshots: [], victims: [], timeline_string: weapons.join(', '),

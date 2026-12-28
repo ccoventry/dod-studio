@@ -55,20 +55,27 @@ export function buildClipsMenus(parent) {
   parent.append(more, exports);
 }
 
+/** Marks a status line while it only says that it waits (`idle`), which this page leaves out. */
+function markIdle(selector, idle, undo) {
+  const line = find(selector);
+  const update = () => line.classList.toggle('clips-idle', line.textContent === idle);
+  const observer = new MutationObserver(update);
+  observer.observe(line, { childList: true });
+  undo.push(() => {
+    observer.disconnect();
+    line.classList.remove('clips-idle');
+  });
+  update();
+}
+
 /** The strip where those jobs, and the render list's own, show their work, into `parent`. */
 export function buildWorkStrip(parent, undo) {
   const strip = el('div', 'clips-work');
   parent.append(strip);
   WORK.forEach((id) => undo.push(borrow(find(id), strip)));
-  // What a scan or a delete came to; nothing until there was one.
-  const status = find('#render-status');
-  const update = () => status.classList.toggle('clips-idle', status.textContent === STRINGS.RENDER.STATUS_WAITING);
-  const observer = new MutationObserver(update);
-  observer.observe(status, { childList: true });
-  undo.push(borrow(status, strip), () => {
-    observer.disconnect();
-    status.classList.remove('clips-idle');
-  });
-  update();
+  undo.push(borrow(find('#render-status'), strip));
+  markIdle('#render-status', STRINGS.RENDER.STATUS_WAITING, undo);
+  // Capture's own, in the bottom bar.
+  markIdle('#batch-status', STRINGS.CAPTURE_CONFIG.STATUS_WAITING, undo);
   return strip;
 }

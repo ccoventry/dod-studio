@@ -59,7 +59,8 @@ html.new-ui.clips-render-list .clips-page {
 }
 
 .clips-page [hidden],
-html.new-ui[data-page="clips"] #render-status.clips-idle {
+html.new-ui[data-page="clips"] :is(#render-status, #batch-status).clips-idle,
+html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"]) #render-status {
   display: none !important;
 }
 
@@ -101,7 +102,7 @@ html.new-ui[data-page="clips"] #render-status.clips-idle {
   text-underline-offset: 2px;
 }
 
-.clips-text-btn:hover {
+.clips-text-btn:hover:not(:disabled) {
   background: none;
   color: var(--text);
 }
@@ -112,8 +113,8 @@ html.new-ui[data-page="clips"] #render-status.clips-idle {
   outline-offset: 1px;
 }
 
-/* The design's tick box. */
-.clip-tick {
+/* The design's tick box; its class twice, to pass base.css's rule for every checkbox. */
+.clip-tick.clip-tick {
   appearance: none;
   flex: none;
   display: inline-grid;
@@ -125,7 +126,7 @@ html.new-ui[data-page="clips"] #render-status.clips-idle {
   border-radius: 6px;
 }
 
-.clip-tick:is(:checked, :indeterminate) {
+.clip-tick.clip-tick:is(:checked, :indeterminate) {
   border-color: var(--accent);
   background: var(--accent);
 }
@@ -183,7 +184,7 @@ html.new-ui[data-page="clips"] #render-status.clips-idle {
   font-weight: 600;
 }
 
-.clips-tab:hover {
+.clips-tab:hover:not(:disabled) {
   background: none;
   color: var(--text-strong);
 }
@@ -265,23 +266,22 @@ html.new-ui[data-page="clips"] #render-status.clips-idle {
   height: 16px;
 }
 
-.clips-run > button:hover {
+.clips-run > button:hover:not([aria-disabled="true"]) {
   filter: brightness(1.08);
 }
 
-.clips-run-btn:hover {
+.clips-run-btn:hover:not([aria-disabled="true"]) {
   background: linear-gradient(90deg, var(--run-from), var(--run-to));
 }
 
-.clips-run-more:hover {
+.clips-run-more:hover:not(:disabled) {
   background: var(--run-to);
 }
 
-.clips-run-btn[aria-disabled="true"] {
+.clips-run > .clips-run-btn[aria-disabled="true"] {
   background: var(--panel-raised);
   color: var(--muted);
   cursor: not-allowed;
-  filter: none;
 }
 
 .clips-run-count {
@@ -329,7 +329,7 @@ html.new-ui[data-page="clips"] #render-status.clips-idle {
   grid-column: 1 / -1;
 }
 
-.clips-run-choice:hover {
+.clips-run-choice:hover:not(:disabled) {
   background: var(--panel-raised);
 }
 
@@ -361,7 +361,7 @@ html.new-ui[data-page="clips"] #render-status.clips-idle {
   gap: 8px;
 }
 
-.clips-search {
+.clips-find .clips-search {
   flex: 1 1 200px;
   min-width: 0;
   height: 34px;
@@ -529,11 +529,11 @@ html.new-ui[data-page="clips"] #render-status.clips-idle {
   text-align: left;
 }
 
-.clip-open:hover {
+.clip-open:hover:not(:disabled) {
   background: none;
 }
 
-.clip-open:hover .clip-name {
+.clip-open:hover:not(:disabled) .clip-name {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -716,6 +716,11 @@ html.new-ui[data-page="clips"] #render-status.clips-idle {
   font-size: 12px;
 }
 
+.clip-details :is(input, textarea) {
+  min-height: 28px;
+  border-radius: 8px;
+}
+
 .clip-details .highlight-tags {
   padding: 0;
   border: 0;
@@ -802,5 +807,44 @@ html.new-ui[data-page="clips"].clips-none-ticked #disk-space-warning-banner {
     order: 1;
     flex-basis: 100%;
     margin-left: 0;
+  }
+
+  .clips-tab {
+    padding-top: 0;
+  }
+}
+
+/* The search over the three boxes, each with a third of the row. */
+@media (max-width: 900px) {
+  .clips-find .clips-search {
+    flex-basis: 100%;
+  }
+
+  .clips-select {
+    flex: 1 1 0;
+  }
+
+  .clips-select select {
+    max-width: none;
+  }
+}
+
+/* A low window's room goes to the list. */
+@media (max-height: 720px) {
+  .clips-page {
+    gap: 8px;
+  }
+
+  .clips-tick-bar {
+    padding-block: 5px;
+  }
+
+  .clips-foot {
+    padding: 7px 0 8px;
+  }
+
+  html.new-ui[data-page="clips"] #pinned-action-bar {
+    gap: 4px;
+    padding-block: 6px;
   }
 }

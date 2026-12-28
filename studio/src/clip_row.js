@@ -47,7 +47,11 @@ function statusCell(view) {
     word.append(' ', mark);
   }
   cell.append(word);
-  if (view.line) cell.append(el('span', view.line.problem ? 'clip-second clip-problem' : 'clip-second', view.line.text));
+  if (view.line) {
+    const line = el('span', view.line.problem ? 'clip-second clip-problem' : 'clip-second', view.line.text);
+    if (view.line.title) line.title = view.line.title;
+    cell.append(line);
+  }
   view.problems.forEach(({ label, title }) => {
     const problem = el('span', 'clip-second clip-problem', label);
     problem.title = title;

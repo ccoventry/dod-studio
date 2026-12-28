@@ -35,7 +35,9 @@ function stateLine({ state, keys, takeIndex }) {
   if (state?.kind === 'failed') return { text: S.RENDER_FAILED, problem: true };
   if (!keys.length) return null;
   const at = captureOf(takeIndex, keys[0])?.captured_at;
-  return { text: S.takeOf(keys[0].split('/').pop(), at ? formatWhen(at) : '') };
+  const name = keys[0].split('/').pop();
+  // The day in the row, and the time too where the row is pointed at.
+  return at ? { text: S.takeOf(name, formatWhen(at).split(' ')[0]), title: formatWhen(at) } : { text: name };
 }
 
 /** What is wrong with the newest take, `[{ label, title }]`: the Render tab's own marks,
