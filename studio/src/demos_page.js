@@ -106,9 +106,14 @@ function buildScanLine(parent, { undo, onStep }) {
   // Cancel goes when the scan ends or is cancelled, and the focus would go with it.
   const cancel = find('#cancel-scan-btn');
   let onCancel = document.activeElement === cancel;
-  const setOnCancel = (e) => { onCancel = e.type === 'focus'; };
+  // A blur of the button once it is off is the loss this makes good, not someone leaving it.
+  const setOnCancel = (e) => { onCancel = e.type === 'focus' || (onCancel && cancel.disabled); };
   ['focus', 'blur'].forEach((type) => cancel.addEventListener(type, setOnCancel));
-  const keepFocus = new MutationObserver(() => { if (cancel.disabled && onCancel) find('#demo-search-input').focus(); });
+  const keepFocus = new MutationObserver(() => {
+    if (!cancel.disabled || !onCancel) return;
+    find('#demo-search-input').focus();
+    onCancel = false;
+  });
   keepFocus.observe(cancel, { attributeFilter: ['disabled'] });
   undo.push(() => {
     keepFocus.disconnect();
