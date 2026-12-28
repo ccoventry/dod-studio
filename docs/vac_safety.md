@@ -12,15 +12,15 @@ injected, what protects each one, and what is still open. It doesn't try to
 say whether any particular action would or wouldn't get an account banned. The
 rules below are deliberately cautious.
 
-Everything DoD Studio does happens offline: the game it starts plays demos and
-never joins a server, and as Valve describes VAC, it acts when a game connects
-to a VAC-secured server. Valve publishes that rule, not what VAC checks or when
-it bans, so everything here is best effort, and what happens once you connect
-from a game with the DLL loaded is outside the project's control. You use DoD
-Studio at your own risk: a banned account is yours to carry, not the project's
-(the README's "Use at your own risk" section, and the MIT licence's no-warranty
-clause). Valve's own page is the authority, Valve Anti-Cheat (VAC) System on
-Steam Support: <https://help.steampowered.com/en/faqs/view/571A-97DA-70E9-FF74>
+The game DoD Studio starts plays demos and never joins a server on its own, and
+as Valve describes VAC, it acts when a game connects to a VAC-secured server.
+Valve publishes that rule, not what VAC checks or when it bans, so everything
+here is best effort, and what happens once you connect from a game with the DLL
+loaded is outside the project's control. You use DoD Studio at your own risk: a
+banned account is yours to carry, not the project's (the README's "Use at your
+own risk" section, and the MIT licence's no-warranty clause). Valve's own page
+is the authority, Valve Anti-Cheat (VAC) System on Steam Support:
+<https://help.steampowered.com/en/faqs/view/571A-97DA-70E9-FF74>
 
 ## The rules
 
@@ -154,6 +154,9 @@ Limits:
 ## Warnings added (#373)
 
 - **README.md** points here, under "Staying VAC-safe".
+- **Setup, first step:** a line at the top, whatever is picked: don't join a
+  game server from a game DoD Studio started. Setup opens by itself on a new
+  install, before the first launch of the game.
 - **Configuration → Paths:** a warning under *Half-Life Executable* when the
   chosen `hl.exe` is in Steam's own `steamapps\common\Half-Life` folder, which
   is normally the copy people play online with.
@@ -180,4 +183,5 @@ Option 1 is built (see above); 2 to 4 are not.
    but it would also stop someone who knowingly keeps only one install for
    demo work and never plays online.
 4. **A one-time notice on first launch** explaining the separate-copy rule,
-   stored in settings once acknowledged.
+   stored in settings once acknowledged. Setup's first step now says not to
+   join a server (above), but nothing there is acknowledged or stored.

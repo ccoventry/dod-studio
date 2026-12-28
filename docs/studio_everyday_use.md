@@ -82,7 +82,7 @@ Five of the 16 single-frame streams recorded with the game in front had an unren
 
 ## As built: Watch in Game and Test Capture (#2113)
 
-Both are buttons on each Highlight Details row ([`features.md`](features.md), Highlights). Times through Studio itself, from the click to the strip's last line (the pre-roll for a watch, the take checked on disk for a Test Capture), Studio passing `-addons`, the hook's defaults, 2026-12-17. Demos: `solifotw-gaul1` (POV, 98 MB), `solifotw-dyelife` (POV, 113 MB) and `ktps9qf-dice_clinic_m1_armory_h1_hltv` (HLTV, 85 MB, the spike's), read in the PRE install's `dod` folder by both installs. A CPU sampler ran beside the later runs; runs while another agent's build used the CPU are kept out of the table and named below it.
+Both are buttons on each Highlight Details card ([`features.md`](features.md), Highlights). Times through Studio itself, from the click to the strip's last line (the pre-roll for a watch, the take checked on disk for a Test Capture), Studio passing `-addons`, the hook's defaults, 2026-12-17. Demos: `solifotw-gaul1` (POV, 98 MB), `solifotw-dyelife` (POV, 113 MB) and `ktps9qf-dice_clinic_m1_armory_h1_hltv` (HLTV, 85 MB, the spike's), read in the PRE install's `dod` folder by both installs. A CPU sampler ran beside the later runs; runs while another agent's build used the CPU are kept out of the table and named below it.
 
 | Click to pre-roll, or to the take checked (s) | PRE, POV | PRE, HLTV | POST, POV | POST, HLTV | Bar |
 |---|---|---|---|---|---|

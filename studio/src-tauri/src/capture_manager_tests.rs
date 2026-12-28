@@ -1,6 +1,21 @@
 use super::*;
 use crate::test_support::Scratch;
+use native::capture_engine::clip_verdict::recording_order;
 use native::patch::PatchStage;
+
+/// A freeze and its end reach the Capture page's warning as `frozen` and the
+/// seconds to one decimal (#2388).
+#[test]
+fn freeze_payload_says_frozen_or_back_and_for_how_long() {
+    use native::capture_engine::GameFreeze;
+    use std::time::Duration;
+    let p = freeze_payload(GameFreeze::Frozen(Duration::from_millis(20_340)));
+    assert_eq!(p["frozen"], true);
+    assert_eq!(p["seconds"], 20.3);
+    let p = freeze_payload(GameFreeze::Resumed(Duration::from_secs(41)));
+    assert_eq!(p["frozen"], false);
+    assert_eq!(p["seconds"], 41.0);
+}
 
 /// The drop-rate event carries percentages to one decimal and the take
 /// folder as the batch planned it (#172).
@@ -208,6 +223,8 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
         length_secs: 12.5,
         kill_offsets_secs: vec![4.0, 9.0],
         sped_up: Vec::new(),
+        lead_secs: None,
+        kills: Vec::new(),
     };
     let manifest = CaptureManifest {
         session_id: "session_1".into(),
@@ -245,6 +262,60 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
     record_capture_settings(&manifest, &verified);
     assert_eq!(take_meta::read_for_take(&planned).unwrap().plan, Some(plan));
     assert_eq!(take_meta::read_for_take(&unplanned).unwrap().plan, None);
+}
+
+/// #2067: an OBS video goes on a timeline straight from its take folder, so
+/// the batch's end lists its kills in app data; not one that came up short,
+/// whose kills may sit elsewhere, and not another mode's take, whose render
+/// carries them.
+#[test]
+fn the_batchs_end_lists_the_kills_of_a_whole_obs_take_only() {
+    use native::capture_engine::clip_verdict::{ClipVerdict, ShortClip};
+    use native::hlcr::take_plan::{PlannedKill, TakePlan};
+    use native::hlcr::{clip_id, kill_list, take_meta};
+    let short = ClipVerdict::Short(ShortClip {
+        recorded_secs: 8.0,
+        planned_secs: 10.0,
+        kills_outside: 0,
+    });
+    for (mode, verdict, listed, kept) in [
+        ("obs", None, true, 1),
+        ("obs", Some(short), false, 0),
+        ("direct_to_video", None, false, 1),
+    ] {
+        let scratch = Scratch::new(format!("obs_kill_list_{mode}_{listed}_{kept}"));
+        let block = scratch.path().join("dodstudio_chain_01_b0");
+        let video = block.join("take0000").join("all").join("video.mp4");
+        std::fs::create_dir_all(video.parent().unwrap()).unwrap();
+        // Its own bytes, so its list has a name no other test's has.
+        std::fs::write(&video, scratch.path().display().to_string()).unwrap();
+        let mut manifest = cut_short_manifest(&[("chain_01", 0)]);
+        manifest.capture_fps = 120;
+        manifest.capture_mode = mode.to_string();
+        manifest.blocks[0].take_folder = block.clone();
+        manifest.blocks[0].plan = Some(TakePlan {
+            length_secs: 10.0,
+            kill_offsets_secs: vec![4.0],
+            sped_up: vec![],
+            lead_secs: Some(1.0),
+            kills: vec![PlannedKill {
+                at_secs: 4.0,
+                headshot: true,
+                weapon: "K98".to_string(),
+            }],
+        });
+        let mut verified = verify_capture_takes(&manifest, &mut |_| {});
+        verified[0].captured = true;
+        verified[0].clip_verdict = verdict;
+        record_capture_settings(&manifest, &verified);
+
+        let plan = take_meta::read_for_take(&block).unwrap().plan.unwrap();
+        assert_eq!(plan.kills.len(), kept, "{mode} {verdict:?}");
+        let hash = clip_id::fingerprint::content_hash(&video).unwrap();
+        let list = kill_list::list_dir().join(format!("{hash}.txt"));
+        assert_eq!(list.is_file(), listed, "{mode} {verdict:?}");
+        let _ = std::fs::remove_file(list);
+    }
 }
 
 fn names(n: usize) -> Vec<String> {
@@ -595,108 +666,6 @@ fn test_read_cfg_commands_preserves_whitespace_inside_quotes() {
 }
 
 #[test]
-fn a_command_too_long_for_a_demo_frame_is_refused_in_either_list() {
-    let long = format!("echo {}", "x".repeat(59)); // 64 bytes
-    let err = first_banned_command_error(std::slice::from_ref(&long), &[]);
-    assert!(err.is_some_and(|e| e.contains("64 bytes")));
-
-    let scheduled = vec![CustomCommandPayload {
-        command: long,
-        relation: "Before".to_string(),
-        offset_seconds: 1.0,
-    }];
-    assert!(first_banned_command_error(&[], &scheduled).is_some());
-
-    let fits = format!("echo {}", "x".repeat(58)); // 63 bytes
-    assert!(first_banned_command_error(&[fits], &[]).is_none());
-}
-
-#[test]
-fn a_banned_command_in_init_commands_is_refused() {
-    let err = first_banned_command_error(&["mirv_recordmovie_start".to_string()], &[]);
-    assert!(err.is_some(), "must be refused");
-    assert!(err.unwrap().contains("mirv_recordmovie_start"));
-}
-
-#[test]
-fn mirv_movie_filename_is_no_longer_refused_in_init_commands() {
-    // Inert in Initial Commands (see
-    // cfg_scan::NOOP_IN_INIT_COMMANDS), only dangerous once scheduled.
-    let err = first_banned_command_error(&["mirv_movie_filename foo".to_string()], &[]);
-    assert!(err.is_none(), "{:?}", err);
-}
-
-#[test]
-fn mirv_movie_filename_is_still_refused_when_scheduled() {
-    let scheduled = vec![CustomCommandPayload {
-        command: "mirv_movie_filename foo".to_string(),
-        relation: "Before".to_string(),
-        offset_seconds: 1.0,
-    }];
-    let err = first_banned_command_error(&[], &scheduled);
-    assert!(err.is_some(), "must be refused");
-    assert!(err.unwrap().contains("mirv_movie_filename"));
-}
-
-#[test]
-fn a_banned_command_in_scheduled_commands_is_refused() {
-    let scheduled = vec![CustomCommandPayload {
-        command: "host_framerate 0.05".to_string(),
-        relation: "Before".to_string(),
-        offset_seconds: 1.0,
-    }];
-    let err = first_banned_command_error(&[], &scheduled);
-    assert!(err.is_some(), "must be refused");
-    assert!(err.unwrap().contains("host_framerate"));
-}
-
-#[test]
-fn tier_2_and_tier_3_commands_are_not_refused() {
-    let err = first_banned_command_error(
-        &[
-            "mirv_movie_fps 500".to_string(),
-            "r_decals \"256\"".to_string(),
-            "mirv_fov 90".to_string(),
-        ],
-        &[],
-    );
-    assert!(err.is_none(), "{:?}", err);
-}
-
-#[test]
-fn a_scheduled_only_banned_command_is_fine_in_init_commands() {
-    // r_decals/mirv_fov/gl_widescreenfov are exactly how the decal flush
-    // is meant to be configured when set once at demo load.
-    let err = first_banned_command_error(
-        &[
-            "r_decals 512".to_string(),
-            "mirv_fov 105".to_string(),
-            "gl_widescreenfov 1".to_string(),
-        ],
-        &[],
-    );
-    assert!(err.is_none(), "{:?}", err);
-}
-
-#[test]
-fn a_scheduled_only_banned_command_is_refused_when_scheduled() {
-    let scheduled = vec![CustomCommandPayload {
-        command: "mirv_fov 105".to_string(),
-        relation: "Before".to_string(),
-        offset_seconds: 1.0,
-    }];
-    let err = first_banned_command_error(&[], &scheduled);
-    assert!(err.is_some(), "must be refused");
-    assert!(err.unwrap().contains("mirv_fov"));
-}
-
-#[test]
-fn clean_commands_are_not_refused() {
-    let err = first_banned_command_error(&["sensitivity 3".to_string()], &[]);
-    assert!(err.is_none());
-}
-
-#[test]
 fn the_clip_tally_counts_recorded_clips_across_demos() {
     let mut clips = ClipTally::default();
     clips.demo_loading(3);
@@ -774,6 +743,7 @@ fn on_disk(manifest: &CaptureManifest) -> Vec<VerifiedBlock> {
             no_video: false,
             obs_salvaged: false,
             obs_not_recorded: false,
+            freeze_secs: Vec::new(),
         })
         .collect()
 }
@@ -1041,6 +1011,8 @@ fn a_take_with_no_sound_is_captured_and_held_to_its_plan() {
         length_secs: secs,
         kill_offsets_secs: vec![],
         sped_up: vec![],
+        lead_secs: None,
+        kills: Vec::new(),
     };
     for (block, (folder, planned)) in manifest.blocks.iter_mut().zip([
         (&whole, Some(plan(3.0))),

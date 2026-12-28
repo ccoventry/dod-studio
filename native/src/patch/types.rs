@@ -183,6 +183,12 @@ pub struct CaptureStreak {
     /// this only lets the UI badge the recorder's rows.
     #[serde(default)]
     pub recorded_this_demo: bool,
+    /// Whether each of `kills` was a headshot (#1128), as Studio's scan told
+    /// the frontend, for the kill times a render carries
+    /// (`hlcr::kill_times`). Empty when the scan is older than them, and in
+    /// a streak straight from the scanner (`clip_facts` holds them there).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headshots: Vec<analysis::Headshot>,
 }
 
 impl CaptureStreak {
@@ -285,7 +291,7 @@ pub struct CaptureBlock {
     /// `builder::live_routes`). It starts at the planned drive; Studio points
     /// it at another capture drive only when the clip can never fit there or
     /// the batch holds for its room, and `take_folder` follows. `None` when
-    /// the block writes through its drive's `_route_<N>`.
+    /// the block writes through its drive's capture link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_link: Option<std::path::PathBuf>,
 }
@@ -415,8 +421,11 @@ pub const DEFAULT_KILL_GAP_SECONDS: f32 = 8.0;
 /// Review's default fast-forward speed (`review.rs`), the speed #831's
 /// capture probe measured.
 pub const DEFAULT_KILL_GAP_SPEED: f32 = 4.0;
-/// The fastest a gap may play: Review's own clamp (`review.rs` options).
-pub const MAX_KILL_GAP_SPEED: f32 = 16.0;
+/// The fastest a gap may play: the top speed of the demo player's playback
+/// bar, which it never passes, whatever `dem_speed` asks. Measured with HLAE:
+/// gaps set to 8x recorded at the length 4x gives (#2383). A faster speed (a settings
+/// file from when 16x was allowed) counts as this one.
+pub const MAX_KILL_GAP_SPEED: f32 = 4.0;
 
 impl Default for KillGaps {
     fn default() -> Self {

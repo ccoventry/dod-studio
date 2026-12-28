@@ -31,6 +31,7 @@ import {
 import { showToast } from './toast.js';
 import { listenFfmpegMissing } from './ffmpeg_missing_toast.js';
 import { streakUid, resolveTake, setVerifiedStatus } from './take_index.js';
+import { allHighlights } from './set_aside.js';
 import { clipNamesForTakes, maxNameLength } from './clip_name.js';
 import { getClipNameTemplate, clipNameTemplateErrors } from './clip_name_ui.js';
 import { setFieldError, clearFieldError } from './field_error.js';
@@ -599,7 +600,18 @@ function initErrorLogModal() {
 
 // ── JIT multi-drive export pool ──────────────────────────────────────────────
 
+// The newest free-space read: folders can change while an earlier one is
+// still out, and its answer is for a list that is gone.
+let poolFreeRead = 0;
+
+/** Reads Export Pool Free again, for a change made elsewhere (an export
+ *  folder added, edited or removed in Configuration). */
+export function refreshExportPool() {
+  if (exportDirsSource) refreshExportPoolFree(exportDirsSource);
+}
+
 async function refreshExportPoolFree(getExportDirs) {
+  const read = ++poolFreeRead;
   const dirs = getExportDirs ? getExportDirs() : [];
   const freeEl = document.querySelector('#render-export-pool-free');
   const footerFreeEl = document.querySelector('#render-footer-pool-free');
@@ -608,8 +620,10 @@ async function refreshExportPoolFree(getExportDirs) {
     if (footerFreeEl) footerFreeEl.textContent = STRINGS.RENDER.RENDER_POOL_FREE_DEFAULT;
   } else {
     const gb = await getExportPoolFreeGb(dirs);
-    if (freeEl) freeEl.textContent = STRINGS.RENDER.exportPoolFreeGb(gb.toFixed(1));
-    if (footerFreeEl) footerFreeEl.textContent = STRINGS.RENDER.exportPoolFreeFooter(gb.toFixed(1));
+    if (read === poolFreeRead) {
+      if (freeEl) freeEl.textContent = STRINGS.RENDER.exportPoolFreeGb(gb.toFixed(1));
+      if (footerFreeEl) footerFreeEl.textContent = STRINGS.RENDER.exportPoolFreeFooter(gb.toFixed(1));
+    }
   }
 
   // Issue #119: mirrors Capture's Free+Required footer pair. Independent of
@@ -828,7 +842,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     // the set-by-hand mark goes (#105).
     let markCleared = false;
     demos.forEach(demo => {
-      (demo.streaks || []).forEach(streak => {
+      allHighlights(demo).forEach(streak => {
         if (!uids.has(streakUid(demo.path, streak))) return;
         // Idempotent: separate_hud produces two render jobs (all + hudcolor)
         // sharing one take_key, so this fires twice per take — the second
