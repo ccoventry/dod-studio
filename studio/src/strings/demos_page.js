@@ -47,12 +47,7 @@ export const DEMOS_PAGE_STRINGS = {
     TICK_BAR_LABEL: 'Ticked demos',
     TICK_HINT: 'None ticked',
     ticked: (ticked, total, hidden) => `${ticked} of ${total} ticked${hidden ? `, ${hidden} hidden` : ''}`,
-    // With none ticked, a review takes every demo shown.
-    reviewButton: (ticked, shown) => {
-      if (ticked) return `Review ${ticked} in game`;
-      if (shown > 1) return `Review all ${shown} in game`;
-      return shown ? 'Review 1 in game' : 'Review in game';
-    },
+    reviewButton: (highlights) => `Review ${counted(highlights, 'highlight', 'highlights')}`,
     REVIEW_OPTIONS_LABEL: 'Review options',
     REVIEW_OPTIONS_TITLE: 'What a review in the game plays, and how',
     REVIEW_PLAYS: 'Plays',

@@ -138,11 +138,12 @@ function keepArrows(undo) {
 }
 
 /**
- * @param {object} app  getDemos() the queue, getTakeIndex() the project's takes.
+ * @param {object} app  getDemos() the queue, getTakeIndex() the project's takes,
+ *   countReview() how many highlights Review would play now.
  * @returns {{ show: () => void, hide: () => void }}  Each does nothing when the
  *   page is already that way.
  */
-export function createDemosPage({ getDemos, getTakeIndex }) {
+export function createDemosPage({ getDemos, getTakeIndex, countReview }) {
   // What hide() undoes, last first; null while hidden.
   let undo = null;
 
@@ -165,7 +166,7 @@ export function createDemosPage({ getDemos, getTakeIndex }) {
     };
     buildScanLine(page, { undo, onStep: (busy) => { reading = busy; sayDrop(); } });
     const filters = buildDemosFilters(page, undo);
-    const tickBar = buildTickBar(page, { getDemos, undo });
+    const tickBar = buildTickBar(page, { getDemos, countReview, undo });
     keepArrows(undo);
     list.append(drop);
     list.after(foot);

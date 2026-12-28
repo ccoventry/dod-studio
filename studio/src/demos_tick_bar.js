@@ -16,12 +16,13 @@ const OPTIONS_ICON = 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M16 4v4M8 10v4M16 16v
 const hasHltv = (demo) => demo.is_pov === false || (demo.streaks || []).some((s) => isHltvHighlight(demo, s));
 
 /**
- * Builds the bar and its panel into `parent`, which is in the page. `getDemos()` is the queue; `undo`
- * collects what puts today's controls back.
+ * Builds the bar and its panel into `parent`, which is in the page. `getDemos()` is the queue,
+ * `countReview()` how many highlights Review would play now; `undo` collects what puts
+ * today's controls back.
  * @returns {{ refresh: () => void }}  refresh() after each draw of the list and
  *   each change of the ticks.
  */
-export function buildTickBar(parent, { getDemos, undo }) {
+export function buildTickBar(parent, { getDemos, countReview, undo }) {
   const bar = el('div', 'demos-tick-bar');
   bar.setAttribute('role', 'toolbar');
   bar.setAttribute('aria-label', S.TICK_BAR_LABEL);
@@ -35,7 +36,7 @@ export function buildTickBar(parent, { getDemos, undo }) {
   bar.append(words);
 
   const review = find('#review-highlights-btn');
-  undo.push(borrow(review, bar), retext(review, S.reviewButton(0, 0)));
+  undo.push(borrow(review, bar), retext(review, S.reviewButton(0)));
 
   const panel = el('div', 'demos-panel');
   panel.setAttribute('role', 'group');
@@ -65,10 +66,12 @@ export function buildTickBar(parent, { getDemos, undo }) {
     const shown = getVisibleDemos().map((d) => d.path);
     ticks.textContent = tickText({ ticked, shown, total: demos.length });
     plays.textContent = covers.value === REVIEW_COVERS.ALL ? '' : S.reviewPlays(covers.selectedOptions[0]?.textContent ?? '');
-    review.textContent = S.reviewButton(ticked.length, shown.length);
+    review.textContent = demos.length ? S.reviewButton(countReview()) : STRINGS.REVIEW.BUTTON;
     hltvRows.hidden = !demos.some(hasHltv);
   }
-  covers.addEventListener('change', refresh);
-  undo.push(() => covers.removeEventListener('change', refresh));
+  // Each box there changes what a review plays, and none of them draws the list. The
+  // picker's own listeners are on the boxes, so they have run by the time it gets here.
+  panel.addEventListener('change', refresh);
+  hltvRows.addEventListener('click', refresh);
   return { refresh };
 }

@@ -317,6 +317,47 @@ describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
   });
 });
 
+describe('countNow', () => {
+  const streak = (at, curation, player) => ({ player_index: 1, kills: [[at, at, 'K98']], viewdemo_times: [at], curation, target_player: player });
+  const list = [
+    { path: 'a.dem', is_pov: true, streaks: [streak(1, 'Keep'), streak(2, 'Keep'), streak(3, 'Skip')] },
+    { path: 'h.dem', is_pov: false, streaks: [streak(4, 'Keep', 'm00cat'), streak(5, 'Keep', 'stealth')] },
+  ];
+  const recorders = [{ id: '1', names: ['m00cat'], label: 'm00cat' }];
+
+  /** The count, and how many highlights a click then sends. */
+  async function both({ covers = 'all', ticked = [], choice = 'missing', picked = [] }) {
+    const { startHighlightReview } = await import('./ipc_bridge.js');
+    startHighlightReview.mockReset();
+    startHighlightReview.mockResolvedValue({ count: 1, launched: true });
+    (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
+    const button = { addEventListener: vi.fn(), disabled: false };
+    globalThis.document = { querySelector: (s) => ({ '#review-highlights-btn': button, '#review-covers-select': { value: covers } })[s] ?? null };
+    const { countNow } = initReviewMode({
+      getDemos: () => list, getCheckedPaths: () => ticked, getShownPaths: () => ['a.dem', 'h.dem'], onChanged: vi.fn(), getGamePath: () => '',
+      getRecorders: () => recorders, recorderOf: () => null, leaveOutMissingWads: async () => new Set(),
+      hltvPick: { choice: () => choice, players: () => picked, refresh: vi.fn() },
+    });
+    const count = countNow();
+    button.addEventListener.mock.calls.find(([type]) => type === 'click')[1]();
+    if (count) await vi.waitFor(() => expect(startHighlightReview).toHaveBeenCalled());
+    return [count, startHighlightReview.mock.calls[0]?.[0].length ?? 0];
+  }
+
+  it('is what a click sends: the marks, the ticked demos and the HLTV players', async () => {
+    expect(await both({})).toEqual([4, 4]);
+    expect(await both({ covers: 'keep' })).toEqual([3, 3]);
+    expect(await both({ covers: 'keep', ticked: ['h.dem'] })).toEqual([1, 1]);
+    expect(await both({ covers: 'keep', choice: 'all' })).toEqual([4, 4]);
+    expect(await both({ choice: 'picked', ticked: ['h.dem'], picked: [{ id: '2', names: ['stealth'] }] })).toEqual([1, 1]);
+    expect(await both({ covers: 'maybe' })).toEqual([0, 0]);
+  });
+
+  it('takes the default players when the one picked has left the queue', async () => {
+    expect(await both({ choice: 'gone', ticked: ['h.dem'] })).toEqual([1, 1]);
+  });
+});
+
 describe('isReviewing (#1963)', () => {
   async function start(settleMissingDemos, options = {}) {
     listen.mockClear();

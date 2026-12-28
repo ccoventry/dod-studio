@@ -95,22 +95,57 @@ test('the filters go on together, each comes off by its own chip, and Done close
 test('ticks outlast a search, and say how many it hides', async ({ page }) => {
   await bootList(page);
   await expect(tickWords(page)).toHaveText('None ticked');
-  // What a review with none ticked takes.
-  await expect(review(page)).toHaveText('Review all 6 in game');
   const search = page.locator('#demo-search-input');
   await search.fill('avalanche');
   const [box, cross] = [await search.boundingBox(), await pane(page).locator('.clearable-x').boundingBox()];
   expect(Math.abs((cross.y + cross.height / 2) - (box.y + box.height / 2))).toBeLessThan(3);
-  await expect(review(page)).toHaveText('Review 1 in game');
   await cards(page).getByRole('checkbox').check();
   await search.fill('kalt');
   await cards(page).getByRole('checkbox').check();
   await expect(tickWords(page)).toHaveText('2 of 6 ticked, 1 hidden');
-  await expect(review(page)).toHaveText('Review 2 in game');
   await search.fill('');
   await expect(tickWords(page)).toHaveText('2 of 6 ticked');
   await page.locator('#master-select-all-cb').check();
   await expect(tickWords(page)).toHaveText('6 of 6 ticked');
+});
+
+test('Review says how many highlights it plays, as its toast then does', async ({ page }) => {
+  // Without the missing demo, which a review asks about first.
+  await bootList(page, { demos: makeList().filter((d) => !d.missing) });
+  await page.evaluate(() => Object.assign(window.__mockInvokeHandlers, {
+    files_exist: ({ paths }) => paths.map(() => true),
+    check_running_game: () => ({ state: 'match', pid: 1 }),
+    check_engine_processes: () => true,
+    start_highlight_review: ({ highlights }) => ({ count: highlights.length, launched: false, pid: 1 }),
+  }));
+  const toast = page.locator('.toast').last();
+  const same = async (label) => {
+    await expect(review(page)).toHaveText(`Review ${label}`);
+    await review(page).click();
+    await expect(toast).toContainText(`Reviewing ${label} in Day of Defeat.`);
+    await expect(review(page)).toBeEnabled();
+  };
+  const covers = page.locator('#review-covers-select');
+  // Nobody in the HLTV demo recorded one of the others.
+  await same('10 highlights');
+  await page.getByRole('button', { name: 'Review options' }).click();
+  await page.locator('#review-hltv-select').selectOption({ label: 'Everyone' });
+  await same('12 highlights');
+  await covers.selectOption('keep');
+  await same('3 highlights');
+  await page.locator('#demo-search-input').fill('kalt');
+  await same('1 highlight');
+  await page.locator('#demo-search-input').fill('');
+  await card(page, NAMES.AVALANCHE).getByRole('checkbox').check();
+  await same('2 highlights');
+  // A mark changed on the right, and one no highlight has.
+  await card(page, NAMES.AVALANCHE).locator('.demo-card-file').click();
+  await page.locator('#detail-pane .streak-curation-select').nth(3).selectOption('Keep');
+  await same('3 highlights');
+  await covers.selectOption('maybe');
+  await expect(review(page)).toHaveText('Review 0 highlights');
+  await review(page).click();
+  await expect(toast).not.toContainText('Reviewing');
 });
 
 test('the review\'s options sit beside it, HLTV\'s only with an HLTV demo in the list', async ({ page }) => {

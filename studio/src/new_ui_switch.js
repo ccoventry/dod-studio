@@ -43,14 +43,15 @@ export function projectSummary({ session, demos, takeIndex }) {
 /**
  * Shows the switch where it applies and the new look while it is on.
  * @param {object} app  session from project_session.js, getDemos(),
- *   getTakeIndex(), and persist() to save the settings file.
+ *   getTakeIndex(), countReview() how many highlights Review would play now,
+ *   and persist() to save the settings file.
  */
-export async function startNewUi({ session, getDemos, getTakeIndex, persist }) {
+export async function startNewUi({ session, getDemos, getTakeIndex, countReview, persist }) {
   if (!await hookDllOverrideAllowed()) return;
   const box = document.querySelector(BOX);
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
-  const demosPage = createDemosPage({ getDemos, getTakeIndex });
+  const demosPage = createDemosPage({ getDemos, getTakeIndex, countReview });
   const show = () => { shell.show(); demosPage.show(); };
   const hide = () => { demosPage.hide(); shell.hide(); };
   if (box.checked) show();
