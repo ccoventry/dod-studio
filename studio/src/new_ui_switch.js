@@ -5,6 +5,7 @@
 // whatever is saved. Off by default.
 
 import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
+import { createDemosPage } from './demos_page.js';
 import { createPageShell } from './page_shell.js';
 import { STRINGS } from './strings.js';
 import { countClips } from './take_index.js';
@@ -42,18 +43,22 @@ export function projectSummary({ session, demos, takeIndex }) {
 /**
  * Shows the switch where it applies and the new look while it is on.
  * @param {object} app  session from project_session.js, getDemos(),
- *   getTakeIndex(), and persist() to save the settings file.
+ *   getTakeIndex(), reviewMode (review_mode.js's, for its count),
+ *   and persist() to save the settings file.
  */
-export async function startNewUi({ session, getDemos, getTakeIndex, persist }) {
+export async function startNewUi({ session, getDemos, getTakeIndex, reviewMode, persist }) {
   if (!await hookDllOverrideAllowed()) return;
   const box = document.querySelector(BOX);
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
-  if (box.checked) shell.show();
+  const demosPage = createDemosPage({ getDemos, reviewMode });
+  const show = () => { shell.show(); demosPage.show(); };
+  const hide = () => { demosPage.hide(); shell.hide(); };
+  if (box.checked) show();
   box.addEventListener('change', () => {
     saved = box.checked;
-    if (saved) shell.show();
-    else shell.hide();
+    if (saved) show();
+    else hide();
     logFrontendEvent(saved ? STRINGS.NEW_UI.onLog : STRINGS.NEW_UI.offLog);
     persist();
   });

@@ -11,8 +11,8 @@ function selectors(css) {
     .filter((s) => s && !s.startsWith('@'));
 }
 
-// With the new look off, neither stylesheet may paint anything: its classes
-// (`shell-…`) are only in the page while it is on, and every rule on something of
+// With the new look off, none of its stylesheets may paint anything: its classes
+// (`shell-…`, `demos-…`, `demo-card…`) are only in the page while it is on, and every rule on something of
 // today's is under `new-ui`. The switch's own row is the one exception.
 describe('the new look’s stylesheets touch nothing while it is off', () => {
   it('tokens.css sets everything under :root.new-ui', () => {
@@ -22,5 +22,10 @@ describe('the new look’s stylesheets touch nothing while it is off', () => {
   it('new_ui.css', () => {
     const loose = selectors(read('new_ui.css')).filter((s) => !/^html\.new-ui\b/.test(s) && !/^\.shell-/.test(s));
     expect(loose).toEqual(['#new-ui-row .setting-switch']);
+  });
+
+  it('demos_page.css', () => {
+    const loose = selectors(read('demos_page.css')).filter((s) => !/^html\.new-ui\b/.test(s) && !/^\.(demos-|demo-card)/.test(s));
+    expect(loose).toEqual([]);
   });
 });

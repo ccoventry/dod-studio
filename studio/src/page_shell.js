@@ -6,9 +6,9 @@
 // menus and the update button are moved in whole, and moved back on hide.
 
 import { STRINGS } from './strings.js';
+import { borrow, el, icon } from './shell_nodes.js';
 import { shellPages, pageAt, configTabFor, isSettingsTab, projectCard } from './page_shell_logic.js';
 
-const SVG = 'http://www.w3.org/2000/svg';
 const GAME_ICON = 'M7 7h10a5 5 0 0 1 5 5v0a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5v0a5 5 0 0 1 5-5zM7 10v4M5 12h4M15.5 11h.01M18 13h.01';
 const HELP_ICON = 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5M12 17h.01';
 const CHEVRON_ICON = 'M7 10l5-5 5 5M7 14l5 5 5-5';
@@ -19,24 +19,6 @@ const BARS = {
   subtab: { bar: '#capture-detail-subtabs', button: '.capture-detail-subtab-btn', key: 'captureSubtab' },
   configTab: { bar: '.config-tabs-nav', button: '.config-tab-btn', key: 'tab' },
 };
-
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function icon(path, className = 'shell-icon') {
-  const svg = document.createElementNS(SVG, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('class', className);
-  svg.setAttribute('aria-hidden', 'true');
-  const shape = document.createElementNS(SVG, 'path');
-  shape.setAttribute('d', path);
-  svg.append(shape);
-  return svg;
-}
 
 /** A line of the sidebar. Its label is its tooltip too, for the narrow window's
  *  icons, unless `title` says more. */
@@ -63,14 +45,6 @@ function openPage(page, lastSettingsTab) {
   const configTab = configTabFor(page, activeValue('configTab'), lastSettingsTab);
   const opens = { ...page.opens, configTab };
   Object.keys(BARS).filter((part) => opens[part]).forEach((part) => barButton(part, opens[part])?.click());
-}
-
-/** Moves `node` to the end of `parent`; the answer puts it back where it was. */
-function borrow(node, parent) {
-  const home = document.createComment('');
-  node.before(home);
-  parent.append(node);
-  return () => home.replaceWith(node);
 }
 
 /**
