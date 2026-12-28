@@ -17,9 +17,9 @@ export const HIGHLIGHT_STATUS = Object.freeze({
 
 export const STATUS_COLORS = Object.freeze({
   [HIGHLIGHT_STATUS.NONE]: 'var(--text-dim)',
-  [HIGHLIGHT_STATUS.PENDING]: 'var(--warn-orange)',
-  [HIGHLIGHT_STATUS.CAPTURED]: 'var(--info-bright)',
-  [HIGHLIGHT_STATUS.RENDERED]: 'var(--ok)',
+  [HIGHLIGHT_STATUS.PENDING]: 'var(--status-pending)',
+  [HIGHLIGHT_STATUS.CAPTURED]: 'var(--status-captured)',
+  [HIGHLIGHT_STATUS.RENDERED]: 'var(--status-rendered)',
 });
 
 /** A status's colour; an unknown status gets None's grey. */

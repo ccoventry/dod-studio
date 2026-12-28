@@ -407,6 +407,10 @@ pub struct AppSettings {
     /// plus the highlight detection version. Empty until it has run once.
     #[serde(default)]
     pub rescan_offered_for: String,
+    /// The unfinished new look (`studio/src/new_ui_switch.js`). Only a debug
+    /// build or one made on this PC draws it; any other keeps the value.
+    #[serde(default)]
+    pub new_ui: bool,
     /// The file as loaded, so a save keeps what this build can't read: a
     /// newer build's fields and values (#1580, `settings_keep.rs`). Never
     /// sent to the frontend; `save_settings` carries the loaded one over.
@@ -684,6 +688,7 @@ impl Default for AppSettings {
             pick_folders: BTreeMap::new(),
             local_copy_folder: String::new(),
             rescan_offered_for: String::new(),
+            new_ui: false,
             kept: crate::settings_keep::KeptFields::default(),
         }
     }
