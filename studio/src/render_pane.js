@@ -600,7 +600,18 @@ function initErrorLogModal() {
 
 // ── JIT multi-drive export pool ──────────────────────────────────────────────
 
+// The newest free-space read: folders can change while an earlier one is
+// still out, and its answer is for a list that is gone.
+let poolFreeRead = 0;
+
+/** Reads Export Pool Free again, for a change made elsewhere (an export
+ *  folder added, edited or removed in Configuration). */
+export function refreshExportPool() {
+  if (exportDirsSource) refreshExportPoolFree(exportDirsSource);
+}
+
 async function refreshExportPoolFree(getExportDirs) {
+  const read = ++poolFreeRead;
   const dirs = getExportDirs ? getExportDirs() : [];
   const freeEl = document.querySelector('#render-export-pool-free');
   const footerFreeEl = document.querySelector('#render-footer-pool-free');
@@ -609,8 +620,10 @@ async function refreshExportPoolFree(getExportDirs) {
     if (footerFreeEl) footerFreeEl.textContent = STRINGS.RENDER.RENDER_POOL_FREE_DEFAULT;
   } else {
     const gb = await getExportPoolFreeGb(dirs);
-    if (freeEl) freeEl.textContent = STRINGS.RENDER.exportPoolFreeGb(gb.toFixed(1));
-    if (footerFreeEl) footerFreeEl.textContent = STRINGS.RENDER.exportPoolFreeFooter(gb.toFixed(1));
+    if (read === poolFreeRead) {
+      if (freeEl) freeEl.textContent = STRINGS.RENDER.exportPoolFreeGb(gb.toFixed(1));
+      if (footerFreeEl) footerFreeEl.textContent = STRINGS.RENDER.exportPoolFreeFooter(gb.toFixed(1));
+    }
   }
 
   // Issue #119: mirrors Capture's Free+Required footer pair. Independent of

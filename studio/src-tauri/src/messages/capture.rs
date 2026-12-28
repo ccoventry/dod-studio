@@ -5,6 +5,7 @@
 // function returns the text only; the caller still decides where it goes.
 
 use native::hlcr::take_length::{MeasuredAgainst, ShortTake};
+use native::utils::plural::{counted, plural};
 use std::fmt::Display;
 
 // ── capture_manager.rs: take verification ────────────────────────────────
@@ -23,10 +24,11 @@ const COMMANDS_NAMED: usize = 20;
 /// password hidden (#1955), one in a comment or after `echo` too.
 fn commands_named<'a>(kind: &str, commands: impl ExactSizeIterator<Item = &'a str>) -> String {
     let count = commands.len();
-    let s = if count == 1 { "" } else { "s" };
     let mut named: Vec<String> = commands
         .take(COMMANDS_NAMED)
-        .map(|c| format!("`{}`", native::game_config::command_record::recorded(c)))
+        .map(|c| native::game_config::command_mask::masked(c))
+        .map(|c| native::problem_report::console_secrets::hide_console_passwords(&c))
+        .map(|c| format!("`{c}`"))
         .collect();
     if count > COMMANDS_NAMED {
         named.push(format!("and {} more", count - COMMANDS_NAMED));
@@ -36,7 +38,8 @@ fn commands_named<'a>(kind: &str, commands: impl ExactSizeIterator<Item = &'a st
     } else {
         format!(" ({})", named.join(", "))
     };
-    format!("{count} {kind} Command{s}{list}")
+    let word = plural(count, "Command", "Commands");
+    format!("{count} {kind} {word}{list}")
 }
 
 /// The settings a batch records beside each of its takes (part of #1085).
@@ -102,14 +105,17 @@ pub fn take_verify_cut_short(take_key: &str, why: impl Display, folder: &str) ->
 /// The clips a batch that ended early never got to (#1434): not missing.
 pub fn take_verify_not_reached(count: usize, total: usize, why: impl Display) -> String {
     format!(
-        "[take-verify] {count} of {total} clip(s) not reached ({why}): no take expected, not counted as missing."
+        "[take-verify] {count} of {} not reached ({why}): no take expected, not counted as missing.",
+        counted(total, "clip", "clips")
     )
 }
 
 /// The clips of a demo the game's batch skipped, and why (#2025).
 pub fn take_verify_demo_skipped(count: usize, demo: &str, why: &str) -> String {
     format!(
-        "[take-verify] {count} clip(s) of {demo} have no take: the game skipped the demo ({why})."
+        "[take-verify] {} of {demo} {} no take: the game skipped the demo ({why}).",
+        counted(count, "clip", "clips"),
+        plural(count, "has", "have")
     )
 }
 
@@ -189,7 +195,8 @@ pub fn take_verify_session_summary(
     renderable: usize,
 ) -> String {
     format!(
-        "[take-verify] session {session_id}: {captured}/{total} takes on disk or rendered while capturing, {renderable} renderable or rendered"
+        "[take-verify] session {session_id}: {captured}/{total} {} on disk or rendered while capturing, {renderable} renderable or rendered",
+        plural(total, "take", "takes")
     )
 }
 
@@ -268,7 +275,8 @@ pub fn room_on(clips: usize, renders: usize, can_hold: bool) -> String {
         format!("up to {renders} renders at a time")
     };
     format!(
-        "[render-while-capturing] on for {clips} clip(s): each take renders once recorded, {at_once}{tail}"
+        "[render-while-capturing] on for {}: each take renders once recorded, {at_once}{tail}",
+        counted(clips, "clip", "clips")
     )
 }
 
@@ -380,7 +388,8 @@ pub fn room_clip_no_drive(
 /// all recorded to other drives, #1489) were removed.
 pub fn room_unused_session_folders(count: usize) -> String {
     format!(
-        "[render-while-capturing] Removed {count} empty session folder(s) the batch left on its capture drives."
+        "[render-while-capturing] Removed {count} empty session {} the batch left on its capture drives.",
+        plural(count, "folder", "folders")
     )
 }
 
@@ -721,7 +730,7 @@ mod tests {
         );
         assert_eq!(
             take_verify_not_reached(165, 340, "the batch was cancelled"),
-            "[take-verify] 165 of 340 clip(s) not reached (the batch was cancelled): no take expected, not counted as missing."
+            "[take-verify] 165 of 340 clips not reached (the batch was cancelled): no take expected, not counted as missing."
         );
         use native::capture_engine::clip_verdict::{ClipFailure, ShortClip};
         assert_eq!(

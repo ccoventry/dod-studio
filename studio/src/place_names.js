@@ -58,9 +58,9 @@ export function placesNow(text) {
 
 /** `text`, which may hold a renamed message, as today's look words it. */
 function asWritten(text) {
-  let out = text;
-  for (const [shown, written] of renamed) out = out.replace(shown, () => written);
-  return out;
+  // The longest first: one message can hold another, reworded by itself elsewhere.
+  const longestFirst = [...renamed].sort(([a], [b]) => b.length - a.length);
+  return longestFirst.reduce((out, [shown, written]) => out.replace(shown, () => written), text);
 }
 
 /** Names the places in every text and tooltip under `root` as the look now on does.

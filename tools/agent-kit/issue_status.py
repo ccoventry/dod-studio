@@ -8,7 +8,8 @@ Per issue: title, state, labels, body, every comment (read through `gh --json`;
 `gh issue view --comments` prints nothing through some shells), and then:
   - PRs that really cite it: `#N` as a whole number in a PR's title or body, or in its
     closing references, any state (`gh pr list -S "#N"` matches loosely: for #45 it
-    returned 30 unrelated PRs);
+    returned 30 unrelated PRs). A PR closes it when its link data names it or its body
+    does with a closing keyword (closing_keywords.py, as close_issues_on_dev.yml reads it);
   - remote branches whose name ends in `-N`;
   - dev commits whose subject or body cites `#N`, each mapped to the PR that merged it
     into dev. A PR found only this way is work shipped under another issue's number
@@ -33,6 +34,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import closing_keywords  # noqa: E402
 import gh_util  # noqa: E402
 import pr_files  # noqa: E402
 
@@ -57,11 +59,19 @@ def cites(text, number):
     return re.search(rf"(?<![\w&])#{number}(?!\d)", text or "") is not None
 
 
+def closing_numbers(pr):
+    """The issues a PR closes when it merges into dev: its link data and its body's closing
+    keywords, as close_issues_on_dev.yml reads them."""
+    numbers = {ref.get("number") for ref in pr.get("closingIssuesReferences") or []}
+    numbers.update(closing_keywords.closed_issues(pr.get("body"), closing_keywords.THIS_REPO))
+    return numbers - {None}
+
+
 def citing_prs(number, prs):
     """PRs whose title, body or closing references name the issue, newest first."""
     hits = []
     for pr in prs:
-        closes = any(ref.get("number") == number for ref in pr.get("closingIssuesReferences") or [])
+        closes = number in closing_numbers(pr)
         if closes or cites(pr.get("title"), number) or cites(pr.get("body"), number):
             hits.append(dict(pr, closes=closes))
     return sorted(hits, key=lambda pr: -pr["number"])
@@ -144,10 +154,10 @@ def lint(issue, merged_evidence):
 
 
 def issues_pr_is_for(pr):
-    """The issues a PR says it is for: its closing references and the numbers in its title
-    (a body only mentions; `(part of #NN)` in the title counts)."""
-    numbers = {ref.get("number") for ref in pr.get("closingIssuesReferences") or []}
-    return (numbers | cited_numbers(pr.get("title"))) - {None}
+    """The issues a PR says it is for: the issues it closes (link data or a closing keyword in
+    its body) and the numbers in its title (any other `#NN` in a body only mentions;
+    `(part of #NN)` in the title counts)."""
+    return closing_numbers(pr) | cited_numbers(pr.get("title"))
 
 
 def for_note(made_for, number):
