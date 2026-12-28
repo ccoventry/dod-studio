@@ -297,20 +297,11 @@ export function isClipInProject(demoPath, streak, takenUids) {
   return isHighlightTracked(streak) || takenUids.has(streakUid(demoPath, streak));
 }
 
-/** The uids the take index holds, as isClipInProject and clipsOf take them. */
-export function takenUids(takeIndex) {
-  return new Set(Object.values(takeIndex || {}).flat());
-}
-
-/** The demo's highlights that are clips of the project. */
-export function clipsOf(demo, taken) {
-  return (demo.streaks || []).filter((s) => isClipInProject(demo.path, s, taken));
-}
-
 /** How many highlights of `demos` are clips of the project. */
 export function countClips(demos, takeIndex) {
-  const taken = takenUids(takeIndex);
-  return (demos || []).reduce((sum, demo) => sum + clipsOf(demo, taken).length, 0);
+  const taken = new Set(Object.values(takeIndex || {}).flat());
+  return (demos || []).reduce((sum, demo) =>
+    sum + (demo.streaks || []).filter((s) => isClipInProject(demo.path, s, taken)).length, 0);
 }
 
 /** True if any of a demo's highlights are tracked (see isHighlightTracked), or

@@ -66,6 +66,10 @@ export const DEMOS_PAGE_STRINGS = {
     CRASHED_MAP: 'Map crashed before',
     crashedMapTitle: (map, cause, seen) => `The game crashed on ${map} before. ${cause} ${seen}`,
 
+    // Over the cards: what their four Review numbers are, with the totals
+    KEY_LABEL: 'Review, all the demos shown',
+    KEY_TITLE: 'The demos shown, added up: highlights with no Review mark yet / Keep / Maybe / Skip (– / K / M / S). Each card has its own four numbers under these, in the same order.',
+
     // Under the list
     shownDemos: (shown, total) => (shown === total ? counted(total, 'demo', 'demos') : `${shown} of ${counted(total, 'demo', 'demos')}`),
     totals: (demos, highlights, selected) => `${demos} · ${counted(highlights, 'highlight', 'highlights')} · ${selected} selected`,
