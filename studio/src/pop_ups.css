@@ -112,6 +112,16 @@ html.new-ui .modal .modal-content textarea {
   font-size: 13px;
 }
 
+/* Level with the words beside it. */
+html.new-ui .modal .modal-content :is(input[type="checkbox"], input[type="radio"]) {
+  flex: none;
+  vertical-align: -2px;
+}
+
+html.new-ui .moved-demos-row > input[type="checkbox"] {
+  margin-top: 3px;
+}
+
 /* ── Lists and tables ─────────────────────────────────────────────────────── */
 
 /* A window's list: one quiet panel, a line between its rows. */
@@ -185,13 +195,17 @@ html.new-ui .modal .modal-content :is(th, #find-by-player-table th) {
   font-weight: 400;
 }
 
+html.new-ui .modal .modal-content :is(th, td):not(.table-empty, .queue-attention-x) {
+  text-align: left;
+}
+
 html.new-ui .modal .modal-content :is(td, #find-by-player-table td) {
   padding: 7px 10px;
   border-bottom: 1px solid var(--border-faint);
   font-size: 13px;
 }
 
-html.new-ui .modal .modal-content tr:last-child > td {
+html.new-ui .modal .modal-content :is(tr, #find-by-player-table tr):last-child > td {
   border-bottom: 0;
 }
 
@@ -244,9 +258,28 @@ html.new-ui #process-modal-body {
   font-weight: 400 !important;
 }
 
-html.new-ui .modal .analyzer-choice-demo {
+html.new-ui .modal .modal-content .analyzer-choice-demo {
+  flex: none;
   padding: 9px 12px;
   border-color: var(--line);
+}
+
+/* Inside a list that scrolls, which would cut a ring drawn around it. */
+html.new-ui .modal .modal-content :is(.analyzer-choice-demo, .report-scroll textarea, .report-scroll input):focus-visible {
+  outline-offset: -2px;
+}
+
+/* Both mean to be this wide; today `.modal-content` comes later and wins. */
+html.new-ui .modal > :is(.rescan-recent-content, .local-copies-content) {
+  max-width: 560px;
+}
+
+html.new-ui #update-modal :is(.input-row label, select) {
+  min-width: 0;
+}
+
+html.new-ui #update-modal .notification-settings-grid {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 html.new-ui :is(.analyzer-choice-name, .moved-demos-name, .rescan-recent-name, .whats-new-version-name) {
