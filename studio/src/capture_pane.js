@@ -49,7 +49,7 @@ import { isTryBusy } from './watch_in_game_logic.js';
 import { takeCleanupMakesRoom, onTakesFreedSpace } from './take_cleanup.js';
 import { rendersMakeRoom } from './render_while_capturing.js';
 import { gigabytes } from './byte_size.js';
-import { usableCaptureBytes, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
+import { captureSpace, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
 import { syncCaptureFieldErrors } from './capture_field_errors.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { createBatchUntick } from './batch_untick.js';
@@ -316,13 +316,13 @@ export async function refreshLaunchGuard(state) {
   // The drives' real free space, and the part captures may use: the Windows
   // drive counts only above "Keep free on the Windows drive" (#1430), so a
   // C: below it is short of room rather than "no free space".
-  let freeBytes = 0;
+  let poolFree = 0;
   let room = null;
   let problemPaths = [];
   let willBeCreatedPaths = [];
   if (effectiveDrivePool.length > 0) {
     try {
-      freeBytes = await calculateExportPoolSpace(effectiveDrivePool);
+      poolFree = await calculateExportPoolSpace(effectiveDrivePool);
     } catch (err) {
       console.error("Error calculating export pool space for launch guard:", err);
     }
@@ -375,7 +375,7 @@ export async function refreshLaunchGuard(state) {
   const pathsMissing = !document.querySelector('#hl-path-input')?.value?.trim()
     || !document.querySelector('#hlae-path-input')?.value?.trim();
 
-  const availableBytes = usableCaptureBytes(freeBytes, room);
+  const { freeBytes, usableBytes: availableBytes } = captureSpace(poolFree, room);
   const noDrivesConfigured = effectiveDrivePool.length === 0;
   const noUsableSpace = !noDrivesConfigured && freeBytes === 0;
   const insufficientSpace = !noDrivesConfigured && !noUsableSpace && requiredBytes > availableBytes;
