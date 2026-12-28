@@ -1,5 +1,5 @@
-// The keys two panes listen for on the whole page do nothing while a dialog is
-// open: its box has the focus and is no text field, so Enter for the
+// The keys two panes listen for on the whole page do nothing under a page of the new
+// look (nav.js's isPageCovered), nor while a dialog is open: its box has the focus and is no text field, so Enter for the
 // unsaved-changes prompt loaded the Demo Analyzer's demo again behind it.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -39,6 +39,7 @@ vi.stubGlobal('document', {
 
 const { startAnalyzerBrowser, revealDemo } = await import('./analyzer_browser.js');
 const { initMasterPane } = await import('./master_pane.js');
+const { setPageCovered } = await import('./nav.js');
 const openDemo = vi.fn();
 startAnalyzerBrowser({ openDemo });
 initMasterPane();
@@ -79,4 +80,18 @@ describe('keys for the page, with a dialog open', () => {
     press('ArrowDown', { dialogOpen: false });
     expect(queueRows[1].click).toHaveBeenCalledTimes(1);
   });
+});
+
+it('keys stay off a page that another stands over', () => {
+  analyzerShown = true;
+  setPageCovered(true);
+  expect(press('ArrowDown', { dialogOpen: false })).toBe(false);
+  press('Enter', { dialogOpen: false });
+  expect(openDemo).not.toHaveBeenCalled();
+  analyzerShown = false;
+  press('ArrowDown', { dialogOpen: false });
+  expect(queueRows[1].click).not.toHaveBeenCalled();
+  setPageCovered(false);
+  press('ArrowDown', { dialogOpen: false });
+  expect(queueRows[1].click).toHaveBeenCalledTimes(1);
 });

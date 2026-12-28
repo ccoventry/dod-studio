@@ -108,8 +108,8 @@ export function configTabFor(page, configTab, lastSettingsTab) {
 }
 
 /** Whether a page hides the one whose keys today's bars leave on: the frame's own do,
- *  and Settings and Players the queue beside them. */
-export const coversToday = (page) => !!page?.own || page?.opens?.subtab === 'configuration';
+ *  and the Studio tab's pages other than Demos hide the queue. */
+export const coversToday = (page) => !!page?.own || (page?.opens?.nav === 'workspace' && page.opens.subtab !== 'highlights');
 
 /** Whether a Configuration tab is one of Settings' own. */
 export const isSettingsTab = (configTab) => configTab !== PLAYERS_TAB;

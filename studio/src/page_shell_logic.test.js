@@ -73,11 +73,11 @@ it('Settings leaves the Players tab for the last tab of its own, and keeps any o
   expect([isSettingsTab('tab-players'), isSettingsTab('tab-paths')]).toEqual([false, true]);
 });
 
-it('covers today’s page with the frame’s own pages, and the queue with Settings and Players', () => {
+it('covers today’s page with the frame’s own pages, and the queue with every other page of the Studio tab', () => {
   const { groups, foot: [help, settings] } = shellPages(TABS);
-  const [demos, players] = [groups[0].pages[0], groups[1].pages[0]];
-  expect([help, ownPage('setup'), settings, players].map(coversToday)).toEqual([true, true, true, true]);
-  expect([demos, null].map(coversToday)).toEqual([false, false]);
+  const [[demos, clips, blender], [players]] = groups.map((g) => g.pages);
+  expect([help, ownPage('setup'), settings, players, clips].map(coversToday)).toEqual([true, true, true, true, true]);
+  expect([demos, blender, null].map(coversToday)).toEqual([false, false, false]);
 });
 
 describe('projectCard', () => {

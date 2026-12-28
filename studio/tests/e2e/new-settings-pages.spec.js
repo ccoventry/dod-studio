@@ -111,6 +111,8 @@ test('the section list goes to a section and marks the one being read', async ({
     await expect(section(page, id).locator('.page-card-title')).toBeInViewport();
     await expect(read(page)).toHaveText(name);
   }
+  // A link presses the hidden tab whose place the section took, for what listens to it.
+  await expect(page.locator('.config-tab-btn[data-tab="tab-drive-overrides"]')).toHaveClass(/active/);
   // The list stays beside whatever is being read.
   await expect(page.locator('.settings-nav')).toBeInViewport({ ratio: 1 });
 });
@@ -163,17 +165,21 @@ test('the Commands section checks the game\'s config files again when Settings o
 test('keys on Settings, Help and Setup stay off the page beneath', async ({ page }) => {
   await bootNewLook(page, { demos: 3 });
   const picked = () => page.evaluate(() => [...document.querySelectorAll('#master-demo-table-body tr')].findIndex((tr) => tr.classList.contains('table-row-selected')));
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('ArrowDown');
+  await page.locator('#master-demo-table-body tr').nth(1).click();
   const before = await picked();
-  expect(before).toBeGreaterThan(0);
+  expect(before).toBe(1);
   await line(page, 'settings').click();
   await row(page, 'captureMode').locator('select').focus();
   await page.keyboard.press('ArrowDown');
   await expect(row(page, 'captureMode').locator('select')).not.toHaveValue('frame_sequence');
+  expect(await picked()).toBe(before);
+  await line(page, 'clips').click();
+  await page.keyboard.press('ArrowDown');
+  expect(await picked()).toBe(before);
   await line(page, 'demos').click();
   await line(page, 'help').click();
   await page.keyboard.press('ArrowDown');
+  expect(await picked()).toBe(before);
   await page.evaluate(() => document.querySelector('#setup-menu-btn').click());
   await page.locator('#setup-game-folder').focus();
   await page.keyboard.press('ArrowUp');
@@ -242,7 +248,7 @@ test('the arrows in the File menu stay in it, with Help a page', async ({ page }
   // Alt + H from there leaves nothing of the closed menu under the keyboard.
   await page.keyboard.press('Alt+h');
   await expect(title(page)).toHaveText('Help');
-  await expect(page.locator('.menu-dropdown-panel :focus')).toHaveCount(0);
+  await expect(title(page)).toBeFocused();
 });
 
 test('the keyboard goes along to a page that opens, and with the switch', async ({ page }) => {
@@ -286,6 +292,16 @@ test('Setup is a page, its steps listed with what each one found', async ({ page
   await expect(title(page)).toHaveText('Analyzer');
 });
 
+test('a page that changes behind an open window leaves the keyboard in it', async ({ page }) => {
+  await bootNewLook(page);
+  await line(page, 'help').click();
+  await page.locator('.help-page .page-row[data-row="report"] button').click();
+  await page.locator('#report-description').focus();
+  await page.evaluate(() => document.querySelector('.nav-tab-btn[data-nav="demo-analyzer"]').click());
+  await expect(title(page)).toHaveText('Analyzer');
+  await expect(page.locator('#report-description')).toBeFocused();
+});
+
 test('a first start opens Setup as a page', async ({ page }) => {
   await bootNewLook(page, { settings: { setup_dismissed: false, hl_path: '', hlae_path: '', target_drives: [] }, demos: 0 });
   await expect(title(page)).toHaveText('Set up DoD Studio');
@@ -327,7 +343,7 @@ for (const size of [{ width: 800, height: 600 }, { width: 1200, height: 800 }]) 
 }
 
 test('with the look off again every setting is back in its tab', async ({ page }) => {
-  await bootNewLook(page, { settings: { ...NEW_LOOK_SETTINGS, new_ui: false } });
+  await bootNewLook(page, { settings: { ...NEW_LOOK_SETTINGS, new_ui: false }, demos: 2 });
   await page.locator('[data-capture-subtab="configuration"]').click();
   const body = () => page.evaluate(() => document.body.innerHTML);
   const before = await body();
@@ -337,4 +353,11 @@ test('with the look off again every setting is back in its tab', async ({ page }
   await toggle.click();
   await expect(page.locator('#tab-path-routing')).toBeVisible();
   expect(await body()).toBe(before);
+  // Nothing of it listens on: the tabs and the queue's arrows are today's again.
+  await page.locator('.config-tab-btn[data-tab="tab-pipeline"]').click();
+  expect(await page.evaluate(() => 'page' in document.documentElement.dataset)).toBe(false);
+  await page.locator('[data-capture-subtab="highlights"]').click();
+  await page.locator('#master-demo-table-body tr').first().click();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('#master-demo-table-body tr').nth(1)).toHaveClass(/table-row-selected/);
 });

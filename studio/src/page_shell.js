@@ -13,6 +13,7 @@ import { follow } from './follow.js';
 import { PAGE_PICKED, setPageCovered } from './nav.js';
 import { createScrollPlaces } from './scroll_places.js';
 import { MENU_OPEN_EVENT, PAGE_MENU } from './app_menu.js';
+import { isAnyDialogOpen } from './themed_confirm.js';
 import { shellPages, pageAt, coversToday, configTabFor, isSettingsTab, ownPage, projectCard } from './page_shell_logic.js';
 
 const GAME_ICON = 'M7 7h10a5 5 0 0 1 5 5v0a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5v0a5 5 0 0 1 5-5zM7 10v4M5 12h4M15.5 11h.01M18 13h.01';
@@ -68,7 +69,8 @@ export function createPageShell({ getProject }) {
   let own = null;
   // Marks and names the open page, while the frame shows.
   let drawPage = () => {};
-  // Puts the keyboard on the page's title when what it was on is gone.
+  // Puts the keyboard on the page's title when what it was on is gone, never out of
+  // an open window.
   let focusTitle = () => {};
   // Configuration's tab to go back to after Players: its first until another is open.
   let lastSettingsTab = document.querySelector(BARS.configTab.button).dataset[BARS.configTab.key];
@@ -248,13 +250,14 @@ export function createPageShell({ getProject }) {
     };
     undo.push(follow(Object.values(BARS).map((b) => b.bar), { subtree: true, attributeFilter: ['class'] }, drawPage));
     focusTitle = () => {
-      if (!sidebar.contains(document.activeElement)) title.focus({ preventScroll: true });
+      if (!isAnyDialogOpen() && !sidebar.contains(document.activeElement)) title.focus({ preventScroll: true });
     };
     // Players and Settings differ by one of Configuration's tabs, which sends no
     // PAGE_PICKED: drawn as it is pressed, for the same reason as leaveOwn's.
     const configTabs = find(BARS.configTab.bar);
-    configTabs.addEventListener('click', drawPage);
-    undo.push(() => configTabs.removeEventListener('click', drawPage));
+    const drawNow = () => drawPage();
+    configTabs.addEventListener('click', drawNow);
+    undo.push(() => configTabs.removeEventListener('click', drawNow));
     window.addEventListener(PAGE_PICKED, leaveOwn);
     undo.push(() => window.removeEventListener(PAGE_PICKED, leaveOwn));
     openHelpAsPage();
