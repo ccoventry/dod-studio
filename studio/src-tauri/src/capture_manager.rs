@@ -1648,8 +1648,7 @@ pub async fn start_capture_batch_impl(
             .map(|j| demo_file_name(&j.source_demo))
             .collect();
         // Which highlight each clip is, for the page's rows.
-        let planned = crate::stop_after_clip::planned_event(
-            &patcher_config.session_id,
+        let batch_plan = crate::stop_after_clip::BatchPlan::new(
             &lock_or_recover(&manifest_arc)
                 .as_ref()
                 .map(|m| m.streak_uids.clone())
@@ -1658,9 +1657,11 @@ pub async fn start_capture_batch_impl(
                 .iter()
                 .filter(|j| !j.blocks.is_empty())
                 .map(|j| j.blocks.as_slice()),
-            runtime_batch.is_some(),
         );
-        let _ = app_handle_clone.emit("capture_batch_planned", planned);
+        let _ = app_handle_clone.emit(
+            "capture_batch_planned",
+            batch_plan.event(&patcher_config.session_id, runtime_batch.is_some()),
+        );
         // What each clip records, in batch order, for the time left (#643).
         let clip_frames: Vec<i64> = patch_jobs
             .iter()
@@ -1902,6 +1903,7 @@ pub async fn start_capture_batch_impl(
         let app_emitter_for_panic = app_handle_clone.clone();
         let room = capture_room;
         let mut after_clip = crate::stop_after_clip::AfterClip::new(
+            batch_plan,
             Arc::clone(&stop_cause_arc),
             Arc::clone(&cancel_token_arc),
         );
@@ -1991,6 +1993,7 @@ pub async fn start_capture_batch_impl(
                         EngineEvent::DemoLoading(job_idx, total, clip_count) => {
                             clips.demo_loading(clip_count);
                             records.demo_started(job_idx);
+                            after_clip.demo_started(job_idx);
                             let current_demo = demo_name(job_idx);
                             emit_step(
                                 "loading",
@@ -2016,7 +2019,6 @@ pub async fn start_capture_batch_impl(
                             clip_count_this_demo,
                         ) => {
                             clips.fast_forward_to(clip_idx, clip_count_this_demo);
-                            after_clip.at_clip(job_idx, total, clip_idx, clip_count_this_demo);
                             let current_demo = demo_name(job_idx);
                             if total_batch_clips > 0 {
                                 emit_step(
@@ -2052,13 +2054,18 @@ pub async fn start_capture_batch_impl(
                             if let Some(room) = &room {
                                 room.clip_started(tick);
                             }
+                            let clip = after_clip.clip_started(tick);
+                            let _ = app_emitter
+                                .emit("capture_clip_started", serde_json::json!({ "clip": clip }));
                         }
                         EngineEvent::ClipRecorded(tick) => {
                             records.clip_stopped();
                             if let Some(room) = &room {
                                 room.clip_recorded(tick);
                             }
-                            let _ = app_emitter.emit("capture_clip_recorded", ());
+                            let clip = after_clip.clip_recorded(tick);
+                            let _ = app_emitter
+                                .emit("capture_clip_recorded", serde_json::json!({ "clip": clip }));
                         }
                         EngineEvent::Held => {
                             if let Some(room) = &room {

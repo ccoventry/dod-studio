@@ -19,27 +19,59 @@ describe('a running batch, clip by clip', () => {
   it('knows no clip while nothing runs', () => {
     const batch = createClipBatch();
     batch.planned(PLAN);
-    batch.recorded();
+    batch.started({ clip: 0 });
+    batch.recorded({ clip: 0 });
     batch.goTo({ demo_index: 1, clip_index: 1 });
     expect(batch.run()).toBe(null);
     expect(batch.spotOf('a')).toBe(null);
     expect(batch.canStopAfter()).toBe(false);
   });
 
-  it('says which clip records, which is next and the place of the rest', () => {
+  it('says which clip is next, which records, and the place of the rest', () => {
     const { batch, kinds } = started();
     expect(kinds()).toEqual([SPOT.NEXT, SPOT.WAITING, SPOT.WAITING, SPOT.WAITING, SPOT.WAITING]);
     batch.status(capturing(0));
     batch.goTo({ demo_index: 1, clip_index: 1 });
+    // On its way there, nothing records yet.
+    expect(kinds()).toEqual([SPOT.NEXT, SPOT.WAITING, SPOT.WAITING, SPOT.WAITING, SPOT.WAITING]);
+    expect(batch.position().n).toBe(1);
+    batch.started({ clip: 0 });
     expect(kinds()).toEqual([SPOT.NOW, SPOT.NEXT, SPOT.NEXT, SPOT.WAITING, SPOT.WAITING]);
     expect(batch.spotOf('d')).toEqual({ kind: SPOT.WAITING, place: 3, total: 4 });
-    batch.recorded();
+    batch.recorded({ clip: 0 });
     expect(kinds().slice(0, 2)).toEqual([SPOT.RECORDED, SPOT.NEXT]);
     batch.goTo({ demo_index: 2, clip_index: 1 });
+    batch.started({ clip: 2 });
     // The second clip's end was not heard of, but the game went on.
     expect(kinds()).toEqual([SPOT.RECORDED, SPOT.RECORDED, SPOT.RECORDED, SPOT.NOW, SPOT.NEXT]);
     expect(batch.position()).toEqual({ n: 3, total: 4, uids: ['d'] });
     expect(batch.spotOf('not in it')).toBe(null);
+  });
+
+  it('follows two clips the game records without going to the second', () => {
+    const { batch, kinds } = started();
+    batch.status(capturing(0));
+    batch.goTo({ demo_index: 1, clip_index: 1 });
+    batch.started({ clip: 0 });
+    batch.recorded({ clip: 0 });
+    batch.started({ clip: 1 });
+    expect(kinds()).toEqual([SPOT.RECORDED, SPOT.NOW, SPOT.NOW, SPOT.NEXT, SPOT.WAITING]);
+    expect(batch.position().n).toBe(2);
+    batch.recorded({ clip: 1 });
+    batch.started({ clip: 2 });
+    batch.recorded({ clip: 2 });
+    batch.started({ clip: 3 });
+    expect(batch.canStopAfter()).toBe(false);
+  });
+
+  it('takes the clip the game went to when a marker names none', () => {
+    const { batch, kinds } = started();
+    batch.status(capturing(1));
+    batch.goTo({ demo_index: 1, clip_index: 2 });
+    batch.started({ clip: null });
+    expect(kinds()[1]).toBe(SPOT.NOW);
+    batch.recorded({ clip: null });
+    expect(kinds()[1]).toBe(SPOT.RECORDED);
   });
 
   it('counts by the reports while no plan came', () => {
@@ -53,7 +85,8 @@ describe('a running batch, clip by clip', () => {
     const { batch, kinds } = started();
     batch.status(capturing(0));
     batch.goTo({ demo_index: 1, clip_index: 1 });
-    batch.recorded();
+    batch.started({ clip: 0 });
+    batch.recorded({ clip: 0 });
     batch.skipped({ number: 1, why: 'it stopped' });
     expect(kinds()).toEqual([SPOT.RECORDED, SPOT.SKIPPED, SPOT.SKIPPED, SPOT.NEXT, SPOT.WAITING]);
     expect(batch.spotOf('b').why).toBe('it stopped');
@@ -68,7 +101,9 @@ describe('a running batch, clip by clip', () => {
     batch.goTo({ demo_index: 1, clip_index: 1 });
     expect(batch.canStopAfter()).toBe(true);
     batch.stopping(true);
-    // Nothing promises the rest a turn now.
+    // Nothing promises the rest a turn now, and the clip it goes to still gets its own.
+    expect(kinds()).toEqual([SPOT.NEXT, null, null, null, null]);
+    batch.started({ clip: 0 });
     expect(kinds()).toEqual([SPOT.NOW, null, null, null, null]);
     batch.stopping(false);
     batch.goTo({ demo_index: 3, clip_index: 1 });

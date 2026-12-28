@@ -430,7 +430,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   height: 32px;
 }
 
-.clips-strip-row > .clips-control:disabled {
+.clips-strip-row > .clips-control:is(:disabled, [aria-disabled="true"]) {
   color: var(--muted);
 }
 

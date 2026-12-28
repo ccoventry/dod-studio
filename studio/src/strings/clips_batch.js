@@ -53,7 +53,8 @@ export const CLIPS_BATCH_STRINGS = {
     alsoRendered: (n) => `${n} rendered.`,
     minutes: (n) => `${n} min`,
     took: (duration) => `Took ${duration}.`,
-    showThese: (n) => plural(n, 'Show just this one', `Show just these ${n}`),
+    // No count when the takes counted beside it cover more clips than that.
+    showThese: (n) => (n ? plural(n, 'Show just this one', `Show just these ${n}`) : 'Show just these'),
     SHOW_ALL: 'Show all clips',
     // `left`: none of them was tried yet.
     captureAgain: (n, left) => (left

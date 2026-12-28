@@ -145,8 +145,9 @@ export function finishSkipReason({ enabled, outcome, folders, renderedWhileCaptu
   // A cancelled batch is one the user stopped; starting minutes of encoding
   // behind it is not what stopping asked for. Its takes stay for the Render tab.
   if (outcome === 'cancelled') return 'cancelled';
-  // A batch the app stopped (for lack of room, #1685) is not finished behind
-  // the player's back either: its takes wait for the Render tab.
+  // A batch the app stopped (for lack of room, #1685), or the player after a
+  // clip, is not finished behind the player's back either: its takes wait for
+  // the Render tab.
   if (outcome === 'stopped') return 'stopped';
   return null;
 }
@@ -427,7 +428,8 @@ export async function requestFinishClips(verified, captureMode) {
     return;
   }
   if (reason === 'stopped') {
-    showToast(STRINGS.FINISH.SKIPPED_STOPPED, 'info', 6000);
+    // Stop after this clip is the Clips page's, which offers to render them.
+    if (verified?.ended_by !== 'after_clip') showToast(STRINGS.FINISH.SKIPPED_STOPPED, 'info', 6000);
     return;
   }
   // Render While Capturing queued the takes, or tried to: it ends here too,

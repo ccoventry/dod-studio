@@ -12,7 +12,6 @@
 
 use lock_recover::lock_or_recover;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What stopped a batch that nobody cancelled.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,8 +29,21 @@ pub enum StopReason {
 #[derive(Debug, Default)]
 pub struct StopCause {
     reason: Mutex<Option<StopReason>>,
-    /// The batch is to hold at the next clip boundary, to be stopped there.
-    after_clip: AtomicBool,
+    after_clip: Mutex<AfterClipAsk>,
+}
+
+/// "Stop after this clip", against where the batch is. The hook can hold
+/// before a clip it already announced has been recorded (its run-up is a clip
+/// boundary too), so a stop asked for during a run-up is not due until that
+/// clip records: the page names it as the one that will be finished.
+#[derive(Debug, Default)]
+struct AfterClipAsk {
+    asked: bool,
+    /// A clip is being recorded, or was, with none announced since.
+    at_a_clip: bool,
+    /// The batch is to hold at its next clip boundary. It stays once set: the
+    /// next clip is announced while the batch already holds.
+    due: bool,
 }
 
 impl StopCause {
@@ -45,26 +57,42 @@ impl StopCause {
         lock_or_recover(&self.reason).clone()
     }
 
-    /// The user asked for the batch to stop after the clip it records.
+    /// The user asked for the batch to stop after the clip it is at.
     pub fn ask_after_clip(&self) {
-        self.after_clip.store(true, Ordering::Relaxed);
+        let mut ask = lock_or_recover(&self.after_clip);
+        ask.asked = true;
+        ask.due |= ask.at_a_clip;
     }
 
     /// Nothing is left to stop: the clip was the batch's last, so it goes on
     /// to its end.
     pub fn drop_after_clip(&self) {
-        self.after_clip.store(false, Ordering::Relaxed);
+        let mut ask = lock_or_recover(&self.after_clip);
+        ask.asked = false;
+        ask.due = false;
     }
 
-    /// Whether the batch is to stop after the clip it records.
-    pub fn after_clip_asked(&self) -> bool {
-        self.after_clip.load(Ordering::Relaxed)
+    /// The batch goes to its next clip, or the next demo.
+    pub fn clip_announced(&self) {
+        lock_or_recover(&self.after_clip).at_a_clip = false;
+    }
+
+    /// A clip started recording.
+    pub fn clip_started(&self) {
+        let mut ask = lock_or_recover(&self.after_clip);
+        ask.at_a_clip = true;
+        ask.due |= ask.asked;
+    }
+
+    /// Whether the batch is to end at the clip boundary it comes to.
+    pub fn after_clip_due(&self) -> bool {
+        lock_or_recover(&self.after_clip).due
     }
 
     /// A new batch starts without the last one's reason, or its stop.
     pub fn clear(&self) {
         *lock_or_recover(&self.reason) = None;
-        self.drop_after_clip();
+        *lock_or_recover(&self.after_clip) = AfterClipAsk::default();
     }
 }
 
@@ -91,16 +119,35 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_after_the_clip_is_asked_dropped_and_cleared() {
+    fn a_stop_asked_while_a_clip_records_is_due_at_once_and_stays_due() {
         let cause = StopCause::default();
-        assert!(!cause.after_clip_asked());
+        cause.clip_announced();
+        cause.clip_started();
+        assert!(!cause.after_clip_due());
         cause.ask_after_clip();
-        assert!(cause.after_clip_asked());
+        assert!(cause.after_clip_due());
         assert_eq!(cause.get(), None, "asked for, not stopped yet");
+        // The next clip is announced while the batch already holds.
+        cause.clip_announced();
+        assert!(cause.after_clip_due());
         cause.drop_after_clip();
-        assert!(!cause.after_clip_asked());
+        assert!(!cause.after_clip_due());
+    }
+
+    /// The page says "Capturing 5 of 9" from the run-up on: clip 5 is the one
+    /// to finish, not clip 4.
+    #[test]
+    fn a_stop_asked_on_the_way_to_a_clip_waits_for_that_clip() {
+        let cause = StopCause::default();
         cause.ask_after_clip();
+        assert!(!cause.after_clip_due(), "nothing is recorded yet");
+        cause.clip_announced();
+        assert!(!cause.after_clip_due());
+        cause.clip_started();
+        assert!(cause.after_clip_due());
         cause.clear();
-        assert!(!cause.after_clip_asked(), "a new batch starts without it");
+        assert!(!cause.after_clip_due(), "a new batch starts without it");
+        cause.clip_started();
+        assert!(!cause.after_clip_due());
     }
 }

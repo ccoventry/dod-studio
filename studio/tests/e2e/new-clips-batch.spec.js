@@ -2,7 +2,7 @@
 // over the list and each clip's place in it while it runs, and what came of it after. The
 // real app shell with a project open; the backend's events are sent by hand.
 import { test, expect } from './fixtures.js';
-import { bootClips, job, sendJobs } from './new-clips-page-data.js';
+import { bootClips, job, makeDemos, makeProject, sendJobs } from './new-clips-page-data.js';
 import { emit, endBatch, goTo, startBatch, status, TICKS } from './new-clips-batch-data.js';
 
 const strip = (page) => page.locator('.clips-strip');
@@ -18,8 +18,11 @@ test('while it runs, the strip says which clip, and each row where it is', async
   await expect(strip(page)).toContainText('Getting ready to capture');
   await expect(place(page, FIRST)).toHaveText('Next');
   await expect(place(page, FOURTH)).toHaveText('Waiting, 4th of 4');
-  await goTo(page, 2);
+  await goTo(page, 2, { seeking: true });
   await expect(strip(page).locator('.clips-strip-title').first()).toHaveText('Capturing 3 of 4');
+  // It is not recording until the game is there.
+  await expect(place(page, THIRD)).toHaveText('Next');
+  await emit(page, 'capture_clip_started', { clip: 2 });
   await expect(strip(page)).toContainText('about 4 min left');
   await expect(strip(page).locator('#capture-progress-container')).toBeVisible();
   // The bottom bar's line would say it twice.
@@ -34,14 +37,20 @@ test('while it runs, the strip says which clip, and each row where it is', async
   await expect(place(page, 'avalanche_opening_6k')).toContainText('Rendered');
   await press(page, 'Stop now');
   await expect.poll(async () => (await calls(page, 'cancel_capture_batch')).length).toBe(1);
+  // It is ending: there is no clip to wait for.
+  await expect(strip(page).getByRole('button')).toHaveCount(0);
 });
 
 test('Stop after this clip asks once, and what is left is one press away', async ({ page }) => {
   await bootClips(page);
+  await page.locator('#config-finish-clips').evaluate((box) => { box.value = 'finish'; box.dispatchEvent(new Event('change', { bubbles: true })); });
   const payload = await startBatch(page);
   await goTo(page, 1);
   await press(page, 'Stop after this clip');
-  await expect(strip(page).getByRole('button', { name: 'Stopping after this clip…' })).toBeDisabled();
+  const stopping = strip(page).getByRole('button', { name: 'Stopping after this clip…' });
+  await expect(stopping).toHaveAttribute('aria-disabled', 'true');
+  await expect(stopping).toBeFocused();
+  await stopping.click({ force: true });
   expect((await calls(page, 'stop_batch_after_clip')).length).toBe(1);
   await expect(place(page, SECOND)).toHaveText('Recording now');
   await expect(place(page, THIRD)).not.toContainText('Next');
@@ -49,6 +58,9 @@ test('Stop after this clip asks once, and what is left is one press away', async
   await expect(strip(page)).toContainText('2 of 4 captured');
   await expect(strip(page)).toContainText('Stopped after a clip. 2 not reached.');
   await expect(strip(page).getByRole('button', { name: 'Capture the 2 left' })).toBeEnabled();
+  // A batch that was stopped renders nothing by itself: the strip offers it, not a message.
+  await expect(page.locator('#toast-container')).not.toContainText('Render tab');
+  await expect(strip(page).getByRole('button', { name: 'Render the 2 captured' })).toBeEnabled();
   // Their own stop is no fault.
   await expect(place(page, THIRD).locator('.clip-problem')).toHaveCount(0);
   await expect(place(page, THIRD)).toContainText('Not reached: the batch was stopped after an earlier clip');
@@ -111,12 +123,13 @@ test('the line stays until it is closed, and the reasons go with it', async ({ p
   await goTo(page, 3);
   await endBatch(page, payload, { results: ['ok', 'no_frames', 'ok', 'ok'] });
   await page.locator('.shell-item[data-page="demos"]').click();
-  await expect(page.locator('#footer-capture-studio #batch-status')).toHaveCount(1);
   await page.locator('.shell-item[data-page="clips"]').click();
   await expect(strip(page)).toContainText('3 of 4 captured');
   await expect(strip(page).getByRole('button', { name: 'Capture it again' })).toBeEnabled();
   await strip(page).getByRole('button', { name: 'Close' }).click();
   await expect(strip(page)).toBeHidden();
+  // The keyboard goes on from there.
+  await expect(page.locator('.clips-search')).toBeFocused();
   await expect(place(page, SECOND).locator('.clip-problem')).toHaveCount(0);
   // Studio's take cleanup is news of the batch, but not a new one.
   await emit(page, 'takes_deleted', [{ take_folder: `H:/captures/${payload.session_id}/take0001`, block_folder: `H:/captures/${payload.session_id}/take0001`, rendered: true }]);
@@ -157,14 +170,37 @@ test('renders have the same strip, and can stop after the one at work', async ({
   await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBe(1);
 });
 
-test('a batch that began before the page was opened is known there', async ({ page }) => {
+test('on the other pages a batch is in the bottom bar, as before, and it is known here after', async ({ page }) => {
   await bootClips(page);
   await startBatch(page);
   await page.locator('.shell-item[data-page="demos"]').click();
   await goTo(page, 1);
+  await emit(page, 'capture_demo_skipped', { demo: 'kalt.dem', number: 4, why: 'the file changed' });
+  const bar = page.locator('#footer-capture-studio');
+  for (const line of ['#batch-status', '#capture-progress-container', '#skipped-demos-warning', '#cancel-batch-btn']) {
+    await expect(bar.locator(line)).toBeVisible();
+  }
   await page.locator('.shell-item[data-page="clips"]').click();
   await expect(strip(page)).toContainText('Capturing 2 of 4');
   await expect(place(page, SECOND)).toHaveText('Recording now');
+});
+
+test('another project does not get the last one\'s batch, or a list cut down to it', async ({ page }) => {
+  await bootClips(page);
+  const payload = await startBatch(page);
+  await goTo(page, 3);
+  await endBatch(page, payload, { results: ['ok', 'no_frames', 'ok', 'ok'] });
+  await press(page, 'Show just these 4');
+  await expect(page.locator('.clip-item')).toHaveCount(4);
+  const other = makeProject([{ ...makeDemos()[0], path: 'D:/other/another.dem', name: 'another.dem' }]);
+  await page.evaluate((json) => {
+    window.__mockInvokeHandlers.load_project_session = () => json;
+    document.querySelector('#load-project-btn').click();
+  }, other);
+  await page.locator('#unsaved-changes-discard-btn').click();
+  await expect(page.locator('.clip-item').first()).toContainText('another.dem');
+  await expect(strip(page)).toBeHidden();
+  await expect(page.locator('.clip-item')).toHaveCount(2);
 });
 
 test('in the smallest window the strip and its buttons are in view', async ({ page }) => {

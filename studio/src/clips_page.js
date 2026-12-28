@@ -248,7 +248,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     const drawTabs = buildTabs(header, (id) => { tab = id; filtered(); });
     buildClipsMenus(header);
     const run = buildClipsRun(header, { getTicked: source.ticked, viewOf: source.viewOf, render, undo });
-    const batchStrip = buildBatchStrip(page, { news: batch, source, render, only: { get: () => only, set: showOnly }, undo });
+    const batchStrip = buildBatchStrip(page, { news: batch, source, render, only: { get: () => only, set: showOnly } });
     const filters = buildClipsFilters(page, filtered);
     const tickBar = buildClipsTickBar(page, {
       source, getShown: () => shown, getTakeIndex, same: sameHighlights, onTick: changed, renderJobs, deleteTakes, undo,
@@ -273,8 +273,10 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     if (now === open) return;
     open = now;
     if (open) {
-      // A watch in the game shows its steps in Highlight Details, or here while this is open.
-      parts.giveBack = borrow(find('#watch-progress'), parts.strip);
+      // A watch in the game shows its steps in Highlight Details, or here while this is
+      // open; a batch, its bar and lines in the bottom bar.
+      const back = [borrow(find('#watch-progress'), parts.strip), parts.batch.borrowLines()];
+      parts.giveBack = () => back.forEach((giveBack) => giveBack());
       collect();
       return;
     }

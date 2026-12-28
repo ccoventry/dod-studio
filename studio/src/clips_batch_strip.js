@@ -35,14 +35,21 @@ function offer(node, { label, title = '', off = false } = {}) {
   node.disabled = off;
 }
 
+/** The clips whose newest take is one of the render list's rows `jobs`. */
+function clipsWith(jobs, all) {
+  const takes = new Set(jobs.map((job) => job.take_key));
+  return all.filter((clip) => takes.has(clip.keys[0]));
+}
+
 /**
  * @param {HTMLElement} parent
  * @param {object} app  news (clips_batch.js), source (clips_source.js), render(takes),
  *   only: `{ get(), set({ uids, first }) }`, the clips the list is cut down to and those
- *   of them that come first, or null for all; `undo` collects what gives the borrowed lines back.
- * @returns {{ refresh: () => void }}
+ *   of them that come first, or null for all.
+ * @returns {{ refresh: () => void, borrowLines: () => () => void }}  borrowLines() moves
+ *   today's bar and lines in here and returns what gives them back.
  */
-export function buildBatchStrip(parent, { news, source, render, only, undo }) {
+export function buildBatchStrip(parent, { news, source, render, only }) {
   const strip = el('section', 'clips-strip');
   strip.setAttribute('aria-label', S.LABEL);
 
@@ -59,7 +66,6 @@ export function buildBatchStrip(parent, { news, source, render, only, undo }) {
   words.append(title, detail);
   const doing = el('div', 'clips-strip-doing');
   doing.append(words, bar);
-  undo.push(borrow(find('#capture-progress-container'), doing));
   work.append(doing, stopAfter, stopNow);
 
   const lines = el('div', 'clips-strip-lines');
@@ -80,8 +86,6 @@ export function buildBatchStrip(parent, { news, source, render, only, undo }) {
 
   strip.append(work, lines, end);
   parent.append(strip);
-  LINES.forEach((id) => undo.push(borrow(find(id), lines)));
-  undo.push(() => find('#batch-status').classList.remove('clips-said'));
 
   // What each button does now, set as the strip is drawn.
   let pressed = {};
@@ -101,10 +105,17 @@ export function buildBatchStrip(parent, { news, source, render, only, undo }) {
       run, position: run && news.position(), rendering, now: Date.now(), nameOf: (uid) => byUid.get(uid)?.name ?? '',
     });
     const stopping = !!run?.stopping && run.stage !== 'checking';
-    offer(stopAfter, stopping || news.canStopAfter()
-      ? { label: stopping ? S.STOPPING : S.stopAfter(1), title: S.STOP_AFTER_CAPTURE_TITLE, off: stopping } : {});
+    // Not once Stop now was pressed: the batch is ending.
+    offer(stopAfter, stopping || (news.canStopAfter() && !cancelBatch().disabled)
+      ? { label: stopping ? S.STOPPING : S.stopAfter(1), title: S.STOP_AFTER_CAPTURE_TITLE } : {});
+    // Greyed but still there for the keyboard, which would lose its place.
+    stopAfter.setAttribute('aria-disabled', String(stopping));
     offer(stopNow, cancelBatch().disabled ? {} : { label: S.STOP_NOW, title: S.STOP_CAPTURE_TITLE });
-    pressed.stopAfter = () => { logFrontendEvent(S.stopAfterLog('capture')); news.stopAfterClip(); };
+    pressed.stopAfter = () => {
+      if (stopping) return;
+      logFrontendEvent(S.stopAfterLog('capture'));
+      news.stopAfterClip();
+    };
     pressed.stopNow = () => { logFrontendEvent(S.stopNowLog('capture')); cancelBatch().click(); };
     return words;
   }
@@ -114,6 +125,7 @@ export function buildBatchStrip(parent, { news, source, render, only, undo }) {
     const names = all.filter((clip) => rendering.has(clip.keys[0])).map((clip) => clip.name);
     const { now, queued } = renderCounts(rows);
     offer(stopAfter, queued && now ? { label: S.stopAfter(now), title: S.STOP_AFTER_RENDER_TITLE } : {});
+    stopAfter.removeAttribute('aria-disabled');
     offer(stopNow, rows.length ? { label: S.STOP_NOW, title: S.STOP_RENDER_TITLE } : {});
     pressed.stopAfter = () => { logFrontendEvent(S.stopAfterLog('render')); cancelQueuedRenderJobs().catch(fail); };
     pressed.stopNow = () => { logFrontendEvent(S.stopNowLog('render')); cancelRenderJobs(rows.map(({ id }) => id)).catch(fail); };
@@ -136,14 +148,10 @@ export function buildBatchStrip(parent, { news, source, render, only, undo }) {
     const clipsOf = (rows) => rows.flatMap(({ uids }) => uids.map((uid) => byUid.get(uid)).filter(Boolean));
     const canCapture = (row) => clipsOf([row]).some(({ streak }) => !isSkipped(streak));
     const rows = (batch?.rows ?? []).filter((row) => !row.captured && canCapture(row));
-    const clipsWith = (jobs) => {
-      const takes = new Set(jobs.map((job) => job.take_key));
-      return all.filter((clip) => takes.has(clip.keys[0]));
-    };
-    const failed = clipsWith((renders?.rows ?? []).filter(({ status }) => status === JOB_STATUS.ERROR)).filter((clip) => source.viewOf(clip).failed);
-    const its = batch ? clipsOf(batch.rows ?? []) : clipsWith(renders?.rows ?? []);
+    const failed = clipsWith((renders?.rows ?? []).filter(({ status }) => status === JOB_STATUS.ERROR), all).filter((clip) => source.viewOf(clip).failed);
+    const its = batch ? clipsOf(batch.rows ?? []) : clipsWith(renders?.rows ?? [], all);
     const uids = (clips) => new Set(clips.map(({ uid }) => uid));
-    offer(showOnly, (only.get() || (its.length && its.length < all.length)) && { label: only.get() ? S.SHOW_ALL : S.showThese(its.length) });
+    offer(showOnly, (only.get() || (its.length && its.length < all.length)) && { label: only.get() ? S.SHOW_ALL : S.showThese(!batch || its.length === batch.rows?.length ? its.length : 0) });
     pressed.showOnly = () => only.set(only.get() ? null : { uids: uids(its), first: uids([...clipsOf(rows), ...failed]) });
     offer(again, rows.length && { label: againLabel(rows), title: S.CAPTURE_AGAIN_TITLE, off: isTryBusy() });
     pressed.again = () => {
@@ -159,7 +167,15 @@ export function buildBatchStrip(parent, { news, source, render, only, undo }) {
     pressed.render = () => render([...takes.values()]);
   }
 
+  /** Moves the focus on when the button that had it went, as × does with all of them. */
+  function keepFocus(had) {
+    if (!had || had.getClientRects().length) return;
+    const next = [...strip.querySelectorAll('button')].find((node) => node.getClientRects().length && !node.disabled);
+    (next ?? find('.clips-search')).focus({ preventScroll: true });
+  }
+
   function refresh() {
+    const had = strip.contains(document.activeElement) ? document.activeElement : null;
     const run = news.run();
     const all = source.all();
     const byUid = new Map(all.map((clip) => [clip.uid, clip]));
@@ -180,8 +196,12 @@ export function buildBatchStrip(parent, { news, source, render, only, undo }) {
     if (said !== closedLines) closedLines = '';
     lines.hidden = !said || said === closedLines;
 
-    const batch = capturing ? null : news.result();
-    const renders = capturing || rendering ? null : news.renders();
+    // Another project may be open since: a batch with no clip in this one is not its news.
+    const isHere = (rows) => !rows?.length || rows.some(({ uids }) => uids.some((uid) => byUid.has(uid)));
+    const ended = capturing ? null : news.result();
+    const batch = ended && isHere(ended.rows) ? ended : null;
+    const since = capturing || rendering ? null : news.renders();
+    const renders = since && (batch || clipsWith(since.rows, all).length) ? since : null;
     const came = endWords({ batch, renders });
     end.hidden = !came && (!!mode || lines.hidden);
     say(endTitle, came?.title ?? '');
@@ -192,7 +212,16 @@ export function buildBatchStrip(parent, { news, source, render, only, undo }) {
     strip.hidden = !mode && end.hidden;
     // What it was cut down to is over.
     if (only.get() && !came) only.set(null);
+    keepFocus(had);
   }
 
-  return { refresh };
+  function borrowLines() {
+    const back = [borrow(find('#capture-progress-container'), doing), ...LINES.map((id) => borrow(find(id), lines))];
+    return () => {
+      find('#batch-status').classList.remove('clips-said');
+      back.forEach((giveBack) => giveBack());
+    };
+  }
+
+  return { refresh, borrowLines };
 }

@@ -2,7 +2,7 @@
 // The running capture batch as the new look's Clips page tells it: which step it is at,
 // which clip of how many, and where each clip of the list is in it. No DOM and no
 // listening here (clips_batch.js feeds it), and nothing that Studio wasn't told: a clip
-// is recording once the game went to it, and recorded once the game said so.
+// is next while the game goes to it, and recording once the game says so.
 
 /** Where a clip is in the running batch. */
 export const SPOT = { NOW: 'now', NEXT: 'next', WAITING: 'waiting', RECORDED: 'recorded', SKIPPED: 'skipped' };
@@ -19,7 +19,8 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
     clips: [], // the plan: each clip's demo, counted from 1, and its highlights' uids
     placeOf: new Map(), // uid -> its clip's place in it
     canStopAfter: false,
-    at: -1, // the clip the game went to last
+    at: -1, // the clip the game went to, or records
+    recording: -1, // the one whose recording started last
     done: new Set(), // the clips the game said it recorded
     skipped: new Map(), // the demos the game skipped, and why
     room: null, // Render While Capturing's hold (#861): 'holding' or 'held'
@@ -59,9 +60,20 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
     if (first >= 0) run.at = first + Math.max(1, Number(payload.clip_index) || 1) - 1;
   }
 
+  /** The place a payload names, or the one the game is at when it names none. */
+  const placeIn = (payload) => (Number.isInteger(payload?.clip) ? payload.clip : Math.max(0, run.at));
+
+  /** `capture_clip_started`. Of two clips close together only the first is gone to, so
+   *  this moves the batch on as well. */
+  function started(payload) {
+    if (!run?.clips.length) return;
+    run.recording = placeIn(payload);
+    run.at = run.recording;
+  }
+
   /** `capture_clip_recorded`. */
-  function recorded() {
-    if (run && run.at >= 0) run.done.add(run.at);
+  function recorded(payload) {
+    if (run?.clips.length) run.done.add(placeIn(payload));
   }
 
   /** `capture_demo_skipped`. */
@@ -71,8 +83,10 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
 
   const isSkippedAt = (i) => !run.done.has(i) && run.skipped.has(run.clips[i].demo);
 
-  /** The place after `at` that the game goes to next, or -1. */
-  const nextPlace = () => run.clips.findIndex((_, i) => i > run.at && !isSkippedAt(i));
+  /** The first place from `from` on that is still to be recorded, or -1. */
+  const firstLeft = (from) => run.clips.findIndex((_, i) => i >= from && !run.done.has(i) && !isSkippedAt(i));
+  /** The place that records next: the one the game goes to now, or the one after it. */
+  const nextPlace = () => firstLeft(run.at === run.recording ? run.at + 1 : run.at);
 
   /** Where the clip of the highlight `uid` is, `{ kind, place, total, why }`, or null for
    *  one that isn't in the batch or that nothing more happens to. */
@@ -85,8 +99,9 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
     // Its STOP_RECORD was missed: the game went on, so it is recorded too.
     if (i < run.at) return { kind: SPOT.RECORDED };
     if (run.stage === 'checking') return null;
-    if (i === run.at) return { kind: SPOT.NOW };
-    if (run.stopping) return null;
+    if (i === run.recording) return { kind: SPOT.NOW };
+    // A stop still finishes the clip the game goes to.
+    if (run.stopping && i !== run.at) return null;
     if (i === nextPlace()) return { kind: SPOT.NEXT };
     return { kind: SPOT.WAITING, place: i + 1, total: run.clips.length };
   }
@@ -99,12 +114,12 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
   }
 
   return {
-    status, planned, goTo, recorded, skipped, spotOf, position,
+    status, planned, goTo, started, recorded, skipped, spotOf, position,
     room(state) { if (run) run.room = state || null; },
     /** Whether Stop after this clip was pressed; false again when it could not be asked. */
     stopping(on) { if (run) run.stopping = on; },
     /** Whether the batch can be ended after the clip it is at, with clips left out by it. */
-    canStopAfter: () => !!run?.canStopAfter && !run.test && ['loading', 'capturing'].includes(run.stage) && nextPlace() >= 0,
+    canStopAfter: () => !!run?.canStopAfter && !run.test && ['loading', 'capturing'].includes(run.stage) && firstLeft(run.at + 1) >= 0,
     run: () => run,
   };
 }

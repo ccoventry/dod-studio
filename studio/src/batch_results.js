@@ -254,8 +254,8 @@ function obsOf(rows) {
 
 /**
  * The last batch in the words of the panel, or null while there is none to show: when
- * it `ended`, which tells one batch from the next, `outcome`, `noTakeCheck` with its `line`, `obsLine`, and `rows` (null until the take
- * check): each with its highlights' `uids`, its `status`, what it says (`text`), its
+ * it `ended`, which tells one batch from the next, `outcome`, `noTakeCheck` with its
+ * `line`, `obsLine`, and `rows` (null until the take check): each with its highlights' `uids`, its `status`, what it says (`text`), its
  * `folder` while a take is there to open, and what OBS lost (`obs`: `{ text, title }`) or null.
  */
 export function lastBatch() {

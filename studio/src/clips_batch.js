@@ -52,6 +52,7 @@ export function createClipsBatch({ onNews }) {
   }).catch((err) => console.error('Failed to register capture_status listener (Clips page):', err));
   hear('capture_batch_planned', batch.planned);
   hear('capture_fast_forward_to_clip', batch.goTo);
+  hear('capture_clip_started', batch.started);
   hear('capture_clip_recorded', batch.recorded);
   hear('capture_demo_skipped', batch.skipped);
   hear('capture_room_status', (payload) => batch.room(payload?.state));

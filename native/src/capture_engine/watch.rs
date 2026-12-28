@@ -12,7 +12,7 @@
 
 use super::EngineEvent;
 use super::game::{BatchGame, end_game, kill_hl_exe_and_wait, wait_for_hl_exe_to_exit};
-use super::markers::{RecordingGoAhead, console_log_len, is_game_freeze, marker_event};
+use super::markers::{BATCH_HELD, RecordingGoAhead, console_log_len, is_game_freeze, marker_event};
 use super::processes::Processes;
 use crate::game_handoff::{BatchStart, GameHandoff, StartState, is_early_lines_echo};
 use crate::log_markdown;
@@ -81,6 +81,11 @@ const DIALOG_CHECK_EVERY: Duration = Duration::from_secs(1);
 
 /// How long a hold or go that couldn't be sent waits before it is tried again.
 const HOLD_RETRY_AFTER: Duration = Duration::from_secs(1);
+
+/// How long after a clip the hook's word that the batch holds is waited for,
+/// when the user had it stop after that clip. The hook says it as the
+/// post-roll ends (1 s unless changed) and again every 5 s.
+const HELD_UNHEARD: Duration = Duration::from_secs(15);
 
 /// How long to wait for the next marker, given the longest gap this batch has
 /// already shown.
@@ -413,6 +418,9 @@ pub(super) struct BatchWatch<'a> {
     /// What the game was last told (#861), and when a send last failed.
     hold_sent: bool,
     hold_retry_at: Option<Instant>,
+    /// When a clip stopped recording, until the batch is known to hold, to be
+    /// done or to record the next one.
+    clip_ended_at: Option<Instant>,
     go_ahead: RecordingGoAhead,
     /// Why the batch failed, when it did.
     pub(super) failure_reason: Option<String>,
@@ -457,6 +465,7 @@ impl<'a> BatchWatch<'a> {
             last_dialog_check: None,
             hold_sent: false,
             hold_retry_at: None,
+            clip_ended_at: None,
             go_ahead: RecordingGoAhead::default(),
             failure_reason: None,
             stop_seen: None,
@@ -492,6 +501,7 @@ impl<'a> BatchWatch<'a> {
         self.drain_markers();
         self.send_recording_go_ahead();
         self.send_hold();
+        self.end_hold_nobody_reported();
         self.note_launcher_exit();
         self.note_game_alive();
         if self.foreground_locked_at.elapsed() > FOREGROUND_LOCK_MAX {
@@ -563,6 +573,7 @@ impl<'a> BatchWatch<'a> {
                 super::obs_capture::feed_marker(session, &marker, self.io.tx);
                 self.go_ahead.on_marker(&marker);
             }
+            self.note_clip_boundary(&marker);
             self.complete.on_marker(&marker, self.io.obs_mode);
             if let Some(event) = marker_event(&marker) {
                 let _ = self.io.tx.send(event);
@@ -637,17 +648,44 @@ impl<'a> BatchWatch<'a> {
         }
     }
 
-    /// Whether "Stop after this clip" wants the batch held. Not before the
-    /// first marker: the hook drops a hold sent ahead of the batch's start.
-    fn stops_after_clip(&self) -> bool {
-        self.clock.last_marker_at.is_some() && self.io.stop_cause.after_clip_asked()
+    /// What a marker says of where the batch is, for "Stop after this clip".
+    fn note_clip_boundary(&mut self, marker: &crate::obs::Marker) {
+        use crate::obs::MarkerKind;
+        match marker.kind {
+            MarkerKind::DemoStart | MarkerKind::NextClip => self.io.stop_cause.clip_announced(),
+            MarkerKind::StartRecord => {
+                self.io.stop_cause.clip_started();
+                self.clip_ended_at = None;
+            }
+            MarkerKind::StopRecord => self.clip_ended_at = Some(Instant::now()),
+            MarkerKind::BatchComplete => self.clip_ended_at = None,
+            MarkerKind::Other if marker.label == BATCH_HELD => self.clip_ended_at = None,
+            _ => {}
+        }
+    }
+
+    /// Says the batch holds for "Stop after this clip" when the hook's own
+    /// word doesn't come: it goes over the events pipe only, and a hook
+    /// without one (`GOLDSRC_HOOKS_EVENTS=0`, or its name taken, #2265) would
+    /// hold for good. No clip has started since the last one ended, so none
+    /// is cut short even if the batch did not hold.
+    fn end_hold_nobody_reported(&mut self) {
+        let waited = self.hold_sent
+            && self.io.stop_cause.after_clip_due()
+            && self
+                .clip_ended_at
+                .is_some_and(|at| at.elapsed() >= HELD_UNHEARD);
+        if waited {
+            self.clip_ended_at = None;
+            let _ = self.io.tx.send(EngineEvent::Held);
+        }
     }
 
     /// Tell the hook's batch when the hold changes: for Render While
     /// Capturing (#861), or to stop after the clip it records. A failed send
     /// tries again a second later.
     fn send_hold(&mut self) {
-        let want_hold = self.io.hold.load(Ordering::Relaxed) || self.stops_after_clip();
+        let want_hold = self.io.hold.load(Ordering::Relaxed) || self.io.stop_cause.after_clip_due();
         if !hold_send_due(
             self.io.hook_runs_batch,
             want_hold,

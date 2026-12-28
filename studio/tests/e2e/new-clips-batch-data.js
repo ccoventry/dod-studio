@@ -26,12 +26,14 @@ export async function startBatch(page) {
   return payload;
 }
 
-/** The game has recorded the clips before `n` (from 0) and records that one. */
-export async function goTo(page, n) {
+/** The game has recorded the clips before `n` (from 0) and records that one, or with
+ *  `seeking` is still on its way to it. */
+export async function goTo(page, n, { seeking = false } = {}) {
   for (let i = 0; i <= n; i += 1) {
     await status(page, { stage: 'capturing', index: i, seconds_left: 120 * (4 - i) });
     await emit(page, 'capture_fast_forward_to_clip', { demo_index: i + 1, demo_total: 4, clip_index: 1, clip_count_this_demo: 1, clips_so_far: i, total_batch_clips: 4 });
-    if (i < n) await emit(page, 'capture_clip_recorded', null);
+    if (i < n || !seeking) await emit(page, 'capture_clip_started', { clip: i });
+    if (i < n) await emit(page, 'capture_clip_recorded', { clip: i });
   }
 }
 
@@ -50,8 +52,9 @@ export async function endBatch(page, { session_id }, { results, stoppedFor, ende
   }));
   const captured = results.filter((result) => result === 'ok').length;
   await status(page, { stage: 'checking', index: 4 });
+  // In the order the backend sends them: the end, then what the check found.
+  await emit(page, 'capture_status', { running: false, status: 'Finished', stopped_for: stoppedFor, clips_captured: captured, clips_total: 4 });
   await emit(page, 'capture_takes_verified', {
     session_id, outcome: stoppedFor ? 'stopped' : 'complete', ended_by: endedBy, total_count: 4, captured_count: captured, renderable_count: captured, capture_fps: 120, blocks,
   });
-  await emit(page, 'capture_status', { running: false, status: 'Finished', stopped_for: stoppedFor, clips_captured: captured, clips_total: 4 });
 }
