@@ -14,6 +14,8 @@ PLAN is one of:
             then one short pass each way with the alpha matte
     hud     separate HUD: today (all Ut Video), then the mix (picture to NVENC, HUD to Ut Video,
             the HUD rendered to ProRes 4444 with alpha), twice
+    movie   a movie project's own clips and settings, from movie_clips.py: today, direct, direct, today.
+            Needs --movie; its size, rate, codecs, commands and renders at once replace the ones here
 
 "Today" is what Studio's Render While Capturing does: HLAE records Ut Video, and every take is
 rendered to ProRes 422 with Studio's own FFmpeg arguments while the next clips record. "Direct"
@@ -31,6 +33,7 @@ import ctypes
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -46,10 +49,23 @@ NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 FPS = 300
 W, H = 2560, 1440
 FFMPEG = "ffmpeg"
+MOVIE = None
 
-# What HLAE puts in front of the options (AfxHookGoldSrc, `mirv_movie_ffmpeg ... options`).
-HLAE_IN = ["-f", "rawvideo", "-pixel_format", "bgr24", "-framerate", str(FPS), "-video_size", f"{W}x{H}",
-           "-i", "pipe:0", "-vf", "setsar=sar=1/1,vflip"]
+
+def hlae_in():
+    """What HLAE puts in front of the options (AfxHookGoldSrc, `mirv_movie_ffmpeg ... options`)."""
+    return ["-f", "rawvideo", "-pixel_format", "bgr24", "-framerate", str(FPS), "-video_size", f"{W}x{H}",
+            "-i", "pipe:0", "-vf", "setsar=sar=1/1,vflip"]
+
+
+def use_movie(path):
+    """A movie's own settings in place of the ones above."""
+    global MOVIE, W, H, FPS, UT, PRORES
+    MOVIE = json.loads(Path(path).read_text(encoding="utf-8"))
+    W, H, FPS = MOVIE["width"], MOVIE["height"], MOVIE["fps"]
+    UT, PRORES = MOVIE["capture_args"], MOVIE["render_args"]
+
+
 UT = "-c:v utvideo -pix_fmt gbrp"
 NVENC = "-c:v hevc_nvenc -preset p4 -tune hq -rc constqp -qp 15"
 P4 = f"{NVENC} -pix_fmt yuv420p -tag:v hvc1"
@@ -169,7 +185,7 @@ def through_pipe(src, options, dst, frames=None, view=None):
     cut = ["-frames:v", str(frames)] if frames else []
     decode = subprocess.Popen([FFMPEG, "-v", "error", "-i", str(src), *cut, "-an", "-vf", "vflip", "-f", "rawvideo",
                                "-pix_fmt", "bgr24", "-"], stdout=subprocess.PIPE, creationflags=NO_WINDOW)
-    r = subprocess.run([FFMPEG, "-y", "-v", "error", *HLAE_IN, *options.split(), str(dst)], stdin=decode.stdout,
+    r = subprocess.run([FFMPEG, "-y", "-v", "error", *hlae_in(), *options.split(), str(dst)], stdin=decode.stdout,
                        capture_output=True, creationflags=NO_WINDOW)
     decode.stdout.close()
     if decode.wait() or r.returncode:
@@ -297,7 +313,7 @@ class Console:
 
 
 def streams_of(kind):
-    return {"plain": ["all"], "split": ["world", "entity"], "hud": ["all", "hudcolor", "hudalpha"]}[kind]
+    return {"plain": ["all"], "movie": ["all"], "split": ["world", "entity"], "hud": ["all", "hudcolor", "hudalpha"]}[kind]
 
 
 def option_lines(p):
@@ -308,6 +324,9 @@ def option_lines(p):
              f"mirv_movie_splitstreams {3 if p['streams'] == 'split' else 0}",
              f"mirv_movie_separate_hud {1 if p['streams'] == 'hud' else 0}", "mirv_movie_ffmpeg all enabled 1"]
     lines += p.get("commands", [])
+    # The movie's own come first, so none can undo what the recording needs.
+    if MOVIE:
+        lines = MOVIE["lines"] + lines + ["mirv_movie_export_sound 1"]
     if p["way"] == "today":
         return lines + [line("all", UT, "video.avi")]
     lines.append(line("all", p.get("options", P4), "video.mp4"))
@@ -320,19 +339,26 @@ def option_lines(p):
 def batch_file(p, rec):
     """The pass as a `ds_capture_batch` file (goldsrc-hooks/src/batch.rs)."""
     rows = ["dodstudio-batch 1"]
+    timed = MOVIE["timed"] if MOVIE else []
+    # The seek lands before the first timed command, and the demo plays on past the last.
+    # A kill's line in the feed has to go before the recording starts, as it does in Studio.
+    settle = 8 if MOVIE else 5
     for i, c in enumerate(p["clips"]):
         s, e = c["start"], c["start"] + c["length"]
         rows.append(f"demo\t{c['demo']}")
         rows += [f"init\t{x}" for x in option_lines(p)]
         rows.append(f'init\tmirv_movie_filename "{rec / p["name"] / c["name"]}"')
-        rows += [f"seek\t0.000\t{s - 5:.3f}",
+        # Studio counts them from the first and the last kill, not from the clip's ends.
+        at = [(c["last_kill"] + t["offset"] if t["after"] else c["first_kill"] - t["offset"], t["command"]) for t in timed]
+        rows += [f"at\t{when:.3f}\t{command}" for when, command in at]
+        rows += [f"seek\t0.000\t{min([s - settle] + [when - 1 for when, _ in at]):.3f}",
                  f'at\t0.000\techo "[dod-studio] DEMO_START {i + 1} {len(p["clips"])} 1"',
                  f'at\t0.000\techo "[dod-studio] NEXT_CLIP {i + 1} {len(p["clips"])} 1 1"',
                  f"at\t{s - 1:.3f}\tstopsound",
                  f"at\t{s:.3f}\tmirv_recordmovie_start", f"at\t{s:.3f}\tstopsound",
                  f'at\t{s:.3f}\techo "[dod-studio] START_RECORD - Tick {i + 1}"',
                  f"at\t{e:.3f}\tmirv_recordmovie_stop", f'at\t{e:.3f}\techo "[dod-studio] STOP_RECORD - Tick {i + 1}"',
-                 f"next\t{e + 1:.3f}"]
+                 f"next\t{max([e + 1] + [when + 0.5 for when, _ in at]):.3f}"]
     # Studio ends the game after the last clip, so the demo mustn't play on beside the last renders.
     rows.append("end\tdisconnect")
     rows.append(f"end\techo DIRECT_NVENC_PASS_DONE_{p['name']}")
@@ -387,7 +413,7 @@ def make_plan(name, clips, renders, beside):
 
     # Loads every demo and map once, so the first timed pass isn't the only one that waits for the disk.
     streams = name
-    warm = p("warmup", "direct", streams, [{**c, "length": 2} for c in short])
+    warm = p("warmup", "direct", "plain" if name == "movie" else streams, [{**c, "length": 2} for c in short])
     if name == "plain":
         plan = [warm, p("today1", "today", "plain", short), p("direct1", "direct", "plain", short),
                 p("direct2", "direct", "plain", short), p("today2", "today", "plain", short),
@@ -396,6 +422,10 @@ def make_plan(name, clips, renders, beside):
         # One lossless clip stays for the picture check.
         plan[1]["keep_clip"] = short[0]["name"]
         return plan
+    if name == "movie":
+        # The first pass each way stays on disk for the picture check.
+        return [warm, p("today1", "today", "plain", short, keep=True, keep_renders=True), p("direct1", "direct", "plain", short, keep=True),
+                p("direct2", "direct", "plain", short), p("today2", "today", "plain", short)]
     if name == "split":
         green = ["mirv_matte_method 1", "mirv_matte_setcolor 0 255 0"]
         alpha = ["mirv_matte_method 2"]
@@ -513,7 +543,7 @@ def record_pass(p, a, probe, pid, console, load):
     if failed and not problem:
         problem = f"a clip was not finished: {failed[0][:300]}"
     result = {"name": p["name"], "way": p["way"], "streams": p["streams"], "footage": footage, "problem": problem,
-              "options": option_lines(p), "clips": clips}
+              "options": option_lines(p)[len(MOVIE["lines"]) if MOVIE else 0:], "clips": clips}
     whole = [c for c in clips.values() if "stop" in c]
     for c in whole:
         c["seconds"] = round(c["stop"] - c["start"], 2)
@@ -555,7 +585,7 @@ def look_and_count(p, clips, out):
                      out / "look" / f"{name}-{label}-{p['name']}.png"])
                 seen = grey(path, max(0, middle - 60), 120)
                 f["bright"], f["moves"] = round(float(seen.mean()), 1), round(float(np.abs(np.diff(seen[::10], axis=0)).mean()), 2)
-                if p["way"] == "today" and label != "hud":
+                if p["way"] == "today" and label != "hud" and not p.get("keep_renders"):
                     path.unlink()
             except Exception as why:  # noqa: BLE001
                 f["error"] = str(why)
@@ -576,6 +606,8 @@ def record(a):
     rec.mkdir(parents=True, exist_ok=True)
     a.out, a.rec = str(out), str(rec)
     clips = json.loads(Path(a.clips).read_text(encoding="utf-8"))
+    if MOVIE:
+        a.install, a.renders, a.while_capturing = MOVIE["install"], MOVIE["renders"], MOVIE["while_capturing"]
     plan = make_plan(a.plan, clips, a.renders, min(a.renders, a.while_capturing))
     if a.only:
         plan = [p for p in plan if p["name"] in a.only.split(",")]
@@ -583,21 +615,26 @@ def record(a):
         for c in p["clips"]:
             if not Path(c["demo"]).is_file():
                 sys.exit(f"demo not found: {c['demo']}")
+    if MOVIE and shutil.disk_usage(rec).free < MOVIE["needs_gb"] * 1e9:
+        sys.exit(f"the recordings need about {MOVIE['needs_gb']} GB free on that drive")
     before = set(probe.pids_named("hl.exe"))
     if before:
         sys.exit("a game is running already: nothing was started")
     console = Console(probe.INSTALLS[a.install] / "qconsole.log")
     log = open(out / "probe.log", "wb")
     env = {k: v for k, v in os.environ.items() if k not in ("DOD_STUDIO_LOG_DIR", "DOD_STUDIO_DATA_DIR")}
-    game = subprocess.Popen([sys.executable, "-I", str(PROBE), "--install", a.install, "--dll", a.dll, "--addons", "--demoedit",
+    # With `developer` on, FFmpeg's own warnings show in the picture.
+    more = ["--game", MOVIE["game_folder"]] if MOVIE else []
+    developer = "" if MOVIE else " +developer 1"
+    game = subprocess.Popen([sys.executable, "-I", str(PROBE), "--install", a.install, "--dll", a.dll, *more, "--addons", "--demoedit",
                              "--width", str(W), "--height", str(H), "--out", str(out / "probe"),
-                             "--launch-args", "-dodstudio_start_behind +ds_capture_run_in_background 1 +ds_capture_stay_behind 1 +developer 1",
+                             "--launch-args", "-dodstudio_start_behind +ds_capture_run_in_background 1 +ds_capture_stay_behind 1" + developer,
                              "--step", "wait 10", "--step", "listen_events", "--step", "cmd ds_capture_batch away",
                              "--step", "cmd echo DIRECT_NVENC_READY",
                              "--step", f"waitfor DIRECT_NVENC_ALL_DONE {a.limit * 60}"],
                             stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=NO_WINDOW)
     note_pid(out, "game_probe.py", game.pid)
-    results, load = {"install": a.install, "plan": a.plan, "renders": a.renders, "while_capturing": a.while_capturing, "cpus": os.cpu_count(), "passes": []}, Load(out)
+    results, load = {"install": a.install, "size": [W, H, FPS], "plan": a.plan, "renders": a.renders, "while_capturing": a.while_capturing, "cpus": os.cpu_count(), "passes": []}, Load(out)
     pid = None
     try:
         end = time.time() + 180
@@ -679,17 +716,17 @@ def clip_at(p, clip, stream, rec):
     return rec / p["name"] / clip / "take0000" / stream / f"video.{ext}"
 
 
-def vmaf(test, ref, folder):
+def vmaf(test, ref, folder, frames=900):
     # The log's path is relative: a drive letter's colon would end the option.
-    graph = ("[0:v]trim=end_frame=900,format=yuv444p10le,settb=1/300,setpts=N[d];[1:v]trim=end_frame=900,format=yuv444p10le,"
-             "settb=1/300,setpts=N[r];[d][r]libvmaf=log_fmt=json:log_path=vmaf.json:n_subsample=2:n_threads=8:feature=name=float_ssim|name=psnr")
+    graph = (f"[0:v]trim=end_frame={frames},format=yuv444p10le,settb=1/{FPS},setpts=N[d];[1:v]trim=end_frame={frames},format=yuv444p10le,"
+             f"settb=1/{FPS},setpts=N[r];[d][r]libvmaf=log_fmt=json:log_path=vmaf.json:n_subsample=2:n_threads=8:feature=name=float_ssim|name=psnr")
     run([FFMPEG, "-v", "error", "-i", test, "-i", ref, "-lavfi", graph, "-f", "null", "-"], cwd=folder)
     m = json.loads((Path(folder) / "vmaf.json").read_text())["pooled_metrics"]
     return {"vmaf": round(m["vmaf"]["mean"], 2), "ssim": round(m["float_ssim"]["mean"], 5), "psnr_y": round(m["psnr_y"]["mean"], 2)}
 
 
-def cut(src, dst, frames=900):
-    run([FFMPEG, "-y", "-v", "error", "-i", src, "-an", "-c", "copy", "-frames:v", frames, dst])
+def cut(src, dst, frames=900, first=0):
+    run([FFMPEG, "-y", "-v", "error", *seek_to(first), "-i", src, "-an", "-c", "copy", "-frames:v", frames, dst])
     return dst
 
 
@@ -733,6 +770,57 @@ def matte_check(lossless, out, green):
     run([FFMPEG, "-y", "-v", "error", "-i", today, "-i", direct, "-lavfi", f"[0:v]{box},format=rgb24[a];[1:v]{box},format=rgb24[b];[a][b]hstack",
          "-frames:v", "1", out / f"matte-{'green' if green else 'alpha'}-today-left-direct-right.png"])
     return r
+
+
+def label(text, folder):
+    """A drawtext filter with `text`, or nothing where FFmpeg or Windows has no font for it."""
+    font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "arial.ttf"
+    if not font.is_file() or b" drawtext " not in run([FFMPEG, "-hide_banner", "-filters"]).stdout:
+        return "null"
+    # A path with a drive letter's colon would end the option, so the font lies beside the pictures.
+    if not (Path(folder) / "font.ttf").exists():
+        (Path(folder) / "font.ttf").write_bytes(font.read_bytes())
+    return f"drawtext=fontfile=font.ttf:text='{text}':x=12:y=12:fontsize=30:fontcolor=white:box=1:boxcolor=black@0.7:boxborderw=8"
+
+
+def side_by_side(shots, folder, dst, box=None, zoom=1, stack="hstack", size=None):
+    """One picture of [(what it says, file, frame)], whole or the part `box` = (x, y, w, h)."""
+    inputs, graph = [], []
+    for i, (text, path, n) in enumerate(shots):
+        inputs += [*seek_to(n), "-i", path]
+        part = f"crop={box[2]}:{box[3]}:{box[0]}:{box[1]},scale=iw*{zoom}:ih*{zoom}:flags=neighbor," if box else ""
+        part += f"scale={size}:flags=lanczos," if size else ""
+        graph.append(f"[{i}:v]{part}format=rgb24,{label(text, folder)},trim=end_frame=1[s{i}]")
+    graph.append("".join(f"[s{i}]" for i in range(len(shots))) + f"{stack}={len(shots)}")
+    run([FFMPEG, "-y", "-v", "error", *inputs, "-filter_complex", ";".join(graph), "-frames:v", "1", dst], cwd=folder)
+
+
+def worst_spot(source, others, n, size=(480, 270)):
+    """Where in frame `n` the copies differ most from the lossless recording."""
+    ref = rgb_frame(source, n).astype(np.int16)
+    off = sum(np.abs(rgb_frame(o, n).astype(np.int16) - ref).sum(axis=2) for o in others).astype(np.int64)
+    w, h = size
+    total = np.pad(off.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+    xs, ys = np.arange(0, W - w + 1, 20), np.arange(0, H - h + 1, 20)
+    block = total[ys + h][:, xs + w] - total[ys][:, xs + w] - total[ys + h][:, xs] + total[ys][:, xs]
+    y, x = np.unravel_index(int(block.argmax()), block.shape)
+    return int(xs[x]), int(ys[y]), w, h
+
+
+def same_moment(path, picture, fps):
+    """The frame of a finished video that looks most like `picture`, and how well it fits."""
+    seen, best = [], None
+    w, h = 320, 180
+    p = subprocess.Popen([str(FFMPEG), "-v", "error", "-i", str(path), "-an", "-vf", f"scale={w}:{h}:flags=area,format=gray", "-fps_mode", "passthrough",
+                          "-f", "rawvideo", "-"], stdout=subprocess.PIPE, creationflags=NO_WINDOW)
+    while len(frame := p.stdout.read(w * h)) == w * h:
+        seen.append(float(np.mean((np.frombuffer(frame, np.uint8).reshape(h, w).astype(np.float32) - picture) ** 2)))
+    if p.wait() or not seen:
+        raise RuntimeError(f"{Path(path).name} couldn't be read")
+    best = int(np.argmin(seen))
+    typical = float(np.median(seen))
+    return {"frame": best, "at_seconds": round(best / fps, 2), "error": round(seen[best], 1), "typical_error": round(typical, 1),
+            "same moment": seen[best] < typical / 2}
 
 
 def rgb_frame(path, n):
@@ -852,6 +940,68 @@ def check(a):
 
         part("BT.709 options in the game", right_way_up)
 
+    if results["plan"] == "movie":
+        t1, d1 = passes["today1"], passes["direct1"]
+        clips = {c["name"]: c for c in json.loads(Path(a.clips).read_text(encoding="utf-8"))}
+        folder = out / "pictures"
+        folder.mkdir(exist_ok=True)
+
+        def held_back():
+            return {p["name"]: {n: {"times its length": round(c["seconds"] / c["length"], 2), **c["load"]} for n, c in p["clips"].items() if "seconds" in c}
+                    for p in results["passes"]}
+
+        part("what held it back, per clip", held_back)
+        three = 3 * FPS
+        for name, c in clips.items():
+            source, direct = clip_at(t1, name, "all", rec), clip_at(d1, name, "all", rec)
+            whole = int(c["length"] * FPS)
+            middle = whole // 2
+
+            part(f"{name}: sound and picture, direct against today",
+                 lambda: together(t1, d1, name, ["all"], (1, round(c["length"] / 2, 1), round(c["length"] - 5, 1))))
+
+            def scores():
+                """Three seconds from the middle of the lossless recording, made into both formats: the same frames."""
+                src = cut(source, folder / f"{name}-source.avi", three, middle - three // 2)
+                today, new = folder / f"{name}-today.mov", folder / f"{name}-direct.mp4"
+                run([FFMPEG, "-y", "-v", "error", "-i", src, *PRORES, today])
+                through_pipe(src, P4, new)
+                got = {}
+                for what, path in ((f"today ({MOVIE['render_codec']})", today), ("direct", new)):
+                    got[what] = {**vmaf(path, src, folder, three), "gb_per_minute": round(path.stat().st_size / 1e9 / 3 * 60, 2)}
+                return got
+
+            part(f"{name}: picture, same frames", scores)
+
+            def stills():
+                src, today, new = (folder / f"{name}-{x}" for x in ("source.avi", "today.mov", "direct.mp4"))
+                n = three // 2
+                side_by_side([("Today", today, n), ("NVENC", new, n)], folder, folder / f"{name}-whole.png")
+                box = worst_spot(src, (today, new), n)
+                side_by_side([("Lossless", src, n), ("Today", today, n), ("NVENC", new, n)], folder, folder / f"{name}-worst-spot.png", box, 3)
+                return {"worst spot (x, y, width, height)": box}
+
+            part(f"{name}: stills", stills)
+
+            def old():
+                got = c.get("old")
+                if not got:
+                    return "no finished video of this clip on disk"
+                found = same_moment(got["path"], grey(source, middle, 1)[0], got.get("fps") or FPS)
+                size = Path(got["path"]).stat().st_size
+                found.update(codec=got.get("codec"), size=[got.get("width"), got.get("height"), got.get("fps")],
+                             gb_per_minute=round(size / 1e9 / got["seconds"] * 60, 1) if got.get("seconds") else None)
+                if found["same moment"]:
+                    # Its frames are counted at its own rate; the two test recordings follow at theirs.
+                    picture = folder / f"{name}-old.png"
+                    at = max(0, (found["frame"] - 0.25) / (got.get("fps") or FPS))
+                    run([FFMPEG, "-y", "-v", "error", "-ss", f"{at:.6f}", "-i", got["path"], "-an", "-frames:v", "1", picture])
+                    side_by_side([("Your finished clip", picture, 0), ("Today", t1["clips"][name]["files"]["all"]["file"], middle), ("NVENC", direct, middle)],
+                                 folder, folder / f"{name}-with-old.png", stack="vstack", size="1280:-2")
+                return found
+
+            part(f"{name}: against the finished video in the movie", old)
+
     if results["plan"] in ("split", "hud"):
         streams = streams_of(results["plan"])
 
@@ -895,7 +1045,8 @@ def main():
     p.add_argument("--install", choices=["pre", "post"])
     p.add_argument("--dll", help="the hook DLL built from this worktree")
     p.add_argument("--clips", help="clips.json")
-    p.add_argument("--plan", choices=["plain", "split", "hud"])
+    p.add_argument("--plan", choices=["plain", "split", "hud", "movie"])
+    p.add_argument("--movie", help="movie.json from movie_clips.py, for --plan movie")
     p.add_argument("--only", help="only these passes, comma separated")
     p.add_argument("--renders", type=int, default=2, help="Studio's render_max_concurrent: renders at once when nothing records")
     p.add_argument("--while-capturing", type=int, default=1, help="Studio's renders_while_capturing: renders at once beside a recording")
@@ -903,7 +1054,12 @@ def main():
     p.add_argument("--ffmpeg", default="ffmpeg")
     a = p.parse_args()
     FFMPEG = a.ffmpeg
-    needs = {"record": ("rec", "install", "dll", "clips", "plan"), "check": ("rec",)}.get(a.what, ())
+    if a.movie:
+        use_movie(a.movie)
+        a.install, a.plan = MOVIE["install"], "movie"
+    elif a.plan == "movie":
+        p.error("--plan movie needs --movie")
+    needs = {"record": ("rec", "install", "dll", "clips", "plan"), "check": ("rec", "clips") if a.movie else ("rec",)}.get(a.what, ())
     missing = [n for n in needs if not getattr(a, n)]
     if missing:
         p.error("needs " + ", ".join("--" + n for n in missing))
