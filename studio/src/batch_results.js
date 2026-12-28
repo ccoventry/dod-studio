@@ -238,7 +238,7 @@ function render() {
 
   const summary = document.createElement('p');
   summary.className = `batch-results-summary batch-results-${state.kind}`;
-  const outcome = state.kind ? S.outcome(state.kind, state.text) : '';
+  const outcome = state.kind ? placesNow(S.outcome(state.kind, state.text)) : '';
   const totals = state.totals
     ? S.totals(state.totals.onDisk, state.totals.takes, gbOrMbText(state.totals.bytes), state.totals.captured - state.totals.renderable)
     : state.noTakeCheck ? preGameLine(state.kind, state.text) : S.CHECKING;

@@ -15,7 +15,12 @@ const PLACES = {
   Pipeline: () => SECTIONS.advanced.title,
   Commands: () => SECTIONS.commands.title,
   Timing: () => SECTIONS.length.title,
-  'Output Format': (text) => (text.includes('OBS') ? SECTIONS.obs : SECTIONS.picture).title,
+  'Output Format': (text) => {
+    const { obs, picture } = SECTIONS;
+    if (!text.includes('OBS')) return picture.title;
+    // OBS's rate and connection are its own section's, the resolution isn't.
+    return text.includes('resolution') ? `${obs.title} and ${picture.title}` : obs.title;
+  },
   'Render Settings': (text) => (text.includes('export folder') ? SECTIONS.files : SECTIONS.render).title,
   // Only the clip name template is named by this one.
   'Render Output': () => SECTIONS.names.title,
@@ -44,5 +49,6 @@ export function placesNow(text) {
   return NAMED.reduce((out, pattern) => out.replace(pattern, placed), text)
     .replace(SETTING, (_, tab) => `Settings, ${PLACES[tab](text)} → `)
     .replace(/\bon the Configuration page\b|\bin Configuration\b/g, 'in Settings')
-    .replace('(Configuration)', '(Settings)');
+    .replace('(Configuration)', '(Settings)')
+    .replace("Output Format's own", `${SECTIONS.picture.title}'s own`);
 }

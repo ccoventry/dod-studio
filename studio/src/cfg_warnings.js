@@ -145,12 +145,16 @@ function filteredSection(rows) {
   return section(STRINGS.CFG.FILTERED_TITLE, STRINGS.CFG.FILTERED_ADVICE, items, 'var(--warn-salmon)');
 }
 
-function section(title, advice, rows, accent) {
+/** Why a banned command is, and the setting to use instead. */
+const bannedReason = (banned) => placesNow(STRINGS.CFG.BANNED_REASONS[banned.cvar]);
+
+function section(title, text, rows, accent) {
+  const advice = placesNow(text);
   const style = accent ? ` style="color:${accent}"` : '';
   return `
       <strong${style}>${title}</strong>
       <ul style="margin:6px 0 6px 18px; padding:0;">${rows}</ul>
-      <div style="opacity:.8">${placesNow(advice)}</div>`;
+      <div style="opacity:.8">${advice}</div>`;
 }
 
 /**
@@ -252,7 +256,7 @@ function render() {
   // merely advisory.
   if (bannedInit.length > 0) {
     const rows = bannedInit
-      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, placesNow(STRINGS.CFG.BANNED_REASONS[b.cvar])))}</code></li>`)
+      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, bannedReason(b)))}</code></li>`)
       .join('');
     initParts.push(section(STRINGS.CFG.BANNED_TITLE, STRINGS.CFG.BANNED_ADVICE, rows, 'var(--danger)'));
   }
@@ -321,7 +325,7 @@ function render() {
   // First of all — this one blocks Start Capture Batch.
   if (bannedScheduled.length > 0) {
     const rows = bannedScheduled
-      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, placesNow(STRINGS.CFG.BANNED_REASONS[b.cvar])))}</code></li>`)
+      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, bannedReason(b)))}</code></li>`)
       .join('');
     schedParts.push(section(STRINGS.CFG.BANNED_TITLE, STRINGS.CFG.BANNED_ADVICE, rows, 'var(--danger)'));
   }

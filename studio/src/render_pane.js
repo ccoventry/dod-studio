@@ -271,7 +271,7 @@ function wireActionsCell(cell) {
       const title = document.querySelector('#render-error-log-title');
       const body = document.querySelector('#render-error-log-body');
       if (title) title.textContent = job ? STRINGS.RENDER.errorLogTitleForJob(job.name) : STRINGS.RENDER.ERROR_LOG_TITLE_DEFAULT;
-      if (body) body.textContent = (job && job.error_log) || '';
+      if (body) body.textContent = placesNow((job && job.error_log) || '');
       if (modal) modal.style.display = 'flex';
     });
   });

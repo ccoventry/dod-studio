@@ -996,7 +996,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           // Without the engine's pointers at the log (#534); the log has them.
           const errorBody = STRINGS.CAPTURE.captureErrorToast(uiStatusText(payload.status) || STRINGS.CAPTURE.CAPTURE_ERROR_STATUS_DEFAULT);
           showToast(errorBody, "error");
-          notify('error', STRINGS.NOTIFICATIONS.CAPTURES_ERROR_TITLE, errorBody);
+          notify('error', STRINGS.NOTIFICATIONS.CAPTURES_ERROR_TITLE, placesNow(errorBody));
         } else if (kind === 'cancelled' || kind === 'room_stop') {
           const t = stopToast(kind, payload); showToast(t.text, t.type, t.ms);
           if (t.notifyTitle) notify('error', t.notifyTitle, t.text);

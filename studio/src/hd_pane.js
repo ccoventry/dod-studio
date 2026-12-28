@@ -486,7 +486,7 @@ export function initHdPane() {
     try {
       status = await hdStatus(gamePath());
     } catch (err) {
-      statusText.textContent = String(err);
+      statusText.textContent = placesNow(String(err));
       statusHead.replaceChildren();
       statusBody.innerHTML = '';
       return;

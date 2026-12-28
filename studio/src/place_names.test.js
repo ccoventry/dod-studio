@@ -17,6 +17,8 @@ describe('where a message says a setting is', () => {
     ['the custom codec', FINISH.SKIPPED_CUSTOM_ARGS, 'Add them in Settings, under Rendering.'],
     ['the clip name template', STRINGS.CLIP_NAME.renderTemplateInvalid('Why.'), 'Fix it in Settings, under Clip names.'],
     ['OBS', CAPTURE.OBS_NOT_CONNECTED_WARNING, 'connection in Settings, under OBS before'],
+    ['OBS and the resolution', STRINGS.OBS_DROP_RATE.fix(60), 'resolution (Settings, under OBS and Picture) and'],
+    ['the capture rate', CFG.HAZARD_ADVICE, "from Picture's own Capture FPS"],
     ['the AGR rate', CAPTURE.AGR_FPS_REQUIRED_WARNING, 'set it in Settings, under Picture (marked in red)'],
     ['a tab with no Configuration', CFG.BANNED_REASONS.mirv_movie_filename, 'location in Settings, under Where files go instead'],
     ['a tab in brackets', CFG.FILTERED_ADVICE, 'Seek Between Clips (Settings, under Advanced) is off'],
@@ -44,7 +46,7 @@ describe('where a message says a setting is', () => {
     expect(texts.length).toBeGreaterThan(1000);
     // Titles of today's own panels and tabs, which the new look doesn't show.
     const todays = [HIGHLIGHTS.SUBTAB_CONFIGURATION, STRINGS.CAPTURE_CONFIG.PANEL_TITLE, RENDER.TABLE_HEADER_SETTINGS_TITLE];
-    const old = /\bConfiguration\b|(Paths|Destinations|Pipeline|Commands|Timing|Output Format|Render Output|Players) tab\b/;
+    const old = /\bConfiguration\b|(Paths|Destinations|Pipeline|Commands|Timing|Output Format|Render Output|Players)('s| tab)\b/;
     expect(texts.filter((text) => !todays.includes(text) && old.test(placesNow(text)))).toEqual([]);
   });
 });
