@@ -7,6 +7,7 @@ use super::config::{RenderCodec, RenderConfig};
 use super::kill_times::{self, NoKillTimes};
 use super::scanner::{ClipData, ClipType};
 use lock_recover::lock_or_recover;
+use work::Work;
 
 mod added_sound;
 mod clip_frames;
@@ -21,6 +22,7 @@ pub mod segment_runners;
 mod segment_runs;
 mod segmented;
 pub mod thread_share;
+mod work;
 /// What marks a render's unfinished file name (#1439): a folder walk for
 /// finished clips skips names with it.
 pub use partial_output::PARTIAL_MARK;
@@ -434,7 +436,7 @@ pub async fn run_render_job(
     }
     let naming = OutputNaming::new(&job);
 
-    if job.is_source_copy {
+    if job.work == Work::CopyFile {
         copy_source_video(&job, &output_folder, &naming).await;
         return;
     }
@@ -472,8 +474,6 @@ pub async fn run_render_job(
         threads,
         out_file: &output.partial,
         tags: ffmpeg_args::FileTags::of(&job),
-        // A silent track has no end of its own.
-        shortest: !job.adds_sound || job.clip.has_no_sound,
     }
     .to_args();
     ffmpeg_run::run_ffmpeg(&job, args, &output).await;
@@ -608,12 +608,7 @@ struct RenderJob {
     fps_used: u32,
     fps_from_take: bool,
     is_hud: bool,
-    /// "Skip" — leave an OBS take as OBS wrote it. No FFmpeg involved at
-    /// all, just a copy into the export pool with the pipeline's naming applied.
-    is_source_copy: bool,
-    /// Skip on a take whose picture was recorded finished (#1863): FFmpeg
-    /// copies the picture as it is and adds the take's sound.
-    adds_sound: bool,
+    work: Work,
     /// Where the kills are in the video, or why nobody can say (part of
     /// #2067).
     kill_times: Result<String, NoKillTimes>,
@@ -630,8 +625,7 @@ impl RenderJob {
         let take_folder = PathBuf::from(&clip.take_folder);
         let (fps_used, fps_from_take) = super::take_meta::render_fps(&take_folder, config.fps);
         let is_hud = clip.clip_type == ClipType::HudOnly;
-        let is_skipped = config.target_codec == RenderCodec::SourceCopy;
-        let adds_sound = is_skipped && super::scanner::clip_is_finished_picture(&clip);
+        let work = Work::of(&clip, config.target_codec);
         // A HUD pass never uses them (`encode_settings`).
         let custom_args = config.custom_args().filter(|_| !is_hud);
         Self {
@@ -645,8 +639,7 @@ impl RenderJob {
             fps_used,
             fps_from_take,
             is_hud,
-            is_source_copy: is_skipped && !adds_sound,
-            adds_sound,
+            work,
         }
     }
 
@@ -715,7 +708,8 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
 
     // Skip mode never spawns FFmpeg, so a misconfigured FFmpeg path must not
     // block a plain file copy.
-    if !job.is_source_copy && !is_global && (!ffmpeg_path.exists() || !ffmpeg_path.is_file()) {
+    if job.work != Work::CopyFile && !is_global && (!ffmpeg_path.exists() || !ffmpeg_path.is_file())
+    {
         return Err(crate::messages::render::ffmpeg_not_found_at(
             ffmpeg_path.display(),
         ));
@@ -744,7 +738,7 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
     // offer the toggle at all (`clip_is_skip_eligible`), so this can never
     // quietly diverge from what the frontend thinks is skippable — this is
     // the actual enforcement, the frontend gate is only a convenience.
-    if job.is_source_copy && !super::scanner::clip_is_skip_eligible(clip) {
+    if job.work == Work::CopyFile && !super::scanner::clip_is_skip_eligible(clip) {
         return Err(if job.is_hud {
             crate::messages::render::skip_not_for_hud()
         } else if clip.wav_file.is_some() {
@@ -772,7 +766,7 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
 /// "Cancelled") that the scheduler's own transitions test against. The row
 /// itself shows the rate through the job's settings summary.
 fn log_render_fps(job: &RenderJob, fps_used: u32, fps_from_take: bool) {
-    if !job.is_source_copy && job.clip.video_file.is_none() {
+    if job.work != Work::CopyFile && job.clip.video_file.is_none() {
         let source = if fps_from_take {
             crate::messages::render::FPS_FROM_TAKE.to_string()
         } else {

@@ -10,11 +10,10 @@ import { renderFfmpegFound } from './ipc_bridge.js';
  * What is missing to finish a batch with `codec`, or null when nothing is:
  * `{ ffmpeg, folder, copy }`, the first two true for each one missing. `copy`
  * says the clips would be copied as recorded ("Keep as captured"), which
- * needs no FFmpeg. Clips recorded finished (`addsSound`, #1863) do need it, to
- * add their sound.
+ * needs no FFmpeg.
  */
-export function finishNeeds({ codec, exportDirs, ffmpegFound, addsSound = false }) {
-  const copy = codec === 'source_copy' && !addsSound;
+export function finishNeeds({ codec, exportDirs, ffmpegFound }) {
+  const copy = codec === 'source_copy';
   const ffmpeg = !copy && !ffmpegFound;
   const folder = (exportDirs || []).filter(Boolean).length === 0;
   return ffmpeg || folder ? { ffmpeg, folder, copy } : null;

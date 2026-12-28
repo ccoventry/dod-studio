@@ -33,6 +33,7 @@ fn job_with(runners: &SegmentRunners) -> RenderJob {
         alpha_folder: None,
         partial: None,
         has_no_sound: false,
+        finished_picture: false,
     };
     RenderJob::new(
         "7".to_string(),

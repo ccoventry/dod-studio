@@ -87,8 +87,8 @@ pub fn first_banned_command_error(
 /// the batch would run to its end and leave takes with no picture. An HLAE
 /// with no FFmpeg at all has its own warning (`hlae_ffmpeg`) and isn't asked.
 ///
-/// Runs FFmpeg for about a second: call it off the async threads.
-pub fn require_working_encoder(config: &PatcherConfig) -> Result<(), String> {
+/// Takes about a second.
+pub async fn require_working_encoder(config: &PatcherConfig) -> Result<(), String> {
     if config.capture_mode != CaptureMode::DirectToVideo
         || !config.ffmpeg_capture_codec.records_finished_picture()
     {
@@ -99,14 +99,14 @@ pub fn require_working_encoder(config: &PatcherConfig) -> Result<(), String> {
     let Some(ffmpeg) = found.program() else {
         return Ok(());
     };
-    let asked = encoder_check::can_encode(
+    let test = encoder_check::EncoderTest {
         ffmpeg,
-        config.ffmpeg_capture_codec.args(),
-        config.resolution_width,
-        config.resolution_height,
-        config.capture_fps,
-    );
-    match asked {
+        codec_args: config.ffmpeg_capture_codec.args(),
+        width: config.resolution_width,
+        height: config.resolution_height,
+        fps: config.capture_fps,
+    };
+    match test.run().await {
         Ok(()) => {
             log_markdown(&crate::messages::capture::nvenc_check_passed(
                 ffmpeg.display(),
@@ -118,7 +118,9 @@ pub fn require_working_encoder(config: &PatcherConfig) -> Result<(), String> {
                 ffmpeg.display(),
                 &why,
             ));
-            Err(crate::messages::capture::nvenc_unavailable(&why))
+            Err(crate::messages::capture::nvenc_unavailable(
+                &encoder_check::in_short(&why),
+            ))
         }
     }
 }
@@ -155,8 +157,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_the_graphics_cards_codec_asks_ffmpeg_first() {
+    #[tokio::test]
+    async fn only_the_graphics_cards_codec_asks_ffmpeg_first() {
         use native::patch::CaptureCodec;
         let root = crate::test_support::Scratch::new("guard_nvenc");
         let ffmpeg = root.join("ffmpeg").join("bin");
@@ -166,15 +168,15 @@ mod tests {
         std::fs::write(ffmpeg.join("ffmpeg.exe"), b"").unwrap();
         let mut cfg = config(CaptureMode::DirectToVideo, 0);
         cfg.hlae_path = root.join("HLAE.exe").to_string_lossy().into_owned();
-        assert_eq!(require_working_encoder(&cfg), Ok(()));
+        assert_eq!(require_working_encoder(&cfg).await, Ok(()));
         cfg.ffmpeg_capture_codec = CaptureCodec::HevcNvenc;
-        assert!(require_working_encoder(&cfg).is_err());
+        assert!(require_working_encoder(&cfg).await.is_err());
         // Another mode never runs it, and an HLAE with no FFmpeg isn't asked.
         cfg.capture_mode = CaptureMode::Obs;
-        assert_eq!(require_working_encoder(&cfg), Ok(()));
+        assert_eq!(require_working_encoder(&cfg).await, Ok(()));
         cfg.capture_mode = CaptureMode::DirectToVideo;
         cfg.hlae_path = root.join("nowhere.exe").to_string_lossy().into_owned();
-        assert_eq!(require_working_encoder(&cfg), Ok(()));
+        assert_eq!(require_working_encoder(&cfg).await, Ok(()));
     }
 
     #[test]

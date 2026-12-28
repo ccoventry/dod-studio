@@ -103,7 +103,7 @@ fn read_u32_at<R: Read + Seek>(reader: &mut R, atom: Atom, offset: u64) -> io::R
 
 /// A finished recording of `frames` frames at 2560x1440, as an MP4's atoms.
 #[cfg(test)]
-pub(super) fn test_video(frames: u32) -> Vec<u8> {
+pub(crate) fn test_video(frames: u32) -> Vec<u8> {
     tests::mov(&[tests::track(b"vide", frames)])
 }
 

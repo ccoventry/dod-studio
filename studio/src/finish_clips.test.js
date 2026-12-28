@@ -347,7 +347,7 @@ describe('createFinishController', () => {
 });
 
 describe('renderPayloadFor for clips recorded finished (#1863)', () => {
-  it('asks for Skip whatever the finish codec, even Custom with no arguments', () => {
+  it('is never held up by Custom with no arguments, which only a layer beside them would use', () => {
     const settings = {
       codecs: { obs: 'source_copy', video: 'render_tab', frames: 'render_tab', renderCodec: 'custom', renderCustomArgs: '' },
       renderFps: 300, maxConcurrent: 2, ffmpegPath: null,
@@ -356,7 +356,9 @@ describe('renderPayloadFor for clips recorded finished (#1863)', () => {
       settings, exportDirs: ['E:/out'], recordedFinished,
     });
     expect(build(false)).toEqual({ skip: 'custom_args' });
-    expect(build(true).payload).toMatchObject({ codec: 'source_copy', custom_codec_args: '' });
+    expect(build(true).payload).toMatchObject({ codec: 'prores_422', custom_codec_args: '' });
+    settings.codecs.video = 'dnxhr';
+    expect(build(true).payload.codec).toBe('dnxhr');
   });
 });
 

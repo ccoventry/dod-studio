@@ -395,9 +395,6 @@ pub(super) struct FfmpegArgs<'a> {
     pub(super) threads: usize,
     pub(super) out_file: &'a Path,
     pub(super) tags: FileTags<'a>,
-    /// End the file with its shorter track. Off where every frame of the
-    /// picture has to stay: a copied one whose wav is a few samples short.
-    pub(super) shortest: bool,
 }
 
 impl FfmpegArgs<'_> {
@@ -411,11 +408,9 @@ impl FfmpegArgs<'_> {
                 .iter()
                 .map(|s| s.to_string()),
         );
-        if self.shortest {
-            args.push("-shortest".to_string());
-        }
         args.extend(
             [
+                "-shortest",
                 // +faststart is only needed for HTTP streaming; omitting it avoids the
                 // post-render moov-atom rewrite pass on what can be multi-GB files.
                 "-progress",

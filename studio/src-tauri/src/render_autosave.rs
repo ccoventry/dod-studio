@@ -455,6 +455,7 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                     alpha_folder: None,
                     partial: None,
                     has_no_sound: false,
+                    finished_picture: false,
                 }),
                 status: status.to_string(),
                 speed: String::new(),
@@ -499,6 +500,7 @@ pub(super) mod fixtures {
             alpha_folder: None,
             partial: None,
             has_no_sound: false,
+            finished_picture: false,
         }
     }
 

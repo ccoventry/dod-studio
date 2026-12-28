@@ -5,102 +5,127 @@
 //! HLAE starts its FFmpeg only as a clip records, so without asking first the
 //! batch would run to its end and leave takes with no picture.
 
-use std::io::Write;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Stdio;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// Longest the test may take: it is about a second on a cold graphics card.
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// Longest wait for the last of stderr once FFmpeg has ended. A wrapper can
+/// leave a process of its own holding the pipe open.
+const STDERR_DRAIN_WAIT: Duration = Duration::from_secs(2);
 /// Frames sent. A few, so an encoder that only fails once it has buffered
 /// some still says so.
 const FRAMES: usize = 4;
 
-/// Encodes a few black frames with `codec_args` the way HLAE pipes them (raw
-/// `bgr24` on stdin, `AfxHookGoldSrc/filming.cpp`) and throws the result away.
-/// `Err` holds FFmpeg's own first line about it, or why it could not be asked.
-pub fn can_encode(
-    ffmpeg: &Path,
-    codec_args: &str,
-    width: i32,
-    height: i32,
-    fps: i32,
-) -> Result<(), String> {
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-loglevel", "error", "-f", "rawvideo"])
-        .args(["-pixel_format", "bgr24", "-framerate", &fps.to_string()])
-        .args(["-video_size", &format!("{width}x{height}"), "-i", "pipe:0"])
-        .args(["-vf", "setsar=sar=1/1,vflip"])
-        .args(codec_args.split_whitespace())
-        .args(["-f", "null", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
-    }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| crate::messages::could_not_run(ffmpeg.display(), e))?;
-    let frame = vec![0u8; width.max(0) as usize * height.max(0) as usize * 3];
-    // Written on a thread of its own: an FFmpeg that hangs without reading
-    // would otherwise hold this one past the timeout. One that gives up early
-    // breaks the pipe, and what it said about it is read below.
-    if let Some(mut stdin) = child.stdin.take() {
-        std::thread::spawn(move || {
-            for _ in 0..FRAMES {
-                if stdin.write_all(&frame).is_err() {
-                    return;
-                }
-            }
-        });
-    }
-    let said = first_line_of_stderr(&mut child);
-    match wait(&mut child) {
-        Some(true) => Ok(()),
-        Some(false) => Err(said()),
-        None => Err(crate::messages::encoder_test_timed_out(TIMEOUT.as_secs())),
-    }
+/// What a test runs: the FFmpeg, and what the batch will record with it.
+pub struct EncoderTest<'a> {
+    pub ffmpeg: &'a Path,
+    pub codec_args: &'a str,
+    pub width: i32,
+    pub height: i32,
+    pub fps: i32,
 }
 
-/// Whether the child ended well, or `None` when it was stopped at [`TIMEOUT`].
-fn wait(child: &mut Child) -> Option<bool> {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Some(status.success()),
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(20));
+impl EncoderTest<'_> {
+    /// Encodes a few black frames the way HLAE pipes them (raw `bgr24` on
+    /// stdin, `AfxHookGoldSrc/filming.cpp`) and throws the result away. `Err`
+    /// holds everything FFmpeg said about it, or why it could not be asked.
+    pub async fn run(&self) -> Result<(), String> {
+        let mut cmd = self.command();
+        let mut child = crate::sys::child_job::spawn_ending_with_studio(
+            &mut cmd,
+            crate::messages::FFMPEG_ENCODER_TEST,
+        )
+        .map_err(|e| crate::messages::could_not_run(self.ffmpeg.display(), e))?;
+        let mut stdin = child.stdin.take();
+        let mut stderr = child.stderr.take();
+        let mut said = Vec::new();
+        let asked = async {
+            let feed = async {
+                let frame = vec![0u8; self.width.max(0) as usize * self.height.max(0) as usize * 3];
+                if let Some(mut pipe) = stdin.take() {
+                    for _ in 0..FRAMES {
+                        // One that gives up early breaks the pipe; what it
+                        // said about it is on stderr.
+                        if pipe.write_all(&frame).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            };
+            let read = async {
+                if let Some(pipe) = &mut stderr {
+                    let _ = pipe.read_to_end(&mut said).await; // whatever was read is still said
+                }
+            };
+            tokio::pin!(read);
+            let mut read_all = false;
+            let ended = async { tokio::join!(feed, child.wait()).1 };
+            tokio::pin!(ended);
+            let status = loop {
+                tokio::select! {
+                    status = &mut ended => break status,
+                    () = &mut read, if !read_all => read_all = true,
+                }
+            };
+            if !read_all {
+                let _ = tokio::time::timeout(STDERR_DRAIN_WAIT, read).await; // the pipe may never close
             }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
+            status
+        };
+        match tokio::time::timeout(TIMEOUT, asked).await {
+            Ok(Ok(status)) if status.success() => Ok(()),
+            Ok(Ok(_)) => Err(said_or_nothing(&said)),
+            Ok(Err(e)) => Err(crate::messages::could_not_run(self.ffmpeg.display(), e)),
+            Err(_) => Err(crate::messages::encoder_test_timed_out(TIMEOUT.as_secs())),
         }
     }
+
+    fn command(&self) -> tokio::process::Command {
+        let mut cmd = tokio::process::Command::new(self.ffmpeg);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-f", "rawvideo"])
+            .args(["-pixel_format", "bgr24"])
+            .args(["-framerate", &self.fps.to_string()])
+            .args(["-video_size", &format!("{}x{}", self.width, self.height)])
+            .args(["-i", "pipe:0", "-vf", "setsar=sar=1/1,vflip"])
+            .args(self.codec_args.split_whitespace())
+            .args(["-f", "null", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
+        cmd
+    }
 }
 
-/// Starts reading the child's stderr, so a full pipe can't stall it, and
-/// returns what gives its first line once it has ended.
-fn first_line_of_stderr(child: &mut Child) -> impl FnOnce() -> String + use<> {
-    let reader = child.stderr.take().map(|mut stderr| {
-        std::thread::spawn(move || {
-            use std::io::Read;
-            let mut bytes = Vec::new();
-            let _ = stderr.read_to_end(&mut bytes);
-            String::from_utf8_lossy(&bytes).into_owned()
-        })
-    });
-    move || {
-        let text = reader.and_then(|r| r.join().ok()).unwrap_or_default();
-        text.lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or(crate::messages::FFMPEG_GAVE_NO_REASON)
-            .to_string()
+fn said_or_nothing(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr).trim().to_string();
+    if text.is_empty() {
+        crate::messages::FFMPEG_GAVE_NO_REASON.to_string()
+    } else {
+        text
+    }
+}
+
+/// The part of what FFmpeg said that a message has room for: the encoder's
+/// own lines (`[hevc_nvenc @ 000001...] ...`) without that prefix, two at
+/// most, as an old driver's second line names the version to install. Its first
+/// line when no encoder spoke.
+pub fn in_short(said: &str) -> String {
+    let lines = || said.lines().map(str::trim).filter(|l| !l.is_empty());
+    let from_encoder: Vec<&str> = lines()
+        .filter_map(|line| line.strip_prefix('[')?.split_once("] "))
+        .map(|(_, text)| text)
+        .take(2)
+        .collect();
+    if from_encoder.is_empty() {
+        lines().next().unwrap_or_default().to_string()
+    } else {
+        from_encoder.join(" ")
     }
 }
 
@@ -108,27 +133,57 @@ fn first_line_of_stderr(child: &mut Child) -> impl FnOnce() -> String + use<> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_encoder_the_ffmpeg_has_passes() {
+    async fn test_with(ffmpeg: &Path, codec_args: &str) -> Result<(), String> {
+        let test = EncoderTest {
+            ffmpeg,
+            codec_args,
+            width: 320,
+            height: 180,
+            fps: 300,
+        };
+        test.run().await
+    }
+
+    #[tokio::test]
+    async fn an_encoder_the_ffmpeg_has_passes() {
         let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
             return;
         };
         let codec = crate::patch::CaptureCodec::UtVideo.args();
-        assert_eq!(can_encode(&ffmpeg, codec, 320, 180, 300), Ok(()));
+        assert_eq!(test_with(&ffmpeg, codec).await, Ok(()));
     }
 
-    #[test]
-    fn an_encoder_it_does_not_have_says_why() {
+    #[tokio::test]
+    async fn an_encoder_it_does_not_have_says_why() {
         let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
             return;
         };
-        let err = can_encode(&ffmpeg, "-c:v no_such_encoder", 320, 180, 300).unwrap_err();
+        let err = test_with(&ffmpeg, "-c:v no_such_encoder")
+            .await
+            .unwrap_err();
         assert!(err.contains("no_such_encoder"), "{err}");
     }
 
-    #[test]
-    fn a_program_that_is_not_there_is_an_error() {
+    #[tokio::test]
+    async fn a_program_that_is_not_there_is_an_error() {
         let missing = Path::new("no-such-folder/ffmpeg.exe");
-        assert!(can_encode(missing, "-c:v utvideo", 320, 180, 300).is_err());
+        assert!(test_with(missing, "-c:v utvideo").await.is_err());
+    }
+
+    /// FFmpeg's own words for a driver too old for its NVENC: the second line
+    /// is the one that helps.
+    #[test]
+    fn a_message_gives_the_encoders_own_lines() {
+        let said = "[hevc_nvenc @ 0000021a] Driver does not support the required nvenc API version. Required: 13.0 Found: 12.1\n\
+                    [hevc_nvenc @ 0000021a] The minimum required Nvidia driver for nvenc is 570.0 or newer\n\
+                    [vost#0:0/hevc_nvenc @ 0000021b] Error while opening encoder\n";
+        assert_eq!(
+            in_short(said),
+            "Driver does not support the required nvenc API version. Required: 13.0 Found: 12.1 The minimum required Nvidia driver for nvenc is 570.0 or newer"
+        );
+        assert_eq!(
+            in_short("\nUnknown encoder 'hevc_nvenc'\nmore\n"),
+            "Unknown encoder 'hevc_nvenc'"
+        );
     }
 }

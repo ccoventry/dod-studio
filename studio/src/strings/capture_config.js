@@ -181,7 +181,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     CODEC_RAWVIDEO: 'Uncompressed (no CPU cost, huge)',
     // Shown in place of the hint below while HEVC (NVENC) is picked.
     CAPTURE_CODEC_NVENC_HINT:
-        'Clips come out finished: Studio only adds their sound, in seconds, even with “When a batch finishes” set to leave the takes. Needs an NVIDIA card. There is no lossless original, so pick Ut Video for clips you may render again. A batch with separate HUD, splitstream or no sound still records in Ut Video.',
+        'Clips come out finished: Studio only adds their sound, in seconds, even with “When a batch finishes” set to leave the takes. Needs an NVIDIA card. There is no lossless original and the colours are fixed, the same as in a render, so pick Ut Video for clips you may render again. A batch with separate HUD, splitstream, another HLAE layer or no sound still records in Ut Video.',
     // The tooltip above already hedges this, but a hover-only warning is easy
     // to miss, so it stays visible for every lossless codec.
     CAPTURE_CODEC_UNVERIFIED_HINT:

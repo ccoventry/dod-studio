@@ -5,22 +5,29 @@
 use std::path::{Path, PathBuf};
 
 use super::ffmpeg_args::{self, Encode};
+use super::work::Work;
 use super::{RenderJob, clip_frames};
 use crate::hlcr::scanner::ClipData;
 
 /// What such a render writes: the picture copied and the wav as it is, in a
 /// MOV. Not an MP4: its PCM sound plays as static in VEGAS
 /// (`ffmpeg_args::audio_codec_args`).
+///
+/// The sound is padded without end, so `-shortest` ends the clip with its
+/// picture: a wav a few samples short can't take the last frames with it, and
+/// a longer one is trimmed as any render trims it.
 fn settings() -> Encode<'static> {
     Encode {
-        video_args: vec!["-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy"],
+        video_args: vec![
+            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-af", "apad",
+        ],
         file_ext: ".mov",
     }
 }
 
 /// `job`'s encode: [`settings`] when it only adds the sound, else its codec's.
 pub(super) fn encode_for(job: &RenderJob) -> Result<Encode<'_>, String> {
-    if !job.adds_sound {
+    if job.work != Work::AddSound {
         return ffmpeg_args::encode_settings(job.is_hud, &job.config);
     }
     crate::log_markdown(&crate::messages::render::adding_sound_only(&job.job_id));
@@ -46,7 +53,7 @@ pub(super) fn skipped_clip_bytes(clip: &ClipData, fps: u32) -> Option<u64> {
 /// can be deleted next, and it is the only picture there is. Any other render
 /// passes.
 pub(super) fn check(job: &RenderJob, written: &Path) -> Result<(), String> {
-    if !job.adds_sound {
+    if job.work != Work::AddSound {
         return Ok(());
     }
     let video = job.clip.video_file.as_deref().unwrap_or_default();

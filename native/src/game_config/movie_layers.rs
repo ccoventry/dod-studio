@@ -5,7 +5,7 @@
 //! take with no sound both still need the render, so such a batch records in
 //! Ut Video instead (`PatcherConfig::settle_capture_codec`).
 
-use super::cfg_scan::{assigned_cvar, commands_in, scan_cached};
+use super::cfg_scan::{assigned_cvar, commands_in, scan};
 use super::console_line::leading_number;
 use super::game_dir_for;
 use super::init_stated::init_values_for;
@@ -13,8 +13,15 @@ use crate::patch::types::{CaptureCodec, CaptureMode, PatcherConfig};
 
 /// HLAE's sound beside the picture: off at 0.
 const SOUND: &str = "mirv_movie_export_sound";
-/// What is looked for. The two layers are on at any value but 0.
-const WATCHED: [&str; 3] = ["mirv_movie_separate_hud", "mirv_movie_splitstreams", SOUND];
+/// What is looked for. The layers are on at any value but 0: HLAE writes each
+/// as streams of its own beside the picture.
+const WATCHED: [&str; 5] = [
+    "mirv_movie_separate_hud",
+    "mirv_movie_splitstreams",
+    "mirv_movie_depthdump",
+    "mirv_movie_stereomode",
+    SOUND,
+];
 
 impl PatcherConfig {
     /// Puts the Capture Codec back to Ut Video when a batch asks for more
@@ -40,8 +47,11 @@ impl PatcherConfig {
 /// included), then in Scheduled Commands. Any one counts, also one that a
 /// later line turns back: a layer that comes on for part of a batch still
 /// needs the render, and Ut Video records every take right.
+///
+/// The start-up configs are read fresh, not from `scan_cached`: the notice
+/// names the setting, so the next batch has to see it taken out.
 fn first_that_needs_a_render(config: &PatcherConfig) -> Option<&'static str> {
-    let startup = game_dir_for(config).map(|dir| scan_cached(&dir));
+    let startup = game_dir_for(config).map(|dir| scan(&dir));
     let in_startup = startup
         .iter()
         .flat_map(|scan| &scan.settings)
@@ -91,6 +101,23 @@ mod tests {
             asks("cl_minimap 0; MIRV_movie_splitstreams \"3\""),
             Some("mirv_movie_splitstreams")
         );
+    }
+
+    #[test]
+    fn so_does_every_other_stream_of_hlaes() {
+        for name in ["mirv_movie_depthdump", "mirv_movie_stereomode"] {
+            assert_eq!(asks(&format!("{name} 1")), Some(name));
+        }
+    }
+
+    #[test]
+    fn a_start_up_config_edited_between_batches_is_read_again() {
+        let (root, exe) = fake_game("layers_edited", "mirv_movie_separate_hud 1\n", None);
+        let mut config = initial("cl_minimap 0");
+        config.game_path = exe.to_string_lossy().to_string();
+        assert!(first_that_needs_a_render(&config).is_some());
+        std::fs::write(root.join("dod").join("config.cfg"), "echo hi\n").unwrap();
+        assert_eq!(first_that_needs_a_render(&config), None);
     }
 
     #[test]

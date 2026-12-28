@@ -16,6 +16,11 @@ describe('recordsFinished (#1863)', () => {
       'cl_minimap 0; MIRV_movie_splitstreams "3"',
       'mirv_movie_export_sound 0',
       'mirv_movie_export_sound "0"; echo hi',
+      'mirv_movie_depthdump 1',
+      'mirv_movie_stereomode 1',
+      'mirv_movie_separate_hud -1',
+      'mirv_movie_separate_hud .5//wide',
+      'mirv_movie_export_sound 0//off',
     ]) expect(recordsFinished(setup('r_drawviewmodel 1', line)), line).toBe(false);
   });
 
@@ -27,6 +32,9 @@ describe('recordsFinished (#1863)', () => {
       'mirv_movie_export_sound 1',
       '// mirv_movie_separate_hud 1',
       'echo mirv_movie_splitstreams 3',
+      'bind k "echo hi; mirv_movie_separate_hud 1"',
+      'mirv_movie_separate_hud 0//off',
+      'mirv_movie_separate_hud on',
     ]) expect(recordsFinished(setup(line)), line).toBe(true);
   });
 });

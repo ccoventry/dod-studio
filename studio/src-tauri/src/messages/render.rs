@@ -15,7 +15,7 @@ pub fn videos_located(total: usize, moved: usize, missing: usize, ms: u128) -> S
 
 /// A row's settings line when the take was recorded as its finished picture
 /// and Skip is on (#1863).
-pub const FINISHED_PICTURE_SUMMARY: &str = "Already recorded as HEVC, only adds the sound";
+pub const FINISHED_PICTURE_SUMMARY: &str = "Already a finished picture, only adds the sound";
 
 pub fn autosave_write_failed(err: impl Display) -> String {
     format!("[render_autosave] Failed to write lockfile: {err}")

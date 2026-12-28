@@ -1247,26 +1247,21 @@ struct SettledCodec {
     put_back_for: Option<&'static str>,
 }
 
-/// Settles the batch's Capture Codec and refuses one this PC can't encode
-/// with. Asked while another batch runs, it leaves the refusal to
-/// `claim_batch` rather than run a second encoder beside the recording.
-async fn settle_codec(
-    manager: &CaptureManager,
-    payload: &CapturePayload,
-) -> Result<SettledCodec, String> {
+/// Settles the batch's Capture Codec, and refuses one this PC can't encode
+/// with.
+async fn settle_codec(payload: &CapturePayload) -> Result<SettledCodec, String> {
     let mut config = config_from_payload(payload);
-    let is_busy = manager.is_running();
-    crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+    // Reads the game's configs, so off the async threads.
+    let settle = tokio::task::spawn_blocking(move || {
         let put_back_for = config.settle_capture_codec();
-        if !is_busy {
-            crate::capture_guards::require_working_encoder(&config)?;
-        }
-        Ok(SettledCodec {
-            records_in: config.ffmpeg_capture_codec,
-            put_back_for,
-        })
-    }))
-    .await
+        (config, put_back_for)
+    });
+    let (config, put_back_for) = crate::messages::spawn_blocking_result(settle).await?;
+    crate::capture_guards::require_working_encoder(&config).await?;
+    Ok(SettledCodec {
+        records_in: config.ffmpeg_capture_codec,
+        put_back_for,
+    })
 }
 
 /// Async entry point called by the Tauri `start_capture_batch` command.
@@ -1300,11 +1295,15 @@ pub async fn start_capture_batch_impl(
     //
     // Rejected before the running flag is claimed, so a refused batch does not
     // leave the manager wedged.
-
-    // ── Capture Codec: what this batch can record in (#1863) ──────────────────
-    let codec = settle_codec(manager, &payload).await?;
     // ── Guard: reject concurrent batches ──────────────────────────────────────
     claim_batch(manager)?;
+
+    // ── Capture Codec: what this batch can record in (#1863) ──────────────────
+    // After the claim, so a Cancel pressed while FFmpeg is asked holds; a
+    // refusal gives the claim back before anything else has started.
+    let codec = settle_codec(&payload)
+        .await
+        .inspect_err(|_| *lock_or_recover(&manager.is_running) = false)?;
 
     // The game's events pipe takes one reader, so Watch in Game's follow lets
     // go of it; a Test Capture removes the earlier ones first (#2113).

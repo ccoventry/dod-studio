@@ -39,6 +39,7 @@ fn clip_for(take_folder: &Path, video: Option<&str>, hud: bool) -> ClipData {
         alpha_folder: hud.then(|| "hudalpha".to_string()),
         partial: None,
         has_no_sound: false,
+        finished_picture: false,
     }
 }
 
@@ -723,7 +724,6 @@ fn one_piece(ffmpeg: &str, clip: &ClipData, config: &RenderConfig, out: &Path) {
         threads: 2,
         out_file: out,
         tags: FileTags::default(),
-        shortest: true,
     }
     .to_args();
     // Its own `-y -hide_banner` and progress pipe are harmless here.

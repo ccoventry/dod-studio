@@ -257,26 +257,52 @@ Configuration > Output Format > Capture Codec > **HEVC (NVENC)**, in Video mode.
 default. How a batch goes:
 
 1. **The batch start** settles the codec (`PatcherConfig::settle_capture_codec`): separate HUD,
-   splitstream or a take without sound still needs a render, so such a batch records in Ut Video. Then
+   splitstream, any other HLAE layer or a take without sound still needs a render, so such a batch
+   records in Ut Video. The game's configs are read fresh for it at every start. Then
    HLAE's own FFmpeg encodes a few black frames of the batch's size (`shared::encoder_check`), and the
    batch is refused when it can't: HLAE starts FFmpeg only as a clip records, so without the test every
    take would come out with sound and no picture.
 2. **The helper cfg** gives every stream Ut Video, then the `main` stream (HLAE's composited `all`
-   picture) the NVENC options and `video.mp4` (`builder::helper_cfg`). A layer that a config turns on in
-   a way step 1 can't see is still recorded lossless.
+   picture) the NVENC options and `video.mp4` (`builder::helper_cfg`). A layer that is turned on in a way
+   step 1 can't see (a bind, or left on by an earlier batch in the same game) is still recorded
+   lossless, and rendered with the finish codec.
 3. **The scan** reads the MP4's own frame count and size (`scanner::mov_probe`) and queues the take with
    Skip on (`scanner::clip_is_finished_picture`).
 4. **The finish** (`renderer::added_sound`) copies the picture, adds the wav and writes a `.mov`: PCM
    sound in an `.mp4` plays as static in VEGAS. It compares the clip's frame count with the recording's
-   before the take can be deleted, since the recording is the only picture there is. It runs after every
-   such batch, whatever "When a batch finishes" says.
+   before the take can be deleted, since the recording is the only picture there is. It runs when the
+   batch ends, whatever "When a batch finishes" says. After a batch that was cancelled, or that ended
+   while Studio was closed, the takes wait for Scan for Takes in the Render tab.
 
 The space check bills 6.2 GB a minute at 2560x1440 and 300 fps, 20% above the largest take measured
 (5.15 GB a minute, #1914's busy clip; quiet clips came to 2.7 to 4.8), scaled up for a bigger picture or a higher rate.
 
-**What it gives up:** FFmpeg writes an MP4's index when the clip ends. A game killed or a PC that loses
+**What it gives up:** the lossless original, and with it any later change of colours: the recording has
+FFmpeg's default conversion to 4:2:0, the same one a render uses today, so its clips match rendered ones
+in a project. #2128 (render colours) is about that conversion for both. Also, FFmpeg writes an MP4's index when the clip ends. A game killed or a PC that loses
 power mid-clip leaves a file nothing can read, so that clip has to be captured again; the clips before
 it are whole.
+
+## Measured since (2026-12-27)
+
+One PC (the one above), both installs, 1440p at 300 fps, `-preset p4 -rc constqp -qp 15` against Ut Video
+with its renders to ProRes 422 beside the capture, each way twice in the order today, direct, direct,
+today, takes on an SSD:
+
+| | PRE | POST |
+|---|---|---|
+| Time from the start to finished clips, direct against today | 0.63 | 0.61 |
+| VMAF of the finished clip on the same frames, direct above ProRes 422 | 0.24 | 0.23 |
+| Sound against picture over 60 s | 0.0 ms | 0.0 ms |
+
+- Size: 2.7 to 4.8 GB a minute on most clips, and 5.15 on #1914's (a clip whose picture stays busy).
+- VEGAS Pro 21 imports the `.mov` files of both installs with their sound and shows the right frames; its
+  jumps take 451 ms against 340 ms for ProRes 422.
+- HLAE keeps `mirv_movie_ffmpeg main options` apart from `all options`: with the HUD streams in Ut Video
+  and `main` in HEVC, each stream's file is in its own codec (PRE).
+- Splitstream straight to HEVC blurs the edges of a green matte (19% of its edge pixels off by a quarter or
+  more, against 7% rendered today), and a separate HUD saves only 9% of the time, as its ProRes 4444 render
+  is what every clip waits for. So both stay on Ut Video.
 
 ## Commands
 

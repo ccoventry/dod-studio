@@ -16,7 +16,7 @@ use super::{
 use crate::take_leaving::ScanWindow;
 use lock_recover::lock_or_recover;
 use native::hlcr::config::{RenderCodec, RenderConfig};
-use native::hlcr::scanner::{ClipData, clip_is_finished_picture};
+use native::hlcr::scanner::ClipData;
 use native::log_markdown;
 use native::shared::paths::take_key;
 use serde::Serialize;
@@ -120,7 +120,7 @@ impl NewJobSettings {
     /// the panel's codec: encoding it a second time only costs quality.
     /// Unticking Skip on the row renders it like any other.
     fn codec_for(&self, clip: &ClipData) -> (RenderCodec, String) {
-        if clip_is_finished_picture(clip) {
+        if clip.finished_picture {
             return (RenderCodec::SourceCopy, String::new());
         }
         (self.codec, self.custom_codec_args.clone())
@@ -414,6 +414,7 @@ mod tests {
             alpha_folder: None,
             partial: None,
             has_no_sound: false,
+            finished_picture: false,
         }
     }
 
@@ -524,11 +525,10 @@ mod tests {
     #[test]
     fn a_take_recorded_finished_is_queued_with_skip_on() {
         let mut finished = scanned("T:/a", 900);
-        finished.clip.video_file = Some("video.mp4".to_string());
-        finished.clip.wav_file = Some("sound.wav".to_string());
+        finished.clip.finished_picture = true;
         let (rows, _) = merge(vec![], vec![finished, scanned("T:/b", 900)], &[]);
         assert_eq!(rows[0].codec, RenderCodec::SourceCopy);
-        assert_eq!(rows[1].codec, RenderCodec::ProRes);
+        assert_eq!(rows[1].codec, defaults().codec);
         assert_eq!(
             rows[0].to_view().settings_summary,
             crate::messages::render::FINISHED_PICTURE_SUMMARY

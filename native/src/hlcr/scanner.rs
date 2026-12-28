@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use walkdir::WalkDir;
 
 mod media_probe;
-mod mov_probe;
+pub(crate) mod mov_probe;
 use media_probe::{avi_dimensions, avi_frame_count, read_bmp_dimensions, video_has_audio};
 
 /// An AVI's frame rate from its header, `(rate, scale)`: see
@@ -121,17 +121,22 @@ pub struct ClipData {
     /// The take has no sound at all (#2300): HLAE wrote it with
     /// `mirv_movie_export_sound` off, so there is no wav beside its streams
     /// and its pictures carry none. The render adds a silent track, so the
-    /// clip still has one; Skip is never offered (the copy would have no
-    /// sound track), and the Render tab marks the row. `false` for every
+    /// clip still has one; Skip is offered only for a finished picture (any
+    /// other copy would have no sound track), and the Render tab marks the row. `false` for every
     /// other take, `wav_file: None` included (an OBS take's sound is in its
     /// video), and in autosaves written before this existed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_no_sound: bool,
+    /// The take's picture was recorded finished (#1863,
+    /// `CaptureCodec::records_finished_picture`), so it only needs its sound
+    /// added: a scan queues it with Skip on. `false` in older autosaves.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub finished_picture: bool,
 }
 
 /// Whether a clip is eligible for "Skip (keep original)" — nothing encodes
 /// it: an OBS take's `video_file` is copied into the export pool as it is, and
-/// a finished picture ([`clip_is_finished_picture`]) only gets its sound.
+/// a finished picture ([`ClipData::finished_picture`]) only gets its sound.
 ///
 /// Shared between the Tauri layer's per-job toggle gate
 /// (`studio/src-tauri/src/render_manager.rs`'s `skip_available`) and
@@ -143,17 +148,7 @@ pub fn clip_is_skip_eligible(clip: &ClipData) -> bool {
         && clip.wav_file.is_none()
         && !clip.has_no_sound
         && clip.video_file.is_some();
-    has_its_own_sound || clip_is_finished_picture(clip)
-}
-
-/// Whether the clip's picture was recorded finished (#1863,
-/// `CaptureCodec::records_finished_picture`): it needs its sound beside it,
-/// and no encode. A scan queues such a clip with Skip on. The wav, or the
-/// take's own word that it has none, tells it from an OBS take in an MP4.
-pub fn clip_is_finished_picture(clip: &ClipData) -> bool {
-    clip.clip_type != ClipType::HudOnly
-        && clip.video_file.as_deref() == Some(FINISHED_VIDEO_FILE)
-        && (clip.wav_file.is_some() || clip.has_no_sound)
+    has_its_own_sound || clip.finished_picture
 }
 
 /// The file `mirv_movie_ffmpeg` is told to write, per stream. Also what the
@@ -284,10 +279,10 @@ pub(crate) fn stream_frame_count(folder: &Path) -> usize {
 }
 
 /// Whether `video` is a finished picture HLAE's FFmpeg wrote (#1863): a
-/// [`FINISHED_VIDEO_FILE`] in one of HLAE's numbered takes, with HLAE's wav
-/// beside its stream folder, or, for a take with its sound off, a recorded
-/// Capture Codec that says so. An OBS take can hold a file of that name too,
-/// but never a wav.
+/// [`FINISHED_VIDEO_FILE`] in one of HLAE's numbered takes whose recorded
+/// settings name such a Capture Codec. OBS takes can hold a file of that name
+/// too, with a wav the user put beside it, so the settings decide where there
+/// are any. A take with none is one by HLAE's wav beside its stream folder.
 fn is_finished_picture(video: &Path) -> bool {
     let is_named_so = video
         .file_name()
@@ -297,15 +292,17 @@ fn is_finished_picture(video: &Path) -> bool {
     };
     is_named_so
         && is_hlae_take_folder(take_folder)
-        && (take_wav(take_folder).is_some() || recorded_finished_picture(take_folder))
+        && crate::hlcr::take_meta::read_for_take(take_folder)
+            .and_then(|meta| meta.settings)
+            .map_or_else(
+                || take_wav(take_folder).is_some(),
+                |settings| settings.recorded_finished(),
+            )
 }
 
-/// Whether the take's `dodstudio_take.json` names a Capture Codec that records
-/// the finished picture.
-fn recorded_finished_picture(take_folder: &Path) -> bool {
-    crate::hlcr::take_meta::read_for_take(take_folder)
-        .and_then(|meta| meta.settings)
-        .is_some_and(|settings| settings.recorded_finished())
+/// [`is_finished_picture`] of the video in `stream`.
+fn holds_finished_picture(stream: &Path) -> bool {
+    stream_video_path(stream).is_some_and(|video| is_finished_picture(&video))
 }
 
 /// The video inside a stream folder, when that is what it holds.
@@ -730,6 +727,7 @@ pub fn scan_folder_background(
                         alpha_folder: None,
                         partial,
                         has_no_sound: all_has_no_sound,
+                        finished_picture: holds_finished_picture(all_folder),
                     };
                     accumulated_clips.push(clip_all);
 
@@ -755,6 +753,8 @@ pub fn scan_folder_background(
                             alpha_folder: Some(on_disk_name(hud_alpha_folder)),
                             partial,
                             has_no_sound: hud_has_no_sound,
+                            // The render merges the matte in, so it always encodes.
+                            finished_picture: false,
                         };
                         accumulated_clips.push(clip_hud);
                     }
@@ -810,6 +810,7 @@ pub fn scan_folder_background(
                     alpha_folder: None,
                     partial,
                     has_no_sound: sound == Some(SoundWithoutWav::NoSound),
+                    finished_picture: holds_finished_picture(&img_folder),
                 };
                 accumulated_clips.push(clip);
             }

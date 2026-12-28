@@ -480,6 +480,7 @@ pub fn crash_explained(what: &str, site: &str, map: Option<&str>, cause: Option<
 // what it stopped.
 pub const FFMPEG_RENDER: &str = "[render] FFmpeg";
 pub const FFMPEG_COMBINE: &str = "[combine] FFmpeg";
+pub const FFMPEG_ENCODER_TEST: &str = "[capture] FFmpeg's encoder test";
 /// `combine::probe`'s `ffmpeg -i`, for a combine's plan and the OBS benchmark.
 pub const FFMPEG_CLIP_PROBE: &str = "[clip probe] FFmpeg";
 /// `take_frames::run_ffmpeg_watched`: take checks, frame sheets, video probes.

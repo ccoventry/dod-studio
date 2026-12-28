@@ -25,7 +25,7 @@ import { isClearRefusal } from './render_clear_refusals.js';
 import { finishNeeds, lookForFfmpeg, ffmpegLastFound } from './finish_needs.js';
 import { showFinishNeeds, clearFinishNeeds, noteRendered, noteDeleted } from './finish_needs_message.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
-import { ADD_SOUND_ONLY, recordsFinished, wasRecordedFinished } from './finished_recording.js';
+import { recordsFinished, wasRecordedFinished } from './finished_recording.js';
 
 /** Finish-codec value meaning "whatever Render Settings' own codec is". */
 const FINISH_CODEC_RENDER_TAB = 'render_tab';
@@ -51,6 +51,17 @@ export function finishCodecFor(mode, codecs) {
   if (!pick || pick === FINISH_CODEC_RENDER_TAB) return renderTab;
   if (pick === 'source_copy' && mode !== 'obs') return renderTab;
   return { codec: pick, customArgs: '' };
+}
+
+/**
+ * The codec for a batch whose clips were recorded finished (#1863). The scan
+ * puts Skip on each such clip whatever this is, so it is only for a layer
+ * recorded beside one, which still renders; Custom with no arguments can't, and
+ * must not hold up the clips.
+ */
+function codecBesideFinished(mode, codecs) {
+  const pick = finishCodecFor(mode, codecs);
+  return pick.codec === 'custom' && !pick.customArgs ? { codec: 'prores_422', customArgs: '' } : pick;
 }
 
 /**
@@ -316,7 +327,7 @@ let captureRunning = false;
 export function finishSummary(mode, setup) {
   const settings = readSettings();
   if (setup && recordsFinished(setup)) {
-    const needs = finishNeeds({ addsSound: true, exportDirs: exportDirsNow(), ffmpegFound: ffmpegLastFound() });
+    const needs = finishNeeds({ exportDirs: exportDirsNow(), ffmpegFound: ffmpegLastFound() });
     return { enabled: true, recordedFinished: true, codecLabel: STRINGS.CAPTURE_SUMMARY.FINISH_RECORDED, needs };
   }
   if (!settings.enabled) return { enabled: false, codecLabel: '', needs: null };
@@ -394,11 +405,11 @@ const footer = {
 
 /** `finishNeeds` from a new look for FFmpeg, which the summary strip then
  *  shows too. A plain copy runs no FFmpeg, so it isn't looked for. */
-async function finishNeedsNow(codec, exportDirs, addsSound) {
-  if (codec === 'source_copy' && !addsSound) return finishNeeds({ codec, exportDirs, ffmpegFound: true });
+async function finishNeedsNow(codec, exportDirs) {
+  if (codec === 'source_copy') return finishNeeds({ codec, exportDirs, ffmpegFound: true });
   const ffmpegFound = await lookForFfmpeg();
   renderCaptureSummary();
-  return finishNeeds({ codec, exportDirs, ffmpegFound, addsSound });
+  return finishNeeds({ codec, exportDirs, ffmpegFound });
 }
 
 /**
@@ -435,7 +446,7 @@ export async function requestFinishClips(verified, captureMode) {
 
   clearFinishNeeds(); // the last batch's
   const exportDirs = exportDirsNow();
-  const { codec, customArgs } = recordedFinished ? ADD_SOUND_ONLY : finishCodecFor(captureMode, settings.codecs);
+  const { codec, customArgs } = (recordedFinished ? codecBesideFinished : finishCodecFor)(captureMode, settings.codecs);
   if (codec === 'custom' && !customArgs) {
     // Render While Capturing said so for each clip.
     if (!renderedAlready) showToast(STRINGS.FINISH.SKIPPED_CUSTOM_ARGS, 'warning', 8000);
@@ -444,10 +455,10 @@ export async function requestFinishClips(verified, captureMode) {
   // Asked before anything is queued: without either, every render would fail
   // as a row of its own, to be retried by hand once it is set. The footer says
   // so meanwhile: a pick on a drive that is gone can take seconds to answer.
-  if (!renderedAlready && (recordedFinished || codec !== 'source_copy')) {
+  if (!renderedAlready && codec !== 'source_copy') {
     setFooter(STRINGS.FINISH_NEEDS.LOOKING_STATUS, null, { indeterminate: true });
   }
-  const needs = await finishNeedsNow(codec, exportDirs, recordedFinished);
+  const needs = await finishNeedsNow(codec, exportDirs);
   if (needs) {
     // Render While Capturing queues nothing without an export folder, but
     // with only FFmpeg missing each clip is a failed row by now.
@@ -458,7 +469,8 @@ export async function requestFinishClips(verified, captureMode) {
   if (renderedAlready) return;
 
   const built = renderPayloadFor(folders, verified?.capture_fps, captureMode, { settings, exportDirs, recordedFinished });
-  const warning = finishQueueWarning(built.payload);
+  // Adding sound opens no encoder.
+  const warning = recordedFinished ? '' : finishQueueWarning(built.payload);
   if (warning) showToast(warning, 'warning', 6000);
   controller.request({ payload: built.payload });
 }
@@ -474,7 +486,7 @@ export function finishQueueWarning(payload) {
 /**
  * The `queue_render_batch` payload that renders `folders`, takes a batch
  * captured in `captureMode` at `captureFps`, with the finish step's codec
- * (or `ADD_SOUND_ONLY` for clips recorded finished, #1863) and the Render
+ * (`codecBesideFinished` for clips recorded finished, #1863) and the Render
  * tab's other settings. `{ payload }`, or `{ skip }` when it
  * can't: `no_export_dir` or `custom_args`. Render While Capturing (#861)
  * queues each take through this too, as it lands.
@@ -482,7 +494,7 @@ export function finishQueueWarning(payload) {
 export function renderPayloadFor(folders, captureFps, captureMode, { settings = readSettings(), exportDirs, recordedFinished = false } = {}) {
   const dirs = exportDirs || exportDirsNow();
   if (dirs.length === 0) return { skip: 'no_export_dir' };
-  const { codec, customArgs } = recordedFinished ? ADD_SOUND_ONLY : finishCodecFor(captureMode, settings.codecs);
+  const { codec, customArgs } = (recordedFinished ? codecBesideFinished : finishCodecFor)(captureMode, settings.codecs);
   if (codec === 'custom' && !customArgs) return { skip: 'custom_args' };
   const fps = Number(captureFps) || 0;
   return {
