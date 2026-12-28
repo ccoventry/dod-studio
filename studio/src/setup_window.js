@@ -1,10 +1,11 @@
 // setup_window.js
 // The Setup window (#599): its steps, one at a time, each with a status and a
-// way past it. The new look shows it as a page (setup_page.js), with a question
-// first that decides the steps (setup_question.js). It draws from the snapshot
-// setup_wiring.js keeps and calls back for every action (pickers, the FFmpeg
-// link, the demo scan), so it does no IPC of its own. Step 1 explains how to make a movie copy of the dod folder,
-// and its Make a movie copy… button opens movie_copy_ui.js's dialog (#939).
+// way past it. The new look shows it as a page (setup_page.js), with a
+// question first that decides the steps (setup_question.js). It draws from the
+// snapshot setup_wiring.js keeps and calls back for every action (pickers, the
+// FFmpeg link, the demo scan), so it does no IPC of its own. Step 1 explains
+// how to make a movie copy of the dod folder, and its Make a movie copy…
+// button opens movie_copy_ui.js's dialog (#939).
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
 import { doneSummary } from './setup_card.js';
