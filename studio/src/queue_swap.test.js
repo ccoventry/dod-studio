@@ -340,6 +340,26 @@ describe('Repair and Repair & Split from the queue', () => {
     expect(copies.last(original.path)).toBe(second);
   });
 
+  it('a kept repair of a demo that only stalled names the button its row then offers (#2297)', async () => {
+    const stalled = { ...original, stall_stop_secs: 335.5, damage: null };
+    repairDemo.mockResolvedValueOnce({ verdict: 'repaired', written: repaired.path, holes: [], percent_kept: 100 });
+    const { createRepairedCopyCheck } = await import('./repaired_copy.js');
+    const { stalledRepairHint } = await import('./queue_repair_hint.js');
+    const copies = createRepairedCopyCheck({ exist: vi.fn() });
+    const q = queueWith([stalled], { result: { ok: true, cancelled: true } });
+    const { addQueuedRepair, repairQueuedDemo } = repair(q, copies);
+    expect(await repairQueuedDemo(stalled)).toBe(true);
+    const [kept] = showToast.mock.calls.at(-1);
+    vi.stubGlobal('document', { createElement: () => ({ dataset: {}, append(...nodes) { this.buttons = nodes; }, addEventListener: vi.fn() }) });
+    try {
+      const hint = stalledRepairHint(stalled, { addRepair: addQueuedRepair }, { copy: copies });
+      expect(hint.hidden).toBe(false);
+      expect(kept).toContain(`Press ${hint.buttons[0].textContent} on its row`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('Add its repair onto a copy already queued tells the carry it was queued before', async () => {
     const queuedCopy = { ...repaired, streaks: [{ notes: 'own' }] };
     const q = queueWith([original, queuedCopy]);

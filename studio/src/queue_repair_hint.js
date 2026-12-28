@@ -13,12 +13,14 @@
 // lists one map, but whose repair was split by the maps found past the
 // damage (Repair & Split), gets no "Already split" note from
 // queue_multimap.js; when Cancel Scan kept it, its hint shows "Add its maps"
-// alone, which puts those pieces in its place as a split job. The jobs
+// alone, which puts those pieces in its place as a split job. A demo that is
+// only stalled (#2297) has "Add its repair" alone, and only while a repair
+// of it is saved next to it (stalledRepairHint). The jobs
 // themselves are queue_repair.js's and queue_split.js's, through the
 // handlers main.js passes in. A repair job and a split job of one demo never
 // run at once.
 
-import { isDamagedDemo, repairProgressBar } from './repair_view.js';
+import { isDamagedDemo, isStalledDemo, repairProgressBar } from './repair_view.js';
 import { isAlreadySplit, splitStatus } from './split_status.js';
 import { offersRepair, repairMaps, repairableStatus } from './repair_status.js';
 import { repairedCopyStatus } from './repaired_copy.js';
@@ -143,6 +145,35 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
     // Asked with the list the repair is split by, as queue_multimap.js does.
     if (both) status.check(demo.path, maps).then((answer) => { split = answer; show(); });
   });
+  return hint;
+}
+
+/**
+ * The row's "Add its repair" button alone, for a demo with a connection stall
+ * (#2297), or null for any other (damagedRepairHint has a damaged demo's).
+ * Such a demo plays in Studio, so its row offers no Repair; but when Cancel
+ * Scan stopped the scan of the copy Repair first wrote, that copy is next to
+ * it (`copy`, repaired_copy.js) and this button puts it in the row's place
+ * (#1735). The span hides while there is none. It runs as the path's one job,
+ * like the damaged demo's.
+ */
+export function stalledRepairHint(demo, handlers, { copy = repairedCopyStatus } = {}) {
+  if (!isStalledDemo(demo) || !handlers?.addRepair) return null;
+  const hint = document.createElement('span');
+  hint.className = 'multimap-hint damaged-repair-hint';
+  let saved = copy.last(demo.path);
+  const btn = jobButton(R.QUEUE_ADD_REPAIR_BUTTON, '', demo, hint, { run: (d, update) => handlers.addRepair(d, saved, update), kind: 'repair' });
+  hint.append(btn);
+  const show = () => {
+    hint.hidden = !saved;
+    btn.title = saved ? R.queueAddRepairTitle(fileNameOf(saved)) : '';
+  };
+  hint.refresh = () => {
+    show();
+    copy.check(demo.path).then((answer) => { saved = answer; show(); });
+  };
+  joinJob(demo.path, hint);
+  hint.refresh();
   return hint;
 }
 

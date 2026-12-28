@@ -13,7 +13,7 @@ import { STRINGS } from './strings.js';
 import { overLimitBadge } from './packet_entity_limit.js';
 import { noCameraDataBadge } from './camera_data.js';
 import { multiMapHint } from './queue_multimap.js';
-import { damagedRepairHint } from './queue_repair_hint.js';
+import { damagedRepairHint, stalledRepairHint } from './queue_repair_hint.js';
 import { listedStreaks, matchesQuickFilters, KILLS_FILTER } from './queue_filters.js';
 import { renderQueueTotals } from './queue_totals.js';
 import { matchesInQueue } from './queue_match_groups.js';
@@ -766,7 +766,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
 
     // Damaged partway: it plays only up to its first gap (#15), or up to
     // the cut when it was cut off before its end (#1983).
-    const repairHint = damagedRepairHint(demo, currentRepairHandlers);
+    const repairHint = damagedRepairHint(demo, currentRepairHandlers) ?? stalledRepairHint(demo, currentRepairHandlers);
     if (repairHint) tdName.appendChild(repairHint);
 
     const demoIsTracked = isDemoTracked(demo);

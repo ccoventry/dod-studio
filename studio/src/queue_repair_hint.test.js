@@ -21,7 +21,7 @@ function fakeElement() {
 }
 globalThis.document = { createElement: () => fakeElement() };
 
-const { damagedRepairHint, startRepair, runRepairJob, repairJobFor, isRepairing, repairJobsEnded, repairEndedSince } = await import('./queue_repair_hint.js');
+const { damagedRepairHint, stalledRepairHint, startRepair, runRepairJob, repairJobFor, isRepairing, repairJobsEnded, repairEndedSince } = await import('./queue_repair_hint.js');
 const { JOB, startSplit, isSplitting } = await import('./queue_multimap.js');
 const { logFrontendEvent } = await import('./ipc_bridge.js');
 const { STRINGS } = await import('./strings.js');
@@ -85,6 +85,40 @@ describe('damagedRepairHint, Add its repair (#1735)', () => {
     expect(el.children.find((c) => c.textContent === R.QUEUE_ADD_REPAIR_BUTTON).hidden).toBe(true);
     const unwired = damagedRepairHint(keptDemo, { repair: vi.fn() }, { status, repairable: repairable(false), copy: copyOf(COPY) });
     expect(unwired.children.some((c) => c.textContent === R.QUEUE_ADD_REPAIR_BUTTON)).toBe(false);
+  });
+});
+
+describe('stalledRepairHint, Add its repair for a connection stall (#1735, #2297)', () => {
+  const COPY = 'C:/demos/stalled_repaired.dem';
+  const stalled = { path: 'C:/demos/stalled.dem', stall_stop_secs: 335.5, damage: null, signon_maps: ['dod_anzio'] };
+  const copyOf = (answer) => ({ last: () => answer, check: vi.fn(() => Promise.resolve(answer)) });
+
+  it('shows Add its repair alone while a repair is saved next to the demo, and runs the handler with that file', async () => {
+    const addRepair = vi.fn(async () => true);
+    const el = stalledRepairHint(stalled, { repair: vi.fn(), addRepair }, { copy: copyOf(COPY) });
+    expect(el.hidden).toBe(false);
+    expect(el.children.map((c) => c.textContent)).toEqual([R.QUEUE_ADD_REPAIR_BUTTON]);
+    expect(el.children[0].title).toBe(R.queueAddRepairTitle('stalled_repaired.dem'));
+    el.children[0].click();
+    expect(isRepairing(stalled.path)).toBe(true);
+    await vi.waitFor(() => expect(addRepair).toHaveBeenCalledWith(stalled, COPY, expect.any(Function)));
+    await vi.waitFor(() => expect(isRepairing(stalled.path)).toBe(false));
+  });
+
+  it('shows once a repair job of the demo ends with its copy saved but not added', async () => {
+    let saved = null;
+    const copy = { last: () => saved, check: async () => saved };
+    const el = stalledRepairHint({ ...stalled, path: 'C:/demos/stalled2.dem' }, { repair: vi.fn(), addRepair: vi.fn() }, { copy });
+    expect(el.hidden).toBe(true);
+    await runRepairJob({ path: 'C:/demos/stalled2.dem' }, async () => { saved = COPY; return true; });
+    await vi.waitFor(() => expect(el.hidden).toBe(false));
+  });
+
+  it('is for a demo with a stall and no damage only', () => {
+    const handlers = { repair: vi.fn(), addRepair: vi.fn() };
+    expect(stalledRepairHint({ path: 'C:/demos/fine.dem' }, handlers, { copy: copyOf(COPY) })).toBeNull();
+    expect(stalledRepairHint({ ...stalled, damage: { read_up_to_secs: 1 } }, handlers, { copy: copyOf(COPY) })).toBeNull();
+    expect(stalledRepairHint(stalled, { repair: vi.fn() }, { copy: copyOf(COPY) })).toBeNull();
   });
 });
 

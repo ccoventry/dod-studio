@@ -21,6 +21,7 @@ import { cancelDemoRepair, demosWithoutDirectory, logFrontendEvent } from './ipc
 import { themedConfirm } from './themed_confirm.js';
 import { repairEndedSince, repairJobFor, repairJobsEnded, runRepairJob } from './queue_repair_hint.js';
 import { leftUnrepaired } from './repair_error.js';
+import { isStalledDemo } from './repair_view.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { clockFloor, durationTextMs } from './time_format.js';
 import { STRINGS } from './strings.js';
@@ -151,7 +152,7 @@ async function cutOff(paths, find, log, kind) {
  *  the repair of its damage, which puts the stall right as well. Pure. */
 export function stalledAmong(paths, demos, cut = []) {
   return (demos || [])
-    .filter((d) => Number.isFinite(d?.stall_stop_secs) && !d.damage
+    .filter((d) => isStalledDemo(d)
       && (paths || []).some((p) => p && samePath(p, d.path)) && !cut.some((p) => samePath(p, d.path)))
     .map((d) => ({ path: d.path, clock: clockFloor(d.stall_stop_secs) }));
 }
