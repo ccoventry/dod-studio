@@ -956,6 +956,9 @@ fn a_copy_that_stopped_taking_files_is_closing() {
     assert!(closing_now(false, true, unasked));
     assert!(closing_now(false, false, || true));
     assert!(!closing_now(false, false, || false));
+    // A close that left Studio open takes files again (#2012).
+    take_open_files_again();
+    assert!(!stopped_taking_files());
 }
 
 /// The pipe's first instance and a client that has sent a whole request and

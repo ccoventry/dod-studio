@@ -528,6 +528,7 @@ pub fn run() {
             hook_dll_list::list_hook_dlls,
             open_files::take_open_files,
             open_files::stop_taking_open_files,
+            open_files::take_open_files_again,
             dem_open_with::dem_open_with_status,
             dem_open_with::set_dem_open_with,
             project_convert::project_convert_offer,

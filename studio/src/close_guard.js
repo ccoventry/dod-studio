@@ -13,7 +13,7 @@ import { confirmCloseDuringRenders } from './render_close_prompt.js';
 import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
 import { closingGeneration, setClosing, showToast } from './toast.js';
-import { drainFrontendLog, logFrontendEvent, stopTakingOpenFiles } from './ipc_bridge.js';
+import { drainFrontendLog, logFrontendEvent, stopTakingOpenFiles, takeOpenFilesAgain } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
 
 // How long after a rejected destroy the window must still be there to count
@@ -102,6 +102,7 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
         // the next close does.
         saveFailedOnLastClose = true;
         setClosing(false);
+        takeOpenFilesAgain();
         notSavedToast = showToast(STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed(saved.error)), 'error', 0, { sticky: true }) ?? null;
         return;
       }
@@ -120,12 +121,13 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
       // rejection keeps the flag and is logged as a close-time error.
       // Telling the two apart by outcome, not by the error's text: if this
       // page still runs after the grace period, the window stayed, so the
-      // flag clears and the failure shows (#2012). The timer leaves the flag
+      // flags clear and the failure shows (#2012). The timer leaves the flag
       // alone if another close, restart or install has set it since.
       clearTimeout(stillOpenTimer);
       stillOpenTimer = setTimeout(() => {
         if (closingGeneration() !== generation) return;
         setClosing(false);
+        takeOpenFilesAgain();
         showToast(STRINGS.CLOSE_FAILED(err?.message ?? err), 'error', CLOSE_FAILED_TOAST_MS);
       }, STILL_OPEN_AFTER_DESTROY_MS);
       throw err;

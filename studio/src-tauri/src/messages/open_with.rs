@@ -80,6 +80,11 @@ pub const HANDOVER_NOT_TAKEN: &str =
 pub const STOPPED_TAKING_FILES: &str =
     "Open from Explorer: Studio is closing; files opened from now on open in a new window";
 
+/// The close did not go through and Studio stays open: files opened from
+/// Explorer open in this window again (#2080, #2012).
+pub const TAKING_FILES_AGAIN: &str =
+    "Open from Explorer: Studio stayed open; files opened from now on open in this window again";
+
 /// Another copy handed this one `files` files while this one is closing: not
 /// taken, so that copy opens them in a window of its own (#2080).
 pub fn refused_while_closing(files: usize) -> String {

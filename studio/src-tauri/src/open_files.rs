@@ -533,7 +533,7 @@ pub enum Refusal {
 }
 
 /// Set once Studio has decided to close or restart ([`stop_taking_open_files`]),
-/// while its window still exists.
+/// while its window still exists, and cleared if it stays open after all.
 static STOPPED_TAKING: AtomicBool = AtomicBool::new(false);
 
 /// Marks Studio as closing for files opened from Explorer, so from now on
@@ -541,13 +541,22 @@ static STOPPED_TAKING: AtomicBool = AtomicBool::new(false);
 /// between the decision and the window going: the close guard calls it once
 /// every close prompt has said close (it then saves the settings and destroys
 /// the window), the updater's restart before it restarts, and the updater's
-/// install once the update is unpacked, before it quits Studio. Cannot be
-/// undone: should the close then fail, files opened later still open, in
-/// new windows. Logs it.
+/// install once the update is unpacked, before it quits Studio. A close that
+/// leaves Studio open after all undoes it ([`take_open_files_again`]). Logs it.
 #[tauri::command]
 pub fn stop_taking_open_files() {
     if !STOPPED_TAKING.swap(true, Ordering::SeqCst) {
         native::log_markdown(crate::messages::open_with::STOPPED_TAKING_FILES);
+    }
+}
+
+/// Undoes [`stop_taking_open_files`] for a close that left Studio open: its
+/// settings save failed, or the window did not go (#2012). Files opened from
+/// Explorer open in this window again. Logs it.
+#[tauri::command]
+pub fn take_open_files_again() {
+    if STOPPED_TAKING.swap(false, Ordering::SeqCst) {
+        native::log_markdown(crate::messages::open_with::TAKING_FILES_AGAIN);
     }
 }
 

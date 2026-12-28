@@ -22,7 +22,7 @@ const closingFlag = vi.hoisted(() => {
   };
 });
 vi.mock('./toast.js', () => closingFlag);
-const ipc = vi.hoisted(() => ({ logFrontendEvent: vi.fn(), drainFrontendLog: vi.fn(async () => {}), stopTakingOpenFiles: vi.fn(async () => {}) }));
+const ipc = vi.hoisted(() => ({ logFrontendEvent: vi.fn(), drainFrontendLog: vi.fn(async () => {}), stopTakingOpenFiles: vi.fn(async () => {}), takeOpenFilesAgain: vi.fn(async () => {}) }));
 vi.mock('./ipc_bridge.js', () => ipc);
 
 const { startCloseGuard } = await import('./close_guard.js');
@@ -76,6 +76,29 @@ describe('close guard (#1747)', () => {
     guard({ requestUnsavedChangesConfirmation: vi.fn(async () => false) });
     await closeHandler({ preventDefault: () => {} });
     expect(ipc.stopTakingOpenFiles).not.toHaveBeenCalled();
+  });
+
+  it('takes files from Explorer again when a failed settings save keeps Studio open (#2080, #2012)', async () => {
+    ipc.takeOpenFilesAgain.mockClear();
+    let fail = true;
+    guard({ persistAppSettings: vi.fn(async () => ({ failed: fail, error: 'disk full' })) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(ipc.takeOpenFilesAgain).toHaveBeenCalledTimes(1);
+    fail = false;
+    await closeHandler({ preventDefault: () => {} });
+    expect(ipc.takeOpenFilesAgain).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes files from Explorer again when the window is still there well after its destroy rejected (#2080, #2012)', async () => {
+    vi.useFakeTimers();
+    ipc.takeOpenFilesAgain.mockClear();
+    destroy.mockRejectedValueOnce(new Error('window gone wrong'));
+    guard();
+    await expect(closeHandler({ preventDefault: () => {} })).rejects.toThrow('window gone wrong');
+    vi.advanceTimersByTime(9999);
+    expect(ipc.takeOpenFilesAgain).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(ipc.takeOpenFilesAgain).toHaveBeenCalledTimes(1);
   });
 
   it('asks nothing when there is nothing unsaved', async () => {

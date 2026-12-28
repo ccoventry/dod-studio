@@ -85,6 +85,15 @@ export async function stopTakingOpenFiles() {
     });
 }
 
+/** Undoes stopTakingOpenFiles() when a close leaves Studio open after all, so
+ *  files opened from Explorer open in this window again (#2080, #2012). */
+export async function takeOpenFilesAgain() {
+  return invoke("take_open_files_again")
+    .catch((err) => {
+      console.error("IPC Execution Error (take_open_files_again):", err);
+    });
+}
+
 /** The `.dodstudio` name a just-loaded `.json` project could switch to
  *  (#528, project_convert.js), or null when there's nothing to offer or the
  *  check failed. */
