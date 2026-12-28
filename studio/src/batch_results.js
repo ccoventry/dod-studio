@@ -88,22 +88,29 @@ export function resultsOf(payload, dispatch) {
     // renderable, so it stays 'ok'.
     // obs_salvaged: an OBS take salvaged after OBS's stop failed, cut off
     // where OBS's recording ended (#2066).
+    // frozen: an OBS take recorded across a game freeze, holding a still
+    // picture that long (#2388): captured, with the freeze's length. It
+    // comes before short_plan: the freeze is what the row has to say.
     status: b.started_late_ms ? 'late' : b.short_take ? 'short' : b.cut_short ? 'cut_short'
       : b.obs_salvaged ? 'obs_salvaged'
       : b.no_video ? 'no_video'
       : b.clip_verdict?.failed && !b.captured ? 'failed'
         : b.skipped_by_game && !b.captured ? 'skipped'
         : b.not_reached ? 'not_reached'
-          : !b.captured ? 'missing' : b.clip_verdict?.short ? 'short_plan' : b.rendered ? 'rendered' : b.renderable ? 'ok' : 'unrenderable',
+          : !b.captured ? 'missing' : b.freeze_secs?.length ? 'frozen' : b.clip_verdict?.short ? 'short_plan' : b.rendered ? 'rendered' : b.renderable ? 'ok' : 'unrenderable',
     short: b.short_take || null,
     verdict: b.clip_verdict || null,
     lateMs: b.started_late_ms || null,
+    freezeSecs: b.freeze_secs?.length ? b.freeze_secs : null,
     cutBy: b.cut_by || null,
     skippedWhy: b.skipped_by_game || null,
     endedBy: payload?.ended_by || null,
     bytes: b.bytes || 0,
     folder: b.take_folder,
     captured: !!b.captured,
+    // Render While Capturing rendered the take and deleted it (#861):
+    // whatever the row says, nothing is left on disk to size or open.
+    rendered: !!b.rendered,
     // Captured and either renderable or already rendered (#2111).
     usable: !!(b.captured && (b.renderable || b.rendered)),
     // Studio deleted the take since the check (#2272): no size, no folder.
@@ -117,9 +124,11 @@ export function resultsOf(payload, dispatch) {
 const NO_TAKE = ['missing', 'not_reached', 'skipped', 'rendered'];
 
 /** Whether a row's take is still on disk to size and open: not one of
- *  NO_TAKE, and not deleted by Studio since the check (#2272). */
+ *  NO_TAKE, not deleted by Studio since the check (#2272), and not rendered
+ *  and deleted while capturing, which a row with a warning of its own
+ *  (frozen, short_plan) doesn't say in its status. */
 function showsTake(row) {
-  return !row.deleted && !NO_TAKE.includes(row.status);
+  return !row.deleted && !row.rendered && !NO_TAKE.includes(row.status);
 }
 
 /** The summary's counts from the rows. `onDisk` counts the captured takes
@@ -150,7 +159,11 @@ export function deletedTakeKeys(takes) {
 
 // Statuses that say the take is on disk and captured; a deleted take's row
 // changes from one of them (#2272).
-const ON_DISK = ['ok', 'unrenderable', 'short_plan'];
+const ON_DISK = ['ok', 'unrenderable', 'short_plan', 'frozen'];
+
+// Captured statuses with a warning the row keeps once Studio deletes the
+// take after rendering it: the rendered clip still has what it warns of.
+const KEEPS_WARNING = ['short_plan', 'frozen'];
 
 /** One row once Studio deleted its take (#2272): rendered first reads as
  *  "Captured and rendered", as Render While Capturing's deletes before the
@@ -161,7 +174,7 @@ const ON_DISK = ['ok', 'unrenderable', 'short_plan'];
 export function rowAfterDelete(row, rendered) {
   if (!ON_DISK.includes(row.status) && row.status !== 'missing') return { ...row, deleted: true };
   if (rendered) {
-    return { ...row, status: row.status === 'short_plan' ? 'short_plan' : 'rendered', captured: true, usable: true, deleted: true };
+    return { ...row, status: KEEPS_WARNING.includes(row.status) ? row.status : 'rendered', captured: true, usable: true, deleted: true };
   }
   return { ...row, status: 'deleted', captured: false, usable: false, deleted: true };
 }
@@ -253,11 +266,12 @@ function render() {
           : row.status === 'not_reached' ? S.notReachedBy(row.endedBy)
           : row.status === 'skipped' ? S.skippedByGame(row.skippedWhy)
           : row.status === 'failed' ? S.clipFailed(row.verdict.failed)
+            : row.status === 'frozen' ? S.recordedAcrossFreeze(row.freezeSecs)
             : row.status === 'short_plan'
               ? S.clipShort(row.verdict.short.recorded_secs, row.verdict.short.planned_secs, row.verdict.short.kills_outside)
               : S.STATUS[row.status];
       // A partial take Studio deleted since the check (#2272).
-      status.textContent = row.deleted && !['rendered', 'deleted', 'short_plan'].includes(row.status) ? S.deletedSince(text) : text;
+      status.textContent = row.deleted && !['rendered', 'deleted', ...KEEPS_WARNING].includes(row.status) ? S.deletedSince(text) : text;
       const label = document.createElement('td');
       label.textContent = row.label;
       const size = document.createElement('td');
