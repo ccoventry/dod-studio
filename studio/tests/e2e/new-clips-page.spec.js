@@ -11,6 +11,13 @@ const filters = (page) => page.locator('.clips-find');
 const run = (page) => page.locator('.clips-run-btn');
 const tickWords = (page) => page.locator('.clips-tick-words');
 const tab = (page, name) => page.locator('.clips-tab').filter({ hasText: name });
+/** Presses a clip's ⋯ once the list stopped scrolling to it: a scroll closes the menu. */
+const openMenu = async (clip) => {
+  const more = clip.locator('.clip-more');
+  await more.scrollIntoViewIfNeeded();
+  await more.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
+  await more.click();
+};
 const menuItem = (page, name) => page.locator('.context-menu-item').filter({ hasText: name });
 const toast = (page, text) => page.locator('#toast-container').getByText(text);
 const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c).map((i) => i.args), cmd);
@@ -77,14 +84,14 @@ test('a tick here is the highlight\'s own, and the main button starts today\'s b
   await run(page).click();
   expect(await page.evaluate(() => window.__starts)).toBe(1);
   // Demos shows the same ticks.
-  await row(page, 'Garand').locator('.clip-more').click();
+  await openMenu(row(page, 'Garand'));
   await menuItem(page, 'Show in Demos').click();
   await expect(page.locator('.highlight-card .streak-select-cb').first()).toBeChecked();
 });
 
 /** Picks `name` in the ⋯ menu of the clip that holds `text`. */
 async function pick(page, text, name) {
-  await row(page, text).locator('.clip-more').click();
+  await openMenu(row(page, text));
   await menuItem(page, name).click();
 }
 
@@ -112,7 +119,7 @@ test('Capture again takes one clip alone, whatever is ticked, and leaves the tic
   await expect(tickWords(page)).toHaveText('2 of 7 ticked');
   await expect(run(page)).toHaveAttribute('title', 'A capture batch is running. Its Cancel button is at the bottom.');
   // No second one meanwhile.
-  await row(page, 'Garand').locator('.clip-more').click();
+  await openMenu(row(page, 'Garand'));
   await expect(menuItem(page, /^Capture$/)).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.press('Escape');
   await endBatch(page, payload);
@@ -133,13 +140,13 @@ test('after a Cancel, Capture again waits until the cancelled batch\'s takes are
   const payload = await sentBatch(page);
   await page.evaluate(() => window.__mockEmit('capture_status', { running: true, status: 'Capturing' }));
   await page.locator('#cancel-batch-btn').click();
-  await row(page, 'Through the window').locator('.clip-more').click();
+  await openMenu(row(page, 'Through the window'));
   await expect(menuItem(page, 'Capture again')).toHaveAttribute('aria-disabled', 'true');
   await expect(menuItem(page, 'Capture again')).toHaveAttribute('title', /still ending/);
   await page.keyboard.press('Escape');
   await endBatch(page, payload);
   await expect(row(page, 'MP40 ×5').locator('.clip-status')).toContainText('Captured');
-  await row(page, 'Through the window').locator('.clip-more').click();
+  await openMenu(row(page, 'Through the window'));
   await expect(menuItem(page, 'Capture again')).not.toHaveAttribute('aria-disabled', 'true');
 });
 
@@ -174,7 +181,7 @@ test('while Capture again is checked the menu says so, and a late answer about i
   });
   await pick(page, 'Garand', /^Capture$/);
   await page.waitForFunction(() => window.__changed);
-  await row(page, 'Through the window').locator('.clip-more').click();
+  await openMenu(row(page, 'Through the window'));
   await expect(menuItem(page, 'Capture again')).toHaveAttribute('title', 'Studio is checking the demos and settings first.');
   await page.keyboard.press('Escape');
   // The demo changed: asked about, and not scanned again, which ends the check.
@@ -233,10 +240,10 @@ test('Capture again called off at the open game leaves the next batch to the tic
 test('a clip can be captured alone with nothing ticked, but not one marked Skip', async ({ page }) => {
   await bootClips(page);
   await page.getByRole('button', { name: 'Untick all' }).click();
-  await row(page, '· Skip').locator('.clip-more').click();
+  await openMenu(row(page, '· Skip'));
   await expect(menuItem(page, 'Capture again')).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.press('Escape');
-  await row(page, 'Garand').locator('.clip-more').click();
+  await openMenu(row(page, 'Garand'));
   await menuItem(page, /^Capture$/).click();
   await expect.poll(async () => (await calls(page, 'start_capture_batch')).length).toBe(1);
   expect((await calls(page, 'start_capture_batch'))[0].payload.streaks).toHaveLength(1);
@@ -246,7 +253,7 @@ test('a clip can be captured alone with nothing ticked, but not one marked Skip'
 test('a finished video plays from the menu, and its button shows it in its folder', async ({ page }) => {
   await bootClips(page);
   const opening = row(page, 'avalanche_opening_6k');
-  await opening.locator('.clip-more').click();
+  await openMenu(opening);
   await menuItem(page, 'Play').click();
   await expect.poll(() => calls(page, 'play_video')).toEqual([{ path: 'E:/clips/session_1/take0001.mov' }]);
   expect(await calls(page, 'reveal_in_explorer')).toEqual([]);
@@ -307,7 +314,7 @@ test('a row\'s Render sends its own take and follows it to the video', async ({ 
   await sendJobs(page, [job(3, { status: 'Error', error_log: 'ffmpeg said no', has_no_sound: true })]);
   await expect(clip.locator('.clip-status')).toContainText('Render failed');
   await expect(clip.locator('.clip-problem')).toHaveText(['Render failed', 'no sound'], { ignoreCase: true });
-  await clip.locator('.clip-more').click();
+  await openMenu(clip);
   await menuItem(page, 'Show render log').click();
   await expect(page.locator('#render-error-log-body')).toHaveText('ffmpeg said no');
 });
@@ -368,7 +375,7 @@ test('Undo after leaving the page shows the ticks on Demos', async ({ page }) =>
   await bootClips(page);
   const open = (name) => page.locator(`.shell-sidebar .shell-item[data-page="${name}"]`).click();
   // That demo is the one open on Demos.
-  await row(page, 'Garand').locator('.clip-more').click();
+  await openMenu(row(page, 'Garand'));
   await menuItem(page, 'Show in Demos').click();
   await open('clips');
   await tick(page, 'Garand').check();
