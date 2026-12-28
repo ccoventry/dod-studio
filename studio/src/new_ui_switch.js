@@ -6,6 +6,7 @@
 
 import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
 import { createPageShell } from './page_shell.js';
+import { createPopUps } from './pop_ups.js';
 import { STRINGS } from './strings.js';
 import { countClips } from './take_index.js';
 
@@ -49,11 +50,14 @@ export async function startNewUi({ session, getDemos, getTakeIndex, persist }) {
   const box = document.querySelector(BOX);
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
-  if (box.checked) shell.show();
+  const popUps = createPopUps();
+  const show = () => { shell.show(); popUps.show(); };
+  const hide = () => { popUps.hide(); shell.hide(); };
+  if (box.checked) show();
   box.addEventListener('change', () => {
     saved = box.checked;
-    if (saved) shell.show();
-    else shell.hide();
+    if (saved) show();
+    else hide();
     logFrontendEvent(saved ? STRINGS.NEW_UI.onLog : STRINGS.NEW_UI.offLog);
     persist();
   });

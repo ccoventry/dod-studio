@@ -2,13 +2,16 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('./ipc_bridge.js', () => ({ hookDllOverrideAllowed: vi.fn(), logFrontendEvent: vi.fn() }));
 vi.mock('./page_shell.js', () => ({ createPageShell: vi.fn() }));
+vi.mock('./pop_ups.js', () => ({ createPopUps: vi.fn() }));
 
 import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
 import { createPageShell } from './page_shell.js';
+import { createPopUps } from './pop_ups.js';
 import { applyNewUi, projectSummary, readNewUi, startNewUi } from './new_ui_switch.js';
 
 let page;
 let shell;
+let popUps;
 const app = () => ({ session: {}, getDemos: () => [], getTakeIndex: () => ({}), persist: vi.fn() });
 
 beforeEach(() => {
@@ -20,6 +23,8 @@ beforeEach(() => {
   vi.stubGlobal('document', { querySelector: (s) => page[s] ?? null });
   shell = { show: vi.fn(), hide: vi.fn() };
   createPageShell.mockReturnValue(shell);
+  popUps = { show: vi.fn(), hide: vi.fn() };
+  createPopUps.mockReturnValue(popUps);
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
@@ -49,6 +54,7 @@ describe('startNewUi', () => {
     await startNewUi(app());
     expect(page['#new-ui-row'].style.display).toBe('');
     expect(shell.show).toHaveBeenCalledTimes(1);
+    expect(popUps.show).toHaveBeenCalledTimes(1);
   });
 
   it('switching it shows or hides the look, saves and logs', async () => {
@@ -61,6 +67,7 @@ describe('startNewUi', () => {
     expect(shell.show).toHaveBeenCalledTimes(1);
     page['#config-new-ui'].flip();
     expect(shell.hide).toHaveBeenCalledTimes(1);
+    expect([popUps.show, popUps.hide].map((f) => f.mock.calls.length)).toEqual([1, 1]);
     expect(a.persist).toHaveBeenCalledTimes(2);
     expect(logFrontendEvent.mock.calls).toEqual([['New look turned on.'], ['New look turned off.']]);
   });

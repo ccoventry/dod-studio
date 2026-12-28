@@ -14,6 +14,8 @@ import { refreshLaunchGuard } from './capture_pane.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
 import { lookForFfmpeg } from './finish_needs.js';
 import { runObsConnectionTest } from './obs_connection_ui.js';
+import { isNewUiShown } from './pop_ups.js';
+import { confirmInTurn } from './themed_confirm_turn.js';
 import { showToast } from './toast.js';
 // The Steam-install and program-name checks (#373) are shared with the
 // Setup window (#599).
@@ -111,6 +113,17 @@ function obsSettingsFromForm() {
   };
 }
 
+/** Whether to stop the recording: a window of the app's own in the new look, where
+ *  Windows' white box would be the only one left, and Windows' box in today's. */
+function askToStopObs(directory) {
+  const S = STRINGS.CAPTURE_CONFIG;
+  const message = S.obsOrphanPrompt(directory);
+  if (isNewUiShown()) {
+    return confirmInTurn(message, { title: S.OBS_ORPHAN_TITLE, confirmLabel: S.OBS_ORPHAN_STOP, cancelLabel: S.OBS_ORPHAN_LEAVE });
+  }
+  return confirm(message, { title: S.OBS_ORPHAN_TITLE, kind: 'warning', okLabel: S.OBS_ORPHAN_STOP, cancelLabel: S.OBS_ORPHAN_LEAVE });
+}
+
 /**
  * Offers to stop an OBS recording left running by a previous session.
  *
@@ -132,12 +145,7 @@ export async function checkObsOrphanOnStartup() {
   });
   if (!report?.recording || !report.ours) return;
 
-  const stop = await confirm(STRINGS.CAPTURE_CONFIG.obsOrphanPrompt(report.directory), {
-    title: STRINGS.CAPTURE_CONFIG.OBS_ORPHAN_TITLE,
-    kind: 'warning',
-    okLabel: STRINGS.CAPTURE_CONFIG.OBS_ORPHAN_STOP,
-    cancelLabel: STRINGS.CAPTURE_CONFIG.OBS_ORPHAN_LEAVE
-  }).catch(() => false);
+  const stop = await askToStopObs(report.directory).catch(() => false);
   if (!stop) return;
 
   await obsRecoverOrphan(obsSettingsFromForm())
