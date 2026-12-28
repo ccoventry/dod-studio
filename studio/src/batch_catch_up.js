@@ -201,7 +201,7 @@ export function createBatchCatchUp({
   // saveIfOnlyChange saves only when it was marked exactly once (#1984).
   untick = createBatchUntick({ getDemos, onSelectionChange: () => {} }),
   resumeIo, // the offer's dialog and toasts, for tests
-  resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: () => startRest(startCapture), io: resumeIo }),
+  resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: (one) => startRest(() => startCapture(one)), io: resumeIo }),
 }) {
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
   async function applyToProjectFile(batch, path) {
@@ -243,7 +243,8 @@ export function createBatchCatchUp({
     const { result, saved } = await saveIfOnlyChange(() => {
       const marks = applyCaughtUpBatch(batch, getDemos(), getTakeIndex());
       // Its captured highlights are done: untick them when they are in the open queue.
-      if (untick.apply(batch) > 0) marks.changed = true;
+      // One captured alone was not taken for its tick.
+      if (!batch.one_alone && untick.apply(batch) > 0) marks.changed = true;
       if (marks.changed) onStatusChange();
       return marks;
     }, { madeChange: (marks) => marks.changed });

@@ -6,7 +6,7 @@
 import { STRINGS } from './strings.js';
 import { fileNameOf } from './path_display.js';
 
-const { GROUPS, PAGES, CLIPS_NOTE, SETTINGS_NOTE, MAP_LIGHTING_NOT_BUILT } = STRINGS.NEW_UI;
+const { GROUPS, PAGES, SETTINGS_NOTE, MAP_LIGHTING_NOT_BUILT } = STRINGS.NEW_UI;
 
 /** Configuration's tab that is a page of its own in the new look. */
 const PLAYERS_TAB = 'tab-players';
@@ -30,7 +30,7 @@ const PAGE_GROUPS = [
     label: GROUPS.STUDIO,
     pages: [
       { id: 'demos', label: PAGES.DEMOS, count: 'demos', opens: { nav: 'workspace', subtab: 'highlights' }, icon: 'M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4' },
-      { id: 'clips', label: PAGES.CLIPS, count: 'clips', note: CLIPS_NOTE, opens: { nav: 'workspace', subtab: 'render' }, icon: 'M4 6h16M4 12h16M4 18h10M18 16l3 2-3 2z' },
+      { id: 'clips', label: PAGES.CLIPS, count: 'clips', opens: { nav: 'workspace', subtab: 'render' }, icon: 'M4 6h16M4 12h16M4 18h10M18 16l3 2-3 2z' },
       { id: 'blender', label: PAGES.BLENDER, opens: { nav: 'blender' }, icon: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5' },
     ],
   },

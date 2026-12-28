@@ -1063,7 +1063,7 @@ export async function queueRenderBatch(payload) {
 }
 
 /** Starts the batch: every Queued row renders (#70). `handoff` (#1868) is
- *  Render While Capturing's: a batch that already runs takes the clip, which
+ *  Render While Capturing's, the finish step's and the Clips page's: a batch that already runs takes the clip, which
  *  is no error; any other Start while one runs is refused. `clearsSeen` is
  *  the `clears` of the queue's summary the hand-off just made, so a Clear
  *  Queue since then is refused in its own words (#2011); `endsSeen` and
@@ -1573,6 +1573,16 @@ export async function revealInExplorer(path) {
     .catch((err) => {
       console.error("IPC Execution Error (reveal_in_explorer):", err);
       showToast(STRINGS.IPC.folderOpenFailed(err), 'error');
+      throw err;
+    });
+}
+
+/** Opens a finished video in the PC's own player. */
+export async function playVideo(path) {
+  return invoke("play_video", { path })
+    .catch((err) => {
+      console.error("IPC Execution Error (play_video):", err);
+      showToast(STRINGS.IPC.videoPlayFailed(err), 'error');
       throw err;
     });
 }

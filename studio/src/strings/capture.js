@@ -12,6 +12,7 @@ export const CAPTURE_STRINGS = {
     AGR_FPS_REQUIRED_WARNING: 'AGR FPS is empty: set it on Configuration → Output Format (marked in red) before starting an AGR capture.',
     PATHS_MISSING_WARNING: 'Set hl.exe and hlae.exe on Configuration → Paths (marked in red) before starting a capture.',
     NO_HIGHLIGHTS_SELECTED_WARNING: 'No highlights selected — tick at least one in Highlight Details on the Highlights tab before starting a capture.',
+    DEMO_OF_ONE_MISSING: "Capture not started: this clip's demo is missing. Use its row's Locate… button in Demos.",
     DEMOS_MISSING_NOT_STARTED: "Capture not started: a demo with picked highlights is missing. Use its row's Locate… button, or untick its highlights.",
     NO_DRIVES_CONFIGURED_WARNING: 'No Capture Output folder yet: add one on Configuration → Destinations before starting a capture.',
     OBS_NOT_CONNECTED_WARNING: 'Not connected to OBS — capture mode is OBS, but the last connection check failed. Fix the connection in Configuration → Output Format before starting a capture.',
@@ -156,8 +157,12 @@ export const CAPTURE_STRINGS = {
       ? `A capture batch stopped before the end while DoD Studio was closed, and none of its ${total === 1 ? 'clip is' : `${total} clips are`} on disk.`
       : `A capture batch stopped before the end while DoD Studio was closed. ${captured} of ${counted(total, 'clip', 'clips')} ${plural(captured, 'is', 'are')} on disk and marked Captured; ${left === 1 ? '1 clip was' : `${left} clips were`} not captured.`),
     inProject: (name) => `Capture them now? Studio opens the project ${name}, ticks just those highlights and starts a capture batch.`,
+    // For a clip that was captured alone.
+    inProjectAlone: (name) => `Capture it now? Studio opens the project ${name} and captures just that clip. The ticks stay as they are.`,
+    IN_QUEUE_ALONE: 'Capture it now? Studio captures just that clip. The ticks stay as they are.',
     IN_QUEUE: 'Capture them now? Studio ticks just those highlights and starts a capture batch.',
     CAPTURE_BUTTON: 'Capture them now',
+    CAPTURE_ONE_BUTTON: 'Capture it now',
     NOT_NOW_BUTTON: 'Not now',
     NONE_FOUND: 'Could not find those highlights in the project, so no batch was started.',
   },

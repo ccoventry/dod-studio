@@ -64,6 +64,7 @@ mod packet_limit_manager;
 mod panic_log;
 mod patched_route;
 mod pick_paths;
+mod play_video;
 mod player_index_cmd;
 mod player_search_cmd;
 mod players_tab;
@@ -377,6 +378,7 @@ pub fn run() {
             clear_render_queue,
             capture_history_manager::take_capture_states,
             capture_history_manager::locate_rendered_videos,
+            play_video::play_video,
             clip_relink_manager::relink_rendered_clips,
             clip_relink_manager::cancel_relink_rendered_clips,
             take_delete_manager::measure_take_folders,
