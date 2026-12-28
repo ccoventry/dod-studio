@@ -238,6 +238,15 @@ export const stretchNames = (popUp) => popUp.evaluate((modal) => {
   return stretched;
 });
 
+/** Repeats the last row of every list and table a window shows, as a big project fills
+ *  them. */
+export const fillLists = (popUp) => popUp.evaluate((modal) => {
+  const rows = '.themed-confirm-detail, .moved-demos-list > *, .pinned-review-list > *, .rescan-recent-row, .combine-row, .report-file, .analyzer-choice-demo, .find-by-player-folders li, .whats-new-version, tbody tr';
+  for (const list of new Set([...modal.querySelectorAll(rows)].map((row) => row.parentElement))) {
+    for (let i = 0; i < 12; i += 1) list.append(list.lastElementChild.cloneNode(true));
+  }
+});
+
 /** Shows one message of each kind in the corner. */
 export const showMessages = (page) => page.evaluate(async () => {
   const { showToast } = await import('/src/toast.js');

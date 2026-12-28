@@ -7,7 +7,12 @@
 
 /* ── The box ──────────────────────────────────────────────────────────────── */
 
+html.new-ui .modal {
+  scrollbar-color: var(--border-accent) transparent;
+}
+
 html.new-ui .modal > .modal-content {
+  scroll-padding-block: 24px;
   padding: 24px;
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -24,6 +29,29 @@ html.new-ui .modal > .modal-content[style] {
 
 html.new-ui :is(#analyzer-choice-modal .analyzer-choice-content, #moved-demos-modal .moved-demos-content) {
   padding: 24px;
+}
+
+/* In a window too low for all of it, the box scrolls behind its last buttons, which
+   stay on screen; its room at the bottom is theirs, so nothing shows below them. */
+html.new-ui .modal > .find-by-player[style] {
+  padding-bottom: 0 !important;
+  overflow: hidden auto;
+  scroll-padding-block: 24px 76px;
+}
+
+html.new-ui .modal > .find-by-player > .find-by-player-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 12px 0 24px;
+  background: var(--panel);
+}
+
+@media (max-height: 700px) {
+  html.new-ui .modal > .find-by-player > :is(.find-by-player-grid, .find-by-player-kinds, .find-by-player-actions:not(.find-by-player-footer)) {
+    margin-block: 4px;
+  }
 }
 
 /* Setup's box has a head, a body and a foot with room of their own. */
@@ -121,16 +149,38 @@ html.new-ui .modal .modal-content .update-modal-notes summary:focus-visible {
   outline-offset: -2px;
 }
 
-/* A part that scrolls cuts what is drawn past its edge: room for that ring, taken from
-   the box's own so nothing moves. */
+/* A part that scrolls cuts what is drawn past its edge: room for that ring on every
+   side, taken from the box's own so nothing moves. The scroll padding keeps as much
+   when the keyboard scrolls to a control, and under a table's header, which stays put. */
 html.new-ui .modal .modal-content :is(.queue-attention-body, .find-by-player-folders) {
   margin-inline: -4px;
-  padding-inline: 4px;
+  padding: 4px;
+  scroll-padding-block: 4px;
+}
+
+html.new-ui .modal .modal-content .find-by-player-folders {
+  margin-block: 0;
+  max-height: 92px;
+}
+
+@media (max-height: 700px) {
+  html.new-ui .modal .modal-content .find-by-player-folders {
+    max-height: 64px;
+  }
 }
 
 html.new-ui .modal .modal-content :is(.report-scroll, .whats-new-scroll) {
   margin-left: -4px;
-  padding-left: 4px;
+  padding: 4px 6px 4px 4px;
+  scroll-padding-block: 4px;
+}
+
+html.new-ui .modal .modal-content :is(#themed-confirm-details, .moved-demos-list, .pinned-review-list, .rescan-recent-list, .combine-list) {
+  scroll-padding-block: 9px;
+}
+
+html.new-ui .modal .modal-content :is(.table-wrapper, .queue-attention-table-wrap) {
+  scroll-padding-block: 48px 9px;
 }
 
 /* Its files, and what is in a ready report, can have long names. */
