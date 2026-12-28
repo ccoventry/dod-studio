@@ -51,7 +51,8 @@ fn reads_of(src: &str, scripts: &[String]) -> Vec<usize> {
     };
     src.lines()
         .enumerate()
-        .filter(|(_, line)| !line.trim_start().starts_with("//") && names_one(line))
+        .filter(|(_, line)| line.contains(".py\"") && !line.trim_start().starts_with("//"))
+        .filter(|(_, line)| names_one(line))
         .map(|(at, _)| at + 1)
         .collect()
 }
