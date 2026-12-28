@@ -1,9 +1,9 @@
-//! The rule that hides a password command's value in a log (#1955) lives in
-//! two copies, `goldsrc-hooks/src/command_mask.rs` for the hook log and
-//! `native/src/game_config/command_mask.rs` for the activity log, since the
-//! hook DLL builds for 32-bit Windows on its own. Both are tested on
-//! `test-fixtures/secret_command_lines.txt`, but that list checks outputs, so
-//! a later fix made in one copy only (a new quoting rule, say) would pass
+//! The rule that hides a password command's value in a log or a take's record
+//! (#1955, #2450) lives in two copies, `goldsrc-hooks/src/command_mask.rs` for
+//! the hook log and `native/src/game_config/command_mask.rs` for the activity
+//! log and the records, since the hook DLL builds for 32-bit Windows on its
+//! own. Both are tested on `test-fixtures/secret_command_lines.txt`, but that
+//! list checks outputs, so a later fix made in one copy only (a new quoting rule, say) would pass
 //! both crates' tests unless a line covers it. This check keeps the code the
 //! same: from each file's `use std::borrow::Cow;` on, the two copies must
 //! match line for line, the fixture's relative `include_str!` path aside.
