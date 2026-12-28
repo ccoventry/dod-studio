@@ -28,7 +28,7 @@
 // Which one is kept: the most complete (most kills); then a Split Maps piece
 // over its original (it plays one map, with no level change, and is what a
 // batch captures anyway, #1374); then one that plays (not damaged, missing
-// or without camera data, and with no stall that stops it); then one whose
+// or without camera data); then one whose
 // recording has a clock; then a whole copy over a repaired one, whose gap plays as
 // a freeze (givesWayToWhole); then the copy
 // holding the owner's work (mark, note, Kill Range, status, tick); then the
@@ -355,15 +355,16 @@ function groupsOf(pairs) {
 /**
  * Compares two of `demos` by Split Maps: a piece of another here first, except
  * a repaired copy's piece beside a whole copy (givesWayToWhole), and last the
- * demo that such a piece was split from, so the piece still comes before it.
+ * demo that such a piece was split from, so the piece still comes before it (not
+ * a whole one of that name in another folder).
  * `there` are the ones whose file is.
  */
 export function piecesFirst(demos, { there = demos, ...options } = {}) {
   const rank = new Map(demos.map((d) => [d, 0]));
   demos.forEach((piece) => demos.forEach((original) => {
     if (piece === original || !isSplitPieceOf(piece, original, options)) return;
-    if (givesWayToWhole(piece, there)) rank.set(original, -1);
-    else rank.set(piece, 1);
+    if (!givesWayToWhole(piece, there)) rank.set(piece, 1);
+    else if (!givesWayToWhole(piece, [original])) rank.set(original, -1);
   }));
   return (a, b) => rank.get(b) - rank.get(a);
 }

@@ -42,9 +42,9 @@
 // (an older scan can list its highlights differently). A demo whose file is
 // gone holds nothing, and a demo cut off at its end or one with no camera
 // data or no kill clock never stands in for one without that fault. Of two
-// that start the same and end differently, one is a damaged copy: when the scan can't tell which,
-// neither stands in for the other, as the one left out could be the whole one
-// (#1972).
+// that start the same and end differently, one is a damaged copy: when the scan
+// can't tell which, neither stands in for the other, as the one left out could
+// be the whole one (#1972).
 //
 // Pure: nothing here touches the page, the disk or the queue.
 

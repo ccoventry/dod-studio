@@ -10,6 +10,8 @@ import { fileNameOf, folderOf, pathKey } from './path_display.js';
  *  (hl_demo_auditor's `repair_number`). */
 const LATER_REPAIR = '-(?:[2-9]|[1-9]\\d{1,2}|1000)';
 const LATER_REPAIRS_PIECE = new RegExp(`_repaired${LATER_REPAIR}(?=_split)`, 'i');
+/** What Split Maps adds to a demo's name, today's and the older names. */
+const PIECE_SUFFIX = /^_(split\d+|dod)_/;
 const REPAIRED = new RegExp(`_repaired(?:${LATER_REPAIR})?(?:_.+)?(?: \\(\\d+\\))?$`);
 
 /** The file name without its folder and `.dem`, lower case. */
@@ -37,6 +39,6 @@ export function repairedFrom(path) {
 export function isRepairOf(path, original) {
   const source = repairedFrom(path);
   const stem = fileStem(original);
-  return source !== null && (source === stem || source.startsWith(`${stem}_`))
+  return source !== null && (source === stem || (source.startsWith(stem) && PIECE_SUFFIX.test(source.slice(stem.length))))
     && pathKey(folderOf(path)) === pathKey(folderOf(original));
 }

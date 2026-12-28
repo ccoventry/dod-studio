@@ -19,11 +19,10 @@ function modifiedSecs(demo) {
   return Number.isFinite(demo.modified_unix_secs) ? demo.modified_unix_secs : Number.MAX_SAFE_INTEGER;
 }
 
-/** True when the demo plays as it is, to its end: not damaged partway (#811),
- *  not missing from disk (#21), with its camera data (#1134), and with no
- *  connection stall to stop `viewdemo` (#2297). */
+/** True when the demo plays as it is: not damaged partway (#811), not
+ *  missing from disk (#21), and with its camera data (#1134). */
 export function plays(demo) {
-  return !demo.damage && !demo.missing && demo.no_camera_data !== true && !(demo.stall_stop_secs > 0);
+  return !demo.damage && !demo.missing && demo.no_camera_data !== true;
 }
 
 /** How much longer than the whole demo a repaired copy can be: the smaller of
@@ -36,8 +35,8 @@ const framesOf = (demo) => demo.playback_frames || 0;
 
 /**
  * Whether `demo` is a repaired copy beside a whole one in `demos`, all copies
- * of one recording: one that plays, was never repaired and is about as long.
- * Not the demo it was repaired from, whatever its scan says: something in it
+ * of one recording: one that plays with no connection stall to stop it (#2297),
+ * was never repaired and is about as long. Not the demo it was repaired from, whatever its scan says: something in it
  * needed the repair.
  */
 export function givesWayToWhole(demo, demos) {
@@ -48,7 +47,8 @@ function wholeCopiesBeside(demo, demos) {
   if (repairedFrom(demo.path) === null) return [];
   const frames = framesOf(demo);
   const least = frames - Math.min(frames * REPAIRED_EXTRA_SHARE, REPAIRED_EXTRA_FRAMES);
-  return demos.filter((o) => plays(o) && framesOf(o) >= least && repairedFrom(o.path) === null && !isRepairOf(demo.path, o.path));
+  return demos.filter((o) => plays(o) && !(o.stall_stop_secs > 0) && framesOf(o) >= least
+    && repairedFrom(o.path) === null && !isRepairOf(demo.path, o.path));
 }
 
 /** Two recordings' lengths (frames) within this share of the longest tied copy count

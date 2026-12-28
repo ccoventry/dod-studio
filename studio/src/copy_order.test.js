@@ -79,6 +79,19 @@ describe('a repaired copy beside the whole demo', () => {
     const r = demoOf('match_split1_anzio_repaired', [1]);
     expect(givesWayToWhole(r, [demoOf('match', [1])])).toBe(false);
     expect(givesWayToWhole(r, [demoOf('mat', [1])])).toBe(true);
+    expect(givesWayToWhole(demoOf('match_dod_anzio_1_repaired', [1]), [demoOf('match', [1])])).toBe(false);
+  });
+
+  it('gives way to a demo whose name only starts like its own', () => {
+    expect(leaving([demoOf('match', [1, 2]), demoOf('match_usb_repaired', [1, 2], { playback_frames: 105000 })])).toEqual(['match_usb_repaired.dem']);
+  });
+
+  it('leaves its pieces to a whole demo of several maps, of its name in another folder', () => {
+    const maps = { signon_maps: ['dod_anzio', 'dod_orange'] };
+    const w = demoOf('match', [1, 2], { ...maps, path: 'C:\\dod\\match.dem', name: 'whole', playback_frames: 200000 });
+    const pieceIn = (n, map, ks) => demoOf(`match_repaired_split${n}_${map}`, ks, { path: `E:\\stick\\match_repaired_split${n}_${map}.dem`, map_name: `dod_${map}`, signon_maps: [`dod_${map}`], playback_frames: 105000 });
+    const left = leaving([w, pieceIn(1, 'anzio', [1, 2]), pieceIn(2, 'orange', [7])]);
+    expect(left).toEqual(['match_repaired_split1_anzio.dem']);
   });
 
   it('is kept over a short cut, whatever the cut\'s order was to its own work or its piece', () => {
@@ -133,5 +146,14 @@ describe('a copy whose kill clock is stuck (#1590)', () => {
     more.streaks.push(demoOf('x', [3]).streaks[0]);
     more.streaks[2].kills.forEach((k) => { k[1] = 0.0009; });
     expect(leaving([more, demoOf('good', [1, 2])])).toEqual([]);
+  });
+});
+
+describe('a demo with a connection stall (#2297)', () => {
+  it('is still the longer copy beside a short cut from before the stall', () => {
+    const full = demoOf('full', [1, 2], { playback_frames: 200000, stall_stop_secs: 500 });
+    const cut = demoOf('cut', [1, 2], { playback_frames: 60000, modified_unix_secs: 1 });
+    expect(leaving([full, cut])).toEqual(['cut.dem']);
+    expect(keptIn([full, cut], cut)).toBe('full.dem');
   });
 });
