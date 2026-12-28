@@ -159,10 +159,10 @@ fn step_name(request: &JobRequest) -> String {
 fn end_log(step: &str, map: &str, result: &Result<Outcome, String>) -> String {
     match result {
         Ok(o) => format!(
-            "[blender] {step} done for {map} in {} s: {} file(s), {} still(s), in {}",
+            "[blender] {step} done for {map} in {} s: {}, {}, in {}",
             o.elapsed_secs,
-            o.saved.len(),
-            o.images.len(),
+            native::utils::plural::counted(o.saved.len(), "file", "files"),
+            native::utils::plural::counted(o.images.len(), "still", "stills"),
             Path::new(&o.work_dir).display()
         ),
         Err(e) => format!("[blender] {step} stopped for {map}: {e}"),
@@ -190,7 +190,7 @@ mod log_tests {
         });
         assert_eq!(
             end_log("import", "dod_anzio", &ok),
-            "[blender] import done for dod_anzio in 12 s: 1 file(s), 0 still(s), in work"
+            "[blender] import done for dod_anzio in 12 s: 1 file, 0 stills, in work"
         );
         assert_eq!(
             end_log("scene", "m", &Err("cancelled".into())),

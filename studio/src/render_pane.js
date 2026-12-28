@@ -53,7 +53,7 @@ import { startVegasScriptInstall } from './vegas_script_install.js';
 import { startTakeTidy } from './take_tidy.js';
 import { pickSaveFile } from './pick_path.js';
 import { notify } from './os_notifications.js';
-import { finishClipsOwnsJobs, finishCodecsInUse } from './finish_clips.js';
+import { finishClipsOwnsJobs, finishCodecsInUse, splitWaitingTakes } from './finish_clips.js';
 import { escapeHtml as esc } from './html.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { createTakeDelete, renderingTakeFolders, progressLine, DELETE_TAKE_OWNER } from './take_delete.js';
@@ -786,7 +786,12 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     projectTeams: getProjectTeams(),
   });
   takeRenders = createTakeRenders({
-    payloadFor,
+    payloadsFor: (folders) => {
+      const { payloads, rest } = splitWaitingTakes(folders);
+      if (!rest.length) return payloads;
+      const mine = payloadFor(rest);
+      return mine && [...payloads, mine];
+    },
     confirm: themedConfirm,
     batch: {
       running: isRenderBatchRunning,
@@ -959,7 +964,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
 
     // A batch the finish step (#440) queued has already said how it ended, in
     // its own words ("12 clips ready") — a second toast would repeat it.
-    if (batch.length > 0 && !finishClipsOwnsJobs(jobs)) {
+    if (batch.length > 0 && !finishClipsOwnsJobs(batch)) {
       // Severity follows what actually happened rather than what is present:
       // a deliberate partial cancel where the rest rendered is a success, not
       // an "info" event. Only a real failure is an error.
