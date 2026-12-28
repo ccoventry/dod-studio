@@ -105,8 +105,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // Added by #2080 at its size (1003) plus 3%: the Open from Explorer
     // handover, still its one job; the answer (closing, not responding, the
     // flushed reply) took it over the prompt. Its descriptor is in
-    // pipe_security.rs and its tests in open_files_tests.rs.
-    ("studio/src-tauri/src/open_files.rs", 1033),
+    // pipe_security.rs and its tests in open_files_tests.rs. Set to its size
+    // (1040) plus 3% with the way back for a close that leaves Studio open
+    // (#2012), `take_open_files_again`, beside the flag it clears.
+    ("studio/src-tauri/src/open_files.rs", 1071),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
