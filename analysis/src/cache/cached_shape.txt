@@ -81,7 +81,6 @@ entry .analysis.state.kill_positions[].killer_team
 entry .analysis.state.kill_positions[].shot
 entry .analysis.state.kill_positions[].shot.quiet_after
 entry .analysis.state.kill_positions[].shot.quiet_before
-entry .analysis.state.kill_positions[].shot.turn
 entry .analysis.state.kill_positions[].shot.turn.degrees
 entry .analysis.state.kill_positions[].shot.turn.degrees_longer
 entry .analysis.state.kill_positions[].shot.turn.peak
