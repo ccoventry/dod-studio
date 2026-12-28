@@ -46,10 +46,10 @@ initMasterPane();
 await revealDemo('D:\\d\\a.dem');
 
 /** Presses `key` with the dialog open or not; whether anything took it. */
-function press(key, { dialogOpen }) {
+function press(key, { dialogOpen, target }) {
   dialog.style.display = dialogOpen ? 'flex' : 'none';
   const preventDefault = vi.fn();
-  for (const fn of listeners) fn({ key, preventDefault });
+  for (const fn of listeners) fn({ key, preventDefault, target });
   return preventDefault.mock.calls.length > 0;
 }
 
@@ -80,6 +80,16 @@ describe('keys for the page, with a dialog open', () => {
     press('ArrowDown', { dialogOpen: false });
     expect(queueRows[1].click).toHaveBeenCalledTimes(1);
   });
+});
+
+it("the arrows are a field's own in Configuration and Render, the queue's anywhere else", () => {
+  analyzerShown = false;
+  const fieldIn = (panel) => ({ closest: (sel) => (sel.includes(panel) && sel.includes('select') ? {} : null) });
+  for (const panel of ['#export-config-panel', '#render-studio-panel']) {
+    expect(press('ArrowDown', { dialogOpen: false, target: fieldIn(panel) })).toBe(false);
+  }
+  expect(queueRows[1].click).not.toHaveBeenCalled();
+  expect(press('ArrowDown', { dialogOpen: false, target: fieldIn('#queue-group-by') })).toBe(true);
 });
 
 it('keys stay off a page that another stands over', () => {

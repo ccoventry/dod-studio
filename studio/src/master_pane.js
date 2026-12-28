@@ -448,8 +448,8 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const activeTab = document.querySelector('.nav-tab-btn.active')?.dataset.nav;
     if (activeTab !== 'workspace' || isAnyDialogOpen() || isPageCovered()) return;
-    // A field of Configuration keeps its arrows: a list's choice, a number's step.
-    if (e.target.closest?.('#export-config-panel :is(select, input, textarea)')) return;
+    // A field of Configuration or Render keeps its arrows: a list's choice, a number's step.
+    if (e.target?.closest?.(':is(#export-config-panel, #render-studio-panel) :is(select, input, textarea)')) return;
 
     // Group header lines (#685, #823) are not demos, so the arrows step over them.
     const rows = Array.from(document.querySelectorAll('#master-demo-table-body tr:not(.queue-match-header)'));
