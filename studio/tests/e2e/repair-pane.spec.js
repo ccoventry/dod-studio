@@ -73,6 +73,18 @@ test('a row\'s Repair shows its step as it goes, then what was lost and where it
   await expect(page.locator('#footer-audit-summary')).toHaveText('Damaged demos: 2 | Repaired: 1');
 });
 
+test("the maps chip's tooltip names each map, and one map recorded twice once", async ({ page }) => {
+  await page.evaluate((found) => {
+    const maps = [['dod_anzio', 'dod_anzio'], ['dod_anzio', 'dod_flash']];
+    const multi = found.map((d, i) => ({ ...d, maps: maps[i] }));
+    window.__mockInvokeHandlers.find_damaged_demos_cmd = () => new Promise((resolve) => { window.__finishFind = () => resolve(multi); });
+  }, found);
+  await find(page);
+  const chip = (i) => page.locator('#repair-body tr').nth(i).locator('.split-demo-meta');
+  await expect(chip(0)).toHaveAttribute('title', 'dod_anzio each time');
+  await expect(chip(1)).toHaveAttribute('title', 'dod_anzio, dod_flash');
+});
+
 test('while a row\'s Repair runs, its Repair & Split waits, so the demo is repaired once', async ({ page }) => {
   await page.evaluate((found) => {
     const multi = found.map((d) => ({ ...d, maps: ['dod_anzio', 'dod_pandemic_aim'] }));
