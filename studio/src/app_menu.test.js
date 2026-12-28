@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { focusAfterPick, setMenuItemLabel, startAltMenuKeys, startOpenMenuKeys } from './app_menu.js';
+import { focusAfterPick, letGoOfMenuButton, setMenuItemLabel, startAltMenuKeys, startOpenMenuKeys } from './app_menu.js';
 
 /** A key event as the page gets it: Node has Event but no KeyboardEvent. */
 function key(type, init) {
@@ -156,6 +156,39 @@ describe('an open menu owns the arrows, Enter and Esc (#2060)', () => {
     expect(list).not.toHaveBeenCalled();
   });
 
+  it('Space with the focus on a control outside the menu presses nothing and reaches no list', () => {
+    const { win, list, menu } = menuPage({ activeElement: { tagName: 'BUTTON', closest: () => null } });
+    const event = key('keydown', { key: ' ' });
+    win.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(list).not.toHaveBeenCalled();
+    expect(menu.close).not.toHaveBeenCalled();
+  });
+
+  it("Alt + Space keeps its default, so Windows opens the window's own menu", () => {
+    const { win } = menuPage({ activeElement: { tagName: 'BUTTON', closest: () => null } });
+    const event = key('keydown', { key: ' ', altKey: true });
+    win.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("Space on a menu's own button or item keeps its default, so it presses that", () => {
+    for (const where of ['button', 'item']) {
+      const { win } = menuPage({ activeElement: menuThing(where) });
+      const event = key('keydown', { key: ' ' });
+      win.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+  });
+
+  it("a space typed into a text field stays the field's", () => {
+    const { win, list } = menuPage({ activeElement: { tagName: 'INPUT', type: 'text', closest: () => null } });
+    const event = key('keydown', { key: ' ' });
+    win.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(list).toHaveBeenCalled();
+  });
+
   it('Esc closes the menu and reaches nothing else', () => {
     const { win, menu, list } = menuPage();
     win.dispatchEvent(key('keydown', { key: 'Escape' }));
@@ -218,10 +251,10 @@ describe('an open menu owns the arrows, Enter and Esc (#2060)', () => {
 
   it('with no menu open the keys, letters included, go on to the page', () => {
     const { win, menu, list } = menuPage({ open: false });
-    for (const k of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape', 'n']) {
+    for (const k of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape', ' ', 'n']) {
       win.dispatchEvent(key('keydown', { key: k }));
     }
-    expect(list).toHaveBeenCalledTimes(7);
+    expect(list).toHaveBeenCalledTimes(8);
     expect(menu.close).not.toHaveBeenCalled();
   });
 });
@@ -405,6 +438,29 @@ describe('focusAfterPick (#2060)', () => {
     const item = { blur: vi.fn() };
     focusAfterPick({ doc: { activeElement: item }, panel: { contains: (el) => el === item }, back: null });
     expect(item.blur).toHaveBeenCalled();
+  });
+});
+
+describe('letGoOfMenuButton (#2301)', () => {
+  /** File's or Help's own button holding the focus, as `classList` finds it. */
+  const menuButton = () => ({ ...menuThing('button'), blur: vi.fn() });
+
+  it('Esc on a menu the mouse opened takes the focus off its button, so no focus ring is left on File', () => {
+    const button = menuButton();
+    letGoOfMenuButton({ doc: { activeElement: button }, openedByMouse: true });
+    expect(button.blur).toHaveBeenCalled();
+  });
+
+  it('a button reached with Tab, its menu opened with Enter or Space, keeps the focus and its ring', () => {
+    const button = menuButton();
+    letGoOfMenuButton({ doc: { activeElement: button }, openedByMouse: false });
+    expect(button.blur).not.toHaveBeenCalled();
+  });
+
+  it('a focus on a page control, not a menu button, is left where it is', () => {
+    const control = { ...menuThing('item'), closest: () => null, blur: vi.fn() };
+    letGoOfMenuButton({ doc: { activeElement: control }, openedByMouse: true });
+    expect(control.blur).not.toHaveBeenCalled();
   });
 });
 

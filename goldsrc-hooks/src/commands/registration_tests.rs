@@ -11,7 +11,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
+use crate::cmd_list::CmdFunction;
 use crate::engine::{self, ClEngineFuncsPartial, ConsoleCommandFn, CvarSPartial};
 use crate::names::console_name;
 use crate::own_process::in_own_process;
@@ -29,6 +31,7 @@ const NO_FIXED_DEFAULT: [&str; 1] = [crate::texture_hires::HD_NAME];
 const FAKE_SLOTS: usize = 128;
 const SLOT_REGISTER_VARIABLE: usize = 14;
 const SLOT_ADD_COMMAND: usize = 17;
+const SLOT_GET_FIRST_CMD_FUNCTION_HANDLE: usize = 102;
 /// `ClEngineFuncsPartial`'s slots from `pfnSPR_Load` to `IsSpectateOnly`.
 const STRUCT_SLOTS: usize = 89;
 /// The slots in it that hold data pointers, not functions (`p_tri_api` to
@@ -39,6 +42,12 @@ const DATA_SLOTS: std::ops::RangeInclusive<usize> = 82..=87;
 static CVARS: Mutex<Vec<(String, usize, String)>> = Mutex::new(Vec::new());
 /// Each registered command: its name and its handler's address.
 static COMMANDS: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+/// The fake engine's command list, newest first, as `Cmd_AddCommand` links it.
+static COMMAND_LIST: AtomicPtr<CmdFunction> = AtomicPtr::new(std::ptr::null_mut());
+/// The flag the real `pfnAddCommand` gives a command: the client's.
+const HUD_COMMAND: i32 = 1;
+/// One of `client.dll`'s own commands, on the list before the hook's.
+const CLIENTS_OWN: &CStr = c"centerview";
 
 unsafe fn text(pointer: *const c_char) -> String {
     unsafe { CStr::from_ptr(pointer) }
@@ -69,11 +78,36 @@ unsafe extern "C" fn fake_register_variable(
     cvar
 }
 
+/// `pfnAddCommand`: notes the name and puts a flagged node on the list.
 unsafe extern "C" fn fake_add_command(name: *const c_char, function: ConsoleCommandFn) {
+    let node = Box::new(CmdFunction {
+        next: COMMAND_LIST.load(Ordering::Relaxed),
+        name,
+        function: Some(function),
+        flags: HUD_COMMAND,
+    });
+    COMMAND_LIST.store(Box::into_raw(node), Ordering::Relaxed);
     COMMANDS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .push((unsafe { text(name) }, function as usize));
+}
+
+/// `pfnGetFirstCmdFunctionHandle`.
+unsafe extern "C" fn fake_get_first_command() -> *mut CmdFunction {
+    COMMAND_LIST.load(Ordering::Relaxed)
+}
+
+/// Each listed command's name and flags.
+fn listed_command_flags() -> Vec<(String, i32)> {
+    let mut flags = Vec::new();
+    let mut node = COMMAND_LIST.load(Ordering::Relaxed);
+    // Safety: every node was leaked by `fake_add_command` and stays valid.
+    while let Some(entry) = unsafe { node.as_ref() } {
+        flags.push((unsafe { text(entry.name) }, entry.flags));
+        node = entry.next;
+    }
+    flags
 }
 
 /// Stands in for every engine function `install` is not expected to call, so
@@ -126,6 +160,7 @@ fn registered_by_install() -> Registered {
     }
     slots[SLOT_REGISTER_VARIABLE] = fake_register_variable as *const () as usize;
     slots[SLOT_ADD_COMMAND] = fake_add_command as *const () as usize;
+    slots[SLOT_GET_FIRST_CMD_FUNCTION_HANDLE] = fake_get_first_command as *const () as usize;
     let table = Box::leak(slots).as_mut_ptr().cast::<c_void>();
     engine::set_engfuncs_for_test(table.cast::<ClEngineFuncsPartial>());
     super::install::install();
@@ -359,6 +394,21 @@ fn passed_on_names_are_cvars() {
     }
 }
 
+/// The engine writes a command with the client's flag into a demo recorded in
+/// live play, and every playback with the hook would run it again (#1878).
+/// `client.dll`'s own commands keep theirs: recording them is stock behaviour.
+fn no_command_of_ours_is_written_into_a_recording() {
+    unsafe extern "C" fn clients_own() {}
+    unsafe { fake_add_command(CLIENTS_OWN.as_ptr(), clients_own) };
+    registered_by_install();
+    let flagged: Vec<String> = listed_command_flags()
+        .into_iter()
+        .filter(|(_, flags)| flags & HUD_COMMAND != 0)
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(flagged, [CLIENTS_OWN.to_string_lossy()]);
+}
+
 /// `cvar_defaults.tsv` is what `native::game_config::cvar_defaults` shows as
 /// each setting's default (#1980): a default changed here and not there would
 /// colour an untouched setting as changed.
@@ -395,6 +445,10 @@ fn commands_txt_lists_no_renamed_name() {
 own_process_test!(
     renamed_names_are_registered_only_as_notice_commands,
     old_names_are_notice_commands_only
+);
+own_process_test!(
+    a_live_recording_holds_none_of_the_hooks_commands,
+    no_command_of_ours_is_written_into_a_recording
 );
 own_process_test!(
     every_registered_cvars_default_is_the_one_studio_shows,

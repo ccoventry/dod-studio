@@ -13,9 +13,10 @@
 //! file must still be on disk. A failed, cancelled, interrupted or
 //! never-rendered take, or one whose clip file has since gone, is never
 //! touched: the take would be the only copy left. Nor is an OBS take that is
-//! not the whole clip (`obs::take_state::PartialTake`: a late start, a failed
-//! stop, a recording Studio never saw stop, or a state file that can't be
-//! read, #2110), however its render went: only the user deletes that one.
+//! not the whole clip (`obs::take_state::PartialTake`: a late start, the
+//! batch's end cutting the clip (#2115), a failed stop, a recording Studio never
+//! saw stop, or a state file that can't be read, #2110), however its render
+//! went: only the user deletes that one.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -557,6 +558,9 @@ pub enum RoomStep {
 pub enum RoomPlan {
     /// The drives already have the room; nothing goes.
     Enough,
+    /// No deletion makes room for all of the job, but the drives already have
+    /// it for its smaller `fallback_pieces`; nothing goes.
+    OnlyFallbackFits,
     /// A drive's free space can't be read, so nothing is deleted on a guess.
     Unknown,
     /// Delete these, oldest first (one whose delete failed lately last), and
@@ -653,7 +657,10 @@ pub fn plan_room(
             .map(|p| p.size_bytes)
     };
     let result = match (choose_deletions(&ledger, &volumes, &mut size_of), &fallback) {
-        (Err(_), Some(smaller)) if smaller.has_room() => Ok(Vec::new()),
+        (Err(_), Some(smaller)) if smaller.has_room() => {
+            progress(RoomStep::Measuring { done: total, total });
+            return RoomPlan::OnlyFallbackFits;
+        }
         (Err(_), Some(smaller)) => choose_deletions(smaller, &volumes, &mut size_of),
         (result, _) => result,
     };

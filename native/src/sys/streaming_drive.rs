@@ -448,7 +448,7 @@ mod tests {
         check
             .drives_met()
             .iter()
-            .for_each(|d| println!("{}", cloud::streaming_drive_line(d)));
+            .for_each(|d| println!("{}", cloud::streaming_drive_line(d, cloud::LEFT_UNREAD)));
         assert!(wrong.is_empty(), "wrong for {wrong:?}");
     }
 }

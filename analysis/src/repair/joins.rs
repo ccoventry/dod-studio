@@ -13,7 +13,7 @@ use dem::types::{Demo, EngineMessage, FrameData, MessageData, NetMessage};
 
 /// A jump in `incoming_sequence` larger than this between two network frames
 /// is a splice; a real recording advances it by one.
-const JOIN_SEQUENCE_JUMP: i64 = 100;
+pub(super) const JOIN_SEQUENCE_JUMP: i64 = 100;
 
 /// One join, located in the playback frames (every entry after the signon,
 /// counted from 0).

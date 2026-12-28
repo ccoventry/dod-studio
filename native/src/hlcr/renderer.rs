@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use super::config::{RenderCodec, RenderConfig};
+use super::kill_times::{self, NoKillTimes};
 use super::scanner::{ClipData, ClipType};
 use lock_recover::lock_or_recover;
 
@@ -59,19 +60,19 @@ fn estimate_reservation_bytes(clip: &ClipData) -> u64 {
 }
 
 /// What an Uncompressed RGB file adds to `estimate_reservation_bytes`, the
-/// one codec that writes the raw frames themselves rather than compressing
-/// below them (#1739): the sound (as big as the take's wav), and per frame
-/// a chunk header and index entry (24 bytes) and up to 3 bytes of padding
-/// on each row, which AVI pads to 4 bytes; plus room for the headers.
-fn uncompressed_rgb_extra_bytes(clip: &ClipData) -> u64 {
+/// one codec that writes the raw frames themselves (#1739): the sound (the
+/// take's wav, or for a take with none its silent track at `fps`, #2300),
+/// and per frame a chunk header and index entry (24 bytes) and up to 3
+/// bytes of padding on each row (AVI pads rows to 4); plus the headers.
+fn uncompressed_rgb_extra_bytes(clip: &ClipData, fps: u32) -> u64 {
     const HEADERS_BYTES: u64 = 64 * 1024;
-    let wav_bytes = clip
-        .wav_file
-        .as_ref()
-        .and_then(|w| std::fs::metadata(Path::new(&clip.take_folder).join(w)).ok())
-        .map_or(0, |m| m.len());
+    let sound_bytes = match &clip.wav_file {
+        _ if clip.has_no_sound => ffmpeg_args::silent_track_bytes(clip.frame_count, fps),
+        Some(w) => std::fs::metadata(Path::new(&clip.take_folder).join(w)).map_or(0, |m| m.len()),
+        None => 0,
+    };
     let per_frame = 24 + 3 * clip.height as u64;
-    HEADERS_BYTES + wav_bytes + per_frame * clip.frame_count as u64
+    HEADERS_BYTES + sound_bytes + per_frame * clip.frame_count as u64
 }
 
 /// Best-effort required-bytes estimate for one job, whatever its status —
@@ -108,7 +109,7 @@ fn reservation_at_rate(clip: &ClipData, codec: RenderCodec, custom_args: &str, f
     }
     let mut raw = estimate_reservation_bytes(clip);
     if codec == RenderCodec::UncompressedRgb {
-        raw += uncompressed_rgb_extra_bytes(clip);
+        raw += uncompressed_rgb_extra_bytes(clip, fps);
     }
     rate_key(clip, codec, custom_args, fps)
         .and_then(|key| {
@@ -407,6 +408,16 @@ pub async fn run_render_job(
         return;
     }
     log_render_fps(&job, fps_used, job.fps_from_take);
+    crate::log_markdown(&crate::messages::render::kill_times(
+        &job.job_id,
+        &job.kill_times,
+    ));
+    if job.clip.has_no_sound {
+        crate::log_markdown(&crate::messages::render::rendering_with_silent_track(
+            &job.job_id,
+            job.take_folder.display(),
+        ));
+    }
     // A deleted take's segments go whatever this render is (#1451), the
     // setting off included: turning it off to save space gets the space back.
     segmented::remove_orphans(&job).await;
@@ -461,7 +472,7 @@ pub async fn run_render_job(
         encode: &encode,
         threads,
         out_file: &output.partial,
-        clip_tag: job.config.clip_tag.as_deref(),
+        tags: ffmpeg_args::FileTags::of(&job),
     }
     .to_args();
     ffmpeg_run::run_ffmpeg(&job, args, &output).await;
@@ -599,6 +610,9 @@ struct RenderJob {
     /// "Skip" — leave an OBS take as OBS wrote it. No FFmpeg involved at
     /// all, just a copy into the export pool with the pipeline's naming applied.
     is_source_copy: bool,
+    /// Where the kills are in the video, or why nobody can say (part of
+    /// #2067).
+    kill_times: Result<String, NoKillTimes>,
 }
 
 impl RenderJob {
@@ -613,12 +627,15 @@ impl RenderJob {
         let (fps_used, fps_from_take) = super::take_meta::render_fps(&take_folder, config.fps);
         let is_hud = clip.clip_type == ClipType::HudOnly;
         let is_source_copy = config.target_codec == RenderCodec::SourceCopy;
+        // A HUD pass never uses them (`encode_settings`).
+        let custom_args = config.custom_args().filter(|_| !is_hud);
         Self {
             job_id,
             clip,
-            config,
             tx,
             cancel,
+            kill_times: kill_times::for_render(&take_folder, fps_used, custom_args),
+            config,
             take_folder,
             fps_used,
             fps_from_take,
@@ -686,7 +703,8 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
     let ffmpeg_path = PathBuf::from(&job.config.ffmpeg_path);
     let is_global = job.config.ffmpeg_path == "ffmpeg";
     // `None` is an OBS take: its audio is already muxed into `video_file`,
-    // so there is nothing to join against a wav.
+    // so there is nothing to join against a wav; or a take with no sound,
+    // which renders with a silent track (#2300).
     let wav_file: Option<PathBuf> = clip.wav_file.as_ref().map(|w| job.take_folder.join(w));
 
     // Skip mode never spawns FFmpeg, so a misconfigured FFmpeg path must not
@@ -707,11 +725,13 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
         return Err(crate::messages::render::audio_file_not_found(wav.display()));
     }
     // The alpha stream carries no sound of its own, so a HUD/alpha composite
-    // always needs a separate wav — an OBS take's muxed-in audio can't cover it.
-    if job.is_hud && wav_file.is_none() {
+    // needs a separate wav — an OBS take's muxed-in audio can't cover it —
+    // unless the take has no sound at all and renders with a silent track
+    // (#2300).
+    if job.is_hud && wav_file.is_none() && !clip.has_no_sound {
         return Err(crate::messages::render::hud_needs_separate_audio());
     }
-    if clip.video_file.is_none() && wav_file.is_none() {
+    if clip.video_file.is_none() && wav_file.is_none() && !clip.has_no_sound {
         return Err(crate::messages::render::no_audio_source());
     }
     // Gated on the same predicate the Tauri layer uses to decide whether to
@@ -723,6 +743,8 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
             crate::messages::render::skip_not_for_hud()
         } else if clip.wav_file.is_some() {
             crate::messages::render::skip_not_with_separate_audio()
+        } else if clip.has_no_sound {
+            crate::messages::render::skip_not_without_sound()
         } else {
             crate::messages::render::skip_needs_video()
         });
@@ -928,8 +950,9 @@ impl OutputNaming {
 }
 
 /// The wav's part of a file name: `_<stem>`, nothing for the usual
-/// `sound.wav`. An OBS take has no wav to derive a suffix from — base_name
-/// already carries the distinguishing "-obs" suffix the scanner gave it.
+/// `sound.wav`. An OBS take, or one with no sound, has no wav to derive a
+/// suffix from — base_name already carries the distinguishing "-obs" or
+/// "-silent" suffix the scanner gave it.
 fn wav_part(wav_file: Option<&str>) -> String {
     match wav_file {
         Some(wav) => {

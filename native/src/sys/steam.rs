@@ -189,7 +189,7 @@ fn reg_value(key: &str, name: &str) -> Option<String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
     }
     let out = cmd.output().ok()?;
     if !out.status.success() {

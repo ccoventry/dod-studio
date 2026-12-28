@@ -140,6 +140,7 @@ fn blocks() -> Vec<RoomBlock> {
             take_key: String::new(),
             source_streak_indices: vec![],
             link: None,
+            plan: None,
         })
         .collect()
 }
@@ -388,6 +389,7 @@ fn a_failure_lapses_once_asks_there_stop_trying_the_take() {
     drive.wait(REASK_EVERY);
     assert_eq!(asked("f", MadeRoom::Short(fall)), Asked::Short(fall));
     assert_eq!(asked("f", MadeRoom::Nothing), Asked::Other);
+    assert_eq!(asked("f", MadeRoom::OnlyFallbackFits), Asked::NoSpare);
     assert_eq!(drive.decide(), CANNOT_FIT, "tried one ask ago");
     drive.wait(REASK_EVERY);
     asked("g", MadeRoom::Short(fall));

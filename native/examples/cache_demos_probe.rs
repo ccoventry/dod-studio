@@ -3,7 +3,9 @@
 //!
 //!     cargo run -p native --release --example cache_demos_probe -- <folder> [limit]
 //!
-//! Writes into the real analyzer cache, as the button does.
+//! Writes into the analyzer cache of test builds and examples, in the temp
+//! folder (`native::analyzer_cache_root`, #2030), not the one Studio and the
+//! button use: a demo only Studio has analysed is analysed again here.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

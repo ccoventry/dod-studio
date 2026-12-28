@@ -176,7 +176,7 @@ describe('createLaunchFiles', () => {
     expect(app.openProject).toHaveBeenCalledWith('D:\\p\\one.dodstudio');
     expect(app.toast).toHaveBeenCalledWith(
       expect.stringMatching(/one\.dodstudio was opened and two\.dodstudio was not/), 'warning', expect.any(Number));
-    expect(app.log).toHaveBeenCalledWith(expect.stringContaining('1 project(s)'));
+    expect(app.log).toHaveBeenCalledWith(expect.stringContaining('1 project of the batch was not opened'));
   });
 
   it('says nothing when every file was opened', async () => {
@@ -380,7 +380,7 @@ describe('a burst handed over by several copies (#2079 review round 2)', () => {
     expect(h.app.openDemoInAnalyzer.mock.calls.map(([p]) => p)).toEqual(opened);
     expect(h.app.askDemo).toHaveBeenCalledTimes(1);
     expect(h.app.toast).toHaveBeenCalledWith(expect.stringMatching(/^c\.dem, d\.dem were not opened/), 'warning', expect.any(Number));
-    expect(h.app.log).toHaveBeenCalledWith(expect.stringContaining('2 demo(s) that came too late for the question'));
+    expect(h.app.log).toHaveBeenCalledWith(expect.stringContaining('2 demos that came too late for the question were not opened'));
   });
 
   it('a single demo that arrived before the question was asked opens after its Cancel', async () => {
@@ -508,7 +508,7 @@ describe('what the toast says was opened, was (#2079 review round 2)', () => {
     const [text] = app.toast.mock.calls[0];
     expect(text).toContain('one.dodstudio, two.dodstudio were not opened');
     expect(text).not.toContain('was opened');
-    expect(app.log).toHaveBeenCalledWith(expect.stringContaining('2 project(s)'));
+    expect(app.log).toHaveBeenCalledWith(expect.stringContaining('2 projects of the batch were not opened'));
   });
 
 });

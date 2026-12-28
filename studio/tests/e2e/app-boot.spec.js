@@ -49,6 +49,119 @@ test('boots and wires settings into the folder pools', async ({ page }) => {
   expect(errors.filter((m) => /before initialization|is not defined|is not a function/.test(m))).toEqual([]);
 });
 
+test('a new install finishes clips by itself, and the strip says what that still needs (#440)', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      get_settings: () => ({ setup_dismissed: true, finish_clips_after_batch: true }),
+      render_ffmpeg_found: ({ ffmpegPath }) => ffmpegPath === 'C:/ffmpeg/ffmpeg.exe',
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const finish = page.locator('#capture-summary-strip [data-part="finish"]');
+  await expect(finish).toHaveText('Finish: needs FFmpeg and an export folder');
+
+  // Picked in Configuration or Setup: both fill this field and send a change.
+  await page.evaluate(() => {
+    const input = document.querySelector('#ffmpeg-override-path-input');
+    input.value = 'C:/ffmpeg/ffmpeg.exe';
+    input.dispatchEvent(new Event('change'));
+  });
+  await expect(finish).toHaveText('Finish: needs an export folder');
+  await page.evaluate(() => {
+    document.querySelector('#render-export-dir-input').value = 'F:/clips';
+    document.querySelector('#add-render-export-dir-btn').click();
+  });
+  await expect(finish).toHaveText(/^Finish: ProRes 422/);
+});
+
+test('an install that already exists keeps finishing off, through a save too (#440)', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      get_settings: () => ({ setup_dismissed: true, finish_clips_after_batch: false }),
+      render_ffmpeg_found: () => false,
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await expect(page.locator('#capture-summary-strip [data-part="finish"]')).toHaveText('Finish: off');
+  await page.evaluate(() => {
+    document.querySelector('#render-export-dir-input').value = 'F:/clips';
+    document.querySelector('#add-render-export-dir-btn').click();
+  });
+  const saved = () => page.evaluate(() => window.__mockInvocations
+    .filter((c) => c.cmd === 'save_settings' && JSON.stringify(c.args).includes('F:/clips'))
+    .map((c) => JSON.stringify(c.args).match(/"finish_clips_after_batch":(true|false)/)?.[1]));
+  await expect.poll(async () => (await saved()).at(-1)).toBe('false');
+});
+
+test('FFmpeg gone by the end of a batch shows in the strip as well as the message (#440)', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      get_settings: () => ({ setup_dismissed: true, finish_clips_after_batch: true, render_export_dirs: ['F:/clips'] }),
+      render_ffmpeg_found: () => true,
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const finish = page.locator('#capture-summary-strip [data-part="finish"]');
+  await expect(finish).toHaveText(/^Finish: ProRes 422/);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.render_ffmpeg_found = () => false;
+    window.__mockEmit('capture_takes_verified', {
+      outcome: 'complete', total_count: 1, captured_count: 1, renderable_count: 1, capture_fps: 120,
+      blocks: [{ take_folder: 'E:/caps/s1/demo_b0', captured: true, renderable: true }],
+    });
+  });
+  await expect(page.locator('#toast-container')).toContainText('1 clip was captured, but not made into a finished video yet');
+  await expect(finish).toHaveText('Finish: needs FFmpeg');
+  // Its button works from any page: here, the Demo Analyzer.
+  await page.locator('.nav-tab-btn[data-nav="demo-analyzer"]').click();
+  await page.getByRole('button', { name: 'Set it up' }).click();
+  await expect(page.locator('#ffmpeg-override-path-input')).toBeFocused();
+});
+
+test('settings that fail to load never show finishing clips as on (#440)', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers.get_settings = () => Promise.reject('could not read the settings');
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await expect(page.locator('#config-finish-clips')).toHaveValue('off');
+  await expect(page.locator('#capture-summary-strip [data-part="finish"]')).toHaveText('Finish: off');
+});
+
+test('an error while the form is filled from the settings never saves the half-filled form (#2445)', async ({ page }) => {
+  await page.addInitScript(() => {
+    // The folders land, then the commands throw.
+    window.__mockInvokeHandlers.get_settings = () => ({
+      setup_dismissed: true,
+      pinned_folders: ['D:/demos'],
+      target_drives: ['E:/caps'],
+      get init_commands() { throw new Error('bad commands'); },
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const folders = () => page.locator('#target-drive-list input').evaluateAll((els) => els.map((e) => e.value));
+  await expect.poll(folders).toEqual(['E:/caps']);
+
+  // A change that saves, then closing Studio, which saves too.
+  await page.evaluate(() => { document.querySelector('#drive-path-input').value = 'G:/more'; });
+  await page.evaluate(() => document.querySelector('#add-drive-btn').click());
+  await expect.poll(folders).toEqual(['E:/caps', 'G:/more']);
+  await page.evaluate(() => window.__mockCloseWindow());
+  await expect.poll(() => page.evaluate(() => window.__mockWindowDestroyed ?? 0)).toBe(1);
+  const calls = await page.evaluate(() => window.__mockInvocations.map((c) => c.cmd));
+  expect(calls).not.toContain('save_settings');
+
+  // The message stays, fits the window, and its × closes it.
+  const toast = page.locator('.toast-error').filter({ hasText: 'could not show all of your settings' });
+  await expect(toast).toBeInViewport({ ratio: 1 });
+  await toast.locator('.toast-close').click();
+  await expect(toast).toHaveCount(0);
+});
+
 test('the line shown while a project opens counts the missing demos it looks for (#1964)', async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window.__mockInvokeHandlers, {
@@ -102,6 +215,119 @@ test('"Capture Output Free" reads the drives again after finished takes are dele
     });
   }, empty);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('25.0');
+});
+
+test('"Total Export Pool Free" follows the export folders as they are added and removed', async ({ page }) => {
+  await page.addInitScript(() => {
+    const loaded = window.__mockInvokeHandlers.get_settings();
+    Object.assign(window.__mockInvokeHandlers, {
+      get_settings: () => ({ ...loaded, render_export_dirs: [] }),
+      get_export_pool_free_gb: ({ directories }) => directories.length * 100,
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const free = page.locator('#render-export-pool-free');
+  const footer = page.locator('#render-footer-pool-free');
+  const add = (path) => page.evaluate((p) => {
+    document.querySelector('#render-export-dir-input').value = p;
+    document.querySelector('#add-render-export-dir-btn').click();
+  }, path);
+  const removeFirst = () => page.evaluate(() => {
+    document.querySelector('#render-export-dir-list .list-editor-remove-btn').click();
+  });
+  await expect(free).toHaveText('0.0 GB');
+
+  await add('F:/clips');
+  await expect(free).toHaveText('100.0 GB');
+  await expect(footer).toHaveText('Export Pool Free: 100.0 GB');
+  await add('G:/clips');
+  await expect(free).toHaveText('200.0 GB');
+  await removeFirst();
+  await expect(free).toHaveText('100.0 GB');
+
+  // A slow drive's answer for a folder since removed never comes back over it.
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.get_export_pool_free_gb = () => new Promise((resolve) => {
+      window.__answerSlowDrive = () => resolve(500);
+    });
+  });
+  await add('H:/slow');
+  await expect.poll(() => page.evaluate(() => typeof window.__answerSlowDrive)).toBe('function');
+  await page.evaluate(() => { window.__mockInvokeHandlers.get_export_pool_free_gb = () => 100; });
+  await removeFirst();
+  await removeFirst();
+  await expect(free).toHaveText('0.0 GB');
+  await page.evaluate(() => window.__answerSlowDrive());
+  await page.waitForTimeout(200);
+  await expect(free).toHaveText('0.0 GB');
+  await expect(footer).toHaveText('Export Pool Free: 0.0 GB');
+});
+
+test('"Gaps between kills" shows and saves a speed past 4x as the 4x the game stops at', async ({ page }) => {
+  await page.addInitScript(() => {
+    const loaded = window.__mockInvokeHandlers.get_settings();
+    window.__mockInvokeHandlers.get_settings = () => ({
+      ...loaded, kill_gaps: { mode: 'fast_forward', over_seconds: 8, speed: 16 },
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const speed = page.locator('#config-kill-gap-speed');
+  await expect(speed).toHaveValue('4');
+  const length = page.locator('#config-kill-gap-seconds');
+  const type = (value, box = speed) => box.evaluate((el, v) => {
+    el.value = v;
+    el.dispatchEvent(new Event('change'));
+  }, value);
+  const saved = () => page.evaluate(() => {
+    const saves = window.__mockInvocations.filter((c) => c.cmd === 'save_settings');
+    return saves.length ? saves[saves.length - 1].args.settings.kill_gaps : null;
+  });
+  const savedSpeed = async () => (await saved())?.speed;
+  await type('2.5');
+  await expect(speed).toHaveValue('2.5');
+  await expect.poll(savedSpeed).toBe(2.5);
+  await type('8');
+  await expect(speed).toHaveValue('4');
+  await expect.poll(savedSpeed).toBe(4);
+
+  // An unusable value goes back to its default, in the box too.
+  await type('2.5');
+  await expect.poll(savedSpeed).toBe(2.5);
+  await type('1');
+  await expect(speed).toHaveValue('4');
+  await expect.poll(savedSpeed).toBe(4);
+  await type('12', length);
+  await expect.poll(async () => (await saved())?.over_seconds).toBe(12);
+  await type('', length);
+  await expect(length).toHaveValue('8');
+  await expect.poll(async () => (await saved())?.over_seconds).toBe(8);
+});
+
+test("a slow drive's late answer never puts back \"Capture Output Free\" for a list that has changed", async ({ page }) => {
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const free = page.locator('#export-pool-free-indicator');
+  await expect(free).toContainText('10.0');
+  await page.evaluate((gib) => {
+    // Every read of the slow drive waits: the batch's own space check asks too.
+    window.__slowAnswers = [];
+    window.__mockInvokeHandlers.calculate_export_pool_space = () => new Promise((resolve) => {
+      window.__slowAnswers.push(() => resolve(500 * gib));
+    });
+    document.querySelector('#drive-path-input').value = 'H:/slow';
+    document.querySelector('#add-drive-btn').click();
+  }, GIB);
+  await expect.poll(() => page.evaluate(() => window.__slowAnswers.length)).toBeGreaterThan(0);
+  await page.evaluate((gib) => {
+    window.__mockInvokeHandlers.calculate_export_pool_space = () => 20 * gib;
+    [...document.querySelectorAll('#target-drive-list .list-editor-remove-btn')].at(-1).click();
+  }, GIB);
+  await expect(free).toContainText('20.0');
+  await page.evaluate(() => window.__slowAnswers.forEach((answer) => answer()));
+  await page.waitForTimeout(200);
+  await expect(free).toContainText('20.0');
 });
 
 test('"After a clip is finished" sits in the Destinations tab, since it acts before captures too (#1094)', async ({ page }) => {
@@ -225,7 +451,7 @@ test('a scan that finds one half split by reconnects asks to group it, and the g
   // Its highlights in one list, each naming its part.
   // The Setup window covers the page in this boot: clicks go by event.
   await groupRow.dispatchEvent('click');
-  await expect(page.locator('#detail-streaks-table .group-part-chip')).toHaveText(['part 1/2', 'part 2/2']);
+  await expect(page.locator('#detail-streaks-list .group-part-chip')).toHaveText(['part 1/2', 'part 2/2']);
   // Opened, the parts show under it with their badges.
   await groupRow.locator('.demo-group-toggle').dispatchEvent('click');
   await expect(page.locator('#master-demo-table-body .demo-group-badge')).toHaveText(['Part 1/2', 'Part 2/2']);
@@ -260,7 +486,7 @@ async function groupedHalf(page) {
   await page.locator('#queue-attention-rows .queue-attention-row[data-kind="group"]').getByRole('button', { name: 'Group', exact: true }).dispatchEvent('click');
   // The Setup window covers the page in this boot: clicks go by event.
   await page.locator('#master-demo-table-body .queue-group-row').dispatchEvent('click');
-  await expect(page.locator('#detail-streaks-table .group-part-chip')).toHaveCount(2);
+  await expect(page.locator('#detail-streaks-list .group-part-chip')).toHaveCount(2);
 }
 
 /** Which parts' highlights are ticked, from the queue's own demos. */
@@ -269,7 +495,7 @@ const tickedParts = (page) => page.evaluate(async () => (await import('/src/mast
 
 test('in a group, a row ticks its own part and Select All ticks every part (#1646)', async ({ page }) => {
   await groupedHalf(page);
-  await page.locator('#detail-streaks-table tbody tr').nth(1).locator('.streak-select-cb').dispatchEvent('click');
+  await page.locator('#detail-streaks-list .highlight-card').nth(1).locator('.streak-select-cb').dispatchEvent('click');
   await expect.poll(() => tickedParts(page)).toEqual(['h1_p2.dem']);
   await page.locator('#detail-select-all-cb').dispatchEvent('click');
   await expect.poll(() => tickedParts(page)).toEqual(['h1_p1.dem', 'h1_p2.dem']);
@@ -279,8 +505,8 @@ test('Ungroup redraws Highlight Details at once, and Select All then ticks only 
   await groupedHalf(page);
   await page.locator('#master-demo-table-body .queue-group-row').dispatchEvent('contextmenu', { clientX: 50, clientY: 50 });
   await page.locator('.context-menu .context-menu-item', { hasText: 'Ungroup this half' }).dispatchEvent('click');
-  await expect(page.locator('#detail-streaks-table .group-part-chip')).toHaveCount(0);
-  await expect(page.locator('#detail-streaks-table tbody tr')).toHaveCount(1);
+  await expect(page.locator('#detail-streaks-list .group-part-chip')).toHaveCount(0);
+  await expect(page.locator('#detail-streaks-list .highlight-card')).toHaveCount(1);
   await expect(page.locator('#detail-demo-title')).toHaveText('Highlight Details: h1_p1.dem');
   await page.locator('#detail-select-all-cb').dispatchEvent('click');
   await expect.poll(() => tickedParts(page)).toEqual(['h1_p1.dem']);
@@ -299,7 +525,7 @@ test('Launch Preview on a group plays the part with the ticked highlight and say
     document.querySelector('#hlae-path-input').value = 'C:/HLAE/HLAE.exe';
     document.querySelector('#hl-path-input').value = 'C:/Games/Half-Life/hl.exe';
   });
-  await page.locator('#detail-streaks-table tbody tr').nth(1).locator('.streak-select-cb').dispatchEvent('click');
+  await page.locator('#detail-streaks-list .highlight-card').nth(1).locator('.streak-select-cb').dispatchEvent('click');
   await page.locator('#btn-launch-preview').dispatchEvent('click');
   await expect(page.locator('#toast-container')).toContainText('Previewing h1_p2.dem, one part of the group.');
   const sent = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'send_preview_to_running_game')

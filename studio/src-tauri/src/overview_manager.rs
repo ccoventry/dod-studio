@@ -105,7 +105,7 @@ fn screen_height() -> Option<u32> {
             "/v",
             "ScreenHeight",
         ])
-        .creation_flags(0x08000000) // CREATE_NO_WINDOW
+        .creation_flags(native::sys::CREATE_NO_WINDOW)
         .output()
         .ok()?;
     let text = String::from_utf8_lossy(&out.stdout);

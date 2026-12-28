@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::capture_manager::SerializedStreak;
+use crate::scan_known::{EndBeforeParse, QueuedDemo, QueuedFile, modified_unix_secs};
+use hl_demo_auditor::repair::lost_directory_in;
 use native::log_markdown;
+use native::maps::wall_check::WallMaps;
 use native::moved_demos::{KnownDemo, same_path_key};
 use native::patch::CaptureStreak;
 use native::sys::folder_walk::{Kind, Step, Walker};
@@ -18,9 +21,9 @@ use serde::{Deserialize, Serialize};
 /// Same shape as `capture_manager`'s `PATCH_CONCURRENCY`, for
 /// `scan_directory_impl`'s Phase 2 --
 /// each file's parse is independent (no shared mutable state between demos;
-/// `native::warm_analyzer_cache` writes to a per-demo-path cache file, not a
-/// single shared one, so concurrent writes for different demos don't
-/// collide), so it is bounded with a fixed worker pool the same way. See #195.
+/// the analyzer cache is a file per demo path, not a single shared one, so
+/// concurrent writes for different demos don't collide), so it is bounded
+/// with a fixed worker pool the same way. See #195.
 ///
 /// Two, not four, and deliberately lower than `PATCH_CONCURRENCY`: a parse
 /// holds a whole `Analysis` in memory, which measures roughly 14x the demo's
@@ -64,6 +67,12 @@ pub struct SerializedDemo {
     /// simply scanned again.
     #[serde(default)]
     pub file_key: Option<String>,
+    /// How the file ended when it was scanned (`DemoEnd::text`, #1972), which
+    /// tells a copy damaged after its start from the demo. `None` for demos
+    /// from a project saved before it existed: the key alone decides, until a
+    /// scan fills it in (`ScanOutcome::file_tails`).
+    #[serde(default)]
+    pub file_tail: Option<String>,
     /// The map, from the demo header, for the clip name's `{map}` and the
     /// Master Queue's search (#441).
     #[serde(default)]
@@ -105,6 +114,18 @@ pub struct SerializedDemo {
     /// frontend scans again.
     #[serde(default)]
     pub damage: Option<::analysis::DemoDamage>,
+    /// Where a connection stall stops the demo outside DoD Studio (#2297), on the
+    /// `viewdemo` clock: a batch and a preview offer to repair it first. `None` for
+    /// nearly every demo, and for one saved in a project before it was looked for.
+    #[serde(default)]
+    pub stall_stop_secs: Option<f32>,
+    /// Whether a damaged demo's file had lost its directory: cut off before its
+    /// end, with or without a gap ahead of the cut. A whole demo can have the
+    /// key of such a file (#2059), so the queue scan reads one that does. Missing
+    /// from demos in a project saved before it existed; the frontend scans the
+    /// damaged and the empty ones again (`scan_version.js`).
+    #[serde(default)]
+    pub lost_directory: bool,
     /// The `analysis::highlights::HIGHLIGHTS_VERSION` that listed this demo's
     /// highlights; 0 for a demo from a project saved before it was recorded.
     /// Opening a project offers to rescan demos below the current one.
@@ -121,6 +142,10 @@ pub struct ScanOutcome {
     pub unchanged: u32,
     #[serde(default)]
     pub copies: Vec<ScanCopy>,
+    /// Of the unchanged demos, those whose row has no `file_tail` yet, each
+    /// with it (`scan_known::QueuedDemo::look_at`, #1972).
+    #[serde(default)]
+    pub file_tails: Vec<KnownDemo>,
     /// Cancel stopped the scan; `demos` holds what was parsed before it,
     /// none when it stopped while listing folders (#843) or while checking
     /// which demos are queued (#1992).
@@ -155,14 +180,14 @@ pub struct ScanOutcome {
     pub cap: ScanCap,
 }
 
-/// A scanned file with the same key as a queued demo at another path, or as
-/// another file in the same scan: the same demo under another name.
+/// A scanned file with the same key and end as a queued demo at another path,
+/// or as another file in the same scan: the same demo under another name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanCopy {
     pub path: String,
     pub same_as: String,
-    /// `same_as` was already in the queue; otherwise it's the copy this scan
-    /// kept.
+    /// `same_as` is a queued demo, its file unchanged; otherwise it's the copy
+    /// this scan kept to scan, which can be a queued demo's changed file.
     pub queued: bool,
     /// `path` is the protocol-47 original an in-place convert kept beside
     /// `same_as` (#1553): the same recording, not an identical file, so the
@@ -183,14 +208,22 @@ type ScannedHighlights = (
     std::sync::Arc<Vec<f32>>,
 );
 
+/// What tells a scanned file from another: its key and its end, read before
+/// the demo is parsed. `None` for one that couldn't be read.
+struct FileIdentity {
+    key: Option<String>,
+    tail: Option<String>,
+}
+
 /// One scanned demo as the queue holds it, stamped with the version of
 /// highlight detection that listed its highlights.
 fn serialized_demo(
     file: &std::path::Path,
     file_name: String,
-    file_key: Option<String>,
+    identity: FileIdentity,
     highlights: ScannedHighlights,
     analysis: &::analysis::Analysis,
+    maps: &WallMaps,
 ) -> SerializedDemo {
     let (
         tickrate,
@@ -206,6 +239,8 @@ fn serialized_demo(
         .into_iter()
         .find(|p| p.recorder);
 
+    let map = maps.of(file, analysis);
+
     let serialized_streaks: Vec<SerializedStreak> = streaks
         .into_iter()
         .map(|mut s| {
@@ -213,6 +248,7 @@ fn serialized_demo(
             s.frame_times = frame_times_arc.clone();
             let facts = native::clip_facts::streak_facts(
                 analysis,
+                map.as_deref(),
                 s.player_index,
                 s.kills.first().map_or(s.start_tick, |k| k.0),
             )
@@ -223,6 +259,8 @@ fn serialized_demo(
             serialized.victim_factions = facts.victim_factions;
             serialized.headshots = facts.headshots;
             serialized.flag_tags = facts.flag_tags;
+            serialized.shots = facts.shots;
+            serialized.through = facts.through;
             serialized
         })
         .collect();
@@ -235,13 +273,10 @@ fn serialized_demo(
         local_player_index,
         playback_frames,
         streaks: serialized_streaks,
-        file_key,
+        file_key: identity.key,
+        file_tail: identity.tail,
         map_name: Some(analysis.demo_info.map_name.clone()).filter(|m| !m.is_empty()),
-        modified_unix_secs: std::fs::metadata(file)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs()),
+        modified_unix_secs: modified_unix_secs(file),
         peak_packet_entities: analysis.demo_info.peak_packet_entities,
         no_camera_data: Some(analysis.demo_info.no_camera_data),
         recorder_id: recorder.as_ref().map(|p| p.id.clone()),
@@ -249,6 +284,9 @@ fn serialized_demo(
         teams: ::analysis::team_tags(&analysis.state),
         signon_maps: analysis.state.signon_maps.clone(),
         damage: analysis.demo_info.damage.clone(),
+        stall_stop_secs: analysis.demo_info.stall_stop_secs,
+        lost_directory: analysis.demo_info.damage.is_some()
+            && lost_directory_in(file).unwrap_or(false),
         highlights_version: ::analysis::highlights::HIGHLIGHTS_VERSION,
     }
 }
@@ -279,6 +317,8 @@ impl From<CaptureStreak> for SerializedStreak {
             victim_factions: Vec::new(),
             headshots: Vec::new(),
             flag_tags: Vec::new(),
+            shots: Vec::new(),
+            through: Vec::new(),
             source_key: c.source_key,
             spectated: c.spectated,
             steam_id: c.steam_id,
@@ -556,142 +596,138 @@ pub(crate) fn count_progress_due(
 /// size plus an FNV-1a hash of its first 64 KB -- the same key the Demo
 /// Auditor finds duplicates with (`native::utils::demo_hasher`), and the same
 /// `<size>-<hash>` text form #196's `source_key` uses. Reads 64 KB, not the
-/// whole demo, so checking a folder of 50 costs milliseconds.
+/// whole demo, so checking a folder of 50 costs milliseconds. How the file
+/// ends (`DemoEnd`) is asked beside it, of the files whose key fits (#1972:
+/// `scan_known`, `scan_copies`).
 fn demo_file_key(path: &Path) -> Option<String> {
     native::utils::demo_hasher::demo_key_text(path)
 }
 
-/// Splits `list` into the files still to scan (with their keys, in order),
-/// a count of those skipped because `known` has the same path with the same
-/// key, and the identical copies skipped: files at a path `known` doesn't
-/// have whose key matches a queued demo, or another file in this scan. Of
-/// several new files that are one demo, the one with the shortest name is
-/// kept ("match.dem" over "match - Copy.dem" and "match (2).dem"), whatever
-/// order the scan found them in. Only the key (size + first 64 KB) is read
-/// for the rest, never the demo. That read still takes seconds over a
-/// folder of hundreds of demos on a cold disk, so `on_key(done, total)`
-/// reports each one. `cancelled` is asked before each file is keyed (#1992):
-/// a stop ends the step after the file being read and returns `None`, so a
-/// Cancel Scan click never waits for the whole folder (only for that one key
-/// read; the checks after the last key are not interrupted).
+/// What [`skip_known`] made of a scan's files.
+#[derive(Default)]
+struct SortedFiles {
+    /// The files still to scan, in order, and their keys.
+    to_scan: Vec<PathBuf>,
+    keys: Vec<Option<String>>,
+    /// How many queued demos were skipped, their files unchanged.
+    unchanged: u32,
+    /// Those of them whose rows have no end yet, with it.
+    file_tails: Vec<KnownDemo>,
+    copies: Vec<ScanCopy>,
+    /// Of `to_scan`, the queued demos whose file is another of the same size
+    /// now, which the analyzer cache may not tell from the one it read.
+    replaced: Vec<PathBuf>,
+}
+
+/// Sorts `list` into the files still to scan, those skipped because `known` has
+/// the same path with the same key and end (`scan_known`), and the identical
+/// copies skipped: files at a path `known` doesn't have that are a queued demo,
+/// or another file in this scan (`scan_copies`). A whole demo over or beside a
+/// copy of it cut off before its end is neither (#2059). Only a file's key
+/// (size and first 64 KB) is read and, where it fits, the last 64 KB, never the
+/// demo. That still takes seconds over a folder of hundreds of demos on a cold
+/// disk, so `on_key(done, total)` reports each file once both were read.
+/// `cancelled` is asked before each file is looked at (#1992): a stop ends the
+/// step after the file being read and returns `None`, so a Cancel Scan click
+/// never waits for the whole folder.
 fn skip_known(
     list: Vec<PathBuf>,
-    known: &[KnownDemo],
+    known: &[QueuedDemo],
     cancelled: &dyn Fn() -> bool,
     on_key: &mut dyn FnMut(u32, u32),
-) -> Option<(Vec<PathBuf>, Vec<Option<String>>, u32, Vec<ScanCopy>)> {
-    let known_by_path: std::collections::HashMap<String, &str> = known
+) -> Option<SortedFiles> {
+    let known_by_path: std::collections::HashMap<String, &QueuedDemo> = known
         .iter()
-        .map(|k| (same_path_key(&k.path), k.file_key.as_str()))
+        .map(|k| (same_path_key(&k.demo.path), k))
         .collect();
-    let queued_by_key: std::collections::HashMap<&str, &str> = known
-        .iter()
-        .filter(|k| !k.file_key.is_empty())
-        .map(|k| (k.file_key.as_str(), k.path.as_str()))
-        .collect();
-    let name_rank = |path: &Path| {
-        let name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase();
-        (name.chars().count(), name)
+    let queued_at = |path: &Path| {
+        known_by_path
+            .get(&same_path_key(&path.to_string_lossy()))
+            .copied()
     };
 
     let total = list.len() as u32;
-    let mut entries: Vec<(PathBuf, Option<String>)> = Vec::with_capacity(list.len());
+    let mut entries: Vec<(PathBuf, Option<String>, Option<QueuedFile>)> =
+        Vec::with_capacity(list.len());
+    // A row an older Studio scanned, whose end nothing says, may be of a file
+    // it misread (`scan_version.js`): one with its key is read, and the page
+    // tells whether it is a copy (demo_copies.js).
+    let comparable = known
+        .iter()
+        .filter(|k| !k.outdated || k.demo.file_tail.is_some());
+    let mut files = crate::scan_copies::ScannedFiles::beside(comparable.map(|k| &k.demo));
     for (i, path) in list.into_iter().enumerate() {
         if cancelled() {
             return None;
         }
         let key = demo_file_key(&path);
-        on_key(i as u32 + 1, total);
-        entries.push((path, key));
-    }
-    // The copy to keep for each key that no queued demo has.
-    let mut keeper_by_key: std::collections::HashMap<&str, &Path> =
-        std::collections::HashMap::new();
-    for (path, key) in &entries {
-        let Some(key) = key.as_deref() else { continue };
-        if known_by_path.contains_key(&same_path_key(&path.to_string_lossy()))
-            || queued_by_key.contains_key(key)
-        {
-            continue;
-        }
-        keeper_by_key
-            .entry(key)
-            .and_modify(|best| {
-                if name_rank(path) < name_rank(best) {
-                    *best = path;
+        // A queued path that changed on disk is a rescan, never a copy.
+        let row = queued_at(&path);
+        let queued = row.map(|row| row.look_at(&path, key.as_deref()));
+        if let Some(key) = &key {
+            match (row, &queued) {
+                (Some(row), Some(now)) => {
+                    let unchanged = matches!(now, QueuedFile::Unchanged { .. });
+                    files.add_row(&row.demo, &path, key, unchanged);
                 }
-            })
-            .or_insert(path);
-    }
-
-    let mut keep = Vec::with_capacity(entries.len());
-    let mut keys = Vec::with_capacity(entries.len());
-    let mut unchanged = 0;
-    let mut copies = Vec::new();
-    for (path, key) in &entries {
-        let path_text = path.to_string_lossy().into_owned();
-        let queued_key = known_by_path.get(&same_path_key(&path_text));
-        // A queued demo converted in place from protocol 47 (#1553), or put
-        // back by Undo, is the same recording: its highlights still hold.
-        let same_recording = || {
-            queued_key.is_some_and(|q| {
-                !q.is_empty()
-                    && native::utils::demo_hasher::is_same_recording(path, q) == Some(true)
-            })
-        };
-        if key.as_deref().is_some_and(|k| queued_key == Some(&k)) || same_recording() {
-            unchanged += 1;
-            continue;
+                _ => files.add_new(&path, key),
+            }
         }
+        on_key(i as u32 + 1, total);
+        entries.push((path, key, queued));
+    }
+    let mut identical = files.into_copies();
+
+    let mut sorted = SortedFiles::default();
+    for (path, key, queued) in entries {
+        match queued {
+            Some(QueuedFile::Unchanged { end_to_save }) => {
+                sorted.unchanged += 1;
+                if let (Some(end), Some(queued)) = (end_to_save, queued_at(&path)) {
+                    sorted.file_tails.push(KnownDemo {
+                        file_tail: Some(end),
+                        ..queued.demo.clone()
+                    });
+                }
+                continue;
+            }
+            Some(QueuedFile::Scan { past_cache }) => {
+                if past_cache {
+                    sorted.replaced.push(path.clone());
+                }
+                sorted.to_scan.push(path);
+                sorted.keys.push(key);
+                continue;
+            }
+            None => {}
+        }
+        let path_text = path.to_string_lossy().into_owned();
         // The original an in-place convert kept beside its converted demo
         // (#1553) is that recording again: a copy, never a second demo.
-        if queued_key.is_none()
-            && let Some(p) = native::patch::protocol47_files::kept::converted_partner(path)
-        {
+        if let Some(p) = native::patch::protocol47_files::kept::converted_partner(&path) {
             let same_as = p.to_string_lossy().into_owned();
-            let queued = known_by_path.contains_key(&same_path_key(&same_as));
-            copies.push(ScanCopy {
+            let partner_queued = known_by_path.contains_key(&same_path_key(&same_as));
+            sorted.copies.push(ScanCopy {
                 path: path_text,
                 same_as,
-                queued,
+                queued: partner_queued,
                 kept_original: true,
             });
             continue;
         }
-        // A queued path that changed on disk is a rescan, never a copy.
-        if queued_key.is_none()
-            && let Some(k) = key.as_deref()
-        {
-            if let Some(same_as) = queued_by_key.get(k) {
-                copies.push(ScanCopy {
-                    path: path_text,
-                    same_as: same_as.to_string(),
-                    queued: true,
-                    kept_original: false,
-                });
-                continue;
-            }
-            if let Some(keeper) = keeper_by_key
-                .get(k)
-                .filter(|keeper| **keeper != path.as_path())
-            {
-                copies.push(ScanCopy {
-                    path: path_text,
-                    same_as: keeper.to_string_lossy().into_owned(),
-                    queued: false,
-                    kept_original: false,
-                });
-                continue;
-            }
+        if let Some(copy) = identical.remove(path.as_path()) {
+            sorted.copies.push(ScanCopy {
+                path: path_text,
+                same_as: copy.same_as,
+                queued: copy.queued,
+                kept_original: false,
+            });
+            continue;
         }
-        keep.push(path.clone());
-        keys.push(key.clone());
+        sorted.to_scan.push(path);
+        sorted.keys.push(key);
     }
-    Some((keep, keys, unchanged, copies))
+    Some(sorted)
 }
 
 /// Ends a scan stopped before any demo was parsed: sends the scan's last
@@ -712,6 +748,7 @@ fn end_cancelled_before_parse(
         demos: Vec::new(),
         unchanged: 0,
         copies: Vec::new(),
+        file_tails: Vec::new(),
         cancelled: true,
         cached: 0,
         not_cached: 0,
@@ -770,15 +807,29 @@ fn skipped_demo_rows(mut skipped: Vec<(usize, String, String)>) -> Vec<serde_jso
         .collect()
 }
 
+/// How a scan reads its demos.
+pub struct ScanOptions {
+    /// Demos read at once.
+    pub workers: usize,
+    /// Off reads only each folder's own demos (#531).
+    pub include_subfolders: bool,
+    /// The game's maps, which tell a wallshot from a corner shot (#621).
+    pub maps: WallMaps,
+}
+
 pub async fn scan_directory_impl(
     events: crate::scan_events::ScanEvents,
     is_scanning: Arc<std::sync::atomic::AtomicBool>,
     stop_requested: Arc<std::sync::atomic::AtomicU64>,
     paths: Vec<String>,
-    known: Vec<KnownDemo>,
-    workers: usize,
-    include_subfolders: bool,
+    known: Vec<QueuedDemo>,
+    options: ScanOptions,
 ) -> Result<ScanOutcome, String> {
+    let ScanOptions {
+        workers,
+        include_subfolders,
+        maps,
+    } = options;
     // ── Reset state flags ─────────────────────────────────────────────────────
     // Cancel names a scan by id (#1737): this scan stops when its own id was
     // asked to, so a click meant for another scan cannot stop it.
@@ -870,30 +921,45 @@ pub async fn scan_directory_impl(
         // every demo in it, 5-10 s each.
         let keying_started = std::time::Instant::now();
         let last_keying_emit = std::sync::atomic::AtomicU32::new(u32::MAX);
-        let Some((list, file_keys, unchanged, copies)) =
-            skip_known(list, &known, &cancel_token, &mut |done, total| {
-                let now_ms = keying_started
-                    .elapsed()
-                    .as_millis()
-                    .min(u32::MAX as u128 - 1) as u32;
-                if done < total && !progress_emit_due(&last_keying_emit, now_ms) {
-                    return;
-                }
-                events.emit(serde_json::json!({
-                    "scanned": 0,
-                    "found": 0,
-                    "status": keying_status_line(done, total),
-                    "cancelled": false,
-                    "keying": true,
-                    "keyed": done,
-                    "total": total,
-                }));
-            })
-        else {
+        let Some(sorted) = skip_known(list, &known, &cancel_token, &mut |done, total| {
+            let now_ms = keying_started
+                .elapsed()
+                .as_millis()
+                .min(u32::MAX as u128 - 1) as u32;
+            if done < total && !progress_emit_due(&last_keying_emit, now_ms) {
+                return;
+            }
+            events.emit(serde_json::json!({
+                "scanned": 0,
+                "found": 0,
+                "status": keying_status_line(done, total),
+                "cancelled": false,
+                "keying": true,
+                "keyed": done,
+                "total": total,
+            }));
+        }) else {
             // Cancelled while checking which demos are queued (#1992).
             log_markdown(crate::messages::scan::CANCELLED_WHILE_CHECKING_NEW);
             return Ok(end_cancelled_before_parse(&events, cap));
         };
+        let SortedFiles {
+            to_scan: list,
+            keys: file_keys,
+            unchanged,
+            file_tails,
+            copies,
+            replaced,
+        } = sorted;
+        let cache_root = native::analyzer_cache_root();
+        // The cache tells files apart by size and modified time, which a copy
+        // put over a demo can share with it (#1972): read these in full.
+        for path in &replaced {
+            ::analysis::cache::forget(&cache_root, path);
+        }
+        if !replaced.is_empty() {
+            log_markdown(&crate::messages::scan::replaced_demos(replaced.len()));
+        }
 
         let total_files = list.len() as u32;
 
@@ -909,7 +975,6 @@ pub async fn scan_directory_impl(
         // the parses largest first, so no worker idles behind one big demo at
         // the end.
         let total = list.len();
-        let cache_root = native::analyzer_cache_root();
         let plan = ::analysis::cache::WorkPlan::new(&cache_root, &list);
         let cached = plan.cached() as u32;
         let bytes_to_parse = plan.bytes_to_parse();
@@ -973,6 +1038,7 @@ pub async fn scan_directory_impl(
                 let emit_progress = &emit_progress;
                 let plan = &plan;
                 let cache_root = &cache_root;
+                let maps = &maps;
                 let parsed = &parsed;
                 let bytes_parsed = &bytes_parsed;
                 let full_reads = &full_reads;
@@ -1027,6 +1093,7 @@ pub async fn scan_directory_impl(
                                 );
                             }
                         }
+                        let end = EndBeforeParse::read(file);
                         let scanned = scan_demo_for_highlights_with_analysis(file);
                         if let Err(reason) = &scanned {
                             log_markdown(&crate::messages::scan::skipped_demo(
@@ -1039,20 +1106,22 @@ pub async fn scan_directory_impl(
                                 plain_scan_failure(file, reason),
                             ));
                         }
+                        // The scan's analysis is already cached:
+                        // `scan_demo_for_highlights_with_analysis` reads it
+                        // through `run_analyzer_cached`, which saves a parse
+                        // under the stamp the file had before it was read
+                        // (#1971).
                         let serialized = scanned.ok().map(|(highlights, analysis)| {
-                            // Pre-warm the analyzer cache with the Analysis
-                            // this scan already computed, so opening this
-                            // demo in the Demo Analyzer afterward hits the
-                            // cache path instead of re-parsing.
-                            // Best-effort/silent, and safe under concurrency:
-                            // keyed per demo path, not one shared cache.
-                            native::warm_analyzer_cache(file, &analysis);
                             serialized_demo(
                                 file,
                                 file_name.clone(),
-                                file_keys[idx].clone(),
+                                FileIdentity {
+                                    key: file_keys[idx].clone(),
+                                    tail: end.after_parse(file),
+                                },
                                 highlights,
                                 &analysis,
+                                maps,
                             )
                         });
 
@@ -1107,6 +1176,7 @@ pub async fn scan_directory_impl(
             demos: results,
             unchanged,
             copies,
+            file_tails,
             cancelled: was_cancelled,
             cached,
             not_cached: parsed.load(std::sync::atomic::Ordering::Relaxed),
