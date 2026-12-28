@@ -20,6 +20,7 @@ import { queueRenderBatch } from './ipc_bridge.js';
 import { renderPayloadFor } from './finish_clips.js';
 import { markClipCaptured, showCaptureRoomLine } from './capture_pane.js';
 import { STRINGS } from './strings.js';
+import { getTakeCleanupSetting } from './take_cleanup.js';
 import { showToast } from './toast.js';
 import { isClearRefusal } from './render_clear_refusals.js';
 import { handOver, queueWhenFree } from './render_queue.js';
@@ -149,13 +150,14 @@ function paint() {
   if (hint) hint.textContent = settingHint(enabled, choice);
 }
 
-/** `holdsForRoom` for the settings on the page. */
+/** `holdsForRoom` for the settings as they are: the box for what is done with a take
+ *  shows "delete" already while that is still being asked about. */
 export function rendersMakeRoom() {
   return holdsForRoom({
     enabled,
     captureMode: document.querySelector('#config-capture-mode')?.value,
     hookRunsBatch: document.querySelector('#config-hook-runs-batch')?.checked ?? true,
-    takeChoice: document.querySelector('#config-take-after-finish')?.value,
+    takeChoice: getTakeCleanupSetting().take_after_finish,
   });
 }
 

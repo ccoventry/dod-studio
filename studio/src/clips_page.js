@@ -27,6 +27,7 @@ import { deleteNotes } from './clip_takes.js';
 import { deleteTakes, renderJobs, renderTakes } from './render_pane.js';
 import { watchRenderStarts } from './render_queue.js';
 import { isSkipped } from './take_index.js';
+import { captureOf } from './take_record.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
@@ -232,6 +233,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   }
 
   const render = (takes) => renderTakes(takes, draw);
+  const finish = (takes) => renderTakes(takes, draw, captureOf(getTakeIndex(), takes[0].key));
 
   function showInDemos({ demo }) {
     const at = getDemos().indexOf(demo);
@@ -273,7 +275,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     const drawTabs = buildTabs(header, (id) => { tab = id; filtered(); });
     buildClipsMenus(header);
     const run = buildClipsRun(header, { getTicked: source.ticked, viewOf: source.viewOf, render, undo });
-    const batchStrip = buildBatchStrip(page, { news: batch, source, render, only: { get: () => only, set: showOnly } });
+    const batchStrip = buildBatchStrip(page, { news: batch, source, render, finish, only: { get: () => only, set: showOnly } });
     const filters = buildClipsFilters(page, filtered);
     const tickBar = buildClipsTickBar(page, {
       source, getShown: () => shown, getTakeIndex, same: sameHighlights, onTick: changed, renderJobs, deleteTakes, undo,

@@ -53,7 +53,7 @@ import { startVegasScriptInstall } from './vegas_script_install.js';
 import { startTakeTidy } from './take_tidy.js';
 import { pickSaveFile } from './pick_path.js';
 import { notify } from './os_notifications.js';
-import { finishClipsOwnsJobs, finishCodecsInUse, splitWaitingTakes } from './finish_clips.js';
+import { finishClipsOwnsJobs, finishCodecsInUse, finishPayload, splitWaitingTakes } from './finish_clips.js';
 import { escapeHtml as esc } from './html.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { createTakeDelete, renderingTakeFolders, progressLine, DELETE_TAKE_OWNER } from './take_delete.js';
@@ -104,7 +104,7 @@ let takeRenders = null;
 // What the Clips page needs of the list: its rows, a render of some takes, and Delete Take.
 export const renderJobs = () => jobs;
 export const isRenderBatchRunning = () => renderBatch.running() || isRenderStarting();
-export const renderTakes = (takes, onChange) => takeRenders?.render(takes, onChange);
+export const renderTakes = (takes, onChange, capture) => takeRenders?.render(takes, onChange, capture);
 /** The running batch's rows and the seconds they have left (null: not known yet), and how
  *  the last one ended (`finish()`'s result), until the next starts. */
 export function renderBatchNow() {
@@ -786,10 +786,10 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     projectTeams: getProjectTeams(),
   });
   takeRenders = createTakeRenders({
-    payloadsFor: (folders) => {
+    payloadsFor: (folders, capture) => {
       const { payloads, rest } = splitWaitingTakes(folders);
       if (!rest.length) return payloads;
-      const mine = payloadFor(rest);
+      const mine = capture ? finishPayload(rest, capture) : payloadFor(rest);
       return mine && [...payloads, mine];
     },
     confirm: themedConfirm,

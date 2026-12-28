@@ -29,15 +29,16 @@ const ANSWER = { ALL: 'all', ONLY: 'only' };
 const BACKEND = { cancelRenderJobs, getRenderJobs, queueRenderBatch, removeRenderJobs, resetRenderJobs, setRenderJobCodec, startQueuedRender };
 
 /**
- * @param {object} deps  payloadsFor(folders) are the payloads that queue them, one per
- *   codec (render_scan_payload.js's, finish_clips.js's), null when a setting stops it;
+ * @param {object} deps  payloadsFor(folders, capture) are the payloads that queue them, one
+ *   per codec (render_scan_payload.js's, finish_clips.js's), null when a setting stops it;
  *   confirm is themedConfirm; batch says whether one is `running()` and hears of the rows
  *   this puts in it (`add(ids)`) and that it was refused (`refused()`); ipc and wait(ms)
  *   are swapped out in tests.
- * @returns {{ render: (takes: { key: string, folder: string }[], onChange?: () => void) => Promise<boolean>,
+ * @returns {{ render: (takes: { key: string, folder: string }[], onChange?: () => void, capture?: object) => Promise<boolean>,
  *   isStarting: (key: string) => boolean }}
  *   render() is true once they are rendering; a failure is said in a toast. Two run one
- *   after the other. `onChange` runs when takes begin or stop to be isStarting().
+ *   after the other. `onChange` runs when takes begin or stop to be isStarting(). With
+ *   `capture`, how the takes were captured, they are rendered as the finish step would.
  */
 export function createTakeRenders({
   payloadsFor, confirm, batch, ipc = BACKEND, wait = (ms) => new Promise((done) => { setTimeout(done, ms); }),
@@ -194,10 +195,10 @@ export function createTakeRenders({
     return true;
   }
 
-  async function render(asked, onChange = () => {}) {
+  async function render(asked, onChange = () => {}, capture = null) {
     const takes = asked.filter((take) => !starting.has(take.key));
     if (!takes.length) return false;
-    const payloads = payloadsFor(takes.map((take) => take.folder));
+    const payloads = payloadsFor(takes.map((take) => take.folder), capture);
     if (!payloads) return false;
     // As Start Render Batch: the renderer has nowhere to write.
     if (payloads.some((payload) => !payload.export_directories.length)) {

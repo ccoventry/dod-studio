@@ -496,11 +496,12 @@ window.addEventListener("DOMContentLoaded", async () => {
     ),
     onSettingsChange: persistAppSettings,
   });
-  // "After a clip is finished" (#644): the setting, and the backend's reports.
-  initTakeCleanup({ onSettingsChange: persistAppSettings });
+  // "After a clip is finished" (#644): the setting, and the backend's reports. It and the
+  // next one decide whether a batch bigger than the drive may start.
+  initTakeCleanup({ onSettingsChange: () => { persistAppSettings(); refreshLaunchGuard(); } });
   startLastBatchDeletes(); // Last Batch hears the takes Studio deletes (#2272)
   // "Render while capturing" (#861): queues each take as the batch records it.
-  initRenderWhileCapturing({ onSettingsChange: persistAppSettings });
+  initRenderWhileCapturing({ onSettingsChange: () => { persistAppSettings(); refreshLaunchGuard(); } });
 
   // Render-batch crash-recovery prompt — checked once on startup, same
   // pattern as dev's StartupState::PendingRenderRecovery. Render is now a
