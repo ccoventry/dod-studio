@@ -1307,3 +1307,16 @@ fn a_window_opened_beside_another_says_so_once() {
     assert!(beside.take());
     assert!(!beside.take());
 }
+
+/// A copy whose pipe can't be made at all has no other copy to tell of, so
+/// its window says nothing (#2080).
+#[cfg(windows)]
+#[test]
+fn a_copy_that_cannot_make_a_pipe_is_alone() {
+    let not_a_pipe = format!("not-a-pipe-{}", std::process::id());
+    let files = [PathBuf::from(r"D:\a.dem")];
+    assert!(matches!(
+        claim_or_forward(&not_a_pipe, &files),
+        Launch::Alone(_)
+    ));
+}

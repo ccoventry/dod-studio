@@ -303,21 +303,25 @@ pub fn claim_or_forward(pipe: &str, paths: &[PathBuf]) -> Launch {
         Ok(()) => return Launch::Forwarded,
         Err(failed) => failed,
     };
-    if let Ok(first) = make_pipe(&wide_name, PipeInstance::First) {
-        native::log_markdown(&messages::open_with::took_pipe_after_failed_handover(
-            handover_reason(failed),
-        ));
-        return Launch::Serving(PipeServer::taken(wide_name, first));
-    }
+    let still_refused = match make_pipe(&wide_name, PipeInstance::First) {
+        Ok(first) => {
+            native::log_markdown(&messages::open_with::took_pipe_after_failed_handover(
+                handover_reason(failed),
+            ));
+            return Launch::Serving(PipeServer::taken(wide_name, first));
+        }
+        Err(code) => code,
+    };
     native::log_markdown(&messages::open_with::first_pipe_refused(
         handover_reason(failed),
         refused,
     ));
     let server = PipeServer::not_taken(wide_name);
-    match failed {
-        // No copy serves the pipe: there is no other window to tell of.
-        HandoverFailed::Failed(ERROR_FILE_NOT_FOUND) => Launch::Alone(server),
-        _ => Launch::Beside(server),
+    // Any other code: the pipe could not be made, and no other copy has it.
+    if still_refused == ERROR_ACCESS_DENIED {
+        Launch::Beside(server)
+    } else {
+        Launch::Alone(server)
     }
 }
 
@@ -1034,8 +1038,9 @@ const ERROR_PIPE_CONNECTED: u32 = 535;
 const ERROR_NO_DATA: u32 = 232;
 #[cfg(windows)]
 const ERROR_PIPE_BUSY: i32 = 231;
+/// What making a pipe's first instance gives while another copy has the name.
 #[cfg(windows)]
-const ERROR_FILE_NOT_FOUND: u32 = 2;
+const ERROR_ACCESS_DENIED: u32 = 5;
 #[cfg(windows)]
 const ASFW_ANY: u32 = u32::MAX;
 #[cfg(windows)]
