@@ -3,12 +3,35 @@
 // and the row menu stays in highlights.js and shell.js.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { HIGHLIGHTS_STRINGS } from './highlights.js';
+
+const SAME = { ...HIGHLIGHTS_STRINGS.SAME_HIGHLIGHT };
+const tickAll = (text) => text.replace('Select All', 'Tick all');
+
 export const HIGHLIGHTS_SIDE_STRINGS = {
   HIGHLIGHTS_SIDE: {
     LABEL: 'The open demo',
-    REVIEW_TITLE: 'Plays this demo\'s highlights in the game, one after another. Which of them it plays is set under Review options, beside the list\'s own Review button.',
-    selected: (count, shown, hidden) => `${count ? `${count} of ${shown}` : 'None'} selected${hidden ? `, ${hidden} hidden` : ''}`,
-    SELECTED_TITLE: 'Highlights ticked for the next capture batch. Hidden: ticked ones the Player box leaves out.',
+    REVIEW_TITLE: 'Plays this demo\'s highlights in the game, one after another. Which of them, and whose in an HLTV demo, is set under Review options, beside the list\'s own Review button. The Player box here doesn\'t change it.',
+    ticked: (count, shown, hidden) => `${count ? `${count} of ${shown}` : 'None'} ticked${hidden ? `, ${hidden} hidden` : ''}`,
+    TICKED_TITLE: 'Highlights the next capture batch takes. Hidden: ticked ones the Player box leaves out.',
     EMPTY: 'Open a demo in the list to see its highlights here.',
+    ANALYZER_EMPTY: 'Pick a folder and demo on the left, browse for a file, or open a demo on the Demos page and press "Open in Demo Analyzer".',
+    // Today's texts that name what this look calls or places differently, by where they
+    // are in the catalog: said this way while it is on. One word for a tick everywhere.
+    INSTEAD: {
+      HIGHLIGHTS: {
+        SELECT_ALL_LABEL: 'Tick all',
+        SELECT_ALL_CB_TITLE: 'Ticks or unticks every highlight shown',
+        rowCheckLabel: (rowNum) => `Tick highlight ${rowNum}`,
+      },
+      SAME_HIGHLIGHT: {
+        badgeTitle: (...args) => tickAll(SAME.badgeTitle(...args)),
+        CHECKBOX_TITLE: tickAll(SAME.CHECKBOX_TITLE),
+        OTHER_COPY_SKIP_CHECKBOX_TITLE: tickAll(SAME.OTHER_COPY_SKIP_CHECKBOX_TITLE),
+      },
+      CAPTURE: {
+        NO_HIGHLIGHTS_SELECTED_WARNING: 'No highlights ticked. Open a demo and tick at least one before starting a capture.',
+      },
+    },
   },
 };

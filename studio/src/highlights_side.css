@@ -125,7 +125,7 @@ html.new-ui #detail-pane .highlight-list-bar > label:first-child {
   font-weight: 600;
 }
 
-.highlights-selected {
+.highlights-ticked {
   margin-right: auto;
   color: var(--muted);
 }
@@ -150,6 +150,10 @@ html.new-ui #detail-pane .highlight-card {
   padding: 12px;
   border-color: var(--line);
   font-size: 13px;
+}
+
+html.new-ui #detail-pane .highlight-card:has(.streak-select-cb:checked) {
+  border-color: var(--accent-line);
 }
 
 /* A Skip card is dimmed, and its mark still has to be read to be changed back. */
@@ -328,7 +332,8 @@ html.new-ui #detail-pane .highlight-tag {
   font-weight: 500;
 }
 
-html.new-ui #detail-pane .highlight-tag + .highlight-tag::before {
+/* After a tag, so a second line starts with a word. */
+html.new-ui #detail-pane .highlight-tag:not(:last-child)::after {
   content: '·';
   margin: 0 7px;
   color: var(--muted);
@@ -352,21 +357,17 @@ html.new-ui #detail-pane .batch-results {
   background: var(--panel);
 }
 
-/* The try buttons go on a line of their own; the status keeps its corner. */
+/* The try buttons and the status on a line of their own, in the order Tab takes. */
 @container highlight-list (max-width: 620px) {
   html.new-ui #detail-pane .highlight-card {
     grid-template-columns: 20px 52px minmax(0, 1fr) 152px;
     grid-template-areas:
-      "pick kills main state"
-      ". . try try"
+      "pick kills main main"
+      ". . try state"
       ". . fields fields"
       ". . same same"
       ". . tags tags"
       "history history history history";
-  }
-
-  html.new-ui #detail-pane .highlight-state {
-    margin-top: 0;
   }
 
   html.new-ui #detail-pane .highlight-try {
@@ -388,9 +389,6 @@ html.new-ui #detail-pane .batch-results {
       "history history history history";
   }
 
-  html.new-ui #detail-pane :is(.highlight-state, .highlight-try) {
-    margin-top: 6px;
-  }
 }
 
 /* ── The batch bar ─────────────────────────────────────────────────────────── */
@@ -423,7 +421,7 @@ html.new-ui[data-page="demos"] #footer-capture-studio .action-buttons button {
   font-weight: 700;
 }
 
-/* A capture's purple, as on Clips. */
+/* The colour a captured highlight has. */
 html.new-ui[data-page="demos"] #start-capture-btn:not(:disabled) {
   border-color: var(--status-captured);
   background: var(--status-captured);
@@ -443,6 +441,12 @@ html.new-ui[data-page="demos"] #batch-status {
   grid-area: status;
   align-self: end;
   font-size: 13px;
+}
+
+/* It is after the buttons in the page while this look is on; where the bar isn't this
+   grid it still stands over them. */
+html.new-ui #capture-summary-strip {
+  order: -1;
 }
 
 html.new-ui[data-page="demos"] #capture-summary-strip {
@@ -474,6 +478,25 @@ html.new-ui[data-page="demos"] #footer-capture-studio > :is(#obs-drop-rate, #kil
   html.new-ui #detail-pane .highlight-list-bar {
     margin: 0 -16px;
     padding: 8px 16px 8px 29px;
+  }
+
+  /* What the batch says has the bar's whole width (#534), and while Cancel is there too,
+     so do its settings. */
+  html.new-ui[data-page="demos"] #footer-capture-studio {
+    grid-template-areas:
+      "status status status"
+      "go strip room";
+  }
+
+  html.new-ui[data-page="demos"] #footer-capture-studio:has(#cancel-batch-btn:not(:disabled)) {
+    grid-template-areas:
+      "status status status"
+      "go . room"
+      "strip strip strip";
+  }
+
+  html.new-ui[data-page="demos"] #capture-summary-strip {
+    align-self: center;
   }
 }
 

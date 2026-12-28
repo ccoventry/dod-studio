@@ -57,6 +57,12 @@ export const makeDemos = () => [
   demo(NAMES.NONE, { map: '', mins: 20 }, []),
 ];
 
+/** One half recorded in two parts, which Studio asks to group. */
+export const makeHalf = () => [
+  demo('half_part_1.dem', { map: 'dod_flash', mins: 12 }, [streak(100, [[0, 'K98'], [4, 'K98']]), streak(300, [[0, 'MP40'], [2, 'MP40']])]),
+  demo('half_part_2.dem', { map: 'dod_flash', mins: 8 }, [streak(150, [[0, 'Garand'], [5, 'Garand']])]),
+];
+
 const uid = (d, s) => `${d.path}#${s.player_index}#${s.kills[0][0]}#${s.kills.at(-1)[0]}`;
 
 /** The project's file: every captured or rendered highlight has a take. */

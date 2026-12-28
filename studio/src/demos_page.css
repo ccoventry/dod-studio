@@ -450,6 +450,13 @@ html.new-ui :is(#master-demo-table-body, #detail-streaks-container) input[type="
   border-radius: 6px;
 }
 
+/* Locked: a highlight marked Skip. */
+html.new-ui #detail-streaks-container input[type="checkbox"]:disabled {
+  border-style: dashed;
+  background: var(--panel-raised);
+  cursor: not-allowed;
+}
+
 .demos-tick-bar > input[type="checkbox"]:is(:checked, :indeterminate),
 html.new-ui :is(#master-demo-table-body, #detail-streaks-container) input[type="checkbox"]:is(:checked, :indeterminate) {
   border-color: var(--accent);

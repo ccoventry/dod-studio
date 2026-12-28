@@ -397,8 +397,9 @@ export const shownDemos = () => currentParts;
 // The new look's, or null for today's (highlights_side.js).
 let currentLook = null;
 
-/** Sets the look of Highlight Details and draws it again: `drawn({ demos, name })` runs
- *  after each draw, with the demos listed and what their list is called. */
+/** Sets the look of Highlight Details and draws it again: `drawn({ demos, name, whole })` runs
+ *  after each draw, with the demos listed, what their list is called and whether they are
+ *  every part of their half. */
 export function setDetailLook(look) {
   currentLook = look;
   if (currentDemo) renderDetailView(currentDemo, currentDemoIdx);
@@ -407,7 +408,7 @@ export function setDetailLook(look) {
 
 function tellLook() {
   const view = currentDemo ? currentViewOf(currentDemo) : null;
-  currentLook?.drawn({ demos: currentParts, name: view ? groupName(view) : currentDemo?.name });
+  currentLook?.drawn({ demos: currentParts, name: view ? groupName(view) : currentDemo?.name, whole: !view || view.parts.length === view.count });
 }
 
 export function renderDetailView(demo, selectedDemoIdx) {
