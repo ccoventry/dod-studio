@@ -306,13 +306,21 @@ pub fn bin_refusal_text(deletion: &TakeDeletion, bins: &mut BinCheck) -> Option<
     ))
 }
 
+/// Where a take [`recycle_take`] removed ended up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Went {
+    ToBin,
+    /// Windows asked all the same and got a Yes.
+    ForGood,
+}
+
 /// Sends a checked take to the Recycle Bin, its record kept first. A take the
 /// bin wouldn't keep is refused whole, before anything moves. A path the
 /// shell refuses is tried again, as a permanent delete's file in use is
 /// (`retry_while_in_use`, #2013): the shell's error doesn't say why it
 /// refused, and trying a path again is safe, since one already gone counts as
 /// done. Blocking.
-pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
+pub fn recycle_take(deletion: &TakeDeletion) -> Result<Went, String> {
     if let Some(refusal) = bin_refusal_text(deletion, &mut BinCheck::default()) {
         return Err(refusal);
     }
@@ -327,7 +335,8 @@ pub fn recycle_take(deletion: &TakeDeletion) -> Result<(), String> {
             .filter_map(|(path, error)| error.map(|e| (path, e)))
             .unzip();
         if failed.is_empty() {
-            return Ok(());
+            let lost = crate::sys::recycle_bin::is_in_bin(&deletion.recycle) == Some(false);
+            return Ok(if lost { Went::ForGood } else { Went::ToBin });
         }
         if tries >= IN_USE_TRIES || !errors.iter().all(NotRecycled::worth_another_try) {
             let errors: Vec<String> = errors.iter().map(NotRecycled::to_string).collect();
@@ -797,8 +806,13 @@ mod tests {
         let recycled = recycle_take(&plan);
         letting_go.join().unwrap();
         purge_recycled_from(&session);
-        assert!(recycled.is_ok(), "{recycled:?}");
+        assert_eq!(recycled, Ok(Went::ToBin), "found in the bin");
         assert!(!block.exists(), "the block folder went");
+        // Emptied since: a take that is gone and not there.
+        assert_eq!(
+            crate::sys::recycle_bin::is_in_bin(&plan.recycle),
+            Some(false)
+        );
     }
 
     /// Empties out of the Recycle Bin whatever was recycled from `folder`.
@@ -832,7 +846,7 @@ mod tests {
         assert_eq!(bin_refusal(&plan, &mut BinCheck::default()), None);
         plan.size_bytes = u64::MAX;
         let err = recycle_take(&plan).unwrap_err();
-        assert!(err.contains("doesn't fit in the Recycle Bin"), "{err}");
+        assert!(err.contains("has no room for it"), "{err}");
         assert!(take.join("all").join("00001.bmp").is_file(), "all there");
     }
 

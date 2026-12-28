@@ -5,7 +5,9 @@
 //! asks whether to delete for good, and a Yes looks to the caller like a file
 //! that went to the bin, so callers ask here first.
 //!
-//! What can't be told counts as no bin: the file is left where it is.
+//! A drive whose bin can't be told counts as having none: the file is left
+//! where it is. Only the size of a bin nobody set, on a drive whose own size
+//! can't be read, is left to Windows, which asks.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf, Prefix};

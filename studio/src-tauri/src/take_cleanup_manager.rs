@@ -41,7 +41,7 @@ use native::hlcr::take_cleanup::{
     volume_of,
 };
 use native::hlcr::take_delete::{
-    TakeDeletion, Tidied, bin_refusal_text, delete_take_permanently, plan_take_deletion,
+    TakeDeletion, Tidied, Went, bin_refusal_text, delete_take_permanently, plan_take_deletion,
     recycle_take, remove_emptied_session,
 };
 use native::log_markdown;
@@ -151,6 +151,8 @@ struct Removed {
     /// `takes_deleted` only (#2272).
     #[serde(skip)]
     removes_block: bool,
+    /// Meant for the Recycle Bin, and deleted for good on a Yes to Windows.
+    for_good: bool,
 }
 
 impl Removed {
@@ -210,18 +212,23 @@ impl Done {
         why: Why,
         method: AfterFinish,
         take_folder: &Path,
-        outcome: Result<TakeDeletion, String>,
+        outcome: Result<(TakeDeletion, Went), String>,
         in_use: impl FnOnce(&Path) -> bool,
     ) {
         match outcome {
-            Ok(plan) => {
+            Ok((plan, went)) => {
+                let for_good = method == AfterFinish::Recycle && went == Went::ForGood;
                 if remove_emptied_session(&plan, in_use) {
                     self.tidied.sessions_removed += 1;
                 }
                 log_markdown(&removed_line(
                     &plan.take_folder,
                     plan.size_bytes,
-                    method,
+                    if for_good {
+                        AfterFinish::Delete
+                    } else {
+                        method
+                    },
                     why,
                 ));
                 self.tidied.add(&plan);
@@ -230,6 +237,7 @@ impl Done {
                     take_key: plan.take_key,
                     size_bytes: plan.size_bytes,
                     removes_block: plan.removes_block,
+                    for_good,
                 });
             }
             Err(error) => self.record_failure(take_folder, error, false),
@@ -434,6 +442,11 @@ pub(crate) fn after_takes_rendered(app: &AppHandle, takes: Vec<String>) {
     remove_finished(app, takes, false);
 }
 
+/// Whether a quiet run ([`after_takes_rendered`]) has toasted that the Recycle
+/// Bin can't hold a take: the clips after it are of a size, so the rest only go
+/// to the activity log until Studio restarts.
+static BIN_REFUSAL_TOLD: AtomicBool = AtomicBool::new(false);
+
 fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
     if finished_takes.is_empty() {
         return;
@@ -500,7 +513,13 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             if method == AfterFinish::Recycle
                 && let Some(refusal) = bin_refusal_text(&plan, &mut BinCheck::default())
             {
-                done.record_failure(path, refusal, true);
+                if report || !BIN_REFUSAL_TOLD.swap(true, Ordering::Relaxed) {
+                    done.record_failure(path, refusal, true);
+                } else {
+                    log_markdown(&crate::messages::take_cleanup::take_cleanup_failed(
+                        &refusal,
+                    ));
+                }
                 continue;
             }
             // Marked leaving only now, right before its rows go: a take still
@@ -518,8 +537,8 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             stop_take_readers(&app, path);
             let outcome = match method {
                 AfterFinish::Recycle => plan_take_deletion(path, &dirs)
-                    .and_then(|plan| recycle_take(&plan).map(|()| plan)),
-                _ => delete_take_permanently(path, &dirs),
+                    .and_then(|plan| recycle_take(&plan).map(|went| (plan, went))),
+                _ => delete_take_permanently(path, &dirs).map(|plan| (plan, Went::ForGood)),
             };
             done.record(why, method, path, outcome, |s| session_in_use(&app, s));
         }
@@ -884,7 +903,7 @@ pub(crate) fn make_room(
         },
         |folder| {
             stop_take_readers(app, folder);
-            let outcome = delete_take_permanently(folder, &dirs);
+            let outcome = delete_take_permanently(folder, &dirs).map(|plan| (plan, Went::ForGood));
             let deleted = outcome.is_ok();
             done.record(why, AfterFinish::Delete, folder, outcome, |s| {
                 session_in_use(app, s)
@@ -1447,6 +1466,7 @@ mod tests {
             take_key: "b0".to_string(),
             size_bytes: 5,
             removes_block: true,
+            for_good: false,
         };
         assert!(removed.to_deleted_take().rendered);
     }
@@ -1460,6 +1480,7 @@ mod tests {
             take_key: "b0".to_string(),
             size_bytes: 5,
             removes_block,
+            for_good: false,
         };
         assert_eq!(
             removed(true).to_deleted_take().block_folder.as_deref(),

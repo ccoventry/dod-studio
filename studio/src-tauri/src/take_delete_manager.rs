@@ -16,7 +16,7 @@ use crate::settings_manager::SettingsManager;
 use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::lock_or_recover;
 use native::hlcr::take_delete::{
-    TakeDeletion, Tidied, bin_refusal, bin_refusal_text, delete_take_permanently,
+    TakeDeletion, Tidied, Went, bin_refusal, bin_refusal_text, delete_take_permanently,
     plan_take_deletion, recycle_take, remove_emptied_session,
 };
 use native::log_markdown;
@@ -45,7 +45,8 @@ pub struct TakeSize {
     pub take_folder: String,
     pub take_key: String,
     pub size_bytes: u64,
-    /// Its drive's Recycle Bin wouldn't keep it, so it is deleted for good.
+    /// Its drive's Recycle Bin wouldn't keep it, so it is deleted for good. In
+    /// a result: it was.
     pub for_good: bool,
 }
 
@@ -368,14 +369,16 @@ pub async fn delete_take_folders(
                     )
                 },
             );
-            let for_good = for_good.contains(folder);
-            let removed = if for_good {
-                delete_take_permanently(&plan.take_folder, &dirs).map(drop)
+            let removed = if for_good.contains(folder) {
+                delete_take_permanently(&plan.take_folder, &dirs)
+                    .map(|_| Went::ForGood)
+                    .map_err(crate::messages::take_delete::stopped_partway)
             } else {
                 recycle_take(plan)
             };
             match removed {
-                Ok(()) => {
+                Ok(went) => {
+                    let for_good = went == Went::ForGood;
                     let (take, bytes) = (plan.take_folder.display(), plan.size_bytes);
                     log_markdown(&if for_good {
                         crate::messages::take_delete::deleted_for_good(take, bytes)

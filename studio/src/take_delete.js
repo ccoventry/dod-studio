@@ -1,5 +1,6 @@
 // Delete Take (#644): the Render tab's button that sends a finished take's
-// folder to the Recycle Bin.
+// folder to the Recycle Bin, or deletes it for good when the bin wouldn't keep
+// it.
 //
 // Measure first (the backend checks each folder really is a take and sizes
 // it), confirm with the folders and the size, then move them. The backend
@@ -49,7 +50,7 @@ export function totalBytes(sizes) {
 
 /** The takes the Recycle Bin keeps, and the ones deleted for good because it
  *  wouldn't (#2273). */
-export function splitByBin(sizes) {
+function splitByBin(sizes) {
   return {
     kept: (sizes || []).filter((s) => !s.for_good),
     gone: (sizes || []).filter((s) => s.for_good),

@@ -77,7 +77,7 @@ describe('the confirm', () => {
   it('says when a take is deleted for good because the Recycle Bin would not keep it', () => {
     const [a, b] = sizes;
     const one = confirmContent([{ ...a, for_good: true }], fmt);
-    expect(one.message).toMatch(/^Delete this take \(100 B\) for good\? It doesn't fit in the Recycle Bin/);
+    expect(one.message).toMatch(/^Delete this take \(100 B\) for good\? The Recycle Bin on its drive has no room for it/);
     expect(one.details[0].secondary).toBe(`100 B · Deleted for good · ${TAKE_A}`);
     expect(one.footer).toBe("A take deleted for good can't be restored. The render history stays.");
     expect(one.confirmLabel).toBe('Delete for good');

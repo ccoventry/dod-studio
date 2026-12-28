@@ -95,6 +95,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // (`ScanOptions`).
     ("studio/src-tauri/src/scan_manager.rs", 1201),
     ("studio/src-tauri/src/audit_manager.rs", 850),
+    // Over the prompt since #2273's take the Recycle Bin can't hold: its size
+    // (1009) plus 3%. One job, the automatic half of deleting takes.
+    ("studio/src-tauri/src/take_cleanup_manager.rs", 1039),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.

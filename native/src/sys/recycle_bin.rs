@@ -3,6 +3,8 @@
 //! the bin wouldn't keep is left where it is (`recycle_bin_check`): Windows
 //! would ask about each, and a Yes reads like a move to the bin.
 
+#[cfg(any(windows, test))]
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -129,6 +131,51 @@ fn recycle_batch(batch: &[PathBuf], bins: &mut BinCheck) -> Vec<Option<NotRecycl
     outcome
 }
 
+/// Whether everything of `paths`, just recycled, is in the Recycle Bin: a Yes
+/// to a question Windows asked all the same deletes for good and is told apart
+/// from a move nowhere else. `None` when the bin can't be listed. On a fresh
+/// thread, as [`recycle`] is.
+pub fn is_in_bin(paths: &[PathBuf]) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        let items = std::thread::spawn(trash::os_limited::list)
+            .join()
+            .ok()?
+            .ok()?;
+        let items: Vec<(PathBuf, PathBuf)> = items
+            .into_iter()
+            .map(|item| (item.original_parent, PathBuf::from(item.name)))
+            .collect();
+        Some(all_listed(paths, &items))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = paths;
+        None
+    }
+}
+
+/// Whether each of `paths` is among `items`, the bin's (original folder, name)
+/// pairs. By its own name and its folder's: the bin names the folder a
+/// junction or a `subst` drive leads to, and leaves a file's extension off
+/// where Explorer hides it.
+#[cfg(any(windows, test))]
+fn all_listed(paths: &[PathBuf], items: &[(PathBuf, PathBuf)]) -> bool {
+    let same = |a: Option<&OsStr>, b: Option<&OsStr>| match (a, b) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        (a, b) => a.is_none() && b.is_none(),
+    };
+    let folder_name = |folder: Option<&Path>| folder.and_then(Path::file_name).map(OsStr::to_owned);
+    paths.iter().all(|path| {
+        let folder = folder_name(path.parent());
+        items.iter().any(|(parent, name)| {
+            let named = same(path.file_name(), Some(name.as_os_str()))
+                || same(path.file_stem(), Some(name.as_os_str()));
+            named && same(folder.as_deref(), folder_name(Some(parent)).as_deref())
+        })
+    })
+}
+
 /// The total size of the files at or under `path`. Links are not followed,
 /// matching what the Recycle Bin moves.
 pub fn size_on_disk(path: &Path) -> u64 {
@@ -169,6 +216,24 @@ mod tests {
         });
         assert!(in_use.worth_another_try());
         assert_eq!(in_use.to_string(), "windows error: in use");
+    }
+
+    #[test]
+    fn a_path_gone_but_not_in_the_bin_is_told_from_one_that_is() {
+        let item = |parent: &str, name: &str| (PathBuf::from(parent), PathBuf::from(name));
+        let items = [
+            item("f:/caps/session_1", "clip_b0"),
+            item("d:/t/B1", "sound"),
+        ];
+        let listed = |path: &str| all_listed(&[path.into()], &items);
+        assert!(listed("g:/link/session_1/Clip_b0"));
+        assert!(listed("d:/t/b1/sound.wav"));
+        assert!(!listed("f:/caps/session_2/clip_b0"));
+        assert!(!listed("f:/caps/session_1/clip_b1"));
+        assert!(!all_listed(
+            &["f:/caps/session_1/clip_b0".into(), "d:/t/b1/all".into()],
+            &items
+        ));
     }
 
     #[test]
