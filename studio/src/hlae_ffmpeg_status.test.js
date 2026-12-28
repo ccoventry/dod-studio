@@ -131,6 +131,14 @@ describe('an FFmpeg Override Path that is empty is not blamed', () => {
       .toBe(C.HLAE_FFMPEG_BAD_OVERRIDE(why));
   });
 
+  it('says to pick ffmpeg.exe once when the reason already ends with it', () => {
+    // messages.rs, not_named_ffmpeg.
+    const why = "HLAE.exe isn't ffmpeg.exe, so it wasn't started to check it. Pick ffmpeg.exe";
+    const { text } = hlaeFfmpegStatus({ ...missing, app_ffmpeg_problem: why }, { ...off, override: 'C:\\HLAE\\HLAE.exe' });
+    expect(text.match(/Pick ffmpeg\.exe/g)).toHaveLength(1);
+    expect(text).toContain('HLAE can only record with ffmpeg.exe.');
+  });
+
   // Part of #2273: HLAE's own binary hid that Render Studio has none.
   it('says Render Studio has none, or names the broken one on PATH, beside a bundled FFmpeg', () => {
     const BUNDLED = 'C:\\HLAE\\ffmpeg\\bin\\ffmpeg.exe';

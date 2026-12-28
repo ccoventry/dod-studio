@@ -53,3 +53,25 @@ test('with no FFmpeg Override Path set, the row does not say the override isn\'t
   // Pointing HLAE at an FFmpeg Render Studio doesn't have could only fail (part of #2273).
   await expect(page.locator('#hlae-ffmpeg-link-btn')).toBeHidden();
 });
+
+test('a bare ffmpeg in the FFmpeg Override Path is the one on PATH, so no file is missed there', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers.diagnose_executable_paths = ({ paths }) => paths
+      .map((path) => (path.toLowerCase().includes('ffmpeg') ? 'not_found' : 'ok'));
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const warning = page.locator('#ffmpeg-path-warning');
+  const type = (text) => page.evaluate((value) => {
+    const input = document.querySelector('#ffmpeg-override-path-input');
+    input.value = value;
+    input.dispatchEvent(new Event('change'));
+  }, text);
+  // A path with no file shows the warning first, so the next check is a change.
+  for (const text of ['ffmpeg', ' FFmpeg ']) {
+    await type('Z:/gone/ffmpeg.exe');
+    await expect(warning).toHaveText("There's no file at this path — check it for a typo.");
+    await type(text);
+    await expect(warning).toHaveText('');
+  }
+});

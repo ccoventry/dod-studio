@@ -17,11 +17,11 @@ test('each Capture Output row shows its own status and rechecks on a change', as
   await page.goto('/index.html');
   await waitForBoot(page);
   const chips = () => page.locator('#target-drive-list .output-row-status');
-  await expect(chips()).toHaveText(['Found', 'Drive not found', 'Will be created']);
+  await expect(chips()).toHaveText(['Found', "Drive can't be used", 'Will be created']);
   // Adding a folder checks it too.
   await page.evaluate(() => { document.querySelector('#drive-path-input').value = 'Q:/other'; });
   await page.evaluate(() => document.querySelector('#add-drive-btn').click());
-  await expect(chips()).toHaveText(['Found', 'Drive not found', 'Will be created', 'Drive not found']);
+  await expect(chips()).toHaveText(['Found', "Drive can't be used", 'Will be created', "Drive can't be used"]);
 });
 
 test('a bad path gets its own red row and a line saying what is wrong', async ({ page }) => {

@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
+import { ended } from '../sentence_end.js';
 
 export const HD_STRINGS = {
   // ── hd_pane.js: the HD Textures page (#372) ─────────────────────────────
@@ -12,7 +13,7 @@ export const HD_STRINGS = {
     STATUS_TITLE: "What's built",
     REFRESH_BUTTON: 'Refresh',
     REFRESHING: 'Checking...',
-    checkedAt: (time) => `Checked at ${time}.`,
+    checkedAt: (time) => ended(`Checked at ${time}`),
     TABLE_STYLE: 'Style',
     USE_TITLE: 'Use it in the game',
     USE_HINT: "HD turns itself on when the game finds the dodstudio_hd folder. Put these lines in movie.cfg to pick the style from the first map. The gl_max_size line is the size the game shows textures at: the game's own default is 256, which would shrink every HD file back down.",
@@ -239,8 +240,8 @@ export const HD_STRINGS = {
     missesFrom: (date, time, style, textures, summary, mapCount) => `From ${date} at ${time}${style ? `, style ${style}` : ''}: ${
       textures === 0 ? 'every texture was replaced.'
         : textures == null ? summary
-          : `${textures} texture${textures === 1 ? '' : 's'} kept their original.${mapCount > 1 ? ' One used on several maps is listed under each.' : ''}`}`,
-    missesMap: (map, total, onPurpose) => `${map}: ${total} kept their original${onPurpose ? `, ${onPurpose} of them on purpose` : ''}`,
+          : `${counted(textures, 'texture', 'textures')} kept ${plural(textures, 'its', 'their')} original.${mapCount > 1 ? ' One used on several maps is listed under each.' : ''}`}`,
+    missesMap: (map, total, onPurpose) => `${map}: ${total} kept ${plural(total, 'its', 'their')} original${onPurpose ? `, ${plural(total, '', `${onPurpose} of them `)}on purpose` : ''}`,
     MISSES_ONLY_ON_PURPOSE: 'Only textures left alone on purpose.',
     missesLoads: (loads, type) => (type === 'sprite' ? counted(loads, 'frame', 'frames') : counted(loads, 'load', 'loads')),
     missesAlsoOn: (count) => `also on ${count} other map${count === 1 ? '' : 's'}`,

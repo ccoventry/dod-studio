@@ -4,6 +4,24 @@ import { STRINGS } from './strings.js';
 // The toast formatters: plural and count wording that is easy to break and
 // only ever seen at the end of a long scan or before a capture.
 
+describe('a sentence that ends in a clock time (#2416)', () => {
+  it('gets one full stop, also after a time that brings its own', () => {
+    for (const [time, end] of [['8:27:00 p.m.', '8:27:00 p.m.'], ['20:27:00', '20:27:00.']]) {
+      expect(STRINGS.HD.checkedAt(time)).toBe(`Checked at ${end}`);
+      expect(STRINGS.DEMO_RENAME.undoTitle(1, `2026-12-25, ${time}`)).toBe(`Put back the 1 demo renamed 2026-12-25, ${end}`);
+    }
+  });
+});
+
+describe('the Flush Decals notice', () => {
+  it('names the value it sets and what a demo uses without it, not how the clean-up works', () => {
+    const text = STRINGS.CFG.decalDefaultAdvice(256);
+    expect(text).toContain('sets r_decals to 256');
+    expect(text).toContain('mp_decals');
+    expect(text).not.toMatch(/\bring\b|sweep/);
+  });
+});
+
 describe('scanCompleteToast', () => {
   it('says how many demos were found', () => {
     expect(STRINGS.MAIN.scanCompleteToast(12)).toBe('Scan complete (12 demos found)');

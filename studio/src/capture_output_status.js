@@ -1,6 +1,6 @@
 // capture_output_status.js
 // The status chip at the end of each Capture Output row (#25): whether the
-// folder exists, will be created, or sits on a drive that is not there. The
+// folder exists, will be created, or sits on a drive captures can't use. The
 // answers come from diagnoseCaptureOutputPaths, the same check the launch
 // guard's banner uses, so the row and the banner never disagree.
 
@@ -18,13 +18,18 @@ export function rowStatusFor(diagnostic) {
   if (!diagnostic) return { tone: 'note', text: S.OUTPUT_ROW_CHECKING, title: S.OUTPUT_ROW_CHECKING_TITLE };
   switch (diagnostic.status) {
     case 'ok':
+      // Found, but its free space can't be read (a network drive): the launch
+      // guard counts it as unusable, and a batch leaves it out.
+      if (diagnostic.usable === false) {
+        return { tone: 'bad', text: S.OUTPUT_ROW_DRIVE_UNUSABLE, title: S.OUTPUT_ROW_NO_FREE_SPACE_TITLE, detail: S.OUTPUT_ROW_NO_FREE_SPACE_DETAIL };
+      }
       return { tone: 'ok', text: S.OUTPUT_ROW_OK, title: S.OUTPUT_ROW_OK_TITLE };
     case 'not_found':
       // Same split the launch guard makes: a real drive means the folder is
       // simply created on first write.
       return diagnostic.usable
         ? { tone: 'note', text: S.OUTPUT_ROW_WILL_BE_CREATED, title: S.OUTPUT_ROW_WILL_BE_CREATED_TITLE }
-        : { tone: 'bad', text: S.OUTPUT_ROW_DRIVE_MISSING, title: S.OUTPUT_ROW_DRIVE_MISSING_TITLE, detail: S.OUTPUT_ROW_DRIVE_MISSING_DETAIL };
+        : { tone: 'bad', text: S.OUTPUT_ROW_DRIVE_UNUSABLE, title: S.OUTPUT_ROW_DRIVE_MISSING_TITLE, detail: S.OUTPUT_ROW_DRIVE_MISSING_DETAIL };
     case 'not_absolute':
       return { tone: 'bad', text: S.OUTPUT_ROW_NOT_FULL_PATH, title: S.OUTPUT_ROW_NOT_FULL_PATH_TITLE, detail: S.OUTPUT_ROW_NOT_FULL_PATH_DETAIL };
     case 'not_a_directory':

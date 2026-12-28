@@ -24,7 +24,7 @@ export const SCHEDULED_BANNED = ['r_decals', 'mirv_fov', 'gl_widescreenfov', 'mi
   'dem_speed'];
 export const MID_DEMO_HAZARDS = ['r_decals', 'mirv_fov', 'gl_widescreenfov', 'mirv_movie_filename',
   'mirv_recordmovie_start', 'mirv_recordmovie_stop', 'mirv_movie_fps', 'mirv_movie_ffmpeg', 'host_framerate', 'r_norefresh',
-  'mirv_agr'];
+  'mirv_agr', 'mirv_movie_export_sound'];
 export const NOOP_IN_INIT = ['mirv_movie_filename', 'ds_capture_run_in_background', 'ds_capture_stay_behind'];
 // Set by the fast-forward between clips and put back at every clip's pre-roll (#724):
 // honoured in Initial Commands, short-lived as a Scheduled Command.
@@ -77,6 +77,8 @@ export function tierNote(name, { scheduled, seeks = true }) {
   if (dropped) return { level: 'noop', text: S.droppedFromDemo(dropped) };
   if (!scheduled && NOOP_IN_INIT.includes(name)) return { level: 'noop', text: S.NOOP_IN_INIT };
   if (scheduled && FAST_FORWARD_CVARS.includes(name)) return { level: 'warned', text: S.FAST_FORWARD_RESTORED };
+  // No setting stands behind this one, and in Initial Commands it is honoured.
+  if (name === 'mirv_movie_export_sound') return scheduled ? { level: 'warned', text: S.SOUND_EXPORT_SCHEDULED } : null;
   if (MID_DEMO_HAZARDS.includes(name)) return { level: 'warned', text: S.HAS_A_SETTING };
   return null;
 }

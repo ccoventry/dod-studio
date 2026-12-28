@@ -251,12 +251,13 @@ pub struct CfgReport {
     pub too_long_init: Vec<String>,
     pub too_long_scheduled: Vec<String>,
     /// The `r_decals` ring size this capture will silently use, when nothing
-    /// — no config file, no Initial Command — states one (see
-    /// `ring_limit_stated_by_init` / `ring_limit_from_game_config`). `None`
-    /// whenever Flush Decals Between Clips is off (nothing pins a value at
-    /// all) or either of those does state it — their value applies, not the
-    /// default. Informational, not a warning: there is nothing wrong with
-    /// taking the default, only a silent decision worth surfacing.
+    /// — no config file, no Initial Command — states one
+    /// (`states_r_decals`). `None` whenever Flush Decals Between Clips is
+    /// off (nothing pins a value at all) or either of those does state it:
+    /// their value applies, or, when it is one the pipeline can't read
+    /// (`-1`), its row in `conflicts` already names it beside Studio's.
+    /// Informational, not a warning: there is nothing wrong with taking the
+    /// default, only a silent decision worth surfacing.
     pub decal_default_ring: Option<u32>,
     /// True when Flush Decals Between Clips is on but the `r_decals` value
     /// that will actually reach the engine (`ring_limit`) is 0 — the flush
@@ -391,7 +392,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
         banned_scheduled,
         too_long_init: crate::game_config::too_long_commands(init_commands),
         too_long_scheduled: crate::game_config::too_long_commands(&command_texts),
-        decal_default_ring: decal_default_ring(&cfg),
+        decal_default_ring: decal_default_ring(&cfg, &scan),
         decal_flush_is_noop: is_decal_flush_noop(&cfg),
         noop_init: noop_rows(&scan, init_commands),
         filtered_init: filter.rows(init_commands),
@@ -478,19 +479,30 @@ fn pipeline_config(request: &CfgReportRequest) -> crate::patch::PatcherConfig {
 }
 
 /// The `r_decals` ring the flush will silently use: Flush Decals is on and
-/// nothing states r_decals itself — neither Initial Commands nor an
-/// auto-executed config (`ring_limit_from_game_config`, same precedence
-/// `ring_limit` itself resolves) — so the app's own default is about to
+/// nothing states r_decals itself, not even as a value the pipeline can't
+/// read ([`states_r_decals`]) — so the app's own default is about to
 /// apply. Worth saying so, even though there is nothing actually wrong with
 /// taking the default. Guarded to a nonzero ring: a 0 default would mean the
 /// flush is a no-op, which is a different (and louder) fact than "here is the
 /// default" — see [`is_decal_flush_noop`].
-fn decal_default_ring(cfg: &crate::patch::PatcherConfig) -> Option<u32> {
-    (cfg.decal_flush
-        && crate::game_config::ring_limit_stated_by_init(cfg).is_none()
-        && crate::game_config::ring_limit_from_game_config(cfg).is_none())
-    .then(|| crate::game_config::ring_limit(cfg))
-    .filter(|&ring| ring > 0)
+fn decal_default_ring(
+    cfg: &crate::patch::PatcherConfig,
+    scan: &crate::game_config::cfg_scan::CfgScan,
+) -> Option<u32> {
+    (cfg.decal_flush && !states_r_decals(cfg, scan))
+        .then(|| crate::game_config::ring_limit(cfg))
+        .filter(|&ring| ring > 0)
+}
+
+/// Whether Initial Commands, as this batch delivers them, or a config the
+/// game runs at start-up state any `r_decals`, one the pipeline can't read
+/// (`-1`) included.
+fn states_r_decals(
+    cfg: &crate::patch::PatcherConfig,
+    scan: &crate::game_config::cfg_scan::CfgScan,
+) -> bool {
+    !super::init_stated::init_values_for(cfg, &["r_decals"]).is_empty()
+        || scan.effective("r_decals").is_some()
 }
 
 /// Whether Flush Decals is on with a 0 ring: the flush is provably
@@ -517,6 +529,7 @@ fn unseen_settings(
     let named: std::collections::HashSet<String> = effective_commands
         .iter()
         .filter(|c| !filter.drops(c))
+        .flat_map(|line| crate::game_config::cfg_scan::commands_in(line))
         .filter_map(|c| c.split_whitespace().next().map(str::to_lowercase))
         .collect();
     // mirv_fov/default_fov are read directly from an executed config
@@ -534,7 +547,9 @@ fn unseen_settings(
     // config's own value is the ring. With Flush Decals on, the pipeline
     // also sends that value again after the demo loads (`decal_pin`, #2057),
     // which names it in effective_commands; the filter below covers the case
-    // where it is not named.
+    // where it is not named. With Flush Decals off the pipeline doesn't read
+    // it at all, and loading a demo resets it to `mp_decals`, so the config's
+    // line reaches no clip and is not listed.
     //
     // What Initial Commands state is read as the pipeline reads it: only the
     // lines the batch delivers, and a config they `exec` only in a Seek
@@ -551,7 +566,7 @@ fn unseen_settings(
             !is_fov_cvar || capture_fov_stated
         })
         .filter(|s| {
-            !s.cvar.eq_ignore_ascii_case("r_decals") || !cfg.decal_flush || r_decals_stated_in_init
+            !s.cvar.eq_ignore_ascii_case("r_decals") || (cfg.decal_flush && r_decals_stated_in_init)
         })
         .map(|s| CfgWarningRow {
             cvar: s.cvar.clone(),
