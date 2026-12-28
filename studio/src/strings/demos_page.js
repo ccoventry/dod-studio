@@ -138,7 +138,10 @@ export const DEMOS_PAGE_STRINGS = {
       ]),
       CAPTURE_CONFIG: withBigNumbers(CAPTURE_CONFIG_STRINGS.CAPTURE_CONFIG, ['footerRequiredSpace']),
       WINDOWS_DRIVE: withBigNumbers(RENDER_STRINGS.WINDOWS_DRIVE, ['noneUsableWarning', 'someUsableWarning', 'keptFreeNote']),
-      ENTITY_LIMIT: withBigNumbers(CAPTURE_CONFIG_STRINGS.ENTITY_LIMIT, ['badgeTitle']),
+      ENTITY_LIMIT: {
+        ...withBigNumbers(CAPTURE_CONFIG_STRINGS.ENTITY_LIMIT, ['badgeTitle']),
+        ANNIVERSARY_HINT: CAPTURE_CONFIG_STRINGS.ENTITY_LIMIT.ANNIVERSARY_HINT.replace(/\d{4,}/g, withCommas),
+      },
       REVIEW: withBigNumbers(HIGHLIGHTS_STRINGS.REVIEW, ['startedToast']),
       MISSING_DEMOS: {
         ...missingCounts,

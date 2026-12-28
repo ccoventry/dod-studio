@@ -276,7 +276,7 @@ html.new-ui .demos-find #demo-search-input {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 /* The word and its box as one control, as the design's "Group by: None". */
@@ -295,18 +295,18 @@ html.new-ui .demos-find #demo-search-input {
 }
 
 /* As wide as what it says, so both fit beside Filters, with its count of the ones on,
-   at the side's narrowest without a word cut. */
+   at the side's narrowest with a scroll bar on it, without a word cut. */
 .demos-page .demos-order select {
   flex: 1 0 auto;
   field-sizing: content;
-  padding: 0 16px 0 2px !important;
+  padding: 0 14px 0 2px !important;
   border: 0 !important;
   background-color: var(--panel) !important;
 }
 
 .demos-filters-btn {
   height: 30px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: 8px;
   font-size: 12px;
 }

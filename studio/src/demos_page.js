@@ -95,7 +95,9 @@ function buildHeader(parent, undo) {
 }
 
 /** Has the app say this page's words, with the capture bar's sizes said again in them:
- *  they are otherwise only drawn with the next change to the queue or the folders. */
+ *  they are otherwise only drawn with the next change to the queue or the folders. The
+ *  free space is changed where it stands: folder_pools.js would ask the drives again,
+ *  and a drive that is asleep or on a network answers late. */
 function sayPageWords(undo) {
   const free = find('#export-pool-free-indicator');
   // Last of what is undone, so after today's words are back.

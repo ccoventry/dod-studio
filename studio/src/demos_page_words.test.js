@@ -79,6 +79,7 @@ describe('the Demos page\'s words in the new look', () => {
       expect(text, what).toContain('1,204');
       expect(text, what).not.toMatch(/\d{4}/);
     });
+    expect(ENTITY_LIMIT.ANNIVERSARY_HINT).toContain('allows 1,024 and');
     // A demo's name keeps its date.
     expect(MISSING_DEMOS.result({ name: '2026-09-07_match.dem', missing: 1 })).toBe('2026-09-07_match.dem is still missing.');
   });

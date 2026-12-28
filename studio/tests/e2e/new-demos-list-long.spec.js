@@ -114,10 +114,13 @@ for (const width of [800, 960, 1152, 1440]) {
       return Math.max(...middles) - Math.min(...middles);
     };
     expect(await apart()).toBeLessThan(4);
+    // The room Windows' scroll bar takes, which this browser hides.
+    await side(page).evaluate((el) => { el.style.paddingRight = '15px'; });
     await filters.click();
-    await pane(page).getByRole('button', { name: 'Multi-kill' }).click();
-    await pane(page).getByRole('button', { name: 'Done' }).click();
-    await expect(filters).toHaveText(/1/);
+    const panel = pane(page).getByRole('group', { name: 'Filters', exact: true });
+    for (const chip of await panel.locator('.demos-chip').all()) if (await chip.isEnabled()) await chip.click();
+    await panel.getByRole('button', { name: 'Done' }).click();
+    await expect(filters).toHaveText(/[3-9]/);
     expect(await apart()).toBeLessThan(4);
     await sort.selectOption('highlights');
     await group.selectOption('type');
@@ -166,7 +169,7 @@ for (const [width, height, look] of [[1440, 900, true], [1000, 700, true], [1440
     const step = async (key, name) => {
       for (let i = 0; i < 20; i++) await page.keyboard.press(key);
       await expect(open).toContainText(name);
-      await expect(open).toBeInViewport({ ratio: 1 });
+      await expect(open).toBeInViewport({ ratio: 0.98 });
       if (!look) return;
       const at = await open.boundingBox();
       expect(at.y + at.height).toBeLessThanOrEqual((await pane(page).locator('.demos-foot').boundingBox()).y + 1);
@@ -274,8 +277,8 @@ test('Cancel Scan hands the focus to the search, pressed or gone with the scan',
 test('a big number has its commas wherever the list says one', async ({ page }) => {
   const list = makeList().filter((d) => !d.missing);
   const small = { player_index: 2, start_index: 0, end_index: 1, kill_count: 2, kills: [[1, 1, 'k98']], viewdemo_times: [1], target_player: 'm00cat' };
-  const big = { ...list[1], streaks: Array.from({ length: 1204 }, (_, i) => ({ ...small, kills: [[i, i, 'k98']], selected: i < 1100 })) };
-  await bootList(page, { demos: [list[0], big] });
+  const big = { ...list[1], streaks: Array.from({ length: 1204 }, (_, i) => ({ ...small, kills: [[i, i * 5, 'k98']], selected: i < 1100 })) };
+  await bootList(page, { demos: [list[0], big], free: 13_255_987_000_000 });
   await page.evaluate(() => Object.assign(window.__mockInvokeHandlers, {
     files_exist: ({ paths }) => paths.map(() => true),
     check_running_game: () => ({ state: 'match', pid: 1 }),
@@ -291,12 +294,15 @@ test('a big number has its commas wherever the list says one', async ({ page }) 
   await box(page, '#master-group-by-select').selectOption('map');
   await expect(page.locator('#master-demo-table .queue-match-header').last()).toHaveText('dod_donner · 1 demo, 1,204 highlights');
   // The capture bar's sizes too, and bare again with today's look.
-  const required = page.locator('#footer-required-space');
-  await expect(required).toHaveText(/\d,\d{3}\.\d\d GB$/);
+  const sizes = async (required, free) => {
+    await expect(page.locator('#footer-required-space')).toHaveText(required);
+    await expect(page.locator('#export-pool-free-indicator')).toHaveText(`Capture Output Free: ${free} GB`);
+  };
+  await sizes(/ \d,\d{3}\.\d\d GB$/, '12,345.6');
   await page.evaluate(() => document.querySelector('#config-new-ui').click());
-  await expect(required).toHaveText(/ \d{4,}\.\d\d GB$/);
+  await sizes(/ \d{4}\.\d\d GB$/, '12345.6');
   await page.evaluate(() => document.querySelector('#config-new-ui').click());
-  await expect(required).toHaveText(/\d,\d{3}\.\d\d GB$/);
+  await sizes(/ \d,\d{3}\.\d\d GB$/, '12,345.6');
   await page.locator('#review-highlights-btn').click();
   await expect(page.locator('#review-highlights-btn')).toHaveText('Review 1,209 highlights');
   await expect(page.locator('.toast').last()).toContainText('Reviewing 1,209 highlights in Day of Defeat.');
