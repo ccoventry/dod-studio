@@ -371,6 +371,94 @@ test('after a scan, takes of other clips start only when asked for', async ({ pa
   await expect.poll(async () => (await calls(page, 'start_queued_render')).length).toBe(1);
 });
 
+/** Finishes batches with H.264, and ends one that captured Garand while an old take waits
+ *  in the render list, whose rows are `window.__list` from here on. */
+async function finishWaits(page) {
+  await bootClips(page);
+  await page.evaluate(() => {
+    const pickValue = (id, value) => {
+      const select = document.querySelector(id);
+      select.value = value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    pickValue('#config-finish-clips', 'finish');
+    ['obs', 'video', 'frames'].forEach((mode) => pickValue(`#config-finish-codec-${mode}`, 'h264'));
+    window.__list = [];
+    window.__send = () => window.__mockEmit('render_jobs_snapshot', structuredClone(window.__list));
+    window.__row = (id, folder, codec, name) => ({
+      id, name, status: 'Queued', stream: 'all', take_folder: folder, take_key: folder.split('/').slice(-2).join('/'), codec_id: codec,
+      settings_summary: codec, progress: 0, speed: '', output_path: '', history: [],
+    });
+    let next = 0;
+    Object.assign(window.__mockInvokeHandlers, {
+      render_ffmpeg_found: () => true,
+      get_render_jobs: () => structuredClone(window.__list),
+      remove_render_jobs: ({ jobIds }) => { window.__list = window.__list.filter((one) => !jobIds.includes(one.id)); window.__send(); },
+      cancel_render_jobs: ({ jobIds }) => {
+        window.__list.forEach((one) => { if (jobIds.includes(one.id)) one.status = 'Cancelled'; });
+        window.__send();
+      },
+      queue_render_batch: ({ payload }) => {
+        payload.render_directories.filter((folder) => !window.__list.some((one) => one.take_folder === folder)).forEach((folder) => {
+          next += 1;
+          window.__list.push(window.__row(`new${next}`, folder, payload.codec, payload.clip_names[folder.split('/').slice(-2).join('/')]));
+        });
+        window.__send();
+        return { total: payload.render_directories.length, clears: 0, batches_ended: 0, cancels: 0 };
+      },
+    });
+  });
+  await pick(page, 'Garand', /^Capture$/);
+  const payload = await sentBatch(page);
+  const folder = `H:/captures/${payload.session_id}/take0001`;
+  // The scan found the new take before its batch had ended.
+  await page.evaluate((own) => {
+    window.__list = [window.__row('old', 'H:/captures/old/take0001', 'prores_422', 'old'), window.__row('own', own, 'prores_422', 'raw_take_name')];
+    window.__send();
+  }, folder);
+  await endBatch(page, payload);
+  await expect(page.locator('#batch-status')).toContainText('waiting for the Render tab');
+  return folder;
+}
+
+/** The backend renders `folder`'s take and ends the batch, as it sends it. */
+const renderAndEnd = (page, folder) => page.evaluate((own) => {
+  const mine = window.__list.find((one) => one.take_folder === own);
+  mine.status = 'Rendering';
+  window.__send();
+  Object.assign(mine, { status: 'Finished', progress: 100, output_path: 'E:/clips/garand.mp4' });
+  window.__send();
+  window.__mockEmit('render_batch_finished', null);
+}, folder);
+
+const endToasts = (page) => page.locator('#toast-container').getByText(/clip ready|Render batch completed/);
+
+test('Render on a clip that waits for its batch to finish uses the finish codec and its name, and ends with one message', async ({ page }) => {
+  const folder = await finishWaits(page);
+  await row(page, 'Garand').locator('.clip-action').click();
+  await page.locator('#themed-confirm-modal').getByRole('button', { name: 'Only the one I picked' }).click();
+  await expect.poll(async () => (await calls(page, 'start_queued_render')).length).toBe(1);
+  const own = await page.evaluate((mine) => window.__list.find((one) => one.take_folder === mine), folder);
+  expect(own).toMatchObject({ status: 'Queued', codec_id: 'h264' });
+  expect(own.name).toBeTruthy();
+  expect(own.name).not.toBe('raw_take_name');
+  await renderAndEnd(page, folder);
+  await expect(endToasts(page)).toHaveText(['Render batch completed successfully!']);
+  // The finish step looks again a moment later, and only its line in the bar is left to say.
+  await expect(page.locator('#batch-status')).toHaveText('1 clip ready.');
+  await expect(endToasts(page)).toHaveCount(1);
+  expect(await calls(page, 'start_queued_render')).toHaveLength(1);
+});
+
+test('a finished batch ends with one message, though old takes were cancelled in the list', async ({ page }) => {
+  const folder = await finishWaits(page);
+  await page.evaluate(() => window.__mockInvokeHandlers.cancel_render_jobs({ jobIds: ['old'] }));
+  await expect.poll(async () => (await calls(page, 'start_queued_render')).length).toBe(1);
+  await renderAndEnd(page, folder);
+  await expect(page.locator('#batch-status')).toHaveText('1 clip ready.');
+  await expect(endToasts(page)).toHaveText(['1 clip ready.']);
+});
+
 test('Undo after leaving the page shows the ticks on Demos', async ({ page }) => {
   await bootClips(page);
   const open = (name) => page.locator(`.shell-sidebar .shell-item[data-page="${name}"]`).click();

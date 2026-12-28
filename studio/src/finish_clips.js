@@ -179,6 +179,8 @@ export function finishSkipReason({ enabled, outcome, folders, renderedWhileCaptu
  *   onScanning(request)                 a request is looking for its takes (#954)
  *   onStarted(total)                    a request's jobs are queued and started
  *   onProgress(counts)                  an active finish's counts changed
+ *   onRenderedElsewhere(counts)         a request's takes were rendered by hand
+ *                                       while it waited
  *   onDone(counts, jobs)                every job of the active finish ended
  *   onFailed(err)                       queueing or starting failed
  *                                       (a Clear Queue in between included)
@@ -188,7 +190,7 @@ export function createFinishController(deps) {
   const pending = [];
   let active = null; // { folders, seen } — seen once a snapshot has shown its rows
   let completed = null; // folders of the last finish that ended
-  let launching = false;
+  let launching = null; // the request being queued and started
   let settling = 0;
   let lastJobs = [];
   let snapshots = 0;
@@ -205,22 +207,17 @@ export function createFinishController(deps) {
     if (jobs && snapshots === before) lastJobs = jobs;
   }
 
-  /** `folders` have their videos, whoever rendered them. */
+  /** `folders` were rendered by a batch that wasn't the finish step's, whose end the Render
+   *  tab says. */
   function finishedAlready(folders) {
-    launching = false;
-    completed = folders;
-    deps.onDone(finishProgress(lastJobs, folders), lastJobs);
+    launching = null;
+    deps.onRenderedElsewhere(finishProgress(lastJobs, folders));
     pump();
   }
 
   async function launch(request) {
     const own = request.payload.render_directories;
-    // Said in the snapshot's own turn: the Render tab asks ownsJobs() right after it.
-    if (foldersLeftToRender(own, lastJobs).length === 0) {
-      finishedAlready(own);
-      return;
-    }
-    launching = true;
+    launching = request;
     deps.onScanning?.(request);
     let queued = null;
     try {
@@ -228,7 +225,7 @@ export function createFinishController(deps) {
       await readList();
       if (taken([request, ...pending])) {
         pending.unshift(request);
-        launching = false;
+        launching = null;
         deps.onWaiting(request);
         return;
       }
@@ -253,18 +250,18 @@ export function createFinishController(deps) {
         // or a render may start, and either is waited for.
         pending.unshift(request);
         await deps.wait(SCAN_RETRY_MS);
-        launching = false;
+        launching = null;
         pump();
         return;
       }
-      launching = false;
+      launching = null;
       deps.onFailed(err);
       pump();
       return;
     }
     const count = queued?.total ?? 0;
     if (!count) {
-      launching = false;
+      launching = null;
       deps.onNothingFound();
       pump();
       return;
@@ -282,12 +279,12 @@ export function createFinishController(deps) {
     } catch (err) {
       // The jobs stay Queued in the Render tab, where Start still works.
       active = null;
-      launching = false;
+      launching = null;
       deps.onFailed(err);
       pump();
       return;
     }
-    launching = false;
+    launching = null;
     deps.onStarted(count);
     observe(lastJobs);
     pump();
@@ -341,6 +338,12 @@ export function createFinishController(deps) {
       pending.push(request);
       pump();
     },
+    /** The payload of the request that waits to finish the take in `folder`, or null. */
+    waitingFor(folder) {
+      const requests = launching ? [launching, ...pending] : pending;
+      return requests.map((request) => request.payload)
+        .find((payload) => jobInFolders({ take_folder: folder }, payload.render_directories)) ?? null;
+    },
     /** What `inHand` says may have changed. */
     lookAgain,
     /** Feed every `render_jobs_snapshot` payload here. */
@@ -363,7 +366,7 @@ export function createFinishController(deps) {
       return jobs.every((j) => jobInFolders(j, completed));
     },
     isActive() {
-      return !!active || launching || pending.length > 0;
+      return !!active || !!launching || pending.length > 0;
     },
   };
 }
@@ -584,6 +587,25 @@ export function renderPayloadFor(folders, captureFps, captureMode, { settings = 
   };
 }
 
+/**
+ * For takes about to be rendered by hand: `payloads` queues those that wait for the
+ * finish step as it would, in its codec and with their clips' names now, and `rest` are
+ * the other `folders`.
+ */
+export function splitWaitingTakes(folders) {
+  const byPayload = new Map();
+  const rest = [];
+  folders.forEach((folder) => {
+    const payload = controller?.waitingFor(folder);
+    if (payload) byPayload.set(payload, [...(byPayload.get(payload) ?? []), folder]);
+    else rest.push(folder);
+  });
+  const payloads = [...byPayload].map(([payload, own]) => ({
+    ...payload, render_directories: own, clip_names: getClipNamesFn?.(payload.export_directories) ?? payload.clip_names,
+  }));
+  return { payloads, rest };
+}
+
 /** See `createFinishController`'s `ownsJobs`. */
 export function finishClipsOwnsJobs(jobs) {
   return controller ? controller.ownsJobs(jobs) : false;
@@ -616,6 +638,7 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
       });
     },
     onProgress: (c) => setFooter(STRINGS.FINISH.progressStatus(c.finished, c.total, c.rendering), (c.done / c.total) * 100),
+    onRenderedElsewhere: (c) => setFooter(STRINGS.FINISH.doneSummary(c.finished, c.failed, c.cancelled), 100),
     onDone: (c, jobs) => {
       const summary = STRINGS.FINISH.doneSummary(c.finished, c.failed, c.cancelled);
       setFooter(summary, 100);

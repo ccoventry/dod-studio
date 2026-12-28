@@ -13,7 +13,8 @@ const S = STRINGS.CLIPS_PAGE;
 const TAKES = [{ key: 'a', folder: 'D:/a' }, { key: 'b', folder: 'D:/b' }];
 const row = (id, key, status, more = {}) => ({ id, take_key: key, take_folder: `D:/${key}`, status, ...more });
 
-const payloadFor = (folders) => ({ render_directories: folders, export_directories: ['E:/'], codec: 'h264' });
+const payload = (folders, codec = 'h264') => ({ render_directories: folders, export_directories: ['E:/'], codec });
+const payloadsFor = (folders) => [payload(folders)];
 
 /** A render list that works as the backend's does: `onDisk` are the takes a scan finds,
  *  those in `rendered` come back Finished. */
@@ -29,7 +30,7 @@ function backend({ jobs = [], onDisk = ['a', 'b'], rendered = [] } = {}) {
     queueRenderBatch: vi.fn(async ({ render_directories: folders, codec }) => {
       const found = onDisk.filter((key) => folders.includes(`D:/${key}`));
       found.filter((key) => !list.some((job) => job.take_key === key))
-        .forEach((key) => list.push(row(next++, key, rendered.includes(key) ? 'Finished' : 'Queued', { codec })));
+        .forEach((key) => list.push(row(next++, key, rendered.includes(key) ? 'Finished' : 'Queued', { codec_id: codec, codec })));
       return { total: found.length, clears: 1, batches_ended: 2, cancels: 3 };
     }),
     startQueuedRender: vi.fn(async () => {}),
@@ -39,13 +40,13 @@ function backend({ jobs = [], onDisk = ['a', 'b'], rendered = [] } = {}) {
 
 const statuses = (list) => Object.fromEntries(list.map((job) => [job.take_key, job.status]));
 
-function setUp(options = {}, { answer = false, running = false, payload = payloadFor } = {}) {
+function setUp(options = {}, { answer = false, running = false, payloads = payloadsFor } = {}) {
   const { ipc, list } = backend(options);
   // It runs from its first row on.
   const batch = { running: () => batch.on || batch.add.mock.calls.length > 0, on: running, add: vi.fn(), refused: vi.fn() };
   const confirm = vi.fn(async () => answer);
   const wait = vi.fn(async () => {});
-  return { ipc, list, batch, confirm, wait, ...createTakeRenders({ payloadFor: payload, confirm, batch, ipc, wait }) };
+  return { ipc, list, batch, confirm, wait, ...createTakeRenders({ payloadsFor: payloads, confirm, batch, ipc, wait }) };
 }
 
 describe('rendering the takes of a few clips', () => {
@@ -70,6 +71,45 @@ describe('rendering the takes of a few clips', () => {
     await render(TAKES);
     expect(list.filter((job) => job.status === 'Queued').map((job) => [job.take_key, job.codec])).toEqual([['a', 'h264'], ['b', 'h264']]);
     expect(list.find((job) => job.id === 4)).toMatchObject({ status: 'Cancelled', codec: 'prores' });
+  });
+
+  it("a take that waits since an earlier scan is queued afresh, for its codec and its clip's name", async () => {
+    const jobs = [row(1, 'a', 'Queued', { codec: 'prores' }), row(2, 'b', 'Queued', { codec_id: 'source_copy' })];
+    const { ipc, list, batch, render } = setUp({ jobs });
+    expect(await render(TAKES)).toBe(true);
+    expect(ipc.removeRenderJobs.mock.calls).toEqual([[[1]]]);
+    // Skip is picked on the row itself, so that one stays.
+    expect(list.map((job) => [job.id, job.take_key, job.status])).toEqual([[2, 'b', 'Queued'], [100, 'a', 'Queued']]);
+    expect(list[1].codec).toBe('h264');
+    expect(batch.add).toHaveBeenCalledWith([2, 100]);
+  });
+
+  it('a row a running batch has in hand is left to it', async () => {
+    const { ipc, render } = setUp({ jobs: [row(1, 'a', 'Queued')] }, { running: true });
+    expect(await render([TAKES[0]])).toBe(true);
+    expect(ipc.removeRenderJobs).not.toHaveBeenCalled();
+  });
+
+  it('takes with payloads of their own are queued with those, and started together', async () => {
+    const { ipc, list, render } = setUp({}, { payloads: ([a, b]) => [payload([a], 'copy'), payload([b])] });
+    ipc.queueRenderBatch.mockImplementationOnce(async (asked) => {
+      list.push(row(50, 'a', 'Queued', { codec: asked.codec }));
+      return { total: 1, clears: 7, batches_ended: 8, cancels: 9 };
+    });
+    expect(await render(TAKES)).toBe(true);
+    expect(list.map((job) => [job.take_key, job.codec])).toEqual([['a', 'copy'], ['b', 'h264']]);
+    expect(ipc.startQueuedRender.mock.calls).toEqual([[{ handoff: true, clearsSeen: 7, endsSeen: 8, cancelsSeen: 9 }]]);
+  });
+
+  it('called off at the second question, a take that waited before still waits', async () => {
+    const now = setUp({ jobs: [row(1, 'a', 'Queued')] });
+    const queue = now.ipc.queueRenderBatch.getMockImplementation();
+    now.ipc.queueRenderBatch.mockImplementationOnce(queue).mockImplementationOnce(async (asked) => {
+      now.list.push(row(2, 'other', 'Queued'));
+      return queue(asked);
+    });
+    expect(await now.render([TAKES[0]])).toBe(false);
+    expect(statuses(now.list)).toEqual({ other: 'Queued', a: 'Queued' });
   });
 
   it('other takes waiting in the list are not started unasked', async () => {
@@ -214,13 +254,13 @@ describe('rendering the takes of a few clips', () => {
   });
 
   it('does nothing when a render setting has to be put right first', async () => {
-    const { ipc, render } = setUp({}, { payload: () => null });
+    const { ipc, render } = setUp({}, { payloads: () => null });
     expect(await render(TAKES)).toBe(false);
     expect(ipc.queueRenderBatch).not.toHaveBeenCalled();
   });
 
   it('asks for an export folder first', async () => {
-    const { ipc, render } = setUp({}, { payload: () => ({ export_directories: [] }) });
+    const { ipc, render } = setUp({}, { payloads: () => [{ export_directories: [] }] });
     expect(await render(TAKES)).toBe(false);
     expect(ipc.queueRenderBatch).not.toHaveBeenCalled();
     expect(showToast).toHaveBeenCalledWith(STRINGS.RENDER.START_RENDER_NO_EXPORT_DIR_TITLE, 'error', 8000);

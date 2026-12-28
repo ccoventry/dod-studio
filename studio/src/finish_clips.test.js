@@ -196,6 +196,7 @@ function harness({ queueResult = 2, clears = 0 } = {}) {
     onStarted: vi.fn(),
     onProgress: vi.fn(),
     onDone: vi.fn(),
+    onRenderedElsewhere: vi.fn(),
     onFailed: vi.fn(),
     onNothingFound: vi.fn(),
   };
@@ -358,12 +359,12 @@ describe('createFinishController', () => {
     controller.onJobsSnapshot([job('0', 'D:\\a', 'Rendering')]);
     controller.request(request(['D:\\a']));
     controller.onJobsSnapshot([job('0', 'D:\\a', 'Finished')]);
-    // At once: the end of that batch asks straight after its last snapshot.
-    expect(controller.ownsJobs([job('0', 'D:\\a', 'Finished')])).toBe(true);
     await flush();
     expect(calls).toEqual([]);
-    expect(deps.onDone).toHaveBeenCalledWith(expect.objectContaining({ finished: 1, total: 1 }), expect.anything());
-    expect(controller.ownsJobs([job('0', 'D:\\a', 'Finished')])).toBe(true);
+    // The batch that rendered it says its end, so the finish step doesn't.
+    expect(deps.onRenderedElsewhere).toHaveBeenCalledWith(expect.objectContaining({ finished: 1, total: 1 }));
+    expect(deps.onDone).not.toHaveBeenCalled();
+    expect(controller.ownsJobs([job('0', 'D:\\a', 'Finished')])).toBe(false);
     expect(controller.isActive()).toBe(false);
   });
 
@@ -388,7 +389,7 @@ describe('createFinishController', () => {
     controller.onJobsSnapshot([job('1', 'D:\\a', 'Finished'), job('2', 'D:\\b', 'Finished')]);
     await flush();
     expect(calls).toEqual([]);
-    expect(deps.onDone).toHaveBeenCalledTimes(1);
+    expect(deps.onRenderedElsewhere).toHaveBeenCalledTimes(1);
   });
 
   it('notices a Start made while it reads the list', async () => {
@@ -416,7 +417,7 @@ describe('createFinishController', () => {
     controller.request(request(['D:\\a']));
     await flush();
     expect(deps.start).not.toHaveBeenCalled();
-    expect(deps.onDone).toHaveBeenCalledTimes(1);
+    expect(deps.onRenderedElsewhere).toHaveBeenCalledTimes(1);
     expect(controller.isActive()).toBe(false);
   });
 
@@ -436,6 +437,21 @@ describe('createFinishController', () => {
     await flush();
     expect(deps.onFailed).toHaveBeenCalledTimes(1);
     expect(calls.filter((c) => c[0] === 'queue').at(-1)[1].render_directories).toEqual(['D:\\c']);
+  });
+
+  it('knows the payload of a take that waits, by its block folder or a take in it', async () => {
+    const { controller } = harness();
+    const waits = request(['D:\\a']);
+    controller.onJobsSnapshot([job('0', 'D:\\old', 'Rendering')]);
+    controller.request(waits);
+    expect(controller.waitingFor('D:/a')).toBe(waits.payload);
+    expect(controller.waitingFor('D:\\a\\take0000')).toBe(waits.payload);
+    expect(controller.waitingFor('D:\\b')).toBe(null);
+    controller.onJobsSnapshot([]);
+    // Being queued, then started: its rows are its own from there on.
+    expect(controller.waitingFor('D:\\a')).toBe(waits.payload);
+    await flush();
+    expect(controller.waitingFor('D:\\a')).toBe(null);
   });
 
   it('runs a second batch only after the first has finished', async () => {
