@@ -49,7 +49,7 @@ test('while it runs, the strip says which clip, and each row where it is', async
 test('Stop after this clip asks once, and what is left is one press away', async ({ page }) => {
   await bootClips(page);
   await choose(page, '#config-finish-clips', 'finish');
-  await choose(page, '#config-finish-codec-frames', 'h264');
+  await choose(page, '#config-finish-codec-frames', 'h264_nvenc');
   const payload = await startBatch(page);
   await goTo(page, 1);
   await press(page, 'Stop after this clip');
@@ -75,10 +75,12 @@ test('Stop after this clip asks once, and what is left is one press away', async
   await expect(place(page, THIRD).locator('.clip-problem')).toHaveCount(0);
   await expect(place(page, THIRD)).toContainText('Not reached: the batch was stopped after an earlier clip');
   // As the batch would have rendered them, had it run to its end.
+  await page.locator('#render-max-concurrent-input').evaluate((box) => { box.value = '6'; });
   await press(page, 'Render the 2 captured');
+  await expect(page.locator('#toast-container')).toContainText('NVENC');
   await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBeGreaterThan(0);
   const [{ payload: rendered }] = await calls(page, 'queue_render_batch');
-  expect([rendered.codec, rendered.capture_fps, rendered.render_directories.length]).toEqual(['h264', 120, 2]);
+  expect([rendered.codec, rendered.capture_fps, rendered.render_directories.length]).toEqual(['h264_nvenc', 120, 2]);
 });
 
 test('while the batch waits for room, it is stopped without another clip', async ({ page }) => {

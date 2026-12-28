@@ -631,6 +631,8 @@ export function splitWaitingTakes(folders) {
 export function finishPayload(folders, { capture_fps: fps, capture_mode: mode }) {
   const { payload, skip } = renderPayloadFor(folders, fps, mode);
   if (skip) showToast(skip === 'custom_args' ? STRINGS.FINISH.SKIPPED_CUSTOM_ARGS : STRINGS.FINISH.SKIPPED_NO_EXPORT_DIR, 'warning', 8000);
+  const warning = payload && finishQueueWarning(payload);
+  if (warning) showToast(warning, 'warning', 6000);
   return payload ?? null;
 }
 
