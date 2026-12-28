@@ -843,7 +843,8 @@ async fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
             segment_runners: Default::default(),
         };
         let mut started = job_config(&config, &jobs[0], per_job);
-        ffmpeg.apply_logged(&|_| {}, &mut started).await;
+        let never = AtomicBool::new(false);
+        assert!(ffmpeg.apply_logged(&|_| {}, &never, &mut started).await);
         started.ffmpeg_path
     };
     let before = started_now().await;
@@ -854,6 +855,26 @@ async fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
         .into_owned();
     manager.ffmpeg().saved(&Some(picked.clone()));
     assert_eq!(started_now().await, picked);
+}
+
+/// A render cancelled while its FFmpeg is looked for ends as one cancelled
+/// later does: the status first, then exactly one `Finished` (#2455).
+#[test]
+fn a_render_cancelled_before_it_begins_ends_cancelled() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    send_cancelled(&tx, "7".to_string());
+    drop(tx);
+    let updates: Vec<RenderUpdate> = rx.iter().collect();
+    assert!(
+        matches!(
+            &updates[..],
+            [
+                RenderUpdate::Status(status_of, status),
+                RenderUpdate::Finished(ended, false, Some(_)),
+            ] if status_of == "7" && status == "Cancelled" && ended == "7"
+        ),
+        "{updates:?}"
+    );
 }
 
 /// #1658, #1689: the settings line looks at no file, so a save of a path on a

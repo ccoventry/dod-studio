@@ -11,10 +11,13 @@
 //!
 //! Every look at the disk is on the blocking pool, and a render's own is in
 //! that render's task: a drive that doesn't answer can take 20 seconds, which
-//! would hold up the scheduler's loop and with it every other render.
+//! would hold up the scheduler's loop and with it every other render. Cancel
+//! doesn't wait for it either.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::config::{RenderCodec, RenderConfig};
@@ -58,8 +61,7 @@ pub(crate) struct Choice {
 /// walks PATH, so not from a lock or an async worker.
 pub(crate) fn choose(setting: &Option<String>) -> Choice {
     let fallback = resolve_ffmpeg(None).to_string_lossy().into_owned();
-    let has_fallback = fallback != "ffmpeg" || resolve_absolute("ffmpeg").is_some();
-    choose_with(setting, &fallback, has_fallback, &|name| {
+    choose_with(setting, &fallback, &|name| {
         resolve_absolute(name).map(|p| p.to_string_lossy().into_owned())
     })
 }
@@ -67,12 +69,13 @@ pub(crate) fn choose(setting: &Option<String>) -> Choice {
 /// What renders run for the Settings value `setting`: nothing picked (or the
 /// bare default `ffmpeg`, any case) is `fallback`; a picked file is used as
 /// it is; a one-word name (`ffmpeg.exe`) is what `on_path` finds; a pick that
-/// is not there falls back with `missing` set, or, when `has_fallback` is
-/// false, stays so the render fails naming it.
+/// is not there falls back with `missing` set, or, when `fallback` is the
+/// bare `ffmpeg` and `on_path` finds none, stays so the render fails naming
+/// it. `on_path` is asked only when its answer is used: every render of a
+/// batch comes through here, and PATH can name a drive that is slow to answer.
 pub(crate) fn choose_with(
     setting: &Option<String>,
     fallback: &str,
-    has_fallback: bool,
     on_path: &dyn Fn(&str) -> Option<String>,
 ) -> Choice {
     let picked = setting.as_deref().map(str::trim).unwrap_or_default();
@@ -96,12 +99,12 @@ pub(crate) fn choose_with(
     {
         return found(on_path);
     }
+    let using = (fallback == "ffmpeg").then(|| on_path("ffmpeg")).flatten();
+    let has_fallback = fallback != "ffmpeg" || using.is_some();
     Choice {
         path: if has_fallback { fallback } else { picked }.to_string(),
         missing: Some(picked.to_string()),
-        using: (has_fallback && fallback == "ffmpeg")
-            .then(|| on_path("ffmpeg"))
-            .flatten(),
+        using,
     }
 }
 
@@ -245,6 +248,9 @@ impl LiveFfmpegPath {
             last: Arc::new(Mutex::new(LastUsed {
                 known: choice.clone(),
                 path: config.ffmpeg_path.clone(),
+                looks: 0,
+                taken: 0,
+                unsaid: None,
             })),
         };
         (config, follower, choice)
@@ -257,6 +263,13 @@ struct LastUsed {
     /// when the FFmpeg that runs is the same.
     known: Option<Choice>,
     path: String,
+    /// How many looks have started, and which of them `known` and `path` come
+    /// from: one that started earlier and ends later doesn't replace them.
+    looks: u64,
+    taken: u64,
+    /// A change found and not said yet: the render that found it was cancelled
+    /// before it could, so the next one says it.
+    unsaid: Option<Change>,
 }
 
 /// An FFmpeg change a render took.
@@ -275,31 +288,58 @@ pub(crate) struct FfmpegInUse {
     last: Arc<Mutex<LastUsed>>,
 }
 
+/// How often a render waiting for its look at the disk checks its cancel
+/// flag, as a running FFmpeg's does (`ffmpeg_run`).
+const CANCEL_POLL: Duration = Duration::from_millis(200);
+
+/// Returns once `cancel` is set.
+async fn cancelled(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::Relaxed) {
+        tokio::time::sleep(CANCEL_POLL).await;
+    }
+}
+
 impl FfmpegInUse {
     /// [`apply_logged`](Self::apply_logged) saying a missing pick as the app does.
-    pub async fn apply_for(&self, app: &AppHandle, config: &mut RenderConfig) {
-        self.apply_logged(&|c| announce_missing(app, c), config)
-            .await;
+    #[must_use]
+    pub async fn apply_for(
+        &self,
+        app: &AppHandle,
+        cancel: &AtomicBool,
+        config: &mut RenderConfig,
+    ) -> bool {
+        self.apply_logged(&|c| announce_missing(app, c), cancel, config)
+            .await
     }
 
     /// Puts the FFmpeg there is now into `config`, the config of a render
     /// about to start, once the disk has been looked at. The batch's first
     /// render to find a change logs it, with the new FFmpeg's version line (as
     /// a batch's start does, #1492), and says a missing pick. A Skip render
-    /// runs no FFmpeg, so nothing is looked at for it.
-    pub async fn apply_logged(&self, say: &(dyn Fn(&Choice) + Sync), config: &mut RenderConfig) {
+    /// runs no FFmpeg, so nothing is looked at for it. False when `cancel` was
+    /// set first: the look is left to end by itself, and the render must not
+    /// start.
+    #[must_use]
+    pub async fn apply_logged(
+        &self,
+        say: &(dyn Fn(&Choice) + Sync),
+        cancel: &AtomicBool,
+        config: &mut RenderConfig,
+    ) -> bool {
         if config.target_codec == RenderCodec::SourceCopy {
-            return;
+            return true;
         }
         let batch = self.clone();
+        let look = tokio::task::spawn_blocking(move || batch.look());
+        let found = tokio::select! {
+            found = look => found,
+            () = cancelled(cancel) => return false,
+        };
         // Only a panic in the look ends the task without an answer; the render
         // then runs the FFmpeg the batch ran last.
-        let change = tokio::task::spawn_blocking(move || batch.look())
-            .await
-            .unwrap_or(None);
-        config.ffmpeg_path = lock_or_recover(&self.last).path.clone();
-        let Some(change) = change else {
-            return;
+        config.ffmpeg_path = found.unwrap_or_else(|_| lock_or_recover(&self.last).path.clone());
+        let Some(change) = lock_or_recover(&self.last).unsaid.take() else {
+            return true;
         };
         if self.live.take_announce(&change.now) {
             say(&change.now);
@@ -317,33 +357,50 @@ impl FfmpegInUse {
                 ));
             });
         }
+        true
     }
 
     /// Works out the FFmpeg for the setting as it is now, with no lock held,
-    /// and takes it as the batch's. Returns the change when there is one.
-    /// Stats the disk, so on the blocking pool only.
-    fn look(&self) -> Option<Change> {
-        let mut setting = self.live.snapshot()?;
-        let now = loop {
+    /// and takes it as the batch's, with a change left in `unsaid`. Returns
+    /// the path to run: its own answer, or that of a look that started later
+    /// and is done already. Stats the disk, so on the blocking pool only.
+    fn look(&self) -> String {
+        let (number, now) = loop {
+            let number = {
+                let mut last = lock_or_recover(&self.last);
+                last.looks += 1;
+                last.looks
+            };
+            let setting = self.live.snapshot();
+            // Settings not read yet: the path the batch was queued with.
+            let Some(setting) = setting else {
+                return lock_or_recover(&self.last).path.clone();
+            };
             let now = (self.choose)(&setting);
-            // Saved again during a slow look: its answer is out of date, and
-            // another render may have taken the newer one already.
-            let latest = self.live.snapshot()?;
-            if latest == setting {
-                break now;
+            // Saved again during a slow look: its answer is out of date.
+            if self.live.snapshot().as_ref() == Some(&setting) {
+                break (number, now);
             }
-            setting = latest;
         };
         let mut last = lock_or_recover(&self.last);
+        if number < last.taken {
+            return last.path.clone();
+        }
+        last.taken = number;
         let differs = match last.known.replace(now.clone()) {
             Some(before) => before != now,
             None => now.path != last.path,
         };
-        if !differs {
-            return None;
+        if differs {
+            let old = std::mem::replace(&mut last.path, now.path.clone());
+            // From the path last said, when a cancelled render left one unsaid.
+            let old = last.unsaid.take().map_or(old, |unsaid| unsaid.old);
+            last.unsaid = Some(Change {
+                old,
+                now: now.clone(),
+            });
         }
-        let old = std::mem::replace(&mut last.path, now.path.clone());
-        Some(Change { old, now })
+        now.path
     }
 }
 
@@ -391,8 +448,15 @@ mod tests {
         let say = |_: &Choice| {
             said.fetch_add(1, Ordering::SeqCst);
         };
-        batch.apply_logged(&say, &mut config).await;
+        let never = AtomicBool::new(false);
+        assert!(batch.apply_logged(&say, &never, &mut config).await);
         config.ffmpeg_path
+    }
+
+    /// The change `batch`'s next look leaves to be said.
+    fn next_change(batch: &FfmpegInUse) -> Option<Change> {
+        batch.look();
+        lock_or_recover(&batch.last).unsaid.take()
     }
 
     #[tokio::test]
@@ -425,12 +489,12 @@ mod tests {
     #[test]
     fn a_path_picked_after_queueing_reaches_the_next_render_and_is_one_change() {
         let (live, _, batch) = started(Some(None), "ffmpeg");
-        assert!(batch.look().is_none());
+        assert!(next_change(&batch).is_none());
         live.saved(&Some(existing_file()));
-        let change = batch.look().expect("a change");
+        let change = next_change(&batch).expect("a change");
         assert_eq!(change.now.path, existing_file());
         assert_eq!(lock_or_recover(&batch.last).path, existing_file());
-        assert!(batch.look().is_none(), "taken once");
+        assert!(next_change(&batch).is_none(), "taken once");
     }
 
     /// Start read "no override"; before the first render the user saves a path
@@ -440,7 +504,7 @@ mod tests {
     fn a_pick_that_goes_missing_after_start_is_reported_though_the_ffmpeg_is_the_same() {
         let (live, _, batch) = started(Some(None), "ffmpeg");
         live.saved(&Some(GONE.to_string()));
-        let change = batch.look().expect("a change");
+        let change = next_change(&batch).expect("a change");
         assert_eq!(change.now.missing.as_deref(), Some(GONE));
     }
 
@@ -451,7 +515,7 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
         let picked = file.to_string_lossy().into_owned();
         let (_, _, mut batch) = started(Some(Some(picked)), "ffmpeg");
-        batch.choose = |s| choose_with(s, "C:/bundled/ffmpeg.exe", true, &none_on_path);
+        batch.choose = |s| choose_with(s, "C:/bundled/ffmpeg.exe", &none_on_path);
         (file, batch)
     }
 
@@ -497,7 +561,7 @@ mod tests {
     async fn a_picked_file_that_goes_with_no_other_ffmpeg_stays_the_renders_path() {
         let dir = crate::test_support::Scratch::new("ffmpeg_goes_no_other");
         let (file, mut batch) = started_on_a_file_in(dir.path());
-        batch.choose = |s| choose_with(s, "ffmpeg", false, &none_on_path);
+        batch.choose = |s| choose_with(s, "ffmpeg", &none_on_path);
         std::fs::remove_file(&file).unwrap();
         let said = AtomicUsize::new(0);
         assert_eq!(next_render(&batch, &said).await, file.to_string_lossy());
@@ -515,9 +579,9 @@ mod tests {
             ffmpeg_path: "as queued".to_string(),
             ..RenderConfig::default()
         };
-        batch
-            .apply_logged(&|_| panic!("said something"), &mut config)
-            .await;
+        let never = AtomicBool::new(false);
+        let say = |_: &Choice| panic!("said something");
+        assert!(batch.apply_logged(&say, &never, &mut config).await);
         assert_eq!(config.ffmpeg_path, "as queued");
     }
 
@@ -538,7 +602,71 @@ mod tests {
                 ..Default::default()
             }
         };
-        assert_eq!(batch.look().expect("a change").now.path, "new");
+        assert_eq!(next_change(&batch).expect("a change").now.path, "new");
+    }
+
+    /// Cancel while a drive is slow to answer: the render is told at once not
+    /// to start, and what its look finds is said by the next one.
+    #[tokio::test]
+    async fn cancel_does_not_wait_for_a_slow_look() {
+        static ANSWER: AtomicBool = AtomicBool::new(false);
+        let (_, _, mut batch) = started(Some(Some(existing_file())), "ffmpeg");
+        batch.choose = |setting| {
+            while !ANSWER.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            choose_with(
+                &setting.as_ref().map(|_| GONE.to_string()),
+                "C:/bundled/ffmpeg.exe",
+                &none_on_path,
+            )
+        };
+        let mut config = RenderConfig::default();
+        let cancel = AtomicBool::new(true);
+        let say = |_: &Choice| panic!("a render that doesn't start said something");
+        assert!(!batch.apply_logged(&say, &cancel, &mut config).await);
+        ANSWER.store(true, Ordering::Relaxed);
+        while lock_or_recover(&batch.last).unsaid.is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let said = AtomicUsize::new(0);
+        assert_eq!(next_render(&batch, &said).await, "C:/bundled/ffmpeg.exe");
+        assert_eq!(said.load(Ordering::SeqCst), 1);
+    }
+
+    /// A look that saw the file just before it went, and ends after another
+    /// render's look: that render's answer stands and is used.
+    #[test]
+    fn an_older_look_that_ends_last_does_not_replace_a_newer_answer() {
+        static NEWER: std::sync::OnceLock<FfmpegInUse> = std::sync::OnceLock::new();
+        let (_, _, mut batch) = started(Some(Some(existing_file())), "ffmpeg");
+        let mut newer = batch.clone();
+        newer.choose = |_| Choice {
+            path: "C:/bundled/ffmpeg.exe".to_string(),
+            missing: Some(existing_file()),
+            ..Default::default()
+        };
+        NEWER.set(newer).ok().unwrap();
+        batch.choose = |setting| {
+            let seen = choose(setting);
+            NEWER.get().unwrap().look();
+            seen
+        };
+        assert_eq!(batch.look(), "C:/bundled/ffmpeg.exe");
+        let change = lock_or_recover(&batch.last).unsaid.take().expect("one");
+        assert_eq!(change.now.missing, Some(existing_file()));
+        assert_eq!(lock_or_recover(&batch.last).path, "C:/bundled/ffmpeg.exe");
+    }
+
+    /// Every render asks, so PATH is not walked for an answer nothing uses.
+    #[test]
+    fn path_is_not_searched_when_the_pick_is_there_or_nothing_is_picked() {
+        let searched = |_: &str| -> Option<String> { panic!("searched PATH") };
+        let picked = choose_with(&Some(existing_file()), "ffmpeg", &searched);
+        assert_eq!(picked.path, existing_file());
+        assert_eq!(choose_with(&None, "ffmpeg", &searched).path, "ffmpeg");
+        let bundled = choose_with(&Some(GONE.into()), "C:/bundled/ffmpeg.exe", &searched);
+        assert_eq!(bundled.path, "C:/bundled/ffmpeg.exe");
     }
 
     /// The finish step's question, answered as the renderer would: a file by
@@ -564,7 +692,7 @@ mod tests {
             Some("FFmpeg".into()),
         ] {
             assert_eq!(
-                choose_with(&setting, "fb", true, &none_on_path),
+                choose_with(&setting, "fb", &none_on_path),
                 Choice {
                     path: "fb".into(),
                     missing: None,
@@ -581,15 +709,15 @@ mod tests {
     #[test]
     fn a_missing_pick_falls_back_and_is_reported_or_stays_when_there_is_no_fallback() {
         let setting = Some(GONE.to_string());
-        let with = choose_with(&setting, "C:/bundled/ffmpeg.exe", true, &none_on_path);
+        let with = choose_with(&setting, "C:/bundled/ffmpeg.exe", &none_on_path);
         assert_eq!(with.path, "C:/bundled/ffmpeg.exe");
         assert_eq!(with.missing.as_deref(), Some(GONE));
-        let without = choose_with(&setting, "ffmpeg", false, &none_on_path);
+        let without = choose_with(&setting, "ffmpeg", &none_on_path);
         assert_eq!(without.path, GONE);
         assert_eq!(without.missing.as_deref(), Some(GONE));
         let picked = Some(existing_file());
         assert_eq!(
-            choose_with(&picked, "fb", true, &none_on_path),
+            choose_with(&picked, "fb", &none_on_path),
             Choice {
                 path: existing_file(),
                 missing: None,
@@ -602,7 +730,7 @@ mod tests {
     #[test]
     fn a_fallback_to_the_path_names_the_file_found_there() {
         let found = |name: &str| (name == "ffmpeg").then(|| "C:/tools/ffmpeg.exe".to_string());
-        let choice = choose_with(&Some(GONE.into()), "ffmpeg", true, &found);
+        let choice = choose_with(&Some(GONE.into()), "ffmpeg", &found);
         assert_eq!(choice.path, "ffmpeg");
         assert_eq!(choice.using.as_deref(), Some("C:/tools/ffmpeg.exe"));
     }
@@ -610,7 +738,7 @@ mod tests {
     #[test]
     fn a_one_word_name_is_looked_up_on_the_path() {
         let found = |name: &str| (name == "ffmpeg.exe").then(|| "C:/tools/ffmpeg.exe".to_string());
-        let named = choose_with(&Some("ffmpeg.exe".into()), "fb", true, &found);
+        let named = choose_with(&Some("ffmpeg.exe".into()), "fb", &found);
         assert_eq!(
             named,
             Choice {
@@ -619,7 +747,7 @@ mod tests {
                 ..Default::default()
             }
         );
-        let other = choose_with(&Some("ffmpegx.exe".into()), "fb", true, &found);
+        let other = choose_with(&Some("ffmpegx.exe".into()), "fb", &found);
         assert!(other.missing.is_some());
     }
 

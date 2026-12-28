@@ -193,6 +193,10 @@ pub fn take_failed(
     )
 }
 
+/// A cancelled render's reason, when Cancel came before its job began. The
+/// renderer's own says the same.
+pub const CANCELLED_BY_USER: &str = "Cancelled by user";
+
 pub const CLEAR_QUEUE_EMPTIED: &str =
     "[render] clear_render_queue: list emptied once the batch stopped";
 

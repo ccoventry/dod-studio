@@ -746,6 +746,17 @@ fn unix_now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Ends a render cancelled before its job began, as `run_render_job` ends a
+/// cancelled one.
+fn send_cancelled(tx: &std::sync::mpsc::Sender<RenderUpdate>, job_id: String) {
+    let status = RenderUpdate::Status(job_id.clone(), "Cancelled".to_string());
+    let reason = crate::messages::render::CANCELLED_BY_USER.to_string();
+    for update in [status, RenderUpdate::Finished(job_id, false, Some(reason))] {
+        // The scheduler is gone: nobody is left to tell.
+        let _ = tx.send(update);
+    }
+}
+
 /// Applies one update from a running job. Returns the take folder of a job
 /// that just finished successfully, for the automatic take cleanup (#644).
 fn apply_render_update(
@@ -1166,7 +1177,12 @@ fn spawn_scheduler(
                             let ffmpeg = ffmpeg.clone();
                             let app = app.clone();
                             tokio::spawn(async move {
-                                ffmpeg.apply_for(&app, &mut job_config).await;
+                                let start =
+                                    ffmpeg.apply_for(&app, &cancel_flag, &mut job_config).await;
+                                if !start {
+                                    send_cancelled(&tx2, job_id);
+                                    return;
+                                }
                                 run_render_job(
                                     job_id,
                                     clip,
