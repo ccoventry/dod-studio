@@ -37,7 +37,8 @@
 //! a time, until the point is clear or the fraction goes below 0. With a start
 //! or end point that is not a number every sum is not a number either, no
 //! compare is ever true, and the loop never ends: the game thread spins, alive,
-//! and takes no more commands. Seen on the 25th Anniversary build, from
+//! and takes no more commands. A point that is a number but near a float's
+//! largest does the same once a sum overflows. Seen on the 25th Anniversary build, from
 //! particleman's collision trace: a snowflake with an unset start time (#1369,
 //! fixed at its source in `map_weather/snow_time.rs`) and one of DoD's
 //! ordinary particles made without a position (#2407). The points reach here
@@ -65,8 +66,9 @@
 //!    passes it. GoldSrc dropped it from this one function.
 //! 3. **The node's plane number** is under [`MAX_PLANE`], far above any real
 //!    map (`MAX_MAP_PLANES` is 32767) and far below the garbage that crashed.
-//! 4. **The start and end points** are numbers: none of the six coordinates is
-//!    a NaN or an infinity, the floats whose exponent bits are all set.
+//! 4. **The start and end points** are somewhere: each of the six coordinates is
+//!    a number under [`POINT_LIMIT`], far beyond any map and far below what
+//!    overflows. A NaN and an infinity compare above it.
 //!
 //! Leaf numbers (negative) and hulls with no clipnodes at all
 //! (`firstclipnode >= lastclipnode`, the function's own early-out) go straight
@@ -75,11 +77,12 @@
 //! leaf never gets past `eax`.
 //!
 //! A refused trace reports whatever it had found so far -- usually "start
-//! solid", which `_PM_PlayerTrace` starts every trace as. That is one bad
-//! trace against a model that isn't really there, during a load.
+//! solid", which `_PM_PlayerTrace` starts every trace as. For a stale hull
+//! that is one bad trace against a model that isn't really there, during a
+//! load; for a lost particle it is every trace that particle makes.
 //!
 //! It is on by default, like `tempent_fix`, because it only acts where the
-//! engine would otherwise crash. `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` turns it
+//! engine would otherwise crash or freeze. `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` turns it
 //! off for a session.
 //!
 //! ## Both engines
@@ -90,8 +93,8 @@
 //! build compiles it with a stack cookie and `sub esp, 0x3c` rather than
 //! `0x20`, so it has its own signature and its own six stolen bytes
 //! ([`BUILDS`]); everything the stub reads -- the arguments at `[esp+4]` and
-//! `[esp+8]`, the points at `[esp+0x14]` and `[esp+0x18]`, the hull's layout, cdecl with 7 arguments -- is the same in
-//! both. The stub runs before the prologue, so it never meets the cookie.
+//! `[esp+8]`, the points at `[esp+0x14]` and `[esp+0x18]`, the hull's layout,
+//! cdecl with 7 arguments -- is the same in both. The stub runs before the prologue, so it never meets the cookie.
 //!
 //! The Anniversary engine's other near-copy, `+0x237540`, is
 //! `SV_RecursiveHullCheck` ("SV_RecursiveHullCheck: bad node number"), not a
@@ -158,8 +161,12 @@ const MAX_PLANE: u32 = 0x1_0000;
 const START_ARG: u8 = 0x14;
 const END_ARG: u8 = 0x18;
 
-/// A float's exponent bits; all set means a NaN or an infinity.
-const EXPONENT: u32 = 0x7f80_0000;
+/// 2^64: a coordinate this far out, either way, is garbage.
+const POINT_LIMIT: f32 = 18_446_744_073_709_551_616.0;
+/// [`POINT_LIMIT`]'s bits as the stub compares them: shifted left once, which
+/// drops the sign. Floats without it order as their bits do, with infinity and
+/// the NaNs last.
+const POINT_LIMIT_BITS: u32 = POINT_LIMIT.to_bits() << 1;
 
 /// Whether to install at all -- `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` turns it off.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
@@ -167,14 +174,17 @@ pub static ENABLED: AtomicBool = AtomicBool::new(true);
 /// Where the stub jumps back to: the instruction after the stolen bytes.
 static RESUME: AtomicUsize = AtomicUsize::new(0);
 
-/// How many node visits each check refused, incremented by the stub.
+/// How many calls each check refused, incremented by the stub. A lost particle
+/// adds several every frame, one for each model it is traced against.
 static TOO_DEEP: AtomicU32 = AtomicU32::new(0);
 static BAD_NODE: AtomicU32 = AtomicU32::new(0);
 static BAD_PLANE: AtomicU32 = AtomicU32::new(0);
 static BAD_POINT: AtomicU32 = AtomicU32::new(0);
 
-/// The last total written to the log, so [`poll`] only logs a change.
-static LOGGED: AtomicU32 = AtomicU32::new(0);
+/// The last counts written to the log, so [`poll`] only logs a change: calls
+/// refused for their hull (the first three checks), and for a point.
+static LOGGED_HULL: AtomicU32 = AtomicU32::new(0);
+static LOGGED_POINT: AtomicU32 = AtomicU32::new(0);
 
 /// The build the guard was installed on, for the status line.
 static BUILD_NAME: Mutex<&str> = Mutex::new("");
@@ -185,8 +195,9 @@ static INSTALLED: AtomicBool = AtomicBool::new(false);
 /// See [`detour::Detour`] on why this is never undone.
 static DETOUR: Mutex<Option<detour::Detour>> = Mutex::new(None);
 
-/// The stub, hand-assembled. On entry `[esp+4]` is the hull and `[esp+8]` the
-/// node number.
+/// The stub, hand-assembled. On entry `[esp+4]` is the hull, `[esp+8]` the
+/// node number, and `[esp+START_ARG]` and `[esp+END_ARG]` point at the trace's
+/// two ends.
 ///
 /// ```asm
 ///         mov  eax, fs:[0xE0C]              ; this thread's stack floor
@@ -208,12 +219,12 @@ static DETOUR: Mutex<Option<detour::Detour>> = Mutex::new(None);
 ///         mov  edx, [edx+eax*8]             ; clipnodes[num].planenum
 ///         cmp  edx, MAX_PLANE
 ///         jae  .plane
-///         mov  edx, EXPONENT
+///         mov  edx, POINT_LIMIT_BITS
 ///         mov  ecx, [esp+START_ARG]
 ///         mov  eax, [ecx]                   ; and [ecx+4], [ecx+8]
-///         not  eax
-///         test eax, edx                     ; no exponent bit clear: not a number
-///         jz   .point
+///         add  eax, eax                     ; without its sign
+///         cmp  eax, edx                     ; too far out, or not a number
+///         jae  .point
 ///         mov  ecx, [esp+END_ARG]           ; the same three
 ///         ...
 /// .game:  push ebp; mov ebp, esp; sub esp, <the build's locals>
@@ -269,7 +280,7 @@ fn stub(stolen: &[u8; STOLEN_LEN], slots: &Slots) -> Vec<u8> {
     code.extend_from_slice(&MAX_PLANE.to_le_bytes());
     code.extend_from_slice(&[0x73, short(55, PLANE)]); // jae .plane
     code.push(0xba); // mov edx, imm32
-    code.extend_from_slice(&EXPONENT.to_le_bytes());
+    code.extend_from_slice(&POINT_LIMIT_BITS.to_le_bytes());
     for arg in [START_ARG, END_ARG] {
         code.extend_from_slice(&[0x8b, 0x4c, 0x24, arg]); // mov ecx, [esp+arg]
         for coordinate in [0u8, 4, 8] {
@@ -277,9 +288,9 @@ fn stub(stolen: &[u8; STOLEN_LEN], slots: &Slots) -> Vec<u8> {
                 0 => code.extend_from_slice(&[0x8b, 0x01]), // mov eax, [ecx]
                 at => code.extend_from_slice(&[0x8b, 0x41, at]), // mov eax, [ecx+at]
             }
-            code.extend_from_slice(&[0xf7, 0xd0]); // not eax
-            code.extend_from_slice(&[0x85, 0xd0]); // test eax, edx
-            code.extend_from_slice(&[0x74, short(code.len(), POINT)]); // jz .point
+            code.extend_from_slice(&[0x03, 0xc0]); // add eax, eax
+            code.extend_from_slice(&[0x3b, 0xc2]); // cmp eax, edx
+            code.extend_from_slice(&[0x73, short(code.len(), POINT)]); // jae .point
         }
     }
     debug_assert_eq!(code.len(), GAME);
@@ -424,30 +435,58 @@ fn check_stack_floor() -> Result<(), String> {
     Err("only a 32-bit x86 build can patch hw.dll".to_string())
 }
 
-fn refused() -> u32 {
-    TOO_DEEP.load(Ordering::Relaxed)
-        + BAD_NODE.load(Ordering::Relaxed)
-        + BAD_PLANE.load(Ordering::Relaxed)
-        + BAD_POINT.load(Ordering::Relaxed)
+/// Calls refused: for their hull, and for a point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Refused {
+    hull: u32,
+    point: u32,
+}
+
+impl Refused {
+    fn now() -> Self {
+        Self {
+            hull: TOO_DEEP.load(Ordering::Relaxed)
+                + BAD_NODE.load(Ordering::Relaxed)
+                + BAD_PLANE.load(Ordering::Relaxed),
+            point: BAD_POINT.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Whether each count has a line due, given what was `logged`: the first
+    /// refusal and then every tenfold, like `tempent_fix`. Apart, so hundreds
+    /// of stale hulls (#384) don't hide the first lost particle (#2407).
+    fn due(self, logged: Self) -> (bool, bool) {
+        let due = |was: u32, is: u32| is != was && crate::tempent_fix::worth_logging(was, is);
+        (due(logged.hull, self.hull), due(logged.point, self.point))
+    }
 }
 
 /// Logs when the guard has refused more since the last call. Runs every
 /// frame from `commands::poll`; a few atomic loads when nothing happened.
-///
-/// Logs the first refusal and then every tenfold, like `tempent_fix`.
 pub fn poll() {
-    let now = refused();
-    let logged = LOGGED.load(Ordering::Relaxed);
-    if now == logged || !crate::tempent_fix::worth_logging(logged, now) {
-        return;
+    let now = Refused::now();
+    let (hull, point) = now.due(Refused {
+        hull: LOGGED_HULL.load(Ordering::Relaxed),
+        point: LOGGED_POINT.load(Ordering::Relaxed),
+    });
+    if hull {
+        LOGGED_HULL.store(now.hull, Ordering::Relaxed);
+        unsafe {
+            crate::debug::report(&format!(
+                "hull_trace_guard: stopped a trace on a previous map's hull, which the engine could not finish ({}) (#384)",
+                breakdown()
+            ))
+        };
     }
-    LOGGED.store(now, Ordering::Relaxed);
-    unsafe {
-        crate::debug::report(&format!(
-            "hull_trace_guard: stopped a trace the engine could not finish ({}) -- on a previous map's hull (#384), or from a position that is not a number (#2407)",
-            breakdown()
-        ))
-    };
+    if point {
+        LOGGED_POINT.store(now.point, Ordering::Relaxed);
+        unsafe {
+            crate::debug::report(&format!(
+                "hull_trace_guard: stopped a trace from or to a position that is nowhere, which would have frozen the game ({}) (#2407)",
+                breakdown()
+            ))
+        };
+    }
 }
 
 /// `"12 too deep, 3 bad node, 0 bad plane, 0 bad position"`.
@@ -467,8 +506,10 @@ pub fn status_line() -> Option<String> {
         return None;
     }
     let build = BUILD_NAME.lock().map(|name| *name).unwrap_or_default();
-    Some(match refused() {
-        0 => format!("hull-trace crash guard: on ({build} hw.dll), nothing refused"),
+    Some(match Refused::now() {
+        Refused { hull: 0, point: 0 } => {
+            format!("hull-trace crash guard: on ({build} hw.dll), nothing refused")
+        }
         _ => format!(
             "hull-trace crash guard: on ({build} hw.dll), refused {}",
             breakdown()
@@ -515,33 +556,33 @@ mod tests {
                 0x8b, 0x14, 0xc2,                         // 46 mov  edx, [edx+eax*8]
                 0x81, 0xfa, 0x00, 0x00, 0x01, 0x00,       // 49 cmp  edx, 0x10000
                 0x73, 0x5f,                               // 55 jae  .plane (152)
-                0xba, 0x00, 0x00, 0x80, 0x7f,             // 57 mov  edx, 0x7f800000
+                0xba, 0x00, 0x00, 0x00, 0xbf,             // 57 mov  edx, 0xbf000000
                 0x8b, 0x4c, 0x24, 0x14,                   // 62 mov  ecx, [esp+0x14]
                 0x8b, 0x01,                               // 66 mov  eax, [ecx]
-                0xf7, 0xd0,                               // 68 not  eax
-                0x85, 0xd0,                               // 70 test eax, edx
-                0x74, 0x57,                               // 72 jz   .point (161)
+                0x03, 0xc0,                               // 68 add  eax, eax
+                0x3b, 0xc2,                               // 70 cmp  eax, edx
+                0x73, 0x57,                               // 72 jae  .point (161)
                 0x8b, 0x41, 0x04,                         // 74 mov  eax, [ecx+4]
-                0xf7, 0xd0,                               // 77 not  eax
-                0x85, 0xd0,                               // 79 test eax, edx
-                0x74, 0x4e,                               // 81 jz   .point (161)
+                0x03, 0xc0,                               // 77 add  eax, eax
+                0x3b, 0xc2,                               // 79 cmp  eax, edx
+                0x73, 0x4e,                               // 81 jae  .point (161)
                 0x8b, 0x41, 0x08,                         // 83 mov  eax, [ecx+8]
-                0xf7, 0xd0,                               // 86 not  eax
-                0x85, 0xd0,                               // 88 test eax, edx
-                0x74, 0x45,                               // 90 jz   .point (161)
+                0x03, 0xc0,                               // 86 add  eax, eax
+                0x3b, 0xc2,                               // 88 cmp  eax, edx
+                0x73, 0x45,                               // 90 jae  .point (161)
                 0x8b, 0x4c, 0x24, 0x18,                   // 92 mov  ecx, [esp+0x18]
                 0x8b, 0x01,                               // 96 mov  eax, [ecx]
-                0xf7, 0xd0,                               // 98 not  eax
-                0x85, 0xd0,                               // 100 test eax, edx
-                0x74, 0x39,                               // 102 jz   .point (161)
+                0x03, 0xc0,                               // 98 add  eax, eax
+                0x3b, 0xc2,                               // 100 cmp  eax, edx
+                0x73, 0x39,                               // 102 jae  .point (161)
                 0x8b, 0x41, 0x04,                         // 104 mov  eax, [ecx+4]
-                0xf7, 0xd0,                               // 107 not  eax
-                0x85, 0xd0,                               // 109 test eax, edx
-                0x74, 0x30,                               // 111 jz   .point (161)
+                0x03, 0xc0,                               // 107 add  eax, eax
+                0x3b, 0xc2,                               // 109 cmp  eax, edx
+                0x73, 0x30,                               // 111 jae  .point (161)
                 0x8b, 0x41, 0x08,                         // 113 mov  eax, [ecx+8]
-                0xf7, 0xd0,                               // 116 not  eax
-                0x85, 0xd0,                               // 118 test eax, edx
-                0x74, 0x27,                               // 120 jz   .point (161)
+                0x03, 0xc0,                               // 116 add  eax, eax
+                0x3b, 0xc2,                               // 118 cmp  eax, edx
+                0x73, 0x27,                               // 120 jae  .point (161)
                 0x55, 0x8b, 0xec, 0x83, 0xec, 0x20,       // 122 .game: the stolen bytes
                 0xff, 0x25, 0x11, 0x11, 0x11, 0x11,       // 128 jmp  dword [RESUME]
                 0xf0, 0xff, 0x05, 0x22, 0x22, 0x22, 0x22, // 134 .deep: lock inc [TOO_DEEP]
@@ -585,6 +626,18 @@ mod tests {
         // `sub esp, 0x20` against `sub esp, 0x3c`: the immediate, at 122 + 5.
         assert_eq!(differ, [127]);
         assert_eq!((stubs[0][127], stubs[1][127]), (0x20, 0x3c));
+    }
+
+    #[test]
+    fn a_lost_particle_is_logged_after_hundreds_of_stale_hulls() {
+        let refused = |hull, point| Refused { hull, point };
+        let logged = refused(208, 0);
+        assert_eq!(logged.due(logged), (false, false));
+        assert_eq!(refused(208, 1).due(logged), (false, true));
+        assert_eq!(refused(209, 0).due(logged), (false, false));
+        assert_eq!(refused(1000, 0).due(logged), (true, false));
+        assert_eq!(refused(208, 9).due(refused(208, 1)), (false, false));
+        assert_eq!(refused(208, 10).due(refused(208, 1)), (false, true));
     }
 
     /// Runs each build's stub in front of a stand-in for the engine's function,
@@ -661,14 +714,23 @@ mod tests {
             };
 
             assert_eq!(run(0, &fine, &fine), RAN, "{}", build.name);
-            // As far as a float goes, still a number.
-            assert_eq!(run(3, &[f32::MAX; 3], &[f32::MIN; 3]), RAN);
+            // Beyond any map, but nothing overflows.
+            assert_eq!(run(3, &[1.8e19; 3], &[-1.8e19; 3]), RAN);
             assert_eq!(refused.load(Ordering::Relaxed), 0);
 
             // The issue's own position, then each coordinate of each point.
             let picture_data = [0xff47_4b53u32, 0xff6d_7979, 0xffc7_c3bf].map(f32::from_bits);
             let mut bad = vec![(picture_data, picture_data)];
-            for nowhere in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            // The first of its three is a number, only far too large.
+            assert!(picture_data[0].is_finite());
+            let nowheres = [
+                f32::NAN,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                picture_data[0],
+                1.9e19,
+            ];
+            for nowhere in nowheres {
                 for coordinate in 0..3 {
                     let mut point = fine;
                     point[coordinate] = nowhere;
