@@ -17,6 +17,13 @@ async function openSettings(page, options) {
   await expect(section(page, 'game')).toBeVisible();
 }
 
+/** The Half-Life list holds `names`; before the boot. */
+const mockInstalls = (page, names) => page.addInitScript((all) => {
+  document.addEventListener('DOMContentLoaded', () => {
+    window.__mockInvokeHandlers.find_installs = () => all.map((name) => ({ name, path: `D:/Games/${name}`, hl_exe: `D:/Games/${name}/hl.exe`, build: 'anniversary' }));
+  });
+}, names);
+
 test('Settings holds every control of today\'s Configuration but Players', async ({ page }) => {
   await openSettings(page);
   await expect(title(page)).toHaveText('Settings');
@@ -211,21 +218,33 @@ for (const width of [800, 1000, 1200, 1440, 1920]) {
   });
 }
 
-for (const width of [800, 1000, 1200, 1440]) {
-  test(`a long folder path and clip name show whole, ${width}px wide`, async ({ page }) => {
+for (const width of [800, 1000, 1200, 1310, 1440]) {
+  test(`a long path and clip name show whole, ${width}px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     const folder = 'D:/dodstudio-captures/season-14/playoffs/raw-takes-here';
-    await openSettings(page, { settings: { target_drives: [folder], render_export_dirs: [folder], clip_name_template: '{date}_{map}_{player}_{kills}k_{weapon}_{n}' } });
+    const install = 'Half-Life - PRE-Anniversary for Movies';
+    const exe = 'D:/Programs/HLAE-2.194.0/HLAE.exe';
+    await mockInstalls(page, [install]);
+    await openSettings(page, { settings: { capture_mode: 'obs', hl_path: `D:/Games/${install}/hl.exe`, hlae_path: exe, ffmpeg_path: exe, obs_exe_path: exe, target_drives: [folder], render_export_dirs: [folder], clip_name_template: '{date}_{map}_{player}_{kills}k_{weapon}_{n}' } });
     // The folder's own check has answered, so its label stands beside it.
     await expect(page.locator('#target-drive-list .output-row-status')).toBeVisible();
-    const cut = await page.locator(':is(#target-drive-list, #render-export-dir-list) input, #config-clip-name-template')
+    await expect(page.locator('#hl-install-choice')).toHaveValue(new RegExp(install));
+    const cut = await page.locator(':is(#target-drive-list, #render-export-dir-list) input, :is(#config-clip-name-template, #hl-install-choice, #hlae-path-input, #ffmpeg-override-path-input, #config-obs-exe-path)')
       .evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => `${el.id} ${el.scrollWidth} in ${el.clientWidth}`));
     expect(cut).toEqual([]);
+    // The kill gaps' last word stays on the line of its number.
+    const gaps = page.locator('.page-row[data-row="killGaps"]');
+    const [number, unit] = [gaps.locator('#config-kill-gap-speed'), gaps.locator('[data-str="CAPTURE_CONFIG.KILL_GAPS_SPEED_UNIT"]')];
+    await gaps.locator('#config-kill-gap-mode').selectOption('fast_forward');
+    const [n, u] = [await number.boundingBox(), await unit.boundingBox()];
+    expect(u.y).toBeLessThan(n.y + n.height);
   });
 }
 
 test('the Half-Life list opens over the rows under it, and Tab goes on to Browse', async ({ page }) => {
-  await openSettings(page);
+  // Enough of them to scroll, each with its Hide: neither may take the Tab.
+  await mockInstalls(page, Array.from({ length: 14 }, (_, i) => `Half-Life ${i}`));
+  await openSettings(page, { settings: { hl_path: 'D:/Games/Half-Life 3/hl.exe' } });
   await page.locator('#hl-install-choice').focus();
   const list = page.locator('.page-row[data-row="halfLife"] .search-select-panel');
   await expect(list).toBeVisible();

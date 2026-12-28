@@ -20,13 +20,15 @@ pub fn take_verify_settings_not_recorded(folder: impl Display, err: impl Display
 const COMMANDS_NAMED: usize = 20;
 
 /// "2 Initial Commands (`cl_showfps 1`, `mirv_fov 90`)", the value of any
-/// password hidden (#1955).
+/// password hidden (#1955), one in a comment or after `echo` too.
 fn commands_named<'a>(kind: &str, commands: impl ExactSizeIterator<Item = &'a str>) -> String {
     let count = commands.len();
     let s = if count == 1 { "" } else { "s" };
     let mut named: Vec<String> = commands
         .take(COMMANDS_NAMED)
-        .map(|c| format!("`{}`", native::game_config::command_mask::masked(c)))
+        .map(|c| native::game_config::command_mask::masked(c))
+        .map(|c| native::problem_report::console_secrets::hide_console_passwords(&c))
+        .map(|c| format!("`{c}`"))
         .collect();
     if count > COMMANDS_NAMED {
         named.push(format!("and {} more", count - COMMANDS_NAMED));
@@ -677,6 +679,12 @@ mod tests {
             ),
             "{line}"
         );
+        settings.lines = vec![
+            "cl_showfps 1 // rcon_password hunter2".into(),
+            "echo rcon_password hunter2".into(),
+        ];
+        let line = take_settings_recorded(&settings);
+        assert!(!line.contains("hunter2"), "{line}");
         settings.lines = (0..22).map(|i| format!("echo {i}")).collect();
         let line = take_settings_recorded(&settings);
         assert!(line.contains("22 Initial Commands (`echo 0`, "), "{line}");
