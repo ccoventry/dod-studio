@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { capturedTakes, applyCaughtUpBatch, createBatchCatchUp, isBatchStillRunningInGame, isCatchUpMarking, isCatchUpPending } from './batch_catch_up.js';
+import { capturedTakes, applyCaughtUpBatch, createBatchCatchUp, isBatchStillRunningInGame, isCatchUpMarking, isCatchUpPending, onGameWait } from './batch_catch_up.js';
 import { streakUid } from './take_index.js';
 import { captureOf, capturesToSave } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
@@ -350,11 +350,26 @@ describe('createBatchCatchUp', () => {
       listen: vi.fn(async (_name, handler) => { onEvent = handler; return () => {}; }),
     });
     const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => [], getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    const seen = [];
+    onGameWait(() => seen.push(isBatchStillRunningInGame()));
     await c.start();
     expect(isBatchStillRunningInGame()).toBe(true);
     expect(io.toast).toHaveBeenCalledWith(expect.stringContaining('may still be capturing'), 'info', expect.any(Number));
     await onEvent({ payload: [] });
     expect(isBatchStillRunningInGame()).toBe(false);
+    expect(seen).toEqual([true, false]);
+  });
+
+  it('hands Last Batch each batch once it is marked, before it offers the rest', async () => {
+    const d = demos();
+    const order = [];
+    const resume = { offer: vi.fn(async () => { order.push('offer'); }) };
+    const showResult = vi.fn((_batch, queue) => order.push(queue[0].streaks[0].status));
+    const caught = batch(d);
+    const c = createBatchCatchUp({ resume, getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io: fakeIo({ showResult }) });
+    await c.applyBatches([caught]);
+    expect(showResult).toHaveBeenCalledWith(caught, d);
+    expect(order).toEqual([HIGHLIGHT_STATUS.CAPTURED, 'offer']);
   });
 
   it('does not hold Start when the check after the game came before the reply', async () => {

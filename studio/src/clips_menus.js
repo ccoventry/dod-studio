@@ -75,7 +75,7 @@ export function buildWorkStrip(parent, undo) {
   WORK.forEach((id) => undo.push(borrow(find(id), strip)));
   undo.push(borrow(find('#render-status'), strip));
   markIdle('#render-status', STRINGS.RENDER.STATUS_WAITING, undo);
-  // Capture's own, in the bottom bar.
+  // Capture's own, in the batch's strip (clips_batch_strip.js).
   markIdle('#batch-status', STRINGS.CAPTURE_CONFIG.STATUS_WAITING, undo);
   return strip;
 }

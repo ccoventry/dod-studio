@@ -15,7 +15,7 @@ const { createClipsSource } = await import('./clips_source.js');
 const streak = (n, more = {}) => ({ uid: `d#${n}`, kills: [[n, n, 'Weapon::Garand']], curation: 'Keep', ...more });
 
 function sourceOf(streaks) {
-  const source = createClipsSource({ getDemos: () => [{ path: 'd', name: 'd.dem', streaks }], getTakeIndex: () => ({}), getProjectTeams: () => null });
+  const source = createClipsSource({ getDemos: () => [{ path: 'd', name: 'd.dem', streaks }], getTakeIndex: () => ({}), getProjectTeams: () => null, batch: { spotOf: () => null, troubleOf: () => null } });
   source.collect();
   return source;
 }

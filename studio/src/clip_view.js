@@ -6,6 +6,7 @@
 import {
   canRender, clipStatus, isBlenderTake, isDimmed, killsWords, renderState, takeFolderOf, videoOf,
 } from './clips_page_logic.js';
+import { SPOT } from './clip_batch.js';
 import { CURATION } from './take_index.js';
 import { captureOf } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
@@ -15,6 +16,7 @@ import { partialTakeMark } from './partial_take.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
+const B = STRINGS.CLIPS_BATCH;
 
 /** What a row's button or menu can do to its clip's take. */
 export const CLIP_ACTION = { RENDER: 'render', CANCEL: 'cancel', VIDEO: 'video' };
@@ -52,6 +54,26 @@ function takeProblems(jobs, warningOf) {
   return marks.filter((mark, i) => marks.findIndex((other) => other.label === mark.label) === i);
 }
 
+/** Where the clip is in the running batch, `{ kind, word, line }`, or null: in its
+ *  status's place, as its status is what the batch is about to change. */
+function placeInBatch(spot, status) {
+  if (!spot) return null;
+  if (spot.kind === SPOT.NOW) return { kind: spot.kind, word: B.NOW };
+  if (spot.kind === SPOT.NEXT) return { kind: spot.kind, word: B.NEXT };
+  if (spot.kind === SPOT.WAITING) return { kind: spot.kind, word: B.waiting(spot.place, spot.total) };
+  if (spot.kind === SPOT.SKIPPED) return { kind: spot.kind, word: B.SKIPPED, line: { text: spot.why, problem: true } };
+  // Render While Capturing (#861) has checked it by now, or its earlier take says more.
+  if (status !== HIGHLIGHT_STATUS.PENDING) return null;
+  return { kind: spot.kind, word: B.RECORDED, line: { text: B.RECORDED_LINE } };
+}
+
+/** What the last batch says of the clip, as a problem, unless it was captured or marked
+ *  so since. */
+function batchProblem(trouble, status) {
+  if (!trouble || (!trouble.captured && status !== HIGHLIGHT_STATUS.PENDING && trouble.muted)) return [];
+  return [{ label: status === HIGHLIGHT_STATUS.PENDING ? B.underPending(trouble.text) : trouble.text, title: trouble.title, muted: trouble.muted }];
+}
+
 /** Why its take can't be rendered or opened here, or ''. */
 function takeReason({ take, keys, forBlender }) {
   if (forBlender) return S.BLENDER_TAKE;
@@ -63,9 +85,11 @@ function takeReason({ take, keys, forBlender }) {
  * @param {object} clip  clips_page_logic.js's, with the `name`, `player`, `mapName` and
  *   `time` clips_page.js gave it.
  * @param {object} now  takeIndex, byTake (jobsByTake), warningOf(job), whether a render
- *   batch is `running`, and isStarting(key) for a take whose render was just asked for
+ *   batch is `running`, isStarting(key) for a take whose render was just asked for, and
+ *   the clip's `spot` in the running capture batch and `trouble` in the last one
+ *   (clips_batch.js), each null when there is none
  */
-export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarting }) {
+export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarting, spot = null, trouble = null }) {
   const { streak, keys, demo } = clip;
   const jobs = byTake.get(keys[0]);
   const status = clipStatus(streak);
@@ -74,6 +98,7 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
   const state = isStarting(take?.key ?? keys[0]) ? { kind: 'starting' } : renderState(jobs, running);
   const forBlender = isBlenderTake(takeIndex, take);
   const video = videoOf(takeIndex, keys, byTake);
+  const place = placeInBatch(spot, status);
   const maybe = streak.curation === CURATION.MAYBE ? STRINGS.HIGHLIGHTS.CURATION_MAYBE : '';
   const skipped = streak.curation === CURATION.SKIP ? STRINGS.HIGHLIGHTS.CURATION_SKIP : '';
   return {
@@ -86,10 +111,12 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
     time: clip.time,
     ...killsWords(streak),
     status,
-    byHand: streak.statusByHand === true,
-    line: stateLine({ state, keys, takeIndex }),
-    problems: takeProblems(jobs, warningOf),
-    action: mainAction({ state, take: forBlender ? null : take, video, status }),
+    place,
+    byHand: !place && streak.statusByHand === true,
+    line: place ? place.line ?? null : stateLine({ state, keys, takeIndex }),
+    problems: place ? [] : [...batchProblem(trouble, status), ...takeProblems(jobs, warningOf)],
+    // A clip in the batch has nothing to do but wait for it.
+    action: place ? null : mainAction({ state, take: forBlender ? null : take, video, status }),
     renderable: canRender({ streak, take, state, forBlender }),
     renderReason: state?.kind === 'starting' ? S.STARTING : takeReason({ take, keys, forBlender }),
     needsScan: !take && keys.length > 0,
@@ -98,6 +125,8 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
     dimmed: isDimmed(clip),
     locked: streak.curation === CURATION.SKIP,
     take,
+    // The folder of a take the last batch left cut short: no clip, but there to look at.
+    partial: place ? '' : trouble?.folder ?? '',
     video,
   };
 }

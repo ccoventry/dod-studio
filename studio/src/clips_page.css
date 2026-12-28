@@ -368,6 +368,132 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   padding: 0 10px 8px;
 }
 
+/* ── The running batch, and how the last one ended ─────────────────────────── */
+
+.clips-strip {
+  --strip-colour: var(--status-captured);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 13px;
+}
+
+.clips-strip[data-work="render"] {
+  --strip-colour: var(--status-rendered);
+}
+
+.clips-strip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 34px;
+}
+
+/* What it says takes the room its buttons leave, or a line of its own. */
+.clips-strip-doing,
+.clips-strip-row > .clips-strip-words {
+  flex: 1 1 340px;
+  min-width: 0;
+}
+
+.clips-strip-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+.clips-strip-title {
+  font-size: 15px;
+  color: var(--text-strong);
+}
+
+.clips-strip-detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+
+.clips-strip-note {
+  flex-basis: 100%;
+  color: var(--warn-orange);
+}
+
+.clips-strip-row > .clips-control,
+.clips-strip-again {
+  height: 32px;
+}
+
+.clips-strip-row > .clips-control:is(:disabled, [aria-disabled="true"]) {
+  color: var(--muted);
+}
+
+.clips-strip-again {
+  flex: none;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: linear-gradient(90deg, var(--status-captured), var(--status-rendered));
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.clips-strip-again:hover:not(:disabled) {
+  background: linear-gradient(90deg, var(--status-captured), var(--status-rendered));
+  filter: brightness(1.08);
+}
+
+.clips-strip-again:disabled {
+  background: var(--panel-raised);
+  color: var(--muted);
+}
+
+.clips-strip-close {
+  width: 28px;
+  height: 28px;
+  font-size: 20px;
+  line-height: 1;
+  text-decoration: none;
+  color: var(--muted);
+}
+
+.clips-strip .progress-bar-container {
+  margin: 8px 0 0 !important;
+}
+
+.clips-strip .progress-bar-fill {
+  background: var(--strip-colour);
+}
+
+/* Today's bar is the capture's; "When a batch finishes" uses it too, and the strip
+   has a bar of its own for renders. */
+.clips-strip:not([data-work="capture"]) #capture-progress-container {
+  display: none !important;
+}
+
+.clips-strip-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.clips-strip-lines > p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.clips-strip-lines > p:empty,
+.clips-strip-lines > .clips-said {
+  display: none !important;
+}
+
 /* ── Search and filters ────────────────────────────────────────────────────── */
 
 .clips-find {
@@ -473,6 +599,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 }
 
 .clips-work:not(:has(> :not([hidden], :empty, .clips-idle, [style*="display: none"]))),
+html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"]) .clips-work:not(:has(> :not([hidden], :empty, .clips-idle, [style*="display: none"], #render-status))),
 .clips-work > p:empty {
   display: none;
 }
@@ -639,6 +766,29 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 
 .clip-status-word {
   color: var(--clip-status);
+}
+
+/* Where it is in the running batch: a dot only for the clip at work and what the status
+   colours have a word for. */
+.clip-place-now { --clip-status: var(--status-captured); }
+.clip-place-next { --clip-status: var(--status-pending); }
+.clip-place-skipped { --clip-status: var(--danger-light); }
+
+.clip-place-waiting,
+.clip-place-recorded {
+  --clip-status: var(--muted);
+}
+
+.clip-status-word:is(.clip-place-waiting, .clip-place-recorded)::before {
+  display: none;
+}
+
+.clip-status:has(> :is(.clip-place-waiting, .clip-place-recorded)) > .clip-second {
+  padding-left: 0;
+}
+
+.clip-item:has(> .clip-now) {
+  background: var(--accent-wash);
 }
 
 .clip-status > .clip-second {
@@ -814,8 +964,8 @@ html.new-ui .clips-foot #scan-render-btn {
   margin-left: auto;
 }
 
-/* The bottom bar: how a batch would run and what a running one says, then the renders
-   while there are any. The page's own button starts it, and its tick bar has the room. */
+/* The bottom bar: how a batch would run, then the renders while there are any. The page's
+   own button starts it, its strip shows and stops it, and its tick bar has the room. */
 html.new-ui[data-page="clips"] #pinned-action-bar {
   flex-direction: column;
   align-items: stretch;
@@ -827,8 +977,8 @@ html.new-ui[data-page="clips"] #footer-capture-studio {
 }
 
 html.new-ui[data-page="clips"]:not(.clips-has-renders) #footer-render-studio,
-html.new-ui[data-page="clips"] #footer-capture-studio :is(#start-capture-btn, #cancel-batch-btn:disabled, .footer-row-center),
-html.new-ui[data-page="clips"] #footer-capture-studio .capture-studio-footer-row:has(#cancel-batch-btn:disabled),
+html.new-ui[data-page="clips"] #footer-capture-studio .capture-studio-footer-row,
+html.new-ui[data-page="clips"] #render-batch-progress,
 html.new-ui[data-page="clips"].clips-none-ticked #disk-space-warning-banner {
   display: none !important;
 }

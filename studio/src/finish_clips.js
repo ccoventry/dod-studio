@@ -16,6 +16,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { getRenderJobs, queueRenderBatch, removeRenderJobs, revealInExplorer } from './ipc_bridge.js';
 import { handOver, isRenderInHand, pause, scanBusy, SCAN_RETRY_MS, watchRenderStarts } from './render_queue.js';
+import { saidElsewhere } from './status_line.js';
 import { showToast } from './toast.js';
 import { notify } from './os_notifications.js';
 import { STRINGS } from './strings.js';
@@ -149,8 +150,9 @@ export function finishSkipReason({ enabled, outcome, folders, renderedWhileCaptu
   // A cancelled batch is one the user stopped; starting minutes of encoding
   // behind it is not what stopping asked for. Its takes stay for the Render tab.
   if (outcome === 'cancelled') return 'cancelled';
-  // A batch the app stopped (for lack of room, #1685) is not finished behind
-  // the player's back either: its takes wait for the Render tab.
+  // A batch the app stopped (for lack of room, #1685), or the player after a
+  // clip, is not finished behind the player's back either: its takes wait for
+  // the Render tab.
   if (outcome === 'stopped') return 'stopped';
   return null;
 }
@@ -465,6 +467,8 @@ function setFooter(text, pct, { indeterminate = false } = {}) {
   const container = document.querySelector('#capture-progress-container');
   const bar = document.querySelector('#capture-progress-bar');
   if (statusEl) statusEl.textContent = text;
+  // The renders' own numbers.
+  if (pct != null) saidElsewhere(statusEl);
   // The sliding block (#954) for the steps that can't be measured: the wait
   // for the Render tab and the scan for the new takes.
   if (container) container.classList.toggle('indeterminate', indeterminate);
@@ -525,7 +529,8 @@ export async function requestFinishClips(verified, captureMode) {
     return;
   }
   if (reason === 'stopped') {
-    showToast(STRINGS.FINISH.SKIPPED_STOPPED, 'info', 6000);
+    // Stop after this clip is the Clips page's, which offers to render them.
+    if (verified?.ended_by !== 'after_clip') showToast(STRINGS.FINISH.SKIPPED_STOPPED, 'info', 6000);
     return;
   }
   // Render While Capturing queued the takes, or tried to: it ends here too,
@@ -616,6 +621,19 @@ export function splitWaitingTakes(folders) {
     ...payload, render_directories: own, clip_names: getClipNamesFn?.(payload.export_directories) ?? payload.clip_names,
   }));
   return { payloads, rest };
+}
+
+/**
+ * What the finish step would have queued `folders` with, for takes of a batch that ended
+ * early and so was left to the user. `capture`: how they were captured (take_record.js).
+ * Null when it can't, which a toast says.
+ */
+export function finishPayload(folders, { capture_fps: fps, capture_mode: mode }) {
+  const { payload, skip } = renderPayloadFor(folders, fps, mode);
+  if (skip) showToast(skip === 'custom_args' ? STRINGS.FINISH.SKIPPED_CUSTOM_ARGS : STRINGS.FINISH.SKIPPED_NO_EXPORT_DIR, 'warning', 8000);
+  const warning = payload && finishQueueWarning(payload);
+  if (warning) showToast(warning, 'warning', 6000);
+  return payload ?? null;
 }
 
 /** See `createFinishController`'s `ownsJobs`. */
