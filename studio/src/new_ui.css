@@ -344,6 +344,8 @@ html.new-ui #pane-workspace .table-wrapper {
   /* A line across the table: a group's heading, or that the queue is empty. */
   html.new-ui #master-demo-table td[colspan] {
     grid-area: 1 / 1 / auto / -1;
+    /* It wraps, and never widens the columns it spans. */
+    contain: inline-size;
     padding-inline: 8px;
     padding-block: 6px 3px !important;
   }

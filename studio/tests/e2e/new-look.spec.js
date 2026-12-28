@@ -295,3 +295,13 @@ test('a search that matches no demo leaves no totals row behind', async ({ page 
   await page.locator('#demo-search-input').fill('nosuchdemo');
   await expect(totals).toBeHidden();
 });
+
+test('a long group heading in the queue wraps and widens nothing', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await boot(page, { on: true });
+  await page.locator('#master-group-by-select').selectOption({ label: 'Folder' });
+  const label = page.locator('#master-demo-table .queue-match-header span').first();
+  await label.evaluate((el) => { el.textContent = `D:/demos/${'a long folder name/'.repeat(5)}`; });
+  const wrapper = page.locator('#pane-workspace .table-wrapper');
+  expect(await wrapper.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});
