@@ -146,8 +146,8 @@ fn collect_demos_takes_files_and_folders_and_reports_the_rest() {
     assert_eq!(missing, [nowhere]);
 }
 
-/// Two demos of one size are not copies when their contents differ, however
-/// little: here a real demo and the same one with a byte of its header changed.
+/// Two demos of one size are not copies when their first 64 KB differ, even by
+/// one byte: here a real demo and the same one with a byte of its header changed.
 #[test]
 fn a_real_demo_and_one_of_its_size_that_starts_differently_are_not_duplicates() {
     let d = Demos::new("same_size");
