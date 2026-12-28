@@ -530,7 +530,7 @@ export const RENDER_STRINGS = {
       `Waiting for renders to free ${short || 'room'} for the next clip${minutes ? ` (about ${minutes} min)` : ''}`,
     // Also the Windows notification's text (#1704), whose one-line entry in the
     // notification centre is cut after a few words: the clip and what it is
-    // short come first.
+    // short, or its unplugged drive (#2014), come first.
     stoppedToast: (clip, reason) => {
       const why = String(reason || 'there was no room').replace(/\.$/, '');
       return `${why[0].toUpperCase()}${why.slice(1)}. The batch stopped before clip ${clip}. The clips recorded so far are kept.`;

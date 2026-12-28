@@ -461,6 +461,10 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             measured.relooked = false;
             measured.cannot_fit.should_stop(false, 0, env.now());
             measured.idle_stop.should_stop(false, 0, env.now());
+            // Clean-up's answer from before it went too: its refusal ends the
+            // hold only on two looks in a row (#1697), and it is asked again
+            // as soon as the drive is back.
+            measured.asked = None;
             let said_back = std::mem::take(&mut measured.said_back);
             if std::mem::take(&mut measured.unannounced) || said_back {
                 env.send_boundary_drive_gone(next);

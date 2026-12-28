@@ -937,6 +937,51 @@ fn a_gone_drive_starts_the_idle_count_over() {
     assert!(events.contains(&Event::Released(1)), "{events:?}");
 }
 
+/// #2014 with #1697: clean-up's refusal of the clip to spare from before the
+/// drive went is not one of two in a row with the one after it is back, so
+/// the hold asks again and goes on a look later.
+#[test]
+fn a_gone_drive_starts_the_refused_spare_over() {
+    let fake = Fake::new(|_, n| {
+        scene(match n {
+            1..=5 => drive_gone(true),
+            _ => waiting_for_extra(20 * GB),
+        })
+    })
+    .idle();
+    fake.refuse_spare();
+    let events = fake.run();
+    assert_eq!(made_room(&events), 3, "looks 0, 6 and 7: {events:?}");
+    assert!(
+        events.contains(&going_on_without_spare(Duration::from_secs(7))),
+        "{events:?}"
+    );
+}
+
+/// #2014 with #1697: a drive that stays gone stops the batch a minute after
+/// the game holds, whatever clean-up answered before it went.
+#[test]
+fn a_refused_spare_then_a_gone_drive_still_stops_after_its_minute() {
+    let fake = Fake::new(|_, n| {
+        scene(if n == 0 {
+            waiting_for_extra(20 * GB)
+        } else {
+            drive_gone(true)
+        })
+    })
+    .idle();
+    fake.refuse_spare();
+    let events = fake.run();
+    assert!(!events.contains(&Event::Released(1)), "{events:?}");
+    assert_eq!(made_room(&events), 1, "{events:?}");
+    let gone = events
+        .iter()
+        .filter(|e| matches!(e, Event::DriveGone { .. }))
+        .count();
+    assert_eq!(gone as u64, DRIVE_GONE_LIMIT.as_secs(), "{events:?}");
+    assert!(events.contains(&Event::StoppedDriveGone(1)), "{events:?}");
+}
+
 #[test]
 fn a_look_that_cannot_measure_while_a_clip_starts_moves_the_watch_on() {
     let fake = Fake::new(|next, _| Scene {

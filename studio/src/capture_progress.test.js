@@ -150,8 +150,10 @@ describe('the end of a batch', () => {
     expect(endLine(gone, 1000)).toBe('Stopped: capture drive unplugged');
     const toast = stopToast('drive_stop', gone);
     expect(toast.type).toBe('warning');
-    expect(toast.text).toContain('before clip 4');
-    expect(toast.text).toContain('G: has not been readable');
+    // The clip and its drive come first, and it raises a Windows notification
+    // too, as a stop for room does (#1704): the player is mostly away.
+    expect(toast.text).toBe("Clip 4's capture drive G: has not been readable for a minute (unplugged?). The batch stopped before clip 4. The clips recorded so far are kept.");
+    expect(toast.notifyTitle).toBe('Captures stopped early');
     expect(toast.text).not.toMatch(/room/i);
   });
 
