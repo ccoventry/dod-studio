@@ -1,7 +1,7 @@
 //! Repairs of demos a connection stall stops (#2297): the fixture with its
 //! names made old, and stalls built packet by packet.
 
-use super::old_names::restate_old_names;
+use super::old_names::{rename_old_updates, restate_old_names};
 use super::tests::{playback_frames, repair};
 use super::*;
 use crate::entity_replay::tests::{changes, delta, full};
@@ -421,6 +421,40 @@ fn a_drop_that_wraps_the_names_is_found_and_no_longer_stops_viewdemo() {
             }
         }
     }
+}
+
+/// How many updates `playdemo` throws away once a cut-off demo's repair has
+/// renamed and counted: any at all refuse it.
+fn thrown_away_after_repair(mut demo: Demo) -> usize {
+    rename_old_updates(&mut demo);
+    entity_count::restate_entity_counts(&mut demo);
+    StallCheck::of(&demo).checks.discarded_packets
+}
+
+/// 61 lost packets leave the last one before the drop near enough to build
+/// on; 62 don't, unless the server sends a full update and builds on that.
+#[test]
+fn a_cut_off_demo_is_refused_once_62_packets_were_lost() {
+    let lost = |n: u32| (HELD + 1..=HELD + n).collect::<Vec<u32>>();
+    // The server builds on the last packet it knows arrived, HELD, all along.
+    let held = |n: u32| recorded(HELD + n + 1, &lost(n), greetz1, |_| HELD, |_| HELD);
+    assert_eq!(thrown_away_after_repair(held(61)), 0);
+    assert_eq!(thrown_away_after_repair(held(62)), 1);
+
+    let back = HELD + 71;
+    let known = |sequence: u32| if sequence > back { back } else { HELD };
+    let mut demo = recorded(back + 20, &lost(70), greetz1, known, known);
+    let first = &mut demo.directory.entries[1].frames[1];
+    let FrameData::NetworkMessage(packet) = &mut first.frame_data else {
+        panic!("not a network frame");
+    };
+    let entities: Vec<(u16, Delta)> = greetz1(back)
+        .into_iter()
+        .map(|e| (e, delta(&[("origin[0]", 1.0)])))
+        .collect();
+    *packet.1.messages_mut() =
+        MessageData::Parsed(vec![NetMessage::EngineMessage(Box::new(full(&entities)))]);
+    assert_eq!(thrown_away_after_repair(demo), 0);
 }
 
 /// The held name looks recent when the drop ends, so `playdemo` builds on

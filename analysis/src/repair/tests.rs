@@ -1011,8 +1011,8 @@ fn a_demo_stamped_below_zero_and_cut_on_a_frame_edge_repairs() {
 /// with only its directory taken away, as a copy cut off right at the end
 /// leaves it: each is a hole with no directory, and a repair either writes a
 /// demo whose directory reads or fails with an error, never a demo that
-/// still has no directory. Prints how many repaired; the failures are
-/// #2008's.
+/// still has no directory. Prints how many repaired, and why each of the
+/// others didn't.
 #[test]
 #[ignore = "needs a folder of demos (DOD_ANALYSIS_DEMOS or the PRE install)"]
 fn every_demo_without_its_directory_repairs_or_says_why_not() {
@@ -1057,6 +1057,37 @@ fn every_demo_without_its_directory_repairs_or_says_why_not() {
     eprintln!("{repaired} repaired, {} failed:", failed.len());
     for line in &failed {
         eprintln!("  {line}");
+    }
+}
+
+/// #2008: three demos whose recorder's connection lagged, so some of their
+/// updates name a packet `playdemo` no longer keeps. Cut off before their end
+/// they were refused for those updates; the repair renames them now (#2297).
+#[test]
+#[ignore = "needs ktps8w8-stealth_ih_saints_h1_p2, solifotw-dbo2 and solifotw-greetz1 (.dem): DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
+fn a_cut_off_demo_of_a_lagging_recording_repairs() {
+    for name in [
+        "ktps8w8-stealth_ih_saints_h1_p2.dem",
+        "solifotw-dbo2.dem",
+        "solifotw-greetz1.dem",
+    ] {
+        let whole = std::fs::read(crate::tests::library_demo(name)).unwrap();
+        // The first is in the library as it was found, already cut off.
+        let cut = if lost_directory(&whole) {
+            &whole[..]
+        } else {
+            &whole[..frame_walk::frames_end(&whole)]
+        };
+        match repair(cut) {
+            Ok(RepairOutcome::Repaired { bytes, report }) => {
+                assert!(!lost_directory(&bytes), "{name}");
+                // The lag was in the demo, and was put right.
+                assert!(report.stall_updates > 0, "{name}: {report:?}");
+            }
+            Ok(RepairOutcome::Refused { reasons, .. }) => panic!("{name}: refused {reasons:?}"),
+            Ok(RepairOutcome::NotDamaged) => panic!("{name}: not damaged"),
+            Err(err) => panic!("{name}: {err}"),
+        }
     }
 }
 
