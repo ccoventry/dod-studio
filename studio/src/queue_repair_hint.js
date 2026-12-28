@@ -265,7 +265,8 @@ export function isRepairing(path) {
  *  for each demo); resolves a JOB outcome. */
 export async function startRepair(demo, run) {
   // Repair all (#2065) gets a JOB outcome: BUSY when a job already runs for
-  // the path (it starts nothing), FAILED for a handler answering false or
+  // the path (it starts nothing) or the handler answered that a repair started
+  // elsewhere does (ALREADY_REPAIRING), FAILED for a handler answering false or
   // throwing (runRepairJob has logged the throw).
   if (isRepairing(demo.path)) return JOB.BUSY;
   try {

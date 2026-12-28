@@ -4,7 +4,9 @@
 //! Send (#2147). Only [`relay::send`] sends anything, and only a report the
 //! user pressed Send on.
 //!
-//! - [`files`]: the last two days' logs and the newest crash dump.
+//! - [`files`]: the last two days' logs, the last game's console log and the
+//!   newest crash dump.
+//! - [`console_log`]: which part of the console log is that game's.
 //! - [`identity`]: the profile folder and the other names that give the
 //!   Windows account away.
 //! - [`scrub`]: the Windows user name out of every attached text file.
@@ -12,6 +14,7 @@
 //! - [`mask`]: the account, the PC and the Steam sign-in masked in a crash
 //!   dump, and the PC and the Steam sign-in in the text files too.
 //! - [`secrets`]: a password's value blanked in the logs.
+//! - [`console_secrets`]: what else can show one in the console log.
 //! - [`bundle`]: the zip, with a long log cut to its end.
 //! - [`cut_paths`]: folder paths cut to their last name in a sent log.
 //! - [`envelope`]: a report as Sentry takes it.
@@ -26,6 +29,8 @@
 //!   grouped.
 
 pub mod bundle;
+pub mod console_log;
+pub mod console_secrets;
 pub mod crash_notices;
 pub mod crash_site;
 pub mod cut_paths;

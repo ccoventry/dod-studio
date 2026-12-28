@@ -354,3 +354,36 @@ fn the_workspace_guard_removes_the_batchs_links() {
     });
     assert!(take_entries(&game).is_empty());
 }
+
+/// The planner counts a folder whose free space can't be read as having
+/// unlimited room, so the folders that can't be used are left out before it
+/// plans, not where the links are made (#2446).
+#[test]
+fn clips_are_planned_only_on_the_folders_left() {
+    let mut config = mock_config_in("folders_left");
+    let game = game_root(&config);
+    let file = game.join("a_file");
+    std::fs::write(&file, b"x").unwrap();
+    let (unusable, usable) = (file.join("caps"), game.join("drive_b"));
+    config.capture_directories = vec![unusable.clone(), usable.clone()];
+    config.primary_media_dir = Some(unusable.clone());
+    let plan = |config: &PatcherConfig| {
+        build_batch_queue_with(
+            vec![streak_with_kills(1000, 1200, &[1000, 1200])],
+            config,
+            &std::collections::HashMap::new(),
+            |dir| (dir != unusable).then_some(1 << 40),
+            RouteLinks::None,
+        )
+        .unwrap()
+        .0
+    };
+    let on = |jobs: &[PatchJob], dir: &std::path::Path| {
+        blocks(jobs).iter().all(|b| b.take_folder.starts_with(dir))
+    };
+    assert!(on(&plan(&config), &unusable), "what the check is for");
+    crate::patch::capture_folders::leave_out_unusable_folders(&mut config).unwrap();
+    let jobs = plan(&config);
+    assert_eq!(blocks(&jobs).len(), 1);
+    assert!(on(&jobs, &usable));
+}
