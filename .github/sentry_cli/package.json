@@ -1,0 +1,8 @@
+{
+  "name": "dod-studio-sentry-cli",
+  "private": true,
+  "description": "The one tool the release workflows upload symbols with, held to the hash in package-lock.json. Used by .github/scripts/upload_symbols.py.",
+  "dependencies": {
+    "@sentry/cli-win32-x64": "3.8.4"
+  }
+}

@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { isDamagedDemo, repairProgressView, gapsText, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
+import {
+  isDamagedDemo, repairProgressView, gapsText, repairResultText, repairGapsTitle, breaksAtCell, repairFailedText, repairFailedToast,
+} from './repair_view.js';
+import { repairError } from './repair_error.js';
 import { STRINGS } from './strings.js';
 
 describe('breaksAtCell', () => {
@@ -90,5 +93,26 @@ describe('repairResultText', () => {
   it('lists the gaps in its tooltip', () => {
     expect(repairGapsTitle(repaired)).toMatch(/^Gaps, in time since the recording started: 0:39/);
     expect(repairGapsTitle({ verdict: 'not_damaged', holes: [] })).toBe('');
+  });
+});
+
+// Part of #2273: a repair turned away because one of the same demo was
+// already running read "Repair failed", though nothing failed.
+describe('a repair that threw', () => {
+  const running = repairError({ message: 'C:/d/a.dem is already being repaired', already_running: true });
+  const failed = repairError({ message: 'C:/d/a.dem: no frames', already_running: false });
+
+  it('says it was not started while another repair of the demo runs', () => {
+    const line = 'Not started: a repair of this demo is already running.';
+    expect(repairFailedText(running)).toBe(line);
+    expect(repairFailedText(running, STRINGS.REPAIR.repairSplitFailed)).toBe(line);
+    expect(repairFailedToast('a.dem', running))
+      .toEqual({ text: 'a.dem is already being repaired, so this repair was not started.', type: 'info' });
+  });
+
+  it('says a repair that failed failed, and why', () => {
+    expect(repairFailedText(failed)).toBe('Repair failed: C:/d/a.dem: no frames');
+    expect(repairFailedText(failed, STRINGS.REPAIR.repairSplitFailed)).toBe('Repair & Split failed: C:/d/a.dem: no frames');
+    expect(repairFailedToast('a.dem', failed)).toEqual({ text: 'Could not repair a.dem: C:/d/a.dem: no frames', type: 'error' });
   });
 });

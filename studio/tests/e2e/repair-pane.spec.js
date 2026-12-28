@@ -135,7 +135,7 @@ test("a row's Repair remembers what it came to for the rest of Studio, and a rep
     window.__mockInvokeHandlers.repair_demo_cmd = ({ path }) => Promise.reject({ message: `${path} is already being repaired`, already_running: true });
   });
   await rows.nth(0).locator('.repair-row-btn').click();
-  await expect(rows.nth(0).locator('.repair-result')).toHaveText(`Repair failed: ${ONE} is already being repaired`);
+  await expect(rows.nth(0).locator('.repair-result')).toHaveText('Not started: a repair of this demo is already running.');
   const after = await page.evaluate(async (one) => (await import('/src/repair_status.js')).repairableStatus.lastTry(one), ONE);
   expect(after).toEqual({ verdict: 'refused', reasons: ['3 entity counts disagree'] });
 });

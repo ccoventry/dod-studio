@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_support::Scratch;
-use crate::utils::demo_hasher::demo_key_text;
+use crate::utils::demo_hasher::{DemoEnd, demo_key_text};
 
 /// A "Drive" folder with demos and a folder on this PC to copy them to.
 struct Folders {
@@ -24,6 +24,7 @@ impl Folders {
         fs::write(&path, contents).unwrap();
         KnownDemo {
             file_key: demo_key_text(&path).unwrap(),
+            file_tail: DemoEnd::of(&path).map(|end| end.text().to_string()),
             path: text(&path),
             cut_off: false,
         }
@@ -238,6 +239,25 @@ fn an_original_replaced_since_its_scan_is_not_copied() {
         ..demo
     };
     assert_eq!(copy(&f.request(&[keyless])).copied.len(), 1);
+}
+
+/// #1972: its size and first 64 KB are still the demo's.
+#[test]
+fn an_original_replaced_by_a_damaged_copy_is_not_copied() {
+    let f = Folders::new("damaged");
+    let demo = f.demo("carp.dem", &long_demo());
+    let mut damaged = long_demo();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(&demo.path, &damaged).unwrap();
+    assert_eq!(demo_key_text(Path::new(&demo.path)).unwrap(), demo.file_key);
+    let report = copy(&f.request(std::slice::from_ref(&demo)));
+    assert_eq!((report.copied.len(), report.failed.len()), (0, 1));
+    assert!(report.failed[0].why.contains("not the demo this project"));
+    assert_eq!(f.local_names(), Vec::<String>::new());
+
+    // Nor is a file already in the folder with the damaged one's bytes used.
+    fs::write(f.local.join("carp.dem"), &damaged).unwrap();
+    assert_eq!(copy(&f.request(&[demo])).copied.len(), 0);
 }
 
 #[test]
