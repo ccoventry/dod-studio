@@ -56,6 +56,21 @@ describe('createSplitStatusCheck', () => {
     expect(ask).toHaveBeenCalledTimes(1);
   });
 
+  it('asks again at once for a demo it was told to forget, and drops the answer of a check under way', async () => {
+    const { ask, status } = checker(NOT_SPLIT, NOT_SPLIT, SPLIT);
+    await status.check('C:/demos/a.dem', MAPS);
+    status.forget('C:/demos/a.dem');
+    expect(status.last('C:/demos/a.dem')).toBeNull();
+    // Asked before the pieces were written, answered after.
+    const early = status.check('C:/demos/a.dem', MAPS);
+    status.forget('C:/demos/a.dem');
+    const late = status.check('C:/demos/a.dem', MAPS);
+    expect(await early).toEqual(NOT_SPLIT);
+    expect(await late).toEqual(SPLIT);
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect(status.last('C:/demos/a.dem')).toEqual(SPLIT);
+  });
+
   it('answers null when the backend fails, and asks again next time', async () => {
     const { ask, status } = checker(new Error('could not read the demo'), SPLIT);
     expect(await status.check('C:/demos/a.dem', MAPS)).toBeNull();

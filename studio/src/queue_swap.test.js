@@ -32,7 +32,7 @@ vi.mock('./queue_progress.js', () => ({
 const { swapInScanned } = await import('./queue_swap.js');
 const { createQueueSplit } = await import('./queue_split.js');
 const { createQueueRepair } = await import('./queue_repair.js');
-const { logFrontendEvent, splitDemoAuto, repairDemo } = await import('./ipc_bridge.js');
+const { logFrontendEvent, splitDemoAuto, repairDemo, demoSplitStatus } = await import('./ipc_bridge.js');
 const { repairThenSplit } = await import('./repair_split.js');
 const { keepQueuedPieceWork, matchSplitHighlights } = await import('./split_carry.js');
 const { showToast } = await import('./toast.js');
@@ -86,6 +86,15 @@ describe('swapInScanned', () => {
     expect(q.heldDuringScan).toBe(true);
     expect(q.scan).toHaveBeenCalledWith(paths, expect.objectContaining({ pickedFiles: true, inPlaceOf: original }));
     expect(q.demos).toEqual([piece1, piece2]);
+  });
+
+  it('has the row ask afresh whether it is split, so one kept seconds after the last check offers Add its maps', async () => {
+    const { splitStatus } = await import('./split_status.js');
+    demoSplitStatus.mockResolvedValueOnce({ split: false, files: [] }).mockResolvedValueOnce({ split: true, files: ['p.dem'] });
+    await splitStatus.check(original.path, ['dod_anzio', 'dod_flash']);
+    const q = queueWith([original], { result: { ok: true, cancelled: true } });
+    expect(await swapInScanned(q, original, paths)).toBeNull();
+    expect(await splitStatus.check(original.path, ['dod_anzio', 'dod_flash'])).toEqual({ split: true, files: ['p.dem'] });
   });
 
   it('keeps the original when Cancel stopped the scan before it added anything', async () => {

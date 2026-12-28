@@ -12,6 +12,7 @@
 
 import { logFrontendEvent } from './ipc_bridge.js';
 import { fileNameOf, samePath } from './path_display.js';
+import { splitStatus } from './split_status.js';
 import { STRINGS } from './strings.js';
 
 /**
@@ -54,6 +55,10 @@ import { STRINGS } from './strings.js';
 export async function swapInScanned(app, original, paths, opts = {}) {
   const { getDemos, removeDemo, scan } = app;
   const name = fileNameOf(original.path);
+  // `paths` were just written next to it, so an answer from before the job
+  // ("not split") no longer holds: the redraw the scan ends with asks again,
+  // and a kept row offers Add its maps at once (#1735).
+  splitStatus.forget(original.path);
   // The paths this scan added, as runScan reports them: told once they are
   // in, so a scan that throws afterwards still has them taken back.
   let added = [];
