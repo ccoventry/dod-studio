@@ -62,7 +62,7 @@ function whoLine(demos) {
 
 /** `node`'s file name with a place to wrap after each `_`: a name is one word to
  *  the browser, which would cut it wherever the line ends. */
-function wrapAtUnderscores(node) {
+export function wrapAtUnderscores(node) {
   const parts = node.textContent.split(/(?<=_)/);
   node.replaceChildren(...parts.flatMap((part, i) => (i ? [document.createElement('wbr'), part] : [part])));
 }

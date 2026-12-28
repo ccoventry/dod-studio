@@ -3,16 +3,19 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ hookDllOverrideAllowed: vi.fn(), logFrontendEvent: vi.fn() }));
 vi.mock('./page_shell.js', () => ({ createPageShell: vi.fn() }));
 vi.mock('./demos_page.js', () => ({ createDemosPage: vi.fn() }));
+vi.mock('./highlights_side.js', () => ({ createHighlightsSide: vi.fn() }));
 
 import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
 import { createDemosPage } from './demos_page.js';
+import { createHighlightsSide } from './highlights_side.js';
 import { createPageShell } from './page_shell.js';
 import { applyNewUi, projectSummary, readNewUi, startNewUi } from './new_ui_switch.js';
 
 let page;
 let shell;
 let demosPage;
-const app = () => ({ session: {}, getDemos: () => [], getTakeIndex: () => ({}), persist: vi.fn() });
+let highlightsSide;
+const app = () => ({ session: {}, getDemos: () => [], getTakeIndex: () => ({}), reviewMode: {}, persist: vi.fn() });
 
 beforeEach(() => {
   const onChange = [];
@@ -25,6 +28,8 @@ beforeEach(() => {
   createPageShell.mockReturnValue(shell);
   demosPage = { show: vi.fn(), hide: vi.fn() };
   createDemosPage.mockReturnValue(demosPage);
+  highlightsSide = { show: vi.fn(), hide: vi.fn() };
+  createHighlightsSide.mockReturnValue(highlightsSide);
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
@@ -69,6 +74,8 @@ describe('startNewUi', () => {
     expect(shell.hide).toHaveBeenCalledTimes(1);
     expect(demosPage.show).toHaveBeenCalledTimes(1);
     expect(demosPage.hide).toHaveBeenCalledTimes(1);
+    expect(highlightsSide.show).toHaveBeenCalledTimes(1);
+    expect(highlightsSide.hide).toHaveBeenCalledTimes(1);
     expect(a.persist).toHaveBeenCalledTimes(2);
     expect(logFrontendEvent.mock.calls).toEqual([['New look turned on.'], ['New look turned off.']]);
   });

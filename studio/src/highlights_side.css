@@ -1,0 +1,467 @@
+/* highlights_side.css: the new look's highlights, the right side of the Demos page
+   (highlights_side.js), and the batch bar under it. A rule on something of today's is
+   under `html.new-ui`, and a `.highlights-` class is only in the page while the look is
+   on, so none applies while it is off (new_ui_css.test.js). Its colours are tokens.css's. */
+
+/* ── The side: one scrolling page, in the room the list leaves ─────────────── */
+
+html.new-ui[data-page="demos"] #pane-details-config {
+  /* What the smallest window leaves beside the list, so neither side is cut there. */
+  min-width: 340px;
+  padding: 0;
+  background: var(--bg);
+}
+
+html.new-ui #detail-pane {
+  padding: 16px 24px 24px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+html.new-ui #detail-pane > .panel-header,
+.highlights-header[hidden] {
+  display: none;
+}
+
+html.new-ui #detail-pane :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ── The open demo ─────────────────────────────────────────────────────────── */
+
+.highlights-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding-bottom: 10px;
+}
+
+/* The whole name, on as many lines as it takes. */
+.highlights-title {
+  flex: 1 1 100%;
+  overflow-wrap: anywhere;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.4px;
+  color: var(--text-strong);
+}
+
+.highlights-facts {
+  flex: 1 1 200px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.highlights-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+html.new-ui .highlights-actions button {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+html.new-ui .highlights-actions button:hover:not(:disabled) {
+  background: var(--panel-raised);
+  border-color: var(--border-accent);
+}
+
+html.new-ui .highlights-actions .highlights-review {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+
+/* A preview or a Watch in Game getting its demo ready, as the list's scan line. */
+html.new-ui #detail-pane > .preview-progress {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 12px;
+}
+
+html.new-ui #detail-pane .detail-damage-warning {
+  padding: 8px 12px;
+  border-radius: 10px;
+}
+
+html.new-ui #detail-pane .detail-damage-warning button {
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+}
+
+/* ── Over the cards ────────────────────────────────────────────────────────── */
+
+/* The cards go by under it, so it is the page's own colour from edge to edge. */
+html.new-ui #detail-pane .highlight-list-bar {
+  gap: 6px 14px;
+  margin: 0 -24px;
+  padding: 8px 24px 8px 37px;
+  background: var(--bg);
+  font-size: 13px;
+}
+
+html.new-ui #detail-pane .highlight-list-bar > label:first-child {
+  gap: 10px;
+  margin: 0;
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.highlights-selected {
+  margin-right: auto;
+  color: var(--muted);
+}
+
+html.new-ui #detail-pane .highlight-list-bar > label[for="detail-player-filter"] {
+  margin-right: -6px;
+  color: var(--muted);
+}
+
+/* ── A highlight ───────────────────────────────────────────────────────────── */
+
+html.new-ui #detail-pane .highlight-card {
+  /* None and a grey count still have to be read at this size. */
+  --text-dim: var(--text-faint);
+  grid-template-columns: 20px 52px minmax(0, 1fr) auto 144px;
+  column-gap: 14px;
+  padding: 12px;
+  border-color: var(--line);
+  font-size: 13px;
+}
+
+/* A Skip card is dimmed, and its mark still has to be read to be changed back. */
+html.new-ui #detail-pane .highlight-card > :not(.capture-history-list) {
+  opacity: max(var(--card-dim, 1), 0.65);
+}
+
+html.new-ui #detail-pane .streak-kills {
+  height: 48px;
+}
+
+html.new-ui #detail-pane .streak-kills small {
+  color: var(--muted);
+}
+
+/* Names whole: an HLTV demo's tell the cards apart. */
+html.new-ui #detail-pane .streak-player {
+  max-width: none;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* The Review mark and Status as words in their colour with an arrow: no pills. */
+html.new-ui #detail-pane :is(.streak-curation-select, .streak-status-select) {
+  height: 26px;
+  border-radius: 8px;
+  background-color: transparent;
+  background-image: conic-gradient(from -45deg at 50% 100%, currentColor 90deg, transparent 0);
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+  background-size: 8px 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+html.new-ui #detail-pane .streak-curation-select {
+  padding: 0 20px 0 6px;
+  border: 1px solid transparent;
+}
+
+html.new-ui #detail-pane .streak-curation-select:hover {
+  border-color: var(--border-accent);
+}
+
+/* The dot every status has in this look; None has none. */
+html.new-ui #detail-pane .streak-status-select {
+  height: 32px;
+  padding: 0 24px 0 26px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background-image:
+    radial-gradient(circle closest-side, currentColor 90%, transparent),
+    conic-gradient(from -45deg at 50% 100%, currentColor 90deg, transparent 0);
+  background-position: left 11px center, right 9px center;
+  background-size: 8px 8px, 8px 4px;
+}
+
+html.new-ui #detail-pane .streak-status-select:has(option[value="None"]:checked) {
+  padding-left: 11px;
+  background-image: none, conic-gradient(from -45deg at 50% 100%, currentColor 90deg, transparent 0);
+}
+
+html.new-ui #detail-pane .streak-status-select:hover {
+  border-color: var(--border-accent);
+}
+
+html.new-ui #detail-pane select option {
+  background: var(--panel);
+}
+
+/* Which part, and a take shared with other highlights: facts, so plain words. */
+html.new-ui #detail-pane :is(.group-part-chip, .highlight-merged-badge) {
+  padding: 0 !important;
+  border: 0 !important;
+  color: var(--muted) !important;
+  font-size: 12px !important;
+}
+
+html.new-ui #detail-pane .streak-try-btn {
+  min-height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+html.new-ui #detail-pane .streak-try-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+html.new-ui #detail-pane .highlight-try {
+  gap: 0;
+}
+
+html.new-ui #detail-pane .capture-history-toggle {
+  min-width: 24px;
+  min-height: 24px;
+}
+
+/* What you type about it. */
+html.new-ui #detail-pane .highlight-fields {
+  gap: 8px 16px;
+  margin-top: 10px;
+}
+
+html.new-ui #detail-pane .highlight-field {
+  min-height: 28px;
+}
+
+html.new-ui #detail-pane .highlight-fields :is(input, textarea) {
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-input);
+  font-size: 12px;
+}
+
+html.new-ui #detail-pane .highlight-fields :is(input, textarea):hover {
+  border-color: var(--border-accent);
+}
+
+html.new-ui #detail-pane .highlight-fields ::placeholder {
+  color: var(--text-faint);
+}
+
+html.new-ui #detail-pane .highlight-range input {
+  width: 48px;
+}
+
+html.new-ui #detail-pane .kr-reset-btn {
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 6px;
+}
+
+html.new-ui #detail-pane .same-highlight-use-btn {
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+}
+
+/* The tags: words along the bottom, each with its tooltip. */
+html.new-ui #detail-pane .highlight-tags {
+  gap: 2px 0;
+  margin-top: 10px;
+  padding: 0;
+  border: 0;
+}
+
+html.new-ui #detail-pane .highlight-tag {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+html.new-ui #detail-pane .highlight-tag + .highlight-tag::before {
+  content: '·';
+  margin: 0 7px;
+  color: var(--muted);
+}
+
+html.new-ui #detail-pane .capture-history-list {
+  margin-top: 10px;
+  padding: 8px 10px;
+  background: var(--surface-well);
+}
+
+html.new-ui #detail-pane :is(.capture-history-list, .batch-results-table) button {
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+}
+
+html.new-ui #detail-pane .batch-results {
+  border-color: var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+/* The try buttons go on a line of their own; the status keeps its corner. */
+@container highlight-list (max-width: 620px) {
+  html.new-ui #detail-pane .highlight-card {
+    grid-template-columns: 20px 52px minmax(0, 1fr) 144px;
+    grid-template-areas:
+      "pick kills main state"
+      ". . try try"
+      ". . fields fields"
+      ". . same same"
+      ". . tags tags"
+      "history history history history";
+  }
+
+  html.new-ui #detail-pane .highlight-state {
+    margin-top: 0;
+  }
+
+  html.new-ui #detail-pane .highlight-try {
+    margin-left: -6px;
+  }
+}
+
+/* The smallest window: everything under the badge takes the whole card. */
+@container highlight-list (max-width: 440px) {
+  html.new-ui #detail-pane .highlight-card {
+    grid-template-columns: 20px 48px minmax(0, 1fr) 124px;
+    column-gap: 10px;
+    grid-template-areas:
+      "pick kills main main"
+      "try try try state"
+      "fields fields fields fields"
+      "same same same same"
+      "tags tags tags tags"
+      "history history history history";
+  }
+
+  html.new-ui #detail-pane :is(.highlight-state, .highlight-try) {
+    margin-top: 6px;
+  }
+}
+
+/* ── The batch bar ─────────────────────────────────────────────────────────── */
+
+/* Start, then what the batch says over how it would run, then the room it needs. A
+   warning or the progress bar takes a line of its own under them. */
+html.new-ui[data-page="demos"] #footer-capture-studio {
+  display: grid !important;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "go status room"
+    "go strip room";
+  gap: 2px 18px;
+  align-items: center;
+}
+
+html.new-ui[data-page="demos"] #footer-capture-studio :is(.capture-studio-footer-row, .footer-row-left) {
+  display: contents;
+}
+
+html.new-ui[data-page="demos"] #footer-capture-studio .action-buttons {
+  grid-area: go;
+}
+
+html.new-ui[data-page="demos"] #footer-capture-studio .action-buttons button {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* A capture's purple, as on Clips. */
+html.new-ui[data-page="demos"] #start-capture-btn:not(:disabled) {
+  border-color: var(--status-captured);
+  background: var(--status-captured);
+  color: var(--accent-ink);
+}
+
+html.new-ui[data-page="demos"] #start-capture-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+/* There while there is a batch to cancel. */
+html.new-ui[data-page="demos"] #cancel-batch-btn:disabled {
+  display: none;
+}
+
+html.new-ui[data-page="demos"] #batch-status {
+  grid-area: status;
+  align-self: end;
+  font-size: 13px;
+}
+
+html.new-ui[data-page="demos"] #capture-summary-strip {
+  grid-area: strip;
+  align-self: start;
+  color: var(--muted);
+  font-size: 12px !important;
+}
+
+html.new-ui[data-page="demos"] #footer-capture-studio .footer-row-center {
+  grid-area: room;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: 12px;
+}
+
+html.new-ui[data-page="demos"] #footer-capture-studio > :is(#obs-drop-rate, #killfeed-layout-warning, #game-freeze-warning, #skipped-demos-warning, #disk-space-warning-banner, #capture-progress-container) {
+  grid-column: 1 / -1;
+}
+
+/* ── Narrow and low windows ────────────────────────────────────────────────── */
+
+@media (max-width: 1150px) {
+  html.new-ui #detail-pane {
+    padding: 16px 16px 20px;
+  }
+
+  html.new-ui #detail-pane .highlight-list-bar {
+    margin: 0 -16px;
+    padding: 8px 16px 8px 29px;
+  }
+}
+
+@media (max-height: 720px) {
+  .highlights-title {
+    font-size: 18px;
+  }
+
+  html.new-ui[data-page="demos"] #pinned-action-bar {
+    padding-block: 6px;
+  }
+}

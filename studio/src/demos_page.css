@@ -436,9 +436,9 @@ html.new-ui .demos-tick-bar #review-highlights-btn {
   max-width: none !important;
 }
 
-/* The design's tick box, for the list's own. */
+/* The design's tick box, for the list's own and the highlights' (highlights_side.css). */
 .demos-tick-bar > input[type="checkbox"],
-html.new-ui #master-demo-table-body input[type="checkbox"] {
+html.new-ui :is(#master-demo-table-body, #detail-streaks-container) input[type="checkbox"] {
   appearance: none;
   flex: none;
   display: inline-grid;
@@ -451,13 +451,13 @@ html.new-ui #master-demo-table-body input[type="checkbox"] {
 }
 
 .demos-tick-bar > input[type="checkbox"]:is(:checked, :indeterminate),
-html.new-ui #master-demo-table-body input[type="checkbox"]:is(:checked, :indeterminate) {
+html.new-ui :is(#master-demo-table-body, #detail-streaks-container) input[type="checkbox"]:is(:checked, :indeterminate) {
   border-color: var(--accent);
   background: var(--accent);
 }
 
 .demos-tick-bar > input[type="checkbox"]:checked::before,
-html.new-ui #master-demo-table-body input[type="checkbox"]:checked::before {
+html.new-ui :is(#master-demo-table-body, #detail-streaks-container) input[type="checkbox"]:checked::before {
   content: "";
   width: 5px;
   height: 10px;
@@ -468,7 +468,7 @@ html.new-ui #master-demo-table-body input[type="checkbox"]:checked::before {
 }
 
 .demos-tick-bar > input[type="checkbox"]:indeterminate::before,
-html.new-ui #master-demo-table-body input[type="checkbox"]:indeterminate::before {
+html.new-ui :is(#master-demo-table-body, #detail-streaks-container) input[type="checkbox"]:indeterminate::before {
   content: "";
   width: 9px;
   height: 2px;
