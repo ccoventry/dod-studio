@@ -442,10 +442,22 @@ pub(crate) fn after_takes_rendered(app: &AppHandle, takes: Vec<String>) {
     remove_finished(app, takes, false);
 }
 
-/// Whether a quiet run ([`after_takes_rendered`]) has toasted that the Recycle
-/// Bin can't hold a take: the clips after it are of a size, so the rest only go
-/// to the activity log until Studio restarts.
+/// Whether a quiet run ([`after_takes_rendered`]) of this capture batch has
+/// toasted that the Recycle Bin can't hold a take.
 static BIN_REFUSAL_TOLD: AtomicBool = AtomicBool::new(false);
+
+/// A capture batch that renders as it goes starts: its first take the Recycle
+/// Bin can't hold is toasted again.
+pub(crate) fn capture_batch_starts() {
+    BIN_REFUSAL_TOLD.store(false, Ordering::Relaxed);
+}
+
+/// Whether a take the bin can't hold is toasted: always after a render batch
+/// (`report`), and once while a capture batch goes on, as its clips are of a
+/// size and the activity log has each. `told` is that batch's mark.
+fn toasts_bin_refusal(report: bool, told: &AtomicBool) -> bool {
+    report || !told.swap(true, Ordering::Relaxed)
+}
 
 fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
     if finished_takes.is_empty() {
@@ -513,7 +525,7 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             if method == AfterFinish::Recycle
                 && let Some(refusal) = bin_refusal_text(&plan, &mut BinCheck::default())
             {
-                if report || !BIN_REFUSAL_TOLD.swap(true, Ordering::Relaxed) {
+                if toasts_bin_refusal(report, &BIN_REFUSAL_TOLD) {
                     done.record_failure(path, refusal, true);
                 } else {
                     log_markdown(&crate::messages::take_cleanup::take_cleanup_failed(
@@ -1366,6 +1378,15 @@ mod tests {
             start_passes(vec![failed_on_held(true)], true),
             (failed_on_held(true), 1, None)
         );
+    }
+
+    /// #2273: one toast while a batch captures, not one a clip.
+    #[test]
+    fn a_take_too_big_for_the_bin_is_toasted_once_a_batch_and_after_it() {
+        let told = AtomicBool::new(false);
+        assert!(toasts_bin_refusal(false, &told));
+        assert!(!toasts_bin_refusal(false, &told));
+        assert!(toasts_bin_refusal(true, &told));
     }
 
     /// #1684: a plan that deletes nothing takes down only a bar its search

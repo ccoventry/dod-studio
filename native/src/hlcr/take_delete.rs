@@ -27,6 +27,7 @@ use crate::hlcr::take_meta::{self, SessionMeta};
 use crate::hlcr::{scanner, take_record};
 use crate::shared::paths::take_key;
 use crate::sys::file_in_use::{IN_USE_PAUSE, IN_USE_TRIES, retry_while_in_use};
+pub use crate::sys::recycle_bin::Went;
 use crate::sys::recycle_bin::{NotRecycled, size_on_disk};
 use crate::sys::recycle_bin_check::BinCheck;
 
@@ -306,20 +307,12 @@ pub fn bin_refusal_text(deletion: &TakeDeletion, bins: &mut BinCheck) -> Option<
     ))
 }
 
-/// Where a take [`recycle_take`] removed ended up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Went {
-    ToBin,
-    /// Windows asked all the same and got a Yes.
-    ForGood,
-}
-
 /// Sends a checked take to the Recycle Bin, its record kept first. A take the
 /// bin wouldn't keep is refused whole, before anything moves. A path the
 /// shell refuses is tried again, as a permanent delete's file in use is
 /// (`retry_while_in_use`, #2013): the shell's error doesn't say why it
 /// refused, and trying a path again is safe, since one already gone counts as
-/// done. Blocking.
+/// done. A take any part of which went for good is [`Went::ForGood`]. Blocking.
 pub fn recycle_take(deletion: &TakeDeletion) -> Result<Went, String> {
     if let Some(refusal) = bin_refusal_text(deletion, &mut BinCheck::default()) {
         return Err(refusal);
@@ -327,16 +320,19 @@ pub fn recycle_take(deletion: &TakeDeletion) -> Result<Went, String> {
     keep_record(deletion)?;
     let mut pending = deletion.recycle.clone();
     let mut tries = 1;
+    let mut went = Went::ToBin;
     loop {
         let outcome = crate::sys::recycle_bin::recycle(pending.clone(), |_| {});
+        if outcome.contains(&Ok(Went::ForGood)) {
+            went = Went::ForGood;
+        }
         let (failed, errors): (Vec<PathBuf>, Vec<NotRecycled>) = pending
             .into_iter()
             .zip(outcome)
-            .filter_map(|(path, error)| error.map(|e| (path, e)))
+            .filter_map(|(path, outcome)| outcome.err().map(|e| (path, e)))
             .unzip();
         if failed.is_empty() {
-            let lost = crate::sys::recycle_bin::is_in_bin(&deletion.recycle) == Some(false);
-            return Ok(if lost { Went::ForGood } else { Went::ToBin });
+            return Ok(went);
         }
         if tries >= IN_USE_TRIES || !errors.iter().all(NotRecycled::worth_another_try) {
             let errors: Vec<String> = errors.iter().map(NotRecycled::to_string).collect();
@@ -421,6 +417,7 @@ pub fn remove_emptied_folder(folder: &Path, in_use: impl FnOnce(&Path) -> bool) 
 /// block folder goes. It plans again here, right
 /// before anything is removed, rather than trusting a plan made earlier: the
 /// disk may have changed, and a wrong path must still fail with a message.
+/// It goes file by file, so an error past the plan says part may be gone.
 pub fn delete_take_permanently(
     take_folder: &Path,
     capture_dirs: &[PathBuf],
@@ -805,34 +802,9 @@ mod tests {
         let plan = plan_take_deletion(&take, &dirs(&capture)).unwrap();
         let recycled = recycle_take(&plan);
         letting_go.join().unwrap();
-        purge_recycled_from(&session);
+        crate::sys::recycle_bin::purge_recycled_from(&session);
         assert_eq!(recycled, Ok(Went::ToBin), "found in the bin");
         assert!(!block.exists(), "the block folder went");
-        // Emptied since: a take that is gone and not there.
-        assert_eq!(
-            crate::sys::recycle_bin::is_in_bin(&plan.recycle),
-            Some(false)
-        );
-    }
-
-    /// Empties out of the Recycle Bin whatever was recycled from `folder`.
-    #[cfg(windows)]
-    fn purge_recycled_from(folder: &Path) {
-        let folder = folder.to_path_buf();
-        // On its own thread, as `recycle` does: the shell wants its own COM
-        // apartment.
-        std::thread::spawn(move || {
-            let ours: Vec<_> = trash::os_limited::list()
-                .unwrap()
-                .into_iter()
-                .filter(|item| Path::new(&item.original_parent) == folder)
-                .collect();
-            if !ours.is_empty() {
-                trash::os_limited::purge_all(ours).unwrap();
-            }
-        })
-        .join()
-        .unwrap();
     }
 
     /// #2273: Windows would ask whether to delete it for good, and a Yes would

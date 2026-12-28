@@ -97,8 +97,11 @@ export const AUDITOR_STRINGS = {
     recycledFilesToast: (n) => `Moved ${n} duplicate file${n === 1 ? '' : 's'} to the Recycle Bin.`,
     deletedFilesToast: (n) => `Deleted ${n} duplicate file${n === 1 ? '' : 's'} permanently.`,
     someNotDeletedToast: (n, first) => `${n} file${n === 1 ? ' was' : 's were'} not deleted. ${first}`,
-    deletedStatus: (deleted, failed, permanent) =>
-      `${permanent ? 'Deleted' : 'Moved to the Recycle Bin'}: ${deleted}${failed ? `, ${failed} not deleted` : ''}.`,
+    // `forGood` without `permanent`: Windows asked about those and got a Yes.
+    deletedStatus: (recycled, forGood, failed, permanent) => `${[
+      ...(recycled || !(permanent || forGood) ? [`Moved to the Recycle Bin: ${recycled}`] : []),
+      ...(permanent || forGood ? [`Deleted: ${forGood}`] : []),
+    ].join('. ')}${failed ? `, ${failed} not deleted` : ''}.`,
     deletionFailedToast: (e) => `Deletion failed: ${e}`,
     megabytesLabel: (mb) => `${mb} MB`,
   },

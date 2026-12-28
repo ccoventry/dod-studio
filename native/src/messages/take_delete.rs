@@ -51,8 +51,10 @@ pub fn could_not_recycle(folder: impl Display, errors: impl Display) -> String {
     format!("Couldn't move {folder} to the Recycle Bin: {errors}")
 }
 
+/// A delete for good goes file by file, so one that failed may have taken part
+/// of the take already.
 pub fn could_not_delete(path: impl Display, err: impl Display) -> String {
-    format!("Couldn't delete {path}: {err}")
+    format!("Couldn't delete {path}: {err}. Some of the take's files may be gone already")
 }
 
 /// The take's record couldn't be kept in app data (#1527), so its folder stays.
@@ -106,7 +108,10 @@ mod tests {
             could_not_recycle("t", "a; b"),
             "Couldn't move t to the Recycle Bin: a; b"
         );
-        assert_eq!(could_not_delete("p", "e"), "Couldn't delete p: e");
+        assert_eq!(
+            could_not_delete("p", "e"),
+            "Couldn't delete p: e. Some of the take's files may be gone already"
+        );
         assert_eq!(became_unreadable("f"), "f can no longer be read");
         assert_eq!(
             could_not_keep_record("t", "e"),

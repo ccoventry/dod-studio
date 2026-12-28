@@ -370,9 +370,7 @@ pub async fn delete_take_folders(
                 },
             );
             let removed = if for_good.contains(folder) {
-                delete_take_permanently(&plan.take_folder, &dirs)
-                    .map(|_| Went::ForGood)
-                    .map_err(crate::messages::take_delete::stopped_partway)
+                delete_take_permanently(&plan.take_folder, &dirs).map(|_| Went::ForGood)
             } else {
                 recycle_take(plan)
             };

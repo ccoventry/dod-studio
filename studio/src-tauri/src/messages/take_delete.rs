@@ -12,12 +12,6 @@ pub fn deleted_for_good(folder: impl Display, bytes: u64) -> String {
     format!("[take-delete] deleted {folder} ({bytes} bytes) for good")
 }
 
-/// A delete for good goes file by file, so one that failed (`error`) may have
-/// taken part of the take already.
-pub fn stopped_partway(error: impl Display) -> String {
-    format!("{error}. Some of its files may be gone already")
-}
-
 /// Delete Take stopped the Render tab's `passes` reading a take before moving
 /// it (#2013).
 pub fn stopped_readers(folder: impl Display, passes: &str) -> String {
@@ -55,10 +49,6 @@ mod tests {
         assert_eq!(
             deleted_for_good("D:/t", 10),
             "[take-delete] deleted D:/t (10 bytes) for good"
-        );
-        assert_eq!(
-            stopped_partway("in use"),
-            "in use. Some of its files may be gone already"
         );
         assert_eq!(delete_failed("no"), "[take-delete] no");
         assert_eq!(

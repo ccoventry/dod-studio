@@ -3,11 +3,10 @@
 //! the bin wouldn't keep is left where it is (`recycle_bin_check`): Windows
 //! would ask about each, and a Yes reads like a move to the bin.
 
-#[cfg(any(windows, test))]
-use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+use std::time::SystemTime;
 
 use super::recycle_bin_check::BinCheck;
 use crate::messages::recycle_bin as msg;
@@ -19,6 +18,15 @@ const BATCH: usize = 50;
 /// `COPYENGINE_E_USER_CANCELLED`: Windows' answer when the user says No to its
 /// question.
 const USER_SAID_NO: i32 = 0x8027_0000_u32 as i32;
+
+/// Where a path that left its folder ended up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Went {
+    /// To the Recycle Bin, or it was already gone before the call.
+    ToBin,
+    /// Nowhere: Windows asked all the same and got a Yes.
+    ForGood,
+}
 
 /// Why a path isn't in the Recycle Bin. It is still where it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,10 +73,14 @@ impl From<trash::Error> for NotRecycled {
 }
 
 /// Sends `paths` to the Recycle Bin, in batches, and returns one entry per
-/// path: `None` when it went (or was already gone), else why it didn't. One
-/// the bin wouldn't keep, with the ones before it, is never handed to Windows.
-/// `on_progress` gets how many paths have been handled so far after each
-/// batch, on the caller's thread.
+/// path: where it went, or why it didn't. One the bin wouldn't keep, with the
+/// ones before it, is never handed to Windows. `on_progress` gets how many
+/// paths have been handled so far after each batch, on the caller's thread.
+///
+/// The bin is listed once at the end: Windows says nothing of a question it
+/// asked that got a Yes, so only that tells a delete for good from a move.
+/// One that can't be told (the bin can't be listed, a folder can't be
+/// resolved) counts as moved.
 ///
 /// On a fresh thread: `trash` initialises COM apartment-threaded on whatever
 /// thread calls it and panics if that thread already chose the other model,
@@ -76,27 +88,43 @@ impl From<trash::Error> for NotRecycled {
 pub fn recycle(
     paths: Vec<PathBuf>,
     mut on_progress: impl FnMut(usize),
-) -> Vec<Option<NotRecycled>> {
+) -> Vec<Result<Went, NotRecycled>> {
     let total = paths.len();
     let (tx, rx) = mpsc::channel();
     let worker = std::thread::spawn(move || {
+        let started = SystemTime::now();
         let mut bins = BinCheck::default();
-        let mut outcome = Vec::with_capacity(paths.len());
+        let mut places = Vec::with_capacity(paths.len());
+        let mut refusals = Vec::with_capacity(paths.len());
         for batch in paths.chunks(BATCH) {
-            outcome.extend(recycle_batch(batch, &mut bins));
-            let _ = tx.send(outcome.len());
+            places.extend(batch.iter().map(|path| Place::of(path)));
+            refusals.extend(recycle_batch(batch, &mut bins));
+            let _ = tx.send(refusals.len());
         }
-        outcome
+        let moved = places
+            .iter()
+            .zip(&refusals)
+            .any(|(place, refusal)| place.is_some() && refusal.is_none());
+        let items = if moved { bin_items(started) } else { None };
+        refusals
+            .into_iter()
+            .zip(places)
+            .map(|(refusal, place)| match refusal {
+                Some(why) => Err(why),
+                None => Ok(went(place.as_ref(), items.as_deref())),
+            })
+            .collect()
     });
     for done in rx {
         on_progress(done);
     }
     worker
         .join()
-        .unwrap_or_else(|_| vec![Some(NotRecycled::Failed(msg::STOPPED.to_string())); total])
+        .unwrap_or_else(|_| vec![Err(NotRecycled::Failed(msg::STOPPED.to_string())); total])
 }
 
-/// [`recycle`] for one batch, on the thread that calls Windows.
+/// [`recycle`] for one batch, on the thread that calls Windows: why each path
+/// is still there, `None` for one that isn't.
 fn recycle_batch(batch: &[PathBuf], bins: &mut BinCheck) -> Vec<Option<NotRecycled>> {
     let mut outcome: Vec<Option<NotRecycled>> = batch
         .iter()
@@ -131,49 +159,84 @@ fn recycle_batch(batch: &[PathBuf], bins: &mut BinCheck) -> Vec<Option<NotRecycl
     outcome
 }
 
-/// Whether everything of `paths`, just recycled, is in the Recycle Bin: a Yes
-/// to a question Windows asked all the same deletes for good and is told apart
-/// from a move nowhere else. `None` when the bin can't be listed. On a fresh
-/// thread, as [`recycle`] is.
-pub fn is_in_bin(paths: &[PathBuf]) -> Option<bool> {
-    #[cfg(windows)]
-    {
-        let items = std::thread::spawn(trash::os_limited::list)
-            .join()
-            .ok()?
-            .ok()?;
-        let items: Vec<(PathBuf, PathBuf)> = items
-            .into_iter()
-            .map(|item| (item.original_parent, PathBuf::from(item.name)))
-            .collect();
-        Some(all_listed(paths, &items))
+/// Where the Recycle Bin says an item came from: its real folder and its name,
+/// in lower case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Place {
+    folder: String,
+    name: String,
+}
+
+impl Place {
+    /// `path`'s place before it goes: the bin names the folder a junction, a
+    /// `subst` drive or a short 8.3 name leads to. `None` for one that isn't
+    /// there or whose folder can't be resolved.
+    fn of(path: &Path) -> Option<Self> {
+        path.symlink_metadata().ok()?;
+        let folder = std::fs::canonicalize(path.parent()?).ok()?;
+        let name = path.file_name()?.to_string_lossy();
+        Some(Self::new(&hl_demo_auditor::shown_path(&folder), &name))
     }
-    #[cfg(not(windows))]
-    {
-        let _ = paths;
-        None
+
+    fn new(folder: &str, name: &str) -> Self {
+        Self {
+            folder: folder.to_lowercase(),
+            name: name.to_lowercase(),
+        }
+    }
+
+    /// Whether `item` of the bin is this one. The bin leaves a file's
+    /// extension off its name where Explorer hides it.
+    fn is(&self, item: &Place) -> bool {
+        let stem = Path::new(&self.name).file_stem();
+        self.folder == item.folder
+            && (self.name == item.name || stem.is_some_and(|stem| stem == item.name.as_str()))
     }
 }
 
-/// Whether each of `paths` is among `items`, the bin's (original folder, name)
-/// pairs. By its own name and its folder's: the bin names the folder a
-/// junction or a `subst` drive leads to, and leaves a file's extension off
-/// where Explorer hides it.
-#[cfg(any(windows, test))]
-fn all_listed(paths: &[PathBuf], items: &[(PathBuf, PathBuf)]) -> bool {
-    let same = |a: Option<&OsStr>, b: Option<&OsStr>| match (a, b) {
-        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
-        (a, b) => a.is_none() && b.is_none(),
-    };
-    let folder_name = |folder: Option<&Path>| folder.and_then(Path::file_name).map(OsStr::to_owned);
-    paths.iter().all(|path| {
-        let folder = folder_name(path.parent());
-        items.iter().any(|(parent, name)| {
-            let named = same(path.file_name(), Some(name.as_os_str()))
-                || same(path.file_stem(), Some(name.as_os_str()));
-            named && same(folder.as_deref(), folder_name(Some(parent)).as_deref())
-        })
-    })
+/// Where a path no longer in its folder went, by its `place` before the call
+/// and the bin's `items` after it.
+fn went(place: Option<&Place>, items: Option<&[Place]>) -> Went {
+    match (place, items) {
+        (Some(place), Some(items)) if !items.iter().any(|item| place.is(item)) => Went::ForGood,
+        _ => Went::ToBin,
+    }
+}
+
+/// What went to the Recycle Bin since `started`, `None` when it can't be
+/// listed, which the activity log says. On [`recycle`]'s own thread.
+#[cfg(windows)]
+fn bin_items(started: SystemTime) -> Option<Vec<Place>> {
+    /// Between this clock and the one Windows stamps the bin's items with.
+    const SLACK_SECS: i64 = 5;
+    let since = started
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64)
+        - SLACK_SECS;
+    match trash::os_limited::list() {
+        Ok(items) => Some(
+            items
+                .into_iter()
+                .filter(|item| item.time_deleted >= since)
+                .map(|item| {
+                    Place::new(
+                        &item.original_parent.to_string_lossy(),
+                        &item.name.to_string_lossy(),
+                    )
+                })
+                .collect(),
+        ),
+        Err(error) => {
+            crate::log_markdown(&msg::bin_not_listed(NotRecycled::from(error)));
+            None
+        }
+    }
+}
+
+/// Nothing on another system asks about a delete.
+#[cfg(not(windows))]
+fn bin_items(_: SystemTime) -> Option<Vec<Place>> {
+    None
 }
 
 /// The total size of the files at or under `path`. Links are not followed,
@@ -188,6 +251,26 @@ pub fn size_on_disk(path: &Path) -> u64 {
         .sum()
 }
 
+/// Empties out of the Recycle Bin what a test recycled from `folder`, and
+/// fails when nothing of it is there.
+#[cfg(all(windows, test))]
+pub(crate) fn purge_recycled_from(folder: &Path) {
+    let folder = std::fs::canonicalize(folder).unwrap();
+    let folder = Place::new(&hl_demo_auditor::shown_path(&folder), "").folder;
+    // On its own thread, as `recycle` does.
+    std::thread::spawn(move || {
+        let ours: Vec<_> = trash::os_limited::list()
+            .unwrap()
+            .into_iter()
+            .filter(|item| item.original_parent.to_string_lossy().to_lowercase() == folder)
+            .collect();
+        assert!(!ours.is_empty(), "nothing in the bin from {folder}");
+        trash::os_limited::purge_all(ours).unwrap();
+    })
+    .join()
+    .unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,7 +280,7 @@ mod tests {
         let gone = std::env::temp_dir().join(format!("recycle_gone_{}.dem", std::process::id()));
         let mut seen = vec![];
         let outcome = recycle(vec![gone.clone(), gone], |done| seen.push(done));
-        assert_eq!(outcome, [None, None]);
+        assert_eq!(outcome, [Ok(Went::ToBin), Ok(Went::ToBin)]);
         assert_eq!(seen, [2]);
     }
 
@@ -219,21 +302,41 @@ mod tests {
     }
 
     #[test]
-    fn a_path_gone_but_not_in_the_bin_is_told_from_one_that_is() {
-        let item = |parent: &str, name: &str| (PathBuf::from(parent), PathBuf::from(name));
+    fn a_path_gone_but_not_in_the_bin_went_for_good() {
         let items = [
-            item("f:/caps/session_1", "clip_b0"),
-            item("d:/t/B1", "sound"),
+            Place::new(r"F:\caps\session_1", "clip_b0"),
+            Place::new(r"D:\t\B1", "sound"),
         ];
-        let listed = |path: &str| all_listed(&[path.into()], &items);
-        assert!(listed("g:/link/session_1/Clip_b0"));
-        assert!(listed("d:/t/b1/sound.wav"));
-        assert!(!listed("f:/caps/session_2/clip_b0"));
-        assert!(!listed("f:/caps/session_1/clip_b1"));
-        assert!(!all_listed(
-            &["f:/caps/session_1/clip_b0".into(), "d:/t/b1/all".into()],
-            &items
-        ));
+        let at = |folder: &str, name: &str| went(Some(&Place::new(folder, name)), Some(&items));
+        assert_eq!(at(r"f:\caps\Session_1", "Clip_b0"), Went::ToBin);
+        assert_eq!(at(r"d:\t\b1", "sound.wav"), Went::ToBin, "no extension");
+        assert_eq!(at(r"f:\caps\session_2", "clip_b0"), Went::ForGood);
+        assert_eq!(at(r"g:\old\session_1", "clip_b0"), Went::ForGood);
+        assert_eq!(at(r"f:\caps\session_1", "clip_b1"), Went::ForGood);
+        // Already gone before the call, or a bin that can't be listed.
+        assert_eq!(went(None, Some(&items)), Went::ToBin);
+        assert_eq!(went(Some(&items[0]), None), Went::ToBin);
+    }
+
+    /// The bin is found to hold what was just sent there, and not to once it
+    /// is emptied out again.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_sent_to_the_bin_is_found_there_until_it_is_purged() {
+        let dir = crate::test_support::Scratch::new("recycle_found");
+        let file = dir.path().join("a piece.dem");
+        std::fs::write(&file, b"HLDEMO").unwrap();
+        let started = SystemTime::now();
+        let place = Place::of(&file).unwrap();
+        let outcome = recycle(vec![file.clone()], |_| {});
+        assert!(!file.exists());
+        purge_recycled_from(dir.path());
+        assert_eq!(outcome, [Ok(Went::ToBin)]);
+        let after = std::thread::spawn(move || bin_items(started))
+            .join()
+            .unwrap();
+        assert!(after.is_some());
+        assert_eq!(went(Some(&place), after.as_deref()), Went::ForGood);
     }
 
     #[test]

@@ -21,6 +21,7 @@ use hl_demo_auditor::{
     AuditProgress, Backup, DuplicateGroup, KeyCache, ZipRef, find_duplicates_in, scan_roots,
     scan_roots_and_zips,
 };
+use native::sys::recycle_bin::Went;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -569,6 +570,9 @@ impl Refusal {
 #[derive(Serialize, Debug, Default)]
 pub struct DeleteOutcome {
     pub deleted: Vec<String>,
+    /// How many of `deleted` were to go to the Recycle Bin and went for good:
+    /// Windows asked and got a Yes.
+    pub for_good: usize,
     pub failed: Vec<DeleteFailure>,
 }
 
@@ -732,7 +736,10 @@ pub fn delete_audit_files_impl(
         let list = deletable.iter().map(PathBuf::from).collect();
         native::sys::recycle_bin::recycle(list, &mut report)
             .into_iter()
-            .map(|kept| kept.map(|why| why.to_string()))
+            .map(|went| {
+                outcome.for_good += usize::from(went == Ok(Went::ForGood));
+                went.err().map(|why| why.to_string())
+            })
             .collect()
     };
     for (path, error) in deletable.into_iter().zip(errors) {

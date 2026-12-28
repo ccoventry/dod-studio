@@ -2,12 +2,12 @@
 //! good (#872). It keeps no bin for a network drive, a USB stick or a memory
 //! card, and none where the user turned it off or the file is larger than the
 //! whole bin, and it empties the oldest out of a bin that is full. It then
-//! asks whether to delete for good, and a Yes looks to the caller like a file
-//! that went to the bin, so callers ask here first.
+//! asks whether to delete for good, so callers ask here first.
 //!
-//! A drive whose bin can't be told counts as having none: the file is left
-//! where it is. Only the size of a bin nobody set, on a drive whose own size
-//! can't be read, is left to Windows, which asks.
+//! A drive whose bin can't be told counts as having none. What isn't seen here
+//! (a size set by policy, a path too long for the bin, a drive whose own size
+//! can't be read) is left to Windows, which asks, and `recycle_bin` looks
+//! afterwards whether the file is in the bin.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf, Prefix};

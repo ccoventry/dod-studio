@@ -323,6 +323,19 @@ test('a file that fails to delete stays listed and is reported', async ({ page }
   await expect(page.locator('#audit-results-body .audit-file-path')).toContainText(['E:\\old\\a.dem']);
 });
 
+test('a copy Windows deleted for good is not counted as in the Recycle Bin', async ({ page }) => {
+  await loadHarness(page);
+  await runAudit(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.delete_audit_files = ({ copies }) => ({
+      deleted: copies.map((c) => c.path), for_good: 1, failed: [],
+    });
+  });
+  await page.click('#delete-selected-audits-btn');
+  await confirm(page);
+  await expect(page.locator('#audit-status-text')).toHaveText('Moved to the Recycle Bin: 1. Deleted: 1.');
+});
+
 // "Show demos backed up in archives" (#929): an archive is a backup. A
 // loose demo it holds gets a chip naming it, groups hold loose copies only
 // and are ticked as without archives, and a section below the groups lists
