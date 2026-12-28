@@ -22,6 +22,8 @@ const withBigNumbers = (area, keys) => Object.fromEntries(keys.map((key) => {
   return [key, (...args) => say(...args).replace(/\d{4,}/g, withCommas)];
 }));
 const { MISSING_DEMOS } = MISSING_DEMOS_STRINGS;
+// Taken now: once INSTEAD is in the catalog, the area's own `result` is the one below.
+const missingResult = MISSING_DEMOS.result;
 const missingCounts = withBigNumbers(MISSING_DEMOS, [
   'line', 'checking', 'searching', 'samePlace', 'searchingNear', 'checkingFound', 'onlineOnlyNote', 'damagedFoundNote',
   'result', 'foundNote', 'othersOnlineOnly', 'othersStillOnlineOnly', 'othersSkipped', 'movedMessage', 'useLabel',
@@ -146,7 +148,7 @@ export const DEMOS_PAGE_STRINGS = {
       MISSING_DEMOS: {
         ...missingCounts,
         // One row's own look says its demo's name and no count.
-        result: (found) => (found.name ? MISSING_DEMOS : missingCounts).result(found),
+        result: (found) => (found.name ? missingResult(found) : missingCounts.result(found)),
       },
       QUEUE_ATTENTION: withBigNumbers(QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION, ['barText', 'removeAllConfirm']),
     },
