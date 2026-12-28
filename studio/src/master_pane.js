@@ -475,7 +475,8 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
 
     e.preventDefault();
     rows[newIndex].click();
-    rows[newIndex].scrollIntoView({ block: 'nearest' });
+    // The click draws the list again, so the row to bring into view is a new one.
+    document.querySelector('#master-demo-table-body .table-row-selected')?.scrollIntoView({ block: 'nearest' });
   });
 }
 

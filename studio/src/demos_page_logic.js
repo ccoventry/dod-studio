@@ -3,6 +3,7 @@
 // demos_tick_bar.js and demos_page.js draw it).
 
 import { countsTitle } from './queue_counts.js';
+import { withCommas } from './number_text.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.DEMOS_PAGE;
@@ -32,6 +33,6 @@ export function tickText({ ticked, shown, total }) {
 export function footText({ totals, total }) {
   return {
     text: S.totals(S.shownDemos(totals.demos, total), totals.highlights, totals.selected),
-    title: S.totalsTitle(countsTitle(totals.status), countsTitle(totals.review), totals.selected),
+    title: S.totalsTitle(countsTitle(totals.status, withCommas), countsTitle(totals.review, withCommas), totals.selected),
   };
 }

@@ -114,6 +114,8 @@ function buildPanel({ filters, player, filtersOn, onChange, undo }) {
     onClick: () => {
       filtersOn().forEach(({ clear }) => clear());
       onChange();
+      // With nothing left to clear the button is off, and the focus would go with it.
+      done.focus();
     },
   });
   const done = button('demos-text-btn demos-done', S.CLOSE_FILTERS);
@@ -143,16 +145,18 @@ function buildOnRow(onRemove) {
   let shown = '';
 
   function chip({ label, clear }) {
-    const node = button('demos-chip', label, {
+    const node = button('demos-chip', '', {
       onClick: () => {
         clear();
         onRemove();
       },
     });
     node.setAttribute('aria-label', S.removeFilter(label));
+    // One line, however many names a player used: the rest is in the tooltip.
+    node.title = label;
     const cross = el('span', 'demos-chip-x', '×');
     cross.setAttribute('aria-hidden', 'true');
-    node.append(cross);
+    node.append(el('span', 'demos-chip-text', label), cross);
     return node;
   }
 
