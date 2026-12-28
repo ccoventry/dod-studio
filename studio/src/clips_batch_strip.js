@@ -44,12 +44,13 @@ function clipsWith(jobs, all) {
 /**
  * @param {HTMLElement} parent
  * @param {object} app  news (clips_batch.js), source (clips_source.js), render(takes),
+ *   finish(takes), which renders them as "When a batch finishes" would have,
  *   only: `{ get(), set({ uids, first }) }`, the clips the list is cut down to and those
  *   of them that come first, or null for all.
  * @returns {{ refresh: () => void, borrowLines: () => () => void }}  borrowLines() moves
  *   today's bar and lines in here and returns what gives them back.
  */
-export function buildBatchStrip(parent, { news, source, render, only }) {
+export function buildBatchStrip(parent, { news, source, render, finish, only }) {
   const strip = el('section', 'clips-strip');
   strip.setAttribute('aria-label', S.LABEL);
 
@@ -179,7 +180,7 @@ export function buildBatchStrip(parent, { news, source, render, only }) {
     const takes = new Map((waiting.length ? waiting : failed).map(source.viewOf).map(({ take }) => [take?.key, take]));
     takes.delete(undefined);
     offer(renderBtn, takes.size && !busy ? { label: (waiting.length ? S.renderCaptured : S.renderAgain)(takes.size) } : {});
-    pressed.render = () => render([...takes.values()]);
+    pressed.render = () => (waiting.length ? finish : render)([...takes.values()]);
   }
 
   /** Moves the focus on when the button that had it went, as × does with all of them.

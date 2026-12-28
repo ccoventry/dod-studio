@@ -10,6 +10,11 @@ const press = (page, name) => strip(page).getByRole('button', { name, exact: tru
 const place = (page, name) => page.locator('.clip-item').filter({ hasText: name }).locator('.clip-status');
 const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c).map((i) => i.args), cmd);
 const [FIRST, SECOND, THIRD, FOURTH] = TICKS;
+/** Picks `value` in one of today's settings, which are on another page. */
+const choose = (page, id, value) => page.locator(id).evaluate((box, picked) => {
+  box.value = picked;
+  box.dispatchEvent(new Event('change', { bubbles: true }));
+}, value);
 
 test('while it runs, the strip says which clip, and each row where it is', async ({ page }) => {
   await bootClips(page);
@@ -43,7 +48,8 @@ test('while it runs, the strip says which clip, and each row where it is', async
 
 test('Stop after this clip asks once, and what is left is one press away', async ({ page }) => {
   await bootClips(page);
-  await page.locator('#config-finish-clips').evaluate((box) => { box.value = 'finish'; box.dispatchEvent(new Event('change', { bubbles: true })); });
+  await choose(page, '#config-finish-clips', 'finish');
+  await choose(page, '#config-finish-codec-frames', 'h264');
   const payload = await startBatch(page);
   await goTo(page, 1);
   await press(page, 'Stop after this clip');
@@ -68,6 +74,11 @@ test('Stop after this clip asks once, and what is left is one press away', async
   // Their own stop is no fault.
   await expect(place(page, THIRD).locator('.clip-problem')).toHaveCount(0);
   await expect(place(page, THIRD)).toContainText('Not reached: the batch was stopped after an earlier clip');
+  // As the batch would have rendered them, had it run to its end.
+  await press(page, 'Render the 2 captured');
+  await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBeGreaterThan(0);
+  const [{ payload: rendered }] = await calls(page, 'queue_render_batch');
+  expect([rendered.codec, rendered.capture_fps, rendered.render_directories.length]).toEqual(['h264', 120, 2]);
 });
 
 test('while the batch waits for room, it is stopped without another clip', async ({ page }) => {
@@ -169,14 +180,26 @@ test('a batch bigger than the drive may start as soon as its renders make the ro
   await renderEarly(true);
   // The renders free nothing while their takes are kept.
   await expect(run).toHaveAttribute('title', /Insufficient disk space/);
-  const takes = (choice) => page.locator('#config-take-after-finish').evaluate((box, value) => {
-    box.value = value;
-    box.dispatchEvent(new Event('change', { bubbles: true }));
-  }, choice);
+  const takes = (choice) => choose(page, '#config-take-after-finish', choice);
   await takes('delete');
+  await expect(page.locator('#themed-confirm-ok-btn')).toBeVisible();
+  // Nothing is deleted while that is still being asked.
+  const needs = await run.getAttribute('title');
+  await page.locator('#config-capture-fps').evaluate((box) => {
+    box.value = '100';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(run).not.toHaveAttribute('title', needs);
+  await expect(run).toHaveAttribute('title', /Insufficient disk space/);
   await page.locator('#themed-confirm-ok-btn').click();
   await expect(run).toHaveAttribute('aria-disabled', 'false');
   await renderEarly(false);
+  await expect(run).toHaveAttribute('aria-disabled', 'true');
+  // "Only when space is needed" makes the room before the batch.
+  const whenNeeded = page.locator('#config-take-delete-when-needed');
+  await whenNeeded.evaluate((box) => box.click());
+  await expect(run).toHaveAttribute('aria-disabled', 'false');
+  await whenNeeded.evaluate((box) => box.click());
   await expect(run).toHaveAttribute('aria-disabled', 'true');
   await renderEarly(true);
   await expect(run).toHaveAttribute('aria-disabled', 'false');
