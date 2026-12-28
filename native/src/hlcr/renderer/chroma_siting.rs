@@ -54,7 +54,8 @@ pub(super) struct GivenUp;
 
 /// The filter `job`'s main picture goes through before it is encoded:
 /// [`UNTAG`], or `None` when the render needs none ([`can_need_untag`]), is
-/// a Custom one with a filter of its own, or has an FFmpeg that can't do it. Starts FFmpeg once to ask, for a take that is a video.
+/// a Custom one with a filter of its own, or has an FFmpeg that can't do it.
+/// Starts FFmpeg once to ask, for a take that is a video.
 pub(super) async fn filter_for(job: &RenderJob) -> Result<Option<&'static str>, GivenUp> {
     if !can_need_untag(&job.clip, &job.config) {
         return Ok(None);
