@@ -132,7 +132,7 @@ const AGR_SOUND_LINES: &str = "\n# AGR capture: sound only, the picture goes to 
 ///
 /// The probe that introduced this settled all four of its open questions
 /// against a real capture: {AFX_STREAM_PATH} resolves to the per-stream
-/// folder, it follows mirv_movie_filename (so the _route_N junction routing
+/// folder, it follows mirv_movie_filename (so the capture link junction routing
 /// keeps working), takes are still auto-numbered into take0000, and
 /// sound.wav still lands beside the video.
 ///
@@ -211,8 +211,8 @@ pub(super) fn record_alias_lines(config: &PatcherConfig) -> String {
 
 /// The helper cfg line defining a block's `<demo>_route_<N>` alias, scheduled
 /// at the block's record start just ahead of `sys_record_start`, writing
-/// through the link `route` beside `hl.exe` (`drive_route` or
-/// `take_link_name`).
+/// through the link `route` beside `hl.exe` (the drive's capture link,
+/// `drive_route` or the next name picked for it, or `take_link_name`).
 ///
 /// For the movie modes it points `mirv_movie_filename` at the block's take
 /// folder; HLAE makes the folder itself. In AGR mode it also starts both of

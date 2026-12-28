@@ -177,7 +177,20 @@ pub struct RenderAttempt {
     pub take: Option<String>,
 }
 
-/// Writes a take's capture settings into its block folder.
+/// Writes a take's capture settings into its block folder at the batch's end,
+/// keeping the renders its file already lists: a take can be rendered while
+/// the batch runs (#861). One step to the file's other writers and readers.
+pub fn write_keeping_renders(block_folder: &Path, meta: SessionMeta) -> std::io::Result<()> {
+    with_file_lock(|| {
+        let renders = read_unlocked(block_folder)
+            .map(|on_disk| on_disk.renders)
+            .unwrap_or_default();
+        write(block_folder, &SessionMeta { renders, ..meta })
+    })
+}
+
+/// Writes a take's capture settings into its block folder. The caller holds
+/// the file lock ([`with_file_lock`]).
 ///
 /// Best-effort by design: a capture that succeeded must not be reported as
 /// failed because a metadata file could not be written, so callers log the
@@ -195,6 +208,33 @@ pub fn write(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
     std::fs::write(block_folder.join(TAKE_FILE), json)
 }
 
+/// Adds what a take was planned to hold, and what it was captured with, to
+/// its file while its batch still runs, for a render that starts before the
+/// batch's end writes the whole record (Render While Capturing, #861): its
+/// kill times come from the plan. The capture rate stays unknown (#2010)
+/// and the history as it is. A file that already has a plan keeps it: the
+/// batch's end got there first, and knows more (a clip that came up short).
+/// Logged, not returned, when it can't be saved: the video then only lacks
+/// its kill times.
+pub fn note_plan(
+    block_folder: &Path,
+    plan: Option<super::take_plan::TakePlan>,
+    settings: Option<super::take_settings::CaptureSettings>,
+) {
+    let saved = update_file(block_folder, |meta, _| {
+        if meta.plan.is_none() {
+            meta.plan = plan;
+            meta.settings = settings;
+        }
+    });
+    if let Err(e) = saved {
+        crate::log_markdown(&crate::messages::render::plan_not_noted(
+            block_folder.display(),
+            e,
+        ));
+    }
+}
+
 /// The capture settings recorded for a take, or `None` when there are none.
 ///
 /// `None` is the normal answer for every take captured before this existed, and
@@ -203,12 +243,22 @@ pub fn write(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
 ///
 /// A take whose folder Studio removed (#1527) answers from the record kept in
 /// app data, so its history and capture rate outlive the folder.
+///
+/// Waits for a write in progress: a write empties the file first, and a
+/// render that starts at the batch's end reads it just as the end writes it.
+/// Never call it inside [`with_file_lock`].
 pub fn read_for_take(take_folder: &Path) -> Option<SessionMeta> {
+    with_file_lock(|| read_unlocked(take_folder))
+}
+
+/// [`read_for_take`] for a caller that holds the file lock.
+fn read_unlocked(take_folder: &Path) -> Option<SessionMeta> {
     read_located(take_folder).map(|(_, meta)| meta)
 }
 
-/// What `read_for_take` reads, with the folder the record describes: the
-/// folder holding the file, or the block folder of a kept record.
+/// What `read_unlocked` reads, with the folder the record describes: the
+/// folder holding the file, or the block folder of a kept record. The caller
+/// holds the file lock.
 fn read_located(take_folder: &Path) -> Option<(PathBuf, SessionMeta)> {
     read_on_disk(take_folder).or_else(|| {
         let block = super::take_record::block_folder_of(take_folder)?;
@@ -241,10 +291,12 @@ pub fn read_exact(dirs: &[&Path]) -> Result<Option<SessionMeta>, PathBuf> {
     Ok(found)
 }
 
-/// Holds off every history write while `f` runs, so what `f` reads is not
-/// overtaken by a render ending at the same moment.
-pub fn with_history_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = lock_or_recover(&HISTORY_WRITE);
+/// Holds off every other read and write of a take's file while `f` runs, so
+/// what `f` reads is whole and not overtaken by a render ending at the same
+/// moment. `f` must not call what takes the lock itself: [`read_for_take`],
+/// [`read_take_history`] and all that reads through them, or a history write.
+pub fn with_file_lock<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = lock_or_recover(&TAKE_FILES);
     f()
 }
 
@@ -268,9 +320,9 @@ fn read_on_disk(take_folder: &Path) -> Option<(PathBuf, SessionMeta)> {
 
 // ── Render history (#438) ────────────────────────────────────────────────────
 
-/// Serialises history writes: a take's colour and HUD streams render as two
-/// jobs at once, and both update the same file.
-static HISTORY_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Serialises the reads and writes of the takes' files: a take's colour and
+/// HUD streams render as two jobs at once, and both update the same file.
+static TAKE_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Where a take's history is saved.
 enum HistoryTarget {
@@ -337,7 +389,7 @@ pub struct TakeHistory {
 
 /// `read_history`, split for automatic take cleanup.
 pub fn read_take_history(take_folder: &Path) -> TakeHistory {
-    let Some((dir, meta)) = read_located(take_folder) else {
+    let Some((dir, meta)) = with_file_lock(|| read_located(take_folder)) else {
         return TakeHistory::default();
     };
     let take = TakeInRecord::of(take_folder, &dir);
@@ -653,7 +705,22 @@ fn update_history(
     take_folder: &Path,
     change: impl FnOnce(&mut Vec<RenderAttempt>, &TakeInRecord),
 ) -> std::io::Result<()> {
-    let _guard = lock_or_recover(&HISTORY_WRITE);
+    update_file(take_folder, |meta, record_dir| {
+        change(
+            &mut meta.renders,
+            &TakeInRecord::of(take_folder, record_dir),
+        )
+    })
+}
+
+/// Applies `change` to a take's record, new when it has none, and saves it.
+/// `change` is given the folder the record describes too, as `read_located`
+/// returns it.
+fn update_file(
+    take_folder: &Path,
+    change: impl FnOnce(&mut SessionMeta, &Path),
+) -> std::io::Result<()> {
+    let _guard = lock_or_recover(&TAKE_FILES);
     let Some((target, mut meta)) = history_file(take_folder) else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -665,10 +732,7 @@ fn update_history(
         HistoryTarget::Kept(block) => block.clone(),
         HistoryTarget::File(path) => path.parent().map(Path::to_path_buf).unwrap_or_default(),
     };
-    change(
-        &mut meta.renders,
-        &TakeInRecord::of(take_folder, &record_dir),
-    );
+    change(&mut meta, &record_dir);
     match target {
         HistoryTarget::Kept(block) => super::take_record::keep(&block, &meta),
         HistoryTarget::File(path) => {

@@ -334,7 +334,7 @@ fn apply_command_menu(hide: bool) -> Result<(), String> {
 
 fn complain_once(why: &str) {
     if !COMPLAINED.swap(true, Ordering::Relaxed) {
-        crate::commands::console_print(&format!("{NAME}: {why}\n"));
+        crate::commands::console_notice(&format!("{NAME} not applied -- {why}\n"));
         unsafe { crate::debug::report(&format!("voice_menus: {why}")) };
     }
 }

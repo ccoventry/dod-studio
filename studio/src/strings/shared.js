@@ -1,7 +1,7 @@
 // strings/shared.js: the app's text for dialogs, widgets and progress lines used by several areas.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
-import { counted } from '../plural.js';
+import { counted, plural } from '../plural.js';
 
 export const SHARED_STRINGS = {
   // ── Clear All / Clear Selected / Remove Tracked Demo modal ───────────────
@@ -65,6 +65,9 @@ export const SHARED_STRINGS = {
     endLog: (outcome, elapsed, read, unchanged) => `[scan] ${outcome} after ${elapsed}: ${counted(read, 'demo', 'demos')} read, ${unchanged} unchanged`,
     endLogSplit: (cached, notCached, elapsed) => ` (${cached} from the analyzer cache, ${notCached} not${notCached > 0 ? `: those took ${elapsed}` : ''})`,
     failedLog: (elapsed, err) => `[scan] failed after ${elapsed}: ${err}`,
+    // Rows from an older project that got the hash of how their file ends
+    // (demo_identity.js, #1972).
+    endsFilledLog: (demos) => `[scan] noted how ${counted(demos, 'demo', 'demos')} of an older project ${plural(demos, 'ends', 'end')}, to tell damaged copies from ${plural(demos, 'it', 'them')}`,
   },
   // The name placeholders both templates share (#751): their chip rows, and
   // what each means where the clip name and Rename Demos agree. Each

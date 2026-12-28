@@ -2,17 +2,17 @@
 //! channel-based patch worker.
 
 use super::*;
-use crate::sys::folder_link::link_junction;
 
 pub struct WorkspaceGuard {
     pub session_junction: std::path::PathBuf,
     pub exit_trigger: std::path::PathBuf,
     pub pool_junctions: Vec<std::path::PathBuf>,
-    /// The `_route_N` junctions `build_batch_queue` creates beside `hl.exe`, one
-    /// per drive a batch routes blocks to.
+    /// The capture links (`_dodstudio_capture_link_N`) `build_batch_queue`
+    /// made or kept beside `hl.exe` for this batch, one per drive it routes
+    /// blocks to ([`batch_capture_links`]).
     ///
-    /// These were created but never unlinked: the only thing that removed one
-    /// was the *next* batch reusing that index, so a `_route_0` sat in the game
+    /// These were once made but never unlinked: the only thing that removed
+    /// one was the *next* batch reusing that index, so a link sat in the game
     /// folder indefinitely after a capture. Tracked here so they go the same way
     /// as the pool junctions — when the batch ends, not when another begins.
     pub route_junctions: Vec<std::path::PathBuf>,
@@ -30,22 +30,12 @@ impl Drop for WorkspaceGuard {
                 e,
             ));
         }
-        // Unlink every dod_pool_N and _route_N junction. `remove_dir` unlinks a
-        // junction without touching what it points at, and NotFound is expected
-        // for any index this batch did not route to.
         for junction in self
             .pool_junctions
             .iter()
             .chain(self.route_junctions.iter())
         {
-            if let Err(e) = std::fs::remove_dir(junction)
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                crate::log_markdown(&crate::messages::cleanup_pool_junction_failed(
-                    junction.display(),
-                    e,
-                ));
-            }
+            unlink_batch_link(junction);
         }
         // Signal dirs (DOD_STUDIO_EXIT_TRIGGER) are directories, not files.
         // Use remove_dir_all; silently ignore NotFound, log anything else.
@@ -64,47 +54,37 @@ impl Drop for WorkspaceGuard {
     }
 }
 
-/// Makes the `_route_<N>` junction beside `hl.exe` for every drive in
-/// `drives` that is a configured capture directory, pointing at its session
-/// folder (`<capture_dir>/<session_id>`, made if missing), so a block's
-/// `mirv_movie_filename _route_<N>/...` lands on that drive. A junction left
-/// from an earlier batch is replaced. Errors only when a capture directory's
-/// path can't be made absolute; a junction that fails to link is logged
-/// (#1915), since its drive's takes won't arrive.
-pub(super) fn make_route_junctions(
-    config: &PatcherConfig,
-    drives: &std::collections::HashSet<usize>,
-) -> std::io::Result<()> {
-    let game_path_buf = std::path::PathBuf::from(&config.game_path);
-    let hl_exe_parent = game_path_buf.parent().unwrap_or(std::path::Path::new(""));
-    for &drive_idx in drives {
-        if let Some(out_dir) = config.capture_directories.get(drive_idx) {
-            let absolute_drive = std::path::absolute(out_dir)?;
-            let session_dir = if !config.session_id.is_empty() {
-                absolute_drive.join(&config.session_id)
-            } else {
-                absolute_drive
-            };
-
-            if !session_dir.exists() {
-                let _ = std::fs::create_dir_all(&session_dir);
-            }
-
-            let junction_path = hl_exe_parent.join(format!("_route_{}", drive_idx));
-            let _ = std::fs::remove_dir(&junction_path);
-
-            if let Err(e) = link_junction(&junction_path, &session_dir) {
-                crate::log_markdown(&e.line(&junction_path, &session_dir));
+/// Unlinks one of a batch's `dod_pool_N` or capture links when the batch
+/// ends; what it points at stays. Nothing there is fine (gone already).
+/// Anything that is not a junction (a real folder or a file) is left and
+/// logged: the game makes a real folder of a link's name when it records
+/// through a link that is missing, so takes may be in it, and Studio never
+/// removes a user's folder (#2350).
+fn unlink_batch_link(path: &std::path::Path) {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) if crate::sys::junction::is_junction(path) => {
+            if let Err(e) = crate::sys::junction::remove(path) {
+                crate::log_markdown(&crate::messages::batch_links::cleanup_link_failed(
+                    path.display(),
+                    e,
+                ));
             }
         }
+        Ok(_) => crate::log_markdown(&crate::messages::batch_links::cleanup_left_real_folder(
+            path.display(),
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => crate::log_markdown(&crate::messages::batch_links::cleanup_link_failed(
+            path.display(),
+            e,
+        )),
     }
-    Ok(())
 }
 
 /// Whether this batch routes each clip live (#1489): each block is written
 /// through a link of its own ([`take_link_name`]) that Studio may point at
 /// another capture drive before the clip starts, rather than through its
-/// planned drive's `_route_<N>`.
+/// planned drive's capture link ([`drive_route`]).
 ///
 /// Only with Render While Capturing and takes deleted once their clip is
 /// finished (`PatcherConfig::render_while_capturing` is both), so renders

@@ -625,6 +625,89 @@ fn takes_side_by_side_below_the_records_folder_share_it_too() {
     }
 }
 
+/// #2067: a take rendered while its batch runs has its plan before its
+/// render starts, keeps it through the render's history, and still has no
+/// capture rate of its own.
+#[test]
+fn a_noted_plan_is_there_for_the_render_and_leaves_the_rate_unknown() {
+    let (_root, block, take) = block_with_take("noted_plan", "session_x", "dodstudio_chain_01_b0");
+    let plan = super::super::take_plan::TakePlan {
+        length_secs: 10.0,
+        kill_offsets_secs: vec![2.0],
+        sped_up: Vec::new(),
+        lead_secs: None,
+        kills: Vec::new(),
+    };
+    note_plan(&block, Some(plan.clone()), None);
+    record_render_start(&take, &attempt_at(5, "all")).expect("start");
+    let meta = read_for_take(&take).expect("a record");
+    assert_eq!(meta.plan, Some(plan));
+    assert_eq!(meta.renders.len(), 1);
+    assert_eq!(recorded_fps(&take), None);
+}
+
+/// A render that starts while the batch's end writes the file reads it
+/// whole, not the half that is there.
+#[test]
+fn a_read_waits_for_a_write_in_progress() {
+    let (_root, block, take) = block_with_take("read_waits", "session_w", "dodstudio_chain_01_b0");
+    let whole = SessionMeta::new("session_w".to_string(), 120);
+    let json = serde_json::to_vec(&whole).unwrap();
+    let (writing, half_written) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            with_file_lock(|| {
+                std::fs::write(block.join(TAKE_FILE), &json[..json.len() / 2]).unwrap();
+                writing.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                std::fs::write(block.join(TAKE_FILE), &json).unwrap();
+            });
+        });
+        half_written.recv().unwrap();
+        assert_eq!(render_fps(&take, 300), (120, true));
+    });
+}
+
+#[test]
+fn the_batchs_end_keeps_the_renders_made_while_it_ran() {
+    let (_root, block, take) =
+        block_with_take("keeps_renders", "session_k", "dodstudio_chain_01_b0");
+    record_render_start(&take, &attempt_at(5, "all")).expect("start");
+    write_keeping_renders(&block, SessionMeta::new("session_k".to_string(), 120)).unwrap();
+    let meta = read_for_take(&take).expect("a record");
+    assert_eq!(meta.renders.len(), 1);
+    assert_eq!(meta.capture_fps, 120);
+}
+
+/// A `note_plan` that comes after the batch's end (its last clip) changes
+/// nothing: not the rate, and not a plan whose kills the end took out.
+#[test]
+fn a_plan_noted_after_the_batchs_end_leaves_its_record_as_it_is() {
+    let (_root, block, _take) = block_with_take("noted_late", "session_y", "dodstudio_chain_01_b0");
+    let ended = super::super::take_plan::TakePlan {
+        length_secs: 10.0,
+        kill_offsets_secs: vec![2.0],
+        sped_up: Vec::new(),
+        lead_secs: None,
+        kills: Vec::new(),
+    };
+    let noted = super::super::take_plan::TakePlan {
+        kills: vec![super::super::take_plan::PlannedKill {
+            at_secs: 2.0,
+            headshot: false,
+            weapon: String::new(),
+        }],
+        ..ended.clone()
+    };
+    let mut record = SessionMeta::new("session_y".to_string(), 300);
+    record.plan = Some(ended.clone());
+    write(&block, &record).expect("the batch's end");
+    note_plan(&block, Some(noted), None);
+    let meta = read_for_take(&block).expect("a record");
+    assert_eq!(meta.plan, Some(ended));
+    assert_eq!(meta.capture_fps, 300);
+}
+
 /// A started attempt is written as `started`, and one an older build
 /// wrote as `interrupted` reads as the same thing.
 #[test]
