@@ -23,6 +23,7 @@ export const HIGHLIGHTS_SIDE_STRINGS = {
         SELECT_ALL_LABEL: 'Tick all',
         SELECT_ALL_CB_TITLE: 'Ticks or unticks every highlight shown',
         rowCheckLabel: (rowNum) => `Tick highlight ${rowNum}`,
+        SKIPPED_CB_TITLE: 'Marked Skip, so it can\'t be captured. Press Skip again, or Keep or Maybe, to use it.',
       },
       SAME_HIGHLIGHT: {
         badgeTitle: (...args) => tickAll(SAME.badgeTitle(...args)),

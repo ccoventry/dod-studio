@@ -8,7 +8,7 @@ const { INSTEAD } = STRINGS.HIGHLIGHTS_SIDE;
 const swapped = Object.entries(INSTEAD).flatMap(([area, texts]) => Object.keys(texts).map((key) => [area, key]));
 const texts = () => swapped.map(([area, key]) => STRINGS[area][key]);
 const said = (text) => (typeof text === 'function' ? text(1, 'other.dem', 'D:/demos', false) : text);
-const GONE = /Select All|Select\/deselect|Select highlight|highlights selected|Highlight Details|Highlights tab|View Match Telemetry|the Workspace/;
+const GONE = /Select All|Select\/deselect|Select highlight|Set Review back|highlights selected|Highlight Details|Highlights tab|View Match Telemetry|the Workspace/;
 
 describe("the new look's words", () => {
   it.each(swapped)('%s.%s has one of today\'s texts to stand in for, which names something that look has not', (area, key) => {

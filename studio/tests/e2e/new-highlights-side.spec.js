@@ -64,6 +64,7 @@ test('a card keeps every control it had, each with its name', async ({ page }) =
   await expect(cards(page)).toHaveCount(6);
   await expect(card.getByRole('checkbox', { name: 'Tick highlight 2' })).toBeChecked();
   await expect(card.getByRole('group', { name: 'Review' }).getByRole('button')).toHaveText(['Keep', 'Maybe', 'Skip']);
+  await expect(card.getByRole('combobox', { name: 'Review' })).toHaveCount(0); // They stand in for it.
   await expect(card.getByRole('combobox', { name: 'Status' })).toHaveValue('Captured');
   for (const name of ['First kill', 'Last kill']) await expect(card.getByRole('spinbutton', { name })).toBeVisible();
   for (const name of ['Watch in Game', 'Test Capture']) await expect(card.getByRole('button', { name })).toBeVisible();
@@ -89,6 +90,8 @@ test('Keep, Maybe and Skip are one press each, and a press on the chosen one cle
   const counts = page.locator('.demo-card').filter({ hasText: NAMES.AVALANCHE }).locator('.demo-card-line').filter({ hasText: 'highlights' });
   await expect(chosen(0)).toHaveText('Keep');
   await expect(chosen(0)).toHaveCSS('text-decoration-line', 'underline');
+  const colour = (word) => marks(0).getByRole('button', { name: word }).evaluate((el) => getComputedStyle(el).color);
+  expect(await colour('Keep')).not.toBe(await colour('Skip'));
   await expect(chosen(4)).toHaveCount(0);
   const before = await counts.textContent();
   // The card stays where it is, a long way down too.
@@ -103,6 +106,9 @@ test('Keep, Maybe and Skip are one press each, and a press on the chosen one cle
   await marks(4).getByRole('button', { name: 'Keep' }).click();
   await expect(chosen(4)).toHaveCount(0);
   await expect(counts).toHaveText(before);
+  // A double click is one press.
+  await marks(4).getByRole('button', { name: 'Maybe' }).dblclick();
+  await expect(chosen(4)).toHaveText('Maybe');
   // By the keyboard, which keeps its place: Tab goes from word to word, and Skip unticks.
   await marks(1).getByRole('button', { name: 'Keep' }).focus();
   await page.keyboard.press('Tab');
@@ -115,6 +121,16 @@ test('Keep, Maybe and Skip are one press each, and a press on the chosen one cle
   await page.keyboard.press('Space');
   await expect(chosen(1)).toHaveCount(0);
   await expect(cards(page).nth(1).locator('.streak-select-cb')).toBeEnabled();
+});
+
+test('in a small window the marks start where the lines around them do', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await bootSide(page);
+  const [word, weapons] = await cards(page).first().evaluate((card) => {
+    const keep = card.querySelector('.highlights-mark');
+    return [keep.getBoundingClientRect().left + parseFloat(getComputedStyle(keep).paddingLeft), card.querySelector('.highlight-weapons').getBoundingClientRect().left];
+  });
+  expect(word).toBeCloseTo(weapons, 0);
 });
 
 test('what is ticked is said in words, with the ones the Player box hides', async ({ page }) => {
@@ -269,12 +285,15 @@ test('a skipped card can still be read and changed back', async ({ page }) => {
   await bootSide(page);
   const skip = cards(page).nth(5);
   await expect(skip.locator('.streak-select-cb')).toBeDisabled();
-  await expect(skip.locator('.highlight-main')).toHaveCSS('opacity', '0.65');
+  for (const part of ['.highlight-weapons', '.streak-time', '.highlight-fields']) await expect(skip.locator(part)).toHaveCSS('opacity', '0.65');
+  // The words aren't dimmed: they are the way back.
+  for (const part of ['.highlight-main', '.highlight-head', '.highlights-marks']) await expect(skip.locator(part)).toHaveCSS('opacity', '1');
+  await expect(skip.locator('.streak-select-cb')).toHaveAttribute('title', /Press Skip again/);
   // Locked, and seen to be.
   await expect(skip.locator('.streak-select-cb')).toHaveCSS('cursor', 'not-allowed');
   await expect(skip.locator('.streak-select-cb')).toHaveCSS('border-top-style', 'dashed');
   await skip.getByRole('button', { name: 'Keep' }).click();
-  await expect(skip.locator('.highlight-main')).toHaveCSS('opacity', '1');
+  await expect(skip.locator('.highlight-weapons')).toHaveCSS('opacity', '1');
   await expect(skip.locator('.streak-select-cb')).toBeEnabled();
 });
 

@@ -9,11 +9,13 @@ const SHOTS = {
   smallest: [800, 600, NAMES.AVALANCHE],
   damaged: [1440, 900, NAMES.DAMAGED],
   usual: [1200, 760, NAMES.HLTV],
+  skipped: [1440, 900, NAMES.AVALANCHE],
 };
 for (const [name, [width, height, demo]] of Object.entries(SHOTS)) {
   test(`picture ${name}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await bootSide(page, { name: demo });
+    if (name === "skipped") await page.locator(".highlight-card").last().scrollIntoViewIfNeeded();
     if (name === 'hltv') await page.locator('.highlight-card').first().locator('.streak-status-select').focus();
     if (name === 'normal') await page.locator('.capture-history-toggle').first().click();
     await page.evaluate(() => {

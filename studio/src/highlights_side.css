@@ -156,9 +156,13 @@ html.new-ui #detail-pane .highlight-card:has(.streak-select-cb:checked) {
   border-color: var(--accent-line);
 }
 
-/* A Skip card is dimmed, and its mark still has to be read to be changed back. */
-html.new-ui #detail-pane .highlight-card > :not(.capture-history-list) {
+/* A Skip card is dimmed, all but the mark, which is how it is changed back. */
+html.new-ui #detail-pane :is(.highlight-card > :not(.capture-history-list), .highlight-weapons, .highlight-head > :not(.highlights-marks)) {
   opacity: max(var(--card-dim, 1), 0.65);
+}
+
+html.new-ui #detail-pane .highlight-card > .highlight-main:not(.capture-history-list) {
+  opacity: 1;
 }
 
 html.new-ui #detail-pane .streak-kills {
@@ -179,7 +183,12 @@ html.new-ui #detail-pane .streak-player {
 /* Keep, Maybe and Skip: the chosen one in its colour with a line under it. */
 .highlights-marks {
   display: inline-flex;
-  margin-left: 2px;
+  /* The words' own padding, so on a line of their own they start where the others do. */
+  margin-left: -8px;
+}
+
+html.new-ui #detail-pane .highlight-head > :has(+ .streak-curation-select) {
+  margin-right: 10px;
 }
 
 html.new-ui #detail-pane .highlights-mark {

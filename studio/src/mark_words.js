@@ -16,7 +16,9 @@ function wordsFor(box, press) {
   words.title = STRINGS.HIGHLIGHTS_SIDE.MARKS_TITLE;
   for (const { value, text } of [...box.options].filter((option) => option.value)) {
     const chosen = box.value === value;
-    const word = button('highlights-mark', text, { onClick: () => press(value, chosen ? '' : value) });
+    // A double click is one press: its second click would clear what its first chose.
+    const onClick = (e) => { if (e.detail < 2) press(value, chosen ? '' : value); };
+    const word = button('highlights-mark', text, { onClick });
     word.dataset.mark = value;
     word.setAttribute('aria-pressed', String(chosen));
     if (chosen) word.style.color = REVIEW_COLORS[value];
