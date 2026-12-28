@@ -85,20 +85,27 @@ describe('review_event toasts', () => {
     const { startHighlightReview } = await import('./ipc_bridge.js');
     startHighlightReview.mockResolvedValue({ count: 3, launched: false });
     (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
-    const streaks = [10, 20, 30].map((tick) => ({ player_index: 2, kills: [[tick, tick, 'K98']], viewdemo_times: [tick] }));
+    const streaks = [10, 20, 30, 40].map((tick) => ({ player_index: 2, kills: [[tick, tick, 'K98']], viewdemo_times: [tick] }));
     const action = { label: 'Open Clips', onClick: vi.fn() };
-    const onEvent = wire({ demos: [{ path: 'a.dem', streaks }], answersLook: { ended: (keeps) => ({ more: ` ${keeps} kept.`, action }) } });
+    const onEvent = wire({ demos: [{ path: 'a.dem', streaks }], answersLook: { ended: ({ keeps, maybes }) => ({ more: ` ${keeps} and ${maybes}.`, action }) } });
     const answer = (streak, verdict) => onEvent({ payload: { kind: 'answer', demo: 'a.dem', key: streakUid('a.dem', streak), verdict, from: 1, to: 1 } });
     await onEvent.startReview(['a.dem'], { covers: 'all' });
     answer(streaks[0], 'yes');
     answer(streaks[1], 'yes');
     answer(streaks[1], 'skip');
     answer(streaks[2], 'yes');
-    expect(streaks.map((s) => s.selected === true)).toEqual([true, false, true]);
+    answer(streaks[3], 'maybe');
+    expect(streaks.map((s) => s.selected === true)).toEqual([true, false, true, false]);
     onEvent({ payload: { kind: 'ended', reason: 'stopped' } });
     const [text, , , options] = showToast.mock.calls.at(-1);
-    expect(text).toBe(`${STRINGS.REVIEW.endedToast('stopped', 4)} 2 kept.`);
+    expect(text).toBe(`${STRINGS.REVIEW.endedToast('stopped', 5)} 2 and 1.`);
     expect(options.action).toBe(action);
+    // One that ends on a demo that doesn't load says it too.
+    await onEvent.startReview(['a.dem'], { covers: 'all' });
+    answer(streaks[1], 'yes');
+    onEvent({ payload: { kind: 'ended', reason: 'load_timeout', demo: 'a.dem' } });
+    expect(showToast.mock.calls.at(-1)[0]).toMatch(/ 1 and 0\.$/);
+    expect(showToast.mock.calls.at(-1)[3].action).toBe(action);
   });
 
   it('shows nothing for an end this Studio did not start', () => {

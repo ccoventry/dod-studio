@@ -8,6 +8,7 @@
 import { button, el } from './shell_nodes.js';
 import { fieldsHtml, reviewSelectHtml, stateHtml } from './highlight_card.js';
 import { fillKillRange, wireClipName, wireKillRange, wireNote, wireStatus } from './highlight_fields.js';
+import { afterMove } from './press_wait.js';
 import { clipStatus } from './clips_page_logic.js';
 import { highlightTagsHtml } from './highlight_tags.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
@@ -34,21 +35,6 @@ export const caretOf = (box) => (box.selectionStart == null ? null : [box.select
 /** What takes the focus when a redraw takes away the button that had it: where the work
  *  goes on. "Use on both" goes with its line, and the whole range has no reset. */
 const NEXT_BOX = { 'same-highlight-use-btn': 'streak-notes-input', 'kr-reset-btn': 'streak-clip-name-input' };
-
-/** Runs `redraw` once the key or press that left a box is over: a redraw in the middle
- *  takes away the box a Tab goes to, or the button before its click. */
-function afterMove(redraw) {
-  if (!document.querySelector(':active')) {
-    setTimeout(redraw);
-    return;
-  }
-  const ends = ['pointerup', 'pointercancel', 'click'];
-  const over = () => {
-    ends.forEach((kind) => document.removeEventListener(kind, over, true));
-    setTimeout(redraw);
-  };
-  ends.forEach((kind) => document.addEventListener(kind, over, true));
-}
 
 /**
  * @param {object} app  same (queue_same_highlights.js), getTakeIndex(), getProjectTeams(), history

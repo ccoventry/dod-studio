@@ -38,6 +38,7 @@ for (const [width, height] of [[1440, 900], [1000, 700], [800, 600]]) {
     // What was left off the card is in a tooltip: where its clips are, and why Clear keeps it.
     await expect(first.locator('.demo-card-highlights')).toHaveAttribute('title', /^On the Clips page: 1 Captured, 1 Rendered\.\nThis demo has a Pending\/Captured\/Rendered status/);
     await expect(card(page, NAMES.HLTV).locator('.demo-card-length')).toHaveText('1:15:00');
+    await expect(first.getByRole('img', { name: /^5 highlights\. On the Clips page: 1 Captured/ })).toBeVisible();
     await expect(card(page, NAMES.LONG).locator('.demo-card-warning')).toHaveText('Map crashed before');
     await expect(card(page, NAMES.LONG).locator('.demo-card-highlights')).toHaveAttribute('title', '1 ticked for capture.');
     await expect(cards(page).locator('.queue-tracked-badge')).toHaveCount(0);

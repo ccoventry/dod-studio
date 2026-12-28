@@ -6,11 +6,12 @@
 
 import { button, el, icon } from './shell_nodes.js';
 import { wireKillRange, wireNote } from './highlight_fields.js';
-import { clipWord, cutText, isThereByTick, killRows, weaponsText } from './highlight_line_logic.js';
+import { clipWord, cutText, killRows, tickOffer, weaponsText } from './highlight_line_logic.js';
 import { highlightTagsHtml } from './highlight_tags.js';
 import { highlightDurationSeconds, highlightStartSeconds } from './highlight_time.js';
 import { logFrontendEvent } from './ipc_bridge.js';
 import { createMarkWords } from './mark_words.js';
+import { afterMove } from './press_wait.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
 import { handTickTitle, rowDim, wireUseOnBoth } from './same_highlight_rows.js';
 import { statusColor } from './status_colors.js';
@@ -23,6 +24,8 @@ import { STRINGS } from './strings.js';
 const S = STRINGS.HIGHLIGHTS_SIDE;
 const H = STRINGS.HIGHLIGHTS;
 const DOWN_ICON = 'M7 10l5 5 5-5';
+// What a line is made of once: with any other of them it is another line.
+const ROW_KEYS = ['streak', 'part', 'rowNum', 'showPlayer', 'partChip'];
 
 /** Shows `text` in `node`, which is gone while there is none. */
 function say(node, text) {
@@ -42,14 +45,19 @@ function killBox(className, label) {
 function drawKills(list, streak, tickrate) {
   list.replaceChildren(...killRows(streak, tickrate).map(({ time, weapon, kept }) => {
     const kill = el('li', kept ? '' : 'highlights-kill-out');
-    if (!kept) kill.title = S.KILL_OUT_TITLE;
-    kill.append(el('span', '', time), weapon);
+    kill.append(el('span', 'highlights-kill-time', time), weapon);
+    if (!kept) {
+      kill.title = S.KILL_OUT_TITLE;
+      // The line through it says so to the eye alone.
+      kill.append(el('span', 'highlights-unseen', S.KILL_OUT_TITLE));
+    }
     return kill;
   }));
 }
 
-/** Which kills to clip: Highlight Details' two boxes and its reset, `refresh()` once they
- *  or the range changed. */
+/** Which kills to clip: Highlight Details' two boxes and its reset. `onChange()` after a
+ *  change made here; `refresh()` brings in one made elsewhere, and leaves alone a number
+ *  that is being typed. */
 function buildRange(streak, onChange) {
   const last = Math.max((streak.kills || []).length, 1);
   const from = killBox('kr-start-input', H.KILL_RANGE_FIRST);
@@ -61,29 +69,39 @@ function buildRange(streak, onChange) {
   const boxes = el('span', 'highlights-range-boxes');
   boxes.append(from, S.RANGE_TO, to, reset);
   node.append(el('span', 'highlights-label', S.CLIP_THESE), boxes);
-  wireKillRange(node, streak, onChange);
-  return {
-    node,
-    refresh() {
-      from.value = streak.start_index + 1;
-      to.value = streak.end_index + 1;
-      const cut = isRangeModified(streak);
-      if (!cut && document.activeElement === reset) from.focus({ preventScroll: true });
-      reset.hidden = !cut;
-    },
+  const range = () => `${streak.start_index}-${streak.end_index}`;
+  let drawn = '';
+  const draw = () => {
+    drawn = range();
+    from.value = streak.start_index + 1;
+    to.value = streak.end_index + 1;
+    const cut = isRangeModified(streak);
+    if (!cut && document.activeElement === reset) from.focus({ preventScroll: true });
+    reset.hidden = !cut;
   };
+  wireKillRange(node, streak, () => {
+    draw();
+    onChange();
+  });
+  return { node, refresh: () => { if (drawn !== range()) draw(); } };
 }
 
-/** The note's box, and `onTyped()` shortly after typing stops. */
+/** The note's box, `onTyped()` shortly after typing stops, and `refresh()` for a note
+ *  written elsewhere, in the game's own form or for both copies. */
 function buildNote(streak, onTyped) {
   const node = el('label', 'highlights-field highlights-note-field');
   const box = el('textarea', 'streak-notes-input');
   box.rows = 1;
   box.placeholder = H.NOTES_PLACEHOLDER;
-  box.value = streak.notes || '';
   node.append(el('span', 'highlights-label', S.NOTE), box);
   wireNote(node, streak, onTyped);
-  return node;
+  return {
+    node,
+    refresh() {
+      const note = streak.notes || '';
+      if (box.value !== note) box.value = note;
+    },
+  };
 }
 
 /**
@@ -104,12 +122,12 @@ function buildClipLine({ streak, same }, { clipOf, on }) {
     refresh() {
       const had = node.contains(document.activeElement);
       const clip = clipOf();
-      const byTick = isThereByTick(streak, clip);
-      const skipped = !clip && isSkipped(streak);
-      say(words, clip ? (byTick ? S.THERE_BY_TICK : S.ITS_CLIP) : (skipped ? H.SKIPPED_CB_TITLE : ''));
+      const offer = tickOffer(streak, clip);
+      const without = isSkipped(streak) ? H.SKIPPED_CB_TITLE : '';
+      say(words, offer === 'untick' ? S.THERE_BY_TICK : (clip ? S.ITS_CLIP : without));
       open.hidden = !clip;
-      untick.hidden = !byTick;
-      tick.hidden = !!clip || skipped;
+      untick.hidden = offer !== 'untick';
+      tick.hidden = offer !== 'tick';
       tick.title = handTickTitle(same, streak) || S.TICK_FOR_CAPTURE_TITLE;
       // The button pressed gave way to the others.
       if (had && document.activeElement === document.body) [...node.querySelectorAll('button')].find((b) => !b.hidden)?.focus({ preventScroll: true });
@@ -121,21 +139,29 @@ function buildClipLine({ streak, same }, { clipOf, on }) {
  * @param {object} app  clipOf(demo, streak) clips_page_logic.js's clip, or null while the
  *   Clips page doesn't list the highlight; openInClips(streak); and onChange() once one
  *   was changed here, before the rest of the app hears of it.
- * @returns {{ line: (row) => HTMLElement }}  the line of detail_pane.js's `row`. One that
- *   was opened is drawn open the next time too.
+ * @returns {{ list: (rows) => HTMLElement }}  the list of detail_pane.js's `rows`. The same
+ *   rows as the last time give the same list, brought up to date where it stands: takes,
+ *   renders and answers from the game come while a note is typed. A line that was opened is
+ *   drawn open the next time too.
  */
 export function createHighlightLines({ clipOf, openInClips, onChange }) {
   const opened = new WeakSet();
+  // The last list and what it was made of.
+  let last = { rows: [], lines: [], node: null };
 
-  /** What is under an open line. `edited()` after each change made in it. */
-  function buildOpen(row, edited) {
+  /** What is under an open line. `edited()` after a press in it, `typed()` after a change
+   *  in one of its boxes. */
+  function buildOpen(row, { edited, typed }) {
     const { part, streak, same } = row;
     const node = el('div', 'highlights-open');
+    node.setAttribute('role', 'group');
+    node.setAttribute('aria-label', S.numbered(row.rowNum));
     const kills = el('ol', 'highlights-kills');
     kills.setAttribute('aria-label', S.KILLS);
-    const range = buildRange(streak, edited);
+    const range = buildRange(streak, typed);
     const fields = el('div', 'highlights-fields');
-    fields.append(range.node, buildNote(streak, edited));
+    const note = buildNote(streak, typed);
+    fields.append(range.node, note.node);
     const slot = el('div', 'same-highlight-slot');
     const clip = buildClipLine(row, {
       clipOf: () => clipOf(part, streak),
@@ -155,14 +181,15 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
       refresh() {
         drawKills(kills, streak, part.tickrate);
         range.refresh();
+        note.refresh();
         clip.refresh();
         // Only where the two copies differ is there something to do here.
         const conflict = same.conflictOf(streak);
-        const note = conflict ? sameHighlightNote(streak, same, row.isShown) : '';
-        if (note === noted) return;
-        noted = note;
+        const words = conflict ? sameHighlightNote(streak, same, row.isShown) : '';
+        if (words === noted) return;
+        noted = words;
         if (slot.contains(document.activeElement)) node.querySelector('.streak-notes-input').focus({ preventScroll: true });
-        slot.innerHTML = note;
+        slot.innerHTML = words;
         wireUseOnBoth(slot, { streak, demo: part, conflict, stillInQueue: (s) => same.holds(s), onChanged: row.redraw });
       },
     };
@@ -211,15 +238,15 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
   /** The highlight's word for being on the Clips page, which opens its clip there. */
   function buildState({ part, streak }) {
     const node = el('div', 'highlights-state');
+    const word = button('highlights-state-word', '', { title: S.OPEN_IN_CLIPS_TITLE, onClick: () => openInClips(streak) });
+    node.append(word);
     return {
       node,
       refresh() {
         const said = clipWord(streak, clipOf(part, streak));
-        node.replaceChildren();
-        if (!said) return;
-        const word = button('highlights-state-word', said.word, { title: S.OPEN_IN_CLIPS_TITLE, onClick: () => openInClips(streak) });
-        if (said.status) word.style.setProperty('--clip-status', statusColor(said.status));
-        node.append(word);
+        say(word, said?.word ?? '');
+        word.classList.toggle('highlights-has-take', !!said?.status);
+        word.style.setProperty('--clip-status', said?.status ? statusColor(said.status) : '');
       },
     };
   }
@@ -237,6 +264,7 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
     watch.disabled = isTryBusy();
     watch.setAttribute('aria-label', S.watch(rowNum));
     const marks = createMarkWords({
+      label: S.marks(rowNum),
       markOf: () => streak.curation || '',
       onPick(mark) {
         setCuration(streak, mark);
@@ -256,17 +284,19 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
       const count = Number(streak.kill_count) || 0;
       kills.replaceChildren(String(count), el('small', '', H.KILLS_UNIT));
       kills.title = H.killsTitle(count);
-      item.style.setProperty('--card-dim', rowDim(isSkipped(streak), row.same.repeatOf(streak)) || '1');
+      item.classList.toggle('highlights-is-dim', !!rowDim(isSkipped(streak), row.same.repeatOf(streak)));
       [words, state, marks, open].forEach((piece) => piece?.refresh());
     }
 
-    /** After a change made on the line or under it: drawn where it stands, so nothing
-     *  that has the focus or is being typed in goes. */
+    /** After a change made on the line or under it. */
     function edited() {
       onChange();
       refresh();
       row.onEdit();
     }
+    /** After one in a box: once the press that left the box is over, as what it presses
+     *  may move, or go, with the change. */
+    const typed = () => afterMove(edited);
 
     function setOpen(on) {
       if (on) opened.add(streak);
@@ -275,7 +305,7 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
       arrow.setAttribute('aria-expanded', String(on));
       arrow.title = on ? S.LESS_TITLE : S.MORE_TITLE;
       open?.node.remove();
-      open = on ? buildOpen(row, edited) : null;
+      open = on ? buildOpen(row, { edited, typed }) : null;
       if (open) item.append(open.node);
       refresh();
     }
@@ -288,8 +318,22 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
       if (note) open?.node.querySelector('.streak-notes-input').focus();
     }));
     setOpen(opened.has(streak));
-    return item;
+    return { item, refresh };
   }
 
-  return { line };
+  function list(rows) {
+    if (last.node && rows.length === last.rows.length && rows.every((row, i) => ROW_KEYS.every((key) => row[key] === last.rows[i][key]))) {
+      last.lines.forEach(({ refresh }) => refresh());
+      return last.node;
+    }
+    const node = el('div');
+    node.id = 'detail-streaks-list';
+    node.setAttribute('role', 'list');
+    const lines = rows.map(line);
+    node.append(...lines.map(({ item }) => item));
+    last = { rows, lines, node };
+    return node;
+  }
+
+  return { list };
 }

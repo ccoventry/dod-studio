@@ -25,7 +25,7 @@ Settled live on the HD map list (PR #422):
 
 ## Lists of things to fix (#2065, PR #2136)
 
-Not a box that grows inside the queue: a compact warning bar with counts ("⚠ N demos need attention: ...") and a prominent primary button that opens a window like Find by Player's. In it, one scrolling table per issue (Demo · Problem · Action · ×, about 8 rows), plain action labels ("Split", not the row badge text), an "all" button per heading where each item is safe to act on alone (Split all, Repair all, Dismiss all, Remove all) and none where each item is a guess to look at (no Group all). Remove from project is the queue's garbage-can icon. The bar makes clear that these should be resolved.
+Not a box that grows inside the queue: a compact warning bar with counts ("⚠ N demos need attention: ...") and a prominent primary button that opens a window like Find by Player's. In it, one scrolling table per issue (Demo · Problem · Action · ×, about 8 rows), plain action labels ("Split", not the row badge text), an "all" button per heading where each item is safe to act on alone (Split all, Repair all, Dismiss all, Remove all) and none where each item is a guess to look at (no Group all). Remove from project is the queue's garbage-can icon. The bar makes clear that these should be resolved. The unfinished new look says it in one plain line with "Fix…" as a text button (`demos_page.js`): its list has one main button, Review.
 
 ## What a feature may decide for the user
 

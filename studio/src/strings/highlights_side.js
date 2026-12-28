@@ -3,9 +3,16 @@
 // and the row menu stays in highlights.js and shell.js.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
-import { counted, plural } from '../plural.js';
+import { withCommas } from '../number_text.js';
+import { plural } from '../plural.js';
+import { CAPTURE_STRINGS } from './capture.js';
 import { HIGHLIGHTS_STRINGS } from './highlights.js';
 
+/** "1 highlight", "1,204 highlights". */
+const counted = (n, one, many) => `${withCommas(n)} ${plural(n, one, many)}`;
+const LAST_BATCH = 'Last Batch';
+const takesOnClips = (text) => text.replace(LAST_BATCH, 'Takes on the Clips page');
+const { batchFinishedWithFailures } = CAPTURE_STRINGS.CAPTURE;
 const SAME = { ...HIGHLIGHTS_STRINGS.SAME_HIGHLIGHT };
 const tickAll = (text) => text.replace('Select All', 'Tick all');
 
@@ -20,8 +27,11 @@ export const HIGHLIGHTS_SIDE_STRINGS = {
     TICK_ALL_TITLE: 'Ticks every highlight shown here for the next capture, on the Clips page. Leaves out the skipped ones and those another copy stands for. Changes no mark.',
     tickedAll: (n) => (n ? `Ticked ${counted(n, 'highlight', 'highlights')} for capture, on the Clips page.` : 'They were all ticked for capture already, on the Clips page.'),
     tickAllLog: (n) => `Demos page: Tick all for capture ticked ${counted(n, 'highlight', 'highlights')}.`,
+    tickAllUndoneLog: (n) => `Demos page: Tick all for capture undone, ${counted(n, 'tick', 'ticks')}.`,
 
     // A highlight's line
+    numbered: (rowNum) => `Highlight ${rowNum}`,
+    marks: (rowNum) => `${HIGHLIGHTS_STRINGS.HIGHLIGHTS.REVIEW_LABEL}, highlight ${rowNum}`,
     MARKS_TITLE: `${HIGHLIGHTS_STRINGS.HIGHLIGHTS.REVIEW_TITLE} Press the chosen one again to clear it.`,
     WATCH: '▶ Watch',
     watch: (rowNum) => `Watch highlight ${rowNum} in the game`,
@@ -47,14 +57,18 @@ export const HIGHLIGHTS_SIDE_STRINGS = {
 
     // The line at the bottom
     clipsFromHere: (n, half) => (n
-      ? `A Keep or a Maybe goes to Clips by itself. ${n} from this ${half ? 'half' : 'demo'} ${plural(n, 'is', 'are')} there.`
+      ? `A Keep or a Maybe goes to Clips by itself. ${withCommas(n)} from this ${half ? 'half' : 'demo'} ${plural(n, 'is', 'are')} there.`
       : 'Mark a highlight Keep or Maybe and it goes to Clips, where you capture it.'),
     CAPTURING: 'A capture batch is running. Clips shows how far it is.',
+    batchEnded: ({ title, detail }) => `The batch ended. ${title}.${detail ? ` ${detail}` : ''}`,
     OPEN_CLIPS: 'Open Clips',
     OPEN_CLIPS_TITLE: 'Opens the Clips page: with just this demo\'s clips when it has some and no batch runs',
 
     // After what a review's end says.
-    keepsInClips: (n) => ` ${counted(n, 'Keep is', 'Keeps are')} in Clips.`,
+    answersInClips({ keeps, maybes }) {
+      const said = [keeps && counted(keeps, 'Keep', 'Keeps'), maybes && counted(maybes, 'Maybe', 'Maybes')].filter(Boolean).join(' and ');
+      return ` ${said} ${plural(keeps + maybes, 'is', 'are')} in Clips.`;
+    },
     COVERS_TICKED: 'Ticked in Clips',
     // Today's texts that name what this look calls or places differently, by where they
     // are in the catalog: said this way while it is on. One word for a tick everywhere.
@@ -73,7 +87,11 @@ export const HIGHLIGHTS_SIDE_STRINGS = {
         EMPTY_PICK_DEMO_JS_FALLBACK: 'Browse for a demo file, or open a demo on the Demos page and press "Open in Demo Analyzer".',
       },
       CAPTURE: {
+        batchFinishedWithFailures: (...args) => takesOnClips(batchFinishedWithFailures(...args)),
         NO_HIGHLIGHTS_SELECTED_WARNING: 'No clips ticked. Tick at least one on the Clips page before starting a capture.',
+      },
+      OBS_DROP_RATE: {
+        LAGGING_TITLE: takesOnClips(CAPTURE_STRINGS.OBS_DROP_RATE.LAGGING_TITLE),
       },
     },
   },

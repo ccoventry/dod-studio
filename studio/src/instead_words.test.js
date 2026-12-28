@@ -8,7 +8,7 @@ const { INSTEAD } = STRINGS.HIGHLIGHTS_SIDE;
 const swapped = Object.entries(INSTEAD).flatMap(([area, texts]) => Object.keys(texts).map((key) => [area, key]));
 const texts = () => swapped.map(([area, key]) => STRINGS[area][key]);
 const said = (text) => (typeof text === 'function' ? text(1, 'other.dem', 'D:/demos', false) : text);
-const GONE = /Select All|Select\/deselect|Select highlight|Set Review back|highlights selected|Highlight Details|Highlights tab|View Match Telemetry|the Workspace/;
+const GONE = /Select All|Select\/deselect|Select highlight|Set Review back|highlights selected|Highlight Details|Highlights tab|View Match Telemetry|the Workspace|Last Batch/;
 
 describe("the new look's words", () => {
   it.each(swapped)('%s.%s has one of today\'s texts to stand in for, which names something that look has not', (area, key) => {
@@ -26,6 +26,15 @@ describe("the new look's words", () => {
       back();
       expect(texts()).toEqual(today);
     }
+  });
+
+  it('write a big number with commas, and a count of one as one', () => {
+    const S = STRINGS.HIGHLIGHTS_SIDE;
+    expect(S.clipsFromHere(1200, false)).toContain('1,200 from this demo are there.');
+    expect(S.clipsFromHere(1, true)).toContain('1 from this half is there.');
+    expect(S.tickedAll(1200)).toContain('1,200 highlights');
+    expect(S.answersInClips({ keeps: 1200, maybes: 1 })).toBe(' 1,200 Keeps and 1 Maybe are in Clips.');
+    expect(S.answersInClips({ keeps: 0, maybes: 1 })).toBe(' 1 Maybe is in Clips.');
   });
 
   it('leave no Select All in what the cards say of the same highlight', () => {

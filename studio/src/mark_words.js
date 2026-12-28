@@ -16,15 +16,15 @@ const WORDS = [
 ];
 
 /**
- * @param {object} app  markOf() the highlight's mark now, onPick(mark) the one pressed,
- *   '' to clear it.
+ * @param {object} app  label, which says whose marks they are; markOf() the highlight's
+ *   mark now, onPick(mark) the one pressed, '' to clear it.
  * @returns {{ node: HTMLElement, refresh: () => void }}  refresh() after the mark changed;
  *   the words stay the same buttons, so the one pressed keeps the focus.
  */
-export function createMarkWords({ markOf, onPick }) {
+export function createMarkWords({ label, markOf, onPick }) {
   const node = el('span', 'highlights-marks');
   node.setAttribute('role', 'group');
-  node.setAttribute('aria-label', H.REVIEW_LABEL);
+  node.setAttribute('aria-label', label);
   node.title = STRINGS.HIGHLIGHTS_SIDE.MARKS_TITLE;
   const words = WORDS.map(([mark, text]) => {
     // A double click is one press: its second click would clear what its first chose.

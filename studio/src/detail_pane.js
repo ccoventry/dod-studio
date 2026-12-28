@@ -176,26 +176,32 @@ export { updateStreakVisuals };
  *  each of those became its own chained demo: one 15-row table produced five
  *  passes over the same file. */
 function selectAllVisibleStreaks() {
-  if (!currentDemo) return 0;
-  let changed = 0;
+  const changed = [];
+  if (!currentDemo) return changed;
   liveParts().forEach((part) => (part.streaks || []).forEach(s => {
     // A Skip row stays unticked: it's locked out of every batch (#44). A row
     // another copy stands in for, or says Skip for, is left for a tick by hand (#1584).
     if (isVisibleStreak(part, s) && !isSkipped(s) && !leftForHandTick(currentSame, s) && !s.selected) {
       s.selected = true;
-      changed += 1;
+      changed.push(s);
     }
   }));
   renderDetailView(currentDemo, currentDemoIdx);
   return changed;
 }
 
-/** Ticks what the Select All box ticks and marks the project unsaved; how many that
- *  were not ticked before. */
+/** Ticks what the Select All box ticks and marks the project unsaved; the highlights
+ *  that were not ticked before. */
 export function tickShownForCapture() {
   const changed = selectAllVisibleStreaks();
-  if (changed > 0 && currentOnDirty) currentOnDirty();
+  if (changed.length && currentOnDirty) currentOnDirty();
   return changed;
+}
+
+/** Unticks `streaks` again, those the project still has. */
+export function untickAgain(streaks) {
+  streaks.filter((s) => currentSame.holds(s)).forEach((s) => { s.selected = false; });
+  redrawAndTell();
 }
 
 /** Deselects every streak in `currentDemo` — the Select All box's
@@ -403,11 +409,12 @@ export const shownDemos = () => currentParts;
 // The new look's, or null for today's (highlights_side.js).
 let currentLook = null;
 
-/** Sets the look of Highlight Details and draws it again. `line(row)` makes a highlight's
- *  element in place of today's card: `row` is its `{ part, streak, rowNum, showPlayer,
- *  partChip, same, isShown }`, and `onEdit()` for a change to it and `redraw()` for one to
- *  the list. `drawn({ demos, name, whole })` runs after each draw, with the demos listed,
- *  what their list is called and whether they are every part of their half. */
+/** Sets the look of Highlight Details and draws it again. `list(rows)` makes the list in
+ *  place of today's cards, or gives the one there is, brought up to date: a row is a
+ *  highlight's `{ part, streak, rowNum, showPlayer, partChip, same, isShown }`, and
+ *  `onEdit()` for a change to it and `redraw()` for one to the list. `drawn({ demos, name,
+ *  whole })` runs after each draw, with the demos listed, what their list is called and
+ *  whether they are every part of their half. */
 export function setDetailLook(look) {
   currentLook = look;
   if (currentDemo) renderDetailView(currentDemo, currentDemoIdx);
@@ -422,6 +429,44 @@ function tellLook() {
 export function renderDetailView(demo, selectedDemoIdx) {
   drawDetailView(demo, selectedDemoIdx);
   tellLook();
+}
+
+/** Tells the app of a change to a highlight. */
+function tell() {
+  if (currentOnSelectionChange) currentOnSelectionChange();
+  if (currentOnDirty) currentOnDirty();
+}
+
+/** For a change to what the list shows: drawn again, then heard of. */
+function redrawAndTell() {
+  renderDetailView(currentDemo, currentDemoIdx);
+  tell();
+}
+
+/** What a highlight needs before it is listed: a tick or none, a Kill Range, and no tick
+ *  while it is marked Skip (#44). */
+function readyToList(streak) {
+  if (streak.selected === undefined) streak.selected = false;
+  fillKillRange(streak);
+  if (isSkipped(streak)) streak.selected = false;
+}
+
+/** Fills `container` with the look's list of `rows`, under the demo's warning and an HLTV
+ *  demo's Player box. A list that is there already isn't taken out of the page: what is
+ *  being typed in it goes on. */
+function drawLookList(container, rows, { groupView, showPlayer, damageWarning }) {
+  const shown = rows.filter(({ part, streak }) => isVisibleStreak(part, streak));
+  const list = currentLook.list(shown.map(({ part, partIdx, streak }, i) => {
+    readyToList(streak);
+    return {
+      part, streak, rowNum: i + 1, showPlayer, same: currentSame, isShown: isVisibleStreak, onEdit: tell, redraw: redrawAndTell,
+      partChip: groupView ? partChipHtml(part, groupView.numbers[partIdx], groupView.count) : '',
+    };
+  }));
+  [...container.childNodes].forEach((node) => { if (node !== list) node.remove(); });
+  if (!list.isConnected) container.append(list);
+  const hltvDemo = showPlayer ? currentParts.find(listsEveryPlayer) : null;
+  list.before(...[damageWarning, hltvDemo && listBar(null, hltvDemo)].filter(Boolean));
 }
 
 function drawDetailView(demo, selectedDemoIdx) {
@@ -468,22 +513,26 @@ function drawDetailView(demo, selectedDemoIdx) {
   // the Master Queue's demo-name column) — the title attribute keeps the
   // full name reachable on hover once it's cut off.
   titleEl.title = title;
-  container.innerHTML = '';
   const damageWarning = detailDamageWarning(currentParts, { numbers: groupView?.numbers, count: groupView?.count, isVisible: isVisibleStreak });
-  if (damageWarning) container.append(damageWarning);
 
   // A group lists every part's highlights, first part first, each row
   // working on the part it comes from (its clip name, uid and capture).
   const rows = currentParts.flatMap((part, partIdx) =>
     (part.streaks || []).map((streak, streakIdx) => ({ part, partIdx, streak, streakIdx })));
+  // A demo with no single recorder (an HLTV demo) lists every player's
+  // highlights, so each card says whose it is (#247, D18).
+  const showPlayer = currentParts.some(listsEveryPlayer);
+  if (currentLook && rows.length) {
+    drawLookList(container, rows, { groupView, showPlayer, damageWarning });
+    return;
+  }
+
+  container.innerHTML = '';
+  if (damageWarning) container.append(damageWarning);
   if (rows.length === 0) {
     container.insertAdjacentHTML('beforeend', `<p style="color: var(--text-muted);">${STRINGS.HIGHLIGHTS.EMPTY_NO_STREAKS}</p>`);
     return;
   }
-
-  // A demo with no single recorder (an HLTV demo) lists every player's
-  // highlights, so each card says whose it is (#247, D18).
-  const showPlayer = currentParts.some(listsEveryPlayer);
 
   const list = document.createElement('div');
   list.id = 'detail-streaks-list';
@@ -519,33 +568,12 @@ function drawDetailView(demo, selectedDemoIdx) {
       return;
     }
 
-    // Opt-In Default
-    if (streak.selected === undefined) {
-      streak.selected = false;
-    }
-    fillKillRange(streak);
-
+    readyToList(streak);
     renderedRowNum++;
 
     // #44: a Skip card is dimmed, unticked and locked.
     const skipped = isSkipped(streak);
-    if (skipped) streak.selected = false;
     const partChip = groupView ? partChipHtml(part, groupView.numbers[partIdx], groupView.count) : '';
-
-    const tell = () => {
-      if (currentOnSelectionChange) currentOnSelectionChange();
-      if (currentOnDirty) currentOnDirty();
-    };
-    // An edit that changes what the card shows: drawn again, then heard of.
-    const redrawAndTell = () => {
-      renderDetailView(currentDemo, currentDemoIdx);
-      tell();
-    };
-
-    if (currentLook) {
-      list.append(currentLook.line({ part, streak, rowNum: renderedRowNum, showPlayer, partChip, same: currentSame, isShown: isVisibleStreak, onEdit: tell, redraw: redrawAndTell }));
-      return;
-    }
 
     const card = document.createElement('div');
     card.className = 'highlight-card';
@@ -613,7 +641,7 @@ function drawDetailView(demo, selectedDemoIdx) {
 
   syncSelectAllHeader();
   selectAllBox.addEventListener('change', (e) => {
-    const changed = e.target.checked ? selectAllVisibleStreaks() : deselectAllStreaks();
+    const changed = e.target.checked ? selectAllVisibleStreaks().length : deselectAllStreaks();
     // Ticks are saved in the project, so they mark it unsaved as a card's
     // own checkbox does; without this a quiet save (#1346, #1347) wrote
     // them with no "unsaved" shown first.
@@ -621,9 +649,7 @@ function drawDetailView(demo, selectedDemoIdx) {
   });
 
   const hltvDemo = showPlayer ? currentParts.find(listsEveryPlayer) : null;
-  // The new look ticks for a capture on its Clips page.
-  if (!currentLook) container.append(listBar(selectAllBox, hltvDemo));
-  else if (hltvDemo) container.append(listBar(null, hltvDemo));
+  container.append(listBar(selectAllBox, hltvDemo));
   container.append(list);
 }
 

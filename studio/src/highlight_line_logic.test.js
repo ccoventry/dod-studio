@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { clipWord, cutText, isThereByTick, killRows, weaponsText } from './highlight_line_logic.js';
+import { clipWord, cutText, killRows, tickOffer, weaponsText } from './highlight_line_logic.js';
 
 const kills = [[100, 1, 'Weapon::Thompson'], [500, 5, 'Weapon::Thompson'], [900, 9, 'Weapon::Colt']];
 const streak = (more = {}) => ({ kill_count: 3, kills, viewdemo_times: [61, 65.9, 69], ...more });
@@ -40,10 +40,14 @@ describe('what it says of the Clips page', () => {
     expect(clipWord(streak({ status: 'Captured' }), null)).toBe(null);
   });
 
-  it('knows when only its tick has it there', () => {
-    expect(isThereByTick(streak({ selected: true }), clip)).toBe(true);
-    expect(isThereByTick(streak({ selected: true, curation: 'Keep' }), clip)).toBe(false);
-    expect(isThereByTick(streak({ selected: true }), { keys: ['s/take1'] })).toBe(false);
-    expect(isThereByTick(streak({ selected: true }), null)).toBe(false);
+  it('offers a tick for one with no mark and no take, a note or a cut on it or not', () => {
+    expect(tickOffer(streak(), null)).toBe('tick');
+    expect(tickOffer(streak({ notes: 'flick' }), clip)).toBe('tick');
+    expect(tickOffer(streak({ status: 'Pending' }), clip)).toBe('tick');
+    expect(tickOffer(streak({ selected: true, notes: 'flick' }), clip)).toBe('untick');
+    // The others are ticked on the Clips page, or can't be.
+    ['Keep', 'Maybe', 'Skip'].forEach((curation) => expect(tickOffer(streak({ curation }), clip)).toBe(null));
+    expect(tickOffer(streak({ status: 'Captured' }), clip)).toBe(null);
+    expect(tickOffer(streak(), { keys: ['s/take1'] })).toBe(null);
   });
 });

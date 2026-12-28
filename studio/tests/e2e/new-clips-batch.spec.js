@@ -274,6 +274,20 @@ test('Demos says that a batch runs and opens this page, which knows what came me
   await expect(place(page, SECOND)).toHaveText('Recording now');
 });
 
+test('Demos says how a batch ended, until Clips was opened', async ({ page }) => {
+  await bootClips(page);
+  const payload = await startBatch(page);
+  await page.locator('.shell-item[data-page="demos"]').click();
+  await goTo(page, 3);
+  await endBatch(page, payload, { results: ['ok', 'no_frames', 'ok', 'ok'] });
+  const foot = page.locator('.highlights-foot');
+  await expect(foot).toContainText('The batch ended. 3 of 4 captured. 1 needs another go.');
+  await foot.getByRole('button', { name: 'Open Clips' }).click();
+  await expect(strip(page)).toContainText('3 of 4 captured');
+  await page.locator('.shell-item[data-page="demos"]').click();
+  await expect(foot).not.toContainText('The batch ended.');
+});
+
 test('another project does not get the last one\'s batch, or a list cut down to it', async ({ page }) => {
   await bootClips(page);
   const payload = await startBatch(page);

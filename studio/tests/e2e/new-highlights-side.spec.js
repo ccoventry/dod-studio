@@ -17,6 +17,32 @@ const card = (page, name) => page.locator('.demo-card').filter({ hasText: name }
 const toast = (page) => page.locator('.toast').last();
 const onClips = (page) => expect(page.locator('.shell-item[data-page="clips"]')).toHaveAttribute('aria-current', 'page');
 
+/** The game's word on the open demo's highlight `n` in a review: its mark, and the note typed there. */
+async function answer(page, { n, verdict, note }) {
+  const [demo] = makeDemos();
+  const { player_index, kills } = demo.streaks[n];
+  const key = `${demo.path}#${player_index}#${kills[0][0]}#${kills.at(-1)[0]}`;
+  const range = { demo: demo.path, key, from: 1, to: kills.length };
+  await page.evaluate(([said, edit]) => {
+    if (edit) window.__mockEmit('review_event', edit);
+    window.__mockEmit('review_event', said);
+  }, [{ kind: 'answer', verdict, ...range }, note && { kind: 'edit', note, ...range }]);
+}
+
+/** The words of `line` with less than 4.5 to 1 between them and what is behind them. */
+const faint = (line) => line.evaluate((item) => {
+  const rgb = (text) => text.match(/[\d.]+/g).map(Number);
+  const light = ([r, g, b]) => [r, g, b].map((c) => c / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const parents = (el) => (el ? [el, ...parents(el.parentElement)] : []);
+  return [...item.querySelectorAll('*')].filter((el) => el.checkVisibility() && [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim())).flatMap((el) => {
+    const behind = parents(el).map((p) => rgb(getComputedStyle(p).backgroundColor)).find((c) => c.length === 3 || c[3] > 0);
+    const [high, low] = [light(rgb(getComputedStyle(el).color)), light(behind)].sort((a, b) => b - a);
+    const seen = parents(el).every((p) => getComputedStyle(p).opacity === '1');
+    return seen && (high + 0.05) / (low + 0.05) >= 4.5 ? [] : [`${el.className}: ${el.textContent}`];
+  });
+});
+
 /** What in the lines runs past its line, sits over another part, or is cut. */
 const problems = (page) => lines(page).evaluateAll((all) => all.flatMap((line, n) => {
   const box = line.getBoundingClientRect();
@@ -95,7 +121,7 @@ test('the arrow opens its kills, which of them to clip, and the note, where they
   await expect(to).toBeFocused();
   await to.fill('6');
   await to.press('Tab');
-  await expect(line.locator('.highlights-kill-out')).toHaveText(['11:05K98', '11:21K98']);
+  await expect(line.locator('.highlights-kill-out')).toHaveText(['11:05K98Outside the kills to clip', '11:21K98Outside the kills to clip']);
   await expect(line.locator('.highlights-cut')).toHaveText('Kills 2–6 of 7');
   await line.getByRole('button', { name: /reset/i }).click();
   await expect(line.locator('.highlights-kill-out')).toHaveCount(0);
@@ -166,7 +192,7 @@ test('a Keep or a Maybe is a clip at once, and the way to it opens the Clips pag
   await mark(line, 'Keep').click();
   await expect(foot(page)).toContainText('5 from this demo are there.');
   // Its mark says it, so there is no second word for it.
-  await expect(line.locator('.highlights-state')).toBeEmpty();
+  await expect(line.locator('.highlights-state-word')).toBeHidden();
   await arrow(line).click();
   await line.getByRole('button', { name: 'Open in Clips' }).click();
   await onClips(page);
@@ -192,8 +218,15 @@ test('one with no mark can be ticked for the next capture, and unticked again', 
   await expect(line.getByRole('button', { name: 'Open in Clips' })).toBeFocused();
   await expect(foot(page)).toContainText('5 from this demo');
   await line.getByRole('button', { name: 'Untick' }).click();
-  await expect(line.locator('.highlights-state')).toBeEmpty();
+  await expect(line.locator('.highlights-state-word')).toBeHidden();
   await expect(line.getByRole('button', { name: 'Tick for capture' })).toBeFocused();
+  // A note makes it a clip, and it can still be ticked here.
+  await line.getByRole('textbox', { name: 'Note' }).fill('Across the bridge');
+  await expect(line.getByRole('button', { name: 'Open in Clips' })).toBeVisible();
+  await line.getByRole('button', { name: 'Tick for capture' }).click();
+  await expect(line.locator('.highlights-clip-line')).toContainText('Ticked for the next capture');
+  await line.getByRole('button', { name: 'Untick' }).click();
+  await expect(line.getByRole('button', { name: 'Tick for capture' })).toBeVisible();
   // A skipped one says why it can't be.
   const skip = lines(page).nth(5);
   await arrow(skip).click();
@@ -211,12 +244,95 @@ test('Tick all for capture is in the ⋯, says how many, and leads to them', asy
   // All but the one marked Skip and the one ticked already.
   await expect(toast(page)).toContainText('Ticked 4 highlights for capture, on the Clips page.');
   await expect(chosen(lines(page).nth(4))).toHaveCount(0);
+  await expect(lines(page).nth(4).locator('.highlights-state')).toHaveText('In Clips');
+  // Undo takes back its own ticks, and not the one from before.
+  await toast(page).getByRole('button', { name: 'Undo' }).click();
+  await expect(lines(page).nth(4).locator('.highlights-state-word')).toBeHidden();
+  await expect(foot(page)).toContainText('4 from this demo');
+  await tickAll();
   await tickAll();
   await expect(toast(page)).toContainText('They were all ticked for capture already');
   await toast(page).getByRole('button', { name: 'Open Clips' }).click();
   await onClips(page);
   await expect(page.locator('.clip-item')).toHaveCount(5);
   await expect(page.locator('.clip-item input[type="checkbox"]:checked')).toHaveCount(5);
+});
+
+test('a line says what was changed about it elsewhere', async ({ page }) => {
+  await bootSide(page);
+  const line = lines(page).nth(4);
+  await arrow(line).click();
+  await line.getByRole('button', { name: 'Tick for capture' }).click();
+  await line.getByRole('button', { name: 'Open in Clips' }).click();
+  await onClips(page);
+  await page.locator('.clip-item').filter({ hasText: 'Garand ×2' }).getByRole('checkbox').uncheck();
+  await page.locator('.shell-item[data-page="demos"]').click();
+  await expect(line.locator('.highlights-state-word')).toBeHidden();
+  await expect(line.getByRole('button', { name: 'Tick for capture' })).toBeVisible();
+  // A Keep answered No in the game.
+  await answer(page, { n: 2, verdict: 'no' });
+  await expect(chosen(lines(page).nth(2))).toHaveText('Skip');
+  await expect(lines(page).nth(2).locator('.highlights-state-word')).toBeHidden();
+  await expect(foot(page)).toContainText('3 from this demo');
+});
+
+test('a note being typed goes on while the game answers for others, and the arrows stay in it', async ({ page }) => {
+  await bootSide(page);
+  const line = lines(page).nth(4);
+  await arrow(line).click();
+  const note = line.getByRole('textbox', { name: 'Note' });
+  await note.click();
+  await page.keyboard.type('Across the ');
+  await answer(page, { n: 0, verdict: 'maybe' });
+  await expect(chosen(lines(page).nth(0))).toHaveText('Maybe');
+  await expect(note).toBeFocused();
+  await page.keyboard.type('bridge');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  await expect(note).toBeFocused();
+  await expect(note).toHaveValue('Across the bridge');
+  await expect(side(page).locator('.highlights-title')).toHaveText(NAMES.AVALANCHE);
+  // So does a kill number that isn't entered yet, and the focus on a mark.
+  const last = line.getByRole('spinbutton', { name: 'Last kill' });
+  await last.fill('1');
+  await answer(page, { n: 0, verdict: 'yes' });
+  await expect(chosen(lines(page).nth(0))).toHaveText('Keep');
+  await expect(last).toHaveValue('1');
+  await mark(line, 'Maybe').focus();
+  await answer(page, { n: 0, verdict: 'maybe' });
+  await expect(chosen(lines(page).nth(0))).toHaveText('Maybe');
+  await expect(mark(line, 'Maybe')).toBeFocused();
+  // One the game wrote for this highlight is in its box.
+  await answer(page, { n: 4, verdict: 'yes', note: 'From the game' });
+  await expect(note).toHaveValue('From the game');
+});
+
+test('a press right after typing does what it was on', async ({ page }) => {
+  await bootSide(page);
+  const line = lines(page).nth(1);
+  const demos = () => page.locator('.shell-item[data-page="demos"]').click();
+  await arrow(line).click();
+  await line.getByRole('textbox', { name: 'Note' }).fill('Typed, and the box not left');
+  await line.getByRole('button', { name: 'Captured' }).click();
+  await onClips(page);
+  await demos();
+  await line.getByRole('spinbutton', { name: 'First kill' }).fill('2');
+  await line.getByRole('button', { name: 'Open in Clips' }).click();
+  await onClips(page);
+  await demos();
+  await expect(line.locator('.highlights-cut')).toHaveText('Kills 2–3 of 3');
+  await expect(line.getByRole('textbox', { name: 'Note' })).toHaveValue('Typed, and the box not left');
+});
+
+test('Open Clips in a message from before the look was off changes nothing in it later', async ({ page }) => {
+  await bootSide(page);
+  await side(page).locator('.highlights-more').click();
+  await page.locator('.context-menu-item').filter({ hasText: 'Tick all for capture' }).click();
+  await page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await toast(page).getByRole('button', { name: 'Open Clips' }).click();
+  await page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await page.locator('.shell-item[data-page="clips"]').click();
+  await expect(page.locator('.clip-item')).toHaveCount(6);
 });
 
 test('an HLTV demo\'s lines name their player, and the Player box shows one\'s', async ({ page }) => {
@@ -272,15 +388,10 @@ test('Review this demo waits while a review is being sent, and gets the focus ba
 
 test('a review\'s end says how many Keeps are in Clips, ticked, and leads there', async ({ page }) => {
   await bootSide(page);
-  const streak = makeDemos()[0].streaks[4];
   await side(page).getByRole('button', { name: 'Review this demo' }).click();
   await expect.poll(() => page.evaluate(() => window.__reviews.length)).toBe(1);
-  const path = `D:/demos/${NAMES.AVALANCHE}`;
-  const key = `${path}#${streak.player_index}#${streak.kills[0][0]}#${streak.kills.at(-1)[0]}`;
-  await page.evaluate(([demo, id]) => {
-    window.__mockEmit('review_event', { kind: 'answer', demo, key: id, verdict: 'yes', from: 1, to: 2 });
-    window.__mockEmit('review_event', { kind: 'ended', reason: 'stopped' });
-  }, [path, key]);
+  await answer(page, { n: 4, verdict: 'yes' });
+  await page.evaluate(() => window.__mockEmit('review_event', { kind: 'ended', reason: 'stopped' }));
   await expect(chosen(lines(page).nth(4))).toHaveText('Keep');
   await expect(toast(page)).toContainText('1 Keep is in Clips.');
   await toast(page).getByRole('button', { name: 'Open Clips' }).click();
@@ -377,11 +488,13 @@ test('a demo with no highlights and a damaged one each say so', async ({ page })
 test('a skipped line can still be read and changed back', async ({ page }) => {
   await bootSide(page);
   const skip = lines(page).nth(5);
-  await expect(skip.locator('.highlights-words')).toHaveCSS('opacity', '0.65');
-  // The marks aren't dimmed: they are the way back.
-  await expect(skip.locator('.highlights-marks')).toHaveCSS('opacity', '1');
+  const colour = (line, part) => line.locator(part).evaluate((el) => getComputedStyle(el).color);
+  const weapons = await colour(lines(page).nth(4), '.highlights-weapons');
+  expect(await colour(skip, '.highlights-weapons')).not.toBe(weapons);
+  await mark(lines(page).nth(1), 'Skip').click();
+  for (const line of [skip, lines(page).nth(1)]) expect(await faint(line)).toEqual([]);
   await mark(skip, 'Keep').click();
-  await expect(skip.locator('.highlights-words')).toHaveCSS('opacity', '1');
+  expect(await colour(skip, '.highlights-weapons')).toBe(weapons);
 });
 
 test('the page has no batch bar or last batch: a running one is said, with the way to it', async ({ page }) => {

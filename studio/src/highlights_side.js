@@ -11,9 +11,10 @@ import { collectClips } from './clips_page_logic.js';
 import { createContextMenu } from './context_menu.js';
 import { lengthSecs, recorderText } from './demos_page_logic.js';
 import { wrapAtUnderscores } from './demo_card.js';
-import { setDetailLook, tickShownForCapture } from './detail_pane.js';
+import { setDetailLook, tickShownForCapture, untickAgain } from './detail_pane.js';
 import { refreshLaunchGuard } from './capture_pane.js';
 import { createHighlightLines } from './highlight_line.js';
+import { createHighlightsFoot } from './highlights_foot.js';
 import { sayInstead } from './instead_words.js';
 import { logFrontendEvent } from './ipc_bridge.js';
 import { queueRecorderOf } from './master_pane.js';
@@ -68,12 +69,12 @@ function greyWhileSending(review) {
 }
 
 /**
- * @param {object} app  reviewMode (review_mode.js), getTakeIndex(), and openClips(pick) of
- *   the Clips page (clips_page.js).
+ * @param {object} app  getDemos(), reviewMode (review_mode.js), getTakeIndex(), and
+ *   openClips(pick) of the Clips page (clips_page.js).
  * @returns {{ show: () => void, hide: () => void }}  Each does nothing when the
  *   side is already that way.
  */
-export function createHighlightsSide({ reviewMode, getTakeIndex, openClips }) {
+export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, openClips }) {
   // What hide() undoes, last first; null while hidden.
   let undo = null;
   // The demos listed and what their list is called.
@@ -81,17 +82,17 @@ export function createHighlightsSide({ reviewMode, getTakeIndex, openClips }) {
   // streak -> its clip, per demo, for those the Clips page lists; read again after a
   // draw and after each change, as a take or a mark may have come since.
   let clips = new Map();
+  const foot = createHighlightsFoot({ getDemos, openClips: showClips });
 
   const clipsOf = (demo) => {
     if (!clips.has(demo)) clips.set(demo, new Map(collectClips([demo], getTakeIndex()).map((clip) => [clip.streak, clip])));
     return clips.get(demo);
   };
   const clipCount = () => shown.demos.reduce((sum, demo) => sum + [...clipsOf(demo).values()].filter((clip) => clip.counted).length, 0);
-  const isCapturing = () => !find('#cancel-batch-btn').disabled;
   /** Opens the Clips page on these demos' clips, with `streak`'s open; on all of them for
-   *  a demo with none, and while a batch runs, whose clips can be of any demo. */
+   *  a demo with none, and for a batch, whose clips can be of any demo. */
   function showClips(streak = null) {
-    const justThese = streak || (clipCount() && !isCapturing());
+    const justThese = streak || (clipCount() && !foot.saysBatch());
     openClips({ paths: justThese ? shown.demos.map((demo) => demo.path) : [], name: shown.name, streak });
   }
 
@@ -99,8 +100,16 @@ export function createHighlightsSide({ reviewMode, getTakeIndex, openClips }) {
    *  where the ticks are: they are drawn on the Clips page. */
   function tickAll() {
     const ticked = tickShownForCapture();
-    logFrontendEvent(S.tickAllLog(ticked));
-    showToast(S.tickedAll(ticked), 'info', TICKED_TOAST_MS, { action: { label: S.OPEN_CLIPS, onClick: () => showClips() } });
+    logFrontendEvent(S.tickAllLog(ticked.length));
+    const undoTicks = {
+      label: STRINGS.HIGHLIGHTS.UNDO,
+      onClick() {
+        untickAgain(ticked);
+        logFrontendEvent(S.tickAllUndoneLog(ticked.length));
+      },
+    };
+    const open = { label: S.OPEN_CLIPS, onClick: () => showClips() };
+    showToast(S.tickedAll(ticked.length), 'info', TICKED_TOAST_MS, { actions: ticked.length ? [undoTicks, open] : [open] });
   }
 
   function openMenu(toggle, { menu, byKey }) {
@@ -152,36 +161,20 @@ export function createHighlightsSide({ reviewMode, getTakeIndex, openClips }) {
     };
   }
 
-  /** The line at the bottom: where a Keep goes and how many went, or that a batch runs. */
-  function buildFoot(pane) {
-    const foot = el('div', 'highlights-foot');
-    const words = el('p');
-    words.setAttribute('aria-live', 'polite');
-    foot.append(words, button('highlights-control', S.OPEN_CLIPS, { title: S.OPEN_CLIPS_TITLE, onClick: () => showClips() }));
-    pane.append(foot);
-    const refresh = () => {
-      foot.hidden = !isCapturing() && !shown.demos.some((demo) => demo.streaks?.length);
-      words.textContent = isCapturing() ? S.CAPTURING : S.clipsFromHere(clipCount(), shown.demos.length > 1);
-    };
-    const observer = new MutationObserver(refresh);
-    observer.observe(find('#cancel-batch-btn'), { attributeFilter: ['disabled'] });
-    undo.push(() => foot.remove(), () => observer.disconnect());
-    return refresh;
-  }
-
   function show() {
     if (undo) return;
     undo = [];
     const pane = find('#detail-pane');
     const list = find('#detail-streaks-container');
     const fillHeader = buildHeader(pane);
-    const refreshFoot = buildFoot(pane);
+    const drawFoot = foot.show(pane, undo);
+    const refreshFoot = () => drawFoot({ demos: shown.demos, clips: clipCount });
     let sayToday;
     reword(() => { sayToday = sayInstead(S.INSTEAD); });
     undo.push(retext(find('#review-covers-select option[value="ticked"]'), S.COVERS_TICKED));
     // A Yes in the game is a Keep that arrives on the Clips page ticked.
     reviewMode.setAnswersLook({
-      ended: (keeps) => (keeps ? { more: S.keepsInClips(keeps), action: { label: S.OPEN_CLIPS, onClick: () => openClips({ paths: [] }) } } : {}),
+      ended: (kept) => (kept.keeps + kept.maybes ? { more: S.answersInClips(kept), action: { label: S.OPEN_CLIPS, onClick: () => openClips({ paths: [] }) } } : {}),
     });
     const lines = createHighlightLines({
       clipOf: (demo, streak) => clipsOf(demo).get(streak) ?? null,
@@ -192,10 +185,13 @@ export function createHighlightsSide({ reviewMode, getTakeIndex, openClips }) {
       },
     });
     setDetailLook({
-      line: lines.line,
+      list(rows) {
+        // Before the lines are drawn: they say what is on the Clips page.
+        clips = new Map();
+        return lines.list(rows);
+      },
       drawn(view) {
         shown = view;
-        clips = new Map();
         fillHeader(view);
         refreshFoot();
         if (!view.demos.length) list.querySelector('p').textContent = S.EMPTY;

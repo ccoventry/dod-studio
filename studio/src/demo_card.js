@@ -58,7 +58,13 @@ function whoLine(demos, totals) {
   if (recorder) who.title = S.recordedBy(who.textContent);
   const facts = el('span', 'demo-card-facts');
   const highlights = el('span', 'demo-card-highlights', S.highlights(totals.highlights));
-  highlights.title = workTitle({ totals, reasons: [...new Set(demos.flatMap(describeTrackedReasons))] });
+  const work = workTitle({ totals, reasons: [...new Set(demos.flatMap(describeTrackedReasons))] });
+  if (work) {
+    highlights.title = work;
+    // Pointed at, or said by a screen reader.
+    highlights.setAttribute('role', 'img');
+    highlights.setAttribute('aria-label', `${highlights.textContent}. ${work}`);
+  }
   facts.append(who, ' · ', el('span', 'demo-card-map', String(demo.map_name || '').trim() || STRINGS.WORKSPACE.GROUP_NO_MAP), ' · ', highlights);
   const line = el('div', 'demo-card-who');
   line.append(facts);

@@ -255,7 +255,8 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   }
 
   function openOn(pick) {
-    wanted = pick;
+    // Pressed in a toast from before the look was off, it opens today's page.
+    wanted = undo && pick;
     // As the sidebar opens it (page_shell.js): today's buttons, the outer one first.
     ['.nav-tab-btn[data-nav="workspace"]', '.capture-detail-subtab-btn[data-capture-subtab="render"]'].forEach((bar) => find(bar).click());
     showWanted();
@@ -342,6 +343,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     if (!undo) return;
     const steps = undo.reverse();
     undo = null;
+    wanted = null;
     steps.forEach((step) => step());
   }
 

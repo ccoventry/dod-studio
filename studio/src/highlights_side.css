@@ -168,9 +168,30 @@ html.new-ui #detail-pane #detail-streaks-list:has(> .highlights-item) {
 }
 
 /* A skipped one or another copy's is dimmed, all but the marks, which are how it is
-   changed back, and its boxes. */
-.highlights-line > :is(.highlights-number, .highlights-badge, .highlights-words, .highlights-state, .highlights-watch) {
-  opacity: max(var(--card-dim, 1), 0.65);
+   changed back, its word for its clip and its boxes. By colour: fainter than this its
+   small words can't be read. */
+.highlights-is-dim .highlights-badge {
+  background: none;
+}
+
+.highlights-is-dim .highlights-badge,
+.highlights-is-dim .highlights-words :is(.highlights-time, .highlights-player, .highlights-weapons, .highlights-cut, .highlights-note),
+html.new-ui #detail-pane .highlights-is-dim .highlights-watch {
+  color: var(--muted);
+}
+
+.highlights-is-dim .highlights-words :is(.highlights-time, .highlights-player) {
+  font-weight: 500;
+}
+
+/* Said by a screen reader, and by the eye from how it looks. */
+.highlights-unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* The number, the badge and the words open it too. */
@@ -311,7 +332,7 @@ html.new-ui #detail-pane .highlights-state-word {
   white-space: nowrap;
 }
 
-html.new-ui #detail-pane .highlights-state-word[style]::before {
+html.new-ui #detail-pane .highlights-state-word.highlights-has-take::before {
   content: '';
   width: 7px;
   height: 7px;
@@ -412,7 +433,7 @@ html.new-ui #detail-pane :is(.highlights-watch, .highlights-mark, .highlights-ar
   color: var(--text);
 }
 
-.highlights-kills span {
+.highlights-kill-time {
   display: inline-block;
   min-width: 48px;
   color: var(--muted);
@@ -420,7 +441,8 @@ html.new-ui #detail-pane :is(.highlights-watch, .highlights-mark, .highlights-ar
 }
 
 .highlights-kill-out {
-  opacity: 0.6;
+  position: relative;
+  color: var(--muted);
   text-decoration: line-through;
 }
 

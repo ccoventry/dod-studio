@@ -166,12 +166,12 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
       else logFrontendEvent(STRINGS.REVIEW.editNotInQueueLog(e));
     } else if (e.kind === 'ended' && running) {
       running = false;
+      // Counted now: an answer can be changed until the review ends.
+      const marked = (mark) => [...answered].filter((streak) => streak.curation === mark).length;
+      const { more = '', action } = answersLook?.ended({ keeps: marked(CURATION.KEEP), maybes: marked(CURATION.MAYBE) }) ?? {};
       if (e.reason === LOAD_TIMEOUT_REASON) {
-        showToast(STRINGS.REVIEW.loadTimeoutToast(fileNameOf(e.demo || ''), answers), 'warning', 15000);
+        showToast(`${STRINGS.REVIEW.loadTimeoutToast(fileNameOf(e.demo || ''), answers)}${more}`, 'warning', 15000, { action });
       } else {
-        // Counted now: an answer can be changed until the review ends.
-        const keeps = [...answered].filter((streak) => streak.curation === CURATION.KEEP).length;
-        const { more = '', action } = answersLook?.ended(keeps) ?? {};
         showToast(`${STRINGS.REVIEW.endedToast(e.reason, answers)}${more}`, 'info', 8000, { action });
       }
     } else if (e.kind === 'refused') {
@@ -332,8 +332,8 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
     return running;
   };
   /** How the new look takes a review's answers, or null for today's way. While one is set a
-   *  Yes is always ticked for capture, and `ended(keeps)` gives what the toast at the end also
-   *  says, `{ more, action }`. */
+   *  Yes is always ticked for capture, and `ended({ keeps, maybes })` gives what the toast at
+   *  the end also says, `{ more, action }`. */
   const setAnswersLook = (look) => { answersLook = look; };
   return { setAnswersLook, startReview, isReviewing: () => running || starting > 0, isReviewOf, refusePreview, countNow, fillPlayers: fillHltvSelect };
 }
