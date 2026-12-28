@@ -150,7 +150,7 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     const name = fileNameOf(demo.path);
     let swap = null;
     let missing = null;
-    const question = createMarksQuestion(written, getDemos);
+    const question = createMarksQuestion(written);
     try {
       await swapInScanned({
         getDemos, removeDemo, scan,

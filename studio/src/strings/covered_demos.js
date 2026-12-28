@@ -37,7 +37,7 @@ const lostPartNames = (parts) => nameList(parts.map((p) => ({ skip: 'Skip mark',
 
 /** What each answer to the question whose marks to use does, for the log. */
 const MARKS_ANSWERS = {
-  queued: 'chose to keep those of the one in the queue', original: "chose the old row's", cancel: 'cancelled, both rows stay',
+  queued: (stays) => `chose ${nameList(stays)}'s`, original: (_, leaves) => `chose ${leaves}'s`, cancel: () => 'cancelled, both rows stay',
 };
 
 /** "kill 2" or "kills 2-3", from 0-based kill numbers. */
@@ -108,16 +108,17 @@ export const COVERED_DEMOS_STRINGS = {
       ? ` On ${counted(n, 'highlight', 'highlights')} it replaced what ${repaired ? 'the repaired demo' : 'a piece'} already in the queue had, as you chose; View Logs says what that was.`
       : ''),
     // The question whose work to use there (queue_marks_question.js, #1735):
-    // "new demo" is the piece or repaired demo, "old row" the one it replaces.
+    // `stays` are the names of the pieces or repaired demo, or queued copies of
+    // them (#2444), `leaves` the demo they replace. All were queued, so all go
+    // by name.
     MARKS_QUESTION_TITLE: 'Whose marks to use?',
-    marksQuestion: (n, piece, original) => `${piece} was already in the queue and takes the place of ${original}. ${counted(n, 'highlight has', 'highlights have')} a different mark, Kill Range, clip name, status or tick on each. Which do you want to use?`,
-    MARKS_KEEP_NEW: "Keep the new demo's",
-    MARKS_USE_OLD: "Use the old row's",
-    marksNew: (work) => `New demo: ${work}`,
-    marksOld: (work) => `Old row: ${work}`,
+    marksQuestion: (n, stays, leaves, again = false) => `${again ? 'Something changed while you were choosing, so please look again. ' : ''}${nameList(stays)} ${plural(stays.length, 'was already in the queue and takes', 'were already in the queue and take')} the place of ${leaves}. ${counted(n, 'highlight has', 'highlights have')} a different mark, Kill Range, clip name, status or tick on each. Which do you want to use?`,
+    marksUse: (names) => `Use ${nameList(names)}'s`,
+    marksOf: (name, work) => `${name}: ${work}`,
     MARKS_QUESTION_FOOTER: 'Either way, notes are joined and what only one of them has is kept. Cancel leaves both rows as they are.',
     marksCancelled: (name) => `${name} stays in the queue with its marks: nothing was put in its place.`,
-    marksAnswerLog: (piece, original, n, answer) => `[queue] ${piece}, in the queue already, and ${original} differ on ${counted(n, 'highlight', 'highlights')}; ${MARKS_ANSWERS[answer] ?? 'not answered, as one of them left the queue'}`,
+    marksAnswerLog: (stays, leaves, n, answer) => `[queue] ${nameList(stays)}, in the queue already, and ${leaves} differ on ${counted(n, 'highlight', 'highlights')}; ${MARKS_ANSWERS[answer]?.(stays, leaves) ?? 'not answered: one of them left the queue, or its file went missing'}`,
+    marksAskedAgainLog: (stays, leaves) => `[queue] ${nameList(stays)} and ${leaves}: what differs changed while the question whose marks to use was open, asking again`,
     OFFER_TITLE: 'Copies of the same recording',
     offerMessage: (n) => (n === 1
       ? '1 demo is a copy of another: all its highlights are in a demo that stays. Remove it from the project?'

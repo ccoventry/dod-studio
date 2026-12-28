@@ -231,7 +231,7 @@ describe("Add its repair onto a queued copy whose marks differ from the original
     return { original, own, copy, q, add: () => addQueuedRepair(original, copy.path) };
   }
 
-  it("Use the old row's puts the original's mark on the copy", async () => {
+  it("choosing the original's puts its mark on the copy", async () => {
     const { own, copy, q, add } = setUp();
     confirmInTurn.mockResolvedValueOnce('original');
     expect(await add()).toBe(copy);

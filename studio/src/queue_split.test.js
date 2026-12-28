@@ -299,7 +299,7 @@ describe('splitting a queued demo', () => {
       return { two, own, q, add: () => addSplitPieces(two, files), split: () => splitQueuedDemo(two) };
     }
 
-    it("Use the old row's puts the original's marks there, fills in from the piece's, joins the notes and says what it replaced", async () => {
+    it("choosing the original's puts its marks there, fills in from the piece's, joins the notes and says what it replaced", async () => {
       const { two, own, q, add } = setUp();
       confirmInTurn.mockResolvedValueOnce('original');
       expect(await add()).toBe(true);

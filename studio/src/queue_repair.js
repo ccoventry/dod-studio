@@ -190,7 +190,7 @@ export function createQueueRepair({
     let swap = null;
     let missing = null;
     const written = [{ path: copy, index: 0 }];
-    const question = createMarksQuestion(written, getDemos);
+    const question = createMarksQuestion(written);
     try {
       await swapInScanned({
         getDemos, removeDemo, scan,
@@ -269,7 +269,7 @@ export function createQueueRepair({
     showToast(repairSplitDoneText(result, written, leftOut, already, cutShort), splitDoneToastType(leftOut), 6000);
     let swap = null;
     let missing = null;
-    const question = createMarksQuestion(written, getDemos);
+    const question = createMarksQuestion(written);
     try {
       await swapInScanned({
         getDemos, removeDemo, scan,

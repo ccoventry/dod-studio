@@ -187,7 +187,7 @@ describe.each(WAYS)('%s, whose new demo is an identical copy of a demo queued fr
     expect(twin.streaks[0].curation).toBe('Skip');
   });
 
-  it('names the folders of a queued copy that has the new demo\'s own name, in the log and the toast', async () => {
+  it('names the folders of a queued copy that has the new demo\'s own name, in the question, the log and the toast', async () => {
     const name = copyPath.split('/').at(-1);
     const [here, there] = [`${name} (C:/demos)`, `${name} (D:/usb)`];
     const original = row('C:/demos/two.dem', [highlight({ curation: 'Skip' })]);
@@ -202,6 +202,8 @@ describe.each(WAYS)('%s, whose new demo is an identical copy of a demo queued fr
     q.demos = [original, twin];
     confirmInTurn.mockResolvedValueOnce('queued');
     await start(q, original);
+    // The two it asks about have names of their own.
+    expect(confirmInTurn.mock.calls[0][1].details[0].secondary).toEqual([`${name}: Review: Keep`, 'two.dem: Review: Skip']);
     expect(lines()).toContain(`[queue] two.dem: ${there}, in the queue already, is identical to ${here} and stands for it`);
   });
 

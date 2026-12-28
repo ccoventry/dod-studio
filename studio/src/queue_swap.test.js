@@ -221,9 +221,16 @@ describe("swapInScanned's beforeSwap, a question asked before the original's row
 
   it('asks with every demo in and the original still queued, naming those queued before, and swaps on yes', async () => {
     const q = queueWith([original, piece1], { adds: [piece2] });
-    const beforeSwap = vi.fn(async () => { expect(q.demos).toEqual([original, piece1, piece2]); return true; });
+    const looks = [];
+    const beforeSwap = vi.fn((look) => {
+      expect(q.demos).toEqual([original, piece1, piece2]);
+      looks.push(look());
+      return looks.length > 1 || Promise.resolve(true);
+    });
     expect(await swapInScanned(q, original, paths, { beforeSwap })).toEqual({ from: original, queued: [piece1.path], rows: [piece1, piece2] });
-    expect(beforeSwap.mock.calls).toEqual([[original, [piece1.path], [piece1, piece2]]]);
+    // Again after the question, which can have been open for long.
+    const swap = { original, queued: [piece1.path], rows: [piece1, piece2] };
+    expect(looks).toEqual([swap, swap]);
     expect(q.demos).toEqual([piece1, piece2]);
   });
 

@@ -59,11 +59,15 @@ export const COPY_UNUSED = Object.freeze({ LEFT: 'left', FILE_MISSING: 'file-mis
  * with nothing new never calls runScan's, so it then runs just before the
  * original's row comes out.
  *
- * `opts.beforeSwap(row, queued, rows)`, when given, runs once the scan ended
- * and every one of `paths` is in, with the original's row still queued: a
- * question it asks loses nothing to a save or a close meanwhile. It answers
- * at once when there is nothing to ask, so nothing can change before the
- * swap, or with a promise; false keeps the original as above.
+ * `opts.beforeSwap(look)`, when given, runs once the scan ended and every one
+ * of `paths` is in, with the original's row still queued: a question it asks
+ * loses nothing to a save or a close meanwhile. `look()` is the swap as the
+ * queue is now, `{ original, queued, rows }` (as resolved, below), or null
+ * when one of its rows is gone. It answers with a promise while it has
+ * something to ask, and at once when it hasn't; false keeps the original as
+ * above. After a promise it is run again, as the rows can have changed until
+ * then (another swap can share one), so the swap always follows an answer
+ * given at once, with nothing in between.
  *
  * Resolves null when the original was kept, else `{ from, queued, rows }`:
  * `from` the original's row that came out, which is the one to carry the work
@@ -97,6 +101,10 @@ export async function swapInScanned(app, original, paths, opts = {}) {
     const own = addedRows();
     return [...new Set(rows())].filter((r) => r && !own.includes(r)).map((r) => r.path);
   };
+  const look = () => {
+    const row = rowNow();
+    return row && paths.every(usableRowOf) ? { original: row, queued: queuedBefore(), rows: rows() } : null;
+  };
   let giveBack = null;
   let placed = false;
   const takeBack = () => {
@@ -123,9 +131,11 @@ export async function swapInScanned(app, original, paths, opts = {}) {
       result = await scan(paths, { ...scanOpts, beforeGrouping, inPlaceOf: original, onAdded });
       holdCopies(result?.copies);
       finished = Boolean(result?.ok && !result.cancelled && paths.length > 0);
-      if (finished && beforeSwap && paths.every(usableRowOf) && rowNow()) {
-        const goAhead = beforeSwap(rowNow(), queuedBefore(), rows());
-        finished = typeof goAhead?.then === 'function' ? await goAhead : goAhead;
+      while (finished && beforeSwap && look()) {
+        const goAhead = beforeSwap(look);
+        const asked = typeof goAhead?.then === 'function';
+        finished = asked ? await goAhead : goAhead;
+        if (!asked) break;
       }
     } catch (err) {
       takeBack();
