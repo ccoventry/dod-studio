@@ -36,7 +36,7 @@ const CEILINGS = {
   // log lines) met dev's #2302 plural wording: its size (606) plus 3%.
   'strings/render.js': 624,
   'overview_draw.js': 908,
-  'master_pane.js': 893, // +1: nav.js's isPageCovered, so the arrows leave the queue alone under a page of the new look (the UI facelift)
+  'master_pane.js': 895, // +2: a field of Configuration keeps its arrows (#2462); +1: nav.js's isPageCovered, so the arrows leave the queue alone under a page of the new look (the UI facelift)
   'project_session.js': 686,
   'project_demos.js': 667, // its size (648) plus 3%: past 600 with Locate… scanning a better copy in a damaged row's place (#1972) and pointing rows at copies on this PC (#1993), still one job, demos that went missing, moved or changed
 };
