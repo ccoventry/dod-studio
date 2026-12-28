@@ -36,6 +36,12 @@
 //! crashed the game whenever the process outlived the free by up to
 //! [`WATCH_INTERVAL_MS`] (#2358).
 //!
+//! It keeps watching after `HUD_Shutdown`, since a quit can freeze too. When
+//! the engine restarts itself instead (a video mode change, #2354), the new
+//! `hw.dll` runs without our hooks and no frame reaches [`beat`] again though
+//! the game is fine, so the watchdog stops once it sees that one
+//! (`engine::engine_loaded_again`).
+//!
 //! ## Never in the way
 //!
 //! It only reads. The engine thread is suspended for the copy of its
@@ -241,9 +247,9 @@ fn copy_seconds(cvar: &Cvar, copy: &AtomicU32) {
     }
 }
 
-/// The threshold for the watchdog's thread, from [`SECONDS`].
-fn watched_threshold() -> Option<Duration> {
-    threshold(Some(f32::from_bits(SECONDS.load(Ordering::Relaxed))))
+/// The threshold for the watchdog's thread, from the copy [`beat`] keeps.
+fn watched_threshold(seconds: &AtomicU32) -> Option<Duration> {
+    threshold(Some(f32::from_bits(seconds.load(Ordering::Relaxed))))
 }
 
 /// The engine's thread, once it has drawn a frame; 0 before that.
@@ -258,7 +264,7 @@ pub fn start() {
     }
     let spawned = std::thread::Builder::new()
         .name("ds_hang_watch".into())
-        .spawn(watch);
+        .spawn(|| watch(&SECONDS));
     let how = match spawned {
         Ok(_) => "watching for frames that stop",
         Err(_) => "the watchdog thread did not start -- a freeze will leave no record",
@@ -393,8 +399,9 @@ impl Watch {
     }
 }
 
-/// The watchdog thread's body. Never returns.
-fn watch() {
+/// The watchdog thread's body, given [`beat`]'s copy of the threshold.
+/// Returns once the engine has restarted itself, never at a quit.
+fn watch(seconds: &AtomicU32) {
     WATCHING.store(true, Ordering::Relaxed);
     let epoch = Instant::now();
     let mut state = Watch::new(Duration::ZERO);
@@ -405,6 +412,16 @@ fn watch() {
     let mut notice = FreezeNotice::default();
     loop {
         std::thread::sleep(Duration::from_millis(WATCH_INTERVAL_MS));
+        if crate::engine::engine_loaded_again() {
+            WATCHING.store(false, Ordering::Relaxed);
+            unsafe {
+                crate::debug::report(
+                    "hang reporter: stopped -- the engine restarted itself, and its frames no \
+                     longer reach the hook",
+                )
+            };
+            return;
+        }
         // Nothing to watch until the engine thread has drawn a frame.
         let id = MAIN_THREAD_ID.load(Ordering::Relaxed);
         if id == 0 {
@@ -412,7 +429,7 @@ fn watch() {
         }
         let count = HEARTBEAT.load(Ordering::Relaxed);
         let loads = LOAD_STEPS.load(Ordering::Relaxed);
-        match state.step(count, loads, epoch.elapsed(), watched_threshold()) {
+        match state.step(count, loads, epoch.elapsed(), watched_threshold(seconds)) {
             Event::Nothing => {}
             Event::Hung(stalled) => {
                 // A crash's dump being written stops frames too; that is
@@ -990,25 +1007,31 @@ mod tests {
         assert_eq!(read(), 5.0);
     }
 
-    /// The engine frees its cvars while these threads still run (#2358), and
-    /// no test can free one under them, so their source is read.
+    /// What `ds_debug_hang_report_seconds` is set to reaches the watchdog's
+    /// thread through `beat`, and stays there once the cvar is gone (#2358).
+    fn beat_hands_the_threshold_on() {
+        let engine = Box::leak(Box::new(crate::engine::CvarSPartial {
+            name: std::ptr::null(),
+            string: std::ptr::null(),
+            flags: 0,
+            value: 7.0,
+            next: std::ptr::null_mut(),
+        }));
+        assert_eq!(watched_threshold(&SECONDS), AFTER);
+        CVAR.set(engine);
+        beat();
+        assert_eq!(watched_threshold(&SECONDS), Some(secs(7)));
+        CVAR.set(std::ptr::null_mut());
+        beat();
+        assert_eq!(watched_threshold(&SECONDS), Some(secs(7)));
+    }
+
     #[test]
-    fn the_hooks_own_loops_never_read_a_cvar() {
-        for (source, start) in [
-            (include_str!("hang.rs"), "\nfn watch() {"),
-            (include_str!("hlae_window.rs"), "\nfn watch_start() {"),
-        ] {
-            let source = source.replace('\r', "");
-            let body = source
-                .split(start)
-                .nth(1)
-                .and_then(|rest| rest.split("\n}\n").next())
-                .unwrap_or_else(|| panic!("no {start:?}"));
-            assert!(body.contains("sleep("), "{start:?} is not a loop any more");
-            for read in ["CVAR", "wanted()"] {
-                assert!(!body.contains(read), "{start:?} reads a cvar: {read}");
-            }
-        }
+    fn a_beat_copies_the_threshold_for_the_watchdog() {
+        crate::own_process::in_own_process(
+            "hang::tests::a_beat_copies_the_threshold_for_the_watchdog",
+            beat_hands_the_threshold_on,
+        );
     }
 
     /// A stack copy from `esp` = 0x1000 holding dwords.

@@ -201,7 +201,7 @@ pub unsafe extern "C" fn command() {
         // This runs before the frame's `beat`, and the watchdog must count
         // with the threshold `plan` checks, one set on the line before too.
         super::copy_seconds(&super::CVAR, &super::SECONDS);
-        plan(stall, super::watched_threshold(), debugger).map(|()| stall)
+        plan(stall, super::watched_threshold(&super::SECONDS), debugger).map(|()| stall)
     });
     let stall = match checked {
         Ok(stall) => stall,
