@@ -11,6 +11,7 @@ fn block(folder: &str, volume: &str) -> RoomBlock {
     RoomBlock {
         folder: PathBuf::from(folder),
         volume: volume.into(),
+        drive_name: super::super::lines::drive_label(Path::new(folder)),
         planned_bytes: Some(5 * GB),
         figure: ClipFigure::Planned(5 * GB),
         start_tick: 0,

@@ -1,4 +1,4 @@
-use super::lines::{hold_reason, partial_on, room_look, slip_line, stuck_reason};
+use super::lines::{drive_label, hold_reason, partial_on, room_look, slip_line, stuck_reason};
 use super::watch::Stuck;
 use super::watch_env::{space_need, stop_allowed, stop_hint, stop_with};
 use super::*;
@@ -465,29 +465,29 @@ fn every_clip_that_slipped_gets_its_own_line() {
 }
 
 /// #2014: after a hold for block `from`'s gone drive, only that clip is
-/// named with its drive; a clip after it that started too gets the plain
-/// line, and the hold lands on the next clip until its drive is read. Past
-/// the last clip, nothing is said about where it lands.
+/// named with its drive, the one its files land on (#2056); a clip after it
+/// that started too gets the plain line, and the hold lands on the next clip
+/// until its drive is read. Past the last clip, nothing is said about where
+/// it lands.
 #[test]
 fn a_move_from_a_gone_drive_names_only_that_clip_with_its_drive() {
     use crate::messages::capture::{
         room_clip_slipped, room_clip_slipped_drive_gone, room_hold_moved_on_unmeasured,
     };
-    let blocks = three_drives();
+    let mut blocks = three_drives();
+    // Its capture folder on Q: is a junction to H:.
+    blocks[0].drive_name = "H:".into();
     assert_eq!(
         drive_gone_moved_lines(&blocks, 0, &[0, 1], 2),
         vec![
-            room_clip_slipped_drive_gone(1, &drive_label(&blocks[0].folder)),
+            room_clip_slipped_drive_gone(1, "H:"),
             room_clip_slipped(2),
             room_hold_moved_on_unmeasured(3),
         ]
     );
     assert_eq!(
         drive_gone_moved_lines(&blocks, 2, &[2], 3),
-        vec![room_clip_slipped_drive_gone(
-            3,
-            &drive_label(&blocks[2].folder)
-        )]
+        vec![room_clip_slipped_drive_gone(3, &blocks[2].drive_name)]
     );
 }
 

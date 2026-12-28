@@ -84,7 +84,7 @@ pub(super) fn drive_gone_moved_lines(
             Some(block) if started == from => {
                 crate::messages::capture::room_clip_slipped_drive_gone(
                     started + 1,
-                    &drive_label(&block.folder),
+                    &block.drive_name,
                 )
             }
             _ => crate::messages::capture::room_clip_slipped(started + 1),

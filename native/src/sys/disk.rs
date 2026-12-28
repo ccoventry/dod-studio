@@ -463,11 +463,26 @@ pub enum PathStatus {
 /// on `D:`, still naming its volume: the root reads and [`volume_key`]
 /// answers the same as before it went (#2014, the owner's step 26). So the
 /// folder its volume is mounted at must read too ([`mount_folder_reads`]).
+/// A folder behind a junction is on the drive the junction points at
+/// (#2056), and once that drive has gone Windows can only place it on the one
+/// holding the junction, which is there: so no junction on the way may lead
+/// nowhere either.
 pub fn drive_is_there(path: &std::path::Path) -> bool {
     if !path.is_absolute() {
         return true;
     }
-    path.ancestors().last().is_some_and(std::path::Path::is_dir) && mount_folder_reads(path)
+    path.ancestors().last().is_some_and(std::path::Path::is_dir)
+        && !path.ancestors().any(is_dead_link)
+        && mount_folder_reads(path)
+}
+
+/// Whether `path` is a link (a junction, a disk's mount folder or a
+/// symlink) that leads nowhere. A listing refused is no sign of that
+/// ([`listing_says_there`]).
+fn is_dead_link(path: &std::path::Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+        && !listing_says_there(std::fs::metadata(path).map(drop))
 }
 
 /// Whether the folder `path`'s volume is mounted at can be read: a drive's
@@ -476,11 +491,7 @@ pub fn drive_is_there(path: &std::path::Path) -> bool {
 /// it can't follow): only a drive letter is asked, as in [`volume_key`].
 fn mount_folder_reads(path: &std::path::Path) -> bool {
     #[cfg(windows)]
-    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
-        && matches!(
-            prefix.kind(),
-            std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
-        )
+    if on_a_drive_letter(path)
         && let Some(mount) = win_volume::mount_folder(path)
     {
         return listing_says_there(std::fs::read_dir(mount).map(drop));
@@ -564,6 +575,30 @@ mod tests {
         assert!(drive_is_there(&dir.join("cap")));
         assert!(get_available_bytes(&dir.join("cap")).is_some());
         crate::sys::junction::remove(&mount).unwrap();
+    }
+
+    /// #2014 with #2056: a capture folder behind a junction whose target went
+    /// with its drive is not there, though the drive holding the junction is,
+    /// and that drive's free space is not its own.
+    #[test]
+    fn a_folder_behind_a_link_that_leads_nowhere_is_not_there() {
+        let dir = crate::test_support::Scratch::new("drive_is_there_link");
+        let target = dir.join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        let link = dir.join("captures");
+        #[cfg(windows)]
+        crate::sys::junction::create(&link, &target).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let take = link.join("not made yet").join("b0");
+        assert!(drive_is_there(&take), "{}", take.display());
+        std::fs::remove_dir(&target).unwrap();
+        assert!(!drive_is_there(&link));
+        assert!(!drive_is_there(&take), "{}", take.display());
+        assert_eq!(get_available_bytes(&take), None);
+        assert!(drive_is_there(&dir.join("captures 2")));
+        #[cfg(windows)]
+        crate::sys::junction::remove(&link).unwrap();
     }
 
     /// #2014: a root the user may not list is there; a

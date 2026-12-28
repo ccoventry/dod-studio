@@ -64,6 +64,23 @@ fn a_clip_on_a_disk_mounted_in_a_folder_that_went_has_no_drive() {
     native::sys::junction::remove(&mount).unwrap();
 }
 
+/// #2056: a line names the drive by its letter, or the folder a disk is
+/// mounted at. (That a folder behind a junction is placed on the drive the
+/// junction points at is `disk::landing_mount`'s own test.)
+#[test]
+fn a_drive_is_named_by_the_mount_its_files_land_on() {
+    assert_eq!(mount_name(Path::new(r"H:\")), "H:");
+    assert_eq!(mount_name(Path::new(r"D:\Captures\")), r"D:\Captures");
+    #[cfg(windows)]
+    {
+        let dir = Scratch::new("drive_name");
+        let mount = native::sys::disk::landing_mount(&dir).unwrap();
+        assert_eq!(drive_name(&dir.join("not made yet")), mount_name(&mount));
+        let share = Path::new(r"\\server\share\caps");
+        assert_eq!(drive_name(share), drive_label(share));
+    }
+}
+
 /// What the waits below wait on: a flag, as `State::check_wanted` is.
 fn flag() -> Arc<(Mutex<bool>, ClipBegan)> {
     Arc::new((Mutex::new(false), ClipBegan::default()))

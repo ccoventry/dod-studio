@@ -9,6 +9,7 @@
 //! folder. Free space it can't read does not count against it: a
 //! network share or a `subst` letter has none and is there all the same.
 
+use super::lines::drive_label;
 use native::hlcr::take_cleanup::volume_of;
 use std::path::Path;
 use std::sync::{Condvar, MutexGuard, PoisonError};
@@ -26,6 +27,24 @@ pub(super) fn clip_drive_there(folder: &Path, volume: &str, link: Option<&Path>)
     native::sys::disk::drive_is_there(folder)
         && volume_of(folder) == volume
         && link.is_none_or(|link| link.symlink_metadata().is_err() || link.is_dir())
+}
+
+/// What a line calls the drive a take in `folder` lands on, for one that
+/// says it is gone: the folder its volume is mounted at (`H:`, or
+/// `D:\Captures` for a disk mounted in a folder), past a junction (#2056),
+/// so it names the drive to plug back in and not the one holding the link.
+/// `folder`'s own drive when Windows can't place it (a share). Read as the
+/// batch starts, while the drive is there: a junction to a drive that went
+/// leads nowhere, so its name can't be read any more.
+pub(super) fn drive_name(folder: &Path) -> String {
+    native::sys::disk::landing_mount(folder)
+        .map_or_else(|| drive_label(folder), |mount| mount_name(&mount))
+}
+
+/// A mount folder as a line names it: `H:` for `H:\`.
+fn mount_name(mount: &Path) -> String {
+    let mount = mount.display().to_string();
+    mount.trim_end_matches(['\\', '/']).to_string()
 }
 
 /// Wakes the room-check worker watching a clip's drive

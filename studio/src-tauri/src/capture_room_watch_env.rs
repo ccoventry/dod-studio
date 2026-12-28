@@ -86,7 +86,7 @@ impl WatchEnv for CaptureRoom {
         if let Some(block) = self.blocks().get(next) {
             log_markdown(&crate::messages::capture::room_hold_boundary_drive_gone(
                 next + 1,
-                &drive_label(&block.folder),
+                &block.drive_name,
             ));
         }
     }
@@ -95,7 +95,7 @@ impl WatchEnv for CaptureRoom {
         if let Some(block) = self.blocks().get(next) {
             log_markdown(&crate::messages::capture::room_drive_back(
                 next + 1,
-                &drive_label(&block.folder),
+                &block.drive_name,
             ));
         }
         self.favour_drive_of(next, None);
@@ -246,7 +246,7 @@ impl WatchEnv for CaptureRoom {
         };
         let why = crate::messages::capture::room_drive_gone_reason(
             next + 1,
-            &drive_label(&block.folder),
+            &block.drive_name,
             watch::DRIVE_GONE_LIMIT.as_secs(),
         );
         // Under the state lock, as `stop_batch` (#1685).

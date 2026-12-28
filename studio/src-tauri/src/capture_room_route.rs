@@ -27,6 +27,7 @@
 //! wait on the state lock. Only the re-check that the clip hasn't started and
 //! the rewrite of the link itself run under it.
 
+use super::drive::drive_name;
 use super::room_check::{Boundary, KeptRoom, RecordingClip, RoomDrive, measure_room};
 use super::watch::{Check, Look, OtherDrive};
 use super::{RoomBlock, State, clip_estimate};
@@ -48,6 +49,8 @@ pub(crate) struct CaptureDrive {
     pub root: PathBuf,
     /// Its volume (`volume_of`), as the room checks compare drives.
     pub volume: String,
+    /// What a line about it being gone calls it (`drive::drive_name`).
+    pub drive_name: String,
     /// The capture folder's index in Settings, for the manifest's block.
     pub drive_index: usize,
 }
@@ -65,6 +68,7 @@ pub(crate) fn capture_drives(dirs: &[PathBuf], session_id: &str) -> Vec<CaptureD
         if drives.iter().any(|d| d.volume == volume) {
             continue;
         }
+        let drive_name = drive_name(&dir);
         let root = if session_id.is_empty() {
             dir
         } else {
@@ -73,6 +77,7 @@ pub(crate) fn capture_drives(dirs: &[PathBuf], session_id: &str) -> Vec<CaptureD
         drives.push(CaptureDrive {
             root,
             volume,
+            drive_name,
             drive_index,
         });
     }
@@ -399,7 +404,19 @@ pub(super) fn moved_blocks(
     let mut moved = blocks.to_vec();
     moved[index].folder = drive.root.join(name);
     moved[index].volume = drive.volume.clone();
+    moved[index].drive_name = drive.drive_name.clone();
     Some(moved)
+}
+
+/// What a line calls the drive `block`'s clip can't record to: one that
+/// can't be read is named as the drive its files land on
+/// (`drive::drive_name`), the one to plug back in; one short of room by its
+/// folder, as the room lines name it.
+fn left_drive(block: &RoomBlock, reason: Reason) -> String {
+    match reason {
+        Reason::Unreadable => block.drive_name.clone(),
+        Reason::NeverFits | Reason::Short => super::lines::drive_label(&block.folder),
+    }
 }
 
 /// Each candidate's room, as [`pick_drive`] compares them.
@@ -748,7 +765,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         candidates: &[Option<Candidate>],
         reason: Reason,
     ) -> Elsewhere {
-        let from = super::lines::drive_label(&block.folder);
+        let from = left_drive(block, reason);
         let says = reason != Reason::Short && self.drives.len() > 1;
         if let Some((i, there)) = waited_for(candidates) {
             let says = says && there.fits_later();
@@ -854,7 +871,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
         }
         drop(moving);
         let (from_label, to_label) = (
-            super::lines::drive_label(&from.folder),
+            left_drive(&from, reason),
             super::lines::drive_label(&folder),
         );
         let (needed, free) = (format_gb(room.needed_bytes), format_gb(room.free_bytes));

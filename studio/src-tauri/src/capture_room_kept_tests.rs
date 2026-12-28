@@ -137,6 +137,7 @@ fn blocks() -> Vec<RoomBlock> {
         .map(|folder| RoomBlock {
             folder: PathBuf::from(folder),
             volume: "f".into(),
+            drive_name: "F:".into(),
             planned_bytes: Some(5 * GB),
             figure: ClipFigure::Planned(5 * GB),
             start_tick: 0,

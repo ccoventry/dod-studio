@@ -16,6 +16,7 @@ fn block(folder: &str, volume: &str) -> RoomBlock {
     RoomBlock {
         folder: PathBuf::from(folder),
         volume: volume.into(),
+        drive_name: super::super::lines::drive_label(Path::new(folder)),
         planned_bytes: Some(20 * GB),
         figure: ClipFigure::Planned(20 * GB),
         start_tick: 0,
@@ -31,6 +32,7 @@ fn drive(root: &str, volume: &str, drive_index: usize) -> CaptureDrive {
     CaptureDrive {
         root: PathBuf::from(root),
         volume: volume.into(),
+        drive_name: super::super::lines::drive_label(Path::new(root)),
         drive_index,
     }
 }

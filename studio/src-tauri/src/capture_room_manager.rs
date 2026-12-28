@@ -35,10 +35,7 @@
 use crate::render_manager::RenderManager;
 use crate::render_manager::TakeRender;
 use crate::settings_manager::SettingsManager;
-use lines::{
-    drive_gone_moved_lines, drive_label, holding_lines, moved_lines, unplanned_reason,
-    unsettled_line,
-};
+use lines::{drive_gone_moved_lines, holding_lines, moved_lines, unplanned_reason, unsettled_line};
 use lock_recover::lock_or_recover;
 use native::capture_engine::ClipSummary;
 use native::hlcr::capture_room::{
@@ -93,6 +90,9 @@ struct RoomBlock {
     /// starts: asking Windows can wait on the drive, and the checks compare
     /// it with the state lock held (#1614).
     volume: String,
+    /// What a line about its drive being gone calls it
+    /// (`drive::drive_name`, #2056), read with `volume`.
+    drive_name: String,
     /// What the planner routed this block to its drive by
     /// (`CaptureBlock::planned_bytes`), the figure the size model learns
     /// against and never goes above (#1497); `None` when the block was not
@@ -580,6 +580,7 @@ fn room_blocks(blocks: &[CaptureBlock]) -> Vec<RoomBlock> {
         .map(|(b, (volume, planned_bytes))| RoomBlock {
             folder: b.take_folder.clone(),
             volume: volume.clone(),
+            drive_name: drive::drive_name(&b.take_folder),
             planned_bytes: *planned_bytes,
             figure: clip_figure(&planned, volume, *planned_bytes),
             start_tick: i64::from(b.record_start_tick),
@@ -1027,7 +1028,7 @@ impl CaptureRoom {
         let drive = self
             .blocks()
             .get(next)
-            .map(|b| drive_label(&b.folder))
+            .map(|b| b.drive_name.clone())
             .unwrap_or_default();
         let _ = self.app.emit(
             "capture_room_status",
@@ -1114,7 +1115,7 @@ impl room_start::StartEnv for AfterClip {
             let recording = self.0.lock().clip_recording();
             log_markdown(&crate::messages::capture::room_holding_drive_gone(
                 next + 1,
-                &drive_label(&block.folder),
+                &block.drive_name,
                 recording,
                 watch::DRIVE_GONE_LIMIT.as_secs(),
             ));
