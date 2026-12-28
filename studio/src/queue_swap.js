@@ -11,9 +11,15 @@
 // (queue_split.js, queue_repair.js).
 
 import { logFrontendEvent } from './ipc_bridge.js';
-import { fileNameOf, samePath } from './path_display.js';
+import { fileNameOf, pathKey, samePath } from './path_display.js';
 import { splitStatus } from './split_status.js';
 import { STRINGS } from './strings.js';
+
+/** The swaps under way, each `{ added, rowOf }`: the paths its scan put in as
+ *  new rows, and the row that stands for a path (standingRows). Two demos can
+ *  hold the same map, so one swap's new row can be the identical copy that
+ *  stands in for another's (#2444). */
+const underWay = new Set();
 
 /**
  * Scans `paths`, the demos written from `original`, into the queue and puts
@@ -22,20 +28,23 @@ import { STRINGS } from './strings.js';
  * its whole result (`opts` is passed on, with `onAdded` and `inPlaceOf`).
  *
  * The swap is done only when the scan ended (not cancelled, not failed) and
- * every one of `paths` is in the queue afterwards: a file deleted since it
- * was written is skipped by the scan, and the original then stays rather
- * than lose its work to the pieces that are left (#1735). Then `original`'s
- * row comes out: the row itself, or the one at its path when another scan
- * rescanned it into a new object while this one waited.
+ * every one of `paths` has a row in the queue afterwards: its own, or the
+ * queued demo the scan left it out as an identical copy of, which then stands
+ * for it, at the piece's path or its own as the switch question was answered
+ * (#2444). A file deleted since it was written is skipped by the scan, and the
+ * original then stays rather than lose its work to the pieces that are left
+ * (#1735). Then `original`'s row comes out: the row itself, or the one at its
+ * path when another scan rescanned it into a new object while this one waited.
  *
  * Otherwise the original stays, and the demos this scan added come out
  * again (one that was in the queue before, or that another scan added
  * meanwhile, is left in). `app.onMissing(files, copies)`, when given, hears
  * what a finished scan left out, for the caller's toast: the file names, and
- * apart from them the files that are identical copies of another queued row
- * (#21), `[{ file, row }]`, whose switch to that file was answered No.
+ * apart from them the files left out as identical copies of a row that is no
+ * longer there to stand for them, `[{ file, row, gone }]` (`gone` false for
+ * the original's own row, which never stands for its own new demo).
  *
- * `opts.beforeGrouping()`, when given, runs in the scan's turn (as
+ * `opts.beforeGrouping(rows)`, when given, runs in the scan's turn (as
  * runScan's) only when the swap would go ahead then: not after a Cancel
  * Scan, and not while one of `paths` is missing. A kept original then keeps
  * its demo group place (#2256). What it returns, when a function, is called
@@ -44,17 +53,21 @@ import { STRINGS } from './strings.js';
  * with nothing new never calls runScan's, so it then runs just before the
  * original's row comes out.
  *
- * `opts.beforeSwap(row, queued)`, when given, is awaited once the scan ended
+ * `opts.beforeSwap(row, queued, rows)`, when given, runs once the scan ended
  * and every one of `paths` is in, with the original's row still queued: a
- * question it asks loses nothing to a save or a close meanwhile. Resolving
- * false keeps the original as above. `queued` is as in the result.
+ * question it asks loses nothing to a save or a close meanwhile. It answers
+ * at once when there is nothing to ask, so nothing can change before the
+ * swap, or with a promise; false keeps the original as above.
  *
- * Resolves null when the original was kept, else `{ from, queued }`: `from`
- * the original's row that came out, which is the one to carry the work
+ * Resolves null when the original was kept, else `{ from, queued, rows }`:
+ * `from` the original's row that came out, which is the one to carry the work
  * from, or null when its row had already left the queue (nothing is carried
- * then: its work went with it); `queued` those of `paths` this scan did not
- * put in as new rows: they were in the queue already and may hold work of
- * their own, which the carry keeps (split_carry.js's keepQueuedPieceWork).
+ * then: its work went with it); `rows` the queue's row for each of `paths`, in
+ * their order; `queued` the paths of those rows this scan did not put in: they
+ * were in the queue already and may hold work of their own, which the carry
+ * keeps (split_carry.js's keepQueuedPieceWork). `app.onSwapped(result)`, when
+ * given, hears it in the same step as the row comes out, for the carry: a swap
+ * that ends at the same moment must find that work on a row they share.
  * A scan that throws takes out what it added too, and rejects.
  */
 export async function swapInScanned(app, original, paths, opts = {}) {
@@ -64,68 +77,135 @@ export async function swapInScanned(app, original, paths, opts = {}) {
   // ("not split") no longer holds: the redraw the scan ends with asks again,
   // and a kept row offers Add its maps at once (#1735).
   splitStatus.forget(original.path);
-  // The paths this scan added, as runScan reports them: told once they are
-  // in, so a scan that throws afterwards still has them taken back.
-  let added = [];
-  const allIn = () => paths.every((p) => getDemos().some((d) => samePath(d.path, p)));
+  const rowNow = () => getDemos().find((d) => d === original)
+    ?? getDemos().find((d) => samePath(d.path, original.path))
+    ?? null;
+  const { rowOf, holdCopies } = standingRows(getDemos, rowNow);
+  // `added`: told once they are in, so a scan that throws afterwards still
+  // has them taken back.
+  const mine = { added: [], rowOf };
+  const rows = () => paths.map(rowOf);
+  const allIn = () => rows().every(Boolean);
+  const addedRows = () => mine.added.map(rowOf).filter(Boolean);
+  const queuedBefore = () => {
+    const own = addedRows();
+    return [...new Set(rows())].filter((r) => r && !own.includes(r)).map((r) => r.path);
+  };
   let giveBack = null;
   let placed = false;
   const takeBack = () => {
     giveBack?.();
-    getDemos()
-      .filter((d) => added.some((p) => samePath(d.path, p)))
-      .forEach((d) => removeDemo(d));
+    addedRows().forEach((d) => removeDemo(d));
   };
   const beforeGrouping = opts.beforeGrouping && ((_demos, scanState) => {
+    holdCopies(scanState?.copies);
     if (scanState?.cancelled || paths.length === 0 || !allIn()) return;
     placed = true;
-    const undo = opts.beforeGrouping();
+    const undo = opts.beforeGrouping(rows());
     if (typeof undo === 'function') giveBack = undo;
   });
-  const rowNow = () => getDemos().find((d) => d === original)
-    ?? getDemos().find((d) => samePath(d.path, original.path))
-    ?? null;
-  const queuedBefore = () => paths.filter((p) => !added.some((a) => samePath(a, p)));
-  let result;
-  let finished;
+  const onAdded = (added) => {
+    mine.added = added;
+    addedRows(); // holds them, wherever their files are pointed from here on
+  };
+  underWay.add(mine);
   try {
-    const { beforeSwap, ...scanOpts } = opts;
-    result = await scan(paths, { ...scanOpts, beforeGrouping, inPlaceOf: original, onAdded: (p) => { added = p; } });
-    if (Array.isArray(result?.added)) added = result.added;
-    finished = Boolean(result?.ok && !result.cancelled && paths.length > 0);
-    if (finished && beforeSwap && allIn() && rowNow()) finished = await beforeSwap(rowNow(), queuedBefore());
-  } catch (err) {
-    takeBack();
-    throw err;
-  }
-  if (finished) {
-    const missing = paths.filter((p) => !getDemos().some((d) => samePath(d.path, p)));
-    if (missing.length === 0) {
-      if (!placed) opts.beforeGrouping?.();
-      const row = rowNow();
-      if (row) removeDemo(row);
-      else logFrontendEvent(STRINGS.MAIN.queueSwapRowGoneLog(name));
-      return { from: row, queued: queuedBefore() };
+    let result;
+    let finished;
+    try {
+      const { beforeSwap, ...scanOpts } = opts;
+      result = await scan(paths, { ...scanOpts, beforeGrouping, inPlaceOf: original, onAdded });
+      holdCopies(result?.copies);
+      finished = Boolean(result?.ok && !result.cancelled && paths.length > 0);
+      if (finished && beforeSwap && allIn() && rowNow()) {
+        const goAhead = beforeSwap(rowNow(), queuedBefore(), rows());
+        finished = typeof goAhead?.then === 'function' ? await goAhead : goAhead;
+      }
+    } catch (err) {
+      takeBack();
+      throw err;
     }
-    const { files, copies } = splitByCopy(missing, result.copies);
-    if (files.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapMissingLog(name, files));
-    if (copies.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapCopyLog(name, copies));
-    app.onMissing?.(files, copies);
+    if (!finished) {
+      takeBack();
+      return null;
+    }
+    const missing = paths.filter((p) => !rowOf(p));
+    if (missing.length > 0) {
+      const { files, copies } = splitByCopy(missing, [...(result.copies ?? []), ...(result.copiesGone ?? [])], original);
+      if (files.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapMissingLog(name, files));
+      if (copies.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapCopyLog(name, copies));
+      app.onMissing?.(files, copies);
+      takeBack();
+      return null;
+    }
+    if (!placed) opts.beforeGrouping?.(rows());
+    const from = rowNow();
+    const done = { from, queued: queuedBefore(), rows: rows() };
+    logStandIns(name, paths, done.rows);
+    leaveToThisSwap(mine, done.rows);
+    if (from) removeDemo(from);
+    else logFrontendEvent(STRINGS.MAIN.queueSwapRowGoneLog(name));
+    app.onSwapped?.(done);
+    return done;
+  } finally {
+    underWay.delete(mine);
   }
-  takeBack();
-  return null;
 }
 
-/** The `missing` paths as onMissing's `{ files, copies }`: a path among the
- *  scan's `scanCopies` (scanFor's `copies`) is there on disk, and was left out
- *  as an identical copy of a row in the queue. */
-function splitByCopy(missing, scanCopies = []) {
+/**
+ * Which row of the queue stands for each new demo's file: the one at its path,
+ * or the identical copy the scan left it out for (`holdCopies`, scanFor's
+ * `copies`). Rows are held, not their paths: the copies question can point one
+ * at another file, and a rescan puts a new one at its path. Never the
+ * original's (`originalNow()`), whose place the new demos take.
+ */
+function standingRows(getDemos, originalNow) {
+  const held = new Map();
+  const stillQueued = (row) => row && (getDemos().find((d) => d === row) ?? getDemos().find((d) => samePath(d.path, row.path)));
+  return {
+    rowOf(path) {
+      const key = pathKey(path);
+      const row = getDemos().find((d) => samePath(d.path, path)) ?? stillQueued(held.get(key));
+      if (!row || row === originalNow()) return null;
+      held.set(key, row);
+      return row;
+    },
+    holdCopies(copies = []) {
+      copies.forEach(({ demo, sameAs }) => {
+        const key = pathKey(demo.path);
+        if (!held.has(key)) held.set(key, sameAs);
+      });
+    },
+  };
+}
+
+/** `rows` now stand for a demo whose row is leaving, with its work: another
+ *  swap under way that had added one no longer takes it back out, and counts
+ *  it as in the queue already, whose work its own carry keeps. */
+function leaveToThisSwap(mine, rows) {
+  underWay.forEach((other) => {
+    if (other !== mine) other.added = other.added.filter((p) => !rows.includes(other.rowOf(p)));
+  });
+}
+
+/** Says which queued rows stand for a new demo they are identical copies of,
+ *  each at its own path still. */
+function logStandIns(name, paths, rows) {
+  const copies = paths.map((path, i) => ({ file: fileNameOf(path), row: fileNameOf(rows[i].path), same: samePath(path, rows[i].path) }))
+    .filter(({ same }) => !same);
+  if (copies.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapStandInLog(name, copies));
+}
+
+/** The `missing` paths as onMissing's `{ files, copies }`: a path among
+ *  `scanCopies` is there on disk, and was left out as an identical copy of a
+ *  row that no longer stands for it. */
+function splitByCopy(missing, scanCopies, original) {
   const files = [];
   const copies = [];
   missing.forEach((path) => {
     const copy = scanCopies.find((c) => samePath(c.demo.path, path));
-    if (copy) copies.push({ file: fileNameOf(path), row: copy.sameAs.name || fileNameOf(copy.sameAs.path) });
-    else files.push(fileNameOf(path));
+    if (!copy) files.push(fileNameOf(path));
+    else copies.push({ file: fileNameOf(path), row: copy.sameAs.name || fileNameOf(copy.sameAs.path), gone: !samePath(copy.sameAs.path, original.path) });
   });
   return { files, copies };
 }

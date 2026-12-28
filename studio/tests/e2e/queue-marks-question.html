@@ -40,9 +40,10 @@
     const { addSplitPieces } = createQueueSplit({
       getDemos: () => demos,
       removeDemo: (gone) => { demos = demos.filter((d) => d !== gone); },
-      scan: async () => {
+      scan: async (paths, { onAdded }) => {
         const added = demo('two_split2_flash.dem');
         demos.push(added);
+        onAdded([added.path]);
         return { ok: true, cancelled: false, added: [added.path], copies: [] };
       },
       getTakeIndex: () => ({}),

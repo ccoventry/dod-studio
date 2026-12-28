@@ -140,6 +140,13 @@ export function scannedPieces(written, demos) {
     .filter(Boolean);
 }
 
+/** `written` at the paths of `rows`, the queue's row for each (queue_swap.js):
+ *  one can be an identical copy of the file, queued from another folder
+ *  (#2444), whose highlights then take the work. */
+export function writtenAt(written, rows) {
+  return written.map((w, i) => ({ ...w, path: rows[i].path }));
+}
+
 /**
  * Matches the original demo's worked-on highlights to the pieces' highlights.
  * `pieces` are the scanned demos, each with `splitIndex` (the split's

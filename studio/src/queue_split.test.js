@@ -30,9 +30,10 @@ const demo = (name, maps, picked) => ({
 
 /** The queue's scan (queue_scan.js's scanFor): puts each path not queued yet
  *  in `demos`, as the row `rows` has for it when given. */
-const scanInto = (demos, rows = []) => vi.fn(async (paths) => {
+const scanInto = (demos, rows = []) => vi.fn(async (paths, { onAdded } = {}) => {
   const added = paths.filter((p) => !demos.some((d) => d.path === p));
   demos.push(...added.map((path) => rows.find((r) => r.path === path) ?? { path, streaks: [] }));
+  if (added.length > 0) onAdded?.(added);
   return { ok: true, cancelled: false, added };
 });
 
@@ -293,7 +294,7 @@ describe('splitting a queued demo', () => {
       const q = { demos: [two, { path: `C:/demos/${files[0]}`, map_name: 'dod_armory', tickrate: 100, streaks: [own] }] };
       const { addSplitPieces, splitQueuedDemo } = createQueueSplit({
         getDemos: () => q.demos, removeDemo: (d) => { q.demos = q.demos.filter((x) => x !== d); },
-        scan: (paths) => scanInto(q.demos)(paths), getTakeIndex: () => ({}), refreshQueue: vi.fn(), pickedDemosPresent: vi.fn(),
+        scan: (...args) => scanInto(q.demos)(...args), getTakeIndex: () => ({}), refreshQueue: vi.fn(), pickedDemosPresent: vi.fn(),
       });
       return { two, own, q, add: () => addSplitPieces(two, files), split: () => splitQueuedDemo(two) };
     }

@@ -16,7 +16,7 @@ import { SHORT_MAP_SECONDS } from './split_pane.js';
 import { splitProgressView } from './split_progress.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
 import { durationTextMs } from './time_format.js';
-import { carryReport, keepQueuedPieceWork, matchSplitHighlights, scannedPieces } from './split_carry.js';
+import { carryReport, keepQueuedPieceWork, matchSplitHighlights, scannedPieces, writtenAt } from './split_carry.js';
 import { highlightsSetAside, keepSetAside } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { renameUidsInTakeIndex } from './take_index.js';
@@ -52,7 +52,8 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   // paths of pieces that were in the queue already, not put in by its scan,
   // whose own work stays (#2368): one that was there, or one written again
   // under the name of a cut-short file, whose row the scan reads again and
-  // keeps the work of. Unless `marks` (queue_marks_question.js) is ORIGINAL:
+  // keeps the work of, or an identical copy in another folder (#2444;
+  // `written` is then at that row's path). Unless `marks` (queue_marks_question.js) is ORIGINAL:
   // the user chose the original's where both have some.
   function carryWork(original, written, queued, marks) {
     const result = keepQueuedPieceWork(matchSplitHighlights(original, scannedPieces(written, getDemos())), queued);
@@ -151,9 +152,14 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     let missing = null;
     const question = createMarksQuestion(written, getDemos);
     try {
-      swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (...left) => { missing = left; } },
-        demo, written.map((w) => w.path), { pickedFiles: true, within, beforeSwap: question.beforeSwap });
-      if (swap?.from) carryWork(swap.from, written, swap.queued, question.answer);
+      await swapInScanned({
+        getDemos, removeDemo, scan,
+        onMissing: (...left) => { missing = left; },
+        onSwapped: (done) => {
+          swap = done;
+          if (done.from) carryWork(done.from, writtenAt(written, done.rows), done.queued, question.answer);
+        },
+      }, demo, written.map((w) => w.path), { pickedFiles: true, within, beforeSwap: question.beforeSwap });
     } finally {
       const elapsed = durationTextMs(progress.ms(job));
       if (swap) {
@@ -161,7 +167,8 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
         if (endLog) logFrontendEvent(endLog(name, elapsed));
       } else {
         // A piece deleted since: the row offers Split again, not Add its maps.
-        // One that copies another row is still there, and the text names that row.
+        // One whose identical copy left the queue is still there, and the text
+        // names that copy.
         const kept = missing ? STRINGS.MAIN.queueKeptMissing(name, ...missing)
           : question.answer === MARKS.CANCEL ? STRINGS.COVERED_DEMOS.marksCancelled(name) : STRINGS.MAIN.queueSplitKept(name);
         progress.end(job, kept);

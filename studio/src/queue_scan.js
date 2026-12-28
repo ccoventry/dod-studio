@@ -192,7 +192,8 @@ export function createQueueScan({
   // it, `addedNothingCancelled`, set when Cancel stopped it before it
   // added anything (e.g. while it was still listing a whole drive's
   // folders, #843), `copies`, the files it left out as identical copies of a
-  // row in the queue (`{ demo, sameAs }`, #21), and `added` (runScan).
+  // row in the queue (`{ demo, sameAs }`, #21), `copiesGone`, those whose row
+  // left the queue while it ran, and `added` (runScan).
   function scanFor(pathsToScan, options = {}) {
     if (!pathsToScan || pathsToScan.length === 0) return Promise.resolve({ ok: false, cancelled: false, addedNothingCancelled: false, added: [] });
     const within = options?.within ?? null;
@@ -219,12 +220,13 @@ export function createQueueScan({
   // result is the paths of the demos this scan put in as new rows (not the
   // ones it rescanned), and `onAdded(added)` hears them as soon as they are
   // in, so a caller whose wait rejects later still knows them (queue_swap.js).
-  // `beforeGrouping(demos, { cancelled })` is handed the demos the scan put
+  // `beforeGrouping(demos, { cancelled, copies })` is handed the demos the scan put
   // in the queue, in the scan's turn before the match grouping runs: a demo
   // that stands in for another (a repair's, #2081) takes its place in its
   // demo group before demo groups asks about the sets the grouping finds.
   // `cancelled` says Cancel Scan stopped it, when queue_swap.js keeps the
-  // original's row and its place. It must not wait for a scan. `inPlaceOf`
+  // original's row and its place, and `copies` are the result's: a queued one
+  // can be what stands in (#2444). It must not wait for a scan. `inPlaceOf`
   // is that original's row, still queued: no new demo counts as an identical
   // copy of it. A repaired connection stall (#2297) changes a few bytes
   // partway, so the repaired demo has the original's size, start and end,
@@ -294,11 +296,14 @@ export function createQueueScan({
       // not the same file, so it is never offered in that row's place, and
       // picked on its own it would add nothing without a word: say why.
       const { kept: keptOriginals, rest: identical } = splitKeptOriginals(unparsedCopies);
+      const copiesGone = [];
       identical.forEach((c) => {
         // `queued`: a row whose file is unchanged. A changed one counts only by
         // its new scan, which a cancel or a failed read leaves out.
         const sameAs = (c.queued ? getDemos() : newlyScanned).find((d) => samePath(d.path, c.same_as));
-        if (sameAs) copies.push({ demo: { path: c.path, name: fileNameOf(c.path) }, sameAs });
+        const demo = { path: c.path, name: fileNameOf(c.path) };
+        if (sameAs) copies.push({ demo, sameAs });
+        else copiesGone.push({ demo, sameAs: { path: c.same_as, name: fileNameOf(c.same_as) } });
       });
       copies.forEach((c) => { c.queued = getDemos().some((d) => samePath(d.path, c.sameAs.path)); });
 
@@ -394,7 +399,7 @@ export function createQueueScan({
       // takes a moment, more when the queue is grouped by match and some
       // queued demos aren't cached yet.
       if (newlyScanned.length > 0) {
-        beforeGrouping?.(newlyScanned.filter((d) => getDemos().includes(d)), { cancelled });
+        beforeGrouping?.(newlyScanned.filter((d) => getDemos().includes(d)), { cancelled, copies });
         await regroupMatches({ within: nest(place, SCAN_STEPS.grouping) });
       }
       if (!cancelled) rememberLastRun(foldersKey, mine.foldersSeen);
@@ -414,7 +419,7 @@ export function createQueueScan({
       }
       const { offered, orphaned } = splitByQueuedOriginal(copies);
       if (orphaned.length > 0) logFrontendEvent(STRINGS.COVERED_DEMOS.identicalLeftOutLog(orphaned.length, fileNameOf(orphaned[0].demo.path), fileNameOf(orphaned[0].sameAs.path)));
-      return { ok: true, cancelled, addedNothingCancelled, copies: offered, pickedFiles, added: addedPaths() };
+      return { ok: true, cancelled, addedNothingCancelled, copies: offered, copiesGone: [...copiesGone, ...orphaned], pickedFiles, added: addedPaths() };
     } catch (err) {
       console.error("Error scanning directories:", err);
       logFrontendEvent(scanFailedLogLine(Date.now() - startedAt, err));

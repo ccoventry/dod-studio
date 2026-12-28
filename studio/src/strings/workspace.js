@@ -8,6 +8,10 @@ import { leftOutNote, restSetAside } from './set_aside.js';
 // looked everywhere (#1376): said wherever the search's answer is.
 const SEARCH_STOPPED_NOTE = 'The search for it stopped early, so a copy may be in a folder it did not reach. Use Locate… to pick the file.';
 
+// A new demo left out of the queue as an identical copy of a row that can't
+// stand for it (queue_swap.js): one that is gone, or the original itself.
+const identicalCopyText = ({ file, row, gone }) => `${file} is an identical copy of ${row}${gone ? ', which is no longer in the queue' : ' itself'}`;
+
 export const WORKSPACE_STRINGS = {
   WORKSPACE: {
     SCAN_PANEL_TITLE: 'Directory Scan & Management',
@@ -391,7 +395,7 @@ export const WORKSPACE_STRINGS = {
     splitNarrowedLog: (time, player, piece) => `[split]   ${time} ${player}: its Kill Range spans two highlights in ${piece}; kept on the one holding most of its kills`,
     splitUncarriedLog: (time, player, timeline, reason, work, aside) => `[split]   ${aside ? 'SET ASIDE' : 'NOT KEPT'} ${time} ${player} (${timeline}): ${reason}. ${work}`,
     SPLIT_UNCARRIED_REASON: {
-      'no-piece': 'its map was not written as a demo of its own (shorter than a minute), or the piece did not scan',
+      'no-piece': 'its map was not written as a demo of its own (shorter than a minute)',
       'not-found': 'no highlight in the split demo has the same player and kills',
       'other-moment': 'the same player and kills are there only at another moment, or in another recording',
       ambiguous: 'the same player and kills fit more than one highlight',
@@ -425,15 +429,18 @@ export const WORKSPACE_STRINGS = {
     // Add its maps refused while a repair of the same demo runs (queue_split.js).
     queueAddPiecesBusyLog: (name) => `[split] queue: Add its maps for ${name} not started: a repair of it is running. Try again once it ends.`,
     // queue_swap.js: the new demos' scan ended, but not every file is in the
-    // queue (deleted since, or left out as `copies`, `[{ file, row }]`,
-    // identical copies of another row), so the original stays; or the
-    // original's row had already left the queue, so nothing is carried.
+    // queue (deleted since, or left out as `copies`, `[{ file, row, gone }]`,
+    // identical copies of a row that left the queue since, or of the original
+    // itself), so the original stays; or queued identical copies took the
+    // place of their files (#2444); or the original's row had already left the
+    // queue, so nothing is carried.
     queueSwapMissingLog: (name, files) => `[queue] ${name} kept in the queue: ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} not in the queue after the scan (deleted or moved?); the demos it added were taken back out`,
-    queueSwapCopyLog: (name, copies) => `[queue] ${name} kept in the queue: left out of the scan as identical copies: ${copies.map(({ file, row }) => `${file} (of ${row})`).join(', ')}; the demos it added were taken back out`,
+    queueSwapCopyLog: (name, copies) => `[queue] ${name} kept in the queue: left out of the scan as identical copies: ${copies.map(identicalCopyText).join(', ')}; the demos it added were taken back out`,
+    queueSwapStandInLog: (name, copies) => `[queue] ${name}: ${copies.map(({ file, row }) => `${row}, in the queue already, is identical to ${file} and stands for it`).join('; ')}`,
     queueKeptMissing: (name, files, copies = []) => {
       const why = [
         files.length > 0 && `${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} no longer next to it`,
-        ...copies.map(({ file, row }) => `${file} is an identical copy of ${row}, which is already in the queue`),
+        ...copies.map(identicalCopyText),
       ].filter(Boolean);
       return `${name} stays in the queue: ${why.join(', and ')}, so nothing was put in its place.`;
     },

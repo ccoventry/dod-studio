@@ -199,7 +199,7 @@ describe("Repair & Split onto a piece already in the queue", () => {
     const end = vi.fn();
     queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end, ms: () => 0 });
     const demos = [original, piece];
-    const scan = vi.fn(async () => { demos.push({ path: second.path, streaks: [] }); return { ok: true, cancelled: false, added: [second.path] }; });
+    const scan = vi.fn(async (_paths, { onAdded }) => { demos.push({ path: second.path, streaks: [] }); onAdded([second.path]); return { ok: true, cancelled: false, added: [second.path] }; });
     await createQueueRepair({
       getDemos: () => demos, removeDemo: vi.fn(), scan, getTakeIndex: () => ({}),
       refreshQueue: vi.fn(), renderQueue: vi.fn(),

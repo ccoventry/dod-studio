@@ -83,7 +83,7 @@ describe('swapInScanned', () => {
 
   it('keeps the original row in the queue while the scan runs, and takes it out once its demos are in', async () => {
     const q = queueWith([original], { adds: [piece1, piece2], original });
-    expect(await swapInScanned(q, original, paths, { pickedFiles: true })).toEqual({ from: original, queued: [] });
+    expect(await swapInScanned(q, original, paths, { pickedFiles: true })).toEqual({ from: original, queued: [], rows: [piece1, piece2] });
     expect(q.heldDuringScan).toBe(true);
     expect(q.scan).toHaveBeenCalledWith(paths, expect.objectContaining({ pickedFiles: true, inPlaceOf: original }));
     expect(q.demos).toEqual([piece1, piece2]);
@@ -170,31 +170,44 @@ describe('swapInScanned', () => {
     expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.MAIN.queueSwapMissingLog('two_maps.dem', ['two_maps_1_dod_anzio.dem']));
   });
 
-  it('names the queued row a left-out piece is an identical copy of, rather than calling it gone (#21)', async () => {
-    const onMissing = vi.fn();
+  it('counts the queued row a left-out piece is an identical copy of as that piece, and says so (#2444)', async () => {
     const twin = demo('anzio_from_usb.dem');
+    const onSwapped = vi.fn(() => expect(q.demos).toEqual([twin, piece2]));
     const q = queueWith([original, twin], {
       adds: [piece2], result: { ok: true, cancelled: false, copies: [{ demo: { path: piece1.path, name: piece1.name }, sameAs: twin, queued: true }] },
     });
+    const done = { from: original, queued: [twin.path], rows: [twin, piece2] };
+    expect(await swapInScanned({ ...q, getDemos: q.getDemos, onSwapped }, original, paths)).toEqual(done);
+    expect(onSwapped.mock.calls).toEqual([[done]]);
+    expect(logFrontendEvent.mock.calls).toEqual([[
+      '[queue] two_maps.dem: anzio_from_usb.dem, in the queue already, is identical to two_maps_1_dod_anzio.dem and stands for it']]);
+  });
+
+  it('keeps the original when the row a left-out piece copies left the queue while the scan ran, rather than calling the piece gone', async () => {
+    const onMissing = vi.fn();
+    const q = queueWith([original], {
+      adds: [piece2],
+      result: { ok: true, cancelled: false, copies: [], copiesGone: [{ demo: { path: piece1.path, name: piece1.name }, sameAs: { path: 'D:/usb/anzio_from_usb.dem', name: 'anzio_from_usb.dem' } }] },
+    });
     expect(await swapInScanned({ ...q, getDemos: q.getDemos, onMissing }, original, paths)).toBeNull();
-    expect(q.demos).toEqual([original, twin]);
-    const copies = [{ file: 'two_maps_1_dod_anzio.dem', row: 'anzio_from_usb.dem' }];
+    expect(q.demos).toEqual([original]);
+    const copies = [{ file: 'two_maps_1_dod_anzio.dem', row: 'anzio_from_usb.dem', gone: true }];
     expect(onMissing).toHaveBeenCalledWith([], copies);
     expect(logFrontendEvent).toHaveBeenCalledTimes(1);
     expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.MAIN.queueSwapCopyLog('two_maps.dem', copies));
     expect(STRINGS.MAIN.queueKeptMissing('two_maps.dem', [], copies)).toBe(
-      'two_maps.dem stays in the queue: two_maps_1_dod_anzio.dem is an identical copy of anzio_from_usb.dem, which is already in the queue, so nothing was put in its place.');
+      'two_maps.dem stays in the queue: two_maps_1_dod_anzio.dem is an identical copy of anzio_from_usb.dem, which is no longer in the queue, so nothing was put in its place.');
   });
 
   it('counts a piece queued before the scan as in, and reports it as queued already', async () => {
     const q = queueWith([piece1, original], { adds: [piece2] });
-    expect(await swapInScanned(q, original, paths)).toEqual({ from: original, queued: [piece1.path] });
+    expect(await swapInScanned(q, original, paths)).toEqual({ from: original, queued: [piece1.path], rows: [piece1, piece2] });
     expect(q.demos).toEqual([piece1, piece2]);
   });
 
   it("carries nothing when the original's row left the queue before the scan ended", async () => {
     const q = queueWith([original], { adds: [piece1, piece2], before: (queue) => { queue.demos = queue.demos.filter((d) => d !== original); } });
-    expect(await swapInScanned(q, original, paths)).toEqual({ from: null, queued: [] });
+    expect(await swapInScanned(q, original, paths)).toEqual({ from: null, queued: [], rows: [piece1, piece2] });
     expect(q.demos).toEqual([piece1, piece2]);
     expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.MAIN.queueSwapRowGoneLog('two_maps.dem'));
   });
@@ -209,8 +222,8 @@ describe("swapInScanned's beforeSwap, a question asked before the original's row
   it('asks with every demo in and the original still queued, naming those queued before, and swaps on yes', async () => {
     const q = queueWith([original, piece1], { adds: [piece2] });
     const beforeSwap = vi.fn(async () => { expect(q.demos).toEqual([original, piece1, piece2]); return true; });
-    expect(await swapInScanned(q, original, paths, { beforeSwap })).toEqual({ from: original, queued: [piece1.path] });
-    expect(beforeSwap.mock.calls).toEqual([[original, [piece1.path]]]);
+    expect(await swapInScanned(q, original, paths, { beforeSwap })).toEqual({ from: original, queued: [piece1.path], rows: [piece1, piece2] });
+    expect(beforeSwap.mock.calls).toEqual([[original, [piece1.path], [piece1, piece2]]]);
     expect(q.demos).toEqual([piece1, piece2]);
   });
 
@@ -324,17 +337,6 @@ describe('Split Maps from the queue', () => {
     expect(showToast).toHaveBeenCalledWith(STRINGS.MAIN.queueKeptMissing('two_maps.dem', ['two_maps_split1_anzio.dem']), 'warning', 10000);
   });
 
-  it('Split keeps the demo, with a toast naming the row its piece copies, when the switch was answered No', async () => {
-    splitDemoAuto.mockResolvedValueOnce({ written, left_out: [], cancelled: false });
-    const twin = demo('anzio_from_usb.dem');
-    const q = queueWith([original, twin], {
-      adds: [piece2], result: { ok: true, cancelled: false, copies: [{ demo: { path: piece1.path }, sameAs: twin, queued: true }] },
-    });
-    expect(await split(q).splitQueuedDemo(original)).toBe(false);
-    expect(q.demos).toEqual([original, twin]);
-    expect(showToast).toHaveBeenLastCalledWith(expect.stringContaining('is an identical copy of anzio_from_usb.dem'), 'warning', 10000);
-  });
-
   it('Add its maps does nothing while a repair of the same demo runs', async () => {
     const { runRepairJob } = await import('./queue_repair_hint.js');
     let finish;
@@ -445,7 +447,7 @@ describe('Repair and Repair & Split from the queue', () => {
     expect(copies.remember).not.toHaveBeenCalled();
   });
 
-  it('a repair kept because its copy is identical to another row is remembered, since its file is there', async () => {
+  it('a repair kept because the row its copy is identical to left the queue is remembered, since its file is there', async () => {
     repairDemo.mockResolvedValueOnce({ verdict: 'repaired', written: repaired.path, holes: [], percent_kept: 99.5 });
     const copies = { remember: vi.fn() };
     const q = queueWith([original], {

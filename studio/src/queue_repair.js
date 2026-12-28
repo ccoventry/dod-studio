@@ -12,7 +12,7 @@ import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
 import { repairFailedToast, repairProgressView, repairResultText } from './repair_view.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
-import { carryReport, keepQueuedPieceWork, matchSplitHighlights, scannedPieces } from './split_carry.js';
+import { carryReport, keepQueuedPieceWork, matchSplitHighlights, scannedPieces, writtenAt } from './split_carry.js';
 import { highlightsSetAside, keepSetAside } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
@@ -56,6 +56,7 @@ export function createQueueRepair({
   // The new demos are in the queue now: put the original's highlight work on
   // them, and say what didn't carry, in the activity log. `written` is
   // `[{ path, index }]` (a split's Written list; a repair alone is index 0),
+  // at the paths of their rows, an identical copy's among them (#2444),
   // `describe(result)` the toast and log lines for what carried, `queued` the
   // paths of those that were in the queue already, not put in by the swap's
   // own scan (queue_swap.js), whose own work stays (#2368) unless `marks`
@@ -83,12 +84,11 @@ export function createQueueRepair({
     if (result?.verdict === 'not_damaged') renderQueue();
   }
 
-  // The queued demo at `path` takes `demo`'s place in its demo group (#2081),
+  // The queued demo `stand` takes `demo`'s place in its demo group (#2081),
   // whether the scan just added it or it was in the queue already. Returns
   // the undo swapInScanned runs when the swap doesn't go ahead after all, or
   // null when no place was taken: a copy queued before can have one of its own.
-  function takeGroupPlace(demo, path) {
-    const stand = path && getDemos().find((d) => samePath(d.path, path));
+  function takeGroupPlace(demo, stand) {
     if (!stand || replaceInGroup(demo, stand) === false) return null;
     return () => replaceInGroup(stand, demo);
   }
@@ -181,8 +181,9 @@ export function createQueueRepair({
   // The repaired demo at `copy` scanned in, in `demo`'s place, on `job`'s
   // line (`within` the scan's share of it), and the work carried from the
   // row that came out (queue_swap.js). Resolves as repairQueuedDemo does:
-  // the copy's queue entry, or true when the original's row was kept (never
-  // an older row of the copy's: nothing was swapped). A kept row's Add its
+  // the copy's queue entry, or that of the identical copy that stood for it
+  // (#2444), or true when the original's row was kept (never an older row of
+  // the copy's: nothing was swapped). A kept row's Add its
   // repair then offers `copy`, the file this repair wrote, even when an
   // older `<name>_repaired.dem` is next to it too (repaired_copy.js).
   async function swapRepair(demo, copy, job, within, doneLine) {
@@ -191,24 +192,29 @@ export function createQueueRepair({
     const written = [{ path: copy, index: 0 }];
     const question = createMarksQuestion(written, getDemos);
     try {
-      swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (...left) => { missing = left; } },
-        demo, [copy], {
-          pickedFiles: true,
-          within,
-          beforeSwap: question.beforeSwap,
-          // A grouped part's repaired demo is the same part (#2081): it takes
-          // the original's place in its group inside the scan, before the
-          // scan's match grouping would ask to group the parts again; only
-          // when the swap goes ahead, and given back if it then doesn't.
-          beforeGrouping: () => takeGroupPlace(demo, copy),
-        });
-      const from = swap?.from;
-      if (from) carryWork(from, written, (r) => repairCarryReport(from, r, copy), swap.queued, question.answer);
+      await swapInScanned({
+        getDemos, removeDemo, scan,
+        onMissing: (...left) => { missing = left; },
+        onSwapped: (done) => {
+          swap = done;
+          const { from, queued, rows } = done;
+          if (from) carryWork(from, writtenAt(written, rows), (r) => repairCarryReport(from, r, rows[0].path), queued, question.answer);
+        },
+      }, demo, [copy], {
+        pickedFiles: true,
+        within,
+        beforeSwap: question.beforeSwap,
+        // A grouped part's repaired demo is the same part (#2081): it takes
+        // the original's place in its group inside the scan, before the
+        // scan's match grouping would ask to group the parts again; only
+        // when the swap goes ahead, and given back if it then doesn't.
+        beforeGrouping: ([row]) => takeGroupPlace(demo, row),
+      });
     } finally {
       if (!swap && !anyGone(missing)) copies.remember(demo.path, copy);
       endSwap(job, fileNameOf(demo.path), Boolean(swap), doneLine, keptLine(R.queueKept, missing, question));
     }
-    return (swap && getDemos().find((d) => samePath(d.path, copy))) || true;
+    return swap?.rows[0] ?? true;
   }
 
   // Add its repair (#1735): `copy`, the repair already saved next to `demo`
@@ -265,7 +271,18 @@ export function createQueueRepair({
     let missing = null;
     const question = createMarksQuestion(written, getDemos);
     try {
-      swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (...left) => { missing = left; } }, demo, written.map((w) => w.path), {
+      await swapInScanned({
+        getDemos, removeDemo, scan,
+        onMissing: (...left) => { missing = left; },
+        onSwapped: (done) => {
+          swap = done;
+          const { from, queued, rows } = done;
+          const pieces = writtenAt(written, rows);
+          // A piece may be in the queue already, with work of its own
+          // (queue_split.js).
+          if (from) carryWork(from, pieces, (r) => carryReport(from, r, pieces.map((w) => w.path)), queued, question.answer);
+        },
+      }, demo, written.map((w) => w.path), {
         pickedFiles: true,
         beforeSwap: question.beforeSwap,
         within: nest(place, [SPLIT_SHARE, 100], `${line}: ${R.QUEUE_REPAIR_SPLIT_ADDING}`),
@@ -273,12 +290,8 @@ export function createQueueRepair({
         // piece written for map 0 is the same part: it takes the original's
         // place in its group, as a repair's demo does (#2081); later maps'
         // pieces are rows of their own.
-        beforeGrouping: () => takeGroupPlace(demo, written.find((w) => w.index === 0)?.path),
+        beforeGrouping: (rows) => takeGroupPlace(demo, rows[written.findIndex((w) => w.index === 0)]),
       });
-      const from = swap?.from;
-      // A piece may be in the queue already, with work of its own
-      // (queue_split.js).
-      if (from) carryWork(from, written, (r) => carryReport(from, r, written.map((w) => w.path)), swap.queued, question.answer);
     } finally {
       // The row's Add its maps then offers these pieces (native's split check
       // finds them, also beside an older repair's), and Add its repair the
@@ -293,7 +306,7 @@ export function createQueueRepair({
   // The kept line `kept(name)`, which names the row's button, or, when the
   // scan left out a file (`missing`, queue_swap.js's onMissing arguments), the
   // line saying why: deleted since, when the row offers Repair again and not
-  // the button, or an identical copy of another row. Or the line for a
+  // the button, or an identical copy whose row left the queue. Or the line for a
   // `question` (queue_marks_question.js) answered with Cancel.
   function keptLine(kept, missing, question) {
     if (!missing && question.answer === MARKS.CANCEL) return STRINGS.COVERED_DEMOS.marksCancelled;

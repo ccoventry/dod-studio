@@ -18,7 +18,7 @@ async function ask(old, own, answer) {
   const confirm = vi.fn(async () => answer);
   const question = createMarksQuestion(written, () => demos, { confirm, log });
   const before = JSON.stringify(demos);
-  const goAhead = await question.beforeSwap(original, [PIECE]);
+  const goAhead = await question.beforeSwap(original, [PIECE], [demos[1], { path: written[1].path }]);
   expect(JSON.stringify(demos)).toBe(before); // asking changes no highlight
   return { question, goAhead, confirm, demos };
 }
