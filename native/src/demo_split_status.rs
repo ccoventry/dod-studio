@@ -5,22 +5,26 @@
 //! Checked when it is shown, never stored at scan time: a split can happen
 //! after the scan, and the pieces can be deleted again.
 //!
-//! A file-existence check answers the usual cases on its own: every map has
-//! its piece (split), or none has (not split). Only a demo with some pieces
-//! and not others is read, for its maps' lengths, since an auto split leaves
-//! out a map under `min_seconds` ([`keep_at_least`]).
+//! The pieces answer the usual cases on their own: every map has its whole
+//! piece (split), or none has (not split). One cut short doesn't count
+//! ([`whole_split_files`]): a split writes it again. Only a demo with some
+//! pieces and not others is read, for its maps' lengths, since an auto split
+//! leaves out a map under `min_seconds` ([`keep_at_least`]).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::demo_maps_scan::split_files;
+use hl_demo_auditor::repair::repairs_beside;
+
+use crate::demo_maps_scan::whole_split_files;
 use crate::demo_split::{keep_at_least, quick_demo_segments};
 
 /// What [`split_status`] found.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct SplitStatus {
-    /// Every map a split would write has its file next to the demo.
+    /// Every map a split would write has its whole piece next to the demo.
     pub split: bool,
-    /// The pieces found next to the demo, file names only, in map order.
+    /// The whole pieces found next to the demo, file names only, in map
+    /// order.
     pub files: Vec<String>,
 }
 
@@ -33,16 +37,16 @@ pub struct SplitStatus {
 /// and on when an older repair was there, named after that) count too: once
 /// they are all there, the original needs neither.
 ///
-/// Reads only the folder, unless some maps have a piece and others don't:
-/// then the demo's frame headers, for the maps' lengths. Fails only when
-/// that read fails.
+/// Reads only the folder and each piece's directory, unless some maps have a
+/// whole piece and others don't: then the demo's frame headers, for the maps'
+/// lengths. Fails only when that read fails.
 pub fn split_status(demo: &Path, maps: &[String], min_seconds: f32) -> Result<SplitStatus, String> {
     let own = pieces_status(demo, maps, min_seconds)?;
     if own.split {
         return Ok(own);
     }
     // The newest repair first: it is the one a Repair & Split just split.
-    for repaired in repaired_copies(demo).iter().rev() {
+    for repaired in repairs_beside(demo).iter().rev() {
         let via_repair = pieces_status(repaired, maps, min_seconds)?;
         if via_repair.split {
             return Ok(via_repair);
@@ -51,38 +55,9 @@ pub fn split_status(demo: &Path, maps: &[String], min_seconds: f32) -> Result<Sp
     Ok(own)
 }
 
-/// The repairs written next to `demo`, oldest first: every file named as a
-/// repair names it (`hl_demo_auditor::repair::repair_number`:
-/// `<stem>_repaired.dem`, `<stem>_repaired-2.dem` and on), whichever older
-/// ones were deleted since. A folder that can't be read lists none, as it
-/// has no piece either ([`split_files`] reads it the same way).
-fn repaired_copies(demo: &Path) -> Vec<PathBuf> {
-    let Some(stem) = demo.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
-        return Vec::new();
-    };
-    let dir = demo
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut repairs: Vec<(usize, PathBuf)> = entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let n = hl_demo_auditor::repair::repair_number(&stem, name.to_str()?)?;
-            Some((n, demo.with_file_name(name)))
-        })
-        .collect();
-    repairs.sort_by_key(|(n, _)| *n);
-    repairs.into_iter().map(|(_, path)| path).collect()
-}
-
 /// [`split_status`] for the pieces named after `demo` alone.
 fn pieces_status(demo: &Path, maps: &[String], min_seconds: f32) -> Result<SplitStatus, String> {
-    let found = split_files(demo, maps);
+    let found = whole_split_files(demo, maps);
     let files: Vec<String> = found.iter().flatten().cloned().collect();
     let split = if files.is_empty() {
         false
@@ -93,7 +68,7 @@ fn pieces_status(demo: &Path, maps: &[String], min_seconds: f32) -> Result<Split
         // The pieces are named after the maps the demo's own signons give.
         let segment_maps: Vec<String> = segments.iter().map(|s| s.map.clone()).collect();
         every_kept_map_found(
-            &split_files(demo, &segment_maps),
+            &whole_split_files(demo, &segment_maps),
             &keep_at_least(&segments, min_seconds),
         )
     };
@@ -112,8 +87,24 @@ fn every_kept_map_found(found: &[Option<String>], keep: &[usize]) -> bool {
 mod tests {
     use super::*;
 
+    /// The least that isn't cut short: a header and a directory of one empty
+    /// entry.
+    fn whole() -> Vec<u8> {
+        use crate::patch::{DEMO_HEADER_SIZE, DIR_ENTRY_SIZE, DIRECTORY_OFFSET_POS};
+        let directory = (DEMO_HEADER_SIZE as i32).to_le_bytes();
+        let mut bytes = vec![0u8; DEMO_HEADER_SIZE];
+        bytes[..6].copy_from_slice(b"HLDEMO");
+        bytes[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE].copy_from_slice(&directory);
+        bytes.extend(1i32.to_le_bytes());
+        // The entry: it ends with where its frames start and their length, 0.
+        bytes.extend(vec![0u8; DIR_ENTRY_SIZE - 8]);
+        bytes.extend(directory);
+        bytes.extend(0i32.to_le_bytes());
+        bytes
+    }
+
     /// A folder of its own, with `m.dem` (not a real demo: these cases never
-    /// read it) and the named pieces next to it.
+    /// read it) and the named pieces next to it, each whole.
     fn folder_with(name: &str, pieces: &[&str]) -> std::path::PathBuf {
         let dir =
             std::env::temp_dir().join(format!("demo_split_status_{name}_{}", std::process::id()));
@@ -121,7 +112,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("m.dem"), b"x").unwrap();
         for piece in pieces {
-            std::fs::write(dir.join(piece), b"x").unwrap();
+            std::fs::write(dir.join(piece), whole()).unwrap();
         }
         dir
     }
@@ -218,33 +209,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Every way a write that stopped partway leaves a piece: empty, inside
+    /// its header, without the end of its directory, and at its full size but
+    /// all zeros.
     #[test]
-    fn the_repairs_are_listed_oldest_first_gaps_and_case_included() {
+    fn a_demo_whose_pieces_are_cut_short_is_not_split() {
+        let dir = folder_with("cut", &["m_split1_armory.dem", "m_split2_anzio.dem"]);
+        let whole = whole();
+        for (case, bytes) in [
+            ("empty", Vec::new()),
+            ("in the header", whole[..100].to_vec()),
+            ("in the directory", whole[..whole.len() - 1].to_vec()),
+            ("zeros", vec![0u8; whole.len()]),
+        ] {
+            for piece in ["m_split1_armory.dem", "m_split2_anzio.dem"] {
+                std::fs::write(dir.join(piece), &bytes).unwrap();
+            }
+            let status = split_status(&dir.join("m.dem"), &maps(), 60.0).unwrap();
+            assert_eq!(
+                status,
+                SplitStatus {
+                    split: false,
+                    files: vec![]
+                },
+                "{case}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A split writes the piece as `name (2).dem` when the Recycle Bin can't
+    /// take the cut-short file under its name (#2368).
+    #[test]
+    fn a_whole_piece_beside_a_cut_short_one_is_split() {
         let dir = folder_with(
-            "repairs",
+            "cut_beside",
             &[
-                "m_repaired.dem",
-                "m_repaired-2.dem",
-                "m_repaired-4.dem",
-                "M_Repaired-3.DEM",
-                "m_repaired-x.dem",
-                "m_repaired-02.dem",
-                "m_repaired-1.dem",
-                "other_repaired.dem",
+                "m_split1_armory.dem",
+                "m_split2_anzio.dem",
+                "m_split2_anzio (2).dem",
             ],
         );
-        let names: Vec<String> = repaired_copies(&dir.join("m.dem"))
-            .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
+        std::fs::write(dir.join("m_split2_anzio.dem"), b"x").unwrap();
+        let status = split_status(&dir.join("m.dem"), &maps(), 60.0).unwrap();
+        assert!(status.split);
         assert_eq!(
-            names,
-            [
-                "m_repaired.dem",
-                "m_repaired-2.dem",
-                "M_Repaired-3.DEM",
-                "m_repaired-4.dem"
-            ]
+            status.files,
+            ["m_split1_armory.dem", "m_split2_anzio (2).dem"]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

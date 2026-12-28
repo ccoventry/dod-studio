@@ -1,7 +1,9 @@
-//! What the activity log may show of a console command: the command with the
-//! value of any password it sets hidden (#1955). A Scheduled Command the
-//! patcher could not write, or one a patched demo drops, is logged by its
-//! text, and a password among them would land there with its value.
+//! What the activity log may show, and a take's record may keep, of a console
+//! command: the command with the value of any password it sets hidden (#1955,
+//! #2450). A Scheduled Command the patcher could not write, or one a patched
+//! demo drops, is logged by its text, and every take records the commands it
+//! was captured with (`hlcr::take_settings`), so a password among them would
+//! land in a file people share.
 //!
 //! The rule, the same as `goldsrc-hooks`' `command_mask` (both are tested on
 //! `test-fixtures/secret_command_lines.txt`, and `source-checks`'
@@ -19,7 +21,12 @@
 //!   `"rcon_password x"`) and is masked by the same rule;
 //! - so is an unquoted `alias` or `bind` body (from the third argument on,
 //!   which the engine joins into one, quotes removed) and the line `cmd`
-//!   forwards (from the second).
+//!   forwards (from the second);
+//! - a `//` comment loses what follows the first name in it that is like a
+//!   password (`// rcon_password x`, `// password: x`), and is otherwise
+//!   masked as a command (`// connect 1.2.3.4 x`): a line switched off still
+//!   holds its value. All its text goes when the command before it had
+//!   something hidden (`alias go rcon_password x // was y`).
 //!
 //! It errs towards hiding, like the name rule it builds on.
 
@@ -168,11 +175,70 @@ fn masked_address(command: &str, args: &[Arg]) -> Option<String> {
     (!inner[word_end..].trim().is_empty()).then(|| format!("{} {HIDDEN}", &inner[..word_end]))
 }
 
+/// The argument `command`'s `//` comment starts at: the first unquoted one
+/// that opens with it.
+fn comment_at(command: &str, args: &[Arg]) -> Option<usize> {
+    args.iter()
+        .position(|arg| !arg.quoted && command[arg.inner.clone()].starts_with("//"))
+}
+
+/// A comment's text with what follows the first password name in it hidden;
+/// None when it names none, or nothing follows. A name is any run of letters,
+/// digits and `_`, since a comment can be prose or a note
+/// (`// password=x`). A closing quote among what is hidden stays, so the
+/// commands after the comment's `;` still read as before.
+fn masked_comment(comment: &str) -> Option<String> {
+    let is_name_char = |c: char| c.is_alphanumeric() || c == '_';
+    let mut end = 0;
+    for run in comment.split_inclusive(|c| !is_name_char(c)) {
+        let name = run.trim_end_matches(|c| !is_name_char(c));
+        if is_secret_name(name) {
+            let (shown, rest) = comment.split_at(end + name.len());
+            let follows = !rest
+                .trim_matches(|c: char| c.is_whitespace() || c == '"')
+                .is_empty();
+            let quote = if rest.matches('"').count() % 2 == 1 {
+                "\""
+            } else {
+                ""
+            };
+            return follows.then(|| format!("{shown} {HIDDEN}{quote}"));
+        }
+        end += run.len();
+    }
+    None
+}
+
+/// Appends `command`, whose `//` comment starts at `start`, masked to `out`:
+/// the command before it as if it stood alone, then the comment, all of it
+/// hidden when that command set a password. Says whether it hid anything.
+fn push_masked_comment(out: &mut String, command: &str, start: usize) -> bool {
+    let before = command[..start].trim_end();
+    let changed = push_masked(out, before);
+    out.push_str(&command[before.len()..start]);
+    if changed {
+        // A note beside a password may hold another one (`// was x`).
+        out.push_str("// ");
+        out.push_str(HIDDEN);
+        return true;
+    }
+    let comment = &command[start..];
+    if let Some(hidden) = masked_comment(comment) {
+        out.push_str(&hidden);
+        return true;
+    }
+    let text = comment.trim_start_matches(|c: char| c == '/' || c.is_whitespace());
+    out.push_str(&comment[..comment.len() - text.len()]);
+    push_masked(out, text)
+}
+
 /// Appends `command` (one, no `;`) masked to `out`; says whether it hid
 /// anything.
 fn push_masked(out: &mut String, command: &str) -> bool {
     let args = args_of(command);
-    if let Some(at) = secret_name_at(command, &args) {
+    let comment = comment_at(command, &args);
+    // `//password=x` is a comment, not a command with a password-like name.
+    if let Some(at) = secret_name_at(command, &args).filter(|_| comment != Some(0)) {
         let Some(last) = args.get(at) else {
             out.push_str(command);
             return false;
@@ -198,6 +264,9 @@ fn push_masked(out: &mut String, command: &str) -> bool {
             out.push_str(&command[last.end..]);
         }
         return true;
+    }
+    if let Some(at) = comment {
+        return push_masked_comment(out, command, args[at].inner.start);
     }
     if let Some(first) = joined_line_from(command, &args) {
         // Masked as the engine joins it, quotes removed (`alias go "echo hi;"
@@ -252,9 +321,16 @@ mod tests {
                 .split_once('\t')
                 .expect("a command, a tab, the log text");
             assert_eq!(masked(command), want, "{command}");
+            assert_eq!(masked(want), want, "{command}, masked twice");
             checked += 1;
         }
         assert!(checked > 10, "{checked}");
+    }
+
+    #[test]
+    fn a_long_run_of_slashes_is_left_as_it_is() {
+        let line = "/".repeat(100_000);
+        assert_eq!(masked(&line), line);
     }
 
     #[test]

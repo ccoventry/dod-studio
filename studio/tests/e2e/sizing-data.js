@@ -88,8 +88,7 @@ export function makeRenderJobs(count) {
 }
 
 /** Boots the real shell with `count` demos queued through Add Folder. */
-export async function bootWithDemos(page, count, extra = {}) {
-  const demos = makeDemos(count);
+export async function bootWithDemos(page, count, extra = {}, demos = makeDemos(count)) {
   await page.addInitScript(([list, dir, more, LONG]) => {
     window.__mockInvokeHandlers = {
       get_settings: () => ({ pinned_folders: [], setup_dismissed: true, ...LONG, ...more }),

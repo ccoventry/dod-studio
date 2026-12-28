@@ -148,9 +148,14 @@ export const SHELL_STRINGS = {
     killEngineFailed: (err) => `Failed to close running engine processes: ${err}`,
     cancelScanError: (err) => `Cancel scan error: ${err}`,
     settingsLoadFailed: (err) => `Failed to load settings: ${err}`,
-    // Logged when a save is skipped because the startup load failed: saving the
-    // form then would write its blank defaults over the file (#1820 review).
-    SETTINGS_SAVE_SKIPPED: '[settings] Not saved: the settings could not be loaded at startup, and saving now would replace them with the blank form. Restart DoD Studio.',
+    // The settings file was read, but filling the form from it threw partway
+    // (settings_sync.js, #2445): the toast, and the activity log's line.
+    SETTINGS_FILL_FAILED: "DoD Studio could not show all of your settings, so no setting you change now is saved. Your saved ones stay as they are. Restart DoD Studio before you capture. If this comes back, use Help → Report a problem.",
+    settingsFillFailedLog: (message, stack) => `[settings] Filling the form from the loaded settings failed: ${message}\n${stack}`,
+    // Logged when a save is skipped because the settings could not be read, or
+    // the form not filled from them, at startup: saving the form then would
+    // write its blank defaults over the file (#1820 review, #2445).
+    SETTINGS_SAVE_SKIPPED: '[settings] Not saved: the form could not be filled from the settings file at startup, and saving now would replace saved settings with blank ones. Restart DoD Studio.',
     settingsSaveFailed: (err) => `Failed to save settings: ${err}`,
     auditFailed: (err) => `Audit failed: ${err}`,
     combineFailed: (err) => `Combining the clips failed: ${err}`,
@@ -268,6 +273,8 @@ export const SHELL_STRINGS = {
   NOTIFICATIONS: {
     CAPTURES_DONE_TITLE: 'Captures complete',
     CAPTURES_ERROR_TITLE: 'Capture error',
+    // A batch Render While Capturing ended for lack of room (#1704).
+    CAPTURES_STOPPED_TITLE: 'Captures stopped early',
     RENDERS_DONE_TITLE: 'Renders complete',
     RENDERS_ERROR_TITLE: 'Render errors',
     patchingStartedTitle: (total) => `Patching ${total} demo${total === 1 ? '' : 's'}`,
