@@ -64,28 +64,32 @@ for (const size of WIDE_SIZES) {
       await page.addStyleTag({ content: '#setup-card{display:none!important}' });
       const queueWrapper = page.locator('#master-demo-table').locator('xpath=..');
       expect(await queueWrapper.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-      const detailWrapper = page.locator('#detail-streaks-table').locator('xpath=..');
+      const detailWrapper = page.locator('#detail-streaks-list').locator('xpath=..');
       expect(await detailWrapper.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
       const o = await pageOverflow(page);
       expect(o.html).toBeLessThanOrEqual(0);
       expect(o.body).toBeLessThanOrEqual(0);
     });
 
-    // Demo 0 is an HLTV demo (its table has the Player column); demo 2 is a
-    // POV one. Both must fit, and a 1920 window's default split keeps Details.
-    test('Highlight Details fits for an HLTV and a POV demo, and keeps Details on a wide window', async ({ page }) => {
+    // Demo 0 is an HLTV demo (its cards name the player); demo 2 is a POV one.
+    // Both must fit, with nothing on a card past its edge and the weapons shown.
+    test('Highlight Details fits for an HLTV and a POV demo, and its cards hold everything on them', async ({ page }) => {
       await bootWithDemos(page, 40);
       await page.addStyleTag({ content: '#setup-card{display:none!important}' });
-      const detailWrapper = page.locator('#detail-streaks-table').locator('xpath=..');
+      const detailWrapper = page.locator('#detail-streaks-list').locator('xpath=..');
       for (const row of [0, 2]) {
         await page.locator('#master-demo-table-body tr').nth(row).click();
-        await expect(page.locator('#detail-streaks-table th.col-stack')).toHaveCount(1);
-        expect(await page.locator('#detail-streaks-table th', { hasText: 'Player' }).count() > 0, `row ${row}`).toBe(row === 0);
+        const cards = page.locator('#detail-streaks-list .highlight-card');
+        await expect(cards).toHaveCount(6);
+        await expect(page.locator('#detail-streaks-list .streak-player')).toHaveCount(row === 0 ? 6 : 0);
+        await expect(page.locator('#detail-streaks-list .highlight-weapons').first()).toBeVisible();
+        const past = await cards.evaluateAll((all) => all.flatMap((card) => {
+          const right = card.getBoundingClientRect().right;
+          return [...card.querySelectorAll('*')].filter((el) => el.tagName !== 'OPTION' && el.getBoundingClientRect().right > right + 1).map((el) => el.className);
+        }));
+        expect(past, `row ${row}`).toEqual([]);
         expect(await detailWrapper.evaluate((el) => el.scrollWidth - el.clientWidth), `row ${row}`).toBeLessThanOrEqual(0);
       }
-      const details = page.locator('#detail-streaks-table th.col-details');
-      if (size.width >= 1920) await expect(details).toBeVisible();
-      else await expect(details).toBeHidden();
     });
 
     // Demo 1 has every badge: the name keeps some room, nothing paints over the
@@ -155,14 +159,3 @@ for (const size of WIDE_SIZES) {
     });
   });
 }
-
-test.describe('Highlight Details at the narrowest common window (#46)', () => {
-  test.use({ viewport: { width: 1280, height: 720 } });
-
-  test('stacks Time and Dur. into one column and needs no inner scrollbar', async ({ page }) => {
-    await bootWithDemos(page, 5);
-    await expect(page.locator('#detail-streaks-table th.col-stack')).toBeVisible();
-    await expect(page.locator('#detail-streaks-table th.col-wide').first()).toBeHidden();
-    await expect(page.locator('#detail-streaks-table .streak-stack-when').first()).toContainText('·');
-  });
-});

@@ -922,6 +922,16 @@ pub fn clock() -> Option<Clock> {
     None
 }
 
+/// Where a POV demo's recording starts, past the gap after its LOADING frames
+/// ([`rewind::recording_start`]). `None` for a demo with no such gap (an HLTV
+/// one) or no demo player: it starts at its clock's start.
+pub fn recording_starts() -> Option<f64> {
+    #[cfg(target_arch = "x86")]
+    return player::recording_starts();
+    #[cfg(not(target_arch = "x86"))]
+    None
+}
+
 /// `ds_debug_status`'s line for the demo player: where its clock is and
 /// whether it is paused, so a test can read where a demo stopped (#2113's
 /// pause at a Watch in Game clip's end). `None` with no demo player.

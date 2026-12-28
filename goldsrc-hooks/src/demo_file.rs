@@ -36,7 +36,7 @@ const TRACK_TIME_AT: usize = 76;
 const OFFSET_AT: usize = 84;
 const LENGTH_AT: usize = 88;
 /// More entries than this is not a directory.
-const MAX_ENTRIES: i32 = 1024;
+const MAX_ENTRIES: i32 = dem::demo_parser::MAX_DIRECTORY_ENTRIES as i32;
 /// A LOADING segment is tens of KB; more than this is not one.
 const MAX_LOADING_BYTES: usize = 4 << 20;
 

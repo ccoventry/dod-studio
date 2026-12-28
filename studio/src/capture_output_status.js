@@ -110,7 +110,7 @@ export function createCaptureOutputStatus({ getPaths, diagnose, container, log }
       if (run !== generation) return;
       for (const d of diagnostics) known.set(d.path, d);
       const bad = diagnostics.filter((d) => rowStatusFor(d).tone === 'bad').length;
-      log?.(`Capture Output: checked ${paths.length} folder(s), ${bad} with a problem, in ${Math.round(performance.now() - started)} ms`);
+      log?.(S.outputRowsCheckedLog(paths.length, bad, Math.round(performance.now() - started)));
     } catch (err) {
       if (run !== generation) return;
       for (const p of paths) known.set(p, null);

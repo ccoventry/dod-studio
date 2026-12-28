@@ -87,7 +87,7 @@ replaced by a single file.
    BMP sequence goes. `all` is the stream name, which is why `ClipData::img_folder` already holds
    that string.
 2. **It follows `mirv_movie_filename`.** The take landed under the routed session folder, so the
-   `_route_N` junction routing keeps working untouched. This was the load-bearing unknown and it
+   capture-link junction routing (`_route_N` then, `_dodstudio_capture_link_N` since #2350) keeps working untouched. This was the load-bearing unknown and it
    came out the right way — no long-path problem, no options-string surgery.
 3. **Takes are still auto-numbered** into `take0000`, so `hlcr::scanner`'s trailing-`take*` handling
    and `shared::paths::take_key` are unaffected.
@@ -121,7 +121,8 @@ RGB frames to `yuv444p` first, and that conversion rounds. The lossless RGB enco
 Re-measured 2026-12-03 on 600 frames of a real 1280x720 capture (1,582 MB raw) with FFmpeg 9.1:
 `utvideo` 806 MB (0.51x), `ffv1 -level 3 -pix_fmt bgr0` 705 MB (0.45x), `libx264rgb -qp 0` 681 MB
 (0.43x, ~65 fps, the slowest), and the old `libx264 -qp 0` 417 MB (0.26x, lossy). Lossless x264 is
-only a little smaller than FFV1.
+only a little smaller than FFV1 on this clip; on noisy frames it is larger than FFV1, and even than
+Ut Video (#1681).
 
 So a **lossless** intermediate is already a ~2-4x saving with no quality cost at all, which is the
 headline: this does not require accepting worse output. Anything lossy is far smaller again, and is
@@ -142,7 +143,7 @@ bytes. Kept as written because the questions are what the probe was designed aro
    This decides the output layout, whether the video lands as a sibling of `sound.wav`, and how much
    of Render Studio's scanner has to change.
 2. **Whether it follows `mirv_movie_filename`.** This is the load-bearing one. The whole batch
-   pipeline routes output by aliasing `mirv_movie_filename` per block into `_route_N` junctions, to
+   pipeline routes output by aliasing `mirv_movie_filename` per block into `_route_N` junctions (`_dodstudio_capture_link_N` since #2350), to
    stay under GoldSrc's path limits. If `{AFX_STREAM_PATH}` derives from `mirv_movie_filename`, that
    routing keeps working untouched. If it is absolute or configured separately, the long-path
    problem the junctions exist to solve comes straight back — and this time inside an options string

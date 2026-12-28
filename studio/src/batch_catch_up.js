@@ -31,6 +31,7 @@ import { STRINGS } from './strings.js';
 import { fileNameOf } from './path_display.js';
 import { createBatchResume } from './batch_resume.js';
 import { createBatchUntick } from './batch_untick.js';
+import { allHighlights } from './set_aside.js';
 
 /** The event the backend sends once a running game has closed. */
 const CATCH_UP_EVENT = 'batch_catch_up';
@@ -51,11 +52,31 @@ export function isBatchStillRunningInGame() {
 // How many answers from the backend are being marked now, the offer to
 // capture the rest included.
 let applying = 0;
+// The clips the old batch never got to are ticked, and Start Capture Batch
+// runs its checks for them.
+let startingRest = false;
 
 /** Whether a batch from before Studio closed may still name highlights of
  *  the open queue by id: its demos must stay in it until it is done (#1963). */
 export function isCatchUpPending() {
   return waitingForGame || applying > 0;
+}
+
+/** Whether clips of a batch from before Studio closed are still to be marked:
+ *  a row must keep its demo's file until then, and until the offer to capture
+ *  the rest has found its highlights. Not for the batch it then starts, which
+ *  asks about demos on Google Drive as any does (#1993). */
+export function isCatchUpMarking() {
+  return waitingForGame || (applying > 0 && !startingRest);
+}
+
+async function startRest(startCapture) {
+  startingRest = true;
+  try {
+    return await startCapture();
+  } finally {
+    startingRest = false;
+  }
 }
 
 /**
@@ -93,7 +114,7 @@ export function capturedTakes(batch) {
 export function applyCaughtUpBatch(batch, demos, takeIndex) {
   const takes = capturedTakes(batch);
   const held = new Set();
-  (demos || []).forEach((demo) => (demo.streaks || []).forEach((streak) => held.add(streakUid(demo.path, streak))));
+  (demos || []).forEach((demo) => allHighlights(demo).forEach((streak) => held.add(streakUid(demo.path, streak))));
   let changed = false;
   // Each highlight's status from its take: Rendered when that take's clip
   // was finished, else Captured.
@@ -116,7 +137,7 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
   let marked = 0;
   let markedRendered = 0;
   (demos || []).forEach((demo) => {
-    (demo.streaks || []).forEach((streak) => {
+    allHighlights(demo).forEach((streak) => {
       const status = wanted.get(streakUid(demo.path, streak));
       if (!status) return;
       if (streak.status === HIGHLIGHT_STATUS.RENDERED && !streak.statusByHand) return;
@@ -179,7 +200,8 @@ export function createBatchCatchUp({
   // applyBatch marks the project once for the marks and the unticks together:
   // saveIfOnlyChange saves only when it was marked exactly once (#1984).
   untick = createBatchUntick({ getDemos, onSelectionChange: () => {} }),
-  resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture }),
+  resumeIo, // the offer's dialog and toasts, for tests
+  resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: () => startRest(startCapture), io: resumeIo }),
 }) {
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
   async function applyToProjectFile(batch, path) {

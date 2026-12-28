@@ -15,6 +15,7 @@ import { initDemoCache } from './demo_cache.js';
 import { createFolderPlayers } from './folder_players.js';
 import { unloadedOpenNodes } from './tree_loads.js';
 import { escapeHtml as esc } from './html.js';
+import { isAnyDialogOpen } from './themed_confirm.js';
 import { shortenPath, isFolderPath, parentDirOf, ancestorChain, isAncestorOf, demoDateISO } from './analyzer_browser_logic.js';
 
 // ── Explorer sidebar state — a real native folder tree (drives -> subfolders,
@@ -637,6 +638,8 @@ function initAnalyzerBrowserKeyboardNav() {
     if (!pane || pane.style.display === 'none') return;
     const tag = document.activeElement && document.activeElement.tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    // An open dialog's keys are its own: Enter would load a demo behind it.
+    if (isAnyDialogOpen()) return;
 
     if (focusedList === 'tree') handleTreeKeydown(e);
     else handleDemoTableKeydown(e);

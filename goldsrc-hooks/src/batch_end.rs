@@ -14,7 +14,9 @@
 //! period ends a vanished Studio has been noticed. A Studio that is still
 //! connected keeps the last word, as before.
 //!
-//! Only on while the events pipe is (`GOLDSRC_HOOKS_EVENTS=0` turns both off).
+//! Only on while the events pipe is in use (`GOLDSRC_HOOKS_EVENTS=0` turns
+//! both off, and so does a pipe name another program made first, #2265):
+//! without it nothing can tell whether Studio is there.
 //!
 //! A Studio that was there when the batch ended has had its say, and the
 //! marker is forgotten: once the pipe has written `BATCH_COMPLETE` to a
@@ -74,15 +76,19 @@ enum Next {
     Wait,
     /// The grace period is over and nobody reads the events pipe.
     Quit,
-    /// The grace period is over and Studio is reading: its call, not ours.
+    /// The grace period is over and Studio is reading, or the events pipe
+    /// isn't in use so nothing can tell: Studio's call, not ours.
     Forget,
 }
 
 /// What to do now, the batch having ended at `seen_at_ms` (0 = it hasn't).
-fn next(seen_at_ms: u64, now_ms: u64, studio_connected: bool) -> Next {
+/// `studio_connected` means something only while the events pipe is in use
+/// (`events::pipe_in_use`): with its name taken (#2265) no reader can ever
+/// connect, and the game must not quit after every batch.
+fn next(seen_at_ms: u64, now_ms: u64, pipe_in_use: bool, studio_connected: bool) -> Next {
     if seen_at_ms == 0 || now_ms + 1 < seen_at_ms + GRACE.as_millis() as u64 {
         Next::Wait
-    } else if studio_connected {
+    } else if studio_connected || !pipe_in_use {
         Next::Forget
     } else {
         Next::Quit
@@ -111,7 +117,12 @@ pub fn poll() {
     if seen == 0 || QUIT_SENT.load(Ordering::Relaxed) {
         return;
     }
-    match next(seen, now_ms(), crate::events::studio_connected()) {
+    match next(
+        seen,
+        now_ms(),
+        crate::events::pipe_in_use(),
+        crate::events::studio_connected(),
+    ) {
         Next::Wait => return,
         Next::Forget => {
             // Only the marker this look saw: a newer one keeps its own grace.
@@ -152,18 +163,29 @@ mod tests {
     fn quits_only_after_the_grace_period_and_without_studio() {
         let seen = 1_001; // seen at 1000 ms
         let grace = GRACE.as_millis() as u64;
-        assert_eq!(next(0, 60_000, false), Next::Wait, "no batch ended");
+        assert_eq!(next(0, 60_000, true, false), Next::Wait, "no batch ended");
         assert_eq!(
-            next(seen, 1000 + grace - 1, false),
+            next(seen, 1000 + grace - 1, true, false),
             Next::Wait,
             "still in the grace period"
         );
-        assert_eq!(next(seen, 1000 + grace, false), Next::Quit);
+        assert_eq!(next(seen, 1000 + grace, true, false), Next::Quit);
         assert_eq!(
-            next(seen, 1000 + grace * 10, true),
+            next(seen, 1000 + grace * 10, true, true),
             Next::Forget,
             "Studio is watching: its call"
         );
+    }
+
+    /// #2265: with the events pipe not in use (its name taken, or off), no
+    /// reader can ever connect, so a batch's end never quits the game.
+    #[test]
+    fn a_batch_end_without_the_pipe_in_use_never_quits() {
+        let seen = 1_001; // seen at 1000 ms
+        let grace = GRACE.as_millis() as u64;
+        for now in [1000 + grace, 1000 + grace * 10, u64::MAX / 2] {
+            assert_ne!(next(seen, now, false, false), Next::Quit, "at {now} ms");
+        }
     }
 
     /// #725: Studio leaves the game open after a batch and its pipe reader
@@ -175,13 +197,19 @@ mod tests {
             next(
                 SEEN_AT_MS.load(Ordering::Acquire),
                 1000 + GRACE.as_millis() as u64,
+                true,
                 true
             ),
             Next::Forget
         );
         reset();
         assert_eq!(
-            next(SEEN_AT_MS.load(Ordering::Acquire), u64::MAX / 2, false),
+            next(
+                SEEN_AT_MS.load(Ordering::Acquire),
+                u64::MAX / 2,
+                true,
+                false
+            ),
             Next::Wait
         );
 
@@ -191,7 +219,12 @@ mod tests {
         assert_ne!(SEEN_AT_MS.load(Ordering::Acquire), 0);
         studio_saw_end();
         assert_eq!(
-            next(SEEN_AT_MS.load(Ordering::Acquire), u64::MAX / 2, false),
+            next(
+                SEEN_AT_MS.load(Ordering::Acquire),
+                u64::MAX / 2,
+                true,
+                false
+            ),
             Next::Wait
         );
     }

@@ -2,7 +2,7 @@
 // Locate…, Use found copy (when a copy was found), Remove and Skip and keep
 // reviewing; closing it cancels the review. Driven against
 // tests/e2e/review-missing-demo.html. See tests/e2e/README.md.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 async function gotoHarness(page) {
   await page.goto('/tests/e2e/review-missing-demo.html');
