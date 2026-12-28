@@ -48,10 +48,8 @@ pub enum CaptureCodec {
     /// disk write at 300fps/720p, past a SATA SSD's ceiling. Kept as the
     /// zero-CPU option for a machine that is CPU-bound rather than disk-bound.
     RawVideo,
-    /// The finished clip's picture, encoded by the graphics card while the
-    /// game records (#1863, `docs/nvenc_direct_capture.md`): lossy, 4:2:0,
-    /// about 0.6x the time of Ut Video with its renders to ProRes 422 beside
-    /// it, at 1440p and 300 fps. Needs an NVIDIA card.
+    /// The finished clip's picture, encoded by an NVIDIA card while the game
+    /// records (#1863, `docs/nvenc_direct_capture.md`): lossy, 4:2:0.
     HevcNvenc,
 }
 
@@ -442,8 +440,11 @@ pub const DEFAULT_KILL_GAP_SECONDS: f32 = 8.0;
 /// Review's default fast-forward speed (`review.rs`), the speed #831's
 /// capture probe measured.
 pub const DEFAULT_KILL_GAP_SPEED: f32 = 4.0;
-/// The fastest a gap may play: Review's own clamp (`review.rs` options).
-pub const MAX_KILL_GAP_SPEED: f32 = 16.0;
+/// The fastest a gap may play: the top speed of the demo player's playback
+/// bar, which it never passes, whatever `dem_speed` asks. Measured with HLAE:
+/// gaps set to 8x recorded at the length 4x gives (#2383). A faster speed (a settings
+/// file from when 16x was allowed) counts as this one.
+pub const MAX_KILL_GAP_SPEED: f32 = 4.0;
 
 impl Default for KillGaps {
     fn default() -> Self {

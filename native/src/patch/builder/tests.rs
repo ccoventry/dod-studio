@@ -2811,6 +2811,29 @@ fn a_long_gap_inside_a_clip_is_scheduled_as_a_ramp_when_gaps_fast_forward() {
 }
 
 #[test]
+fn a_gap_speed_past_the_games_fastest_is_captured_and_planned_at_4x() {
+    // A settings file from when the setting took up to 16x.
+    for (set, played) in [(2.0, 2.0), (4.0, 4.0), (8.0, 4.0), (16.0, 4.0)] {
+        let mut config = mock_config();
+        fast_forward_gaps(&mut config);
+        config.kill_gaps.speed = set;
+        assert_eq!(config.kill_gaps.ramp_speed(), Some(played), "set to {set}x");
+        let ramp_on = format!("alias sys_ramp_on \"dem_speed {played}\"");
+        let aliases = super::speed::ramp_alias_lines(&config);
+        assert!(aliases.contains(&ramp_on), "set to {set}x: {aliases}");
+        let (jobs, _) = build_batch_queue(
+            vec![scanned_streak()],
+            &config,
+            &std::collections::HashMap::new(),
+        )
+        .unwrap();
+        let plan = jobs[1].blocks[0].plan.as_ref().expect("a plan");
+        assert_eq!(plan.sped_up.len(), 1, "set to {set}x: {plan:?}");
+        assert_eq!(plan.sped_up[0].speed, f64::from(played), "set to {set}x");
+    }
+}
+
+#[test]
 fn gaps_are_kept_by_default() {
     let config = mock_config();
     let streaks = vec![streak_with_kills(1000, 3000, &[1000, 3000])];
