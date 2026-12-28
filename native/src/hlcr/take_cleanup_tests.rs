@@ -531,7 +531,7 @@ fn room_too_short_for_the_segments_is_made_for_the_clip_alone() {
             |_| Some(500),
             |_| {}
         ),
-        RoomPlan::Enough
+        RoomPlan::OnlyFallbackFits
     ));
     // Short even for the clip: Short, as before.
     assert!(matches!(

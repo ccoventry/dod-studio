@@ -9,6 +9,7 @@ import { STRINGS } from './strings.js';
 import { captureOf } from './take_record.js';
 import { rendersOf as recordedRendersOf } from './take_renders.js';
 import { formatWhen, historyLines } from './render_history.js';
+import { killGapsFrom } from './kill_gaps_setting.js';
 
 const MODE_LABELS = () => ({
   frame_sequence: STRINGS.CAPTURE_CONFIG.CAPTURE_MODE_FRAMES,
@@ -66,14 +67,16 @@ export function capturedWithText(record) {
   if (!s || typeof s !== 'object') return { text: H.capturedWith(H.NOT_RECORDED), title: H.NOT_RECORDED_TITLE };
   const lines = Array.isArray(s.lines) ? s.lines : [];
   const commands = Array.isArray(s.commands) ? s.commands : [];
-  const fastForward = s.kill_gaps?.mode === 'fast_forward';
+  // The speed the gaps played at: a take from when the setting took up to 16x
+  // records the number set, not the 4x the game stops at.
+  const gaps = killGapsFrom(s.kill_gaps);
   const parts = [
     s.width > 0 && s.height > 0 ? H.size(s.width, s.height) : '',
     shown(s.fov) ? H.fov(shown(s.fov)) : '',
     s.install || '',
     s.hook ? H.hook(s.hook) : H.NO_HOOK,
     H.clipLength(shown(s.before), shown(s.after)),
-    fastForward ? H.gapsFastForward(shown(s.kill_gaps.speed), shown(s.kill_gaps.over_seconds)) : '',
+    gaps.mode === 'fast_forward' ? H.gapsFastForward(shown(gaps.speed), shown(gaps.over_seconds)) : '',
     H.commandCounts(lines.length, commands.length),
   ];
   const title = [

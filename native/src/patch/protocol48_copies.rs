@@ -12,13 +12,14 @@
 //!
 //! Copies live in Studio's own local folder, `%LOCALAPPDATA%\dod-studio\
 //! protocol48_demos\v<N>-<key>\<stem>_p48.dem`, never in the game's folders.
-//! The key is the demo's size-and-header key (`utils::demo_hasher`), so a copy
-//! is made once per demo and reused by every later play, and a different file
-//! under the same name gets its own. The stem is made safe for the console
-//! (`playdemo_safe_stem`), so `viewdemo` always reaches a copy by name. They
-//! share the trimmed copies' cache rules (`copy_cache`): the newest
-//! [`KEEP_COPIES`] stay, a running batch's are pinned, a copy is saved whole
-//! or not at all, and a new one gets the original's analyzer cache entry.
+//! The key is the demo's size-and-header key and its end
+//! (`utils::demo_hasher`), so a copy is made once per demo and reused by every
+//! later play, and a different file under the same name gets its own. The stem
+//! is made safe for the console (`playdemo_safe_stem`), so `viewdemo` always
+//! reaches a copy by name. They share the trimmed copies' cache rules
+//! (`copy_cache`): the newest [`KEEP_COPIES`] stay, a running batch's are
+//! pinned, a copy is saved whole or not at all, and a new one gets the
+//! original's analyzer cache entry.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -138,9 +139,10 @@ pub fn copies_root() -> PathBuf {
 }
 
 /// Where `demo`'s copy goes under `root`, or `None` when the demo can't be
-/// read for its key.
+/// read. Named after its key and its end, so a copy of a damaged file isn't
+/// played for the whole one (#1972).
 pub fn copy_path(root: &Path, demo: &Path) -> Option<PathBuf> {
-    let key = crate::utils::demo_hasher::demo_key_text(demo)?;
+    let key = crate::utils::demo_hasher::key_and_end_text(demo)?;
     let stem = demo.file_stem()?.to_string_lossy();
     Some(root.join(format!("v{COPY_VERSION}-{key}")).join(format!(
         "{}{CONVERTED_SUFFIX}.dem",
@@ -407,7 +409,7 @@ mod tests {
         scanned(&cache, &old);
         scanned(&cache, &other);
         assert_eq!(played_for(&dir, &old), Some(old.clone()));
-        // The same copy (same size and header), now played for the other.
+        // The same copy (same size, header and end), now played for the other.
         assert_eq!(played_for(&dir, &other), Some(other));
         assert_eq!(played_for(&dir, &old), Some(old));
     }
@@ -435,8 +437,16 @@ mod tests {
         let first = copy_path(&root, &old).unwrap();
         let mut bytes = std::fs::read(&old).unwrap();
         bytes.extend_from_slice(b"more");
-        std::fs::write(&old, bytes).unwrap();
-        assert_ne!(copy_path(&root, &old).unwrap(), first);
+        std::fs::write(&old, &bytes).unwrap();
+        let longer = copy_path(&root, &old).unwrap();
+        assert_ne!(longer, first);
+        // The same size and start, damaged at its end.
+        bytes.resize(100_000, 0);
+        std::fs::write(&old, &bytes).unwrap();
+        let whole = copy_path(&root, &old).unwrap();
+        bytes[99_999] = 1;
+        std::fs::write(&old, &bytes).unwrap();
+        assert_ne!(copy_path(&root, &old).unwrap(), whole);
     }
 
     #[test]

@@ -124,6 +124,11 @@ fn plain_reason(err: &NomErr, file: &[u8]) -> String {
 /// an unfinalised demo's: frame by frame from the header, up to where the
 /// directory starts when that is inside the file.
 ///
+/// A copy that stopped at full size ([`zeros_from_a_stopped_copy`]) reads as
+/// the file cut off where its zeros start (#2059). When every frame before
+/// them parses there is no [`ParseDamage`], as for such a plain cut: that the
+/// directory is lost is the caller's to see (`analysis::repair`, #1983).
+///
 /// `Err` (the reason, in words) when not even one frame parses, or the header
 /// does not.
 pub fn parse_demo_tolerant(
@@ -135,6 +140,19 @@ pub fn parse_demo_tolerant(
     aux2.borrow_mut().parsing_source_len = Some(file_start.len());
 
     let (frames_start, header) = parse_header(i).map_err(|e| plain_reason(&e, file_start))?;
+    let header_len = file_start.len() - frames_start.len();
+    // A copy that stopped after the file got its full size is read as the
+    // file cut off where its zeros start, so the frame it stopped in fails
+    // as it does at a plain cut instead of reading zeros as its rest (#2059).
+    let zeros_from = usize::try_from(header.directory_offset)
+        .ok()
+        .and_then(|offset| zeros_from_a_stopped_copy(i, offset));
+    let file_start = match zeros_from {
+        Some(zeros_from) => &i[..zeros_from.max(header_len)],
+        None => i,
+    };
+    let frames_start = &file_start[header_len..];
+    aux2.borrow_mut().parsing_source_len = Some(file_start.len());
     let walk = TolerantWalk {
         file_start,
         netmsg_parse_mode,
@@ -144,7 +162,6 @@ pub fn parse_demo_tolerant(
     // The frames end where the directory starts: at the end of the file with
     // no directory (an unfinalised demo writes offset 0) or one off the end
     // of a truncated file.
-    let header_len = file_start.len() - frames_start.len();
     let offset = header.directory_offset;
     let bound =
         if offset > 0 && offset as usize >= header_len && offset as usize <= file_start.len() {
@@ -152,7 +169,7 @@ pub fn parse_demo_tolerant(
         } else {
             file_start.len()
         };
-    let (directory, damage) = match directory_headers(file_start, offset) {
+    let (directory, damage) = match directory_headers(file_start, header_len, offset) {
         Some(entries) => walk.entries(entries, bound),
         None => walk.fallback(frames_start, bound),
     };
@@ -178,15 +195,35 @@ pub fn parse_demo_tolerant(
     ))
 }
 
+/// Why the strict parse refuses a directory of no entries.
+pub const EMPTY_DIRECTORY_REASON: &str =
+    "the demo's directory is empty (zeros), as a copy that stopped before its end leaves it";
+
+/// More directory entries than this is not a directory: `playdemo` calls a
+/// demo with a count outside 1 to this many corrupt
+/// (`docs/goldsrc_hw_dll_survey.md` §13.1).
+pub const MAX_DIRECTORY_ENTRIES: u32 = 1024;
+
 /// A finalised demo's directory entries, frames not yet read, or `None` when
-/// the directory is not in the file or does not parse. Each entry's frame
-/// offset is checked against the file, as `parse_directory_entry` does.
-fn directory_headers(file_start: &[u8], offset: i32) -> Option<Vec<DirectoryEntry>> {
+/// the directory is not in the file or does not parse. Each entry's frames
+/// must start inside the file, as `parse_directory_entry` checks, and after its
+/// header: a copy that stopped inside the directory leaves offsets of 0. An
+/// entry count of 0 is no directory either: a copy that stopped after Windows
+/// gave the file its full size holds zeros where its directory should be, and
+/// reading that as an empty one left nothing to analyse (#2059).
+fn directory_headers(
+    file_start: &[u8],
+    header_len: usize,
+    offset: i32,
+) -> Option<Vec<DirectoryEntry>> {
     if offset <= 0 || offset as usize > file_start.len() {
         return None;
     }
     let (mut i, entry_count) =
         le_u32::<_, nom::error::Error<&[u8]>>(&file_start[offset as usize..]).ok()?;
+    if !(1..=MAX_DIRECTORY_ENTRIES).contains(&entry_count) {
+        return None;
+    }
     let mut entries = Vec::new();
     for _ in 0..entry_count {
         let (
@@ -213,7 +250,8 @@ fn directory_headers(file_start: &[u8], offset: i32) -> Option<Vec<DirectoryEntr
         )
             .parse(i)
             .ok()?;
-        if frame_offset < 0 || frame_offset as usize > file_start.len() {
+        let frames_at = usize::try_from(frame_offset).ok()?;
+        if !(header_len..=file_start.len()).contains(&frames_at) {
             return None;
         }
         i = rest;
@@ -230,6 +268,49 @@ fn directory_headers(file_start: &[u8], offset: i32) -> Option<Vec<DirectoryEntr
         });
     }
     Some(entries)
+}
+
+/// Where a copy that stopped after Windows gave the file its full size
+/// stopped: the start of the zeros that run to the end of `file`, when they
+/// hold its directory, at `directory_offset` (#2059). A `directory_offset` of
+/// 0 is a recording that never finished, with no directory to go by: its
+/// zeros count when there are more of them than an empty frame has
+/// ([`EMPTY_NETWORK_FRAME_LEN`]), and so do those of a file that ends before its
+/// directory. `None` for any other file: a real directory starts with a count
+/// of 1 or more.
+pub fn zeros_from_a_stopped_copy(file: &[u8], directory_offset: usize) -> Option<usize> {
+    let zeros_from = file
+        .iter()
+        .rposition(|&b| b != 0)
+        .map_or(0, |last| last + 1);
+    let stopped = if directory_offset == 0 || directory_offset >= file.len() {
+        file.len() - zeros_from > EMPTY_NETWORK_FRAME_LEN
+    } else {
+        zeros_from <= directory_offset
+    };
+    stopped.then_some(zeros_from)
+}
+
+/// The bytes of a frame header: type, time, ordinal.
+const FRAME_HEADER_LEN: usize = 9;
+
+/// The bytes of a network frame with no messages: its header, the 464-byte
+/// `demo_info` and sequence info, and the message length. Even a recording
+/// whose last frame is one of zeros throughout ends in no more zeros than
+/// this.
+const EMPTY_NETWORK_FRAME_LEN: usize = FRAME_HEADER_LEN + 464 + 4;
+
+/// [`ParseDamage::reason`] for a frame header that is all zeros.
+pub const ZEROS_REASON: &str = "the file holds zeros where the recording should go on, as a copy that stopped before its end leaves it";
+
+/// Whether `i` starts with a frame header of nine zero bytes. Such a header
+/// parses (a network message at 0 s, frame 0, with an empty body), so zeros
+/// where a copy stopped read as recording that runs to the end of the file.
+/// No real frame has one: none in the 492 demos of the PRE install's `dod`
+/// folder, 2026-12-16 (#2059).
+pub fn is_zero_frame_header(i: &[u8]) -> bool {
+    i.get(..FRAME_HEADER_LEN)
+        .is_some_and(|header| header.iter().all(|&b| b == 0))
 }
 
 /// What [`parse_demo_tolerant`] reads frames with.
@@ -265,6 +346,15 @@ impl<'a> TolerantWalk<'a> {
         loop {
             if self.offset_of(i) >= bound && !to_next_section {
                 return (i, RunEnd::Clean);
+            }
+            if is_zero_frame_header(i) {
+                return (
+                    i,
+                    RunEnd::Broken {
+                        left: i.len(),
+                        reason: ZEROS_REASON.to_string(),
+                    },
+                );
             }
             match parse_frame(i, self.netmsg_parse_mode, self.aux.clone()) {
                 Ok((rest, frame)) => {
@@ -475,6 +565,17 @@ pub fn parse_directory<'a>(
     aux: AuxRefCell,
 ) -> Result<'a, Directory> {
     let (i, entry_count) = le_u32(i)?;
+    // `playdemo` refuses the same counts as corrupt; `viewdemo` reads on from
+    // the header, as the tolerant parse does. 0 is what zeros where a copy
+    // stopped read as (#2059).
+    if entry_count == 0 {
+        return nom_fail(EMPTY_DIRECTORY_REASON);
+    }
+    if entry_count > MAX_DIRECTORY_ENTRIES {
+        return nom_fail(format!(
+            "the directory holds {entry_count} entries, not 1 to {MAX_DIRECTORY_ENTRIES}"
+        ));
+    }
 
     let local_parse_directory_entry =
         |i| parse_directory_entry(i, file_start, netmsg_parse_mode, aux.clone());
@@ -498,13 +599,27 @@ pub fn parse_directory<'a>(
 ///
 /// This parser reconstructs the missing details from frame data so they can be organized into
 /// individual directory entries.
+///
+/// The frames end at a frame header of nine zero bytes ([`is_zero_frame_header`]):
+/// a copy stopped there, and its zeros would read as empty frames to the end of
+/// the file (#2059).
 pub fn parse_fallback_directory<'a>(
     frames_start: &'a [u8],
     file_start: &'a [u8],
     netmsg_parse_mode: MessageDataParseMode,
     aux: AuxRefCell,
 ) -> Result<'a, Directory> {
-    let parser = |i| parse_frame(i, netmsg_parse_mode, aux.clone());
+    let parser = |i| {
+        if is_zero_frame_header(i) {
+            // An `Error`, which ends `many0`; `nom_fail`'s `Failure` would
+            // refuse the frames before it too.
+            return Err(nom::Err::Error(nom::error::Error::new(
+                i,
+                nom::error::ErrorKind::Verify,
+            )));
+        }
+        parse_frame(i, netmsg_parse_mode, aux.clone())
+    };
 
     let loading_entry_start = frames_start;
 
@@ -758,9 +873,10 @@ pub fn parse_weapon_animation(i: &[u8]) -> Result<WeaponAnimation> {
 pub fn parse_sound(i: &[u8]) -> Result<Sound> {
     let (i, (channel, sample_length)) = (le_i32, le_u32).parse(i)?;
 
-    // cannot return res directly because it is a closure and `channel` is outside of it
-
-    #[allow(clippy::let_and_return)]
+    #[allow(
+        clippy::let_and_return,
+        reason = "upstream's form: the parser's closure captures `channel`, so its result is named before it is returned"
+    )]
     let res = map(
         (take(sample_length), le_f32, le_f32, le_i32, le_i32),
         |(sample, attenuation, volume, flags, pitch): (&[u8], _, _, _, _)| Sound {

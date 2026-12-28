@@ -32,6 +32,7 @@ vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
 vi.mock('./rescan_estimate.js', () => ({ learnFromScan: () => null }));
 vi.mock('./progress_view.js', async (orig) => ({ ...(await orig()), readLastRun: () => 0, rememberLastRun: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
+vi.mock('./repair_status.js', () => ({ forgetRepairTry: vi.fn() }));
 vi.mock('./queue_progress.js', async (orig) => {
   const real = await orig();
   return {
@@ -113,6 +114,23 @@ describe('a scan ignores progress events from another scan', () => {
     h.scans[1].resolve(outcome);
     await second;
     expect(h.ends.at(-1)).not.toMatch(/could not be read/);
+  });
+
+  it('sends the game\'s path, whose maps the wallshot tags need, and nothing for an empty field', async () => {
+    const sentWith = async (value) => {
+      const field = document.querySelector;
+      document.querySelector = (sel) => (sel === '#hl-path-input' ? { value } : field(sel));
+      const { triggerAutoScan } = make();
+      const run = triggerAutoScan(['a']);
+      await tick();
+      const { rest, resolve } = h.scans.at(-1);
+      resolve(outcome);
+      await run;
+      document.querySelector = field;
+      return rest.at(-1);
+    };
+    expect(await sentWith(' C:\\dod\\hl.exe ')).toEqual({ includeSubfolders: true, gamePath: 'C:\\dod\\hl.exe' });
+    expect((await sentWith('  ')).gamePath).toBeUndefined();
   });
 
   it('Cancel names the scan it was clicked for', async () => {

@@ -389,9 +389,10 @@ impl SendTo {
             self.id,
             || {
                 // A running review's lock refuses `disconnect` until the
-                // review has ended, a frame after its stop line: stop it on
-                // its own first, or the review warns that it refused a
-                // command.
+                // review has ended, a frame after its stop line, unless that
+                // stop came earlier in the same frame (#2129): stop it on its
+                // own first and wait, so the batch never meets the lock and
+                // the review never warns that it refused a command.
                 let ended = stop_review_first(
                     || crate::review_manager::review_running_in(pid),
                     || {

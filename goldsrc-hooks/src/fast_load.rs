@@ -445,7 +445,7 @@ fn finish(load: Load) {
             load.buffered
         ))
     };
-    crate::commands::console_print(&format!(
+    crate::commands::console_notice(&format!(
         "Demo loaded in {seconds:.1} s ({}).\n",
         describe_budget(load.budget_ms)
     ));

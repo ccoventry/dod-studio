@@ -5,8 +5,9 @@
 //! plain words (`goldsrc-hooks`' `batch.rs`, `skip` and `start`): `demo 2 of
 //! 5 skipped: <why>` when it gives up on a demo (it did not load in three
 //! minutes, it stopped, it ended early, its `viewdemo` line could not be
-//! made), or only why when the batch file itself could not be read. The line
-//! is kept whole: the reason can hold spaces, colons and a demo's path.
+//! made, its file changed after Studio checked it), or only why when the
+//! batch file itself could not be read. The line is kept whole: the reason
+//! can hold spaces, colons and a demo's path.
 
 /// What the problem's label starts with.
 const LABEL: &str = "BATCH_PROBLEM";

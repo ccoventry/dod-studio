@@ -8,6 +8,7 @@ import { pickPath } from './pick_path.js';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   calculateExportPoolSpace,
+  captureFolderDrives,
   checkHlaeFfmpeg,
   diagnoseExecutablePaths,
   enginePacketEntityLimit,
@@ -20,8 +21,8 @@ import { isListedFolder } from './game_folder.js';
 import { createMovieCopy } from './movie_copy_ui.js';
 import { refreshPathWarnings, refreshHlaeFfmpegStatus, linkHlaeToFfmpeg } from './config_wiring.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
-import { staleIni } from './hlae_ffmpeg_status.js';
-import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, stepIndex } from './setup_checklist.js';
+import { staleIni, overrideIsSet } from './hlae_ffmpeg_status.js';
+import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, stepIndex, folderSpaces } from './setup_checklist.js';
 import { renderSetupCard } from './setup_card.js';
 import { prefillSingleInstall } from './install_picker.js';
 import { createSetupWindow } from './setup_window.js';
@@ -58,15 +59,12 @@ export function createSetup({
   // A slow refresh must not overwrite a newer one's answer.
   let generation = 0;
 
-  async function freeSpace(paths) {
-    return Promise.all((paths || []).filter(Boolean).map(async (path) => {
-      try {
-        return { path, freeBytes: await calculateExportPoolSpace([path]) };
-      } catch {
-        return { path };
-      }
-    }));
-  }
+  // Each folder with the drive its line names, past a junction (#2056), and
+  // its free space.
+  const freeSpace = (paths) => folderSpaces(paths, {
+    drivesOf: captureFolderDrives,
+    freeOf: (path) => calculateExportPoolSpace([path]),
+  });
 
   async function gather() {
     const hlPath = value('#hl-path-input');
@@ -108,7 +106,7 @@ export function createSetup({
         // A picked path that is not there says so, naming it (#1658); with
         // nothing picked, an empty row is the PATH message.
         const picked = value('#ffmpeg-override-path-input').trim();
-        const named = picked && picked.toLowerCase() !== 'ffmpeg';
+        const named = overrideIsSet(picked);
         appFfmpegProblem = result?.app_ffmpeg || named ? (result?.app_ffmpeg_problem || null) : null;
         hlaeBundledFfmpeg = result?.state?.state === 'bundled' ? (result.state.path || null) : null;
         hlaeStaleIni = staleIni(result);

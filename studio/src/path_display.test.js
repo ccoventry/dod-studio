@@ -1,9 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { fileNameOf, folderOf, shortFolder, samePath } from './path_display.js';
+import { fileNameOf, folderOf, shortFolder, samePath, driveLabel } from './path_display.js';
 
 const post = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life - POST-Anniversary for Movies\\dod\\test stuff\\subfolder';
 
 describe('path_display', () => {
+  it('names the drive of a Windows path and the share of a UNC path', () => {
+    expect(driveLabel('d:\\DoD Studio\\captures')).toBe('D:');
+    expect(driveLabel('\\\\nas\\media\\captures')).toBe('\\\\nas\\media');
+    expect(driveLabel('//nas/media')).toBe('\\\\nas\\media');
+    expect(driveLabel('captures')).toBe('');
+    expect(driveLabel('')).toBe('');
+  });
+
   it('splits a path into folder and file name', () => {
     expect(fileNameOf(`${post}\\a.dem`)).toBe('a.dem');
     expect(folderOf(`${post}\\a.dem`)).toBe(post);

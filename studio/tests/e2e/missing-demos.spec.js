@@ -102,7 +102,7 @@ const release = (page) => page.evaluate(() => window.__release());
 // which redraws the rows when another demo is back.
 for (const [button, happened] of [
   ['.look-again-row-btn', 'alpha.dem is still missing.'],
-  ['.locate-demo-btn', 'Updated the location of 1 moved demo(s).'],
+  ['.locate-demo-btn', 'Updated the location of 1 moved demo.'],
 ]) {
   test(`a press on a row's ${button} is not lost when the focus look redraws the queue`, async ({ page }) => {
     await page.evaluate((p) => { window.__disk.add(p); window.__picked = 'E:/new/alpha.dem'; }, OLD[1]);
@@ -204,7 +204,7 @@ test('Locate… opens one file picker, however often and on whichever row it is 
   await expect.poll(() => page.evaluate(() => window.__pickers)).toBe(1);
   await page.evaluate(() => document.querySelectorAll('.locate-demo-btn').forEach((b) => b.click()));
   await page.evaluate(() => window.__pick('E:/new/alpha.dem'));
-  await expect(toast(page, 'Updated the location of 1 moved demo(s).')).toBeVisible();
+  await expect(toast(page, 'Updated the location of 1 moved demo.')).toBeVisible();
   expect(await paths(page)).toEqual(['E:/new/alpha.dem', ...OLD.slice(1)]);
   expect(await page.evaluate(() => window.__pickers)).toBe(1);
 });

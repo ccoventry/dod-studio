@@ -90,8 +90,8 @@ test('Rescan all backs up, rescans and saves each session, with one bar and a li
     .filter((c) => c.cmd === 'log_frontend_event').map((c) => c.args.message));
   expect(logs.filter((l) => l.startsWith('[rescan] '))).toEqual([
     '[rescan] D:/p/gone.json: file not found, skipped',
-    expect.stringMatching(/^\[rescan\] wsod25\.json: 2 demo\(s\) rescanned in \d+\.\d s and saved \(backup: wsod25\.before-rescan-.*\.json\)$/),
-    expect.stringMatching(/^\[rescan\] monday\.json: 1 demo\(s\) rescanned in /),
+    expect.stringMatching(/^\[rescan\] wsod25\.json: 2 demos rescanned in \d+\.\d s and saved \(backup: wsod25\.before-rescan-.*\.json\)$/),
+    expect.stringMatching(/^\[rescan\] monday\.json: 1 demo rescanned in /),
   ]);
   // Nothing was open before, so the queue is left blank, with no session.
   await expect(page.locator('#session-file-indicator')).toHaveText('No session loaded');

@@ -9,7 +9,7 @@ import { isDemoTracked } from './take_index.js';
 import { refuseBusyDemos } from './queue_demo_jobs.js';
 import { getCheckedDemoPaths, setCheckedDemoPaths, getVisibleDemos } from './master_pane.js';
 import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
-import { themedConfirm } from './themed_confirm.js';
+import { isDialogAbove, themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -90,7 +90,6 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
 
   function requestTrackedClearConfirmation(targets, { title, verb, filterNote, confirmLabel }) {
     const trackedCount = targets.filter(isDemoTracked).length;
-    const plural = targets.length === 1 ? STRINGS.MAIN.DEMO_SINGULAR : STRINGS.MAIN.DEMO_PLURAL;
     const titleEl = document.querySelector('#clear-all-title');
     if (titleEl) titleEl.textContent = title;
     const confirmBtnEl = document.querySelector('#clear-all-confirm-btn');
@@ -98,8 +97,8 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
     const summaryEl = document.querySelector('#clear-all-summary');
     if (summaryEl) {
       summaryEl.textContent = (trackedCount > 0
-        ? STRINGS.MAIN.clearSummaryTracked(verb, targets.length, plural, trackedCount)
-        : STRINGS.MAIN.clearSummaryUntracked(verb, targets.length, plural)
+        ? STRINGS.MAIN.clearSummaryTracked(verb, targets.length, trackedCount)
+        : STRINGS.MAIN.clearSummaryUntracked(verb, targets.length)
       ) + (filterNote || '');
     }
     // Save Session First writes the open project, so it says which (#1747).
@@ -110,12 +109,26 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
     const answer = new Promise(resolve => { pendingConfirmResolve = resolve; });
     if (clearAllModal) {
       clearAllModal.style.display = 'flex';
+      // Capturing, so the window beneath (Needs attention) doesn't close on
+      // the same key. Added once however many questions replace each other.
+      globalThis.window?.addEventListener('keydown', cancelOnEscape, true);
       takeDialogFocus(clearAllModal);
     }
     return answer;
   }
 
+  /** Esc answers Cancel, as on the themed confirm (#2418), unless a dialog
+   *  drawn over this one is open: the key is that one's. A held Esc's repeats
+   *  are not this one's either: the first press closed a box above it. */
+  function cancelOnEscape(e) {
+    if (e.key !== 'Escape' || e.repeat || !pendingConfirmResolve || isDialogAbove(clearAllModal)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    answerTrackedClear(false);
+  }
+
   function answerTrackedClear(answer) {
+    globalThis.window?.removeEventListener('keydown', cancelOnEscape, true);
     clearAllModal.style.display = 'none';
     returnDialogFocus(clearAllModal);
     pendingConfirmResolve?.(answer);
