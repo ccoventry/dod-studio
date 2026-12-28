@@ -45,7 +45,7 @@ export function projectSummary({ session, demos, takeIndex }) {
 /**
  * Shows the switch where it applies and the new look while it is on.
  * @param {object} app  session from project_session.js, getDemos(),
- *   getTakeIndex(), reviewMode (review_mode.js's, for its count and to start one),
+ *   getTakeIndex(), reviewMode (review_mode.js's),
  *   `clips` with what else clips_page.js needs of the project, and persist() to
  *   save the settings file.
  */
@@ -55,8 +55,9 @@ export async function startNewUi({ session, getDemos, getTakeIndex, reviewMode, 
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
   const demosPage = createDemosPage({ getDemos, reviewMode });
-  const highlightsSide = createHighlightsSide({ startReview: reviewMode.startReview });
-  const pages = [shell, demosPage, highlightsSide, createClipsPage({ getDemos, getTakeIndex, ...clips })];
+  const clipsPage = createClipsPage({ getDemos, getTakeIndex, ...clips });
+  const highlightsSide = createHighlightsSide({ reviewMode, getTakeIndex, openClips: clipsPage.openOn });
+  const pages = [shell, demosPage, highlightsSide, clipsPage];
   const show = () => pages.forEach((page) => page.show());
   // The frame last: the pages stand in it.
   const hide = () => pages.toReversed().forEach((page) => page.hide());

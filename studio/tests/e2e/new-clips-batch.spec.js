@@ -131,8 +131,13 @@ test('a batch that ran while Studio was closed is waited for, then said like any
   await expect(place(page, SECOND)).toContainText('Captured');
   await expect(place(page, THIRD).locator('.clip-problem')).toContainText('Cut short: the game closed');
   await expect(strip(page).getByRole('button', { name: 'Capture it again' })).toBeEnabled();
-  await page.locator('.shell-item[data-page="demos"]').click();
+  // Each take's size and folder are a press away.
+  await expect(page.locator('#batch-results')).toBeHidden();
+  await strip(page).getByRole('button', { name: 'Takes', exact: true }).click();
   await expect(page.locator('#batch-results')).toContainText('Last batch, checked');
+  await expect(page.locator('#batch-results').getByRole('button', { name: 'Open Folder' })).toHaveCount(2);
+  await page.locator('.shell-item[data-page="demos"]').click();
+  await expect(page.locator('#batch-results')).toBeHidden();
   // Today's look has no such panel after a restart.
   await page.evaluate(() => document.querySelector('#config-new-ui').click());
   await expect(page.locator('#batch-results')).toHaveCSS('display', 'none');
@@ -256,18 +261,16 @@ test('renders have the same strip, and can stop after the one at work', async ({
   await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBe(1);
 });
 
-test('on the other pages a batch is in the bottom bar, as before, and it is known here after', async ({ page }) => {
+test('Demos says that a batch runs and opens this page, which knows what came meanwhile', async ({ page }) => {
   await bootClips(page);
   await startBatch(page);
   await page.locator('.shell-item[data-page="demos"]').click();
   await goTo(page, 1);
   await emit(page, 'capture_demo_skipped', { demo: 'kalt.dem', number: 4, why: 'the file changed' });
-  const bar = page.locator('#footer-capture-studio');
-  for (const line of ['#batch-status', '#capture-progress-container', '#skipped-demos-warning', '#cancel-batch-btn']) {
-    await expect(bar.locator(line)).toBeVisible();
-  }
-  await page.locator('.shell-item[data-page="clips"]').click();
+  await expect(page.locator('.highlights-foot')).toContainText('A capture batch is running.');
+  await page.locator('.highlights-foot').getByRole('button', { name: 'Open Clips' }).click();
   await expect(strip(page)).toContainText('Capturing 2 of 4');
+  await expect(strip(page)).toContainText('the file changed');
   await expect(place(page, SECOND)).toHaveText('Recording now');
 });
 

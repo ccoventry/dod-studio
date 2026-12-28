@@ -190,6 +190,14 @@ function selectAllVisibleStreaks() {
   return changed;
 }
 
+/** Ticks what the Select All box ticks and marks the project unsaved; how many that
+ *  were not ticked before. */
+export function tickShownForCapture() {
+  const changed = selectAllVisibleStreaks();
+  if (changed > 0 && currentOnDirty) currentOnDirty();
+  return changed;
+}
+
 /** Deselects every streak in `currentDemo` — the Select All box's
  *  unticked state. Deliberately NOT filtered, unlike selectAllVisibleStreaks.
  *  This is the escape hatch: if anything ever selects a streak the list does
@@ -395,9 +403,11 @@ export const shownDemos = () => currentParts;
 // The new look's, or null for today's (highlights_side.js).
 let currentLook = null;
 
-/** Sets the look of Highlight Details and draws it again: `drawn({ demos, name, whole })` runs
- *  after each draw, with the demos listed, what their list is called and whether they are
- *  every part of their half. */
+/** Sets the look of Highlight Details and draws it again. `line(row)` makes a highlight's
+ *  element in place of today's card: `row` is its `{ part, streak, rowNum, showPlayer,
+ *  partChip, same, isShown }`, and `onEdit()` for a change to it and `redraw()` for one to
+ *  the list. `drawn({ demos, name, whole })` runs after each draw, with the demos listed,
+ *  what their list is called and whether they are every part of their half. */
 export function setDetailLook(look) {
   currentLook = look;
   if (currentDemo) renderDetailView(currentDemo, currentDemoIdx);
@@ -517,12 +527,29 @@ function drawDetailView(demo, selectedDemoIdx) {
 
     renderedRowNum++;
 
-    const card = document.createElement('div');
-    card.className = 'highlight-card';
-    card.setAttribute('role', 'listitem');
     // #44: a Skip card is dimmed, unticked and locked.
     const skipped = isSkipped(streak);
     if (skipped) streak.selected = false;
+    const partChip = groupView ? partChipHtml(part, groupView.numbers[partIdx], groupView.count) : '';
+
+    const tell = () => {
+      if (currentOnSelectionChange) currentOnSelectionChange();
+      if (currentOnDirty) currentOnDirty();
+    };
+    // An edit that changes what the card shows: drawn again, then heard of.
+    const redrawAndTell = () => {
+      renderDetailView(currentDemo, currentDemoIdx);
+      tell();
+    };
+
+    if (currentLook) {
+      list.append(currentLook.line({ part, streak, rowNum: renderedRowNum, showPlayer, partChip, same: currentSame, isShown: isVisibleStreak, onEdit: tell, redraw: redrawAndTell }));
+      return;
+    }
+
+    const card = document.createElement('div');
+    card.className = 'highlight-card';
+    card.setAttribute('role', 'listitem');
 
     // The same highlight in another copy of the recording (#1584): dimmed and
     // named, but its checkbox stays free for a tick on purpose.
@@ -535,7 +562,7 @@ function drawDetailView(demo, selectedDemoIdx) {
       // The demo player's clock; see highlight_time.js (#464).
       timeText: clockFloor(highlightStartSeconds(streak, part.tickrate)),
       durationText: durationText(highlightDurationSeconds(streak, part.tickrate)),
-      partChip: groupView ? partChipHtml(part, groupView.numbers[partIdx], groupView.count) : '',
+      partChip,
     });
 
     wireTryButtons(card, part, streak); // Watch in Game and Test Capture (#2113)
@@ -551,12 +578,6 @@ function drawDetailView(demo, selectedDemoIdx) {
       if (currentOnDirty) currentOnDirty();
     });
 
-    // An edit that changes what the card shows: drawn again, then heard of.
-    const redrawAndTell = () => {
-      renderDetailView(currentDemo, currentDemoIdx);
-      if (currentOnSelectionChange) currentOnSelectionChange();
-      if (currentOnDirty) currentOnDirty();
-    };
     wireKillRange(card, streak, redrawAndTell);
 
     // "Use on both" (#1584), with the other copy as drawn: asking in the
@@ -571,10 +592,7 @@ function drawDetailView(demo, selectedDemoIdx) {
     });
 
     wireStatus(card, streak, redrawAndTell);
-    wireClipName(card, { demo: part, streak, projectTeams: currentGetProjectTeams(), onChange: () => {
-      if (currentOnSelectionChange) currentOnSelectionChange();
-      if (currentOnDirty) currentOnDirty();
-    } });
+    wireClipName(card, { demo: part, streak, projectTeams: currentGetProjectTeams(), onChange: tell });
 
     // Master Queue's tracked badge (master_pane.js) depends on whether this
     // streak has a note, so it follows the typing.
@@ -602,19 +620,25 @@ function drawDetailView(demo, selectedDemoIdx) {
     if (changed > 0 && currentOnDirty) currentOnDirty();
   });
 
-  container.append(listBar(selectAllBox, showPlayer ? currentParts.find(listsEveryPlayer) : null), list);
+  const hltvDemo = showPlayer ? currentParts.find(listsEveryPlayer) : null;
+  // The new look ticks for a capture on its Clips page.
+  if (!currentLook) container.append(listBar(selectAllBox, hltvDemo));
+  else if (hltvDemo) container.append(listBar(null, hltvDemo));
+  container.append(list);
 }
 
-/** The bar over the cards: Select All, and for an HLTV demo the Player filter.
- *  Sticky: an HLTV demo lists 150+ highlights, and the filter is what
- *  shortens the list. */
+/** The bar over the cards: Select All (`selectAllBox`, null for none), and for an HLTV
+ *  demo the Player filter. Sticky: an HLTV demo lists 150+ highlights, and the filter is
+ *  what shortens the list. */
 function listBar(selectAllBox, hltvDemo) {
   const bar = document.createElement('div');
   bar.className = 'highlight-list-bar';
-  const selectAll = document.createElement('label');
-  selectAll.title = STRINGS.HIGHLIGHTS.SELECT_ALL_CB_TITLE;
-  selectAll.append(selectAllBox, STRINGS.HIGHLIGHTS.SELECT_ALL_LABEL);
-  bar.append(selectAll);
+  if (selectAllBox) {
+    const selectAll = document.createElement('label');
+    selectAll.title = STRINGS.HIGHLIGHTS.SELECT_ALL_CB_TITLE;
+    selectAll.append(selectAllBox, STRINGS.HIGHLIGHTS.SELECT_ALL_LABEL);
+    bar.append(selectAll);
+  }
   if (hltvDemo) bar.append(...playerFilter(hltvDemo));
   return bar;
 }

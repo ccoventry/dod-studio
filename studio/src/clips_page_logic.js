@@ -146,10 +146,14 @@ export function matchesSearch(text, search) {
   return search.toLowerCase().trim().split(/\s+/).every((word) => text.includes(word));
 }
 
+/** The Demo filter's value for `paths`: one demo, or a half's parts (a path has no line
+ *  break in it). '' for any. */
+export const demoChoice = (paths) => paths.join('\n');
+
 /** Whether `clip` passes everything over the list but the tabs. `recorder` and `demo`
- *  are '' for any. */
+ *  (demoChoice's) are '' for any. */
 export function passesFilters(clip, { search, recorder, demo }) {
-  return (!recorder || clip.recorder === recorder) && (!demo || clip.demo.path === demo) && matchesSearch(clip.text, search);
+  return (!recorder || clip.recorder === recorder) && (!demo || demo.split('\n').includes(clip.demo.path)) && matchesSearch(clip.text, search);
 }
 
 /** How many clips each tab has, by its id. */

@@ -31,7 +31,7 @@ beforeEach(() => {
   createPageShell.mockReturnValue(shell);
   demosPage = { show: vi.fn(), hide: vi.fn() };
   createDemosPage.mockReturnValue(demosPage);
-  clipsPage = { show: vi.fn(), hide: vi.fn() };
+  clipsPage = { show: vi.fn(), hide: vi.fn(), openOn: vi.fn() };
   createClipsPage.mockReturnValue(clipsPage);
   highlightsSide = { show: vi.fn(), hide: vi.fn() };
   createHighlightsSide.mockReturnValue(highlightsSide);
@@ -66,6 +66,8 @@ describe('startNewUi', () => {
     expect(shell.show).toHaveBeenCalledTimes(1);
     expect(demosPage.show).toHaveBeenCalledTimes(1);
     expect(clipsPage.show).toHaveBeenCalledTimes(1);
+    // The highlights open their clips on the page that has them.
+    expect(createHighlightsSide).toHaveBeenCalledWith(expect.objectContaining({ openClips: clipsPage.openOn }));
   });
 
   it('switching it shows or hides the look, saves and logs', async () => {

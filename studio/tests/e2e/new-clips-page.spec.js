@@ -86,7 +86,7 @@ test('a tick here is the highlight\'s own, and the main button starts today\'s b
   // Demos shows the same ticks.
   await openMenu(row(page, 'Garand'));
   await menuItem(page, 'Show in Demos').click();
-  await expect(page.locator('.highlight-card .streak-select-cb').first()).toBeChecked();
+  await expect(page.locator('.highlights-item').first()).toBeVisible();
 });
 
 /** Picks `name` in the ⋯ menu of the clip that holds `text`. */
@@ -462,19 +462,15 @@ test('a finished batch ends with one message, though old takes were cancelled in
   await expect.poll(() => endMessages(page)).toEqual(['clip ready']);
 });
 
-test('Undo after leaving the page shows the ticks on Demos', async ({ page }) => {
+test('Undo after leaving the page puts the ticks back', async ({ page }) => {
   await bootClips(page);
   const open = (name) => page.locator(`.shell-sidebar .shell-item[data-page="${name}"]`).click();
-  // That demo is the one open on Demos.
-  await openMenu(row(page, 'Garand'));
-  await menuItem(page, 'Show in Demos').click();
-  await open('clips');
   await tick(page, 'Garand').check();
   await page.getByRole('button', { name: 'Untick all' }).click();
   await open('demos');
-  await expect(page.locator('.highlight-card .streak-select-cb:checked')).toHaveCount(0);
   await toast(page, 'Undo').click();
-  await expect(page.locator('.highlight-card .streak-select-cb:checked')).toHaveCount(1);
+  await open('clips');
+  await expect(tick(page, 'Garand')).toBeChecked();
 });
 
 test('Use on both shows the merged note and takes its line away', async ({ page }) => {

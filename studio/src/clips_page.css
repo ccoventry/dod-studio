@@ -478,6 +478,24 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   display: none !important;
 }
 
+/* The strip's own × closes it. */
+html.new-ui .clips-strip-takes .batch-results-close {
+  display: none;
+}
+
+html.new-ui .clips-strip-takes .batch-results {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+html.new-ui .clips-strip-takes .batch-results-table button {
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+}
+
 .clips-strip-lines {
   display: flex;
   flex-direction: column;

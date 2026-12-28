@@ -4,7 +4,7 @@
 // the project's clips are not changed by what is shown of them.
 
 import { button, el } from './shell_nodes.js';
-import { CLIP_SORT, CLIP_TABS, NO_RECORDER, tabCounts } from './clips_page_logic.js';
+import { CLIP_SORT, CLIP_TABS, demoChoice, NO_RECORDER, tabCounts } from './clips_page_logic.js';
 import { recorderText } from './demos_page_logic.js';
 import { groupPlayers } from './player_filter.js';
 import { statusColor } from './status_colors.js';
@@ -67,9 +67,11 @@ function fillChoices(select, choices) {
 /**
  * @param {HTMLElement} parent
  * @param {() => void} onChange  after each change of them
- * @returns {{ refresh: (clips) => void, value: () => object, sort: () => string, empty: () => void }}
+ * @returns {{ refresh: (clips) => void, value: () => object, sort: () => string, empty: () => void, pickDemos: Function }}
  *   refresh() with all the page's clips, for the players and demos to pick from; empty()
- *   clears the search and the filters without a word to onChange.
+ *   clears the search and the filters without a word to onChange, and so does
+ *   pickDemos({ paths, name }, clips), which then shows only those demos' clips: one
+ *   demo's, or a half's in parts, called `name`.
  */
 export function buildClipsFilters(parent, onChange) {
   const row = el('div', 'clips-find');
@@ -90,12 +92,30 @@ export function buildClipsFilters(parent, onChange) {
 
   const value = () => ({ search: search.value, recorder: recorder.value, demo: demo.value });
 
+  // A half in parts that was picked, `[value, name]`: a choice of its own until another demo is picked.
+  let half = null;
+
   function empty() {
     [search, recorder, demo].forEach((box) => { box.value = ''; });
+    half = null;
+  }
+
+  function pickDemos({ paths, name }, clips) {
+    empty();
+    if (paths.length > 1) half = [demoChoice(paths), name];
+    fillDemos(clips);
+    demo.value = demoChoice(paths);
+  }
+
+  const demosOf = (clips) => [...new Map(clips.map((clip) => [clip.demo.path, clip])).values()];
+
+  function fillDemos(clips) {
+    if (half && demo.value && demo.value !== half[0]) half = null;
+    fillChoices(demo, [['', S.ALL_DEMOS], ...(half ? [half] : []), ...demosOf(clips).map((clip) => [clip.demo.path, clip.demo.name || clip.demo.path])]);
   }
 
   function refresh(clips) {
-    const demos = [...new Map(clips.map((clip) => [clip.demo.path, clip])).values()];
+    const demos = demosOf(clips);
     const players = groupPlayers(demos.filter((clip) => clip.recorder !== NO_RECORDER).map((clip) => ({ id: clip.recorder, name: clip.recorderName })));
     const unnamed = demos.find((clip) => clip.recorder === NO_RECORDER);
     fillChoices(recorder, [
@@ -103,9 +123,9 @@ export function buildClipsFilters(parent, onChange) {
       ...players.map(({ id, names }) => [id, names[0] || id]),
       ...(unnamed ? [[NO_RECORDER, recorderText(unnamed.demo, null)]] : []),
     ]);
-    fillChoices(demo, [['', S.ALL_DEMOS], ...demos.map((clip) => [clip.demo.path, clip.demo.name || clip.demo.path])]);
+    fillDemos(clips);
     clearBtn.hidden = !Object.values(value()).some((text) => text.trim());
   }
 
-  return { refresh, value, sort: () => sort.value, empty };
+  return { refresh, value, sort: () => sort.value, empty, pickDemos };
 }

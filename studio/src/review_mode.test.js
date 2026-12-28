@@ -23,18 +23,19 @@ const { streakUid } = await import('./take_index.js');
 
 /** Wires review mode against a page with only its button, and returns the
  *  `review_event` handler it registered. */
-function wire({ demos = [], onChanged = vi.fn() } = {}) {
+function wire({ demos = [], onChanged = vi.fn(), answersLook = null } = {}) {
   const button = { addEventListener: vi.fn(), disabled: false };
   globalThis.document = {
     querySelector: (selector) => (selector === '#review-highlights-btn' ? button : null),
   };
-  initReviewMode({
+  const { setAnswersLook } = initReviewMode({
     getDemos: () => demos,
     getCheckedPaths: () => [],
     getShownPaths: () => [],
     onChanged,
     getGamePath: () => '',
   });
+  setAnswersLook(answersLook);
   const call = listen.mock.calls.find(([name]) => name === 'review_event');
   return call[1];
 }
@@ -78,6 +79,22 @@ describe('review_event toasts', () => {
     expect(streak).toMatchObject({ start_index: 1, end_index: 2, notes: 'flick', curation: 'Keep' });
     expect(onChanged).toHaveBeenCalledTimes(1);
     expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it("in the new look ticks each Yes, and its end counts the Keeps the review left", () => {
+    const streaks = [10, 20, 30].map((tick) => ({ player_index: 2, kills: [[tick, tick, 'K98']] }));
+    const action = { label: 'Open Clips', onClick: vi.fn() };
+    const onEvent = wire({ demos: [{ path: 'a.dem', streaks }], answersLook: { ended: (keeps) => ({ more: ` ${keeps} kept.`, action }) } });
+    const answer = (streak, verdict) => onEvent({ payload: { kind: 'answer', demo: 'a.dem', key: streakUid('a.dem', streak), verdict, from: 1, to: 1 } });
+    answer(streaks[0], 'yes');
+    answer(streaks[1], 'yes');
+    answer(streaks[1], 'skip');
+    answer(streaks[2], 'yes');
+    expect(streaks.map((s) => s.selected === true)).toEqual([true, false, true]);
+    onEvent({ payload: { kind: 'ended', reason: 'stopped' } });
+    const [text, , , options] = showToast.mock.calls.at(-1);
+    expect(text).toBe(`${STRINGS.REVIEW.endedToast('stopped', 4)} 2 kept.`);
+    expect(options.action).toBe(action);
   });
 
   it('shows nothing for an end this Studio did not start', () => {

@@ -1,5 +1,5 @@
 /* highlights_side.css: the new look's highlights, the right side of the Demos page
-   (highlights_side.js), and the batch bar under it. A rule on something of today's is
+   (highlights_side.js, highlight_line.js). A rule on something of today's is
    under `html.new-ui`, and a `.highlights-` class is only in the page while the look is
    on, so none applies while it is off (new_ui_css.test.js). Its colours are tokens.css's. */
 
@@ -12,15 +12,30 @@ html.new-ui[data-page="demos"] #pane-details-config {
   background: var(--bg);
 }
 
+/* Its last line stays at the bottom of the window, however few highlights there are. */
+html.new-ui[data-page="demos"] #detail-pane {
+  display: flex !important;
+  flex-direction: column;
+  min-height: 100%;
+}
+
 html.new-ui #detail-pane {
-  padding: 16px 24px 24px;
+  padding: 16px 24px 0;
   border: 0;
   border-radius: 0;
   background: none;
 }
 
-html.new-ui #detail-pane > .panel-header,
-.highlights-header[hidden] {
+/* A batch's results are on the Clips page. */
+html.new-ui #detail-pane > :is(.panel-header, .batch-results),
+.highlights-header[hidden],
+.highlights-foot[hidden],
+.highlights-item [hidden] {
+  display: none;
+}
+
+/* The page's bottom bar is Capture's, which is the Clips page's here. */
+html.new-ui[data-page="demos"] #pinned-action-bar {
   display: none;
 }
 
@@ -34,14 +49,18 @@ html.new-ui #detail-pane :is(button, input, select, textarea):focus-visible {
 .highlights-header {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  padding-bottom: 10px;
+  align-items: flex-start;
+  gap: 8px;
+  padding-bottom: 14px;
+}
+
+.highlights-heading {
+  flex: 1 1 260px;
+  min-width: 0;
 }
 
 /* The whole name, on as many lines as it takes. */
 .highlights-title {
-  flex: 1 1 100%;
   overflow-wrap: anywhere;
   font-size: 22px;
   font-weight: 700;
@@ -51,19 +70,13 @@ html.new-ui #detail-pane :is(button, input, select, textarea):focus-visible {
 }
 
 .highlights-facts {
-  flex: 1 1 200px;
+  margin-top: 4px;
   overflow-wrap: anywhere;
   font-size: 13px;
   color: var(--muted);
 }
 
-.highlights-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-html.new-ui .highlights-actions button {
+html.new-ui #detail-pane .highlights-control {
   height: 32px;
   padding: 0 12px;
   border: 1px solid var(--line);
@@ -75,14 +88,14 @@ html.new-ui .highlights-actions button {
   white-space: nowrap;
 }
 
-html.new-ui .highlights-actions button:hover:not(:disabled) {
+html.new-ui #detail-pane .highlights-control:hover:not(:disabled) {
   background: var(--panel-raised);
   border-color: var(--border-accent);
 }
 
-html.new-ui .highlights-actions .highlights-review {
-  border-color: var(--accent);
-  background: var(--accent-wash);
+html.new-ui #detail-pane .highlights-more {
+  width: 32px;
+  padding: 0;
 }
 
 /* A preview or a Watch in Game getting its demo ready, as the list's scan line. */
@@ -107,32 +120,21 @@ html.new-ui #detail-pane .detail-damage-warning button {
   font-size: 12px !important;
 }
 
-/* ── Over the cards ────────────────────────────────────────────────────────── */
+/* ── Over the highlights ───────────────────────────────────────────────────── */
 
-/* The cards go by under it, so it is the page's own colour from edge to edge. */
+/* An HLTV demo's Player box. The lines go by under it, so it is the page's own colour
+   from edge to edge. */
 html.new-ui #detail-pane .highlight-list-bar {
-  gap: 6px 14px;
+  gap: 6px 8px;
   margin: 0 -24px;
-  padding: 8px 24px 8px 37px;
+  padding: 4px 24px 10px;
   background: var(--bg);
+  color: var(--muted);
   font-size: 13px;
 }
 
 html.new-ui #detail-pane .highlight-list-bar > label:first-child {
-  gap: 10px;
   margin: 0;
-  color: var(--text-strong);
-  font-weight: 600;
-}
-
-.highlights-ticked {
-  margin-right: auto;
-  color: var(--muted);
-}
-
-html.new-ui #detail-pane .highlight-list-bar > label[for="detail-player-filter"] {
-  margin-right: -6px;
-  color: var(--muted);
 }
 
 html.new-ui #detail-player-filter {
@@ -142,201 +144,134 @@ html.new-ui #detail-player-filter {
 
 /* ── A highlight ───────────────────────────────────────────────────────────── */
 
-html.new-ui #detail-pane .highlight-card {
-  /* None and a grey count still have to be read at this size. */
-  --text-dim: var(--text-faint);
-  grid-template-columns: 20px 52px minmax(0, 1fr) auto 152px;
-  column-gap: 14px;
-  padding: 12px;
-  border-color: var(--line);
+html.new-ui #detail-pane #detail-streaks-list:has(> .highlights-item) {
+  flex: none;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
   font-size: 13px;
 }
 
-html.new-ui #detail-pane .highlight-card:has(.streak-select-cb:checked) {
-  border-color: var(--accent-line);
+.highlights-item + .highlights-item {
+  border-top: 1px solid var(--line);
 }
 
-/* A Skip card is dimmed, all but the mark, which is how it is changed back. */
-html.new-ui #detail-pane .highlight-card > :not(.capture-history-list),
-html.new-ui #detail-pane .highlight-weapons,
-html.new-ui #detail-pane .highlight-head > :not(.highlights-marks) {
-  opacity: max(var(--card-dim, 1), 0.65);
+.highlights-line {
+  display: grid;
+  grid-template-columns: 20px 44px minmax(0, 1fr) 90px auto auto 28px;
+  grid-template-areas: "number badge words state watch marks arrow";
+  align-items: center;
+  column-gap: 12px;
+  min-height: 60px;
+  padding: 9px 10px 9px 12px;
 }
 
-html.new-ui #detail-pane .highlight-card > .highlight-main:not(.capture-history-list) {
-  opacity: 1;
+/* A skipped one or another copy's is dimmed, all but the marks, which are how it is
+   changed back, and its boxes. */
+.highlights-line > :is(.highlights-number, .highlights-badge, .highlights-words, .highlights-state, .highlights-watch) {
+  opacity: max(var(--card-dim, 1), 0.6);
 }
 
-html.new-ui #detail-pane .streak-kills {
-  height: 48px;
+/* The number, the badge and the words open it too. */
+.highlights-line > :is(.highlights-number, .highlights-badge, .highlights-words) {
+  cursor: pointer;
 }
 
-html.new-ui #detail-pane .streak-kills small {
+.highlights-number {
+  grid-area: number;
+  font-size: 12px;
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.highlights-badge {
+  grid-area: badge;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  border-radius: 9px;
+  background: var(--panel-raised);
+  color: var(--text-strong);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.highlights-badge small {
+  font-size: 11px;
   color: var(--muted);
 }
 
-/* Names whole: an HLTV demo's tell the cards apart. */
-html.new-ui #detail-pane .streak-player {
-  max-width: none;
+.highlights-words {
+  grid-area: words;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
   overflow-wrap: anywhere;
-  white-space: normal;
+  line-height: 1.35;
 }
 
-/* Keep, Maybe and Skip: the chosen one in its colour with a line under it. */
-.highlights-marks {
-  display: inline-flex;
-  /* The words' own padding, so on a line of their own they start where the others do. */
-  margin-left: -8px;
+.highlights-words > div:empty {
+  display: none;
 }
 
-html.new-ui #detail-pane .highlight-head > :has(+ .streak-curation-select) {
-  margin-right: 10px;
+.highlights-what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
 }
 
-html.new-ui #detail-pane .highlights-mark {
-  min-height: 26px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-html.new-ui #detail-pane .highlights-mark:hover {
-  background: var(--surface-hover);
+.highlights-time {
+  font-size: 14px;
   color: var(--text-strong);
 }
 
-html.new-ui #detail-pane .highlights-mark[aria-pressed="true"] {
-  text-decoration: underline 2px;
-  text-underline-offset: 5px;
+.highlights-length {
+  margin-left: -3px;
+  color: var(--muted);
 }
 
-/* Status as a word in its colour with a dot and an arrow: no pill. */
-html.new-ui #detail-pane .streak-status-select {
-  /* Never narrower than Rendered: its marks go under it instead. */
-  flex: 1 0 118px;
-  height: 32px;
-  padding: 0 24px 0 26px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background-color: transparent;
-  background-image:
-    radial-gradient(circle closest-side, currentColor 90%, transparent),
-    conic-gradient(from -45deg at 50% 100%, currentColor 90deg, transparent 0);
-  background-position: left 11px center, right 9px center;
-  background-size: 8px 8px, 8px 4px;
-  background-repeat: no-repeat;
-  font-size: 13px;
+/* Names whole: an HLTV demo's tell the highlights apart. */
+.highlights-player {
   font-weight: 600;
+  color: var(--text-strong);
 }
 
-/* None has no dot. */
-html.new-ui #detail-pane .streak-status-select:has(option[value="None"]:checked) {
-  padding-left: 11px;
-  background-image: none, conic-gradient(from -45deg at 50% 100%, currentColor 90deg, transparent 0);
+.highlights-weapons {
+  color: var(--text);
 }
 
-html.new-ui #detail-pane .streak-status-select:hover {
-  border-color: var(--border-accent);
+.highlights-cut {
+  font-size: 12px;
+  color: var(--warn-mark);
 }
 
-html.new-ui #detail-pane select option {
-  background: var(--panel);
+.highlights-note {
+  font-size: 12px;
+  color: var(--text-strong);
 }
 
-/* Which part, and a take shared with other highlights: facts, so plain words. */
-html.new-ui #detail-pane :is(.group-part-chip, .highlight-merged-badge) {
+.highlights-same {
+  font-size: 12px;
+}
+
+/* Which part: a fact, so plain words. */
+html.new-ui #detail-pane .group-part-chip {
+  margin: 0 !important;
   padding: 0 !important;
   border: 0 !important;
   color: var(--muted) !important;
   font-size: 12px !important;
 }
 
-html.new-ui #detail-pane .streak-try-btn {
-  min-height: 24px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-html.new-ui #detail-pane .streak-try-btn:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text-strong);
-}
-
-html.new-ui #detail-pane .highlight-try {
-  gap: 0;
-}
-
-html.new-ui #detail-pane .capture-history-toggle {
-  min-width: 24px;
-  min-height: 24px;
-  font-size: 14px;
-}
-
-/* What you type about it. */
-html.new-ui #detail-pane .highlight-fields {
-  gap: 8px 16px;
-  margin-top: 10px;
-}
-
-html.new-ui #detail-pane .highlight-field {
-  min-height: 28px;
-}
-
-html.new-ui #detail-pane .highlight-fields :is(input, textarea) {
-  min-height: 28px;
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--bg-input);
-  font-size: 12px;
-}
-
-html.new-ui #detail-pane .highlight-fields :is(input, textarea):hover {
-  border-color: var(--border-accent);
-}
-
-html.new-ui #detail-pane .highlight-fields ::placeholder {
-  color: var(--text-faint);
-}
-
-html.new-ui #detail-pane .highlight-range input {
-  width: 40px;
-}
-
-/* All three on one line in a window of the usual width. */
-html.new-ui #detail-pane .highlight-clip-name {
-  flex-basis: 200px;
-}
-
-html.new-ui #detail-pane .streak-notes-input {
-  flex-basis: 180px;
-}
-
-html.new-ui #detail-pane .kr-reset-btn {
-  min-width: 24px;
-  min-height: 24px;
-  border-radius: 6px;
-}
-
-html.new-ui #detail-pane .same-highlight-use-btn {
-  min-height: 24px;
-  padding: 0 8px;
-  border-radius: 7px;
-}
-
-/* The tags: words along the bottom, each with its tooltip. */
+/* The tags: words with their tooltips. */
 html.new-ui #detail-pane .highlight-tags {
-  gap: 2px 0;
-  margin-top: 10px;
+  gap: 0;
+  margin: 0;
   padding: 0;
   border: 0;
 }
@@ -345,7 +280,7 @@ html.new-ui #detail-pane .highlight-tag {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--text-secondary);
+  color: var(--muted);
   font-size: 12px;
   font-weight: 500;
 }
@@ -353,169 +288,302 @@ html.new-ui #detail-pane .highlight-tag {
 /* After a tag, so a second line starts with a word. */
 html.new-ui #detail-pane .highlight-tag:not(:last-child)::after {
   content: '·';
-  margin: 0 7px;
+  margin: 0 6px;
+}
+
+/* Its status on the Clips page: a word in its colour with a dot. */
+.highlights-state {
+  grid-area: state;
+  min-width: 0;
+}
+
+html.new-ui #detail-pane .highlights-state-word {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--clip-status, var(--muted));
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+html.new-ui #detail-pane .highlights-state-word[style]::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+html.new-ui #detail-pane .highlights-state-word:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+html.new-ui #detail-pane .highlights-watch {
+  grid-area: watch;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Keep, Maybe and Skip: the chosen one in its colour with a line under it. */
+.highlights-marks {
+  grid-area: marks;
+  display: inline-flex;
+}
+
+html.new-ui #detail-pane .highlights-mark {
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+html.new-ui #detail-pane .highlights-mark[aria-pressed="true"] {
+  text-decoration: underline 2px;
+  text-underline-offset: 5px;
+}
+
+html.new-ui #detail-pane .highlights-arrow {
+  grid-area: arrow;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
   color: var(--muted);
 }
 
-html.new-ui #detail-pane .capture-history-list {
-  margin-top: 10px;
-  padding: 8px 10px;
-  background: var(--surface-well);
+.highlights-arrow .shell-icon {
+  width: 18px;
+  height: 18px;
 }
 
-html.new-ui #detail-pane :is(.capture-history-list, .batch-results-table) button {
-  min-height: 24px;
-  padding: 0 8px;
+.highlights-arrow[aria-expanded="true"] .shell-icon {
+  transform: rotate(180deg);
+}
+
+html.new-ui #detail-pane :is(.highlights-watch, .highlights-mark, .highlights-arrow):hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+/* ── Under an open line ────────────────────────────────────────────────────── */
+
+.highlights-is-open {
+  background: var(--surface-sunken);
+}
+
+/* In line with the words over it. */
+.highlights-open {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 28px;
+  padding: 2px 16px 14px 100px;
+}
+
+.highlights-kills {
+  display: grid;
+  grid-auto-flow: row;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text);
+}
+
+.highlights-kills span {
+  display: inline-block;
+  min-width: 48px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.highlights-kill-out {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+
+.highlights-fields {
+  flex: 1 1 260px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  min-width: 0;
+}
+
+.highlights-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.highlights-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.highlights-range-boxes {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.highlights-note-field {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+html.new-ui #detail-pane .highlights-field :is(input, textarea) {
+  min-height: 30px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-input);
+  font-size: 13px;
+}
+
+html.new-ui #detail-pane .highlights-field :is(input, textarea):hover {
+  border-color: var(--border-accent);
+}
+
+html.new-ui #detail-pane .highlights-field ::placeholder {
+  color: var(--text-faint);
+}
+
+html.new-ui #detail-pane .highlights-range input {
+  width: 52px;
+}
+
+html.new-ui #detail-pane .highlights-note-field textarea {
+  flex: none;
+}
+
+html.new-ui #detail-pane .kr-reset-btn {
+  min-width: 26px;
+  min-height: 26px;
+  border-radius: 6px;
+}
+
+html.new-ui #detail-pane .highlights-open > .same-highlight-slot {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+html.new-ui #detail-pane .same-highlight-use-btn {
+  min-height: 26px;
+  padding: 0 10px;
   border-radius: 7px;
 }
 
-html.new-ui #detail-pane .batch-results {
-  border-color: var(--line);
-  border-radius: 12px;
-  background: var(--panel);
-}
-
-/* The try buttons and the status on a line of their own, in the order Tab takes. */
-@container highlight-list (max-width: 620px) {
-  html.new-ui #detail-pane .highlight-card {
-    grid-template-columns: 20px 52px minmax(0, 1fr) 152px;
-    grid-template-areas:
-      "pick kills main main"
-      ". . try state"
-      ". . fields fields"
-      ". . same same"
-      ". . tags tags"
-      "history history history history";
-  }
-
-  html.new-ui #detail-pane .highlight-try {
-    margin-left: -6px;
-  }
-}
-
-/* The smallest window: everything under the badge takes the whole card. */
-@container highlight-list (max-width: 440px) {
-  html.new-ui #detail-pane .highlight-card {
-    grid-template-columns: 20px 48px minmax(0, 1fr) 152px;
-    column-gap: 10px;
-    grid-template-areas:
-      "pick kills main main"
-      "try try try state"
-      "fields fields fields fields"
-      "same same same same"
-      "tags tags tags tags"
-      "history history history history";
-  }
-}
-
-/* ── The batch bar ─────────────────────────────────────────────────────────── */
-
-/* Start, then what the batch says over how it would run, then the room it needs. A
-   warning or the progress bar takes a line of its own under them. */
-html.new-ui[data-page="demos"] #footer-capture-studio {
-  display: grid !important;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas:
-    "go status room"
-    "go strip room";
-  gap: 2px 18px;
+.highlights-clip-line {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-}
-
-html.new-ui[data-page="demos"] #footer-capture-studio :is(.capture-studio-footer-row, .footer-row-left) {
-  display: contents;
-}
-
-html.new-ui[data-page="demos"] #footer-capture-studio .action-buttons {
-  grid-area: go;
-}
-
-html.new-ui[data-page="demos"] #footer-capture-studio .action-buttons button {
-  height: 36px;
-  padding: 0 16px;
-  border-radius: 10px;
-  font-size: 13px;
-  font-weight: 700;
-}
-
-/* The colour a captured highlight has. */
-html.new-ui[data-page="demos"] #start-capture-btn:not(:disabled) {
-  border-color: var(--status-captured);
-  background: var(--status-captured);
-  color: var(--accent-ink);
-}
-
-html.new-ui[data-page="demos"] #start-capture-btn:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-
-/* There while there is a batch to cancel. */
-html.new-ui[data-page="demos"] #cancel-batch-btn:disabled {
-  display: none;
-}
-
-html.new-ui[data-page="demos"] #batch-status {
-  grid-area: status;
-  align-self: end;
-  font-size: 13px;
-}
-
-/* It is after the buttons in the page while this look is on; where the bar isn't this
-   grid it still stands over them. */
-html.new-ui #capture-summary-strip {
-  order: -1;
-}
-
-html.new-ui[data-page="demos"] #capture-summary-strip {
-  grid-area: strip;
-  align-self: start;
+  gap: 6px 12px;
   color: var(--muted);
-  font-size: 12px !important;
 }
 
-html.new-ui[data-page="demos"] #footer-capture-studio .footer-row-center {
-  grid-area: room;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-  font-size: 12px;
+html.new-ui #detail-pane .highlights-link {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-html.new-ui[data-page="demos"] #footer-capture-studio > :is(#obs-drop-rate, #killfeed-layout-warning, #game-freeze-warning, #skipped-demos-warning, #disk-space-warning-banner, #capture-progress-container) {
-  grid-column: 1 / -1;
+/* ── The line at the bottom ────────────────────────────────────────────────── */
+
+.highlights-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin-top: auto;
+  padding: 12px 0;
+  background: var(--bg);
+  font-size: 13px;
+  color: var(--muted);
 }
 
-/* ── Narrow and low windows ────────────────────────────────────────────────── */
+.highlights-foot > p {
+  flex: 1 1 220px;
+}
+
+/* ── Narrow lists and low windows ──────────────────────────────────────────── */
+
+/* The words take the line, and what can be pressed goes under them, in the order Tab
+   takes. */
+@container highlight-list (max-width: 660px) {
+  .highlights-line {
+    grid-template-columns: 20px 44px minmax(0, 1fr) auto auto 28px;
+    grid-template-areas:
+      "number badge words words words arrow"
+      ". . state watch marks marks";
+    row-gap: 2px;
+  }
+
+  .highlights-marks {
+    justify-self: end;
+  }
+
+  .highlights-open {
+    padding-left: 88px;
+  }
+}
+
+/* The smallest window: everything under the badge takes the whole line. */
+@container highlight-list (max-width: 440px) {
+  .highlights-line {
+    grid-template-columns: 16px 40px minmax(0, 1fr) auto auto 28px;
+    column-gap: 8px;
+    grid-template-areas:
+      "number badge words words words arrow"
+      "state state state watch marks marks";
+  }
+
+  .highlights-open {
+    padding: 2px 12px 12px;
+  }
+}
 
 @media (max-width: 1150px) {
   html.new-ui #detail-pane {
-    padding: 16px 16px 20px;
+    padding: 16px 16px 0;
   }
 
   html.new-ui #detail-pane .highlight-list-bar {
     margin: 0 -16px;
-    padding: 8px 16px 8px 29px;
-  }
-}
-
-@media (max-width: 1250px) {
-  /* What the batch says has the bar's whole width (#534), and while Cancel is there too,
-     so do its settings. */
-  html.new-ui[data-page="demos"] #footer-capture-studio {
-    grid-template-areas:
-      "status status status"
-      "go strip room";
-  }
-
-  html.new-ui[data-page="demos"] #footer-capture-studio:has(#cancel-batch-btn:not(:disabled)) {
-    grid-template-areas:
-      "status status status"
-      "go . room"
-      "strip strip strip";
-  }
-
-  html.new-ui[data-page="demos"] #capture-summary-strip {
-    align-self: center;
+    padding-inline: 16px;
   }
 }
 
@@ -524,7 +592,7 @@ html.new-ui[data-page="demos"] #footer-capture-studio > :is(#obs-drop-rate, #kil
     font-size: 18px;
   }
 
-  html.new-ui[data-page="demos"] #pinned-action-bar {
-    padding-block: 6px;
+  .highlights-foot {
+    padding: 8px 0;
   }
 }
