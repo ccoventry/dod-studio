@@ -101,7 +101,8 @@ unsafe extern "C" fn wrapped_toggleconsole() {
 
 /// Brings the console up, so a player who isn't looking at it sees a notice
 /// just printed there: our Console tab, or the game's own console where that
-/// is the one in use.
+/// is the one in use. While the menu is closed nothing shows until the next
+/// ESC, so nothing covers a game that plays or records.
 pub(crate) fn show_console() {
     #[cfg(target_arch = "x86")]
     {
@@ -109,17 +110,35 @@ pub(crate) fn show_console() {
             console_in_panel(),
             hook::lasting_reason(),
             || hook::open_on(CONSOLE_PAGE, false),
-            hook::stock_console_up,
-            // Safety: the engine's own handler, on the engine's thread.
-            || unsafe { crate::cmd_list::call_real(&REAL_TOGGLECONSOLE) },
+            hook::stock_console,
+            || {
+                // Safety: the engine's own handler, on the engine's thread.
+                unsafe { crate::cmd_list::call_real(&REAL_TOGGLECONSOLE) };
+                REAL_TOGGLECONSOLE.load(Ordering::Relaxed) != 0
+            },
         );
         unsafe { crate::debug::report(&format!("studio_panel: a console notice -- {shown}")) };
     }
 }
 
+/// The game's own console window, as [`bring_up_console`] finds it.
+#[derive(Clone, Copy)]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window looks for it")
+)]
+pub(super) enum StockConsole {
+    Open,
+    Closed,
+    /// Closed, and so is the menu it opens in.
+    NoMenu,
+}
+
 /// Shows the Console tab when it is the console in use (`in_panel`) and the
-/// window can open; otherwise the game's own console, unless it is up already,
-/// since `toggle_stock` would close it. Returns what it did, for the log.
+/// window can open. Otherwise the game's own console, if `toggle_stock`, which
+/// says whether it ran, would open it: it closes an open one, and with the
+/// menu closed it brings that up over the game. Returns what it did, for the
+/// log.
 #[cfg_attr(
     not(target_arch = "x86"),
     allow(dead_code, reason = "only the 32-bit window calls it")
@@ -128,8 +147,8 @@ fn bring_up_console(
     in_panel: bool,
     lasting: Option<String>,
     open_tab: impl FnOnce() -> Result<String, String>,
-    stock_up: impl FnOnce() -> bool,
-    toggle_stock: impl FnOnce(),
+    stock: impl FnOnce() -> StockConsole,
+    toggle_stock: impl FnOnce() -> bool,
 ) -> String {
     let why = match (in_panel, lasting) {
         (false, _) => format!("{CONSOLE_NAME} is 0"),
@@ -139,11 +158,14 @@ fn bring_up_console(
             Err(why) => why,
         },
     };
-    if stock_up() {
-        return format!("in the game's own console, already up ({why})");
+    match stock() {
+        StockConsole::Open => format!("in the game's own console, already open ({why})"),
+        StockConsole::NoMenu => format!("only a console line, the menu is closed ({why})"),
+        StockConsole::Closed if toggle_stock() => format!("in the game's own console ({why})"),
+        StockConsole::Closed => {
+            format!("only a console line, no toggleconsole to open it with ({why})")
+        }
     }
-    toggle_stock();
-    format!("in the game's own console ({why})")
 }
 
 pub(crate) fn viewdemo_in_panel() -> bool {
@@ -258,7 +280,7 @@ mod tests {
     /// reason given (#2354).
     #[test]
     fn a_notice_comes_up_in_the_console_that_is_in_use() {
-        let run = |in_panel, lasting: Option<&str>, opens: bool, stock_up| {
+        let run = |in_panel, lasting: Option<&str>, opens: bool, stock| {
             let (mut opened, mut toggled) = (false, false);
             bring_up_console(
                 in_panel,
@@ -271,25 +293,40 @@ mod tests {
                         Err("no".into())
                     }
                 },
-                || stock_up,
-                || toggled = true,
+                || stock,
+                || {
+                    toggled = true;
+                    true
+                },
             );
             (opened, toggled)
         };
         const TAB: (bool, bool) = (true, false);
         const STOCK: (bool, bool) = (false, true);
-        const LEFT_UP: (bool, bool) = (false, false);
-        assert_eq!(run(true, None, true, false), TAB);
-        assert_eq!(run(false, None, true, false), STOCK, "the setting is off");
-        assert_eq!(run(true, Some("unknown"), true, false), STOCK);
-        assert_eq!(run(true, None, false, false), STOCK, "failed to open");
+        const LEFT_ALONE: (bool, bool) = (false, false);
+        use StockConsole::{Closed, NoMenu, Open};
+        assert_eq!(run(true, None, true, Closed), TAB);
+        assert_eq!(run(false, None, true, Closed), STOCK, "the setting is off");
+        assert_eq!(run(true, Some("unknown"), true, Closed), STOCK);
+        assert_eq!(run(true, None, false, Closed), STOCK, "failed to open");
         for (in_panel, lasting, opens) in [
             (false, None, true),
             (true, Some("unknown"), true),
             (true, None, false),
         ] {
-            assert_eq!(run(in_panel, lasting, opens, true), LEFT_UP);
+            for stock in [Open, NoMenu] {
+                assert_eq!(run(in_panel, lasting, opens, stock), LEFT_ALONE);
+            }
         }
+    }
+
+    #[test]
+    fn a_console_that_never_opened_is_not_logged_as_shown() {
+        let closed = || StockConsole::Closed;
+        let unused = || Ok(String::new());
+        let line = |ran| bring_up_console(false, None, unused, closed, || ran);
+        assert!(line(true).starts_with("in the game's own console"));
+        assert!(line(false).starts_with("only a console line"));
     }
 
     #[test]
