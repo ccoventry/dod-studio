@@ -21,9 +21,9 @@ use super::engfuncs;
 /// Standing by matters: the callbacks patch `client.dll` code, and two threads
 /// patching the same byte crash the game. With cvars a start-up file had
 /// flipped, the timer thread and `HUD_Frame` both saw it on the first frame,
-/// and one thread's `VirtualProtect` restore landed between the other's unprotect and its
-/// write (`spectator_eye`, `spectator_follow`: an access violation writing
-/// `client.dll` code, about 1 launch in 10).
+/// and one thread's `VirtualProtect` restore landed between the other's
+/// unprotect and its write (`spectator_eye`, `spectator_follow`: an access
+/// violation writing `client.dll` code, about 1 launch in 10).
 static PER_FRAME_CALLBACK: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 static TIMER_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
 static HUD_FRAME: FrameDriver = FrameDriver::new();

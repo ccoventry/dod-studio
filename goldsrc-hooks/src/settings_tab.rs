@@ -216,7 +216,11 @@ pub const AREAS: &[Area] = &[
         title: "HUD",
         pair: false,
         rows: &[
-            check("hud_draw", "Draw the HUD", "the game's HUD."),
+            check(
+                "hud_draw",
+                "Draw the HUD",
+                "the game's HUD. The game keeps this one itself, in config.cfg, when it closes.",
+            ),
             check(
                 console_name!("hud_hide_scoreboard"),
                 "Hide the scoreboard",

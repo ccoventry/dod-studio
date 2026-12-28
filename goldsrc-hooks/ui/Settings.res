@@ -27,7 +27,7 @@
 		"labelText"		"Copy as commands"
 		"textAlignment"		"center"
 		"Command"		"copy_settings"
-		"helptext"		"Copies the settings you changed here as commands, for your config or Initial Commands."
+		"helptext"		"Copies your changes here, for autoexec.cfg or your own cfg (the game rewrites config.cfg)."
 	}
 	"SavedNote"
 	{
@@ -56,7 +56,7 @@
 		"labelText"		"Copy old settings"
 		"textAlignment"		"center"
 		"Command"		"copy_saved_settings"
-		"helptext"		"Copies them as commands, for your config. Their file stays, renamed settings_old.cfg."
+		"helptext"		"Copies them, for autoexec.cfg or your own cfg. Their file stays, renamed settings_old.cfg."
 	}
 	"HeadingSpec"
 	{
@@ -276,7 +276,7 @@
 		"enabled"		"1"
 		"labelText"		"Draw the HUD"
 		"textAlignment"		"west"
-		"helptext"		"hud_draw: the game's HUD."
+		"helptext"		"hud_draw: the game's HUD. The game keeps this one itself, in config.cfg, when it closes."
 	}
 	"cvar_ds_hud_hide_scoreboard"
 	{
@@ -1350,7 +1350,7 @@
 		"tall"		"24"
 		"visible"		"1"
 		"enabled"		"1"
-		"labelText"		"Reset to defaults"
+		"labelText"		"Undo my changes"
 		"textAlignment"		"center"
 		"Command"		"reset_settings"
 		"helptext"		"Puts every setting changed here back to what it was before."

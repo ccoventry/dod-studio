@@ -12,6 +12,7 @@
 use lock_recover::lock_or_recover;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::setting_commands::{SettingValue, is_plain_value};
@@ -30,8 +31,9 @@ fn settings_line(line: &str) -> Option<SettingValue> {
 }
 
 /// The settings in the saved file `text` that the game isn't at (`live` gives
-/// its value for a name), each once, at its last line's value. One the game
-/// already has, or no longer knows, is nothing the player lost.
+/// the text it has for a name, `None` for a name it doesn't know), each once,
+/// at its last line's value. One the game already has, or no longer knows, is
+/// nothing the player lost.
 fn unused_settings(text: &str, live: impl Fn(&str) -> Option<String>) -> Vec<SettingValue> {
     let lines: Vec<SettingValue> = text.lines().filter_map(settings_line).collect();
     lines
@@ -53,17 +55,27 @@ static UNUSED: std::sync::Mutex<Vec<SettingValue>> = std::sync::Mutex::new(Vec::
 /// How many [`UNUSED`] holds, for the tab to read every frame.
 static UNUSED_COUNT: AtomicUsize = AtomicUsize::new(0);
 static LOOKED: AtomicBool = AtomicBool::new(false);
+/// When the first frame that had our cvars was drawn.
+static FIRST_FRAME: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+/// How long after it to look. The game runs `config.cfg`, and the configs it
+/// execs, only once it is done with its command line
+/// (docs/goldsrc_dod_quirks.md, "Command Precedence"), which can be after the
+/// first frames when a demo is named there.
+const LOOK_AFTER: Duration = Duration::from_secs(5);
 
 /// How many saved settings wait to be copied.
 pub(super) fn unused_count() -> usize {
     UNUSED_COUNT.load(Ordering::Relaxed)
 }
 
-/// Looks once, on the first frame that has our cvars (the game's configs have
-/// run by then), for settings an earlier version's Settings tab saved, and
-/// tells the player that they aren't used any more.
+/// Looks once, [`LOOK_AFTER`] the first frame that has our cvars, when the
+/// game's configs have run, for settings an earlier version's Settings tab
+/// saved, and tells the player that they aren't used any more.
 pub(super) fn tell_about_saved_settings() {
     if LOOKED.load(Ordering::Relaxed) || live_value(VIEWDEMO_NAME).is_none() {
+        return;
+    }
+    if FIRST_FRAME.get_or_init(Instant::now).elapsed() < LOOK_AFTER {
         return;
     }
     LOOKED.store(true, Ordering::Relaxed);
@@ -71,9 +83,9 @@ pub(super) fn tell_about_saved_settings() {
     let Ok(text) = std::fs::read_to_string(settings_path()) else {
         return;
     };
-    let unused = unused_settings(&text, live_value);
+    let unused = unused_settings(&text, live_text);
     if unused.is_empty() {
-        retire_file("the game is at everything in it");
+        retire_file("the game is at everything in it that it knows");
         return;
     }
     let list = unused
@@ -88,7 +100,8 @@ pub(super) fn tell_about_saved_settings() {
         ))
     };
     crate::commands::console_notice(&format!("{}: {list}\n", unused_text(unused.len())));
-    crate::commands::console_notice(COPY_HINT);
+    let layout = std::fs::read_to_string(res_dir().join("Settings.res")).unwrap_or_default();
+    crate::commands::console_notice(&copy_hint(&layout));
     UNUSED_COUNT.store(unused.len(), Ordering::Relaxed);
     *lock_or_recover(&UNUSED) = unused;
 }
@@ -101,7 +114,18 @@ pub(super) fn unused_text(count: usize) -> String {
     }
 }
 
-const COPY_HINT: &str = "The Settings tab only tries settings now. Its \"Copy old settings\" button copies the ones you saved as commands, for your config.\n";
+/// How to keep them, with the tab laid out by `layout` (`Settings.res`): one
+/// the player edited before the button existed doesn't have it.
+fn copy_hint(layout: &str) -> String {
+    let button = "\"Copy old settings\" button copies them as commands, for autoexec.cfg or a cfg of your own (not config.cfg: the game rewrites it)";
+    if layout.contains(crate::settings_tab::COPY_SAVED_COMMAND) {
+        format!("The Settings tab only tries settings now. Its {button}.\n")
+    } else {
+        format!(
+            "The Settings tab only tries settings now. Type \"{NAME} reset\" for its new layout: its {button}.\n"
+        )
+    }
+}
 
 /// Copies the saved settings no longer in use to the clipboard as commands,
 /// and retires their file once they are there.
@@ -110,30 +134,38 @@ pub(super) fn copy_saved_settings() {
     if unused.is_empty() || !copy(&unused, copied_old_text(unused.len())) {
         return;
     }
-    retire_file("copied");
+    if !retire_file("copied") {
+        tell(RENAME_FAILED.to_string());
+    }
     unused.clear();
     UNUSED_COUNT.store(0, Ordering::Relaxed);
 }
 
 /// Renames the saved settings file, never deleting it, so that the player
-/// isn't told about it again; logs `why`.
-fn retire_file(why: &str) {
+/// isn't told about it again; logs `why`. Returns whether it was renamed.
+fn retire_file(why: &str) -> bool {
     let from = settings_path();
     let to = kept_name(|name| res_dir().join(name).exists()).map(|name| res_dir().join(name));
-    let outcome = match to {
+    let (renamed, outcome) = match to {
         Some(to) => match std::fs::rename(&from, &to) {
-            Ok(()) => format!("{} is {} now", from.display(), to.display()),
-            Err(e) => format!("could not rename {}: {e}", from.display()),
+            Ok(()) => (true, format!("{} is {} now", from.display(), to.display())),
+            Err(e) => (false, format!("could not rename {}: {e}", from.display())),
         },
-        None => format!("{} keeps its name: too many old ones", from.display()),
+        None => (
+            false,
+            format!("too many old ones beside {}", from.display()),
+        ),
     };
     unsafe { crate::debug::report(&format!("studio_panel: old settings: {why}; {outcome}")) };
+    renamed
 }
+
+const RENAME_FAILED: &str = "Copied. Rename settings.cfg yourself: DoD Studio couldn't.";
 
 fn copied_old_text(count: usize) -> String {
     match count {
-        1 => "Copied 1 old setting. Paste it in your config.".to_string(),
-        n => format!("Copied {n} old settings. Paste them in your config."),
+        1 => "Copied 1 old setting, for autoexec.cfg or your own cfg.".to_string(),
+        n => format!("Copied {n} old settings, for autoexec.cfg or your own cfg."),
     }
 }
 
@@ -260,6 +292,7 @@ mod tests {
                 "hud_draw" => "1.000000",
                 "r_drawviewmodel" => "1",
                 "ds_view_follow_cl_bob" => "0",
+                "con_color" => "255 155 50",
                 _ => return None,
             };
             Some(value.to_string())
@@ -270,6 +303,11 @@ mod tests {
             unused_settings(text, live),
             [setting("r_drawviewmodel", "0")]
         );
+        // The game's value needn't be a plain one to differ.
+        assert_eq!(
+            unused_settings("con_color 1\n", live),
+            [setting("con_color", "1")]
+        );
         // One setting under both its names: the later line is the one that
         // applied, and it is listed once.
         let both = "ds_view_follow_cl_bob 0\nds_view_use_cl_bob 1\n";
@@ -279,6 +317,13 @@ mod tests {
         );
         let both = "ds_view_use_cl_bob 1\nds_view_follow_cl_bob 0\n";
         assert_eq!(unused_settings(both, live), []);
+    }
+
+    #[test]
+    fn the_hint_names_the_way_to_a_button_the_layout_lacks() {
+        let ours = include_str!("../../ui/Settings.res");
+        assert!(!copy_hint(ours).contains("reset"));
+        assert!(copy_hint("an edited layout").contains("ds_ui_panel reset"));
     }
 
     #[test]
@@ -294,7 +339,11 @@ mod tests {
     #[test]
     fn the_lines_about_old_settings_fit_theirs() {
         assert!(unused_text(1).starts_with("1 setting you saved before isn't"));
-        for text in [unused_text(99), copied_old_text(99)] {
+        for text in [
+            unused_text(99),
+            copied_old_text(99),
+            RENAME_FAILED.to_string(),
+        ] {
             assert!(
                 text.chars().count() <= crate::settings_tab::NOTE_FITS,
                 "{text}"

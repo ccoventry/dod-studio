@@ -299,8 +299,9 @@ pub struct CfgReport {
     /// Advisory: the app never changes the file or its attributes.
     pub config_cfg_writable: bool,
     /// What the in-game window's Settings tab saved before it stopped saving
-    /// (#1825) and nothing else sets: the game used to have these values, so
-    /// clips look different without them. Advisory.
+    /// (#1825) and clips now come out without: a value no command of a batch
+    /// sets anyway, and that isn't what the configs or the default give.
+    /// Advisory.
     pub saved_in_game: Vec<SavedInGameRow>,
 }
 
@@ -405,7 +406,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
         fatal_cvars: fatal_rows(&scan),
         renamed: renamed_everywhere(&scan, &values.exec_renamed, init_commands, &command_texts),
         config_cfg_writable,
-        saved_in_game: saved_in_game::not_stated(&dir, &values.stated),
+        saved_in_game: saved_in_game::not_in_use(hl_exe(&request.game_path), &dir, &values.stated),
     }
 }
 
@@ -808,9 +809,8 @@ struct ValueRules {
     missing_exec: Vec<String>,
     /// Renamed names in the files Initial Commands exec.
     exec_renamed: Vec<crate::game_config::cfg_scan::RenamedConsoleName>,
-    /// Every cvar the rules weighed: set by a config, or by a command that
-    /// runs before a clip.
-    stated: Vec<String>,
+    /// Every value stated for each cvar before a clip (`cfg_scan::stated_values`).
+    stated: Vec<(String, Vec<crate::game_config::cfg_scan::StatedValue>)>,
 }
 
 /// The two value rules (#216) over the configs, Initial Commands and
@@ -843,10 +843,7 @@ fn value_rules(input: ValueRuleInputs) -> ValueRules {
         user_count,
         &scheduled,
         &execs,
-    )
-    .into_iter()
-    .map(|(cvar, _)| cvar)
-    .collect();
+    );
     ValueRules {
         conflicts: values
             .conflicts

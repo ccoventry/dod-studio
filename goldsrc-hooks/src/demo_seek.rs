@@ -576,6 +576,7 @@ pub fn demo_started(command: DemoCommand) {
     // demo's messages have arrived yet.
     crate::hltv_fov::clear_logged("a demo was loaded");
     crate::spectator_stuck_pitch::demo_started();
+    crate::studio_panel::demo_started();
     let armed = match command {
         DemoCommand::Viewdemo => ARMED_VIEWDEMO,
         DemoCommand::Playdemo => ARMED_PLAYDEMO,

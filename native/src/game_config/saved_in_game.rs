@@ -1,16 +1,19 @@
 //! What the in-game DoD Studio window's Settings tab saved
 //! (`dodstudio_ui/settings.cfg`) before it stopped saving (#1825).
 //!
-//! The hook applied the file at every start and doesn't any more, so a batch
-//! can come out looking different from the last one. The report names those
-//! settings until the player puts them in a config or in Initial Commands, or
-//! copies them in the game (the hook renames the file then). Read-only.
+//! The hook applied the file at every start, after the configs, and doesn't
+//! any more, so a batch can come out looking different from the last one. The
+//! report names the settings that make the difference until a command or a
+//! config sets them, or the player copies them in the game (the hook renames
+//! the file then). Read-only.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::game_config::{cfg_scan::assigned_cvar, console_prefix::current_name};
+use crate::game_config::cfg_scan::{StatedValue, assigned_cvar, same_value};
+use crate::game_config::console_prefix::current_name;
+use crate::game_config::cvar_defaults::{CvarDefaults, DOD_STUDIO};
 
 /// One setting the tab saved, at its last saved value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,21 +26,52 @@ pub struct SavedInGameRow {
 /// The most of the file read.
 const MAX_BYTES: u64 = 64 * 1024;
 
-/// The settings saved in the game of `mod_dir` that none of `stated` (the
-/// cvars the configs and Studio's lists set) names, in the order the file
-/// has them. Empty with no file.
-pub(crate) fn not_stated(mod_dir: &Path, stated: &[String]) -> Vec<SavedInGameRow> {
-    let Some(path) = saved_file(mod_dir) else {
-        return Vec::new();
-    };
-    if std::fs::metadata(&path).map_or(true, |m| m.len() > MAX_BYTES) {
+/// The settings saved in the game of `hl_exe`, whose game folder is `mod_dir`,
+/// that a clip now records without, in the order the file has them. `stated`
+/// is every value the configs and Studio's lists give before a clip. Empty
+/// with no file.
+pub(crate) fn not_in_use(
+    hl_exe: &Path,
+    mod_dir: &Path,
+    stated: &[(String, Vec<StatedValue>)],
+) -> Vec<SavedInGameRow> {
+    let mut rows = saved_file(mod_dir).map_or_else(Vec::new, |path| read(&path));
+    if rows.is_empty() {
+        return rows;
+    }
+    // Studio ships the hook whose defaults this table holds.
+    let defaults = CvarDefaults::for_install(hl_exe, Some(mod_dir), Some(DOD_STUDIO.as_bytes()));
+    rows.retain(|row| {
+        let values = stated
+            .iter()
+            .find(|(cvar, _)| cvar.eq_ignore_ascii_case(&row.cvar))
+            .map_or(&[][..], |(_, values)| values);
+        let default = defaults.get(&row.cvar).map(|d| d.value.as_str());
+        makes_a_difference(&row.value, values, default)
+    });
+    rows
+}
+
+/// Whether a clip recorded with `saved` applied after the configs, as the
+/// hook did, and doesn't without it. `stated` is every value stated for the
+/// setting, in the order they run; a batch's own commands always ran after
+/// `saved`, so with one of those nothing changed. An unknown `default` counts
+/// as different.
+fn makes_a_difference(saved: &str, stated: &[StatedValue], default: Option<&str>) -> bool {
+    if stated.iter().any(|v| !v.source.is_config()) {
+        return false;
+    }
+    let without = stated.last().map(|v| v.value.as_str()).or(default);
+    without.is_none_or(|value| !same_value(value, saved))
+}
+
+/// The settings in the file at `path`; none when it is missing, unreadable
+/// (the game could not read it either) or far too big to be ours.
+fn read(path: &Path) -> Vec<SavedInGameRow> {
+    if std::fs::metadata(path).map_or(true, |m| m.len() > MAX_BYTES) {
         return Vec::new();
     }
-    // Unreadable is as good as not there: the game could not read it either.
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut rows = saved_settings(&text);
-    rows.retain(|row| !stated.iter().any(|s| s.eq_ignore_ascii_case(&row.cvar)));
-    rows
+    saved_settings(&std::fs::read_to_string(path).unwrap_or_default())
 }
 
 /// The settings in the file's `text`, each once at the value of its last
@@ -106,32 +140,51 @@ mod tests {
         );
     }
 
+    /// What the report lists for `saved` with `config` and `init`.
+    fn reported(tag: &str, saved: &str, config: &str, init: &[&str]) -> Vec<SavedInGameRow> {
+        let (root, dod) = game(tag);
+        std::fs::write(dod.join("config.cfg"), config).unwrap();
+        save(&root.join("dod_addon"), saved);
+        cfg_report(CfgReportRequest {
+            game_path: root.join("hl.exe").to_string_lossy().to_string(),
+            init_commands: init.iter().map(|c| c.to_string()).collect(),
+            ..Default::default()
+        })
+        .saved_in_game
+    }
+
     #[test]
-    fn a_setting_a_config_or_an_initial_command_sets_is_not_reported() {
-        let (root, dod) = game("stated");
-        std::fs::write(dod.join("config.cfg"), "hud_draw \"1\"\n").unwrap();
-        save(
-            &root.join("dod_addon"),
-            "hud_draw 0\nr_drawviewmodel 0\nds_hud_hide_scoreboard 1\n",
-        );
-        let report = |init: &[&str]| {
-            cfg_report(CfgReportRequest {
-                game_path: root.join("hl.exe").to_string_lossy().to_string(),
-                init_commands: init.iter().map(|c| c.to_string()).collect(),
-                ..Default::default()
-            })
-            .saved_in_game
-        };
+    fn a_saved_setting_nothing_else_sets_is_reported() {
         assert_eq!(
-            report(&[]),
-            [
-                row("r_drawviewmodel", "0"),
-                row("ds_hud_hide_scoreboard", "1")
-            ]
-        );
-        assert_eq!(
-            report(&["r_drawviewmodel 1"]),
+            reported("alone", "ds_hud_hide_scoreboard 1\n", "", &[]),
             [row("ds_hud_hide_scoreboard", "1")]
+        );
+    }
+
+    /// The saved value ran after the configs and beat them.
+    #[test]
+    fn one_a_config_sets_to_another_value_is_reported() {
+        let config = "hud_draw \"1\"\nr_drawviewmodel \"0\"\n";
+        assert_eq!(
+            reported("config", "hud_draw 0\nr_drawviewmodel 0\n", config, &[]),
+            [row("hud_draw", "0")]
+        );
+    }
+
+    #[test]
+    fn one_an_initial_command_sets_is_not_reported() {
+        let init = ["ds_hud_hide_scoreboard 0"];
+        assert_eq!(
+            reported("initial", "ds_hud_hide_scoreboard 1\n", "", &init),
+            []
+        );
+    }
+
+    #[test]
+    fn one_saved_at_its_default_is_not_reported() {
+        assert_eq!(
+            reported("default", "ds_hud_hide_scoreboard 0\n", "", &[]),
+            []
         );
     }
 
@@ -139,9 +192,10 @@ mod tests {
     #[test]
     fn the_file_comes_from_the_folder_the_hook_reads() {
         let (root, dod) = game("folder");
+        let listed = || saved_file(&dod).map(|path| read(&path));
         save(&dod, "fps_max 144\n");
-        assert_eq!(not_stated(&dod, &[]), [row("fps_max", "144")]);
+        assert_eq!(listed(), Some(vec![row("fps_max", "144")]));
         std::fs::create_dir_all(root.join("dod_addon").join("dodstudio_ui")).unwrap();
-        assert_eq!(not_stated(&dod, &[]), []);
+        assert_eq!(listed(), Some(Vec::new()));
     }
 }

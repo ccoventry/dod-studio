@@ -97,6 +97,7 @@ pub use panel_toggles::{
     bare_viewdemo, engine_toggleconsole, write_game_menu,
 };
 use saved_settings::*;
+pub(crate) use tried_settings::demo_started;
 use tried_settings::*;
 
 pub const NAME: &str = console_name!("ui_panel");

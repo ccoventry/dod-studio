@@ -360,9 +360,10 @@ pub fn install() {
     // dark sprites.
     // Each is read where its fix acts: the lightmap detour and
     // flush at a map load or gamma change, the sprite upload patch by
-    // `sprite_blend::poll`, the rest every frame. A `0` in a config the game
-    // runs at start is in force before any of them, since the configs run
-    // after this registration and before the first map load or frame.
+    // `sprite_blend::poll`, the rest every frame. A `0` in
+    // `autoexec.cfg` is in force before any of them; one in `config.cfg`, or
+    // a config it runs, comes after the map load of a demo named on the
+    // launch line (docs/goldsrc_dod_quirks.md, "Command Precedence").
     if let Some(cvar) = register(crate::lightmap_gamma::NAME, "1") {
         crate::lightmap_gamma::SETTING.set_cvar(cvar);
     }

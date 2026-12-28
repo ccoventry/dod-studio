@@ -43,6 +43,15 @@ fn the_other_controls_help_fits_the_help_line() {
     }
 }
 
+/// The game writes `hud_draw` to `config.cfg` itself, so the note's "nothing
+/// is saved" needs the exception where the player meets it.
+#[test]
+fn the_hud_box_says_that_the_game_keeps_it() {
+    let row = row("hud_draw").unwrap();
+    assert!(row.help.contains("config.cfg"), "{}", row.help);
+    assert!(row.cvar.len() + 2 + row.help.chars().count() <= 92);
+}
+
 /// `ui/Settings.res` is [`settings_res`]'s output. Run with
 /// `DS_WRITE_SETTINGS_RES=1` to write it after changing [`AREAS`].
 #[test]
@@ -164,7 +173,7 @@ fn the_opt_in_fixes_register_at_0() {
 }
 
 /// #2042's fault fixes register at `1`, so a fresh install has them on; a `0`
-/// in a config the game runs at start turns one off before the first frame.
+/// in a config turns one off.
 #[test]
 fn the_fault_fixes_register_at_1() {
     let source: String = include_str!("commands/install.rs")

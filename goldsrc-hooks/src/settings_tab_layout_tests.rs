@@ -22,11 +22,11 @@ const COPY_X: i32 = LEFT + 2 * COLUMN - GAP - COPY_WIDE;
 pub(super) const NOTE_HELP: &str =
     "A change lasts until the game closes, or a config or Studio's Initial Commands set it again.";
 pub(super) const COPY_HELP: &str =
-    "Copies the settings you changed here as commands, for your config or Initial Commands.";
+    "Copies your changes here, for autoexec.cfg or your own cfg (the game rewrites config.cfg).";
 pub(super) const SAVED_HELP: &str =
     "This tab used to save. Your configs decide the look now, so what it saved isn't applied.";
 pub(super) const COPY_SAVED_HELP: &str =
-    "Copies them as commands, for your config. Their file stays, renamed settings_old.cfg.";
+    "Copies them, for autoexec.cfg or your own cfg. Their file stays, renamed settings_old.cfg.";
 pub(super) const RESET_HELP: &str = "Puts every setting changed here back to what it was before.";
 
 fn control(out: &mut String, name: &str, fields: &[(&str, String)]) {
@@ -181,7 +181,7 @@ pub(super) fn settings_res() -> String {
         y += GAP;
     }
     let mut f = place("Button", "ResetSettingsButton", (LEFT, y, 128, 24));
-    f.push(("labelText", "Reset to defaults".to_string()));
+    f.push(("labelText", "Undo my changes".to_string()));
     f.push(("textAlignment", "center".to_string()));
     f.push(("Command", "reset_settings".to_string()));
     f.push(("helptext", RESET_HELP.to_string()));
