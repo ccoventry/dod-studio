@@ -358,6 +358,7 @@ html.new-ui #master-demo-table td.queue-name-cell > span:first-child:not(:last-c
     grid-area: 1 / 1 / auto / -1;
     /* It wraps, and never widens the columns it spans. */
     contain: inline-size;
+    overflow-wrap: anywhere;
     padding-inline: 8px;
     padding-block: 6px 3px !important;
   }

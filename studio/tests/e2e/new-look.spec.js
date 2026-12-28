@@ -301,9 +301,11 @@ test('a long group heading in the queue wraps and widens nothing', async ({ page
   await boot(page, { on: true });
   await page.locator('#master-group-by-select').selectOption({ label: 'Folder' });
   const label = page.locator('#master-demo-table .queue-match-header span').first();
-  await label.evaluate((el) => { el.textContent = `D:/demos/${'a long folder name/'.repeat(5)}`; });
   const wrapper = page.locator('#pane-workspace .table-wrapper');
-  expect(await wrapper.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  for (const folder of ['a long folder name/', 'a_long_folder_name_']) {
+    await label.evaluate((el, text) => { el.textContent = text; }, `D:/demos/${folder.repeat(5)}`);
+    expect(await wrapper.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  }
 });
 
 for (const width of [800, 1280, 1920]) {
