@@ -452,9 +452,10 @@ impl RenderManager {
     /// slip in between, as it takes the same lock. With no batch running, a
     /// held file that has rows left to render follows too, or an Error row put
     /// back here would come back from it as Error (#1730). One with none left
-    /// (a scan of takes all rendered before) is offered to nobody and stays
-    /// so until Start. A row saved without its take can't render before a scan
-    /// fills it in, so Start asks for one, as after a recovery with such a row.
+    /// (a scan into a recovered batch whose takes were all rendered before) is
+    /// offered to nobody and stays so until Start. A row saved without its take
+    /// can't render before a scan fills it in, so Start asks for one, as after
+    /// a recovery with such a row.
     ///
     /// Refused, with nothing changed, while Clear Queue stops the batch: the
     /// row would only be cancelled again and cleared with the rest, as a scan

@@ -739,9 +739,9 @@ fn a_failed_row_reset_before_the_recovered_batch_starts_is_queued_after_a_crash(
     assert_eq!(next_start_offer(&path).map(|o| o.pending_count), Some(2));
 }
 
-/// A scan of takes all rendered before holds a file with nothing left to
-/// render, which the next start doesn't offer; no render was started, so a
-/// Retry alone doesn't change that.
+/// A scan into a recovered batch whose takes were all rendered before leaves a
+/// file with nothing left to render, which the next start doesn't offer; no
+/// render was started, so a Retry alone doesn't change that.
 #[test]
 fn a_retry_with_nothing_left_to_render_in_the_file_offers_no_recovery() {
     let (manager, _dir, path) = recovered_manager_of(
