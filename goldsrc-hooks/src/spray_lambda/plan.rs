@@ -261,12 +261,12 @@ impl Reader {
 /// it had. Asks `superseded` every network frame and gives up once it says
 /// yes.
 pub fn read<R: Read + Seek>(mut file: R, superseded: &dyn Fn() -> bool) -> Result<Plan, ReadError> {
-    let directory = crate::demo_file::read_directory(&mut file).ok_or(ReadError::NotADemo)?;
+    let sections = crate::demo_file::sections(&mut file).ok_or(ReadError::NotADemo)?;
     let mut frames = Frames::new(file);
     let aux = Aux::new2();
     let mut reader = Reader::default();
-    'segments: for (offset, _) in crate::demo_file::segments(&directory) {
-        if frames.seek(offset).is_err() {
+    'segments: for section in sections {
+        if frames.start(section).is_err() {
             break;
         }
         loop {
@@ -473,15 +473,18 @@ mod tests {
     }
 
     #[test]
-    fn the_ci_fixture_reads_whole() {
-        let file = std::fs::File::open(concat!(
+    fn the_ci_fixture_reads_whole_and_cut_off_before_its_directory() {
+        let mut file = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../test-fixtures/ci_fixture.dem"
         ))
         .unwrap();
-        let plan = read(file, &|| false).unwrap();
-        // A real POV recording: the read gets through it, whatever it holds.
-        assert!(plan.lambdas >= plan.aimed.len());
+        for _ in 0..2 {
+            // A real POV recording: the read gets through it, whatever it holds.
+            let plan = read(std::io::Cursor::new(&file), &|| false).unwrap();
+            assert!(plan.lambdas >= plan.aimed.len());
+            file.truncate(file.len() / 2);
+        }
     }
 
     /// The demos the rule was measured on. `DOD_ANALYSIS_DEMOS` names a

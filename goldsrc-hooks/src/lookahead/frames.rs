@@ -13,6 +13,8 @@ use std::io::{Read, Seek, SeekFrom};
 use dem::demo_parser::parse_frame;
 use dem::types::{AuxRefCell, Frame, MessageDataParseMode};
 
+use crate::demo_file::Section;
+
 /// The most of the file held at once.
 pub const WINDOW_BYTES: usize = 1 << 20;
 /// The window is topped up whenever less than this is left in it, so a
@@ -61,6 +63,15 @@ impl<R: Read + Seek> Frames<R> {
         self.at = 0;
         self.source_ended = false;
         Ok(())
+    }
+
+    /// Goes to the start of `section`; the one before it has been read to its
+    /// end when it is [`Section::Next`].
+    pub(crate) fn start(&mut self, section: Section) -> std::io::Result<()> {
+        match section {
+            Section::At(offset) => self.seek(offset),
+            Section::Next => Ok(()),
+        }
     }
 
     /// The next frame, or `None` at the end of the file, at a frame that

@@ -408,7 +408,7 @@ fn read_demo(path: &Path, ticket: u64) -> Outcome {
             Outcome::Read(found, line)
         }
         Err(timeline::ReadError::NotADemo) => {
-            Outcome::Failed(format!("{} has no demo directory to read", path.display()))
+            Outcome::Failed(format!("{} isn't a demo", path.display()))
         }
         Err(timeline::ReadError::Superseded) => Outcome::Superseded,
     }
@@ -545,17 +545,13 @@ mod tests {
         assert!(for_demo(cache.timeline.as_ref(), "clinic").is_some());
         // Tagged with its read, which is what `recording` holds it to.
         assert_eq!(cache.timeline.as_ref().map(|p| p.ticket), Some(first));
-        // Played again, its file now cut off before the directory.
+        // Played again, its file now one that can't be read.
         assert_eq!(
             check(&mut cache, played("clinic", 4)),
             Some("clinic".into())
         );
         let again = new_ticket();
-        ended(
-            again,
-            "clinic".into(),
-            Outcome::Failed("no directory".into()),
-        );
+        ended(again, "clinic".into(), Outcome::Failed("not a demo".into()));
         take(&mut cache);
         assert!(for_demo(cache.timeline.as_ref(), "clinic").is_none());
         // A late read for the first play publishes nothing over it.
