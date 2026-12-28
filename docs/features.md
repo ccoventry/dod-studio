@@ -501,5 +501,5 @@ Each of these is true on `dev` today. Items with an issue number are tracked; th
 
 **Dead code**
 
-- `DOD_BATCH_DONE` is removed before each batch but nothing creates or reads it.
+- `DOD_BATCH_DONE` is still cleared before each batch, and watched for, but nothing creates it.
 - `dod_quit.cfg` is written but never executed.
