@@ -57,13 +57,22 @@ describe('the Demos page\'s words in the new look', () => {
       removedUntracked: MAIN.removedUntrackedToast(n, '', ''),
       kept: MAIN.keptWithTrackedWork(n),
       older: REVIEW.startedToast(5, false, n),
-      missing: MISSING_DEMOS.line(n),
+      loaded: MAIN.loadedDemosToast(n),
       attention: QUEUE_ATTENTION.barText(n, { damaged: n }),
+      removeFromAttention: QUEUE_ATTENTION.removeAllConfirm(n, n),
+      result: MISSING_DEMOS.result({ back: n, moved: n, missing: n }),
+      othersSkipped: MISSING_DEMOS.othersSkipped(n, 'a project is opening'),
+      samePlace: MISSING_DEMOS.samePlace(n, n),
+      useLabel: MISSING_DEMOS.useLabel(n, n),
     };
+    ['line', 'checking', 'searching', 'searchingNear', 'checkingFound', 'onlineOnlyNote', 'damagedFoundNote',
+      'foundNote', 'othersOnlineOnly', 'othersStillOnlineOnly', 'movedMessage'].forEach((key) => { all[key] = MISSING_DEMOS[key](n); });
     Object.entries(all).forEach(([what, text]) => {
       expect(text, what).toContain('1,204');
       expect(text, what).not.toMatch(/\d{4}/);
     });
+    // A demo's name keeps its date.
+    expect(MISSING_DEMOS.result({ name: '2026-09-07_match.dem', missing: 1 })).toBe('2026-09-07_match.dem is still missing.');
   });
 
   it('cut a player\'s many names in a heading, never its counts', () => {

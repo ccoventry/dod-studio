@@ -127,7 +127,10 @@ test('both sides fit a 960px window', async ({ page }) => {
 for (const [width, height, scroller] of [[1000, 700, 'pane-workspace'], [800, 600, 'pane-workspace'], [1440, 900, 'table-wrapper']]) {
   test(`one thing scrolls on the left, ${width} by ${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await bootList(page, { demos: longList() });
+    const demos = longList();
+    // Enough in the totals for a second line of them in the low windows.
+    demos[1].streaks = Array.from({ length: 1204 }, () => ({ ...demos[1].streaks[0], status: 'Pending', selected: true }));
+    await bootList(page, { demos });
     const scrolls = await side(page).evaluate((el) => [el, ...el.querySelectorAll('*')]
       .filter((n) => ['auto', 'scroll'].includes(getComputedStyle(n).overflowY) && n.scrollHeight > n.clientHeight)
       .map((n) => n.id || n.className));
@@ -136,6 +139,7 @@ for (const [width, height, scroller] of [[1000, 700, 'pane-workspace'], [800, 60
     const foot = await pane(page).locator('.demos-foot').boundingBox();
     const area = await side(page).boundingBox();
     expect(Math.abs(foot.y + foot.height - (area.y + area.height))).toBeLessThan(2);
+    if (scroller === 'pane-workspace') expect(foot.height).toBeGreaterThan(41);
     // A card brought into view, as the arrow keys do, stops above them.
     const card = cards(page).nth(12);
     await card.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));

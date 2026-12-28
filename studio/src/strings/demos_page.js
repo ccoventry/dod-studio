@@ -18,6 +18,11 @@ const withBigNumbers = (area, keys) => Object.fromEntries(keys.map((key) => {
   const say = area[key];
   return [key, (...args) => say(...args).replace(/\d{4,}/g, withCommas)];
 }));
+const { MISSING_DEMOS } = MISSING_DEMOS_STRINGS;
+const missingCounts = withBigNumbers(MISSING_DEMOS, [
+  'line', 'checking', 'searching', 'samePlace', 'searchingNear', 'checkingFound', 'onlineOnlyNote', 'damagedFoundNote',
+  'result', 'foundNote', 'othersOnlineOnly', 'othersStillOnlineOnly', 'othersSkipped', 'movedMessage', 'useLabel',
+]);
 
 // A player's group is named by every name they used.
 const HEADING_CHARS = 80;
@@ -112,7 +117,7 @@ export const DEMOS_PAGE_STRINGS = {
       },
       MAIN: {
         ...withBigNumbers(WORKSPACE_STRINGS.MAIN, [
-          'scanDoneLine', 'scanCancelledLine', 'skippedStatusSuffix', 'projectOpenedLine', 'lookingForMissingDemos',
+          'scanDoneLine', 'scanCancelledLine', 'skippedStatusSuffix', 'projectOpenedLine', 'loadedDemosToast', 'lookingForMissingDemos',
           'scanCompleteToast', 'scanCancelledToast', 'removedSelectedToast', 'removeAllConfirm', 'clearedAllToast',
           'clearSummaryTracked', 'clearSummaryUntracked', 'filterScopeNote', 'removedUntrackedToast', 'keptWithTrackedWork',
         ]),
@@ -124,8 +129,12 @@ export const DEMOS_PAGE_STRINGS = {
         removeSelectedConfirm: (count, hiddenNote) => `Remove ${counted(count, 'ticked demo', 'ticked demos')} from the queue?${hiddenNote}`,
       },
       REVIEW: withBigNumbers(HIGHLIGHTS_STRINGS.REVIEW, ['startedToast']),
-      MISSING_DEMOS: withBigNumbers(MISSING_DEMOS_STRINGS.MISSING_DEMOS, ['line']),
-      QUEUE_ATTENTION: withBigNumbers(QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION, ['barText']),
+      MISSING_DEMOS: {
+        ...missingCounts,
+        // One row's own look says its demo's name and no count.
+        result: (found) => (found.name ? MISSING_DEMOS : missingCounts).result(found),
+      },
+      QUEUE_ATTENTION: withBigNumbers(QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION, ['barText', 'removeAllConfirm']),
     },
 
     EMPTY: 'No demos yet. Add some with + Add demos, or drop demos or folders here.',
