@@ -38,7 +38,7 @@ use crate::patch::copy_cache::{mark_used, save_copy, seed_analysis};
 use crate::patch::damaged_playable::check_playable_part;
 use crate::patch::entity_counts::{EntityCounts, FileId};
 use crate::patch::entity_trim::{
-    MapProps, Outcome, Step, Tier, TrimError, TrimRequest, Trimmed, target_for, trim_demo,
+    MapProps, Outcome, Step, TrimError, TrimRequest, target_for, trim_demo,
 };
 use crate::patch::settled_demo::{CheckedDemos, check_settled};
 use crate::patch::zero_tail_copies::copy_without_zeros;
@@ -296,8 +296,8 @@ fn playable_file(
     store_copy(&path, &trimmed.bytes, &map.tag)?;
     seed_analysis(&folders.analyzer, demo, &path, Some(trimmed.peak_after));
     mark_used(&path);
-    crate::log_markdown(&made_message(
-        demo,
+    crate::log_markdown(&crate::messages::trimmed_copies::made(
+        file_name(demo),
         engine,
         &trimmed,
         &path,
@@ -497,33 +497,6 @@ fn room_for(folder: &Path, free: Option<u64>, needed_bytes: u64) -> Result<(), T
         free_bytes: free.unwrap_or(0),
         needed_bytes,
     })
-}
-
-/// The activity log's line for a copy just made, `took` after it started.
-fn made_message(
-    demo: &Path,
-    engine: &Engine,
-    t: &Trimmed,
-    path: &Path,
-    took: std::time::Duration,
-) -> String {
-    format!(
-        "✂️ **Trimmed copy** — `{}` has up to {} entities in one snapshot, and the {} engine closes at more than {}. \
-         The game plays a copy with {} static entities left out of every snapshot (up to {} now): \
-         {} invisible, {} sprites (fog and glows), {} decorations far from where anyone played. \
-         Saved as `{}` in {:.1} s; the original is unchanged.",
-        file_name(demo),
-        t.peak_before,
-        engine.name(),
-        engine.limit,
-        t.dropped.len(),
-        t.peak_after,
-        t.count_of(Tier::Invisible),
-        t.count_of(Tier::Sprite),
-        t.count_of(Tier::Decoration),
-        path.display(),
-        took.as_secs_f64()
-    )
 }
 
 #[cfg(test)]

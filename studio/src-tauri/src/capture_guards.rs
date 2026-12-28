@@ -14,9 +14,8 @@ use native::patch::{CaptureMode, PatcherConfig};
 /// and an empty `capture_mode` map to a mode exactly as the batch does.
 pub fn require_agr_rate(config: &PatcherConfig) -> Result<(), String> {
     if config.capture_mode == CaptureMode::Agr && config.agr_fps <= 0 {
-        log_markdown(&format!(
-            "**Capture batch refused:** {}",
-            crate::messages::AGR_FPS_REQUIRED
+        log_markdown(&crate::messages::capture::batch_refused(
+            crate::messages::AGR_FPS_REQUIRED,
         ));
         return Err(crate::messages::AGR_FPS_REQUIRED.to_string());
     }

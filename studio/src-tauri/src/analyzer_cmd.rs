@@ -74,15 +74,7 @@ pub async fn analyze_demo_full(
 
         match native::run_analyzer_cached(&path, progress_cb) {
             Ok((file_info, analysis, from_cache)) => {
-                native::log_markdown(&format!(
-                    "[analyzer] opened {} ({})",
-                    path.display(),
-                    if from_cache {
-                        "from the cache"
-                    } else {
-                        "parsed"
-                    }
-                ));
+                native::log_markdown(&messages::analyzer::demo_opened(&path, from_cache));
                 // Independent metadata lookup (not `file_info.created_at`) to avoid
                 // depending on `web_time::SystemTime`'s exact type identity here.
                 let created_unix_secs = std::fs::metadata(&path)
@@ -108,10 +100,7 @@ pub async fn analyze_demo_full(
                 })
             }
             Err(e) => {
-                native::log_markdown(&format!(
-                    "[analyzer] could not read {}: {e}",
-                    path.display()
-                ));
+                native::log_markdown(&messages::analyzer::demo_unreadable(&path, &e));
                 Err(messages::analyzer_error(e))
             }
         }

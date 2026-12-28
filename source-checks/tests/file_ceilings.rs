@@ -94,7 +94,7 @@ const CEILINGS: &[(&str, usize)] = &[
     // `flag_tags`, and the game's maps, passed to each demo's facts
     // (`ScanOptions`).
     ("studio/src-tauri/src/scan_manager.rs", 1201),
-    ("studio/src-tauri/src/audit_manager.rs", 850),
+    ("studio/src-tauri/src/audit_manager.rs", 760),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.

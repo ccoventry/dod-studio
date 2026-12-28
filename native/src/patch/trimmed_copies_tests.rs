@@ -1,4 +1,5 @@
 use super::*;
+use crate::patch::entity_trim::Trimmed;
 use crate::patch::settled_demo::NotSettled;
 use crate::test_support::Scratch;
 

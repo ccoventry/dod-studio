@@ -14,11 +14,7 @@ pub(super) fn partial_note(partial_bytes: u64, count: usize) -> String {
     if count == 0 {
         return String::new();
     }
-    format!(
-        " ({} of the drive is {count} partial take{} kept for you to check, which Studio never deletes)",
-        format_gb(partial_bytes),
-        if count == 1 { "" } else { "s" }
-    )
+    crate::messages::capture::room_partial_takes_note(format_gb(partial_bytes), count)
 }
 
 /// Why some of the batch's clips are checked against another figure than

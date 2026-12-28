@@ -231,16 +231,13 @@ pub(super) fn past_demo_end_note(
         CommandRelation::Before => ("before", window.first_kill_frame),
         CommandRelation::After => ("after", window.last_kill_frame),
     };
-    Some(format!(
-        "⚠️ **Scheduled command not written:** `{}` was set {:.1}s {} the highlight at frame {}, \
-         which is past the end of `{}` (it ends at frame {}). The highlights match the file; \
-         shorten the offset to have it run.",
+    Some(crate::messages::schedule::set_past_the_demos_end(
         crate::game_config::command_mask::masked(&custom.command),
         custom.offset,
         how,
         anchor,
         std::path::Path::new(&streak.source_demo).display(),
-        window.last_frame
+        window.last_frame,
     ))
 }
 
