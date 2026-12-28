@@ -10,6 +10,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::crash_site::{CrashKind, CrashSite};
 use super::versions::ReportVersions;
 use crate::messages::problem_report as msg;
 
@@ -91,6 +92,8 @@ pub struct EventDetails<'a> {
     /// `None` for a suggestion.
     pub place: Option<ReportPlace>,
     pub versions: &'a ReportVersions,
+    /// The crash it reports, when the logs say where that was.
+    pub crash: Option<&'a CrashSite>,
 }
 
 /// One file of a report.
@@ -135,9 +138,35 @@ fn tag(text: &str) -> String {
     first_chars(text.trim(), MAX_TAG_CHARS).replace(['\n', '\r'], " ")
 }
 
-/// The event as JSON. It names the versions and what the user picked, and no
-/// user, PC, address or install.
-fn event(id: &ReportId, details: &EventDetails<'_>, now: chrono::DateTime<chrono::Utc>) -> Value {
+/// What Sentry groups a report by: reports with the same words are one issue
+/// (<https://docs.sentry.io/platforms/native/usage/sdk-fingerprinting/>).
+fn fingerprint(id: &ReportId, crash: Option<&CrashSite>, has_dump: bool) -> Vec<String> {
+    match crash {
+        Some(crash) => vec![crash_type(crash.kind).to_string(), crash.place.clone()],
+        // The dump's own stack says which crash it is, once Sentry has read it.
+        None if has_dump => vec!["{{ default }}".to_string()],
+        // Two people's words are not the same problem because they look alike.
+        None => vec![id.as_str().to_string()],
+    }
+}
+
+/// A crash's kind as Sentry shows it in an issue's title.
+fn crash_type(kind: CrashKind) -> &'static str {
+    match kind {
+        CrashKind::GameCrash => "Game crash",
+        CrashKind::GameFreeze => "Game freeze",
+        CrashKind::StudioPanic => "Studio crash",
+    }
+}
+
+/// The event as JSON. It names the versions, what the user picked and where a
+/// crash was, and no user, PC, address or install.
+fn event(
+    id: &ReportId,
+    details: &EventDetails<'_>,
+    has_dump: bool,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Value {
     let v = details.versions;
     let level = match details.kind {
         ReportKind::Problem => "error",
@@ -153,7 +182,13 @@ fn event(id: &ReportId, details: &EventDetails<'_>, now: chrono::DateTime<chrono
     if let Some(place) = details.place {
         tags["where"] = json!(place);
     }
-    json!({
+    if let Some(crash) = details.crash {
+        tags["crash"] = json!(tag(&crash.place));
+        if let Some(issue) = crash.known_issue() {
+            tags["known_crash"] = json!(issue);
+        }
+    }
+    let mut event = json!({
         "event_id": id.as_str(),
         "timestamp": now.timestamp(),
         "platform": "native",
@@ -163,10 +198,21 @@ fn event(id: &ReportId, details: &EventDetails<'_>, now: chrono::DateTime<chrono
         "environment": tag(&v.channel),
         "message": { "formatted": first_chars(details.text, MAX_MESSAGE_CHARS) },
         "tags": tags,
-        // Each report is its own issue in Sentry: two people's words are not
-        // the same problem because they look alike.
-        "fingerprint": [id.as_str()],
-    })
+        "fingerprint": fingerprint(id, details.crash, has_dump),
+    });
+    if let Some(crash) = details.crash {
+        // The issue's title: `Game crash: hw.dll+0x6c839 - The engine's ...`.
+        // For a report with a dump, Sentry shows what it reads in the dump
+        // instead; the fingerprint and the tags stay.
+        let value = match crash.known {
+            Some(known) => format!("{} - {known}", crash.place),
+            None => crash.place.clone(),
+        };
+        event["exception"] = json!({
+            "values": [{ "type": crash_type(crash.kind), "value": value }],
+        });
+    }
+    event
 }
 
 fn push_item(out: &mut Vec<u8>, header: &Value, payload: &[u8]) {
@@ -185,7 +231,8 @@ pub fn build(
     files: &[Attachment],
     now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<u8> {
-    let event = event(id, details, now).to_string();
+    let has_dump = files.iter().any(|f| f.kind == AttachmentKind::Minidump);
+    let event = event(id, details, has_dump, now).to_string();
     let mut out = json!({ "event_id": id.as_str() }).to_string().into_bytes();
     out.push(b'\n');
     push_item(
@@ -237,6 +284,15 @@ mod tests {
     }
 
     fn built(text: &str, kind: ReportKind, files: &[Attachment]) -> (ReportId, Vec<u8>) {
+        built_for(text, kind, files, None)
+    }
+
+    fn built_for(
+        text: &str,
+        kind: ReportKind,
+        files: &[Attachment],
+        crash: Option<&CrashSite>,
+    ) -> (ReportId, Vec<u8>) {
         let id = ReportId::random();
         let versions = versions();
         let details = EventDetails {
@@ -244,6 +300,7 @@ mod tests {
             kind,
             place: (kind == ReportKind::Problem).then_some(ReportPlace::Game),
             versions: &versions,
+            crash,
         };
         let now = chrono::Utc.with_ymd_and_hms(2026, 12, 25, 9, 0, 0).unwrap();
         let bytes = build(&id, &details, files, now);
@@ -320,6 +377,67 @@ mod tests {
                 "fingerprint": [id.as_str()],
             })
         );
+    }
+
+    fn event_for(files: &[Attachment], crash: Option<&CrashSite>) -> (ReportId, Value) {
+        let (id, bytes) = built_for("It froze", ReportKind::Problem, files, crash);
+        let event = serde_json::from_slice(&items(&bytes).1[0].1).unwrap();
+        (id, event)
+    }
+
+    #[test]
+    fn reports_of_one_crash_are_one_issue_named_after_it() {
+        let known = crate::crash_maps::known_cause("hw.dll+0x6c839");
+        assert!(known.is_some());
+        let crash = CrashSite {
+            kind: CrashKind::GameCrash,
+            place: "hw.dll+0x6c839".into(),
+            known,
+        };
+        let (first, event) = event_for(&[], Some(&crash));
+        let (second, again) = event_for(&[], Some(&crash));
+        assert_ne!(first, second);
+        assert_eq!(event["fingerprint"], again["fingerprint"]);
+        assert_eq!(
+            event["fingerprint"],
+            json!(["Game crash", "hw.dll+0x6c839"])
+        );
+        assert_eq!(event["tags"]["crash"], "hw.dll+0x6c839");
+        assert_eq!(event["tags"]["known_crash"], "#384");
+        let title = &event["exception"]["values"][0];
+        assert_eq!(title["type"], "Game crash");
+        let value = title["value"].as_str().unwrap();
+        assert!(
+            value.starts_with("hw.dll+0x6c839 - The engine's"),
+            "{value}"
+        );
+        assert_eq!(event["message"]["formatted"], "It froze");
+    }
+
+    #[test]
+    fn a_freeze_and_a_crash_at_one_place_are_two_issues() {
+        let at = |kind| CrashSite {
+            kind,
+            place: "hw.dll+0x1".into(),
+            known: None,
+        };
+        let (_, crash) = event_for(&[], Some(&at(CrashKind::GameCrash)));
+        let (_, freeze) = event_for(&[], Some(&at(CrashKind::GameFreeze)));
+        assert_ne!(crash["fingerprint"], freeze["fingerprint"]);
+        assert_eq!(freeze["tags"]["known_crash"], Value::Null);
+        assert_eq!(freeze["exception"]["values"][0]["value"], "hw.dll+0x1");
+    }
+
+    #[test]
+    fn a_dump_of_an_unknown_crash_is_grouped_by_its_own_stack() {
+        let dump = Attachment {
+            name: "hl.exe.42.dmp".into(),
+            bytes: b"MDMP".to_vec(),
+            kind: AttachmentKind::Minidump,
+        };
+        let (_, event) = event_for(&[dump], None);
+        assert_eq!(event["fingerprint"], json!(["{{ default }}"]));
+        assert_eq!(event["exception"], Value::Null);
     }
 
     #[test]

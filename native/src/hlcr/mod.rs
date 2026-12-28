@@ -23,4 +23,4 @@ pub mod take_tidy;
 pub mod take_verdict;
 pub mod test_capture;
 
-pub use autosave::{RenderJob, RenderJobStatus, RenderSessionData};
+pub use autosave::{EndedRow, RenderJob, RenderJobStatus, RenderSessionData};

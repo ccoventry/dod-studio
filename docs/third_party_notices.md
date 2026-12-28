@@ -26,6 +26,12 @@ The rest of its licence (copyright to Alexander Roshal; the UnRAR utility may be
 
 **Used for:** the `.dem` files inside `.7z` archives, same feature. Pure Rust, Apache-2.0, no NOTICE file; listed here only because it sits beside UnRAR.
 
+## Sentry and Cloudflare
+
+**Used for:** the reports a user sends from Help > Report a problem (#2147). They are services, not code: `native/src/problem_report/` writes and posts a report itself, so nothing of Sentry's or Cloudflare's is built into the app. A report goes to the relay in `relay/`, which runs on Cloudflare Workers, and from there to the project at Sentry. What a report holds and how long it is kept: the README's [Privacy](../README.md#privacy).
+
+**When building a release:** the release workflows upload the symbols with `sentry-cli` (`.github/sentry_cli/`), which isn't in the installers. Its licence, FSL-1.1-MIT, isn't open source: it allows any use but one that competes with Sentry, and each version turns into MIT after two years.
+
 ## HLAE DemoTools (advancedfx.org)
 
 **Used for:** converting protocol-47 demos to protocol 48 (#239, `native/src/patch/protocol47.rs`, `docs/goldsrc_protocol_47.md`). The conversion follows the approach of HLAE's DemoTools wizard, "Try to convert demo version (47 -> 48)": which two fields to rewrite (the header's network version, and the protocol `svc_serverinfo` carries). Our code is written from that description, not copied, and finds the server info its own way; it is listed here because it derives from their work.

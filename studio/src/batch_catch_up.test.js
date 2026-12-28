@@ -36,6 +36,16 @@ function batch(d, extra = {}) {
   };
 }
 
+describe('a highlight set aside with its demo (#1972)', () => {
+  it('gets its status from a batch caught up on, as a change to save', () => {
+    const d = demos();
+    d[0].setAside = [d[0].streaks.shift()];
+    const caught = { ...batch(demos()) };
+    expect(applyCaughtUpBatch(caught, d, {})).toMatchObject({ marked: 2, changed: true });
+    expect(d[0].setAside[0].status).toBe(HIGHLIGHT_STATUS.CAPTURED);
+  });
+});
+
 describe('capturedTakes', () => {
   it('maps each captured block to the highlights it covers', () => {
     const d = demos();

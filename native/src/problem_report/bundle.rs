@@ -13,7 +13,7 @@ use zip::write::SimpleFileOptions;
 
 use super::files::{ReportFile, ReportFileKind};
 use super::identity::Identity;
-use super::{cut_paths, mask, scrub, secrets, user_name};
+use super::{console_secrets, cut_paths, mask, scrub, secrets, user_name};
 use crate::messages::problem_report as msg;
 
 /// The report's own text inside the zip.
@@ -100,17 +100,28 @@ impl std::error::Error for ReportError {
 
 /// The bytes of `file` that go in: all of it, or for a log over the cap its
 /// last `kept_bytes` from the first line start, and how many were left out.
+/// Of the console log only its part: never a byte before or after it, so
+/// what another game wrote stays out.
 fn read_kept(file: &ReportFile) -> std::io::Result<(Vec<u8>, u64)> {
     let mut handle = std::fs::File::open(&file.path)?;
-    let size = handle.metadata()?.len();
-    let Some(keep) = file.kept_bytes.filter(|&k| size > k) else {
-        let mut all = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
-        handle.read_to_end(&mut all)?;
-        return Ok((all, 0));
+    let size = if file.kind == ReportFileKind::ConsoleLog {
+        file.size_bytes
+    } else {
+        handle.metadata()?.len()
     };
-    handle.seek(SeekFrom::Start(size - keep))?;
-    let mut tail = Vec::with_capacity(usize::try_from(keep).unwrap_or(0));
-    handle.read_to_end(&mut tail)?;
+    let keep = file.kept_bytes.filter(|&k| size > k);
+    handle.seek(SeekFrom::Start(
+        file.from_byte + size - keep.unwrap_or(size),
+    ))?;
+    let mut tail = Vec::with_capacity(usize::try_from(keep.unwrap_or(size)).unwrap_or(0));
+    if file.kind == ReportFileKind::ConsoleLog {
+        handle.take(keep.unwrap_or(size)).read_to_end(&mut tail)?;
+    } else {
+        handle.read_to_end(&mut tail)?;
+    }
+    let Some(keep) = keep else {
+        return Ok((tail, 0));
+    };
     // Start on a whole line, so the cut never splits a character or a line.
     let line_start = tail.iter().position(|&b| b == b'\n').map_or(0, |at| at + 1);
     let left_out = size - keep + line_start as u64;
@@ -130,12 +141,18 @@ pub(super) fn prepared_report_text(text: &str, identity: &Identity) -> String {
 /// first line saying how much of the start was left out, when any was. The
 /// folder paths are cut last: what comes before finds a name by its path.
 fn prepared_log(
+    kind: ReportFileKind,
     bytes: &[u8],
     left_out: u64,
     identity: &Identity,
     folder_paths: FolderPaths,
 ) -> Vec<u8> {
-    let scrubbed = scrub::scrub_text(&String::from_utf8_lossy(bytes), identity);
+    let text = String::from_utf8_lossy(bytes);
+    let scrubbed = if kind == ReportFileKind::ConsoleLog {
+        scrub::scrub_text(&console_secrets::hide_console_passwords(&text), identity)
+    } else {
+        scrub::scrub_text(&text, identity)
+    };
     let masked = mask::mask_text(secrets::hide_secret_values(&scrubbed), identity);
     let text = user_name::hide_user_name(&masked, identity, |marked| match folder_paths {
         FolderPaths::Kept => marked,
@@ -320,7 +337,7 @@ fn write_zip_to(
             if left_out > 0 {
                 cut_logs += 1;
             }
-            prepared_log(&bytes, left_out, bundle.identity, folder_paths)
+            prepared_log(file.kind, &bytes, left_out, bundle.identity, folder_paths)
         };
         let written_share = read_len - prepared_share;
         let contents_len = contents.len() as u64;
@@ -374,6 +391,7 @@ mod tests {
             .as_secs();
         ReportFile {
             name: path.file_name().unwrap().to_string_lossy().to_string(),
+            from_byte: 0,
             size_bytes: std::fs::metadata(&path).unwrap().len(),
             path,
             kind,
@@ -550,6 +568,64 @@ mod tests {
         assert!(text.ends_with("\nthird line\n"), "{text}");
         assert!(!text.contains("second line"), "{text}");
         assert!(text.starts_with(&msg::log_cut_note(23, 11)), "{text}");
+    }
+
+    /// The console log at `dir`: an online game, then `ours`, then another
+    /// online game; the report's part is `ours`.
+    fn console_log(dir: &Path, ours: &str, kept_bytes: Option<u64>) -> ReportFile {
+        let before = "] password online1\nserver chat\n";
+        let path = dir.join("qconsole.log");
+        std::fs::write(&path, format!("{before}{ours}more server chat\n")).unwrap();
+        ReportFile {
+            from_byte: before.len() as u64,
+            size_bytes: ours.len() as u64,
+            ..report_file(path, ReportFileKind::ConsoleLog, kept_bytes)
+        }
+    }
+
+    #[test]
+    fn only_the_last_games_part_of_the_console_log_goes_in_without_passwords() {
+        let dir = Scratch::new("report_zip_console");
+        let ours = "Playing D:\\Users\\Name\\demos\\a.dem\n] rcon_password hunter2\n\
+                    \"rcon_password\" is \"hunter2\"\nJane :  pw is ktp\n";
+        let files = [console_log(dir.path(), ours, None)];
+        let bundle = ReportBundle {
+            report_text: "x",
+            files: &files,
+            identity: &Identity::from_profile(PROFILE),
+        };
+        let read = |zip: &Path| String::from_utf8(entry(zip, "logs/qconsole.log")).unwrap();
+        let hidden = "] rcon_password <hidden>\n\"rcon_password <hidden>\nJane :  pw <hidden>\n";
+        let saved = dir.path().join("saved.zip");
+        write_report_zip(&bundle, &saved, &mut |_| {}).unwrap();
+        assert_eq!(
+            read(&saved),
+            format!("Playing %USERPROFILE%\\demos\\a.dem\n{hidden}")
+        );
+        let sent = dir.path().join("sent.zip");
+        write_sent_zip(&bundle, &sent, &mut |_| {}).unwrap();
+        assert_eq!(read(&sent), format!("Playing a.dem\n{hidden}"));
+    }
+
+    #[test]
+    fn a_long_console_log_part_keeps_its_own_end() {
+        let dir = Scratch::new("report_zip_console_cut");
+        let files = [console_log(
+            dir.path(),
+            "first line\nsecond line\nthird line\n",
+            Some(16),
+        )];
+        let dest = dir.path().join("report.zip");
+        let bundle = ReportBundle {
+            report_text: "x",
+            files: &files,
+            identity: &Identity::from_profile(PROFILE),
+        };
+        write_report_zip(&bundle, &dest, &mut |_| {}).unwrap();
+        assert_eq!(
+            String::from_utf8(entry(&dest, "logs/qconsole.log")).unwrap(),
+            format!("{}third line\n", msg::log_cut_note(23, 11))
+        );
     }
 
     #[test]

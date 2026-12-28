@@ -4,6 +4,7 @@ import {
   finishFolders,
   jobInFolders,
   finishProgress,
+  foldersLeftToRender,
   finishSkipReason,
   createFinishController,
   finishCodecsInUse,
@@ -12,6 +13,21 @@ import {
   showFinishFailure,
 } from './finish_clips.js';
 import { STRINGS } from './strings.js';
+
+describe('foldersLeftToRender', () => {
+  const job = (take_folder, status) => ({ take_folder, status });
+
+  it('leaves out a folder only once every job of it is finished', () => {
+    const folders = ['D:\\cap\\b0', 'D:\\cap\\b1', 'D:\\cap\\b2'];
+    const jobs = [
+      job('D:\\cap\\b0\\take0000', 'Finished'),
+      job('D:\\cap\\b1\\take0000', 'Finished'),
+      job('D:\\cap\\b1\\take0000', 'Error'), // its second layer
+    ];
+    expect(foldersLeftToRender(folders, jobs)).toEqual(['D:\\cap\\b1', 'D:\\cap\\b2']);
+    expect(foldersLeftToRender(folders, [])).toEqual(folders);
+  });
+});
 
 describe('finishCodecsInUse', () => {
   it('lists each mode\'s finish codec only while finishing is on (#1853)', () => {

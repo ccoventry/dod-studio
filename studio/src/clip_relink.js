@@ -198,6 +198,8 @@ export function createClipRelink({ getTakeIndex, markDirty, onBusy = () => {}, i
       cancelLabel: R.FIND_MOVED_MISSING_CLOSE,
       useLabel: R.findMovedForgetLabel,
       tickedAtStart: false,
+      // The toast's button that opened the list is gone by the time it closes (#2420).
+      returnTo: () => globalThis.document?.querySelector('#find-moved-videos-btn'),
     });
     // Another project opened while the list was up: these are not its videos.
     if (getTakeIndex() !== takeIndex) return 0;

@@ -36,6 +36,7 @@ function make(queued, settleCopies) {
     updateDemoFooter: vi.fn(),
     markProjectDirty: () => t.order.push('mark'),
     noteSaved: () => { t.order.push('note'); return t.takeBack; },
+    noteOwnChange: () => t.order.push('own'),
     readScanWorkers: () => 1,
     offerIdenticalCopies: t.offerIdenticalCopies,
     persistAppSettings: vi.fn(),
@@ -65,14 +66,6 @@ describe('a scan and copies of one recording', () => {
     expect(t.selected).toBe(1);
     expect(h.ends.at(-1)).toMatch(/1 .*(not added|left out|cop)/i);
     expect(refreshMapWarnings).toHaveBeenCalledWith([], '');
-  });
-
-  it('sends a row an older Studio scanned with no key, so its file is never a copy', async () => {
-    const [now, old] = [demoOf('now', [1]), demoOf('old', [2])];
-    delete old.no_camera_data;
-    h.outcome = { demos: [], unchanged: 0, copies: [], cancelled: false };
-    await make([now, old]).scan.triggerAutoScan([now.path, old.path], { leaveOutCopies: true });
-    expect(h.known.map((k) => k.file_key)).toEqual([now.file_key, '']);
   });
 
   it('offers a picked copy of a row that was scanned again, or kept its old key, in that row\'s place', async () => {
@@ -152,6 +145,62 @@ describe('a scan and copies of one recording', () => {
     expect(t.offerIdenticalCopies).toHaveBeenCalledTimes(1);
     expect(t.offerIdenticalCopies.mock.calls[0][0].map((c) => c.sameAs)).toEqual([full]);
     expect(h.logs.some((l) => l.includes('1 identical copy of a demo'))).toBe(true);
+  });
+
+  it('fills in how an unchanged demo from an older project ends, with no unsaved mark (#1972)', async () => {
+    const full = demoOf('full', [1, 2]);
+    h.outcome = {
+      demos: [], unchanged: 1, copies: [], cancelled: false,
+      file_tails: [{ path: full.path, file_key: full.file_key, file_tail: 'e1' }],
+    };
+    const t = make([full], vi.fn());
+    await t.scan.triggerAutoScan([full.path]);
+    expect(t.demos[0].file_tail).toBe('e1');
+    expect(t.order).not.toContain('mark');
+    expect(t.order).toContain('own');
+    expect(h.logs).toContain('[scan] noted how 1 demo of an older project ends, to tell damaged copies from it');
+  });
+
+  it('keeps the work a damaged file\'s scan has no highlight for with its row, and puts it back with the whole file (#1972)', async () => {
+    const whole = demoOf('full', [1, 2]);
+    Object.assign(whole.streaks[1], { notes: 'n', curation: 'Keep' });
+    const t = make([whole], vi.fn());
+    const rescan = async (scanned) => {
+      h.outcome = { demos: [scanned], unchanged: 0, copies: [], cancelled: false };
+      await t.scan.triggerAutoScan([scanned.path]);
+    };
+    await rescan(demoOf('full', [], { damage: { bytes_unread: 70 << 20 } }));
+    expect(t.demos[0].setAside).toEqual([whole.streaks[1]]);
+    await rescan(demoOf('full', [1, 2]));
+    expect(t.demos[0].setAside).toBeUndefined();
+    expect(t.demos[0].streaks[1]).toMatchObject({ notes: 'n', curation: 'Keep' });
+  });
+
+  it('tells the scan of rows an older Studio scanned too, to be read again (#1972)', async () => {
+    const [full, older] = [demoOf('full', [1, 2]), demoOf('older', [1])];
+    // One with no key is told of too, so its file is never taken for a copy (#2059).
+    const keyless = { ...demoOf('keyless', [1]), file_key: undefined };
+    older.highlights_version = 1;
+    h.outcome = { demos: [], unchanged: 1, copies: [], cancelled: false };
+    await make([full, older, keyless], vi.fn()).scan.triggerAutoScan([full.path]);
+    expect(h.known.map((k) => k.path)).toEqual([full.path, older.path, keyless.path]);
+    expect(h.known.map((k) => k.outdated)).toEqual([false, true, true]);
+    expect(h.known[2].file_key).toBe('');
+  });
+
+  // Settling the copies can move that work on and says so: that comes last.
+  it('says what a rescan kept before the copies are settled (#1972)', async () => {
+    const row = demoOf('a', [1]);
+    row.streaks[0].notes = 'n';
+    const old = demoOf('a_old', [1]);
+    let said;
+    const t = make([row], async () => {
+      said = showToast.mock.calls.map(([text]) => text);
+      return { leftOut: [], replaced: [] };
+    });
+    h.outcome = { demos: [demoOf('a', [8]), old], unchanged: 0, copies: [], cancelled: false };
+    await t.scan.triggerAutoScan([row.path, old.path], { leaveOutCopies: true });
+    expect(said.join('\n')).toContain('Rescan kept the work on 0 of 1 highlight');
   });
 
   it('forgets what a repair of each demo it read came to, added or read again, as the file may not be the one tried (#1974)', async () => {
