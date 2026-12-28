@@ -99,6 +99,32 @@ test('a grouping never changes which demos count as shown', async ({ page }) => 
   }
 });
 
+// #1741: what Review highlights plays, in order, is what the rows show.
+test('the paths Review takes follow the rows, with the filtered-out ones last', async ({ page }) => {
+  await gotoHarness(page);
+  const names = (paths) => paths.map((p) => p.split('\\').pop());
+  const shown = async () => names(await page.evaluate(async () => (await import('/src/master_pane.js')).getShownPaths()));
+  const inOrder = async (wanted) => names(await page.evaluate(
+    async (paths) => (await import('/src/master_pane.js')).inQueueOrder(paths), wanted.map(D),
+  ));
+  const drawn = async () => (await rowTexts(page)).filter((text) => !text.startsWith('#'));
+
+  for (const by of ['none', 'match', 'player', 'map', 'folder', 'date', 'type']) {
+    await page.selectOption('#master-group-by-select', by);
+    expect(await shown(), by).toEqual(await drawn());
+  }
+  await page.selectOption('#master-group-by-select', 'match');
+  expect(await shown()).toEqual(['h1_hltv.dem', 'h1_pov.dem', 'h2_pov.dem', 'other.dem']);
+  expect(await inOrder(['other.dem', 'h2_pov.dem', 'h1_hltv.dem'])).toEqual(['h1_hltv.dem', 'h2_pov.dem', 'other.dem']);
+
+  // Ticks on demos the search hides are still reviewed, after the shown ones.
+  await page.fill('#demo-search-input', 'h2');
+  await page.dispatchEvent('#demo-search-input', 'input');
+  expect(await shown()).toEqual(['h2_pov.dem']);
+  expect(await inOrder(['other.dem', 'h1_pov.dem', 'h2_pov.dem', 'h1_hltv.dem']))
+    .toEqual(['h2_pov.dem', 'h1_hltv.dem', 'h1_pov.dem', 'other.dem']);
+});
+
 test('the choice is remembered', async ({ page }) => {
   await gotoHarness(page);
   await page.selectOption('#master-group-by-select', 'map');

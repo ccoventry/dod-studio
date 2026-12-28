@@ -28,6 +28,17 @@ export function repairError(err) {
   return err;
 }
 
+/** What a queued demo's repair (queue_repair.js) answers when it was refused
+ *  because one of the same demo was already running: neither repaired nor
+ *  failed. */
+export const ALREADY_REPAIRING = 'already repairing';
+
+/** Whether a queued demo's repair that answered `answer` left the demo as it
+ *  was: it saved nothing, or never started. */
+export function leftUnrepaired(answer) {
+  return answer === false || answer === ALREADY_REPAIRING;
+}
+
 /** True when the repair was refused because one of the same demo was
  *  already running: nothing was tried. */
 export function isAlreadyRepairing(err) {
