@@ -701,10 +701,10 @@ pub struct LeftOut {
 pub struct SplitDone {
     pub written: Vec<Written>,
     /// [`Keep::AtLeast`]'s maps whose piece is already next to the demo
-    /// (`demo_maps_scan::split_files`, as `demo_split_status` finds them),
-    /// so not written again: an earlier split, such as one by an older build
-    /// that left out a repaired demo's last map (#2368). Each with the
-    /// map's length as the demo reads it. Empty for [`Keep::These`].
+    /// (`demo_split_pieces::already_split`), so not written again: an
+    /// earlier split, such as one by an older build that left out a repaired
+    /// demo's last map (#2368). Each with the map's length as the demo reads
+    /// it. Empty for [`Keep::These`].
     pub already: Vec<Written>,
     /// The files it found cut short under the name of a piece it wrote.
     /// Empty for [`Keep::These`].

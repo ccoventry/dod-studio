@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use hl_demo_auditor::repair::{holds_demo_header, lost_directory_in};
+
 use crate::demo_split::{MapSegment, Written, segments_in, split_name};
 use crate::messages::demo_split as messages;
 
@@ -42,7 +44,8 @@ pub(crate) struct InTheWay {
 /// answers for the demo `stem`). A file found under a piece's name counts
 /// only when it is a whole demo ([`holds_its_directory`]) of that one map:
 /// one cut short (an older build's split that failed while writing it) is
-/// written again (#2368).
+/// written again (#2368), unless the whole piece is beside it under a number
+/// ([`numbered_beside`]).
 ///
 /// Only a file under the name a split gives a piece today is in the way.
 /// `split_files` also answers the name used before (`<demo>_<map>.dem`),
@@ -66,22 +69,30 @@ pub(crate) fn already_split(
             continue;
         };
         let path = dir.join(name);
-        let bytes = std::fs::read(&path).ok();
-        // Its maps, when it is a whole demo.
-        let whole = bytes
-            .as_deref()
-            .filter(|b| holds_its_directory(b))
-            .and_then(|b| segments_in(b).ok());
-        if let Some([only]) = whole.as_deref()
-            && only.map == seg.map
-        {
-            pieces.already.push(Written {
-                index: i,
-                size_bytes: bytes.map_or(0, |b| b.len() as u64),
-                path: path.to_string_lossy().to_string(),
-                map: seg.map.clone(),
-                seconds: seg.seconds(),
-            });
+        let already = |path: &Path, size_bytes: u64| Written {
+            index: i,
+            size_bytes,
+            path: path.to_string_lossy().to_string(),
+            map: seg.map.clone(),
+            seconds: seg.seconds(),
+        };
+        let there = read_as_piece(&path, &seg.map);
+        if let Found::Piece { size_bytes } = there {
+            pieces.already.push(already(&path, size_bytes));
+            continue;
+        }
+        let cut_short = matches!(there, Found::CutShort);
+        let piece_beside = || {
+            numbered_beside(dir, name).find_map(|name| {
+                let path = dir.join(name);
+                match read_as_piece(&path, &seg.map) {
+                    Found::Piece { size_bytes } => Some(already(&path, size_bytes)),
+                    Found::CutShort | Found::Other => None,
+                }
+            })
+        };
+        if cut_short && let Some(piece) = piece_beside() {
+            pieces.already.push(piece);
             continue;
         }
         pieces.missing.push(i);
@@ -89,11 +100,38 @@ pub(crate) fn already_split(
             pieces.in_the_way.push(InTheWay {
                 index: i,
                 path,
-                cut_short: bytes.is_some() && whole.is_none(),
+                cut_short,
             });
         }
     }
     pieces
+}
+
+/// What a file under a piece's name turned out to be ([`read_as_piece`]).
+enum Found {
+    /// A whole demo of the piece's one map.
+    Piece { size_bytes: u64 },
+    /// It doesn't read as a whole demo.
+    CutShort,
+    /// Another whole demo, or one that can't be read now.
+    Other,
+}
+
+/// Reads the file at `path` in full as the piece of the map `map`.
+fn read_as_piece(path: &Path, map: &str) -> Found {
+    let Ok(bytes) = std::fs::read(path) else {
+        return Found::Other;
+    };
+    let whole = Some(&bytes)
+        .filter(|b| holds_its_directory(b))
+        .and_then(|b| segments_in(b).ok());
+    match whole.as_deref() {
+        Some([only]) if only.map == map => Found::Piece {
+            size_bytes: bytes.len() as u64,
+        },
+        Some(_) => Found::Other,
+        None => Found::CutShort,
+    }
 }
 
 /// Whether the demo in `bytes` holds its whole directory, the last thing a
@@ -108,6 +146,36 @@ fn holds_its_directory(bytes: &[u8]) -> bool {
             .checked_add(count.checked_mul(92)?)
     });
     end.is_some_and(|end| end <= bytes.len())
+}
+
+/// The whole piece in `dir` for the one found there as `name`: that file, or
+/// when it is cut short the first whole `name (2).dem` and on, which
+/// [`write_piece`] writes when the Recycle Bin can't take it. `None` when all
+/// of them are cut short.
+pub(crate) fn whole_piece(dir: &Path, name: String) -> Option<String> {
+    if !is_cut_short(&dir.join(&name)) {
+        return Some(name);
+    }
+    numbered_beside(dir, &name).find(|name| !is_cut_short(&dir.join(name)))
+}
+
+/// The names of the files in `dir` numbered after the piece `name`: `<name>
+/// (2).dem` and on, up to the first number not there.
+fn numbered_beside(dir: &Path, name: &str) -> impl Iterator<Item = String> {
+    let stem = name.strip_suffix(".dem").unwrap_or(name);
+    (2..)
+        .map(move |n| numbered_name(stem, n))
+        .take_while(move |name| dir.join(name).is_file())
+}
+
+/// Whether the file at `path` is one a split didn't finish: it stops inside
+/// its header, has no demo's header (one a power cut left as zeros), or lacks
+/// its whole directory ([`lost_directory_in`]).
+/// Reads a few hundred bytes, so it can be asked each time a demo is shown,
+/// where [`already_split`] reads the whole piece. A file that can't be read
+/// now is not called cut short, as there.
+fn is_cut_short(path: &Path) -> bool {
+    holds_demo_header(path).is_ok_and(|whole| !whole || lost_directory_in(path).unwrap_or(false))
 }
 
 /// Sends the file at `path` to the Recycle Bin, or says why it can't.
@@ -181,7 +249,13 @@ pub(crate) fn free_path(dir: &Path, name: &str) -> PathBuf {
         return first;
     }
     (2..)
-        .map(|n| dir.join(format!("{name} ({n}).dem")))
+        .map(|n| dir.join(numbered_name(name, n)))
         .find(|p| !p.exists())
         .expect("an unused name")
+}
+
+/// The file name of the `n`th piece `name`, counting from 2, beside a first
+/// `name.dem` that was taken.
+fn numbered_name(name: &str, n: usize) -> String {
+    format!("{name} ({n}).dem")
 }
