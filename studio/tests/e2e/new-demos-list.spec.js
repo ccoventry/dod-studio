@@ -124,14 +124,23 @@ test('Review counts again as an HLTV player is picked and taken off', async ({ p
 
 test('a project\'s HLTV player shows in the box as the count goes by them', async ({ page }) => {
   await bootList(page, { demos: [] });
-  await page.evaluate((demos) => Object.assign(window.__mockInvokeHandlers, {
-    'plugin:dialog|open': () => 'D:/p/monday.dodstudio',
-    load_project_session: () => JSON.stringify({ version: '1', demos, takeIndex: {}, review: { hltv: '1', hltv_players: [] } }),
-    files_exist: ({ paths }) => paths.map(() => true),
-  }), makeList());
-  await page.evaluate(() => document.querySelector('#load-project-btn').click());
+  const open = (project, demos, hltv) => page.evaluate(([path, json]) => {
+    Object.assign(window.__mockInvokeHandlers, {
+      'plugin:dialog|open': () => path, load_project_session: () => json, files_exist: ({ paths }) => paths.map(() => true),
+    });
+    document.querySelector('#load-project-btn').click();
+  }, [`D:/p/${project}.dodstudio`, JSON.stringify({ version: '1', demos, takeIndex: {}, review: { hltv, hltv_players: [] } })]);
+  const box = page.locator('#review-hltv-select');
+  await open('monday', makeList().filter((d) => d.recorder_id !== '2'), '1');
+  await expect(cards(page)).toHaveCount(5);
+  await expect(box).toHaveValue('1');
+  // One opened while the box is in use, on a player it doesn't list yet.
+  await page.getByRole('button', { name: 'Review options' }).click();
+  await box.focus();
+  await open('tuesday', makeList(), '2');
   await expect(cards(page)).toHaveCount(6);
-  await expect(page.locator('#review-hltv-select')).toHaveValue('1');
+  await page.locator('#demo-search-input').focus();
+  await expect(box).toHaveValue('2');
 });
 
 test('Review says how many highlights it plays, as its toast then does', async ({ page }) => {

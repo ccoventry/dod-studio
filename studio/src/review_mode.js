@@ -69,7 +69,7 @@ async function gameRunning() {
  *  - getGamePath(): the hl.exe path as set in Configuration now.
  *  - leaveOutMissingWads(paths, gamePath): missing_wads.js's, resolving to the paths
  *    whose map is missing a WAD file (#1592), said and logged there
- * Returns `{ startReview, countNow, fillPlayers, isReviewing, isReviewOf, refusePreview }`: review_from_game.js starts the
+ * Returns `{ startReview, isReviewing, isReviewOf, refusePreview, countNow, fillPlayers }`: review_from_game.js starts the
  * game's own requests with the first (#1142); the second says whether the
  * game may still send answers for highlights in the queue, or a review that
  * was clicked is on its way to it (#1963); the third whether one of those
@@ -81,7 +81,7 @@ async function gameRunning() {
  */
 export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQueueOrder = (paths) => paths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
   const btn = document.querySelector('#review-highlights-btn');
-  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, countNow: () => 0, fillPlayers: () => {}, isReviewing: () => false, isReviewOf: () => false, refusePreview: () => false };
+  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false, isReviewOf: () => false, refusePreview: () => false, countNow: () => 0, fillPlayers: () => {} };
   let answers = 0;
   let running = false;
   // Reviews being started: their highlights are picked, but the game doesn't have them yet.
@@ -91,8 +91,8 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
   let reviewedPaths = [];
   const onTheWay = new Set();
 
-  // The HLTV box lists the queue's recorders, checked each time it opens so
-  // it follows the queue, and rebuilt only when that list changed so the
+  // The HLTV box lists the queue's recorders, checked each time it opens (and
+  // on each draw of the new look's list) so it follows the queue, and rebuilt only when that list changed so the
   // open dropdown isn't swapped out under the click; the pick (the
   // picker's, which a loaded project sets) survives a rebuild while that
   // player is still there.
@@ -319,5 +319,5 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
     if (running) toastRefused('viewdemo');
     return running;
   };
-  return { startReview, countNow, fillPlayers: fillHltvSelect, isReviewing: () => running || starting > 0, isReviewOf, refusePreview };
+  return { startReview, isReviewing: () => running || starting > 0, isReviewOf, refusePreview, countNow, fillPlayers: fillHltvSelect };
 }

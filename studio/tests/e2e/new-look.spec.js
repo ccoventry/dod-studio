@@ -161,6 +161,8 @@ for (const width of [1280, 1000]) {
 test('switching it on and off again saves each and leaves the window as it was', async ({ page }) => {
   await boot(page);
   await openConfiguration(page);
+  // The HLTV box lists its players once it is opened, or once the new look draws the list.
+  await page.evaluate(() => document.querySelector('#review-hltv-select').dispatchEvent(new Event('focus')));
   const app = () => page.evaluate(() => document.querySelector('#app-container').outerHTML);
   const before = await app();
   const toggle = page.locator('#new-ui-row .setting-switch');

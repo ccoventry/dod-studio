@@ -76,5 +76,7 @@ export function buildTickBar(parent, { getDemos, reviewMode, undo }) {
   // picker's own listeners are on the boxes, so they have run by the time it gets here.
   panel.addEventListener('change', refresh);
   hltvRows.addEventListener('click', refresh);
+  // The box is not filled while it is in use, so it catches up when it is left.
+  hltvRows.addEventListener('focusout', refresh);
   return { refresh };
 }
