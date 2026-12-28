@@ -62,9 +62,10 @@ export function createPrepareToQuit({ needsSavePrompt, requestUnsavedChangesConf
 /**
  * The settings save before Studio ends, and the rule for one that fails
  * (#2012): Studio stays open and a sticky toast says why and what the next try
- * does; from then on a try goes on even if its save fails too, until a save
- * works. So a save that can never work (a read-only settings folder) can't
- * keep Studio from ending, the same rule as a batch that does not stop
+ * does; from then on a try goes on even if its save fails too, until one of
+ * these saves works (an ordinary settings save in between doesn't count). So
+ * a save that can never work (a read-only settings folder) can't keep Studio
+ * from ending, the same rule as a batch that does not stop
  * (batch_close_prompt.js, #1835). The rule holds past the next try because one
  * press of Download & Install saves twice, before the download and before the
  * install (#2206).
