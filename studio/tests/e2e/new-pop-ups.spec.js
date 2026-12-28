@@ -2,29 +2,37 @@
 // they fit a big and the smallest window, share one box and one filled button, and are
 // today's again with the look off.
 import { test, expect } from './fixtures.js';
-import { bootPopUps, openPopUp, POP_UPS, showMessages } from './new-pop-ups-data.js';
+import { bootPopUps, openPopUp, POP_UPS, showMessages, stretchNames } from './new-pop-ups-data.js';
 
 const names = Object.keys(POP_UPS);
 const bootFor = (page, name, more = {}) => bootPopUps(page, { ...POP_UPS[name][2], ...more });
 
-/** What of a window's buttons, boxes to type in and words sits outside the room its box
- * leaves them, and whether the box itself sits outside Studio's window. */
+/** What of a window sits outside the room its box leaves it, or is wider than its own
+ * room with no "…" to say so, and whether the box itself sits outside Studio's window. */
 const misfits = (popUp) => popUp.evaluate((modal) => {
   const content = modal.querySelector('.modal-content');
   const box = content.getBoundingClientRect();
   const { paddingLeft, paddingRight } = getComputedStyle(content);
   const left = box.left + parseFloat(paddingLeft);
   const right = box.right - parseFloat(paddingRight);
+  const called = (el) => `${el.tagName} ${el.id || el.className || el.textContent.trim().slice(0, 40)}`;
   const found = [];
   if (box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight) found.push(`the box, ${[box.left, box.top, box.right, box.bottom].map(Math.round)}`);
-  if (content.scrollWidth > content.clientWidth) found.push(`the box scrolls sideways, ${content.scrollWidth} in ${content.clientWidth}`);
-  for (const el of content.querySelectorAll('button, input, select, textarea, h2, p')) {
-    const at = el.getBoundingClientRect();
-    if (at.width && (at.left < left - 1 || at.right > right + 1)) found.push(`${el.tagName} ${el.id || el.textContent.trim()}`);
-    if (el.tagName === 'BUTTON' && el.scrollWidth > el.clientWidth) found.push(`the words of ${el.id || el.textContent.trim()}`);
+  for (const el of [content, ...content.querySelectorAll('*')]) {
+    if (el.matches('button, input, select, textarea, h2, p, td, li, label, span, summary')) {
+      const at = el.getBoundingClientRect();
+      if (at.width && (at.left < left - 1 || at.right > right + 1)) found.push(`${called(el)} sticks out`);
+    }
+    if (!el.matches('input, select, textarea') && el.clientWidth && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow !== 'ellipsis') {
+      found.push(`${called(el)} is cut, ${el.scrollWidth} in ${el.clientWidth}`);
+    }
   }
   return found;
 });
+
+/** The buttons drawn filled: the one a window's answer is on. */
+const filledButtons = (popUp) => popUp.locator('button:visible').evaluateAll((all) => all
+  .filter((b) => getComputedStyle(b).backgroundColor !== 'rgba(0, 0, 0, 0)').map((b) => b.id || b.textContent));
 
 for (const [width, height] of [[1440, 900], [800, 600]]) {
   for (const name of names) {
@@ -34,11 +42,52 @@ for (const [width, height] of [[1440, 900], [800, 600]]) {
       const popUp = await openPopUp(page, name);
       expect(await misfits(popUp)).toEqual([]);
       // One look for all of them, and one answer that stands out.
-      await expect(popUp.locator('.modal-content')).toHaveCSS('border-radius', '16px');
-      expect(await popUp.locator('button.primary-btn:visible').count()).toBeLessThanOrEqual(1);
+      const box = popUp.locator('.modal-content');
+      await expect(box).toHaveCSS('border-radius', '16px');
+      if (name !== 'setup') await expect(box).toHaveCSS('padding', '24px');
+      expect((await filledButtons(popUp)).length).toBeLessThanOrEqual(1);
     });
   }
 }
+
+for (const name of ['question', 'answers', 'unsaved', 'removeDemos', 'recovery', 'obsRecording', 'movedDemos', 'localCopies', 'copying', 'whichDemo', 'pinnedFolders', 'rescan', 'combine', 'takePictures', 'needsAttention', 'foundByPlayer', 'report', 'reportReady']) {
+  test(`${name} fits the smallest window with long names and folders`, async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 600 });
+    await bootFor(page, name);
+    const popUp = await openPopUp(page, name);
+    expect(await stretchNames(popUp)).toBeGreaterThan(0);
+    expect(await misfits(popUp)).toEqual([]);
+  });
+}
+
+test('Find by Player cuts no tick, kind or length', async ({ page }) => {
+  await bootFor(page, 'foundByPlayer');
+  const popUp = await openPopUp(page, 'foundByPlayer');
+  await expect(popUp.locator('#find-by-player-body')).toContainText('2:00:08');
+  // The map and the player's name may end in "…".
+  const cut = await popUp.locator('#find-by-player-body td:not(:nth-child(3), :nth-child(5))').evaluateAll((cells) => cells
+    .filter((td) => td.scrollWidth > td.clientWidth).map((td) => `${td.cellIndex}: ${td.textContent}`));
+  expect(cut).toEqual([]);
+});
+
+test('Setting Values says in green that its values are the running game’s', async ({ page }) => {
+  await bootFor(page, 'settingValues');
+  const popUp = await openPopUp(page, 'settingValues');
+  const on = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    probe.style.color = 'var(--on)';
+    return getComputedStyle(probe).color;
+  });
+  await expect(popUp.locator('.setting-values-live')).toHaveCSS('color', on);
+});
+
+test('the keyboard shows which of the Update window’s switches it is on', async ({ page }) => {
+  await bootFor(page, 'update');
+  const popUp = await openPopUp(page, 'update');
+  await page.keyboard.press('Tab');
+  await page.locator('#config-auto-check-updates').focus();
+  await expect(popUp.locator('#config-auto-check-updates + .setting-switch-slider')).toHaveCSS('outline-style', 'solid');
+});
 
 test('with the new look off a window is drawn and worded as today, also after switching it off', async ({ page }) => {
   await bootFor(page, 'gameOpen', { on: false });
@@ -70,13 +119,87 @@ test('the window about an open game keeps its own words each time it opens', asy
   await expect(popUp.locator('h2')).toHaveText('The game is already open');
 });
 
+const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c), cmd);
+/** The questions asked in Windows' own box, as the dialog plugin gets them. */
+const windowsBoxes = (page) => page.evaluate(() => window.__mockInvocations.filter((i) => i.cmd.startsWith('plugin:dialog|') && i.cmd !== 'plugin:dialog|open').map((i) => i.args));
+
 test('OBS left recording is asked in a window of the app’s own, and its answer stops OBS', async ({ page }) => {
   await bootFor(page, 'obsRecording');
   const popUp = await openPopUp(page, 'obsRecording');
   await expect(popUp.locator('h2')).toHaveText('OBS is still recording');
-  await page.evaluate(() => { window.__mockInvokeHandlers.obs_recover_orphan = () => 'D:/captures/session_1/take0004/clip.mkv'; });
+  expect(await windowsBoxes(page)).toEqual([]);
   await popUp.getByRole('button', { name: 'Stop and keep' }).click();
-  await expect.poll(() => page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'obs_recover_orphan').length)).toBe(1);
+  await expect.poll(async () => (await calls(page, 'obs_recover_orphan')).length).toBe(1);
+});
+
+for (const [way, answer] of [
+  ['Leave it', (page, popUp) => popUp.getByRole('button', { name: 'Leave it' }).click()],
+  ['Esc', (page) => page.keyboard.press('Escape')],
+]) {
+  test(`${way} leaves OBS recording`, async ({ page }) => {
+    await bootFor(page, 'obsRecording');
+    const popUp = await openPopUp(page, 'obsRecording');
+    await answer(page, popUp);
+    await expect(popUp).toBeHidden();
+    expect(await calls(page, 'obs_recover_orphan')).toEqual([]);
+  });
+}
+
+test('a yes about OBS never stops a take started since the question was asked', async ({ page }) => {
+  await bootFor(page, 'obsRecording');
+  const popUp = await openPopUp(page, 'obsRecording');
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.obs_check_orphan = () => ({ recording: true, ours: true, directory: 'D:\\captures\\session_2\\take0000' });
+  });
+  await popUp.getByRole('button', { name: 'Stop and keep' }).click();
+  await expect(page.locator('#toast-container')).toContainText('OBS had already stopped recording.');
+  expect(await calls(page, 'obs_recover_orphan')).toEqual([]);
+});
+
+test('with the new look off OBS left recording is asked in Windows’ box, as today', async ({ page }) => {
+  await bootFor(page, 'obsRecording', { on: false });
+  await expect.poll(async () => (await windowsBoxes(page)).length).toBe(1);
+  const [box] = await windowsBoxes(page);
+  expect(box).toMatchObject({ title: 'OBS is still recording', kind: 'warning' });
+  expect(box.message).toContain('Stop it and keep the clip?');
+  await expect(page.locator('#themed-confirm-modal')).toBeHidden();
+});
+
+/** Points HLAE at FFmpeg where Windows wants an administrator's yes first. */
+const linkInProtectedFolder = (page) => page.evaluate(async () => {
+  const ini = 'C:\\Program Files\\HLAE\\ffmpeg\\ffmpeg.ini';
+  window.__mockInvokeHandlers.link_hlae_ffmpeg = ({ elevated }) => (elevated ? { ini } : { ini, needs_elevation: true });
+  const { linkHlaeToFfmpeg } = await import('/src/config_wiring.js');
+  linkHlaeToFfmpeg();
+});
+
+test('the administrator question opens over Setup, and its yes asks Windows', async ({ page }) => {
+  await bootFor(page, 'setup');
+  await openPopUp(page, 'setup');
+  await linkInProtectedFolder(page);
+  const asked = page.locator('#themed-confirm-modal');
+  await expect(asked.locator('h2')).toHaveText('Administrator rights needed');
+  expect(await windowsBoxes(page)).toEqual([]);
+  await asked.getByRole('button', { name: 'Ask Windows for permission' }).click();
+  await expect.poll(async () => (await calls(page, 'link_hlae_ffmpeg')).map((c) => !!c.args.elevated)).toEqual([false, true]);
+});
+
+test('with the new look off the administrator question is Windows’ box', async ({ page }) => {
+  await bootFor(page, 'setup', { on: false });
+  await linkInProtectedFolder(page);
+  await expect.poll(async () => (await windowsBoxes(page)).map((box) => box.title)).toEqual(['Administrator rights needed']);
+  await expect(page.locator('#themed-confirm-modal')).toBeHidden();
+});
+
+test('a map file’s download is the same dark card as the messages', async ({ page }) => {
+  await bootPopUps(page);
+  await showMessages(page);
+  await page.evaluate(async () => {
+    const { fetchWads } = await import('/src/missing_wads.js');
+    fetchWads(['dod_anzio.wad'], 'C:/Games/Half-Life/hl.exe', { get: () => new Promise(() => {}) });
+  });
+  const look = (locator) => locator.evaluate((el) => ['backgroundColor', 'borderRadius', 'color'].map((p) => getComputedStyle(el)[p]));
+  expect(await look(page.locator('#wad-download-status'))).toEqual(await look(page.locator('.toast').first()));
 });
 
 test('messages in the corner are dark cards, their buttons inside them', async ({ page }) => {

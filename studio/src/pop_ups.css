@@ -22,7 +22,7 @@ html.new-ui .modal > .modal-content[style] {
   padding: 24px !important;
 }
 
-html.new-ui #analyzer-choice-modal .analyzer-choice-content {
+html.new-ui :is(#analyzer-choice-modal .analyzer-choice-content, #moved-demos-modal .moved-demos-content) {
   padding: 24px;
 }
 
@@ -52,6 +52,12 @@ html.new-ui .modal > .modal-content > p {
   margin: 0 0 6px;
   font-size: 14px;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* The values are the running game's: said in green, as today. */
+html.new-ui .modal > .modal-content > .setting-values-live {
+  color: var(--on);
 }
 
 /* The lines that only explain, beside what the window is for. */
@@ -80,9 +86,46 @@ html.new-ui .modal .modal-content button:not(.primary-btn):hover:not(:disabled) 
   background: var(--panel-raised);
 }
 
+/* A report that is ready has Send now for its answer, so the button that got it
+   ready is an outline while it is there. */
+html.new-ui #report-modal:has(#report-ready:not([hidden])) #report-send-btn {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--text);
+}
+
+/* Setup's Skip is a link. */
+html.new-ui .modal .modal-content button.setup-skip {
+  min-height: 0;
+  padding: 4px 0;
+  font-weight: 400;
+}
+
+html.new-ui .modal .modal-content button.setup-skip:hover:not(:disabled) {
+  background: none;
+}
+
 html.new-ui .modal .modal-content :is(button, input, select, textarea, summary, a):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+/* A switch's own tick box has no size, so what is drawn for it carries the ring. */
+html.new-ui .modal .setting-switch input:focus-visible + .setting-switch-slider {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* A part that scrolls cuts what is drawn past its edge: room for that ring, taken from
+   the box's own so nothing moves. */
+html.new-ui .modal .modal-content :is(.queue-attention-body, .find-by-player-folders) {
+  margin-inline: -4px;
+  padding-inline: 4px;
+}
+
+html.new-ui .modal .modal-content :is(.report-scroll, .whats-new-scroll) {
+  margin-left: -4px;
+  padding-left: 4px;
 }
 
 /* The small ones inside a list's row. */
@@ -129,7 +172,7 @@ html.new-ui .moved-demos-row > input[type="checkbox"] {
 /* ── Lists and tables ─────────────────────────────────────────────────────── */
 
 /* A window's list: one quiet panel, a line between its rows. */
-html.new-ui :is(#themed-confirm-details, .moved-demos-list, .rescan-recent-list, .combine-list, .report-files) {
+html.new-ui :is(#themed-confirm-details, .moved-demos-list, .pinned-review-list, .rescan-recent-list, .combine-list, .report-files) {
   gap: 0 !important;
   margin: 12px 0 !important;
   border: 1px solid var(--line);
@@ -141,12 +184,12 @@ html.new-ui :is(.rescan-recent-list, .combine-list, .report-files):empty {
   display: none;
 }
 
-html.new-ui :is(.themed-confirm-detail, .moved-demos-list > *, .rescan-recent-row, .combine-row, .report-file) {
+html.new-ui :is(.themed-confirm-detail, .moved-demos-list > *, .pinned-review-list > *, .rescan-recent-row, .combine-row, .report-file) {
   padding: 9px 12px;
   border-bottom: 0;
 }
 
-html.new-ui :is(.themed-confirm-detail, .moved-demos-list > *, .rescan-recent-row, .combine-row, .report-file) + * {
+html.new-ui :is(.themed-confirm-detail, .moved-demos-list > *, .pinned-review-list > *, .rescan-recent-row, .combine-row, .report-file) + * {
   border-top: 1px solid var(--line);
 }
 
@@ -213,6 +256,21 @@ html.new-ui .modal .modal-content :is(tr, #find-by-player-table tr):last-child >
   border-bottom: 0;
 }
 
+/* Its columns have set widths (styles.css): a tick, and a length over an hour, need
+   this much of them. */
+html.new-ui .modal .modal-content #find-by-player-table :is(th, td) {
+  padding-inline: 8px;
+}
+
+html.new-ui .modal .modal-content #find-by-player-table :is(th, td):first-child {
+  padding-inline: 6px;
+  text-overflow: clip;
+}
+
+html.new-ui #find-by-player-table th:nth-child(4) {
+  width: 72px;
+}
+
 /* ── Work under way ───────────────────────────────────────────────────────── */
 
 html.new-ui .modal .progress-bar-container {
@@ -225,7 +283,7 @@ html.new-ui .modal .progress-bar-fill {
   background: var(--accent);
 }
 
-html.new-ui .modal progress {
+html.new-ui :is(.modal, #wad-download-status) progress {
   appearance: none;
   height: 6px;
   border: 0;
@@ -234,11 +292,11 @@ html.new-ui .modal progress {
   background: var(--panel-raised);
 }
 
-html.new-ui .modal progress::-webkit-progress-bar {
+html.new-ui :is(.modal, #wad-download-status) progress::-webkit-progress-bar {
   background: var(--panel-raised);
 }
 
-html.new-ui .modal progress::-webkit-progress-value {
+html.new-ui :is(.modal, #wad-download-status) progress::-webkit-progress-value {
   border-radius: 999px;
   background: var(--accent);
 }
@@ -268,8 +326,8 @@ html.new-ui .modal .modal-content .analyzer-choice-demo {
   border-color: var(--line);
 }
 
-/* Inside a list that scrolls, which would cut a ring drawn around it. */
-html.new-ui .modal .modal-content :is(.analyzer-choice-demo, .report-scroll textarea, .report-scroll input):focus-visible {
+/* As wide as its list, which scrolls and would cut a ring drawn around it. */
+html.new-ui .modal .modal-content .analyzer-choice-demo:focus-visible {
   outline-offset: -2px;
 }
 
@@ -449,6 +507,26 @@ html.new-ui .toast button:hover {
 html.new-ui .toast button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+/* A map file's download, bottom left (missing_wads.js): the same card. */
+html.new-ui #wad-download-status {
+  padding: 11px 14px !important;
+  border-color: var(--line) !important;
+  border-radius: 12px !important;
+  background: var(--panel-raised) !important;
+  box-shadow: 0 10px 30px var(--shade-50);
+  color: var(--text-strong) !important;
+  font-size: 13.5px !important;
+}
+
+html.new-ui #wad-download-status button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-accent);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
 }
 
 /* ── Small menus and hints ────────────────────────────────────────────────── */

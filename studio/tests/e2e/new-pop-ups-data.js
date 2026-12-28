@@ -23,6 +23,15 @@ const REPORT_FILES = [
   { path: 'D/hl.exe.5328.dmp', name: 'hl.exe.5328.dmp', kind: 'crash_dump', size_bytes: 46 * 1024 ** 2, kept_bytes: null, modified_unix_secs: 1 },
 ];
 
+/** What Find by Player finds: a demo longer than an hour, and one another player recorded. */
+const FOUND = {
+  matches: [
+    { path: 'E:\\new\\final_hltv.dem', copies: [], key: '400-bbb', kind: 'inHltv', demoType: 'HLTV', map: 'dod_avalanche', lengthSecs: 7208, recorderName: null, hltvName: 'Philly HLTV', playerName: 'dicE m00cat' },
+    { path: 'E:\\new\\their_pov.dem', copies: [], key: '300-aaa', kind: 'inPov', demoType: 'POV', map: 'dod_anzio', lengthSecs: 3640, recorderName: 'jover', hltvName: null, playerName: 'm00cat' },
+  ],
+  demosFound: 40, copiesSkipped: 0, fromCache: 38, readNow: 2, inCloud: 0, unreadable: 0, unreadableExamples: [], cancelled: false, elapsedMs: 900,
+};
+
 const NOTES = '## New\n\n- **Highlight cards:** each highlight is a card with its tags. (#2370)\n- Demos on Google Drive can be copied to this PC first. (#1993)\n\n## Fixed\n\n- `ds_hud_deathmsg` keeps its size. (#710)';
 
 const SETTING_VALUES = {
@@ -36,7 +45,7 @@ const SETTING_VALUES = {
 
 /** Boots the shell with three demos queued. `on` is the new look's switch. */
 export async function bootPopUps(page, { on = true, settings = {}, recovery = null, orphan = null } = {}) {
-  await page.addInitScript(([list, options, reportFiles, notes, values]) => {
+  await page.addInitScript(([list, options, reportFiles, notes, values, found]) => {
     window.__mockInvokeHandlers = {
       get_settings: () => ({
         pinned_folders: ['D:/demos'], pinned_folders_reviewed: true, setup_dismissed: true, target_drives: [], render_export_dirs: [], new_ui: options.on, ...options.settings,
@@ -54,11 +63,15 @@ export async function bootPopUps(page, { on = true, settings = {}, recovery = nu
       report_files: () => ({ files: reportFiles, desktop_dir: null }),
       report_versions: () => ({ studio: '0.2.1', channel: 'stable', engine: '25th Anniversary', hlae: '2.194.0', windows: 'Windows 11' }),
       setting_values: () => values,
+      find_demos_by_player: () => found,
+      report_check_files: ({ paths }) => ({ files: reportFiles.filter((f) => paths.includes(f.path)), missing: [] }),
+      prepare_report: ({ request }) => ({ id: '3f2a9c1e00000000000000000000abcd', total_bytes: 420000, zip_path: 'R/dodstudio-report.zip', files: request.paths.map((p) => p.split('/').pop()), left_out: null }),
+      discard_ready_report: () => null,
       release_history: () => ({ releases: [{ tag: 'v0.2.0', name: 'DoD Studio v0.2.0', prerelease: false, published_at: '2026-10-22T07:55:25Z', body: notes }], from_cache: false, error: null }),
       ...(options.recovery ? { check_render_autosave: () => options.recovery } : {}),
       ...(options.orphan ? { obs_check_orphan: () => options.orphan } : {}),
     };
-  }, [demos(), { on, settings, recovery, orphan }, REPORT_FILES, NOTES, SETTING_VALUES]);
+  }, [demos(), { on, settings, recovery, orphan }, REPORT_FILES, NOTES, SETTING_VALUES, FOUND]);
   await page.route('**/release_notes.md', (route) => route.fulfill({ status: 200, contentType: 'text/markdown', body: NOTES }));
   await page.goto('/index.html');
   await waitForBoot(page);
@@ -107,9 +120,9 @@ export const POP_UPS = {
     document.querySelector('#clear-all-target').textContent = 'Save writes to monday_movie.dodstudio.';
     document.querySelector('#clear-all-modal').style.display = 'flex';
   })],
-  recovery: ['#render-recovery-modal', async () => {}, { recovery: { source_folder: 'D:/captures', completed_count: 4, pending_count: 5 } }],
+  recovery: ['#render-recovery-modal', async () => {}, { recovery: { source_folder: 'D:\\DoD_Captures_2026\\dodstudio_dod_avalanche_chain_01_b0\\take0000\\all', completed_count: 4, pending_count: 5 } }],
   obsRecording: ['#themed-confirm-modal', async () => {}, {
-    settings: { capture_mode: 'obs' }, orphan: { recording: true, ours: true, directory: 'D:/captures/session_1/take0004' },
+    settings: { capture_mode: 'obs' }, orphan: { recording: true, ours: true, directory: 'D:\\DoD_Captures_2026\\dodstudio_dod_avalanche_chain_01_b0\\take0000\\all' },
   }],
   movedDemos: ['#moved-demos-modal', (page) => page.evaluate(async (entries) => {
     const { askMovedDemos } = await import('/src/moved_demos_dialog.js');
@@ -172,6 +185,12 @@ export const POP_UPS = {
   })],
   needsAttention: ['#queue-attention-modal', press('#queue-attention-review-btn')],
   findByPlayer: ['#find-by-player-modal', press('#find-by-player-btn')],
+  foundByPlayer: ['#find-by-player-modal', async (page) => {
+    await press('#find-by-player-btn')(page);
+    await page.locator('#find-by-player-query').fill('m00cat');
+    await page.locator('#find-by-player-search-btn').click();
+    await page.locator('#find-by-player-body tr').nth(1).waitFor();
+  }],
   teams: ['#teams-modal', press('#teams-btn')],
   update: ['#update-modal', (page) => page.evaluate(() => {
     document.querySelector('#update-modal').style.display = 'flex';
@@ -182,6 +201,14 @@ export const POP_UPS = {
   about: ['#about-modal', press('#about-menu-btn')],
   whatsNew: ['#whats-new-modal', press('#whats-new-menu-btn')],
   report: ['#report-modal', press('#report-menu-btn')],
+  reportReady: ['#report-modal', async (page) => {
+    await press('#report-menu-btn')(page);
+    await page.locator('#report-files li').nth(1).waitFor();
+    await page.locator('#report-description').fill('It froze on dod_anzio');
+    await page.locator('#report-send-btn').click();
+    await page.locator('#report-ready').waitFor();
+  }],
+  setup: ['#setup-modal', press('#setup-menu-btn')],
 };
 
 /** Opens `name` and answers its window. */
@@ -192,6 +219,24 @@ export async function openPopUp(page, name) {
   await popUp.waitFor();
   return popUp;
 }
+
+/** Swaps every file name and folder a window shows for a long one with nothing to break
+ *  a line at, as real ones often are. */
+export const stretchNames = (popUp) => popUp.evaluate((modal) => {
+  const name = `scrim_${'avalanche_'.repeat(12)}h1.dem`;
+  const folder = `D:\\DoD_Captures_2026\\${'dodstudio_dod_avalanche_chain_01_'.repeat(3)}\\take0000\\all`;
+  const walk = document.createTreeWalker(modal, NodeFilter.SHOW_TEXT);
+  let stretched = 0;
+  while (walk.nextNode()) {
+    const { data } = walk.currentNode;
+    const long = data.replace(/[A-Z]:[\\/][^\s,]*|\b\w+_\w*(?:\.\w+)?/g, (found) => (found[1] === ':' ? folder : name));
+    if (long !== data) {
+      walk.currentNode.data = long;
+      stretched += 1;
+    }
+  }
+  return stretched;
+});
 
 /** Shows one message of each kind in the corner. */
 export const showMessages = (page) => page.evaluate(async () => {
