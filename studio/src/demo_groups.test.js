@@ -137,7 +137,7 @@ describe('a grouped part replaced by its repaired demo (#2081)', () => {
     groups.answer(groups.offers()[0], DECISION.GROUPED);
     queue = [demo(1), repaired];
     logFrontendEvent.mockClear();
-    groups.replacePart(demo(2), repaired);
+    expect(groups.replacePart(demo(2), repaired)).toBe(true);
     expect(logFrontendEvent.mock.calls).toEqual([['[demo groups] grouped: p2_repaired.dem takes the place of p2.dem']]);
   });
 
@@ -152,10 +152,10 @@ describe('a grouped part replaced by its repaired demo (#2081)', () => {
     expect(queueGroups.isExpanded(queueGroups.viewOf(queue[0]))).toBe(true);
   });
 
-  it('replacing a part of no group logs nothing', () => {
+  it('replacing a part of no group logs nothing, and says no place was taken', () => {
     const groups = createDemoGroups({ getDemos: () => [demo(1), demo(2)], markDirty: () => {}, renderQueue: () => {}, isQuiet: () => false });
     logFrontendEvent.mockClear();
-    groups.replacePart(demo(2), repaired);
+    expect(groups.replacePart(demo(2), repaired)).toBe(false);
     expect(logFrontendEvent).not.toHaveBeenCalled();
   });
 });

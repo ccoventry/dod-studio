@@ -32,11 +32,14 @@ import { STRINGS } from './strings.js';
  * meanwhile, is left in). `app.onMissing(files)`, when given, hears the
  * file names a finished scan left out, for the caller's toast.
  *
- * `opts.beforeGrouping(demos)`, when given, runs in the scan's turn (as
+ * `opts.beforeGrouping()`, when given, runs in the scan's turn (as
  * runScan's) only when the swap would go ahead then: not after a Cancel
  * Scan, and not while one of `paths` is missing. A kept original then keeps
  * its demo group place (#2256). What it returns, when a function, is called
- * if the original is kept after all, to give that place back.
+ * if the original is kept after all, to give that place back. Every one of
+ * `paths` is in the queue when it runs, in it already or just added; a scan
+ * with nothing new never calls runScan's, so it then runs just before the
+ * original's row comes out.
  *
  * Resolves null when the original was kept, else `{ from, queued }`: `from`
  * the original's row that came out, which is the one to carry the work
@@ -54,15 +57,17 @@ export async function swapInScanned(app, original, paths, opts = {}) {
   let added = [];
   const allIn = () => paths.every((p) => getDemos().some((d) => samePath(d.path, p)));
   let giveBack = null;
+  let placed = false;
   const takeBack = () => {
     giveBack?.();
     getDemos()
       .filter((d) => added.some((p) => samePath(d.path, p)))
       .forEach((d) => removeDemo(d));
   };
-  const beforeGrouping = opts.beforeGrouping && ((demos, scanState) => {
+  const beforeGrouping = opts.beforeGrouping && ((_demos, scanState) => {
     if (scanState?.cancelled || paths.length === 0 || !allIn()) return;
-    const undo = opts.beforeGrouping(demos);
+    placed = true;
+    const undo = opts.beforeGrouping();
     if (typeof undo === 'function') giveBack = undo;
   });
   let result;
@@ -76,6 +81,7 @@ export async function swapInScanned(app, original, paths, opts = {}) {
   if (result?.ok && !result.cancelled && paths.length > 0) {
     const missing = paths.filter((p) => !getDemos().some((d) => samePath(d.path, p)));
     if (missing.length === 0) {
+      if (!placed) opts.beforeGrouping?.();
       const row = getDemos().find((d) => d === original)
         ?? getDemos().find((d) => samePath(d.path, original.path))
         ?? null;

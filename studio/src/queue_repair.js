@@ -87,11 +87,13 @@ export function createQueueRepair({
     if (result?.verdict === 'not_damaged') renderQueue();
   }
 
-  // `stand` takes `demo`'s place in its demo group (#2081). Returns the undo
-  // swapInScanned runs when the swap doesn't go ahead after all.
-  function takeGroupPlace(demo, stand) {
-    if (!stand) return null;
-    replaceInGroup(demo, stand);
+  // The queued demo at `path` takes `demo`'s place in its demo group (#2081),
+  // whether the scan just added it or it was in the queue already. Returns
+  // the undo swapInScanned runs when the swap doesn't go ahead after all, or
+  // null when no place was taken: a copy queued before can have one of its own.
+  function takeGroupPlace(demo, path) {
+    const stand = path && getDemos().find((d) => samePath(d.path, path));
+    if (!stand || replaceInGroup(demo, stand) === false) return null;
     return () => replaceInGroup(stand, demo);
   }
 
@@ -199,7 +201,7 @@ export function createQueueRepair({
           // the original's place in its group inside the scan, before the
           // scan's match grouping would ask to group the parts again; only
           // when the swap goes ahead, and given back if it then doesn't.
-          beforeGrouping: (added) => takeGroupPlace(demo, added.find((d) => samePath(d.path, copy))),
+          beforeGrouping: () => takeGroupPlace(demo, copy),
         });
       const from = swap?.from;
       if (from) carryWork(from, [{ path: copy, index: 0 }], (r) => repairCarryReport(from, r, copy), swap.queued);
@@ -270,10 +272,7 @@ export function createQueueRepair({
         // piece written for map 0 is the same part: it takes the original's
         // place in its group, as a repair's demo does (#2081); later maps'
         // pieces are rows of their own.
-        beforeGrouping: (added) => {
-          const first = written.find((w) => w.index === 0);
-          return takeGroupPlace(demo, first && added.find((d) => samePath(d.path, first.path)));
-        },
+        beforeGrouping: () => takeGroupPlace(demo, written.find((w) => w.index === 0)?.path),
       });
       const from = swap?.from;
       // A piece may be in the queue already, with work of its own

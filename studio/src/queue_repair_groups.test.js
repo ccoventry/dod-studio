@@ -29,7 +29,8 @@ const demo = (name) => ({ path: `C:\\demos\\${name}.dem`, name: `${name}.dem`, f
 
 // `scanEnd` is how the scan ends: `cancelled` (Cancel Scan), `drop`, a
 // path taken out of the queue during its grouping, or `skip`, a path the
-// scan leaves out (a file deleted since it was written).
+// scan leaves out (a file deleted since it was written). A demo queued
+// already is not scanned again, and a scan with nothing new groups nothing.
 function make(queued, order, scanEnd = {}) {
   const t = { demos: queued, replaceInGroup: vi.fn((gone, copy) => order.push(['replace', gone.name, copy.name])) };
   t.repair = createQueueRepair({
@@ -38,13 +39,15 @@ function make(queued, order, scanEnd = {}) {
     // The scan queues the new demos, runs the hook, then its grouping, and
     // resolves as queue_scan.js's scanFor does.
     scan: async (paths, { beforeGrouping, onAdded }) => {
-      const scanned = paths.filter((path) => path !== scanEnd.skip);
+      const scanned = paths.filter((path) => path !== scanEnd.skip && !t.demos.some((d) => d.path === path));
       const added = scanned.map((path) => demo(path.replace(/^.*\\|\.dem$/g, '')));
       t.demos.push(...added);
       onAdded?.(scanned);
       const cancelled = Boolean(scanEnd.cancelled);
-      beforeGrouping?.(added, { cancelled });
-      order.push('grouping');
+      if (added.length > 0) {
+        beforeGrouping?.(added, { cancelled });
+        order.push('grouping');
+      }
       if (scanEnd.drop) t.demos = t.demos.filter((d) => d.path !== scanEnd.drop);
       return { ok: true, cancelled, addedNothingCancelled: false, copies: [], added: scanned };
     },
@@ -151,6 +154,36 @@ describe('repairing a queued demo', () => {
     expect(order).toEqual(['grouping']);
     expect(t.demos.map((d) => d.name)).toEqual(['p1.dem', 'p2.dem']);
     expect(showToast).toHaveBeenCalledWith(expect.stringContaining('p2_repaired_dod_flash.dem is no longer next to it'), 'warning', 10000);
+  });
+
+  it('Add its repair of a copy already in the queue gives that copy the original\'s place in its group (#2081)', async () => {
+    const [p1, p2, copy] = [demo('p1'), demo('p2'), demo('p2_repaired')];
+    const order = [];
+    const t = make([p1, p2, copy], order);
+    expect(await t.repair.addQueuedRepair(p2, copy.path)).toBe(copy);
+    expect(order).toEqual([['replace', 'p2.dem', 'p2_repaired.dem']]);
+    expect(t.demos).toEqual([p1, copy]);
+  });
+
+  it('Repair & Split gives the place to a first map\'s piece already queued before the scan of the others groups the queue', async () => {
+    const [p1, p2, first] = [demo('p1'), demo('p2'), demo('p2_repaired_dod_anzio')];
+    repairThenSplit.mockResolvedValue({
+      result: { verdict: 'repaired', written: 'C:\\demos\\p2_repaired.dem', holes: [{}] },
+      written: [{ path: first.path, index: 0 }, { path: 'C:\\demos\\p2_repaired_dod_flash.dem', index: 1 }],
+    });
+    const order = [];
+    const t = make([p1, p2, first], order);
+    expect(await t.repair.repairAndSplitQueuedDemo(p2)).toBe(true);
+    expect(order).toEqual([['replace', 'p2.dem', 'p2_repaired_dod_anzio.dem'], 'grouping']);
+  });
+
+  it('gives nothing back when the copy took no place, so a copy with a group of its own keeps it', async () => {
+    const [p1, p2] = [demo('p1'), demo('p2')];
+    h.result = { verdict: 'repaired', written: 'C:\\demos\\p2_repaired.dem', holes: [], percent_kept: 98.5, seconds_lost: 12 };
+    const t = make([p1, p2], [], { drop: 'C:\\demos\\p2_repaired.dem' });
+    t.replaceInGroup.mockReturnValue(false);
+    expect(await t.repair.repairQueuedDemo(p2)).toBe(true);
+    expect(t.replaceInGroup).toHaveBeenCalledTimes(1);
   });
 
   it('gives the group place back when the repaired demo leaves the queue before the swap', async () => {
