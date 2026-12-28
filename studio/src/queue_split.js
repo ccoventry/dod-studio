@@ -167,9 +167,9 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
         if (endLog) logFrontendEvent(endLog(name, elapsed));
       } else {
         // A piece deleted since: the row offers Split again, not Add its maps.
-        // One whose identical copy left the queue is still there, and the text
-        // names that copy.
-        const kept = missing ? STRINGS.MAIN.queueKeptMissing(name, ...missing)
+        // One whose queued identical copy can't stand for it is still there, and
+        // the text names that copy.
+        const kept = missing ? STRINGS.MAIN.queueKeptMissing(name, STRINGS.WORKSPACE.MULTI_MAP_ADD_PIECES, ...missing)
           : question.answer === MARKS.CANCEL ? STRINGS.COVERED_DEMOS.marksCancelled(name) : STRINGS.MAIN.queueSplitKept(name);
         progress.end(job, kept);
         showToast(kept, 'warning', 10000);

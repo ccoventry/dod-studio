@@ -212,7 +212,7 @@ export function createQueueRepair({
       });
     } finally {
       if (!swap && !anyGone(missing)) copies.remember(demo.path, copy);
-      endSwap(job, fileNameOf(demo.path), Boolean(swap), doneLine, keptLine(R.queueKept, missing, question));
+      endSwap(job, fileNameOf(demo.path), Boolean(swap), doneLine, keptLine({ kept: R.queueKept, button: R.QUEUE_ADD_REPAIR_BUTTON }, missing, question));
     }
     return swap?.rows[0] ?? true;
   }
@@ -298,7 +298,7 @@ export function createQueueRepair({
       // copy they were split from, even when the repair took another name
       // than `<name>_repaired.dem`, all the copy check looks for by itself.
       if (!swap && !anyGone(missing)) copies.remember(demo.path, result.written);
-      endSwap(job, name, Boolean(swap), (elapsed) => R.queueRepairSplitDoneLine(elapsed, written.length, leftOut.length, already.length), keptLine(R.queueRepairSplitKept, missing, question));
+      endSwap(job, name, Boolean(swap), (elapsed) => R.queueRepairSplitDoneLine(elapsed, written.length, leftOut.length, already.length), keptLine({ kept: R.queueRepairSplitKept, button: STRINGS.WORKSPACE.MULTI_MAP_ADD_PIECES }, missing, question));
     }
     return Boolean(swap);
   }
@@ -306,11 +306,11 @@ export function createQueueRepair({
   // The kept line `kept(name)`, which names the row's button, or, when the
   // scan left out a file (`missing`, queue_swap.js's onMissing arguments), the
   // line saying why: deleted since, when the row offers Repair again and not
-  // the button, or an identical copy whose row left the queue. Or the line for a
-  // `question` (queue_marks_question.js) answered with Cancel.
-  function keptLine(kept, missing, question) {
+  // `button`, or a queued identical copy that can't stand for it. Or the line for
+  // a `question` (queue_marks_question.js) answered with Cancel.
+  function keptLine({ kept, button }, missing, question) {
     if (!missing && question.answer === MARKS.CANCEL) return STRINGS.COVERED_DEMOS.marksCancelled;
-    return missing ? (name) => STRINGS.MAIN.queueKeptMissing(name, ...missing) : kept;
+    return missing ? (name) => STRINGS.MAIN.queueKeptMissing(name, button, ...missing) : kept;
   }
 
   // Whether a file of `missing` (keptLine's) was deleted since.

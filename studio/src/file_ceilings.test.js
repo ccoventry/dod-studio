@@ -32,9 +32,10 @@ const CEILINGS = {
   'ipc_bridge.js': 2519, // +11: captureFolderDrives, the drive a capture folder's files land on past a junction, for the Setup window's free-space line (#2056); +11: drainFrontendLog, the close's wait for the activity log's queued lines before the window goes (#2012); +2: the calls that say how a demo's file ends (#1972); +50: the seven calls behind Send to DoD Studio, less the progress listening saveProblemReport now shares with them (#2147); +12: renderFfmpegFound, the look for FFmpeg before a batch's clips are finished (#440); +38: the four calls that find and copy demos on Google Drive (#1993); +1: a scan's game path (#621)
   // Over the 600-line prompt when it came in (#2172), at their size plus 3%.
   'strings/capture_config.js': 1014,
-  // Over the prompt once #2137's removal refusals and #1735's kept-row and
-  // Add its maps lines met in one catalog, at its size (623) plus 3%.
-  'strings/workspace.js': 642,
+  // Over the prompt once #2137's removal refusals, #1735's kept-row and Add its
+  // maps lines and #2444's queued copies met in one catalog, at its size (643)
+  // plus 3%.
+  'strings/workspace.js': 662,
   // Over the prompt once #1866's Find Moved Videos list (its toasts, labels and
   // log lines) met dev's #2302 plural wording: its size (606) plus 3%.
   'strings/render.js': 624,

@@ -37,7 +37,7 @@ import { renameUidsInTakeIndex } from './take_index.js';
 import { queueProgress } from './queue_progress.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { clockRound } from './time_format.js';
-import { fileNameOf, folderOf, shortFolder } from './path_display.js';
+import { fileNameOf, folderOf, namesApart, shortFolder } from './path_display.js';
 import { confirmInTurn } from './themed_confirm_turn.js';
 import { demoJobOf } from './queue_demo_jobs.js';
 import { eitherIsDamaged, knownDemo } from './demo_identity.js';
@@ -71,13 +71,10 @@ function allFound(row, copies) {
   return highlightsSetAside(row).every((s) => copies.some(({ found }) => found.has(s)));
 }
 
-/** `demo`'s and its keepers' names for a message: file names, with the
- *  folder added when a copy has the same name. */
+/** `demo`'s and its keepers' names for a message (namesApart). */
 function namesFor({ demo, keepers }) {
-  const own = fileNameOf(demo.path);
-  const clash = keepers.some((k) => fileNameOf(k.path).toLowerCase() === own.toLowerCase());
-  const name = (d) => (clash ? `${fileNameOf(d.path)} (${shortFolder(folderOf(d.path))})` : fileNameOf(d.path));
-  return { name: name(demo), keepers: keepers.map(name) };
+  const [name, ...keeperNames] = namesApart([demo, ...keepers].map((d) => d.path));
+  return { name, keepers: keeperNames };
 }
 
 /** One entry of the question: the copy's name, then a "Remove:" line with

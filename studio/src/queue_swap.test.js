@@ -30,7 +30,7 @@ vi.mock('./queue_progress.js', () => ({
   queueProgress: vi.fn(() => ({ begin: vi.fn(() => 1), show: vi.fn(), end: vi.fn(), ms: vi.fn(() => 0) })),
 }));
 
-const { swapInScanned } = await import('./queue_swap.js');
+const { COPY_UNUSED, swapInScanned } = await import('./queue_swap.js');
 const { createQueueSplit } = await import('./queue_split.js');
 const { createQueueRepair } = await import('./queue_repair.js');
 const { logFrontendEvent, splitDemoAuto, repairDemo, demoSplitStatus } = await import('./ipc_bridge.js');
@@ -191,12 +191,12 @@ describe('swapInScanned', () => {
     });
     expect(await swapInScanned({ ...q, getDemos: q.getDemos, onMissing }, original, paths)).toBeNull();
     expect(q.demos).toEqual([original]);
-    const copies = [{ file: 'two_maps_1_dod_anzio.dem', row: 'anzio_from_usb.dem', gone: true }];
+    const copies = [{ file: 'two_maps_1_dod_anzio.dem', row: 'anzio_from_usb.dem', why: COPY_UNUSED.LEFT }];
     expect(onMissing).toHaveBeenCalledWith([], copies);
     expect(logFrontendEvent).toHaveBeenCalledTimes(1);
     expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.MAIN.queueSwapCopyLog('two_maps.dem', copies));
-    expect(STRINGS.MAIN.queueKeptMissing('two_maps.dem', [], copies)).toBe(
-      'two_maps.dem stays in the queue: two_maps_1_dod_anzio.dem is an identical copy of anzio_from_usb.dem, which is no longer in the queue, so nothing was put in its place.');
+    expect(STRINGS.MAIN.queueKeptMissing('two_maps.dem', 'Add its maps', [], copies)).toBe(
+      'two_maps.dem stays in the queue: two_maps_1_dod_anzio.dem is an identical copy of anzio_from_usb.dem, which is no longer in the queue, so nothing was put in its place. To finish, press Add its maps on its row.');
   });
 
   it('counts a piece queued before the scan as in, and reports it as queued already', async () => {
@@ -334,7 +334,7 @@ describe('Split Maps from the queue', () => {
     expect(await split(q).addSplitPieces(original, ['two_maps_split1_anzio.dem', 'two_maps_split2_flash.dem'])).toBe(false);
     expect(q.demos).toEqual([original]);
     expect(matchSplitHighlights).not.toHaveBeenCalled();
-    expect(showToast).toHaveBeenCalledWith(STRINGS.MAIN.queueKeptMissing('two_maps.dem', ['two_maps_split1_anzio.dem']), 'warning', 10000);
+    expect(showToast).toHaveBeenCalledWith(STRINGS.MAIN.queueKeptMissing('two_maps.dem', 'Add its maps', ['two_maps_split1_anzio.dem']), 'warning', 10000);
   });
 
   it('Add its maps does nothing while a repair of the same demo runs', async () => {
@@ -443,7 +443,7 @@ describe('Repair and Repair & Split from the queue', () => {
     const q = queueWith([original]);
     expect(await repair(q, copies).addQueuedRepair(original, repaired.path)).toBe(true);
     expect(q.demos).toEqual([original]);
-    expect(showToast).toHaveBeenCalledWith(STRINGS.MAIN.queueKeptMissing('damaged.dem', ['damaged_repaired.dem']), 'warning', 10000);
+    expect(showToast).toHaveBeenCalledWith(STRINGS.MAIN.queueKeptMissing('damaged.dem', 'Add its repair', ['damaged_repaired.dem']), 'warning', 10000);
     expect(copies.remember).not.toHaveBeenCalled();
   });
 

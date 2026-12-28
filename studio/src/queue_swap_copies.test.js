@@ -168,7 +168,41 @@ describe.each(WAYS)('%s, whose new demo is an identical copy of a demo queued fr
     await start(q, original);
     expect(q.demos).toEqual([original]);
     expect(original.streaks[0].curation).toBe('Skip');
-    expect(showToast).toHaveBeenLastCalledWith(`two.dem stays in the queue: ${copyPath.split('/').at(-1)} is an identical copy of anzio.dem, which is no longer in the queue, so nothing was put in its place.`, 'warning', 10000);
+    expect(showToast).toHaveBeenLastCalledWith(`two.dem stays in the queue: ${copyPath.split('/').at(-1)} is an identical copy of anzio.dem, which is no longer in the queue, so nothing was put in its place. To finish, press ${copyPath === REPAIRED ? 'Add its repair' : 'Add its maps'} on its row.`, 'warning', 10000);
+  });
+
+  it("keeps the original when the queued copy's own file is missing and stays the one used, and swaps once the new file is", async () => {
+    const original = row('C:/demos/two.dem', [highlight({ curation: 'Skip' })]);
+    const twin = Object.assign(row(TWIN, [highlight()]), { missing: true });
+    const q = queueOf([original, twin], { copyOf: new Map([[copyPath, twin]]) });
+    await start(q, original);
+    expect(q.demos).toEqual([original, twin]);
+    expect(twin.streaks[0].curation).toBeUndefined();
+    const button = copyPath === REPAIRED ? 'Add its repair' : 'Add its maps';
+    expect(showToast).toHaveBeenLastCalledWith(`two.dem stays in the queue: ${copyPath.split('/').at(-1)} is an identical copy of anzio.dem, whose own file is missing, so nothing was put in its place. To finish, press ${button} on its row and choose Use these files.`, 'warning', 10000);
+    themedConfirm.mockResolvedValue(true);
+    await start(q, original);
+    expect(q.demos).not.toContain(original);
+    expect(twin).toMatchObject({ path: copyPath, missing: false });
+    expect(twin.streaks[0].curation).toBe('Skip');
+  });
+
+  it('names the folders of a queued copy that has the new demo\'s own name, in the log and the toast', async () => {
+    const name = copyPath.split('/').at(-1);
+    const [here, there] = [`${name} (C:/demos)`, `${name} (D:/usb)`];
+    const original = row('C:/demos/two.dem', [highlight({ curation: 'Skip' })]);
+    const twin = row(`D:/usb/${name}`, [highlight({ curation: 'Keep' })]);
+    let leaves = true;
+    const q = queueOf([original, twin], {
+      copyOf: new Map([[copyPath, twin]]), during: (queue) => { if (leaves) queue.demos = queue.demos.filter((d) => d !== twin); },
+    });
+    await start(q, original);
+    expect(showToast).toHaveBeenLastCalledWith(expect.stringContaining(`${here} is an identical copy of ${there}, which is no longer in the queue`), 'warning', 10000);
+    leaves = false;
+    q.demos = [original, twin];
+    confirmInTurn.mockResolvedValueOnce('queued');
+    await start(q, original);
+    expect(lines()).toContain(`[queue] two.dem: ${there}, in the queue already, is identical to ${here} and stands for it`);
   });
 
   it('puts the work on the row a rescan of the queued copy made while its question was open', async () => {
@@ -207,7 +241,7 @@ describe('a queued identical copy beside the other pieces (#2444)', () => {
     expect(await add(q, two)).toBe(false);
     expect(q.demos).toEqual([two, twin]);
     expect(twin.streaks[0].curation).toBeUndefined();
-    expect(showToast).toHaveBeenLastCalledWith(STRINGS.MAIN.queueKeptMissing('two.dem', ['two_split2_flash.dem']), 'warning', 10000);
+    expect(showToast).toHaveBeenLastCalledWith(STRINGS.MAIN.queueKeptMissing('two.dem', 'Add its maps', ['two_split2_flash.dem']), 'warning', 10000);
   });
 
   it('one question covers a first piece queued as that file and a second queued as a copy', async () => {
