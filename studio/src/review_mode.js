@@ -69,19 +69,19 @@ async function gameRunning() {
  *  - getGamePath(): the hl.exe path as set in Configuration now.
  *  - leaveOutMissingWads(paths, gamePath): missing_wads.js's, resolving to the paths
  *    whose map is missing a WAD file (#1592), said and logged there
- * Returns `{ startReview, countNow, isReviewing, isReviewOf, refusePreview }`: review_from_game.js starts the
+ * Returns `{ startReview, countNow, fillPlayers, isReviewing, isReviewOf, refusePreview }`: review_from_game.js starts the
  * game's own requests with the first (#1142); the second says whether the
  * game may still send answers for highlights in the queue, or a review that
  * was clicked is on its way to it (#1963); the third whether one of those
  * names the demo file at a path, whose row then can't move to another (#1993);
  * the fourth whether a review running in the game refuses Launch Preview,
  * which it then says, with Stop. countNow() is how many highlights a click on
- * Review would send now, by the same demos, boxes and rules, before it asks
- * about missing files.
+ * Review would send now, by the same demos, boxes and rules, before it looks for
+ * missing demos and WAD files. fillPlayers() brings the HLTV box's list up to date.
  */
 export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQueueOrder = (paths) => paths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
   const btn = document.querySelector('#review-highlights-btn');
-  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, countNow: () => 0, isReviewing: () => false, isReviewOf: () => false, refusePreview: () => false };
+  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, countNow: () => 0, fillPlayers: () => {}, isReviewing: () => false, isReviewOf: () => false, refusePreview: () => false };
   let answers = 0;
   let running = false;
   // Reviews being started: their highlights are picked, but the game doesn't have them yet.
@@ -98,8 +98,11 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
   // player is still there.
   const hltvSelect = document.querySelector('#review-hltv-select');
   let hltvKey = null;
-  /** The box's choice, the default when it is a player no longer among `recorders`. */
+  const keyOf = (recorders) => recorders.map((p) => `${p.id}\t${p.label}`).join('\n');
+  /** The box's choice: what it shows while it lists `recorders`, else what it will
+   *  show then, the default for a player no longer among them. */
   const hltvChoice = (recorders) => {
+    if (hltvSelect && keyOf(recorders) === hltvKey) return hltvSelect.value;
     const keep = hltvPick?.choice() ?? hltvSelect?.value;
     const known = Object.values(HLTV_PLAYERS).includes(keep) || recorders.some((p) => p.id === keep);
     return known ? keep : HLTV_PLAYERS.MISSING;
@@ -107,10 +110,10 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
   const fillHltvSelect = () => {
     if (!hltvSelect) return;
     const recorders = getRecorders?.() || [];
-    const key = recorders.map((p) => `${p.id}\t${p.label}`).join('\n');
+    const key = keyOf(recorders);
     if (key === hltvKey) return;
-    hltvKey = key;
     const choice = hltvChoice(recorders);
+    hltvKey = key;
     hltvSelect.textContent = '';
     const add = (value, label) => {
       const option = document.createElement('option');
@@ -316,5 +319,5 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, inQue
     if (running) toastRefused('viewdemo');
     return running;
   };
-  return { startReview, countNow, isReviewing: () => running || starting > 0, isReviewOf, refusePreview };
+  return { startReview, countNow, fillPlayers: fillHltvSelect, isReviewing: () => running || starting > 0, isReviewOf, refusePreview };
 }

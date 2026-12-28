@@ -109,6 +109,31 @@ test('ticks outlast a search, and say how many it hides', async ({ page }) => {
   await expect(tickWords(page)).toHaveText('6 of 6 ticked');
 });
 
+test('Review counts again as an HLTV player is picked and taken off', async ({ page }) => {
+  const demos = makeList().filter((d) => d.is_pov === false);
+  demos[0].streaks.forEach((s, i) => Object.assign(s, { target_player: ['stealth', 'Brain'][i], steam_id: `7656119000000000${i}` }));
+  await bootList(page, { demos });
+  await page.getByRole('button', { name: 'Review options' }).click();
+  await page.locator('#review-hltv-select').selectOption('picked');
+  await expect(review(page)).toHaveText('Review 0 highlights');
+  await page.locator('#review-hltv-add-player').selectOption({ label: 'stealth' });
+  await expect(review(page)).toHaveText('Review 1 highlight');
+  await page.locator('.review-hltv-chip-x').click();
+  await expect(review(page)).toHaveText('Review 0 highlights');
+});
+
+test('a project\'s HLTV player shows in the box as the count goes by them', async ({ page }) => {
+  await bootList(page, { demos: [] });
+  await page.evaluate((demos) => Object.assign(window.__mockInvokeHandlers, {
+    'plugin:dialog|open': () => 'D:/p/monday.dodstudio',
+    load_project_session: () => JSON.stringify({ version: '1', demos, takeIndex: {}, review: { hltv: '1', hltv_players: [] } }),
+    files_exist: ({ paths }) => paths.map(() => true),
+  }), makeList());
+  await page.evaluate(() => document.querySelector('#load-project-btn').click());
+  await expect(cards(page)).toHaveCount(6);
+  await expect(page.locator('#review-hltv-select')).toHaveValue('1');
+});
+
 test('Review says how many highlights it plays, as its toast then does', async ({ page }) => {
   // Without the missing demo, which a review asks about first.
   await bootList(page, { demos: makeList().filter((d) => !d.missing) });
@@ -300,6 +325,7 @@ test('a half in parts is one card, its length and counts added up, that opens an
 
 test('an empty list says how to fill it and has nothing else under the header', async ({ page }) => {
   await bootList(page, { demos: [] });
+  await expect(review(page)).toHaveText('Review highlights');
   await expect(pane(page).locator('.demos-drop')).toBeVisible();
   await expect(pane(page).locator('.demos-drop')).toHaveText(/^No demos yet/);
   await expect(pane(page).locator('.demos-foot')).toBeHidden();

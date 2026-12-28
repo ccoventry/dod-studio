@@ -444,7 +444,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       confirmTrackedRemove: (demo) => requestTrackedDeleteConfirm(demo), removeDemo: removeQueuedDemo })),
     sameHighlights,
   });
-  startNewUi({ session: projectSession, getDemos: queue.getDemos, getTakeIndex: () => takeIndex, countReview: reviewMode.countNow, persist: () => persistAppSettings() }); // the new look's switch
+  startNewUi({ session: projectSession, getDemos: queue.getDemos, getTakeIndex: () => takeIndex, reviewMode, persist: () => persistAppSettings() }); // the new look's switch
   // Right-click menu on the queue's rows: demo_context_menu.js.
   startDemoContextMenu({ startReview: reviewMode.startReview, ensureDemoFiles, demoGroupActions: demoGroups.menuActions });
   // The in-game Review tab's From the start / From here (#1142).

@@ -326,18 +326,24 @@ describe('countNow', () => {
   const recorders = [{ id: '1', names: ['m00cat'], label: 'm00cat' }];
 
   /** The count, and how many highlights a click then sends. */
-  async function both({ covers = 'all', ticked = [], choice = 'missing', picked = [] }) {
+  async function both({ covers = 'all', ticked = [], choice = 'missing', picked = [], box = null, sameHighlights }) {
     const { startHighlightReview } = await import('./ipc_bridge.js');
     startHighlightReview.mockReset();
     startHighlightReview.mockResolvedValue({ count: 1, launched: true });
     (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
     const button = { addEventListener: vi.fn(), disabled: false };
-    globalThis.document = { querySelector: (s) => ({ '#review-highlights-btn': button, '#review-covers-select': { value: covers } })[s] ?? null };
+    const select = box && { addEventListener: vi.fn(), appendChild: vi.fn() };
+    let picker = box ?? choice;
+    globalThis.document = {
+      querySelector: (s) => ({ '#review-highlights-btn': button, '#review-covers-select': { value: covers }, '#review-hltv-select': select })[s] ?? null,
+      createElement: () => ({}),
+    };
     const { countNow } = initReviewMode({
       getDemos: () => list, getCheckedPaths: () => ticked, getShownPaths: () => ['a.dem', 'h.dem'], onChanged: vi.fn(), getGamePath: () => '',
-      getRecorders: () => recorders, recorderOf: () => null, leaveOutMissingWads: async () => new Set(),
-      hltvPick: { choice: () => choice, players: () => picked, refresh: vi.fn() },
+      getRecorders: () => recorders, recorderOf: () => null, leaveOutMissingWads: async () => new Set(), sameHighlights,
+      hltvPick: { choice: () => picker, players: () => picked, refresh: vi.fn() },
     });
+    picker = choice;
     const count = countNow();
     button.addEventListener.mock.calls.find(([type]) => type === 'click')[1]();
     if (count) await vi.waitFor(() => expect(startHighlightReview).toHaveBeenCalled());
@@ -355,6 +361,20 @@ describe('countNow', () => {
 
   it('takes the default players when the one picked has left the queue', async () => {
     expect(await both({ choice: 'gone', ticked: ['h.dem'] })).toEqual([1, 1]);
+  });
+
+  it('goes by what the HLTV box shows once a project picks a player it doesn\'t list', async () => {
+    expect(await both({ box: 'all', choice: 'gone', ticked: ['h.dem'] })).toEqual([2, 2]);
+  });
+
+  it('leaves a copy out, and reads the marks of a highlight\'s other copies', async () => {
+    const [first, second] = list[0].streaks;
+    const sameHighlights = {
+      markOf: (s) => (s === second ? 'Skip' : s.curation),
+      reviewSkips: () => new Map([[streakUid('h.dem', list[1].streaks[0]), streakUid('a.dem', first)]]),
+    };
+    expect(await both({ covers: 'keep', choice: 'all' })).toEqual([4, 4]);
+    expect(await both({ covers: 'keep', choice: 'all', sameHighlights })).toEqual([2, 2]);
   });
 });
 

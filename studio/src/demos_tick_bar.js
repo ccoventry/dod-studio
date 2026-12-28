@@ -17,12 +17,12 @@ const hasHltv = (demo) => demo.is_pov === false || (demo.streaks || []).some((s)
 
 /**
  * Builds the bar and its panel into `parent`, which is in the page. `getDemos()` is the queue,
- * `countReview()` how many highlights Review would play now; `undo` collects what puts
+ * `reviewMode` is review_mode.js's, whose count the Review button says; `undo` collects what puts
  * today's controls back.
  * @returns {{ refresh: () => void }}  refresh() after each draw of the list and
  *   each change of the ticks.
  */
-export function buildTickBar(parent, { getDemos, countReview, undo }) {
+export function buildTickBar(parent, { getDemos, reviewMode, undo }) {
   const bar = el('div', 'demos-tick-bar');
   bar.setAttribute('role', 'toolbar');
   bar.setAttribute('aria-label', S.TICK_BAR_LABEL);
@@ -64,12 +64,15 @@ export function buildTickBar(parent, { getDemos, countReview, undo }) {
     const demos = getDemos();
     const ticked = getCheckedDemoPaths();
     const shown = getVisibleDemos().map((d) => d.path);
+    // The count goes by a loaded project's player at once, so the box has to show
+    // them too. Not while it is in use: an open list would close.
+    if (!hltvRows.contains(document.activeElement)) reviewMode.fillPlayers();
     ticks.textContent = tickText({ ticked, shown, total: demos.length });
     plays.textContent = covers.value === REVIEW_COVERS.ALL ? '' : S.reviewPlays(covers.selectedOptions[0]?.textContent ?? '');
-    review.textContent = demos.length ? S.reviewButton(countReview()) : STRINGS.REVIEW.BUTTON;
+    review.textContent = demos.length ? S.reviewButton(reviewMode.countNow()) : STRINGS.REVIEW.BUTTON;
     hltvRows.hidden = !demos.some(hasHltv);
   }
-  // Each box there changes what a review plays, and none of them draws the list. The
+  // The marks and HLTV boxes there change what a review plays, and none of them draws the list. The
   // picker's own listeners are on the boxes, so they have run by the time it gets here.
   panel.addEventListener('change', refresh);
   hltvRows.addEventListener('click', refresh);
