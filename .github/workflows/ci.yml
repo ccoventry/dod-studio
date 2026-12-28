@@ -201,6 +201,9 @@ jobs:
           "$ffmpeg" -hide_banner -version | head -1 | tee version.txt
           grep -q "^ffmpeg version ${{ matrix.ffmpeg }}" version.txt
           echo "DODSTUDIO_TEST_FFMPEG=$ffmpeg" >> "$GITHUB_ENV"
+          # A render test writes here: the temp folder is on the Windows drive,
+          # which Studio keeps 50 GB free on, more than the runner has.
+          echo "DOD_RENDER_TEST_DIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
