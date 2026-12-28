@@ -162,7 +162,8 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
       box.select();
       return;
     }
-    // After Enter or an arrow key it goes on behind the number: setting it takes the caret there.
+    // After Enter or an arrow key, typing goes on behind the number: setting the value
+    // moves the caret to its end.
     const number = box.value;
     box.value = '';
     box.value = number;

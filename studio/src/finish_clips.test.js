@@ -358,6 +358,8 @@ describe('createFinishController', () => {
     controller.onJobsSnapshot([job('0', 'D:\\a', 'Rendering')]);
     controller.request(request(['D:\\a']));
     controller.onJobsSnapshot([job('0', 'D:\\a', 'Finished')]);
+    // At once: the end of that batch asks straight after its last snapshot.
+    expect(controller.ownsJobs([job('0', 'D:\\a', 'Finished')])).toBe(true);
     await flush();
     expect(calls).toEqual([]);
     expect(deps.onDone).toHaveBeenCalledWith(expect.objectContaining({ finished: 1, total: 1 }), expect.anything());
@@ -387,6 +389,22 @@ describe('createFinishController', () => {
     await flush();
     expect(calls).toEqual([]);
     expect(deps.onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('notices a Start made while it reads the list', async () => {
+    const { deps, calls, controller } = harness({ queueResult: 1 });
+    controller.onJobsSnapshot([job('1', 'D:\\a', 'Queued')]);
+    deps.jobs.mockImplementationOnce(async () => {
+      deps.inHand.mockImplementation(() => true);
+      return [job('1', 'D:\\a', 'Queued')];
+    });
+    controller.request(request(['D:\\a']));
+    await flush();
+    expect(calls).toEqual([]);
+    deps.inHand.mockImplementation(() => false);
+    await controller.lookAgain();
+    await flush();
+    expect(calls.map((c) => c[0])).toEqual(['remove', 'queue', 'start']);
   });
 
   it('a take another batch finished during the scan is done, not a failure', async () => {

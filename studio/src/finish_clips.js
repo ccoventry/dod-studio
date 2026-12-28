@@ -195,6 +195,9 @@ export function createFinishController(deps) {
 
   const foldersOf = (requests) => requests.flatMap((request) => request.payload.render_directories);
 
+  /** Whether the list is somebody else's for now, for `requests` that wait. */
+  const taken = (requests) => settling > 0 || deps.inHand() || renderQueueBusy(lastJobs, foldersOf(requests));
+
   /** Reads the list as it is now, unless a snapshot says so meanwhile. */
   async function readList() {
     const before = snapshots;
@@ -212,13 +215,18 @@ export function createFinishController(deps) {
 
   async function launch(request) {
     const own = request.payload.render_directories;
+    // Said in the snapshot's own turn: the Render tab asks ownsJobs() right after it.
+    if (foldersLeftToRender(own, lastJobs).length === 0) {
+      finishedAlready(own);
+      return;
+    }
     launching = true;
     deps.onScanning?.(request);
     let queued = null;
     try {
       // The last snapshot can be older than a Start that has since taken these rows.
       await readList();
-      if (renderQueueBusy(lastJobs, foldersOf([request, ...pending]))) {
+      if (taken([request, ...pending])) {
         pending.unshift(request);
         launching = false;
         deps.onWaiting(request);
@@ -287,7 +295,7 @@ export function createFinishController(deps) {
 
   function pump() {
     if (launching || active || pending.length === 0) return;
-    if (settling || deps.inHand() || renderQueueBusy(lastJobs, foldersOf(pending))) {
+    if (taken(pending)) {
       deps.onWaiting(pending[0]);
       return;
     }
