@@ -40,7 +40,8 @@ const RESUMED: &str = "GAME_RESUMED";
 
 /// Whether the hang now running is news for Studio, and whether the Studio
 /// reading the pipe has been told of it, so its end is told only after its
-/// start.
+/// start. A Studio that goes and another that comes between two looks count as
+/// one.
 #[derive(Debug, Default)]
 pub(super) struct FreezeNotice {
     running: bool,

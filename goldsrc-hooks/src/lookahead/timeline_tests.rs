@@ -422,7 +422,10 @@ fn a_demo_cut_off_before_its_directory_reads_up_to_the_cut() {
     let whole = read(fixture(), &|| false).unwrap();
     let all: Vec<_> = whole.recorder.drawn().collect();
     let mut file = std::fs::read(FIXTURE).unwrap();
-    file.truncate(file.len() * 3 / 5);
+    let cut = file.len() * 3 / 5;
+    let mut filled_up = file.clone();
+    filled_up[cut..].fill(0);
+    file.truncate(cut);
     // Cut off afterwards, its header still names a directory past the end;
     // never finished, it names none.
     let mut never_finished = file.clone();
@@ -445,6 +448,16 @@ fn a_demo_cut_off_before_its_directory_reads_up_to_the_cut() {
         );
         assert!(kept[..] == all[..kept.len()]);
     }
+    // A copy that stopped there, with zeros up to its whole size: at most the
+    // frame the cut fell in on top, never the zeros.
+    let plain = read(std::io::Cursor::new(&filled_up[..cut]), &|| false).unwrap();
+    let t = read(std::io::Cursor::new(&filled_up), &|| false).unwrap();
+    assert!(t.frames <= plain.frames + 1, "{}", t.summary());
+    assert!(
+        t.recorder.len() <= plain.recorder.len() + 1,
+        "{}",
+        t.summary()
+    );
 }
 
 /// The fixture with its frames from `cut` on replaced by `tail`, and its
