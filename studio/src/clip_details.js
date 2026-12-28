@@ -80,7 +80,7 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
     wireKillRange(node, streak, () => afterMove(edited));
     wireClipName(node, { demo, streak, projectTeams: getProjectTeams(), onChange: edited });
     const wireSame = () => wireUseOnBoth(node, {
-      streak, demo, conflict: same.conflictOf(streak), stillInQueue: (s) => same.holds(s), onChanged: answered,
+      streak, demo, conflictNow: () => same.conflictOf(streak), stillInQueue: (s) => same.holds(s), onChanged: answered,
     });
     const note = sameHighlightNote(streak, same, everyPlayer);
     node.querySelector('.same-highlight-slot').innerHTML = note;

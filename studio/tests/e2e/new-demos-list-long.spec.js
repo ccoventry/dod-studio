@@ -56,25 +56,25 @@ for (const [width, height] of [[1440, 900], [960, 640], [800, 600]]) {
     expect(await sideways(page)).toEqual([0, 0]);
   });
 
-  test(`Recorded by a player with many names is a chip of one line, ${width}px wide`, async ({ page }) => {
+  test(`Recorded by a player with many names is one line, ${width}px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await bootList(page, { demos: longList() });
     await pane(page).locator('.demos-filters-btn').click();
     await box(page, '#master-player-filter').selectOption('76561198000000009');
     await inside(page, pane(page).getByRole('group', { name: 'Filters', exact: true }), '#master-player-filter');
     await pane(page).getByRole('button', { name: 'Done' }).click();
-    const chip = pane(page).getByRole('group', { name: 'Filters on' }).getByRole('button');
-    await expect(chip).toHaveAttribute('title', /^Recorded by an old name of theirs 1 .*theirs 24/);
-    const [at, bar] = [await chip.boundingBox(), await pane(page).locator('.demos-tick-bar').boundingBox()];
+    const word = pane(page).getByRole('group', { name: 'Filters on' }).getByRole('button');
+    await expect(word).toHaveAttribute('title', /^Recorded by an old name of theirs 1 .*theirs 24/);
+    const [at, bar] = [await word.boundingBox(), await pane(page).locator('.demos-tick-bar').boundingBox()];
     expect(at.height).toBeLessThan(30);
     expect(at.y + at.height).toBeLessThanOrEqual(bar.y);
     // Its words stay in it, and its cross in sight.
-    expect(await chip.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
-    const cross = await chip.locator('.demos-chip-x').boundingBox();
+    expect(await word.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
+    const cross = await word.locator('.demos-filter-x').boundingBox();
     expect(cross.x + cross.width).toBeLessThanOrEqual(at.x + at.width);
     expect(await sideways(page)).toEqual([0, 0]);
-    await chip.click();
-    await expect(chip).toHaveCount(0);
+    await word.click();
+    await expect(word).toHaveCount(0);
   });
 }
 
@@ -118,7 +118,7 @@ for (const width of [800, 960, 1152, 1440]) {
     await side(page).evaluate((el) => { el.style.paddingRight = '15px'; });
     await filters.click();
     const panel = pane(page).getByRole('group', { name: 'Filters', exact: true });
-    for (const chip of await panel.locator('.demos-chip').all()) if (await chip.isEnabled()) await chip.click();
+    for (const tick of await panel.getByRole('checkbox').all()) if (await tick.isEnabled()) await tick.check();
     await panel.getByRole('button', { name: 'Done' }).click();
     await expect(filters).toHaveText(/[3-9]/);
     expect(await apart()).toBeLessThan(4);
@@ -208,7 +208,7 @@ test('Enter on Clear all keeps the focus in the panel', async ({ page }) => {
   await bootList(page);
   await pane(page).locator('.demos-filters-btn').click();
   const filters = pane(page).getByRole('group', { name: 'Filters', exact: true });
-  await filters.getByRole('button', { name: 'Multi-kill' }).click();
+  await filters.getByRole('checkbox', { name: 'Multi-kill' }).check();
   await filters.getByRole('button', { name: 'Clear all' }).press('Enter');
   await expect(filters.getByRole('button', { name: 'Clear all' })).toBeDisabled();
   await expect(filters.getByRole('button', { name: 'Done' })).toBeFocused();

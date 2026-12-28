@@ -289,15 +289,15 @@ html.new-ui #detail-pane .group-part-chip {
   font-size: 12px !important;
 }
 
-/* The tags: words with their tooltips. */
-html.new-ui #detail-pane .highlight-tags {
+/* The tags, on an open clip too: words with their tooltips. */
+html.new-ui :is(#detail-pane, .clip-details) .highlight-tags {
   gap: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-html.new-ui #detail-pane .highlight-tag {
+html.new-ui :is(#detail-pane, .clip-details) .highlight-tag {
   padding: 0;
   border: 0;
   background: none;
@@ -307,7 +307,7 @@ html.new-ui #detail-pane .highlight-tag {
 }
 
 /* After a tag, so a second line starts with a word. */
-html.new-ui #detail-pane .highlight-tag:not(:last-child)::after {
+html.new-ui :is(#detail-pane, .clip-details) .highlight-tag:not(:last-child)::after {
   content: '·';
   margin: 0 6px;
 }

@@ -926,11 +926,6 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   border-radius: 8px;
 }
 
-.clip-details .highlight-tags {
-  padding: 0;
-  border: 0;
-}
-
 .clip-details .same-highlight-slot:empty {
   display: none;
 }

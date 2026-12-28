@@ -3,11 +3,41 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
-const { handTickTitle, undoUseOnBoth, demoLabels, rowDim, UNDO_REFUSED_TOAST_MS } = await import('./same_highlight_rows.js');
+const { handTickTitle, undoUseOnBoth, wireUseOnBoth, demoLabels, rowDim, UNDO_REFUSED_TOAST_MS } = await import('./same_highlight_rows.js');
 const { applyAnswerToOtherCopy, snapshotAnswers } = await import('./same_highlight_answer.js');
 const { showToast } = await import('./toast.js');
 const { logFrontendEvent } = await import('./ipc_bridge.js');
 const { STRINGS } = await import('./strings.js');
+
+describe('Use on both', () => {
+  function pressed(conflictNow) {
+    let press;
+    const card = { querySelector: () => ({ addEventListener: (_, f) => { press = f; } }) };
+    const onChanged = vi.fn();
+    const streak = { kills: [], curation: 'Skip' };
+    wireUseOnBoth(card, { streak, demo: { path: 'D:/a.dem' }, conflictNow, onChanged });
+    return { press, onChanged };
+  }
+
+  it('writes to the copy that is there at the press, not the one a rescan replaced', () => {
+    const [before, after] = [{ kills: [], curation: 'Keep' }, { kills: [], curation: 'Keep' }];
+    let other = before;
+    const { press, onChanged } = pressed(() => ({ other, otherDemo: { path: 'D:/b.dem' } }));
+    other = after;
+    press();
+    expect(after.curation).toBe('Skip');
+    expect(before.curation).toBe('Keep');
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('says nothing once the copies agree', () => {
+    showToast.mockClear();
+    const { press, onChanged } = pressed(() => null);
+    press();
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
+  });
+});
 
 describe('Undo of Use on both (#1590)', () => {
   function used() {

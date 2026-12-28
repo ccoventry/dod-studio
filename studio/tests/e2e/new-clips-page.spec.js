@@ -493,6 +493,40 @@ test('Use on both shows the merged note and takes its line away', async ({ page 
   await expect(details.locator('.same-highlight-use-btn')).toHaveCount(1);
 });
 
+test('Use on both answers for the copy that is there now, after a rescan of its demo too', async ({ page }) => {
+  const demos = makeDemos();
+  const [, anzio] = demos;
+  const copy = { ...structuredClone(anzio), path: 'D:/copies/2026-09-28_scrim_anzio.dem', file_key: 'copy' };
+  anzio.streaks[0].notes = 'mine';
+  copy.streaks[0].notes = 'theirs';
+  await bootClips(page, { project: makeProject([...demos, copy]) });
+  await row(page, 'mine').locator('.clip-open').click();
+  const use = page.locator('.clip-details .same-highlight-use-btn');
+  await expect(use).toHaveCount(1);
+  // New highlights with the same answers, so the line says the same.
+  const bare = { ...copy, file_key: 'scanned again', streaks: copy.streaks.map((s) => ({ ...s, notes: undefined, curation: undefined, status: undefined })) };
+  await page.evaluate((demo) => {
+    window.__mockInvokeHandlers.scan_directory = () => ({ demos: [demo], unchanged: 0, copies: [], cancelled: false });
+    document.querySelector('#add-folder-btn').click();
+  }, bare);
+  await expect.poll(async () => (await calls(page, 'log_frontend_event')).some(({ message }) => /^\[scan\] finished .*: 1 demo read/.test(message))).toBe(true);
+  await use.click();
+  await expect(page.locator('.clip-details .streak-notes-input')).toHaveValue(/mine[\s\S]*theirs/);
+  await expect(use).toHaveCount(0);
+});
+
+test('an open clip\'s tags are words, with what they mean in a tooltip', async ({ page }) => {
+  await bootClips(page);
+  await row(page, 'avalanche_opening_6k').locator('.clip-open').click();
+  const tags = page.locator('.clip-details .highlight-tag');
+  await expect(tags).toHaveText(['Grenade', 'Pistol']);
+  for (const tag of await tags.all()) {
+    await expect(tag).toHaveCSS('border-top-width', '0px');
+    await expect(tag).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(tag).toHaveAttribute('title', /./);
+  }
+});
+
 test('an open clip stays while its note stops matching the search, and keeps the caret', async ({ page }) => {
   await bootClips(page);
   await page.locator('.clips-search').fill('window');

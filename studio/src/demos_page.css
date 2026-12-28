@@ -96,7 +96,7 @@ html.new-ui #master-pane .queue-attention-review-btn {
 /* ── Buttons, boxes and panels ─────────────────────────────────────────────── */
 
 .demos-control,
-.demos-page .demos-panel button:not(.demos-chip, .demos-text-btn, .review-hltv-chip-x) {
+.demos-page .demos-panel button:not(.demos-text-btn, .review-hltv-chip-x) {
   height: 32px;
   padding: 0 12px;
   border: 1px solid var(--line);
@@ -110,7 +110,7 @@ html.new-ui #master-pane .queue-attention-review-btn {
 
 .demos-control:hover,
 .demos-control[aria-expanded="true"],
-.demos-page .demos-panel button:not(.demos-chip, .demos-text-btn, .review-hltv-chip-x):hover {
+.demos-page .demos-panel button:not(.demos-text-btn, .review-hltv-chip-x):hover {
   background: var(--panel-raised);
   border-color: var(--border-accent);
 }
@@ -320,43 +320,55 @@ html.new-ui .demos-find #demo-search-input {
   text-underline-offset: 3px;
 }
 
-.demos-chips {
+.demos-filter-ticks {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px 16px;
 }
 
-.demos-chip {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: none;
+.demos-filter-tick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  color: var(--text-strong);
+}
+
+.demos-filter-tick:has(> :disabled) {
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
 }
 
-.demos-chip:hover:not(:disabled) {
-  background: var(--panel-raised);
-  color: var(--text-strong);
+/* The filters that are on: words, each with its ×. */
+.demos-filters-on {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
 }
 
-.demos-chip[aria-pressed="true"],
-.demos-filters-on .demos-chip {
-  border-color: var(--accent);
-  background: var(--accent-wash);
-  color: var(--text-strong);
-}
-
-.demos-filters-on .demos-chip {
+.demos-filter-on {
   display: inline-flex;
   align-items: center;
   max-width: 100%;
   height: 26px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 600;
 }
 
-.demos-chip-text,
+.demos-filter-on:hover {
+  background: none;
+  color: var(--text-strong);
+}
+
+.demos-filter-on:hover .demos-filter-text {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.demos-filter-text,
 .demos-hltv .review-hltv-chip > span {
   min-width: 0;
   overflow: hidden;
@@ -369,7 +381,7 @@ html.new-ui .demos-find #demo-search-input {
   max-width: 100%;
 }
 
-.demos-chip-x {
+.demos-filter-x {
   flex: none;
   margin-left: 6px;
   color: var(--muted);
@@ -488,6 +500,7 @@ html.new-ui .demos-review-row #review-highlights-btn:hover:not(:disabled) {
 
 /* The design's tick box. */
 .demos-tick-bar > input[type="checkbox"],
+.demos-filter-tick > input[type="checkbox"],
 html.new-ui #master-demo-table-body input[type="checkbox"] {
   appearance: none;
   flex: none;
@@ -501,12 +514,14 @@ html.new-ui #master-demo-table-body input[type="checkbox"] {
 }
 
 .demos-tick-bar > input[type="checkbox"]:is(:checked, :indeterminate),
+.demos-filter-tick > input[type="checkbox"]:checked,
 html.new-ui #master-demo-table-body input[type="checkbox"]:is(:checked, :indeterminate) {
   border-color: var(--accent);
   background: var(--accent);
 }
 
 .demos-tick-bar > input[type="checkbox"]:checked::before,
+.demos-filter-tick > input[type="checkbox"]:checked::before,
 html.new-ui #master-demo-table-body input[type="checkbox"]:checked::before {
   content: "";
   width: 5px;

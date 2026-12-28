@@ -8,7 +8,7 @@ const pane = (page) => page.locator('#master-pane');
 const cards = (page) => page.locator('#master-demo-table-body .demo-card');
 const card = (page, name) => cards(page).filter({ hasText: name });
 const filtersButton = (page) => pane(page).locator('.demos-filters-btn');
-const filterChip = (page, name) => pane(page).getByRole('group', { name: 'Filters', exact: true }).getByRole('button', { name, exact: true });
+const filterTick = (page, name) => pane(page).getByRole('group', { name: 'Filters', exact: true }).getByRole('checkbox', { name, exact: true });
 const filtersOn = (page) => pane(page).getByRole('group', { name: 'Filters on' }).getByRole('button');
 const tickWords = (page) => pane(page).locator('.demos-tick-words');
 const review = (page) => page.locator('#review-highlights-btn');
@@ -44,7 +44,7 @@ for (const [width, height] of [[1440, 900], [1000, 700], [800, 600]]) {
     await expect(cards(page).locator('.queue-tracked-badge')).toHaveCount(0);
     // Both panels open and a filter on: the most the side holds.
     await filtersButton(page).click();
-    await filterChip(page, 'With kills').click();
+    await filterTick(page, 'With kills').check();
     await page.getByRole('button', { name: 'Review options' }).click();
     await page.locator('#review-hltv-select').selectOption({ label: 'Players I pick' });
     await expect(page.locator('#review-hltv-add-team')).toBeVisible();
@@ -113,28 +113,36 @@ test('another copy of a recording is counted once, as in today\'s columns', asyn
   await expect(pane(page).locator('.demos-tick-marks')).toHaveText('– 2 / K 2 / M 0 / S 1');
 });
 
-test('the filters go on together, each comes off by its own chip, and Done closes the panel', async ({ page }) => {
+test('the filters go on together, each comes off by its own word or its tick, and Done closes the panel', async ({ page }) => {
   await bootList(page);
   await filtersButton(page).click();
-  await filterChip(page, 'Multi-kill').click();
+  await filterTick(page, 'Multi-kill').check();
   await expect(cards(page)).toHaveCount(5);
-  await filterChip(page, 'Headshot').click();
+  await filterTick(page, 'Headshot').check();
   await expect(cards(page)).toHaveCount(1);
   await expect(filtersButton(page)).toHaveText('Filters · 2');
   await expect(tickWords(page)).toHaveText('1 of 6 demos · 5 highlights');
+  // Plain words, no pill around them.
+  await expect(filtersOn(page).first()).toHaveCSS('border-top-width', '0px');
   await filtersOn(page).filter({ hasText: 'Headshot' }).click();
   await expect(cards(page)).toHaveCount(5);
-  await expect(filterChip(page, 'Headshot')).toHaveAttribute('aria-pressed', 'false');
+  await expect(filterTick(page, 'Headshot')).not.toBeChecked();
+  await expect(filterTick(page, 'Multi-kill')).toBeChecked();
+  await filterTick(page, 'Headshot').check();
+  await expect(cards(page)).toHaveCount(1);
+  await filterTick(page, 'Headshot').uncheck();
+  await expect(cards(page)).toHaveCount(5);
+  await expect(filterTick(page, 'Headshot')).toBeFocused();
   await page.locator('#master-player-filter').selectOption('2');
   await expect(filtersOn(page)).toHaveText(['Multi-kill×', 'Recorded by Brain×']);
   await expect(cards(page)).toHaveCount(1);
   await pane(page).getByRole('button', { name: 'Clear all' }).click();
   await expect(cards(page)).toHaveCount(6);
   await expect(filtersButton(page)).toHaveText('Filters');
-  await filterChip(page, 'Has my work').click();
+  await filterTick(page, 'Has my work').check();
   await expect(cards(page).locator('.demo-card-highlights[title*="This demo has"]')).toHaveCount(await cards(page).count());
   await pane(page).getByRole('button', { name: 'Done' }).click();
-  await expect(filterChip(page, 'Has my work')).toBeHidden();
+  await expect(filterTick(page, 'Has my work')).toBeHidden();
   // Still on, and still seen to be.
   await expect(filtersOn(page)).toHaveCount(1);
 });
