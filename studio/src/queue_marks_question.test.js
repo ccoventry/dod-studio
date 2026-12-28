@@ -45,6 +45,25 @@ describe('createMarksQuestion (#1735)', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  it("asks nothing when only the status differs and the queued demo's was captured or rendered", async () => {
+    for (const [old, own] of [
+      [{ status: 'Pending', statusByHand: true }, { status: 'Rendered' }],
+      [{ status: 'Captured' }, { status: 'Rendered' }],
+      [{ status: 'Rendered', statusByHand: true }, { status: 'Captured' }],
+    ]) {
+      const { question, goAhead, confirm } = await ask(old, own, 'original');
+      expect([goAhead, question.answer]).toEqual([true, MARKS.QUEUED]);
+      expect(confirm).not.toHaveBeenCalled();
+    }
+  });
+
+  it('still asks when a mark differs beside such a status, or both statuses were set by hand', async () => {
+    const mark = await ask({ status: 'Captured', curation: 'Skip' }, { status: 'Rendered', curation: 'Keep' }, 'queued');
+    expect(mark.confirm).toHaveBeenCalledTimes(1);
+    const byHand = await ask({ status: 'Pending', statusByHand: true }, { status: 'Rendered', statusByHand: true }, 'queued');
+    expect(byHand.confirm).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the original in place on Cancel', async () => {
     const { question, goAhead } = await ask({ curation: 'Skip' }, { curation: 'Keep' }, false);
     expect([goAhead, question.answer]).toEqual([false, MARKS.CANCEL]);

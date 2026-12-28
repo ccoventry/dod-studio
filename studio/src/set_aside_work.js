@@ -5,7 +5,7 @@
 // fills in what that lacks, as between two copies (covered_demo_work.js).
 
 import { applyCarriedWork } from './split_carry.js';
-import { moveWork, moveWorkOverSaved, moveWorkWinning } from './covered_demo_work.js';
+import { WORK, isVerified, moveWork, moveWorkOverSaved, moveWorkWinning } from './covered_demo_work.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { isRangeModified, streakUid } from './take_index.js';
 
@@ -53,8 +53,11 @@ export function applyMatchedWork(original, result, { isSaved = () => false, orig
 
 /** Those of `result.joined` on a piece that was in the queue already (`queued`)
  *  where the original and the piece each have work the other's would replace:
- *  a mark, Kill Range, clip name, status or tick. Changes nothing. */
+ *  a mark, Kill Range, clip name, status or tick. Not one where that is only
+ *  a status a capture or render set on the piece: it stands whosever work wins,
+ *  so there is nothing to choose. Changes nothing. */
 export function differingQueuedWork(result) {
   return result.joined.filter((entry) => entry.queued
-    && moveWork(inKillsOf(entry.to, entry), { ...entry.to }, 0).behind.length > 0);
+    && moveWork(inKillsOf(entry.to, entry), { ...entry.to }, 0).behind
+      .some((part) => part !== WORK.STATUS || !isVerified(entry.to)));
 }

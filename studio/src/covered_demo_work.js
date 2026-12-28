@@ -33,7 +33,7 @@ export const WORK = Object.freeze({
 const CLIP_STATUSES = [HIGHLIGHT_STATUS.CAPTURED, HIGHLIGHT_STATUS.RENDERED];
 const hasClip = (streak) => CLIP_STATUSES.includes(streak.status);
 /** Set by a capture or render that found the clip on disk, not by hand. */
-const isVerified = (streak) => hasClip(streak) && streak.statusByHand !== true;
+export const isVerified = (streak) => hasClip(streak) && streak.statusByHand !== true;
 
 function hasStatus(streak) {
   return (streak.status !== undefined && streak.status !== HIGHLIGHT_STATUS.NONE) || streak.statusByHand === true;
