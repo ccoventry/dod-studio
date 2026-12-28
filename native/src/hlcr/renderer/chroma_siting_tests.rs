@@ -57,12 +57,12 @@ fn only_a_converted_video_picture_can_need_the_tag_off() {
     assert!(!can_need_untag(&video, &skip), "Skip converts nothing");
     let with = |args| can_need_untag(&video, &config(RenderCodec::Custom, args));
     assert!(with("-c:v ffv1 -level 3"));
-    assert!(!with("-c:v libx264 -vf scale=1280:-2"));
+    assert!(!with("-c:v copy"));
 }
 
-/// FFmpeg refuses a `-vf` beside a copied picture or a `-filter_complex`, so
-/// those Custom renders must not get one; the sound's own options don't
-/// matter.
+/// FFmpeg refuses a `-vf` beside a copied picture or one out of a
+/// `-filter_complex`, so those Custom renders must not get one; the options
+/// for sound, subtitles, data and attachments don't matter.
 #[test]
 fn a_custom_render_with_its_own_filter_or_a_copied_picture_is_left_alone() {
     for args in [
@@ -71,20 +71,83 @@ fn a_custom_render_with_its_own_filter_or_a_copied_picture_is_left_alone() {
         "-filter_complex [0:v]hflip[v] -map [v]",
         "-lavfi hflip",
         "-/filter:v graph.txt",
+    ] {
+        assert!(has_own_filter(args), "{args}");
+        assert!(!copies_picture(args), "{args}");
+    }
+    for args in [
         "-c copy",
         "-c:v copy",
+        "-c:0 copy",
         "-codec:v:0 copy",
         "-vcodec copy",
     ] {
-        assert!(has_no_place_for_a_filter(args), "{args}");
+        assert!(copies_picture(args), "{args}");
+        assert!(!has_own_filter(args), "{args}");
     }
     for args in [
         "-c:v ffv1 -c:a copy",
+        "-c:v ffv1 -c:s copy -c:d copy -c:t copy",
         "-c:v libx264 -crf 12 -filter:a volume=2",
         "-c:v libx264 -af volume=2",
     ] {
-        assert!(!has_no_place_for_a_filter(args), "{args}");
+        assert!(!has_own_filter(args) && !copies_picture(args), "{args}");
     }
+}
+
+/// Programs that stand in for an FFmpeg: a script in `folder` that runs
+/// `line`.
+fn stand_in(folder: &Scratch, line: &str) -> PathBuf {
+    #[cfg(windows)]
+    let (name, text) = ("ffmpeg.cmd", format!("@echo off\r\n{line}\r\n"));
+    #[cfg(not(windows))]
+    let (name, text) = ("ffmpeg.sh", format!("#!/bin/sh\n{line}\n"));
+    let path = folder.join(name);
+    std::fs::write(&path, text).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    path
+}
+
+/// A failure is not "has no such option": the first is logged.
+#[tokio::test]
+async fn an_ffmpeg_that_fails_the_question_is_an_error_not_an_answer() {
+    let folder = Scratch::new("chroma_siting_fails");
+    let fails = stand_in(&folder, "exit 3");
+    let why = setparams_help(&fails).await.unwrap_err();
+    assert!(why.contains('3'), "{why}");
+    let answers = stand_in(&folder, "echo chroma_location");
+    let help = setparams_help(&answers).await.unwrap();
+    assert_eq!(untag_from_help(&help), Some(UNTAG));
+}
+
+/// Cancel is seen while the FFmpeg that was asked is still silent, well
+/// before [`ASK_LIMIT`].
+#[tokio::test]
+async fn cancel_ends_the_wait_for_an_ffmpeg_that_does_not_answer() {
+    let folder = Scratch::new("chroma_siting_hangs");
+    #[cfg(windows)]
+    let hangs = stand_in(&folder, "ping -n 30 127.0.0.1 >nul");
+    #[cfg(not(windows))]
+    let hangs = stand_in(&folder, "exec sleep 30");
+    let config = RenderConfig {
+        ffmpeg_path: hangs.to_string_lossy().into_owned(),
+        ..config(RenderCodec::ProRes422, "")
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (tx, _rx) = mpsc::channel();
+    let video = clip(folder.path(), Some("video.avi"), 10);
+    let job = RenderJob::new("1680".to_string(), video, config, tx, cancel.clone());
+    let started = std::time::Instant::now();
+    let (filter, ()) = tokio::join!(filter_for(&job), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        cancel.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(filter, None);
+    assert!(started.elapsed() < ASK_LIMIT / 2, "{:?}", started.elapsed());
 }
 
 /// FFmpeg 6.1 and 7.0 have a `setparams` without the option and would refuse

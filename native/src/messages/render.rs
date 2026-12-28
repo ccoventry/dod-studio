@@ -125,6 +125,14 @@ pub fn chroma_tag_not_checked(job_id: impl Display, why: impl Display) -> String
     )
 }
 
+/// A Custom render of a video take has a filter of its own, so Studio adds
+/// none and the chroma location tag stays on the take's frames (#1680).
+pub fn chroma_tag_left_to_own_filter(job_id: impl Display) -> String {
+    format!(
+        "[render] job {job_id}: the custom FFmpeg arguments have a filter of their own, so Studio adds none. On FFmpeg 9.1 an x264 take's colours may come out slightly different; setparams=chroma_location=unspecified at the start of that filter keeps them the same"
+    )
+}
+
 /// Why asking FFmpeg something was given up.
 pub fn ffmpeg_did_not_answer(limit: std::time::Duration) -> String {
     format!("no answer in {} s", limit.as_secs())
