@@ -634,6 +634,23 @@ mod tests {
         assert_eq!(said.load(Ordering::SeqCst), 1);
     }
 
+    /// Two changes found by renders that were cancelled before they could say
+    /// one: what is left to say goes from the path last said to the newest.
+    #[test]
+    fn changes_nobody_said_are_said_as_one() {
+        let (live, config, batch) = started(Some(Some(existing_file())), "ffmpeg");
+        for name in ["first", "second"] {
+            let dir = crate::test_support::Scratch::new(format!("ffmpeg_{name}_change"));
+            let file = dir.path().join("ffmpeg.exe");
+            std::fs::write(&file, b"").unwrap();
+            live.saved(&Some(file.to_string_lossy().into_owned()));
+            batch.look();
+        }
+        let change = lock_or_recover(&batch.last).unsaid.take().expect("one");
+        assert_eq!(change.old, config.ffmpeg_path);
+        assert!(change.now.path.contains("ffmpeg_second_change"));
+    }
+
     /// A look that saw the file just before it went, and ends after another
     /// render's look: that render's answer stands and is used.
     #[test]
