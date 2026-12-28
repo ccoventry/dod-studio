@@ -55,6 +55,12 @@ pub fn game_not_the_launchs(pid: u32, parent: Option<u32>, launcher_pid: u32) ->
     )
 }
 
+/// The launch's game closed, so whoever waits on the launch stops waiting
+/// (#1726).
+pub fn launchs_game_closed(pid: u32) -> String {
+    format!("[launch] The game (PID {pid}) this launch started has closed")
+}
+
 /// A launch's error-box watcher stopped: its launcher and game are gone.
 pub fn error_box_watch_ended(launcher_pid: u32, game_pid: Option<u32>) -> String {
     match game_pid {
