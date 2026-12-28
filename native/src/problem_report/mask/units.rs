@@ -69,6 +69,11 @@ impl Units<'_> {
             }
         }
     }
+
+    /// Whether the `len_units` units from `at` are [`MASK`] already.
+    pub(super) fn is_masked(&self, at: usize, len_units: usize) -> bool {
+        (0..len_units).all(|k| self.get(at + k * self.width.bytes()) == Some(u16::from(MASK)))
+    }
 }
 
 /// `unit` in lower case: any letter for UTF-16, ASCII letters for 8-bit

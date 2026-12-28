@@ -1,0 +1,180 @@
+//! Where the pieces of memory in a crash dump lie in the file.
+//!
+//! A dump holds many separate pieces of the program's memory, one right
+//! after the other. A string cut off where a piece ends must not be read on
+//! into the next one, or a mask would reach into memory that has nothing to
+//! do with it, or into the dump's own tables.
+
+use std::collections::BTreeSet;
+use std::ops::Range;
+
+/// What a dump starts with.
+const SIGNATURE: &[u8] = b"MDMP";
+/// `MINIDUMP_HEADER`: where the number of streams and the offset of their
+/// directory are.
+const STREAM_COUNT_AT: usize = 8;
+const DIRECTORY_OFFSET_AT: usize = 12;
+/// `MINIDUMP_DIRECTORY`: a stream's type, size and offset.
+const DIRECTORY_ENTRY_BYTES: usize = 12;
+/// `MemoryListStream`: pieces with an offset each.
+const MEMORY_LIST: u32 = 5;
+/// `Memory64ListStream` (a dump of all memory): pieces in one run.
+const MEMORY64_LIST: u32 = 9;
+/// `MINIDUMP_MEMORY_DESCRIPTOR` and `MINIDUMP_MEMORY_DESCRIPTOR64`.
+const DESCRIPTOR_BYTES: usize = 16;
+
+/// A piece of memory: its address in the program and its place in the file.
+struct Piece {
+    address: u64,
+    file: Range<usize>,
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    let field = bytes.get(at..at.checked_add(4)?)?;
+    Some(u32::from_le_bytes(field.try_into().ok()?))
+}
+
+fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
+    let field = bytes.get(at..at.checked_add(8)?)?;
+    Some(u64::from_le_bytes(field.try_into().ok()?))
+}
+
+/// A piece's place in the file, cut at the end of a file that was cut short.
+fn file_range(bytes: &[u8], offset: u64, size: u64) -> Option<Range<usize>> {
+    let start = usize::try_from(offset).ok().filter(|&s| s < bytes.len())?;
+    let end = offset
+        .checked_add(size)
+        .and_then(|e| usize::try_from(e).ok())
+        .map_or(bytes.len(), |e| e.min(bytes.len()));
+    (end > start).then_some(start..end)
+}
+
+/// The pieces a `MemoryListStream` at `at` lists.
+fn listed_pieces(bytes: &[u8], at: usize) -> Vec<Piece> {
+    let count = u32_at(bytes, at).unwrap_or(0) as usize;
+    (0..count)
+        .map_while(|i| {
+            let entry = at + 4 + i * DESCRIPTOR_BYTES;
+            Some((
+                u64_at(bytes, entry)?,
+                u32_at(bytes, entry + 8)?,
+                u32_at(bytes, entry + 12)?,
+            ))
+        })
+        .filter_map(|(address, size, offset)| {
+            let file = file_range(bytes, u64::from(offset), u64::from(size))?;
+            Some(Piece { address, file })
+        })
+        .collect()
+}
+
+/// The pieces a `Memory64ListStream` at `at` lists: they follow one another
+/// from one offset on.
+fn pieces_in_a_run(bytes: &[u8], at: usize) -> Vec<Piece> {
+    let count = u64_at(bytes, at)
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(0);
+    let Some(mut offset) = u64_at(bytes, at + 8) else {
+        return Vec::new();
+    };
+    (0..count)
+        .map_while(|i| {
+            let entry = at + 16 + i * DESCRIPTOR_BYTES;
+            let (address, size) = (u64_at(bytes, entry)?, u64_at(bytes, entry + 8)?);
+            let file = file_range(bytes, offset, size)?;
+            offset = offset.checked_add(size)?;
+            Some(Piece { address, file })
+        })
+        .collect()
+}
+
+fn listed_memory(bytes: &[u8]) -> Vec<Piece> {
+    if !bytes.starts_with(SIGNATURE) {
+        return Vec::new();
+    }
+    let field = |at| u32_at(bytes, at).unwrap_or(0) as usize;
+    let directory = field(DIRECTORY_OFFSET_AT);
+    (0..field(STREAM_COUNT_AT))
+        .map_while(|i| {
+            let entry = directory + i * DIRECTORY_ENTRY_BYTES;
+            Some((u32_at(bytes, entry)?, u32_at(bytes, entry + 8)? as usize))
+        })
+        .flat_map(|(stream, at)| match stream {
+            MEMORY_LIST => listed_pieces(bytes, at),
+            MEMORY64_LIST => pieces_in_a_run(bytes, at),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+/// The whole file in order, split where a piece of memory starts or ends.
+/// Two that also follow one another in the program are one. A file
+/// that isn't a dump is one piece.
+pub(super) fn pieces(bytes: &[u8]) -> Vec<Range<usize>> {
+    let mut listed = listed_memory(bytes);
+    listed.sort_by_key(|p| p.file.start);
+    let mut cuts = BTreeSet::from([0, bytes.len()]);
+    let mut previous: Option<Piece> = None;
+    for piece in listed {
+        let goes_on = previous.as_ref().is_some_and(|p| {
+            p.file.end == piece.file.start
+                && p.address.checked_add(p.file.len() as u64) == Some(piece.address)
+        });
+        if !goes_on {
+            cuts.insert(piece.file.start);
+            cuts.extend(previous.map(|p| p.file.end));
+        }
+        previous = Some(piece);
+    }
+    cuts.extend(previous.map(|p| p.file.end));
+    let cuts: Vec<usize> = cuts.into_iter().collect();
+    cuts.windows(2).map(|w| w[0]..w[1]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::problem_report::mask::test_dump::{MemoryList, dump_of};
+
+    #[test]
+    fn a_dump_is_split_where_its_memory_is() {
+        for list in [MemoryList::Listed, MemoryList::InARun] {
+            let bytes = dump_of(&[(0x1000, b"first"), (0x9000, b"second")], list);
+            let held: Vec<&[u8]> = pieces(&bytes).into_iter().map(|r| &bytes[r]).collect();
+            assert_eq!(held.len(), 3);
+            assert_eq!(held[1..], [b"first".as_slice(), b"second"]);
+        }
+    }
+
+    #[test]
+    fn pieces_that_follow_one_another_in_the_program_are_one() {
+        let bytes = dump_of(
+            &[(0x1000, b"first"), (0x1005, b"second")],
+            MemoryList::Listed,
+        );
+        assert_eq!(&bytes[pieces(&bytes)[1].clone()], b"firstsecond");
+    }
+
+    #[test]
+    fn a_file_that_is_no_dump_is_one_piece() {
+        for bytes in [b"no dump at all".as_slice(), b"MDMP"] {
+            let found = pieces(bytes);
+            assert_eq!((found.len(), found[0].clone()), (1, 0..bytes.len()));
+        }
+    }
+
+    #[test]
+    fn tables_that_point_nowhere_split_nothing_and_never_panic() {
+        let whole = dump_of(
+            &[(0x1000, b"first"), (0x9000, b"second")],
+            MemoryList::InARun,
+        );
+        for at in 4..whole.len() {
+            let mut bytes = whole.clone();
+            bytes[at] = 0xFF;
+            let found = pieces(&bytes);
+            assert_eq!(found.iter().map(|r| r.len()).sum::<usize>(), bytes.len());
+            pieces(&whole[..at]);
+        }
+    }
+}

@@ -134,13 +134,13 @@ fn value_after(text: &[u8], name_end: usize, blank_assigns: bool) -> Option<Rang
     (end > start).then_some(start..end)
 }
 
-/// `text` with the value of every setting [`is_secret_name`] matches
-/// replaced by [`HIDDEN_VALUE`] (see the module's comment). Text with no
-/// such setting comes back unchanged.
-pub fn hide_secret_values(text: &str) -> String {
+/// Where the value of every setting [`is_secret_name`] matches lies in
+/// `text` (see the module's comment), in order. Names and the quotes and
+/// blanks around values are ASCII, so every range starts and ends on a
+/// character boundary.
+pub(super) fn secret_values(text: &str) -> Vec<Range<usize>> {
     let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut copied_to = 0;
+    let mut found = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
         if !is_name_byte(bytes[at]) {
@@ -148,20 +148,26 @@ pub fn hide_secret_values(text: &str) -> String {
             continue;
         }
         let name_end = at + bytes[at..].iter().take_while(|&&b| is_name_byte(b)).count();
-        // Names and the quotes and blanks around values are ASCII, so every
-        // range here starts and ends on a character boundary.
         let name = &text[at..name_end];
-        if is_secret_name(name)
-            && !NAMES_OF_NO_SECRET.contains(&name)
-            && let Some(value) = value_after(bytes, name_end, names_a_password(name))
-        {
-            out.push_str(&text[copied_to..value.start]);
-            out.push_str(HIDDEN_VALUE);
-            copied_to = value.end;
-            at = value.end;
-            continue;
-        }
-        at = name_end;
+        let value = (is_secret_name(name) && !NAMES_OF_NO_SECRET.contains(&name))
+            .then(|| value_after(bytes, name_end, names_a_password(name)))
+            .flatten();
+        at = value.as_ref().map_or(name_end, |v| v.end);
+        found.extend(value);
+    }
+    found
+}
+
+/// `text` with the value of every setting [`is_secret_name`] matches
+/// replaced by [`HIDDEN_VALUE`] (see the module's comment). Text with no
+/// such setting comes back unchanged.
+pub fn hide_secret_values(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut copied_to = 0;
+    for value in secret_values(text) {
+        out.push_str(&text[copied_to..value.start]);
+        out.push_str(HIDDEN_VALUE);
+        copied_to = value.end;
     }
     out.push_str(&text[copied_to..]);
     out

@@ -1,0 +1,46 @@
+//! The values of password-like settings in a crash dump, wherever its text
+//! holds one (`rcon_password abc` in the console's lines, `?token=abc` in an
+//! address, `"api_key":"abc"`): the same ones that are hidden in the logs
+//! ([`secrets`](crate::problem_report::secrets)).
+
+use super::Ticker;
+use super::units::Units;
+use crate::problem_report::secrets::secret_values;
+
+/// The shortest text that can hold a setting and its value (`pw=a`).
+const MIN_TEXT_UNITS: usize = 4;
+
+/// Whether `unit` can be in a line of text. Only ASCII: a setting's name is.
+fn is_line_unit(unit: u16) -> bool {
+    (0x20..0x7F).contains(&unit) || unit == 0x09
+}
+
+/// Masks the value of every password-like setting. Returns how many.
+pub(super) fn mask_secret_settings(units: &mut Units<'_>, ticker: &mut Ticker<'_>) -> usize {
+    let step = units.width.bytes();
+    let mut masked = 0;
+    let mut line = String::new();
+    let mut at = 0;
+    while at < units.bytes.len() {
+        ticker.at(at);
+        line.clear();
+        let mut end = at;
+        while let Some(unit) = units.get(end).filter(|&u| is_line_unit(u)) {
+            line.extend(char::from_u32(u32::from(unit)));
+            end += step;
+        }
+        if line.len() >= MIN_TEXT_UNITS {
+            for value in secret_values(&line) {
+                // One character of the line is one unit of the dump.
+                let from = at + value.start * step;
+                if !units.is_masked(from, value.len()) {
+                    units.mask_run(from, value.len());
+                    masked += 1;
+                }
+            }
+        }
+        // One byte on when there is no text: see [`Units`].
+        at = end.max(at + 1);
+    }
+    masked
+}

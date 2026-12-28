@@ -1,13 +1,21 @@
 //! The user's own folder name in a crash dump's paths: masked after the
 //! folder that holds the profile, its drive, or this PC's name, and before
-//! `@<PC>`.
+//! `@<PC>`. Whatever folder stands right before `\AppData` is a profile's,
+//! whole or cut off, so it goes too: a piece of memory can start in the middle
+//! of a path.
 
-use super::Ticker;
 use super::units::{
     Units, Width, encoded_separators, first_units, is_word_unit, match_literal, match_separators,
     name_patterns, separators_before, unit_is,
 };
+use super::{Mode, Ticker};
 use crate::problem_report::identity::{Identity, USERS_FOLDER, flattened, percent_encoded};
+
+/// The folder in every profile that programs keep their data in.
+const PROFILE_DATA_FOLDER: &str = "AppData";
+
+/// The longest folder name looked for before [`PROFILE_DATA_FOLDER`].
+const MAX_FOLDER_UNITS: usize = 255;
 
 /// A folder (or drive, or PC name) a profile's name follows in a path.
 struct Lead {
@@ -46,15 +54,19 @@ pub(super) struct PathTargets {
     flat_names: Vec<Vec<u16>>,
     /// This PC's name, for `<name>@<PC>`.
     pc: Option<Vec<u16>>,
+    /// [`PROFILE_DATA_FOLDER`], in a dump: in a log the text before it can be
+    /// a sentence, and no path there has lost its start.
+    data_folder: Option<Vec<u16>>,
 }
 
 impl PathTargets {
-    pub(super) fn new(identity: &Identity, width: Width) -> Self {
+    pub(super) fn new(identity: &Identity, width: Width, mode: Mode) -> Self {
         Self {
             leads: leads(identity, width),
             names: own_names(identity, width),
             flat_names: flat_names(identity, width),
             pc: identity.computer_name.as_deref().map(|pc| width.encode(pc)),
+            data_folder: (mode == Mode::Dump).then(|| width.encode(PROFILE_DATA_FOLDER)),
         }
     }
 }
@@ -211,8 +223,43 @@ fn name_before_pc(units: &Units<'_>, at: usize, targets: &PathTargets) -> Option
     })
 }
 
+/// Whether `unit` can be in a folder's name on Windows, and in one that a
+/// variable's value or a list of folders holds.
+fn is_folder_unit(unit: u16) -> bool {
+    unit >= 0x20 && !u8::try_from(unit).is_ok_and(|b| b"\\/\"<>|:*?=;".contains(&b))
+}
+
+/// The start and length (in units) of the folder right before an `AppData`
+/// folder at `at`, or `None` when there is none, it is a variable
+/// (`%USERPROFILE%\AppData`) or it is masked already.
+fn profile_before_data(
+    units: &Units<'_>,
+    at: usize,
+    targets: &PathTargets,
+    encoded: &[Vec<u16>],
+) -> Option<(usize, usize)> {
+    let data_end = match_literal(units, at, targets.data_folder.as_ref()?)?;
+    let (end, separators) = separators_before(units, at, encoded);
+    if separators == 0 || !ends_a_word(units, data_end) {
+        return None;
+    }
+    let step = units.width.bytes();
+    let mut start = end;
+    let mut len = 0;
+    while len < MAX_FOLDER_UNITS
+        && units.before(start).is_some_and(is_folder_unit)
+        && separators_before(units, start, encoded).1 == 0
+    {
+        start -= step;
+        len += 1;
+    }
+    let is_a_variable = units.before(end) == Some(u16::from(b'%'));
+    (len > 0 && !is_a_variable && !units.is_masked(start, len)).then_some((start, len))
+}
+
 /// Masks the user's own name wherever it follows a lead (see
-/// [`PathTargets`]) or comes before `@<PC>`. Returns how many were masked.
+/// [`PathTargets`]) or comes before `@<PC>`, and the folder right before
+/// `\AppData`. Returns how many were masked.
 pub(super) fn mask_profile_paths(
     units: &mut Units<'_>,
     targets: &PathTargets,
@@ -221,6 +268,7 @@ pub(super) fn mask_profile_paths(
     let width = units.width;
     let encoded = encoded_separators(width);
     let mut starts: Vec<&[u16]> = targets.leads.iter().map(|l| l.units.as_slice()).collect();
+    starts.extend(targets.data_folder.as_deref());
     if targets.pc.is_some() {
         starts.extend(targets.names.iter().map(Vec::as_slice));
     }
@@ -235,12 +283,14 @@ pub(super) fn mask_profile_paths(
             continue;
         }
         let hit = name_after_lead(units, at, targets, &encoded)
-            .or_else(|| name_before_pc(units, at, targets).map(|len| (at, len)));
+            .or_else(|| name_before_pc(units, at, targets).map(|len| (at, len)))
+            .or_else(|| profile_before_data(units, at, targets, &encoded));
         match hit {
             Some((start, len)) => {
                 units.mask_run(start, len);
                 masked += 1;
-                at = start + len * step;
+                // Never back: the folder before `AppData` ends before `at`.
+                at = (start + len * step).max(at + 1);
             }
             // One byte on, not one unit: see [`Units`].
             None => at += 1,

@@ -1,38 +1,56 @@
-//! Masks the Windows account in a crash dump a problem report attaches
-//! (#934), and the PC name and Steam sign-ins in its text files
-//! ([`mask_text`], #2156).
+//! Masks what a crash dump a problem report attaches says about its owner
+//! (#934), and the PC name, the Steam sign-ins, email addresses and tokens in
+//! its text files ([`mask_text`], #2156, and [`mask_contacts`]).
 //!
 //! A dump is binary: a longer replacement would shift every offset after
 //! it, so what is hidden is overwritten with as many `x`s instead and the
 //! file keeps its length. Hidden, in both the 8-bit and the UTF-16 forms
 //! Windows keeps text in, at any offset:
-//! - the values of the environment variables that name the account, the PC
-//!   or the Steam sign-in ([`variables`]);
+//! - the values of the environment variables, whatever their name, but for a
+//!   few that name no one ([`environment`]), and those that name the account,
+//!   the PC or the Steam sign-in anywhere ([`variables`]);
+//! - the value of any other setting named like a password ([`settings`]), and
+//!   email addresses ([`emails`]) and sign-in tokens ([`tokens`]) wherever
+//!   they stand;
 //! - the profile folder's name (its 8.3 short name, ANSI, case and
 //!   URL-encoded forms) after `Users`, after the folder a profile kept
 //!   elsewhere sits in (`E:\Profiles\<name>`, or its short name), after the
 //!   drive a profile kept right on it sits on, or after this PC's name
 //!   (`<PC>\<name>`), with any run of `\`, `/`, `%5C` or `%2F` between, or
 //!   flattened into one folder name (`c--Users-<name>-`); and before
-//!   `@<PC>` ([`paths`]);
-//! - this PC's name and every Steam sign-in (those this PC remembers and
-//!   the one the dump's own `SteamUser=` names) as words of their own, when
+//!   `@<PC>`; and whatever folder stands before `\AppData` ([`paths`]);
+//! - that name as a word or a part of a name anywhere else, by the logs' rules
+//!   for what is the user's name ([`own_name`]);
+//! - this PC's name, every Steam sign-in (those this PC remembers and
+//!   the one the dump's own `SteamUser=` names) and the variables' values that
+//!   look like a password, as words of their own, when
 //!   they are long enough not to turn up by chance; a shorter PC name only
 //!   as a share's host (`\\PC\share`); never as a module's name
 //!   (`client.dll`) ([`words`]).
 //!
-//! Like the text scrub ([`super::scrub`]), the user name is masked only in
-//! a path or a variable, never as a bare word (#934's decisions). A PC name
-//! or sign-in glued to an ASCII letter, digit, `-` or `_` is not a word of
-//! its own and stays, and so does a short sign-in outside its variables
-//! (#1621: the dialog's privacy line says so).
+//! A piece of memory can start or end in the middle of any of these, so
+//! nothing depends on a path or a variable being whole, and each piece is read
+//! by itself ([`memory`]).
+//!
+//! A PC name or sign-in glued to an ASCII letter, digit, `-` or `_` is not a
+//! word of its own and stays, and so does a short sign-in outside its
+//! variables (#1621: the dialog's privacy line says so).
 
+mod emails;
+mod environment;
+mod memory;
+mod own_name;
 mod paths;
+mod settings;
+mod tokens;
 mod units;
 mod variables;
 mod words;
 
+use std::ops::Range;
+
 use super::identity::Identity;
+use environment::Learned;
 use paths::{PathTargets, mask_profile_paths};
 use units::{Units, Width};
 use variables::mask_account_variables;
@@ -40,38 +58,56 @@ use words::{Word, mask_words};
 
 const WIDTHS: [Width; 2] = [Width::Narrow, Width::Wide];
 
+/// The endings of a program's own files, whose names a debugger needs.
+const PROGRAM_EXTENSIONS: [&str; 4] = ["dll", "exe", "pdb", "sys"];
+
 /// How often a pass over a dump reports how far it is.
 const PROGRESS_STEP_BYTES: usize = 1024 * 1024;
 
-/// The passes [`mask_bytes_with_progress`] makes over a dump: variables,
-/// paths and words, each once per code-unit width.
-const MASK_PASSES: usize = 6;
+/// How many passes [`mask_in_mode`] makes over a dump and over a text, each
+/// once per code-unit width.
+const DUMP_PASSES: usize = 9 * WIDTHS.len();
+const TEXT_PASSES: usize = 3 * WIDTHS.len();
 
-/// Reports how far a pass over a dump is, at most every
+/// Counts the passes over a dump and reports how far they are, at most every
 /// [`PROGRESS_STEP_BYTES`].
 struct Ticker<'a> {
     progress: &'a mut dyn FnMut(f64),
-    /// Which pass this is, of [`MASK_PASSES`].
+    /// Which pass this is, of `passes`.
     pass: usize,
+    passes: usize,
     len: f64,
+    /// Where the piece the pass is in starts.
+    piece: usize,
     next: usize,
 }
 
 impl<'a> Ticker<'a> {
-    fn new(progress: &'a mut dyn FnMut(f64), pass: usize, len: usize) -> Self {
+    fn new(progress: &'a mut dyn FnMut(f64), passes: usize, len: usize) -> Self {
         Self {
             progress,
-            pass,
+            pass: 0,
+            passes,
             len: len.max(1) as f64,
+            piece: 0,
             next: 0,
         }
     }
 
+    /// Reports, when it is time, that the pass is `at` bytes into its piece.
     fn at(&mut self, at: usize) {
+        let at = self.piece + at;
         if at >= self.next {
-            (self.progress)((self.pass as f64 + at as f64 / self.len) / MASK_PASSES as f64);
+            (self.progress)((self.pass as f64 + at as f64 / self.len) / self.passes as f64);
             self.next = at + PROGRESS_STEP_BYTES;
         }
+    }
+
+    /// Ends this pass; the next one starts at the file's start.
+    fn end_pass(&mut self) {
+        self.pass += 1;
+        self.piece = 0;
+        self.next = 0;
     }
 }
 
@@ -106,6 +142,29 @@ pub fn mask_text(text: String, identity: &Identity) -> String {
     };
     let mut bytes = text.into_bytes();
     mask_in_mode(&mut bytes, &text_identity, Mode::Text, &mut |_| {});
+    text_of(bytes)
+}
+
+/// `text` (a log's) with every email address and sign-in token masked. Not
+/// for what the user wrote in the report: an address there is meant to be
+/// read.
+pub fn mask_contacts(text: String) -> String {
+    let mut bytes = text.into_bytes();
+    let len = bytes.len();
+    let mut no_progress = |_| {};
+    let ticker = &mut Ticker::new(&mut no_progress, 1, len);
+    let mut units = Units {
+        bytes: &mut bytes,
+        width: Width::Narrow,
+    };
+    emails::mask_emails(&mut units, Mode::Text, ticker);
+    tokens::mask_tokens(&mut units, ticker);
+    text_of(bytes)
+}
+
+/// Masked text: a mask can end in the middle of a character, which then
+/// comes back as U+FFFD.
+fn text_of(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
@@ -119,13 +178,19 @@ pub(super) enum Mode {
     Text,
 }
 
-/// The words the word pass masks: this PC's name and every Steam sign-in,
-/// those `identity` remembers and `from_dump`, each once.
-fn words_for(identity: &Identity, from_dump: &[String], width: Width) -> Vec<Word> {
-    let mut sign_ins: Vec<&str> = Vec::new();
-    for login in identity.steam_logins.iter().chain(from_dump) {
-        if !sign_ins.iter().any(|s| s.eq_ignore_ascii_case(login)) {
-            sign_ins.push(login);
+/// The words the word pass masks: this PC's name, every Steam sign-in, those
+/// `identity` remembers and `sign_ins`, each once, and `secrets`.
+fn words_for(
+    identity: &Identity,
+    sign_ins: &[String],
+    secrets: &Learned,
+    width: Width,
+) -> Vec<Word> {
+    let mut names: Vec<&str> = Vec::new();
+    let held = sign_ins.iter().chain(&secrets.values);
+    for name in identity.steam_logins.iter().chain(held) {
+        if !names.iter().any(|s| s.eq_ignore_ascii_case(name)) {
+            names.push(name);
         }
     }
     identity
@@ -133,21 +198,19 @@ fn words_for(identity: &Identity, from_dump: &[String], width: Width) -> Vec<Wor
         .as_deref()
         .and_then(|pc| Word::pc_name(pc, width))
         .into_iter()
-        .chain(sign_ins.into_iter().filter_map(|s| Word::sign_in(s, width)))
+        .chain(names.into_iter().filter_map(|s| Word::sign_in(s, width)))
         .collect()
 }
 
 /// [`mask_bytes`], calling `progress` with the share done (0 to 1) every
 /// [`PROGRESS_STEP_BYTES`] of each pass and at the end, so a report's
-/// progress bar moves meanwhile. Measured 2026-12-04 in release builds,
-/// twice, beside dev's code on the same PC: a real 44 MB game dump took
-/// 1.2 s on both, then 2.4 s against dev's 2.5 s on a busier PC; 64 MiB of
-/// mixed bytes took within 5% of dev, except a profile outside `Users`
-/// with a short PC name (two more leads), about 35% longer. Each pass
-/// skips an offset on its first unit.
+/// progress bar moves meanwhile. Measured 2026-12-28 in a release build: 37 MB
+/// of program code, random bytes and text took 5.1 s, and 2.7 s before the
+/// variables, addresses and tokens were masked too. Each pass skips an offset
+/// on its first unit.
 ///
-/// The variables go first in both widths, so a sign-in the dump's own
-/// `SteamUser=` holds is masked as a word in both. The paths go before the
+/// The variables go first in both widths, so a sign-in or a password a
+/// variable holds is masked as a word in both. The paths go before the
 /// words: a PC name or sign-in that is also the folder a name hangs off
 /// (`Users`) would otherwise hide that folder from the path pass.
 pub fn mask_bytes_with_progress(
@@ -158,6 +221,50 @@ pub fn mask_bytes_with_progress(
     mask_in_mode(bytes, identity, Mode::Dump, progress)
 }
 
+/// A dump's or a text's bytes, in the pieces the passes go over one by one.
+struct Pieces<'a> {
+    bytes: &'a mut [u8],
+    pieces: Vec<Range<usize>>,
+    ticker: Ticker<'a>,
+}
+
+impl Pieces<'_> {
+    /// Runs `pass` over every piece in each width and adds up what it masked.
+    fn in_each_width(
+        &mut self,
+        mut pass: impl FnMut(&mut Units<'_>, &mut Ticker<'_>) -> usize,
+    ) -> usize {
+        let mut masked = 0;
+        for width in WIDTHS {
+            for piece in &self.pieces {
+                self.ticker.piece = piece.start;
+                let mut units = Units {
+                    bytes: &mut self.bytes[piece.clone()],
+                    width,
+                };
+                masked += pass(&mut units, &mut self.ticker);
+            }
+            self.ticker.end_pass();
+        }
+        masked
+    }
+}
+
+/// Masks what a dump holds that no name of this PC's leads to: every
+/// environment variable's value, password-like settings, email addresses and
+/// tokens. Returns how many, and what the variables held.
+fn mask_secrets(dump: &mut Pieces<'_>) -> (usize, Learned) {
+    let mut learned = Learned::default();
+    let mut masked =
+        dump.in_each_width(|units, ticker| environment::mask_blocks(units, &mut learned, ticker));
+    masked += dump
+        .in_each_width(|units, ticker| environment::mask_single_variables(units, &learned, ticker));
+    masked += dump.in_each_width(settings::mask_secret_settings);
+    masked += dump.in_each_width(|units, ticker| emails::mask_emails(units, Mode::Dump, ticker));
+    masked += dump.in_each_width(tokens::mask_tokens);
+    (masked, learned)
+}
+
 /// [`mask_bytes_with_progress`] for a dump or a text file ([`Mode`]).
 fn mask_in_mode(
     bytes: &mut [u8],
@@ -165,50 +272,46 @@ fn mask_in_mode(
     mode: Mode,
     progress: &mut dyn FnMut(f64),
 ) -> usize {
-    let len = bytes.len();
-    let mut masked = 0;
-    let mut pass = 0usize;
-    let mut from_dump: Vec<String> = Vec::new();
-    for width in WIDTHS {
-        let mut units = Units {
-            bytes: &mut *bytes,
-            width,
-        };
-        let found = mask_account_variables(
-            &mut units,
-            mode,
-            &mut Ticker::new(&mut *progress, pass, len),
-        );
-        masked += found.count;
-        for login in found.steam_logins {
-            if !from_dump.iter().any(|l| l.eq_ignore_ascii_case(&login)) {
-                from_dump.push(login);
-            }
-        }
-        pass += 1;
+    let (passes, pieces) = match mode {
+        Mode::Dump => (DUMP_PASSES, memory::pieces(bytes)),
+        Mode::Text => (TEXT_PASSES, std::iter::once(0..bytes.len()).collect()),
+    };
+    let mut text = Pieces {
+        ticker: Ticker::new(&mut *progress, passes, bytes.len()),
+        bytes,
+        pieces,
+    };
+    let mut sign_ins: Vec<String> = Vec::new();
+    let mut masked = text.in_each_width(|units, ticker| {
+        let found = mask_account_variables(units, mode, ticker);
+        sign_ins.extend(found.steam_logins);
+        found.count
+    });
+    let mut secrets = Learned::default();
+    if mode == Mode::Dump {
+        let (count, learned) = mask_secrets(&mut text);
+        masked += count;
+        secrets = learned;
     }
-    for width in WIDTHS {
-        let mut units = Units {
-            bytes: &mut *bytes,
-            width,
-        };
-        masked += mask_profile_paths(
-            &mut units,
-            &PathTargets::new(identity, width),
-            &mut Ticker::new(&mut *progress, pass, len),
-        );
-        pass += 1;
-        masked += mask_words(
-            &mut units,
-            &words_for(identity, &from_dump, width),
-            mode,
-            &mut Ticker::new(&mut *progress, pass, len),
-        );
-        pass += 1;
+    masked += text.in_each_width(|units, ticker| {
+        let targets = PathTargets::new(identity, units.width, mode);
+        mask_profile_paths(units, &targets, ticker)
+    });
+    masked += text.in_each_width(|units, ticker| {
+        let words = words_for(identity, &sign_ins, &secrets, units.width);
+        mask_words(units, &words, mode, ticker)
+    });
+    if mode == Mode::Dump {
+        masked +=
+            text.in_each_width(|units, ticker| own_name::mask_own_name(units, identity, ticker));
     }
     progress(1.0);
     masked
 }
 
+#[cfg(test)]
+mod dump_tests;
+#[cfg(test)]
+mod test_dump;
 #[cfg(test)]
 mod tests;

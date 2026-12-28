@@ -4,7 +4,7 @@
 
 use super::cut_paths::cut_folder_paths;
 use super::identity::Identity;
-use super::mask::{mask_bytes, mask_text};
+use super::mask::{mask_bytes, mask_contacts, mask_text};
 use super::scrub::scrub_text;
 use super::secrets::hide_secret_values;
 use super::user_name::hide_user_name;
@@ -12,7 +12,7 @@ use super::user_name::hide_user_name;
 /// Pieces a path to a profile is made of, whole driveless paths, and
 /// multi-byte characters of 2, 3 and 4 bytes to put around and between
 /// them.
-const FRAGMENTS: [&str; 36] = [
+const FRAGMENTS: [&str; 44] = [
     "D:",
     "E:",
     "/",
@@ -49,6 +49,14 @@ const FRAGMENTS: [&str; 36] = [
     "/users/name/",
     "\\Profiles\\Jane\\",
     "/e/Jane/",
+    "mail.example",
+    "A_TOKEN=",
+    "=",
+    "\0",
+    "\\AppData\\",
+    "%40",
+    "eyJabcdefghij.klmnopqrstuv",
+    "Bearer abcdefghijklmnop",
 ];
 
 /// A small deterministic generator (an LCG), so a failure repeats.
@@ -255,7 +263,7 @@ fn the_password_blanking_and_the_text_mask_never_panic() {
                 }
             })
             .collect();
-        let blanked = hide_secret_values(&text);
+        let blanked = mask_contacts(hide_secret_values(&text));
         for identity in &identities {
             mask_text(blanked.clone(), identity);
         }

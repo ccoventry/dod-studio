@@ -32,10 +32,10 @@ fn a_dump_loses_the_name_in_utf16_paths_at_an_odd_offset() {
 #[test]
 fn a_dump_loses_the_name_in_homepath_and_username() {
     let mut bytes = wide("HOMEDRIVE=D:\0HOMEPATH=\\Users\\Name\0USERNAME=name\0");
-    assert_eq!(mask_bytes(&mut bytes, &identity()), 2);
+    assert_eq!(mask_bytes(&mut bytes, &identity()), 3);
     assert_eq!(
         bytes,
-        wide("HOMEDRIVE=D:\0HOMEPATH=\\Users\\xxxx\0USERNAME=xxxx\0")
+        wide("HOMEDRIVE=xx\0HOMEPATH=xxxxxxxxxxx\0USERNAME=xxxx\0")
     );
 }
 
@@ -56,9 +56,9 @@ fn a_path_with_no_separator_before_users_is_masked() {
 #[test]
 fn account_pc_and_steam_variables_are_masked_in_both_widths() {
     let block = "COMPUTERNAME=DESK-7\0userdomain=DESK-7\0LOGONSERVER=\\\\DESK-7\0\
-                 USERDOMAIN_ROAMINGPROFILE=DESK-7\0SteamUser=login1\0SteamAppUser=login1\0PATH=C:\\x\0";
+                 USERDOMAIN_ROAMINGPROFILE=DESK-7\0SteamUser=login1\0SteamAppUser=login1\0OS=Windows_NT\0";
     let masked = "COMPUTERNAME=xxxxxx\0userdomain=xxxxxx\0LOGONSERVER=xxxxxxxx\0\
-                  USERDOMAIN_ROAMINGPROFILE=xxxxxx\0SteamUser=xxxxxx\0SteamAppUser=xxxxxx\0PATH=C:\\x\0";
+                  USERDOMAIN_ROAMINGPROFILE=xxxxxx\0SteamUser=xxxxxx\0SteamAppUser=xxxxxx\0OS=Windows_NT\0";
     let mut narrow = block.as_bytes().to_vec();
     assert_eq!(mask_bytes(&mut narrow, &Identity::default()), 6);
     assert_eq!(narrow, masked.as_bytes());
@@ -144,10 +144,13 @@ fn a_non_ascii_name_is_masked_in_its_ansi_form_and_in_utf16_any_case() {
 }
 
 #[test]
-fn the_name_as_a_bare_word_is_kept() {
-    let mut bytes = b"spray name_teamwork.png".to_vec();
-    assert_eq!(mask_bytes(&mut bytes, &identity()), 0);
-    assert_eq!(&bytes, b"spray name_teamwork.png");
+fn the_name_as_a_word_or_a_part_of_a_files_name_is_masked() {
+    masks_to(
+        &identity(),
+        "spray name_teamwork.png by Name, renamed",
+        "spray xxxx_teamwork.png by xxxx, renamed",
+        2,
+    );
 }
 
 #[test]
@@ -156,7 +159,7 @@ fn masking_reports_its_progress_up_to_the_end() {
     let mut bytes = vec![b'.'; 3 * PROGRESS_STEP_BYTES];
     let mut seen = Vec::new();
     mask_bytes_with_progress(&mut bytes, &identity(), &mut |share| seen.push(share));
-    assert!(seen.len() > 2 * MASK_PASSES, "{}", seen.len());
+    assert!(seen.len() > 2 * DUMP_PASSES, "{}", seen.len());
     assert!(seen.windows(2).all(|w| w[0] < w[1]));
     assert_eq!(seen.last().copied(), Some(1.0));
 }
@@ -187,11 +190,13 @@ fn a_url_encoded_or_flattened_path_is_masked_in_both_widths() {
 }
 
 #[test]
-fn a_users_word_that_is_not_a_flattened_path_is_kept() {
-    let text = b"users-Name and c---Users--Name and Users-Name";
-    let mut bytes = text.to_vec();
-    assert_eq!(mask_bytes(&mut bytes, &identity()), 0);
-    assert_eq!(&bytes, text);
+fn the_name_after_a_users_word_that_is_no_path_is_masked_as_a_word() {
+    masks_to(
+        &identity(),
+        "users-Name and c---Users--Name and Users-Names",
+        "users-xxxx and c---Users--xxxx and Users-Names",
+        2,
+    );
 }
 
 #[test]
@@ -499,7 +504,7 @@ fn the_name_beside_the_pc_name_is_masked() {
     };
     let mut bytes = br"BOX7\Name Name@BOX7 xBOX7\Name".to_vec();
     mask_bytes(&mut bytes, &ident);
-    assert_eq!(&bytes, br"BOX7\xxxx xxxx@BOX7 xBOX7\Name");
+    assert_eq!(&bytes, br"BOX7\xxxx xxxx@BOX7 xBOX7\xxxx");
 }
 
 #[test]
