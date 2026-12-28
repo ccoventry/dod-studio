@@ -3339,6 +3339,16 @@ mod hook {
         }
     }
 
+    /// Whether the game's own console window is open. The engine's
+    /// `toggleconsole` closes it then, also while the menu around it is down.
+    pub(super) fn stock_console_up() -> bool {
+        // Safety: VGUI's own panel lookups, on the engine's thread.
+        Vgui::get().is_ok_and(|vgui| unsafe {
+            vgui.popup(CONSOLE)
+                .is_some_and(|console| vgui.visible(console))
+        })
+    }
+
     /// Closes the window and, when the menu around it is up, the menu too, as
     /// Resume Game does.
     pub(super) fn close_for_playback() {

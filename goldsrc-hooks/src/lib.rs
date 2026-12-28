@@ -267,7 +267,7 @@
 //!   while the DLL is loaded, since joining a VAC-secured server with it
 //!   loaded is a ban risk (issue #451). `connect local` (`map`) still works;
 //!   `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off.
-//! - `restart_guard`: refuse `_restart`, which a change of video mode ends in:
+//! - `restart_guard`: refuse `_restart`, as a change of video mode ends in it:
 //!   the engine would come back in the same process without this DLL and HLAE,
 //!   or crash (issues #2353, #2354).
 //! - `spec_mode_guard`: drop `spec_mode` while no map is loaded, which

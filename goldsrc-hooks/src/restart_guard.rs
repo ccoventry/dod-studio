@@ -1,11 +1,11 @@
 //! Refuses `_restart`, the engine's restart of itself inside the running
 //! `hl.exe` (#2353, #2354, #2355).
 //!
-//! Options > Video ends in `_restart` when the player picks another size or
-//! renderer: GameUI sends `_setvideomode`, `_setrenderer` and then this. The
-//! engine shuts down and starts again in the same process, with this DLL and
-//! HLAE's still loaded but their changes gone. Seen in the 2026-12-24 tests,
-//! every time:
+//! By the strings in `GameUI.dll`, Options > Video ends in it when the player
+//! picks another size or renderer: `_setvideomode`, `_setrenderer` and then
+//! this. The engine shuts down and starts again in the same process, with
+//! this DLL and HLAE's most likely still loaded but their changes gone. Seen
+//! in the 2026-12-24 tests, which typed those three commands, every time:
 //!
 //! - **pre-Anniversary:** the game comes back with no `ds_` and no `mirv_`
 //!   command, and nothing says so. `connect_guard` most likely goes with
@@ -17,9 +17,11 @@
 //!
 //! Putting our changes back would not be enough: HLAE doesn't put its own
 //! back, so the game could neither record nor be told apart from one that
-//! can. So the command does nothing, and the player is told to start the
-//! game again: a line in the console, with our window opened on its Console
-//! tab, since a player in the Options window doesn't see the console.
+//! can. So the command does nothing, and the player is told what to do
+//! instead: a line in the console, which is brought up too, since a player in
+//! the Options window doesn't see it. Starting the game again from DoD Studio
+//! doesn't bring the picked size, because its launch line always carries
+//! `-windowed`, `-w` and `-h`; the line says where those are set.
 //! `_setvideomode` and `_setrenderer` still run.
 //!
 //! Wrapped through [`cmd_list`], so there is no address per engine build. The
@@ -43,8 +45,10 @@ const LOOKS: u32 = 300;
 
 /// What a refused `_restart` prints to the console.
 const NOTE: &str = "The game can't restart itself while DoD Studio runs in it: \
-                    it would come back without DoD Studio and HLAE. To use your new \
-                    settings, quit the game and start it again.";
+                    it would come back without DoD Studio and HLAE. DoD Studio always \
+                    starts the game in a window, with the Width and Height set in its \
+                    Configuration > Output Format: change the size there. For any other \
+                    setting, quit the game and start it again.";
 
 /// What the console and the hook log say when there is nothing to wrap.
 const NOT_GUARDED: &str = "No _restart command in the engine's command list: \
@@ -103,23 +107,29 @@ mod tests {
 
     #[test]
     fn a_wrapped_restart_never_reaches_the_engine() {
-        let real = AtomicUsize::new(0);
         let mut node = CmdFunction {
             next: std::ptr::null_mut(),
             name: c"_restart".as_ptr(),
             function: Some(engine_restart),
             flags: 0,
         };
-        assert!(cmd_list::wrap(&mut node, &real, refused));
+        // Through `REAL`, as `try_wrap` does, so `refused` calling it would show.
+        assert!(cmd_list::wrap(&mut node, &REAL, refused));
         // As `poll` would: the wrap goes in once.
-        assert!(cmd_list::wrap(&mut node, &real, refused));
+        assert!(cmd_list::wrap(&mut node, &REAL, refused));
         // No engine here: it prints nothing and must still be safe to run.
         unsafe { (node.function.unwrap())() };
         assert!(!ENGINE_RESTARTED.load(Ordering::Relaxed));
     }
 
     #[test]
-    fn the_note_says_what_to_do() {
-        assert!(NOTE.contains("quit the game and start it again"));
+    fn the_note_says_where_the_size_is_set_and_what_else_to_do() {
+        for part in [
+            "Width and Height",
+            "Configuration > Output Format",
+            "quit the game and start it again",
+        ] {
+            assert!(NOTE.contains(part), "{part}");
+        }
     }
 }
