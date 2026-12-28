@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
+import { restSetAside } from './set_aside.js';
 
 // A demo cut off before its end (#1983), in the owner's words, the same
 // everywhere Studio says it. Why the console refuses one, and what else the
@@ -59,9 +60,30 @@ const cutOffOrTried = (clock, tried) => {
   return `${cutOffPlays(clock)}${after}`;
 };
 
+// A file that lacks the end of a recording that was finished (native's
+// `missing_end`), so a fuller file existed: what a new copy can do that Repair
+// can't. "If": the original may be gone. Not said of a game that crashed while
+// recording, where nothing more was ever written. Of `missing` demos among the
+// `count` a line is about, "" for none.
+const missingEnd = (missing = 1, count = 1) => {
+  if (missing === 0) return '';
+  const one = missing === 1;
+  const file = count === 1 ? 'The file' : missing === count ? 'These files' : `${missing} of these files`;
+  return ` ${file} ${one ? 'is' : 'are'} missing the end of the recording, so ${one ? 'its' : 'their'} last highlights may be missing. If you can still copy or download the full demo${one ? '' : 's'}, add ${one ? 'it' : 'them'} to the queue again to bring them back. Repair can't bring back a missing end.`;
+};
+// The same where there is room for a short line only: the hover texts.
+const missingEndShort = (missing) => (missing ? " The end of the recording is missing: Repair can't bring it back, but a full copy of the demo can." : '');
+
 // The offer before a batch or a preview (#1983), in the owner's words: Studio
 // plays a demo cut off before its end up to the cut, repaired or not.
 const cutOffOffer = (one, does) => `${one ? 'It plays' : 'They play'} up to the cut, so highlights before that ${does} as usual. Repairing is optional, and makes the ${one ? 'demo' : 'demos'} playable outside DoD Studio too.`;
+// The same offer for a demo with a connection stall (#2297), which Studio
+// plays through and the game alone stops at; and for both kinds at once.
+const stallOffer = (one, does) => `The connection stalled during ${one ? 'the recording' : 'these recordings'}, and the game by itself stops there. DoD Studio plays through it, so ${one ? 'its' : 'their'} highlights ${does} as usual. Repairing is optional, and makes the ${one ? 'demo' : 'demos'} playable outside DoD Studio too.`;
+const mixedOffer = (does) => `DoD Studio plays all of them, so their highlights ${does} as usual (a cut-off demo's up to the cut). Repairing is optional, and makes the demos playable outside DoD Studio too.`;
+// What Repair first worked on, for its log lines: cut-off demos alone, or any
+// with a connection stall among them.
+const repairedKind = (total, anyStalled) => `${anyStalled ? '' : 'cut-off '}${plural(total, 'demo', 'demos')}`;
 // What a cut-off check ran before, for its log lines.
 const CUT_OFF_BEFORE = { batch: 'a capture batch', preview: 'a preview' };
 // How the offer was answered, for its log line.
@@ -77,6 +99,7 @@ export const REPAIR_STRINGS = {
     COL_DONE: 'Already split',
     ALREADY_SPLIT_CHIP: 'Already split',
     ALREADY_SPLIT_TITLE: 'A split already wrote this map next to the demo, so it starts unticked. Tick it to write it again (as a new file beside the old one).',
+    ALREADY_SPLIT_DEMO_TITLE: 'A split already wrote every map it keeps next to the demo.',
     footer: (demos, split) => `Multi-map demos: ${demos} | Already split: ${split}`,
     // split_progress.js: a split's progress line (#217).
     progressReading: (pct) => `Reading the demo… ${pct}%`,
@@ -108,6 +131,16 @@ export const REPAIR_STRINGS = {
     wrote: (n) => `Wrote ${n} demo${n === 1 ? '' : 's'}:`,
     writtenLine: (name, length, mb) => `${name} (${length}, ${mb} MB)`,
     splitFailed: (e) => `Split failed: ${e}`,
+    // A Split now's maps left out as under a minute (split_left_out.js,
+    // #2368): the end of its done message.
+    leftOut: (maps, keptIn) => `. Left out ${counted(maps.length, 'map', 'maps')} under a minute, still in ${keptIn}: ${maps.join(', ')}.`,
+    leftOutMap: (map, length) => `${map} (${length})`,
+    // The pieces a Split now found already there and didn't write again
+    // (split_left_out.js, #2368): after its list of demos.
+    alreadySplit: (names) => `; ${names.join(', ')} ${plural(names.length, 'was', 'were')} already there from an earlier split`,
+    // The files a Split now found cut short under a piece's name and wrote
+    // again (split_left_out.js, #2368).
+    cutShortReplaced: (names) => `; the cut-short ${names.join(', ')} from an earlier split went to the Recycle Bin`,
     SOURCE_TITLE: { cache: 'Remembered from an earlier check', analyzer: 'From the analyzer cache', scan: 'Read from the demo' },
   },
   // #15: repairing a demo damaged partway (repair_view.js, repair_pane.js,
@@ -127,11 +160,11 @@ export const REPAIR_STRINGS = {
     COL_BREAKS: 'Breaks at',
     COL_SIZE: 'Size',
     COL_RESULT: 'Repair',
-    BREAKS_TITLE: 'Where the first gap starts, in time since the recording started. Everything after it is unreadable until repaired.',
+    breaksTitle: (missing = false) => 'Where the first gap starts, in time since the recording started. Everything after it is unreadable until repaired.' + missingEndShort(missing),
     breaksAt: (clock, rest) => `${clock} (${rest} unread)`,
     // A file cut off before its end (#1983): told apart from a gap.
     cutOffAt: (clock, rest) => `${clock}, cut off (${rest} unread)`,
-    cutOffTitle: cutOffDemo,
+    cutOffTitle: (clock, missing = false) => `${cutOffDemo(clock)}${missingEndShort(missing)}`,
     scanning: (done, total, demo) => `Checking demos: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
     found: (n) => (n === 0 ? 'No damaged demo here.' : `${n} damaged demo${n === 1 ? '' : 's'}.`),
     cancelledFound: (n) => `Cancelled: ${n} damaged demo${n === 1 ? '' : 's'} found before it stopped.`,
@@ -157,6 +190,8 @@ export const REPAIR_STRINGS = {
     // What a repair came to.
     gap: (from, to, lost) => `${from}–${to} (${lost} s)`,
     repaired: (gaps, lost, kept, name) => `Repaired: ${gaps} gap${gaps === 1 ? '' : 's'} cut out (${gaps === 1 ? '' : 'in all '}${lost} s of recording lost, ${kept}% kept). Saved as ${name}.`,
+    // A connection stall put right (#2297): nothing is cut out.
+    stallRepaired: (name) => `Repaired: the connection stall in it no longer stops the game. Saved as ${name}.`,
     gapsTitle: (list) => `Gaps, in time since the recording started: ${list}`,
     ENDS_AT_LAST_GAP: 'After that the recording breaks once more and the rest could not be read, so the repair ends at that break.',
     repairedEndCutOff: (kept, name) => `Repaired: the recording breaks and the rest could not be read, so the repair ends at the break (${kept}% kept). Saved as ${name}.`,
@@ -164,18 +199,46 @@ export const REPAIR_STRINGS = {
     refused: (reasons) => `Not saved: the repaired demo failed a check (${reasons.join('; ')}).`,
     CANCELLED: 'Cancelled. Nothing was saved.',
     failed: (e) => `Repair failed: ${e}`,
+    // A repair turned away because one of the same demo was running
+    // (repair_error.js isAlreadyRepairing): nothing was tried, so it is not
+    // called a failure. The second is a toast's and the queue line's.
+    ALREADY_RUNNING: 'Not started: a repair of this demo is already running.',
+    alreadyRunningFor: (name) => `${name} is already being repaired, so this repair was not started.`,
     SHOW_IN_FOLDER: 'Show in folder',
     // The Master Queue's row button (queue_repair.js).
     QUEUE_BUTTON: 'Damaged · Repair',
-    queueButtonTitle: (clock) => `This demo is damaged at ${clock} on the playback clock: it plays, and its highlights cover it, up to there. Repair may recover some of what comes after. If Repair can fix it, the repaired copy (saved next to it as <name>_repaired.dem) takes its place in the queue, keeping the highlights' marks, notes and status.`,
-    queueButtonTitleCutOff: (clock) => `${cutOffDemo(clock)} If Repair can fix it, the repaired copy (saved next to it as <name>_repaired.dem) takes its place in the queue, keeping the highlights' marks, notes and status.`,
+    queueButtonTitle: (clock, missing = false) => `This demo is damaged at ${clock} on the playback clock: it plays, and its highlights cover it, up to there. Repair may recover some of what comes after. If Repair can fix it, the repaired copy (saved next to it as <name>_repaired.dem) takes its place in the queue, keeping the highlights' marks, notes and status.${missingEndShort(missing)}`,
+    queueButtonTitleCutOff: (clock, missing = false) => `${cutOffDemo(clock)} If Repair can fix it, the repaired copy (saved next to it as <name>_repaired.dem) takes its place in the queue, keeping the highlights' marks, notes and status.${missingEndShort(missing)}`,
     // Before a batch or a preview (cut_off_demos.js, #1983): an offer to
     // repair first, never a refusal.
     cutOffBatchTitle: (count) => `${count} demo${count === 1 ? ' was' : 's were'} cut off before ${count === 1 ? 'its' : 'their'} end`,
-    cutOffBatchMessage: (count) => cutOffOffer(count === 1, 'capture'),
+    cutOffBatchMessage: (count, missing = 0) => cutOffOffer(count === 1, 'capture') + missingEnd(missing, count),
     CUT_OFF_PREVIEW_TITLE: 'This demo was cut off before its end',
-    CUT_OFF_PREVIEW_MESSAGE: cutOffOffer(true, 'preview'),
+    cutOffPreviewMessage: (missing = 0) => cutOffOffer(true, 'preview') + missingEnd(missing),
     CUT_OFF_DETAIL: 'Plays up to the cut',
+    // Under a demo in a list where some, or all, lack their end.
+    CUT_OFF_DETAIL_MISSING: 'Plays up to the cut, the rest is missing',
+    // After the damage line of Highlight Details and the Demo Analyzer.
+    MISSING_END: missingEnd(),
+    stallDetail: (clock) => `Outside DoD Studio, it stops at ${clock}`,
+    // The offer's `{ title, message }` for `cut` cut-off demos and `stalled`
+    // ones with a connection stall (#2297). `missing` of the cut-off ones lack
+    // the end of a finished recording.
+    repairFirstOffer: (cut, stalled, preview, missing = 0) => {
+      const R = REPAIR_STRINGS.REPAIR;
+      const does = preview ? 'preview' : 'capture';
+      if (stalled === 0) {
+        return preview
+          ? { title: R.CUT_OFF_PREVIEW_TITLE, message: R.cutOffPreviewMessage(missing) }
+          : { title: R.cutOffBatchTitle(cut), message: R.cutOffBatchMessage(cut, missing) };
+      }
+      if (cut > 0) return { title: `${cut + stalled} demos can be repaired first`, message: mixedOffer(does) + missingEnd(missing, cut + stalled) };
+      const title = preview ? 'This demo stops partway outside DoD Studio' : `${counted(stalled, 'demo stops', 'demos stop')} partway outside DoD Studio`;
+      return { title, message: stallOffer(stalled === 1, does) };
+    },
+    // `stalls`: `[{ name, clock }]`; `answer` as cutOffAskedLog's.
+    stallAskedLog: (preview, stalls, answer) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: outside DoD Studio, a connection stall stops ${stalls.map(({ name, clock }) => `${name} at ${clock}`).join(', ')} (plays through it here); ${CUT_OFF_ANSWER[answer] || 'not started'}`,
+    stallNotRepairedLog: (preview, names) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: not repaired, ${preview ? 'previewed' : 'captured'} as ${names.length === 1 ? 'it is' : 'they are'}: ${names.join(', ')}`,
     CUT_OFF_REPAIR_FIRST: 'Repair first',
     CUT_OFF_START_ANYWAY: 'Start anyway',
     CUT_OFF_LAUNCH_ANYWAY: 'Launch anyway',
@@ -184,11 +247,11 @@ export const REPAIR_STRINGS = {
       const one = names.length === 1;
       return `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: ${names.join(', ')} ${one ? 'was' : 'were'} cut off before ${one ? 'its' : 'their'} end (plays up to the cut); ${CUT_OFF_ANSWER[answer] || 'not started'}`;
     },
-    cutOffRepairsEndedLog: (preview, repaired, total, elapsed) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: repaired ${repaired} of ${total} cut-off demo${total === 1 ? '' : 's'} in ${elapsed}; going on with the checks`,
+    cutOffRepairsEndedLog: (preview, repaired, total, elapsed, anyStalled = false) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: repaired ${repaired} of ${total} ${repairedKind(total, anyStalled)} in ${elapsed}; going on with the checks`,
     // The Capture footer's Cancel during Repair first (cancelCutOffRepairs).
     // `inQueue`: how many of the `repaired` copies the queue holds (a copy
     // whose scan was cancelled is not in it).
-    cutOffRepairsCancelledLog: (preview, repaired, inQueue, total, elapsed) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: Repair first cancelled after ${elapsed}, ${repaired} of ${total} cut-off demo${total === 1 ? '' : 's'} repaired${inQueue === repaired ? '' : ` (${inQueue} in the queue)`}; not ${preview ? 'launched' : 'started'}`,
+    cutOffRepairsCancelledLog: (preview, repaired, inQueue, total, elapsed, anyStalled = false) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: Repair first cancelled after ${elapsed}, ${repaired} of ${total} ${repairedKind(total, anyStalled)} repaired${inQueue === repaired ? '' : ` (${inQueue} in the queue)`}; not ${preview ? 'launched' : 'started'}`,
     // Cancel while Repair first waited on a repair the user started from the
     // demo's row: only the wait stops; that repair goes on.
     cutOffWaitStoppedLog: (preview, name) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: stopped waiting on ${name}'s repair, started from its row, which goes on`,
@@ -216,15 +279,16 @@ export const REPAIR_STRINGS = {
     queueDoneLine: (elapsed) => `Done in ${elapsed}: repaired 1 demo`,
     queueFailed: (name, err) => `Could not repair ${name}: ${err}`,
     queueNotSaved: (name, why) => `${name} was not repaired: ${why}`,
-    carryToast: (name, kept, total) => kept === total
+    carryToast: (name, kept, total, holder = null) => kept === total
       ? `${name}: kept the marks, notes, status and kill ranges of ${plural(total, 'the 1 highlight with work on it', `all ${total} highlights with work on them`)}.`
-      : `${name}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} couldn't be found in the repaired demo; ${plural(total - kept, 'its marks and notes are', 'their marks and notes are')} listed in the activity log (View Logs).`,
+      : `${name}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. ${restSetAside(total - kept, 'the repaired demo', holder)}`,
     carryLog: (name, kept, total, repaired) => `[repair] ${name} -> ${repaired}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}`,
     narrowedLog: (time, player, piece) => `[repair]   ${time} ${player}: its Kill Range spans two highlights in ${piece}; kept on the one holding most of its kills`,
-    uncarriedLog: (time, player, timeline, reason, work) => `[repair]   NOT KEPT ${time} ${player} (${timeline}): ${reason}. ${work}`,
+    uncarriedLog: (time, player, timeline, reason, work, aside) => `[repair]   ${aside ? 'SET ASIDE' : 'NOT KEPT'} ${time} ${player} (${timeline}): ${reason}. ${work}`,
     UNCARRIED_REASON: {
       'no-piece': 'the repaired demo did not scan',
       'not-found': 'no highlight in the repaired demo has the same player and kills',
+      'other-moment': 'the same player and kills are there only at another moment, or in another recording',
       ambiguous: 'the same player and kills fit more than one highlight',
       taken: "another highlight's work went to the same highlight",
       'own-work': 'the same highlight in the repaired demo, already in the queue, has work of its own, which was kept',
@@ -296,10 +360,17 @@ export const REPAIR_STRINGS = {
     REPAIR_SPLIT_TITLE: 'Repair the damage, then split the repaired demo into one demo per map. Both are saved next to this one, which is not changed.',
     repairSplitRepairing: (text) => `Repairing: ${text}`,
     repairSplitSplitting: (text) => `Splitting the repaired demo: ${text}`,
-    repairSplitDone: (gaps, names) => `Repaired (${gaps} gap${gaps === 1 ? '' : 's'} cut out) and split into ${names.length} demo${names.length === 1 ? '' : 's'}: ${names.join(', ')}`,
+    // What the repair in a Repair & Split did, in brackets after "Repaired":
+    // one that cut nothing out has no gaps to count (#2297, #2138).
+    REPAIR_SPLIT_ENDS_AT_BREAK: 'it ends where the recording breaks',
+    REPAIR_SPLIT_STALL: 'the connection stall in it no longer stops the game',
+    repairSplitGaps: (gaps) => `${counted(gaps, 'gap', 'gaps')} cut out`,
+    repairSplitGapsEndsAtBreak: (gaps) => `${counted(gaps, 'gap', 'gaps')} cut out, and it ends where the recording breaks again`,
+    // `did`: one of the four above, or '' when there is nothing to add.
+    repairSplitDone: (did, names) => `Repaired${did ? ` (${did})` : ''} and split into ${counted(names.length, 'demo', 'demos')}: ${names.join(', ')}`,
     queueRepairSplitHead: (name) => `Repairing and splitting ${name}`,
     QUEUE_REPAIR_SPLIT_ADDING: 'adding its maps to the queue',
-    queueRepairSplitDoneLine: (elapsed, pieces) => `Done in ${elapsed}: repaired 1 demo and split it into ${pieces}`,
+    queueRepairSplitDoneLine: (elapsed, pieces, leftOut = 0, already = 0) => `Done in ${elapsed}: repaired 1 demo and split it into ${pieces}${already ? `; ${counted(already, 'map', 'maps')} already split` : ''}${leftOut ? `; ${counted(leftOut, 'map', 'maps')} under a minute left out` : ''}`,
     repairSplitFailed: (e) => `Repair & Split failed: ${e}`,
     mapsCount: (n) => `${n} maps`,
   },

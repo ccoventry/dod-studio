@@ -194,4 +194,18 @@ describe('askAnalyzerDemo', () => {
     keys[0]({ key: 'Escape' });
     expect(await q.answer).toEqual({ kind: 'cancel' });
   });
+
+  it('a held Esc\'s repeat leaves it open: the first press closed a box above it', async () => {
+    const q = askAnalyzerDemo(['a.dem', 'b.dem']);
+    const modal = document.body.children[0];
+    let answered = false;
+    q.answer.then(() => { answered = true; });
+    keys[0]({ key: 'Escape', repeat: true, stopPropagation: vi.fn(), preventDefault: vi.fn() });
+    await Promise.resolve();
+    expect(answered).toBe(false);
+    expect(modal.removed).toBe(false);
+    expect(keys).toHaveLength(1);
+    keys[0]({ key: 'Escape' });
+    expect(await q.answer).toEqual({ kind: 'cancel' });
+  });
 });

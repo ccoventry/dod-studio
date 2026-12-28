@@ -11,13 +11,14 @@ vi.mock('./split_pane.js', () => ({ SHORT_MAP_SECONDS: 60 }));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('./cut_off_demos.js', () => ({ setCutOffRepair: vi.fn() }));
-vi.mock('./repair_split.js', () => ({ repairThenSplit: vi.fn() }));
+vi.mock('./repair_split.js', () => ({ repairThenSplit: vi.fn(), repairSplitDoneText: vi.fn(() => 'Repaired and split') }));
 vi.mock('./repair_status.js', () => ({ noteRepairResult: vi.fn() }));
 // The carry itself is split_carry.js's (its own tests): here, which row it
 // reads and which pieces it is given.
 vi.mock('./split_carry.js', () => ({
-  matchSplitHighlights: vi.fn(() => ({ carried: [], uncarried: [] })),
-  applyCarriedWork: vi.fn(() => ({})),
+  matchSplitHighlights: vi.fn(() => ({ carried: [], joined: [], uncarried: [], setAside: [], holder: null })),
+  keepQueuedPieceWork: vi.fn((result) => result),
+  applyCarriedWork: vi.fn(() => new Map()),
   carryReport: vi.fn(() => ({ log: [], toast: null })),
 }));
 vi.mock('./repair_carry.js', () => ({ repairCarryReport: vi.fn(() => ({ log: [], toast: null })) }));
@@ -33,7 +34,7 @@ const { createQueueSplit } = await import('./queue_split.js');
 const { createQueueRepair } = await import('./queue_repair.js');
 const { logFrontendEvent, splitDemoAuto, repairDemo } = await import('./ipc_bridge.js');
 const { repairThenSplit } = await import('./repair_split.js');
-const { matchSplitHighlights } = await import('./split_carry.js');
+const { keepQueuedPieceWork, matchSplitHighlights } = await import('./split_carry.js');
 const { showToast } = await import('./toast.js');
 const { STRINGS } = await import('./strings.js');
 const { durationTextMs } = await import('./time_format.js');
@@ -81,7 +82,7 @@ describe('swapInScanned', () => {
 
   it('keeps the original row in the queue while the scan runs, and takes it out once its demos are in', async () => {
     const q = queueWith([original], { adds: [piece1, piece2], original });
-    expect(await swapInScanned(q, original, paths, { pickedFiles: true })).toEqual({ from: original, added: paths });
+    expect(await swapInScanned(q, original, paths, { pickedFiles: true })).toEqual({ from: original, queued: [] });
     expect(q.heldDuringScan).toBe(true);
     expect(q.scan).toHaveBeenCalledWith(paths, expect.objectContaining({ pickedFiles: true }));
     expect(q.demos).toEqual([piece1, piece2]);
@@ -159,15 +160,15 @@ describe('swapInScanned', () => {
     expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.MAIN.queueSwapMissingLog('two_maps.dem', ['two_maps_1_dod_anzio.dem']));
   });
 
-  it('counts a piece queued before the scan as in, and reports it as not added', async () => {
+  it('counts a piece queued before the scan as in, and reports it as queued already', async () => {
     const q = queueWith([piece1, original], { adds: [piece2] });
-    expect(await swapInScanned(q, original, paths)).toEqual({ from: original, added: [piece2.path] });
+    expect(await swapInScanned(q, original, paths)).toEqual({ from: original, queued: [piece1.path] });
     expect(q.demos).toEqual([piece1, piece2]);
   });
 
   it("carries nothing when the original's row left the queue before the scan ended", async () => {
     const q = queueWith([original], { adds: [piece1, piece2], before: (queue) => { queue.demos = queue.demos.filter((d) => d !== original); } });
-    expect(await swapInScanned(q, original, paths)).toEqual({ from: null, added: paths });
+    expect(await swapInScanned(q, original, paths)).toEqual({ from: null, queued: [] });
     expect(q.demos).toEqual([piece1, piece2]);
     expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.MAIN.queueSwapRowGoneLog('two_maps.dem'));
   });
@@ -187,7 +188,7 @@ describe('Split Maps from the queue', () => {
   }
 
   it('keeps the demo in the queue until its maps are in', async () => {
-    splitDemoAuto.mockResolvedValueOnce(written);
+    splitDemoAuto.mockResolvedValueOnce({ written, left_out: [], cancelled: false });
     const q = queueWith([original], { adds: [piece1, piece2], original });
     expect(await split(q).splitQueuedDemo(original)).toBe(true);
     expect(q.heldDuringScan).toBe(true);
@@ -195,7 +196,7 @@ describe('Split Maps from the queue', () => {
   });
 
   it('keeps the demo when Cancel Scan stops the scan of its maps, and says so, with how long it took', async () => {
-    splitDemoAuto.mockResolvedValueOnce(written);
+    splitDemoAuto.mockResolvedValueOnce({ written, left_out: [], cancelled: false });
     const q = queueWith([original], { adds: [piece1], result: { ok: true, cancelled: true } });
     expect(await split(q).splitQueuedDemo(original)).toBe(false);
     expect(q.demos).toEqual([original]);
@@ -206,7 +207,7 @@ describe('Split Maps from the queue', () => {
   });
 
   it('says the demo stays when the scan of its maps rejects, and takes the pieces back out', async () => {
-    splitDemoAuto.mockResolvedValueOnce(written);
+    splitDemoAuto.mockResolvedValueOnce({ written, left_out: [], cancelled: false });
     const q = queueWith([original], { adds: [piece1], throws: new Error('boom') });
     await expect(split(q).splitQueuedDemo(original)).rejects.toThrow('boom');
     expect(q.demos).toEqual([original]);
@@ -215,7 +216,7 @@ describe('Split Maps from the queue', () => {
   });
 
   it('carries the work from the row at its path when a rescan replaced it while the scan waited', async () => {
-    splitDemoAuto.mockResolvedValueOnce(written);
+    splitDemoAuto.mockResolvedValueOnce({ written, left_out: [], cancelled: false });
     const rescanned = { ...original, streaks: [{ notes: 'latest' }] };
     const q = queueWith([original], { adds: [piece1, piece2], before: (queue) => { queue.demos[0] = rescanned; } });
     expect(await split(q).splitQueuedDemo(original)).toBe(true);
@@ -224,7 +225,7 @@ describe('Split Maps from the queue', () => {
   });
 
   it('Add its maps after a kept split puts the pieces already on disk in, carries the work, and writes nothing again', async () => {
-    splitDemoAuto.mockResolvedValueOnce(written);
+    splitDemoAuto.mockResolvedValueOnce({ written, left_out: [], cancelled: false });
     const kept = queueWith([original], { adds: [piece1], result: { ok: true, cancelled: true } });
     const queueSplit = split(kept);
     expect(await queueSplit.splitQueuedDemo(original)).toBe(false);
@@ -254,8 +255,7 @@ describe('Split Maps from the queue', () => {
     const q = queueWith([original, queuedPiece], { adds: [piece2] });
     expect(await split(q).addSplitPieces(original, ['two_maps_split1_anzio.dem', 'two_maps_split2_flash.dem'])).toBe(true);
     expect(q.demos).toEqual([queuedPiece, piece2]);
-    const [, pieces] = matchSplitHighlights.mock.calls[0];
-    expect(pieces.map((p) => [p.path, p.queuedBefore])).toEqual([[piece1.path, true], [piece2.path, false]]);
+    expect(keepQueuedPieceWork).toHaveBeenCalledWith(expect.anything(), [piece1.path]);
   });
 
   it('Add its maps keeps the demo, with a toast that names the gone piece, when one was deleted since', async () => {
@@ -280,7 +280,7 @@ describe('Split Maps from the queue', () => {
   });
 
   it('carries nothing from a split whose row left the queue while its scan waited', async () => {
-    splitDemoAuto.mockResolvedValueOnce(written);
+    splitDemoAuto.mockResolvedValueOnce({ written, left_out: [], cancelled: false });
     const q = queueWith([original], { adds: [piece1, piece2], before: (queue) => { queue.demos = []; } });
     expect(await split(q).splitQueuedDemo(original)).toBe(true);
     expect(matchSplitHighlights).not.toHaveBeenCalled();
@@ -360,8 +360,7 @@ describe('Repair and Repair & Split from the queue', () => {
     const queuedCopy = { ...repaired, streaks: [{ notes: 'own' }] };
     const q = queueWith([original, queuedCopy]);
     expect(await repair(q).addQueuedRepair(original, repaired.path)).toBe(queuedCopy);
-    const [, pieces] = matchSplitHighlights.mock.calls[0];
-    expect(pieces.map((p) => p.queuedBefore)).toEqual([true]);
+    expect(keepQueuedPieceWork).toHaveBeenCalledWith(expect.anything(), [repaired.path]);
   });
 
   it('Add its repair keeps the demo, naming the copy, when the copy was deleted since', async () => {

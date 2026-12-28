@@ -38,13 +38,13 @@ import { STRINGS } from './strings.js';
  * its demo group place (#2256). What it returns, when a function, is called
  * if the original is kept after all, to give that place back.
  *
- * Resolves null when the original was kept, else `{ from, added }`: `from`
+ * Resolves null when the original was kept, else `{ from, queued }`: `from`
  * the original's row that came out, which is the one to carry the work
  * from, or null when its row had already left the queue (nothing is carried
- * then: its work went with it); `added` the paths this scan put in as new
- * rows, so the carry knows which rows were already queued and may hold work
- * of their own. A scan that throws takes out what it added too, and
- * rejects.
+ * then: its work went with it); `queued` those of `paths` this scan did not
+ * put in as new rows: they were in the queue already and may hold work of
+ * their own, which the carry keeps (split_carry.js's keepQueuedPieceWork).
+ * A scan that throws takes out what it added too, and rejects.
  */
 export async function swapInScanned(app, original, paths, opts = {}) {
   const { getDemos, removeDemo, scan } = app;
@@ -81,7 +81,7 @@ export async function swapInScanned(app, original, paths, opts = {}) {
         ?? null;
       if (row) removeDemo(row);
       else logFrontendEvent(STRINGS.MAIN.queueSwapRowGoneLog(name));
-      return { from: row, added: [...added] };
+      return { from: row, queued: paths.filter((p) => !added.some((a) => samePath(a, p))) };
     }
     logFrontendEvent(STRINGS.MAIN.queueSwapMissingLog(name, missing.map(fileNameOf)));
     app.onMissing?.(missing.map(fileNameOf));

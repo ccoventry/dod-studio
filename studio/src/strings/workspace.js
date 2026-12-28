@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
+import { leftOutNote, restSetAside } from './set_aside.js';
 
 // The search for a moved demo ran out of time (or entries) before it had
 // looked everywhere (#1376): said wherever the search's answer is.
@@ -39,7 +40,7 @@ export const WORKSPACE_STRINGS = {
     // #685, #823: the queue grouped by match, player, map, ..., with a header line per group.
     GROUP_BY_LABEL: 'Group by:',
     GROUP_BY_TITLE: 'Show the queue in groups, each under a line with its counts. Only the order changes: '
-      + 'the same demos stay shown, and Review highlights and the bulk actions use them as before.\n'
+      + 'the same demos stay shown. Review highlights plays them in this order; the bulk actions work as before.\n'
       + 'Match puts the demos of one match together: the HLTV demo and every POV of each half. '
       + 'Which match and half a demo is comes from what it recorded (the players, their sides, the kills and the chat), never from its file name. '
       + 'The same numbers feed {match} and {half} in clip names.\n'
@@ -54,7 +55,7 @@ export const WORKSPACE_STRINGS = {
     // The queue's Sort by dropdown (queue_sort_by.js).
     SORT_BY_LABEL: 'Sort by:',
     SORT_BY_TITLE: 'The order of the demos in the queue, inside each group when Group by is on. Only the order changes: '
-      + 'the same demos stay shown, and Review highlights and the bulk actions use them as before.\n'
+      + 'the same demos stay shown. Review highlights plays them in this order; the bulk actions work as before.\n'
       + 'Order added is the order the demos went into the queue. Newest and Oldest go by the day the demo file was last changed.',
     SORT_BY_ADDED: 'Order added',
     SORT_BY_NAME: 'Name',
@@ -146,6 +147,8 @@ export const WORKSPACE_STRINGS = {
     REASON_CLIP_NAME: 'a typed clip name',
     REASON_REVIEW: 'a Keep/Maybe/Skip review mark',
     REASON_RANGE: 'an edited kill range',
+    // set_aside.js: work whose highlights the last scan couldn't match.
+    reasonSetAside: (n) => `work on ${counted(n, 'highlight', 'highlights')} its last scan couldn't match`,
     EMPTY_DASH: '—',
   },
   // ── Teams list (#445) — clan tags found in the project's demos ──────────
@@ -211,9 +214,9 @@ export const WORKSPACE_STRINGS = {
     toast: (names, count) =>
       `${count === 1 ? 'A saved setting' : `${count} saved settings`} couldn't be read by this version and show${count === 1 ? 's' : ''} the default: ${names}. ${count === 1 ? 'It stays' : 'They stay'} in the settings file until you change ${count === 1 ? 'it' : 'them'}.`,
     // The whole settings file couldn't be read, so Studio started with a new
-    // install's settings (#1820). The activity log names the file and its copy.
+    // install's settings, finishing clips aside (#1820, #440). The activity log names the file and its copy.
     RESET_TOAST:
-      "Studio's settings file couldn't be read, so your settings were reset to a new install's. The activity log says where a copy of the old file is kept.",
+      "Studio's settings file couldn't be read, so your settings were reset to a new install's, with Finish clips automatically off. The activity log says where a copy of the old file is kept.",
   },
   // After a .json project loads (#528, project_convert.js).
   PROJECT_CONVERT: {
@@ -264,6 +267,19 @@ export const WORKSPACE_STRINGS = {
     locateMismatchMessage: (name, picked) =>
       `${picked} isn't the ${name} that was scanned (its size or start is different), so this row's highlights won't line up with it.\n\nReplace the row with ${picked}? It's scanned fresh with its own highlights, and this row's statuses and notes are dropped.`,
     LOCATE_MISMATCH_CONFIRM: 'Replace with this demo',
+    LOCATE_OTHER_END_TITLE: 'This copy may be damaged',
+    locateOtherEndMessage: (name, picked) =>
+      `${picked} has the size and start of the ${name} that was scanned, but it ends differently. It may be a damaged copy, or one cut short.\n\nUse it anyway? This row's highlights, statuses and notes stay, but a highlight in a damaged part won't capture right.`,
+    LOCATE_OTHER_END_CONFIRM: 'Use it anyway',
+    // A row whose last scan was of a damaged file, or lacked highlights the
+    // user marked: another file may well be the better one, so it is scanned.
+    // `sameStart`: it has the size and start of that file, so it is the same
+    // recording; another size or start can be another demo altogether.
+    locateRescanTitle: (sameStart) => (sameStart ? 'Another copy of this demo' : 'Another file for this demo'),
+    locateRescanMessage: (name, picked, { damaged, sameStart }) =>
+      `${picked} isn't the same file as the ${name} this row was last scanned from, which ${damaged ? 'was damaged' : "couldn't be matched to all your marks"}.`
+      + `${sameStart ? '' : " Its size or start is different, so use it only if it's the same recording, not another demo."}\n\nUse it? It's scanned in this row's place. Your marks, notes and kill ranges go to the highlights found in it, and the rest stay with the demo.`,
+    LOCATE_RESCAN_CONFIRM: 'Scan it here',
     locateAlreadyQueued: (name) => `That file is already in the queue as ${name}. Pick this demo's own file, or remove one of the two rows first.`,
     missingDemosToast: (names, searchStopped = false) => {
       const shown = names.slice(0, 3).join(', ');
@@ -326,7 +342,7 @@ export const WORKSPACE_STRINGS = {
     identicalCopyFolder: (folder) => `in ${folder}`,
     // #21: demos whose file changed on disk after they were scanned.
     CHANGED_DEMOS_TITLE: 'Demos have changed',
-    CHANGED_DEMOS_MESSAGE: "These demos aren't the files they were scanned from (their size or start is different), so their highlights won't line up. Capture didn't start.",
+    CHANGED_DEMOS_MESSAGE: "These demos' files have changed since they were scanned, so their highlights may be missing or not line up. Capture didn't start.",
     CHANGED_DEMOS_QUESTION: "Rescan them now? Their highlights are replaced by the new scan; marks, notes, status and kill ranges go with any highlight found again.",
     CHANGED_DEMOS_RESCAN: 'Rescan',
     // Opening a project with demos an older DoD Studio scanned (scan_version.js).
@@ -352,11 +368,12 @@ export const WORKSPACE_STRINGS = {
     // What a rescan did with the highlights' work (rescan_carry.js).
     rescanCarryToast: (kept, total) => kept === total
       ? `Rescan kept the marks, notes, status and kill ranges of ${plural(total, 'the 1 highlight with work on it', `all ${total} highlights with work on them`)}.`
-      : `Rescan kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} couldn't be found in the new scan; ${plural(total - kept, 'its marks and notes are', 'their marks and notes are')} listed in the activity log (View Logs).`,
+      : `Rescan kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. ${restSetAside(total - kept, 'the new scan', 'the demo')}`,
     rescanCarryLog: (kept, total, demos) => `[rescan] kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')} across ${counted(demos, 'demo', 'demos')}`,
+    leftOutNote,
     rescanDemoLog: (name) => `[rescan] ${name}:`,
     rescanNarrowedLog: (time, player) => `[rescan]   ${time} ${player}: the new scan splits its Kill Range over two highlights; kept on the one holding most of its kills`,
-    rescanUncarriedLog: (time, player, timeline, reason, work) => `[rescan]   NOT KEPT ${time} ${player} (${timeline}): ${reason}. ${work}`,
+    rescanUncarriedLog: (time, player, timeline, reason, work) => `[rescan]   SET ASIDE ${time} ${player} (${timeline}): ${reason}. ${work}`,
     RESCAN_UNCARRIED_REASON: {
       'no-piece': 'the demo did not scan',
       'not-found': 'no highlight in the new scan has the same player and kills',
@@ -366,15 +383,17 @@ export const WORKSPACE_STRINGS = {
     // #217: splitting a queued demo that recorded more than one map.
     queueSplitDone: (name, names) => `Split ${name} into ${names.length} demo${names.length === 1 ? '' : 's'}: ${names.join(', ')}`,
     // What happened to the original's highlight work (split_carry.js).
-    splitCarryToast: (name, kept, total) => kept === total
+    // `holder` is the split demo that keeps the rest, null when there is none.
+    splitCarryToast: (name, kept, total, holder = null) => kept === total
       ? `${name}: kept the marks, notes, status and kill ranges of ${plural(total, 'the 1 highlight with work on it', `all ${total} highlights with work on them`)}.`
-      : `${name}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} couldn't be found in the split demos; ${plural(total - kept, 'its marks and notes are', 'their marks and notes are')} listed in the activity log (View Logs).`,
+      : `${name}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. ${restSetAside(total - kept, 'the split demos', holder)}`,
     splitCarryLog: (name, kept, total, pieces) => `[split] ${name} -> ${pieces.join(', ')}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}`,
     splitNarrowedLog: (time, player, piece) => `[split]   ${time} ${player}: its Kill Range spans two highlights in ${piece}; kept on the one holding most of its kills`,
-    splitUncarriedLog: (time, player, timeline, reason, work) => `[split]   NOT KEPT ${time} ${player} (${timeline}): ${reason}. ${work}`,
+    splitUncarriedLog: (time, player, timeline, reason, work, aside) => `[split]   ${aside ? 'SET ASIDE' : 'NOT KEPT'} ${time} ${player} (${timeline}): ${reason}. ${work}`,
     SPLIT_UNCARRIED_REASON: {
       'no-piece': 'its map was not written as a demo of its own (shorter than a minute), or the piece did not scan',
       'not-found': 'no highlight in the split demo has the same player and kills',
+      'other-moment': 'the same player and kills are there only at another moment, or in another recording',
       ambiguous: 'the same player and kills fit more than one highlight',
       taken: 'another highlight\'s work went to the same highlight',
       'own-work': 'the same highlight in the split demo, already in the queue, has work of its own, which was kept',
@@ -391,7 +410,7 @@ export const WORKSPACE_STRINGS = {
     // The queue's line while a split runs (#951).
     queueSplitHead: (name) => `Splitting ${name}`,
     QUEUE_SPLIT_ADDING: 'adding its maps to the queue',
-    queueSplitDoneLine: (elapsed) => `Done in ${elapsed}: split 1 demo`,
+    queueSplitDoneLine: (elapsed, leftOut = 0, already = 0) => `Done in ${elapsed}: split 1 demo${already ? `; ${counted(already, 'map', 'maps')} already split` : ''}${leftOut ? `; ${counted(leftOut, 'map', 'maps')} under a minute left out` : ''}`,
     // The scan of the maps was cancelled or failed: the demo's row stays
     // (queue_swap.js, #1735).
     queueSplitKept: (name) => `${name} stays in the queue: its maps were saved next to it, but their scan did not finish. Press Add its maps on its row to add them.`,

@@ -14,6 +14,7 @@
 // through the callbacks passed in here.
 
 import { splitProgressBar } from './split_progress.js';
+import { ALREADY_REPAIRING } from './repair_error.js';
 import { isAlreadySplit, splitStatus } from './split_status.js';
 import { isDamagedDemo } from './repair_view.js';
 import { mapsToSplit, repairableStatus, splitDamageReason } from './repair_status.js';
@@ -207,6 +208,7 @@ export const JOB = { DONE: 'done', FAILED: 'failed', CANCELLED: 'cancelled', BUS
 /** The outcome for what a split or repair handler answered. */
 export function jobOutcome(answer) {
   if (answer === 'cancelled') return JOB.CANCELLED;
+  if (answer === ALREADY_REPAIRING) return JOB.BUSY;
   return answer === false ? JOB.FAILED : JOB.DONE;
 }
 

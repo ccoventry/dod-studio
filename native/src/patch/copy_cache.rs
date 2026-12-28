@@ -131,8 +131,8 @@ pub fn seed_entry(
 
 /// Whether `copy`, about to be played for `original`, needs [`seed_analysis`]
 /// again: it has no current entry, or its entry names another file. The copy
-/// is keyed by the original's size and header, so an original that moved, or
-/// an identical file in another folder, plays the same copy, and the entry
+/// is keyed by the original's size, header and end, so an original that moved,
+/// or an identical file in another folder, plays the same copy, and the entry
 /// must name the one played now for `copy_origin` to find it. An entry that
 /// names what `original`'s own entry names counts as seeded too: a converted
 /// copy of a trimmed copy is played for the trimmed copy, whose entry (and so

@@ -592,6 +592,9 @@ pub(crate) enum MadeRoom {
         /// that was had been tried first, and the next plan is the same for it.
         newly_failed: usize,
     },
+    /// No deletion makes room for all of the need, but the drives already have
+    /// it for the need's smaller fallback.
+    OnlyFallbackFits,
     /// No deletion makes room.
     Short(Shortfall),
 }
@@ -783,11 +786,15 @@ pub(crate) fn make_room(
 
     let mut done = Done::new(why, AfterFinish::Delete);
     let chosen = match plan {
-        RoomPlan::Enough => {
+        plan @ (RoomPlan::Enough | RoomPlan::OnlyFallbackFits) => {
             if end_report(false, progress.shown(), false) == EndReport::Empty {
                 done.emit(app);
             }
-            return MadeRoom::Nothing;
+            return if matches!(plan, RoomPlan::OnlyFallbackFits) {
+                MadeRoom::OnlyFallbackFits
+            } else {
+                MadeRoom::Nothing
+            };
         }
         RoomPlan::Unknown => {
             log_markdown(&crate::messages::take_cleanup::take_cleanup_room_unknown(
@@ -901,7 +908,7 @@ pub(crate) fn make_room(
 fn newly_failed_deletes(made: &MadeRoom) -> usize {
     match made {
         MadeRoom::Deleted { newly_failed, .. } => *newly_failed,
-        MadeRoom::Nothing | MadeRoom::Short(_) => 0,
+        MadeRoom::Nothing | MadeRoom::OnlyFallbackFits | MadeRoom::Short(_) => 0,
     }
 }
 

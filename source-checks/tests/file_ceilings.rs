@@ -57,8 +57,18 @@ const CEILINGS: &[(&str, usize)] = &[
     // what the last batch left in one lock, so a close just after Start reads
     // the new batch, and its refusal and reset have a test. Raised to 2307 by
     // #2300: the short-take check passes each block's plan, which a take with
-    // no sound is held to (the logic is in take_length.rs).
-    ("studio/src-tauri/src/capture_manager.rs", 2307),
+    // no sound is held to (the logic is in take_length.rs). Raised to 2314 by
+    // #2271's review: `VerifiedBlock::obs_not_recorded` and its fill, so Last
+    // Batch shows a clip OBS didn't record as Missing, not "not reached"; the
+    // marking is in clip_verdicts.rs. Raised to 2320 by #2067: a patched batch
+    // drops the kill times it can't place from its jobs and its manifest, and
+    // each captured OBS take keeps its own (the rules are in planned_kills.rs
+    // and kill_list.rs). Raised to 2338 by #2388: the listener's
+    // arm for the hook's freeze warning and `freeze_payload`, the event's
+    // shape, with its test (the parsing is native's markers/game_freeze.rs,
+    // the warning freeze_warning.js). Raised to 2341 by #621's tags: the `shots`
+    // and `through` fields a highlight carries to the page.
+    ("studio/src-tauri/src/capture_manager.rs", 2341),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
@@ -76,8 +86,14 @@ const CEILINGS: &[(&str, usize)] = &[
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
     // progress event lives in `scan_events.rs` (#1737). Lowered to 1161 by
-    // #2172, its size (1127) plus 3%.
-    ("studio/src-tauri/src/scan_manager.rs", 1161),
+    // #2172, its size (1127) plus 3%. Raised to 1201 by #1972, its size (1166)
+    // plus 3%: `SortedFiles`, what a scan made of its files, beside #2059's
+    // `lost_directory`; which file is a copy is told in scan_copies.rs, and
+    // whether a queued one is unchanged in scan_known.rs. #621's tags add the
+    // `shots` and `through` fields' fill and their empty starts, beside
+    // `flag_tags`, and the game's maps, passed to each demo's facts
+    // (`ScanOptions`).
+    ("studio/src-tauri/src/scan_manager.rs", 1201),
     ("studio/src-tauri/src/audit_manager.rs", 850),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
@@ -98,15 +114,25 @@ const CEILINGS: &[(&str, usize)] = &[
     // review_keys.rs lowered from 1096 to 928 by #1601, which moved its
     // 32-bit draw to review_keys_draw.rs.
     ("goldsrc-hooks/src/review_keys.rs", 928),
-    ("goldsrc-hooks/src/batch.rs", 1099),
+    // Raised to 1100 by #2265: the notes on the held pause and the lead-in
+    // wait say the events pipe can also be missing because another program
+    // took its name.
+    // Raised from 1100 to 1105 by #1955: `refused_line`, the refused
+    // command's log line with a password's value hidden, so a test pins it
+    // (5 lines, on top of #2265's note, which reached 1100).
+    // Raised from 1105 to 1114 by #2297: a notice helper beside its reply
+    // helper, so what a batch says on its own is tagged [DoD Studio] and a
+    // reply to its command is not (9 lines, on top of #1955's 1105).
+    ("goldsrc-hooks/src/batch.rs", 1114),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
     // Lowered from 1500 by #1400, which moved the Review tab's idle state
     // and the ask to review_ask.rs; #1994 moved the `viewdemo` line and the
     // load wait to review_load.rs. Lowered to 1415 by #1601, which moved the
-    // queue file's parsing to review_queue_file.rs.
-    ("goldsrc-hooks/src/review.rs", 1415),
+    // queue file's parsing to review_queue_file.rs. Raised to 1418 by #2297:
+    // its notice helper beside `say`.
+    ("goldsrc-hooks/src/review.rs", 1418),
     // Raised from 1350 by #1566: a forward seek from inside a POV demo's
     // gap starts at the recording, and a seek typed while a dem_forcehltv
     // switch loads goes to the switch; both are how a seek lands, this
@@ -134,7 +160,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("native/src/obs/client.rs", 1271),
     // Raised to 1201 by #2300: a take with no sound passes the input checks
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
-    ("native/src/hlcr/renderer.rs", 1201),
+    // Raised to 1212 by #2067: the job carries its take's kill times and logs
+    // them (the rules are in kill_times.rs).
+    ("native/src/hlcr/renderer.rs", 1212),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

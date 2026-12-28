@@ -136,9 +136,19 @@ describe('the end of a batch', () => {
     const toast = stopToast('room_stop', room);
     expect(toast.type).toBe('warning');
     expect(toast.text).toContain('before clip 13');
-    expect(toast.text).toContain('clip 13 needs 1.0 GB more on G:');
     expect(toast.text).not.toMatch(/cancel/i);
+    // It raises a Windows notification too; a Cancel (below) has no title for one (#1704).
+    expect(toast.notifyTitle).toBe('Captures stopped early');
     expect(stopToast('cancelled', { status: 'Cancelled', cancelled: true })).toEqual({ text: 'Batch capture cancelled.', type: 'info' });
+  });
+
+  // Windows cuts a closed notification after a few words (#1704).
+  it('starts a room stop with the clip and what it is short', () => {
+    const text = (stopped_why) => stopToast('room_stop', { stopped_clip: 13, stopped_why }).text;
+    const rest = '. The batch stopped before clip 13. The clips recorded so far are kept.';
+    expect(text('clip 13 needs 1.0 GB more on G:')).toBe(`Clip 13 needs 1.0 GB more on G:${rest}`);
+    // A reason that ends its own sentence gets no second full stop.
+    expect(text('clip 13 needs 1.0 GB more on G:, or add a folder.')).toBe(`Clip 13 needs 1.0 GB more on G:, or add a folder${rest}`);
   });
 });
 

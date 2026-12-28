@@ -10,11 +10,15 @@
 
 import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
-import { repairProgressView, repairResultText } from './repair_view.js';
+import { repairFailedToast, repairProgressView, repairResultText } from './repair_view.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
-import { applyCarriedWork, carryReport, matchSplitHighlights } from './split_carry.js';
-import { repairThenSplit } from './repair_split.js';
+import { carryReport, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
+import { highlightsSetAside, keepSetAside } from './set_aside.js';
+import { applyMatchedWork } from './set_aside_work.js';
+import { repairSplitDoneText, repairThenSplit } from './repair_split.js';
+import { splitDoneToastType } from './split_left_out.js';
 import { noteRepairFailed, noteRepairResult } from './repair_status.js';
+import { ALREADY_REPAIRING, isAlreadyRepairing } from './repair_error.js';
 import { repairCarryReport } from './repair_carry.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
@@ -53,22 +57,22 @@ export function createQueueRepair({
   // The new demos are in the queue now: put the original's highlight work on
   // them, and say what didn't carry, in the activity log. `written` is
   // `[{ path, index }]` (a split's Written list; a repair alone is index 0),
-  // `added` the paths the swap's scan put in as new rows (one queued
-  // already keeps the work it has, split_carry.js's queuedBefore), and
-  // `describe(result)` the toast and log lines for what carried.
-  function carryWork(original, written, added, describe) {
+  // `describe(result)` the toast and log lines for what carried, `queued` the
+  // paths of those that were in the queue already, not put in by the swap's
+  // own scan (queue_swap.js), whose own work stays (#2368).
+  function carryWork(original, written, describe, queued = []) {
     const pieces = written
       .map((w) => {
         const demo = getDemos().find((d) => samePath(d.path, w.path));
-        return demo && {
-          path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index,
-          queuedBefore: !added.some((p) => samePath(p, demo.path)),
-        };
+        return demo && { path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index };
       })
       .filter(Boolean);
-    const result = matchSplitHighlights(original, pieces);
-    const renames = applyCarriedWork(original, result.carried);
-    result.carried.forEach((c) => updateStreakVisuals(c.to));
+    const result = keepQueuedPieceWork(matchSplitHighlights(original, pieces), queued);
+    const renames = applyMatchedWork(original, result);
+    [...result.carried, ...result.joined].forEach((c) => updateStreakVisuals(c.to));
+    const holder = getDemos().find((d) => d.path === result.holder?.path);
+    // Beside what a rescan set aside with a piece that was queued (#2368).
+    if (holder) keepSetAside(holder, [...highlightsSetAside(holder), ...result.setAside]);
     renameUidsInTakeIndex(getTakeIndex(), renames);
     const report = describe(result);
     report.log.forEach((line) => logFrontendEvent(line));
@@ -91,6 +95,15 @@ export function createQueueRepair({
     if (!stand) return null;
     replaceInGroup(demo, stand);
     return () => replaceInGroup(stand, demo);
+  }
+
+  // A repair that threw says why: it failed, or one of the same demo was
+  // already running and this one never started. Returns the repair's answer.
+  function notRepaired(name, job, err) {
+    const { text, type } = repairFailedToast(name, err);
+    showToast(text, type, 8000);
+    progress.end(job, text);
+    return isAlreadyRepairing(err) ? ALREADY_REPAIRING : false;
   }
 
   // Runs `job(startedOn)`, the file it starts on, as a Repair of `demo`, which
@@ -121,8 +134,9 @@ export function createQueueRepair({
   // The original file is kept; its row goes once the repaired demo is in,
   // and its highlights' work moves to it. Resolves to the repaired demo's
   // queue entry, true when the original's row stayed (the scan was
-  // cancelled or failed: the repair is saved, but not in the queue), or
-  // false when it was not repaired.
+  // cancelled or failed: the repair is saved, but not in the queue), false
+  // when it was not repaired, or ALREADY_REPAIRING when another repair of it
+  // was running.
   function repairQueuedDemo(demo, { update } = {}) {
     return asRepairJob(demo, (startedOn) => repairOne(demo, update, startedOn));
   }
@@ -148,9 +162,7 @@ export function createQueueRepair({
       result = await repairDemo(startedOn);
     } catch (err) {
       noteRepairFailed(startedOn, err);
-      showToast(R.queueFailed(name, err), 'error', 8000);
-      progress.end(job, R.queueFailed(name, err));
-      return false;
+      return notRepaired(name, job, err);
     } finally {
       unlisten();
     }
@@ -185,7 +197,7 @@ export function createQueueRepair({
           beforeGrouping: (added) => takeGroupPlace(demo, added.find((d) => samePath(d.path, copy))),
         });
       const from = swap?.from;
-      if (from) carryWork(from, [{ path: copy, index: 0 }], swap.added, (r) => repairCarryReport(from, r, copy));
+      if (from) carryWork(from, [{ path: copy, index: 0 }], (r) => repairCarryReport(from, r, copy), swap.queued);
     } finally {
       if (!swap && !missing) copies.remember(demo.path, copy);
       endSwap(job, fileNameOf(demo.path), Boolean(swap), doneLine, keptLine(R.queueKept, missing));
@@ -235,16 +247,14 @@ export function createQueueRepair({
     try {
       outcome = await repairThenSplit(demo.path, report);
     } catch (err) {
-      showToast(R.queueFailed(name, err), 'error', 8000);
-      progress.end(job, R.queueFailed(name, err));
-      return false;
+      return notRepaired(name, job, err);
     }
-    const { result, written } = outcome;
+    const { result, written, already = [], cutShort = [], leftOut = [] } = outcome;
     if (!written) {
       notSaved(name, job, result);
       return false;
     }
-    showToast(R.repairSplitDone(result.holes.length, written.map((w) => fileNameOf(w.path))), 'success', 6000);
+    showToast(repairSplitDoneText(result, written, leftOut, already, cutShort), splitDoneToastType(leftOut), 6000);
     let swap = null;
     let missing = null;
     try {
@@ -261,7 +271,9 @@ export function createQueueRepair({
         },
       });
       const from = swap?.from;
-      if (from) carryWork(from, written, swap.added, (r) => carryReport(from, r, written.map((w) => w.path)));
+      // A piece may be in the queue already, with work of its own
+      // (queue_split.js).
+      if (from) carryWork(from, written, (r) => carryReport(from, r, written.map((w) => w.path)), swap.queued);
     } finally {
       // The row's Add its maps then offers these pieces, and Add its repair
       // the copy they were split from, even when the repair took another
@@ -271,7 +283,7 @@ export function createQueueRepair({
         copies.remember(demo.path, result.written);
         pieces.rememberPieces(demo.path, written.map((w) => w.path));
       }
-      endSwap(job, name, Boolean(swap), (elapsed) => R.queueRepairSplitDoneLine(elapsed, written.length), keptLine(R.queueRepairSplitKept, missing));
+      endSwap(job, name, Boolean(swap), (elapsed) => R.queueRepairSplitDoneLine(elapsed, written.length, leftOut.length, already.length), keptLine(R.queueRepairSplitKept, missing));
     }
     return Boolean(swap);
   }

@@ -16,7 +16,9 @@ import { SHORT_MAP_SECONDS } from './split_pane.js';
 import { splitProgressView } from './split_progress.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
 import { durationTextMs } from './time_format.js';
-import { applyCarriedWork, carryReport, matchSplitHighlights } from './split_carry.js';
+import { carryReport, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
+import { highlightsSetAside, keepSetAside } from './set_aside.js';
+import { applyMatchedWork } from './set_aside_work.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
@@ -24,6 +26,7 @@ import { fileNameOf, samePath } from './path_display.js';
 import { swapInScanned } from './queue_swap.js';
 import { piecesNextTo } from './split_status.js';
 import { isRepairing } from './queue_repair_hint.js';
+import { alreadySentence, cutShortSentence, leftOutSentence, splitDoneToastType, splitPieces } from './split_left_out.js';
 import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
@@ -43,22 +46,24 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
 
   // The pieces are in the queue now: put the original's highlight work on
   // them, and say what didn't carry, in the activity log. `original` is the
-  // row that came out (queue_swap.js), whose work is the latest; `added` the
-  // paths its scan put in as new rows. A piece that was queued already
-  // keeps the work it has (split_carry.js, queuedBefore).
-  function carryWork(original, written, added) {
+  // row that came out (queue_swap.js), whose work is the latest; `queued` the
+  // paths of pieces that were in the queue already, not put in by its scan,
+  // whose own work stays (#2368): one that was there, or one written again
+  // under the name of a cut-short file, whose row the scan reads again and
+  // keeps the work of.
+  function carryWork(original, written, queued) {
     const pieces = written
       .map((w) => {
         const demo = getDemos().find((d) => samePath(d.path, w.path));
-        return demo && {
-          path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index,
-          queuedBefore: !added.some((p) => samePath(p, demo.path)),
-        };
+        return demo && { path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index };
       })
       .filter(Boolean);
-    const result = matchSplitHighlights(original, pieces);
-    const renames = applyCarriedWork(original, result.carried);
-    result.carried.forEach((c) => updateStreakVisuals(c.to));
+    const result = keepQueuedPieceWork(matchSplitHighlights(original, pieces), queued);
+    const renames = applyMatchedWork(original, result);
+    [...result.carried, ...result.joined].forEach((c) => updateStreakVisuals(c.to));
+    const holder = getDemos().find((d) => d.path === result.holder?.path);
+    // Beside what a rescan set aside with a piece that was queued (#2368).
+    if (holder) keepSetAside(holder, [...highlightsSetAside(holder), ...result.setAside]);
     renameUidsInTakeIndex(getTakeIndex(), renames);
     const report = carryReport(original, result, written.map((w) => w.path));
     report.log.forEach((line) => logFrontendEvent(line));
@@ -78,13 +83,13 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     const startedOn = demo.path;
     const endJob = beginDemoJob(startedOn, DEMO_JOB.SPLIT);
     try {
-      return await splitOne(demo, update);
+      return await splitOne(demo, update, startedOn);
     } finally {
       endJob();
     }
   }
 
-  async function splitOne(demo, update) {
+  async function splitOne(demo, update, startedOn) {
     const name = fileNameOf(demo.path);
     const line = STRINGS.MAIN.queueSplitHead(name);
     const job = progress.begin({ text: line });
@@ -97,11 +102,18 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     };
     report({ fraction: 0, stage: 'reading' });
     const unlisten = await listen('split_progress', (event) => {
-      if (event.payload?.path === startedOn) report(event.payload.progress);
+      if (samePath(event.payload?.path || '', startedOn)) report(event.payload.progress);
     }).catch(() => () => {});
     let written;
+    let already;
+    let leftOut;
+    let cutShort;
     try {
-      written = await splitDemoAuto(demo.path, SHORT_MAP_SECONDS);
+      const done = await splitDemoAuto(startedOn, SHORT_MAP_SECONDS);
+      // A piece already there from an earlier split is scanned and takes
+      // the work like one just written (#2368).
+      written = splitPieces(done);
+      ({ already = [], left_out: leftOut = [], cut_short: cutShort = [] } = done);
     } catch (err) {
       showToast(STRINGS.MAIN.queueSplitFailed(name, err), 'error', 8000);
       progress.end(job, STRINGS.MAIN.queueSplitFailed(name, err));
@@ -109,9 +121,10 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     } finally {
       unlisten();
     }
-    showToast(STRINGS.MAIN.queueSplitDone(name, written.map((w) => fileNameOf(w.path))), 'success', 6000);
+    showToast(STRINGS.MAIN.queueSplitDone(name, written.map((w) => fileNameOf(w.path))) + alreadySentence(already)
+      + cutShortSentence(cutShort) + leftOutSentence(leftOut, name), splitDoneToastType(leftOut), 6000);
     return swapPieces(demo, written, job, nest(place, [SPLIT_SHARE, 100], `${line}: ${STRINGS.MAIN.QUEUE_SPLIT_ADDING}`), {
-      doneLine: STRINGS.MAIN.queueSplitDoneLine,
+      doneLine: (elapsed) => STRINGS.MAIN.queueSplitDoneLine(elapsed, leftOut.length, already.length),
     });
   }
 
@@ -128,7 +141,7 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     try {
       swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (files) => { missing = files; } },
         demo, written.map((w) => w.path), { pickedFiles: true, within });
-      if (swap?.from) carryWork(swap.from, written, swap.added);
+      if (swap?.from) carryWork(swap.from, written, swap.queued);
     } finally {
       const elapsed = durationTextMs(progress.ms(job));
       if (swap) {

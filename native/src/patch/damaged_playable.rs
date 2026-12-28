@@ -133,6 +133,30 @@ mod tests {
         assert!(!line.contains("plays as it is"), "{line}");
     }
 
+    /// A copy that stopped at full size (#2059), partway through a frame and
+    /// right at a frame's end: the same line as the plain cut's.
+    #[test]
+    fn a_zero_padded_copys_line_is_the_cut_off_one() {
+        let whole = crate::test_support::ci_fixture();
+        let half = whole.len() / 2;
+        let edge = analysis::repair::find_first_hole(&whole[..half])
+            .expect("a cut")
+            .byte_offset as usize;
+        for stopped in [half, edge] {
+            let mut padded = whole.to_vec();
+            padded[stopped..].fill(0);
+            let info = read(&padded);
+            let strict = TrimError::Unreadable("strict".into());
+            let line = passed_line("padded.dem", &info, &padded, 256, strict)
+                .expect("passed on as the user chose");
+            let cut = read(&whole[..stopped]).damage.expect("cut off");
+            assert_eq!(
+                line,
+                messages::cut_off_demo_plays_to_cut("padded.dem", cut.read_up_to_clock())
+            );
+        }
+    }
+
     /// A gap before the cut is where such a demo stops, and Repair brings back
     /// what follows it, so its line is the gap's.
     #[test]

@@ -65,7 +65,7 @@ impl FileId {
 
 /// `at` in nanoseconds since 1970, negative before it: some archive tools
 /// leave a file dated 1601.
-fn since_1970_ns(at: SystemTime) -> i128 {
+pub(super) fn since_1970_ns(at: SystemTime) -> i128 {
     match at.duration_since(UNIX_EPOCH) {
         Ok(after) => after.as_nanos() as i128,
         Err(before) => -(before.duration().as_nanos() as i128),
