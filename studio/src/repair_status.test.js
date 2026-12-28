@@ -270,6 +270,17 @@ describe('what the last repair of a demo came to', () => {
     expect(repairErrorText('C:/demos/a.dem', 'Background task crashed: x')).toBe('Background task crashed: x');
   });
 
+  it('tells who shows it once a repair that says something new ended, wherever it ran', () => {
+    const { status } = checker();
+    const heard = [];
+    status.onTried(() => heard.push([status.last(DAMAGED.path), status.lastTry(DAMAGED.path)?.verdict ?? null]));
+    noteRepairFailed(DAMAGED.path, 'locked', status);
+    noteRepairResult(DAMAGED.path, { verdict: 'cancelled' }, status);
+    noteRepairResult(DAMAGED.path, saved(), status);
+    noteRepairResult(DAMAGED.path, { verdict: 'not_damaged' }, status);
+    expect(heard).toEqual([[null, 'failed'], [null, 'repaired'], [false, 'repaired']]);
+  });
+
   it('is forgotten when the queue scans the demo again (#1974)', () => {
     const { status } = checker();
     noteRepairFailed(DAMAGED.path, 'locked', status);

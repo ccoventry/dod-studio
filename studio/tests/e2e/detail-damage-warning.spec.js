@@ -290,6 +290,24 @@ test('after a repair that failed a check, the line says so in place of the offer
   await expect(warning(page)).toContainText("Repair couldn't fix it");
 });
 
+test('a repair of the demo that ends elsewhere changes the line in place, the list not redrawn', async ({ page }) => {
+  await show(page, 'broken');
+  await expect(warning(page)).toContainText('Repair may recover some of them.');
+  // What the Analyzer, the game's notice and the Damaged Demos tab note, none
+  // of which touches the pane, for another demo and then for this one.
+  const noted = (path) => page.evaluate(async (p) => {
+    const { noteRepairResult } = await import('/src/repair_status.js');
+    window.__listBefore = document.querySelector('#detail-streaks-list');
+    noteRepairResult(p, { verdict: 'refused', reasons: ['3 entity counts disagree'] });
+  }, path);
+  await noted('C:/demos/half2.dem');
+  await expect(warning(page)).toContainText('Repair may recover some of them.');
+  await noted('c:\\demos\\broken.dem');
+  await expect(warning(page)).toContainText("Repair couldn't fix it: the repaired copy failed a check (3 entity counts disagree), so nothing was saved.");
+  await expect(note(page)).not.toContainText('Repair first');
+  expect(await page.evaluate(() => window.__listBefore === document.querySelector('#detail-streaks-list'))).toBe(true);
+});
+
 test('until the repair check answers, the line says nothing of what Repair can do (#1974)', async ({ page }) => {
   await page.evaluate(() => {
     window.__answerCheck = null;

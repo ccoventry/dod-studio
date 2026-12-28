@@ -18,8 +18,12 @@
 // and once a repair of the demo was tried it says what that came to in
 // place of the offer (#1974): a repair can end at a break past which the
 // rest of the recording could not be read, or fail, and only trying finds
-// that out.
+// that out. A repair of the demo can run from the Analyzer, the game's
+// damaged-demo notice or the Damaged Demos tab too: when any ends, the lines
+// on show say what it came to in place, without a redraw of the list, which
+// would take the caret out of a note being typed.
 
+import { repairableStatus } from './repair_status.js';
 import { damagedRepairHint } from './queue_repair_hint.js';
 import { damagedParts, afterRollsHittingDamage, captureTail, secondsText, tellsToRepairFirst } from './detail_damage_warning_logic.js';
 import { numberField } from './number_field.js';
@@ -32,6 +36,12 @@ const R = STRINGS.REPAIR;
  *  batch reads them (capture_pane.js batchSettingsPayload). */
 function configuredTail() {
   return captureTail(numberField('#config-record-stop-trail', 5.0), numberField('#config-post-roll', 1.0));
+}
+
+/** Sets `el`'s text when it differs: the warning is a live region, which a
+ *  screen reader reads out again on every write. */
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
 }
 
 /**
@@ -52,8 +62,12 @@ export function createDetailDamageWarning({ getHandlers, getTail = configuredTai
     // demo's pane is left as it is (no rebuild per key press).
     if (document.querySelector('.detail-damage-warning')) redraw();
   });
+  // The repair hints of the warning on show.
+  let shownHints = [];
+  repairableStatus.onTried(() => shownHints.forEach((hint) => hint.refresh()));
   return function damageWarning(parts, { numbers = null, count = 0, isVisible = () => true } = {}) {
     const damaged = damagedParts(parts);
+    shownHints = [];
     if (damaged.length === 0) return null;
     const box = document.createElement('div');
     box.className = 'detail-damage-warning';
@@ -73,13 +87,15 @@ export function createDetailDamageWarning({ getHandlers, getTail = configuredTai
         const damaged = numbers
           ? R.detailPartDamaged({ number: numbers[index], count, name }, clock, offer, tried)
           : R.detailDamaged(clock, offer, tried);
-        text.textContent = damaged + (missingEnd ? R.MISSING_END : '');
-        note.textContent = near > 0 ? R.detailAfterRoll(near, secondsText(tail), tellsToRepairFirst(offer, tried)) : '';
+        setText(text, damaged + (missingEnd ? R.MISSING_END : ''));
+        setText(note, near > 0 ? R.detailAfterRoll(near, secondsText(tail), tellsToRepairFirst(offer, tried)) : '');
       };
       say('checking');
       const hint = damagedRepairHint(demo, getHandlers(), { repairLabel: R.DETAIL_REPAIR_BUTTON, onOffer: say });
-      if (hint) line.append(hint);
-      else say('none');
+      if (hint) {
+        line.append(hint);
+        shownHints.push(hint);
+      } else say('none');
       if (near > 0) line.append(note);
       box.append(line);
     }
