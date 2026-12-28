@@ -36,6 +36,7 @@ import { clipNamesForTakes, maxNameLength } from './clip_name.js';
 import { getClipNameTemplate, clipNameTemplateErrors } from './clip_name_ui.js';
 import { setFieldError, clearFieldError } from './field_error.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { historySummary, historyLines } from './render_history.js';
 import { sortJobs, nextSort, batchProgress, JOB_STATUS } from './render_jobs.js';
 import { queueSummaryText, batchEndStatus } from './render_batch_status.js';
@@ -270,7 +271,7 @@ function wireActionsCell(cell) {
       const title = document.querySelector('#render-error-log-title');
       const body = document.querySelector('#render-error-log-body');
       if (title) title.textContent = job ? STRINGS.RENDER.errorLogTitleForJob(job.name) : STRINGS.RENDER.ERROR_LOG_TITLE_DEFAULT;
-      if (body) body.textContent = (job && job.error_log) || '';
+      if (body) body.textContent = placesNow((job && job.error_log) || '');
       if (modal) modal.style.display = 'flex';
     });
   });
@@ -564,7 +565,7 @@ function syncSelectionControls() {
     noExportDir && queued > 0 ? R.EXPORT_DIR_FIELD_EMPTY : '',
     { autoClear: false });
   setButton('#start-render-btn', queued, R.startRenderBatch,
-    noExportDir ? R.START_RENDER_NO_EXPORT_DIR_TITLE
+    noExportDir ? placesNow(R.START_RENDER_NO_EXPORT_DIR_TITLE)
       : queued ? R.START_RENDER_TITLE : R.START_RENDER_NONE_TITLE,
     queued === 0 || rendering > 0 || noExportDir);
   setButton('#cancel-render-btn', targets.cancel.length, R.cancelSelected, R.CANCEL_SELECTED_TITLE);
@@ -599,7 +600,18 @@ function initErrorLogModal() {
 
 // ── JIT multi-drive export pool ──────────────────────────────────────────────
 
+// The newest free-space read: folders can change while an earlier one is
+// still out, and its answer is for a list that is gone.
+let poolFreeRead = 0;
+
+/** Reads Export Pool Free again, for a change made elsewhere (an export
+ *  folder added, edited or removed in Configuration). */
+export function refreshExportPool() {
+  if (exportDirsSource) refreshExportPoolFree(exportDirsSource);
+}
+
 async function refreshExportPoolFree(getExportDirs) {
+  const read = ++poolFreeRead;
   const dirs = getExportDirs ? getExportDirs() : [];
   const freeEl = document.querySelector('#render-export-pool-free');
   const footerFreeEl = document.querySelector('#render-footer-pool-free');
@@ -608,8 +620,10 @@ async function refreshExportPoolFree(getExportDirs) {
     if (footerFreeEl) footerFreeEl.textContent = STRINGS.RENDER.RENDER_POOL_FREE_DEFAULT;
   } else {
     const gb = await getExportPoolFreeGb(dirs);
-    if (freeEl) freeEl.textContent = STRINGS.RENDER.exportPoolFreeGb(gb.toFixed(1));
-    if (footerFreeEl) footerFreeEl.textContent = STRINGS.RENDER.exportPoolFreeFooter(gb.toFixed(1));
+    if (read === poolFreeRead) {
+      if (freeEl) freeEl.textContent = STRINGS.RENDER.exportPoolFreeGb(gb.toFixed(1));
+      if (footerFreeEl) footerFreeEl.textContent = STRINGS.RENDER.exportPoolFreeFooter(gb.toFixed(1));
+    }
   }
 
   // Issue #119: mirrors Capture's Free+Required footer pair. Independent of

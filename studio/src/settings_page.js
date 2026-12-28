@@ -80,6 +80,7 @@ export function createSettingsPage() {
   function addRow(row, card) {
     const node = el('div', row.id ? 'page-row' : 'page-row page-row-wide');
     const control = el('div', 'page-row-control');
+    if (row.long) node.dataset.long = row.long;
     const nodes = row.nodes.map(nodeOf);
     const replaced = labelsToLeaveOff(nodes, row);
     if (row.id) {

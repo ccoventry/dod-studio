@@ -5,6 +5,7 @@
 // function returns the text only; the caller still decides where it goes.
 
 use native::hlcr::take_length::{MeasuredAgainst, ShortTake};
+use native::utils::plural::{counted, plural};
 use std::fmt::Display;
 
 // ── capture_manager.rs: take verification ────────────────────────────────
@@ -16,6 +17,31 @@ pub fn take_verify_settings_not_recorded(folder: impl Display, err: impl Display
     )
 }
 
+/// How many of a batch's commands the activity log names.
+const COMMANDS_NAMED: usize = 20;
+
+/// "2 Initial Commands (`cl_showfps 1`, `mirv_fov 90`)", the value of any
+/// password hidden (#1955), one in a comment or after `echo` too.
+fn commands_named<'a>(kind: &str, commands: impl ExactSizeIterator<Item = &'a str>) -> String {
+    let count = commands.len();
+    let mut named: Vec<String> = commands
+        .take(COMMANDS_NAMED)
+        .map(|c| native::game_config::command_mask::masked(c))
+        .map(|c| native::problem_report::console_secrets::hide_console_passwords(&c))
+        .map(|c| format!("`{c}`"))
+        .collect();
+    if count > COMMANDS_NAMED {
+        named.push(format!("and {} more", count - COMMANDS_NAMED));
+    }
+    let list = if named.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", named.join(", "))
+    };
+    let word = plural(count, "Command", "Commands");
+    format!("{count} {kind} {word}{list}")
+}
+
 /// The settings a batch records beside each of its takes (part of #1085).
 pub fn take_settings_recorded(s: &native::hlcr::take_settings::CaptureSettings) -> String {
     let hook = if s.hook.is_empty() {
@@ -24,15 +50,15 @@ pub fn take_settings_recorded(s: &native::hlcr::take_settings::CaptureSettings) 
         s.hook.as_str()
     };
     format!(
-        "[capture] Each take records the settings it was captured with: {mode} {width}x{height} at {fps} fps, FOV {fov}, {install}, hook DLL {hook}, {lines} Initial Commands, {commands} Scheduled Commands, {before} s before and {after} s after. Hash {hash}.",
+        "[capture] Each take records the settings it was captured with: {mode} {width}x{height} at {fps} fps, FOV {fov}, {install}, hook DLL {hook}, {lines}, {commands}, {before} s before and {after} s after. Hash {hash}.",
         mode = s.mode,
         width = s.width,
         height = s.height,
         fps = s.fps,
         fov = s.fov,
         install = s.install,
-        lines = s.lines.len(),
-        commands = s.commands.len(),
+        lines = commands_named("Initial", s.lines.iter().map(String::as_str)),
+        commands = commands_named("Scheduled", s.commands.iter().map(|c| c.command.as_str())),
         before = s.before,
         after = s.after,
         hash = s.hash,
@@ -79,14 +105,17 @@ pub fn take_verify_cut_short(take_key: &str, why: impl Display, folder: &str) ->
 /// The clips a batch that ended early never got to (#1434): not missing.
 pub fn take_verify_not_reached(count: usize, total: usize, why: impl Display) -> String {
     format!(
-        "[take-verify] {count} of {total} clip(s) not reached ({why}): no take expected, not counted as missing."
+        "[take-verify] {count} of {} not reached ({why}): no take expected, not counted as missing.",
+        counted(total, "clip", "clips")
     )
 }
 
 /// The clips of a demo the game's batch skipped, and why (#2025).
 pub fn take_verify_demo_skipped(count: usize, demo: &str, why: &str) -> String {
     format!(
-        "[take-verify] {count} clip(s) of {demo} have no take: the game skipped the demo ({why})."
+        "[take-verify] {} of {demo} {} no take: the game skipped the demo ({why}).",
+        counted(count, "clip", "clips"),
+        plural(count, "has", "have")
     )
 }
 
@@ -166,7 +195,8 @@ pub fn take_verify_session_summary(
     renderable: usize,
 ) -> String {
     format!(
-        "[take-verify] session {session_id}: {captured}/{total} takes on disk or rendered while capturing, {renderable} renderable or rendered"
+        "[take-verify] session {session_id}: {captured}/{total} {} on disk or rendered while capturing, {renderable} renderable or rendered",
+        plural(total, "take", "takes")
     )
 }
 
@@ -245,7 +275,8 @@ pub fn room_on(clips: usize, renders: usize, can_hold: bool) -> String {
         format!("up to {renders} renders at a time")
     };
     format!(
-        "[render-while-capturing] on for {clips} clip(s): each take renders once recorded, {at_once}{tail}"
+        "[render-while-capturing] on for {}: each take renders once recorded, {at_once}{tail}",
+        counted(clips, "clip", "clips")
     )
 }
 
@@ -357,7 +388,8 @@ pub fn room_clip_no_drive(
 /// all recorded to other drives, #1489) were removed.
 pub fn room_unused_session_folders(count: usize) -> String {
     format!(
-        "[render-while-capturing] Removed {count} empty session folder(s) the batch left on its capture drives."
+        "[render-while-capturing] Removed {count} empty session {} the batch left on its capture drives.",
+        plural(count, "folder", "folders")
     )
 }
 
@@ -642,6 +674,37 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_names_the_commands_it_ran_without_a_password() {
+        let mut settings = native::hlcr::take_settings::CaptureSettings {
+            lines: vec!["cl_showfps 1".into(), "rcon_password hunter2".into()],
+            ..Default::default()
+        };
+        let line = take_settings_recorded(&settings);
+        assert!(
+            line.contains(
+                ", 2 Initial Commands (`cl_showfps 1`, `rcon_password <hidden>`), 0 Scheduled Commands, "
+            ),
+            "{line}"
+        );
+        settings.lines = vec![
+            "cl_showfps 1 // rcon_password hunter2".into(),
+            "echo rcon_password hunter2".into(),
+        ];
+        let line = take_settings_recorded(&settings);
+        assert!(!line.contains("hunter2"), "{line}");
+        settings.lines = (0..22).map(|i| format!("echo {i}")).collect();
+        let line = take_settings_recorded(&settings);
+        assert!(line.contains("22 Initial Commands (`echo 0`, "), "{line}");
+        assert!(line.contains("`echo 19`, and 2 more), "), "{line}");
+        settings.lines = vec!["cl_showfps 1".into()];
+        let line = take_settings_recorded(&settings);
+        assert!(
+            line.contains(", 1 Initial Command (`cl_showfps 1`), "),
+            "{line}"
+        );
+    }
+
+    #[test]
     fn take_lines_keep_their_wording() {
         assert_eq!(
             take_verify_started_late("k", 40, "/f"),
@@ -667,7 +730,7 @@ mod tests {
         );
         assert_eq!(
             take_verify_not_reached(165, 340, "the batch was cancelled"),
-            "[take-verify] 165 of 340 clip(s) not reached (the batch was cancelled): no take expected, not counted as missing."
+            "[take-verify] 165 of 340 clips not reached (the batch was cancelled): no take expected, not counted as missing."
         );
         use native::capture_engine::clip_verdict::{ClipFailure, ShortClip};
         assert_eq!(

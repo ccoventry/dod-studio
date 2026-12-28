@@ -136,7 +136,6 @@ export const SHELL_STRINGS = {
     hdPreviewFailed: (err) => `Comparison failed: ${err}`,
     scanError: (err) => `Scan error: ${err}`,
     dropError: (err) => `Could not read what was dropped: ${err}`,
-    validationError: (err) => `Validation error: ${err}`,
     analysisError: (err) => `Analysis error: ${err}`,
     previewFailed: (err) => `Preview failed: ${err}`,
     reviewFailed: (err) => `Could not start the review: ${err}`,

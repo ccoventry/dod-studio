@@ -22,6 +22,7 @@ import { revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { clockFloor } from './time_format.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { gbOrMbText } from './byte_size.js';
 
 let state = null; // { endedAt, kind, text, noTakeCheck, rows, totals } once a batch ends
@@ -237,7 +238,7 @@ function render() {
 
   const summary = document.createElement('p');
   summary.className = `batch-results-summary batch-results-${state.kind}`;
-  const outcome = state.kind ? S.outcome(state.kind, state.text) : '';
+  const outcome = state.kind ? placesNow(S.outcome(state.kind, state.text)) : '';
   const totals = state.totals
     ? S.totals(state.totals.onDisk, state.totals.takes, gbOrMbText(state.totals.bytes), state.totals.captured - state.totals.renderable)
     : state.noTakeCheck ? preGameLine(state.kind, state.text) : S.CHECKING;
@@ -245,7 +246,7 @@ function render() {
   const obsMeasured = obs.filter(Boolean);
   const obsLagging = obsMeasured.filter((o) => o.lagging);
   const obsLine = obsLagging.length
-    ? S.obsSummary(obsLagging.length, obsMeasured.length, STRINGS.OBS_DROP_RATE.fix(obsLagging[0].capture_fps))
+    ? S.obsSummary(obsLagging.length, obsMeasured.length, placesNow(STRINGS.OBS_DROP_RATE.fix(obsLagging[0].capture_fps)))
     : '';
   summary.textContent = [outcome, totals, obsLine].filter(Boolean).join(' ');
 

@@ -7,6 +7,7 @@
 import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
 import { createHelpPage } from './help_page.js';
 import { createPageShell } from './page_shell.js';
+import { renamePlaces } from './place_names.js';
 import { createSettingsPage } from './settings_page.js';
 import { createSetupPage } from './setup_page.js';
 import { STRINGS } from './strings.js';
@@ -65,9 +66,15 @@ async function start({ session, getDemos, getTakeIndex, persist }) {
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
   const pages = [shell, createSettingsPage(), createHelpPage(), createSetupPage(shell)];
-  const show = () => pages.forEach((page) => page.show());
+  const show = () => {
+    pages.forEach((page) => page.show());
+    renamePlaces();
+  };
   // The frame last: the pages stand in it.
-  const hide = () => pages.toReversed().forEach((page) => page.hide());
+  const hide = () => {
+    pages.toReversed().forEach((page) => page.hide());
+    renamePlaces();
+  };
   if (box.checked) show();
   box.addEventListener('change', () => {
     saved = box.checked;

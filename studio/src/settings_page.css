@@ -128,6 +128,60 @@ html.new-ui .settings-page :is(#target-drive-list, #render-export-dir-list) inpu
   font-family: ui-monospace, Consolas, monospace;
 }
 
+/* A long path or template goes under its name. Where even that is narrow, the box gets
+   a line of its own and what goes with it the next. No row with a drop-down list of its
+   own is a container: that would put the list behind the rows after it. */
+.settings-body [data-long="always"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-body [data-long="always"] .page-row-head {
+  min-height: 0;
+}
+
+html.new-ui .settings-page :is([data-row="captureFolders"], [data-row="clipFolders"], [data-row="nameTemplate"]) {
+  container-type: inline-size;
+}
+
+@media (max-width: 1300px) {
+  .settings-body [data-long] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-body [data-long] .page-row-head {
+    min-height: 0;
+  }
+}
+
+@container (max-width: 740px) {
+  html.new-ui .settings-page :is(#target-drive-list, #render-export-dir-list) .list-editor-row {
+    flex-wrap: wrap;
+  }
+
+  html.new-ui .settings-page :is(#target-drive-list, #render-export-dir-list) .list-editor-row > input {
+    order: -2;
+    flex: 1 1 100% !important;
+  }
+
+  html.new-ui .settings-page :is(#target-drive-list, #render-export-dir-list) .output-row-status {
+    order: -1;
+    margin: 0 auto 0 0;
+    text-align: left;
+  }
+
+  html.new-ui .settings-page :is(#target-drive-list, #render-export-dir-list) .list-editor-browse-btn {
+    margin-left: auto;
+  }
+
+  html.new-ui .settings-page .input-row:has(> #config-clip-name-template) {
+    flex-wrap: wrap;
+  }
+
+  html.new-ui .settings-page #config-clip-name-template {
+    flex: 1 1 100% !important;
+  }
+}
+
 html.new-ui .settings-page .menu-dropdown-item {
   display: inline-flex;
   align-items: center;
