@@ -617,13 +617,20 @@ html.new-ui #master-demo-table .queue-match-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px 8px;
+  gap: 5px 12px;
   font-size: 12px;
 }
 
 /* Wide enough for "999 highlights", so the marks line up down the list and under the key. */
 .demo-card-highlights {
   min-width: 82px;
+}
+
+/* A zero and a slash are dim, and still have to be read at this size on the open demo's card. */
+.demo-card-word,
+.demos-key,
+.demos-foot {
+  --text-dim: var(--text-faint);
 }
 
 .demo-card-word,
@@ -637,7 +644,7 @@ html.new-ui #master-demo-table .queue-match-header {
   color: var(--info-light);
 }
 
-.demos-key .count-slash {
+:is(.demos-key, .demos-foot) .count-slash {
   color: var(--text-dim);
 }
 
@@ -672,14 +679,13 @@ html.new-ui #master-demo-table .queue-missing-actions button {
 /* Its words start where a card's do: past the tick box. */
 .demos-key {
   display: flex;
-  flex-wrap: wrap;
-  gap: 2px 8px;
+  gap: 12px;
   padding: 6px 16px 6px 46px;
   border-bottom: 1px solid var(--line);
   font-size: 12px;
 }
 
-.demos-key[hidden] {
+:is(.demos-key, .demos-foot)[hidden] {
   display: none;
 }
 
@@ -694,6 +700,9 @@ html.new-ui #master-demo-table .queue-missing-actions button {
 }
 
 .demos-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
   padding: 8px 16px;
   border-top: 1px solid var(--line);
   font-size: 12px;

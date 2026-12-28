@@ -9,7 +9,7 @@
 import { button, el } from './shell_nodes.js';
 import { lengthSecs, recorderText } from './demos_page_logic.js';
 import { describeTrackedReasons, queueRecorderOf } from './master_pane.js';
-import { countsSpan } from './queue_counts.js';
+import { countsSpan, statusSpans } from './queue_counts.js';
 import { queueTotals } from './queue_totals.js';
 import { trackedBadge } from './queue_tracked_badge.js';
 import { clockLong } from './time_format.js';
@@ -78,8 +78,7 @@ function countWords(totals) {
     selected.title = S.SELECTED_TITLE;
     nodes.push(selected);
   }
-  const status = totals.status.filter((part) => part.count);
-  if (status.length) nodes.push(countsSpan(status, { label: W.TABLE_HEADER_STATUS, letters: true }));
+  nodes.push(...statusSpans(totals.status));
   nodes.forEach((node) => node.classList.add('demo-card-word'));
   return nodes;
 }

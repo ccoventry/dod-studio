@@ -61,6 +61,19 @@ for (const [width, height] of [[1440, 900], [1000, 700], [800, 600]]) {
   });
 }
 
+test('a name with nowhere to wrap, a long player name and no map stay whole on a card', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  const [demo] = makeList();
+  const name = `${'longname'.repeat(10)}.dem`;
+  const player = 'xXx<b>AVeryLongPlayerNameIndeed</b>'.repeat(3);
+  await bootList(page, { demos: [{ ...demo, name, path: `D:/demos/${name}`, recorder_name: player, map_name: '' }] });
+  await expect(cards(page).locator('.demo-card-file')).toHaveText(name);
+  await expect(cards(page).locator('.demo-card-who')).toHaveText(`${player} · Map not known`);
+  const fits = await cards(page).locator('.demo-card-file, .demo-card-who, .demo-card-top, .queue-name-cell')
+    .evaluateAll((nodes) => nodes.every((n) => n.scrollWidth <= n.clientWidth));
+  expect(fits).toBe(true);
+});
+
 test('a card keeps its row\'s warnings and buttons, and opens its demo', async ({ page }) => {
   await bootList(page);
   await expect(card(page, NAMES.MISSING).getByRole('button', { name: 'Locate…' })).toBeVisible();
@@ -74,7 +87,8 @@ test('a card keeps its row\'s warnings and buttons, and opens its demo', async (
 test('the key over the cards says what each number is, with the totals of the demos shown', async ({ page }) => {
   await bootList(page);
   const key = pane(page).locator('.demos-key');
-  await expect(key).toHaveText('Review– 9 / K 3 / M 0 / S 2C 1 / R 1');
+  await expect(key).toHaveText('Review– 9 / K 3 / M 0 / S 2');
+  await expect(pane(page).locator('.demos-foot')).toHaveText('6 demos · 14 highlights · 1 selectedC 1 / R 1');
   // In words for a screen reader, and for a pointer.
   await expect(key.getByRole('img', { name: 'Review: 9 not reviewed, 3 Keep, 0 Maybe, 2 Skip', exact: true })).toBeVisible();
   await expect(card(page, NAMES.HLTV).getByRole('img', { name: 'Review: 1 not reviewed, 1 Keep, 0 Maybe, 0 Skip', exact: true }))
@@ -96,7 +110,7 @@ test('the filters go on together, each comes off by its own chip, and Done close
   await filterChip(page, 'Headshot').click();
   await expect(cards(page)).toHaveCount(1);
   await expect(filtersButton(page)).toHaveText('Filters · 2');
-  await expect(pane(page).locator('.demos-foot')).toHaveText('1 of 6 demos · 5 highlights · 0 selected');
+  await expect(pane(page).locator('.demos-foot')).toHaveText('1 of 6 demos · 5 highlights · 0 selectedC 1 / R 1');
   await filtersOn(page).filter({ hasText: 'Headshot' }).click();
   await expect(cards(page)).toHaveCount(5);
   await expect(filterChip(page, 'Headshot')).toHaveAttribute('aria-pressed', 'false');
@@ -344,6 +358,16 @@ test('an answer about crashed maps that comes after the look was off and on leav
   await answer.evaluate((w) => w[0]([{ demo_name: 'x', map: 'dod_kalt', cause: 'Too many models.', build: 'x', count: 1, last_unix_secs: 1 }]));
   await cards(page).getByRole('checkbox').first().check();
   await expect(tickWords(page)).toHaveText('1 of 6 ticked');
+});
+
+test('a half in parts names its player when only its second part knows them', async ({ page }) => {
+  const [first, second] = makeHalf();
+  await bootList(page, { demos: [{ ...first, recorder_id: null, recorder_name: null }, second], half: true });
+  await page.locator('#queue-attention-review-btn').click();
+  await page.locator('#queue-attention-rows').getByRole('button', { name: 'Group', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(cards(page)).toHaveCount(1);
+  await expect(cards(page).locator('.demo-card-who')).toHaveText('m00cat · dod_flash');
 });
 
 test('a half in parts is one card, its length and counts added up, that opens and ungroups', async ({ page }) => {

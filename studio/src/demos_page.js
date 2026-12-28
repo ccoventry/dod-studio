@@ -13,7 +13,7 @@ import { buildDemosFilters } from './demos_filters.js';
 import { buildTickBar } from './demos_tick_bar.js';
 import { footText } from './demos_page_logic.js';
 import { getVisibleDemos, setQueueLook } from './master_pane.js';
-import { countsSpan } from './queue_counts.js';
+import { countsSpan, statusSpans } from './queue_counts.js';
 import { queueTotals } from './queue_totals.js';
 import { STRINGS } from './strings.js';
 
@@ -126,18 +126,12 @@ function buildScanLine(parent, { undo, onStep }) {
   update();
 }
 
-/** What heads the cards' counts, with today's totals: a letter and a number per Review
- *  mark, over the cards' own, then any Status the highlights have. */
+/** What heads the cards' Review marks, over them: a letter and today's total for each. */
 function fillKey(key, totals) {
   const W = STRINGS.WORKSPACE;
   const head = el('span', 'demo-card-highlights', W.TABLE_HEADER_REVIEW);
   head.title = W.TABLE_HEADER_REVIEW_TITLE;
-  const status = totals.status.filter((part) => part.count);
-  key.replaceChildren(
-    head,
-    countsSpan(totals.review, { label: W.TABLE_HEADER_REVIEW, letters: true }),
-    ...(status.length ? [countsSpan(status, { label: W.TABLE_HEADER_STATUS, letters: true })] : []),
-  );
+  key.replaceChildren(head, countsSpan(totals.review, { label: W.TABLE_HEADER_REVIEW, letters: true }));
   key.hidden = totals.demos === 0;
 }
 
@@ -200,7 +194,7 @@ export function createDemosPage({ getDemos, reviewMode }) {
       const totals = queueTotals(shown, same);
       fillKey(key, totals);
       const words = footText({ totals, total });
-      foot.textContent = words.text;
+      foot.replaceChildren(el('span', '', words.text), ...statusSpans(totals.status));
       foot.title = words.title;
       foot.hidden = total === 0;
       sayDrop();
