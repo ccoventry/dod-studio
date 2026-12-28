@@ -218,6 +218,7 @@ mod tests {
             output_path: output.display().to_string(),
             output_size_bytes: None,
             error: None,
+            take_recorded_unix_ms: None,
         }
     }
 
