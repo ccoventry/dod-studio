@@ -23,13 +23,17 @@ fn line_char(unit: u16) -> Option<char> {
     }
 }
 
-/// Whether the units at `at` are two of ASCII text in UTF-16 read one byte
-/// off (`r` as 0x7200): the text starts at the next byte, so a line that goes
+/// How many units in a row read as [`is_text_one_byte_off`] says: a letter or
+/// two of another script can have such a code by itself (`一` is 0x4E00).
+const ONE_BYTE_OFF_UNITS: usize = 4;
+
+/// Whether the units at `at` are ASCII text in UTF-16 read one byte off (`r`
+/// as 0x7200): the text starts at the next byte, so a line that goes
 /// on over it would hide it from the search.
 fn is_text_one_byte_off(units: &Units<'_>, at: usize) -> bool {
-    [at, at + units.width.bytes()].into_iter().all(|pos| {
+    (0..ONE_BYTE_OFF_UNITS).all(|k| {
         units
-            .get(pos)
+            .get(at + k * units.width.bytes())
             .is_some_and(|u| u & 0xFF == 0 && (0x20..0x7F).contains(&(u >> 8)))
     })
 }

@@ -52,6 +52,8 @@ const AUTHORIZATION: &str = "authorization";
 const SCHEMES: [&str; 3] = ["bearer ", "basic ", "token "];
 const MIN_AUTHORIZATION: usize = 8;
 const MIN_BEARER_TOKEN: usize = 16;
+/// The most `=` that end a value in Base64.
+const MAX_PADDING: usize = 2;
 
 /// The offset past `literal` at `at` in the same case, or `None`.
 fn match_exactly(units: &Units<'_>, at: usize, literal: &str) -> Option<usize> {
@@ -144,9 +146,10 @@ fn web_token_end(units: &Units<'_>, at: usize) -> Option<usize> {
 fn authorization(units: &Units<'_>, at: usize) -> Option<(usize, usize)> {
     let step = units.width.bytes();
     let credentials_end = |from: usize| {
-        run_end(units, from, usize::MAX, |u| {
-            is_name_unit(u) || u8::try_from(u).is_ok_and(|b| b".~+/=".contains(&b))
-        })
+        let end = run_end(units, from, usize::MAX, |u| {
+            is_name_unit(u) || u8::try_from(u).is_ok_and(|b| b".~+/".contains(&b))
+        });
+        run_end(units, end, MAX_PADDING, |u| u == u16::from(b'='))
     };
     let is_no_word = |from: usize, end: usize| {
         holds(units, from, end, |b| {

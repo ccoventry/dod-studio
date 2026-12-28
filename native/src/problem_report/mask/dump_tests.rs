@@ -420,6 +420,7 @@ fn a_password_with_a_letter_that_is_not_ascii_is_masked_whole() {
             "rcon_password xxxxxxxx rest\0",
         ),
         ("\"api_key\":\"é two\",", "\"api_key\":\"xxxxx\","),
+        ("rcon_password ab一一two\0", "rcon_password xxxxxxx\0"),
     ] {
         assert_eq!(masked_memory(&wide(utf16)), wide(want));
     }
@@ -508,8 +509,9 @@ fn data_that_reads_like_variables_or_settings_takes_no_longer_by_its_size() {
     let ids: Vec<u8> = (0..8_000)
         .flat_map(|i| format!("id{i}=1f0c5a7e-90ab-4cde-{i:012}\0").into_bytes())
         .collect();
+    let header = b"authorization=".repeat(20 * 1024);
     let started = std::time::Instant::now();
-    for bytes in [pixels, high, json, ids] {
+    for bytes in [pixels, high, json, ids, header] {
         masked_memory(&bytes);
     }
     let secs = started.elapsed().as_secs_f64();
