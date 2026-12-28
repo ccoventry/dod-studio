@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// close_guard.js's prepareToQuit: what the window close and the updater's
-// Restart to Apply and Download & Install all run before Studio ends (#2206).
+// close_guard.js's prepareToQuit: what the updater's Restart to Apply and
+// Download & Install run before Studio ends (#2206). The window close asks the
+// same questions, then saves on its own (close_guard.test.js).
 const order = vi.hoisted(() => []);
 const prompts = vi.hoisted(() => ({
   renders: vi.fn(async () => { order.push('renders'); return true; }),
@@ -18,8 +19,11 @@ vi.mock('./toast.js', () => toast);
 const ipc = vi.hoisted(() => ({ logFrontendEvent: vi.fn(), drainFrontendLog: vi.fn(async () => {}) }));
 vi.mock('./ipc_bridge.js', () => ipc);
 
-const { prepareToQuit } = await import('./close_guard.js');
+const { createPrepareToQuit } = await import('./close_guard.js');
 const { STRINGS } = await import('./strings.js');
+
+/** One press of an update button in a Studio just started. */
+const prepareToQuit = (app) => createPrepareToQuit(app)();
 
 /** A project with or without unsaved changes, whose prompt answers `answer`. */
 function project(unsaved, answer = 'discard') {
@@ -35,6 +39,8 @@ beforeEach(() => {
   order.length = 0;
   prompts.renders.mockClear();
   prompts.p47.mockClear();
+  toast.showToast.mockClear();
+  ipc.logFrontendEvent.mockClear();
 });
 
 describe('the steps before Studio ends (#2206)', () => {
@@ -97,5 +103,58 @@ describe('the steps before Studio ends (#2206)', () => {
     expect(await prepareToQuit(app)).toBe(false);
     expect(app.requestUnsavedChangesConfirmation).not.toHaveBeenCalled();
     expect(app.persistAppSettings).not.toHaveBeenCalled();
+  });
+});
+
+describe('a settings save that fails before an update ends Studio (#2206, #2012)', () => {
+  const notSaved = (reason) => [
+    STRINGS.UPDATE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed(reason)), 'error', 0, { sticky: true },
+  ];
+
+  it('stops once and says so, then goes on', async () => {
+    const press = createPrepareToQuit({ ...project(false), persistAppSettings: async () => ({ failed: true, error: 'disk full' }) });
+    expect(await press()).toBe(false);
+    expect(toast.showToast.mock.calls).toEqual([notSaved('disk full')]);
+    toast.showToast.mockClear();
+    expect(await press()).toBe(true);
+    expect(toast.showToast).not.toHaveBeenCalled();
+    expect(ipc.logFrontendEvent).toHaveBeenCalledWith(STRINGS.UPDATE_SETTINGS_NOT_SAVED_LOG('disk full'));
+  });
+
+  it('goes on both before the download and before the install on the press after it stopped', async () => {
+    const ask = createPrepareToQuit({ ...project(false), persistAppSettings: async () => ({ failed: true, error: 'disk full' }) });
+    expect(await ask()).toBe(false);
+    // One press of Download & Install asks twice.
+    expect(await ask()).toBe(true);
+    expect(await ask()).toBe(true);
+  });
+
+  it('that throws counts as failed, and its stack is logged', async () => {
+    const err = new Error('bad field');
+    const press = createPrepareToQuit({ ...project(false), persistAppSettings: async () => { throw err; } });
+    expect(await press()).toBe(false);
+    expect(toast.showToast.mock.calls).toEqual([notSaved('bad field')]);
+    expect(ipc.logFrontendEvent).toHaveBeenCalledWith(STRINGS.CLOSE_SETTINGS_SAVE_THREW_LOG('bad field', err.stack));
+    expect(await press()).toBe(true);
+  });
+
+  it('stops again once a save has worked in between', async () => {
+    let failed = true;
+    const press = createPrepareToQuit({ ...project(false), persistAppSettings: async () => ({ failed, error: 'disk full' }) });
+    expect(await press()).toBe(false);
+    failed = false;
+    expect(await press()).toBe(true);
+    failed = true;
+    expect(await press()).toBe(false);
+  });
+
+  it('takes the last toast down when the next press gets as far as saving', async () => {
+    const shown = { remove: vi.fn() };
+    toast.showToast.mockReturnValueOnce(shown);
+    const press = createPrepareToQuit({ ...project(false), persistAppSettings: async () => ({ failed: true, error: 'disk full' }) });
+    await press();
+    expect(shown.remove).not.toHaveBeenCalled();
+    await press();
+    expect(shown.remove).toHaveBeenCalledTimes(1);
   });
 });

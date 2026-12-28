@@ -235,11 +235,12 @@ async function beginDownloadAndInstall(readyToInstall) {
  *
  *  `batchGuard` (batch_guard.js) holds Restart and Install during a batch.
  *
- *  `prepareToQuit` (close_guard.js's, with main.js's save) runs what the
+ *  `prepareToQuit` (from close_guard.js's createPrepareToQuit) runs what the
  *  window close runs before Install and Restart, which end Studio without the
  *  window's close request: the renders, protocol-47 and unsaved-project
- *  prompts, then the review library and settings saved. False means the user
- *  cancelled (#2206).
+ *  prompts, then the review library and settings saved. False means Studio
+ *  stays open: the user cancelled, or the settings save failed and a toast
+ *  says so (#2206).
  *
  *  `isReviewing` (review_mode.js) holds both while a Review runs: the game
  *  keeps sending its answers into the open project, after any prompt. */
