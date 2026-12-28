@@ -150,8 +150,8 @@
 //!   it off.
 //! - `hull_trace_guard`: stop the engine crashing when a player-movement trace
 //!   walks a previous map's collision data (issue #384), and freezing when one
-//!   starts or ends nowhere (issue #2407). On by default
-//!   for the same reason; `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` turns it off.
+//!   starts or ends nowhere (issue #2407). On by default for the same reason;
+//!   `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` turns it off.
 //! - `demo_damage`: when a demo stops because its file is damaged (or
 //!   `viewdemo` loads it only up to the damage), says so in the console, the
 //!   DoD Studio window and on screen, and tells Studio over the events pipe

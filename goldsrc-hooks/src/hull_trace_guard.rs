@@ -33,17 +33,17 @@
 //!
 //! ## The freeze
 //!
-//! The function's last step backs a hit out of the solid it is in, a tenth at
-//! a time, until the point is clear or the fraction goes below 0. With a start
-//! or end point that is not a number every sum is not a number either, no
-//! compare is ever true, and the loop never ends: the game thread spins, alive,
-//! and takes no more commands. A point that is a number but near a float's
-//! largest does the same once a sum overflows. Seen on the 25th Anniversary build, from
+//! The function's last step backs a hit out of the solid it is in, a tenth at a
+//! time, until the point is clear or the fraction goes below 0. With a start or
+//! end point that is not a number every sum is not a number either, no compare
+//! is ever true, and the loop never ends: the game thread spins, alive, and
+//! takes no more commands. A point that is a number but near a float's largest
+//! does the same once a sum overflows. Seen on the 25th Anniversary build, from
 //! particleman's collision trace: a snowflake with an unset start time (#1369,
-//! fixed at its source in `map_weather/snow_time.rs`) and one of DoD's
-//! ordinary particles made without a position (#2407). The points reach here
-//! as they are, so one check covers every effect with the same fault, known
-//! or not. The particle itself stays where it was, nowhere, and unseen.
+//! fixed at its source in `map_weather/snow_time.rs`) and one of DoD's ordinary
+//! particles made without a position (#2407). The points reach here as they
+//! are, so one check covers every effect with the same fault, known or not. The
+//! particle itself stays where it was, nowhere, and unseen.
 //!
 //! ## The fix: refuse what a real trace never has
 //!
@@ -82,19 +82,20 @@
 //! load; for a lost particle it is every trace that particle makes.
 //!
 //! It is on by default, like `tempent_fix`, because it only acts where the
-//! engine would otherwise crash or freeze. `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` turns it
-//! off for a session.
+//! engine would otherwise crash or freeze. `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0`
+//! turns it off for a session.
 //!
 //! ## Both engines
 //!
-//! Analysis subjects: the pre-Anniversary `hw.dll` (1,641,376 bytes), where
-//! the function is at `+0x6c830`, and the 25th Anniversary `hw.dll`
-//! (3,598,176 bytes), which has the same bug at `+0x1e2540`. The Anniversary
-//! build compiles it with a stack cookie and `sub esp, 0x3c` rather than
-//! `0x20`, so it has its own signature and its own six stolen bytes
-//! ([`BUILDS`]); everything the stub reads -- the arguments at `[esp+4]` and
-//! `[esp+8]`, the points at `[esp+0x14]` and `[esp+0x18]`, the hull's layout,
-//! cdecl with 7 arguments -- is the same in both. The stub runs before the prologue, so it never meets the cookie.
+//! Analysis subjects: the pre-Anniversary `hw.dll` (1,641,376 bytes), where the
+//! function is at `+0x6c830`, and the 25th Anniversary `hw.dll` (3,598,176
+//! bytes), which has the same bug at `+0x1e2540`. The Anniversary build
+//! compiles it with a stack cookie and `sub esp, 0x3c` rather than `0x20`, so
+//! it has its own signature and its own six stolen bytes ([`BUILDS`]);
+//! everything the stub reads -- the arguments at `[esp+4]` and `[esp+8]`, the
+//! points at `[esp+0x14]` and `[esp+0x18]`, the hull's layout, cdecl with 7
+//! arguments -- is the same in both. The stub runs before the prologue, so it
+//! never meets the cookie.
 //!
 //! The Anniversary engine's other near-copy, `+0x237540`, is
 //! `SV_RecursiveHullCheck` ("SV_RecursiveHullCheck: bad node number"), not a
@@ -482,7 +483,7 @@ pub fn poll() {
         LOGGED_POINT.store(now.point, Ordering::Relaxed);
         unsafe {
             crate::debug::report(&format!(
-                "hull_trace_guard: stopped a trace from or to a position that is nowhere, which would have frozen the game ({}) (#2407)",
+                "hull_trace_guard: stopped a trace from or to a position that is nowhere, which could have frozen the game ({}) (#2407)",
                 breakdown()
             ))
         };
