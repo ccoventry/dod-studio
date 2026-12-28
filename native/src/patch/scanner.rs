@@ -298,6 +298,7 @@ pub fn scan_demo_for_highlights_with_analysis(
             spectated: highlights.hltv,
             steam_id: None,
             recorded_this_demo: false,
+            headshots: Vec::new(),
         },
     );
 
@@ -393,6 +394,7 @@ mod source_check_tests {
             spectated: false,
             steam_id: None,
             recorded_this_demo: false,
+            headshots: Vec::new(),
         }
     }
 

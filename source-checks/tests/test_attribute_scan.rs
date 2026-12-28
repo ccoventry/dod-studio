@@ -33,6 +33,9 @@
 //! `cfg_attr` adds anywhere in its list, or an empty reason fails, with the
 //! place.
 
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
+
 mod source_tree;
 
 use source_tree::{blank_comments_and_strings, is_test_cfg, read, relative, rust_files};

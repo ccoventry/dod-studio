@@ -558,6 +558,9 @@ pub enum RoomStep {
 pub enum RoomPlan {
     /// The drives already have the room; nothing goes.
     Enough,
+    /// No deletion makes room for all of the job, but the drives already have
+    /// it for its smaller `fallback_pieces`; nothing goes.
+    OnlyFallbackFits,
     /// A drive's free space can't be read, so nothing is deleted on a guess.
     Unknown,
     /// Delete these, oldest first (one whose delete failed lately last), and
@@ -654,7 +657,10 @@ pub fn plan_room(
             .map(|p| p.size_bytes)
     };
     let result = match (choose_deletions(&ledger, &volumes, &mut size_of), &fallback) {
-        (Err(_), Some(smaller)) if smaller.has_room() => Ok(Vec::new()),
+        (Err(_), Some(smaller)) if smaller.has_room() => {
+            progress(RoomStep::Measuring { done: total, total });
+            return RoomPlan::OnlyFallbackFits;
+        }
         (Err(_), Some(smaller)) => choose_deletions(smaller, &volumes, &mut size_of),
         (result, _) => result,
     };

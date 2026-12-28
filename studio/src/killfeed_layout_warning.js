@@ -13,6 +13,7 @@
 // line is written by the backend (capture_engine/markers.rs).
 
 import { STRINGS } from './strings.js';
+import { onBatchStart } from './batch_start.js';
 
 let started = false;
 
@@ -29,7 +30,6 @@ export function startKillfeedLayoutWarning({ el, listen, toast = () => {} }) {
   // The capture pane's setup can run again; one set of listeners is enough.
   if (started) return;
   started = true;
-  let batchRunning = false;
   const said = new Set();
 
   const hide = () => {
@@ -38,13 +38,9 @@ export function startKillfeedLayoutWarning({ el, listen, toast = () => {} }) {
     el.textContent = '';
   };
 
-  listen('capture_status', (event) => {
-    const running = !!event.payload?.running;
-    if (running && !batchRunning) {
-      said.clear();
-      hide();
-    }
-    batchRunning = running;
+  onBatchStart(listen, () => {
+    said.clear();
+    hide();
   }).catch((err) => console.error('Failed to register the kill-feed layout status listener:', err));
 
   listen('capture_killfeed_layout', (event) => {

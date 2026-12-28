@@ -10,14 +10,19 @@
 //! number (#822; `-` or missing for a POV demo), and each kill's victim and
 //! weapon ([`KILL_SEP`] between kills, [`PART_SEP`] between a kill's two;
 //! #1140; empty or missing from an older Studio), and each kill's time in
-//! the recording, as Highlight Details' Dur. column reads it (comma
+//! the recording, as a Highlight Details card reads it (comma
 //! separated; #1601; missing from an older Studio). The review starts at the
 //! first highlight: Studio's Review box decides what the queue holds, so
 //! picking up where a review left off is its Unmarked choice. A header's
 //! `from=<seconds>` starts it at the first highlight whose first kill is at
 //! or after that time instead (#1142's From here); Back still reaches the
-//! ones before.
+//! ones before. A header's `check=<size>:<modified>:<path>`, one per demo, is
+//! that demo's file as Studio last saw it ([`parse_checks`], #1978; missing
+//! from an older Studio, ignored by an older hook DLL).
 
+use std::collections::HashMap;
+
+use crate::demo_check::DemoStamp;
 use crate::review::{Highlight, KillDetail, Options, Verdict};
 
 /// The queue file's first line.
@@ -96,6 +101,30 @@ pub(crate) fn parse_options<'a>(fields: impl Iterator<Item = &'a str>) -> Option
         }
     }
     options
+}
+
+/// The header option with one demo's [`DemoStamp`] and path. Must match
+/// `native::patch::handed_demos::REVIEW_CHECK`.
+pub(crate) const CHECK_KEY: &str = "check";
+
+/// Each demo's file as Studio last saw it, by the path its highlights name.
+/// One that can't be read is left out: its demo then plays unchecked.
+pub(crate) fn parse_checks(text: &str) -> HashMap<String, DemoStamp> {
+    let header = text.lines().next().unwrap_or("");
+    header
+        .split('\t')
+        .filter_map(|field| {
+            let (key, check) = field.trim().split_once('=')?;
+            if key != CHECK_KEY {
+                return None;
+            }
+            // The path holds a colon of its own (`C:/`).
+            let (size, rest) = check.split_once(':')?;
+            let (modified, demo) = rest.split_once(':')?;
+            let stamp = DemoStamp::parse(&format!("{size}:{modified}"))?;
+            Some((demo.trim().to_string(), stamp))
+        })
+        .collect()
 }
 
 /// Reads a queue file.

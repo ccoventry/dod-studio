@@ -27,7 +27,8 @@ globalThis.document = { querySelector: () => null };
 
 const { createProjectSession } = await import('./project_session.js');
 const { CURRENT_SCHEMA } = await import('./project_migrations.js');
-const { demoOf } = await import('./test_fixtures/recording_copies.js');
+const { demoOf, highlightOf } = await import('./test_fixtures/recording_copies.js');
+const { streakUid } = await import('./take_index.js');
 
 function make(over = {}) {
   const t = { demos: [], kept: undefined, order: [] };
@@ -97,6 +98,37 @@ describe('copies of one recording in a project', () => {
     expect(again.kept).toEqual(['key-a']);
     await again.session.saveIfOnlyChange(async () => { again.kept = undefined; again.session.markProjectDirty(); });
     expect(JSON.parse(file.text)).not.toHaveProperty('keptCopies');
+  });
+});
+
+describe('what a scan fills in by itself (#1972)', () => {
+  it('is written by Save, and asked about by nothing', async () => {
+    file.text = project();
+    const t = make();
+    const { session } = t;
+    await session.loadProjectFile('D:/p/a.dodstudio');
+    t.demos[0].file_tail = 'e1';
+    session.noteOwnChange();
+    expect(session.needsSavePrompt()).toBe(false);
+    expect(JSON.parse(file.text).demos[0].file_tail).toBeUndefined();
+    await session.saveProjectSession();
+    expect(JSON.parse(file.text).demos[0].file_tail).toBe('e1');
+    // Once: the next Save has nothing to write.
+    file.text = 'untouched';
+    await session.saveProjectSession();
+    expect(file.text).toBe('untouched');
+  });
+
+  it('takes of highlights a rescan set aside stay in the project file', async () => {
+    file.text = project();
+    const aside = highlightOf(2, { notes: 'n' });
+    const uid = streakUid(demoOf('a', [1]).path, aside);
+    const t = make({ getTakeIndex: () => ({ 'sess/chain_01_b0': [uid] }) });
+    await t.session.loadProjectFile('D:/p/a.dodstudio');
+    t.demos[0].setAside = [aside];
+    t.session.markProjectDirty();
+    await t.session.saveProjectSession();
+    expect(JSON.parse(file.text).takeIndex).toEqual({ 'sess/chain_01_b0': [uid] });
   });
 });
 
