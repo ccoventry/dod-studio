@@ -9,6 +9,7 @@ import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import { listen } from '@tauri-apps/api/event';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { getGameFolder } from './game_folder_ui.js';
 import { showBar, hideBar } from './progress_view.js';
 import {
@@ -908,7 +909,7 @@ export function initOverviewsPane() {
       installSelect.appendChild(opt);
     }
     if (!installs.length) {
-      empty.textContent = STRINGS.OVERVIEWS.NO_INSTALLS;
+      empty.textContent = placesNow(STRINGS.OVERVIEWS.NO_INSTALLS);
       return;
     }
     // The last one used, else the stock install people play on.

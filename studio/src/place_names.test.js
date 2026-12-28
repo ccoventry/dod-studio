@@ -5,29 +5,46 @@ import { STRINGS } from './strings.js';
 const look = (isNew) => vi.stubGlobal('document', { documentElement: { classList: { contains: () => isNew } } });
 afterEach(() => vi.unstubAllGlobals());
 
+const { CAPTURE, CFG, FINISH, HIGHLIGHTS, RENDER } = STRINGS;
+
 describe('where a message says a setting is', () => {
-  it('is a section of Settings in the new look', () => {
+  it.each([
+    ['the game’s paths', CAPTURE.PATHS_MISSING_WARNING, 'hlae.exe in Settings, under Game (marked in red)'],
+    ['the FFmpeg row', STRINGS.BATCH_CATCH_UP.noVideo(1), '(the HLAE FFmpeg row in Settings, under Game)'],
+    ['a capture folder', CAPTURE.NO_CAPTURE_OUTPUT_DIR, 'folder in Settings, under Where files go first.'],
+    ['an export folder', FINISH.SKIPPED_NO_EXPORT_DIR, 'folder in Settings, under Where files go first.'],
+    ['Start Render’s export folder', RENDER.START_RENDER_NO_EXPORT_DIR_TITLE, 'folder in Settings, under Where files go first.'],
+    ['the custom codec', FINISH.SKIPPED_CUSTOM_ARGS, 'Add them in Settings, under Rendering.'],
+    ['the clip name template', STRINGS.CLIP_NAME.renderTemplateInvalid('Why.'), 'Fix it in Settings, under Clip names.'],
+    ['OBS', CAPTURE.OBS_NOT_CONNECTED_WARNING, 'connection in Settings, under OBS before'],
+    ['the AGR rate', CAPTURE.AGR_FPS_REQUIRED_WARNING, 'set it in Settings, under Picture (marked in red)'],
+    ['a tab with no Configuration', CFG.BANNED_REASONS.mirv_movie_filename, 'location in Settings, under Where files go instead'],
+    ['a tab in brackets', CFG.FILTERED_ADVICE, 'Seek Between Clips (Settings, under Advanced) is off'],
+    ['a setting by its tab', CFG.SETTING_FOR_CVAR.r_decals, 'Settings, Advanced → Flush Decals Between Clips'],
+    ['Configuration alone', STRINGS.MAPS.NO_GAME_PATH, 'path in Settings to check'],
+    ['the players', STRINGS.PLAYERS.POV_OWN_SPRAY_RETIRED, 'Change it in Players and sprays.'],
+  ])('%s: the Settings page’s section in the new look, as written in today’s', (_, text, part) => {
     look(true);
-    expect(placesNow(STRINGS.CAPTURE.PATHS_MISSING_WARNING)).toBe('Set hl.exe and hlae.exe on Settings → Game (marked in red) before starting a capture.');
-    expect(placesNow(STRINGS.CAPTURE.NO_CAPTURE_OUTPUT_DIR)).toBe('Add a Capture Output folder on Settings → Where files go first.');
-    expect(placesNow("the HLAE FFmpeg row on Configuration's Paths tab)")).toBe('the HLAE FFmpeg row on Settings → Game)');
-    expect(placesNow('Change it in Configuration > Players.')).toBe('Change it in Players and sprays.');
-  });
-
-  it('stays as written in today’s', () => {
+    expect(placesNow(text)).toContain(part);
     look(false);
-    expect(placesNow(STRINGS.CAPTURE.PATHS_MISSING_WARNING)).toBe(STRINGS.CAPTURE.PATHS_MISSING_WARNING);
+    expect(placesNow(text)).toBe(text);
   });
 
-  it('leaves no message naming a tab the new look lacks', () => {
+  it('leaves no text naming a place that the new look lacks', () => {
     look(true);
     const texts = [];
     const walk = (value) => {
       if (typeof value === 'string') texts.push(value);
-      else if (value && typeof value === 'object') Object.values(value).forEach(walk);
+      else if (typeof value === 'function') {
+        // Not every one takes plain values; those that don't are named above.
+        try { walk(value(2, 2, 2, 2)); } catch { /* it wants an object */ }
+      } else if (value && typeof value === 'object') Object.values(value).forEach(walk);
     };
-    walk([STRINGS.CAPTURE, STRINGS.FINISH, STRINGS.FINISH_NEEDS, STRINGS.RENDER, STRINGS.BLENDER, STRINGS.OVERVIEWS, STRINGS.HIGHLIGHTS]);
-    expect(texts.length).toBeGreaterThan(100);
-    expect(texts.map(placesNow).filter((text) => /Configuration(?:'s| →| >)/.test(text))).toEqual([]);
+    walk(STRINGS);
+    expect(texts.length).toBeGreaterThan(1000);
+    // Titles of today's own panels and tabs, which the new look doesn't show.
+    const todays = [HIGHLIGHTS.SUBTAB_CONFIGURATION, STRINGS.CAPTURE_CONFIG.PANEL_TITLE, RENDER.TABLE_HEADER_SETTINGS_TITLE];
+    const old = /\bConfiguration\b|(Paths|Destinations|Pipeline|Commands|Timing|Output Format|Render Output|Players) tab\b/;
+    expect(texts.filter((text) => !todays.includes(text) && old.test(placesNow(text)))).toEqual([]);
   });
 });

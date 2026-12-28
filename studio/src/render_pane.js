@@ -36,6 +36,7 @@ import { clipNamesForTakes, maxNameLength } from './clip_name.js';
 import { getClipNameTemplate, clipNameTemplateErrors } from './clip_name_ui.js';
 import { setFieldError, clearFieldError } from './field_error.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { historySummary, historyLines } from './render_history.js';
 import { sortJobs, nextSort, batchProgress, JOB_STATUS } from './render_jobs.js';
 import { queueSummaryText, batchEndStatus } from './render_batch_status.js';
@@ -564,7 +565,7 @@ function syncSelectionControls() {
     noExportDir && queued > 0 ? R.EXPORT_DIR_FIELD_EMPTY : '',
     { autoClear: false });
   setButton('#start-render-btn', queued, R.startRenderBatch,
-    noExportDir ? R.START_RENDER_NO_EXPORT_DIR_TITLE
+    noExportDir ? placesNow(R.START_RENDER_NO_EXPORT_DIR_TITLE)
       : queued ? R.START_RENDER_TITLE : R.START_RENDER_NONE_TITLE,
     queued === 0 || rendering > 0 || noExportDir);
   setButton('#cancel-render-btn', targets.cancel.length, R.cancelSelected, R.CANCEL_SELECTED_TITLE);

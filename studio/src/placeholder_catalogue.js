@@ -6,6 +6,7 @@
 // (STRINGS.PLACEHOLDERS). Pure, no DOM.
 
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 
 /**
  * The chip rows in order, by what each placeholder holds. `both` are in
@@ -52,5 +53,5 @@ export const MODIFIERS = ['lower', 'upper', 'first'];
  *  description where it has one, else the shared one. */
 export function placeholderDescription(kind, name) {
   const own = kind === 'clip' ? STRINGS.CLIP_NAME.DESCRIPTIONS : STRINGS.DEMO_RENAME.DESCRIPTIONS;
-  return own[name] ?? STRINGS.PLACEHOLDERS.DESCRIPTIONS[name] ?? '';
+  return placesNow(own[name]) ?? STRINGS.PLACEHOLDERS.DESCRIPTIONS[name] ?? '';
 }

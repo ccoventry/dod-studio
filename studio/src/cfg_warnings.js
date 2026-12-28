@@ -22,6 +22,7 @@
 
 import { scanGameConfigs } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { escapeHtml } from './html.js';
 
 const EMPTY = {
@@ -107,7 +108,7 @@ export function describeSource(v, cvar) {
     case 'studioSettings':
       return STRINGS.CFG.sourceStudioSettings(v.line);
     case 'app':
-      return STRINGS.CFG.sourceApp(STRINGS.CFG.SETTING_FOR_CVAR[cvar.toLowerCase()] || STRINGS.CFG.UNKNOWN_SETTING);
+      return STRINGS.CFG.sourceApp(placesNow(STRINGS.CFG.SETTING_FOR_CVAR[cvar.toLowerCase()] || STRINGS.CFG.UNKNOWN_SETTING));
     case 'before':
       return STRINGS.CFG.sourceBefore(v.offsetSeconds);
     case 'after':
@@ -149,7 +150,7 @@ function section(title, advice, rows, accent) {
   return `
       <strong${style}>${title}</strong>
       <ul style="margin:6px 0 6px 18px; padding:0;">${rows}</ul>
-      <div style="opacity:.8">${advice}</div>`;
+      <div style="opacity:.8">${placesNow(advice)}</div>`;
 }
 
 /**
@@ -251,7 +252,7 @@ function render() {
   // merely advisory.
   if (bannedInit.length > 0) {
     const rows = bannedInit
-      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, STRINGS.CFG.BANNED_REASONS[b.cvar]))}</code></li>`)
+      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, placesNow(STRINGS.CFG.BANNED_REASONS[b.cvar])))}</code></li>`)
       .join('');
     initParts.push(section(STRINGS.CFG.BANNED_TITLE, STRINGS.CFG.BANNED_ADVICE, rows, 'var(--danger)'));
   }
@@ -320,7 +321,7 @@ function render() {
   // First of all — this one blocks Start Capture Batch.
   if (bannedScheduled.length > 0) {
     const rows = bannedScheduled
-      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, STRINGS.CFG.BANNED_REASONS[b.cvar]))}</code></li>`)
+      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, placesNow(STRINGS.CFG.BANNED_REASONS[b.cvar])))}</code></li>`)
       .join('');
     schedParts.push(section(STRINGS.CFG.BANNED_TITLE, STRINGS.CFG.BANNED_ADVICE, rows, 'var(--danger)'));
   }
