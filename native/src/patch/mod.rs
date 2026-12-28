@@ -53,6 +53,8 @@ pub mod types;
 /// A Seek Between Clips batch in the game that is already open (#725).
 pub mod batch_reuse;
 pub mod builder;
+/// The capture folders a batch can record to (#2446).
+pub mod capture_folders;
 pub mod copy_cache;
 /// Which demo a copy the game plays was made from.
 pub mod copy_origin;
@@ -101,8 +103,9 @@ pub use map_text::{MapText, TextSelection, TextStats, hide_map_text, map_text};
 pub use engine::{PatchStage, StreamPatcher};
 
 pub use builder::{
-    TakeLinksGuard, WorkspaceGuard, batch_capture_links, build_batch_queue, build_watch_queue,
-    estimate_batch_capture_blocks, playdemo_safe_stem, spawn_patch_batch,
+    SignalFolder, TakeLinksGuard, WorkspaceGuard, batch_capture_links, build_batch_queue,
+    build_watch_queue, clear_signal_folder, estimate_batch_capture_blocks, playdemo_safe_stem,
+    remove_signal_folder, spawn_patch_batch, unlink_batch_link,
 };
 
 pub use scanner::{
