@@ -149,7 +149,9 @@ export function buildBatchStrip(parent, { news, source, render, only }) {
   /** The strip's own lines, but for what it says itself. */
   function linesText(run) {
     const status = find('#batch-status');
-    const said = isSaidElsewhere(status) || (run?.stage === 'capturing' && !run.test && (!run.room || run.stopsHere));
+    // As a wait begins, the line is about the clip before it until the drive was looked at.
+    const early = news.isHeld() && run.room !== 'held';
+    const said = isSaidElsewhere(status) || (run?.stage === 'capturing' && !run.test && (!run.room || run.stopsHere || early));
     status.classList.toggle('clips-said', said);
     return [...lines.children]
       .filter((line) => !line.hidden && !line.matches('.clips-said, .clips-idle'))

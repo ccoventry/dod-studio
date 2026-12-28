@@ -75,8 +75,12 @@ test('while the batch waits for room, it is stopped without another clip', async
   const payload = await startBatch(page);
   await goTo(page, 1);
   await emit(page, 'capture_clip_recorded', { clip: 1 });
-  await emit(page, 'capture_room_status', { state: 'held', short_bytes: 43e9, eta_seconds: 120 });
+  await emit(page, 'capture_room_status', { state: 'holding', short_bytes: 43e9 });
+  await expect(page.locator('#batch-status')).toBeVisible();
   await emit(page, 'capture_batch_held', { held: true });
+  // What it says is still about the clip that is done.
+  await expect(page.locator('#batch-status')).toBeHidden();
+  await emit(page, 'capture_room_status', { state: 'held', short_bytes: 43e9, eta_seconds: 120 });
   await expect(strip(page).locator('.clips-strip-title').first()).toHaveText('Waiting to capture 3 of 4');
   await expect(page.locator('#batch-status')).toBeVisible();
   await expect(place(page, THIRD)).toHaveText('Next');
@@ -141,6 +145,43 @@ test('a batch that ran while Studio was closed is waited for, then said like any
   await page.locator('.shell-item[data-page="clips"]').click();
   await strip(page).getByRole('button', { name: 'Close' }).click();
   await expect(strip(page)).toBeHidden();
+});
+
+test('a batch bigger than the drive may start as soon as its renders make the room', async ({ page }) => {
+  await bootClips(page);
+  await page.evaluate(() => Object.assign(window.__mockInvokeHandlers, {
+    calculate_export_pool_space: () => 1e9,
+    capture_pool_room: () => ({ free_bytes: 1e9, usable_bytes: 1e9 }),
+  }));
+  await page.locator('.clip-item').filter({ hasText: SECOND }).locator('.clip-tick').check();
+  const run = page.locator('.clips-run-btn');
+  await expect(run).toHaveAttribute('aria-disabled', 'true');
+  await expect(run).toHaveAttribute('title', /Insufficient disk space/);
+  const menu = page.getByRole('button', { name: 'What the button does' });
+  await menu.click();
+  await page.locator('.clips-run-choice').filter({ hasText: 'Capture and render' }).click();
+  const early = page.getByRole('checkbox', { name: 'Start rendering while the game captures' });
+  // The menu goes with a press anywhere else.
+  const renderEarly = async (on) => {
+    if (!await early.isVisible()) await menu.click();
+    await early.setChecked(on);
+  };
+  await renderEarly(true);
+  // The renders free nothing while their takes are kept.
+  await expect(run).toHaveAttribute('title', /Insufficient disk space/);
+  const takes = (choice) => page.locator('#config-take-after-finish').evaluate((box, value) => {
+    box.value = value;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  }, choice);
+  await takes('delete');
+  await page.locator('#themed-confirm-ok-btn').click();
+  await expect(run).toHaveAttribute('aria-disabled', 'false');
+  await renderEarly(false);
+  await expect(run).toHaveAttribute('aria-disabled', 'true');
+  await renderEarly(true);
+  await expect(run).toHaveAttribute('aria-disabled', 'false');
+  await takes('keep');
+  await expect(run).toHaveAttribute('aria-disabled', 'true');
 });
 
 test('Stop now ends a batch that was to stop after its clip', async ({ page }) => {
