@@ -92,7 +92,7 @@ enum BoxAction {
     /// about OpenGL (#1726), and fails the launch by closing.
     Report,
     /// The same for a box of the launcher's, and the launch is marked failed:
-    /// HLAE lets the game go on without its hooks and then says so, and such
+    /// HLAE lets the game go on without a hook DLL and then says so, and such
     /// a game never takes a review. HLAE's question whether to go on waiting
     /// is a plain `Report` while the game is there to wait for.
     ReportAndFail,

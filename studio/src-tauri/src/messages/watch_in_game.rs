@@ -21,9 +21,8 @@ pub fn open_game_cannot_watch(why: impl Display) -> String {
 pub const GAME_DID_NOT_TAKE_COMMANDS: &str = "The game Studio started for Watch in Game did not take commands in two minutes. If it shows an error box, answer that, then try again.";
 
 /// The game Studio started for the watch never opened, closed, or runs
-/// without HLAE's hooks (#1726).
-pub const GAME_CLOSED_AT_START: &str =
-    "The game didn't open, closed, or opened without HLAE, so it can't play the highlight.";
+/// without a hook DLL (#1726).
+pub const GAME_CLOSED_AT_START: &str = "The game didn't open, closed, or opened without HLAE or DoD Studio's hook DLL, so it can't play the highlight.";
 
 /// The game took no commands when Studio sent the watch.
 pub const GAME_NOT_LISTENING: &str =

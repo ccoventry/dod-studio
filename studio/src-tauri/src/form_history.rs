@@ -60,7 +60,7 @@ pub(crate) fn clear_at_start(app: &tauri::AppHandle) {
         Ok(local) => {
             std::thread::spawn(move || remove_old_names(&local));
         }
-        Err(e) => log_markdown(&text::old_not_removed(e)),
+        Err(e) => log_markdown(&text::old_not_looked_for(e)),
     }
 }
 
@@ -94,10 +94,11 @@ fn remove_old_names(local: &Path) {
     let profile = local.join(OLD_IDENTIFIER).join("EBWebView").join("Default");
     let mut removed = 0;
     for name in FORM_HISTORY_FILES {
-        match std::fs::remove_file(profile.join(name)) {
+        let file = profile.join(name);
+        match std::fs::remove_file(&file) {
             Ok(()) => removed += 1,
             Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => log_markdown(&text::old_not_removed(e)),
+            Err(e) => log_markdown(&text::old_not_removed(&file, e)),
         }
     }
     if removed > 0 {
