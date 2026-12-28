@@ -31,14 +31,15 @@ async function bootLikely(page, { demos = makeKinds(), saved = {}, change = true
   if (change) await page.getByRole('button', { name: 'Change what counts as a likely Keep' }).click();
 }
 
-/** Takes one of the three demos out of the queue. Its menu opens once the list is still: a scroll closes it. */
-async function removeDemo(page, name) {
+/** Takes one of the three demos out of the queue. Its menu opens once the list is still: a scroll closes it.
+ *  Studio asks first only when the demo `hasWork`. */
+async function removeDemo(page, name, { hasWork }) {
   const more = page.locator('.demo-card', { hasText: name }).locator('.demo-card-menu');
   await more.scrollIntoViewIfNeeded();
   await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
   await more.click();
   await page.locator('.context-menu-item', { hasText: 'Remove from Queue' }).click();
-  await page.locator('#clear-all-confirm-btn').click();
+  if (hasWork) await page.locator('#clear-all-confirm-btn').click();
   await expect(page.locator('#master-demo-table-body tr')).toHaveCount(2);
 }
 
@@ -160,7 +161,7 @@ test('a cleared mark stops counting at once, and a mark that leaves with its dem
   await page.evaluate((keep) => {
     window.__mockInvokeHandlers.review_library_all = () => ({ saved: { name: 'saved.dem', highlights: { 1: keep } } });
   }, { ...demos[0].streaks[0], curation: 'Keep' });
-  await removeDemo(page, 'monday_scrim');
+  await removeDemo(page, 'monday_scrim', { hasWork: true });
   await expect(kept(page, 'kills')).toHaveText('1 of 1 so far');
 });
 
@@ -183,7 +184,7 @@ test('a mark cleared before its demo leaves stays out, and answering reads the l
   await expect(kept(page, 'kills')).toHaveText('');
   expect(await page.evaluate(() => window.__libraryReads)).toBe(1);
   await page.evaluate(() => { window.__mockInvokeHandlers.review_library_all = () => ({}); });
-  await removeDemo(page, 'monday_scrim');
+  await removeDemo(page, 'monday_scrim', { hasWork: false });
   await expect(kept(page, 'kills')).toHaveText('');
 });
 
