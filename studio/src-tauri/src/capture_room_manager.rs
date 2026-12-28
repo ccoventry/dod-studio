@@ -906,7 +906,7 @@ impl CaptureRoom {
                     .contains(&(index, route::RouteNote::MovedLate));
                 log_markdown(&unsettled_line(
                     index + 1,
-                    &block.folder,
+                    &block,
                     moved_late,
                     block.drive_there(),
                 ));

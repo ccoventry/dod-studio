@@ -657,9 +657,13 @@ fn another_batchs_manifest_is_left_alone() {
 #[test]
 fn a_moved_block_keeps_its_folder_name_on_the_new_drive() {
     let blocks = vec![block(r"H:\caps\s\b0", "h"), block(r"H:\caps\s\b1", "h")];
-    let moved = moved_blocks(&blocks, 1, &drive(r"E:\caps\s", "e", 1)).unwrap();
+    // The capture folder on E: is a junction to F:.
+    let mut to = drive(r"E:\caps\s", "e", 1);
+    to.drive_name = "F:".into();
+    let moved = moved_blocks(&blocks, 1, &to).unwrap();
     assert_eq!(moved[1].folder, PathBuf::from(r"E:\caps\s\b1"));
     assert_eq!(moved[1].volume, "e");
+    assert_eq!(moved[1].drive_name, "F:");
     assert_eq!(moved[0].folder, blocks[0].folder, "only that block moves");
     assert!(moved_blocks(&blocks, 2, &drive("e", "e", 1)).is_none());
 }
@@ -908,6 +912,62 @@ fn drives_that_all_failed_are_not_called_unreadable() {
         lines[2].contains("no other capture drive can take it"),
         "{lines:?}"
     );
+}
+
+/// Block 1's capture folder on h is a junction to H:, which has gone, and
+/// the one on e a junction to F:.
+fn behind_junctions() -> Batch {
+    let mut batch = Batch::new();
+    let mut blocks = two_blocks();
+    blocks[1].drive_name = "H:".into();
+    batch.blocks = RwLock::new(Arc::new(blocks));
+    batch.drives[2].drive_name = "F:".into();
+    batch
+}
+
+/// #2014, #2056: a line for a clip that leaves a gone drive, or can't, names
+/// the drive its files landed on, also when the drive it was sent to fails;
+/// and the clip takes the new drive's name along, for when that one goes.
+#[test]
+fn a_clip_off_a_gone_drive_names_the_drive_its_files_landed_on() {
+    let batch = behind_junctions();
+    let fx = Fx {
+        failing: vec![PathBuf::from("d/s")],
+        ..Fx::default()
+    };
+    // d is the roomiest, and fails; e takes the clip.
+    let read = Drives::free(&[
+        ("h/s", None),
+        ("d/s", Some(200 * GB)),
+        ("e/s", Some(100 * GB)),
+    ]);
+    let went = batch
+        .router(read, &fx)
+        .elsewhere(BEFORE_BLOCK_1, Reason::Unreadable);
+    assert!(matches!(went, Elsewhere::Moved(_)), "{went:?}");
+    let lines = fx.lines.borrow();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("to d/s instead of H: ("), "{lines:?}");
+    assert!(
+        lines[1].contains("was to record to H:, which can't be read now"),
+        "{lines:?}"
+    );
+    assert_eq!(read_or_recover(&batch.blocks)[1].drive_name, "F:");
+}
+
+/// As above, with no other drive that can take the clip.
+#[test]
+fn a_clip_no_drive_can_take_names_the_gone_drive_its_files_land_on() {
+    let batch = behind_junctions();
+    let fx = Fx::default();
+    let read = Drives::free(&[("h/s", None), ("d/s", None), ("e/s", None)]);
+    let stays = batch
+        .router(read, &fx)
+        .elsewhere(BEFORE_BLOCK_1, Reason::Unreadable);
+    assert_eq!(stays, Elsewhere::Stays);
+    let lines = fx.lines.borrow();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("can't record to H:, and"), "{lines:?}");
 }
 
 /// An ordinary hold whose own drive says "can't fit" for one look (a take

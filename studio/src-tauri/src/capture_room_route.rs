@@ -669,7 +669,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
                         self.effects
                             .log(&crate::messages::capture::room_clip_move_failed(
                                 next + 1,
-                                &super::lines::drive_label(&block.folder),
+                                &left_drive(block, reason),
                                 &super::lines::drive_label(&self.drives[to].root),
                                 e,
                             ));

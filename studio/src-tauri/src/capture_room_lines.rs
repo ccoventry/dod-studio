@@ -98,23 +98,23 @@ pub(super) fn drive_gone_moved_lines(
     lines
 }
 
-/// The line for clip `clip` (from 1), whose take at `folder` didn't settle
-/// (#2014): lost to a move after the clip before stopped (`moved_late`),
-/// recorded toward a drive that is gone now (`drive_there` false), or else
-/// not settled for another reason.
+/// The line for clip `clip` (from 1), whose take in `block`'s folder didn't
+/// settle (#2014): lost to a move after the clip before stopped
+/// (`moved_late`), recorded toward a drive that is gone now (`drive_there`
+/// false), or else not settled for another reason.
 pub(super) fn unsettled_line(
     clip: usize,
-    folder: &Path,
+    block: &RoomBlock,
     moved_late: bool,
     drive_there: bool,
 ) -> String {
-    let folder = folder.display();
+    let folder = block.folder.display();
     if moved_late {
         crate::messages::capture::room_clip_moved_late_lost(clip, folder)
     } else if drive_there {
         crate::messages::capture::room_clip_did_not_settle(clip, folder)
     } else {
-        crate::messages::capture::room_clip_drive_gone(clip, folder)
+        crate::messages::capture::room_clip_drive_gone(clip, folder, &block.drive_name)
     }
 }
 

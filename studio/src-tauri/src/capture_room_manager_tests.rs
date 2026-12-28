@@ -492,24 +492,28 @@ fn a_move_from_a_gone_drive_names_only_that_clip_with_its_drive() {
 }
 
 /// #2014: a take that didn't settle is named as lost to a late move first,
-/// else by whether its drive is still there.
+/// else by whether its drive is still there; a gone one by the drive its
+/// files land on, not the one its folder names (#2056).
 #[test]
 fn an_unsettled_take_is_named_by_why_it_did_not_settle() {
     use crate::messages::capture::{
         room_clip_did_not_settle, room_clip_drive_gone, room_clip_moved_late_lost,
     };
-    let folder = Path::new(r"Q:\s\b1");
+    // Its capture folder on Q: is a junction to H:.
+    let mut block = three_drives().remove(0);
+    block.drive_name = "H:".into();
+    let folder = block.folder.display();
     assert_eq!(
-        unsettled_line(2, folder, true, false),
-        room_clip_moved_late_lost(2, folder.display())
+        unsettled_line(2, &block, true, false),
+        room_clip_moved_late_lost(2, &folder)
     );
     assert_eq!(
-        unsettled_line(2, folder, false, true),
-        room_clip_did_not_settle(2, folder.display())
+        unsettled_line(2, &block, false, true),
+        room_clip_did_not_settle(2, &folder)
     );
     assert_eq!(
-        unsettled_line(2, folder, false, false),
-        room_clip_drive_gone(2, folder.display())
+        unsettled_line(2, &block, false, false),
+        room_clip_drive_gone(2, &folder, "H:")
     );
 }
 

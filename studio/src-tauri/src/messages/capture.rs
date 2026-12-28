@@ -77,10 +77,11 @@ pub fn take_verify_cut_short(take_key: &str, why: impl Display, folder: &str) ->
 }
 
 /// A clip the batch reached but didn't capture, on a capture drive that
-/// can't be read now (#2014).
+/// can't be read now (#2014). The drive isn't named: past a junction (#2056)
+/// it isn't the one `folder` names, and a dead link no longer says which.
 pub fn take_verify_drive_gone(take_key: &str, folder: &str) -> String {
     format!(
-        "[take-verify] {take_key}: its capture drive can't be read now (unplugged?), so its take at {folder} can't be found: not counted as captured."
+        "[take-verify] {take_key}: its take at {folder} can't be found, because the drive that folder is on, or the one a folder link in its path leads to, can't be read now (unplugged?): not counted as captured."
     )
 }
 
@@ -451,10 +452,11 @@ pub fn room_clip_did_not_settle(clip: usize, folder: impl Display) -> String {
 }
 
 /// A clip never settled into a take, and its capture drive can't be read:
-/// it went before or while the clip recorded (#2014).
-pub fn room_clip_drive_gone(clip: usize, folder: impl Display) -> String {
+/// it went before or while the clip recorded (#2014). `drive` is the one the
+/// take landed on, past a junction `folder` may name (#2056).
+pub fn room_clip_drive_gone(clip: usize, folder: impl Display, drive: &str) -> String {
     format!(
-        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take: its capture drive can't be read now (unplugged?), so the clip may have recorded into nothing; left for after the batch"
+        "[render-while-capturing] Clip {clip} at {folder} didn't settle into a take: its capture drive {drive} can't be read now (unplugged?), so the clip may have recorded into nothing; left for after the batch"
     )
 }
 
@@ -957,12 +959,12 @@ mod tests {
             "[render-while-capturing] Stopping the batch before clip 5: clip 5's capture drive H: has not been readable for a minute (unplugged?), and no other capture drive can take the clip; plug it back in (or add a capture folder on another drive) before starting the batch again. The clips recorded so far are kept."
         );
         assert_eq!(
-            room_clip_drive_gone(5, "H:/s/b4"),
-            "[render-while-capturing] Clip 5 at H:/s/b4 didn't settle into a take: its capture drive can't be read now (unplugged?), so the clip may have recorded into nothing; left for after the batch"
+            room_clip_drive_gone(5, "G:/caps/s/b4", "H:"),
+            "[render-while-capturing] Clip 5 at G:/caps/s/b4 didn't settle into a take: its capture drive H: can't be read now (unplugged?), so the clip may have recorded into nothing; left for after the batch"
         );
         assert_eq!(
             take_verify_drive_gone("k", "H:/s/b4"),
-            "[take-verify] k: its capture drive can't be read now (unplugged?), so its take at H:/s/b4 can't be found: not counted as captured."
+            "[take-verify] k: its take at H:/s/b4 can't be found, because the drive that folder is on, or the one a folder link in its path leads to, can't be read now (unplugged?): not counted as captured."
         );
     }
 
