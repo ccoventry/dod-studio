@@ -41,7 +41,9 @@ function isSameMoment(a, b) {
  * the review library holds from other projects. `library` is reviewLibraryAll's
  * answer, and `isCleared(streak)` says whether an unmarked highlight of the queue had
  * a mark when the library was read, which that copy still holds. One never marked
- * here leaves another project's mark in.
+ * here leaves another project's mark in. The library has no marks from before it
+ * existed (loading a project saves none of its marks), so those count only while their
+ * project is open.
  */
 export function markedHighlights(demos, library = {}, isCleared = () => false) {
   const byTick = new Map();

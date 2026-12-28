@@ -1,6 +1,8 @@
 // strings/likely_keeps.js: the app's text for the Likely Keeps ticks (likely_keeps_panel.js).
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { withCommas } from '../number_text.js';
+
 const percent = (kept, marked) => `${Math.round((kept / marked) * 100)}%`;
 
 /** A kind in a sentence: "You keep 41% of wallshots." */
@@ -50,7 +52,7 @@ export const LIKELY_KEEPS_STRINGS = {
     // How often the player kept a kind.
     kept: (kept, marked) => `${percent(kept, marked)} kept`,
     keptSoFar: (kept, marked) => `${kept} of ${marked} so far`,
-    keptTitle: (kept, marked) => `You marked ${marked} of these and kept ${kept}. Ones that another tick already plays aren't counted here.`,
+    keptTitle: (kept, marked) => `You marked ${withCommas(marked)} of these and kept ${withCommas(kept)}. Ones that another tick already plays aren't counted here.`,
 
     // Under the boxes.
     NOTHING_PLAYS: 'Tick at least one, or nothing plays.',
