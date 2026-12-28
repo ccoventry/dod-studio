@@ -4,9 +4,11 @@
 // name at the end: "Same as highlight N in" on a repeat; what the
 // other copy has ("Marked Keep in the other copy", "Different note in the
 // other copy") on both copies of a highlight whose marks or notes differ
-// (#1963); and "Marked Keep in" on a kept highlight with no mark or note
-// whose repeat has one. Text only, plus the "Use on both" button where the
-// two differ, which detail_pane.js wires to applyAnswerToOtherCopy.
+// (#1963); "Marked Keep in" on a kept highlight with no mark or note
+// whose repeat has one; and "Answered differently on two other copies" on one
+// whose repeats were marked differently (#1590), the copies in the tooltip.
+// Text only, plus the "Use on both" button where the two differ, which
+// detail_pane.js wires to applyAnswerToOtherCopy.
 
 import { escapeHtml } from './html.js';
 import { fileNameOf, folderOf } from './path_display.js';
@@ -69,6 +71,10 @@ export function sameHighlightNote(streak, same, isShown) {
       + `<button type="button" class="same-highlight-use-btn" title="${escapeHtml(S.USE_ON_BOTH_TITLE)}">${escapeHtml(S.USE_ON_BOTH)}</button></div>`;
   }
   const elsewhere = same.answeredElsewhereOf(streak);
+  if (elsewhere?.differ) {
+    const marks = elsewhere.differ.map(({ demo, curation, notes }) => S.copyMark(curation, fileNameOf(demo.path), folderOf(demo.path), notes));
+    return `<div class="same-highlight-badge same-highlight-conflict" title="${escapeHtml(S.copiesDifferTitle(marks.join('; ')))}">${escapeHtml(S.copiesDiffer(marks.length))}</div>`;
+  }
   if (elsewhere) {
     const name = fileNameOf(elsewhere.demo.path);
     return line(S.answeredOn(elsewhere.curation), name, S.answeredOnTitle(name, folderOf(elsewhere.demo.path), elsewhere.notes));
