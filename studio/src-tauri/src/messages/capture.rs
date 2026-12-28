@@ -26,9 +26,7 @@ fn commands_named<'a>(kind: &str, commands: impl ExactSizeIterator<Item = &'a st
     let s = if count == 1 { "" } else { "s" };
     let mut named: Vec<String> = commands
         .take(COMMANDS_NAMED)
-        .map(|c| native::game_config::command_mask::masked(c))
-        .map(|c| native::problem_report::console_secrets::hide_console_passwords(&c))
-        .map(|c| format!("`{c}`"))
+        .map(|c| format!("`{}`", native::game_config::command_record::recorded(c)))
         .collect();
     if count > COMMANDS_NAMED {
         named.push(format!("and {} more", count - COMMANDS_NAMED));

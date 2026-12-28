@@ -18,7 +18,11 @@
 //! another scheme reads as "can't tell", never as "different". A take with
 //! no settings recorded (every take captured before this) has no hash and is
 //! never compared.
+//!
+//! A password in a command is hidden before the command is kept or hashed
+//! ([`recorded`]): the file lies in the take's folder, which a player may share.
 
+use crate::game_config::command_record::recorded;
 use crate::patch::types::{KillGapMode, KillGaps};
 use crate::patch::{CaptureMode, CommandRelation, CustomCommand, PatcherConfig};
 use std::path::Path;
@@ -47,7 +51,7 @@ pub struct ScheduledCommand {
 impl From<&CustomCommand> for ScheduledCommand {
     fn from(c: &CustomCommand) -> Self {
         Self {
-            command: c.command.trim().to_string(),
+            command: recorded(c.command.trim()),
             offset_seconds: c.offset,
             relation: c.relation,
         }
@@ -82,9 +86,9 @@ pub struct CaptureSettings {
     /// [`HOOK_BUNDLED`], an override DLL as `<its folder>/<file name>`, or
     /// empty when no hook DLL was found.
     pub hook: String,
-    /// Initial Commands, in the order they ran.
+    /// Initial Commands, in the order they ran, passwords hidden.
     pub lines: Vec<String>,
-    /// Scheduled Commands, in the order they were listed.
+    /// Scheduled Commands, in the order they were listed, passwords hidden.
     pub commands: Vec<ScheduledCommand>,
     /// Seconds recorded before the first kill and after the last.
     pub before: f32,
@@ -119,7 +123,7 @@ impl CaptureSettings {
             lines: config
                 .init_commands
                 .iter()
-                .map(|line| line.trim().to_string())
+                .map(|line| recorded(line.trim()))
                 .filter(|line| !line.is_empty())
                 .collect(),
             commands: config
@@ -351,6 +355,23 @@ mod tests {
         assert!(s.codec.is_empty());
         assert_eq!(s.app_version, "9.9.9");
         assert_eq!(s.hash, s.hash_of());
+    }
+
+    #[test]
+    fn a_password_in_a_command_never_reaches_the_takes_folder() {
+        let config = PatcherConfig {
+            init_commands: vec!["rcon_password hunter2; mirv_fov 105".into()],
+            custom_commands: vec![CustomCommand {
+                command: "echo password hunter2".into(),
+                offset: 0.5,
+                relation: CommandRelation::After,
+            }],
+            ..PatcherConfig::default()
+        };
+        let s = CaptureSettings::from_config(&config, "9.9.9");
+        assert_eq!(s.lines, vec!["rcon_password <hidden>; mirv_fov 105"]);
+        assert_eq!(s.commands[0].command, "echo password <hidden>");
+        assert!(!serde_json::to_string(&s).unwrap().contains("hunter2"));
     }
 
     #[test]

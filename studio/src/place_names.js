@@ -2,6 +2,7 @@
 // Today's messages say where a setting is by Configuration's tabs ("Configuration →
 // Paths", "the Pipeline tab"), which the new look doesn't have: there the same message
 // names the Settings page's section. Today's look shows it as written.
+// Text already on the page when the look changes is put right by renamePlaces().
 
 import { STRINGS } from './strings.js';
 
@@ -38,9 +39,51 @@ const SETTING = /^(Output Format|Pipeline) → /;
 
 const isNewLook = () => !!globalThis.document?.documentElement?.classList?.contains('new-ui');
 
+/** Each text shown with its places renamed, and as it was written, newest last. */
+const renamed = new Map();
+/** Enough for what one page shows; a batch's live lines would pile up for ever. */
+const RENAMED_KEPT = 500;
+
 /** `text` with its settings' places named as the look that shows names them. */
 export function placesNow(text) {
   if (!isNewLook() || typeof text !== 'string') return text;
+  const shown = inNewLook(text);
+  if (shown !== text) {
+    renamed.delete(shown);
+    renamed.set(shown, text);
+    if (renamed.size > RENAMED_KEPT) renamed.delete(renamed.keys().next().value);
+  }
+  return shown;
+}
+
+/** `text`, which may hold a renamed message, as today's look words it. */
+function asWritten(text) {
+  let out = text;
+  for (const [shown, written] of renamed) out = out.replace(shown, () => written);
+  return out;
+}
+
+/** Names the places in every text and tooltip under `root` as the look now on does.
+ *  For when the look has just changed: a line is otherwise redrawn only when what it
+ *  tells of changes, and would name a page that this look doesn't have. */
+export function renamePlaces(root = document.body) {
+  if (!root) return;
+  const words = isNewLook() ? placesNow : asWritten;
+  const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  while (nodes.nextNode()) {
+    const node = nodes.currentNode;
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (node.parentElement?.closest('textarea, script, style')) continue;
+      const text = words(node.data);
+      if (text !== node.data) node.data = text;
+    } else if (node.title) {
+      const title = words(node.title);
+      if (title !== node.title) node.title = title;
+    }
+  }
+}
+
+function inNewLook(text) {
   const placed = (_, before, tab) => {
     const section = PLACES[tab](text);
     const lead = before ? `${before === 'from ' ? 'from' : 'in'} ` : '';

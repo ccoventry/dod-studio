@@ -417,6 +417,24 @@ for (const size of [{ width: 800, height: 600 }, { width: 1200, height: 800 }]) 
   });
 }
 
+test('a line already on the page names the place that the look now on has', async ({ page }) => {
+  await bootNewLook(page, { settings: { ...NEW_LOOK_SETTINGS, new_ui: false, hlae_path: '' }, demos: 2 });
+  await page.locator('[data-capture-subtab="configuration"]').click();
+  const line = page.locator('#disk-space-warning-banner');
+  const summary = page.locator('.capture-summary-part').first();
+  const toggle = page.locator('#new-ui-row .setting-switch');
+  const today = async () => {
+    await expect(line).toContainText('on Configuration → Paths');
+    await expect(summary).toHaveAttribute('title', 'Open this setting in Configuration');
+  };
+  await today();
+  await toggle.click();
+  await expect(line).toContainText('in Settings, under Game');
+  await expect(summary).toHaveAttribute('title', 'Open this setting in Settings');
+  await toggle.click();
+  await today();
+});
+
 test('with the look off again every setting is back in its tab', async ({ page }) => {
   await bootNewLook(page, { settings: { ...NEW_LOOK_SETTINGS, new_ui: false }, demos: 2 });
   await page.locator('[data-capture-subtab="configuration"]').click();

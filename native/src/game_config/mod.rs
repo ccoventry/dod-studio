@@ -11,6 +11,7 @@ pub mod cfg_report;
 pub mod cfg_scan;
 pub mod cfg_warn;
 pub mod command_mask;
+pub mod command_record;
 pub mod console_line;
 pub mod console_prefix;
 pub mod cvar_defaults;
