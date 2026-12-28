@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
-use super::RenderJob;
+use super::{RenderJob, is_exiting};
 use crate::hlcr::config::{RenderCodec, RenderConfig};
 use crate::hlcr::scanner::{ClipData, ClipType};
 use crate::sys::child_job::output_ending_with_studio;
@@ -47,26 +47,34 @@ const FILTER_OPTIONS: &[&str] = &[
 /// The options that name a picture's encoder, or `copy`.
 const CODEC_OPTIONS: &[&str] = &["-c", "-codec", "-vcodec"];
 
+/// The question to FFmpeg was given up: the job was cancelled, or Studio is
+/// closing. Not "no filter", which would read as other settings and clear
+/// the segments a stopped render left to resume.
+pub(super) struct GivenUp;
+
 /// The filter `job`'s main picture goes through before it is encoded:
 /// [`UNTAG`], or `None` when the render needs none ([`can_need_untag`]), is
-/// a Custom one with a filter of its own, was cancelled, or has an FFmpeg
-/// that can't do it. Starts FFmpeg once to ask, for a take that is a video.
-pub(super) async fn filter_for(job: &RenderJob) -> Option<&'static str> {
+/// a Custom one with a filter of its own, or has an FFmpeg that can't do it. Starts FFmpeg once to ask, for a take that is a video.
+pub(super) async fn filter_for(job: &RenderJob) -> Result<Option<&'static str>, GivenUp> {
     if !can_need_untag(&job.clip, &job.config) {
-        return None;
+        return Ok(None);
     }
     if job.config.custom_args().is_some_and(has_own_filter) {
         crate::log_markdown(&crate::messages::render::chroma_tag_left_to_own_filter(
             &job.job_id,
         ));
-        return None;
+        return Ok(None);
     }
     let help = tokio::select! {
         help = setparams_help(Path::new(&job.config.ffmpeg_path)) => help,
         // Giving the question up ends its FFmpeg.
-        () = cancelled(&job.cancel) => return None,
+        () = cancelled(&job.cancel) => return Err(GivenUp),
     };
-    match help {
+    // The way out ends the FFmpeg that was asked, too.
+    if is_exiting() {
+        return Err(GivenUp);
+    }
+    Ok(match help {
         Ok(help) => untag_from_help(&help),
         Err(why) => {
             crate::log_markdown(&crate::messages::render::chroma_tag_not_checked(
@@ -75,7 +83,7 @@ pub(super) async fn filter_for(job: &RenderJob) -> Option<&'static str> {
             ));
             None
         }
-    }
+    })
 }
 
 /// Returns once `cancel` is set.
