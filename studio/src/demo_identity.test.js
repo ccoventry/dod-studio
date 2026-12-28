@@ -54,19 +54,27 @@ describe('queuedDemo', () => {
 describe('fillFileTails', () => {
   const end = (more = {}) => ({ path: 'D:/demos/a.dem', file_key: '10-aa', file_tail: 'e9', ...more });
 
+  const asked = (demo) => [queuedDemo(demo, false)];
+
   it('fills a row that has none', () => {
-    const demo = row({ file_tail: undefined });
-    expect(fillFileTails([demo], [end()])).toBe(1);
+    const demo = row({ file_tail: null });
+    expect(fillFileTails([demo], [end()], asked(demo))).toBe(1);
     expect(demo.file_tail).toBe('e9');
   });
 
-  it('leaves a row that has one, points elsewhere or was scanned again meanwhile', () => {
+  it('replaces the end the scan was asked about, one that only says zeros', () => {
+    const demo = row({ file_tail: 'zeros' });
+    expect(fillFileTails([demo], [end()], asked(demo))).toBe(1);
+    expect(demo.file_tail).toBe('e9');
+  });
+
+  it('leaves a row that got one, points elsewhere or was scanned again meanwhile', () => {
     const demos = [row(), row({ file_tail: null, path: 'E:/a.dem' }), row({ file_tail: null, file_key: '11-bb' })];
-    expect(fillFileTails(demos, [end()])).toBe(0);
+    expect(fillFileTails(demos, [end()], asked(row({ file_tail: null })))).toBe(0);
     expect(demos.map((d) => d.file_tail)).toEqual(['e1', null, null]);
   });
 
   it('takes a scan with none to give', () => {
-    expect(fillFileTails([row({ file_tail: null })], undefined)).toBe(0);
+    expect(fillFileTails([row({ file_tail: null })], undefined, [])).toBe(0);
   });
 });

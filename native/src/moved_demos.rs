@@ -62,8 +62,9 @@ impl KnownDemo {
 
     /// Whether the file at `path`, which starts as this demo's did, also ends
     /// as it did, as far as the row says. `None` when it can't be read. Reads
-    /// the last 64 KB for a saved end, the directory for a cut-off file with
-    /// none, and nothing for a row that says neither.
+    /// the last 64 KB for a saved end (more of a file that ends in zeros), the
+    /// directory for a cut-off file with none, and nothing for a row that says
+    /// neither.
     pub fn ends_as(&self, path: &Path) -> Option<bool> {
         match self.end() {
             SavedEnd::Tail(tail) => ends_as(path, Some(tail)),

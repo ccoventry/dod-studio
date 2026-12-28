@@ -36,19 +36,23 @@ export function eitherIsDamaged(a, b) {
 }
 
 /**
- * Puts the ends a scan read for queued demos that had none saved
- * (`ScanOutcome::file_tails`) on their rows. A row that left the queue, was
- * pointed elsewhere or got one meanwhile is left as it is. Returns how many
- * rows took one. The project isn't marked unsaved for it, as the user changed
- * nothing and an end not saved is read again by the next scan, but Save
- * writes them (project_session.js's noteOwnChange).
+ * Puts the ends a scan read for queued demos that had none saved, or an older
+ * project's for a file that ends in zeros, on their rows
+ * (`ScanOutcome::file_tails`). `asked` holds the rows as the scan was given
+ * them (`queuedDemo`): one that left the queue, was pointed elsewhere or got
+ * another end meanwhile is left as it is. Returns how many rows took one. The
+ * project isn't marked unsaved for it, as the user changed nothing and an end
+ * not saved is read again by the next scan, but Save writes them
+ * (project_session.js's noteOwnChange).
  */
-export function fillFileTails(demos, tails) {
+export function fillFileTails(demos, tails, asked) {
   const byPath = new Map((tails || []).map((t) => [t.path, t]));
+  const endAsked = new Map(asked.map((d) => [d.path, d.file_tail]));
   let filled = 0;
   demos.forEach((demo) => {
     const known = byPath.get(demo.path);
-    if (!known?.file_tail || demo.file_tail || demo.file_key !== known.file_key) return;
+    if (!known?.file_tail || demo.file_key !== known.file_key) return;
+    if ((demo.file_tail || undefined) !== endAsked.get(demo.path)) return;
     demo.file_tail = known.file_tail;
     filled += 1;
   });

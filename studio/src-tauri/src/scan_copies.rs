@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use native::moved_demos::KnownDemo;
 use native::utils::demo_hasher::DemoEnd;
 
+use crate::scan_known::QueuedDemo;
+
 /// The demo a scanned file is an identical copy of.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopyOf {
@@ -24,12 +26,12 @@ pub struct CopyOf {
 /// A scan's files as they are keyed, and which of the new ones, none at a
 /// queued demo's path, are copies.
 ///
-/// Reads the last 64 KB of only the files whose key is a queued demo's or
-/// another file's, as each is added, so the scan's progress and Cancel cover
-/// those reads too (#1992).
+/// Reads the last 64 KB, or more of one that ends in zeros, of only the files
+/// whose key is a queued demo's or another file's, as each is added, so the
+/// scan's progress and Cancel cover those reads too (#1992).
 pub struct ScannedFiles<'k> {
     /// The queue's demos by key.
-    queued: HashMap<&'k str, Vec<&'k KnownDemo>>,
+    queued: HashMap<&'k str, Vec<&'k QueuedDemo>>,
     /// The paths of those whose own file this scan reads again: a file with
     /// the key such a row still has is no copy of what it is about to be.
     read_again: HashSet<&'k str>,
@@ -70,10 +72,10 @@ impl ScannedFile {
 
 impl<'k> ScannedFiles<'k> {
     /// No files yet, to be added beside the queue's demos.
-    pub fn beside(demos: impl Iterator<Item = &'k KnownDemo>) -> Self {
-        let mut queued: HashMap<&str, Vec<&KnownDemo>> = HashMap::new();
-        for demo in demos.filter(|demo| !demo.file_key.is_empty()) {
-            queued.entry(&demo.file_key).or_default().push(demo);
+    pub fn beside(rows: impl Iterator<Item = &'k QueuedDemo>) -> Self {
+        let mut queued: HashMap<&str, Vec<&QueuedDemo>> = HashMap::new();
+        for row in rows.filter(|row| !row.demo.file_key.is_empty()) {
+            queued.entry(&row.demo.file_key).or_default().push(row);
         }
         Self {
             queued,
@@ -130,10 +132,10 @@ impl<'k> ScannedFiles<'k> {
         let mut copies = HashMap::new();
         let mut same: HashMap<(String, String), Vec<(PathBuf, FileOf)>> = HashMap::new();
         for file in self.files.into_iter().filter(|file| file.has_twin) {
-            let twins: Vec<&KnownDemo> = match (file.of, self.queued.get(file.key.as_str())) {
+            let twins: Vec<&QueuedDemo> = match (file.of, self.queued.get(file.key.as_str())) {
                 (FileOf::New, Some(rows)) => rows
                     .iter()
-                    .filter(|row| !self.read_again.contains(row.path.as_str()))
+                    .filter(|row| !self.read_again.contains(row.demo.path.as_str()))
                     .copied()
                     .collect(),
                 _ => Vec::new(),
@@ -180,24 +182,31 @@ impl<'k> ScannedFiles<'k> {
 /// The one of `twins`, queued demos with `file`'s key, that ends as it does;
 /// else one with no saved end that may, a whole one before one that was cut
 /// off. An older project's end that is only zeros says nothing of where they
-/// begin, so it makes no file a copy: a fuller one would be skipped.
-fn queued_twin<'k>(twins: &[&'k KnownDemo], file: &ScannedFile) -> Option<&'k KnownDemo> {
+/// begin, and a fuller file would be skipped for it: there the queued demo's
+/// own file is asked.
+fn queued_twin<'k>(twins: &[&'k QueuedDemo], file: &ScannedFile) -> Option<&'k KnownDemo> {
     let end = file.end.as_ref();
     let no_end = |cut_off| {
         twins
             .iter()
-            .find(move |demo| demo.file_tail.is_none() && demo.cut_off == cut_off)
+            .find(move |row| row.demo.file_tail.is_none() && row.demo.cut_off == cut_off)
     };
     twins
         .iter()
-        .find(|demo| {
-            demo.file_tail
+        .find(|row| {
+            row.demo
+                .file_tail
                 .as_deref()
                 .is_some_and(|tail| end.is_some_and(|end| end.is_surely(tail)))
         })
+        .or_else(|| {
+            twins
+                .iter()
+                .find(|row| end.is_some_and(|end| row.own_file_ends_as(end)))
+        })
         .or_else(|| no_end(false))
-        .or_else(|| no_end(true).filter(|demo| demo.ends_as(&file.path) == Some(true)))
-        .copied()
+        .or_else(|| no_end(true).filter(|row| row.demo.ends_as(&file.path) == Some(true)))
+        .map(|row| &row.demo)
 }
 
 /// Orders the names of identical files, the one to keep first.
@@ -213,6 +222,7 @@ fn name_rank(path: &Path) -> (usize, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scan_known::modified_unix_secs;
     use crate::test_support::Scratch;
     use native::utils::demo_hasher::{demo_key_text, fnv1a_hash};
 
@@ -252,6 +262,15 @@ mod tests {
     }
 
     fn copies_of(known: &[KnownDemo], files: &[(PathBuf, String)]) -> Vec<(String, String, bool)> {
+        // Each row's file as its scan saw it.
+        let known: Vec<QueuedDemo> = known
+            .iter()
+            .map(|demo| QueuedDemo {
+                demo: demo.clone(),
+                modified_unix_secs: modified_unix_secs(Path::new(&demo.path)),
+                outdated: false,
+            })
+            .collect();
         let mut new = ScannedFiles::beside(known.iter());
         for (path, key) in files {
             new.add_new(path, key);
@@ -318,12 +337,22 @@ mod tests {
             copies_of(std::slice::from_ref(&demo), &[fuller, same]),
             [("same.dem".into(), "a.dem".into(), true)]
         );
-        // From a project that saved one end for every file ending in zeros.
+        // From a project that saved one end for every file ending in zeros:
+        // by the queued demo's own file.
         let older = KnownDemo {
             file_tail: Some(format!("{:016x}", fnv1a_hash(&[0; 65_536]))),
             ..demo
         };
-        let fuller = file(&dir, "fuller.dem", &stopped_at(200_000));
-        assert!(copies_of(&[older], &[fuller]).is_empty());
+        let files = [
+            file(&dir, "fuller.dem", &stopped_at(200_000)),
+            file(&dir, "same.dem", &stopped_at(100_000)),
+        ];
+        assert_eq!(
+            copies_of(std::slice::from_ref(&older), &files),
+            [("same.dem".into(), "a.dem".into(), true)]
+        );
+        // With that one gone, nothing says that it was the same.
+        std::fs::remove_file(&older.path).unwrap();
+        assert!(copies_of(&[older], &files[1..]).is_empty());
     }
 }
