@@ -79,7 +79,9 @@ pub struct CfgScan {
     /// Every watched cvar assignment found, in the order the engine would reach
     /// them — so the last entry for a cvar is the one that wins.
     pub settings: Vec<CvarSetting>,
-    pub files_read: usize,
+    /// The configs read, each as [`normalise`] writes its path: one that two
+    /// others exec is one.
+    pub(crate) read: HashSet<PathBuf>,
     /// Configs present in the folder that nothing execs. Reported separately:
     /// they set nothing today, but a `movie.cfg` is one `exec` away from doing
     /// so, and a user reading a warning deserves to know it is there.
@@ -122,6 +124,11 @@ impl CfgScan {
             .iter()
             .filter_map(|c| self.effective(c))
             .collect()
+    }
+
+    /// How many configs were read.
+    pub fn files_read(&self) -> usize {
+        self.read.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1013,8 +1020,6 @@ pub fn scan(game_dir: &Path) -> CfgScan {
             reached.extend(visited);
         }
     }
-    // One read twice is still one file.
-    out.files_read = reached.len();
 
     // Configs sitting in the folder that nothing reached.
     if let Ok(dir) = std::fs::read_dir(game_dir) {
@@ -1179,10 +1184,11 @@ fn read_config(
     out: &mut CfgScan,
     auto_executed: bool,
 ) {
-    if depth > MAX_DEPTH || out.files_read >= MAX_FILES {
+    if depth > MAX_DEPTH || out.files_read() >= MAX_FILES {
         return;
     }
-    if !visited.insert(normalise(path)) {
+    let key = normalise(path);
+    if !visited.insert(key.clone()) {
         return;
     }
     if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > MAX_FILE_BYTES {
@@ -1191,9 +1197,10 @@ fn read_config(
     let Ok(text) = std::fs::read_to_string(path) else {
         return;
     };
-    out.files_read += 1;
-    out.settings.retain(|s| s.file != path);
-    out.renamed.retain(|r| r.file != path);
+    if !out.read.insert(key.clone()) {
+        out.settings.retain(|s| normalise(&s.file) != key);
+        out.renamed.retain(|r| normalise(&r.file) != key);
+    }
 
     for (index, raw) in text.lines().enumerate() {
         for command in commands_in(raw) {

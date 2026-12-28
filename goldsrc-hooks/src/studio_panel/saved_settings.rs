@@ -45,20 +45,19 @@ fn unused_settings(text: &str, live: impl Fn(&str) -> Option<String>) -> Vec<Set
         .collect()
 }
 
-/// Why the file `text` is retired without asking, for the log: with the lines
-/// in it whose setting the game doesn't know, since nothing else names them.
-fn retired_unasked(text: &str, live: impl Fn(&str) -> Option<String>) -> String {
+/// What the log adds about the settings in the file `text` that the game
+/// doesn't know, since nothing else names them; empty when it knows them all.
+fn unknown_text(text: &str, live: impl Fn(&str) -> Option<String>) -> String {
     let unknown: Vec<String> = text
         .lines()
         .filter_map(settings_line)
         .filter(|(name, _)| live(name).is_none())
         .map(|(name, value)| format!("{name} {value}"))
         .collect();
-    let why = "the game is at everything in it that it knows";
     if unknown.is_empty() {
-        why.to_string()
+        String::new()
     } else {
-        format!("{why}, and doesn't know {}", unknown.join(", "))
+        format!("; the game doesn't know {}", unknown.join(", "))
     }
 }
 
@@ -114,8 +113,9 @@ pub(super) fn tell_about_saved_settings() {
         return;
     };
     let unused = unused_settings(&text, live_text);
+    let unknown = unknown_text(&text, live_text);
     if unused.is_empty() {
-        retire_file(&retired_unasked(&text, live_text));
+        retire_file(&format!("the game is at every one it knows{unknown}"));
         return;
     }
     let list = unused
@@ -125,7 +125,7 @@ pub(super) fn tell_about_saved_settings() {
         .join(", ");
     unsafe {
         crate::debug::report(&format!(
-            "studio_panel: not applied, saved by an earlier version in {}: {list}",
+            "studio_panel: not applied, saved by an earlier version in {}: {list}{unknown}",
             settings_path().display()
         ))
     };
@@ -394,11 +394,12 @@ mod tests {
     }
 
     #[test]
-    fn a_file_retired_unasked_logs_the_settings_the_game_does_not_know() {
+    fn the_log_names_the_settings_the_game_does_not_know() {
         let live = |name: &str| (name == "hud_draw").then(|| "1".to_string());
-        assert!(!retired_unasked("hud_draw 1\n", live).contains("doesn't know"));
-        assert!(
-            retired_unasked("hud_draw 1\nds_gone 1\n", live).ends_with("doesn't know ds_gone 1")
+        assert_eq!(unknown_text("hud_draw 0\n", live), "");
+        assert_eq!(
+            unknown_text("hud_draw 0\nds_gone 1\n", live),
+            "; the game doesn't know ds_gone 1"
         );
     }
 
