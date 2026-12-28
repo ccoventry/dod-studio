@@ -151,7 +151,7 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     let swap = null;
     let missing = null;
     try {
-      swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (files) => { missing = files; } },
+      swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (...left) => { missing = left; } },
         demo, written.map((w) => w.path), { pickedFiles: true, within });
       if (swap?.from) carryWork(swap.from, written, swap.queued);
     } finally {
@@ -161,7 +161,8 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
         if (endLog) logFrontendEvent(endLog(name, elapsed));
       } else {
         // A piece deleted since: the row offers Split again, not Add its maps.
-        const kept = missing ? STRINGS.MAIN.queueKeptMissing(name, missing) : STRINGS.MAIN.queueSplitKept(name);
+        // One that copies another row is still there, and the text names that row.
+        const kept = missing ? STRINGS.MAIN.queueKeptMissing(name, ...missing) : STRINGS.MAIN.queueSplitKept(name);
         progress.end(job, kept);
         showToast(kept, 'warning', 10000);
         logFrontendEvent(STRINGS.MAIN.queueSplitKeptLog(name, elapsed));

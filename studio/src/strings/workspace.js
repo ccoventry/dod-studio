@@ -425,10 +425,18 @@ export const WORKSPACE_STRINGS = {
     // Add its maps refused while a repair of the same demo runs (queue_split.js).
     queueAddPiecesBusyLog: (name) => `[split] queue: Add its maps for ${name} not started: a repair of it is running. Try again once it ends.`,
     // queue_swap.js: the new demos' scan ended, but not every file is in the
-    // queue (deleted since), so the original stays; or the original's row
-    // had already left the queue, so nothing is carried.
+    // queue (deleted since, or left out as `copies`, `[{ file, row }]`,
+    // identical copies of another row), so the original stays; or the
+    // original's row had already left the queue, so nothing is carried.
     queueSwapMissingLog: (name, files) => `[queue] ${name} kept in the queue: ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} not in the queue after the scan (deleted or moved?); the demos it added were taken back out`,
-    queueKeptMissing: (name, files) => `${name} stays in the queue: ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} no longer next to it, so nothing was put in its place.`,
+    queueSwapCopyLog: (name, copies) => `[queue] ${name} kept in the queue: left out of the scan as identical copies: ${copies.map(({ file, row }) => `${file} (of ${row})`).join(', ')}; the demos it added were taken back out`,
+    queueKeptMissing: (name, files, copies = []) => {
+      const why = [
+        files.length > 0 && `${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} no longer next to it`,
+        ...copies.map(({ file, row }) => `${file} is an identical copy of ${row}, which is already in the queue`),
+      ].filter(Boolean);
+      return `${name} stays in the queue: ${why.join(', and ')}, so nothing was put in its place.`;
+    },
     queueSwapRowGoneLog: (name) => `[queue] ${name} had left the queue before its new demos were in; nothing was carried to them`,
     // #217: the activity log's lines when picks are in demos with several
     // maps: one per demo naming what is captured and what is left out, or

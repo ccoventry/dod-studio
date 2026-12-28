@@ -29,8 +29,10 @@ import { STRINGS } from './strings.js';
  *
  * Otherwise the original stays, and the demos this scan added come out
  * again (one that was in the queue before, or that another scan added
- * meanwhile, is left in). `app.onMissing(files)`, when given, hears the
- * file names a finished scan left out, for the caller's toast.
+ * meanwhile, is left in). `app.onMissing(files, copies)`, when given, hears
+ * what a finished scan left out, for the caller's toast: the file names, and
+ * apart from them the files that are identical copies of another queued row
+ * (#21), `[{ file, row }]`, whose switch to that file was answered No.
  *
  * `opts.beforeGrouping()`, when given, runs in the scan's turn (as
  * runScan's) only when the swap would go ahead then: not after a Cancel
@@ -89,9 +91,25 @@ export async function swapInScanned(app, original, paths, opts = {}) {
       else logFrontendEvent(STRINGS.MAIN.queueSwapRowGoneLog(name));
       return { from: row, queued: paths.filter((p) => !added.some((a) => samePath(a, p))) };
     }
-    logFrontendEvent(STRINGS.MAIN.queueSwapMissingLog(name, missing.map(fileNameOf)));
-    app.onMissing?.(missing.map(fileNameOf));
+    const { files, copies } = splitByCopy(missing, result.copies);
+    if (files.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapMissingLog(name, files));
+    if (copies.length > 0) logFrontendEvent(STRINGS.MAIN.queueSwapCopyLog(name, copies));
+    app.onMissing?.(files, copies);
   }
   takeBack();
   return null;
+}
+
+/** The `missing` paths as onMissing's `{ files, copies }`: a path among the
+ *  scan's `scanCopies` (scanFor's `copies`) is there on disk, and was left out
+ *  as an identical copy of a row in the queue. */
+function splitByCopy(missing, scanCopies = []) {
+  const files = [];
+  const copies = [];
+  missing.forEach((path) => {
+    const copy = scanCopies.find((c) => samePath(c.demo.path, path));
+    if (copy) copies.push({ file: fileNameOf(path), row: copy.sameAs.name || fileNameOf(copy.sameAs.path) });
+    else files.push(fileNameOf(path));
+  });
+  return { files, copies };
 }

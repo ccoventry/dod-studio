@@ -191,7 +191,8 @@ export function createQueueScan({
   // triggerAutoScan's whole result: `ok`, `cancelled` when Cancel stopped
   // it, `addedNothingCancelled`, set when Cancel stopped it before it
   // added anything (e.g. while it was still listing a whole drive's
-  // folders, #843), and `added` (runScan).
+  // folders, #843), `copies`, the files it left out as identical copies of a
+  // row in the queue (`{ demo, sameAs }`, #21), and `added` (runScan).
   function scanFor(pathsToScan, options = {}) {
     if (!pathsToScan || pathsToScan.length === 0) return Promise.resolve({ ok: false, cancelled: false, addedNothingCancelled: false, added: [] });
     const within = options?.within ?? null;

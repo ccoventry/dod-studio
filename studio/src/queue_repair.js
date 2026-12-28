@@ -193,7 +193,7 @@ export function createQueueRepair({
     let swap = null;
     let missing = null;
     try {
-      swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (files) => { missing = files; } },
+      swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (...left) => { missing = left; } },
         demo, [copy], {
           pickedFiles: true,
           within,
@@ -206,7 +206,7 @@ export function createQueueRepair({
       const from = swap?.from;
       if (from) carryWork(from, [{ path: copy, index: 0 }], (r) => repairCarryReport(from, r, copy), swap.queued);
     } finally {
-      if (!swap && !missing) copies.remember(demo.path, copy);
+      if (!swap && !anyGone(missing)) copies.remember(demo.path, copy);
       endSwap(job, fileNameOf(demo.path), Boolean(swap), doneLine, keptLine(R.queueKept, missing));
     }
     return (swap && getDemos().find((d) => samePath(d.path, copy))) || true;
@@ -265,7 +265,7 @@ export function createQueueRepair({
     let swap = null;
     let missing = null;
     try {
-      swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (files) => { missing = files; } }, demo, written.map((w) => w.path), {
+      swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (...left) => { missing = left; } }, demo, written.map((w) => w.path), {
         pickedFiles: true,
         within: nest(place, [SPLIT_SHARE, 100], `${line}: ${R.QUEUE_REPAIR_SPLIT_ADDING}`),
         // The original stood for its first map only (queue_split.js), so the
@@ -283,18 +283,22 @@ export function createQueueRepair({
       // finds them, also beside an older repair's), and Add its repair the
       // copy they were split from, even when the repair took another name
       // than `<name>_repaired.dem`, all the copy check looks for by itself.
-      if (!swap && !missing) copies.remember(demo.path, result.written);
+      if (!swap && !anyGone(missing)) copies.remember(demo.path, result.written);
       endSwap(job, name, Boolean(swap), (elapsed) => R.queueRepairSplitDoneLine(elapsed, written.length, leftOut.length, already.length), keptLine(R.queueRepairSplitKept, missing));
     }
     return Boolean(swap);
   }
 
   // The kept line `kept(name)`, which names the row's button, or, when the
-  // scan left out a file deleted since (`missing`, queue_swap.js), the line
-  // saying so: the row then offers Repair again, not the button.
+  // scan left out a file (`missing`, queue_swap.js's onMissing arguments), the
+  // line saying why: deleted since, when the row offers Repair again and not
+  // the button, or an identical copy of another row.
   function keptLine(kept, missing) {
-    return missing ? (name) => STRINGS.MAIN.queueKeptMissing(name, missing) : kept;
+    return missing ? (name) => STRINGS.MAIN.queueKeptMissing(name, ...missing) : kept;
   }
+
+  // Whether a file of `missing` (keptLine's) was deleted since.
+  const anyGone = (missing) => missing !== null && missing[0].length > 0;
 
   // The queue line's end once the new demos' scan is over: `doneLine(elapsed)`,
   // or, when the original's row was kept (queue_swap.js), a line, toast and
