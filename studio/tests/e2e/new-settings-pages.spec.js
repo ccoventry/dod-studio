@@ -345,6 +345,8 @@ for (const size of [{ width: 800, height: 600 }, { width: 1200, height: 800 }]) 
 test('with the look off again every setting is back in its tab', async ({ page }) => {
   await bootNewLook(page, { settings: { ...NEW_LOOK_SETTINGS, new_ui: false }, demos: 2 });
   await page.locator('[data-capture-subtab="configuration"]').click();
+  // The scan's message is part of the page while it shows.
+  await expect(page.locator('#toast-container .toast')).toHaveCount(0, { timeout: 15000 });
   const body = () => page.evaluate(() => document.body.innerHTML);
   const before = await body();
   const toggle = page.locator('#new-ui-row .setting-switch');
