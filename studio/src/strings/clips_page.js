@@ -1,0 +1,127 @@
+// strings/clips_page.js: the app's text for the new look's Clips page (clips_page.js
+// and the files it draws with). What it shares with the Render tab and Highlight
+// Details stays in render.js and highlights.js.
+// Part of the STRINGS catalog that ../strings.js assembles (#604).
+
+import { counted, plural } from '../plural.js';
+
+const clipCount = (n) => counted(n, 'clip', 'clips');
+
+export const CLIPS_PAGE_STRINGS = {
+  CLIPS_PAGE: {
+    // The header
+    TABS_LABEL: 'Clips by status',
+    TAB_ALL: 'All',
+    EXPORT: 'Export',
+    EXPORT_MENU_LABEL: 'Export',
+    MORE_LABEL: 'More for clips and takes',
+
+    // The main button and its menu
+    RUN_BOTH: 'Capture and render',
+    RUN_CAPTURE: 'Capture',
+    RUN_RENDER: 'Render',
+    RUN_BOTH_TEXT: 'Captures the ticked clips in the game, then renders them.',
+    RUN_CAPTURE_TEXT: 'Captures the ticked clips in the game. Render them later.',
+    RUN_RENDER_TEXT: 'Renders the ticked clips that are captured and not rendered yet. No game needed.',
+    RUN_MENU_LABEL: 'What the button does',
+    runLabel: (label, count) => `${label}, ${clipCount(count)}`,
+    RENDER_WHILE_CAPTURING: 'Start rendering while the game captures',
+    RUNNING: 'A capture batch is running. Its Cancel button is at the bottom.',
+    TICK_FIRST: 'Tick a clip first.',
+    CHECKING: 'Studio is checking the demos and settings first.',
+    NOTHING_TO_RENDER: 'Tick a clip that is captured and not rendered yet.',
+    alsoWaiting: (n) => `The render list has ${counted(n, 'more take', 'more takes')} waiting. ${plural(n, 'It renders', 'They render')} too.`,
+
+    // Search and filters
+    SEARCH_PLACEHOLDER: 'Search clips',
+    SEARCH_TITLE: 'Finds clips by name, demo, map, player, weapon or note',
+    RECORDED_BY: 'Recorded by',
+    ANYONE: 'anyone',
+    DEMO: 'Demo',
+    ALL_DEMOS: 'all demos',
+    SORT: 'Sort',
+    SORT_DEMOS: 'demo order',
+    SORT_NAME: 'name',
+    SORT_KILLS: 'most kills',
+    SORT_TAKE: 'newest take',
+    SORT_STATUS: 'status',
+    CLEAR_FILTERS: 'Clear filters',
+
+    // The tick bar
+    TICK_BAR_LABEL: 'Ticked clips',
+    TICK_ALL: 'Tick every clip shown',
+    NONE_TICKED: 'None ticked',
+    ticked: (ticked, total, hidden) => `${ticked} of ${total} ticked${hidden ? `, ${hidden} hidden` : ''}`,
+    TICK_MENU: 'Tick…',
+    TICK_MENU_LABEL: 'Tick clips by status',
+    TICK_PENDING: 'Pending',
+    TICK_CAPTURED: 'Captured, not rendered',
+    TICK_RENDERED: 'Rendered',
+    TICK_RENDERED_DAY: 'Rendered over a day ago',
+    TICK_RENDERED_WEEK: 'Rendered over a week ago',
+    TICK_RENDERED_MONTH: 'Rendered over a month ago',
+    TICK_MENU_TITLE: 'Adds these to the ticks, of the clips shown',
+    TICK_NONE_LIKE_IT: 'None of the clips shown.',
+    tickedMore: (n) => (n ? `Ticked ${counted(n, 'more clip', 'more clips')}.` : 'They were ticked already.'),
+    UNTICK_ALL: 'Untick all',
+    UNTICK_ALL_TITLE: 'Unticks every clip, hidden ones too',
+    unticked: (n) => `Unticked ${clipCount(n)}.`,
+    UNDO: 'Undo',
+    DELETE_TAKES: 'Delete takes…',
+    DELETE_TAKES_TITLE: 'Moves every take of the ticked clips to the Recycle Bin. Asks first, with their size.',
+    NEEDS_TICK_WITH_TAKE: 'Tick a clip with a take first.',
+    NEEDS_SCAN: 'Press Scan for Takes first, so Studio knows what is on the disk.',
+
+    // A clip's row
+    COLUMNS: { CLIP: 'Clip', DEMO: 'Demo', TIME: 'Time', KILLS: 'Kills', STATUS: 'Status' },
+    LIST_LABEL: 'Clips',
+    tick: (name) => `Tick ${name}`,
+    TICK_TITLE: 'Take this clip in the next batch',
+    open: (name) => `Details of ${name}`,
+    moreFor: (name) => `More for ${name}`,
+    killRange: (first, last, total) => (total === 1 ? 'Kill 1 of 1' : `Kills ${first === last ? first : `${first}–${last}`} of ${total}`),
+    weaponCount: (weapon, count) => `${weapon} ×${count}`,
+    takeOf: (name, when) => (when ? `${name} · ${when}` : name),
+    rendering: (percent) => `Rendering, ${percent}%`,
+    WAITING: 'Waiting to render',
+    RENDER_FAILED: 'Render failed',
+    RENDER: 'Render',
+    RENDER_AGAIN: 'Render again',
+    CANCEL_RENDER: 'Cancel render',
+    SHOW_VIDEO: 'Show video',
+    SHOW_VIDEO_TITLE: 'Shows the finished video in its folder',
+    VIDEO_GONE: "The video isn't where it was saved. More for clips has Find Moved Videos.",
+    SHOW_LOG: 'Show render log',
+    OPEN_TAKE: 'Open take folder',
+    SHOW_IN_DEMOS: 'Show in Demos',
+    DELETE_TAKE: 'Move take to Recycle Bin…',
+    DELETE_TAKE_TITLE: 'Asks first, with its size',
+    TAKE_IN_RENDER: 'This take is rendering.',
+    NO_TAKE: 'This clip has no take yet.',
+    NO_VIDEO: 'This clip has no finished video yet.',
+    // Beside the open clip's review mark.
+    REVIEW: 'Review',
+    STATUS: 'Status',
+    TAKE_PICTURE_TITLE: 'Nine frames across the take',
+
+    // Under the list
+    clipsShown: (shown, total) => (shown === total ? clipCount(total) : `${shown} of ${clipCount(total)}`),
+    RENDER_LIST: 'Render list',
+    renderList: (n) => (n ? `Render list · ${n}` : 'Render list'),
+    RENDER_LIST_TITLE: 'Every take that was found, with its render settings, speed, size and history',
+    BACK_TO_CLIPS: 'Back to the clips',
+    ADD_CLIPS: '+ Add clips from Demos',
+    ADD_CLIPS_TITLE: 'Opens Demos. A highlight you mark Keep or tick there is a clip here.',
+    EMPTY: 'No clips yet. In Demos, mark a highlight Keep or tick it, and it shows here.',
+    NONE_MATCH: 'No clip matches the search and filters.',
+
+    // render_takes.js
+    renderStartToast: (n) => `Looking for ${counted(n, 'take', 'takes')} to render…`,
+    renderNoneFound: (n) => `Nothing to render: ${plural(n, "the take isn't", "the takes aren't")} on the disk any more.`,
+    renderStartLog: (n) => `Clips page: rendering ${counted(n, 'take', 'takes')}.`,
+    renderEndLog: (n, ms) => `Clips page: ${counted(n, 'render', 'renders')} queued in ${ms} ms.`,
+    renderFailedLog: (err) => `Clips page: the renders were not started: ${err}`,
+    tickLog: (n) => `Clips page: ${clipCount(n)} ticked with the Tick menu.`,
+    untickLog: (n) => `Clips page: ${clipCount(n)} unticked with Untick all.`,
+  },
+};

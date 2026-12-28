@@ -1,0 +1,90 @@
+// clip_menu.js
+// What a clip's row can do on the new look's Clips page: its button, and its ⋯ or
+// right-click menu. A render's own buttons are today's, in the render list's row for the
+// take, pressed where they are, so each works and refuses as it does there.
+
+import { createContextMenu } from './context_menu.js';
+import { CLIP_ACTION } from './clip_view.js';
+import { locateRenderedVideos, revealInExplorer } from './ipc_bridge.js';
+import { deleteTakes, renderTakes } from './render_pane.js';
+import { isTryBusy, TRY_EVENT, tryButtonTitle } from './watch_in_game_logic.js';
+import { showToast } from './toast.js';
+import { STRINGS } from './strings.js';
+
+const S = STRINGS.CLIPS_PAGE;
+
+const VIDEO_GONE_TOAST_MS = 8000;
+
+/** The render list's button of `job`'s row, or null while it has none. */
+const jobButton = (job, name) =>
+  document.querySelector(`#render-jobs-tbody tr[data-job-id="${CSS.escape(job.id)}"] .render-job-${name}-btn`);
+
+const reveal = (path) => revealInExplorer(path).catch(() => {}); // it toasts and logs its own failure
+
+/** Shows a finished video in its folder, wherever it was moved to since. */
+async function showVideo(path) {
+  const [now] = await locateRenderedVideos([path]) ?? [path];
+  if (now) reveal(now);
+  else showToast(S.VIDEO_GONE, 'warning', VIDEO_GONE_TOAST_MS);
+}
+
+/**
+ * @param {object} app  jobsOf(clip) the render list's rows of its newest take,
+ *   and showInDemos(clip).
+ * @returns {{ run: (clip, view, id) => void, open: (clip, view, at) => void }}
+ *   run() does what the row's button says; open() shows the menu at `{ at, byKey }`.
+ */
+export function createClipMenu({ jobsOf, showInDemos }) {
+  const menu = createContextMenu();
+
+  const press = (clip, name) => jobsOf(clip).forEach((job) => jobButton(job, name)?.click());
+
+  function run(clip, view, id) {
+    if (id === CLIP_ACTION.RENDER) renderTakes([view.take]);
+    if (id === CLIP_ACTION.CANCEL) press(clip, 'cancel');
+    if (id === CLIP_ACTION.VIDEO) showVideo(view.video);
+  }
+
+  function tryItem(clip, action, label) {
+    const { demo, streak } = clip;
+    return {
+      label,
+      title: tryButtonTitle(action),
+      disabled: isTryBusy(),
+      onSelect: () => document.dispatchEvent(new CustomEvent(TRY_EVENT, { detail: { action, demo, streak } })),
+    };
+  }
+
+  function deleteItem(clip, view) {
+    const bin = jobsOf(clip).map((job) => jobButton(job, 'delete-take')).find(Boolean);
+    const unlisted = view.take ? S.NEEDS_SCAN : S.NO_TAKE;
+    const reason = bin ? bin.disabled && bin.title : unlisted;
+    return { label: S.DELETE_TAKE, title: S.DELETE_TAKE_TITLE, danger: true, disabled: reason, onSelect: () => deleteTakes([view.take.folder]) };
+  }
+
+  function open(clip, view, { at, byKey }) {
+    const W = STRINGS.WATCH_IN_GAME;
+    const rendered = view.video || view.failed;
+    menu.open({
+      at,
+      label: S.moreFor(view.name),
+      focusFirst: byKey,
+      items: [
+        view.busy
+          ? { label: S.CANCEL_RENDER, onSelect: () => press(clip, 'cancel') }
+          : { label: rendered ? S.RENDER_AGAIN : S.RENDER, disabled: !view.take && S.NO_TAKE, onSelect: () => renderTakes([view.take]) },
+        view.failed && { label: S.SHOW_LOG, onSelect: () => press(clip, 'view-log') },
+        { label: S.SHOW_VIDEO, title: S.SHOW_VIDEO_TITLE, disabled: !view.video && S.NO_VIDEO, onSelect: () => showVideo(view.video) },
+        { label: S.OPEN_TAKE, disabled: !view.take && S.NO_TAKE, onSelect: () => reveal(view.take.folder) },
+        { separator: true },
+        tryItem(clip, 'watch', W.WATCH_BUTTON),
+        tryItem(clip, 'test', W.TEST_BUTTON),
+        { label: S.SHOW_IN_DEMOS, onSelect: () => showInDemos(clip) },
+        { separator: true },
+        deleteItem(clip, view),
+      ],
+    });
+  }
+
+  return { run, open };
+}

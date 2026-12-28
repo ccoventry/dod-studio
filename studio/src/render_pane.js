@@ -32,14 +32,14 @@ import { showToast } from './toast.js';
 import { listenFfmpegMissing } from './ffmpeg_missing_toast.js';
 import { streakUid, resolveTake, setVerifiedStatus } from './take_index.js';
 import { allHighlights } from './set_aside.js';
-import { clipNamesForTakes, maxNameLength } from './clip_name.js';
-import { getClipNameTemplate, clipNameTemplateErrors } from './clip_name_ui.js';
 import { setFieldError, clearFieldError } from './field_error.js';
 import { STRINGS } from './strings.js';
 import { historySummary, historyLines } from './render_history.js';
 import { sortJobs, nextSort, batchProgress, JOB_STATUS } from './render_jobs.js';
 import { queueSummaryText, batchEndStatus } from './render_batch_status.js';
 import { scanMergeMessage, scanFailureMessage } from './render_scan_summary.js';
+import { getCustomCodecArgs, getSelectedCodec, scanPayload } from './render_scan_payload.js';
+import { createTakeRenders } from './render_takes.js';
 import { toastRenderFailure } from './render_clear_refusals.js';
 import { rowsOf, batchFrames, secondsLeft, renderingLine, scanEndLine, createRenderBatch } from './render_batch_progress.js';
 import { createClock, hideBar, showBar } from './progress_view.js';
@@ -61,7 +61,7 @@ import { themedConfirm, isAnyDialogOpen } from './themed_confirm.js';
 import { createRenderSelection } from './render_selection.js';
 import { createRenderJobsRestore } from './render_jobs_restore.js';
 import { startCodecHint, startFinishCodecHints } from './codec_hint.js';
-import { warnNvencSessions, startNvencSessionWarning } from './nvenc_sessions.js';
+import { startNvencSessionWarning } from './nvenc_sessions.js';
 import { startTakePreview } from './take_preview.js';
 import { startTakeChecks } from './take_checks.js';
 import { fillNameCell } from './partial_take.js';
@@ -94,16 +94,13 @@ let takePreview = null;
 let takeChecks = null;
 // initRenderUI's getExportDirs, for the Start button's check.
 let exportDirsSource = null;
+// The new look's Clips page renders its clips' takes with this (render_takes.js), set up by initRenderUI.
+let takeRenders = null;
 
-/** The batch panel's currently-selected codec, defaulting like the select's own first option. */
-function getSelectedCodec() {
-  return document.querySelector('#render-codec-select')?.value || 'prores_422';
-}
-
-/** The batch panel's current Custom-codec FFmpeg args text, if any. */
-function getCustomCodecArgs() {
-  return document.querySelector('#render-custom-codec-input')?.value?.trim() || '';
-}
+// What the Clips page needs of the list: its rows, a render of some takes, and Delete Take.
+export const renderJobs = () => jobs;
+export const renderTakes = (takes) => takeRenders?.(takes);
+export const deleteTakes = (folders) => takeDelete?.deleteTakes(folders);
 
 /** Shows the Custom-args input only while Custom is the selected codec. */
 function syncCustomCodecVisibility() {
@@ -516,7 +513,7 @@ function renderJobsTable() {
  * Delete Take folders while a delete runs, like the per-row button.
  */
 /** Whether Render Settings has at least one export folder. */
-function hasExportDir() {
+export function hasExportDir() {
   return (exportDirsSource?.() || []).some(Boolean);
 }
 
@@ -770,6 +767,13 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     getAllDemos: () => (getAllDemos ? getAllDemos() : []),
   });
   const onTakeStatusChange = takeTracking?.onStatusChange || null;
+  const payloadFor = (directories) => scanPayload(directories, {
+    exportDirs: (getExportDirs ? getExportDirs() : []).filter(Boolean),
+    takeIndex: getTakeIndex ? getTakeIndex() : null,
+    demos: getAllDemos ? getAllDemos() : [],
+    projectTeams: getProjectTeams(),
+  });
+  takeRenders = createTakeRenders({ payloadFor });
 
   initErrorLogModal();
   takeDelete = createTakeDelete({
@@ -981,32 +985,8 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
         return;
       }
 
-      const codecVal = getSelectedCodec();
-      const customCodecArgsVal = getCustomCodecArgs();
-      if (codecVal === 'custom' && !customCodecArgsVal) {
-        setFieldError(document.querySelector('#render-custom-codec-input'), STRINGS.RENDER.CUSTOM_CODEC_ARGS_REQUIRED);
-        showToast(STRINGS.RENDER.CUSTOM_CODEC_ARGS_REQUIRED, 'error');
-        return;
-      }
-      const fpsVal = parseInt(document.querySelector('#render-fps-input')?.value, 10) || 300;
-      const maxConcurrentVal = Math.min(8, Math.max(1, parseInt(document.querySelector('#render-max-concurrent-input')?.value, 10) || 2));
-      warnNvencSessions([codecVal], maxConcurrentVal);
-      const exportDirs = (getExportDirs ? getExportDirs() : []).filter(Boolean);
-      // #441: a bad template is caught here, before anything is queued, not
-      // halfway through a batch.
-      const templateErrors = clipNameTemplateErrors();
-      if (templateErrors.length) {
-        showToast(STRINGS.CLIP_NAME.renderTemplateInvalid(templateErrors[0]), 'error');
-        return;
-      }
-      const clipNames = clipNamesForTakes(
-        getTakeIndex ? getTakeIndex() : null,
-        getAllDemos ? getAllDemos() : [],
-        getClipNameTemplate(),
-        { maxLength: maxNameLength(exportDirs), projectTeams: getProjectTeams() },
-      );
-      // FFmpeg override is shared with the capture config panel.
-      const ffmpegPathVal = document.querySelector('#ffmpeg-override-path-input')?.value?.trim() || null;
+      const renderPayload = payloadFor(captureLocations);
+      if (!renderPayload) return;
 
       scanFoundCount = 0;
       scanRunning = true;
@@ -1014,17 +994,6 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
       scanClock.start();
       showBar(scanBar, { indeterminate: true });
       paintScan();
-
-      const renderPayload = {
-        render_directories: captureLocations,
-        codec: codecVal,
-        custom_codec_args: customCodecArgsVal,
-        fps: fpsVal,
-        ffmpeg_path: ffmpegPathVal || null,
-        export_directories: exportDirs,
-        max_concurrent_renders: maxConcurrentVal,
-        clip_names: clipNames,
-      };
 
       // Merges into the real job table (below) via the render_jobs_snapshot
       // event this emits (#772): new takes join as Queued rows, rows already

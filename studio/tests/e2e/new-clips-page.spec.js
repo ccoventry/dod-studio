@@ -1,0 +1,261 @@
+// The new look's Clips page (clips_page.js): the project's clips with what comes next
+// for each, the one main button, and today's render list behind it. The real app shell,
+// with a project open.
+import { test, expect } from './fixtures.js';
+import { bootClips, job, makeDemos, makeProject, sendJobs } from './new-clips-page-data.js';
+
+const rows = (page) => page.locator('.clip-item');
+const row = (page, name) => rows(page).filter({ hasText: name });
+const tick = (page, name) => row(page, name).locator('.clip-tick');
+const run = (page) => page.locator('.clips-run-btn');
+const tickWords = (page) => page.locator('.clips-tick-words');
+const tab = (page, name) => page.locator('.clips-tab').filter({ hasText: name });
+const menuItem = (page, name) => page.locator('.context-menu-item').filter({ hasText: name });
+const toast = (page, text) => page.locator('#toast-container').getByText(text);
+const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c).map((i) => i.args), cmd);
+
+test('lists the project\'s clips, each with its take and what comes next', async ({ page }) => {
+  await bootClips(page);
+  await expect(rows(page)).toHaveCount(8);
+  await expect(page.locator('.clips-total')).toHaveText('8 clips');
+  await expect(page.locator('.clips-tab')).toHaveText(['All8', 'Pending2', 'Captured5', 'Rendered1']);
+  const opening = row(page, 'avalanche_opening_6k');
+  await expect(opening.locator('.clip-kills')).toHaveText('Kills 1–6 of 6Thompson ×4 · Grenade · Colt');
+  await expect(opening.locator('.clip-status')).toContainText('Rendered');
+  await expect(opening.locator('.clip-status')).toContainText('take0001');
+  await expect(opening.locator('.clip-action')).toHaveText('Show video');
+  await expect(opening.locator('.clip-time')).toHaveText('14:12');
+  const window_ = row(page, 'Through the window');
+  await expect(window_.locator('.clip-action')).toHaveText('Render');
+  await expect(row(page, 'stealth').locator('.clip-kills')).toContainText('Kills 2–6 of 6');
+  // Skipped, but its take is still there: greyed, and no batch can take it.
+  const skipped = row(page, '· Skip');
+  await expect(skipped.locator('.clip-row')).toHaveClass(/clip-dimmed/);
+  await expect(skipped.locator('.clip-tick')).toBeDisabled();
+});
+
+test('the tabs, the search and the boxes narrow the list, and Clear filters brings it back', async ({ page }) => {
+  await bootClips(page);
+  await tab(page, 'Captured').click();
+  await expect(rows(page)).toHaveCount(5);
+  await expect(page.locator('.clips-total')).toHaveText('5 of 8 clips');
+  await page.locator('.clips-search').fill('bar anzio');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(tab(page, 'All')).toHaveText('All1');
+  await page.locator('.clips-search').fill('nothing like it');
+  await expect(page.locator('.clips-empty')).toHaveText('No clip matches the search and filters.');
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await tab(page, 'All').click();
+  await page.getByLabel('Recorded by').selectOption({ label: 'Brain' });
+  await expect(rows(page)).toHaveCount(3);
+  await page.getByLabel('Recorded by').selectOption({ label: 'anyone' });
+  await page.getByLabel('Sort').selectOption({ label: 'most kills' });
+  await expect(rows(page).first()).toContainText('avalanche_opening_6k');
+});
+
+test('a tick here is the highlight\'s own, and the main button starts today\'s batch on them', async ({ page }) => {
+  await bootClips(page);
+  await expect(tickWords(page)).toHaveText('1 of 8 ticked');
+  await expect(run(page)).toHaveText('Capture1');
+  await expect(run(page)).toHaveAttribute('aria-disabled', 'false');
+  await tick(page, 'dod_anzio').first().check();
+  await tick(page, 'dod_anzio').nth(1).check();
+  await expect(tickWords(page)).toHaveText('3 of 8 ticked');
+  await expect(run(page)).toHaveText('Capture3');
+  // A filter hides ticked clips; the batch still takes them.
+  await tab(page, 'Rendered').click();
+  await expect(tickWords(page)).toHaveText('3 of 8 ticked, 3 hidden');
+  await tab(page, 'All').click();
+  await page.evaluate(() => {
+    window.__starts = 0;
+    document.querySelector('#start-capture-btn').addEventListener('click', (e) => { window.__starts += 1; e.stopImmediatePropagation(); }, true);
+  });
+  await run(page).click();
+  expect(await page.evaluate(() => window.__starts)).toBe(1);
+  // Demos shows the same ticks.
+  await row(page, 'Garand').locator('.clip-more').click();
+  await menuItem(page, 'Show in Demos').click();
+  await expect(page.locator('.highlight-card .streak-select-cb').first()).toBeChecked();
+});
+
+test('nothing ticked: the button is greyed and says why, and Untick all can be undone', async ({ page }) => {
+  await bootClips(page);
+  await page.getByRole('button', { name: 'Untick all' }).click();
+  await expect(tickWords(page)).toHaveText('None ticked');
+  await expect(run(page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(run(page)).toHaveAttribute('title', 'Tick a clip first.');
+  await toast(page, 'Undo').click();
+  await expect(tickWords(page)).toHaveText('1 of 8 ticked');
+});
+
+test('Tick… adds clips by status, and shift-click a run of them', async ({ page }) => {
+  await bootClips(page);
+  await page.getByRole('button', { name: 'Tick…' }).click();
+  await menuItem(page, 'Captured, not rendered').click();
+  // Not the skipped one.
+  await expect(tickWords(page)).toHaveText('5 of 8 ticked');
+  await page.getByRole('button', { name: 'Untick all' }).click();
+  await rows(page).nth(0).locator('.clip-tick').click();
+  await rows(page).nth(3).locator('.clip-tick').click({ modifiers: ['Shift'] });
+  await expect(tickWords(page)).toHaveText('4 of 8 ticked');
+  await page.locator('.clips-tick-bar .clip-tick').check();
+  await expect(tickWords(page)).toHaveText('7 of 8 ticked');
+});
+
+test('what the button does is today\'s setting, and Render renders the captured ones now', async ({ page }) => {
+  await bootClips(page);
+  const menu = page.getByRole('button', { name: 'What the button does' });
+  await menu.click();
+  await page.locator('.clips-run-choice').filter({ hasText: 'Capture and render' }).click();
+  await expect(run(page)).toHaveText('Capture and render1');
+  expect(await page.locator('#config-finish-clips').inputValue()).toBe('finish');
+  await menu.click();
+  await page.locator('.clips-run-choice').filter({ hasText: 'No game needed' }).click();
+  // The one ticked isn't captured yet.
+  await expect(run(page)).toHaveText('Render0');
+  await expect(run(page)).toHaveAttribute('title', /captured and not rendered/);
+  await tick(page, 'Through the window').check();
+  await expect(run(page)).toHaveText('Render1');
+});
+
+test('a row\'s Render sends its own take and follows it to the video', async ({ page }) => {
+  await bootClips(page);
+  const clip = row(page, 'Through the window');
+  await clip.locator('.clip-action').click();
+  await expect.poll(async () => (await calls(page, 'queue_render_batch')).map((c) => c.payload.render_directories)).toEqual([['H:/captures/session_1/take0003']]);
+  await expect.poll(async () => (await calls(page, 'start_queued_render')).map((c) => c.handoff)).toEqual([true]);
+  await sendJobs(page, [job(3, { status: 'Rendering', progress: 45 })]);
+  await expect(clip.locator('.clip-status')).toContainText('Rendering, 45%');
+  await clip.getByRole('button', { name: 'Cancel render' }).click();
+  await expect.poll(() => calls(page, 'cancel_render_job')).toEqual([{ jobId: '3' }]);
+  await sendJobs(page, [job(3, { status: 'Error', error_log: 'ffmpeg said no', has_no_sound: true })]);
+  await expect(clip.locator('.clip-status')).toContainText('Render failed');
+  await expect(clip.locator('.clip-problem')).toHaveText(['Render failed', 'no sound'], { ignoreCase: true });
+  await clip.locator('.clip-more').click();
+  await menuItem(page, 'Show render log').click();
+  await expect(page.locator('#render-error-log-body')).toHaveText('ffmpeg said no');
+});
+
+test('a render\'s news leaves the button under the pointer in place', async ({ page }) => {
+  await bootClips(page, { jobs: [job(2, { status: 'Rendering', progress: 1 }), job(3)] });
+  const more = row(page, 'Through the window').locator('.clip-more');
+  await more.evaluate((node) => { window.__more = node; });
+  await sendJobs(page, [job(2, { status: 'Rendering', progress: 60 }), job(3)]);
+  await expect(page.getByText('Rendering, 60%')).toBeVisible();
+  expect(await more.evaluate((node) => node === window.__more)).toBe(true);
+});
+
+test('an open clip changes what Highlight Details does, and shows every take', async ({ page }) => {
+  await bootClips(page);
+  const clip = row(page, 'Through the window');
+  await clip.locator('.clip-open').click();
+  const details = page.locator('.clip-details');
+  await expect(details.locator('.capture-history-line')).toHaveCount(1);
+  await details.locator('.streak-clip-name-input').fill('anzio_window');
+  await details.locator('.streak-clip-name-input').press('Enter');
+  const named = row(page, 'anzio_window');
+  await expect(named.locator('.clip-name')).toHaveText('anzio_window');
+  await named.locator('.streak-status-select').selectOption('Pending');
+  await expect(named.locator('.clip-status-word')).toContainText('Pending');
+  // The box it was changed in keeps the focus.
+  await expect(named.locator('.streak-status-select')).toBeFocused();
+  await named.locator('.kr-start-input').fill('2');
+  await named.locator('.kr-start-input').press('Tab');
+  await expect(named.locator('.clip-kills')).toContainText('Kills 2–5 of 5');
+  // Skipped here, it stays until the page is left.
+  await named.locator('.streak-curation-select').selectOption('Skip');
+  await expect(named.locator('.clip-row')).toHaveClass(/clip-dimmed/);
+  await expect(named.locator('.clip-tick')).toBeDisabled();
+  await named.locator('.clip-open').click();
+  await expect(details).toHaveCount(0);
+});
+
+test('typing a note keeps the caret and shows it on the row', async ({ page }) => {
+  await bootClips(page);
+  const clip = row(page, 'avalanche_opening_6k');
+  await clip.locator('.clip-open').click();
+  const note = page.locator('.clip-details .streak-notes-input');
+  await note.pressSequentially('good ', { delay: 60 });
+  await expect(clip.locator('.clip-note')).toHaveText('good');
+  await note.pressSequentially('one');
+  await expect(note).toBeFocused();
+  await expect(note).toHaveValue('good one');
+});
+
+test('Delete takes asks first, for the ticked clips the render list has', async ({ page }) => {
+  await bootClips(page);
+  const remove = page.getByRole('button', { name: 'Delete takes…' });
+  await expect(remove).toBeDisabled();
+  await tick(page, 'Through the window').check();
+  await expect(remove).toHaveAttribute('title', /Scan for Takes first/);
+  await sendJobs(page, [job(3), job(2)]);
+  await expect(remove).toBeEnabled();
+  await page.evaluate(() => { window.__mockInvokeHandlers.measure_takes = ({ takeFolders }) => { window.__measured = takeFolders; return []; }; });
+  await remove.click();
+  await expect(page.locator('#themed-confirm-modal, #toast-container .toast').first()).toBeVisible();
+});
+
+test('the render list is one press away, whole, and Scan for Takes is on the page', async ({ page }) => {
+  await bootClips(page, { jobs: [job(2), job(3)] });
+  await expect(page.locator('#render-jobs-wrap')).toBeHidden();
+  await expect(page.locator('#scan-render-btn')).toBeVisible();
+  await page.getByRole('button', { name: 'Render list · 2' }).click();
+  await expect(page.locator('#render-jobs-tbody tr[data-job-id]')).toHaveCount(2);
+  await expect(page.locator('#start-render-btn')).toBeVisible();
+  await expect(page.locator('.clips-table')).toBeHidden();
+  await page.getByRole('button', { name: 'Back to the clips' }).click();
+  await expect(page.locator('.clips-table')).toBeVisible();
+});
+
+test('Export and ⋯ press today\'s buttons', async ({ page }) => {
+  await bootClips(page);
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(page.locator('.context-menu-item')).toHaveText([
+    'Combine Clips…', 'Export VEGAS EDL…', 'Export Project to VEGAS…', 'Export Marker List…', 'Add Scripts to VEGAS', 'Export VEGAS Relink List…', 'From a Project Backup…',
+  ]);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'More for clips and takes' }).click();
+  await expect(page.locator('.context-menu-item')).toHaveText(['Find Moved Videos', 'Tidy Take Folders…']);
+});
+
+test('no clips yet says where they come from', async ({ page }) => {
+  const demos = makeDemos();
+  demos.forEach((d) => { d.streaks = d.streaks.map(({ curation: _c, status: _s, selected: _t, clipName: _n, notes: _o, start_index: _a, end_index: _e, ...plain }) => plain); });
+  await bootClips(page, { project: makeProject(demos) });
+  await expect(page.locator('.clips-empty')).toContainText('In Demos, mark a highlight Keep');
+  await page.getByRole('button', { name: '+ Add clips from Demos' }).click();
+  await expect(page.locator('#master-pane')).toBeVisible();
+});
+
+test('hundreds of clips open and filter without a wait', async ({ page }) => {
+  const [like] = makeDemos();
+  const demos = Array.from({ length: 60 }, (_, d) => ({
+    ...like, path: `D:/demos/many_${d}.dem`, name: `many_${d}.dem`, file_key: `m${d}`,
+    streaks: Array.from({ length: 80 }, (__, i) => ({
+      ...like.streaks[2], kills: like.streaks[2].kills.map(([t, s, w]) => [t + i * 900, s + i * 9, w]), ...(i < 10 ? { curation: 'Keep' } : {}),
+    })),
+  }));
+  await bootClips(page, { project: makeProject(demos) });
+  await expect(rows(page)).toHaveCount(600);
+  const ms = await page.evaluate(async () => {
+    const box = document.querySelector('.clips-search');
+    const started = performance.now();
+    box.value = 'many_59';
+    box.dispatchEvent(new Event('input'));
+    const took = performance.now() - started;
+    await new Promise(requestAnimationFrame);
+    return took;
+  });
+  await expect(rows(page)).toHaveCount(10);
+  expect(ms).toBeLessThan(400);
+});
+
+test('at the smallest window every part of a clip is in view', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await bootClips(page);
+  for (const part of ['.clip-tick', '.clip-name', '.clip-demo', '.clip-time', '.clip-kills', '.clip-status', '.clip-more']) {
+    await expect(rows(page).first().locator(part)).toBeInViewport({ ratio: 0.9 });
+  }
+  await expect(run(page)).toBeInViewport({ ratio: 1 });
+  expect(await page.locator('#pane-details-config').evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+});

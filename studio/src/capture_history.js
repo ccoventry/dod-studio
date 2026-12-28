@@ -166,5 +166,13 @@ export function createCaptureHistory({ getTakeIndex, getDemos, fetchStates, loca
     if (open.has(uid)) list = showList(card, uid, captures);
   }
 
-  return { attach };
+  /** Adds the list itself, open, for a card that is only there while it is open
+   *  (the new look's clip_details.js). */
+  function show(card, demo, streak) {
+    const uid = streakUid(demo.path, streak);
+    const captures = capturesOf(getTakeIndex?.(), uid);
+    if (captures.length) showList(card, uid, captures);
+  }
+
+  return { attach, show };
 }

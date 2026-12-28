@@ -26,7 +26,7 @@ const CEILINGS = {
   'overviews_pane.js': 1150,
   'analyzer_report.js': 1160, // +10: the tab buttons' wiring, which Studio and the web analyzer each had, and what the two hand the report (#238)
   'analyzer_browser.js': 868, // lowered from 900 to its size (843) plus 3% (#2172)
-  'detail_pane.js': 705, // lowered from 809 to its size (684) plus 3%: a highlight's card is built in highlight_card.js (part of #621)
+  'detail_pane.js': 640, // lowered from 705 to its size (621) plus 3%: what a highlight's boxes do is wired in highlight_fields.js, which the new look's Clips page shares (the UI facelift)
   // Every frontend call into the backend goes through it, one thin wrapper per
   // command (#2172: its size, 2313, plus 3%).
   'ipc_bridge.js': 2519, // +11: captureFolderDrives, the drive a capture folder's files land on past a junction, for the Setup window's free-space line (#2056); +11: drainFrontendLog, the close's wait for the activity log's queued lines before the window goes (#2012); +2: the calls that say how a demo's file ends (#1972); +50: the seven calls behind Send to DoD Studio, less the progress listening saveProblemReport now shares with them (#2147); +12: renderFfmpegFound, the look for FFmpeg before a batch's clips are finished (#440); +38: the four calls that find and copy demos on Google Drive (#1993); +1: a scan's game path (#621)
