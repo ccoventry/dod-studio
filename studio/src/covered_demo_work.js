@@ -128,7 +128,7 @@ function moveNote(from, to) {
  * else null) and whether `to`'s Kill Range is now another (`clipDiffers`): the
  * take moves whatever the status did. The caller redraws `to`, whose Kill
  * Range may have changed. `unanswered`: the leaving copies' marks differ
- * (differingMarks), so neither the mark nor the tick is looked at.
+ * (differingMarks), so no mark moves, nor the tick of a marked one.
  */
 export function moveWork(from, to, at, { unanswered = false } = {}) {
   const overruled = hasStatus(to) && statusMoves(from, to)
@@ -137,7 +137,7 @@ export function moveWork(from, to, at, { unanswered = false } = {}) {
   // The range before the status: a status moved here came with its range.
   const parts = [
     !unanswered && moveMark(from, to), moveRange(from, to, at), moveClipName(from, to),
-    moveStatus(from, to), !unanswered && moveTick(from, to), moveNote(from, to),
+    moveStatus(from, to), !(unanswered && from.curation) && moveTick(from, to), moveNote(from, to),
   ].filter(Boolean);
   return {
     moved: parts.filter((p) => p.moved).map((p) => p.moved),

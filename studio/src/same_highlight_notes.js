@@ -72,8 +72,8 @@ export function sameHighlightNote(streak, same, isShown) {
   }
   const elsewhere = same.answeredElsewhereOf(streak);
   if (elsewhere?.differ) {
-    const copies = elsewhere.differ.map(({ demo, curation, notes }) => ({ demoName: fileNameOf(demo.path), folder: folderOf(demo.path), mark: curation, notes }));
-    return `<div class="same-highlight-badge same-highlight-conflict" title="${escapeHtml(S.copiesDifferTitle(copies))}">${escapeHtml(S.copiesDiffer(copies.length))}</div>`;
+    const marks = elsewhere.differ.map(({ demo, curation, notes }) => S.copyMark(curation, fileNameOf(demo.path), folderOf(demo.path), notes));
+    return `<div class="same-highlight-badge same-highlight-conflict" title="${escapeHtml(S.copiesDifferTitle(marks.join('; ')))}">${escapeHtml(S.copiesDiffer(marks.length))}</div>`;
   }
   if (elsewhere) {
     const name = fileNameOf(elsewhere.demo.path);

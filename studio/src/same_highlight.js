@@ -20,14 +20,16 @@
 // kill (the bad USB-stick copies, #920), or a few: with no clock, "same kill"
 // would be only "same victim and weapon". Such a POV demo is matched on the
 // server's clock instead (`viewdemo_times`, the demo player's bar), which its
-// messages still carry (#1590); one whose kills share those times too, and an
-// HLTV demo (two proxies' demos of a match have one server clock), matches
-// nothing.
+// messages still carry (#1590). It always needs the 3 shared kills, as the
+// short-cut rule goes by the recording's own times. One whose kills share those
+// times too, and an HLTV demo (two proxies' demos of a match have one server
+// clock), matches nothing.
 //
 // Which one is kept: the most complete (most kills); then a Split Maps piece
 // over its original (it plays one map, with no level change, and is what a
 // batch captures anyway, #1374); then one that plays (not damaged, missing
-// or without camera data); then a whole copy over a repaired one, whose gap plays as
+// or without camera data, and with no stall that stops it); then one whose
+// recording has a clock; then a whole copy over a repaired one, whose gap plays as
 // a freeze (givesWayToWhole); then the copy
 // holding the owner's work (mark, note, Kill Range, status, tick); then the
 // longer recording, the older file and the path (copy_order.js), so the choice
@@ -350,17 +352,34 @@ function groupsOf(pairs) {
   return [...groups.values()];
 }
 
+/**
+ * Compares two of `demos` by Split Maps: a piece of another here first, except
+ * a repaired copy's piece beside a whole copy (givesWayToWhole), and last the
+ * demo that such a piece was split from, so the piece still comes before it.
+ * `there` are the ones whose file is.
+ */
+export function piecesFirst(demos, { there = demos, ...options } = {}) {
+  const rank = new Map(demos.map((d) => [d, 0]));
+  demos.forEach((piece) => demos.forEach((original) => {
+    if (piece === original || !isSplitPieceOf(piece, original, options)) return;
+    if (givesWayToWhole(piece, there)) rank.set(original, -1);
+    else rank.set(piece, 1);
+  }));
+  return (a, b) => rank.get(b) - rank.get(a);
+}
+
 /** Sorts a group best first (the file's header says why this order). */
 function keepOrder(group) {
-  const isPiece = (e) => group.some((o) => o.demo !== e.demo && isSplitPieceOf(e.demo, o.demo));
   const inGroup = group.map((e) => e.demo);
+  const byPiece = piecesFirst(inGroup);
   const byWhole = first((e) => !givesWayToWhole(e.demo, inGroup));
-  const byPiece = first((e) => isPiece(e) && !givesWayToWhole(e.demo, inGroup));
   const byPlaying = first((e) => plays(e.demo));
+  const byClock = first((e) => !e.serverOnly);
   const byWork = first((e) => hasWork(e.streak));
   return bestFirst(group, (a, b) => (b.streak.kills.length - a.streak.kills.length)
-    || byPiece(a, b)
+    || byPiece(a.demo, b.demo)
     || byPlaying(a, b)
+    || byClock(a, b)
     || byWhole(a, b)
     || byWork(a, b));
 }

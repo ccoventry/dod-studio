@@ -4,7 +4,7 @@
 // taken, and Split Maps' names for its pieces. Nothing in the file says that a
 // demo was repaired, so its name is all there is to tell it by. Pure.
 
-import { fileNameOf } from './path_display.js';
+import { fileNameOf, folderOf, pathKey } from './path_display.js';
 
 /** What a later repair adds to `_repaired`: 2 to 1000 with no leading zero
  *  (hl_demo_auditor's `repair_number`). */
@@ -28,4 +28,15 @@ export function withoutRepairNumber(stem) {
 export function repairedFrom(path) {
   const stem = fileStem(path);
   return REPAIRED.test(stem) ? stem.replace(REPAIRED, '') : null;
+}
+
+/** Whether the demo at `path` is a repaired copy of the one at `original`, a
+ *  piece of such a copy, or a repaired piece of it. Repair and Split Maps both
+ *  write beside the demo they read, so one of that name in another folder is
+ *  another file: the whole demo a stick's copy was taken from has its name. */
+export function isRepairOf(path, original) {
+  const source = repairedFrom(path);
+  const stem = fileStem(original);
+  return source !== null && (source === stem || source.startsWith(`${stem}_`))
+    && pathKey(folderOf(path)) === pathKey(folderOf(original));
 }

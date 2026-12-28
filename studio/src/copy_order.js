@@ -4,41 +4,51 @@
 // (covered_demos.js), which each put their own rules before the length.
 //
 // A repaired copy (Studio's own `<name>_repaired`, and its Split Maps pieces)
-// reads as undamaged, and is longer than it should be: a repair adds up to
-// 3,000 frames on each side of a gap it closes (analysis/src/repair, its
-// joins' ramps). So the longer copy alone would keep it over the whole demo,
-// whose gap it has as a freeze. Beside a whole copy (givesWayToWhole) it
-// comes after that one instead, when no more than REPAIRED_EXTRA_SHARE longer.
+// reads as undamaged, and can be longer than the whole demo: a repair ramps up
+// to each join over as many as 3,000 frames, more only for a gap that took
+// longer than those (analysis/src/repair/snapshot.rs). So the longer copy alone
+// would keep it, freeze and all, over the whole demo. Beside a whole copy
+// (givesWayToWhole) it comes after that one instead.
 //
 // Pure: nothing here touches the page, the disk or the queue.
 
-import { fileStem, repairedFrom } from './repaired_names.js';
+import { isRepairOf, repairedFrom } from './repaired_names.js';
 
 /** A file time to sort by: none sorts last. */
 function modifiedSecs(demo) {
   return Number.isFinite(demo.modified_unix_secs) ? demo.modified_unix_secs : Number.MAX_SAFE_INTEGER;
 }
 
-/** True when the demo plays as it is: not damaged partway (#811), not
- *  missing from disk (#21), and with its camera data (#1134). */
+/** True when the demo plays as it is, to its end: not damaged partway (#811),
+ *  not missing from disk (#21), with its camera data (#1134), and with no
+ *  connection stall to stop `viewdemo` (#2297). */
 export function plays(demo) {
-  return !demo.damage && !demo.missing && demo.no_camera_data !== true;
+  return !demo.damage && !demo.missing && demo.no_camera_data !== true && !(demo.stall_stop_secs > 0);
 }
+
+/** How much longer than the whole demo a repaired copy can be: the smaller of
+ *  this share of its length and these frames, three gaps' worth. One gap made
+ *  ci_fixture.dem 5,195 frames longer, 3.5% of the repaired copy. */
+const REPAIRED_EXTRA_SHARE = 0.1;
+const REPAIRED_EXTRA_FRAMES = 20000;
+
+const framesOf = (demo) => demo.playback_frames || 0;
 
 /**
  * Whether `demo` is a repaired copy beside a whole one in `demos`, all copies
- * of one recording: one that plays to its end and was never repaired. Not the
- * demo it was repaired from, whatever its scan says: something in it needed
- * the repair (a connection stall reads as no damage, #2297).
+ * of one recording: one that plays, was never repaired and is about as long.
+ * Not the demo it was repaired from, whatever its scan says: something in it
+ * needed the repair.
  */
 export function givesWayToWhole(demo, demos) {
   return wholeCopiesBeside(demo, demos).length > 0;
 }
 
 function wholeCopiesBeside(demo, demos) {
-  const source = repairedFrom(demo.path);
-  if (source === null) return [];
-  return demos.filter((o) => plays(o) && !(o.stall_stop_secs > 0) && repairedFrom(o.path) === null && fileStem(o.path) !== source);
+  if (repairedFrom(demo.path) === null) return [];
+  const frames = framesOf(demo);
+  const least = frames - Math.min(frames * REPAIRED_EXTRA_SHARE, REPAIRED_EXTRA_FRAMES);
+  return demos.filter((o) => plays(o) && framesOf(o) >= least && repairedFrom(o.path) === null && !isRepairOf(demo.path, o.path));
 }
 
 /** Two recordings' lengths (frames) within this share of the longest tied copy count
@@ -46,19 +56,14 @@ function wholeCopiesBeside(demo, demos) {
  *  or loses a frame or two, a cut-short copy far more. */
 const SAME_LENGTH_SHARE = 0.01;
 
-/** How much of a repaired copy's length can be frames the repair added: 6,000
- *  a gap is 4% of a 5 minute recording (measured on ci_fixture.dem). */
-const REPAIRED_EXTRA_SHARE = 0.1;
-
-/** Each item's length in frames, a repaired copy's without the ones its
- *  repair may have added (the file's header). */
+/** Each item's length in frames, a repaired copy's no longer than the whole
+ *  one's beside it. */
 function lengthsOf(run, demoOf) {
   const demos = run.map(demoOf);
-  const framesOf = (demo) => demo.playback_frames || 0;
   return (e) => {
+    const wholes = wholeCopiesBeside(demoOf(e), demos).map(framesOf);
     const frames = framesOf(demoOf(e));
-    const whole = Math.max(0, ...wholeCopiesBeside(demoOf(e), demos).map(framesOf));
-    return whole >= frames * (1 - REPAIRED_EXTRA_SHARE) ? Math.min(frames, whole) : frames;
+    return wholes.length > 0 ? Math.min(frames, Math.max(...wholes)) : frames;
   };
 }
 

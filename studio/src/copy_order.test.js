@@ -64,4 +64,74 @@ describe('a repaired copy beside the whole demo', () => {
     expect(givesWayToWhole(repaired(), [from])).toBe(false);
     expect(leaving([from, repaired()])).toEqual(['match.dem']);
   });
+
+  it('is told from the demo it was repaired from by the folder too: a stick\'s copy has the whole demo\'s name', () => {
+    const w = whole([1, 2], { path: 'C:\\dod\\match.dem', name: 'whole' });
+    const r = repaired([1, 2], { path: 'E:\\stick\\match_repaired.dem', name: 'repaired' });
+    const damaged = demoOf('match', [1], { path: 'E:\\stick\\match.dem', name: 'damaged', playback_frames: 60000, damage: { after_secs: 300, bytes_unread: 5000000 } });
+    expect(leaving([w, r])).toEqual(['repaired']);
+    expect(leaving([w, r], { added: new Set([w]) })).toEqual(['repaired']);
+    expect(leaving([w, r, damaged])).toEqual(['repaired']);
+    expect(givesWayToWhole(r, [{ ...w, path: 'e:/STICK/Match.dem' }])).toBe(false);
+  });
+
+  it('does not give way to the demo that the piece it repairs was split from', () => {
+    const r = demoOf('match_split1_anzio_repaired', [1]);
+    expect(givesWayToWhole(r, [demoOf('match', [1])])).toBe(false);
+    expect(givesWayToWhole(r, [demoOf('mat', [1])])).toBe(true);
+  });
+
+  it('is kept over a short cut, whatever the cut\'s order was to its own work or its piece', () => {
+    const short = () => demoOf('short', [1], { playback_frames: 20000 });
+    const r = repaired([1], { modified_unix_secs: 1700000000 });
+    Object.assign(r.streaks[0], { curation: 'Keep', selected: true, status: 'Captured' });
+    const s = short();
+    expect(keptIn([r, s], s)).toBe('match_repaired.dem');
+    const stalled = demoOf('match', [1, 2], { signon_maps: ['dod_anzio', 'dod_orange'], playback_frames: 200000, stall_stop_secs: 500 });
+    const pieces = [demoOf('match_repaired_split1_anzio', [1, 2], { playback_frames: 120000 }),
+      demoOf('match_repaired_split2_orange', [7], { playback_frames: 90000, map_name: 'dod_orange', signon_maps: ['dod_orange'] })];
+    expect(leaving([stalled, ...pieces, short()]).sort()).toEqual(['match.dem', 'short.dem']);
+  });
+
+  it('is kept when it is longer by more than its repair can have added', () => {
+    const long = (frames) => [repaired([1, 2], { playback_frames: 500000 }), whole([1, 2], { playback_frames: frames })];
+    expect(leaving(long(481000))).toEqual(['match_repaired.dem']);
+    expect(leaving(long(455000))).toEqual(['from-the-server.dem']);
+    expect(givesWayToWhole(repaired([1], { playback_frames: 100000 }), [whole([1], { playback_frames: 91000 })])).toBe(true);
+    expect(givesWayToWhole(repaired([1], { playback_frames: 100000 }), [whole([1], { playback_frames: 89000 })])).toBe(false);
+  });
+
+  it('keeps its piece\'s place when the whole one\'s file is gone, and loses it per highlight when it is there', () => {
+    const source = demoOf('match_repaired', [1, 2], { signon_maps: ['dod_anzio', 'dod_orange'], playback_frames: 200000 });
+    const piece = demoOf('match_repaired_split1_anzio', [1, 2], { playback_frames: 141000 });
+    const w = whole();
+    expect(leaving([piece, w], { gone: new Set([w]) })).toEqual(['from-the-server.dem']);
+    expect(keptIn([source, piece, w], piece)).toBe('from-the-server.dem');
+    const [s2, p2] = [demoOf('match_repaired', [1, 2], { signon_maps: ['dod_anzio', 'dod_orange'], playback_frames: 200000 }), demoOf('match_repaired_split1_anzio', [1, 2], { playback_frames: 141000 })];
+    expect(keptIn([s2, p2], s2)).toBe('match_repaired_split1_anzio.dem');
+  });
+});
+
+describe('a copy whose kill clock is stuck (#1590)', () => {
+  // Older, longer and with no fault its scan names.
+  const stuck = () => {
+    const demo = demoOf('stuck', [1, 2], { playback_frames: 200000, modified_unix_secs: 1 });
+    demo.streaks.forEach((s) => s.kills.forEach((k) => { k[1] = 0.0009; }));
+    return demo;
+  };
+
+  it('is the one that leaves beside one whose clock runs, whichever was there first', () => {
+    const [bad, good] = [stuck(), demoOf('good', [1, 2])];
+    expect(leaving([bad, good])).toEqual(['stuck.dem']);
+    expect(leaving([bad, good], { added: new Set([good]) })).toEqual(['stuck.dem']);
+    expect(leaving([bad, good], { added: new Set([bad]) })).toEqual(['stuck.dem']);
+    expect(keptIn([bad, good], bad)).toBe('good.dem');
+  });
+
+  it('never stands in for one whose clock runs, but both stay when it has more', () => {
+    const more = stuck();
+    more.streaks.push(demoOf('x', [3]).streaks[0]);
+    more.streaks[2].kills.forEach((k) => { k[1] = 0.0009; });
+    expect(leaving([more, demoOf('good', [1, 2])])).toEqual([]);
+  });
 });

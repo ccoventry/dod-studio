@@ -437,8 +437,9 @@ export const HIGHLIGHTS_STRINGS = {
       `The other copy of this highlight, in ${demoName} (${folder}), was answered there${notes ? `, with the note "${notes}"` : ''}. That copy is left out of Review, and Review's box counts this highlight as answered the same. Answering this one the same settles it; a different answer flags both until they agree.`,
     // Copies left out were marked differently, and the kept one has no answer (#1590).
     copiesDiffer: (count) => `⚠ Answered differently on ${count === 2 ? 'two' : count} other copies`,
-    copiesDifferTitle: (copies) =>
-      `Other copies of this highlight have different marks: ${copies.map(({ demoName, folder, mark, notes }) => `${mark} in ${demoName} (${folder})${notes ? `, with the note "${notes}"` : ''}`).join('; ')}. So this one counts as unanswered, and Review asks about it. Mark it here, then press Use on both on the copy that still differs.`,
+    copyMark: (mark, demoName, folder, notes) => `${mark} in ${demoName} (${folder})${notes ? `, with the note "${notes}"` : ''}`,
+    copiesDifferTitle: (copyMarks) =>
+      `Other copies of this highlight have different marks: ${copyMarks}. So this one counts as unanswered, and Review asks about it. Mark it here, then press Use on both on the copy that still differs.`,
     onlyRepeats: (count) =>
       `Nothing to review: the ${count === 1 ? 'one highlight left is' : `${count} highlights left are`} also in another copy of the same recording in this review (a Split Maps piece or a copy), and only that copy's are played. Set the Review box to take that copy's in, or tick a highlight here to review it anyway.`,
     foundLog: ({ highlights, demos, pieces, conflicts, differ = 0, ms }) =>

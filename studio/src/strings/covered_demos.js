@@ -121,7 +121,7 @@ export const COVERED_DEMOS_STRINGS = {
     removedLog: (path, highlights, keepers, worked) => `[copies] removed from the project: ${path}, its ${highlightsAllIn(highlights)} ${nameList(keepers)}${movedNote(worked)}`,
     behindLog: (time, player, keeper, parts, work) => `[copies]   ${time} ${player}: ${keeper} kept its own ${partNames(parts)}. The copy that left had: ${work}`,
     // Two copies that left had different marks, and the staying highlight none (#1590).
-    marksDifferLog: (time, player, keeper, given) => `[copies]   ${time} ${player}: no mark or tick put on ${keeper}, as the copies were marked differently: ${given.map(({ name, mark }) => `${mark} in ${name}`).join(', ')}`,
+    marksDifferLog: (time, player, keeper, given) => `[copies]   ${time} ${player}: no mark put on ${keeper}, nor the tick of a marked copy, as the copies were marked differently: ${given.map(({ name, mark }) => `${mark} in ${name}`).join(', ')}`,
     overruledLog: (time, player, keeper, { status, byHand, now, clip }) => `[copies]   ${time} ${player}: the status in ${keeper} was ${status}${byHand ? ', set by hand' : ''}, and is now ${now}, as in the copy that left${clip ? `, with the Kill Range of its clip: ${killsText(clip)} instead of every kill` : ''}`,
     clipRangeBehindLog: (time, player, keeper, clip) => `[copies]   ${time} ${player}: the clip from the copy that left has ${killsText(clip)}, not the Kill Range ${keeper} kept`,
     savedGaveWayLog: (time, player, keeper, parts, work) => `[copies]   ${time} ${player}: the project's work replaced the ${savedPartNames(parts)} saved earlier for ${keeper}. Saved was: ${work}`,

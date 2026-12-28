@@ -419,7 +419,7 @@ export function createQueueCoveredDemos({
     const replaced = done.filter((p) => !added.has(p.demo));
     // The project is as it was before the scan: its mark and takeOut's go.
     const unchanged = replaced.length === 0 && leftOut.length === added.size
-      && leftOut.every((p) => p.moved === 0 && p.differ === 0 && !p.takesMoved);
+      && leftOut.every((p) => p.moved === 0 && !p.takesMoved);
     if (unchanged) takeBackMarks(TAKE_OUT_MARKS);
     log(S.settledLog(leftOut.length, replaced.length, now() - startedAt));
     const cutOff = leftOut.filter((p) => p.cutOff);

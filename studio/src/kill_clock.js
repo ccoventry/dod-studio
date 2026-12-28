@@ -31,7 +31,7 @@ const SHARED_TIME_SHARE = 0.5;
  * Kills at one tick (a grenade's two) count once. True for a demo with
  * fewer than two kill ticks, which has nothing to contradict it. A demo of
  * four or fewer kill ticks with one such pair counts as stuck, on purpose:
- * its highlights are then reviewed twice, never hidden. Over 158 real demos
+ * it is then matched on the server's clock (hasServerClock), or reviewed twice. Over 158 real demos
  * (7 recorders, 10,763 kill ticks) no pair of ticks sat that close.
  */
 export function hasKillClock(demo) {

@@ -661,8 +661,19 @@ describe('a scan adding demos (settleAdded)', () => {
       expect(full.streaks[1].curation).toBe('Maybe');
       expect(t.toasts[0]).toContain('On 1 highlight the copies were marked differently, so it has no mark now and Review asks about it.');
       expect(t.logs.filter((l) => l.includes('marked differently'))).toEqual([
-        expect.stringContaining('no mark or tick put on full.dem, as the copies were marked differently: Keep in a.dem, Skip in b.dem'),
+        expect.stringContaining('no mark put on full.dem, nor the tick of a marked copy, as the copies were marked differently: Keep in a.dem, Skip in b.dem'),
       ]);
+    });
+
+    it('a tick set by hand on a third copy with no mark still moves', async () => {
+      const [a, b, c, full] = [cut('a', [1]), cut('b', [1]), cut('c', [1]), demoOf('full', [1, 2])];
+      Object.assign(a.streaks[0], { curation: 'Keep' });
+      Object.assign(b.streaks[0], { curation: 'Skip' });
+      c.streaks[0].selected = true;
+      const t = setup([a, b, c, full]);
+      await t.copies.settleAdded([full]);
+      expect(full.streaks[0].selected).toBe(true);
+      expect(full.streaks[0].curation).toBeUndefined();
     });
 
     it('its own mark stands, as before', async () => {
@@ -1090,7 +1101,7 @@ describe('with the review library', () => {
     await t.copies.settleAdded([full]);
     expect(full.streaks[0].curation).toBeUndefined();
     expect(t.logs.join('\n')).toMatch(/replaced the Review mark saved earlier for full\.dem\. Saved was: Review: Maybe/);
-    expect(t.logs.join('\n')).toContain('no mark or tick put on full.dem, as the copies were marked differently: Keep in a.dem, Skip in b.dem');
+    expect(t.logs.join('\n')).toContain('no mark put on full.dem, nor the tick of a marked copy, as the copies were marked differently: Keep in a.dem, Skip in b.dem');
   });
 
   it('a mark only saved for a demo just added doesn\'t count against the project\'s', async () => {
