@@ -193,11 +193,12 @@ test('after a repair that found nothing to cut out, the pane stops offering Repa
   await page.evaluate(() => {
     window.__mockInvokeHandlers.demo_repairable = () => ({ repairable: false, maps: ['dod_anzio'] });
   });
-  // The verdict is remembered by the repair job; here the 30 s cache answer is what it reads.
+  // The repair's own verdict comes while its job runs: the handler waits on
+  // __gate, which notes it then.
   await page.evaluate(async () => {
     const { noteRepairResult } = await import('/src/repair_status.js');
     window.__repaired = [];
-    window.__gate = Promise.resolve().then(() => noteRepairResult('C:/demos/broken.dem', { verdict: 'not_damaged' }));
+    window.__gate = { then: (done) => { noteRepairResult('C:/demos/broken.dem', { verdict: 'not_damaged' }); done(); } };
   });
   await repairBtn(page).click();
   await expect(warning(page)).toContainText("Repair can't fix this damage.");
