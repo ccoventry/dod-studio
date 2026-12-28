@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use native::demo_maps_scan::{DemoMaps, find_multi_map_demos};
 use native::demo_split::{
-    Keep, MapSegment, SplitProgress, Written, quick_demo_segments, split_file_cancellable,
+    Keep, MapSegment, SplitDone, SplitProgress, Written, quick_demo_segments,
+    split_file_cancellable,
 };
 use native::demo_split_status::{SplitStatus, split_status};
 use tauri::{AppHandle, Emitter};
@@ -135,8 +136,12 @@ pub async fn split_demo_maps(
     let key = path.clone();
     let result = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let stop = || cancel.load(Ordering::Relaxed);
-        split_events_cancellable(&app_handle, &path, Keep::These(&keep), &map_dirs, &stop)
-            .map(|(written, cancelled)| SplitOutcome { written, cancelled })
+        split_events_cancellable(&app_handle, &path, Keep::These(&keep), &map_dirs, &stop).map(
+            |done| SplitOutcome {
+                written: done.written,
+                cancelled: done.cancelled,
+            },
+        )
     }))
     .await;
     lock_or_recover(&state.splits).remove(&key);
@@ -156,14 +161,16 @@ pub fn cancel_demo_split(
 }
 
 /// Split now (#217): every map at least `min_seconds` long, with one parse of
-/// the demo (the maps' lengths come from it too).
+/// the demo (the maps' lengths come from it too). Answers what it wrote and
+/// the maps it left out as shorter, so the message that ends it names them
+/// (#2368).
 #[tauri::command]
 pub async fn split_demo_auto(
     app_handle: AppHandle,
     settings: tauri::State<'_, SettingsManager>,
     path: String,
     min_seconds: f32,
-) -> Result<Vec<Written>, String> {
+) -> Result<SplitDone, String> {
     let map_dirs = game_map_dirs(&settings);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         split_with_events(&app_handle, &path, Keep::AtLeast(min_seconds), &map_dirs)
@@ -194,8 +201,8 @@ fn split_with_events(
     path: &str,
     keep: Keep,
     map_dirs: &[PathBuf],
-) -> Result<Vec<Written>, String> {
-    split_events_cancellable(app_handle, path, keep, map_dirs, &|| false).map(|(w, _)| w)
+) -> Result<SplitDone, String> {
+    split_events_cancellable(app_handle, path, keep, map_dirs, &|| false)
 }
 
 /// [`split_with_events`] that `cancel` can stop.
@@ -205,7 +212,7 @@ fn split_events_cancellable(
     keep: Keep,
     map_dirs: &[PathBuf],
     cancel: &dyn Fn() -> bool,
-) -> Result<(Vec<Written>, bool), String> {
+) -> Result<SplitDone, String> {
     let started = std::time::Instant::now();
     let what = match &keep {
         Keep::These(maps) => crate::messages::split::ticked_maps(maps.len()),
