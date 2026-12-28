@@ -286,6 +286,15 @@ fn leave() {
     DEAD_TARGET.store(0, Ordering::Relaxed);
 }
 
+/// Logs once that the death cam can't be applied, and leaves the console's
+/// word to [`poll`].
+fn not_applied(why: &str) {
+    if !COMPLAINED.swap(true, Ordering::Relaxed) {
+        NOTICE_DUE.store(true, Ordering::Relaxed);
+        unsafe { crate::debug::report(&format!("spectator_deathcam: not applied -- {why}")) };
+    }
+}
+
 /// Says in the console that the death cam is not applied, once
 /// [`after_calc_refdef`] found it can't be. Called every frame from
 /// `commands::poll`: that function runs in the middle of drawing a frame,
@@ -342,15 +351,7 @@ pub unsafe fn after_calc_refdef(pparams: *mut RefParamsPartial) {
 
     let game = match resolve() {
         Ok(game) => game,
-        Err(why) => {
-            if !COMPLAINED.swap(true, Ordering::Relaxed) {
-                NOTICE_DUE.store(true, Ordering::Relaxed);
-                unsafe {
-                    crate::debug::report(&format!("spectator_deathcam: not applied -- {why}"))
-                };
-            }
-            return;
-        }
+        Err(why) => return not_applied(&why),
     };
     COMPLAINED.store(false, Ordering::Relaxed);
 
@@ -490,18 +491,19 @@ mod tests {
     }
 
     /// With no `client.dll` the death cam can't be found, and `poll` says so
-    /// once.
+    /// once, however many frames find it so.
     #[test]
     fn a_death_cam_that_is_not_found_is_said_in_the_console() {
         crate::own_process::in_own_process(
             "spectator_deathcam::tests::a_death_cam_that_is_not_found_is_said_in_the_console",
             || {
                 assert_eq!(crate::fake_console::printed_by(poll), "");
-                NOTICE_DUE.store(true, Ordering::Relaxed);
+                not_applied("client.dll is not loaded yet");
                 assert_eq!(
                     crate::fake_console::printed_by(poll),
                     format!("[DoD Studio] {NAME} not applied -- client.dll is not loaded yet\n")
                 );
+                not_applied("client.dll is not loaded yet");
                 assert_eq!(crate::fake_console::printed_by(poll), "");
             },
         );
