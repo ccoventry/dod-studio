@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use analysis::repair::{Hole, RepairHooks, RepairProgress, RepairReport};
 use hl_demo_auditor::repair::{
-    DamagedDemo, FileRepair, find_damaged_demos, lost_directory_in, repair_file,
+    DamagedDemo, FileRepair, find_damaged_demos, lost_directory_in, missing_end_in, repair_file,
 };
 use native::utils::duration_text::duration_text;
 use tauri::{AppHandle, Emitter};
@@ -74,8 +74,11 @@ pub struct RepairResult {
     pub holes: Vec<Hole>,
     pub seconds_lost: f32,
     pub percent_kept: f32,
-    /// The recording never resumes after the last hole.
+    /// The recording could not be read to its end after the last hole.
     pub ends_at_last_hole: bool,
+    /// Updates of a connection stall put right (#2297): the whole repair of
+    /// a demo with no holes, beside them otherwise.
+    pub stall_updates: usize,
     /// Why a refused repair was not written, in words.
     pub reasons: Vec<String>,
 }
@@ -89,6 +92,7 @@ impl RepairResult {
             seconds_lost: 0.0,
             percent_kept: 100.0,
             ends_at_last_hole: false,
+            stall_updates: 0,
             reasons: Vec::new(),
         }
     }
@@ -99,7 +103,38 @@ impl RepairResult {
             seconds_lost: report.seconds_lost(),
             percent_kept: report.percent_kept(),
             ends_at_last_hole: report.ends_at_last_hole,
+            stall_updates: report.stall_updates,
             ..Self::plain(verdict)
+        }
+    }
+}
+
+/// Why `repair_demo_cmd` rejected, as the front end reads it
+/// (`studio/src/repair_error.js`): the text to show, and whether a repair of
+/// the same demo was already running, so this one tried nothing and leaves
+/// what Highlight Details remembers of the last try (#1974). Told by the
+/// flag, not the text (`MapDownloadError` is the pattern, #1650).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RepairCmdError {
+    pub message: String,
+    pub already_running: bool,
+}
+
+impl From<String> for RepairCmdError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            already_running: false,
+        }
+    }
+}
+
+impl RepairCmdError {
+    /// A second repair of the demo shown as `shown` while one runs.
+    fn already_running(shown: &str) -> Self {
+        Self {
+            message: crate::messages::repair::already_repairing(shown),
+            already_running: true,
         }
     }
 }
@@ -152,6 +187,9 @@ pub struct RepairCheck {
     /// ([`analysis::repair::FirstHole::cut_at_hole`]): the texts that say
     /// where the file breaks name a cut only then (#1983).
     pub cut_at_hole: bool,
+    /// The file lacks the end of a recording that was finished, so a fuller
+    /// copy of the demo can bring it back ([`analysis::repair::FirstHole::missing_end`]).
+    pub missing_end: bool,
 }
 
 /// [`RepairCheck`] of a demo's `bytes`: one read of the file answers all,
@@ -165,6 +203,7 @@ fn repair_check(bytes: &[u8]) -> RepairCheck {
         maps: maps_in(bytes),
         no_directory: analysis::repair::lost_directory(bytes),
         cut_at_hole: hole.is_some_and(|h| h.cut_at_hole),
+        missing_end: hole.is_some_and(|h| h.missing_end),
     }
 }
 
@@ -244,11 +283,11 @@ pub async fn repair_demo_cmd(
     app_handle: AppHandle,
     state: tauri::State<'_, DemoRepairManager>,
     path: String,
-) -> Result<RepairResult, String> {
+) -> Result<RepairResult, RepairCmdError> {
     let Some(cancel) = state.claim(&path) else {
         let shown = Path::new(&path).display().to_string();
         native::log_markdown(&crate::messages::repair::already_repairing_log(&shown));
-        return Err(crate::messages::repair::already_repairing(&shown));
+        return Err(RepairCmdError::already_running(&shown));
     };
     let key = path.clone();
     let result = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
@@ -256,7 +295,7 @@ pub async fn repair_demo_cmd(
     }))
     .await;
     state.release(&key);
-    result
+    result.map_err(RepairCmdError::from)
 }
 
 /// The [`RepairCheck`] of the demo at `path`: whether a repair would find a
@@ -283,7 +322,7 @@ pub async fn demo_repairable(path: String) -> Result<RepairCheck, String> {
 /// directory only, off the main thread; logs how many it found, and each
 /// demo it could not read.
 #[tauri::command]
-pub async fn demos_without_directory(paths: Vec<String>) -> Result<Vec<String>, String> {
+pub async fn demos_without_directory(paths: Vec<String>) -> Result<Vec<CutOffDemo>, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let started = Instant::now();
         let check = cut_off_among(&paths);
@@ -303,11 +342,20 @@ pub async fn demos_without_directory(paths: Vec<String>) -> Result<Vec<String>, 
     .await
 }
 
+/// A demo cut off before its end, for the ask before a batch or a preview.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CutOffDemo {
+    pub path: String,
+    /// It lacks the end of a recording that was finished, so a new copy of
+    /// the demo can bring it back ([`missing_end_in`]).
+    pub missing_end: bool,
+}
+
 /// What [`cut_off_among`] found.
 #[derive(Debug, Default, PartialEq)]
 struct CutOffCheck {
     /// The demos with no directory.
-    found: Vec<String>,
+    found: Vec<CutOffDemo>,
     /// The demos that could not be read, with why: no answer either way, and
     /// whether one is there at all is the missing-demo check's.
     unreadable: Vec<(String, String)>,
@@ -319,9 +367,15 @@ fn cut_off_among(paths: &[String]) -> CutOffCheck {
     let mut seen = std::collections::HashSet::new();
     let mut check = CutOffCheck::default();
     for path in paths.iter().filter(|p| seen.insert(repair_key(p))) {
-        match lost_directory_in(Path::new(path)) {
-            Ok(true) => check.found.push(path.clone()),
-            Ok(false) => {}
+        let file = Path::new(path);
+        let missing_end =
+            lost_directory_in(file).and_then(|lost| lost.then(|| missing_end_in(file)).transpose());
+        match missing_end {
+            Ok(Some(missing_end)) => check.found.push(CutOffDemo {
+                path: path.clone(),
+                missing_end,
+            }),
+            Ok(None) => {}
             Err(err) => check.unreadable.push((path.clone(), err.to_string())),
         }
     }
@@ -435,6 +489,18 @@ fn without_kept_originals(found: Vec<DamagedDemo>) -> Vec<DamagedDemo> {
 mod tests {
     use super::*;
 
+    /// The front end tells a repair turned away because one of the same demo
+    /// runs from one that failed by the flag alone (#1974).
+    #[test]
+    fn a_repair_already_running_is_told_apart_from_a_failure() {
+        let busy = serde_json::to_value(RepairCmdError::already_running("C:\\d\\a.dem")).unwrap();
+        assert_eq!(busy["already_running"], true);
+        assert_eq!(busy["message"], "C:\\d\\a.dem is already being repaired");
+        let failed = serde_json::to_value(RepairCmdError::from("no read".to_string())).unwrap();
+        assert_eq!(failed["already_running"], false);
+        assert_eq!(failed["message"], "no read");
+    }
+
     /// A kept original beside its converted demo is left out; the
     /// converted demo, and a protocol-47 demo that only has a `_p47` name,
     /// stay listed.
@@ -456,6 +522,7 @@ mod tests {
                 bytes_unread: 0,
                 no_directory: false,
                 cut_at_hole: false,
+                missing_end: false,
             },
             repaired: None,
         };
@@ -525,6 +592,7 @@ mod tests {
                 maps: first,
                 no_directory: false,
                 cut_at_hole: false,
+                missing_end: false,
             }
         );
     }
@@ -539,7 +607,7 @@ mod tests {
             check.repairable,
             hl_demo_auditor::repair::is_repairable(cut)
         );
-        assert!(check.cut_at_hole, "{check:?}");
+        assert!(check.cut_at_hole && check.missing_end, "{check:?}");
         assert_eq!(check.maps, maps_in(&whole));
     }
 
@@ -557,7 +625,8 @@ mod tests {
             check.repairable,
             hl_demo_auditor::repair::is_repairable(cut)
         );
-        assert!(!check.cut_at_hole, "{check:?}");
+        // The end it lost is missing all the same.
+        assert!(!check.cut_at_hole && check.missing_end, "{check:?}");
     }
 
     #[test]
@@ -568,12 +637,21 @@ mod tests {
         let cut = scratch.path().join("cut.dem");
         std::fs::write(&fine, &whole).unwrap();
         std::fs::write(&cut, &whole[..whole.len() / 2]).unwrap();
-        let paths: Vec<String> = [&fine, &cut, &cut]
+        // The game crashed while recording: no directory offset yet.
+        let crashed = scratch.path().join("crashed.dem");
+        let mut unfinished = whole[..whole.len() / 2].to_vec();
+        unfinished[540..544].fill(0);
+        std::fs::write(&crashed, &unfinished).unwrap();
+        let paths: Vec<String> = [&fine, &cut, &cut, &crashed]
             .iter()
             .map(|p| p.to_string_lossy().to_string())
             .collect();
         let check = cut_off_among(&paths);
-        assert_eq!(check.found, vec![cut.to_string_lossy().to_string()]);
+        let found = |demo: &std::path::Path, missing_end| CutOffDemo {
+            path: demo.to_string_lossy().to_string(),
+            missing_end,
+        };
+        assert_eq!(check.found, [found(&cut, true), found(&crashed, false)]);
         assert!(check.unreadable.is_empty(), "{check:?}");
     }
 

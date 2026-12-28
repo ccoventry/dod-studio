@@ -75,7 +75,7 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   tests run in OpenGL mode. If the game starts in software mode or shows a video mode change failure, don't
   test in it: close the game, keep OpenGL and re-run the step. Software mode only when the step tests
   software mode. Its row's outcome says what you saw: `No effect: ran on PRE and POST, <what showed>`, or
-  `Fixed in <commit>: ...` when it found a bug. **Owner** steps, steps that need the game in front (unless
+  `Fixed in <commit>: <what>, test <name>` (last in the cell; quote a name with spaces) when it found a bug (or `, no test: <reason>`). **Owner** steps, steps that need the game in front (unless
   your prompt says the machine is free: then you run them), and a game step while the test account isn't
   signed in are never filed as issues or left for after the merge: list each in your results file with
   exactly what to do and what to look for, and give its row `Waiting: #1909 in-front list, step <n>`. The
@@ -153,6 +153,10 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   minute (waiting agents get the game in the order they first asked; going away for over 3 minutes loses
   your turn). Use one owner name per agent, never shared. If an acquire was cut off, run `release <topic>`. `LOCK LEFT HELD` in play_through's output: run the release it names once no game runs. Do not pass `--pid` yourself.
   REFUSED (2) = wrong Steam account: do not launch, write it in your results.
+- Exactly one launch chain per owner name: check that no earlier chain of yours is still alive before you start
+  one. Every game session has a hard time limit and a hang check, and you end your own game, by its PID.
+- Close your game before you switch the install or the hook DLL: Studio compares a running game with its own
+  settings and won't just reuse one that differs (#666), so the test stops at that question.
 - `release <topic>` only after your game has exited (it refuses while hl.exe runs); never hold it while
   writing code.
 - Games stay behind the user's windows unless your prompt says the machine is free: Studio's
@@ -173,8 +177,11 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   end: `tools/agent-kit/play_through.py`. Installs: PRE and POST movie installs, NEVER the stock `Half-Life`.
   EVERY in-game test runs on BOTH PRE and POST, each reported separately; only skip one when the change
   provably runs identical code on both, and say why. Never write the game's .cfg files or anything in `dod\`.
-- Screenshots and videos: main checkout's `local\review-images\<issue>\`. Every comparison video gets the
-  stopwatch drawn last: `python -I tools/agent-kit/frames.py clock <in.mp4> <out_stem> --fps 120`.
+- Screenshots and videos: main checkout's `local\review-images\<issue>\`. Build a comparison video like
+  this, at real speed: the reported player, gun and moment first, others after; side by side, a marker on the
+  frame where the change bites, and a title card saying what to look for. Then draw the stopwatch over the
+  whole frame, last: `python -I tools/agent-kit/frames.py clock <in.mp4> <out_stem> --fps 120`, which writes the
+  real-time and the quarter-speed copy.
 
 ## Results
 Write RESULTS\<topic>.md early and keep it current: tests run and one-line output, probe results (install +

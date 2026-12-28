@@ -88,6 +88,18 @@ class AreaTests(unittest.TestCase):
         # rust and hooks come from the goldsrc-hooks/ prefix (#1798).
         self.assertIn("web_python", on(["goldsrc-hooks/tools/game_probe.py"]))
         self.assertIn("web_python", on(["goldsrc-hooks/tools/test_name_hw_dll.py"]))
+        self.assertNotIn("hd_tools", on(["goldsrc-hooks/tools/game_probe.py"]))
+
+    def test_hd_scripts_run_the_hd_tools_job(self):
+        # Their tests need numpy, Pillow and SciPy, so they have a job of their
+        # own (#1797); every .py also runs the Python job's compile step.
+        self.assertEqual(on(["goldsrc-hooks/tools/hd/models_hd.py"]), {"rust", "hooks", "web_python", "hd_tools"})
+        self.assertIn("hd_tools", on(["goldsrc-hooks/tools/hd/requirements.txt"]))
+
+    def test_the_apps_wheel_list_runs_the_hd_tools_job(self):
+        # The job installs the versions python.rs downloads (hd_tools_pins.py).
+        self.assertEqual(on(["native/src/hd/python.rs"]), {"rust", "hd_tools"})
+        self.assertNotIn("hd_tools", on(["native/src/hd/build.rs"]))
 
     def test_windows_separators_are_normalised(self):
         self.assertEqual(on(["studio\\src\\main.js"]), {"frontend", "web_python"})

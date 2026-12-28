@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   INSTALLED, defaultTicks, needsAttention, attentionCount, idsToInstall, selectAllState, toggleAll, scriptText,
-  hasStudioScripts, newScripts, SCRIPTS_BEFORE_NOTICE,
+  hasStudioScripts, newScripts, SCRIPTS_BEFORE_NEW_MARK,
 } from './vegas_scripts_logic.js';
 
 const row = (id, installed, oldCopies = []) => ({ id, file_name: `[DoD Studio] ${id}.cs`, installed, old_copies: oldCopies });
@@ -89,12 +89,12 @@ describe('scriptText', () => {
   });
 });
 
-describe('newScripts: what an update added that the user lacks (#2310)', () => {
+describe('newScripts: what an update added that the user lacks (#2067)', () => {
   const ids = (rows) => rows.map((s) => s.id);
 
   it('lists a script missing under every name that the user was never shown', () => {
     const rows = [row('nameplates', INSTALLED.CURRENT), row('relink_clips', INSTALLED.CURRENT), row('kill_markers', INSTALLED.MISSING)];
-    expect(ids(newScripts(rows, SCRIPTS_BEFORE_NOTICE))).toEqual(['kill_markers']);
+    expect(ids(newScripts(rows, SCRIPTS_BEFORE_NEW_MARK))).toEqual(['kill_markers']);
   });
 
   it('lists nothing for someone with none of the scripts', () => {
@@ -104,7 +104,7 @@ describe('newScripts: what an update added that the user lacks (#2310)', () => {
 
   it('leaves out a script the user was already shown, such as one left unticked', () => {
     const rows = [row('nameplates', INSTALLED.CURRENT), row('relink_clips', INSTALLED.MISSING)];
-    expect(newScripts(rows, SCRIPTS_BEFORE_NOTICE)).toEqual([]);
+    expect(newScripts(rows, SCRIPTS_BEFORE_NEW_MARK)).toEqual([]);
   });
 
   it('leaves out a new script that is already there, under its name or an earlier one', () => {

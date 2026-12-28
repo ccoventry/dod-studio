@@ -357,17 +357,12 @@ fn progress_counts_every_folder_looked_in() {
     assert_eq!(done, vec![1]);
 }
 
-/// Makes `link` a directory junction to `target` (no admin rights needed).
+/// Makes `link` a directory junction to `target` (no admin rights needed),
+/// through the Win32 call rather than `cmd`'s `mklink`, which misreads `&`,
+/// `^` and `%` in a path (#1915, #2267).
 #[cfg(windows)]
 fn junction(link: &Path, target: &Path) {
-    let status = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
-        .stdout(std::process::Stdio::null())
-        .status()
-        .unwrap();
-    assert!(status.success(), "mklink /J failed");
+    crate::sys::junction::create(link, target).unwrap();
 }
 
 /// Two `take*` folders in one block, each holding only the file: either

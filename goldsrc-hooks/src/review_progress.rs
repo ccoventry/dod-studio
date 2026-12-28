@@ -194,6 +194,29 @@ pub(crate) fn previous_demo_start(places: &[DemoPlace], at: usize) -> Option<usi
     places.iter().position(|p| p.demo == demo)
 }
 
+/// Where Next goes from `at`; `None` after the last highlight. Out of a demo
+/// whose file changed (`demo_changed`, #1978) it goes to the next demo: none
+/// of this one's highlights can play.
+pub(crate) fn next_place(places: &[DemoPlace], at: usize, demo_changed: bool) -> Option<usize> {
+    if demo_changed {
+        next_demo_start(places, at)
+    } else {
+        Some(at + 1).filter(|next| *next < places.len())
+    }
+}
+
+/// Where Back goes from `at`; `None` before the first highlight. Out of a
+/// demo whose file changed it goes to the one before that demo's first.
+pub(crate) fn back_place(places: &[DemoPlace], at: usize, demo_changed: bool) -> Option<usize> {
+    let from = if demo_changed {
+        let demo = places.get(at)?.demo;
+        places.iter().position(|p| p.demo == demo)?
+    } else {
+        at
+    };
+    from.checked_sub(1)
+}
+
 /// How many highlights a jump from `at` to `to` leaves behind unanswered
 /// (#1601): the one being left and those between, never the one it lands
 /// on, whichever way it goes.
@@ -257,6 +280,24 @@ mod tests {
     fn progress(queue: &[Highlight], at: usize) -> Progress {
         let left = queue.iter().filter(|h| h.verdict.is_none()).count();
         Progress::of(&demo_places(queue), at, left).expect("a highlight")
+    }
+
+    #[test]
+    fn next_and_back_leave_a_changed_demo_at_once() {
+        let places = demo_places(&queue(&["a", "b", "b", "b", "c"]));
+        let around = |at, changed| {
+            (
+                back_place(&places, at, changed),
+                next_place(&places, at, changed),
+            )
+        };
+        assert_eq!(around(2, false), (Some(1), Some(3)));
+        assert_eq!(around(2, true), (Some(0), Some(4)));
+        // Nothing before the first, and nothing after the last.
+        for changed in [false, true] {
+            assert_eq!(around(0, changed), (None, Some(1)));
+            assert_eq!(around(4, changed), (Some(3), None));
+        }
     }
 
     #[test]

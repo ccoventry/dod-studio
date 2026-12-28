@@ -10,6 +10,7 @@ pub mod capture_fov;
 pub mod cfg_report;
 pub mod cfg_scan;
 pub mod cfg_warn;
+pub mod command_mask;
 pub mod console_line;
 pub mod console_prefix;
 pub mod cvar_defaults;

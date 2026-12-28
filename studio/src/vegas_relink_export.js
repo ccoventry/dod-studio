@@ -115,7 +115,7 @@ export function createVegasRelinkExport({ getTakeIndex, io = defaultIo }) {
         end(`the backup ${backupPath} could not be read: ${err?.message || err}`);
         return false;
       }
-      io.log(`[vegas-relink] backup read: ${backupCounts.matched} render(s) matched, ${backupCounts.unmatched} not in this project`);
+      io.log(R.relinkBackupReadLog(backupCounts.matched, backupCounts.unmatched));
       if (backupCounts.matched === 0) {
         io.toast(R.RELINK_BACKUP_NO_MATCH, 'info');
         end("none of the backup's renders are in this project");
@@ -151,8 +151,8 @@ export function createVegasRelinkExport({ getTakeIndex, io = defaultIo }) {
       return false;
     }
     const counts = moveCounts(moves, reused);
-    const missingNote = checkFailed ? 'the new files could not be checked' : `${missingTargets} new file(s) not there`;
-    io.log(`[vegas-relink] saved ${path}: ${counts.moved} moved, ${counts.reused} name(s) reused by more than one video, ${missingNote}, in ${io.now() - started} ms`);
+    const missingNote = checkFailed ? R.RELINK_TARGETS_UNCHECKED_NOTE : R.relinkTargetsMissingNote(missingTargets);
+    io.log(R.relinkSavedLog(path, counts.moved, counts.reused, missingNote, io.now() - started));
     const clean = !checkFailed && missingTargets === 0 && counts.reused === 0;
     io.toast(R.relinkDone({ ...counts, missingTargets, checkFailed }), clean ? 'success' : 'info');
     return true;

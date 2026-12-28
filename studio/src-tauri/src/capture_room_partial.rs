@@ -27,9 +27,7 @@ impl HeldBack {
         match self {
             HeldBack::StartedLate => m::room_clip_started_late(clip, folder.display()),
             HeldBack::ObsSalvaged => m::room_clip_obs_salvaged(clip, folder.display()),
-            HeldBack::StoppedEarly(s) => {
-                m::room_clip_stopped_early(clip, folder.display(), s.video_secs, s.audio_secs)
-            }
+            HeldBack::StoppedEarly(s) => m::room_clip_stopped_early(clip, folder.display(), &s),
         }
     }
 }
@@ -65,7 +63,8 @@ mod tests {
 
     const SHORT: ShortTake = ShortTake {
         video_secs: 1.0,
-        audio_secs: 5.0,
+        expected_secs: 5.0,
+        against: native::hlcr::take_length::MeasuredAgainst::Sound,
     };
 
     fn salvaged_on_disk(block: &Path) {
@@ -75,6 +74,9 @@ mod tests {
                 recording: false,
                 started_late_ms: None,
                 salvaged: true,
+                not_recorded: false,
+                cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
     }

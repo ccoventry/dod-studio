@@ -22,12 +22,17 @@
 //!
 //! demo.write_to_file("./src/tests/demo2test.dem").unwrap();
 //! ```
-#![allow(mismatched_lifetime_syntaxes)]
+#![expect(
+    mismatched_lifetime_syntaxes,
+    reason = "vendored fork of the `dem` crate: its signatures keep upstream's elided lifetimes, so its diff from upstream stays small"
+)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
     reason = "vendored fork of the `dem` crate (LGPL): its diff from upstream stays small (#1179)"
 )]
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
 
 use nom::{
     Parser,
@@ -636,6 +641,52 @@ mod test {
                 demo.write_to_bytes().unwrap(),
                 strict.write_to_bytes().unwrap()
             );
+        }
+
+        /// With no directory (offset 0) a file may end in the zeros of an
+        /// empty frame, 477 bytes at most; one more and a copy stopped there
+        /// (#2059).
+        #[test]
+        fn zeros_with_no_directory_are_a_stopped_copy_past_an_empty_frame() {
+            use crate::demo_parser::zeros_from_a_stopped_copy;
+            let ending_in_zeros = |zeros: usize| [vec![1u8; 600], vec![0; zeros]].concat();
+            assert_eq!(zeros_from_a_stopped_copy(&ending_in_zeros(0), 0), None);
+            assert_eq!(zeros_from_a_stopped_copy(&ending_in_zeros(477), 0), None);
+            assert_eq!(
+                zeros_from_a_stopped_copy(&ending_in_zeros(478), 0),
+                Some(600)
+            );
+            // Nor does a file that ends before its directory have one.
+            assert_eq!(
+                zeros_from_a_stopped_copy(&ending_in_zeros(478), 5000),
+                Some(600)
+            );
+            assert_eq!(zeros_from_a_stopped_copy(&ending_in_zeros(477), 5000), None);
+            // A directory among the zeros needs no such margin.
+            assert_eq!(
+                zeros_from_a_stopped_copy(&ending_in_zeros(8), 602),
+                Some(600)
+            );
+            assert_eq!(zeros_from_a_stopped_copy(&ending_in_zeros(478), 599), None);
+        }
+
+        /// A recording that never finished, copied until it stopped at a
+        /// frame's end: the strict parse read its zeros as empty frames to the
+        /// end of the file (#2059).
+        #[test]
+        fn the_strict_parse_of_an_unfinished_demo_stops_at_its_zeros() {
+            let mut unfinished = fixture();
+            let directory = u32::from_le_bytes(unfinished[540..544].try_into().unwrap());
+            unfinished.truncate(directory as usize);
+            unfinished[540..544].fill(0);
+            let whole = open_demo_from_bytes(&unfinished).unwrap();
+            assert_eq!(frame_counts(&whole), frame_counts(&tolerant(&unfinished).0));
+
+            // Whole empty frames of zeros, which all parse.
+            let mut padded = unfinished.clone();
+            padded.resize(unfinished.len() + 20 * 477, 0);
+            let read = open_demo_from_bytes(&padded).unwrap();
+            assert_eq!(frame_counts(&read), frame_counts(&whole));
         }
 
         #[test]

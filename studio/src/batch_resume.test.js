@@ -84,7 +84,7 @@ describe('createBatchResume', () => {
     await resume.offer(batch(saved, { project_path: 'C:/projects/match.dodstudio' }), result);
 
     expect(app.io.confirm).toHaveBeenCalledWith(expect.stringContaining('match.dodstudio'), expect.objectContaining({ confirmLabel: 'Capture them now' }));
-    expect(app.io.confirm.mock.calls[0][0]).toContain('1 of 3 clips are on disk');
+    expect(app.io.confirm.mock.calls[0][0]).toContain('1 of 3 clips is on disk');
     expect(app.io.confirm.mock.calls[0][0]).toContain('2 clips were not captured');
     expect(app.openProject).toHaveBeenCalledWith('C:/projects/match.dodstudio');
     expect(saved[0].streaks.map((s) => s.selected)).toEqual([false, false, true]);

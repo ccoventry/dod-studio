@@ -401,7 +401,7 @@ fn redirect(wanted: bool) {
         Err(why) => {
             REDIRECTED.store(false, Ordering::Relaxed);
             if wanted && !COMPLAINED.swap(true, Ordering::Relaxed) {
-                crate::commands::console_print(&format!("{NAME}: not applied -- {why}\n"));
+                crate::commands::console_notice(&format!("{NAME} not applied -- {why}\n"));
                 unsafe { crate::debug::report(&format!("gun_fov: {NAME} not applied -- {why}")) };
             }
         }

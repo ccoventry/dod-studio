@@ -1013,8 +1013,8 @@ test.describe('start-up recovery dialog', () => {
       job({ id: '2', status: 'Queued' }),
     ]);
     await expect(page.locator('#render-jobs-tbody tr[data-job-id]')).toHaveCount(3);
-    await expect(page.locator('#render-status')).toHaveText('Status: Render batch recovered — 2 take(s) queued');
-    await expect(page.locator('#toast-container')).toContainText('Recovered 1 completed, 2 pending render job(s).');
+    await expect(page.locator('#render-status')).toHaveText('Status: Render batch recovered — 2 takes queued');
+    await expect(page.locator('#toast-container')).toContainText('Recovered 1 completed, 2 pending render jobs.');
   });
 
   test('a failed Recover toasts the error and puts the status line back', async ({ page }) => {
@@ -1283,34 +1283,40 @@ test.describe('Add Scripts to VEGAS', () => {
     await expect(opener).toBeFocused();
   });
 
-  test('a script an update added is pointed out once, and its button opens the window with it ticked (#2310)', async ({ page }) => {
+  test('a script an update added is marked New on the button and its row until the window closes (#2067)', async ({ page }) => {
     await page.addInitScript(() => {
       window.__mockInvokeHandlers = window.__mockInvokeHandlers || {};
       window.__mockInvokeHandlers['vegas_scripts_status'] = () => ({
         folder: 'D:/Docs/Vegas Script Menu',
         scripts: [
-          { id: 'nameplates', file_name: '[DoD Studio] Nameplates.cs', installed: 'current', old_copies: [] },
+          { id: 'nameplates', file_name: '[DoD Studio] Nameplates.cs', installed: 'different', old_copies: [] },
           { id: 'relink_clips', file_name: '[DoD Studio] Relink Clips.cs', installed: 'missing', old_copies: [] },
           { id: 'kill_markers', file_name: '[DoD Studio] Kill Markers.cs', installed: 'missing', old_copies: [] },
         ],
       });
     });
     await gotoHarness(page);
-    const notice = page.locator('#toast-container .toast', { hasText: 'This update adds a VEGAS script' });
-    // Relink Clips shipped before the notice: only the new one is named.
-    await expect(notice).toHaveText(/you don't have yet: Kill Markers\./);
-    await notice.getByRole('button', { name: 'Show scripts' }).click();
-    await expect(page.locator('#vegas-scripts-modal')).toBeVisible();
-    await expect(page.locator('li[data-script-id="kill_markers"] input[type=checkbox]')).toBeChecked();
-    await expect(page.locator('li[data-script-id="relink_clips"] input[type=checkbox]')).not.toBeChecked();
+    const opener = page.locator('#vegas-script-install-btn');
+    const buttonNew = page.locator('#vegas-script-install-new');
+    await expect(buttonNew).toHaveText('New');
+    // Beside the ⚠ count, not in its place.
+    await expect(page.locator('#vegas-script-install-mark')).toHaveText('⚠ 1');
+    await expect(opener).toHaveAccessibleDescription(/^1 new VEGAS script you don't have yet\..* 1 of your VEGAS scripts is out of date/);
+    await opener.click();
+    // Relink Clips shipped before the mark did: only the new one has it.
+    await expect(page.locator('#vegas-scripts-list .vegas-script-new')).toHaveCount(1);
+    await expect(page.locator('li[data-script-id="kill_markers"] .vegas-script-new')).toHaveText('New');
+    await expect(page.locator('li[data-script-id="kill_markers"] input[type=checkbox]')).toHaveAccessibleName(/, new$/);
+    await expect(page.locator('li[data-script-id="kill_markers"] input[type=checkbox]')).not.toBeChecked();
+    await page.locator('#vegas-scripts-close-btn').click();
+    await expect(buttonNew).toBeHidden();
+    await expect(page.locator('#vegas-script-install-mark')).toHaveText('⚠ 1');
     await page.reload();
     await page.waitForFunction(() => window.__renderPaneReady === true);
-    // The start-up check ran again (the harness's invocations start empty on
-    // a reload), and remembered the script: no second notice.
-    await expect.poll(async () => (await invocationsFor(page, 'vegas_scripts_status')).length).toBeGreaterThan(0);
-    // Its reply is handled in microtasks, all done before a timer fires.
-    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
-    await expect(page.locator('#toast-container .toast', { hasText: 'This update adds' })).toHaveCount(0);
+    // The ⚠ count shows the start-up check ran again; the script was seen, so
+    // New stays off.
+    await expect(page.locator('#vegas-script-install-mark')).toHaveText('⚠ 1');
+    await expect(buttonNew).toBeHidden();
   });
 });
 
@@ -1331,5 +1337,20 @@ test.describe('partial OBS take (#2110)', () => {
     await emitSnapshot(page, [job({ id: '1', name: 'cut off', take_folder: 'C:\\captures\\demo1\\chain_01_b1\\take0000' })]);
     await expect(page.locator('tr[data-job-id="1"] .rj-name')).toHaveText('cut off');
     await expect(page.locator('tr[data-job-id="1"] .rj-partial')).toHaveCount(0);
+  });
+});
+
+test.describe('take with no sound (#2300)', () => {
+  test("a take with no sound says so beside its name, and one with sound says nothing", async ({ page }) => {
+    await gotoHarness(page);
+    await emitSnapshot(page, [
+      job({ id: '0', name: 'with sound' }),
+      job({ id: '1', name: 'no sound', take_folder: 'C:\\captures\\demo1\\chain_01_b1\\take0000', has_no_sound: true }),
+    ]);
+    await expect(page.locator('tr[data-job-id="0"] .rj-name')).toHaveText('with sound');
+    await expect(page.locator('tr[data-job-id="0"] .rj-no-sound')).toHaveCount(0);
+    const mark = page.locator('tr[data-job-id="1"] .rj-no-sound');
+    await expect(mark).toHaveText('No sound');
+    await expect(mark).toHaveAttribute('title', /sound export \(mirv_movie_export_sound\) was off.*silent sound track/);
   });
 });

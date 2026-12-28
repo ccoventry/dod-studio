@@ -1,6 +1,6 @@
 // The queue's columns stay put when a row turns missing or comes back, at the
 // 1280 and 1920 windows (#1513). Driven against tests/e2e/master-pane-narrow.html.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 const HEADERS = ['Highlights', 'Selected', 'Status', 'Review', 'Actions'];
 

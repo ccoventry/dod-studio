@@ -153,4 +153,4 @@ pub(crate) fn clear_all(state: &mut AnalyzerState) {
 
 #[cfg(test)]
 #[path = "travel_tests.rs"]
-mod tests;
+pub(crate) mod tests;
