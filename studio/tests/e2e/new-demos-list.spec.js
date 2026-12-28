@@ -223,7 +223,7 @@ test('Review says how many highlights it plays, as its toast then does', async (
   await same('2 highlights');
   // A mark changed on the right, and one no highlight has.
   await card(page, NAMES.AVALANCHE).locator('.demo-card-file').click();
-  await page.locator('#detail-pane .streak-curation-select').nth(3).selectOption('Keep');
+  await page.locator('#detail-pane .highlight-card').nth(3).getByRole('button', { name: 'Keep' }).click();
   await same('3 highlights');
   await covers.selectOption('maybe');
   await expect(review(page)).toHaveText('Review 0 highlights');

@@ -28,10 +28,9 @@ const problems = (page) => cards(page).evaluateAll((all) => all.flatMap((card, n
     pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
     return pen.measureText(el.selectedOptions[0].textContent).width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
   };
-  const cut = [...card.querySelectorAll('select, button')].filter((el) => needs(el) > el.clientWidth + 1);
-  // Where the Tab key goes: along a line, or down.
-  const stops = [...card.querySelectorAll('.streak-curation-select, .streak-try-btn, .streak-status-select, .kr-start-input, .streak-clip-name-input, .streak-notes-input')]
-    .map((el) => el.getBoundingClientRect());
+  const cut = [...card.querySelectorAll('select, button')].filter((el) => el.clientWidth && needs(el) > el.clientWidth + 1);
+  // Where the Tab key goes: along a line, or down. By the parts, as one in the middle of its line is lower than a tall one beside it.
+  const stops = ['main', 'try', 'state', 'fields'].map((part) => card.querySelector(`.highlight-${part}`).getBoundingClientRect());
   const back = stops.filter((at, i) => i && at.bottom <= stops[i - 1].top + 1).length;
   return [...past.map((el) => `${el.className} past the edge`), ...over, ...cut.map((el) => `${el.className} cut`), ...(back ? ['Tab goes back up'] : [])].map((what) => `card ${n + 1}: ${what}`);
 }));
@@ -64,7 +63,7 @@ test('a card keeps every control it had, each with its name', async ({ page }) =
   const card = cards(page).nth(1);
   await expect(cards(page)).toHaveCount(6);
   await expect(card.getByRole('checkbox', { name: 'Tick highlight 2' })).toBeChecked();
-  await expect(card.getByRole('combobox', { name: 'Review' })).toHaveValue('Keep');
+  await expect(card.getByRole('group', { name: 'Review' }).getByRole('button')).toHaveText(['Keep', 'Maybe', 'Skip']);
   await expect(card.getByRole('combobox', { name: 'Status' })).toHaveValue('Captured');
   for (const name of ['First kill', 'Last kill']) await expect(card.getByRole('spinbutton', { name })).toBeVisible();
   for (const name of ['Watch in Game', 'Test Capture']) await expect(card.getByRole('button', { name })).toBeVisible();
@@ -81,6 +80,41 @@ test('a card keeps every control it had, each with its name', async ({ page }) =
   await expect(card.locator('.highlight-tag').first()).toHaveCSS('border-top-width', '0px');
   const below = await card.evaluate((el) => el.querySelector('.highlight-tags').getBoundingClientRect().top - el.querySelector('.highlight-fields').getBoundingClientRect().bottom);
   expect(below).toBeGreaterThan(0);
+});
+
+test('Keep, Maybe and Skip are one press each, and a press on the chosen one clears it', async ({ page }) => {
+  await bootSide(page);
+  const marks = (n) => cards(page).nth(n).getByRole('group', { name: 'Review' });
+  const chosen = (n) => marks(n).locator('[aria-pressed="true"]');
+  const counts = page.locator('.demo-card').filter({ hasText: NAMES.AVALANCHE }).locator('.demo-card-line').filter({ hasText: 'highlights' });
+  await expect(chosen(0)).toHaveText('Keep');
+  await expect(chosen(0)).toHaveCSS('text-decoration-line', 'underline');
+  await expect(chosen(4)).toHaveCount(0);
+  const before = await counts.textContent();
+  // The card stays where it is, a long way down too.
+  await marks(4).scrollIntoViewIfNeeded();
+  const top = (await cards(page).nth(4).boundingBox()).y;
+  await marks(4).getByRole('button', { name: 'Maybe' }).click();
+  await expect(chosen(4)).toHaveText('Maybe');
+  expect((await cards(page).nth(4).boundingBox()).y).toBeCloseTo(top, 0);
+  await expect(counts).not.toHaveText(before);
+  await marks(4).getByRole('button', { name: 'Keep' }).click();
+  await expect(chosen(4)).toHaveText('Keep');
+  await marks(4).getByRole('button', { name: 'Keep' }).click();
+  await expect(chosen(4)).toHaveCount(0);
+  await expect(counts).toHaveText(before);
+  // By the keyboard, which keeps its place: Tab goes from word to word, and Skip unticks.
+  await marks(1).getByRole('button', { name: 'Keep' }).focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(marks(1).getByRole('button', { name: 'Skip' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(chosen(1)).toHaveText('Skip');
+  await expect(cards(page).nth(1).locator('.streak-select-cb')).not.toBeChecked();
+  await expect(marks(1).getByRole('button', { name: 'Skip' })).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(chosen(1)).toHaveCount(0);
+  await expect(cards(page).nth(1).locator('.streak-select-cb')).toBeEnabled();
 });
 
 test('what is ticked is said in words, with the ones the Player box hides', async ({ page }) => {
@@ -193,9 +227,32 @@ test('with no demo open it says what to do, and has no header', async ({ page })
   await expect(side(page)).toContainText('Open a demo in the list to see its highlights here.');
   await expect(side(page).locator('.highlights-header')).toBeHidden();
   await expect(side(page).getByRole('button')).toHaveCount(0);
+  const warning = page.locator('#disk-space-warning-banner');
+  await page.evaluate(() => { for (const id of ['#hl-path-input', '#hlae-path-input']) document.querySelector(id).value = 'D:/game/hl.exe'; });
+  const hint = page.locator('#analyzer-tab-content > .analyzer-empty');
+  await expect(hint).toContainText('Open in Demo Analyzer');
+  // Its tabs say it too, with no demo open.
+  await page.evaluate(() => document.querySelector('.analyzer-subtab-btn[data-subtab="scoreboard"]').click());
+  await expect(hint).toHaveText(/^Browse for a demo file, .*Open in Demo Analyzer/);
   // Off again, with today's words.
   await page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await expect(warning).toContainText('in Highlight Details on the Highlights tab');
+  await expect(hint).toHaveText(/^Browse for a demo file, .*View Match Telemetry/);
+  await page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await expect(warning).toHaveText(/^No highlights ticked/);
+  await expect(hint).toHaveText(/^Browse for a demo file, .*Open in Demo Analyzer/);
+  await page.evaluate(() => document.querySelector('#config-new-ui').click());
   await expect(side(page)).toContainText('Select a demo in the Master List to view its highlights.');
+});
+
+test('the header goes with the last demo', async ({ page }) => {
+  await bootSide(page, { demos: makeDemos().slice(0, 1) });
+  await expect(side(page).locator('.highlights-header')).toBeVisible();
+  await page.locator('.demo-card-menu').click();
+  await page.locator('.context-menu-item').filter({ hasText: 'Remove from Queue' }).click();
+  await page.locator('#clear-all-confirm-btn').click();
+  await expect(side(page)).toContainText('Open a demo in the list to see its highlights here.');
+  await expect(side(page).locator('.highlights-header')).toBeHidden();
 });
 
 test('a demo with no highlights and a damaged one each say so', async ({ page }) => {
@@ -216,7 +273,7 @@ test('a skipped card can still be read and changed back', async ({ page }) => {
   // Locked, and seen to be.
   await expect(skip.locator('.streak-select-cb')).toHaveCSS('cursor', 'not-allowed');
   await expect(skip.locator('.streak-select-cb')).toHaveCSS('border-top-style', 'dashed');
-  await skip.getByRole('combobox', { name: 'Review' }).selectOption('Keep');
+  await skip.getByRole('button', { name: 'Keep' }).click();
   await expect(skip.locator('.highlight-main')).toHaveCSS('opacity', '1');
   await expect(skip.locator('.streak-select-cb')).toBeEnabled();
 });
@@ -232,7 +289,7 @@ test('the batch bar keeps its buttons and words, and Cancel comes with a batch',
   // The longest thing it says is whole (#534), beside Cancel and in a small window too.
   const long = 'Not started: the game may still be capturing a batch from before DoD Studio closed. Wait for the game to close, or close it, and start again.';
   await bar.locator('#batch-status').evaluate((el, text) => { el.textContent = text; }, long);
-  for (const width of [800, 1000, 1200, 1440]) {
+  for (const width of [800, 1000, 1151, 1251, 1440]) {
     await page.setViewportSize({ width, height: 700 });
     expect(await bar.locator('#batch-status').evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
   }
@@ -255,6 +312,7 @@ test('switched off, today\'s header, buttons and cards are back', async ({ page 
   await expect(cards(page).nth(1).locator('.highlight-tag').first()).toHaveCSS('border-top-width', '1px');
   await expect(page.locator('.highlight-list-bar > label').first()).toHaveText('Select All');
   await expect(page.getByRole('checkbox', { name: 'Select highlight 2' })).toBeVisible();
+  await expect(cards(page).nth(1).getByRole('combobox', { name: 'Review' })).toHaveValue('Keep');
   // The bar as it was: its settings first, and Cancel there with nothing to cancel.
   expect(await page.locator('#footer-capture-studio').evaluate((el) => el.firstElementChild.id)).toBe('capture-summary-strip');
   await expect(page.locator('#cancel-batch-btn')).toBeVisible();
@@ -276,7 +334,10 @@ for (const width of [300, 480, 600, 760, 1200]) {
       list.style.width = `${w}px`;
     }, width);
     for (const demo of [0, 1, 2]) {
-      await page.evaluate((i) => window.__show(i), demo);
+      await page.evaluate(async (i) => {
+        window.__show(i);
+        (await import('/src/mark_words.js')).drawMarkWords(document.querySelector('#detail-streaks-container'));
+      }, demo);
       expect(await problems(page)).toEqual([]);
     }
   });

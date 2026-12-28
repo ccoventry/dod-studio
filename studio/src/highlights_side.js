@@ -2,13 +2,17 @@
 // The new look's highlights, the right side of the Demos page: the open demo's whole
 // name with what can be done with it on top, then how many highlights are ticked,
 // then Highlight Details' cards. The cards, their boxes and the header's buttons are
-// today's own (detail_pane.js, highlight_card.js), laid out by highlights_side.css;
+// today's own (detail_pane.js, highlight_card.js), laid out by highlights_side.css, and
+// the Review mark is three words (mark_words.js);
 // Launch Game stays in its hidden header, where the sidebar's Open the game presses it.
 
 import { borrow, button, el, find, retext } from './shell_nodes.js';
 import { lengthSecs, recorderText } from './demos_page_logic.js';
 import { wrapAtUnderscores } from './demo_card.js';
 import { setDetailLook } from './detail_pane.js';
+import { refreshLaunchGuard } from './capture_pane.js';
+import { sayInstead } from './instead_words.js';
+import { drawMarkWords } from './mark_words.js';
 import { queueRecorderOf } from './master_pane.js';
 import { clockLong } from './time_format.js';
 import { STRINGS } from './strings.js';
@@ -35,14 +39,15 @@ function tickedText(demos, list) {
   return S.ticked(ticked, boxes.length, all - ticked);
 }
 
-/** Has the catalog say `S.INSTEAD`'s texts; the answer puts today's back. */
-function sayInstead() {
-  const before = Object.entries(S.INSTEAD).map(([area, texts]) => {
-    const was = Object.fromEntries(Object.keys(texts).map((key) => [key, STRINGS[area][key]]));
-    Object.assign(STRINGS[area], texts);
-    return [area, was];
-  });
-  return () => before.forEach(([area, was]) => Object.assign(STRINGS[area], was));
+/** Runs `swap`, which changes the catalog's words (instead_words.js), and has what says
+ *  them already say the new ones: the Demo Analyzer's hint and the bar's warning. The
+ *  cards are drawn again after it. */
+function reword(swap) {
+  const hint = find('#analyzer-tab-content > .analyzer-empty');
+  const key = ['EMPTY_PICK_DEMO', 'EMPTY_PICK_DEMO_JS_FALLBACK'].find((name) => STRINGS.ANALYZER[name] === hint?.textContent);
+  swap();
+  if (key) hint.textContent = STRINGS.ANALYZER[key];
+  refreshLaunchGuard();
 }
 
 /** Greys `review` while a review is being sent, as the list's own button is, whichever of
@@ -113,9 +118,8 @@ export function createHighlightsSide({ startReview }) {
     undo.push(() => list.removeEventListener('change', count));
     // After its buttons for the Tab key, as it is drawn (highlights_side.css).
     undo.push(borrow(find('#capture-summary-strip'), find('#footer-capture-studio')));
-    const analyzerHint = find('[data-str="ANALYZER.EMPTY_PICK_DEMO"]');
-    if (analyzerHint) undo.push(retext(analyzerHint, S.ANALYZER_EMPTY));
-    const sayToday = sayInstead();
+    let sayToday;
+    reword(() => { sayToday = sayInstead(S.INSTEAD); });
     setDetailLook({
       drawn(view) {
         const { demos } = view;
@@ -123,12 +127,13 @@ export function createHighlightsSide({ startReview }) {
         fillHeader(view);
         if (!demos.length) list.querySelector('p').textContent = S.EMPTY;
         list.querySelector('.highlight-list-bar > label')?.after(words);
+        drawMarkWords(list);
         count();
       },
     });
     undo.push(() => {
       words.remove();
-      sayToday();
+      reword(sayToday);
       setDetailLook(null);
       if (!shown.length) list.querySelector('p').textContent = STRINGS.HIGHLIGHTS.EMPTY_SELECT_DEMO;
     });

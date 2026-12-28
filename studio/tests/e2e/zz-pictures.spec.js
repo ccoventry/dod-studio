@@ -8,6 +8,7 @@ const SHOTS = {
   narrow: [1000, 700, NAMES.AVALANCHE],
   smallest: [800, 600, NAMES.AVALANCHE],
   damaged: [1440, 900, NAMES.DAMAGED],
+  usual: [1200, 760, NAMES.HLTV],
 };
 for (const [name, [width, height, demo]] of Object.entries(SHOTS)) {
   test(`picture ${name}`, async ({ page }) => {
