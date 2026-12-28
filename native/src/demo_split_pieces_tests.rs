@@ -278,6 +278,43 @@ fn a_piece_that_could_not_be_written_leaves_nothing_under_its_name() {
     assert!(!first.exists());
 }
 
+/// A split of both maps that could only write the first fails, naming the
+/// file it wrote; splitting again writes the other map alone, so a retry never
+/// leaves `name (2).dem` copies of the maps that went through (#876, #2368).
+#[test]
+fn a_retry_after_one_map_failed_writes_only_that_map() {
+    let (dir, demo) = demo_in_own_folder("split_two_maps_retry", &two_map_demo(f32::MAX, false));
+    let segs = demo_segments(&demo).unwrap();
+    let piece_of = |map: usize| {
+        dir.path()
+            .join(format!("{}.dem", split_name("two", &segs, &segs[map])))
+    };
+    take_every_part_name(&piece_of(1));
+    let failed = split_recycling(&demo, &never);
+    assert_eq!(failed.written.len(), 1, "{failed:?}");
+    assert_eq!(std::path::Path::new(&failed.written[0].path), piece_of(0));
+    assert_eq!(failed.failed.len(), 1, "{failed:?}");
+    assert_eq!(failed.failed[0].index, 1);
+    let error = failed.unless_failed().unwrap_err();
+    let first = piece_of(0)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    assert!(error.contains(&first), "{error}");
+
+    for name in files_beside(&demo).iter().filter(|n| n.ends_with(".part")) {
+        std::fs::remove_file(dir.path().join(name)).unwrap();
+    }
+    let retried = split_recycling(&demo, &never);
+    let already: Vec<usize> = retried.already.iter().map(|w| w.index).collect();
+    let written: Vec<usize> = retried.written.iter().map(|w| w.index).collect();
+    assert_eq!((already, written), (vec![0], vec![1]), "{retried:?}");
+    let files = files_beside(&demo);
+    assert_eq!(files.len(), 3, "the demo and two pieces: {files:?}");
+    assert!(!files.iter().any(|f| f.contains("(2)")), "{files:?}");
+}
+
 /// The Split Maps tab's ticked maps are written as asked, piece or not.
 #[test]
 fn ticked_maps_are_written_even_when_their_piece_is_there() {
