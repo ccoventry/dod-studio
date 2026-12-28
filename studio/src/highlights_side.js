@@ -70,9 +70,9 @@ function greyWhileSending(review) {
 }
 
 /**
- * @param {object} app  getDemos(), reviewMode (review_mode.js), getTakeIndex(),
- *   copies (queue_covered_demos.js) for a demo with a better copy, and the Clips page's openClips(pick) and what it knows of the capture batch, `batch`
- *   (clips_page.js).
+ * @param {object} app  getDemos(), reviewMode (review_mode.js), getTakeIndex(), copies
+ *   (queue_covered_demos.js) for a demo with a better copy, and the Clips page's
+ *   openClips(pick) and what it knows of the capture batch, `batch` (clips_page.js).
  * @returns {{ show: () => void, hide: () => void }}  Each does nothing when the
  *   side is already that way.
  */
