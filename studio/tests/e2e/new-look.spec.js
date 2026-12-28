@@ -252,6 +252,10 @@ for (const width of [800, 1200, 1440, 1920]) {
     const cut = await page.locator('#master-demo-table :is(th, td), #master-demo-table-body td:nth-child(2) > span:first-child')
       .evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent.trim()));
     expect(cut).toEqual([]);
+    if (width < 1920) {
+      const rows = page.locator('#master-demo-table-body tr:not(.queue-totals-row)');
+      expect((await rows.first().boundingBox()).height).toBeLessThanOrEqual(52);
+    }
     // Each header sits over its column.
     const centre = (box) => box.x + box.width / 2;
     const row = page.locator('#master-demo-table-body tr:not(.queue-totals-row)').first();
@@ -262,3 +266,32 @@ for (const width of [800, 1200, 1440, 1920]) {
     }
   });
 }
+
+for (const width of [800, 1280]) {
+  test(`big counts in the queue keep apart, ${width}px wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await boot(page, { on: true });
+    const overlaps = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#master-demo-table tr:not([hidden])')];
+      const counts = [['40', '25', '40/25/310', '310/20/15/30'], ['2400', '1300', '2400/120/80', '1300/400/300/160']];
+      rows.slice(1).forEach((row, i) => counts[i % 2].forEach((text, c) => { row.cells[c + 2].textContent = text; }));
+      const span = (cell) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return range.getBoundingClientRect();
+      };
+      return rows.flatMap((row) => [...row.cells].slice(2, -1)
+        .filter((cell) => span(cell).right > span(cell.nextElementSibling).left && span(cell.nextElementSibling).width > 0)
+        .map((cell) => cell.textContent));
+    });
+    expect(overlaps).toEqual([]);
+  });
+}
+
+test('a search that matches no demo leaves no totals row behind', async ({ page }) => {
+  await boot(page, { on: true });
+  const totals = page.locator('#master-totals-row');
+  await expect(totals).toBeVisible();
+  await page.locator('#demo-search-input').fill('nosuchdemo');
+  await expect(totals).toBeHidden();
+});

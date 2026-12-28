@@ -289,22 +289,32 @@ html.new-ui #pane-workspace .table-wrapper {
 }
 
 @container (max-width: 580px) {
-  html.new-ui #master-demo-table,
-  html.new-ui #master-demo-table :is(thead, tbody) {
-    display: block;
+  /* The columns are the whole table's, each at least as wide as its widest
+     count: with more than fits, the wrapper scrolls sideways as it does today. */
+  html.new-ui #master-demo-table {
+    display: grid;
+    grid-template-columns: 30px repeat(2, minmax(max-content, 1.2fr)) minmax(max-content, 1fr) minmax(max-content, 1.4fr) minmax(max-content, 1fr);
+  }
+
+  html.new-ui #master-demo-table :is(thead, tbody),
+  html.new-ui #master-demo-table tr:not([hidden]) {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
   }
 
   html.new-ui #master-demo-table tr {
-    display: grid;
-    grid-template-columns: 30px 1.3fr 1.1fr 1fr 1.4fr 1fr;
     align-items: center;
     border-bottom: 1px solid var(--border-faint);
   }
 
+  /* !important, here and below, beats the rows' inline padding (master_pane.js,
+     queue_group_row.js), whose left side a group's parts are indented by. */
   html.new-ui #master-demo-table :is(th, td) {
     width: auto;
     min-width: 0;
-    padding: 1px 4px 4px;
+    padding-inline: 4px;
+    padding-block: 1px 4px !important;
     border-bottom: 0;
   }
 
@@ -327,16 +337,19 @@ html.new-ui #pane-workspace .table-wrapper {
 
   html.new-ui #master-demo-table :is(th, td):nth-child(2) {
     grid-column: 2 / -1;
-    padding: 5px 8px 0;
+    padding-inline: 8px;
+    padding-block: 5px 0 !important;
   }
 
   /* A line across the table: a group's heading, or that the queue is empty. */
   html.new-ui #master-demo-table td[colspan] {
     grid-area: 1 / 1 / auto / -1;
+    padding-inline: 8px;
+    padding-block: 6px 3px !important;
   }
 
-  html.new-ui #master-demo-table .queue-match-header td {
-    padding: 6px 8px 3px;
+  html.new-ui #master-demo-table td.table-empty {
+    padding-block: 16px !important;
   }
 }
 
