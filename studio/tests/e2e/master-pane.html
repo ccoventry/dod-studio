@@ -6,7 +6,9 @@
   with a found copy, one missing with nothing found. here.dem's highlights fill
   the Status and Review counts. The Clear buttons are wired to the same demos,
   with the themed confirm and the tracked-work modal they ask through, and
-  window.__beginJob holds a Split or Repair running for one (#2137).
+  window.__beginJob holds a Split or Repair running for one (#2137). The queue
+  is queue_state.js's own, wired to the table as main.js wires it, so a swap
+  (the Clear buttons, window.__swap) keeps ticks the way the app does.
 -->
 <html lang="en">
 <head>
@@ -16,7 +18,7 @@
 <body>
   <input id="demo-search-input" />
   <table id="master-demo-table">
-    <thead><tr><th><div id="status-count-legend"></div></th><th><div id="review-count-legend"></div></th></tr></thead>
+    <thead><tr><th><input type="checkbox" id="master-select-all-cb" /><div id="status-count-legend"></div></th><th><div id="review-count-legend"></div></th></tr></thead>
     <tbody id="master-demo-table-body"></tbody>
   </table>
   <div id="result"></div>
@@ -37,8 +39,9 @@
   </div>
 
   <script type="module">
-    import { initMasterPane, renderMasterList, removeQueuedDemo, getCheckedDemoPaths } from '/src/master_pane.js';
+    import { initMasterPane, renderMasterList, removeQueuedDemo, getCheckedDemoPaths, clearCheckedPaths } from '/src/master_pane.js';
     import { createQueueActions } from '/src/queue_actions.js';
+    import { createQueueState } from '/src/queue_state.js';
     import { initThemedConfirm } from '/src/themed_confirm.js';
     import { DEMO_JOB, beginDemoJob } from '/src/queue_demo_jobs.js';
 
@@ -68,25 +71,43 @@
         await new Promise((resolve) => { window.__finishRowSplit = resolve; });
       }
     );
-    const render = () => renderMasterList(demos, null, (demo) => { result.textContent = `select ${demo.name}`; });
+    const queue = createQueueState({
+      renderList: renderMasterList,
+      renderDetail: () => {},
+      clearChecked: clearCheckedPaths,
+      resetMapWarnings: () => {},
+      keepMapWarningsFor: () => {},
+      updateFooter: () => {},
+      markDirty: () => {},
+    });
+    queue.load(demos);
+    // No row selected: a test looks for a click that must not select one.
+    queue.setSelectedIdx(null);
+    const named = (name) => queue.getDemos().find((d) => d.name === name);
+    const render = () => renderMasterList(queue.getDemos(), null, (demo) => { if (demo) result.textContent = `select ${demo.name}`; });
     render();
     // A redraw, as the queue does after a change (the multi-map row asks
     // demo_split_status again then).
     window.__rerender = render;
     // Review's missing-demo Remove (#1376) and the ticked rows it must keep.
-    window.__removeQueued = (name) => removeQueuedDemo(demos.find((d) => d.name === name));
+    window.__removeQueued = (name) => removeQueuedDemo(named(name));
     window.__checked = () => [...getCheckedDemoPaths()];
     // The Clear buttons, and a Split or Repair held running for a demo (#2137).
     createQueueActions({
-      getDemos: () => demos,
-      replaceDemos: (kept) => { demos.splice(0, demos.length, ...kept); render(); },
+      getDemos: queue.getDemos,
+      replaceDemos: queue.replace,
       saveProjectSession: async () => true,
       saveTargetLine: () => '',
     });
     window.__beginJob = (name, kind) => {
-      window.__endJob = beginDemoJob(demos.find((d) => d.name === name).path, DEMO_JOB[kind]);
+      window.__endJob = beginDemoJob(named(name).path, DEMO_JOB[kind]);
     };
-    window.__names = () => demos.map((d) => d.name);
+    window.__names = () => queue.getDemos().map((d) => d.name);
+    // One demo gives way to what its Split or Repair wrote.
+    window.__swap = (name, written) => queue.replace([
+      ...queue.getDemos().filter((d) => d.name !== name),
+      { name: written, path: `C:\\demos\\${written}`, streaks: [] },
+    ]);
     window.__harnessReady = true;
   </script>
 </body>
