@@ -16,23 +16,8 @@ import { splitProgressBar } from './split_progress.js';
 import { isAlreadySplit, splitStatus } from './split_status.js';
 import { isDamagedDemo } from './repair_view.js';
 import { mapsToSplit, repairableStatus, splitDamageReason } from './repair_status.js';
+import { firstMapKills, multiMapList } from './several_maps.js';
 import { STRINGS } from './strings.js';
-
-/** The maps a report's demo recorded, when there is more than one; else null.
- *  An older cache entry has no `signon_maps` and shows nothing. */
-export function multiMapList(report) {
-  const maps = report?.state?.signon_maps || [];
-  return maps.length > 1 ? maps : null;
-}
-
-/** How many enemy kills the analysed first map of `report` holds, from its
- *  players' highlights (`kill_streaks`: teamkills and world kills aren't in
- *  them). Null when the report has no player list to count. */
-export function firstMapKills(report) {
-  const players = report?.state?.players;
-  if (!Array.isArray(players)) return null;
-  return players.reduce((sum, p) => sum + (p.kill_streaks || []).reduce((n, s) => n + (s.kills || []).length, 0), 0);
-}
 
 /**
  * Fills `el` with the notice for `report`, or hides it for a one-map demo.

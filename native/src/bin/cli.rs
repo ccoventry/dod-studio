@@ -233,6 +233,8 @@ fn stats_json(file: &FileInfo, analysis: &Analysis) -> Value {
         "file": file.name,
         "path": file.path,
         "map": analysis.demo_info.map_name,
+        // Every map recorded; the rest covers the first (#217).
+        "maps": state.signon_maps,
         "demo_type": analysis.demo_info.demo_type,
         "half": half_from_file_name(&file.name),
         "match_start_witnessed": state.match_start_witnessed,
@@ -553,6 +555,8 @@ impl FromIterator<AnalyzerOutput> for Json {
 
             acc.push(json!({
                 "file": file.path,
+                // Every map recorded; the rest covers the first (#217).
+                "maps": analysis.state.signon_maps,
 
                 "teams": {
                     "allies": if analysis.state.allies_are_british {
@@ -613,6 +617,11 @@ impl Display for Markdown {
             let map_name = &self.1.demo_info.map_name;
             writeln!(f, "# Summary: {file_name} on {map_name}\n")?;
 
+            let maps = &self.1.state.signon_maps;
+            let maps = maps.iter().map(|m| Self::md_escape(m)).collect::<Vec<_>>();
+            if let Some(line) = messages::several_maps::recorded_line(&maps) {
+                writeln!(f, "- {line}")?;
+            }
             let file_path = &self.0.path;
             writeln!(f, "- File path: `{file_path}`")?;
             let file_created_at = format_rfc3339_seconds(self.0.created_at);
