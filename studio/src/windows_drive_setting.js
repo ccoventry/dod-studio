@@ -48,19 +48,17 @@ export function applyWindowsDriveKeepFree(value) {
 }
 
 /**
- * What Start Capture Batch counts on, from the capture folders' real free
- * space and `room` (capture_pool_room's `{ free_bytes, usable_bytes }`): the
- * free space less what the setting keeps on the Windows drive. The free space
- * itself when `room` is unknown (the call failed).
- *
- * What is kept is worked out inside `room`, never against `freeBytes`: the two
- * are read one after the other, and a few KB written in between looked like
- * space the setting held back, on a drive that isn't the Windows one.
+ * What Start Capture Batch counts on, `{ freeBytes, usableBytes }`: the capture
+ * folders' real free space, and that less what the setting keeps on the Windows
+ * drive. Both from `room` (capture_pool_room's `{ free_bytes, usable_bytes }`),
+ * one read of the drives: against `poolFree`, read just before it, a few KB
+ * written in between would read as space the setting holds back. `poolFree`
+ * stands in for both when `room` is unknown (the call failed).
  */
-export function usableCaptureBytes(freeBytes, room) {
-  const usable = room?.usable_bytes;
-  if (!Number.isFinite(usable)) return freeBytes;
-  return usable > 0 ? Math.max(0, freeBytes - (room.free_bytes - usable)) : 0;
+export function captureSpace(poolFree, room) {
+  return Number.isFinite(room?.free_bytes) && Number.isFinite(room.usable_bytes)
+    ? { freeBytes: room.free_bytes, usableBytes: room.usable_bytes }
+    : { freeBytes: poolFree, usableBytes: poolFree };
 }
 
 /**
