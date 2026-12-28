@@ -11,7 +11,29 @@ from pathlib import Path
 GITHUB = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(GITHUB / "scripts"))
 
-from ffmpeg_tests import FFMPEG_REASONS, IGNORED, all_tests, not_passed, source_texts, tests_in  # noqa: E402
+from ffmpeg_tests import (  # noqa: E402
+    FFMPEG_REASONS, IGNORED, SOURCES, TEST, all_tests, not_passed, source_texts, tests_in)
+
+# The ignored tests that need more than an FFmpeg, which CI's runners don't have.
+LEFT_OUT = (
+    "needs FFmpeg (DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH) and an NVIDIA GPU",
+    "needs an NVIDIA GPU and an FFmpeg with h264_nvenc and hevc_nvenc: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH",
+    "needs real takes: set DS_TAKE_CHECKS_TAKES and DODSTUDIO_TEST_FFMPEG",
+)
+SKIPS = re.compile(r"let Some\(ffmpeg\) = (?:crate::test_support::)?test_ffmpeg\(\) else")
+
+
+def missed(source):
+    """What in one Rust file's text uses an FFmpeg in a way the finder doesn't
+    know, so the job would leave its test out and still pass."""
+    found = [m["reason"] for m in IGNORED.finditer(source)
+             if "DODSTUDIO_TEST_FFMPEG" in (m["reason"] or "")
+             and not m["reason"].startswith(FFMPEG_REASONS) and m["reason"] not in LEFT_OUT]
+    # An ignored test goes by its reason, checked above. Any other use has to
+    # be the skip, in a test itself: `test_every_ignored_...` counts those.
+    rest = TEST.sub(lambda test: "" if IGNORED.search(test["attributes"]) else test[0], source)
+    rest = re.sub(r"//.*", "", SKIPS.sub("", rest))
+    return found + [m[0] for m in re.finditer(r"\btest_ffmpeg\(\).*", rest)]
 
 SOURCE = '''\
 fn helper() -> PathBuf {
@@ -66,10 +88,22 @@ class NamesTests(unittest.TestCase):
         reasons = [m["reason"] or "" for text in source_texts() for m in IGNORED.finditer(text)]
         ignored = sum(reason.startswith(FFMPEG_REASONS) for reason in reasons)
         self.assertGreater(ignored, 0)
-        skipping = sum(len(re.findall(r"let Some\(ffmpeg\) = (?:crate::test_support::)?test_ffmpeg\(\) else", text))
-                       for text in source_texts())
+        skipping = sum(len(SKIPS.findall(text)) for text in source_texts())
         self.assertGreater(skipping, 0)
         self.assertEqual(len(all_tests()), ignored + skipping)
+
+    def test_no_ffmpeg_test_in_the_sources_is_missed(self):
+        # A test the finder misses never runs in CI, and nothing else says so.
+        # `test_support.rs` is where `test_ffmpeg()` itself lives.
+        for path in (path for folder in SOURCES for path in folder.rglob("*.rs") if path.name != "test_support.rs"):
+            with self.subTest(file=path.name):
+                self.assertEqual(missed(path.read_text(encoding="utf-8")), [])
+
+    def test_a_new_reason_or_a_helper_that_finds_ffmpeg_counts_as_missed(self):
+        reason = "needs FFmpeg with libx264rgb: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"
+        self.assertEqual(missed(f'#[test]\n#[ignore = "{reason}"]\nfn a() {{\n}}\n'), [reason])
+        self.assertEqual(len(missed("fn exe() -> Option<PathBuf> {\n    let e = test_ffmpeg()?;\n    Some(e)\n}\n")), 1)
+        self.assertEqual(missed(f'#[test]\n#[ignore = "{LEFT_OUT[0]}"]\nfn a() {{\n    let f = test_ffmpeg();\n}}\n'), [])
 
     def test_no_two_ffmpeg_tests_share_a_name(self):
         # The job checks them by name, so one of the two could go missing.
@@ -96,6 +130,9 @@ class PinTests(unittest.TestCase):
                 # conda checks a package's checksum only in a list that starts so.
                 self.assertEqual(lines[0], "@EXPLICIT")
                 for line in lines[1:]:
+                    # conda looks inside a package for its file's name as the
+                    # address spells it, so `%21` for `!` fails the install.
+                    self.assertNotIn("%", line)
                     self.assertRegex(line, r"^https://conda\.anaconda\.org/conda-forge/(win-64|noarch)/\S+#[0-9a-f]{64}$")
                 self.assertRegex(text, rf"/ffmpeg-{re.escape(version)}\.\d+-gpl_")
 

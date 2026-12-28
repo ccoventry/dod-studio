@@ -191,11 +191,12 @@ jobs:
 
       # Each package in the list is pinned by its SHA-256, which conda (on the
       # runner image already) checks: another file fails the job. FFmpeg finds
-      # its DLLs beside itself.
+      # its DLLs beside itself. The channel is named so that conda leaves its own
+      # default ones, which have terms to accept, out of it.
       - name: Get FFmpeg ${{ matrix.ffmpeg }}
         shell: bash
         run: |
-          "$CONDA/condabin/conda.bat" create --yes --quiet --prefix "$RUNNER_TEMP/ffmpeg" --file .github/ffmpeg/${{ matrix.ffmpeg }}.txt
+          "$CONDA/condabin/conda.bat" create --yes --quiet --override-channels --channel conda-forge --prefix "$RUNNER_TEMP/ffmpeg" --file .github/ffmpeg/${{ matrix.ffmpeg }}.txt
           ffmpeg="$RUNNER_TEMP/ffmpeg/Library/bin/ffmpeg.exe"
           "$ffmpeg" -hide_banner -version | head -1 | tee version.txt
           grep -q "^ffmpeg version ${{ matrix.ffmpeg }}" version.txt
