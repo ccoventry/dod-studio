@@ -163,13 +163,14 @@ test('a picked player whose demo is gone keeps the tooltip that says so', async 
   });
   const gone = watched('gone_soon.dem', 'Brain', '76561198000000011');
   await bootList(page, { demos: [gone, watched('stays.dem', 'm00cat', '76561198000000009')] });
+  // While it is in view: a scroll back up to the menu's button would close the menu.
+  await page.getByRole('checkbox', { name: `Tick ${gone.name}` }).check();
   await page.getByRole('button', { name: 'Review options' }).click();
   await box(page, '#review-hltv-select').selectOption('picked');
   await box(page, '#review-hltv-add-player').selectOption('76561198000000011');
   const chip = page.locator('.review-hltv-chip');
   const name = chip.locator('span');
   await expect(name).toHaveAttribute('title', /^Brain[^\n]*$/);
-  await page.getByRole('checkbox', { name: `Tick ${gone.name}` }).check();
   await page.getByRole('button', { name: 'More for the list' }).click();
   await page.locator('.context-menu-item').filter({ hasText: 'Clear ticked demos' }).click();
   await page.locator('#clear-all-confirm-btn, #themed-confirm-ok-btn').filter({ visible: true }).click();
