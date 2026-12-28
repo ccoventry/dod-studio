@@ -51,6 +51,8 @@ class El {
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
   click() { (this.listeners.click || []).forEach((fn) => fn({ target: this })); }
   focus() { document.activeElement = this; }
+  get isConnected() { return modal.contains(this); }
+  getClientRects() { return [{}]; }
   contains(other) {
     for (let at = other; at; at = at.parentNode) if (at === this) return true;
     return false;
@@ -93,7 +95,10 @@ for (const id of ['queue-attention-modal', 'queue-attention-rows', 'queue-attent
 }
 const modal = byId['#queue-attention-modal'];
 modal.style.display = 'none';
-modal.append(byId['#queue-attention-rows'], byId['#queue-attention-close-btn']);
+const box = new El('div');
+box.className = 'modal-content';
+box.append(byId['#queue-attention-rows'], byId['#queue-attention-close-btn']);
+modal.append(box);
 const body = new El('body');
 globalThis.document = {
   activeElement: null,
@@ -167,6 +172,40 @@ describe('the focus after a row of Needs attention is dismissed (#2273)', () => 
     view.draw(demos);
     expect(garbageCan()).not.toBe(before);
     expect(document.activeElement).toBe(garbageCan());
+  });
+
+  it("goes to the window's box, not to another row, when its own row goes by itself", () => {
+    openWindow();
+    dismissOf(0).focus();
+    demos = demos.slice(1);
+    view.draw(demos);
+    expect(section().querySelectorAll('.queue-attention-row')).toHaveLength(1);
+    expect(document.activeElement).toBe(box);
+    demos = [];
+    dismissOf(0).focus();
+    view.draw(demos);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("goes to the window's box while its button is disabled", async () => {
+    openWindow();
+    let during = null;
+    themedConfirm.mockImplementationOnce(async () => {
+      during = document.activeElement;
+      return false;
+    });
+    removeAll().focus();
+    removeAll().click();
+    expect(during).toBe(box);
+    expect(removeAll().disabled).toBe(true);
+    await vi.waitFor(() => expect(document.activeElement).toBe(removeAll()));
+  });
+
+  it("keeps a table where it was scrolled to", () => {
+    openWindow();
+    section().querySelector('.queue-attention-table-wrap').scrollTop = 120;
+    view.draw(demos);
+    expect(section().querySelector('.queue-attention-table-wrap').scrollTop).toBe(120);
   });
 
   it('goes to Close when Dismiss all took the section', () => {

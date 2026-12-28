@@ -91,7 +91,7 @@ globalThis.window = {
 globalThis.getComputedStyle = (el) => ({ zIndex: el.zIndex ?? (el === confirmModal ? '1100' : '1070') });
 const { initThemedConfirm, isThemedConfirmOpen, themedConfirm } = await import('./themed_confirm.js');
 const { createProjectSession } = await import('./project_session.js');
-const { takeDialogFocus, returnDialogFocus } = await import('./dialog_focus.js');
+const { focusableFromCode, takeDialogFocus, returnDialogFocus } = await import('./dialog_focus.js');
 initThemedConfirm();
 const session = createProjectSession({ getDemos: () => [] });
 
@@ -455,6 +455,60 @@ describe('Tab with a dialog drawn over these that keeps its own', () => {
     const over = Object.assign(fakeElement(), { zIndex });
     document.activeElement = Object.assign(fakeElement(), { closest: () => over });
     expect(key('keydown', 'Tab')).toBe(taken);
+  });
+});
+
+// Report a problem and What's new never take the focus from code, and lie in
+// the same layer as Needs attention, over it.
+describe('Tab with a plain window opened over a dialog (#2273)', () => {
+  const tab = (shiftKey = false) => key('keydown', 'Tab', { shiftKey });
+  const inDialog = fakeElement();
+  const dialog = Object.assign(fakeElement({ box: fakeElement({ focusable: false }), controls: [inDialog] }), { zIndex: '1000' });
+  const [first, last] = [fakeElement(), fakeElement()];
+  const plain = Object.assign(fakeElement({ controls: [first, last] }), { zIndex: '1000' });
+  first.closest = () => plain;
+  last.closest = () => plain;
+  afterEach(() => returnDialogFocus(dialog));
+
+  it('goes round in the window, not behind it', () => {
+    dialog.compareDocumentPosition = () => 4; // the window follows the dialog
+    takeDialogFocus(dialog, inDialog);
+    last.focus();
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(first);
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(last);
+  });
+
+  it('comes to the dialog from a window that lies beneath it', () => {
+    dialog.compareDocumentPosition = () => 2;
+    takeDialogFocus(dialog, inDialog);
+    last.focus();
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(inDialog);
+  });
+});
+
+describe('something made focusable from code only', () => {
+  const table = () => Object.assign(fakeElement(), {
+    removeAttribute: vi.fn(function remove() { this.tabIndex = undefined; }), removeEventListener: vi.fn(),
+  });
+
+  it('stays so while the app itself is left, and not once the focus goes elsewhere', () => {
+    const el = focusableFromCode(table());
+    el.focus();
+    el.fire('blur'); // Alt+Tab: the page still has it as its focused element.
+    expect(el.tabIndex).toBe(-1);
+    pageButton.focus();
+    el.fire('blur');
+    expect(el.tabIndex).toBeUndefined();
+  });
+
+  it('is left as it is while hidden, which takes no focus', () => {
+    const el = table();
+    el.style.display = 'none';
+    expect(focusableFromCode(el)).toBe(el);
+    expect(el.tabIndex).toBeUndefined();
   });
 });
 

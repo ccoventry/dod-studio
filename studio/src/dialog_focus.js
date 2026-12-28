@@ -48,11 +48,16 @@ export const isOnDialogBox = (modal) => document.activeElement === boxOf(modal);
 
 /** `el`, able to take the focus from code until it loses it again. The queue's
  *  table is one: left focusable, a later click on its header would take the
- *  focus too. */
+ *  focus too. A hidden one takes no focus and is left as it is. */
 export function focusableFromCode(el) {
-  if (!el) return el;
+  if (!isShown(el)) return el;
   el.tabIndex = -1;
-  el.addEventListener('blur', () => el.removeAttribute('tabindex'), { once: true });
+  el.addEventListener('blur', function lost() {
+    // Studio's own window lost the focus (Alt+Tab): the element gets it back.
+    if (document.activeElement === el) return;
+    el.removeEventListener('blur', lost);
+    el.removeAttribute('tabindex');
+  });
   return el;
 }
 
@@ -63,6 +68,13 @@ export function focusBox(modal) {
   // Focusable from code only; the box is no stop of its own for Tab.
   box.tabIndex = -1;
   box.focus({ preventScroll: true });
+}
+
+/** Puts the focus on `modal`'s box when `button`, just pressed in it, was
+ *  disabled or hidden where it stands: the browser leaves it on nothing. */
+export function focusBoxWhenSpent(modal, button) {
+  if (!button.disabled && isShown(button)) return;
+  if (document.activeElement === button || focusIsNowhere()) focusBox(modal);
 }
 
 /** Moves the focus into `modal` (a `.modal` element on screen) and keeps Tab
@@ -147,15 +159,23 @@ export function keepTabInside(e, items) {
 }
 
 /** What Tab stops at in a dialog. */
-const TAB_STOPS = ['button', 'input', 'select', 'textarea'].map((tag) => `${tag}:not(:disabled)`).join(', ');
+const TAB_STOPS = [...['button', 'input', 'select', 'textarea'].map((tag) => `${tag}:not(:disabled)`), 'a[href]'].join(', ');
+
+const isLaterInPage = (el, than) => !!(than.compareDocumentPosition(el) & 4); // Node.DOCUMENT_POSITION_FOLLOWING
 
 function trapTab(e) {
   if (e.key !== 'Tab') return;
-  const { modal } = topDialog();
+  let { modal } = topDialog();
   const active = document.activeElement;
-  // A dialog drawn over these that keeps its own Tab (keepTabInside).
   const holder = active?.closest?.('.modal');
-  if (holder && holder !== modal && drawnAt(holder) > drawnAt(modal)) return;
+  if (holder && holder !== modal) {
+    const above = drawnAt(holder) - drawnAt(modal);
+    // A dialog drawn over these that keeps its own Tab (keepTabInside).
+    if (above > 0) return;
+    // A window that never took the focus from code, opened over them (Report
+    // a problem, What's new): Tab goes round in it, not behind it.
+    if (above === 0 && isLaterInPage(holder, modal)) modal = holder;
+  }
   // Tick boxes too: the moved-demos list's (moved_demos_dialog.js).
   const items = [...modal.querySelectorAll(TAB_STOPS)].filter(isShown);
   // On the box or in a list long enough to scroll, both ahead of the buttons:
@@ -164,14 +184,14 @@ function trapTab(e) {
   keepTabInside(e, items);
 }
 
-/** Enter still held down from pressing a dialog's button repeats, and would
- *  press the control the focus went back to; a held Esc would close the dialog
- *  beneath. Swallows the repeats until the key is let go. It is added when a
- *  dialog closes, so it reaches only window listeners added after it: the
+/** Enter still held down from pressing a button repeats, and would press the
+ *  control code moved the focus to (as a dialog closes, or in a list drawn
+ *  again); a held Esc would close the dialog beneath. Swallows the repeats
+ *  until the key is let go. It is added at that moment, so it reaches only window listeners added after it: the
  *  dialogs that add their own capturing window listener when they open
  *  (moved demos, local copies, the Analyzer's demo choice) ignore a repeated
  *  Esc themselves. */
-function ignoreHeldPress() {
+export function ignoreHeldPress() {
   globalThis.window?.addEventListener('keydown', onHeldPress, true);
   globalThis.window?.addEventListener('keyup', onHeldPress, true);
 }

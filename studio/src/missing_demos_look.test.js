@@ -105,7 +105,8 @@ describe('Look again', () => {
     await look.lookAgain();
     const button = { id: 'look-again-btn', isConnected: true, getClientRects: () => [{}] };
     const table = {
-      id: 'master-demo-table', tabIndex: 0, addEventListener: (type, fn) => { table[type] = fn; }, removeAttribute: vi.fn(),
+      id: 'master-demo-table', tabIndex: 0, isConnected: true, getClientRects: () => [{}],
+      addEventListener: (type, fn) => { table[type] = fn; }, removeEventListener: () => {}, removeAttribute: vi.fn(),
     };
     const saved = globalThis.document;
     globalThis.document = { querySelector: (sel) => ({ '#look-again-btn': button, '#master-demo-table': table })[sel] ?? null };

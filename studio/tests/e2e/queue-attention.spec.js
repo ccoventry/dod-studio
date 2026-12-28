@@ -332,6 +332,86 @@ test('dismissing a row by keyboard leaves the focus on the next row (#2273)', as
   await expect(page.locator('#queue-attention-close-btn')).toBeFocused();
 });
 
+// The browser presses the focused button again on every repeat.
+const holdEnter = async (page) => {
+  for (let i = 0; i < 4; i += 1) await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+};
+
+test('Enter held on a × dismisses one row and leaves the window open (#2273)', async ({ page }) => {
+  await openWindow(page);
+  const camera = section(page, 'camera').locator('tbody tr');
+  await camera.first().locator('.queue-attention-dismiss').focus();
+  await holdEnter(page);
+  await expect(camera).toHaveCount(1);
+  await expect(modal(page)).toBeVisible();
+  await expect(camera.first().locator('.queue-attention-dismiss')).toBeFocused();
+  // Let go: the next press counts.
+  await page.keyboard.press('Enter');
+  await expect(section(page, 'camera')).toHaveCount(0);
+});
+
+test('Enter held on Review & fix leaves the window open (#2273)', async ({ page }) => {
+  await page.locator('#queue-attention-review-btn').focus();
+  await holdEnter(page);
+  await expect(modal(page)).toBeVisible();
+  await expect(page.locator('#queue-attention-close-btn')).toBeFocused();
+});
+
+test('Split pressed by keyboard leaves the focus in the window while it runs (#2273)', async ({ page }) => {
+  await openWindow(page);
+  await rowFor(page, 'two_maps.dem').locator('.multimap-split-btn').focus();
+  await page.keyboard.press('Enter');
+  await expect(rowFor(page, 'two_maps.dem').locator('.multimap-split-btn')).toBeDisabled();
+  await expect(page.locator('.queue-attention-window')).toBeFocused();
+});
+
+test('dismissing a map row by keyboard leaves the focus on the next one, then in the window (#2273)', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.check_demo_maps = () => ['dod_x', 'dod_y'].map((mapName) => (
+      { state: 'missing', mapName, demoName: 'a.dem', demoPath: 'a.dem', expectedChecksum: 1 }));
+    return window.__checkMaps();
+  });
+  await openWindow(page);
+  const dismiss = page.locator('#map-warning-banner .map-row-dismiss');
+  await expect(dismiss).toHaveCount(2);
+  await dismiss.first().focus();
+  await holdEnter(page);
+  await expect(dismiss).toHaveCount(1);
+  await expect(dismiss).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#map-warning-banner')).toBeHidden();
+  await expect(page.locator('.queue-attention-window')).toBeFocused();
+});
+
+test('Tab goes round in a window opened over this one (#2273)', async ({ page }) => {
+  await openWindow(page);
+  await page.evaluate(() => {
+    const over = document.createElement('div');
+    over.className = 'modal';
+    over.style.display = 'flex';
+    over.innerHTML = '<div class="modal-content"><textarea id="over-text"></textarea><button id="over-close">Close</button></div>';
+    document.body.append(over);
+    document.querySelector('#over-close').focus();
+  });
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#over-text')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('#over-close')).toBeFocused();
+});
+
+test('a redraw from elsewhere leaves the window where it was scrolled to (#2273)', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 420 });
+  await openWindow(page);
+  const scrolled = () => page.locator('.queue-attention-body').evaluate((el) => el.scrollTop);
+  await rowFor(page, 'worked.dem').locator('.queue-attention-dismiss').focus();
+  expect(await scrolled()).toBeGreaterThan(0);
+  await page.locator('.queue-attention-body').evaluate((el) => { el.scrollTop = 0; });
+  await page.evaluate(() => window.__redraw());
+  await expect(rowFor(page, 'worked.dem').locator('.queue-attention-dismiss')).toBeFocused();
+  expect(await scrolled()).toBe(0);
+});
+
 test('Escape leaves the window open while another dialog is on top', async ({ page }) => {
   await openWindow(page);
   await page.evaluate(() => {

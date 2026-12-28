@@ -15,7 +15,9 @@
 // queue; a group offer's × is Not now and its Never is saved (demo_groups.js).
 
 import { logFrontendEvent } from './ipc_bridge.js';
-import { focusableFromCode, focusBox, isOnDialogBox, returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
+import {
+  focusableFromCode, focusBox, focusBoxWhenSpent, ignoreHeldPress, isOnDialogBox, returnDialogFocus, takeDialogFocus,
+} from './dialog_focus.js';
 import { getRowActionHandlers, removeQueuedDemo, removeQueuedDemoAsking, setQueueAttentionView } from './master_pane.js';
 import { JOB, multiMapHint, isMultiMapDemo, isSplitting, startSplit } from './queue_multimap.js';
 import { damagedRepairHint, isRepairing, startRepair } from './queue_repair_hint.js';
@@ -68,6 +70,8 @@ function problemOf(item) {
 /** The buttons of a row or a section's heading. The × is a row's last. */
 const buttonsIn = (place) => [...place.querySelectorAll('button')];
 
+const tableWrapIn = (section) => section.querySelector('.queue-attention-table-wrap');
+
 /** Where the focus is among the window's rows: the section, the row (none on
  *  a heading) and its place, and which button counted from the last, so the ×
  *  stays the × when a row's own buttons change. Null anywhere else. */
@@ -100,6 +104,8 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   // Hidden rows, by row id, with the demo path each is about: one whose demo
   // leaves the queue is forgotten, so it shows again if the demo comes back.
   const dismissed = new Map();
+  // The row whose × was pressed last: only then the focus goes to its neighbour.
+  let lastHidden = null;
   let lastSignature = null;
   // Redraws a draw asked about its statuses; only the newest draw acts.
   let drawn = 0;
@@ -112,6 +118,7 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   const itemsFor = (demos) => attentionItems({ demos, offers: groups.offers(), dismissed: new Set(dismissed.keys()), split, repairable });
 
   function dismiss(item) {
+    lastHidden = item.id;
     if (item.kind === KIND.GROUP) {
       groups.answer(item.set, null);
       return;
@@ -235,27 +242,32 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     if (modal.contains(document.activeElement) && !isOnDialogBox(modal)) return;
     const section = [...($('#queue-attention-rows')?.children || [])].find((s) => s.dataset?.kind === kind);
     const doAll = section?.querySelector('.queue-attention-all');
+    ignoreHeldPress();
     (doAll && !doAll.disabled ? doAll : $('#queue-attention-close-btn'))?.focus();
   }
 
   /** Puts the focus back where it was (`spot`, focusSpot's) after the rows
-   *  were drawn again. A dismissed row's × leaves it to the × of the row that
-   *  took its place. Any other button that is gone or disabled leaves it to
-   *  the window's box: a held Enter must not press a neighbour. */
+   *  were drawn again. A × just pressed leaves it to the × of the row that
+   *  took its place, and to Close with the section's last. Any other button
+   *  that is gone or disabled leaves it to the window's box, so an Enter meant
+   *  for it presses nothing. */
   function restoreFocus(rows, spot) {
     const section = [...rows.children].find((s) => s.dataset.kind === spot.kind);
-    if (!section) {
+    const pressed = !!spot.row && spot.fromLast === 1 && spot.row.id === lastHidden;
+    ignoreHeldPress();
+    if (!section && (pressed || !spot.row)) {
       keepFocusInWindow(spot.kind);
       return;
     }
-    const drawnRows = [...section.querySelectorAll('.queue-attention-row')];
-    let place = section.querySelector('.queue-attention-heading');
+    const drawnRows = [...(section?.querySelectorAll('.queue-attention-row') ?? [])];
+    let place = section?.querySelector('.queue-attention-heading');
     if (spot.row) {
       place = drawnRows.find((r) => r.dataset.item === spot.row.id);
-      if (!place && spot.fromLast === 1) place = drawnRows[Math.min(spot.row.at, drawnRows.length - 1)];
+      if (!place && pressed) place = drawnRows[Math.min(spot.row.at, drawnRows.length - 1)];
     }
     const target = place && buttonsIn(place).at(-spot.fromLast);
-    if (target && !target.disabled) target.focus();
+    // Only a press may scroll the window: a redraw from elsewhere leaves it.
+    if (target && !target.disabled) target.focus({ preventScroll: !pressed });
     else focusBox(modal);
   }
 
@@ -373,7 +385,10 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     if (!rows) return;
     const sections = sectionsOf(items).map(sectionOf);
     const spot = focusSpot(rows);
+    // Each section's table is new and would start at its top.
+    const scrolled = new Map([...rows.children].map((s) => [s.dataset.kind, tableWrapIn(s)?.scrollTop]));
     rows.replaceChildren(...sections);
+    for (const s of sections) if (scrolled.get(s.dataset.kind)) tableWrapIn(s).scrollTop = scrolled.get(s.dataset.kind);
     if (spot) restoreFocus(rows, spot);
     const empty = $('#queue-attention-clear');
     if (empty) empty.hidden = items.length > 0 || visibleMapProblems().length > 0;
@@ -405,6 +420,8 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   function open() {
     if (!modal) return;
     modal.style.display = 'flex';
+    // An Enter held on Review & fix must not press Close.
+    ignoreHeldPress();
     // Tab stays inside until it closes. Back to Review & fix then; when the
     // last row was fixed the bar is gone, so the queue takes the focus instead
     // of the page's top.
@@ -425,6 +442,11 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
 
   $('#queue-attention-review-btn')?.addEventListener('click', open);
   $('#queue-attention-close-btn')?.addEventListener('click', close);
+  // Split and Repair, and the map list's downloads, are disabled where they stand.
+  modal?.addEventListener('click', (e) => {
+    const pressed = e.target.closest?.('button');
+    if (pressed && isOpen()) focusBoxWhenSpent(modal, pressed);
+  });
   // Esc is for the dialog on top.
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && isOpen() && !isDialogOpenBesides(modal)) close();
@@ -437,6 +459,7 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     /** A project was opened: hidden rows come back. */
     reset() {
       dismissed.clear();
+      lastHidden = null;
       draw(getDemos());
     },
   };
