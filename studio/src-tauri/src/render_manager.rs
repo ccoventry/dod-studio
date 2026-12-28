@@ -19,6 +19,7 @@ use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::autosave::RenderSessionData;
 use native::hlcr::clip_id::{ClipTag, StreamTagFailures, stamp_new_render};
 use native::hlcr::config::{RenderCodec, RenderConfig};
+use native::hlcr::kill_list;
 use native::hlcr::renderer::segment_runners::SegmentRunners;
 use native::hlcr::renderer::thread_share::{Game, LiveThreadShare};
 use native::hlcr::renderer::{
@@ -55,8 +56,9 @@ mod job_view;
 mod start;
 pub use autosave::RenderAutosaveSummary;
 use autosave::{
-    RecoverySettings, autosave_path, capture_directories, mark_finished_in_autosave_to,
-    recovered_config, recovered_jobs, write_autosave_to,
+    RecoverySettings, autosave_path, capture_directories, is_stub_clip,
+    mark_finished_in_autosave_to, recovered_config, recovered_jobs, stub_needs_scan,
+    write_autosave_to,
 };
 use clear::ClearOutcome;
 pub use job_view::RenderJobView;
@@ -235,6 +237,19 @@ fn stamp_finished_render(attempt: &RenderAttempt, take_key: &str) -> Option<Stri
     stamp.content_hash
 }
 
+/// Leaves what later finds a finished render and its kills: its tags
+/// ([`stamp_finished_render`]) and, when the file can't hold them, its kill
+/// times in app data (`kill_list`, #2067). Returns the video's fingerprint.
+fn leave_marks_of_render(
+    attempt: &RenderAttempt,
+    take_key: &str,
+    take_folder: &str,
+) -> Option<String> {
+    let hash = stamp_finished_render(attempt, take_key)?;
+    kill_list::keep_for_render(std::path::Path::new(take_folder), attempt, &hash);
+    Some(hash)
+}
+
 /// The first non-empty line of an FFmpeg error log, cut to a readable
 /// length, for a failed attempt's history line.
 fn first_error_line(log: &str) -> Option<String> {
@@ -277,8 +292,9 @@ pub struct RenderManager {
     /// Persisted so Start can run the existing job list again (after a
     /// Reset) without a fresh scan+payload.
     last_config: Arc<Mutex<Option<RenderConfig>>>,
-    /// Why a recovered batch has no `last_config` (#770): what Start says
-    /// instead of "nothing queued" until a scan replaces the batch.
+    /// Why a recovered batch has no `last_config` (#770), or that a row saved
+    /// without its take was reset (#1730): what Start says, in the second case
+    /// only while such a row is Queued, until a scan replaces the batch.
     recovery_gap: Arc<Mutex<Option<String>>>,
     /// JIT export-drive reservation ledger — bytes each concurrently-running
     /// `run_render_job` has provisionally claimed per drive, so one job's
@@ -609,7 +625,8 @@ impl RenderManager {
     }
 
     /// What Start runs with, and how many rows it starts. A recovered batch
-    /// that couldn't rebuild its config says what a scan has to fill in.
+    /// that couldn't rebuild its config says what a scan has to fill in, and
+    /// so does one with a row reset that was saved without its take (#1730).
     /// `jobs` is the list, which the caller holds locked.
     fn start_config(&self, jobs: &[RenderJobRuntime]) -> Result<(RenderConfig, usize), String> {
         let starting = jobs.iter().filter(|j| j.status == "Queued").count();
@@ -617,16 +634,22 @@ impl RenderManager {
             return Err(crate::messages::NOTHING_QUEUED_TO_RENDER.to_string());
         }
         let queued = lock_or_recover(&self.last_config).clone();
-        match queued {
-            Some(mut config) => {
+        let gap = lock_or_recover(&self.recovery_gap).clone();
+        let waiting_stub = gap.as_ref().and_then(|_| {
+            jobs.iter()
+                .find(|j| j.status == "Queued" && is_stub_clip(&j.clip))
+        });
+        match (queued, waiting_stub) {
+            (Some(_), Some(stub)) => Err(stub_needs_scan(&stub.clip.base_name)),
+            (Some(mut config), None) => {
                 // For the room made before the batch only: each job renders
                 // to its own (`job_config`).
                 config.export_directories = self.queued_export_dirs(jobs);
                 Ok((config, starting))
             }
-            None => Err(lock_or_recover(&self.recovery_gap)
-                .clone()
-                .unwrap_or_else(|| crate::messages::NOTHING_QUEUED_TO_RENDER.to_string())),
+            (None, _) => {
+                Err(gap.unwrap_or_else(|| crate::messages::NOTHING_QUEUED_TO_RENDER.to_string()))
+            }
         }
     }
 
@@ -942,7 +965,7 @@ fn apply_render_update(
                 let content_hash = finished_attempt
                     .as_ref()
                     .zip(key.as_deref())
-                    .and_then(|(attempt, key)| stamp_finished_render(attempt, key));
+                    .and_then(|(attempt, key)| leave_marks_of_render(attempt, key, take_folder));
                 log_markdown(&crate::messages::render::take_finished(
                     &id,
                     &key,
@@ -1026,7 +1049,9 @@ fn spawn_scheduler(
             if native::hlcr::renderer::is_exiting() {
                 return;
             }
-            handles.cancel_rows_if_clearing();
+            // Rows Clear Queue cancelled are sent this pass (#2317), not
+            // only once the render it waits on has stopped.
+            let cancelled_now = handles.cancel_rows_if_clearing();
 
             // Read every pass: a capture starting or ending changes it (#861).
             let while_capturing = handles.while_capturing.load(Ordering::SeqCst);
@@ -1039,7 +1064,7 @@ fn spawn_scheduler(
                 game_busy.then(|| handles.renders_while_capturing.load(Ordering::SeqCst)),
             );
             let game = Game::recording_if(game_busy);
-            let mut dirty = false;
+            let mut dirty = cancelled_now;
             let mut rendered_now: Vec<String> = Vec::new();
             while let Ok(update) = rx.try_recv() {
                 if let Some(take_folder) = apply_render_update(
@@ -1742,7 +1767,8 @@ pub async fn cancel_render_job(
     job_id: String,
 ) -> Result<(), String> {
     log_markdown(&crate::messages::render::cancel_job_requested(&job_id));
-    // A Rendering row being stopped leaves the recovery file too (#1916).
+    // A Rendering row being stopped reads Cancelled in the recovery file
+    // already (#1916, #1730).
     let (_, queued) = state.cancel_rows_to(&autosave_path(), |j| j.id == job_id);
     // A Queued job's status just changed here, directly — not from inside
     // the scheduler loop, which is what every other snapshot emission relies
@@ -1867,7 +1893,8 @@ pub async fn cancel_render_jobs(
     ));
     // A Queued job changed status outside the scheduler loop, which may not
     // be running at all; the loop handles a Rendering one's own update. A
-    // Rendering row being stopped left the recovery file above (#1916).
+    // Rendering row being stopped reads Cancelled in the recovery file
+    // already (#1916, #1730).
     if cancelled > 0 {
         emit_jobs_snapshot(&app, &state.jobs);
     }
@@ -2026,7 +2053,8 @@ pub fn discard_render_autosave() -> Result<(), String> {
 }
 
 /// Repopulates the job table from `.render_autosave.json` — Completed jobs
-/// show as "Finished"/100%, Pending ones as "Queued"/0%, both via stub
+/// show as "Finished"/100%, Pending ones as "Queued"/0%, or as "Cancelled" or
+/// "Error" when they had ended so (#1730), all via stub
 /// `ClipData` (the snapshot stores take_folder/name/status and the job's
 /// codec/fps, not the full scanner output). Matches dev's own recovery flow exactly
 /// (`main.rs`'s render-recovery modal rebuilds the same kind of stub with

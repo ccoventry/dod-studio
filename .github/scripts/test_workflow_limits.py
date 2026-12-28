@@ -43,7 +43,7 @@ class ReleaseWaitTests(unittest.TestCase):
     # The slowest release build was 23.2 min (experimental, 23 runs to 2026-12-20).
     SLOWEST_BUILD = 25
 
-    def test_release_jobs_outlast_the_ci_wait_plus_the_build(self):
+    def test_release_jobs_outlast_the_ci_wait_the_build_and_the_symbols(self):
         # require_ci_passed.py waits for running checks before the build. If the
         # wait plus the build passes the job limit, the job is killed mid-release,
         # after release_experimental.yml has deleted experimental-latest (#2155).
@@ -59,7 +59,11 @@ class ReleaseWaitTests(unittest.TestCase):
                     wait = re.search(r"require_ci_passed\.py[^\n]*--timeout (\d+)", body)
                     minutes = int(wait.group(1) if wait else default.group(1))
                     limit = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", body).group(1))
-                    self.assertGreaterEqual(limit, minutes + self.SLOWEST_BUILD)
+                    # The steps after the release is out have limits of their own.
+                    after = re.split(r"(?m)^      - ", body.split("tauri-apps/tauri-action@", 1)[1])[1:]
+                    steps = [re.search(r"(?m)^        timeout-minutes: (\d+)", step) for step in after]
+                    self.assertNotIn(None, steps, "a step after the release has no limit")
+                    self.assertGreaterEqual(limit, minutes + self.SLOWEST_BUILD + sum(int(s.group(1)) for s in steps))
 
     def test_both_release_workflows_wait_for_ci(self):
         for name in ("release_experimental.yml", "release_stable.yml"):

@@ -408,6 +408,7 @@ mod tests {
             video_file: None,
             alpha_folder: None,
             partial: None,
+            has_no_sound: false,
         }
     }
 

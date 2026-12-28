@@ -1,6 +1,6 @@
 //! `CaptureStreak::update_visuals` on the table Studio's
 //! `updateStreakVisuals` is tested on too (`studio/src/streak_visuals.test.js`),
-//! so the label the highlight table shows after a scan and after an edit
+//! so the label a highlight's card shows after a scan and after an edit
 //! can't drift apart (#2173).
 
 use super::*;
@@ -28,6 +28,7 @@ fn streak(kills: Vec<(i32, f32, String)>, start_index: usize, end_index: usize) 
         spectated: false,
         steam_id: None,
         recorded_this_demo: false,
+        headshots: Vec::new(),
     }
 }
 

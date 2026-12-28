@@ -1,6 +1,8 @@
 // strings/overviews.js: the app's text for the Overviews page.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { counted, plural } from '../plural.js';
+
 export const OVERVIEWS_STRINGS = {
   // ── overviews_pane.js: the Overviews page (#371) ────────────────────────
   OVERVIEWS: {
@@ -124,6 +126,6 @@ export const OVERVIEWS_STRINGS = {
     BADGE_OURS_TIP: 'The game has an overview for this map saved from this page',
     BADGE_EDITED: 'edited',
     BADGE_EDITED_TIP: 'You have changes for this map here',
-    footer: (map, areas, faces) => `${map}: ${areas} areas, ${faces} floor pieces`,
+    footer: (map, areas, faces) => `${map}: ${counted(areas, 'area', 'areas')}, ${faces} floor ${plural(faces, 'piece', 'pieces')}`,
   },
 };

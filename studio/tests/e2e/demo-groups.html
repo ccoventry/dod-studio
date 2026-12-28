@@ -4,7 +4,8 @@
   queue_match_groups.js, master_pane.js and the queue's right-click menu):
   the queue table, fed by a regroup whose `queue_match_groups` mock carries
   `split_halves`. See tests/e2e/README.md for the general shape. The test
-  sets the mock before calling __regroup().
+  sets the mock before calling __regroup(). window.__beginJob(name, kind)
+  holds a Split or Repair running for a demo until window.__endJob() (#2137).
 -->
 <html lang="en">
 <head>
@@ -37,6 +38,12 @@
     <option value="map">Map</option>
   </select>
   <table id="master-demo-table"><tbody id="master-demo-table-body"></tbody></table>
+  <div id="themed-confirm-modal" class="modal" style="display: none;">
+    <h2 id="themed-confirm-title">Confirm</h2>
+    <p id="themed-confirm-message"></p>
+    <button id="themed-confirm-ok-btn">Confirm</button>
+    <button id="themed-confirm-cancel-btn">Cancel</button>
+  </div>
 
   <script type="module">
     import { initMasterPane, renderMasterList } from '/src/master_pane.js';
@@ -45,6 +52,8 @@
     import { createQueueGroupBy } from '/src/queue_group_by.js';
     import { createQueueAttention } from '/src/queue_attention.js';
     import { startDemoContextMenu } from '/src/demo_context_menu.js';
+    import { initThemedConfirm } from '/src/themed_confirm.js';
+    import { DEMO_JOB, beginDemoJob } from '/src/queue_demo_jobs.js';
 
     const names = ['h1_p1.dem', 'h1_p2.dem', 'h1_p3.dem', 'whole.dem'];
     const demos = names.map((name, i) => ({
@@ -54,6 +63,7 @@
       streaks: Array.from({ length: i + 1 }, (_, k) => ({ kill_count: 3, selected: k === 0 && i > 0 })),
     }));
     let dirty = 0;
+    initThemedConfirm();
     initMasterPane();
     let selectedIdx = null;
     // The app's own select does not redraw the queue (queue_state.js draws
@@ -75,6 +85,9 @@
     window.__regroup = () => regroup();
     window.__groups = groups;
     window.__dirty = () => dirty;
+    window.__beginJob = (name, kind) => {
+      window.__endJob = beginDemoJob(demos.find((d) => d.name === name).path, DEMO_JOB[kind]);
+    };
     window.__harnessReady = true;
   </script>
 </body>

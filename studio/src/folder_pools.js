@@ -10,6 +10,7 @@ import { createCaptureOutputStatus } from './capture_output_status.js';
 import { createListEditor } from './list_editor.js';
 import { refreshLaunchGuard } from './capture_pane.js';
 import { refreshExportFolders } from './render_pane.js';
+import { renderCaptureSummary } from './capture_summary_ui.js';
 import { refreshSameDriveWarning } from './config_wiring.js';
 import { STRINGS } from './strings.js';
 import { BYTES_PER_GB } from './byte_size.js';
@@ -26,6 +27,9 @@ export function createFolderPools({ getDemos, persist, refreshSetup }) {
   // The open project's own folders on this PC, when it has them (#1085).
   const targetDrivesInEffect = () => effectiveSetting('target_drives', targetDrives);
   const renderExportDirsInEffect = () => effectiveSetting('render_export_dirs', renderExportDirs);
+  // The newest free-space read: an earlier one still out answers for a list
+  // that is gone.
+  let poolRead = 0;
 
   async function pickTargetDrive() {
     try {
@@ -45,26 +49,25 @@ export function createFolderPools({ getDemos, persist, refreshSetup }) {
     }
   }
 
-  // Counts the checks, so a slow answer about other drives is dropped.
-  let freeSpaceCheck = 0;
   async function updateExportPoolIndicator() {
     const indicator = document.querySelector('#export-pool-free-indicator');
     refreshSameDriveWarning(targetDrives);
     if (!indicator) return;
     // The drives a batch started now captures to, as the space check counts them.
     const drives = targetDrivesInEffect();
-    const check = ++freeSpaceCheck;
+    const read = ++poolRead;
     if (drives.length === 0) {
       indicator.textContent = STRINGS.MAIN.EXPORT_POOL_FREE_DEFAULT;
       return;
     }
     try {
       const bytes = await calculateExportPoolSpace(drives);
-      if (check !== freeSpaceCheck) return;
+      if (read !== poolRead) return;
       const gb = bytes / BYTES_PER_GB;
       indicator.textContent = STRINGS.MAIN.exportPoolFree(gb.toFixed(1));
     } catch (err) {
       console.error("Error calculating export pool space:", err);
+      if (read !== poolRead) return;
       indicator.textContent = STRINGS.MAIN.EXPORT_POOL_ERROR;
     }
   }
@@ -99,7 +102,13 @@ export function createFolderPools({ getDemos, persist, refreshSetup }) {
     fields: [{ key: 'value', type: 'text', primitive: true, placeholder: STRINGS.RENDER.EXPORT_DIR_ROW_PLACEHOLDER }],
     unique: true,
     browse: pickRenderExportDir,
-    onChange: () => { persist(); refreshSetup(); refreshSameDriveWarning(renderExportDirs, 'clips'); refreshExportFolders(); },
+    onChange: () => {
+      persist();
+      refreshSetup();
+      refreshSameDriveWarning(renderExportDirs, 'clips');
+      refreshExportFolders();
+      renderCaptureSummary();
+    },
   });
 
   // A typed path is added on Add; Browse adds the picked folder.

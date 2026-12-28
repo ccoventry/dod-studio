@@ -10,7 +10,9 @@ const HANDOFF: StartBy = StartBy::Handoff {
 };
 use super::*;
 use crate::project_folders::ProjectKey;
-use native::hlcr::autosave::{RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus};
+use native::hlcr::autosave::{
+    EndedRow, RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus,
+};
 use native::hlcr::scanner::ClipType;
 
 /// A hand-off's refusal as the user reads it (#2011).
@@ -53,6 +55,37 @@ fn attempt(stream: &str, outcome: RenderOutcome, path: &str) -> RenderAttempt {
         output_size_bytes: Some(7),
         error: None,
     }
+}
+
+/// #2067: a finished render whose file can't hold its kill times has them
+/// listed in app data, under the fingerprint the project keeps.
+#[test]
+fn a_finished_avi_has_its_kill_times_listed_under_its_fingerprint() {
+    use native::hlcr::take_meta::{self, SessionMeta};
+    use native::hlcr::take_plan::{PlannedKill, TakePlan};
+    let scratch = crate::test_support::Scratch::new("render_kill_list");
+    let take = scratch.path().join("take");
+    std::fs::create_dir_all(&take).unwrap();
+    let mut meta = SessionMeta::new("s", 300);
+    meta.plan = Some(TakePlan {
+        length_secs: 10.0,
+        kill_offsets_secs: vec![2.0],
+        sped_up: vec![],
+        lead_secs: None,
+        kills: vec![PlannedKill {
+            at_secs: 2.0,
+            headshot: true,
+            weapon: "K98".to_string(),
+        }],
+    });
+    take_meta::write(&take, &meta).unwrap();
+    let video = scratch.path().join("clip.avi");
+    std::fs::write(&video, video.display().to_string()).unwrap();
+    let render = attempt("all", RenderOutcome::Finished, &video.to_string_lossy());
+    let hash = leave_marks_of_render(&render, "s/take", &take.to_string_lossy()).unwrap();
+    let list = kill_list::list_dir().join(format!("{hash}.txt"));
+    assert_eq!(std::fs::read_to_string(&list).unwrap(), "v1//2.000,hs,K98");
+    let _ = std::fs::remove_file(list);
 }
 
 fn entry(stream: &str, outcome: RenderOutcome, path: &str, exists: bool) -> HistoryEntry {
@@ -407,6 +440,7 @@ fn with_resumable_renders_off_the_first_wave_needs_the_clips_alone() {
         alpha_folder: None,
         clip_name: None,
         partial: None,
+        has_no_sound: false,
     };
     let queued: Vec<JobTake> = [100, 300]
         .into_iter()
@@ -557,14 +591,24 @@ fn saved(path: &Path) -> RenderSessionData {
     serde_json::from_str(&std::fs::read_to_string(path).expect("a recovery file")).unwrap()
 }
 
-fn status_of(session: &RenderSessionData, name: &str) -> AutosaveJobStatus {
+fn entry_of<'a>(session: &'a RenderSessionData, name: &str) -> &'a AutosaveJob {
     session
         .jobs
         .iter()
         .find(|j| j.take_folder.ends_with(name))
         .unwrap_or_else(|| panic!("no entry for {name}"))
-        .status
-        .clone()
+}
+
+/// The status saved for a row that a recovery queues or lists as finished;
+/// one that comes back Cancelled or Error is read with `ended_of`.
+fn status_of(session: &RenderSessionData, name: &str) -> AutosaveJobStatus {
+    let entry = entry_of(session, name);
+    assert_eq!(entry.ended, None, "{name} had ended");
+    entry.status.clone()
+}
+
+fn ended_of(session: &RenderSessionData, name: &str) -> Option<EndedRow> {
+    entry_of(session, name).ended.clone()
 }
 
 /// A manager holding takes `a` (Completed) and `b` (Pending) as a recovery
@@ -613,6 +657,12 @@ fn end_batch(manager: &RenderManager, path: &Path) {
         manager.handles().end_batch_if_idle(path),
         "rows still active"
     );
+}
+
+/// The scheduler's cancel pass, where a test needs only what it does to the
+/// rows, not whether the page would be sent the list.
+fn cancel_pass(manager: &RenderManager) {
+    let _sends_the_list = manager.handles().cancel_rows_if_clearing();
 }
 
 fn id_of(manager: &RenderManager, folder_end: char) -> String {
@@ -842,36 +892,183 @@ fn a_stub_from_an_older_file_stays_a_stub_when_start_writes_the_file() {
     assert!(scanned.clip.is_some());
 }
 
-/// An Error row is written as Pending, as a mid-batch crash always has (the
-/// owner's call on this is #1730), and a Cancelled row is left out (#1916).
-#[test]
-fn start_after_a_retry_of_one_row_leaves_the_cancelled_row_out_and_writes_the_error_row_as_pending()
-{
-    let (manager, _dir, path) = recovered_manager_of(
-        "rm_1690_mixed",
-        vec![
-            autosave_job("a", AutosaveJobStatus::Completed, true),
-            autosave_job("b", AutosaveJobStatus::Pending, true),
-            autosave_job("c", AutosaveJobStatus::Pending, true),
-        ],
-    );
-    set_status(&manager, 'a', "Finished");
+// ── Rows Cancelled or Error when the batch started (#1730) ───────────────────
+//
+// The owner's call: after a crash they come back as they were, and only the
+// rows that were really queued count as pending.
+
+/// A batch of three that ended with `a` Finished, `b` Cancelled and `c`
+/// failed, then a Retry of `a` and Start, as in the issue.
+fn retried_after_a_mixed_batch(
+    tag: &str,
+) -> (RenderManager, crate::test_support::Scratch, PathBuf) {
+    let (manager, dir, path) = three_row_manager(tag);
+    start(&manager, &path).expect("starts");
     set_status(&manager, 'b', "Cancelled");
-    set_status(&manager, 'c', "Error");
+    fail(&manager, 'c', "boom");
+    end_batch(&manager, &path);
     let a = id_of(&manager, 'a');
     manager
         .requeue_rows(&path, |j| j.id == a)
         .expect("requeued");
     start(&manager, &path).expect("starts");
-    let on_disk = saved(&path);
-    for name in ["a", "c"] {
-        assert_eq!(
-            status_of(&on_disk, name),
-            AutosaveJobStatus::Pending,
-            "{name}"
-        );
+    (manager, dir, path)
+}
+
+/// The row's render failed, with `log` as what View Log shows.
+fn fail(manager: &RenderManager, folder_end: char, log: &str) {
+    set_status(manager, folder_end, "Error");
+    for j in lock_or_recover(&manager.jobs).iter_mut() {
+        if j.clip.take_folder.ends_with(folder_end) {
+            j.error_log = Some(log.to_string());
+        }
     }
-    assert!(!has_entry(&on_disk, "b"), "the cancelled row is left out");
+}
+
+/// The rows the next start's Recover brings back.
+fn next_start_recovers(path: &Path) -> RenderManager {
+    let manager = RenderManager::new();
+    manager.recover_from(path, &settings()).expect("recovers");
+    manager
+}
+
+fn error_log_of(manager: &RenderManager, folder_end: char) -> Option<String> {
+    let id = id_of(manager, folder_end);
+    lock_or_recover(&manager.jobs)
+        .iter()
+        .find(|j| j.id == id)
+        .and_then(|j| j.error_log.clone())
+}
+
+#[test]
+fn start_after_a_retry_of_one_row_saves_the_cancelled_and_error_rows_as_they_were() {
+    let (_manager, _dir, path) = retried_after_a_mixed_batch("rm_1730_mixed");
+    let on_disk = saved(&path);
+    assert_eq!(status_of(&on_disk, "a"), AutosaveJobStatus::Pending);
+    assert_eq!(ended_of(&on_disk, "b"), Some(EndedRow::Cancelled));
+    assert_eq!(
+        ended_of(&on_disk, "c"),
+        Some(EndedRow::Error {
+            log: Some("boom".to_string())
+        })
+    );
+    let offer = next_start_offer(&path).expect("a is still to render");
+    assert_eq!((offer.pending_count, offer.completed_count), (1, 0));
+}
+
+#[test]
+fn rows_cancelled_or_failed_before_the_batch_come_back_as_they_were() {
+    let (_manager, _dir, path) = retried_after_a_mixed_batch("rm_1730_recovers");
+    let next = next_start_recovers(&path);
+    assert_eq!(status_of_row(&next, 'a'), "Queued");
+    assert_eq!(status_of_row(&next, 'b'), "Cancelled");
+    assert_eq!(status_of_row(&next, 'c'), "Error");
+    assert_eq!(error_log_of(&next, 'c').as_deref(), Some("boom"));
+    assert_eq!(start_config_of(&next).expect("a can start").1, 1);
+}
+
+/// A second crash, after the recovered batch started again, tells the same.
+#[test]
+fn a_recovered_error_row_is_still_one_after_a_second_crash() {
+    let (_manager, _dir, path) = retried_after_a_mixed_batch("rm_1730_twice");
+    let next = next_start_recovers(&path);
+    start(&next, &path).expect("starts");
+    let again = next_start_recovers(&path);
+    assert_eq!(status_of_row(&again, 'b'), "Cancelled");
+    assert_eq!(status_of_row(&again, 'c'), "Error");
+}
+
+/// The file is rewritten whole when a row is reset into a running batch: a
+/// row that failed in this batch was left to render when it began (#1916).
+#[test]
+fn a_row_that_failed_in_this_batch_is_queued_again_after_a_rewrite_of_the_file() {
+    let (manager, _dir, path) = three_row_manager("rm_1730_failed_now");
+    start(&manager, &path).expect("starts");
+    fail(&manager, 'b', "boom");
+    manager
+        .requeue_rows(&path, |j| j.clip.take_folder.ends_with('a'))
+        .expect("requeued");
+    assert_eq!(status_of(&saved(&path), "b"), AutosaveJobStatus::Pending);
+    assert_eq!(status_of_row(&next_start_recovers(&path), 'b'), "Queued");
+}
+
+#[test]
+fn a_failed_row_reset_before_the_recovered_batch_starts_is_queued_after_a_crash() {
+    let (_manager, _dir, path) = retried_after_a_mixed_batch("rm_1730_reset_idle");
+    let next = next_start_recovers(&path);
+    next.requeue_rows(&path, |j| j.clip.take_folder.ends_with('c'))
+        .expect("requeued");
+    let on_disk = saved(&path);
+    assert_eq!(status_of(&on_disk, "c"), AutosaveJobStatus::Pending);
+    assert_eq!(ended_of(&on_disk, "b"), Some(EndedRow::Cancelled));
+    assert_eq!(next_start_offer(&path).map(|o| o.pending_count), Some(2));
+}
+
+/// A scan of takes all rendered before holds a file with nothing left to
+/// render, which the next start doesn't offer; no render was started, so a
+/// Retry alone doesn't change that.
+#[test]
+fn a_retry_with_nothing_left_to_render_in_the_file_offers_no_recovery() {
+    let (manager, _dir, path) = recovered_manager_of(
+        "rm_1730_retry_after_scan",
+        vec![
+            autosave_job("a", AutosaveJobStatus::Completed, true),
+            autosave_job("b", AutosaveJobStatus::Completed, true),
+        ],
+    );
+    manager
+        .requeue_rows(&path, |j| j.clip.take_folder.ends_with('a'))
+        .expect("requeued");
+    assert!(next_start_offer(&path).is_none());
+    start(&manager, &path).expect("starts");
+    assert_eq!(next_start_offer(&path).map(|o| o.pending_count), Some(1));
+}
+
+#[test]
+fn a_reset_stub_row_asks_for_a_scan_before_start_while_it_waits() {
+    let stub = |name| AutosaveJob {
+        ended: Some(EndedRow::Cancelled),
+        ..autosave_job(name, AutosaveJobStatus::Pending, false)
+    };
+    let (manager, _dir, path) = recovered_manager_of(
+        "rm_1730_reset_stub",
+        vec![
+            stub("old"),
+            stub("spare"),
+            autosave_job("b", AutosaveJobStatus::Pending, true),
+        ],
+    );
+    assert!(start_config_of(&manager).is_ok(), "b can start");
+    manager
+        .requeue_rows(&path, |j| j.status == "Cancelled")
+        .expect("requeued");
+    // The message names a row that still waits.
+    manager.cancel_rows_to(&path, |j| j.clip.take_folder.ends_with("spare"));
+    let err = start_config_of(&manager).unwrap_err();
+    assert!(
+        err.starts_with("recovered batch: scan again to set ") && err.contains("old"),
+        "{err}"
+    );
+    // Cancelled again, it is no longer in the way.
+    manager.cancel_rows_to(&path, |j| j.clip.take_folder.ends_with("old"));
+    assert_eq!(start_config_of(&manager).expect("b can start").1, 1);
+}
+
+/// A cancelled row saved without its take renders nothing, so it is no
+/// reason to ask for a scan before Start.
+#[test]
+fn a_cancelled_stub_does_not_hold_up_a_recovered_batch() {
+    let mut stub = autosave_job("old", AutosaveJobStatus::Pending, false);
+    stub.ended = Some(EndedRow::Cancelled);
+    let manager = RenderManager::new();
+    manager.install_recovered(
+        session(vec![
+            stub,
+            autosave_job("b", AutosaveJobStatus::Pending, true),
+        ]),
+        &settings(),
+    );
+    assert_eq!(start_config_of(&manager).expect("b can start").1, 1);
 }
 
 #[test]
@@ -1136,7 +1333,7 @@ fn a_second_clear_queue_while_the_batch_stops_empties_the_list_once() {
     start(&manager, &path).expect("starts");
     assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
     assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
-    manager.handles().cancel_rows_if_clearing();
+    cancel_pass(&manager);
     end_batch(&manager, &path);
     assert_eq!(row_count(&manager), 0);
     assert!(!manager.clearing.load(Ordering::SeqCst), "no mark is left");
@@ -1278,8 +1475,40 @@ fn a_waiting_handoff_carries_the_clear_count_read_under_the_lock() {
 fn the_cancel_pass_leaves_rows_alone_without_a_clear() {
     let (manager, _dir, path) = recovered_manager("rm_1885_no_clear_pass");
     start(&manager, &path).expect("starts");
-    manager.handles().cancel_rows_if_clearing();
+    assert!(
+        !manager.handles().cancel_rows_if_clearing(),
+        "nothing changed, so nothing to send"
+    );
     assert_eq!(status_of_row(&manager, 'b'), "Queued");
+}
+
+#[test]
+fn the_cancel_pass_says_when_queued_rows_became_cancelled() {
+    // #2317: the pass that cancels the Queued rows sends the page the list,
+    // so they don't show as Queued while a slow render stops.
+    let (manager, _dir, path) = recovered_manager("rm_2317_cancel_sends");
+    start(&manager, &path).expect("starts");
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+    assert!(
+        manager.handles().cancel_rows_if_clearing(),
+        "a Queued row became Cancelled: the list is sent"
+    );
+    assert_eq!(status_of_row(&manager, 'b'), "Cancelled");
+}
+
+#[test]
+fn the_cancel_pass_after_the_cancelling_one_sends_nothing_again() {
+    // #2317: the list goes once for the change, not on every pass while a
+    // slow render stops.
+    let (manager, _dir, path) = recovered_manager("rm_2317_cancel_sends_once");
+    start(&manager, &path).expect("starts");
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+    cancel_pass(&manager);
+    assert!(
+        !manager.handles().cancel_rows_if_clearing(),
+        "the next pass changes nothing, so the list is not sent again"
+    );
+    assert_eq!(status_of_row(&manager, 'b'), "Cancelled");
 }
 
 #[test]
@@ -1288,7 +1517,10 @@ fn the_cancel_pass_stops_a_rendering_row_and_the_batch_waits_for_it() {
     start(&manager, &path).expect("starts");
     set_status(&manager, 'b', "Rendering");
     manager.clear_or_defer(&path);
-    manager.handles().cancel_rows_if_clearing();
+    assert!(
+        !manager.handles().cancel_rows_if_clearing(),
+        "a render told to stop is still Rendering: no row changed"
+    );
     let flag = lock_or_recover(&manager.jobs)
         .iter()
         .find(|j| j.clip.take_folder.ends_with('b'))
@@ -1306,7 +1538,7 @@ fn a_reset_while_clear_queue_stops_the_batch_is_refused() {
     let (manager, _dir, path) = recovered_manager("rm_1885_reset_during");
     start(&manager, &path).expect("starts");
     manager.clear_or_defer(&path);
-    manager.handles().cancel_rows_if_clearing();
+    cancel_pass(&manager);
     assert_eq!(
         manager
             .requeue_rows(&path, |j| j.clip.take_folder.ends_with('b'))
@@ -1532,7 +1764,7 @@ fn a_handoff_whose_clip_went_with_a_cleared_batch_is_refused_as_cleared() {
     start(&manager, &path).expect("starts");
     let queued = merge_new_take(&manager, &path).expect("queued");
     assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
-    manager.handles().cancel_rows_if_clearing();
+    cancel_pass(&manager);
     end_batch(&manager, &path);
     let refused = manager.claim_start(true).unwrap_err();
     assert_eq!(
@@ -1680,7 +1912,7 @@ fn a_scan_after_the_cleared_batch_ended_is_merged() {
     let (manager, _dir, path) = recovered_manager("rm_1881_scan_after");
     start(&manager, &path).expect("starts");
     manager.clear_or_defer(&path);
-    manager.handles().cancel_rows_if_clearing();
+    cancel_pass(&manager);
     end_batch(&manager, &path);
     let summary = merge_new_take(&manager, &path).expect("merged");
     assert_eq!(summary.added, 1);
@@ -1911,7 +2143,7 @@ fn every_clear_queue_that_empties_the_list_is_counted() {
         0,
         "not until the list goes"
     );
-    manager.handles().cancel_rows_if_clearing();
+    cancel_pass(&manager);
     end_batch(&manager, &path);
     assert_eq!(
         manager.clears.load(Ordering::SeqCst),
@@ -1959,7 +2191,7 @@ fn closing_studio_while_clear_queue_stops_the_batch_offers_nothing_at_the_next_s
     start(&manager, &path).expect("starts");
     set_status(&manager, 'b', "Rendering");
     assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
-    manager.handles().cancel_rows_if_clearing();
+    cancel_pass(&manager);
     assert!(
         !path.exists(),
         "the recovery file went with the Clear Queue"
@@ -2023,7 +2255,7 @@ fn a_cleared_batch_still_ends_with_its_list_emptied() {
     let (manager, _dir, path) = three_row_manager("rm_1904_ends");
     start(&manager, &path).expect("starts");
     assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
-    manager.handles().cancel_rows_if_clearing();
+    cancel_pass(&manager);
     end_batch(&manager, &path);
     assert_eq!(row_count(&manager), 0);
     assert!(!manager.clearing.load(Ordering::SeqCst), "no mark is left");
@@ -2193,10 +2425,10 @@ fn a_saved_row_keeps_its_batch_rate_through_a_recovery() {
 
 // ── Rows cancelled while a batch runs (#1916) ────────────────────────────────
 //
-// The owner's call: a recovery offer leaves Cancelled rows out and offers
-// Error rows again, and the file follows a cancel in the same jobs lock while
-// a batch runs. Each test stops where Studio could close or crash and asks
-// what the next start would offer.
+// The owner's call: a recovery offer leaves Cancelled rows out (they come back
+// Cancelled, #1730) and offers the batch's Error rows again, and the file
+// follows a cancel in the same jobs lock while a batch runs. Each test stops
+// where Studio could close or crash and asks what the next start would offer.
 
 /// A row's Cancel through `cancel_rows_to`, as the Cancel commands make it.
 fn cancel(manager: &RenderManager, path: &Path, folder_end: char) {
@@ -2216,7 +2448,8 @@ fn a_waiting_row_cancelled_during_a_batch_is_not_offered_after_a_crash() {
     assert_eq!(status_of_row(&manager, 'c'), "Cancelled");
     let offer = next_start_offer(&path).expect("b is still to render");
     assert_eq!((offer.pending_count, offer.completed_count), (1, 1));
-    assert!(!has_entry(&saved(&path), "c"));
+    assert_eq!(ended_of(&saved(&path), "c"), Some(EndedRow::Cancelled));
+    assert_eq!(status_of_row(&next_start_recovers(&path), 'c'), "Cancelled");
 }
 
 #[test]
@@ -2229,7 +2462,7 @@ fn a_rendering_row_cancelled_during_a_batch_is_not_offered_after_a_crash() {
     assert_eq!(status_of_row(&manager, 'b'), "Rendering");
     let offer = next_start_offer(&path).expect("c is still to render");
     assert_eq!(offer.pending_count, 1);
-    assert!(!has_entry(&saved(&path), "b"));
+    assert_eq!(ended_of(&saved(&path), "b"), Some(EndedRow::Cancelled));
     assert_eq!(status_of(&saved(&path), "c"), AutosaveJobStatus::Pending);
 }
 
@@ -2241,16 +2474,16 @@ fn an_error_row_is_still_offered_after_a_crash_when_another_row_is_cancelled() {
     cancel(&manager, &path, 'c');
     let on_disk = saved(&path);
     assert_eq!(status_of(&on_disk, "b"), AutosaveJobStatus::Pending);
-    assert!(!has_entry(&on_disk, "c"));
+    assert_eq!(ended_of(&on_disk, "c"), Some(EndedRow::Cancelled));
     assert_eq!(next_start_offer(&path).map(|o| o.pending_count), Some(1));
 }
 
 #[test]
-fn a_cancelled_row_is_left_out_of_the_file_with_no_batch_running() {
+fn a_cancelled_row_is_not_offered_with_no_batch_running() {
     let (manager, _dir, path) = three_row_manager("rm_1916_cancel_idle");
     cancel(&manager, &path, 'c');
     let on_disk = saved(&path);
-    assert!(!has_entry(&on_disk, "c"));
+    assert_eq!(ended_of(&on_disk, "c"), Some(EndedRow::Cancelled));
     assert_eq!(status_of(&on_disk, "b"), AutosaveJobStatus::Pending);
     assert_eq!(next_start_offer(&path).map(|o| o.pending_count), Some(1));
 }
@@ -2268,20 +2501,20 @@ fn a_cancel_while_clear_queue_stops_the_batch_does_not_write_the_file_back() {
 
 /// Cancel on one row, as `cancel_render_job` picks it by id.
 #[test]
-fn a_cancel_of_one_rendering_row_by_id_takes_its_entry_out_of_the_file() {
+fn a_cancel_of_one_rendering_row_by_id_marks_its_entry_cancelled() {
     let (manager, _dir, path) = three_row_manager("rm_1916_cancel_one_id");
     start(&manager, &path).expect("starts");
     set_status(&manager, 'b', "Rendering");
     let b = id_of(&manager, 'b');
     assert_eq!(manager.cancel_rows_to(&path, |j| j.id == b), (1, 0));
-    assert!(!has_entry(&saved(&path), "b"));
+    assert_eq!(ended_of(&saved(&path), "b"), Some(EndedRow::Cancelled));
     assert_eq!(next_start_offer(&path).map(|o| o.pending_count), Some(1));
 }
 
 /// Cancel (N) on the ticked rows, as `cancel_render_jobs` picks them: the
-/// Finished row is left alone and the Rendering one leaves the file.
+/// Finished row is left alone and the Rendering one's entry reads Cancelled.
 #[test]
-fn a_cancel_of_ticked_rows_takes_a_rendering_rows_entry_out_of_the_file() {
+fn a_cancel_of_ticked_rows_marks_a_rendering_rows_entry_cancelled() {
     let (manager, _dir, path) = three_row_manager("rm_1916_cancel_ticked");
     start(&manager, &path).expect("starts");
     set_status(&manager, 'b', "Rendering");
@@ -2291,12 +2524,12 @@ fn a_cancel_of_ticked_rows_takes_a_rendering_rows_entry_out_of_the_file() {
         (1, 0)
     );
     let on_disk = saved(&path);
-    assert!(!has_entry(&on_disk, "b"));
+    assert_eq!(ended_of(&on_disk, "b"), Some(EndedRow::Cancelled));
     assert_eq!(status_of(&on_disk, "a"), AutosaveJobStatus::Completed);
 }
 
 /// FFmpeg ended Finished just as the Cancel reached the render, which had
-/// taken the row's entry out already.
+/// marked the row's entry Cancelled already.
 #[test]
 fn a_rendering_row_that_finishes_as_it_is_cancelled_is_still_offered_as_finished() {
     let (manager, _dir, path) = three_row_manager("rm_1916_finish_as_cancelled");
@@ -2316,7 +2549,7 @@ fn a_rendering_row_that_finishes_as_it_is_cancelled_is_still_offered_as_finished
 }
 
 /// An older file's Completed stub matches a row on its folder alone, so the
-/// cancel takes only the row's own Pending entry.
+/// cancel marks only the row's own Pending entry.
 #[test]
 fn a_cancel_during_a_batch_keeps_a_completed_stub_of_the_same_folder() {
     let (manager, _dir, path) = three_row_manager("rm_1916_stub_kept");
@@ -2329,13 +2562,213 @@ fn a_cancel_during_a_batch_keeps_a_completed_stub_of_the_same_folder() {
         .insert(0, autosave_job("c", AutosaveJobStatus::Completed, false));
     cancel(&manager, &path, 'c');
     let on_disk = saved(&path);
-    let entries_for_c = on_disk
+    let entries_for_c: Vec<_> = entries_for(&on_disk, "c")
+        .into_iter()
+        .map(|j| (j.status.clone(), j.ended.clone()))
+        .collect();
+    assert_eq!(
+        entries_for_c,
+        [
+            (AutosaveJobStatus::Completed, None),
+            (AutosaveJobStatus::Pending, Some(EndedRow::Cancelled)),
+        ]
+    );
+}
+
+// ── A row removed while a batch runs (#2248) ─────────────────────────────────
+
+/// Remove on the row whose folder ends in `folder_end`, as
+/// `remove_render_job`, `remove_render_jobs` and Delete Take's rows do it:
+/// the rows go under the jobs lock, then the batch state settles.
+fn remove(manager: &RenderManager, path: &Path, folder_end: char) {
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        let removed = manager.remove_rows(&mut jobs, |j| j.clip.take_folder.ends_with(folder_end));
+        assert_eq!(removed, 1);
+    }
+    settle_batch_state_to(manager, path);
+}
+
+#[test]
+fn a_waiting_row_removed_during_a_batch_is_not_offered_after_a_crash() {
+    let (manager, _dir, path) = three_row_manager("rm_2248_remove_queued");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Rendering");
+    remove(&manager, &path, 'c');
+    assert!(!has_entry(&saved(&path), "c"));
+    let offer = next_start_offer(&path).expect("b is still to render");
+    assert_eq!((offer.pending_count, offer.completed_count), (1, 1));
+}
+
+/// A Finished row removed mid-batch is not listed back as rendered either,
+/// as the file written with no batch running leaves it out.
+#[test]
+fn a_finished_row_removed_during_a_batch_leaves_the_file_too() {
+    let (manager, _dir, path) = three_row_manager("rm_2248_remove_finished");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Rendering");
+    remove(&manager, &path, 'a');
+    let on_disk = saved(&path);
+    assert!(!has_entry(&on_disk, "a"));
+    assert_eq!(status_of(&on_disk, "b"), AutosaveJobStatus::Pending);
+    assert_eq!(status_of(&on_disk, "c"), AutosaveJobStatus::Pending);
+    let offer = next_start_offer(&path).expect("b and c are still to render");
+    assert_eq!((offer.pending_count, offer.completed_count), (2, 0));
+}
+
+/// A recovered take with a plain and a HUD entry, as a separate-HUD capture
+/// leaves it, plus `q` to render. `with_clip: false` gives an older file's
+/// stubs, which carry no stream.
+fn hud_pair_manager(
+    tag: &str,
+    status: AutosaveJobStatus,
+    with_clip: bool,
+) -> (RenderManager, crate::test_support::Scratch, PathBuf) {
+    let plain = autosave_job("p", status.clone(), with_clip);
+    let mut hud = autosave_job("p", status, with_clip);
+    if let Some(clip) = hud.clip.as_mut() {
+        clip.clip_type = ClipType::HudOnly;
+    }
+    let q = autosave_job("q", AutosaveJobStatus::Pending, true);
+    recovered_manager_of(tag, vec![plain, hud, q])
+}
+
+fn entries_for<'a>(session: &'a RenderSessionData, name: &str) -> Vec<&'a AutosaveJob> {
+    session
         .jobs
         .iter()
-        .filter(|j| j.take_folder.ends_with('c'))
-        .count();
-    assert_eq!(entries_for_c, 1);
-    assert_eq!(status_of(&on_disk, "c"), AutosaveJobStatus::Completed);
+        .filter(|j| j.take_folder.ends_with(name))
+        .collect()
+}
+
+/// How the pair's two entries read: the plain one's, then the HUD one's.
+fn hud_pair_ended(session: &RenderSessionData) -> (Option<EndedRow>, Option<EndedRow>) {
+    let ended = |hud: bool| {
+        let entry = entries_for(session, "p").into_iter().find(|j| {
+            j.clip
+                .as_ref()
+                .is_some_and(|c| (c.clip_type == ClipType::HudOnly) == hud)
+        });
+        entry.expect("the pair's entry").ended.clone()
+    };
+    (ended(false), ended(true))
+}
+
+/// The plain row of the take is still to render, which says nothing about the
+/// HUD row that failed before this batch (#1730).
+#[test]
+fn a_hud_row_that_failed_before_the_batch_stays_error_beside_its_queued_plain_row() {
+    let (manager, _dir, path) =
+        hud_pair_manager("rm_1730_hud_error", AutosaveJobStatus::Pending, true);
+    start(&manager, &path).expect("starts");
+    for j in lock_or_recover(&manager.jobs).iter_mut() {
+        let hud = j.clip.clip_type == ClipType::HudOnly;
+        j.status = if hud { "Error" } else { "Finished" }.to_string();
+    }
+    end_batch(&manager, &path);
+    manager
+        .requeue_rows(&path, |j| j.status == "Finished")
+        .expect("requeued");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'q', "Finished");
+    // Rewritten from the held file, as a Reset into a running batch does.
+    manager
+        .requeue_rows(&path, |j| j.clip.take_folder.ends_with('q'))
+        .expect("requeued");
+    let (plain, hud) = hud_pair_ended(&saved(&path));
+    assert_eq!(plain, None);
+    assert_eq!(hud, Some(EndedRow::Error { log: None }));
+}
+
+/// Each row in turn, so the order of the pair's entries can't hide a match on
+/// the folder alone (#1730).
+#[test]
+fn a_cancelled_row_of_a_hud_pair_leaves_the_other_rows_entry_to_render() {
+    for hud in [true, false] {
+        let (manager, _dir, path) = hud_pair_manager(
+            &format!("rm_1730_hud_cancel_{hud}"),
+            AutosaveJobStatus::Pending,
+            true,
+        );
+        start(&manager, &path).expect("starts");
+        manager.cancel_rows_to(&path, |j| {
+            j.clip.take_folder.ends_with('p') && (j.clip.clip_type == ClipType::HudOnly) == hud
+        });
+        let cancelled = |yes: bool| yes.then_some(EndedRow::Cancelled);
+        assert_eq!(
+            hud_pair_ended(&saved(&path)),
+            (cancelled(!hud), cancelled(hud))
+        );
+    }
+}
+
+/// The two rows of a HUD pair share a take folder, so the match takes the
+/// stream too: the removed HUD row's entry goes, the plain row's stays.
+#[test]
+fn a_removed_hud_row_takes_only_its_own_entry() {
+    let (manager, _dir, path) =
+        hud_pair_manager("rm_2248_hud_pair", AutosaveJobStatus::Pending, true);
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'q', "Rendering");
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        let removed = manager.remove_rows(&mut jobs, |j| j.clip.clip_type == ClipType::HudOnly);
+        assert_eq!(removed, 1);
+    }
+    settle_batch_state_to(&manager, &path);
+    let on_disk = saved(&path);
+    let p = entries_for(&on_disk, "p");
+    assert_eq!(p.len(), 1);
+    assert_eq!(
+        p[0].clip.as_ref().expect("the plain row's clip").clip_type,
+        ClipType::Single
+    );
+}
+
+/// A scan's refresh changes a row's clip (its frames, its name) but not its
+/// take or stream, so the row keeps its entry when another row is removed.
+#[test]
+fn a_row_a_scan_refreshed_keeps_its_entry_when_another_is_removed() {
+    let (manager, _dir, path) = three_row_manager("rm_2248_refreshed");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Rendering");
+    for job in lock_or_recover(&manager.jobs).iter_mut() {
+        if job.clip.take_folder.ends_with('a') || job.clip.take_folder.ends_with('b') {
+            job.clip.frame_count += 7;
+            job.clip.base_name = "renamed".into();
+        }
+    }
+    remove(&manager, &path, 'c');
+    let on_disk = saved(&path);
+    assert!(has_entry(&on_disk, "a"));
+    assert!(has_entry(&on_disk, "b"));
+    assert!(!has_entry(&on_disk, "c"));
+}
+
+/// An older file's two Completed stubs for a HUD pair carry no stream, so
+/// each matches either row: removing one row leaves both while the other is
+/// listed. Kept on purpose: one entry per row would drop one of a row's two
+/// entries (a stub and a Pending entry for one folder, as in
+/// `a_cancel_during_a_batch_keeps_a_completed_stub_of_the_same_folder`) when
+/// another row is removed.
+#[test]
+fn an_older_files_stub_pair_keeps_both_entries_while_one_row_stays() {
+    let (manager, _dir, path) =
+        hud_pair_manager("rm_2248_stub_pair", AutosaveJobStatus::Completed, false);
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'q', "Rendering");
+    let first = lock_or_recover(&manager.jobs)
+        .iter()
+        .find(|j| j.clip.take_folder.ends_with('p'))
+        .expect("a row of p")
+        .id
+        .clone();
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        assert_eq!(manager.remove_rows(&mut jobs, |j| j.id == first), 1);
+    }
+    settle_batch_state_to(&manager, &path);
+    assert_eq!(entries_for(&saved(&path), "p").len(), 2);
 }
 
 // ── A clip a running batch rendered before its hand-off arrived (#2024) ──────

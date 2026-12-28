@@ -10,7 +10,7 @@ describe('batchMarkedText (#1667)', () => {
     const dispatch = newDispatch();
     [0, 1].forEach((i) => markBlockCaptured(block(i), dispatch, {}));
     [0, 1, 2].forEach((i) => markBlockCaptured(block(i), dispatch, {}));
-    expect(batchMarkedText(dispatch)).toBe(' 3 highlight(s) marked Captured.');
+    expect(batchMarkedText(dispatch)).toBe(' 3 highlights marked Captured.');
   });
 
   it('counts a highlight once when its status was reset between the two passes', () => {
@@ -18,7 +18,7 @@ describe('batchMarkedText (#1667)', () => {
     markBlockCaptured(block(0), dispatch, {});
     delete dispatch.streaks[0].status;
     [0, 1, 2].forEach((i) => markBlockCaptured(block(i), dispatch, {}));
-    expect(batchMarkedText(dispatch)).toBe(' 3 highlight(s) marked Captured.');
+    expect(batchMarkedText(dispatch)).toBe(' 3 highlights marked Captured.');
   });
 
   it('says nothing when no highlight was marked', () => {

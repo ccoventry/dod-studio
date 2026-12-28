@@ -16,6 +16,7 @@ vi.mock('./capture_output_status.js', () => ({ createCaptureOutputStatus: () => 
 vi.mock('./list_editor.js', () => ({ createListEditor: () => ({ render() {}, addItem() {}, removeItem() {} }) }));
 vi.mock('./capture_pane.js', () => ({ refreshLaunchGuard: vi.fn() }));
 vi.mock('./render_pane.js', () => ({ refreshExportFolders: vi.fn() }));
+vi.mock('./capture_summary_ui.js', () => ({ renderCaptureSummary: vi.fn() }));
 vi.mock('./config_wiring.js', () => ({ refreshSameDriveWarning: vi.fn() }));
 
 const GIB = 1024 ** 3;

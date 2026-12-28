@@ -106,8 +106,9 @@ pub(super) fn ramps(
 }
 
 /// `ramps` as the take plan's sped-up stretches (#1084's checks), at
-/// `speed`, where `offset` places a tick in seconds from the recording's
-/// first frame on the clock the batch runs on.
+/// `speed` (`KillGaps::ramp_speed`, so never faster than the game plays),
+/// where `offset` places a tick in seconds from the recording's first frame
+/// on the clock the batch runs on.
 pub(super) fn sped_up(ramps: &[Ramp], speed: f32, offset: impl Fn(i32) -> f64) -> Vec<SpedUp> {
     ramps
         .iter()
@@ -247,9 +248,8 @@ mod tests {
             off_tick: 2600,
         }];
         // Recording starts at tick 500, 100 ticks a second.
-        let stretches = sped_up(&ramps, 4.0, |tick| f64::from(tick - 500) / 100.0);
         assert_eq!(
-            stretches,
+            sped_up(&ramps, 4.0, |tick| f64::from(tick - 500) / 100.0),
             vec![SpedUp {
                 from_secs: 7.0,
                 to_secs: 21.0,

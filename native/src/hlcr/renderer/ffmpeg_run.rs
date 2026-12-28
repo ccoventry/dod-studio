@@ -211,7 +211,7 @@ pub(super) async fn run_to_end(
 fn ffmpeg_command(job: &RenderJob, args: Vec<String>, cwd: &Path) -> Command {
     let mut cmd = Command::new(&job.config.ffmpeg_path);
     #[cfg(target_os = "windows")]
-    cmd.creation_flags(0x08000000);
+    cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
     cmd.kill_on_drop(true);
     cmd.args(args);
     cmd.current_dir(cwd);

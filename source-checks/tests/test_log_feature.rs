@@ -10,6 +10,8 @@
     clippy::expect_used,
     reason = "integration test: its helpers sit outside a #[test], where clippy.toml's test allowance does not reach (#1179)"
 )]
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
 
 use std::path::Path;
 use std::process::Command;

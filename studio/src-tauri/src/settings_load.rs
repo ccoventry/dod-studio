@@ -1,6 +1,7 @@
 //! Reading the settings file at start-up: missing (a fresh install), read,
 //! or there but unreadable, which starts Studio with a fresh install's
-//! settings and says so in the activity log and a toast (#1820).
+//! settings (finishing clips aside, `defaults_for_existing_install`) and says
+//! so in the activity log and a toast (#1820).
 //! `AppSettings::load_or_default` acts on what this finds.
 
 use crate::messages::settings as msg;
@@ -50,11 +51,25 @@ pub(crate) fn fresh_install() -> AppSettings {
     }
 }
 
-/// A fresh install's settings, standing in for a file that exists but
-/// couldn't be read: the toast at start-up says so. Once saved they read back
-/// as anyone's, so what older projects start from waits as on a new PC.
+/// What stands in for saved settings that can't be read: a fresh install's,
+/// except "Finish clips automatically", which only a truly fresh install
+/// starts with (#440). The file says this install already existed, and it may
+/// have had that off.
+pub(crate) fn defaults_for_existing_install() -> AppSettings {
+    AppSettings {
+        finish_clips_after_batch: false,
+        ..AppSettings::default()
+    }
+}
+
+/// [`defaults_for_existing_install`] for a file that exists but couldn't be
+/// read at all: the toast at start-up says so. Once saved they read back as
+/// anyone's, so what older projects start from waits as on a new PC (#1085).
 pub(crate) fn fresh_after_unreadable() -> AppSettings {
-    let mut settings = fresh_install();
+    let mut settings = AppSettings {
+        snapshot_waits_for_project: true,
+        ..defaults_for_existing_install()
+    };
     settings.kept.mark_reset();
     settings
 }

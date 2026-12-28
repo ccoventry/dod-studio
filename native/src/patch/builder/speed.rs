@@ -234,10 +234,10 @@ mod tests {
     fn the_ramp_aliases_set_the_demo_speed_and_put_it_back() {
         let mut config = PatcherConfig::default();
         config.kill_gaps.mode = crate::patch::types::KillGapMode::FastForward;
-        config.kill_gaps.speed = 6.0;
+        config.kill_gaps.speed = 2.5;
         assert_eq!(
             ramp_alias_lines(&config),
-            "alias sys_ramp_on \"dem_speed 6\"\nalias sys_ramp_off \"dem_speed 1\"\n"
+            "alias sys_ramp_on \"dem_speed 2.5\"\nalias sys_ramp_off \"dem_speed 1\"\n"
         );
         // Kept gaps: still defined, at the default speed.
         config.kill_gaps.mode = crate::patch::types::KillGapMode::Keep;
