@@ -1,6 +1,7 @@
 // The unfinished new look (new_ui_switch.js, page_shell.js): off, and out of reach
 // in an installed release; on, a sidebar that opens today's pages; off again, the
-// window as it was. The real app shell, with demos in the queue.
+// window as it was. The real app shell, with demos in the queue. Its Demos list is
+// new-demos-list.spec.js's.
 import { test, expect, waitForBoot } from './fixtures.js';
 import { makeDemos } from './sizing-data.js';
 
@@ -239,96 +240,3 @@ test('today\'s look keeps the Explorer\'s limit at 500px short of the window', a
   await page.locator('.nav-tab-btn[data-nav="demo-analyzer"]').click();
   expect(await widestExplorer(page)).toBe(700);
 });
-
-for (const width of [800, 1200, 1440, 1920]) {
-  test(`the queue shows whole file names and every column beside the sidebar, ${width}px wide`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await boot(page, { on: true });
-    // A usual name: the date, the event and the map.
-    await page.evaluate(() => document.querySelectorAll('#master-demo-table-body td:nth-child(2) > span:first-child')
-      .forEach((name) => { name.textContent = '2026-09-28_scrim_avalanche.dem'; }));
-    const wrapper = page.locator('#pane-workspace .table-wrapper');
-    expect(await wrapper.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
-    const cut = await page.locator('#master-demo-table :is(th, td), #master-demo-table-body td:nth-child(2) > span:first-child')
-      .evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent.trim()));
-    expect(cut).toEqual([]);
-    if (width < 1920) {
-      const rows = page.locator('#master-demo-table-body tr:not(.queue-totals-row)');
-      expect((await rows.first().boundingBox()).height).toBeLessThanOrEqual(52);
-    }
-    // Each header sits over its column.
-    const centre = (box) => box.x + box.width / 2;
-    const row = page.locator('#master-demo-table-body tr:not(.queue-totals-row)').first();
-    for (let column = 3; column <= 7; column++) {
-      const header = await page.locator(`#master-demo-table th:nth-child(${column})`).boundingBox();
-      const cell = await row.locator(`td:nth-child(${column})`).boundingBox();
-      expect(Math.abs(centre(header) - centre(cell))).toBeLessThan(1);
-    }
-  });
-}
-
-for (const width of [800, 1280]) {
-  test(`big counts in the queue keep apart, ${width}px wide`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await boot(page, { on: true });
-    const overlaps = await page.evaluate(() => {
-      const rows = [...document.querySelectorAll('#master-demo-table tr:not([hidden])')];
-      const counts = [['40', '25', '40/25/310', '310/20/15/30'], ['2400', '1300', '2400/120/80', '1300/400/300/160']];
-      rows.slice(1).forEach((row, i) => counts[i % 2].forEach((text, c) => { row.cells[c + 2].textContent = text; }));
-      const span = (cell) => {
-        const range = document.createRange();
-        range.selectNodeContents(cell);
-        return range.getBoundingClientRect();
-      };
-      return rows.flatMap((row) => [...row.cells].slice(2, -1)
-        .filter((cell) => span(cell).right > span(cell.nextElementSibling).left && span(cell.nextElementSibling).width > 0)
-        .map((cell) => cell.textContent));
-    });
-    expect(overlaps).toEqual([]);
-  });
-}
-
-test('a search that matches no demo leaves no totals row behind', async ({ page }) => {
-  await boot(page, { on: true });
-  const totals = page.locator('#master-totals-row');
-  await expect(totals).toBeVisible();
-  await page.locator('#demo-search-input').fill('nosuchdemo');
-  await expect(totals).toBeHidden();
-});
-
-test('a long group heading in the queue wraps and widens nothing', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await boot(page, { on: true });
-  await page.locator('#master-group-by-select').selectOption({ label: 'Folder' });
-  const label = page.locator('#master-demo-table .queue-match-header span').first();
-  await label.evaluate((el) => { el.textContent = `D:/demos/${'a long folder name/'.repeat(5)}`; });
-  const wrapper = page.locator('#pane-workspace .table-wrapper');
-  expect(await wrapper.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
-});
-
-for (const width of [800, 1280, 1920]) {
-  test(`the tracked marker follows the file's name, a cut one too, ${width}px wide`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await boot(page, { on: true });
-    // Demos with the marker alone: the fixture's second one has every badge.
-    const cells = page.locator('#master-demo-table-body td.queue-name-cell:has(> :nth-child(2):last-child svg)');
-    await expect(cells.nth(1)).toBeVisible();
-    await cells.evaluateAll(([usual, long]) => {
-      usual.firstElementChild.textContent = '2026-09-28_scrim_kalt.dem';
-      long.firstElementChild.textContent = `2026-09-28_${'a_long_event_'.repeat(9)}kalt.dem`;
-    });
-    for (const cell of [cells.nth(0), cells.nth(1)]) {
-      const [name, marker] = [await cell.locator('> span').first().boundingBox(), await cell.locator('svg').boundingBox()];
-      // From the end of the letters: a name's box can be wider than its text.
-      const text = await cell.evaluate((el) => {
-        const range = document.createRange();
-        range.selectNodeContents(el.firstElementChild);
-        return range.getBoundingClientRect().right;
-      });
-      const gap = marker.x - Math.min(text, name.x + name.width);
-      expect(gap).toBeGreaterThanOrEqual(4);
-      expect(gap).toBeLessThanOrEqual(8);
-      expect(Math.abs((marker.y + marker.height / 2) - (name.y + name.height / 2))).toBeLessThan(2);
-    }
-  });
-}

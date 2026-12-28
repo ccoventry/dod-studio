@@ -36,6 +36,18 @@ describe('sortDemos', () => {
     expect(names(sortDemos(queue, SORT_BY.HIGHLIGHTS))).toEqual(['a.dem', 'c.dem', 'b10.dem', 'b2.dem']);
   });
 
+  it('Map and Player sort by their name, demos without one last', () => {
+    const list = [
+      { ...demo('a.dem', 1), map_name: '', by: 'brain' },
+      { ...demo('b.dem', 2), map_name: 'dod_kalt', by: null },
+      { ...demo('c.dem', 3), map_name: 'DOD_Anzio', by: 'm00cat' },
+      { ...demo('d.dem', 4), map_name: 'dod_anzio', by: 'Brain' },
+    ];
+    expect(names(sortDemos(list, SORT_BY.MAP))).toEqual(['c.dem', 'd.dem', 'b.dem', 'a.dem']);
+    const recorderOf = (d) => (d.by ? { id: d.by, name: d.by } : null);
+    expect(names(sortDemos(list, SORT_BY.PLAYER, { recorderOf }))).toEqual(['a.dem', 'd.dem', 'c.dem', 'b.dem']);
+  });
+
   it('does not change the array it was given', () => {
     const copy = [...queue];
     sortDemos(queue, SORT_BY.NAME);

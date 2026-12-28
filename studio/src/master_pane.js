@@ -36,9 +36,9 @@ import { highlightsSetAside } from './set_aside.js';
 const TRACKED_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>`;
 
 /** Which of the "tracked" reasons (take_index.js's isDemoTracked) apply
- *  anywhere in this demo, for the tracked badge's tooltip. Must stay in sync
- *  with isDemoTracked's own checks. */
-function describeTrackedReasons(demo) {
+ *  anywhere in this demo, for the tracked badge's tooltip (and demo_card.js's
+ *  chip). Must stay in sync with isDemoTracked's own checks. */
+export function describeTrackedReasons(demo) {
   const streaks = demo?.streaks || [];
   let hasStatus = false, hasNotes = false, hasClipName = false, hasReview = false, hasRange = false;
   streaks.forEach(s => {
@@ -247,7 +247,7 @@ export function getVisibleDemos() {
 /** `demos` as the queue draws them: sorted, under Group by's header lines (#685,
  *  #823), a demo group one row, its parts under it while it is open (#1646). */
 function queueRows(demos) {
-  const sortedDemos = sortDemos(demos, currentSortBy());
+  const sortedDemos = sortDemos(demos, currentSortBy(), { recorderOf });
   const groups = groupDemos(sortedDemos, currentGroupBy(), { matches: matchesInQueue(), recorderOf });
   const rows = groups
     ? groups.flatMap((g) => [{ header: g }, ...g.demos.map((demo) => ({ demo }))])
@@ -371,12 +371,31 @@ function groupQueueRow(view, shown, selectedDemoIdx, tableBody) {
     },
   });
   ticks.addGroup(tr.querySelector('.demo-group-cb'), view.parts);
+  currentLook?.groupRow(tr, { view, shown, same: currentSame });
   return tr;
 }
 
 /** Sets how the queue folds demo groups into one row each (demo_groups.js). */
 export function setQueueGroups(groups) {
   currentGroups = groups;
+}
+
+// The new look's Demos page (demos_page.js), or null for today's table:
+// `demoRow(tr, { demo, part, same })` and `groupRow(tr, { view, shown, same })`
+// make a finished row its card, and `changed({ same })` hears of every draw
+// and every change of the ticks, before the rows are drawn.
+let currentLook = null;
+
+/** Sets the look of the queue's rows and draws them again; an empty queue has none. */
+export function setQueueLook(look) {
+  currentLook = look;
+  if (currentDemos.length) renderMasterList(currentDemos, openedDemoIdx());
+}
+
+/** Sets the kills filter: a KILLS_FILTER value, or a list that must all pass. */
+export function setKillsFilter(kills) {
+  quickFilters.kills = kills;
+  renderMasterList(currentDemos, null, currentOnSelectDemo);
 }
 
 /** Sets what draws a row's demo-group badge: `(demo) => element | null`. */
@@ -419,8 +438,7 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
     renderMasterList(currentDemos, null, currentOnSelectDemo);
   });
   document.querySelector('#master-kills-filter')?.addEventListener('change', (e) => {
-    quickFilters.kills = e.target.value || KILLS_FILTER.ALL;
-    renderMasterList(currentDemos, null, currentOnSelectDemo);
+    setKillsFilter(e.target.value || KILLS_FILTER.ALL);
   });
   document.querySelector('#master-owner-only-cb')?.addEventListener('change', (e) => {
     quickFilters.ownerOnly = e.target.checked;
@@ -546,8 +564,10 @@ export function setCheckedDemoPaths(paths) {
   syncClearSelectedButtonState();
 }
 
-/** Clear Selected only makes sense with something checked. */
+/** Clear Selected only makes sense with something checked. Runs on every draw
+ *  and every change of the ticks, so the new look hears of them here. */
 function syncClearSelectedButtonState() {
+  currentLook?.changed({ same: currentSame });
   const btn = document.querySelector('#clear-selected-btn');
   if (btn) btn.disabled = checkedPaths.size === 0;
 }
@@ -764,6 +784,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     const demoIsTracked = isDemoTracked(demo);
     if (demoIsTracked) {
       const badge = document.createElement('span');
+      badge.className = 'queue-tracked-badge';
       badge.innerHTML = TRACKED_ICON_SVG;
       badge.style.color = 'var(--warn-orange)';
       badge.style.flexShrink = '0';
@@ -884,6 +905,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
       openRowMenu(demo, tr, e, true);
     });
 
+    currentLook?.demoRow(tr, { demo, part, same: currentSame });
     tableBody.appendChild(tr);
   });
 

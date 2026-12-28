@@ -1,0 +1,174 @@
+// The new look's Demos list (demos_page.js): a card per demo, the filters that go
+// on together, ticks a search hides, and everything today's queue could do still in
+// reach. The switch itself and the pages around it are new-look.spec.js's.
+import { test, expect } from './fixtures.js';
+import { NAMES, bootList, makeList } from './new-demos-list-data.js';
+
+const pane = (page) => page.locator('#master-pane');
+const cards = (page) => page.locator('#master-demo-table-body .demo-card');
+const card = (page, name) => cards(page).filter({ hasText: name });
+const filtersButton = (page) => pane(page).locator('.demos-filters-btn');
+const filterChip = (page, name) => pane(page).getByRole('group', { name: 'Filters', exact: true }).getByRole('button', { name, exact: true });
+const filtersOn = (page) => pane(page).getByRole('group', { name: 'Filters on' }).getByRole('button');
+const tickWords = (page) => pane(page).locator('.demos-tick-words');
+const review = (page) => page.locator('#review-highlights-btn');
+const menuItem = (page, name) => page.locator('.context-menu-item').filter({ hasText: name });
+
+for (const [width, height] of [[1440, 900], [1000, 700], [800, 600]]) {
+  test(`a card shows its demo whole and nothing is cut, ${width}px wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await bootList(page);
+    await expect(cards(page).locator('.demo-card-file')).toHaveText(makeList().map((d) => d.name));
+    const first = card(page, NAMES.AVALANCHE);
+    await expect(first.locator('.demo-card-map')).toHaveText('dod_avalanche');
+    await expect(first.locator('.demo-card-length')).toHaveText('24:30');
+    await expect(first.locator('.demo-card-word')).toHaveText(['5 highlights', '2 to review', '2 in project']);
+    await expect(card(page, NAMES.HLTV).locator('.demo-card-length')).toHaveText('1:15:00');
+    await expect(card(page, NAMES.LONG).locator('.demo-card-word').last()).toHaveText('Map crashed before');
+    await expect(card(page, NAMES.LONG).locator('.demo-card-capture')).toHaveText('1 for capture');
+    await expect(card(page, NAMES.TWO_MAPS).locator('.demo-card-word')).toHaveText(['1 highlight', 'all reviewed', 'Has your work']);
+    // Both panels open and a filter on: the most the side holds.
+    await filtersButton(page).click();
+    await filterChip(page, 'With kills').click();
+    await page.getByRole('button', { name: 'Review options' }).click();
+    const outside = await pane(page).evaluate((side) => {
+      const edge = side.getBoundingClientRect();
+      return [...side.querySelectorAll('*')].filter((node) => {
+        const box = node.getBoundingClientRect();
+        return box.width && (box.right > edge.right + 0.5 || box.left < edge.left - 0.5);
+      }).map((node) => node.outerHTML.slice(0, 80));
+    });
+    expect(outside).toEqual([]);
+    const cut = await pane(page).locator('.demo-card *, .demos-page button, .demos-tick-words *, .demos-foot')
+      .evaluateAll((nodes) => nodes.filter((n) => n.clientWidth && n.scrollWidth > n.clientWidth).map((n) => n.textContent));
+    expect(cut).toEqual([]);
+  });
+}
+
+test('a card keeps its row\'s warnings and buttons, and opens its demo', async ({ page }) => {
+  await bootList(page);
+  await expect(card(page, NAMES.MISSING).getByRole('button', { name: 'Locate…' })).toBeVisible();
+  await expect(card(page, NAMES.TWO_MAPS).locator('.multimap-split-btn')).toBeVisible();
+  await expect(card(page, NAMES.TWO_MAPS).locator('.damaged-repair-btn')).toBeVisible();
+  await card(page, NAMES.LONG).locator('.demo-card-file').click();
+  await expect(card(page, NAMES.LONG)).toHaveClass(/table-row-selected/);
+  await expect(page.locator('#detail-pane')).toContainText(NAMES.LONG);
+});
+
+test('the filters go on together, each comes off by its own chip, and Done closes the panel', async ({ page }) => {
+  await bootList(page);
+  await filtersButton(page).click();
+  await filterChip(page, 'Multi-kill').click();
+  await expect(cards(page)).toHaveCount(5);
+  await filterChip(page, 'Headshot').click();
+  await expect(cards(page)).toHaveCount(1);
+  await expect(filtersButton(page)).toHaveText('Filters · 2');
+  await expect(pane(page).locator('.demos-foot')).toHaveText('1 of 6 demos · 5 highlights · 2 in project');
+  await filtersOn(page).filter({ hasText: 'Headshot' }).click();
+  await expect(cards(page)).toHaveCount(5);
+  await expect(filterChip(page, 'Headshot')).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('#master-player-filter').selectOption('2');
+  await expect(filtersOn(page)).toHaveText(['Multi-kill×', 'Recorded by Brain×']);
+  await expect(cards(page)).toHaveCount(1);
+  await pane(page).getByRole('button', { name: 'Clear all' }).click();
+  await expect(cards(page)).toHaveCount(6);
+  await expect(filtersButton(page)).toHaveText('Filters');
+  await filterChip(page, 'Has my work').click();
+  await expect(cards(page).locator('.demo-card-project')).toHaveCount(await cards(page).count());
+  await pane(page).getByRole('button', { name: 'Done' }).click();
+  await expect(filterChip(page, 'Has my work')).toBeHidden();
+  // Still on, and still seen to be.
+  await expect(filtersOn(page)).toHaveCount(1);
+});
+
+test('ticks outlast a search, and say how many it hides', async ({ page }) => {
+  await bootList(page);
+  await expect(tickWords(page)).toHaveText('Tick demos to review them together');
+  await expect(review(page)).toHaveText('Review in game');
+  const search = page.locator('#demo-search-input');
+  await search.fill('avalanche');
+  await cards(page).getByRole('checkbox').check();
+  await search.fill('kalt');
+  await cards(page).getByRole('checkbox').check();
+  await expect(tickWords(page)).toHaveText('2 of 6 ticked, 1 hidden');
+  await expect(review(page)).toHaveText('Review 2 in game');
+  await search.fill('');
+  await expect(tickWords(page)).toHaveText('2 of 6 ticked');
+  await page.locator('#master-select-all-cb').check();
+  await expect(tickWords(page)).toHaveText('6 of 6 ticked');
+});
+
+test('the review\'s options sit beside it, HLTV\'s only with an HLTV demo in the list', async ({ page }) => {
+  await bootList(page);
+  await page.getByRole('button', { name: 'Review options' }).click();
+  await expect(page.locator('#review-hltv-select')).toBeVisible();
+  await expect(page.locator('#review-fast-forward-cb')).toBeVisible();
+  await page.locator('#review-covers-select').selectOption('unmarked');
+  await expect(tickWords(page)).toContainText('Review plays: Unmarked');
+  await card(page, NAMES.HLTV).locator('.demo-card-menu').click();
+  await menuItem(page, 'Remove from Queue').click();
+  await page.locator('#clear-all-confirm-btn').click();
+  await expect(cards(page)).toHaveCount(5);
+  await expect(page.locator('#review-hltv-select')).toBeHidden();
+  await expect(page.locator('#review-covers-select')).toBeVisible();
+});
+
+test('the list sorts by map and by player, and today\'s look goes back to Order added', async ({ page }) => {
+  await bootList(page);
+  const sort = page.locator('#master-sort-by-select');
+  await sort.selectOption({ label: 'Map' });
+  await expect(cards(page).locator('.demo-card-map').first()).toHaveText('dod_anzio');
+  await sort.selectOption({ label: 'Player' });
+  await expect(cards(page).locator('.demo-card-file').first()).toHaveText(NAMES.LONG);
+  // No recorder to sort by.
+  await expect(cards(page).locator('.demo-card-file').last()).toHaveText(NAMES.HLTV);
+  await page.locator('#master-group-by-select').selectOption({ label: 'Map' });
+  await expect(page.locator('#master-demo-table-body .queue-match-header')).toHaveCount(6);
+  await page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await expect(sort).toHaveValue('added');
+  await expect(sort.locator('option')).toHaveCount(5);
+  await expect(page.locator('#master-demo-table thead')).toBeVisible();
+  await expect(cards(page)).toHaveCount(0);
+});
+
+test('"+ Add demos" opens today\'s ways to add, and closes on Escape or a press outside', async ({ page }) => {
+  await bootList(page);
+  const add = pane(page).getByRole('button', { name: '+ Add demos' });
+  await add.click();
+  for (const id of ['#add-files-btn', '#add-folder-btn', '#find-by-player-btn', '#scan-include-subfolders']) {
+    await expect(page.locator(id)).toBeInViewport({ ratio: 1 });
+  }
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#add-files-btn')).toBeHidden();
+  await expect(add).toBeFocused();
+  await add.click();
+  await pane(page).locator('.demos-title').click();
+  await expect(page.locator('#add-files-btn')).toBeHidden();
+});
+
+test('the list\'s menu takes out the demos with no work, and says what to tick first', async ({ page }) => {
+  await bootList(page);
+  await page.getByRole('button', { name: 'More for the list' }).click();
+  await expect(menuItem(page, 'Remove ticked demos')).toHaveAttribute('aria-disabled', 'true');
+  await menuItem(page, 'Remove demos with no work').click();
+  await expect(card(page, NAMES.SINGLES)).toHaveCount(0);
+  await expect(card(page, NAMES.TWO_MAPS)).toHaveCount(1);
+});
+
+test('an empty list says how to fill it and has nothing else under the header', async ({ page }) => {
+  await bootList(page, { demos: [] });
+  await expect(pane(page).locator('.demos-drop')).toHaveText(/^No demos yet/);
+  await expect(pane(page).locator('.demos-foot')).toBeHidden();
+  await expect(page.locator('#master-demo-table')).toBeHidden();
+  await expect(pane(page).locator('.demos-scan')).toBeHidden();
+});
+
+test('a long group heading wraps and widens nothing', async ({ page }) => {
+  await bootList(page);
+  await page.locator('#master-group-by-select').selectOption({ label: 'Folder' });
+  const label = page.locator('#master-demo-table .queue-match-header span').first();
+  await label.evaluate((el) => { el.textContent = `D:/demos/${'a long folder name/'.repeat(8)}`; });
+  const wrapper = pane(page).locator('.table-wrapper');
+  expect(await wrapper.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  expect((await label.boundingBox()).height).toBeGreaterThan(30);
+});

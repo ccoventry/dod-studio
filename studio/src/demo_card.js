@@ -1,0 +1,102 @@
+// demo_card.js
+// A demo in the new look's list, as a card: its map and length, its whole file
+// name, then what it holds. The card is today's row (master_pane.js,
+// queue_group_row.js) laid out again: its tick box, warnings and buttons are the
+// row's own, moved, so they work and update as they do there, and the count
+// cells, the bin and the group's own name stay in the row, hidden (demos_page.css);
+// the row's menu presses the bin.
+
+import { el } from './shell_nodes.js';
+import { cardWords, lengthSecs } from './demos_page_logic.js';
+import { describeTrackedReasons } from './master_pane.js';
+import { queueTotals } from './queue_totals.js';
+import { clockLong } from './time_format.js';
+import { STRINGS } from './strings.js';
+
+const S = STRINGS.DEMOS_PAGE;
+
+/** The ⋯ that opens the row's own right-click menu, under itself. */
+function menuButton(tr, name) {
+  const button = el('button', 'demo-card-menu', '⋯');
+  button.type = 'button';
+  button.title = S.moreFor(name);
+  button.setAttribute('aria-label', S.moreFor(name));
+  button.setAttribute('aria-haspopup', 'menu');
+  button.addEventListener('click', (e) => {
+    e.stopPropagation(); // do not select the row
+    const box = button.getBoundingClientRect();
+    tr.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left, clientY: box.bottom }));
+  });
+  return button;
+}
+
+function topLine(tr, demos, name) {
+  const [first] = demos;
+  const map = String(first.map_name || '').trim();
+  const top = el('div', 'demo-card-top');
+  top.append(el('b', map ? 'demo-card-map' : 'demo-card-map demo-card-unknown', map || STRINGS.WORKSPACE.GROUP_NO_MAP));
+  const secs = lengthSecs(demos);
+  if (secs !== null) {
+    const length = el('span', 'demo-card-length', clockLong(secs));
+    length.title = S.LENGTH_TITLE;
+    top.append(length);
+  }
+  top.append(menuButton(tr, name));
+  return top;
+}
+
+function chip({ kind, text, title }) {
+  const node = el('span', `demo-card-word demo-card-${kind}`, text);
+  if (title) node.title = title;
+  return node;
+}
+
+/**
+ * @param {object} app  clipsOf(demo) the demo's highlights that are clips of the
+ *   project, crashedMap(demo) `{ text, title }` for a demo on a map the game
+ *   crashed on, or null.
+ * @returns {{ demoRow: Function, groupRow: Function }}  master_pane.js's setQueueLook's.
+ */
+export function createDemoCards({ clipsOf, crashedMap }) {
+  /** Lays `tr` out as the card of `demos`; `name` is its file's element, and
+   *  `rest` what else of the name cell the card shows, in order. */
+  function layOut(tr, { demos, same, name, rest }) {
+    const cell = tr.querySelector('.queue-name-cell');
+    const words = cardWords({
+      totals: queueTotals(demos, same),
+      clips: demos.reduce((sum, d) => sum + clipsOf(d).length, 0),
+      reasons: [...new Set(demos.flatMap(describeTrackedReasons))],
+    });
+    const crashed = crashedMap(demos[0]);
+    if (crashed) words.push({ kind: 'warning', ...crashed });
+    const line = el('div', 'demo-card-line');
+    line.append(...words.map(chip), ...rest);
+    const file = el('div', 'demo-card-file');
+    file.append(...name);
+    // Today's inline layout: the card has its own.
+    cell.removeAttribute('style');
+    cell.prepend(topLine(tr, demos, demos[0].name || demos[0].path), file, line);
+    tr.classList.add('demo-card');
+  }
+
+  return {
+    demoRow(tr, { demo, part, same }) {
+      const cell = tr.querySelector('.queue-name-cell');
+      const [name, ...rest] = cell.children;
+      name.removeAttribute('style');
+      // Its chip says it instead, in the project or not.
+      const badge = cell.querySelector('.queue-tracked-badge');
+      badge?.remove();
+      const buttons = cell.querySelector('.queue-missing-actions');
+      layOut(tr, { demos: [demo], same, name: [name], rest: rest.filter((node) => node !== badge && node !== buttons) });
+      tr.classList.toggle('demo-card-gone', !!demo.missing);
+      tr.classList.toggle('demo-card-part', !!part);
+    },
+
+    groupRow(tr, { shown, same }) {
+      const [toggle, name, ...rest] = tr.querySelector('.queue-name-cell').children;
+      name.removeAttribute('style');
+      layOut(tr, { demos: shown, same, name: [toggle, name], rest });
+    },
+  };
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { setStatusByHand, restoreStatus, setVerifiedStatus, setCuration, isSkipped, isDemoTracked, isClipInProject, countClips, streakUid, markTakesRendered, CURATION } from './take_index.js';
+import { setStatusByHand, restoreStatus, setVerifiedStatus, setCuration, isSkipped, isDemoTracked, isClipInProject, countClips, clipsOf, takenUids, streakUid, markTakesRendered, CURATION } from './take_index.js';
 import { applyRescanWork, matchRescanHighlights } from './rescan_carry.js';
 
 /** What a queue rescan does to a demo's work (queue_scan.js). */
@@ -160,6 +160,8 @@ it('countClips adds up the clips of every demo, one captured through the take in
   ];
   expect(countClips(demos, { take0000: [streakUid('a.dem', taken)] })).toBe(2);
   expect(countClips(demos, null)).toBe(1);
+  expect(clipsOf(demos[0], takenUids({ take0000: [streakUid('a.dem', taken)] }))).toEqual([demos[0].streaks[0], taken]);
+  expect(clipsOf(demos[2], takenUids(null))).toEqual([]);
   expect(countClips(null, null)).toBe(0);
 });
 
