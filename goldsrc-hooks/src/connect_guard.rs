@@ -29,7 +29,9 @@
 //!   HLTV is the one online use this DLL is meant to allow;
 //!   checking the proxy's own VAC byte as well keeps that safe if a proxy
 //!   ever reports one. `connect local`, the engine's own listen server
-//!   (`map`), which no one else can be on, goes straight through.
+//!   (`map`), which no one else can be on, goes straight through. Only the
+//!   address is asked and reissued: text typed after it (`connect <address>
+//!   password x`) is left out, so the server joined is the one that answered.
 //! - `retry`: always handed on. It only queues `connect` or `listen` for the
 //!   last address, which is then checked like any other.
 //! - `reconnect`: handed on when the game is on its own map (a `changelevel`
@@ -280,9 +282,11 @@ fn verdict(answer: &Result<ServerInfo, QueryError>) -> Result<(), &'static str> 
 }
 
 /// An address `poll` can safely put back on a command line: nothing that
-/// could carry a second command (quotes, `;`, spaces, line breaks).
+/// could carry a second command (quotes, `;`, spaces, line breaks), and no
+/// `:` left without its port.
 fn is_plain_address(address: &str) -> bool {
     !address.is_empty()
+        && !address.ends_with(':')
         && address
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'_'))
@@ -317,7 +321,7 @@ unsafe fn guard(command: Command, real: &AtomicUsize) {
         Action::Check => {
             start_check(
                 command,
-                argument.unwrap_or_default(),
+                address_to_check(&tokens).unwrap_or_default(),
                 shown.unwrap_or_default(),
             );
             return;
@@ -430,9 +434,7 @@ fn finish_check() {
             if let Ok(mut approved) = APPROVED.lock() {
                 *approved = Some((command, address.clone()));
             }
-            crate::commands::console_notice(&format!(
-                "{shown} is an HLTV proxy with VAC off. Joining.\n"
-            ));
+            crate::commands::console_notice(&joining_message(&address, &shown));
             unsafe {
                 crate::debug::report(&format!(
                     "connect_guard: allowed `{line}` (HLTV proxy, VAC off)"
@@ -442,6 +444,17 @@ fn finish_check() {
         }
         Err(why) => refuse(command, Some(&shown), why),
     }
+}
+
+/// What the console shows when an HLTV proxy is joined. `shown` differs from
+/// `address` when something was typed after it, which the proxy isn't given.
+fn joining_message(address: &str, shown: &str) -> String {
+    let left_out = if shown == address {
+        ""
+    } else {
+        " What you typed after the address is left out."
+    };
+    format!("{address} is an HLTV proxy with VAC off. Joining.{left_out}\n")
 }
 
 /// `argument` is what the log and the console show of the command's
@@ -467,12 +480,12 @@ fn refusal_message(line: &str, why: &str) -> String {
     )
 }
 
-/// The tokens of the command's argument, which [`join_tokens`] makes into the
-/// argument as the engine's own `connect` reads it: the rest of the line
-/// (`Cmd_Args`), which `cl_enginefunc_t` doesn't offer. GoldSrc's
-/// tokenizer makes `:` a token of its own, so `connect 1.2.3.4:27020` arrives
-/// as `1.2.3.4`, `:`, `27020`; [`join_tokens`] puts them back together. Taking
-/// only the first token loses the port (found live, 2026-10-05).
+/// The tokens of the command's argument. The engine's own `connect` reads the
+/// rest of the line (`Cmd_Args`), which `cl_enginefunc_t` doesn't offer.
+/// GoldSrc's tokenizer makes `:` a token of its own, so `connect
+/// 1.2.3.4:27020` arrives as `1.2.3.4`, `:`, `27020`; [`join_tokens`] and
+/// [`split_address`] put them back together. Taking only the first token loses
+/// the port (found live, 2026-10-05).
 fn command_tokens() -> Vec<String> {
     let Some(engfuncs) = engine::engfuncs() else {
         return Vec::new();
@@ -487,38 +500,69 @@ fn command_tokens() -> Vec<String> {
     }
 }
 
-/// What the log and the console show of the tokens after the command name:
-/// the address alone (`host`, or `host:port` as the tokenizer splits it),
-/// then [`HIDDEN`](crate::command_mask::HIDDEN) for anything typed after it.
-/// A person can type more than the address (`connect 1.2.3.4:27015 password
-/// x`), and [`join_tokens`] glues it all on with nothing between, where no
-/// mask can find it (#1955). A quoted argument is one token, spaces and all
-/// (`connect "1.2.3.4:27015 password x"`): its first word is the address.
-/// None when there are no tokens.
-fn shown_argument<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
-    let tokens: Vec<&str> = tokens.iter().map(AsRef::as_ref).collect();
-    let (host, mut rest) = tokens.split_first()?;
-    let mut words = host.split_whitespace();
-    let mut shown = words.next().unwrap_or_default().to_string();
-    let typed_after = words.next().is_some();
-    if !typed_after
-        && let [":", port, after @ ..] = rest
+/// The address the tokens after the command name start with (`host`, or
+/// `host:port` as the tokenizer splits it), and the first word after it, if
+/// any: a person can type more than the address (`connect 1.2.3.4:27015
+/// password x`). A quoted argument is one token, spaces and all (`connect
+/// "1.2.3.4:27015 password x"`): its first word is the address. None when
+/// there are no tokens.
+fn split_address<S: AsRef<str>>(tokens: &[S]) -> Option<(String, Option<&str>)> {
+    let (host, rest) = tokens.split_first()?;
+    let mut words = host.as_ref().split_whitespace();
+    let mut address = words.next().unwrap_or_default().to_string();
+    if let Some(word) = words.next() {
+        return Some((address, Some(word)));
+    }
+    let mut rest = rest.iter().map(AsRef::as_ref);
+    let mut next = rest.next();
+    if next == Some(":")
+        && let Some(port) = rest.next()
         && !port.is_empty()
         && port.bytes().all(|b| b.is_ascii_digit())
     {
-        shown.push(':');
-        shown.push_str(port);
-        rest = after;
+        address.push(':');
+        address.push_str(port);
+        next = rest.next();
     }
-    if typed_after || !rest.is_empty() {
+    Some((address, next))
+}
+
+/// What the log and the console show of the tokens after the command name:
+/// the address, then [`HIDDEN`](crate::command_mask::HIDDEN) for anything
+/// typed after it, which could be a password (#1955).
+fn shown_argument<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
+    let (mut shown, after) = split_address(tokens)?;
+    if after.is_some() {
         shown.push(' ');
         shown.push_str(crate::command_mask::HIDDEN);
     }
     Some(shown)
 }
 
+/// The characters GoldSrc's tokenizer makes a token of their own, wherever
+/// they stand in an unquoted word (`docs/goldsrc_dod_quirks.md`, "Console
+/// words").
+const SPLITTERS: [char; 7] = ['{', '}', '(', ')', '\'', ':', ','];
+
+/// The address [`start_check`] asks and `poll` puts back on a command line:
+/// what was typed after it is left out. Where the next word starts with one of
+/// [`SPLITTERS`], the address was most likely mistyped (`1.2.3.4:2702o`,
+/// `1.2.3.4:27020:1`): that character stays on it, so [`is_plain_address`]
+/// refuses it and no server but the one meant is asked.
+fn address_to_check<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
+    let (mut address, after) = split_address(tokens)?;
+    if let Some(splitter) = after.and_then(|word| word.chars().next())
+        && SPLITTERS.contains(&splitter)
+    {
+        address.push(splitter);
+    }
+    Some(address)
+}
+
 /// The tokens after the command name, joined with nothing between them, as
-/// an address is written. None when there are none.
+/// an address is written: what [`decide`] and [`take_approval`] go by, so
+/// `local` or an approved address with anything after it is not let through.
+/// None when there are none.
 fn join_tokens<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
     let joined: String = tokens.iter().map(AsRef::as_ref).collect();
     (!joined.is_empty()).then_some(joined)
@@ -694,12 +738,81 @@ mod tests {
         );
     }
 
+    /// What follows the address is neither looked up with it nor put back on
+    /// the command line (#2273).
+    #[test]
+    fn text_after_the_address_is_left_out_of_the_check() {
+        for (tokens, address) in [
+            (&["1.2.3.4", ":", "27015"][..], "1.2.3.4:27015"),
+            (&["1.2.3.4", ":", "27015", "password", "x"], "1.2.3.4:27015"),
+            (&["hltv.example.com", "x"], "hltv.example.com"),
+            // Quoted: one token, `:` and spaces included.
+            (&["1.2.3.4:27015"], "1.2.3.4:27015"),
+            (&["1.2.3.4:27015 password x"], "1.2.3.4:27015"),
+            (&["1.2.3.4:27015", "password x"], "1.2.3.4:27015"),
+        ] {
+            let checked = address_to_check(tokens).unwrap();
+            assert_eq!(checked, address, "{tokens:?}");
+            assert!(is_plain_address(&checked), "{tokens:?}");
+        }
+        assert_eq!(address_to_check::<&str>(&[]), None);
+    }
+
+    /// A mistyped address is refused, not cut down to one that reads well.
+    #[test]
+    fn an_address_with_a_broken_port_is_not_checked() {
+        for tokens in [
+            &["1.2.3.4", ":"][..],
+            &["1.2.3.4", ":", "2702o"],
+            &["1.2.3.4", ":", "27020", ":", "1"],
+            &["1.2.3.4", ",", "5"],
+            &["1.2.3.4 :27020"],
+            &["1.2.3.4;quit"],
+            &["", "1.2.3.4"],
+            &[" "],
+        ] {
+            let checked = address_to_check(tokens).unwrap();
+            assert!(!is_plain_address(&checked), "{tokens:?}: {checked}");
+        }
+    }
+
+    /// Text after `local` or after an approved address still asks the server
+    /// first: the engine's own `connect` would be handed that text too.
+    #[test]
+    fn text_after_the_address_never_goes_straight_to_the_engine() {
+        let local = join_tokens(&["local", "x"]);
+        assert_eq!(
+            decide(Command::Connect, local.as_deref(), false, NONE, false),
+            Action::Check
+        );
+        *APPROVED.lock().unwrap() = Some((Command::Connect, "1.2.3.4:27020".to_string()));
+        let typed = join_tokens(&["1.2.3.4", ":", "27020", "x"]);
+        assert!(!take_approval(Command::Connect, typed.as_deref()));
+    }
+
+    #[test]
+    fn joining_says_when_something_typed_is_left_out() {
+        assert_eq!(
+            joining_message("1.2.3.4:27020", "1.2.3.4:27020"),
+            "1.2.3.4:27020 is an HLTV proxy with VAC off. Joining.\n"
+        );
+        let message = joining_message("1.2.3.4:27020", "1.2.3.4:27020 <hidden>");
+        assert!(message.ends_with("What you typed after the address is left out.\n"));
+    }
+
     #[test]
     fn only_a_plain_address_is_put_back_on_a_command_line() {
         for ok in ["1.2.3.4:27020", "hltv.example.com", "my-proxy_1:27020"] {
             assert!(is_plain_address(ok), "{ok}");
         }
-        for bad in ["", "1.2.3.4;quit", "a b", "\"a\"", "1.2.3.4\nquit"] {
+        for bad in [
+            "",
+            "1.2.3.4;quit",
+            "a b",
+            "\"a\"",
+            "1.2.3.4\nquit",
+            "1.2.3.4:",
+        ] {
             assert!(!is_plain_address(bad), "{bad:?}");
         }
     }
