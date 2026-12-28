@@ -8,11 +8,12 @@
 //!    there (an unplugged drive) is named in the outcome, not walked.
 //! 2. **Keying**: each demo's key (size and the hash of its first 64 KB) and
 //!    how it ends (`DemoEnd`), from the cache when the file is unchanged, else
-//!    two 64 KB reads. Copies of one demo share both and are read once; the
-//!    search says how many it skipped. A copy damaged after its start has
-//!    another end, so it is a demo of its own (#1972). A demo whose data is
-//!    only in the cloud (`sys::cloud_file`) is left out unless the request
-//!    allows reading those, since reading one downloads it.
+//!    two 64 KB reads, or more of a file that ends in zeros. Copies of one
+//!    demo share both and are read once; the search says how many it skipped.
+//!    A copy damaged after its start has another end, so it is a demo of its
+//!    own (#1972). A demo whose data is only in the cloud (`sys::cloud_file`)
+//!    is left out unless the request allows reading those, since reading one
+//!    downloads it.
 //! 3. **Reading**: each key the cache has no roster for is read once
 //!    ([`roster::read_roster`]), a few demos at a time, its bytes counted,
 //!    from a copy on this PC when there is one; a demo whose every copy is
@@ -34,7 +35,7 @@ pub mod same_match;
 use lock_recover::lock_or_recover;
 use matching::{MatchKind, PlayerQuery};
 use roster::{DemoType, Roster};
-use roster_cache::{RosterCache, key_and_end, roster_key};
+use roster_cache::{FileEnd, RosterCache, key_and_end, roster_key};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -265,6 +266,20 @@ struct Keyed {
     /// Its [`roster_key`]: the demo key, and its end when known.
     key: String,
     size: u64,
+    /// Where the zeros it ends in begin (`DemoEnd::zeros_from`).
+    zeros_from: Option<u64>,
+}
+
+impl Keyed {
+    /// The demo at `path`, `size` bytes, with `key`, that ends as `end`.
+    fn new(path: PathBuf, size: u64, key: &str, end: Option<&FileEnd>) -> Self {
+        Self {
+            path,
+            key: roster_key(key, end.map(|end| end.text.as_str())),
+            size,
+            zeros_from: end.and_then(|end| end.zeros_from),
+        }
+    }
 }
 
 impl SearchRun<'_> {
@@ -323,11 +338,7 @@ impl SearchRun<'_> {
                 continue;
             };
             let cached = self.cache.key_of(path, stamp);
-            let known = cached.map(|(key, end)| Keyed {
-                path: path.clone(),
-                key: roster_key(key, end),
-                size: stamp.size,
-            });
+            let known = cached.map(|(key, end)| Keyed::new(path.clone(), stamp.size, key, end));
             let has_end = cached.is_some_and(|(_, end)| end.is_some());
             let may_download = self.read_cloud_only && known.is_none();
             if !has_end && (may_download || !(self.online_only)(path)) {
@@ -349,13 +360,9 @@ impl SearchRun<'_> {
         for ((path, stamp, known), key) in to_read.into_iter().zip(read) {
             match (key, known) {
                 (Some(Some((key, end))), _) => {
-                    let end = end.as_ref().map(DemoEnd::text);
-                    self.cache.put_key(&path, stamp, &key, end);
-                    keyed.push(Keyed {
-                        path,
-                        key: roster_key(&key, end),
-                        size: stamp.size,
-                    });
+                    let end = end.as_ref().map(FileEnd::from);
+                    self.cache.put_key(&path, stamp, &key, end.clone());
+                    keyed.push(Keyed::new(path, stamp.size, &key, end.as_ref()));
                 }
                 (_, Some(known)) => keyed.push(known),
                 (Some(None), None) => self.note_unreadable(&path),
@@ -368,9 +375,9 @@ impl SearchRun<'_> {
 
     /// Settles what isn't known of an end: a file without one (only in the
     /// cloud, say) counts as a copy of the first demo with its key, and a
-    /// roster an older cache has under a key alone is that demo's, when all
-    /// the files with the key end the same. With two ends nothing says which
-    /// of them it was read from, so both demos are read again.
+    /// roster an older cache has under a key alone is kept for the demo it is
+    /// surely of ([`RosterCache::carry_rosters`]). Any other demo is read
+    /// again.
     fn settle_unknown_ends(&mut self, keyed: &mut [Keyed]) {
         let mut known: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for demo in keyed.iter() {
@@ -384,11 +391,7 @@ impl SearchRun<'_> {
                 demo.key.clone_from(first);
             }
         }
-        for (key, demos) in &known {
-            if let (1, Some(only)) = (demos.len(), demos.first()) {
-                self.cache.carry_roster(key, only);
-            }
-        }
+        self.cache.carry_rosters();
     }
 
     fn note_unreadable(&mut self, path: &Path) {
@@ -724,7 +727,11 @@ fn match_groups(
                     end: end.map(str::to_owned),
                     length_secs: roster.length_secs,
                 },
-                size: copies[0].size,
+                // A copy whose end isn't known counts as the others do.
+                data_bytes: copies
+                    .iter()
+                    .find_map(|c| c.zeros_from)
+                    .unwrap_or(copies[0].size),
                 found,
             })
         })

@@ -7,8 +7,8 @@
 //! `hl_demo_auditor::FileKey`), and how it ends (`DemoEnd`), which tells a
 //! copy damaged after its start from the demo. Rosters are kept by both
 //! ([`roster_key`]), so copies of one demo share one, and a copy found later
-//! under a new path costs two 64 KB reads. A second search over the same
-//! folders opens no demo.
+//! under a new path costs two 64 KB reads, or more of a file that ends in
+//! zeros. A second search over the same folders opens no demo.
 //!
 //! Studio keeps it in `player_search.json` in the app data folder. It is only
 //! a cache: a missing, unreadable or older file starts it empty, and a failed
@@ -16,6 +16,7 @@
 
 use super::recording::RecordingStart;
 use super::roster::Roster;
+use crate::utils::demo_hasher::DemoEnd;
 use hl_demo_auditor::Stamp;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -46,10 +47,28 @@ struct FileEntry {
     modified_ns: u64,
     /// The demo key's text.
     key: String,
-    /// How the file ends (`DemoEnd::text`). `None` from an older cache, or
-    /// when it couldn't be read.
+    /// How the file ends. `None` from an older cache, or when it couldn't be
+    /// read.
     #[serde(default)]
-    end: Option<String>,
+    end: Option<FileEnd>,
+}
+
+/// What is remembered of how a file ends (`DemoEnd`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FileEnd {
+    /// `DemoEnd::text`.
+    pub text: String,
+    /// `DemoEnd::zeros_from`.
+    pub zeros_from: Option<u64>,
+}
+
+impl From<&DemoEnd> for FileEnd {
+    fn from(end: &DemoEnd) -> Self {
+        Self {
+            text: end.text().to_owned(),
+            zeros_from: end.zeros_from(),
+        }
+    }
 }
 
 /// What the roster of a demo with `key` that ends as `end` is kept under:
@@ -110,27 +129,46 @@ impl RosterCache {
     }
 
     /// The key `path` had when it last had `stamp`, and its end if known.
-    pub fn key_of(&self, path: &Path, stamp: Stamp) -> Option<(&str, Option<&str>)> {
+    pub fn key_of(&self, path: &Path, stamp: Stamp) -> Option<(&str, Option<&FileEnd>)> {
         self.disk
             .files
             .get(&hl_demo_auditor::comparable_path(path))
             .filter(|e| e.size == stamp.size && e.modified_ns == stamp.modified_ns)
-            .map(|e| (e.key.as_str(), e.end.as_deref()))
+            .map(|e| (e.key.as_str(), e.end.as_ref()))
     }
 
-    /// Remembers `path`'s key and end at `stamp`.
-    pub fn put_key(&mut self, path: &Path, stamp: Stamp, key: &str, end: Option<&str>) {
+    /// Remembers `path`'s key and end at `stamp`. The roster kept under the
+    /// key alone of another file that was there is doubted.
+    pub fn put_key(&mut self, path: &Path, stamp: Stamp, key: &str, end: Option<FileEnd>) {
         let entry = FileEntry {
             size: stamp.size,
             modified_ns: stamp.modified_ns,
             key: key.to_string(),
-            end: end.map(str::to_owned),
+            end,
         };
         let previous = self
             .disk
             .files
             .insert(hl_demo_auditor::comparable_path(path), entry.clone());
-        self.changed |= previous != Some(entry);
+        self.changed |= previous.as_ref() != Some(&entry);
+        if let Some(was) = previous
+            && (was.size, was.modified_ns) != (entry.size, entry.modified_ns)
+        {
+            self.doubt_roster(&was.key);
+        }
+    }
+
+    /// Has the roster an older cache kept under `key` alone read again whole:
+    /// a file with the key is gone or another one now, and nothing says that
+    /// the roster wasn't read from it. Until then it still lists a demo that
+    /// is only in the cloud.
+    fn doubt_roster(&mut self, key: &str) {
+        if let Some(roster) = self.disk.rosters.get_mut(key)
+            && roster.maps_read
+        {
+            roster.maps_read = false;
+            self.changed = true;
+        }
     }
 
     /// The roster read for the demo with `key`.
@@ -162,13 +200,29 @@ impl RosterCache {
         }
     }
 
-    /// Keeps the roster an older cache has under the key alone, `from`, under
-    /// `to` as well, so the demo isn't read again for it.
-    pub fn carry_roster(&mut self, from: &str, to: &str) {
-        if self.roster(to).is_none()
-            && let Some(roster) = self.roster(from).cloned()
-        {
-            self.put_roster(to, roster);
+    /// Keeps the rosters an older cache has under a key alone under the key
+    /// and the end as well, so their demos aren't read again for it. Only
+    /// where all the remembered files with the key, searched now or not, have
+    /// their ends known and the same: the roster was read from one of them,
+    /// and nothing says which.
+    pub fn carry_rosters(&mut self) {
+        let mut ends: HashMap<&str, Option<&str>> = HashMap::new();
+        for file in self.disk.files.values() {
+            let end = file.end.as_ref().map(|end| end.text.as_str());
+            ends.entry(&file.key)
+                .and_modify(|all| *all = all.filter(|known| end == Some(*known)))
+                .or_insert(end);
+        }
+        let carried: Vec<(String, Roster)> = ends
+            .into_iter()
+            .filter_map(|(key, end)| {
+                let to = roster_key(key, Some(end?));
+                let roster = self.roster(key).filter(|_| !self.needs_read(key))?;
+                self.roster(&to).is_none().then(|| (to, roster.clone()))
+            })
+            .collect();
+        for (key, roster) in carried {
+            self.put_roster(&key, roster);
         }
     }
 
@@ -182,6 +236,7 @@ impl RosterCache {
     /// (`seen`, comparable paths): moved or deleted since. Files elsewhere
     /// are kept for the next search of their folders, and so is a file the
     /// walk missed that `exists` still finds (a subfolder it could not list).
+    /// The rosters kept under the forgotten ones' keys alone are doubted.
     pub fn forget_unseen_under(
         &mut self,
         roots: &[PathBuf],
@@ -192,13 +247,20 @@ impl RosterCache {
             .iter()
             .map(|r| format!("{}\\", hl_demo_auditor::comparable_path(r)))
             .collect();
-        let before = self.disk.files.len();
-        self.disk.files.retain(|path, _| {
-            seen.contains(path)
+        let mut forgotten = Vec::new();
+        self.disk.files.retain(|path, file| {
+            let kept = seen.contains(path)
                 || !roots.iter().any(|r| path.starts_with(r))
-                || exists(Path::new(path))
+                || exists(Path::new(path));
+            if !kept {
+                forgotten.push(file.key.clone());
+            }
+            kept
         });
-        self.changed |= self.disk.files.len() != before;
+        self.changed |= !forgotten.is_empty();
+        for key in forgotten {
+            self.doubt_roster(&key);
+        }
     }
 
     /// Writes the cache to `file` when it changed, through a temporary file,
@@ -209,7 +271,7 @@ impl RosterCache {
         }
         let files = self.disk.files.values();
         let keys: HashSet<String> = files
-            .map(|e| roster_key(&e.key, e.end.as_deref()))
+            .map(|e| roster_key(&e.key, e.end.as_ref().map(|end| end.text.as_str())))
             .collect();
         let mut rosters = std::mem::take(&mut self.disk.rosters);
         rosters.retain(|key, _| keys.contains(key));
@@ -257,19 +319,30 @@ mod tests {
         modified_ns: 7,
     };
 
+    /// The end of a file that stopped after 40 bytes, with this text.
+    fn end(text: &str) -> Option<FileEnd> {
+        Some(FileEnd {
+            text: text.into(),
+            zeros_from: Some(40),
+        })
+    }
+
     #[test]
     fn a_saved_key_and_roster_come_back_from_the_file() {
         let dir = Scratch::new("player_search_cache_roundtrip");
         let file = dir.path().join("player_search.json");
         let demo = Path::new(r"C:\demos\a.dem");
         let mut cache = RosterCache::load(&file);
-        cache.put_key(demo, STAMP, "100-abc", Some("e1"));
+        cache.put_key(demo, STAMP, "100-abc", end("e1"));
         cache.put_roster("100-abc-e1", roster("m00cat"));
         cache.save(&file).unwrap();
 
         let back = RosterCache::load(&file);
 
-        assert_eq!(back.key_of(demo, STAMP), Some(("100-abc", Some("e1"))));
+        assert_eq!(
+            back.key_of(demo, STAMP),
+            Some(("100-abc", end("e1").as_ref()))
+        );
         assert_eq!(back.roster("100-abc-e1"), Some(&roster("m00cat")));
     }
 
@@ -277,7 +350,7 @@ mod tests {
     fn a_changed_file_has_no_key() {
         let mut cache = RosterCache::default();
         let demo = Path::new(r"C:\demos\a.dem");
-        cache.put_key(demo, STAMP, "100-abc", Some("e1"));
+        cache.put_key(demo, STAMP, "100-abc", end("e1"));
         let touched = Stamp {
             modified_ns: 8,
             ..STAMP
@@ -285,7 +358,7 @@ mod tests {
         assert_eq!(cache.key_of(demo, touched), None);
         assert_eq!(
             cache.key_of(Path::new(r"c:/DEMOS/a.dem"), STAMP),
-            Some(("100-abc", Some("e1")))
+            Some(("100-abc", end("e1").as_ref()))
         );
     }
 
@@ -358,6 +431,62 @@ mod tests {
     fn a_roster_key_gives_back_the_key_and_the_end() {
         for end in [None, Some("0123456789abcdef")] {
             assert_eq!(key_and_end(&roster_key("123-00ff", end)), ("123-00ff", end));
+        }
+    }
+
+    /// A cache as an older Studio left it: `files` with the key "1-aa", their
+    /// ends not known, and the roster of one of them under the key alone.
+    fn older_cache(files: &[&str]) -> RosterCache {
+        let mut cache = RosterCache::default();
+        for path in files {
+            cache.put_key(Path::new(path), STAMP, "1-aa", None);
+        }
+        cache.put_roster("1-aa", roster("m00cat"));
+        cache
+    }
+
+    #[test]
+    fn an_older_roster_is_carried_only_when_every_file_with_its_key_ends_the_same() {
+        let (a, b) = (r"C:\demo.dem", r"C:\b\demo.dem");
+        let mut cache = older_cache(&[a, b]);
+        cache.put_key(Path::new(a), STAMP, "1-aa", end("e1"));
+
+        // The other one's end isn't known: not searched, in the cloud, or the
+        // search was cancelled before it.
+        cache.carry_rosters();
+        assert!(cache.roster("1-aa-e1").is_none());
+
+        cache.put_key(Path::new(b), STAMP, "1-aa", end("e1"));
+        cache.carry_rosters();
+        assert_eq!(cache.roster("1-aa-e1"), Some(&roster("m00cat")));
+
+        let mut cache = older_cache(&[a, b]);
+        cache.put_key(Path::new(a), STAMP, "1-aa", end("e1"));
+        cache.put_key(Path::new(b), STAMP, "1-aa", end("e2"));
+        cache.carry_rosters();
+        assert!(cache.roster("1-aa-e1").is_none() && cache.roster("1-aa-e2").is_none());
+    }
+
+    /// The roster may have been read from the file that was replaced (an
+    /// interrupted copy made again) or removed.
+    #[test]
+    fn an_older_roster_is_not_carried_once_a_file_with_its_key_changed_or_went() {
+        let (a, b) = (r"C:\a\demo.dem", r"C:\b\demo.dem");
+        let later = Stamp {
+            modified_ns: 8,
+            ..STAMP
+        };
+        let mut replaced = older_cache(&[a]);
+        replaced.put_key(Path::new(a), later, "1-aa", end("e1"));
+        let mut removed = older_cache(&[a, b]);
+        removed.forget_unseen_under(&[PathBuf::from(r"C:\a")], &HashSet::new(), |_| false);
+        removed.put_key(Path::new(b), STAMP, "1-aa", end("e1"));
+
+        for mut cache in [replaced, removed] {
+            cache.carry_rosters();
+            assert!(cache.roster("1-aa-e1").is_none());
+            // Kept for a demo that is only in the cloud, to be read again.
+            assert!(cache.roster("1-aa").is_some() && cache.needs_read("1-aa"));
         }
     }
 

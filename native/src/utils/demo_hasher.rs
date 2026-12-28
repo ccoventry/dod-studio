@@ -100,9 +100,18 @@ pub struct DemoEnd {
     /// The end the recording has in the other protocol, when an in-place
     /// conversion (#1553) changes bytes there.
     other: Option<String>,
-    /// The hash of the zeros themselves, for a file that ends in them: the
-    /// text older projects saved for it.
-    zeros: Option<String>,
+    /// For a file that ends in zeros.
+    zeros: Option<EndZeros>,
+}
+
+/// The zeros a file ends in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EndZeros {
+    /// Where they begin.
+    from: u64,
+    /// The hash of the zeros themselves: the text older projects saved for a
+    /// file that ends in them.
+    text: String,
 }
 
 impl DemoEnd {
@@ -129,8 +138,17 @@ impl DemoEnd {
         Some(Self {
             other: swapped(&data).map(text),
             own: text(data),
-            zeros: Some(end_text(&end)),
+            zeros: Some(EndZeros {
+                from: zeros_from,
+                text: end_text(&end),
+            }),
         })
+    }
+
+    /// Where the zeros the file ends in begin, or `None` when it doesn't end
+    /// in them: how much of the recording a copy that stopped part way has.
+    pub fn zeros_from(&self) -> Option<u64> {
+        self.zeros.as_ref().map(|zeros| zeros.from)
     }
 
     /// Its text, 16 hex digits, as saved in project files (`file_tail`).
@@ -142,7 +160,7 @@ impl DemoEnd {
     /// projects saved one text for every file that ends in zeros, so that one
     /// fits them all; [`DemoEnd::is_surely`] doesn't take it.
     pub fn is(&self, text: &str) -> bool {
-        self.is_surely(text) || self.zeros.as_deref() == Some(text)
+        self.is_surely(text) || self.zeros.as_ref().is_some_and(|zeros| zeros.text == text)
     }
 
     /// Whether this is the end saved as `text`, in either protocol, and not
@@ -329,6 +347,12 @@ mod tests {
         let fuller = end_with_zeros_from("fuller.dem", 2_900_000);
         assert_ne!(shorter.text(), fuller.text());
         assert_eq!(shorter, end_with_zeros_from("same.dem", 200_000));
+        assert_eq!(shorter.zeros_from(), Some(200_000));
+        assert_eq!(fuller.zeros_from(), Some(2_900_000));
+        assert_eq!(
+            end_with_zeros_from("whole.dem", 3_000_000).zeros_from(),
+            None
+        );
         // One with nothing past its first 64 KB.
         let key_bytes = hl_demo_auditor::KEY_BYTES as usize;
         let bare = end_with_zeros_from("bare.dem", key_bytes);

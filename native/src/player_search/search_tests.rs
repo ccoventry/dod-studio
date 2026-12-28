@@ -293,6 +293,7 @@ fn cloud_and_local(dir: &Scratch) -> (Keyed, Keyed) {
         path,
         key: "k".to_string(),
         size: 1,
+        zeros_from: None,
     };
     (keyed(cloud), keyed(local))
 }
@@ -325,6 +326,7 @@ fn a_demo_only_in_the_cloud_is_counted_not_read() {
         path: dir.path().join("c cloud copy.dem"),
         key: "k".to_string(),
         size: 1,
+        zeros_from: None,
     };
     let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&cloud, &other_cloud])].into();
     let cancel = AtomicBool::new(false);
@@ -495,15 +497,36 @@ fn a_damaged_copy_is_not_the_demo_nor_a_copy_of_it() {
     assert_eq!((again.read_now, again.copies_skipped), (0, 2));
 }
 
-/// A cache from before the ends were kept: its rosters are under the keys
-/// alone, and stay in use once the ends are read.
+/// Two copies that stopped part way both have the demo's size and no
+/// length: the one that stopped later is the fuller one.
 #[test]
-fn an_older_caches_rosters_are_kept_when_the_ends_are_read() {
-    let dir = library("player_search_no_ends");
+fn of_two_copies_that_stopped_part_way_the_fuller_one_is_the_row() {
+    let dir = Scratch::new("player_search_stopped");
+    let whole = crate::test_support::ci_fixture();
+    for (name, thirds) in [("a.dem", 1), ("b.dem", 2)] {
+        let mut stopped = whole.clone();
+        stopped[whole.len() * thirds / 3..].fill(0);
+        std::fs::write(dir.path().join(name), stopped).unwrap();
+    }
     let cache = dir.path().join("cache").join("player_search.json");
-    let first = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    // The second time from the cache.
+    for read_now in [2, 0] {
+        let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+        assert_eq!(outcome.read_now, read_now);
+        assert_eq!(outcome.matches.len(), 1);
+        let found = &outcome.matches[0];
+        assert!(found.path.ends_with("b.dem"), "{}", found.path);
+        assert_eq!(found.other_lengths.len(), 1);
+        assert!(found.other_lengths[0].path.ends_with("a.dem"));
+    }
+}
+
+/// Rewrites the cache in `file` as an older Studio left it, from before the
+/// ends were kept: its rosters are under the keys alone.
+fn forget_ends(file: &Path) {
     let mut disk: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
     for file in disk["files"].as_object_mut().unwrap().values_mut() {
         file.as_object_mut().unwrap().remove("end");
     }
@@ -514,12 +537,48 @@ fn an_older_caches_rosters_are_kept_when_the_ends_are_read() {
         .map(|(key, roster)| (key_and_end(key).0.to_owned(), roster.clone()))
         .collect();
     disk["rosters"] = rosters.into();
-    std::fs::write(&cache, serde_json::to_vec(&disk).unwrap()).unwrap();
+    std::fs::write(file, serde_json::to_vec(&disk).unwrap()).unwrap();
+}
+
+/// They stay in use once the ends are read.
+#[test]
+fn an_older_caches_rosters_are_kept_when_the_ends_are_read() {
+    let dir = library("player_search_no_ends");
+    let cache = dir.path().join("cache").join("player_search.json");
+    let first = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    forget_ends(&cache);
 
     let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
 
     assert_eq!((outcome.read_now, outcome.from_cache), (0, 1));
     assert_eq!(outcome.matches, first.matches);
+}
+
+/// An older Studio read the damaged copy in one folder and kept its roster
+/// under the key it shares with the whole demo in another. A search of that
+/// other folder alone doesn't take it for the whole demo's.
+#[test]
+fn an_older_roster_of_a_damaged_copy_elsewhere_is_not_taken_for_the_demos() {
+    let dir = Scratch::new("player_search_older_elsewhere");
+    let whole = crate::test_support::ci_fixture();
+    let mut damaged = whole.clone();
+    let third = damaged.len() / 3;
+    damaged[third..].fill(0);
+    let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+    for (folder, bytes) in [(&a, &damaged), (&b, &whole)] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("demo.dem"), bytes).unwrap();
+    }
+    let cache = dir.path().join("cache").join("player_search.json");
+    run(&request(&a, recorder_query(), &ALL_KINDS), &cache);
+    forget_ends(&cache);
+
+    let outcome = run(&request(&b, recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!((outcome.read_now, outcome.from_cache), (1, 0));
+    let length = fixture_roster().length_secs;
+    assert!(length.is_some(), "the damaged copy has none");
+    assert_eq!(outcome.matches[0].length_secs, length);
 }
 
 /// A file whose end isn't known (keyed by an older Studio, now only in the
@@ -530,6 +589,7 @@ fn a_file_with_no_known_end_counts_as_a_copy() {
         path: PathBuf::from(name),
         key: key.to_string(),
         size: 1,
+        zeros_from: None,
     };
     let mut demos = [keyed("cloud.dem", "1-aa"), keyed("local.dem", "1-aa-e1")];
     let cancel = AtomicBool::new(false);
@@ -720,6 +780,7 @@ fn a_cloud_only_version_3_roster_stays_listed_without_a_match() {
         path: dir.path().join("b cloud.dem"),
         key: "k2".to_string(),
         size: cloud.size,
+        zeros_from: None,
     };
     std::fs::write(&other.path, crate::test_support::ci_fixture()).unwrap();
     let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&cloud]), ("k2", vec![&other])].into();
@@ -762,6 +823,7 @@ fn a_start_that_cannot_be_read_is_counted_logged_and_tried_again() {
         path: dir.path().join("gone.dem"),
         key: "k".to_string(),
         size: 1,
+        zeros_from: None,
     };
     let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&gone])].into();
     let cancel = AtomicBool::new(false);
@@ -831,6 +893,7 @@ fn the_rows_of_one_match_are_listed_together_and_numbered() {
             path: PathBuf::from(format!(r"C:\demos\{name}")),
             key: name.to_string(),
             size: 1,
+            zeros_from: None,
         })
         .collect();
     let groups = group_by_key(&keyed);
