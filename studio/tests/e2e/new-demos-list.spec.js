@@ -134,6 +134,8 @@ test('a project\'s HLTV player shows in the box as the count goes by them', asyn
   await open('monday', makeList().filter((d) => d.recorder_id !== '2'), '1');
   await expect(cards(page)).toHaveCount(5);
   await expect(box).toHaveValue('1');
+  // The offer to scan the project's demos again.
+  await page.locator('#themed-confirm-cancel-btn').click();
   // One opened while the box is in use, on a player it doesn't list yet.
   await page.getByRole('button', { name: 'Review options' }).click();
   await box.focus();
