@@ -10,6 +10,9 @@ html.new-ui[data-page="demos"] #pane-details-config {
   min-width: 340px;
   padding: 0;
   background: var(--bg);
+  /* Under an HLTV demo's Player box, which stays on top, and the outline's own room at
+     both ends; highlights_foot.js adds the bottom line's height. */
+  scroll-padding: 48px 0 calc(var(--highlights-foot, 0px) + 6px);
 }
 
 /* Its last line stays at the bottom of the window, however few highlights there are. */
@@ -165,6 +168,8 @@ html.new-ui #detail-pane #detail-streaks-list:has(> .highlights-item) {
   column-gap: 12px;
   min-height: 60px;
   padding: 9px 10px 9px 12px;
+  /* Tab goes by where things stand: in a narrow list the arrow is over the buttons. */
+  reading-flow: grid-rows;
 }
 
 /* A skipped one or another copy's is dimmed, all but the marks, which are how it is
@@ -572,8 +577,7 @@ html.new-ui #detail-pane .highlights-link {
 
 /* ── Narrow lists and low windows ──────────────────────────────────────────── */
 
-/* The words take the line, and what can be pressed goes under them, in the order Tab
-   takes. */
+/* The words take the line, and what can be pressed goes under them. */
 @container highlight-list (max-width: 660px) {
   .highlights-line {
     grid-template-columns: 20px 44px minmax(0, 1fr) auto auto 28px;

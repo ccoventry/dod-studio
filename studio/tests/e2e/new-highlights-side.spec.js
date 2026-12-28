@@ -373,6 +373,54 @@ test('Watch is there again after a start that ended while another demo was open'
   await expect(watch).toBeEnabled();
 });
 
+for (const [width, height] of [[1440, 900], [800, 600]]) {
+  test(`Tab goes by where things stand, and nothing it reaches is under the bottom line, ${width}px wide`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const [demo] = makeDemos();
+    // More lines than the window holds.
+    const streaks = [0, 1000, 2000].flatMap((later) => demo.streaks.map((s) => ({ ...s, kills: s.kills.map(([tick, time, weapon]) => [tick + later * 100, time + later, weapon]) })));
+    await bootSide(page, { demos: [{ ...demo, streaks }] });
+    await expect(lines(page)).toHaveCount(18);
+    await arrow(lines(page).nth(1)).click();
+    await side(page).locator('.highlights-more').focus();
+    /** Where the focus is: its line's number, its box, and how it stands to the page's two ends. */
+    const at = () => page.evaluate(() => {
+      const el = document.activeElement;
+      const box = el.getBoundingClientRect();
+      const [under, over] = [document.querySelector('.highlights-foot'), document.querySelector('#pane-details-config')].map((n) => n.getBoundingClientRect());
+      return {
+        what: `${el.className} ${el.closest('.highlights-item')?.querySelector('.highlights-number').textContent ?? ''}`,
+        line: [...document.querySelectorAll('.highlights-line')].indexOf(el.closest('.highlights-line')),
+        left: box.left, middle: box.top + box.height / 2, height: box.height, clear: box.bottom <= under.top && box.top >= over.top, foot: !!el.closest('.highlights-foot'),
+      };
+    });
+    const stops = [];
+    for (let i = 0; i < 150; i += 1) {
+      await page.keyboard.press('Tab');
+      const stop = await at();
+      if (stop.foot) break;
+      stops.push(stop);
+    }
+    expect(stops.filter(({ line }) => line === 17).length).toBeGreaterThan(4);
+    expect(stops.filter(({ clear }) => !clear).map(({ what }) => what)).toEqual([]);
+    // Within a line: on along the row, or down to the next one.
+    const back = stops.filter((stop, i) => {
+      const before = stops[i - 1];
+      if (stop.line < 0 || before?.line !== stop.line) return false;
+      const sameRow = Math.abs(stop.middle - before.middle) < before.height / 2;
+      return sameRow ? stop.left < before.left : stop.middle < before.middle;
+    });
+    expect(back.map(({ what }) => what)).toEqual([]);
+    // And back up.
+    for (const { what } of [...stops].reverse()) {
+      await page.keyboard.press('Shift+Tab');
+      const stop = await at();
+      expect(stop.what).toBe(what);
+      expect(stop.clear, what).toBe(true);
+    }
+  });
+}
+
 test('Use on both answers for the copy that is there now, after a rescan of its demo too', async ({ page }) => {
   await page.goto('/tests/e2e/same-highlight.html');
   await page.waitForFunction(() => window.__harnessReady === true);
@@ -481,6 +529,8 @@ test('a review\'s end says how many Keeps are in Clips, ticked, and leads there'
 
 test('a half in parts has one name, says each card\'s part in plain words, and is reviewed whole', async ({ page }) => {
   await bootList(page, { demos: makeHalf(), half: true });
+  // More than damage alone: today's words, without their sign.
+  await expect(page.locator('#queue-attention-text')).toHaveText(/^\d demos? needs? attention: \d to group$/);
   await page.locator('#queue-attention-review-btn').click();
   await page.locator('#queue-attention-rows').getByRole('button', { name: 'Group', exact: true }).click();
   await page.keyboard.press('Escape');

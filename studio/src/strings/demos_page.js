@@ -23,8 +23,9 @@ const withBigNumbers = (area, keys) => Object.fromEntries(keys.map((key) => {
 }));
 const { MISSING_DEMOS } = MISSING_DEMOS_STRINGS;
 // Kept from before the swap: asked for later, `MISSING_DEMOS.result` is the look's own
-// below, which would call itself.
+// below, which would call itself. The bar's text is the same.
 const missingResult = MISSING_DEMOS.result;
+const attentionText = QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION.barText;
 const missingCounts = withBigNumbers(MISSING_DEMOS, [
   'line', 'checking', 'searching', 'samePlace', 'searchingNear', 'checkingFound', 'onlineOnlyNote', 'damagedFoundNote',
   'result', 'foundNote', 'othersOnlineOnly', 'othersStillOnlineOnly', 'othersSkipped', 'movedMessage', 'useLabel',
@@ -152,7 +153,7 @@ export const DEMOS_PAGE_STRINGS = {
         // Damage alone in plain words; the rest as today, without its sign.
         barText: (demos, counts) => (counts.repair === demos && Object.values(counts).filter(Boolean).length === 1
           ? `${counted(demos, 'demo is', 'demos are')} damaged`
-          : QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION.barText(demos, counts).replace(/^⚠ /, '').replace(/\d{4,}/g, withCommas)),
+          : attentionText(demos, counts).replace(/^⚠ /, '').replace(/\d{4,}/g, withCommas)),
       },
     },
 

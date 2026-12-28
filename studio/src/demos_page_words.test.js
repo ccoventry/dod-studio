@@ -95,10 +95,11 @@ describe('the Demos page\'s words, said from the catalog', () => {
   });
 
   it('say damage alone in plain words, and anything more as today without its sign', () => {
-    const { barText } = INSTEAD.QUEUE_ATTENTION;
+    const { barText } = STRINGS.QUEUE_ATTENTION;
     expect(barText(1, { repair: 1 })).toBe('1 demo is damaged');
     expect(barText(1204, { repair: 1204 })).toBe('1,204 demos are damaged');
-    expect(barText(2, { repair: 1, group: 1 })).not.toMatch(/⚠|are damaged/);
+    expect(barText(2, { repair: 1, group: 1 })).toBe('2 demos need attention: 1 damaged · 1 to group');
+    expect(barText(1204, { maps: 1204 })).toBe('1,204 demos need attention: 1,204 maps needed');
   });
 
   it('cut a player\'s many names in a heading, never its counts', () => {

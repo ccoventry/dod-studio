@@ -56,7 +56,14 @@ export function createHighlightsFoot({ getDemos, batch, openClips }) {
     };
     const observer = new MutationObserver(() => refresh?.());
     observer.observe(document.documentElement, { attributeFilter: ['data-page'] });
-    undo.push(() => { refresh = null; }, () => foot.remove(), () => observer.disconnect());
+    // It lies over the page's end, so what takes the focus is scrolled clear of it.
+    const scroller = pane.parentElement;
+    const height = new ResizeObserver(() => scroller.style.setProperty('--highlights-foot', `${foot.offsetHeight}px`));
+    height.observe(foot);
+    undo.push(() => { refresh = null; }, () => foot.remove(), () => observer.disconnect(), () => {
+      height.disconnect();
+      scroller.style.removeProperty('--highlights-foot');
+    });
     return refresh;
   }
 
