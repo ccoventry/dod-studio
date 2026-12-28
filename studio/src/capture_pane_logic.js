@@ -3,9 +3,9 @@ import { STRINGS } from './strings.js';
 /** How many not-yet-created folders the launch banner names before "...and N more". */
 export const MAX_PROBLEM_PATHS_SHOWN = 3;
 
-/** Batches whose takes may still be checked: the last one and, after a Cancel, the one
- *  before it, whose game is still closing while the next starts. */
-const DISPATCHES_KEPT = 2;
+/** Lists kept: a cancelled batch's takes are checked while its game closes, and each press
+ *  of Start meanwhile adds a list too, whether or not its batch then starts. */
+const DISPATCHES_KEPT = 20;
 
 /**
  * The batches this window sent, so a report about one is read against its own list of

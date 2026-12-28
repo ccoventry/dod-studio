@@ -135,11 +135,55 @@ test('after a Cancel, Capture again waits until the cancelled batch\'s takes are
   await page.locator('#cancel-batch-btn').click();
   await row(page, 'Through the window').locator('.clip-more').click();
   await expect(menuItem(page, 'Capture again')).toHaveAttribute('aria-disabled', 'true');
+  await expect(menuItem(page, 'Capture again')).toHaveAttribute('title', /still ending/);
   await page.keyboard.press('Escape');
   await endBatch(page, payload);
   await expect(row(page, 'MP40 ×5').locator('.clip-status')).toContainText('Captured');
   await row(page, 'Through the window').locator('.clip-more').click();
   await expect(menuItem(page, 'Capture again')).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+test('a cancelled clip\'s take is its own, though the main button was pressed since', async ({ page }) => {
+  await bootClips(page);
+  await pick(page, 'Garand', /^Capture$/);
+  const alone = await sentBatch(page);
+  await page.evaluate(() => window.__mockEmit('capture_status', { running: true, status: 'Capturing' }));
+  await page.locator('#cancel-batch-btn').click();
+  await run(page).click();
+  await sentBatch(page, 2);
+  await endBatch(page, alone);
+  await expect(row(page, 'Garand').locator('.clip-status')).toContainText('Captured');
+  await expect(row(page, 'MP40 ×5').locator('.clip-status')).toContainText('Pending');
+  await expect(tickWords(page)).toHaveText('1 of 7 ticked');
+});
+
+test('while Capture again is checked the menu says so, and a late answer about its room changes nothing', async ({ page }) => {
+  await bootClips(page);
+  await expect(page.locator('.clips-room')).toContainText(/Needs [\d.]+ GB/);
+  const room = await page.locator('.clips-room').textContent();
+  await page.evaluate(() => {
+    // The demo check waits for its answer, as does each look at the room from then on.
+    window.__late = [];
+    window.__mockInvokeHandlers.changed_demos = () => new Promise((resolve) => {
+      window.__changed = resolve;
+      window.__mockInvokeHandlers.calculate_export_pool_space = () => new Promise((space) => { window.__late.push(() => space(512_000_000_000)); });
+    });
+  });
+  await pick(page, 'Garand', /^Capture$/);
+  await page.waitForFunction(() => window.__changed);
+  await row(page, 'Through the window').locator('.clip-more').click();
+  await expect(menuItem(page, 'Capture again')).toHaveAttribute('title', 'Studio is checking the demos and settings first.');
+  await page.keyboard.press('Escape');
+  // The demo changed: asked about, and not scanned again, which ends the check.
+  await page.evaluate(() => window.__changed(['D:/demos/2026-09-28_scrim_anzio.dem']));
+  await page.locator('#themed-confirm-cancel-btn').click();
+  await page.waitForFunction(() => window.__late.length >= 2);
+  // The clip's own look at the room is answered last.
+  await page.evaluate(() => window.__late.pop()());
+  await expect(page.locator('.clips-room')).toHaveText(room);
+  await page.evaluate(() => window.__late.forEach((answer) => answer()));
+  await page.waitForTimeout(200);
+  await expect(page.locator('.clips-room')).toHaveText(room);
 });
 
 test('a check that stops Capture again says why, and the ticks and their room are as before', async ({ page }) => {
@@ -163,6 +207,9 @@ test('a check that stops Capture again says why, and the ticks and their room ar
 test('Capture again with the game open asks, and then still takes the one clip', async ({ page }) => {
   await bootClips(page);
   await page.evaluate(() => { window.__mockInvokeHandlers.check_engine_processes = () => true; });
+  // Called off, it leaves nothing behind for the next one.
+  await pick(page, 'Through the window', 'Capture again');
+  await page.locator('#process-modal-cancel-btn').click();
   await pick(page, 'Garand', /^Capture$/);
   await page.locator('#process-modal-force-relaunch-btn').click();
   const payload = await sentBatch(page);

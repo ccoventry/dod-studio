@@ -24,7 +24,7 @@ export async function withOnly(streak, start) {
 }
 
 /** `to` stands for `from` now: a repaired copy of its demo took its place in the queue
- *  (split_carry.js), as Repair first does in the middle of the checks. */
+ *  (set_aside_work.js), as Repair first does in the middle of the checks. */
 export function carryPick(from, to) {
   if (only && only === from) only = to;
 }

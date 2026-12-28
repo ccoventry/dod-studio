@@ -162,6 +162,7 @@ export const CAPTURE_STRINGS = {
     IN_QUEUE_ALONE: 'Capture it now? Studio captures just that clip. The ticks stay as they are.',
     IN_QUEUE: 'Capture them now? Studio ticks just those highlights and starts a capture batch.',
     CAPTURE_BUTTON: 'Capture them now',
+    CAPTURE_ONE_BUTTON: 'Capture it now',
     NOT_NOW_BUTTON: 'Not now',
     NONE_FOUND: 'Could not find those highlights in the project, so no batch was started.',
   },

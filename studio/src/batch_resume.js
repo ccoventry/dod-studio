@@ -108,7 +108,7 @@ export function createBatchResume({ openProject, getSessionPath, getDemos, onSel
     // dialog the user has open is answered first, or it would be replaced
     // and its caller never hear back.
     while (io.dialogOpen?.()) await io.wait(DIALOG_POLL_MS);
-    const yes = await io.confirm(text, { title: S.TITLE, confirmLabel: S.CAPTURE_BUTTON, cancelLabel: S.NOT_NOW_BUTTON });
+    const yes = await io.confirm(text, { title: S.TITLE, confirmLabel: batch.one_alone ? S.CAPTURE_ONE_BUTTON : S.CAPTURE_BUTTON, cancelLabel: S.NOT_NOW_BUTTON });
     if (!yes) return;
 
     const project = batch.project_path || null;

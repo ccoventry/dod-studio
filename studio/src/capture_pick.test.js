@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { carryPick, isOneAlone, isPicked, withOnly } from './capture_pick.js';
 import { computeRequiredCaptureBytes } from './capture_estimate.js';
 import { picksLostByRepair } from './cut_off_demos.js';
-import { applyCarriedWork, matchSplitHighlights } from './split_carry.js';
+import { applyMatchedWork } from './set_aside_work.js';
+import { matchSplitHighlights } from './split_carry.js';
 
 const streak = (at, selected, weapon = 'BAR') => ({
   selected, start_index: 0, end_index: 0, kills: [[at * 100, at, weapon]], viewdemo_times: [at], player_index: 1,
@@ -43,9 +44,10 @@ describe('what a batch takes', () => {
     const [before, after] = ['a.dem', 'a_repaired.dem'].map((path) => demo(path, streak(10, false), streak(50, false, 'K98')));
     const repaired = new Map([['a.dem', after]]);
     await withOnly(before.streaks[0], async () => {
-      const { carried } = matchSplitHighlights(before, [{ ...after, splitIndex: 0 }]);
-      expect(carried.map(({ from }) => from)).toEqual([before.streaks[0]]);
-      applyCarriedWork(before, carried);
+      const result = matchSplitHighlights(before, [{ ...after, splitIndex: 0 }]);
+      // It had no work, so nothing says that its work was kept.
+      expect([result.carried, result.uncarried, result.setAside, result.withWork]).toEqual([[], [], [], 0]);
+      applyMatchedWork(before, result);
       expect(after.streaks.map(isPicked)).toEqual([true, false]);
       expect(picksLostByRepair([before], [after], repaired)).toEqual([]);
     });

@@ -32,6 +32,7 @@ export const CLIPS_PAGE_STRINGS = {
     RENDER_WHILE_CAPTURING: 'Start rendering while the game captures',
     RUNNING: 'A capture batch is running. Its Cancel button is at the bottom.',
     TICK_FIRST: 'Tick a clip first.',
+    ENDING: 'The last batch is still ending: its takes are being checked.',
     CHECKING: 'Studio is checking the demos and settings first.',
     NOTHING_TO_RENDER: 'Tick a clip that is captured and not rendered yet.',
     // Takes in the render list that nothing renders yet and the button isn't asked for.

@@ -1147,7 +1147,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         });
       }
 
-      if (advanced > 0 || markCleared) {
+      // A clip captured again was Captured before, and has a new take to show and save.
+      if (advanced > 0 || markCleared || (dispatch?.oneAlone && captured > 0)) {
         // Both tables read status, and neither re-renders on its own.
         if (currentOnStatusChange) currentOnStatusChange();
       }

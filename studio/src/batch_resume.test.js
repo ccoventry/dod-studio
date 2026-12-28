@@ -99,7 +99,9 @@ describe('createBatchResume', () => {
     const { app, resume } = setup({ queue: d });
     const alone = batch(d, { one_alone: true, streak_uids: [streakUid('a.dem', d[0].streaks[1])], blocks: [{ captured: false, source_streak_indices: [0] }] });
     await resume.offer(alone, { captured: 0, total: 1 });
-    expect(app.io.confirm.mock.calls[0][0]).toContain('just that clip. The ticks stay as they are.');
+    const [text, { confirmLabel }] = app.io.confirm.mock.calls[0];
+    expect(text).toContain('just that clip. The ticks stay as they are.');
+    expect(confirmLabel).toBe('Capture it now');
     expect(app.startCapture.mock.calls).toEqual([[d[0].streaks[1]]]);
     expect(ticks()).toEqual(before);
 

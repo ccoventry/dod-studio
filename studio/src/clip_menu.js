@@ -9,6 +9,7 @@ import { CLIP_ACTION } from './clip_view.js';
 import { capturedBefore } from './clips_page_logic.js';
 import { locateRenderedVideos, logFrontendEvent, playVideo, revealInExplorer } from './ipc_bridge.js';
 import { deleteTakes } from './render_pane.js';
+import { find } from './shell_nodes.js';
 import { isTryBusy, TRY_EVENT, tryButtonTitle } from './watch_in_game_logic.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
@@ -63,7 +64,7 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
   function captureReason(view) {
     if (view.locked) return STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE;
     if (isCaptureStarting()) return S.CHECKING;
-    if (isCaptureBusy()) return S.RUNNING;
+    if (isCaptureBusy()) return find('#cancel-batch-btn').disabled ? S.ENDING : S.RUNNING;
     return isTryBusy() ? STRINGS.WATCH_IN_GAME.CAPTURE_WAITS_FOR_TRY : '';
   }
 
