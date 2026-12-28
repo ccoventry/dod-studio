@@ -36,9 +36,10 @@
 //! written back, and a game that never asks for anything but 0 is never
 //! written to. Once set, the call's five bytes are checked every frame. A
 //! call into another tool's live code is never written over: the setting
-//! says it is not applied, in the log and in `ds_debug_status`. Since the y is only worked out when a message arrives, a
-//! change also shifts the stored y by the difference, so a chat already on
-//! screen moves on the next frame rather than at the next message.
+//! says it is not applied, in the console, the log and `ds_debug_status`.
+//! Since the y is only worked out when a message arrives, a change also shifts
+//! the stored y by the difference, so a chat already on screen moves on the
+//! next frame rather than at the next message.
 //!
 //! `client.dll` is one file, byte-identical in every install, so one pattern
 //! covers both engine builds. It pins the call's `rel32` (relative within the
@@ -391,12 +392,15 @@ fn shift_stored_y(want: i32) {
     unsafe { y.write(shifted_y(y.read(), had, want)) };
 }
 
+/// Keeps why the setting is not applied for `ds_debug_status`, or clears it.
+/// A new reason is also said in the console and the log.
 fn set_failure(why: Option<&str>) {
     let mut failure = lock_or_recover(&FAILURE);
     match why {
         Some(why) => {
             if failure.as_str() != why {
                 *failure = why.to_string();
+                crate::commands::console_notice(&format!("{NAME} not applied -- {why}\n"));
                 unsafe { crate::debug::report(&format!("chat_position: not applied -- {why}")) };
             }
         }
@@ -522,6 +526,22 @@ mod tests {
     fn the_chat_stays_put_by_default() {
         assert_eq!(DEFAULT, "0");
         assert_eq!(pixels_for(DEFAULT.parse().unwrap()), (0, false));
+    }
+
+    /// A reason is said once, in the console too.
+    #[test]
+    fn a_failure_is_said_in_the_console() {
+        crate::own_process::in_own_process(
+            "chat_position::tests::a_failure_is_said_in_the_console",
+            || {
+                let fail = || set_failure(Some("no call"));
+                assert_eq!(
+                    crate::fake_console::printed_by(fail),
+                    format!("[DoD Studio] {NAME} not applied -- no call\n")
+                );
+                assert_eq!(crate::fake_console::printed_by(fail), "");
+            },
+        );
     }
 
     #[test]

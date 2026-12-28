@@ -112,6 +112,11 @@ pub fn poll() {
         }
         Err(why) => {
             if !COMPLAINED.swap(true, Ordering::Relaxed) {
+                if wanted {
+                    crate::commands::console_notice(&format!(
+                        "Review: a click or a jump can still move the spectator camera -- {why}\n"
+                    ));
+                }
                 unsafe {
                     crate::debug::report(&format!("spectator_buttons: not applied -- {why}"))
                 };
@@ -139,6 +144,25 @@ mod tests {
         // `ret imm16` popping the one 4-byte argument of a thiscall.
         assert_eq!(IGNORED[0], 0xc2);
         assert_eq!(u16::from_le_bytes([IGNORED[1], IGNORED[2]]), 4);
+    }
+
+    /// With no `client.dll` the buttons can't be found, and a review says so
+    /// once.
+    #[test]
+    fn buttons_a_review_can_not_ignore_are_said_in_the_console() {
+        crate::own_process::in_own_process(
+            "spectator_buttons::tests::buttons_a_review_can_not_ignore_are_said_in_the_console",
+            || {
+                crate::spectator_follow::hold_for_review(true);
+                let printed = crate::fake_console::printed_by(poll);
+                assert!(printed.starts_with("[DoD Studio] Review: "), "{printed}");
+                assert!(
+                    printed.ends_with(" -- client.dll is not loaded yet\n"),
+                    "{printed}"
+                );
+                assert_eq!(crate::fake_console::printed_by(poll), "");
+            },
+        );
     }
 
     /// A restore writes back exactly what the scan proved was there.

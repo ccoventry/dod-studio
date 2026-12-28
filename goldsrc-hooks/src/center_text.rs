@@ -154,6 +154,9 @@ fn poll_engine(wanted: bool) {
         Err(why) => {
             ENGINE_HIDDEN.store(false, Ordering::Relaxed);
             if wanted && !ENGINE_COMPLAINED.swap(true, Ordering::Relaxed) {
+                crate::commands::console_notice(&format!(
+                    "{NAME} not applied to the engine's own centre text -- {why}\n"
+                ));
                 unsafe {
                     crate::debug::report(&format!(
                         "center_text: svc_centerprint not hidden -- {why}"
@@ -187,6 +190,27 @@ pub fn status_line() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With no `hw.dll` the engine's centre print can't be hidden, and the
+    /// console says so once, and only while the setting is on.
+    #[test]
+    fn engine_text_that_can_not_be_hidden_is_said_in_the_console() {
+        crate::own_process::in_own_process(
+            "center_text::tests::engine_text_that_can_not_be_hidden_is_said_in_the_console",
+            || {
+                let print = |wanted| crate::fake_console::printed_by(|| poll_engine(wanted));
+                assert_eq!(print(false), "");
+                let printed = print(true);
+                let start = format!("[DoD Studio] {NAME} not applied to the engine's own ");
+                assert!(printed.starts_with(&start), "{printed}");
+                assert!(
+                    printed.ends_with(" -- hw.dll is not loaded yet\n"),
+                    "{printed}"
+                );
+                assert_eq!(print(true), "");
+            },
+        );
+    }
 
     fn text_msg(dest: u8, text: &str) -> Vec<u8> {
         let mut out = vec![dest];
