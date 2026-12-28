@@ -336,6 +336,12 @@ html.new-ui .demos-find #demo-search-input {
 
 .demos-filter-tick:has(> :disabled) {
   color: var(--muted);
+  cursor: not-allowed;
+}
+
+.demos-filter-tick > :disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* The filters that are on: words, each with its ×. */
@@ -358,7 +364,7 @@ html.new-ui .demos-find #demo-search-input {
   font-weight: 600;
 }
 
-.demos-filter-on:hover {
+.demos-filter-on:hover:not(:disabled) {
   background: none;
   color: var(--text-strong);
 }

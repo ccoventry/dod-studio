@@ -98,18 +98,15 @@ export function demoLabels(path, otherPath) {
 
 /**
  * Wires a row's "Use on both" button, when it has one.
- * `conflictNow()` is the other copy, asked at the press: a rescan of its demo
- * replaces it, and the row's words can stay the same. `onChanged()` redraws
+ * `conflict` is the other copy as the row was drawn; `onChanged()` redraws
  * and marks the project unsaved, after the click and after an Undo.
  * `stillInQueue(streak)`: false once a rescan or project load replaced the
  * highlight, when Undo would change rows nobody sees (#1590).
  */
-export function wireUseOnBoth(card, { streak, demo, conflictNow, onChanged, stillInQueue = () => true }) {
+export function wireUseOnBoth(card, { streak, demo, conflict, onChanged, stillInQueue = () => true }) {
   const button = card.querySelector('.same-highlight-use-btn');
-  if (!button) return;
+  if (!button || !conflict) return;
   button.addEventListener('click', () => {
-    const conflict = conflictNow();
-    if (!conflict) return;
     const before = applyAnswerToOtherCopy(streak, conflict.other);
     const after = snapshotAnswers([streak, conflict.other]);
     const [here, there] = demoLabels(demo.path, conflict.otherDemo.path);

@@ -612,7 +612,7 @@ function drawDetailView(demo, selectedDemoIdx) {
     // "Use on both" (#1584), with the other copy as drawn: asking in the
     // click's own turn would get the lookups from before the change.
     rememberSameNote(card, sameNote);
-    const wireSame = () => wireUseOnBoth(card, { streak, demo: part, conflictNow: () => currentSame.conflictOf(streak), stillInQueue: (s) => currentSame.holds(s), onChanged: redrawAndTell });
+    const wireSame = () => wireUseOnBoth(card, { streak, demo: part, conflict: currentSame.conflictOf(streak), stillInQueue: (s) => currentSame.holds(s), onChanged: redrawAndTell });
     wireSame();
 
     card.querySelector('.streak-curation-select').addEventListener('change', (e) => {

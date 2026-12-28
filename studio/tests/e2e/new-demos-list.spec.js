@@ -124,6 +124,8 @@ test('the filters go on together, each comes off by its own word or its tick, an
   await expect(tickWords(page)).toHaveText('1 of 6 demos · 5 highlights');
   // Plain words, no pill around them.
   await expect(filtersOn(page).first()).toHaveCSS('border-top-width', '0px');
+  await filtersOn(page).first().hover();
+  await expect(filtersOn(page).first()).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await filtersOn(page).filter({ hasText: 'Headshot' }).click();
   await expect(cards(page)).toHaveCount(5);
   await expect(filterTick(page, 'Headshot')).not.toBeChecked();
@@ -145,6 +147,18 @@ test('the filters go on together, each comes off by its own word or its tick, an
   await expect(filterTick(page, 'Has my work')).toBeHidden();
   // Still on, and still seen to be.
   await expect(filtersOn(page)).toHaveCount(1);
+});
+
+test('a filter that can\'t be picked looks it, and says why', async ({ page }) => {
+  const bare = (s) => ({ ...s, curation: undefined, status: undefined, notes: undefined, clipName: undefined, start_index: undefined, end_index: undefined });
+  await bootList(page, { demos: makeList().slice(0, 1).map((d) => ({ ...d, streaks: d.streaks.map(bare) })) });
+  await filtersButton(page).click();
+  const mine = filterTick(page, 'Has my work');
+  await expect(mine).toBeDisabled();
+  await expect(mine).toHaveCSS('cursor', 'not-allowed');
+  await expect(mine).toHaveCSS('opacity', '0.5');
+  await expect(mine).toHaveAttribute('title', /./);
+  await expect(filterTick(page, 'Headshot')).toHaveCSS('opacity', '1');
 });
 
 test('ticks outlast a search, and say how many it hides', async ({ page }) => {

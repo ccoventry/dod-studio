@@ -176,7 +176,7 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
       },
     });
     node.append(kills, fields, slot, clip.node);
-    let noted = '';
+    let noted = { words: '', other: null };
     return {
       node,
       refresh() {
@@ -185,12 +185,14 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
         note.refresh();
         clip.refresh();
         // Only where the two copies differ is there something to do here.
-        const words = same.conflictOf(streak) ? sameHighlightNote(streak, same, row.isShown) : '';
-        if (words === noted) return;
-        noted = words;
+        const conflict = same.conflictOf(streak);
+        const words = conflict ? sameHighlightNote(streak, same, row.isShown) : '';
+        // The same words can be of another copy: a rescan of its demo makes a new one.
+        if (words === noted.words && conflict?.other === noted.other) return;
+        noted = { words, other: conflict?.other };
         if (slot.contains(document.activeElement)) node.querySelector('.streak-notes-input').focus({ preventScroll: true });
         slot.innerHTML = words;
-        wireUseOnBoth(slot, { streak, demo: part, conflictNow: () => same.conflictOf(streak), stillInQueue: (s) => same.holds(s), onChanged: row.redraw });
+        wireUseOnBoth(slot, { streak, demo: part, conflict, stillInQueue: (s) => same.holds(s), onChanged: row.redraw });
       },
     };
   }
