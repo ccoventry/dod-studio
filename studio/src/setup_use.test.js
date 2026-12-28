@@ -2,11 +2,16 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
 
-import { applyClipSettings, applySetupUse, kindOfUse, readSetupUse, savedSetupUse, setSetupUse } from './setup_use.js';
+import { applyClipSettings, applySetupUseSettings, closeSetup, isSetupClosed, kindOfUse, onSetupUsePicked, readSetupUse, setSetupUse, setupUseSettings } from './setup_use.js';
 import { questionHtml } from './setup_question.js';
 
 let page;
-const field = (value) => ({ value, dispatchEvent: vi.fn() });
+const field = (value) => ({
+  value,
+  heard: [],
+  dispatchEvent(e) { this.heard.push(e.type); },
+  addEventListener(_type, fn) { this.pick = (now) => { this.value = now; fn(); }; },
+});
 
 beforeEach(() => {
   page = {
@@ -15,6 +20,7 @@ beforeEach(() => {
     '#config-capture-fps': field('120'),
   };
   vi.stubGlobal('document', { querySelector: (s) => page[s] ?? null });
+  applySetupUseSettings({});
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -22,12 +28,12 @@ const clips = () => [page['#render-codec-select'].value, page['#config-capture-f
 
 describe('what Studio is used for', () => {
   it('counts a settings file without an answer as someone who already used Studio', () => {
-    applySetupUse(undefined);
-    expect([readSetupUse(), savedSetupUse()]).toEqual(['capture', 'capture']);
+    expect(readSetupUse()).toBe('capture');
+    expect(setupUseSettings()).toEqual({ setup_use: 'capture', setup_closed: false });
   });
 
   it('keeps the question open on a fresh install', () => {
-    applySetupUse('');
+    applySetupUseSettings({ setup_use: '' });
     expect([readSetupUse(), kindOfUse(readSetupUse())]).toEqual(['', 'capture']);
   });
 
@@ -40,8 +46,25 @@ describe('what Studio is used for', () => {
   });
 
   it("saves a newer Studio's answer back as it came, and asks for every step", () => {
-    applySetupUse('streaming');
-    expect([readSetupUse(), savedSetupUse()]).toEqual(['capture', 'streaming']);
+    applySetupUseSettings({ setup_use: 'streaming', setup_closed: true });
+    expect(readSetupUse()).toBe('capture');
+    expect(setupUseSettings()).toEqual({ setup_use: 'streaming', setup_closed: true });
+  });
+
+  it('remembers that the new look is done opening Setup', () => {
+    closeSetup();
+    expect([isSetupClosed(), setupUseSettings().setup_closed]).toEqual([true, true]);
+  });
+
+  it('goes by the codec and frame rate when Settings says capture and render', () => {
+    const run = vi.fn();
+    onSetupUsePicked(run);
+    page['#config-setup-use'].pick('demos');
+    page['#config-setup-use'].pick('capture');
+    page['#render-codec-select'].value = 'h264';
+    page['#config-capture-fps'].value = '60';
+    page['#config-setup-use'].pick('capture');
+    expect(run.mock.calls).toEqual([['demos'], ['editing'], ['sharing']]);
   });
 });
 
@@ -49,7 +72,9 @@ describe('the codec and frame rate that go with an answer', () => {
   it('are the ones the pick names, and what listens to the fields hears it', () => {
     applyClipSettings('sharing', { before: 'editing', forClips: true });
     expect(clips()).toEqual(['h264', '60']);
-    expect(page['#render-codec-select'].dispatchEvent).toHaveBeenCalledTimes(1);
+    // The Start guard listens for a number field's input, the save for its change.
+    expect(page['#config-capture-fps'].heard).toEqual(['input', 'change']);
+    expect(page['#render-codec-select'].heard).toContain('change');
     applyClipSettings('editing', { before: 'sharing', forClips: true });
     expect(clips()).toEqual(['prores_422', '120']);
   });
@@ -60,15 +85,25 @@ describe('the codec and frame rate that go with an answer', () => {
     expect(clips()).toEqual(['dnxhr', '120']);
   });
 
-  it('go back when Watching and sharing is taken back, unless they were changed since', () => {
+  it('go back to what they were when Watching and sharing is taken back, unless changed since', () => {
+    page['#render-codec-select'].value = 'dnxhr';
+    page['#config-capture-fps'].value = '300';
     applyClipSettings('sharing', { before: 'editing', forClips: true });
     applyClipSettings('commands', { before: 'sharing', forClips: false });
-    expect(clips()).toEqual(['prores_422', '120']);
+    expect(clips()).toEqual(['dnxhr', '300']);
     applyClipSettings('sharing', { before: 'commands', forClips: true });
     page['#config-capture-fps'].value = '30';
     applyClipSettings('demos', { before: 'sharing', forClips: false });
     expect(clips()).toEqual(['h264', '30']);
   });
+});
+
+it('an answer from an earlier start takes no codec with it', () => {
+  applySetupUseSettings({ setup_use: 'sharing' });
+  page['#render-codec-select'].value = 'h264';
+  page['#config-capture-fps'].value = '60';
+  applyClipSettings('demos', { before: 'sharing', forClips: false });
+  expect(clips()).toEqual(['h264', '60']);
 });
 
 describe('the question', () => {

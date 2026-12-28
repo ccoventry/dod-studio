@@ -13,9 +13,9 @@ const S = STRINGS.SETUP_PAGE;
 export const SUGGESTED_USE = 'editing';
 
 const radio = (group, value, picked, { label, hint }, more = '') => `<label class="setup-use-pick">
-    <input type="radio" name="${group}" id="${group}-${value}" value="${value}"${picked ? ' checked' : ''} />
-    <span class="setup-use-text"><span class="setup-use-label">${escapeHtml(label)}</span>
-      <span class="setup-use-hint">${escapeHtml(hint)}</span>${more}</span>
+    <input type="radio" name="${group}" id="${group}-${value}" value="${value}"${picked ? ' checked' : ''} aria-labelledby="${group}-${value}-label" aria-describedby="${group}-${value}-about" />
+    <span class="setup-use-text"><span class="setup-use-label" id="${group}-${value}-label">${escapeHtml(label)}</span>
+      <span id="${group}-${value}-about"><span class="setup-use-hint">${escapeHtml(hint)}</span>${more}</span></span>
   </label>`;
 
 const needs = (text) => `<span class="setup-use-needs">${escapeHtml(text)}</span>`;

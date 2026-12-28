@@ -4,14 +4,14 @@ import { bootNewLook } from './new-settings-pages-data.js';
 
 const FRESH = { setup_use: '', setup_dismissed: false, hl_path: '', hlae_path: '', ffmpeg_path: '', target_drives: [], render_export_dirs: [] };
 const HALF = { ...FRESH, hl_path: 'D:/Games/Half-Life/hl.exe' };
-const pick = (name) => (page) => page.getByRole('radio', { name }).check();
+const pick = (name) => (page) => page.getByRole('radio', { name, exact: true }).check();
 const SHOTS = {
   'q-start': [1440, 900, HALF, () => {}],
-  'q-commands': [1440, 900, HALF, pick(/^Just the/)],
-  'q-narrow': [1000, 700, FRESH, pick(/^Watching and/)],
+  'q-commands': [1440, 900, HALF, pick('Just the in-game commands, I record myself')],
+  'q-narrow': [1000, 700, FRESH, pick('Watching and sharing')],
   'q-small': [800, 600, FRESH, () => {}],
-  'q-line': [1440, 900, { ...HALF, setup_use: 'commands', setup_dismissed: true }, () => {}],
-  'q-row': [1440, 900, { ...HALF, setup_use: 'commands', setup_dismissed: true }, async (page) => {
+  'q-line': [1440, 900, { ...HALF, setup_use: 'commands', setup_closed: true }, () => {}],
+  'q-row': [1440, 900, { ...HALF, setup_use: 'commands', setup_closed: true }, async (page) => {
     await page.locator('.shell-item[data-page="settings"]').click();
     await page.locator('.settings-nav-link[data-section="app"]').click();
   }],

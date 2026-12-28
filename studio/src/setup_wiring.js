@@ -27,7 +27,7 @@ import { renderSetupCard } from './setup_card.js';
 import { prefillSingleInstall } from './install_picker.js';
 import { createSetupWindow } from './setup_window.js';
 import { renderSetupLine } from './setup_line.js';
-import { applyClipSettings, applySetupUse, onSetupUsePicked, readSetupUse, setSetupUse } from './setup_use.js';
+import { applyClipSettings, closeSetup, isSetupClosed, neverAskSetupUse, onSetupUsePicked, readSetupUse, setSetupUse } from './setup_use.js';
 import { isNewUiShown, newUiStarted } from './new_ui_switch.js';
 import { STRINGS } from './strings.js';
 
@@ -59,8 +59,8 @@ export function createSetup({
     hlPath: '', hlaePath: '', targetDrives: [], renderExportDirs: [],
     demoCount: 0, pinnedFolders: [], ffmpegUsable: null,
   };
-  // A slow refresh must not overwrite a newer one's answer.
-  let generation = 0;
+  // A slow refresh must not overwrite a newer one's answer, and answers with it.
+  let latest = null;
 
   // Each folder with the drive its line names, past a junction (#2056), and
   // its free space.
@@ -143,7 +143,7 @@ export function createSetup({
     const line = isNewUiShown();
     card?.classList.toggle('setup-line', line);
     if (!line) return renderSetupCard(card, { checklist, snapshot }, { fix, open: openWindow });
-    if (card) renderSetupLine(card, checklist, openWindow);
+    if (card) renderSetupLine(card, checklist, () => openWindow(setupChecklist(current()).nextIndex));
     return false;
   }
 
@@ -156,12 +156,14 @@ export function createSetup({
     return checklist;
   }
 
-  async function refresh() {
-    const mine = ++generation;
-    const next = await gather();
-    if (mine !== generation) return setupChecklist(current());
-    snapshot = next;
-    return draw();
+  function refresh() {
+    const mine = gather().then((next) => {
+      if (mine !== latest) return latest;
+      snapshot = next;
+      return draw();
+    });
+    latest = mine;
+    return mine;
   }
 
   // Configuration's own fields, so both Browse buttons share a start.
@@ -260,9 +262,9 @@ export function createSetup({
    *  was never asked. */
   const isTodays = () => current().use === 'capture';
 
-  async function stopOpening() {
-    setupDismissed = true;
-    await persistAppSettings();
+  /** Setup is done with, for now or for good: the new look opens it by itself no more. */
+  function closeInNewLook() {
+    if (!isTodays()) closeSetup();
   }
 
   const win = createSetupWindow({
@@ -292,17 +294,23 @@ export function createSetup({
       draw();
       await persistAppSettings();
     },
-    onSkip: stopOpening,
+    onSkip: async () => {
+      setupDismissed = true;
+      closeInNewLook();
+      await persistAppSettings();
+    },
     onLeave: async () => {
-      if (!isTodays()) await stopOpening();
+      if (isTodays()) return;
+      closeSetup();
+      await persistAppSettings();
     },
     onFinish: async (demoFolder) => {
       // Finishing re-arms the launch check, so a required path that goes
       // missing later brings the window back.
-      // Not in the new look, where Setup opens by itself for a fresh install alone.
-      setupDismissed = !isTodays();
+      setupDismissed = false;
+      closeInNewLook();
       // Someone who set Studio up in today's look isn't asked in the new one.
-      if (readSetupUse() === '') applySetupUse('capture');
+      if (readSetupUse() === '') neverAskSetupUse();
       await persistAppSettings();
       switchNavTab('workspace');
       setCaptureDetailSubtab('highlights');
@@ -335,7 +343,7 @@ export function createSetup({
   onSetupUsePicked(async (use) => {
     setSetupUse(use);
     // An answer given in Settings brings no Setup up at the next start.
-    setupDismissed = true;
+    closeSetup();
     draw();
     await persistAppSettings();
   });
@@ -356,10 +364,18 @@ export function createSetup({
     let checklist = await refresh();
     // Set up already, before there was a question or without Setup: nothing to ask.
     if (readSetupUse() === '' && setupChecklist({ ...snapshot, use: 'capture' }).allRequiredDone) {
-      applySetupUse('capture');
+      neverAskSetupUse();
       checklist = draw();
     }
-    if (isNewUiShown() && isTodays()) return;
+    if (isNewUiShown()) {
+      if (isTodays() || isSetupClosed()) return;
+      // Everything the answer needs is there, though Finish was never pressed.
+      if (checklist.allRequiredDone) {
+        closeSetup();
+        await persistAppSettings();
+        return;
+      }
+    }
     if (!shouldOpenSetupAtLaunch(checklist, setupDismissed)) return;
     openWindow(prefilled && checklist.steps[checklist.nextIndex].key !== 'use' ? 'hl' : checklist.nextIndex);
   }

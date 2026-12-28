@@ -357,9 +357,14 @@ pub struct AppSettings {
     /// What Studio is used for, Setup's first question in the new look
     /// (`studio/src/setup_use.js`): "" until it is answered, which only a
     /// fresh install is. A file from before it reads as "capture": someone
-    /// who already uses Studio is never asked.
+    /// who already uses Studio is never asked. A string because Rust never
+    /// reads it, and an answer a newer build adds still loads.
     #[serde(default = "setup_use_of_existing_install")]
     pub setup_use: String,
+    /// Setup was finished, skipped or left in the new look, which then never
+    /// opens it by itself again. `setup_dismissed` stays today's look's.
+    #[serde(default)]
+    pub setup_closed: bool,
     /// The one-time look at the pinned folders ran (#533): older builds
     /// pinned every folder + Add Folder scanned, and Studio lists them once
     /// so the user can unpin the ones they never chose.
@@ -686,6 +691,7 @@ impl Default for AppSettings {
             audit_look_in_zips: false,
             setup_dismissed: false,
             setup_use: String::new(),
+            setup_closed: false,
             pinned_folders_reviewed: false,
             scan_include_subfolders: default_scan_include_subfolders(),
             players: native::player_overrides::PlayerTable::default(),

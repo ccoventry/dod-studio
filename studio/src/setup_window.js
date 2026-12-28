@@ -1,7 +1,7 @@
 // setup_window.js
 // The Setup window (#599): its steps, one at a time, each with a status and a
-// way past it. The new look shows it as a page (setup_page.js), with a question first
-// that decides the steps (setup_question.js). It draws from the snapshot setup_wiring.js keeps and calls back
+// way past it. The new look shows it as a page (setup_page.js), with a question
+// first that decides the steps (setup_question.js). It draws from the snapshot setup_wiring.js keeps and calls back
 // for every action (pickers, the FFmpeg link, the demo scan), so it does no
 // IPC of its own. Step 1 explains how to make a movie copy of the dod folder,
 // and its Make a movie copy… button opens movie_copy_ui.js's dialog (#939).
@@ -79,7 +79,7 @@ export function createSetupWindow(deps) {
 
   function open(step = 0) {
     if (!modal) return;
-    index = typeof step === 'number' ? step : stepIndex(setupChecklist(deps.getSnapshot()).steps, step);
+    index = typeof step === 'number' ? step : stepIndex(stepsNow(), step);
     if (!folderPicked) demoFolder = null;
     drawnIndex = null;
     modal.style.display = 'flex';
@@ -97,11 +97,15 @@ export function createSetupWindow(deps) {
     deps.onLeave();
   });
 
-  /** Goes to another step. Leaving the question takes the answer that is ticked. */
-  async function goTo(next) {
+  const stepsNow = () => setupChecklist(deps.getSnapshot()).steps;
+
+  /** Goes to another step. Leaving the question takes the answer that is ticked, which
+   *  draws the steps again. */
+  function goTo(next) {
+    const leavesQuestion = stepsNow()[index].key === 'use' && next !== index;
     index = next;
-    if (deps.getSnapshot().use === '') await deps.answer(SUGGESTED_USE, { forClips: false });
-    render();
+    if (leavesQuestion && deps.getSnapshot().use === '') deps.answer(SUGGESTED_USE, { forClips: false });
+    else render();
   }
 
   function status(kind, text) {
@@ -342,8 +346,10 @@ export function createSetupWindow(deps) {
     if (index > 0) goTo(index - 1);
   });
   nextBtn?.addEventListener('click', () => {
-    if (index < setupChecklist(deps.getSnapshot()).steps.length - 1) { goTo(index + 1); return; }
-    const folder = demoFolder || '';
+    const steps = stepsNow();
+    if (index < steps.length - 1) { goTo(index + 1); return; }
+    // An answer without the Demos step scans nothing, whatever was suggested before it.
+    const folder = (steps[index].key === 'demos' && demoFolder) || '';
     close();
     deps.onFinish(folder);
   });

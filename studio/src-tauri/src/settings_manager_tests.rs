@@ -485,11 +485,13 @@ fn only_a_fresh_install_is_asked_what_studio_is_for() {
     for answer in ["", "commands"] {
         let original = AppSettings {
             setup_use: answer.into(),
+            setup_closed: true,
             ..AppSettings::default()
         };
         let json = serde_json::to_string(&original).unwrap();
         let restored: AppSettings = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.setup_use, answer);
+        assert!(restored.setup_closed);
     }
 }
 

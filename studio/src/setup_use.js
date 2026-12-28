@@ -4,8 +4,8 @@
 // and hides or switches off nothing. Settings, under App, shows it too.
 //
 // - '': a fresh install that hasn't answered yet
-// - 'capture': capture and render, by someone who was never asked. Every install from
-//   before the question reads as this (settings_manager.rs), and gets no question
+// - 'capture': someone who was never asked, and isn't: every step. Every install from
+//   before the question reads as this (settings_manager.rs)
 // - 'editing', 'sharing': capture and render, by what the finished clips are for
 // - 'commands': only Studio's in-game commands
 // - 'demos': watching and looking through demos
@@ -30,40 +30,71 @@ const fpsInput = () => document.querySelector('#config-capture-fps');
 /** As saved: one a newer Studio wrote is kept until another is picked. */
 let saved = NOT_ASKED;
 
+/** Whether Setup was finished, skipped or left in the new look, which then never opens
+ *  it by itself again. Today's look has a flag of its own (setup_wiring.js). */
+let closed = false;
+
+/** The codec and frame rate "Watching and sharing" took the place of, in this run. */
+let replaced = null;
+
 /** The answer as one of Setup's own three: 'capture', 'commands' or 'demos'. */
 export const kindOfUse = (use) => (use === 'commands' || use === 'demos' ? use : 'capture');
 
-/** What settings_sync.js saves as `setup_use`. */
-export const savedSetupUse = () => saved;
+/** What settings_sync.js saves. */
+export const setupUseSettings = () => ({ setup_use: saved, setup_closed: closed });
 
 /** The answer Studio goes by. */
 export const readSetupUse = () => (ANSWERS.includes(saved) ? saved : NOT_ASKED);
 
 /** What settings_sync.js loads. */
-export function applySetupUse(value) {
-  saved = typeof value === 'string' ? value : NOT_ASKED;
+export function applySetupUseSettings(settings) {
+  showUse(typeof settings.setup_use === 'string' ? settings.setup_use : NOT_ASKED);
+  closed = settings.setup_closed === true;
+  replaced = null;
+}
+
+export const isSetupClosed = () => closed;
+
+/** Setup opens by itself no more in the new look; the caller saves. */
+export function closeSetup() {
+  closed = true;
+}
+
+/** Someone who set Studio up without the question is never asked it; the caller saves. */
+export const neverAskSetupUse = () => showUse(NOT_ASKED);
+
+function showUse(use) {
+  saved = use;
   const select = document.querySelector(SELECT);
   if (select) select.value = kindOfUse(readSetupUse());
 }
 
 /** Takes a new answer; the caller saves. */
 export function setSetupUse(use) {
-  applySetupUse(use);
-  logFrontendEvent(S.usedForLog(S.ANSWERS[use] ?? S.USES[use].label));
+  showUse(use);
+  logFrontendEvent(S.usedForLog(S.ANSWERS[use]));
 }
 
-/** `run(answer)` on a pick in Settings, which leaves the clips' settings alone. */
+const clipSettings = () => ({ codec: codecSelect().value, fps: fpsInput().value });
+
+const areSharing = ({ codec, fps }) => codec === CLIP_SETTINGS.sharing.codec && fps === CLIP_SETTINGS.sharing.fps;
+
+/** `run(answer)` on a pick in Settings, which leaves the clips' settings alone and goes
+ *  by them for what the clips are for. */
 export function onSetupUsePicked(run) {
   const select = document.querySelector(SELECT);
-  select?.addEventListener('change', () => run(select.value));
+  select?.addEventListener('change', () => {
+    if (select.value !== 'capture') run(select.value);
+    else run(areSharing(clipSettings()) ? 'sharing' : 'editing');
+  });
 }
 
-/** Puts one of CLIP_SETTINGS in Configuration's own fields, so what listens there hears it. */
+/** Fills Configuration's own fields, as typing there does, so what listens hears it. */
 function useClipSettings({ codec, fps }) {
   for (const [field, value] of [[codecSelect(), codec], [fpsInput(), fps]]) {
     if (field.value === value) continue;
     field.value = value;
-    field.dispatchEvent(new Event('change', { bubbles: true }));
+    for (const type of ['input', 'change']) field.dispatchEvent(new Event(type, { bubbles: true }));
   }
   logFrontendEvent(S.clipSettingsLog(codec, fps));
 }
@@ -73,10 +104,15 @@ function useClipSettings({ codec, fps }) {
  * @param {string} answer
  * @param {{ before: string, forClips: boolean }} pick  the answer it replaces, and
  *   whether it was given to "The finished clips are for", which names what it sets.
- *   Any other answer sets nothing, but takes back what "Watching and sharing" set.
+ *   Any other answer sets nothing, but puts back what "Watching and sharing" replaced
+ *   in this run, unless it was changed since.
  */
 export function applyClipSettings(answer, { before, forClips }) {
-  const { editing, sharing } = CLIP_SETTINGS;
-  if (forClips) useClipSettings(CLIP_SETTINGS[answer]);
-  else if (before === 'sharing' && codecSelect().value === sharing.codec && fpsInput().value === sharing.fps) useClipSettings(editing);
+  const now = clipSettings();
+  if (forClips) {
+    if (answer === 'sharing') replaced = now;
+    useClipSettings(CLIP_SETTINGS[answer]);
+  } else if (before === 'sharing' && replaced && areSharing(now)) {
+    useClipSettings(replaced);
+  }
 }

@@ -11,7 +11,8 @@ const missingSteps = (checklist) => checklist.steps.filter((s) => s.required && 
 
 /**
  * Draws the line into `container` (#setup-card), or hides it when nothing is missing.
- * @param {(key: string) => void} open  opens Setup on a step
+ * A redraw that says the same leaves the button, and the keyboard on it, alone.
+ * @param {() => void} open  opens Setup
  */
 export function renderSetupLine(container, checklist, open) {
   const S = STRINGS.SETUP_PAGE;
@@ -21,8 +22,10 @@ export function renderSetupLine(container, checklist, open) {
     container.replaceChildren();
     return;
   }
+  const text = S.unfinished(missing.map((key) => S.MISSING[key]));
+  if (container.querySelector('.setup-line-text')?.textContent === text) return;
   container.replaceChildren(
-    el('span', 'setup-line-text', S.unfinished(missing.map((key) => S.MISSING[key]))),
-    button('page-link setup-line-open', STRINGS.SETUP.OPEN_SETUP, { onClick: () => open(missing[0]) }),
+    el('span', 'setup-line-text', text),
+    button('page-link setup-line-open', STRINGS.SETUP.OPEN_SETUP, { onClick: open }),
   );
 }
