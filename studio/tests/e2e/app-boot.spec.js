@@ -131,6 +131,37 @@ test('settings that fail to load never show finishing clips as on (#440)', async
   await expect(page.locator('#capture-summary-strip [data-part="finish"]')).toHaveText('Finish: off');
 });
 
+test('an error while the form is filled from the settings never saves the half-filled form (#2445)', async ({ page }) => {
+  await page.addInitScript(() => {
+    // The folders land, then the commands throw.
+    window.__mockInvokeHandlers.get_settings = () => ({
+      setup_dismissed: true,
+      pinned_folders: ['D:/demos'],
+      target_drives: ['E:/caps'],
+      get init_commands() { throw new Error('bad commands'); },
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const folders = () => page.locator('#target-drive-list input').evaluateAll((els) => els.map((e) => e.value));
+  await expect.poll(folders).toEqual(['E:/caps']);
+
+  // A change that saves, then closing Studio, which saves too.
+  await page.evaluate(() => { document.querySelector('#drive-path-input').value = 'G:/more'; });
+  await page.evaluate(() => document.querySelector('#add-drive-btn').click());
+  await expect.poll(folders).toEqual(['E:/caps', 'G:/more']);
+  await page.evaluate(() => window.__mockCloseWindow());
+  await expect.poll(() => page.evaluate(() => window.__mockWindowDestroyed ?? 0)).toBe(1);
+  const calls = await page.evaluate(() => window.__mockInvocations.map((c) => c.cmd));
+  expect(calls).not.toContain('save_settings');
+
+  // The message stays, fits the window, and its × closes it.
+  const toast = page.locator('.toast-error').filter({ hasText: 'could not show all of your settings' });
+  await expect(toast).toBeInViewport({ ratio: 1 });
+  await toast.locator('.toast-close').click();
+  await expect(toast).toHaveCount(0);
+});
+
 test('the line shown while a project opens counts the missing demos it looks for (#1964)', async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window.__mockInvokeHandlers, {

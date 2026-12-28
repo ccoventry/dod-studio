@@ -16,7 +16,7 @@ import { STRINGS } from './strings.js';
 import { mbOrKbText } from './byte_size.js';
 import { clockFloor } from './time_format.js';
 import { escapeHtml as esc } from './html.js';
-import { isCutOffReason, repairProgressBar } from './repair_view.js';
+import { isCutOffReason, repairFailedText, repairProgressBar } from './repair_view.js';
 import { isUnrepairableDamage, repairMaps, repairableStatus } from './repair_status.js';
 import { isAlreadySplit, splitStatus } from './split_status.js';
 
@@ -151,7 +151,7 @@ function renderRepairButtons(el, { notice, both, onRepair, onRepairSplit }) {
       const text = await run(bar.update);
       status.textContent = text || '';
     } catch (err) {
-      status.textContent = failed(err);
+      status.textContent = repairFailedText(err, failed);
     } finally {
       buttons.forEach((b) => { b.disabled = false; });
     }
