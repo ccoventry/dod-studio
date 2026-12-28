@@ -17,6 +17,24 @@ beforeEach(() => {
 
 const initBanner = () => elements['#init-commands-warning-banner'].innerHTML;
 
+describe("settings the game's Settings tab saved before (#1825)", () => {
+  it('lists each one with how to keep it', async () => {
+    scanGameConfigs.mockResolvedValue({ savedInGame: [{ cvar: 'ds_spec_hide_bars', value: '1' }] });
+    await refreshCfgWarnings('C:/Games/Half-Life/hl.exe');
+
+    expect(initBanner()).toContain(STRINGS.CFG.SAVED_IN_GAME_TITLE);
+    expect(initBanner()).toContain('<code>ds_spec_hide_bars 1</code>');
+    expect(initBanner()).toContain('Copy old settings');
+  });
+
+  it('says nothing when there are none', async () => {
+    scanGameConfigs.mockResolvedValue({ savedInGame: [] });
+    await refreshCfgWarnings('C:/Games/Half-Life/hl.exe');
+
+    expect(initBanner()).toBe('');
+  });
+});
+
 describe('Initial Commands that exec a file', () => {
   it("names the exec'd file as where a conflicting value comes from", async () => {
     scanGameConfigs.mockResolvedValue({
