@@ -149,8 +149,11 @@ test('a cancelled clip\'s take is its own, though the main button was pressed si
   const alone = await sentBatch(page);
   await page.evaluate(() => window.__mockEmit('capture_status', { running: true, status: 'Capturing' }));
   await page.locator('#cancel-batch-btn').click();
+  // A session is named by the second it started in.
+  await page.waitForTimeout(1100);
   await run(page).click();
-  await sentBatch(page, 2);
+  const next = await sentBatch(page, 2);
+  expect(next.session_id).not.toBe(alone.session_id);
   await endBatch(page, alone);
   await expect(row(page, 'Garand').locator('.clip-status')).toContainText('Captured');
   await expect(row(page, 'MP40 ×5').locator('.clip-status')).toContainText('Pending');
@@ -207,14 +210,24 @@ test('a check that stops Capture again says why, and the ticks and their room ar
 test('Capture again with the game open asks, and then still takes the one clip', async ({ page }) => {
   await bootClips(page);
   await page.evaluate(() => { window.__mockInvokeHandlers.check_engine_processes = () => true; });
-  // Called off, it leaves nothing behind for the next one.
-  await pick(page, 'Through the window', 'Capture again');
-  await page.locator('#process-modal-cancel-btn').click();
   await pick(page, 'Garand', /^Capture$/);
   await page.locator('#process-modal-force-relaunch-btn').click();
   const payload = await sentBatch(page);
   expect([payload.streaks.length, payload.streaks[0].kill_count, payload.one_alone]).toEqual([1, 3, true]);
   await expect(tickWords(page)).toHaveText('1 of 7 ticked');
+});
+
+test('Capture again called off at the open game leaves the next batch to the ticks', async ({ page }) => {
+  await bootClips(page);
+  await page.evaluate(() => { window.__mockInvokeHandlers.check_engine_processes = () => true; });
+  await pick(page, 'Garand', /^Capture$/);
+  await page.locator('#process-modal-cancel-btn').click();
+  await run(page).click();
+  await page.locator('#process-modal-force-relaunch-btn').click();
+  const payload = await sentBatch(page);
+  expect([payload.streaks.length, payload.streaks[0].kill_count, payload.one_alone]).toEqual([1, 5, false]);
+  await endBatch(page, payload);
+  await expect(tickWords(page)).toHaveText('None ticked');
 });
 
 test('a clip can be captured alone with nothing ticked, but not one marked Skip', async ({ page }) => {
