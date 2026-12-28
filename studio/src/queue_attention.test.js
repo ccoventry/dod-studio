@@ -187,6 +187,29 @@ describe('the focus after a row of Needs attention is dismissed (#2273)', () => 
     expect(document.activeElement).toBe(box);
   });
 
+  it("goes to the window's box when a section goes by itself, not to Close", () => {
+    openWindow();
+    section().querySelector('.queue-attention-dismiss-all').focus();
+    demos = [];
+    view.draw(demos);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('forgets a dismissed row once it is drawn: one that came back leaves by itself', () => {
+    openWindow();
+    const [first, second] = demos;
+    dismissOf(0).focus();
+    dismissOf(0).click();
+    demos = [second];
+    view.draw(demos);
+    demos = [first, second];
+    view.draw(demos);
+    dismissOf(0).focus();
+    demos = [second];
+    view.draw(demos);
+    expect(document.activeElement).toBe(box);
+  });
+
   it("goes to the window's box while its button is disabled", async () => {
     openWindow();
     let during = null;

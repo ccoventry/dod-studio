@@ -358,13 +358,18 @@ test('Enter held on Review & fix leaves the window open (#2273)', async ({ page 
   await expect(page.locator('#queue-attention-close-btn')).toBeFocused();
 });
 
-test('Split pressed by keyboard leaves the focus in the window while it runs (#2273)', async ({ page }) => {
-  await openWindow(page);
-  await rowFor(page, 'two_maps.dem').locator('.multimap-split-btn').focus();
-  await page.keyboard.press('Enter');
-  await expect(rowFor(page, 'two_maps.dem').locator('.multimap-split-btn')).toBeDisabled();
-  await expect(page.locator('.queue-attention-window')).toBeFocused();
-});
+for (const [what, demo, selector] of [
+  ['Split', 'two_maps.dem', '.multimap-split-btn'], ['Repair', 'broken.dem', '.damaged-repair-btn'],
+]) {
+  test(`${what} pressed by keyboard leaves the focus in the window while it runs (#2273)`, async ({ page }) => {
+    await openWindow(page);
+    const button = rowFor(page, demo).locator(selector);
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await expect(button).toBeDisabled();
+    await expect(page.locator('.queue-attention-window')).toBeFocused();
+  });
+}
 
 test('dismissing a map row by keyboard leaves the focus on the next one, then in the window (#2273)', async ({ page }) => {
   await page.evaluate(() => {
@@ -390,13 +395,21 @@ test('Tab goes round in a window opened over this one (#2273)', async ({ page })
     const over = document.createElement('div');
     over.className = 'modal';
     over.style.display = 'flex';
-    over.innerHTML = '<div class="modal-content"><textarea id="over-text"></textarea><button id="over-close">Close</button></div>';
+    over.innerHTML = `<div class="modal-content"><details><summary id="over-more">More</summary><button>Folded</button></details>
+      <input type="radio" name="over-kind"><input type="radio" name="over-kind" id="over-picked" checked>
+      <button id="over-close">Close</button></div>`;
     document.body.append(over);
-    document.querySelector('#over-close').focus();
+    // What's new focuses nothing as it opens.
+    document.activeElement.blur();
   });
   await page.keyboard.press('Tab');
-  await expect(page.locator('#over-text')).toBeFocused();
+  await expect(page.locator('#over-more')).toBeFocused();
   await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('#over-close')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#over-picked')).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(page.locator('#over-close')).toBeFocused();
 });
 

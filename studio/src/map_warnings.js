@@ -24,7 +24,8 @@ import { createMapBuilds, startMapBuildWarnings } from './map_builds.js';
 import { addLibraryUse, buildKey, buildText, fileName } from './map_builds_logic.js';
 import { fetchWads, onWadsArrived } from './missing_wads.js';
 import { downloadErrorText, isCancelledDownload } from './map_download_error.js';
-import { focusBox, focusBoxWhenSpent, ignoreHeldPress } from './dialog_focus.js';
+import { focusBoxWhenSpent } from './dialog_focus.js';
+import { keepBannerFocus } from './map_banner_focus.js';
 
 /** Problem key -> { mapName, expectedChecksum, state, demos: [names], detail,
  *  copyBeside }. */
@@ -54,7 +55,7 @@ let dismissed = false;
 /** Problem key -> the demo paths its row listed when the user hid it with ×
  *  (#2065): a demo added since brings the row back. Forgotten with the queue. */
 let dismissedKeys = new Map();
-/** The row whose × was pressed last: only then the focus goes to its neighbour. */
+/** The row whose × was just pressed, until the banner is drawn again. */
 let lastHidden = null;
 let onChange = () => {};
 
@@ -341,31 +342,11 @@ function render() {
   onChange();
 }
 
-/** The banner's button that has the focus, by what tells it from the others
- *  after a redraw, with its row's place; null when the focus is elsewhere. */
-function focusedButton(el) {
-  const active = document.activeElement;
-  if (!active || !el.contains(active)) return null;
-  const { id, className, dataset: { key } } = active;
-  return { id, className, key, at: [...el.querySelectorAll('.map-row-dismiss')].findIndex((b) => b.dataset.key === key) };
-}
-
-/** Draws the banner again and keeps the focus on the same button, as the
- *  window's other rows do (queue_attention.js): a × just pressed leaves it to
- *  the next row's, any other button that is gone to the window's box. */
 function drawBanner() {
   const el = bannerEl();
   if (!el) return;
-  const had = focusedButton(el);
-  drawBannerRows(el);
-  if (!had) return;
-  ignoreHeldPress();
-  const same = [...el.querySelectorAll('button')]
-    .find((b) => b.id === had.id && b.className === had.className && b.dataset.key === had.key);
-  const pressed = had.className === 'map-row-dismiss' && had.key === lastHidden;
-  const next = same ?? (pressed ? [...el.querySelectorAll('.map-row-dismiss')].slice(0, had.at + 1).at(-1) : null);
-  if (next) next.focus({ preventScroll: !pressed });
-  else focusBox(el.closest('.modal'));
+  keepBannerFocus(el, () => drawBannerRows(el), lastHidden);
+  lastHidden = null;
 }
 
 function drawBannerRows(el) {

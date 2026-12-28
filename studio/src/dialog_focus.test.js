@@ -480,6 +480,33 @@ describe('Tab with a plain window opened over a dialog (#2273)', () => {
     expect(document.activeElement).toBe(last);
   });
 
+  it('comes into the window from the page, where opening it left the focus', () => {
+    dialog.compareDocumentPosition = () => 4;
+    document.querySelectorAll = () => [dialog, plain];
+    try {
+      takeDialogFocus(dialog, inDialog);
+      pageButton.focus();
+      expect(tab()).toBe(true);
+      expect(document.activeElement).toBe(first);
+    } finally {
+      delete document.querySelectorAll;
+    }
+  });
+
+  it('counts a radio group as one stop, its picked one', () => {
+    const radio = (checked) => Object.assign(fakeElement(), { type: 'radio', name: 'kind', checked, closest: () => plain });
+    const [bug, idea] = [radio(false), radio(true)];
+    plain.querySelectorAll = () => [bug, idea, last];
+    dialog.compareDocumentPosition = () => 4;
+    takeDialogFocus(dialog, inDialog);
+    idea.focus();
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(last);
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(idea);
+    plain.querySelectorAll = () => [first, last];
+  });
+
   it('comes to the dialog from a window that lies beneath it', () => {
     dialog.compareDocumentPosition = () => 2;
     takeDialogFocus(dialog, inDialog);

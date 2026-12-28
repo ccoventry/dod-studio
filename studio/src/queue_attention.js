@@ -104,7 +104,8 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   // Hidden rows, by row id, with the demo path each is about: one whose demo
   // leaves the queue is forgotten, so it shows again if the demo comes back.
   const dismissed = new Map();
-  // The row whose × was pressed last: only then the focus goes to its neighbour.
+  // The row whose × was just pressed, or the kind whose Dismiss all was, until
+  // the rows are drawn again: only then the focus goes on to another button.
   let lastHidden = null;
   let lastSignature = null;
   // Redraws a draw asked about its statuses; only the newest draw acts.
@@ -132,9 +133,13 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   function dismissAll(kind, items) {
     logFrontendEvent(A.dismissAllLog(kind, items.length));
     if (kind === KIND.GROUP) {
-      items.forEach((item) => groups.answer(item.set, null));
+      items.forEach((item) => {
+        lastHidden = kind;
+        groups.answer(item.set, null);
+      });
       return;
     }
+    lastHidden = kind;
     items.forEach((item) => dismissed.set(item.id, item.demos[0].path));
     draw(getDemos());
   }
@@ -248,14 +253,14 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
 
   /** Puts the focus back where it was (`spot`, focusSpot's) after the rows
    *  were drawn again. A × just pressed leaves it to the × of the row that
-   *  took its place, and to Close with the section's last. Any other button
-   *  that is gone or disabled leaves it to the window's box, so an Enter meant
-   *  for it presses nothing. */
+   *  took its place, and with the section's last, as Dismiss all does, to
+   *  Close. Any other button that is gone or disabled leaves it to the
+   *  window's box, so an Enter meant for it presses nothing. */
   function restoreFocus(rows, spot) {
     const section = [...rows.children].find((s) => s.dataset.kind === spot.kind);
-    const pressed = !!spot.row && spot.fromLast === 1 && spot.row.id === lastHidden;
+    const pressed = spot.fromLast === 1 && lastHidden === (spot.row ? spot.row.id : spot.kind);
     ignoreHeldPress();
-    if (!section && (pressed || !spot.row)) {
+    if (!section && pressed) {
       keepFocusInWindow(spot.kind);
       return;
     }
@@ -390,6 +395,7 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     rows.replaceChildren(...sections);
     for (const s of sections) if (scrolled.get(s.dataset.kind)) tableWrapIn(s).scrollTop = scrolled.get(s.dataset.kind);
     if (spot) restoreFocus(rows, spot);
+    lastHidden = null;
     const empty = $('#queue-attention-clear');
     if (empty) empty.hidden = items.length > 0 || visibleMapProblems().length > 0;
   }
@@ -442,11 +448,13 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
 
   $('#queue-attention-review-btn')?.addEventListener('click', open);
   $('#queue-attention-close-btn')?.addEventListener('click', close);
-  // Split and Repair, and the map list's downloads, are disabled where they stand.
+  // Split and Repair, and the map list's downloads, are disabled where they
+  // stand. Caught on the way down, as a row's button stops its click there,
+  // and looked at once that button has done its work.
   modal?.addEventListener('click', (e) => {
     const pressed = e.target.closest?.('button');
-    if (pressed && isOpen()) focusBoxWhenSpent(modal, pressed);
-  });
+    if (pressed) setTimeout(() => { if (isOpen()) focusBoxWhenSpent(modal, pressed); });
+  }, true);
   // Esc is for the dialog on top.
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && isOpen() && !isDialogOpenBesides(modal)) close();
