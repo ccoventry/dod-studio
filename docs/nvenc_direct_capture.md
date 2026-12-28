@@ -267,7 +267,8 @@ default. How a batch goes:
    step 1 can't see (a bind, or left on by an earlier batch in the same game) is still recorded
    lossless, and rendered with the finish codec.
 3. **The scan** reads the MP4's own frame count and size (`scanner::mov_probe`) and queues the take with
-   Skip on (`scanner::clip_is_finished_picture`).
+   Skip on (`ClipData::finished_picture`: the take's recorded settings say so, or, with none recorded, HLAE's wav
+   beside a `video.mp4`).
 4. **The finish** (`renderer::added_sound`) copies the picture, adds the wav and writes a `.mov`: PCM
    sound in an `.mp4` plays as static in VEGAS. It compares the clip's frame count with the recording's
    before the take can be deleted, since the recording is the only picture there is. It runs when the

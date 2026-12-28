@@ -15,9 +15,9 @@ const SOUND = 'mirv_movie_export_sound';
  *  the game's configs and has the last word when a batch starts. */
 const WATCHED = ['mirv_movie_separate_hud', 'mirv_movie_splitstreams', 'mirv_movie_depthdump', 'mirv_movie_stereomode', SOUND];
 
-/** One word of a console line: quoted, or up to a blank; `;` ends a command
- *  and `//` a line. */
-const WORD = /"([^"]*)"?|;|\/\/.*|[^\s";]+/g;
+/** One word of a console line: quoted, or up to a blank. `;` ends a command,
+ *  one that `//` turned into a comment too: the console splits at it first. */
+const WORD = /"([^"]*)"?|;|\/\/[^;]*|[^\s";]+/g;
 
 /** The commands of a typed console line, each as its words. */
 function commandsOf(line) {

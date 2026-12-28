@@ -1272,10 +1272,9 @@ pub async fn start_capture_batch_impl(
 ) -> Result<(), String> {
     // ── Guard: banned commands (native::game_config::cfg_scan::BANNED_COMMANDS) ─────
     // The frontend already disables Start Capture Batch while one is present
-    // (capture_pane.js's refreshLaunchGuard) — this is the same "the frontend
-    // check is only as good as the frontend" reasoning as the separate-HUD
-    // guard below: whatever reaches this command directly must be refused
-    // independently, not trusted because some UI state claimed it was clean.
+    // (capture_pane.js's refreshLaunchGuard), but whatever reaches this command
+    // directly must be refused independently, not trusted because some UI state
+    // claimed it was clean.
     if let Some(err) = crate::capture_guards::first_banned_command_error(
         &payload.init_commands,
         &payload.custom_commands,
@@ -1286,15 +1285,6 @@ pub async fn start_capture_batch_impl(
     // ── Guard: an AGR batch needs its own rate (the UI blocks it too) ─────────
     crate::capture_guards::require_agr_rate(&config_from_payload(&payload))?;
 
-    // ── Guard: separate HUD cannot be captured through mirv_movie_ffmpeg ──────
-    // HLAE writes blank frames to the HUD stream on the FFmpeg path — measured
-    // both ways against one demo, see docs/direct_to_video_capture.md. Capture
-    // and render both report success and the clip is a black rectangle, so
-    // nothing downstream can catch it. Checked here as well as in the launch
-    // guard because the frontend check is only as good as the frontend.
-    //
-    // Rejected before the running flag is claimed, so a refused batch does not
-    // leave the manager wedged.
     // ── Guard: reject concurrent batches ──────────────────────────────────────
     claim_batch(manager)?;
 

@@ -60,13 +60,14 @@ impl EncoderTest<'_> {
                     let _ = pipe.read_to_end(&mut said).await; // whatever was read is still said
                 }
             };
-            tokio::pin!(read);
-            let mut read_all = false;
-            let ended = async { tokio::join!(feed, child.wait()).1 };
-            tokio::pin!(ended);
+            tokio::pin!(feed, read);
+            let (mut fed_all, mut read_all) = (false, false);
+            // Its end is waited for, not the pipes': a process it left behind
+            // can hold both open.
             let status = loop {
                 tokio::select! {
-                    status = &mut ended => break status,
+                    status = child.wait() => break status,
+                    () = &mut feed, if !fed_all => fed_all = true,
                     () = &mut read, if !read_all => read_all = true,
                 }
             };
@@ -168,6 +169,34 @@ mod tests {
     async fn a_program_that_is_not_there_is_an_error() {
         let missing = Path::new("no-such-folder/ffmpeg.exe");
         assert!(test_with(missing, "-c:v utvideo").await.is_err());
+    }
+
+    /// A wrapper around FFmpeg that fails at once and leaves a process holding
+    /// its pipes answers with its reason, not after [`TIMEOUT`].
+    #[tokio::test]
+    async fn a_process_left_behind_does_not_hold_up_the_answer() {
+        let dir = crate::test_support::Scratch::new("encoder_check_left_behind");
+        #[cfg(windows)]
+        let (name, script) = (
+            "ffmpeg.bat",
+            "@echo off\r\nstart /b ping -n 15 127.0.0.1 >nul\r\necho no such card 1>&2\r\nexit /b 1\r\n",
+        );
+        #[cfg(not(windows))]
+        let (name, script) = (
+            "ffmpeg.sh",
+            "#!/bin/sh\nsleep 14 <&0 &\necho no such card >&2\nexit 1\n",
+        );
+        let program = dir.join(name);
+        std::fs::write(&program, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let started = std::time::Instant::now();
+        let said = test_with(&program, "-c:v utvideo").await.unwrap_err();
+        assert!(said.contains("no such card"), "{said}");
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     /// FFmpeg's own words for a driver too old for its NVENC: the second line

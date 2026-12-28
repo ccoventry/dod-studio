@@ -17,6 +17,14 @@ pub fn videos_located(total: usize, moved: usize, missing: usize, ms: u128) -> S
 /// and Skip is on (#1863).
 pub const FINISHED_PICTURE_SUMMARY: &str = "Already a finished picture, only adds the sound";
 
+/// Activity log: takes a scan found that keep their recorded picture whatever
+/// codec the scan names (#1863).
+pub fn recorded_finished(finished: usize, total: usize) -> String {
+    format!(
+        "[render] {finished} of the {total} found were recorded as their finished picture: queued with Skip on, so a render only adds the sound."
+    )
+}
+
 pub fn autosave_write_failed(err: impl Display) -> String {
     format!("[render_autosave] Failed to write lockfile: {err}")
 }

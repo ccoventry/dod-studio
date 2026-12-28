@@ -17,6 +17,7 @@ describe('recordsFinished (#1863)', () => {
       'mirv_movie_export_sound 0',
       'mirv_movie_export_sound "0"; echo hi',
       'mirv_movie_depthdump 1',
+      '// an old line; mirv_movie_separate_hud 1',
       'mirv_movie_stereomode 1',
       'mirv_movie_separate_hud -1',
       'mirv_movie_separate_hud .5//wide',

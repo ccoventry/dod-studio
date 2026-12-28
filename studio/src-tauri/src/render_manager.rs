@@ -1396,6 +1396,13 @@ async fn scan_and_merge(
             }
         }))
         .await?;
+    let finished = scanned.iter().filter(|t| t.clip.finished_picture).count();
+    if finished > 0 {
+        log_markdown(&crate::messages::render::recorded_finished(
+            finished,
+            scanned.len(),
+        ));
+    }
 
     let ffmpeg_path = path_for_setting(&payload.ffmpeg_path);
     let export_directories: Vec<PathBuf> = payload
