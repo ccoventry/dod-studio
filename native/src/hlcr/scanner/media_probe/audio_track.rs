@@ -211,7 +211,7 @@ mod tests {
     /// `bytes`, then `hole` bytes of nothing, then `after`, as a file.
     fn read(name: &str, bytes: &[u8], hole: u64, after: &[u8]) -> Option<bool> {
         use std::io::Write;
-        let dir = Scratch::new(&format!("audio_track_{name}"));
+        let dir = Scratch::new(format!("audio_track_{name}"));
         let path = dir.join("take.bin");
         let mut file = File::create(&path).unwrap();
         file.write_all(bytes).unwrap();
