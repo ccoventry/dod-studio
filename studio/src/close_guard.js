@@ -29,7 +29,8 @@ const CLOSE_FAILED_TOAST_MS = 6000;
  * asked about as closing asks; then the unsaved-changes prompt with its Close
  * wording (Save has already written the file inside the modal; Don't Save goes
  * on as-is); then the review marks and a settings edit still in a focused field
- * are saved. It resolves false when the user cancels a question, or the
+ * are saved, and the activity log's queued lines sent, which the end would
+ * drop (#2012). It resolves false when the user cancels a question, or the
  * first time the settings save fails (createFinalSettingsSave). The window
  * close shares the questions and the two saves but runs them itself, already
  * marked as closing (startCloseGuard). A running batch is each caller's own
@@ -53,6 +54,7 @@ export function createPrepareToQuit({ needsSavePrompt, requestUnsavedChangesConf
     const finalSave = startFinalSave();
     await flushMarks(flushReviewLibrary);
     if (!(await finalSave())) return false;
+    await drainFrontendLog();
     return true;
   };
 }

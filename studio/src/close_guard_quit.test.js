@@ -41,6 +41,7 @@ beforeEach(() => {
   prompts.p47.mockClear();
   toast.showToast.mockClear();
   ipc.logFrontendEvent.mockClear();
+  ipc.drainFrontendLog.mockClear();
 });
 
 describe('the steps before Studio ends (#2206)', () => {
@@ -103,6 +104,22 @@ describe('the steps before Studio ends (#2206)', () => {
     expect(await prepareToQuit(app)).toBe(false);
     expect(app.requestUnsavedChangesConfirmation).not.toHaveBeenCalled();
     expect(app.persistAppSettings).not.toHaveBeenCalled();
+  });
+
+  it('waits for the queued log lines before it says go, so the end drops none (#2012)', async () => {
+    let drained;
+    ipc.drainFrontendLog.mockImplementationOnce(() => {
+      order.push('drain');
+      return new Promise((resolve) => { drained = resolve; });
+    });
+    let answer;
+    const quitting = prepareToQuit(project(false)).then((go) => { answer = go; });
+    await vi.waitFor(() => expect(order).toEqual(['renders', 'p47', 'marks', 'save', 'drain']));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(answer).toBeUndefined();
+    drained();
+    await quitting;
+    expect(answer).toBe(true);
   });
 });
 
