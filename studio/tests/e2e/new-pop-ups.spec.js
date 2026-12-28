@@ -70,6 +70,19 @@ test('Find by Player cuts no tick, kind or length', async ({ page }) => {
   expect(cut).toEqual([]);
 });
 
+test('Find by Player leaves a file’s name room in the smallest window', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await bootFor(page, 'foundByPlayer');
+  const popUp = await openPopUp(page, 'foundByPlayer');
+  expect(await popUp.locator('#find-by-player-body td:nth-child(6)').first().evaluate((td) => td.clientWidth)).toBeGreaterThanOrEqual(90);
+});
+
+test('the pinned folders are listed in the same quiet panel as other lists', async ({ page }) => {
+  await bootFor(page, 'pinnedFolders');
+  const popUp = await openPopUp(page, 'pinnedFolders');
+  await expect(popUp.locator('.pinned-review-list')).toHaveCSS('border-radius', '10px');
+});
+
 test('Setting Values says in green that its values are the running game’s', async ({ page }) => {
   await bootFor(page, 'settingValues');
   const popUp = await openPopUp(page, 'settingValues');
@@ -145,6 +158,17 @@ for (const [way, answer] of [
   });
 }
 
+test('the question about OBS waits until another window closes', async ({ page }) => {
+  await bootFor(page, 'obsRecording', { recovery: { source_folder: 'D:/captures', completed_count: 4, pending_count: 5 } });
+  const recovery = await openPopUp(page, 'recovery');
+  const question = page.locator('#themed-confirm-modal');
+  await expect.poll(async () => (await calls(page, 'obs_check_orphan')).length).toBe(1);
+  await page.waitForTimeout(700); // two of its looks at whether the screen is free
+  await expect(question).toBeHidden();
+  await recovery.locator('#render-recovery-discard-btn').click();
+  await expect(question.locator('h2')).toHaveText('OBS is still recording');
+});
+
 test('a yes about OBS never stops a take started since the question was asked', async ({ page }) => {
   await bootFor(page, 'obsRecording');
   const popUp = await openPopUp(page, 'obsRecording');
@@ -162,6 +186,7 @@ test('with the new look off OBS left recording is asked in Windows’ box, as to
   const [box] = await windowsBoxes(page);
   expect(box).toMatchObject({ title: 'OBS is still recording', kind: 'warning' });
   expect(box.message).toContain('Stop it and keep the clip?');
+  expect(JSON.stringify(box)).toMatch(/Stop and keep.*Leave it/);
   await expect(page.locator('#themed-confirm-modal')).toBeHidden();
 });
 
@@ -200,6 +225,9 @@ test('a map file’s download is the same dark card as the messages', async ({ p
   });
   const look = (locator) => locator.evaluate((el) => ['backgroundColor', 'borderRadius', 'color'].map((p) => getComputedStyle(el)[p]));
   expect(await look(page.locator('#wad-download-status'))).toEqual(await look(page.locator('.toast').first()));
+  const cancel = page.locator('#wad-download-cancel');
+  await cancel.hover();
+  await expect(cancel).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 });
 
 test('messages in the corner are dark cards, their buttons inside them', async ({ page }) => {

@@ -116,6 +116,11 @@ html.new-ui .modal .setting-switch input:focus-visible + .setting-switch-slider 
   outline-offset: 2px;
 }
 
+/* The Update window's notes scroll, and would cut a ring drawn around their "more". */
+html.new-ui .modal .modal-content .update-modal-notes summary:focus-visible {
+  outline-offset: -2px;
+}
+
 /* A part that scrolls cuts what is drawn past its edge: room for that ring, taken from
    the box's own so nothing moves. */
 html.new-ui .modal .modal-content :is(.queue-attention-body, .find-by-player-folders) {
@@ -274,6 +279,13 @@ html.new-ui .modal .modal-content #find-by-player-table :is(th, td):first-child 
 
 html.new-ui #find-by-player-table th:nth-child(4) {
   width: 72px;
+}
+
+/* A small window: the file's name needs the room more than the player's. */
+@media (max-width: 900px) {
+  html.new-ui #find-by-player-table th:nth-child(5) {
+    width: 100px;
+  }
 }
 
 /* ── Work under way ───────────────────────────────────────────────────────── */
@@ -532,6 +544,15 @@ html.new-ui #wad-download-status button {
   border-radius: 8px;
   background: transparent;
   color: inherit;
+}
+
+html.new-ui #wad-download-status button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+html.new-ui #wad-download-status button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 /* ── Small menus and hints ────────────────────────────────────────────────── */
