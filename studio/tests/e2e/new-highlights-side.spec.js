@@ -4,7 +4,7 @@
 // beside it is new-demos-list.spec.js's, and what happens to a clip new-clips-page.spec.js's.
 import { test, expect } from './fixtures.js';
 import { bootList } from './new-demos-list-data.js';
-import { NAMES, PLAYERS, bootSide, makeDemos, makeHalf, openDemo } from './new-highlights-side-data.js';
+import { NAMES, PLAYERS, bootSide, makeCopies, makeDemos, makeHalf, openDemo } from './new-highlights-side-data.js';
 
 const side = (page) => page.locator('#detail-pane');
 const lines = (page) => page.locator('#detail-streaks-list .highlights-item');
@@ -105,6 +105,40 @@ test('a highlight is one line: what it is, Watch, three marks and an arrow', asy
   await expect(second.locator('.highlights-note')).toHaveText('Through the doorway, then the flag');
   // No line is taller than it has words for: the longest list is all in sight.
   await expect(lines(page).last()).toBeInViewport();
+});
+
+test('a damaged demo with a whole copy in the project says so, and Switch brings the work to it, with Undo (#1584)', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
+  await bootSide(page, { demos: makeCopies(), name: NAMES.DAMAGED });
+  await page.evaluate(() => { window.__mockInvokeHandlers.changed_demos = () => []; });
+  const notice = side(page).getByRole('status').filter({ hasText: 'This copy' });
+  await expect(notice).toContainText('This copy is damaged after 10:00.');
+  await expect(notice).toContainText('The good one is kalt_full.dem, 38:00, in E:/old league');
+  // It says the damage, so today's warning isn't there twice; the card keeps its Repair.
+  await expect(side(page).locator('.detail-damage-warning')).toBeHidden();
+  await expect(card(page, NAMES.DAMAGED)).toContainText('Better copy in the project');
+  await expect(card(page, 'kalt_full.dem')).not.toContainText('Better copy');
+  expect(await notice.evaluate((el) => [el, ...el.querySelectorAll('*')].filter((n) => n.scrollWidth > n.clientWidth + 1 && n.clientWidth).length)).toBe(0);
+  // A mark leaves the notice where it is, with its focus.
+  await notice.getByRole('button', { name: 'Keep this one' }).focus();
+  await page.evaluate(() => [...document.querySelectorAll('.highlights-item button')].find((b) => b.textContent === 'Maybe').click());
+  await expect(notice.getByRole('button', { name: 'Keep this one' })).toBeFocused();
+
+  await notice.getByRole('button', { name: 'Switch to it' }).click();
+  await expect(side(page).locator('.highlights-title')).toHaveText('kalt_full.dem');
+  await expect(page.locator('.demo-card')).toHaveCount(1);
+  await expect(lines(page).first().locator('.highlights-note')).toHaveText('Three on the bridge');
+  await expect(chosen(lines(page).first())).toHaveText('Maybe');
+  await expect(notice).toHaveCount(0);
+  await expect(toast(page)).toContainText('Switched to kalt_full.dem. It has 1 more highlight. Your 1 mark and 1 note came along.');
+
+  await toast(page).getByRole('button', { name: 'Undo' }).click();
+  await expect(side(page).locator('.highlights-title')).toHaveText(NAMES.DAMAGED);
+  await expect(page.locator('.demo-card')).toHaveCount(2);
+  await notice.getByRole('button', { name: 'Keep this one' }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(side(page).locator('.detail-damage-warning')).toBeVisible();
+  await expect(card(page, NAMES.DAMAGED)).not.toContainText('Better copy');
 });
 
 test('the arrow opens its kills, which of them to clip, and the note, where they stand', async ({ page }) => {

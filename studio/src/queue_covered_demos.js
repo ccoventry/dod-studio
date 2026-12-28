@@ -8,6 +8,9 @@
 // - when a project opens (offerOnOpen): the copies already in it are listed
 //   and go only on a yes. A no is kept in the project (`keptCopies`, the
 //   demos' file keys), so those aren't asked about again, nor replaced by a scan.
+// And once more when the user asks: a damaged demo stays beside its good copy, the
+// Demos page says so (better_copy.js), and Switch takes it out the same way
+// (copy_switch.js), with Undo.
 //
 // Only rows leave the queue: no file on disk is touched. A demo already in
 // the project stays while something may still send work for its highlights
@@ -28,11 +31,13 @@
 
 import { demosNotAsScanned, filesExist, logFrontendEvent } from './ipc_bridge.js';
 import { copyHolders, cutOffCopies, cutOffMoves, demosWithCopies, findCoveredDemos, piecesOf } from './covered_demos.js';
+import { createCopySwitch } from './copy_switch.js';
 import { WORK, differingMarks, movedUids, moveWork, moveWorkOverSaved } from './covered_demo_work.js';
 import { hasWork, workLossLines, workText } from './split_carry.js';
 import { first } from './copy_order.js';
 import { gaveWayCount, highlightsSetAside, keepSetAside } from './set_aside.js';
-import { applyRescanWork, matchSetAside } from './rescan_carry.js';
+import { allFound, applyRescanWork, matchSetAside, setAsideFoundIn } from './rescan_carry.js';
+import { namesFor } from './copy_names.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { queueProgress } from './queue_progress.js';
 import { highlightStartSeconds } from './highlight_time.js';
@@ -66,20 +71,6 @@ function workTotals(plans) {
   return { moved: sum('moved'), keptOut: sum('keptOut'), overruled: sum('overruled'), differ: sum('differ') };
 }
 
-/** Whether `copies`, `[{ found }]`, have all the work set aside with `row` between them. */
-function allFound(row, copies) {
-  return highlightsSetAside(row).every((s) => copies.some(({ found }) => found.has(s)));
-}
-
-/** `demo`'s and its keepers' names for a message: file names, with the
- *  folder added when a copy has the same name. */
-function namesFor({ demo, keepers }) {
-  const own = fileNameOf(demo.path);
-  const clash = keepers.some((k) => fileNameOf(k.path).toLowerCase() === own.toLowerCase());
-  const name = (d) => (clash ? `${fileNameOf(d.path)} (${shortFolder(folderOf(d.path))})` : fileNameOf(d.path));
-  return { name: name(demo), keepers: keepers.map(name) };
-}
-
 /** One entry of the question: the copy's name, then a "Remove:" line with
  *  its folder and a "Keep:" line naming where its highlights are, so the two
  *  folders of same-named copies are never run together. */
@@ -107,6 +98,7 @@ function offerEntry({ demo, keepers }, gone) {
  *   saved marks are on it first, and are told from the project's own work;
  *   isHeld() whether a batch or a review may still name highlights by id;
  *   replaceInGroup(gone, replacement) demo_groups.js's replacePart;
+ *   openDemo(demo) opens its row;
  *   checkedRows `{ get, set }`, the paths of the ticked rows;
  *   onMoved(streaks) works out the texts of highlights whose Kill Range may
  *   have changed; redrawDemos(demos) draws the rows and what Highlight
@@ -124,6 +116,7 @@ export function createQueueCoveredDemos({
   isBroughtIn = () => false,
   isHeld = () => false,
   replaceInGroup = () => {},
+  openDemo = () => {},
   checkedRows = { get: () => [], set: () => {} },
   onMoved = () => {},
   redrawDemos = () => {},
@@ -243,8 +236,8 @@ export function createQueueCoveredDemos({
    *  with the first demo it is of (`differ`, how many). Returns on how many
    *  highlights some moved (`moved`), some stayed behind (`keptOut`) and a
    *  status replaced the staying one's (`overruled`), moveOne's log lines
-   *  (`workLines`), and whether a captured take now points at the staying copy
-   *  (`takesMoved`). */
+   *  (`workLines`), whether a captured take now points at the staying copy
+   *  (`takesMoved`), and whether that copy took its place in a demo group (`inGroup`). */
   function movePlan({ demo, keepers, moves }, added, claimed, differing) {
     const worked = moves.filter((m) => hasWork(m.from));
     const results = worked.map((m) => {
@@ -255,7 +248,7 @@ export function createQueueCoveredDemos({
     });
     const differ = moves.filter((m) => differing.get(m.to)?.[0].demo === demo);
     const takesMoved = renameUidsInTakeIndex(getTakeIndex(), movedUids(demo, moves));
-    if (keepers.length === 1) replaceInGroup(demo, keepers[0]);
+    const inGroup = keepers.length === 1 && replaceInGroup(demo, keepers[0]) === true;
     onMoved(worked.map((m) => m.to));
     return {
       moved: results.filter((r) => r.moved.length > 0).length,
@@ -268,6 +261,7 @@ export function createQueueCoveredDemos({
           differing.get(m.to).map((g) => ({ name: fileNameOf(g.demo.path), mark: g.mark })))),
       ],
       takesMoved,
+      inGroup,
     };
   }
 
@@ -311,13 +305,9 @@ export function createQueueCoveredDemos({
     const madeOn = new Map(rows.map((row) => [row, new Set(highlightsSetAside(row).map((s) => s.source_key).filter(Boolean))]));
     const isCopy = (d, row) => d !== row
       && ((!!d.file_key && (d.file_key === row.file_key || madeOn.get(row).has(d.file_key))) || sets.some((set) => set.includes(d) && set.includes(row)));
-    const foundIn = (row, copy) => {
-      const lacks = new Set(matchSetAside(row, copy).setAside);
-      return new Set(highlightsSetAside(row).filter((s) => !lacks.has(s)));
-    };
     return rows.map((row) => ({
       row,
-      copies: getDemos().filter((d) => isCopy(d, row)).map((copy) => ({ copy, found: foundIn(row, copy) })),
+      copies: getDemos().filter((d) => isCopy(d, row)).map((copy) => ({ copy, found: setAsideFoundIn(row, copy) })),
     })).filter(({ copies }) => copies.some(({ copy }) => added.has(copy)));
   }
 
@@ -350,7 +340,7 @@ export function createQueueCoveredDemos({
    *  `claimed` it shares). When the work that came first, the row's own or
    *  set aside, had no mark or Kill Range, the saved one filled that in and
    *  stays. Returns whether any work moved. */
-  function giveBackSetAside({ row, copy }, added, claimed) {
+  function giveBackSetAside({ row, copy }, added, claimed, { say = toast } = {}) {
     const { name, keepers: [copyName] } = namesFor({ demo: row, keepers: [copy] });
     if (getDemos().includes(row) && (isHeld() || demoJobOf(row))) {
       log(S.setAsideInUseLog(name, copyName));
@@ -366,7 +356,7 @@ export function createQueueCoveredDemos({
       found.forEach((c) => claimed.add(c.to));
       onMoved(found.map((c) => c.to));
       markDirty();
-      toast(S.setAsideMovedToast(found.length, name, copyName, gaveWayCount(result)), 'info', NAMES_TOAST_MS);
+      say(S.setAsideMovedToast(found.length, name, copyName, gaveWayCount(result)), 'info', NAMES_TOAST_MS);
     }
     log(S.setAsideMovedLog(found.length, name, copyName, result.setAside.length));
     workLossLines(row, { ...result, uncarried: [] }, { narrowed: STRINGS.MAIN.rescanNarrowedLog }).forEach((line) => log(line));
@@ -458,10 +448,10 @@ export function createQueueCoveredDemos({
     return { leftOut: [], replaced: [] };
   }
 
-  function keepCopies(plans) {
+  function keepCopies(plans, said = S.KEPT_TOAST) {
     plans.forEach((p) => kept.add(p.demo.file_key));
     log(S.keptLog(plans.length));
-    toast(S.KEPT_TOAST, 'info');
+    toast(said, 'info');
     // Saved with the project on its own, so the answer isn't a change the
     // user is asked to save when they close it.
     return saveIfOnlyChange(async () => markDirty());
@@ -527,9 +517,22 @@ export function createQueueCoveredDemos({
     regroupMatches();
   }
 
+  const { betterOf, switchCopy } = createCopySwitch({
+    getDemos, replaceDemos, getTakeIndex, isHeld, replaceInGroup, openDemo, checkedRows, onMoved, regroupMatches, toast, log,
+    isKept: (demo) => !!demo.file_key && kept.has(demo.file_key), lookOnDisk, takeOut, giveBackSetAside, workTotals,
+  });
+
   return {
     settleAdded,
     offerOnOpen,
+    betterOf,
+    switchCopy,
+    /** Keeps `demo` though the project has a better copy: it isn't said again. */
+    keepCopy(demo) {
+      const saved = keepCopies([{ demo }], S.KEPT_ONE_TOAST);
+      redrawDemos([demo]);
+      return saved;
+    },
     /** The kept copies still in the queue, for the project file; undefined when none. */
     getKept() {
       const keys = getDemos().map((d) => d.file_key).filter((key) => key && kept.has(key));

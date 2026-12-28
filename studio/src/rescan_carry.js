@@ -80,6 +80,17 @@ export function matchSetAside(row, fresh) {
   return addSetAside({ carried: [], uncarried: [], holder: row }, found, taken);
 }
 
+/** Whether `copies`, `[{ found }]`, have all the work set aside with `row` between them. */
+export function allFound(row, copies) {
+  return highlightsSetAside(row).every((s) => copies.some(({ found }) => found.has(s)));
+}
+
+/** Which of the highlights set aside with `row` are in `copy`. */
+export function setAsideFoundIn(row, copy) {
+  const lacks = new Set(matchSetAside(row, copy).setAside);
+  return new Set(highlightsSetAside(row).filter((s) => !lacks.has(s)));
+}
+
 /**
  * Puts the work on the new highlights. Returns old uid -> new uid for the
  * take index, leaving out the uids that didn't change. `options` are

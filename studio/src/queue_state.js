@@ -46,6 +46,14 @@ export function createQueueState({
     renderDetail(demo, selectedIdx);
   }
 
+  // Opens `demo`'s row from elsewhere than the list, when it is still in the queue.
+  function open(demo) {
+    const idx = demos.indexOf(demo);
+    if (idx < 0) return;
+    select(demo, idx);
+    renderQueue();
+  }
+
   // Redraws the selected demo's details, when one is selected.
   function redrawSelected() {
     if (selectedIdx !== null && demos[selectedIdx]) renderDetail(demos[selectedIdx], selectedIdx);
@@ -143,6 +151,6 @@ export function createQueueState({
 
   return {
     getDemos, getSelectedIdx, setSelectedIdx, selectedDemo,
-    select, redrawSelected, renderQueue, redrawDemos, load, refreshAfterRelocation, remove, replace,
+    select, open, redrawSelected, renderQueue, redrawDemos, load, refreshAfterRelocation, remove, replace,
   };
 }

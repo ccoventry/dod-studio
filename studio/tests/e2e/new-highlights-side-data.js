@@ -105,3 +105,12 @@ export async function bootSide(page, { demos = makeDemos(), name = NAMES.AVALANC
 }
 
 export const openDemo = (page, name) => page.locator('#master-demo-table-body .demo-card').filter({ hasText: name }).locator('.demo-card-file').click();
+
+/** The damaged demo and a whole copy of it, on another drive. */
+export function makeCopies() {
+  const kills = [[0, 'Bren'], [3, 'Bren'], [5, 'Bren']];
+  const victims = kills.map((_, i) => `victim ${i}`);
+  const damaged = demo(NAMES.DAMAGED, { map: 'dod_kalt', mins: 10 }, [streak(100, kills, { victims, curation: 'Keep', notes: 'Three on the bridge' })], { damage: { read_up_to_secs: 600, bytes_unread: 90_000_000 } });
+  const whole = demo('kalt_full.dem', { map: 'dod_kalt', mins: 38 }, [streak(100, kills, { victims }), streak(1500, [[0, 'Garand'], [4, 'Garand']], { victims: ['a', 'b'] })]);
+  return [damaged, { ...whole, path: 'E:/old league/kalt_full.dem' }];
+}
