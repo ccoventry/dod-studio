@@ -59,8 +59,8 @@ event for about 60% of the rounds fired in some recordings, and a POV demo for
 about 1 in 7 of the other players' rounds, so they play with no sound, flash
 or impact. Each one still restarts the shooter's body animation; this finds
 them there and calls the weapon's own event handler. The POV recorder's own
-shots that his game never predicted are found from the clip count the server
-sends him instead (#1029). See `docs/goldsrc_hltv_missing_gunshots.md`.
+shots that their game never predicted are found from the clip count the server
+sends them instead (#1029). See `docs/goldsrc_hltv_missing_gunshots.md`.
 
 Plus these control surfaces, always available and doing nothing until used
 (not every module is listed; [`docs/dodstudio_commands.md`](../docs/dodstudio_commands.md)
@@ -149,9 +149,9 @@ is the complete list):
   fault fix, #2042): in
   an HLTV demo under `viewdemo` above the packet rate, the client clock steps
   back about 1 ms on some frames, and a strafing player's model turns round
-  for that frame, so his upper body flickers. This draws each player model at
-  the last place it was shown until the clock catches up (#927), unless he
-  moved too far from it for a step back (a seek: #1827). A bug in how
+  for that frame, so the upper body flickers. This draws each player model at
+  the last place it was shown until the clock catches up (#927), unless it
+  moved too far from there for a step back (a seek: #1827). A bug in how
   the game draws, not a difference in what HLTV records, so it is not part of
   `spec_match_pov`. See `src/strafe_twitch.rs`.
 - **Overview map icons** (`ds_hud_overview_players 0-4`): which players the
