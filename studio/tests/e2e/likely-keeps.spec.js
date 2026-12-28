@@ -31,6 +31,17 @@ async function bootLikely(page, { demos = makeKinds(), saved = {}, change = true
   if (change) await page.getByRole('button', { name: 'Change what counts as a likely Keep' }).click();
 }
 
+/** Takes one of the three demos out of the queue. Its menu opens once the list is still: a scroll closes it. */
+async function removeDemo(page, name) {
+  const more = page.locator('.demo-card', { hasText: name }).locator('.demo-card-menu');
+  await more.scrollIntoViewIfNeeded();
+  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+  await more.click();
+  await page.locator('.context-menu-item', { hasText: 'Remove from Queue' }).click();
+  await page.locator('#clear-all-confirm-btn').click();
+  await expect(page.locator('#master-demo-table-body tr')).toHaveCount(2);
+}
+
 test('it plays the unmarked highlights of the ticked kinds, and leaves the others for Unmarked', async ({ page }) => {
   await bootLikely(page, { change: false });
   await expect(page.locator('.demos-likely-head')).toHaveText('3 or more kills, melee kill, noscopeChange');
@@ -149,14 +160,31 @@ test('a cleared mark stops counting at once, and a mark that leaves with its dem
   await page.evaluate((keep) => {
     window.__mockInvokeHandlers.review_library_all = () => ({ saved: { name: 'saved.dem', highlights: { 1: keep } } });
   }, { ...demos[0].streaks[0], curation: 'Keep' });
-  const more = page.locator('.demo-card', { hasText: 'monday_scrim' }).locator('.demo-card-menu');
-  await more.scrollIntoViewIfNeeded();
-  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
-  await more.click();
-  await page.locator('.context-menu-item', { hasText: 'Remove from Queue' }).click();
-  await page.locator('#clear-all-confirm-btn').click();
-  await expect(page.locator('#master-demo-table-body tr')).toHaveCount(2);
+  await removeDemo(page, 'monday_scrim');
   await expect(kept(page, 'kills')).toHaveText('1 of 1 so far');
+});
+
+test('a mark cleared before its demo leaves stays out, and answering reads the library no more', async ({ page }) => {
+  const demos = makeKinds();
+  const saved = { saved: { name: 'saved.dem', highlights: { 1: demos[0].streaks[3], 2: { ...demos[0].streaks[0], curation: 'Skip' } } } };
+  await bootLikely(page, { demos, saved, change: false });
+  await page.evaluate((library) => {
+    window.__libraryReads = 0;
+    window.__mockInvokeHandlers.review_library_all = () => { window.__libraryReads += 1; return library; };
+  }, saved);
+  await page.getByRole('button', { name: 'Change what counts as a likely Keep' }).click();
+  // The first is marked only in another project, the last here too.
+  await expect(kept(page, 'kills')).toHaveText('0 of 2 so far');
+  const mark = page.locator('#detail-pane .streak-curation-select');
+  await mark.nth(0).selectOption('Keep');
+  await expect(kept(page, 'kills')).toHaveText('1 of 2 so far');
+  await mark.nth(0).selectOption('');
+  await mark.nth(3).selectOption('');
+  await expect(kept(page, 'kills')).toHaveText('');
+  expect(await page.evaluate(() => window.__libraryReads)).toBe(1);
+  await page.evaluate(() => { window.__mockInvokeHandlers.review_library_all = () => ({}); });
+  await removeDemo(page, 'monday_scrim');
+  await expect(kept(page, 'kills')).toHaveText('');
 });
 
 test('a library that can\'t be read leaves the ticks working', async ({ page }) => {

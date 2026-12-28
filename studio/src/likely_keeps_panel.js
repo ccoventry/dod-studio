@@ -128,8 +128,8 @@ export function buildLikelyKeeps(parent, { covers, getDemos, persist, onChange, 
   let learned = { state: 'few-marks' };
   // What the boxes were last drawn from: the list is drawn far more often than either changes.
   let drawn = { ticks: null, marks: [], curations: [] };
-  // Every highlight drawn as marked, so one cleared since is told from one never marked.
-  const wasMarked = new WeakSet();
+  // The queue's highlights drawn as marked, so one cleared since is told from one never marked.
+  const wasMarked = new Set();
 
   function change(ticks) {
     setLikelyTicks(ticks);
@@ -151,13 +151,23 @@ export function buildLikelyKeeps(parent, { covers, getDemos, persist, onChange, 
     if (offer.hidden) toggle.focus();
   });
 
+  /** Whether a highlight drawn as marked has left the queue, as when another project
+   *  opens: the library has heard of its mark since it was read. */
+  function hasLostMarks() {
+    const queued = new Set(getDemos().flatMap((demo) => demo.streaks || []));
+    const gone = [...wasMarked].filter((s) => !queued.has(s));
+    gone.forEach((s) => wasMarked.delete(s));
+    drawn.marks.filter((s) => queued.has(s)).forEach((s) => wasMarked.add(s));
+    return gone.length > 0;
+  }
+
+  /** Draws the boxes and answers how many marks they go by, and whether the library's are out of date. */
   function drawBoxes(ticks) {
     const marks = markedHighlights(getDemos(), library, (s) => wasMarked.has(s));
     const isDrawn = ticks === drawn.ticks && marks.length === drawn.marks.length
       && marks.every((s, i) => s === drawn.marks[i] && s.curation === drawn.curations[i]);
-    if (isDrawn) return marks.length;
+    if (isDrawn) return { count: marks.length, isStale: false };
     drawn = { ticks, marks, curations: marks.map((s) => s.curation) };
-    marks.forEach((s) => wasMarked.add(s));
     lines.forEach((line) => line.show(ticks, marks));
     learned = learnedFrom(marks, ticks);
     const words = footText(learned, ticks);
@@ -165,15 +175,7 @@ export function buildLikelyKeeps(parent, { covers, getDemos, persist, onChange, 
     if (why.textContent !== words) why.textContent = words;
     offer.hidden = learned.state !== 'change';
     offer.textContent = offer.hidden ? '' : S.changeButton(learned, ticks);
-    return marks.length;
-  }
-
-  /** Whether a mark drawn before went with its demo, as when another project opens: the
-   *  library has been told of it since it was read. */
-  function hasLostMarks(before) {
-    if (before === drawn.marks) return false;
-    const now = new Set(drawn.marks);
-    return before.some((s) => s.curation && !now.has(s));
+    return { count: marks.length, isStale: hasLostMarks() };
   }
 
   const inView = () => open && !area.hidden && !parent.hidden;
@@ -190,9 +192,8 @@ export function buildLikelyKeeps(parent, { covers, getDemos, persist, onChange, 
     else toggle.setAttribute('aria-label', S.CHANGE_LABEL);
     boxes.hidden = !open;
     if (!inView()) return;
-    const before = drawn.marks;
-    drawBoxes(ticks);
-    if (wasHidden || hasLostMarks(before)) readLibrary();
+    const { isStale } = drawBoxes(ticks);
+    if (wasHidden || isStale) readLibrary();
   }
 
   function comeIntoView() {
@@ -208,8 +209,8 @@ export function buildLikelyKeeps(parent, { covers, getDemos, persist, onChange, 
     }
     if (!inView()) return;
     const startedAt = performance.now();
-    const marks = drawBoxes(likelyTicks());
-    logFrontendEvent(S.learnedLog(marks, Math.round(performance.now() - startedAt)));
+    const { count } = drawBoxes(likelyTicks());
+    logFrontendEvent(S.learnedLog(count, Math.round(performance.now() - startedAt)));
   }
   toggle.addEventListener('click', () => {
     open = !open;
