@@ -56,6 +56,8 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
 
   /** `capture_fast_forward_to_clip`: the game goes to a clip of a demo. */
   function goTo(payload) {
+    // The game says where it would go next as it stops after the clip it was asked to.
+    if (run?.stopping && run.recording >= 0 && run.recording === run.at) return;
     const first = run?.clips.findIndex(({ demo }) => demo === payload?.demo_index) ?? -1;
     if (first >= 0) run.at = first + Math.max(1, Number(payload.clip_index) || 1) - 1;
   }

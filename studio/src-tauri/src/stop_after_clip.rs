@@ -112,8 +112,9 @@ pub(crate) struct AfterClip {
     /// The batch ended. Held while the flag goes up, so neither can come
     /// between the other's look and act.
     over: Arc<Mutex<bool>>,
-    /// The held batch is being ended.
-    ending: bool,
+    /// The held batch is being ended, unless this goes down first: a clip
+    /// that starts shows that it did not hold.
+    ending: Option<Arc<AtomicBool>>,
     flush: Duration,
 }
 
@@ -130,7 +131,7 @@ impl AfterClip {
             demo: 0,
             all_recorded: false,
             over: Arc::new(Mutex::new(false)),
-            ending: false,
+            ending: None,
             flush: FLUSH,
         }
     }
@@ -141,7 +142,10 @@ impl AfterClip {
     }
 
     /// The place in the batch, from 0, of the clip whose recording started.
-    pub(crate) fn clip_started(&self, tick: Option<i64>) -> Option<usize> {
+    pub(crate) fn clip_started(&mut self, tick: Option<i64>) -> Option<usize> {
+        if let Some(goes_on) = self.ending.take() {
+            goes_on.store(false, Ordering::Relaxed);
+        }
         self.plan.place(self.demo, |c| Some(c.start_tick) == tick)
     }
 
@@ -156,7 +160,7 @@ impl AfterClip {
     /// holds. `settling` says whether a recorded take is still being handed
     /// to its render, which the batch's end would call off.
     pub(crate) fn held(&mut self, settling: impl Fn() -> bool + Send + 'static) {
-        if self.ending || !self.stop_cause.after_clip_due() {
+        if self.ending.is_some() || !self.stop_cause.after_clip_due() {
             return;
         }
         if self.all_recorded {
@@ -165,7 +169,8 @@ impl AfterClip {
             log_markdown(text::STOP_AFTER_CLIP_WAS_LAST);
             return;
         }
-        self.ending = true;
+        let goes_on = Arc::new(AtomicBool::new(true));
+        self.ending = Some(Arc::clone(&goes_on));
         log_markdown(text::STOP_AFTER_CLIP_HELD);
         let (stop_cause, cancel) = (Arc::clone(&self.stop_cause), Arc::clone(&self.cancel));
         let (over, flush) = (Arc::clone(&self.over), self.flush);
@@ -174,7 +179,9 @@ impl AfterClip {
             while settling() && !*lock_or_recover(&over) && !cancel.load(Ordering::Relaxed) {
                 std::thread::sleep(POLL.min(flush));
             }
-            end_batch(&over, &stop_cause, &cancel);
+            if goes_on.load(Ordering::Relaxed) {
+                end_batch(&over, &stop_cause, &cancel);
+            }
         });
     }
 }
@@ -256,6 +263,22 @@ mod tests {
         assert!(goes_up(&cancel));
     }
 
+    /// The batch was thought to hold and did not: that clip is not cut.
+    #[test]
+    fn a_clip_that_starts_calls_the_end_off() {
+        let (mut after, cause, cancel) = asked();
+        after.flush = Duration::from_millis(40);
+        after.demo_started(1);
+        after.held(|| false);
+        assert_eq!(after.clip_started(Some(200)), Some(1));
+        std::thread::sleep(Duration::from_millis(120));
+        assert!(!cancel.load(Ordering::Relaxed));
+        // The stop is still due, at that clip's end.
+        assert!(cause.after_clip_due());
+        after.held(|| false);
+        assert!(goes_up(&cancel));
+    }
+
     /// The flag is the next batch's once this one ended, and a Cancel that
     /// came first stays a Cancel.
     #[test]
@@ -280,7 +303,7 @@ mod tests {
         assert_eq!(after.clip_recorded(Some(150)), Some(2));
         after.held(|| false);
         assert!(!cause.after_clip_due());
-        assert!(!after.ending);
+        assert!(after.ending.is_none());
     }
 
     #[test]
@@ -288,7 +311,7 @@ mod tests {
         let cause = Arc::new(StopCause::default());
         let mut after = AfterClip::new(plan(), cause, Arc::new(AtomicBool::new(false)));
         after.held(|| false);
-        assert!(!after.ending);
+        assert!(after.ending.is_none());
     }
 
     /// Block `index` of its demo, recorded from tick 100 to 150 for the

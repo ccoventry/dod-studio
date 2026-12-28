@@ -22,12 +22,16 @@ const FINE = ['ok', 'rendered', 'deleted'];
 /** `onNews({ rows })` hears each change; `rows`: of where the clips are, too. */
 export function createClipsBatch({ onNews }) {
   const batch = createClipBatch();
-  let last = null; // lastBatch(), with its `ms`
+  let last = null; // lastBatch(), with its `ms` and `uids`
   let ms = null;
+  let sent = []; // the uids of the highlights the last batch was to capture
   let closed = null; // when the batch ended that was closed here
   // The renders that ended since the capture batch began, or the last ones alone.
   let renders = null;
   let seenEnd = null;
+
+  /** Whose batch it was: its takes' highlights, or those it was to capture. */
+  const uidsOf = ({ rows }) => (rows?.length ? rows.flatMap(({ uids }) => uids) : sent);
 
   const hear = (event, take) => listen(event, ({ payload }) => {
     take(payload);
@@ -40,11 +44,13 @@ export function createClipsBatch({ onNews }) {
     const ended = batch.status(payload, { test: isTestBatch() });
     if (ended && !ended.test) {
       ms = ended.ms;
-      if (last) last = { ...last, ms };
+      sent = [...ended.placeOf.keys()];
+      if (last) last = { ...last, ms, uids: uidsOf(last) };
     }
     const run = batch.run();
     if (run && !before && !run.test) {
       ms = null;
+      sent = [];
       renders = null;
     }
     // It comes many times a second while the demos are read.
@@ -59,7 +65,7 @@ export function createClipsBatch({ onNews }) {
 
   onLastBatch(() => {
     const now = lastBatch();
-    last = now && { ...now, ms };
+    last = now && { ...now, ms, uids: uidsOf(now) };
     onNews({ rows: true });
   });
 

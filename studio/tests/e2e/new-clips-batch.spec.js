@@ -54,6 +54,10 @@ test('Stop after this clip asks once, and what is left is one press away', async
   expect((await calls(page, 'stop_batch_after_clip')).length).toBe(1);
   await expect(place(page, SECOND)).toHaveText('Recording now');
   await expect(place(page, THIRD)).not.toContainText('Next');
+  // The game names the next clip as it stops: that one is not captured.
+  await emit(page, 'capture_clip_recorded', { clip: 1 });
+  await emit(page, 'capture_fast_forward_to_clip', { demo_index: 3, demo_total: 4, clip_index: 1, clip_count_this_demo: 1, clips_so_far: 3, total_batch_clips: 4 });
+  await expect(strip(page).locator('.clips-strip-title').first()).toHaveText('Capturing 2 of 4');
   await endBatch(page, payload, { results: ['ok', 'ok', 'left', 'left'], stoppedFor: 'after_clip', endedBy: 'after_clip' });
   await expect(strip(page)).toContainText('2 of 4 captured');
   await expect(strip(page)).toContainText('Stopped after a clip. 2 not reached.');
@@ -64,6 +68,15 @@ test('Stop after this clip asks once, and what is left is one press away', async
   // Their own stop is no fault.
   await expect(place(page, THIRD).locator('.clip-problem')).toHaveCount(0);
   await expect(place(page, THIRD)).toContainText('Not reached: the batch was stopped after an earlier clip');
+});
+
+test('Stop now ends a batch that was to stop after its clip', async ({ page }) => {
+  await bootClips(page);
+  await startBatch(page);
+  await goTo(page, 1);
+  await press(page, 'Stop after this clip');
+  await press(page, 'Stop now');
+  await expect(strip(page).getByRole('button')).toHaveCount(0);
 });
 
 test('a stop that could not be asked for is offered again', async ({ page }) => {

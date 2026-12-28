@@ -877,6 +877,43 @@ fn a_hold_nobody_reports_still_ends_the_batch_after_the_clip() {
     assert_eq!(holds(), 1, "said once");
 }
 
+/// A stop due on the batch's last clip has nothing to stop. Held there, the
+/// batch would never write what says it is done.
+#[test]
+fn a_complete_batch_is_not_held_for_a_stop() {
+    let rig = Rig::new("watch_pass_stop_at_the_end");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = rig.watch(false, &procs);
+    let says = |line: &str| rig.markers.send(parse_marker(line).unwrap()).unwrap();
+    says("[dod-studio] START_RECORD - Tick 900");
+    assert!(watch.pass().is_continue());
+    rig.stop_cause.ask_after_clip();
+    assert!(rig.stop_cause.after_clip_due());
+    says("[dod-studio] STOP_RECORD - Tick 1900");
+    says("[dod-studio] BATCH_COMPLETE");
+    assert!(watch.pass().is_continue());
+    assert!(!rig.stop_cause.after_clip_due());
+}
+
+/// A demo that stops while it records sends no `STOP_RECORD`: the next demo's
+/// start is what the fallback counts from.
+#[test]
+fn a_clip_whose_end_never_came_still_has_its_fallback() {
+    let rig = Rig::new("watch_pass_stop_without_end");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = rig.watch(false, &procs);
+    let says = |line: &str| rig.markers.send(parse_marker(line).unwrap()).unwrap();
+    says("[dod-studio] START_RECORD - Tick 900");
+    assert!(watch.pass().is_continue());
+    rig.stop_cause.ask_after_clip();
+    assert!(watch.clip_ended_at.is_none());
+    says("[dod-studio] DEMO_START 2 2 1");
+    assert!(watch.pass().is_continue());
+    assert!(watch.clip_ended_at.is_some());
+}
+
 /// A batch that never saw its game (cancelled while HLAE was starting it)
 /// ends nothing: every game in the list was open before the launch, so none
 /// is the batch's (#1212).

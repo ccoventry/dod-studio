@@ -106,7 +106,7 @@ export function buildBatchStrip(parent, { news, source, render, only }) {
     });
     const stopping = !!run?.stopping && run.stage !== 'checking';
     // Not once Stop now was pressed: the batch is ending.
-    offer(stopAfter, stopping || (news.canStopAfter() && !cancelBatch().disabled)
+    offer(stopAfter, !cancelBatch().disabled && (stopping || news.canStopAfter())
       ? { label: stopping ? S.STOPPING : S.stopAfter(1), title: S.STOP_AFTER_CAPTURE_TITLE } : {});
     // Greyed but still there for the keyboard, which would lose its place.
     stopAfter.setAttribute('aria-disabled', String(stopping));
@@ -167,10 +167,11 @@ export function buildBatchStrip(parent, { news, source, render, only }) {
     pressed.render = () => render([...takes.values()]);
   }
 
-  /** Moves the focus on when the button that had it went, as × does with all of them. */
+  /** Moves the focus on when the button that had it went, as × does with all of them.
+   *  Never to Stop now: a key still held down would press it. */
   function keepFocus(had) {
     if (!had || had.getClientRects().length) return;
-    const next = [...strip.querySelectorAll('button')].find((node) => node.getClientRects().length && !node.disabled);
+    const next = [...strip.querySelectorAll('button')].find((node) => node !== stopNow && node.getClientRects().length && !node.disabled);
     (next ?? find('.clips-search')).focus({ preventScroll: true });
   }
 
@@ -197,9 +198,8 @@ export function buildBatchStrip(parent, { news, source, render, only }) {
     lines.hidden = !said || said === closedLines;
 
     // Another project may be open since: a batch with no clip in this one is not its news.
-    const isHere = (rows) => !rows?.length || rows.some(({ uids }) => uids.some((uid) => byUid.has(uid)));
     const ended = capturing ? null : news.result();
-    const batch = ended && isHere(ended.rows) ? ended : null;
+    const batch = ended && (!ended.uids.length || ended.uids.some((uid) => byUid.has(uid))) ? ended : null;
     const since = capturing || rendering ? null : news.renders();
     const renders = since && (batch || clipsWith(since.rows, all).length) ? since : null;
     const came = endWords({ batch, renders });

@@ -54,6 +54,16 @@ describe('the last batch', () => {
     expect(clips.result()).toBe(null);
   });
 
+  it('knows whose it was, also with no take to show for it', () => {
+    running();
+    emit('capture_batch_planned', { can_stop_after_clip: true, clips: [{ demo: 1, uids: ['a', 'b'] }] });
+    emit('capture_status', { running: false });
+    say({ ended: 1, noTakeCheck: true, rows: null });
+    expect(clips.result().uids).toEqual(['a', 'b']);
+    say({ ended: 1, rows: [row('c')] });
+    expect(clips.result().uids).toEqual(['c']);
+  });
+
   it('stays closed whatever is heard of it later, and the next one shows', () => {
     say({ ended: 1, rows: [row('a', { captured: false, status: 'failed', text: 'Failed' })] });
     expect(clips.troubleOf('a').text).toBe('Failed');

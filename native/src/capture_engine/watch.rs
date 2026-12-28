@@ -652,13 +652,23 @@ impl<'a> BatchWatch<'a> {
     fn note_clip_boundary(&mut self, marker: &crate::obs::Marker) {
         use crate::obs::MarkerKind;
         match marker.kind {
-            MarkerKind::DemoStart | MarkerKind::NextClip => self.io.stop_cause.clip_announced(),
+            MarkerKind::DemoStart | MarkerKind::NextClip => {
+                self.io.stop_cause.clip_announced();
+                // A demo that stopped mid-clip sent no STOP_RECORD.
+                if self.io.stop_cause.after_clip_due() {
+                    self.clip_ended_at.get_or_insert_with(Instant::now);
+                }
+            }
             MarkerKind::StartRecord => {
                 self.io.stop_cause.clip_started();
                 self.clip_ended_at = None;
             }
             MarkerKind::StopRecord => self.clip_ended_at = Some(Instant::now()),
-            MarkerKind::BatchComplete => self.clip_ended_at = None,
+            // Nothing is left to stop, and a batch that held now would not end.
+            MarkerKind::BatchComplete => {
+                self.clip_ended_at = None;
+                self.io.stop_cause.drop_after_clip();
+            }
             MarkerKind::Other if marker.label == BATCH_HELD => self.clip_ended_at = None,
             _ => {}
         }
@@ -667,8 +677,8 @@ impl<'a> BatchWatch<'a> {
     /// Says the batch holds for "Stop after this clip" when the hook's own
     /// word doesn't come: it goes over the events pipe only, and a hook
     /// without one (`GOLDSRC_HOOKS_EVENTS=0`, or its name taken, #2265) would
-    /// hold for good. No clip has started since the last one ended, so none
-    /// is cut short even if the batch did not hold.
+    /// hold for good. A batch that did not hold after all is not cut into: a
+    /// clip that starts calls the end off (`AfterClip::clip_started`).
     fn end_hold_nobody_reported(&mut self) {
         let waited = self.hold_sent
             && self.io.stop_cause.after_clip_due()

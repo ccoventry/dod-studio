@@ -105,6 +105,11 @@ describe('a running batch, clip by clip', () => {
     expect(kinds()).toEqual([SPOT.NEXT, null, null, null, null]);
     batch.started({ clip: 0 });
     expect(kinds()).toEqual([SPOT.NOW, null, null, null, null]);
+    // It stops here, whatever the game says it would go to.
+    batch.recorded({ clip: 0 });
+    batch.goTo({ demo_index: 1, clip_index: 2 });
+    expect(kinds()).toEqual([SPOT.RECORDED, null, null, null, null]);
+    expect(batch.position().n).toBe(1);
     batch.stopping(false);
     batch.goTo({ demo_index: 3, clip_index: 1 });
     expect(batch.canStopAfter()).toBe(false);
