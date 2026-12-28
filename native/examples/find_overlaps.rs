@@ -23,7 +23,7 @@
 //
 // Note: record_start_lead / record_stop_trail deliberately play no part here.
 // They shift the scheduled record commands and the disk estimate, but the merge
-// decision in builder.rs reads pre_roll_seconds/post_roll_seconds only.
+// decision in builder/timing.rs reads pre_roll_seconds/post_roll_seconds only.
 
 use native::patch::scanner::scan_demo_for_highlights;
 use native::patch::types::CaptureStreak;
@@ -101,7 +101,7 @@ fn simulate_merge(sorted: &[&CaptureStreak], opts: &Options) -> Vec<Block> {
         return Vec::new();
     }
 
-    // Same fps resolution builder.rs uses: the first streak in the group, with a
+    // Same fps resolution builder/passes.rs uses: the first streak in the group, with a
     // 30.0 fallback when it's missing or zero.
     let demo_fps = sorted
         .first()
@@ -158,7 +158,7 @@ fn simulate_merge(sorted: &[&CaptureStreak], opts: &Options) -> Vec<Block> {
     blocks
 }
 
-/// Frame of the first recorded kill, mirroring builder.rs's private helper.
+/// Frame of the first recorded kill, mirroring builder/timing.rs's private helper.
 fn first_kill_frame(s: &CaptureStreak) -> i32 {
     s.kills
         .get(s.start_index)
@@ -166,7 +166,7 @@ fn first_kill_frame(s: &CaptureStreak) -> i32 {
         .unwrap_or(s.start_tick)
 }
 
-/// Frame of the last recorded kill, mirroring builder.rs's private helper.
+/// Frame of the last recorded kill, mirroring builder/timing.rs's private helper.
 fn last_kill_frame(s: &CaptureStreak) -> i32 {
     let idx = s.end_index.min(s.kills.len().saturating_sub(1));
     s.kills.get(idx).map(|k| k.0).unwrap_or(s.end_tick)

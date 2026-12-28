@@ -10,7 +10,7 @@ How the capture pipeline launches HLAE, ends a batch, and checks what HLAE wrote
 ## Ending a batch
 GoldSrc drops `quit` and `exec` from a demo's message stream, so a demo cannot end the game itself. A batch ends one of three ways:
 - **The events pipe (normal route, #434).** The hook DLL reports `BATCH_COMPLETE` and Studio ends `hl.exe`.
-- **The exit-trigger folder (fallback).** At the end of the schedule `mirv_movie_filename` points at `DOD_STUDIO_EXIT_TRIGGER` beside `hl.exe`, which HLAE creates as a directory. `capture_engine.rs` polls for it and ends `hl.exe` by pid.
+- **The exit-trigger folder (fallback).** At the end of the schedule `mirv_movie_filename` points at `DOD_STUDIO_EXIT_TRIGGER` beside `hl.exe`, which HLAE creates as a directory. `capture_engine/watch.rs` polls for it and ends `hl.exe` by pid.
 - **No Studio watching (#545).** If no Studio is connected to the events pipe a few seconds after `BATCH_COMPLETE`, the hook quits the game itself (`goldsrc-hooks/src/batch_end.rs`).
 
 ## Recording blocks
