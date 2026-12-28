@@ -18,7 +18,7 @@ import { STRINGS } from './strings.js';
  * Scans `paths`, the demos written from `original`, into the queue and puts
  * them in its place. `app`: `getDemos()` the queue, `removeDemo(demo)` take
  * one row out of it, `scan(paths, opts)` queue_scan.js's scanFor, resolving
- * its whole result (`opts` is passed on, with `onAdded`).
+ * its whole result (`opts` is passed on, with `onAdded` and `inPlaceOf`).
  *
  * The swap is done only when the scan ended (not cancelled, not failed) and
  * every one of `paths` is in the queue afterwards: a file deleted since it
@@ -67,7 +67,7 @@ export async function swapInScanned(app, original, paths, opts = {}) {
   });
   let result;
   try {
-    result = await scan(paths, { ...opts, beforeGrouping, onAdded: (p) => { added = p; } });
+    result = await scan(paths, { ...opts, beforeGrouping, inPlaceOf: original, onAdded: (p) => { added = p; } });
   } catch (err) {
     takeBack();
     throw err;

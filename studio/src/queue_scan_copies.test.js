@@ -85,6 +85,24 @@ describe('a scan and copies of one recording', () => {
     expect(cancelled.offerIdenticalCopies.mock.calls.flatMap(([copies]) => copies)).toEqual([]);
   });
 
+  // A repaired connection stall (#2297) has its original's size, start and
+  // end, and the original's row waits in the queue for it (#1735).
+  it('never takes a demo scanned in a row\'s place for an identical copy of that row', async () => {
+    const twin = (name) => ({ ...demoOf(name, [1]), file_key: '900-aa', file_tail: 'bb' });
+    const [other, original, repaired] = [demoOf('other', [8]), twin('stalled'), twin('stalled_repaired')];
+    h.outcome = { demos: [repaired], unchanged: 0, copies: [], cancelled: false };
+    const t = make([other, original]);
+    const { added } = await t.scan.scanFor([repaired.path], { pickedFiles: true, inPlaceOf: original });
+    expect(h.known.map((d) => d.path)).toEqual([other.path]);
+    expect(added).toEqual([repaired.path]);
+    expect(t.demos).toEqual([other, original, repaired]);
+    expect(t.offerIdenticalCopies).not.toHaveBeenCalled();
+    // Any other scan still leaves the copy out.
+    const plain = make([other, original]);
+    await plain.scan.scanFor([repaired.path], { pickedFiles: true });
+    expect(plain.demos).toEqual([other, original]);
+  });
+
   it('counts no demo it left out as added before a cancel', async () => {
     const [full, short] = [demoOf('full', [1, 2]), demoOf('short', [1])];
     h.outcome = { demos: [short], unchanged: 0, copies: [], cancelled: true };

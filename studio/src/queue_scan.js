@@ -223,9 +223,13 @@ export function createQueueScan({
   // that stands in for another (a repair's, #2081) takes its place in its
   // demo group before demo groups asks about the sets the grouping finds.
   // `cancelled` says Cancel Scan stopped it, when queue_swap.js keeps the
-  // original's row and its place. It must not wait for a scan.
+  // original's row and its place. It must not wait for a scan. `inPlaceOf`
+  // is that original's row, still queued: no new demo counts as an identical
+  // copy of it. A repaired connection stall (#2297) changes a few bytes
+  // partway, so the repaired demo has the original's size, start and end,
+  // and would be left out as its copy (#21).
   async function runScan(pathsToScan, {
-    pickedFiles = false, leaveOutCopies = false, within = null, onScanId = null, onAdded = null, beforeGrouping = null,
+    pickedFiles = false, leaveOutCopies = false, within = null, onScanId = null, onAdded = null, beforeGrouping = null, inPlaceOf = null,
   } = {}) {
     const addedDemos = [];
     const addedPaths = () => addedDemos.map((d) => d.path);
@@ -267,7 +271,8 @@ export function createQueueScan({
       // or a field a scan now fills missing: scan_version.js) are scanned,
       // past the analyzer cache when their file is another one now. One with
       // no key goes too, so its file is never taken for a new one's copy.
-      const known = getDemos().map((d) => queuedDemo(d, !scanIsCurrent(d)));
+      const beside = () => getDemos().filter((d) => !(inPlaceOf && samePath(d.path, inPlaceOf.path)));
+      const known = beside().map((d) => queuedDemo(d, !scanIsCurrent(d)));
       const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), { includeSubfolders: includeSubfolders(), gamePath: gamePath() });
       const {
         demos: scanned, unchanged, copies: unparsedCopies = [], cancelled = false,
@@ -283,7 +288,7 @@ export function createQueueScan({
       // by key before parsing (`unparsedCopies`, each naming the queued or
       // scanned demo it copies); the split below is a fallback for any that
       // reach here parsed.
-      const { keep: newlyScanned, copies } = splitIdenticalCopies(getDemos(), scanned);
+      const { keep: newlyScanned, copies } = splitIdenticalCopies(beside(), scanned);
       // A protocol-47 original kept beside its converted demo (#1553) is
       // not the same file, so it is never offered in that row's place, and
       // picked on its own it would add nothing without a word: say why.
