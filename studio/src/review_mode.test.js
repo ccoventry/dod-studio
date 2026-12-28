@@ -22,13 +22,13 @@ const { initReviewMode } = await import('./review_mode.js');
 const { streakUid } = await import('./take_index.js');
 
 /** Wires review mode against a page with only its button, and returns the
- *  `review_event` handler it registered. */
+ *  `review_event` handler it registered, with its startReview. */
 function wire({ demos = [], onChanged = vi.fn(), answersLook = null } = {}) {
   const button = { addEventListener: vi.fn(), disabled: false };
   globalThis.document = {
     querySelector: (selector) => (selector === '#review-highlights-btn' ? button : null),
   };
-  const { setAnswersLook } = initReviewMode({
+  const { setAnswersLook, startReview } = initReviewMode({
     getDemos: () => demos,
     getCheckedPaths: () => [],
     getShownPaths: () => [],
@@ -37,7 +37,7 @@ function wire({ demos = [], onChanged = vi.fn(), answersLook = null } = {}) {
   });
   setAnswersLook(answersLook);
   const call = listen.mock.calls.find(([name]) => name === 'review_event');
-  return call[1];
+  return Object.assign(call[1], { startReview });
 }
 
 describe('review_event toasts', () => {
@@ -81,11 +81,15 @@ describe('review_event toasts', () => {
     expect(showToast).not.toHaveBeenCalled();
   });
 
-  it("in the new look ticks each Yes, and its end counts the Keeps the review left", () => {
-    const streaks = [10, 20, 30].map((tick) => ({ player_index: 2, kills: [[tick, tick, 'K98']] }));
+  it("in the new look ticks each Yes, and its end counts the Keeps the review left", async () => {
+    const { startHighlightReview } = await import('./ipc_bridge.js');
+    startHighlightReview.mockResolvedValue({ count: 3, launched: false });
+    (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
+    const streaks = [10, 20, 30].map((tick) => ({ player_index: 2, kills: [[tick, tick, 'K98']], viewdemo_times: [tick] }));
     const action = { label: 'Open Clips', onClick: vi.fn() };
     const onEvent = wire({ demos: [{ path: 'a.dem', streaks }], answersLook: { ended: (keeps) => ({ more: ` ${keeps} kept.`, action }) } });
     const answer = (streak, verdict) => onEvent({ payload: { kind: 'answer', demo: 'a.dem', key: streakUid('a.dem', streak), verdict, from: 1, to: 1 } });
+    await onEvent.startReview(['a.dem'], { covers: 'all' });
     answer(streaks[0], 'yes');
     answer(streaks[1], 'yes');
     answer(streaks[1], 'skip');

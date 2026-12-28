@@ -170,7 +170,7 @@ html.new-ui #detail-pane #detail-streaks-list:has(> .highlights-item) {
 /* A skipped one or another copy's is dimmed, all but the marks, which are how it is
    changed back, and its boxes. */
 .highlights-line > :is(.highlights-number, .highlights-badge, .highlights-words, .highlights-state, .highlights-watch) {
-  opacity: max(var(--card-dim, 1), 0.6);
+  opacity: max(var(--card-dim, 1), 0.65);
 }
 
 /* The number, the badge and the words open it too. */
@@ -573,6 +573,17 @@ html.new-ui #detail-pane .highlights-link {
 
   .highlights-open {
     padding: 2px 12px 12px;
+  }
+}
+
+/* With a wide player list beside it, or larger text: the marks have a line of their own. */
+@container highlight-list (max-width: 320px) {
+  .highlights-line {
+    grid-template-columns: 16px 40px minmax(0, 1fr) auto 28px;
+    grid-template-areas:
+      "number badge words words arrow"
+      "state state state watch watch"
+      "marks marks marks marks marks";
   }
 }
 

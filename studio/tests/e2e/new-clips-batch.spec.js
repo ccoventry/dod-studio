@@ -135,7 +135,7 @@ test('a batch that ran while Studio was closed is waited for, then said like any
   await expect(page.locator('#batch-results')).toBeHidden();
   await strip(page).getByRole('button', { name: 'Takes', exact: true }).click();
   await expect(page.locator('#batch-results')).toContainText('Last batch, checked');
-  await expect(page.locator('#batch-results').getByRole('button', { name: 'Open Folder' })).toHaveCount(2);
+  await expect(page.locator('#batch-results').getByRole('button', { name: 'Open Folder' })).toHaveCount(3);
   await page.locator('.shell-item[data-page="demos"]').click();
   await expect(page.locator('#batch-results')).toBeHidden();
   // Today's look has no such panel after a restart.

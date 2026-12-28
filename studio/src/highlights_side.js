@@ -87,8 +87,13 @@ export function createHighlightsSide({ reviewMode, getTakeIndex, openClips }) {
     return clips.get(demo);
   };
   const clipCount = () => shown.demos.reduce((sum, demo) => sum + [...clipsOf(demo).values()].filter((clip) => clip.counted).length, 0);
-  /** Opens the Clips page on these demos' clips, with `streak`'s open. */
-  const showClips = (streak = null) => openClips({ paths: clipCount() || streak ? shown.demos.map((demo) => demo.path) : [], name: shown.name, streak });
+  const isCapturing = () => !find('#cancel-batch-btn').disabled;
+  /** Opens the Clips page on these demos' clips, with `streak`'s open; on all of them for
+   *  a demo with none, and while a batch runs, whose clips can be of any demo. */
+  function showClips(streak = null) {
+    const justThese = streak || (clipCount() && !isCapturing());
+    openClips({ paths: justThese ? shown.demos.map((demo) => demo.path) : [], name: shown.name, streak });
+  }
 
   /** Ticks every highlight shown for the next capture, as Select All does today, and says
    *  where the ticks are: they are drawn on the Clips page. */
@@ -154,13 +159,12 @@ export function createHighlightsSide({ reviewMode, getTakeIndex, openClips }) {
     words.setAttribute('aria-live', 'polite');
     foot.append(words, button('highlights-control', S.OPEN_CLIPS, { title: S.OPEN_CLIPS_TITLE, onClick: () => showClips() }));
     pane.append(foot);
-    const cancel = find('#cancel-batch-btn');
     const refresh = () => {
-      foot.hidden = !shown.demos.some((demo) => demo.streaks?.length);
-      words.textContent = cancel.disabled ? S.clipsFromHere(clipCount(), shown.demos.length > 1) : S.CAPTURING;
+      foot.hidden = !isCapturing() && !shown.demos.some((demo) => demo.streaks?.length);
+      words.textContent = isCapturing() ? S.CAPTURING : S.clipsFromHere(clipCount(), shown.demos.length > 1);
     };
     const observer = new MutationObserver(refresh);
-    observer.observe(cancel, { attributeFilter: ['disabled'] });
+    observer.observe(find('#cancel-batch-btn'), { attributeFilter: ['disabled'] });
     undo.push(() => foot.remove(), () => observer.disconnect());
     return refresh;
   }

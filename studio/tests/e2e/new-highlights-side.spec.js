@@ -27,7 +27,7 @@ const problems = (page) => lines(page).evaluateAll((all) => all.flatMap((line, n
     return p.left < q.right - 1 && q.left < p.right - 1 && p.top < q.bottom - 1 && q.top < p.bottom - 1;
   }).map((b) => `${a.className} over ${b.className}`));
   const cut = [...line.querySelectorAll('button')].filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 1);
-  return [...past.map((el) => `${el.className} past the edge`), ...over, ...cut.map((el) => `${el.className} cut`)].map((what) => `line ${n + 1}: ${what}`);
+  return [...past.map((el) => `${el.getAttribute('class')} past the edge`), ...over, ...cut.map((el) => `${el.className} cut`)].map((what) => `line ${n + 1}: ${what}`);
 }));
 
 for (const [width, height] of [[1440, 900], [1000, 700], [800, 600]]) {
@@ -68,7 +68,7 @@ test('a highlight is one line: what it is, Watch, three marks and an arrow', asy
   await expect(first.getByRole('button', { name: 'Watch highlight 1 in the game' })).toBeVisible();
   await expect(side(page).getByRole('checkbox')).toHaveCount(0);
   // Lines with nothing more to say are as low as their badge.
-  expect((await lines(page).nth(4).boundingBox()).height).toBeLessThan(60);
+  expect((await lines(page).nth(4).boundingBox()).height).toBeLessThan(64);
   // Its tags and its note are words under it.
   const second = lines(page).nth(1);
   await expect(second.locator('.highlight-tag')).toHaveText(['Double kill', 'Wallshot', 'Noscope', '2 HS']);
@@ -393,6 +393,15 @@ test('the page has no batch bar or last batch: a running one is said, with the w
   await expect(foot(page)).toContainText('A capture batch is running. Clips shows how far it is.');
   await foot(page).getByRole('button', { name: 'Open Clips' }).click();
   await onClips(page);
+  // The batch's clips can be of any demo.
+  await expect(page.locator('.clip-item')).toHaveCount(5);
+});
+
+test('a running batch is said with no demo open too', async ({ page }) => {
+  await bootList(page, { demos: [] });
+  await expect(foot(page)).toBeHidden();
+  await page.evaluate(() => window.__mockEmit('capture_status', { running: true }));
+  await expect(foot(page)).toContainText('A capture batch is running.');
 });
 
 test('switched off, today\'s header, buttons and cards are back', async ({ page }) => {

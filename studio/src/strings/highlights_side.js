@@ -51,7 +51,7 @@ export const HIGHLIGHTS_SIDE_STRINGS = {
       : 'Mark a highlight Keep or Maybe and it goes to Clips, where you capture it.'),
     CAPTURING: 'A capture batch is running. Clips shows how far it is.',
     OPEN_CLIPS: 'Open Clips',
-    OPEN_CLIPS_TITLE: 'Opens the Clips page, with just this demo\'s clips when it has some',
+    OPEN_CLIPS_TITLE: 'Opens the Clips page: with just this demo\'s clips when it has some and no batch runs',
 
     // After what a review's end says.
     keepsInClips: (n) => ` ${counted(n, 'Keep is', 'Keeps are')} in Clips.`,
