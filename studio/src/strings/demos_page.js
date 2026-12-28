@@ -22,7 +22,8 @@ const withBigNumbers = (area, keys) => Object.fromEntries(keys.map((key) => {
   return [key, (...args) => say(...args).replace(/\d{4,}/g, withCommas)];
 }));
 const { MISSING_DEMOS } = MISSING_DEMOS_STRINGS;
-// Taken now: once INSTEAD is in the catalog, the area's own `result` is the one below.
+// Kept from before the swap: asked for later, `MISSING_DEMOS.result` is the look's own
+// below, which would call itself.
 const missingResult = MISSING_DEMOS.result;
 const missingCounts = withBigNumbers(MISSING_DEMOS, [
   'line', 'checking', 'searching', 'samePlace', 'searchingNear', 'checkingFound', 'onlineOnlyNote', 'damagedFoundNote',

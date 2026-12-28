@@ -56,6 +56,19 @@ test("a row's own Look again, from its button and its menu, looks for that demo 
   await expect(line(page)).toContainText('2 demos are missing');
 });
 
+test("a row's own Look again answers in the new look's words too", async ({ page }) => {
+  await page.evaluate(async () => {
+    const [{ sayInstead }, { STRINGS }] = await Promise.all([import('/src/instead_words.js'), import('/src/strings.js')]);
+    sayInstead(STRINGS.DEMOS_PAGE.INSTEAD);
+  });
+  await row(page, 'alpha.dem').locator('.look-again-row-btn').click();
+  await expect(toast(page, 'alpha.dem is still missing.')).toBeVisible();
+  await page.evaluate((all) => all.forEach((p) => window.__disk.add(p)), OLD);
+  await row(page, 'bravo.dem').locator('.look-again-row-btn').click();
+  await expect(toast(page, 'bravo.dem is back.')).toBeVisible();
+  await expect(row(page, 'alpha.dem').locator('.look-again-row-btn')).toBeEnabled();
+});
+
 test('Locate on one offers the others: Use all moves them, and a ticked row stays ticked', async ({ page }) => {
   await movedTo(page, 'E:/new', ['bravo', 'charlie', 'delta']);
   await row(page, 'bravo.dem').locator('input[type=checkbox]').first().check();

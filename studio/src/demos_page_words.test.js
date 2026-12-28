@@ -88,7 +88,10 @@ describe('the Demos page\'s words, said from the catalog', () => {
     });
     expect(ENTITY_LIMIT.ANNIVERSARY_HINT).toContain('allows 1,024 and');
     // A demo's name keeps its date.
-    expect(MISSING_DEMOS.result({ name: '2026-09-07_match.dem', missing: 1 })).toBe('2026-09-07_match.dem is still missing.');
+    const oneRow = { name: '2026-09-07_match.dem' };
+    expect(MISSING_DEMOS.result({ ...oneRow, missing: 1 })).toBe('2026-09-07_match.dem is still missing.');
+    expect(MISSING_DEMOS.result({ ...oneRow, back: 1 })).toBe('2026-09-07_match.dem is back.');
+    expect(MISSING_DEMOS.result({ ...oneRow, moved: 1 })).toBe('2026-09-07_match.dem was found in its new place.');
   });
 
   it('cut a player\'s many names in a heading, never its counts', () => {
