@@ -447,6 +447,12 @@ test('an open clip changes what Highlight Details does, and shows every take', a
   await named.locator('.kr-end-input').press('Shift+Tab');
   await expect(named.locator('.clip-kills')).toContainText('Kills 2–4 of 5');
   await expect(named.locator('.kr-start-input')).toBeFocused();
+  // Enter keeps the box, and typing goes on behind the number.
+  await named.locator('.kr-start-input').fill('1');
+  await named.locator('.kr-start-input').press('Enter');
+  await expect(named.locator('.clip-kills')).toContainText('Kills 1–4 of 5');
+  await named.locator('.kr-start-input').pressSequentially('0');
+  await expect(named.locator('.kr-start-input')).toHaveValue('10');
   // The whole range again: its reset goes, so the next box is the name's.
   await named.locator('.kr-start-input').fill('1');
   await named.locator('.kr-start-input').press('Tab');

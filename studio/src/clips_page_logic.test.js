@@ -81,7 +81,7 @@ describe('what a take is doing', () => {
     expect(videoOf(takeIndex, [], listed)).toBe('');
   });
 
-  it("a HUD's own video is not the clip's, listed or recorded, nor a forgotten one", () => {
+  it("a HUD's own video is not the clip's, listed or recorded, and a forgotten video is not either", () => {
     const takeIndex = {};
     recordTake(takeIndex, 'a', ['u'], { captured_at: 1 });
     recordRender(takeIndex, 'a', { started_unix_ms: 6, stream: 'hud:hudcolor', output_path: 'E:/a_hud.mov' });

@@ -42,7 +42,7 @@ function afterMove(redraw) {
     setTimeout(redraw);
     return;
   }
-  const ends = ['pointerup', 'click'];
+  const ends = ['pointerup', 'pointercancel', 'click'];
   const over = () => {
     ends.forEach((kind) => document.removeEventListener(kind, over, true));
     setTimeout(redraw);
@@ -157,7 +157,15 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
     box.focus({ preventScroll: true });
     if (caret && box.value === value) box.setSelectionRange(...caret);
     // As a Tab into a Kill Range box leaves it: what is typed next takes the number's place.
-    if (box.type === 'number' && !typed) box.select();
+    if (box.type !== 'number') return;
+    if (!typed) {
+      box.select();
+      return;
+    }
+    // After Enter or an arrow key it goes on behind the number: setting it takes the caret there.
+    const number = box.value;
+    box.value = '';
+    box.value = number;
   }
 
   return { of, settleFocus };

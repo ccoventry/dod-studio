@@ -14,7 +14,7 @@
 // (finish_clips.test.js); `initFinishClips` is the thin wiring to the page.
 
 import { listen } from '@tauri-apps/api/event';
-import { queueRenderBatch, removeRenderJobs, revealInExplorer } from './ipc_bridge.js';
+import { getRenderJobs, queueRenderBatch, removeRenderJobs, revealInExplorer } from './ipc_bridge.js';
 import { handOver, isRenderInHand, pause, scanBusy, SCAN_RETRY_MS, watchRenderStarts } from './render_queue.js';
 import { showToast } from './toast.js';
 import { notify } from './os_notifications.js';
@@ -172,6 +172,7 @@ export function finishSkipReason({ enabled, outcome, folders, renderedWhileCaptu
  *                                       its own words (#2023)
  *   inHand() -> boolean                 whether somebody else is starting, or
  *                                       about to start, what is in the list
+ *   jobs() -> Promise<jobs>             the Render tab's list as it is now
  *   remove(ids) -> Promise              takes rows out of the Render tab's list
  *   wait(ms) -> Promise                 a pause while another scan holds the queue
  *   onWaiting(request)                  a request is waiting on a busy Render tab
@@ -188,22 +189,45 @@ export function createFinishController(deps) {
   let active = null; // { folders, seen } — seen once a snapshot has shown its rows
   let completed = null; // folders of the last finish that ended
   let launching = false;
+  let settling = 0;
   let lastJobs = [];
+  let snapshots = 0;
 
   const foldersOf = (requests) => requests.flatMap((request) => request.payload.render_directories);
 
+  /** Reads the list as it is now, unless a snapshot says so meanwhile. */
+  async function readList() {
+    const before = snapshots;
+    const jobs = await deps.jobs();
+    if (jobs && snapshots === before) lastJobs = jobs;
+  }
+
+  /** `folders` have their videos, whoever rendered them. */
+  function finishedAlready(folders) {
+    launching = false;
+    completed = folders;
+    deps.onDone(finishProgress(lastJobs, folders), lastJobs);
+    pump();
+  }
+
   async function launch(request) {
     const own = request.payload.render_directories;
-    if (foldersLeftToRender(own, lastJobs).length === 0) {
-      completed = own;
-      deps.onDone(finishProgress(lastJobs, own), lastJobs);
-      pump();
-      return;
-    }
     launching = true;
     deps.onScanning?.(request);
     let queued = null;
     try {
+      // The last snapshot can be older than a Start that has since taken these rows.
+      await readList();
+      if (renderQueueBusy(lastJobs, foldersOf([request, ...pending]))) {
+        pending.unshift(request);
+        launching = false;
+        deps.onWaiting(request);
+        return;
+      }
+      if (foldersLeftToRender(own, lastJobs).length === 0) {
+        finishedAlready(own);
+        return;
+      }
       // Rows a scan by hand made of these takes have the Render tab's codec, and are
       // cancelled along with the rest by Cancel Queued: queued afresh, they have the
       // finish step's. The next requests' go too, or this Start would render them.
@@ -214,6 +238,7 @@ export function createFinishController(deps) {
         lastJobs = lastJobs.filter((job) => !stale.includes(job));
       }
       queued = await deps.queue(request.payload);
+      await readList();
     } catch (err) {
       if (scanBusy(err)) {
         // Back in line, and the list looked at again: that scan may stage takes,
@@ -236,6 +261,11 @@ export function createFinishController(deps) {
       pump();
       return;
     }
+    // Another batch had one in hand after all, and ended while the scan looked.
+    if (foldersLeftToRender(own, lastJobs).length === 0) {
+      finishedAlready(own);
+      return;
+    }
     // Set before starting, not after: a batch of plain copies can finish
     // before start's reply comes back, and its snapshots must count.
     active = { folders: request.payload.render_directories, seen: false };
@@ -246,6 +276,7 @@ export function createFinishController(deps) {
       active = null;
       launching = false;
       deps.onFailed(err);
+      pump();
       return;
     }
     launching = false;
@@ -256,16 +287,29 @@ export function createFinishController(deps) {
 
   function pump() {
     if (launching || active || pending.length === 0) return;
-    if (deps.inHand() || renderQueueBusy(lastJobs, foldersOf(pending))) {
+    if (settling || deps.inHand() || renderQueueBusy(lastJobs, foldersOf(pending))) {
       deps.onWaiting(pending[0]);
       return;
     }
     launch(pending.shift());
   }
 
+  /** A Start by somebody else was answered. The list says Queued of the rows it took for
+   *  a moment more, and one it refused is nobody's again. */
+  async function lookAgain() {
+    settling += 1;
+    await deps.wait(SCAN_RETRY_MS);
+    settling -= 1;
+    pump();
+  }
+
   function observe(jobs) {
-    if (!active || launching) return;
+    if (!active) return;
     const counts = finishProgress(jobs, active.folders);
+    if (launching) {
+      active.seen ||= counts.total > 0;
+      return;
+    }
     if (counts.total === 0) {
       // Every row was removed from the Render tab: nothing left to report on.
       // Only once they have been seen, though — the snapshot carrying the
@@ -290,10 +334,11 @@ export function createFinishController(deps) {
       pump();
     },
     /** What `inHand` says may have changed. */
-    lookAgain: pump,
+    lookAgain,
     /** Feed every `render_jobs_snapshot` payload here. */
     onJobsSnapshot(jobs) {
       lastJobs = jobs || [];
+      snapshots += 1;
       // A finished batch's row reset from the Render tab is the Render tab's
       // own business again: its end-of-batch toast must not be skipped.
       if (!active && completed && renderQueueBusy(lastJobs)) completed = null;
@@ -549,6 +594,7 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
     // The scan merges into the queue (#772); the controller wants how many
     // takes it found, and its Start the Clear Queue count (#2023).
     queue: queueRenderBatch,
+    jobs: getRenderJobs,
     remove: removeRenderJobs,
     wait: pause,
     start: (queued) => handOver(queued),
