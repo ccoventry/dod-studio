@@ -1,8 +1,8 @@
 // clips_table.js
 // The new look's Clips page's list: a row per clip (clip_row.js), the open one's details
-// under its row. A row is drawn again only when what it says changed, so a render's
-// progress, which comes several times a second, never takes a button away from under a
-// press, and a list of hundreds stays quick.
+// under its row. A row is drawn again only when what it says changed, and a render's
+// progress, which comes several times a second, is written into the row that is there, so
+// it never takes a button away from under a press, and a list of hundreds stays quick.
 
 import { el } from './shell_nodes.js';
 import { clipRow } from './clip_row.js';
@@ -58,13 +58,15 @@ export function createClipsTable(list, { details, same, onTick, onAction, onMenu
     const entry = drawn.get(clip.streak) ?? { item: el('div', 'clip-item'), row: null, from: '' };
     entry.clip = clip;
     const open = clip.streak === openStreak;
-    const from = JSON.stringify([view, open]);
+    const live = view.line?.live ? view.line.text : null;
+    const from = JSON.stringify([live === null ? view : { ...view, line: 'live' }, open]);
     if (entry.from !== from) {
       entry.item.setAttribute('role', 'listitem');
       entry.item.classList.toggle('clip-is-open', open);
       swapRow(entry, clipRow(view, { open, on: handlers(entry) }));
       entry.from = from;
     }
+    if (live !== null) entry.row.querySelector('.clip-line').textContent = live;
     entry.row.querySelector('.clip-tick').checked = clip.streak.selected === true;
     const inside = entry.item.children[1];
     const wanted = open ? details.of(clip) : undefined;
@@ -94,5 +96,5 @@ export function createClipsTable(list, { details, same, onTick, onAction, onMenu
 
   list.setAttribute('role', 'list');
   list.setAttribute('aria-label', S.LIST_LABEL);
-  return { draw, close: () => { openStreak = null; } };
+  return { draw, openStreak: () => openStreak, close: () => { openStreak = null; } };
 }

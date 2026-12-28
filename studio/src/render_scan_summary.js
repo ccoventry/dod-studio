@@ -8,6 +8,11 @@ import { STRINGS } from './strings.js';
 import { JOB_STATUS } from './render_jobs.js';
 import { queueIsClearing } from './render_clear_refusals.js';
 
+/** Whether an error from `queue_render_batch` means another scan holds it. */
+export function scanBusy(err) {
+  return /scan for takes is already running/i.test(String(err?.message || err || ''));
+}
+
 /**
  * `{ toast, level, atFolders, status, statusState }` for a scan that failed.
  * A folder problem is an error, also shown at the folder field (`atFolders`),

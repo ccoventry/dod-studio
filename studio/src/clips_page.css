@@ -46,6 +46,11 @@ html.new-ui[data-page="clips"].clips-render-list #render-studio-panel > #render-
   max-height: none !important;
 }
 
+/* The list's own big picture of a take, there only while one is pointed at. */
+html.new-ui[data-page="clips"].clips-render-list #render-studio-panel > #take-preview-hover:not([hidden]) {
+  display: block;
+}
+
 .clips-page {
   flex: 1 1 0px;
   display: flex;
@@ -636,6 +641,11 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.clip-actions > .clip-action[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
 }
 
 .clip-actions > button {

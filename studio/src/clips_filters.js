@@ -67,7 +67,7 @@ function fillChoices(select, choices) {
 /**
  * @param {HTMLElement} parent
  * @param {() => void} onChange  after each change of them
- * @returns {{ refresh: (clips) => void, value: () => object, sort: () => string, clear: () => void }}
+ * @returns {{ refresh: (clips) => void, value: () => object, sort: () => string }}
  *   refresh() with all the page's clips, for the players and demos to pick from.
  */
 export function buildClipsFilters(parent, onChange) {
@@ -107,5 +107,5 @@ export function buildClipsFilters(parent, onChange) {
     clearBtn.hidden = !Object.values(value()).some((text) => text.trim());
   }
 
-  return { refresh, value, sort: () => sort.value, clear };
+  return { refresh, value, sort: () => sort.value };
 }

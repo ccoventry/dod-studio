@@ -6,7 +6,7 @@
 import { createContextMenu } from './context_menu.js';
 import { CLIP_ACTION } from './clip_view.js';
 import { locateRenderedVideos, revealInExplorer } from './ipc_bridge.js';
-import { deleteTakes, renderTakes } from './render_pane.js';
+import { deleteTakes } from './render_pane.js';
 import { isTryBusy, TRY_EVENT, tryButtonTitle } from './watch_in_game_logic.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
@@ -30,17 +30,18 @@ async function showVideo(path) {
 
 /**
  * @param {object} app  jobsOf(clip) the render list's rows of its newest take,
- *   and showInDemos(clip).
+ *   render(takes), notesFor(clip, folder) what a delete's question says of the take
+ *   (clip_takes.js), and showInDemos(clip).
  * @returns {{ run: (clip, view, id) => void, open: (clip, view, at) => void }}
  *   run() does what the row's button says; open() shows the menu at `{ at, byKey }`.
  */
-export function createClipMenu({ jobsOf, showInDemos }) {
+export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
   const menu = createContextMenu();
 
   const press = (clip, name) => jobsOf(clip).forEach((job) => jobButton(job, name)?.click());
 
   function run(clip, view, id) {
-    if (id === CLIP_ACTION.RENDER) renderTakes([view.take]);
+    if (id === CLIP_ACTION.RENDER) render([view.take]);
     if (id === CLIP_ACTION.CANCEL) press(clip, 'cancel');
     if (id === CLIP_ACTION.VIDEO) showVideo(view.video);
   }
@@ -57,9 +58,10 @@ export function createClipMenu({ jobsOf, showInDemos }) {
 
   function deleteItem(clip, view) {
     const bin = jobsOf(clip).map((job) => jobButton(job, 'delete-take')).find(Boolean);
-    const unlisted = view.take ? S.NEEDS_SCAN : S.NO_TAKE;
+    const unlisted = view.take || view.needsScan ? S.NEEDS_SCAN : S.NO_TAKE;
     const reason = bin ? bin.disabled && bin.title : unlisted;
-    return { label: S.DELETE_TAKE, title: S.DELETE_TAKE_TITLE, danger: true, disabled: reason, onSelect: () => deleteTakes([view.take.folder]) };
+    const remove = () => deleteTakes([view.take.folder], notesFor(clip, view.take.folder));
+    return { label: S.DELETE_TAKE, title: S.DELETE_TAKE_TITLE, danger: true, disabled: reason, onSelect: remove };
   }
 
   function open(clip, view, { at, byKey }) {
@@ -72,10 +74,10 @@ export function createClipMenu({ jobsOf, showInDemos }) {
       items: [
         view.busy
           ? { label: S.CANCEL_RENDER, onSelect: () => press(clip, 'cancel') }
-          : { label: rendered ? S.RENDER_AGAIN : S.RENDER, disabled: !view.take && S.NO_TAKE, onSelect: () => renderTakes([view.take]) },
+          : { label: rendered ? S.RENDER_AGAIN : S.RENDER, disabled: view.renderReason, onSelect: () => render([view.take]) },
         view.failed && { label: S.SHOW_LOG, onSelect: () => press(clip, 'view-log') },
         { label: S.SHOW_VIDEO, title: S.SHOW_VIDEO_TITLE, disabled: !view.video && S.NO_VIDEO, onSelect: () => showVideo(view.video) },
-        { label: S.OPEN_TAKE, disabled: !view.take && S.NO_TAKE, onSelect: () => reveal(view.take.folder) },
+        { label: S.OPEN_TAKE, disabled: !view.take && view.renderReason, onSelect: () => reveal(view.take.folder) },
         { separator: true },
         tryItem(clip, 'watch', W.WATCH_BUTTON),
         tryItem(clip, 'test', W.TEST_BUTTON),

@@ -6,8 +6,8 @@
 // captured already.
 
 import { button, el, find, icon, panelOf } from './shell_nodes.js';
-import { RUN, runState } from './clips_page_logic.js';
-import { hasExportDir, renderJobs, renderTakes } from './render_pane.js';
+import { RUN, runState, waitingText } from './clips_page_logic.js';
+import { hasExportDir, isRenderBatchRunning, renderJobs } from './render_pane.js';
 import { JOB_STATUS } from './render_jobs.js';
 import { STRINGS } from './strings.js';
 
@@ -33,11 +33,11 @@ function choose(selector, property, value) {
 
 /**
  * @param {HTMLElement} parent
- * @param {object} app  getTicked() the ticked clips, toRender() those Render takes as
- *   `{ key, folder }`; `undo` collects what stops it.
+ * @param {object} app  getTicked() the ticked clips, viewOf(clip) clip_view.js's, and
+ *   render(takes); `undo` collects what stops it.
  * @returns {{ refresh: () => void }}
  */
-export function buildClipsRun(parent, { getTicked, toRender, undo }) {
+export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
   let renderOnly = false;
   const holder = el('div', 'clips-run');
   const main = button('clips-run-btn', undefined, { onClick: press });
@@ -71,6 +71,7 @@ export function buildClipsRun(parent, { getTicked, toRender, undo }) {
   holder.append(main, toggle, panel);
   parent.append(holder);
 
+  const toRender = () => getTicked().map(viewOf).filter((view) => view.renderable).map((view) => view.take);
   const rendersAfter = () => find(FINISH).value === 'finish' || find(WHILE_CAPTURING).checked;
 
   function pick(mode) {
@@ -85,7 +86,7 @@ export function buildClipsRun(parent, { getTicked, toRender, undo }) {
 
   function press() {
     if (main.getAttribute('aria-disabled') === 'true') return;
-    if (renderOnly) renderTakes(toRender());
+    if (renderOnly) render(toRender());
     else find('#start-capture-btn').click();
   }
 
@@ -100,9 +101,11 @@ export function buildClipsRun(parent, { getTicked, toRender, undo }) {
 
   function refresh() {
     const ticked = getTicked().length;
-    const renders = toRender().length;
+    const takes = toRender();
+    const renders = takes.length;
     const state = runState({
       renderOnly, rendersAfter: rendersAfter(), ticked, toRender: renders,
+      needsScan: getTicked().some((clip) => viewOf(clip).needsScan),
       captureReason: captureReason(),
       renderReason: hasExportDir() ? '' : STRINGS.RENDER.START_RENDER_NO_EXPORT_DIR_TITLE,
     });
@@ -119,9 +122,13 @@ export function buildClipsRun(parent, { getTicked, toRender, undo }) {
     });
     earlyBox.checked = find(WHILE_CAPTURING).checked;
     early.hidden = state.mode !== RUN.CAPTURE_AND_RENDER;
-    const queued = renderJobs().filter((job) => job.status === JOB_STATUS.QUEUED).length;
-    waiting.hidden = !queued || state.mode === RUN.CAPTURE;
-    waiting.textContent = queued ? S.alsoWaiting(queued) : '';
+    const asked = new Set(renderOnly ? takes.map((take) => take.key) : []);
+    const others = renderJobs().filter((job) => job.status === JOB_STATUS.QUEUED && !asked.has(job.take_key));
+    waiting.textContent = waitingText({
+      mode: state.mode, waiting: new Set(others.map((job) => job.take_folder)).size,
+      running: isRenderBatchRunning(), whileCapturing: find(WHILE_CAPTURING).checked,
+    });
+    waiting.hidden = !waiting.textContent;
   }
 
   const observer = new MutationObserver(refresh);

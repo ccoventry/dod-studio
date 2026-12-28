@@ -76,15 +76,16 @@ export function jobsByTake(jobs) {
 }
 
 /** What the renders of one take are doing, `{ kind, percent }`, or null for nothing to
- *  say. A take can have two rows (the HUD's own video): the busiest one speaks. */
-export function renderState(jobs) {
+ *  say. A take can have two rows (the HUD's own video): the busiest one speaks. A row
+ *  waits only while a batch runs (`running`): one a scan put there waits for a press. */
+export function renderState(jobs, running) {
   const of = (status) => (jobs || []).filter((job) => job.status === status);
   const rendering = of(JOB_STATUS.RENDERING);
   if (rendering.length) {
     const sum = rendering.reduce((total, job) => total + (Number(job.progress) || 0), 0);
     return { kind: 'rendering', percent: Math.round(sum / rendering.length) };
   }
-  if (of(JOB_STATUS.QUEUED).length) return { kind: 'queued' };
+  if (running && of(JOB_STATUS.QUEUED).length) return { kind: 'queued' };
   if (of(JOB_STATUS.ERROR).length) return { kind: 'failed' };
   return null;
 }
@@ -108,9 +109,12 @@ export function videoOf(takeIndex, keys, byTake) {
   return '';
 }
 
+/** Whether a take is one for Blender (AGR), which has no picture to render here. */
+export const isBlenderTake = (takeIndex, take) => captureOf(takeIndex, take?.key)?.capture_mode === 'agr';
+
 /** Whether Render takes this clip: captured, not rendered, and not in hand already. */
-export function canRender({ streak, take, state }) {
-  return !!take && clipStatus(streak) === CAPTURED && !['rendering', 'queued'].includes(state?.kind);
+export function canRender({ streak, take, state, forBlender }) {
+  return !!take && !forBlender && clipStatus(streak) === CAPTURED && !['starting', 'rendering', 'queued'].includes(state?.kind);
 }
 
 function weaponsText(kills) {
@@ -176,7 +180,17 @@ export const RUN = { CAPTURE_AND_RENDER: 'both', CAPTURE: 'capture', RENDER: 're
 
 /** What the main button does and on how many clips, with why not when it can't:
  *  `{ mode, count, reason }`. `rendersAfter`: the settings render what a batch captures. */
-export function runState({ renderOnly, rendersAfter, ticked, toRender, captureReason, renderReason }) {
-  if (renderOnly) return { mode: RUN.RENDER, count: toRender, reason: toRender ? renderReason : S.NOTHING_TO_RENDER };
+export function runState({ renderOnly, rendersAfter, ticked, toRender, needsScan, captureReason, renderReason }) {
+  const none = needsScan ? S.NEEDS_SCAN : S.NOTHING_TO_RENDER;
+  if (renderOnly) return { mode: RUN.RENDER, count: toRender, reason: toRender ? renderReason : none };
   return { mode: rendersAfter ? RUN.CAPTURE_AND_RENDER : RUN.CAPTURE, count: ticked, reason: captureReason };
+}
+
+/** What becomes of the `waiting` takes in the render list that the main button isn't
+ *  asked for, or '' for nothing to say. While a batch `running` renders them anyway. */
+export function waitingText({ mode, waiting, running, whileCapturing }) {
+  if (!waiting || running || mode === RUN.CAPTURE) return '';
+  if (mode === RUN.RENDER) return S.waitingAsksFirst(waiting);
+  // Each clip's render starts whatever waits; "When a batch finishes" waits for them.
+  return whileCapturing ? S.waitingRenderToo(waiting) : S.waitingHoldsUp(waiting);
 }

@@ -20,7 +20,8 @@ import { createClipsTable } from './clips_table.js';
 import { buildClipsTickBar } from './clips_tick_bar.js';
 import { refreshLaunchGuard } from './capture_pane.js';
 import { locateRenderedVideos, revealInExplorer, takeCaptureStates } from './ipc_bridge.js';
-import { deleteTakes, renderJobs } from './render_pane.js';
+import { deleteNotes } from './clip_takes.js';
+import { deleteTakes, renderJobs, renderTakes } from './render_pane.js';
 import { isSkipped } from './take_index.js';
 import { STRINGS } from './strings.js';
 
@@ -118,7 +119,15 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   // the page is left, not at every tick.
   let behind = false;
 
-  /** Draws what is known now: after a filter, a tick or a render's news. */
+  /** The clips the filters and the tab let through, with the open one: an edit that no
+   *  longer matches must not take it away. */
+  function inList(all, passing) {
+    const kept = parts.rows.openStreak();
+    const listed = new Set(tab ? passing.filter(({ streak }) => clipStatus(streak) === tab) : passing);
+    return all.filter((clip) => listed.has(clip) || clip.streak === kept);
+  }
+
+  /** Draws what is known now: after a tick or a render's news. */
   function draw() {
     if (!open) return;
     source.readRenders();
@@ -126,8 +135,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     parts.filters.refresh(all);
     const passing = all.filter((clip) => passesFilters(clip, parts.filters.value()));
     parts.drawTabs(passing, tab);
-    const inTab = tab ? passing.filter(({ streak }) => clipStatus(streak) === tab) : passing;
-    shown = sortClips(inTab, parts.filters.sort(), getTakeIndex());
+    shown = sortClips(inList(all, passing), parts.filters.sort(), getTakeIndex());
     parts.rows.draw(shown, source.viewOf);
     parts.table.sayEmpty(shown.length, all.length);
     parts.tickBar.refresh();
@@ -139,6 +147,14 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     root.classList.toggle(NONE_TICKED, source.ticked().length === 0);
   }
 
+  /** After another tab or filter was picked: an open clip it leaves out closes. */
+  function filtered() {
+    const streak = parts.rows.openStreak();
+    const clip = source.all().find((one) => one.streak === streak);
+    if (clip && !(passesFilters(clip, parts.filters.value()) && (!tab || clipStatus(streak) === tab))) parts.rows.close();
+    draw();
+  }
+
   /** Reads the project again, then draws. */
   function collect() {
     if (!open) return;
@@ -146,15 +162,28 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     draw();
   }
 
-  /** A tick or an edit made here. */
+  /** Today's drawings of the highlights, after what was changed here. */
+  function redrawToday() {
+    behind = false;
+    queue.renderQueue();
+    queue.redrawSelected();
+  }
+
+  /** A tick or an edit made here, or its Undo, whose toast can outlast the page. */
   function changed() {
-    source.keepAll();
-    behind = true;
     markDirty();
     refreshLaunchGuard();
     refreshClipNamePreview();
+    if (!open) {
+      redrawToday();
+      return;
+    }
+    source.keepAll();
+    behind = true;
     collect();
   }
+
+  const render = (takes) => renderTakes(takes, draw);
 
   function showInDemos({ demo }) {
     const at = getDemos().indexOf(demo);
@@ -171,19 +200,19 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     const header = el('div', 'clips-header');
     page.append(header);
     header.append(el('h1', 'clips-title', STRINGS.NEW_UI.PAGES.CLIPS));
-    const drawTabs = buildTabs(header, (id) => { tab = id; draw(); });
+    const drawTabs = buildTabs(header, (id) => { tab = id; filtered(); });
     buildClipsMenus(header);
-    const toRender = () => source.ticked().map(source.viewOf).filter((view) => view.renderable).map((view) => view.take);
-    const run = buildClipsRun(header, { getTicked: source.ticked, toRender, undo });
-    const filters = buildClipsFilters(page, draw);
+    const run = buildClipsRun(header, { getTicked: source.ticked, viewOf: source.viewOf, render, undo });
+    const filters = buildClipsFilters(page, filtered);
     const tickBar = buildClipsTickBar(page, {
       source, getShown: () => shown, getTakeIndex, same: sameHighlights, onTick: changed, renderJobs, deleteTakes, undo,
     });
     const strip = buildWorkStrip(page, undo);
     const table = buildTable(page);
-    const menu = createClipMenu({ jobsOf: source.jobsOf, showInDemos });
+    const notesFor = (clip, folder) => deleteNotes([clip], [folder], { jobs: renderJobs(), takeIndex: getTakeIndex(), all: source.all() });
+    const menu = createClipMenu({ jobsOf: source.jobsOf, render, notesFor, showInDemos });
     const rows = createClipsTable(table.list, {
-      details: createClipDetails({ same: sameHighlights, getProjectTeams, history, thumbOf: source.thumbOf, onEdit: changed }),
+      details: createClipDetails({ same: sameHighlights, getTakeIndex, getProjectTeams, history, thumbOf: source.thumbOf, onEdit: changed }),
       same: sameHighlights,
       onTick: changed,
       onAction: (clip, id) => menu.run(clip, source.viewOf(clip), id),
@@ -207,10 +236,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     parts.rows.close();
     source.letGo();
     root.classList.remove(RENDER_LIST, HAS_RENDERS, NONE_TICKED);
-    if (!behind) return;
-    behind = false;
-    queue.renderQueue();
-    queue.redrawSelected();
+    if (behind) redrawToday();
   }
 
   function show() {

@@ -5,6 +5,7 @@
 // the one Highlight Details shows, so a project keeps it.
 
 import { button, el, find } from './shell_nodes.js';
+import { deleteNotes, isRendered, takesToDelete } from './clip_takes.js';
 import { clipStatus, takeFolderOf, tickWords } from './clips_page_logic.js';
 import { createContextMenu } from './context_menu.js';
 import { logFrontendEvent } from './ipc_bridge.js';
@@ -26,7 +27,7 @@ const ROOM = ['#footer-required-space', '#export-pool-free-indicator'];
  * @param {HTMLElement} parent
  * @param {object} app  source (clips_source.js), getShown() the clips in the list,
  *   getTakeIndex(), same (queue_same_highlights.js), onTick() after ticks changed,
- *   renderJobs() and deleteTakes(folders) of the Render tab; `undo` collects what stops it.
+ *   renderJobs() and deleteTakes(folders, notes) of the Render tab; `undo` collects what stops it.
  * @returns {{ refresh: () => void }}
  */
 export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same, onTick, renderJobs, deleteTakes, undo }) {
@@ -43,7 +44,7 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
   const room = el('span', 'clips-room');
   const byStatus = button('clips-control', S.TICK_MENU, { title: S.TICK_MENU_LABEL, onClick: openTickMenu });
   byStatus.setAttribute('aria-haspopup', 'menu');
-  const remove = button('clips-control', S.DELETE_TAKES, { onClick: () => deleteTakes(foldersToDelete()) });
+  const remove = button('clips-control', S.DELETE_TAKES, { onClick: deleteTicked });
   const none = button('clips-control', S.UNTICK_ALL, { title: S.UNTICK_ALL_TITLE, onClick: untickAll });
   bar.append(all, words, room, byStatus, remove, none);
   parent.append(bar);
@@ -65,7 +66,11 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
     showToast(S.unticked(unticked.length), 'info', UNDO_TOAST_MS, {
       action: {
         label: S.UNDO,
-        onClick: () => setTicks(unticked.filter(({ streak }) => !isSkipped(streak)), true),
+        onClick: () => {
+          // Another project may be open by now, or the demo scanned again.
+          const back = unticked.filter(({ streak }) => !isSkipped(streak) && same.holds(streak));
+          if (back.length) setTicks(back, true);
+        },
       },
     });
   }
@@ -88,6 +93,7 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
       };
     };
     const is = (status) => ({ streak }) => clipStatus(streak) === status;
+    const now = { byTake: source.byTake(), takeIndex: getTakeIndex(), finished: new Set(finishedTakeFolders(jobs)) };
     const renderedOver = (days) => {
       const old = new Set(finishedTakeFolders(jobs, { minAgeMs: days * DAY_MS }));
       return ({ keys }) => old.has(takeFolderOf(getTakeIndex(), keys, source.byTake())?.folder);
@@ -101,7 +107,7 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
       items: [
         item(S.TICK_PENDING, is(HIGHLIGHT_STATUS.PENDING)),
         item(S.TICK_CAPTURED, is(HIGHLIGHT_STATUS.CAPTURED)),
-        item(S.TICK_RENDERED, is(HIGHLIGHT_STATUS.RENDERED)),
+        item(S.TICK_RENDERED, (clip) => isRendered(clip, now)),
         { separator: true },
         item(S.TICK_RENDERED_DAY, renderedOver(1), reason),
         item(S.TICK_RENDERED_WEEK, renderedOver(7), reason),
@@ -110,11 +116,16 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
     });
   }
 
-  /** The ticked clips' takes that the render list holds: Studio deletes no other. */
-  function foldersToDelete() {
-    const byTake = source.byTake();
-    const jobs = source.ticked().flatMap(({ keys }) => keys.flatMap((key) => byTake.get(key) ?? []));
-    return [...new Set(jobs.map((job) => job.take_folder).filter(Boolean))];
+  const toDelete = () => takesToDelete(source.ticked(), { byTake: source.byTake(), jobs: renderJobs() });
+
+  function deleteTicked() {
+    const { folders } = toDelete();
+    deleteTakes(folders, deleteNotes(source.ticked(), folders, { jobs: renderJobs(), takeIndex: getTakeIndex(), all: source.all() }));
+  }
+
+  function whyNoDelete(ticked, rendering) {
+    if (rendering) return S.TAKE_IN_RENDER;
+    return ticked.some(({ keys }) => keys.length) ? S.NEEDS_SCAN : S.NEEDS_TICK_WITH_TAKE;
   }
 
   function drawRoom() {
@@ -132,7 +143,8 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
   drawRoom();
 
   function refresh() {
-    const clips = source.all();
+    // A skipped clip is here for its take only, and no batch takes it.
+    const total = source.all().filter(({ streak }) => !isSkipped(streak)).length;
     const ticked = source.ticked();
     const shown = new Set(getShown());
     const open = free([...shown]);
@@ -140,13 +152,12 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
     all.checked = tickedShown > 0 && tickedShown === open.length;
     all.indeterminate = tickedShown > 0 && tickedShown < open.length;
     all.disabled = !open.length;
-    words.textContent = tickWords({ ticked: ticked.length, total: clips.length, hidden: ticked.filter((clip) => !shown.has(clip)).length });
+    words.textContent = tickWords({ ticked: ticked.length, total, hidden: ticked.filter((clip) => !shown.has(clip)).length });
     none.disabled = !ticked.length;
     room.hidden = !ticked.length;
-    const withTake = ticked.some(({ keys }) => keys.length);
-    remove.disabled = !foldersToDelete().length;
-    const needs = withTake ? S.NEEDS_SCAN : S.NEEDS_TICK_WITH_TAKE;
-    remove.title = remove.disabled ? needs : S.DELETE_TAKES_TITLE;
+    const { folders, rendering } = toDelete();
+    remove.disabled = !folders.length;
+    remove.title = remove.disabled ? whyNoDelete(ticked, rendering) : S.DELETE_TAKES_TITLE;
   }
   return { refresh };
 }

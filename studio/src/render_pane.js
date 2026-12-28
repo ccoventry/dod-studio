@@ -99,8 +99,10 @@ let takeRenders = null;
 
 // What the Clips page needs of the list: its rows, a render of some takes, and Delete Take.
 export const renderJobs = () => jobs;
-export const renderTakes = (takes) => takeRenders?.(takes);
-export const deleteTakes = (folders) => takeDelete?.deleteTakes(folders);
+export const isRenderBatchRunning = () => renderBatch.running();
+export const renderTakes = (takes, onChange) => takeRenders?.render(takes, onChange);
+export const isTakeStarting = (key) => !!takeRenders?.isStarting(key);
+export const deleteTakes = (folders, notes) => takeDelete?.deleteTakes(folders, notes);
 
 /** Shows the Custom-args input only while Custom is the selected codec. */
 function syncCustomCodecVisibility() {
@@ -506,12 +508,6 @@ function renderJobsTable() {
   takeChecks?.sync(jobs);
 }
 
-/**
- * The selection's own controls (#70): the header tick, the count, and the
- * footer buttons, which act on the ticked rows and say on how many. Start
- * waits while anything renders (the scheduler is already running) and
- * Delete Take folders while a delete runs, like the per-row button.
- */
 /** Whether Render Settings has at least one export folder. */
 export function hasExportDir() {
   return (exportDirsSource?.() || []).some(Boolean);
@@ -523,6 +519,12 @@ export function refreshRenderButtons() {
   syncSelectionControls();
 }
 
+/**
+ * The selection's own controls (#70): the header tick, the count, and the
+ * footer buttons, which act on the ticked rows and say on how many. Start
+ * waits while anything renders (the scheduler is already running) and
+ * Delete Take folders while a delete runs, like the per-row button.
+ */
 function syncSelectionControls() {
   if (!selection) return;
   const { ticked, total } = selection.counts();
@@ -773,7 +775,15 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     demos: getAllDemos ? getAllDemos() : [],
     projectTeams: getProjectTeams(),
   });
-  takeRenders = createTakeRenders({ payloadFor });
+  takeRenders = createTakeRenders({
+    payloadFor,
+    confirm: themedConfirm,
+    batch: {
+      running: renderBatch.running,
+      add: renderBatch.add,
+      refused: () => { if (!jobs.some((j) => j.status === JOB_STATUS.RENDERING)) renderBatch.discard(); },
+    },
+  });
 
   initErrorLogModal();
   takeDelete = createTakeDelete({

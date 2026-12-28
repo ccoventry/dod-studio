@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   canRender, clipStatus, collectClips, isDimmed, jobsByTake, killsWords, NO_RECORDER, passesFilters, renderState, RUN, runState,
-  sortClips, tabCounts, takeFolderOf, tickWords, videoOf,
+  isBlenderTake, sortClips, tabCounts, takeFolderOf, tickWords, videoOf, waitingText,
 } from './clips_page_logic.js';
 import { recordTake } from './take_index.js';
 import { recordRender } from './take_renders.js';
@@ -56,7 +56,9 @@ describe('what a take is doing', () => {
   it('is the busiest of its renders', () => {
     expect(renderState(undefined)).toBe(null);
     expect(renderState([job('Finished')])).toBe(null);
-    expect(renderState([job('Error'), job('Queued')])).toEqual({ kind: 'queued' });
+    expect(renderState([job('Error'), job('Queued')], true)).toEqual({ kind: 'queued' });
+    // Put there by a scan: nothing renders it until it is asked for.
+    expect(renderState([job('Queued')], false)).toBe(null);
     expect(renderState([job('Finished'), job('Error')])).toEqual({ kind: 'failed' });
     expect(renderState([job('Rendering', { progress: 40 }), job('Rendering', { progress: 61 })])).toEqual({ kind: 'rendering', percent: 51 });
   });
@@ -85,6 +87,17 @@ describe('what a take is doing', () => {
     expect(canRender({ streak: captured, take: null, state: null })).toBe(false);
     expect(canRender({ streak: { status: 'Rendered' }, take, state: null })).toBe(false);
     expect(canRender({ streak: {}, take, state: null })).toBe(false);
+    expect(canRender({ streak: captured, take, state: { kind: 'starting' } })).toBe(false);
+  });
+
+  it("an AGR take can't be rendered", () => {
+    const takeIndex = {};
+    recordTake(takeIndex, 'agr', ['u'], { captured_at: 1, capture_mode: 'agr', take_folder: 'D:/agr' });
+    recordTake(takeIndex, 'obs', ['u'], { captured_at: 1, capture_mode: 'obs', take_folder: 'D:/obs' });
+    expect(isBlenderTake(takeIndex, { key: 'agr' })).toBe(true);
+    expect(isBlenderTake(takeIndex, { key: 'obs' })).toBe(false);
+    expect(isBlenderTake(takeIndex, null)).toBe(false);
+    expect(canRender({ streak: { status: 'Captured' }, take: { key: 'agr' }, state: null, forBlender: true })).toBe(false);
   });
 });
 
@@ -159,5 +172,16 @@ describe('the main button', () => {
     expect(runState({ ...now, captureReason: 'no room' }).reason).toBe('no room');
     expect(runState({ ...now, renderOnly: true, renderReason: 'no folder' }).reason).toBe('no folder');
     expect(runState({ ...now, renderOnly: true, toRender: 0, renderReason: 'no folder' }).reason).toBe(S.NOTHING_TO_RENDER);
+    expect(runState({ ...now, renderOnly: true, toRender: 0, needsScan: true }).reason).toBe(S.NEEDS_SCAN);
+  });
+
+  it('says what becomes of the other takes that wait in the render list', () => {
+    const others = { mode: RUN.RENDER, waiting: 12, running: false, whileCapturing: false };
+    expect(waitingText(others)).toBe(S.waitingAsksFirst(12));
+    expect(waitingText({ ...others, mode: RUN.CAPTURE_AND_RENDER })).toBe(S.waitingHoldsUp(12));
+    expect(waitingText({ ...others, mode: RUN.CAPTURE_AND_RENDER, whileCapturing: true })).toBe(S.waitingRenderToo(12));
+    expect(waitingText({ ...others, mode: RUN.CAPTURE })).toBe('');
+    expect(waitingText({ ...others, running: true })).toBe('');
+    expect(waitingText({ ...others, waiting: 0 })).toBe('');
   });
 });

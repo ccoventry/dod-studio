@@ -85,14 +85,21 @@ export const job = (n, more = {}) => ({
 export async function bootClips(page, { project = makeProject(), jobs = [] } = {}) {
   await bootList(page, { demos: [] });
   await page.evaluate((json) => {
+    // The backend's list: a take queued by its folder is in it from then on.
+    const list = [];
     Object.assign(window.__mockInvokeHandlers, {
       'plugin:dialog|open': () => 'D:/projects/WSOD.dodstudio',
       load_project_session: () => json,
       files_exist: ({ paths }) => paths.map(() => true),
       take_capture_states: ({ takeFolders }) => takeFolders.map(() => ({ exists: true, renders: [] })),
       locate_rendered_videos: ({ paths }) => paths,
-      get_render_jobs: () => [],
-      queue_render_batch: () => ({ total: 1, clears: 0, batches_ended: 0, cancels: 0 }),
+      get_render_jobs: () => list,
+      queue_render_batch: ({ payload }) => {
+        payload.render_directories.forEach((folder) => {
+          list.push({ id: `q${list.length}`, status: 'Queued', take_folder: folder, take_key: folder.split('/').slice(-2).join('/') });
+        });
+        return { total: payload.render_directories.length, clears: 0, batches_ended: 0, cancels: 0 };
+      },
       diagnose_capture_output_paths: ({ paths }) => paths.map((path) => ({ path, usable: true, status: 'ok' })),
     });
     document.querySelector('#render-export-dir-input').value = 'E:/clips';

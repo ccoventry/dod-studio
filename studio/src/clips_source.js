@@ -9,8 +9,9 @@ import { clipView } from './clip_view.js';
 import { collectClips, jobsByTake, NO_RECORDER } from './clips_page_logic.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { queueRecorderOf } from './master_pane.js';
-import { renderJobs } from './render_pane.js';
+import { isRenderBatchRunning, isTakeStarting, renderJobs } from './render_pane.js';
 import { find } from './shell_nodes.js';
+import { isSkipped } from './take_index.js';
 import { clockFloor } from './time_format.js';
 
 /** Gives `clip` its name, who and where it is, its time, and the text a search reads. */
@@ -30,38 +31,55 @@ function describe(clip, projectTeams) {
   });
 }
 
-const jobRow = (job) => find(`#render-jobs-tbody tr[data-job-id="${CSS.escape(job.id)}"]`);
-
-/** What the check of a take found wrong with it, `{ label, title }`, or null. */
-function warningOf(job) {
-  const chip = jobRow(job)?.querySelector('.rj-check-warn');
-  return chip ? { label: chip.textContent, title: chip.title } : null;
-}
-
 /** @param {object} app  getDemos(), getTakeIndex(), getProjectTeams() */
 export function createClipsSource({ getDemos, getTakeIndex, getProjectTeams }) {
   let clips = [];
   let byTake = new Map();
+  // The render list's rows in the page by job id, and what each clip's row says: both
+  // read once per readRenders(), as every draw asks for each clip's.
+  let jobRows = new Map();
+  let views = new Map();
   // Highlights that stay listed whatever they are now.
   const kept = new Set();
 
   const jobsOf = (clip) => byTake.get(clip.keys[0]) ?? [];
+
+  /** What the check of a take found wrong with it, `{ label, title }`, or null. */
+  function warningOf(job) {
+    const chip = jobRows.get(job.id)?.querySelector('.rj-check-warn');
+    return chip ? { label: chip.textContent, title: chip.title } : null;
+  }
+
+  function viewOf(clip) {
+    if (!views.has(clip)) {
+      views.set(clip, clipView(clip, {
+        takeIndex: getTakeIndex(), byTake, warningOf, running: isRenderBatchRunning(), isStarting: isTakeStarting,
+      }));
+    }
+    return views.get(clip);
+  }
+
   return {
     all: () => clips,
-    ticked: () => clips.filter(({ streak }) => streak.selected === true),
+    /** Those the next batch takes: a skipped one is left out of it, ticked or not. */
+    ticked: () => clips.filter(({ streak }) => streak.selected === true && !isSkipped(streak)),
     byTake: () => byTake,
     /** The render list's rows of the clip's newest take. */
     jobsOf,
-    viewOf: (clip) => clipView(clip, { takeIndex: getTakeIndex(), byTake, warningOf }),
+    viewOf,
     /** The render list's picture of the newest take, or null. */
-    thumbOf: (clip) => jobsOf(clip).map((job) => jobRow(job)?.querySelector('img.rj-thumb')).find(Boolean) ?? null,
+    thumbOf: (clip) => jobsOf(clip).map((job) => jobRows.get(job.id)?.querySelector('img.rj-thumb')).find(Boolean) ?? null,
     /** Reads the project again. */
     collect() {
       const teams = getProjectTeams();
       clips = collectClips(getDemos(), getTakeIndex(), kept).map((clip) => describe(clip, teams));
     },
     /** Reads the render list again. */
-    readRenders() { byTake = jobsByTake(renderJobs()); },
+    readRenders() {
+      byTake = jobsByTake(renderJobs());
+      jobRows = new Map([...find('#render-jobs-tbody').rows].map((row) => [row.dataset.jobId, row]));
+      views = new Map();
+    },
     /** Keeps what is listed now until letGo(), whatever is changed on it. */
     keepAll() { clips.forEach(({ streak }) => kept.add(streak)); },
     letGo() { kept.clear(); },

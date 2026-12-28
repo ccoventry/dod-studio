@@ -4,7 +4,7 @@
 // doing, and the one thing the row's button does next.
 
 import {
-  canRender, clipStatus, isDimmed, killsWords, renderState, takeFolderOf, videoOf,
+  canRender, clipStatus, isBlenderTake, isDimmed, killsWords, renderState, takeFolderOf, videoOf,
 } from './clips_page_logic.js';
 import { CURATION } from './take_index.js';
 import { captureOf } from './take_record.js';
@@ -21,6 +21,8 @@ export const CLIP_ACTION = { RENDER: 'render', CANCEL: 'cancel', VIDEO: 'video' 
 
 /** The row's one button, or null for a clip with nothing to do but be captured. */
 function mainAction({ state, take, video, status }) {
+  // Off until its render is there to cancel.
+  if (state?.kind === 'starting') return { id: CLIP_ACTION.RENDER, label: S.RENDER, off: true };
   if (state?.kind === 'rendering' || state?.kind === 'queued') return { id: CLIP_ACTION.CANCEL, label: S.CANCEL_RENDER };
   if (state?.kind === 'failed' && take) return { id: CLIP_ACTION.RENDER, label: S.RENDER_AGAIN };
   if (video && status === HIGHLIGHT_STATUS.RENDERED) return { id: CLIP_ACTION.VIDEO, label: S.SHOW_VIDEO, title: S.SHOW_VIDEO_TITLE };
@@ -28,9 +30,11 @@ function mainAction({ state, take, video, status }) {
   return null;
 }
 
-/** The line under the status: the render at work, else the newest take. */
+/** The line under the status: the render at work, else the newest take. `live`: its
+ *  text changes many times a second, and nothing else in the row with it. */
 function stateLine({ state, keys, takeIndex }) {
-  if (state?.kind === 'rendering') return { text: S.rendering(state.percent) };
+  if (state?.kind === 'starting') return { text: S.STARTING };
+  if (state?.kind === 'rendering') return { text: S.rendering(state.percent), live: true };
   if (state?.kind === 'queued') return { text: S.WAITING };
   if (state?.kind === 'failed') return { text: S.RENDER_FAILED, problem: true };
   if (!keys.length) return null;
@@ -48,17 +52,26 @@ function takeProblems(jobs, warningOf) {
   return marks.filter((mark, i) => marks.findIndex((other) => other.label === mark.label) === i);
 }
 
+/** Why its take can't be rendered or opened here, or ''. */
+function takeReason({ take, keys, forBlender }) {
+  if (forBlender) return S.BLENDER_TAKE;
+  if (take) return '';
+  return keys.length ? S.NEEDS_SCAN : S.NO_TAKE;
+}
+
 /**
  * @param {object} clip  clips_page_logic.js's, with the `name`, `player`, `mapName` and
  *   `time` clips_page.js gave it.
- * @param {object} now  takeIndex, byTake (jobsByTake) and warningOf(job)
+ * @param {object} now  takeIndex, byTake (jobsByTake), warningOf(job), whether a render
+ *   batch is `running`, and isStarting(key) for a take whose render was just asked for
  */
-export function clipView(clip, { takeIndex, byTake, warningOf }) {
+export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarting }) {
   const { streak, keys, demo } = clip;
   const jobs = byTake.get(keys[0]);
-  const state = renderState(jobs);
   const status = clipStatus(streak);
   const take = takeFolderOf(takeIndex, keys, byTake);
+  const state = take && isStarting(take.key) ? { kind: 'starting' } : renderState(jobs, running);
+  const forBlender = isBlenderTake(takeIndex, take);
   const video = videoOf(takeIndex, keys, byTake);
   const maybe = streak.curation === CURATION.MAYBE ? STRINGS.HIGHLIGHTS.CURATION_MAYBE : '';
   const skipped = streak.curation === CURATION.SKIP ? STRINGS.HIGHLIGHTS.CURATION_SKIP : '';
@@ -75,8 +88,10 @@ export function clipView(clip, { takeIndex, byTake, warningOf }) {
     byHand: streak.statusByHand === true,
     line: stateLine({ state, keys, takeIndex }),
     problems: takeProblems(jobs, warningOf),
-    action: mainAction({ state, take, video, status }),
-    renderable: canRender({ streak, take, state }),
+    action: mainAction({ state, take: forBlender ? null : take, video, status }),
+    renderable: canRender({ streak, take, state, forBlender }),
+    renderReason: state?.kind === 'starting' ? S.STARTING : takeReason({ take, keys, forBlender }),
+    needsScan: !take && keys.length > 0,
     busy: state?.kind === 'rendering' || state?.kind === 'queued',
     failed: state?.kind === 'failed',
     dimmed: isDimmed(clip),

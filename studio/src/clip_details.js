@@ -14,6 +14,7 @@ import { sameHighlightNote } from './same_highlight_notes.js';
 import { redrawSameRow, rememberSameNote, wireUseOnBoth } from './same_highlight_rows.js';
 import { statusColor } from './status_colors.js';
 import { isSkipped, setCuration } from './take_index.js';
+import { rendersOf } from './take_renders.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
@@ -22,18 +23,23 @@ const everyPlayer = () => true;
 
 /** What the details were drawn from. A note or a name being typed is not in it: its box
  *  shows it already, and a redraw would take the caret. */
-const drawnFrom = ({ streak, keys }) =>
-  JSON.stringify([streak.status, streak.statusByHand, streak.curation, streak.start_index, streak.end_index, keys]);
+const drawnFrom = ({ streak, keys }, takeIndex) => JSON.stringify([
+  streak.status, streak.statusByHand, streak.curation, streak.start_index, streak.end_index, keys,
+  keys.map((key) => rendersOf(takeIndex, key).length),
+]);
+
+/** The caret's place in a text box, or null: a number box has none to read. */
+const caretOf = (box) => (box.selectionStart == null ? null : [box.selectionStart, box.selectionEnd]);
 
 /**
- * @param {object} app  same (queue_same_highlights.js), getProjectTeams(), history
+ * @param {object} app  same (queue_same_highlights.js), getTakeIndex(), getProjectTeams(), history
  *   (capture_history.js), thumbOf(clip) the render list's picture of its take or null,
  *   and onEdit(clip) for each change made here.
  * @returns {{ of: (clip) => HTMLElement }}  the clip's details, the same element until
  *   something in them changed.
  */
-export function createClipDetails({ same, getProjectTeams, history, thumbOf, onEdit }) {
-  let shown = { streak: null, from: '', node: null };
+export function createClipDetails({ same, getTakeIndex, getProjectTeams, history, thumbOf, onEdit }) {
+  let shown = { streak: null, from: '', node: null, updateSame: null };
 
   function build(clip) {
     const { demo, streak } = clip;
@@ -54,7 +60,13 @@ export function createClipDetails({ same, getProjectTeams, history, thumbOf, onE
     status.value = clipStatus(streak);
     status.style.color = statusColor(status.value);
 
-    const edited = () => onEdit(clip);
+    // An Undo in a toast can outlive the highlight: another project's is then in its place.
+    const edited = () => { if (same.holds(streak)) onEdit(clip); };
+    // Answered for both copies, so the boxes here hold an old answer.
+    const answered = () => {
+      shown.from = '';
+      edited();
+    };
     node.querySelector('.streak-curation-select').addEventListener('change', (e) => {
       setCuration(streak, e.target.value);
       edited();
@@ -63,18 +75,21 @@ export function createClipDetails({ same, getProjectTeams, history, thumbOf, onE
     wireKillRange(node, streak, edited);
     wireClipName(node, { demo, streak, projectTeams: getProjectTeams(), onChange: edited });
     const wireSame = () => wireUseOnBoth(node, {
-      streak, demo, conflict: same.conflictOf(streak), stillInQueue: (s) => same.holds(s), onChanged: edited,
+      streak, demo, conflict: same.conflictOf(streak), stillInQueue: (s) => same.holds(s), onChanged: answered,
     });
     const note = sameHighlightNote(streak, same, everyPlayer);
     node.querySelector('.same-highlight-slot').innerHTML = note;
     rememberSameNote(node, note);
     wireSame();
-    wireNote(node, streak, () => {
+    const updateSame = () => {
       if (redrawSameRow(node, { streak, same, isShown: everyPlayer, skipped: isSkipped(streak) })) wireSame();
+    };
+    wireNote(node, streak, () => {
+      updateSame();
       edited();
     });
     history.show(node, demo, streak);
-    return node;
+    return { node, updateSame };
   }
 
   /** The take's picture once the render list has made one; a press opens its nine frames. */
@@ -96,14 +111,18 @@ export function createClipDetails({ same, getProjectTeams, history, thumbOf, onE
     box.replaceChildren(open);
   }
 
-  /** Keeps the focus on the box it was in when the details are drawn again. */
-  function redraw(clip) {
-    const focused = shown.node?.contains(document.activeElement) ? document.activeElement.classList[0] : null;
-    shown = { streak: clip.streak, from: drawnFrom(clip), node: build(clip), refocus: focused };
+  /** Keeps the focus on the box it was in, and its caret, when the details are drawn again. */
+  function redraw(clip, from) {
+    const box = shown.node?.contains(document.activeElement) ? document.activeElement : null;
+    const refocus = box && { name: box.classList[0], value: box.value, caret: caretOf(box) };
+    shown = { streak: clip.streak, from, ...build(clip), refocus };
   }
 
   function of(clip) {
-    if (shown.streak !== clip.streak || shown.from !== drawnFrom(clip)) redraw(clip);
+    const from = drawnFrom(clip, getTakeIndex());
+    if (shown.streak !== clip.streak || shown.from !== from) redraw(clip, from);
+    // The other copy may have been answered since.
+    else shown.updateSame();
     drawPicture(shown.node, clip);
     return shown.node;
   }
@@ -111,8 +130,12 @@ export function createClipDetails({ same, getProjectTeams, history, thumbOf, onE
   /** Once the details are in the page again. */
   function settleFocus() {
     if (!shown.refocus) return;
-    shown.node.querySelector(`.${shown.refocus}`)?.focus({ preventScroll: true });
+    const { name, value, caret } = shown.refocus;
     shown.refocus = null;
+    // "Use on both" goes with its line; the note it wrote is where the work goes on.
+    const box = shown.node.querySelector(`.${name}`) ?? shown.node.querySelector('.streak-notes-input');
+    box.focus({ preventScroll: true });
+    if (caret && box.value === value) box.setSelectionRange(...caret);
   }
 
   return { of, settleFocus };

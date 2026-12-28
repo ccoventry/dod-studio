@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { scanMergeMessage, scanFailureMessage } from './render_scan_summary.js';
+import { scanBusy, scanMergeMessage, scanFailureMessage } from './render_scan_summary.js';
 
 describe('scanFailureMessage', () => {
   const clearing = 'Clear Queue is stopping the render batch, so nothing new joins the list until it has stopped.';
@@ -62,5 +62,12 @@ describe('scanMergeMessage', () => {
     expect(m.toast).toBe('No render takes detected.');
     expect(m.level).toBe('info');
     expect(scanMergeMessage(null).toast).toBe('No render takes detected.');
+  });
+});
+
+describe('scanBusy', () => {
+  it('reads "a scan holds the queue"', () => {
+    expect(scanBusy('A scan for takes is already running — wait for it to finish.')).toBe(true);
+    expect(scanBusy('disk full')).toBe(false);
   });
 });

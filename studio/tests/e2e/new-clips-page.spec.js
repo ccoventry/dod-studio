@@ -56,16 +56,16 @@ test('the tabs, the search and the boxes narrow the list, and Clear filters brin
 
 test('a tick here is the highlight\'s own, and the main button starts today\'s batch on them', async ({ page }) => {
   await bootClips(page);
-  await expect(tickWords(page)).toHaveText('1 of 8 ticked');
+  await expect(tickWords(page)).toHaveText('1 of 7 ticked');
   await expect(run(page)).toHaveText('Capture1');
   await expect(run(page)).toHaveAttribute('aria-disabled', 'false');
   await tick(page, 'dod_anzio').first().check();
   await tick(page, 'dod_anzio').nth(1).check();
-  await expect(tickWords(page)).toHaveText('3 of 8 ticked');
+  await expect(tickWords(page)).toHaveText('3 of 7 ticked');
   await expect(run(page)).toHaveText('Capture3');
   // A filter hides ticked clips; the batch still takes them.
   await tab(page, 'Rendered').click();
-  await expect(tickWords(page)).toHaveText('3 of 8 ticked, 3 hidden');
+  await expect(tickWords(page)).toHaveText('3 of 7 ticked, 3 hidden');
   await tab(page, 'All').click();
   await page.evaluate(() => {
     window.__starts = 0;
@@ -86,7 +86,7 @@ test('nothing ticked: the button is greyed and says why, and Untick all can be u
   await expect(run(page)).toHaveAttribute('aria-disabled', 'true');
   await expect(run(page)).toHaveAttribute('title', 'Tick a clip first.');
   await toast(page, 'Undo').click();
-  await expect(tickWords(page)).toHaveText('1 of 8 ticked');
+  await expect(tickWords(page)).toHaveText('1 of 7 ticked');
 });
 
 test('Tick… adds clips by status, and shift-click a run of them', async ({ page }) => {
@@ -94,13 +94,13 @@ test('Tick… adds clips by status, and shift-click a run of them', async ({ pag
   await page.getByRole('button', { name: 'Tick…' }).click();
   await menuItem(page, 'Captured, not rendered').click();
   // Not the skipped one.
-  await expect(tickWords(page)).toHaveText('5 of 8 ticked');
+  await expect(tickWords(page)).toHaveText('5 of 7 ticked');
   await page.getByRole('button', { name: 'Untick all' }).click();
   await rows(page).nth(0).locator('.clip-tick').click();
   await rows(page).nth(3).locator('.clip-tick').click({ modifiers: ['Shift'] });
-  await expect(tickWords(page)).toHaveText('4 of 8 ticked');
+  await expect(tickWords(page)).toHaveText('4 of 7 ticked');
   await page.locator('.clips-tick-bar .clip-tick').check();
-  await expect(tickWords(page)).toHaveText('7 of 8 ticked');
+  await expect(tickWords(page)).toHaveText('7 of 7 ticked');
 });
 
 test('what the button does is today\'s setting, and Render renders the captured ones now', async ({ page }) => {
@@ -139,11 +139,93 @@ test('a row\'s Render sends its own take and follows it to the video', async ({ 
 
 test('a render\'s news leaves the button under the pointer in place', async ({ page }) => {
   await bootClips(page, { jobs: [job(2, { status: 'Rendering', progress: 1 }), job(3)] });
-  const more = row(page, 'Through the window').locator('.clip-more');
-  await more.evaluate((node) => { window.__more = node; });
+  const rendering = rows(page).filter({ hasText: 'Rendering, 1%' });
+  const buttons = [rendering.locator('.clip-action'), rendering.locator('.clip-more'), row(page, 'Through the window').locator('.clip-more')];
+  const nodes = await Promise.all(buttons.map((one) => one.elementHandle()));
   await sendJobs(page, [job(2, { status: 'Rendering', progress: 60 }), job(3)]);
   await expect(page.getByText('Rendering, 60%')).toBeVisible();
-  expect(await more.evaluate((node) => node === window.__more)).toBe(true);
+  expect(await Promise.all(nodes.map((node) => node.evaluate((n) => n.isConnected)))).toEqual([true, true, true]);
+});
+
+test('after a scan, takes of other clips start only when asked for', async ({ page }) => {
+  await bootClips(page, { jobs: [job(2), job(3)] });
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.get_render_jobs = () => [2, 3].map((n) => ({
+      id: String(n), status: 'Queued', take_key: `session_1/take000${n}`, take_folder: `H:/captures/session_1/take000${n}`,
+    }));
+  });
+  const clip = row(page, 'Through the window');
+  // A scan put its take in the list, and nothing renders: it is there to render.
+  await expect(clip.locator('.clip-status')).toContainText('take0003');
+  await tick(page, 'Through the window').check();
+  await page.getByRole('button', { name: 'What the button does' }).click();
+  const choice = page.locator('.clips-run-choice').filter({ hasText: 'No game needed' });
+  await expect(choice.locator('.clips-run-count')).toHaveText('1');
+  await choice.click();
+  await run(page).click();
+  const question = page.locator('#themed-confirm-modal');
+  await expect(question).toContainText('The render list has 1 take of other clips waiting to render.');
+  expect(await calls(page, 'start_queued_render')).toEqual([]);
+  await question.getByRole('button', { name: 'Only the one I picked' }).click();
+  await expect.poll(() => calls(page, 'cancel_render_jobs')).toEqual([{ jobIds: ['2'] }]);
+  await expect.poll(async () => (await calls(page, 'start_queued_render')).length).toBe(1);
+});
+
+test('Undo after leaving the page shows the ticks on Demos', async ({ page }) => {
+  await bootClips(page);
+  await tick(page, 'Garand').check();
+  await row(page, 'Garand').locator('.clip-more').click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Untick all' }).click();
+  await row(page, 'Garand').locator('.clip-more').click();
+  await menuItem(page, 'Show in Demos').click();
+  await expect(page.locator('.highlight-card .streak-select-cb:checked')).toHaveCount(0);
+  await toast(page, 'Undo').click();
+  await expect(page.locator('.highlight-card .streak-select-cb:checked')).toHaveCount(1);
+});
+
+test('Use on both shows the merged note and takes its line away', async ({ page }) => {
+  const demos = makeDemos();
+  const [, anzio] = demos;
+  const copy = { ...structuredClone(anzio), path: 'D:/copies/2026-09-28_scrim_anzio.dem', file_key: 'copy' };
+  anzio.streaks[0].notes = 'mine';
+  copy.streaks[0].notes = 'theirs';
+  await bootClips(page, { project: makeProject([...demos, copy]) });
+  await row(page, 'mine').locator('.clip-open').click();
+  const details = page.locator('.clip-details');
+  const note = details.locator('.streak-notes-input');
+  await details.locator('.same-highlight-use-btn').click();
+  await expect(note).toHaveValue(/mine[\s\S]*theirs/);
+  await expect(details.locator('.same-highlight-use-btn')).toHaveCount(0);
+  // Typing goes on in the merged note.
+  await expect(note).toBeFocused();
+  await toast(page, 'Undo').click();
+  await expect(note).toHaveValue('mine');
+  await expect(details.locator('.same-highlight-use-btn')).toHaveCount(1);
+});
+
+test('an open clip stays while its note stops matching the search, and keeps the caret', async ({ page }) => {
+  await bootClips(page);
+  await page.locator('.clips-search').fill('window');
+  await expect(rows(page)).toHaveCount(1);
+  await rows(page).locator('.clip-open').click();
+  const note = page.locator('.clip-details .streak-notes-input');
+  await note.fill('Flag');
+  await expect(rows(page).locator('.clip-note')).toHaveText('Flag');
+  await expect(note).toBeFocused();
+  // The batch captured it meanwhile: the boxes are drawn again around the caret.
+  await note.evaluate((box) => box.setSelectionRange(2, 2));
+  await page.locator('.clip-details .streak-status-select').evaluate((box) => {
+    box.value = 'Pending';
+    box.dispatchEvent(new Event('change'));
+  });
+  await expect(rows(page).locator('.clip-status-word')).toContainText('Pending');
+  await expect(note).toBeFocused();
+  expect(await note.evaluate((box) => box.selectionStart)).toBe(2);
+  // Another filter that leaves it out closes it.
+  await page.locator('.clips-search').fill('avalanche');
+  await expect(page.locator('.clip-details')).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(2);
 });
 
 test('an open clip changes what Highlight Details does, and shows every take', async ({ page }) => {
@@ -184,6 +266,18 @@ test('typing a note keeps the caret and shows it on the row', async ({ page }) =
   await expect(note).toHaveValue('good one');
 });
 
+test('a finished render shows in the open clip\'s history', async ({ page }) => {
+  await bootClips(page);
+  await row(page, 'avalanche_opening_6k').locator('.clip-open').click();
+  const videos = page.locator('.clip-details .capture-history-line').getByRole('button', { name: 'Show video' });
+  await expect(videos).toHaveCount(1);
+  await page.evaluate(() => window.__mockEmit('render_take_finished', {
+    take_key: 'session_1/take0001',
+    render: { started_unix_ms: Date.UTC(2026, 11, 21), stream: 'all', codec: 'prores_422', fps: 120, output_path: 'E:/clips/opening_again.mov', outcome: 'finished' },
+  }));
+  await expect(videos).toHaveCount(2);
+});
+
 test('the arrow keys stay on the page, and do not open another demo behind it', async ({ page }) => {
   await bootClips(page);
   const selected = () => page.evaluate(() => [...document.querySelectorAll('#master-demo-table-body tr')].findIndex((tr) => tr.classList.contains('table-row-selected')));
@@ -205,7 +299,7 @@ test('Delete takes asks first, for the ticked clips the render list has', async 
     window.__mockInvokeHandlers.measure_take_folders = ({ takeFolders }) => takeFolders.map((f) => ({ take_folder: f, take_key: 'k', size_bytes: 1024 }));
   });
   await remove.click();
-  await expect(page.locator('#themed-confirm-modal')).toBeVisible();
+  await expect(page.locator('#themed-confirm-modal')).toContainText('This take has no finished video.');
   // The one ticked clip's take, not the other one listed.
   expect(await calls(page, 'measure_take_folders')).toEqual([{ takeFolders: ['H:/captures/session_1/take0003'] }]);
 });
@@ -218,6 +312,11 @@ test('the render list is one press away, whole, and Scan for Takes is on the pag
   await expect(page.locator('#render-jobs-tbody tr[data-job-id]')).toHaveCount(2);
   await expect(page.locator('#start-render-btn')).toBeVisible();
   await expect(page.locator('.clips-table')).toBeHidden();
+  // The list's bigger picture of a take shows here too.
+  await page.locator('#take-preview-hover').evaluate((box) => { box.hidden = false; });
+  await expect(page.locator('#take-preview-hover')).toBeVisible();
+  await page.locator('#take-preview-hover').evaluate((box) => { box.hidden = true; });
+  await expect(page.locator('#take-preview-hover')).toBeHidden();
   await page.getByRole('button', { name: 'Back to the clips' }).click();
   await expect(page.locator('.clips-table')).toBeVisible();
 });

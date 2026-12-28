@@ -48,7 +48,7 @@ function statusCell(view) {
   }
   cell.append(word);
   if (view.line) {
-    const line = el('span', view.line.problem ? 'clip-second clip-problem' : 'clip-second', view.line.text);
+    const line = el('span', view.line.problem ? 'clip-second clip-line clip-problem' : 'clip-second clip-line', view.line.text);
     if (view.line.title) line.title = view.line.title;
     cell.append(line);
   }
@@ -82,8 +82,11 @@ export function clipRow(view, { open, on }) {
 
   const actions = el('div', 'clip-actions');
   if (view.action) {
-    const { id, label, title } = view.action;
-    actions.append(button('clips-control clip-action', label, { title, onClick: () => on.action(id) }));
+    const { id, label, title, off } = view.action;
+    const action = button('clips-control clip-action', label, { title, onClick: () => { if (!off) on.action(id); } });
+    // Greyed but still there for the keyboard, which would lose its place.
+    if (off) action.setAttribute('aria-disabled', 'true');
+    actions.append(action);
   }
   const more = button('clips-control clips-icon-btn clip-more', '⋯', { title: S.moreFor(view.name), onClick: (e) => on.menu(more, e) });
   more.setAttribute('aria-label', S.moreFor(view.name));

@@ -22,6 +22,7 @@ import { markClipCaptured, showCaptureRoomLine } from './capture_pane.js';
 import { STRINGS } from './strings.js';
 import { showToast } from './toast.js';
 import { isClearRefusal } from './render_clear_refusals.js';
+import { scanBusy } from './render_scan_summary.js';
 import { renderSizeText } from './byte_size.js';
 
 /** The line under the setting, from it and "After a clip is finished". */
@@ -39,11 +40,6 @@ export function settingHint(enabled, takeChoice) {
  */
 export function holdsForRoom({ enabled, captureMode, hookRunsBatch, takeChoice }) {
   return !!enabled && captureMode !== 'agr' && !!hookRunsBatch && takeChoice === 'delete';
-}
-
-/** Whether an error from `queue_render_batch` means another scan holds it. */
-export function scanBusy(err) {
-  return /scan for takes is already running/i.test(String(err?.message || err || ''));
 }
 
 /**

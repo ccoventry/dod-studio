@@ -30,7 +30,10 @@ export const CLIPS_PAGE_STRINGS = {
     TICK_FIRST: 'Tick a clip first.',
     CHECKING: 'Studio is checking the demos and settings first.',
     NOTHING_TO_RENDER: 'Tick a clip that is captured and not rendered yet.',
-    alsoWaiting: (n) => `The render list has ${counted(n, 'more take', 'more takes')} waiting. ${plural(n, 'It renders', 'They render')} too.`,
+    // Takes in the render list that nothing renders yet and the button isn't asked for.
+    waitingAsksFirst: (n) => `The render list has ${counted(n, 'other take', 'other takes')} waiting. Studio asks whether to render ${plural(n, 'it', 'them')} too.`,
+    waitingRenderToo: (n) => `The render list has ${counted(n, 'other take', 'other takes')} waiting. ${plural(n, 'It renders', 'They render')} too.`,
+    waitingHoldsUp: (n) => `The render list has ${counted(n, 'other take', 'other takes')} waiting. These clips render only once ${plural(n, 'it is', 'they are')} rendered or cancelled there.`,
 
     // Search and filters
     SEARCH_PLACEHOLDER: 'Search clips',
@@ -77,12 +80,12 @@ export const CLIPS_PAGE_STRINGS = {
     LIST_LABEL: 'Clips',
     tick: (name) => `Tick ${name}`,
     TICK_TITLE: 'Take this clip in the next batch',
-    open: (name) => `Details of ${name}`,
     moreFor: (name) => `More for ${name}`,
     killRange: (first, last, total) => (first === last ? `Kill ${first} of ${total}` : `Kills ${first}–${last} of ${total}`),
     weaponCount: (weapon, count) => `${weapon} ×${count}`,
     takeOf: (name, day) => `${name} · ${day}`,
     rendering: (percent) => `Rendering, ${percent}%`,
+    STARTING: 'Looking for the take…',
     WAITING: 'Waiting to render',
     RENDER_FAILED: 'Render failed',
     RENDER: 'Render',
@@ -97,8 +100,19 @@ export const CLIPS_PAGE_STRINGS = {
     DELETE_TAKE: 'Move take to Recycle Bin…',
     DELETE_TAKE_TITLE: 'Asks first, with its size',
     TAKE_IN_RENDER: 'This take is rendering.',
+    BLENDER_TAKE: 'This take was made for Blender. The Blender page renders it.',
     NO_TAKE: 'This clip has no take yet.',
     NO_VIDEO: 'This clip has no finished video yet.',
+    // In the question before takes are deleted.
+    takesWithoutVideo: (n, total) => (total === 1
+      ? 'This take has no finished video.'
+      : `${n} of these ${total} takes ${plural(n, 'has', 'have')} no finished video.`),
+    // `names`: some of them, `n` how many in all.
+    alsoLoseTheirTake: (names, n) => {
+      const more = n - names.length;
+      const list = [...names, ...(more ? [`${more} more`] : [])].join(', ');
+      return `${plural(n, 'Another clip loses its', `${n} other clips lose their`)} take too${names.length ? `: ${list}` : ''}.`;
+    },
     // Beside the open clip's review mark.
     REVIEW: 'Review',
     STATUS: 'Status',
@@ -121,9 +135,17 @@ export const CLIPS_PAGE_STRINGS = {
 
     // render_takes.js
     renderStartToast: (n) => `Looking for ${counted(n, 'take', 'takes')} to render…`,
-    renderNoneFound: (n) => `Nothing to render: ${plural(n, "the take isn't", "the takes aren't")} on the disk any more.`,
+    // The render list has takes of other clips waiting, which Start would render too.
+    OTHERS_WAITING_TITLE: 'Other takes are waiting',
+    othersWaiting: (n) => `The render list has ${counted(n, 'take', 'takes')} of other clips waiting to render. Render ${plural(n, 'it', 'them')} too?`,
+    othersWaitingFooter: (n) => `If not, ${plural(n, 'it stays', 'they stay')} in the render list as cancelled, and can be rendered later. No take is deleted.`,
+    renderOnly: (n) => `Only the ${plural(n, 'one', String(n))} I picked`,
+    renderAll: (n) => `Render all ${n}`,
+    renderNotFound: (n, total) => (n === total
+      ? `Nothing to render: no take that can be rendered was found in ${plural(n, 'its folder', 'their folders')}.`
+      : `${n} of ${total} takes ${plural(n, "wasn't", "weren't")} found, so ${plural(n, "it won't", "they won't")} render.`),
     renderStartLog: (n) => `Clips page: rendering ${counted(n, 'take', 'takes')}.`,
-    renderEndLog: (n, ms) => `Clips page: ${counted(n, 'render', 'renders')} queued in ${ms} ms.`,
+    renderEndLog: (n, ms) => `Clips page: ${counted(n, 'take', 'takes')} queued to render in ${ms} ms.`,
     renderFailedLog: (err) => `Clips page: the renders were not started: ${err}`,
     tickLog: (n) => `Clips page: ${clipCount(n)} ticked with the Tick menu.`,
     untickLog: (n) => `Clips page: ${clipCount(n)} unticked with Untick all.`,
