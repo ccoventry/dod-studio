@@ -5,6 +5,7 @@
 // for the richer tracked-delete case (with a Save-First escalation), this
 // generalizes the same "ask, await the answer" Promise shape for the plain
 // case that just needs a themed Confirm/Cancel. See issue #43.
+import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { STRINGS } from './strings.js';
 
 let pendingResolve = null;
@@ -41,10 +42,26 @@ export function initThemedConfirm() {
   cancelBtn?.addEventListener('click', () => resolveAndClose(false));
 }
 
+/** Esc answers the open box as its Cancel button would, only while that
+ *  button is shown: a notice with one button, or a wait the code ends, has no
+ *  answer Esc could stand for ("Close anyway" is destructive). The box is
+ *  drawn over every other dialog (styles.css), so the key is its own: no other
+ *  listener hears it, a dialog's own capturing one on the window added after
+ *  this box opened included. */
+function cancelOnEscape(e) {
+  if (e.key !== 'Escape' || !pendingResolve || !cancelBtn || cancelBtn.style.display === 'none') return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  resolveAndClose(false);
+}
+
 function resolveAndClose(result) {
   if (modal) modal.style.display = 'none';
-  pendingResolve?.(result);
+  globalThis.window?.removeEventListener('keydown', cancelOnEscape, true);
+  const resolve = pendingResolve;
   pendingResolve = null;
+  returnDialogFocus(modal);
+  resolve?.(result);
 }
 
 /**
@@ -55,7 +72,8 @@ function resolveAndClose(result) {
  * each `{ primary, secondary, title }` (a main line, a smaller second line,
  * or an array of them, one per line, and a hover text). `footer`: an optional line after the list.
  * `focusConfirm`: the confirm button takes focus, so Enter picks it; only for
- * a question whose yes loses nothing.
+ * a question whose yes loses nothing. Any other dialog's box takes it, where
+ * Enter picks nothing (dialog_focus.js).
  * `choices`: more answers than yes and no, `[{ id, label, destructive?,
  * primary? }]`, shown as buttons under the message. The promise then resolves
  * to the clicked one's `id`, or false for the cancel button; the confirm
@@ -121,8 +139,14 @@ export function themedConfirm(message, { title, confirmLabel, cancelLabel, detai
     cancelBtn.style.display = hideCancel ? 'none' : '';
   }
   if (modal) modal.style.display = 'flex';
-  if (focusConfirm) okBtn?.focus();
-  return new Promise((resolve) => { pendingResolve = resolve; });
+  // Capturing, so it runs before a dialog beneath closes itself on this key.
+  // Added once however many questions replace each other.
+  globalThis.window?.addEventListener('keydown', cancelOnEscape, true);
+  // Before the focus moves: the field it leaves runs its change handler then,
+  // which must find this dialog open, and may ask a question of its own.
+  const answer = new Promise((resolve) => { pendingResolve = resolve; });
+  takeDialogFocus(modal, focusConfirm ? okBtn : null);
+  return answer;
 }
 
 /** Rewrites the open dialog's message, for a line worked out after it
@@ -153,6 +177,17 @@ export function isThemedConfirmOpen() {
  *  `doc` and `view` are for tests. */
 export function isAnyDialogOpen(doc = globalThis.document, view = globalThis) {
   return isDialogOpenBesides(null, doc, view);
+}
+
+/** Whether a dialog drawn over `own`, a `.modal` element, is on screen: this
+ *  one, or a `.modal` with a higher z-index (styles.css), whose key Esc is. */
+export function isDialogAbove(own, doc = globalThis.document, view = globalThis) {
+  if (isThemedConfirmOpen()) return true;
+  if (!doc?.querySelectorAll || !view?.getComputedStyle) return false;
+  const drawnAt = (el) => Number(view.getComputedStyle(el).zIndex) || 0;
+  const ownAt = drawnAt(own);
+  return [...doc.querySelectorAll('.modal')].some((el) => el !== own
+    && view.getComputedStyle(el).display !== 'none' && drawnAt(el) > ownAt);
 }
 
 /** Whether a dialog other than `own`, a `.modal` element, is on screen. */

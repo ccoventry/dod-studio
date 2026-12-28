@@ -37,7 +37,13 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 60
+    env:
+      # What a crash report's addresses are turned into names with (#2147): a
+      # `.pdb` beside each program, with the source lines in it. The programs
+      # themselves stay as they were, and nobody's own build changes.
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      CARGO_PROFILE_RELEASE_STRIP: none
     steps:
       - name: Checkout main, or the release tag a manual run names
         uses: actions/checkout@v7
@@ -139,8 +145,8 @@ jobs:
       # min, #915): every required check of `main`'s ruleset must have passed on
       # this commit or on a commit with the same tree (its PR head; a merge
       # commit has no CI of its own). It waits while a run is still going, at
-      # most 25 minutes: the wait plus the slowest build (17 min) stays under
-      # the job's 50-minute limit (#2155). CI's own jobs stop at 30.
+      # most 25 minutes: the wait plus the slowest build (17 min) and the
+      # symbols' steps stay under the job's 60-minute limit (#2155). CI's own jobs stop at 30.
       - name: Require passing CI on this commit
         shell: bash
         env:
@@ -253,3 +259,49 @@ jobs:
           generateReleaseNotes: false
           releaseDraft: false
           prerelease: false
+
+      # The symbols of what was just published, so Sentry can read this
+      # version's crash reports (upload_symbols.py). After the publish: a
+      # problem here must never hold up or fail a release.
+      # Kept as an artifact first: they can't be made again, and Sentry may not
+      # take them. To upload them by hand: docs/versioning_and_releases.md.
+      - name: Keep the symbols
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@v7
+        with:
+          name: symbols-${{ steps.version.outputs.RELEASE_VERSION }}
+          path: |
+            target/release/dod-studio.exe
+            target/release/desktop_studio.pdb
+            target/i686-pc-windows-msvc/release/dodstudio_goldsrc_hooks.dll
+            target/i686-pc-windows-msvc/release/dodstudio_goldsrc_hooks.pdb
+          retention-days: 90
+
+      # From this workflow's own commit, as the lock's stamp above: a rebuild
+      # checks out an old tag.
+      - name: Install sentry-cli
+        id: sentry_cli
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          mkdir "$RUNNER_TEMP/sentry_cli"
+          for file in sentry_cli/package.json sentry_cli/package-lock.json scripts/upload_symbols.py; do
+            MSYS_NO_PATHCONV=1 git show "$WORKFLOW_SHA:.github/$file" > "$RUNNER_TEMP/sentry_cli/$(basename "$file")"
+          done
+          cd "$RUNNER_TEMP/sentry_cli"
+          npm ci --ignore-scripts
+
+      - name: Upload the symbols to Sentry
+        if: steps.sentry_cli.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5 # two tries of 2 minutes, and the check before them
+        shell: bash
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          python "$RUNNER_TEMP/sentry_cli/upload_symbols.py" --upload \
+            --cli "$RUNNER_TEMP/sentry_cli/node_modules/@sentry/cli-win32-x64/bin/sentry-cli.exe"

@@ -11,8 +11,9 @@
 
 use super::frame_walk::{
     DEMO_HEADER_SIZE, DIRECTORY_OFFSET_POS, MIN_RUN_FRAMES, NEXT_SECTION, Run, entry0_end,
-    frame_end, frame_starts, frame_time, frame_type, frames_end, walk,
+    frame_end, frame_starts, frame_time, frame_type, frames_end, incoming_sequence, walk,
 };
+use super::joins::JOIN_SEQUENCE_JUMP;
 
 /// A walk that stops this close to the end of the frames has reached it, in a
 /// demo whose directory reads: a few stray bytes before the directory are not
@@ -21,8 +22,16 @@ use super::frame_walk::{
 pub(crate) const END_SLACK_BYTES: usize = 64;
 /// Guard against a pathological file turning the search into an endless one.
 const MAX_HOLES: usize = 64;
-/// A segment trimmed back further than this many frames is given up on.
-const MAX_TRIM_FRAMES: usize = 4096;
+/// How often a stretch is cut again because what is left still does not parse
+/// ([`trim_to_parse`]). Everything before the first cut parsed once already,
+/// so one is enough.
+const MAX_TRIMS: usize = 4;
+/// The furthest a cut found by doubling went back ([`Trim::doubled_stop`]).
+const MAX_DOUBLED_TRIM_FRAMES: usize = 4096;
+/// Network frames a join needs before its hole: the first one of a recording
+/// alone says too little for a snapshot, and the engine would throw away the
+/// entity packets that follow it.
+const MIN_FRAMES_BEFORE_JOIN: usize = 2;
 /// Frames at each side of a hole whose times are checked against the
 /// recording around them ([`drop_misplaced_edge_frames`]).
 const EDGE_FRAMES: usize = 8;
@@ -62,8 +71,8 @@ pub(crate) struct Bridged {
     pub bytes_kept: usize,
     /// The original's frame area.
     pub bytes_total: usize,
-    /// The end of the file was not reached: the recording never resumed
-    /// after the last hole.
+    /// The end of the recording was not reached: it never resumed after the
+    /// last hole, or what follows that hole does not parse to its end.
     pub stopped_early: bool,
 }
 
@@ -72,7 +81,8 @@ pub(crate) struct Bridged {
 pub(crate) enum BridgeError {
     /// The signon (directory entry 0) does not walk: nothing to build on.
     NoSignon,
-    /// The recording before the first hole never parses.
+    /// The recording before the first hole never parses, or so little of it
+    /// that what follows the hole could not be joined to it.
     NothingParses,
     Cancelled,
 }
@@ -100,6 +110,8 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
     let e0 = entry0_end(bytes, end).ok_or(BridgeError::NoSignon)?;
     let no_directory = super::lost_directory(bytes);
     let mut segments: Vec<Segment> = Vec::new();
+    // What was cut off the end of each segment.
+    let mut trims: Vec<Option<Trim>> = Vec::new();
     let mut pos = DEMO_HEADER_SIZE;
     let mut last_time = 0.0f32;
     let mut stopped_early = false;
@@ -113,18 +125,22 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
         if hole == 0 && reached_end && !no_directory {
             return Ok(Bridged::default());
         }
+        // Whether this stretch is kept up to where its frames stop.
+        let mut kept_whole = starts.is_empty();
         if !starts.is_empty() {
-            match trim_to_parse(
-                bytes,
-                e0,
-                Segment {
-                    start: pos,
-                    stop: cut,
-                },
-                &starts,
-            ) {
+            let stretch = Segment {
+                start: pos,
+                stop: cut,
+            };
+            let trimmed = trim_to_parse(bytes, e0, stretch, &starts, &mut hooks);
+            if (hooks.is_cancelled)() {
+                return Err(BridgeError::Cancelled);
+            }
+            match trimmed {
                 Some(seg) => {
+                    kept_whole = seg.stop == cut;
                     segments.push(seg);
+                    trims.push(Trim::of(e0, &starts, seg, cut));
                     // The median of the kept frames' last times, never the
                     // last frame's own: a frame the damage reached can be
                     // stamped far ahead of the recording, and the resume
@@ -134,13 +150,15 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
                     }
                 }
                 None if segments.is_empty() => return Err(BridgeError::NothingParses),
-                // A stretch between two holes that never parses is dropped.
+                // A stretch after a hole that never parses is dropped.
                 None => {}
             }
         }
         if reached_end {
-            // The recording ends where the file was cut off.
-            stopped_early = no_directory;
+            // The repair ends before the recording does: the file was cut
+            // off, or the end of the last stretch does not parse (or none of
+            // it does), which no cut lists.
+            stopped_early = no_directory || !kept_whole;
             break;
         }
         if hole == MAX_HOLES {
@@ -156,6 +174,12 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
             }
         }
     }
+    if let ([only], [Some(_)]) = (&segments[..], &trims[..])
+        && playback_network_frames(bytes, e0, *only).len() < MIN_FRAMES_BEFORE_JOIN
+    {
+        return Err(BridgeError::NothingParses);
+    }
+    make_room_for_joins(bytes, e0, &mut segments, &trims)?;
     let (frames, edge_frames_dropped) = drop_misplaced_edge_frames(bytes, e0, &segments);
     let cuts = cuts_between(bytes, &segments, &frames);
     let bytes_kept =
@@ -225,29 +249,213 @@ fn next_resume(
     None
 }
 
-/// Trims frames off the end of `seg` until it parses, doubling how many each
-/// time. The frames right before a hole keep their headers while their
+/// Cuts `seg` (`starts`: its frames) right before its first frame that does not
+/// parse, wherever in it that is: a frame can keep its header while its
 /// messages are damaged, so a segment can walk perfectly and still not parse.
-fn trim_to_parse(bytes: &[u8], e0: usize, seg: Segment, starts: &[usize]) -> Option<Segment> {
-    let mut trimmed = 0usize;
-    loop {
-        if trimmed >= starts.len() || trimmed > MAX_TRIM_FRAMES {
+/// Two parses, one that finds the frame and one that confirms what is left;
+/// the progress moves with both. `None` when nothing is left (past the signon,
+/// which the segment that holds it always keeps whole), or once cancelled.
+fn trim_to_parse(
+    bytes: &[u8],
+    e0: usize,
+    seg: Segment,
+    starts: &[usize],
+    hooks: &mut BridgeHooks,
+) -> Option<Segment> {
+    let end = frames_end(bytes);
+    let least_kept = if seg.start == DEMO_HEADER_SIZE {
+        e0
+    } else {
+        seg.start + 1
+    };
+    let mut kept = seg;
+    for _ in 0..MAX_TRIMS {
+        // Each parse moves the bar half of what it reads, so the two together
+        // end where the kept part does.
+        let from = seg.start;
+        let mut report = |read_by_both: usize| {
+            (hooks.progress)((from + read_by_both / 2) as f32 / end as f32);
+        };
+        let Some(unread) = first_unread(bytes, e0, kept, &mut |at| report(at - from)) else {
+            return Some(kept);
+        };
+        if (hooks.is_cancelled)() {
             return None;
         }
-        let stop = if trimmed == 0 {
-            seg.stop
-        } else {
-            starts[starts.len() - trimmed]
-        };
-        let candidate = Segment {
-            start: seg.start,
-            stop,
-        };
-        if parses(&probe_demo(bytes, e0, candidate)) {
-            return Some(candidate);
+        // The start of the frame it is in, should the parser and the walk
+        // ever disagree about where frames start.
+        let frames_before = starts.partition_point(|start| *start <= unread);
+        kept.stop = starts[frames_before.checked_sub(1)?].min(kept.stop);
+        if kept.stop < least_kept {
+            return None;
         }
-        trimmed = if trimmed == 0 { 1 } else { trimmed * 2 };
+        let first_read = kept.stop - from;
+        let confirmed = dem::open_demo_from_bytes_with_progress(
+            &probe_demo(bytes, e0, kept),
+            &mut |read, _| report(first_read + file_offset(e0, kept, read) - from),
+        )
+        .is_ok();
+        if (hooks.is_cancelled)() {
+            return None;
+        }
+        if confirmed {
+            return Some(kept);
+        }
     }
+    None
+}
+
+/// Where the first frame of `seg` that does not parse starts in the file, or
+/// `None` when all of it parses. One tolerant parse, which reports where in
+/// the file it has read to.
+fn first_unread(
+    bytes: &[u8],
+    e0: usize,
+    seg: Segment,
+    progress: &mut dyn FnMut(usize),
+) -> Option<usize> {
+    let probe = probe_demo(bytes, e0, seg);
+    let mut on_bytes = |read: usize, _: usize| progress(file_offset(e0, seg, read));
+    match dem::open_demo_from_bytes_tolerant_with_progress(&probe, &mut on_bytes) {
+        Ok((_, None)) => None,
+        Ok((_, Some(damage))) => Some(file_offset(e0, seg, damage.byte_offset)),
+        // Not one frame parses.
+        Err(_) => Some(seg.start),
+    }
+}
+
+/// Where in the file the byte at `probe_offset` of `seg`'s [`probe_demo`] is:
+/// within `seg`, its start for a byte of the signon put in front of it.
+fn file_offset(e0: usize, seg: Segment, probe_offset: usize) -> usize {
+    let at = if seg.start == DEMO_HEADER_SIZE {
+        probe_offset
+    } else {
+        seg.start + probe_offset.saturating_sub(e0)
+    };
+    at.clamp(seg.start, seg.stop)
+}
+
+/// The frames cut off the end of a segment by [`trim_to_parse`].
+#[derive(Clone, Copy, Debug)]
+struct Trim {
+    /// Where the segment would stop had its last 1, 2, 4 ... frames been left
+    /// out until it parsed, up to [`MAX_DOUBLED_TRIM_FRAMES`], which is how
+    /// repairs found the cut before they looked for the damaged frame itself.
+    /// `None` where that found nothing to keep.
+    doubled_stop: Option<usize>,
+}
+
+impl Trim {
+    /// The cut that left `seg` of the stretch whose frames are `starts` and
+    /// stop at `cut`, or `None` when all of it was kept.
+    fn of(e0: usize, starts: &[usize], seg: Segment, cut: usize) -> Option<Trim> {
+        let trimmed = starts.len() - starts.partition_point(|at| *at < seg.stop);
+        let doubled = trimmed.next_power_of_two();
+        let least_kept = if seg.start == DEMO_HEADER_SIZE {
+            e0
+        } else {
+            seg.start + 1
+        };
+        (seg.stop < cut).then(|| Trim {
+            doubled_stop: starts
+                .len()
+                .checked_sub(doubled)
+                .filter(|_| doubled <= MAX_DOUBLED_TRIM_FRAMES)
+                .map(|at| starts[at])
+                .filter(|stop| *stop >= least_kept),
+        })
+    }
+
+    /// Whether the segment is kept only because the exact cut found it: then
+    /// the holes next to it must get their joins, whatever that costs.
+    fn needs_join(self) -> bool {
+        self.doubled_stop.is_none()
+    }
+}
+
+/// The network frames of `seg` after the signon, each with its
+/// `incoming_sequence`.
+fn playback_network_frames(bytes: &[u8], e0: usize, seg: Segment) -> Vec<(usize, i32)> {
+    frame_starts(bytes, seg.start.max(e0), seg.stop)
+        .0
+        .into_iter()
+        .filter_map(|at| Some((at, incoming_sequence(bytes, at)?)))
+        .collect()
+}
+
+/// Widens the holes next to a cut that [`super::joins`] would not see. A join
+/// gets its entity snapshot only where the packet sequence jumps by more than
+/// [`JOIN_SEQUENCE_JUMP`]; without one the packets after the hole build on a
+/// snapshot from before it, and no check of the result sees that. So the
+/// recording before the hole ends a few packets earlier, though no earlier
+/// than [`Trim::doubled_stop`], or, where the join is a must
+/// ([`Trim::needs_join`]), the recording after it starts that much later. Too
+/// little before the hole to join anything to is then an error.
+///
+/// A small hole between segments that parse whole stays as it is.
+fn make_room_for_joins(
+    bytes: &[u8],
+    e0: usize,
+    segments: &mut [Segment],
+    trims: &[Option<Trim>],
+) -> Result<(), BridgeError> {
+    let jumps =
+        |before: i32, after: i32| (i64::from(after) - i64::from(before)).abs() > JOIN_SEQUENCE_JUMP;
+    for i in 1..segments.len() {
+        let needs_join = [trims[i - 1], trims[i]]
+            .into_iter()
+            .flatten()
+            .any(Trim::needs_join);
+        if trims[i - 1].is_none() && !needs_join {
+            continue;
+        }
+        // Not the frames the damage reached: the junk sequence of one at the
+        // hole's edge would pass for a jump, and it is left out afterwards.
+        let (kept, _) = drop_misplaced_edge_frames(bytes, e0, &segments[i - 1..=i]);
+        let packets_of = |seg: Segment| -> Vec<(usize, i32)> {
+            kept.iter()
+                .filter(|piece| piece.start >= seg.start && piece.stop <= seg.stop)
+                .flat_map(|piece| playback_network_frames(bytes, e0, *piece))
+                .collect()
+        };
+        let before = packets_of(segments[i - 1]);
+        let after = packets_of(segments[i]);
+        let earliest_stop =
+            trims[i - 1].map_or(segments[i - 1].stop, |trim| trim.doubled_stop.unwrap_or(e0));
+        if before.len() < MIN_FRAMES_BEFORE_JOIN {
+            if needs_join {
+                return Err(BridgeError::NothingParses);
+            }
+            // No join, rather than one that can't work.
+            if let Some(&(only, _)) = before.first() {
+                segments[i - 1].stop = only.max(earliest_stop).min(segments[i - 1].stop);
+            }
+            continue;
+        }
+        let (Some(&(_, last)), Some(&(_, first))) = (before.last(), after.first()) else {
+            continue;
+        };
+        if jumps(last, first) {
+            continue;
+        }
+        // The first packet too close to the hole, after the last that is far
+        // enough from it, with enough packets left before it for a join.
+        let stop = before
+            .windows(2)
+            .skip(MIN_FRAMES_BEFORE_JOIN - 1)
+            .rev()
+            .find(|pair| jumps(pair[0].1, first))
+            .map(|pair| pair[1].0)
+            .filter(|stop| *stop >= earliest_stop);
+        if let Some(stop) = stop {
+            segments[i - 1].stop = stop;
+        } else if needs_join
+            && let Some((at, _)) = after.iter().find(|(_, sequence)| jumps(last, *sequence))
+        {
+            segments[i].start = *at;
+        }
+    }
+    Ok(())
 }
 
 /// A demo of one segment for a parse check: entry 0 then the segment. The

@@ -81,6 +81,36 @@ describe('mortalityLifespans', () => {
     expect(mortalityLifespans(m)).toEqual([30, 15]);
   });
 
+  // The same sequence as mortality.rs's a_second_spawn_before_a_death_keeps_the_first,
+  // so Studio's report and dod-studio-cli give the same lifespan (#2251).
+  it('keeps the first of two spawns before a death, as the analyzer does', () => {
+    const m = [[at(10), 'Alive'], [at(12), 'Alive'], [at(20), 'Dead']];
+    expect(mortalityLifespans(m)).toEqual([10]);
+  });
+
+  it('leaves out a death stamped before its spawn and measures the next life', () => {
+    const m = [[at(10), 'Alive'], [at(5), 'Dead'], [at(20), 'Alive'], [at(30), 'Dead']];
+    expect(mortalityLifespans(m)).toEqual([10]);
+  });
+
+  // The same sequence as mortality.rs's a_death_with_no_spawn_starts_no_life (#2251).
+  it('starts no life at a death with no spawn and measures the next one', () => {
+    const m = [[at(5), 'Dead'], [at(10), 'Alive'], [at(15), 'Dead']];
+    expect(mortalityLifespans(m)).toEqual([5]);
+  });
+
+  // tally_lives has no Rust test of its own for these two; both sides agree
+  // today, and these keep the JS from drifting (#2251).
+  it('pairs only the first of two deaths with the spawn before them', () => {
+    const m = [[at(0), 'Alive'], [at(10), 'Dead'], [at(20), 'Dead']];
+    expect(mortalityLifespans(m)).toEqual([10]);
+  });
+
+  it('counts no life for a spawn the list ends on', () => {
+    const m = [[at(0), 'Alive'], [at(10), 'Dead'], [at(20), 'Alive']];
+    expect(mortalityLifespans(m)).toEqual([10]);
+  });
+
   it('ignores a death with no spawn and an empty list', () => {
     expect(mortalityLifespans([[at(5), 'Dead']])).toEqual([]);
     expect(mortalityLifespans(null)).toEqual([]);

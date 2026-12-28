@@ -10,7 +10,7 @@ import { languageFileNote, languageFileButton, isListedFolder, gameFolderOptions
 import {
   SETUP_STEPS,
   defaultDemoFolder,
-  driveLabel,
+  folderDrive,
   formatBytes,
   EXE_NAMES,
   usesPlayFolder,
@@ -55,6 +55,8 @@ export function createSetupWindow(deps) {
   const S = STRINGS.SETUP;
 
   let index = 0;
+  // The step drawn last: another one starts at its top, a redraw stays put.
+  let drawnIndex = null;
   // The demo folder Finish scans. Starts as the movie copy's dod folder.
   let demoFolder = null;
 
@@ -66,6 +68,7 @@ export function createSetupWindow(deps) {
     if (!modal) return;
     index = typeof step === 'number' ? step : Math.max(0, SETUP_STEPS.indexOf(step));
     demoFolder = null;
+    drawnIndex = null;
     modal.style.display = 'flex';
     render();
   }
@@ -116,7 +119,8 @@ export function createSetupWindow(deps) {
     const folderWarn = folders.length && !isListedFolder(folders, snap.gameFolder)
       ? `<div class="setup-note warn" id="setup-hl-folder-missing">${escapeHtml(STRINGS.CAPTURE_CONFIG.gameFolderMissing(snap.gameFolder || 'dod'))}</div>`
       : '';
-    return `<p>${escapeHtml(S.HL_INTRO)}</p>${movieCopyButton(snap)}
+    return `<div class="setup-note warn" id="setup-hl-online-play">${escapeHtml(S.HL_ONLINE_PLAY)}</div>
+      <p>${escapeHtml(S.HL_INTRO)}</p>${movieCopyButton(snap)}
       <div class="setup-note info">${escapeHtml(S.HL_RECOMMEND)}</div>
       <div class="setup-field">
         <div class="setup-field-label">${escapeHtml(S.HL_FIELD)} ${exeStatus(snap.hlPath, snap.hlState, S.HL_FOUND, EXE_NAMES.hl)} ${build}</div>
@@ -202,14 +206,14 @@ export function createSetupWindow(deps) {
     const rows = list.map((f) => {
       let free = '';
       if (typeof f.freeBytes === 'number') {
-        free = f.freeBytes > 0 ? S.freeOn(formatBytes(f.freeBytes), driveLabel(f.path)) : S.NO_SPACE_FOUND;
+        free = f.freeBytes > 0 ? S.freeOn(formatBytes(f.freeBytes), folderDrive(f)) : S.NO_SPACE_FOUND;
       }
       return `<div class="setup-path-row"><span class="setup-path">${pathHtml(f.path)}<span class="setup-free">${escapeHtml(free)}</span></span>
         <button type="button" class="setup-folder-remove" data-path="${escapeHtml(f.path)}">${escapeHtml(S.REMOVE)}</button></div>`;
     }).join('') || `<div class="setup-path-row"><span class="setup-path empty">${escapeHtml(S.NO_FOLDERS_YET)}</span></div>`;
     const intro = kind === 'captures' ? S.CAPTURES_INTRO : S.RENDERS_INTRO;
     const field = kind === 'captures' ? S.CAPTURES_FIELD : S.RENDERS_FIELD;
-    const sameDrive = sameDriveFolders(list.map((f) => f.path))
+    const sameDrive = sameDriveFolders(list)
       .map((r) => `<div class="setup-note warn setup-same-drive">${escapeHtml(S.sameDrive(r.path, r.drive, r.first))}</div>`)
       .join('');
     return `<p>${escapeHtml(intro)}</p>
@@ -257,11 +261,17 @@ export function createSetupWindow(deps) {
     else if (key === 'ffmpeg') contentEl.innerHTML = ffmpegStep(snap);
     else if (key === 'captures' || key === 'renders') contentEl.innerHTML = folderStep(key, snap);
     else contentEl.innerHTML = demosStep(snap, checklist.steps[index].done);
+    if (drawnIndex !== index) contentEl.scrollTop = 0;
+    drawnIndex = index;
 
     const on = (id, fn) => contentEl.querySelector(`#${id}`)?.addEventListener('click', fn);
     on('setup-hl-browse', () => deps.pickHl());
     contentEl.querySelector('#setup-game-folder')
-      ?.addEventListener('change', (e) => deps.setGameFolder(e.target.value));
+      ?.addEventListener('change', async (e) => {
+        await deps.setGameFolder(e.target.value);
+        // A warning about the folder is the step's last line, below this list.
+        contentEl.querySelector('.setup-note.warn:last-child')?.scrollIntoView({ block: 'nearest' });
+      });
     on('setup-hl-language-show', () => deps.showLanguageFile());
     on('setup-hl-movie-copy', () => deps.openMovieCopy());
     on('setup-hlae-browse', () => deps.pickHlae());

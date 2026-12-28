@@ -356,15 +356,7 @@ mod tests {
         let (_dir, root, source) = setup("junction", b"MZ DSHOOKBUILD:0.10.0+aaa\0 one");
         std::fs::create_dir_all(&root).unwrap();
         let link = root.join("link");
-        let made = std::process::Command::new("cmd")
-            .arg("/C")
-            .arg("mklink")
-            .arg("/J")
-            .arg(&link)
-            .arg(source.parent().unwrap())
-            .output()
-            .unwrap();
-        assert!(made.status.success(), "{made:?}");
+        crate::sys::junction::create(&link, source.parent().unwrap()).unwrap();
         let later = SystemTime::now() + KEEP_AFTER_LAST_USE * 2;
         assert_eq!(remove_unused(&root, &[], later), 0);
         assert!(source.exists());
