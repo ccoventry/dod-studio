@@ -390,6 +390,9 @@ fn a_watch_plans_the_captures_batch_without_room_and_leaves_no_junction() {
         RouteLinks::Make(OtherBatches::NoneRunning),
     );
     assert!(refused.is_err(), "a capture with no room is refused");
+    let session = |folder: &std::path::Path| folder.join(&config.session_id);
+    let media = config.primary_media_dir.as_deref().unwrap();
+    assert!(!session(media).exists(), "and leaves no empty folder");
 
     let jobs = build_watch_queue(streaks.clone(), &config).expect("a watch needs no room");
     let (captured, _) = build_golden_batch(&streaks, &config);
