@@ -644,7 +644,8 @@ html.new-ui #master-demo-table .queue-match-header {
   color: var(--info-light);
 }
 
-:is(.demos-key, .demos-foot) .count-slash {
+.demos-key .count-slash,
+.demos-foot .count-slash {
   color: var(--text-dim);
 }
 
@@ -685,7 +686,8 @@ html.new-ui #master-demo-table .queue-missing-actions button {
   font-size: 12px;
 }
 
-:is(.demos-key, .demos-foot)[hidden] {
+.demos-key[hidden],
+.demos-foot[hidden] {
   display: none;
 }
 
