@@ -21,6 +21,7 @@ use hl_demo_auditor::{
     AuditProgress, Backup, DuplicateGroup, KeyCache, ZipRef, find_duplicates_in, scan_roots,
     scan_roots_and_zips,
 };
+use native::utils::plural::{counted, plural};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -331,27 +332,31 @@ fn audit_end_log(t: &AuditTimes) -> String {
     }
     let zips = match t.zips {
         Some((zips, demos, backed_up)) => format!(
-            "; looked inside {zips} archive(s) holding {demos} demo(s), opened {} archive(s) and \
-             read {} demo(s) in them in full, the rest remembered; {backed_up} loose demo(s) \
+            "; looked inside {} holding {}, opened {} and \
+             read {} in them in full, the rest remembered; {} \
              backed up in an archive",
-            t.reads.zips, t.reads.zip_demos,
+            counted(zips, "archive", "archives"),
+            counted(demos, "demo", "demos"),
+            counted(t.reads.zips, "archive", "archives"),
+            counted(t.reads.zip_demos, "demo", "demos"),
+            counted(backed_up, "loose demo", "loose demos"),
         ),
         None => String::new(),
     };
     format!(
-        "[audit] finished after {} (walk {}, keys {}): {} demo(s) checked, \
-         {} group(s) with copies, {} copies, {:.2} GB; opened {} start(s), {} end(s), {} whole file(s), \
+        "[audit] finished after {} (walk {}, keys {}): {} checked, \
+         {} with copies, {}, {:.2} GB; opened {}, {}, {}, \
          the rest remembered{zips}",
         native::utils::duration_text::duration_text(total),
         native::utils::duration_text::duration_text(t.walk_secs),
         native::utils::duration_text::duration_text(t.key_secs),
-        t.demos,
-        t.groups,
-        t.copies,
+        counted(t.demos, "demo", "demos"),
+        counted(t.groups, "group", "groups"),
+        counted(t.copies, "copy", "copies"),
         t.wasted_bytes as f64 / (1024.0 * 1024.0 * 1024.0),
-        t.reads.heads,
-        t.reads.tails,
-        t.reads.fulls,
+        counted(t.reads.heads, "start", "starts"),
+        counted(t.reads.tails, "end", "ends"),
+        counted(t.reads.fulls, "whole file", "whole files"),
     )
 }
 
@@ -369,8 +374,13 @@ fn skipped_log(skipped: &[String]) -> Vec<String> {
         .collect();
     if skipped.len() > SKIPPED_LINES {
         lines.push(format!(
-            "[audit] skipped {} more archive(s) or archived demo(s) that couldn't be read",
-            skipped.len() - SKIPPED_LINES
+            "[audit] skipped {} more {} that couldn't be read",
+            skipped.len() - SKIPPED_LINES,
+            plural(
+                skipped.len() - SKIPPED_LINES,
+                "archive or archived demo",
+                "archives or archived demos"
+            )
         ));
     }
     lines
@@ -383,7 +393,7 @@ fn audit_start_log(folders: &[String], drives: &[String], look_in_zips: bool) ->
         what.push(format!("all drives ({})", drives.join(" ")));
     }
     if !folders.is_empty() {
-        what.push(format!("{} folder(s)", folders.len()));
+        what.push(counted(folders.len(), "folder", "folders"));
     }
     let zips = if look_in_zips {
         ", looking inside archives (.zip, .7z, .rar)"
