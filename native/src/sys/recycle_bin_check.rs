@@ -8,7 +8,8 @@
 //! (a path too long for the bin, a drive whose own size can't be read) is left
 //! to Windows, which asks, and `recycle_bin` looks afterwards whether the file
 //! is in the bin. With nobody there to answer, callers leave those out too:
-//! [`BinCheck::unattended`] and [`path_too_long`].
+//! [`BinCheck::unattended`] and [`path_too_long`]. A bin that is damaged or
+//! can't be written to isn't seen by either, so there Windows still asks.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -55,7 +56,8 @@ pub struct BinCheck {
     folders: HashMap<PathBuf, Option<Bin>>,
     /// The bytes said yes to, by volume.
     counted: HashMap<String, u64>,
-    /// A bin of unknown size counts as too small.
+    /// A bin of unknown size counts as too small, and a path is asked about
+    /// where it really is.
     unattended: bool,
 }
 
@@ -72,6 +74,9 @@ impl BinCheck {
     /// What becomes of `file` (`size` bytes) in the Recycle Bin once the ones
     /// before it are there. One that is kept is counted as in it.
     pub fn count_in(&mut self, file: &Path, size: u64) -> BinAnswer {
+        // A link can lead to a share.
+        let real = self.unattended.then(|| std::fs::canonicalize(file).ok());
+        let file = real.as_ref().and_then(Option::as_deref).unwrap_or(file);
         // Not asked about: a share that is offline waits on the network.
         if is_network_path(file) {
             return BinAnswer::NoBin;
@@ -107,25 +112,26 @@ const LONGEST_FOLDER: usize = 247;
 /// Whether `path`, or anything in it, has a path too long for the Recycle Bin:
 /// Windows asks whether to delete that for good. Measured on the real folder,
 /// which a junction or a `subst` drive can make longer than it is written. A
-/// path that can't be resolved has nothing to move.
+/// path that can't be resolved has nothing to move; a folder in it that can't
+/// be listed may hold a longer one, so it counts.
 pub fn path_too_long(path: &Path) -> bool {
     let Ok(real) = std::fs::canonicalize(path) else {
         return false;
     };
-    walkdir::WalkDir::new(real)
-        .into_iter()
-        .flatten()
-        .any(|entry| {
-            let length = hl_demo_auditor::shown_path(entry.path())
-                .encode_utf16()
-                .count();
-            length
-                > if entry.file_type().is_dir() {
-                    LONGEST_FOLDER
-                } else {
-                    LONGEST_FILE
-                }
-        })
+    walkdir::WalkDir::new(real).into_iter().any(|entry| {
+        let Ok(entry) = entry else {
+            return true;
+        };
+        let length = hl_demo_auditor::shown_path(entry.path())
+            .encode_utf16()
+            .count();
+        length
+            > if entry.file_type().is_dir() {
+                LONGEST_FOLDER
+            } else {
+                LONGEST_FILE
+            }
+    })
 }
 
 /// Whether `path` is written as a network path (`\\server\share\…`, `\\?\`
@@ -175,18 +181,18 @@ impl BinFacts {
     }
 
     /// How much the bin holds, the smaller of its own size and the policy's,
-    /// `None` when neither can be told.
+    /// `None` when that can't be told.
     fn max_bytes(self) -> Option<u64> {
         let own = self
             .max_size_mb
             .map(u64::from)
             .or_else(|| self.drive_bytes.map(default_max_mb))
             .map(|mb| mb * MB);
-        let policy = self
-            .policy_percent
-            .zip(self.drive_bytes)
-            .map(|(percent, drive)| drive / 100 * u64::from(percent));
-        own.into_iter().chain(policy).min()
+        let Some(percent) = self.policy_percent else {
+            return own;
+        };
+        let policy = self.drive_bytes? / 100 * u64::from(percent.min(100));
+        Some(own.map_or(policy, |own| own.min(policy)))
     }
 }
 
@@ -362,6 +368,12 @@ mod tests {
         assert_eq!(facts(Some(50), 2).max_bytes(), Some(20 * MB));
         assert_eq!(facts(Some(50), 10).max_bytes(), Some(50 * MB));
         assert_eq!(facts(None, 2).max_bytes(), Some(20 * MB));
+        assert_eq!(facts(Some(50), u32::MAX).max_bytes(), Some(50 * MB));
+        let unknown = BinFacts {
+            drive_bytes: None,
+            ..facts(Some(50), 2)
+        };
+        assert_eq!(unknown.max_bytes(), None);
     }
 
     /// Nobody is there to answer Windows, so only a bin known to hold it will do.

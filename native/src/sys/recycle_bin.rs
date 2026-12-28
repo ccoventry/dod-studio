@@ -35,7 +35,7 @@ pub enum NotRecycled {
     NoBin,
     /// The bin on its drive can't hold it.
     BinTooSmall,
-    /// Something in it has a path too long for the bin.
+    /// Something in it has a path too long for the bin, or can't be read.
     PathTooLong,
     /// Windows asked whether to delete it for good, and the user said No.
     SaidNo,
