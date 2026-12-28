@@ -4,12 +4,14 @@
 // (#237).
 
 use crate::render_log_stats::{BatchTotals, RenderStats};
+use native::utils::plural::{counted, plural};
 use std::fmt::{Debug, Display};
 
 /// A lookup of rendered videos that had to search the export folders.
 pub fn videos_located(total: usize, moved: usize, missing: usize, ms: u128) -> String {
     format!(
-        "[render-locate] {total} rendered video(s): {moved} found again in the export folders, {missing} missing ({ms} ms)"
+        "[render-locate] {total} rendered {}: {moved} found again in the export folders, {missing} missing ({ms} ms)",
+        plural(total, "video", "videos")
     )
 }
 
@@ -241,7 +243,8 @@ pub fn queue_batch_starting(
     max_concurrent: impl Display,
 ) -> String {
     format!(
-        "[render] queue_render_batch starting: {source_dirs} source dir(s), codec={codec}, fps={fps}, max_concurrent={max_concurrent}"
+        "[render] queue_render_batch starting: {source_dirs} source {}, codec={codec}, fps={fps}, max_concurrent={max_concurrent}",
+        plural(source_dirs, "dir", "dirs")
     )
 }
 
@@ -254,7 +257,8 @@ pub fn queue_batch_found(
     gone_queued: usize,
 ) -> String {
     format!(
-        "[render] queue_render_batch: {total} take(s) found; {added} new, {refreshed} refreshed, {kept} kept, {gone} gone ({gone_queued} of them queued)"
+        "[render] queue_render_batch: {} found; {added} new, {refreshed} refreshed, {kept} kept, {gone} gone ({gone_queued} of them queued)",
+        counted(total, "take", "takes")
     )
 }
 
@@ -263,7 +267,8 @@ pub fn queue_batch_found(
 /// them out of the list (#2022).
 pub fn scan_left_out_leaving(count: usize) -> String {
     format!(
-        "[render] queue_render_batch: {count} take(s) left out: being deleted, or a delete ended during the scan (the next scan lists any still on disk)"
+        "[render] queue_render_batch: {} left out: being deleted, or a delete ended during the scan (the next scan lists any still on disk)",
+        counted(count, "take", "takes")
     )
 }
 
@@ -314,7 +319,10 @@ pub const START_REJECTED: &str =
 pub const HANDED_TO_RUNNING_BATCH: &str = "[render] start_queued_render: a batch is already running and takes the rows Render While Capturing queued";
 
 pub fn scheduler_starting(jobs: usize) -> String {
-    format!("[render] start_queued_render: starting scheduler on {jobs} job(s)")
+    format!(
+        "[render] start_queued_render: starting scheduler on {}",
+        counted(jobs, "job", "jobs")
+    )
 }
 
 pub fn job_codec_set(job_id: impl Display, codec: impl Display) -> String {
@@ -342,19 +350,31 @@ pub fn job_reset(job_id: impl Display, previous_status: impl Debug) -> String {
 }
 
 pub fn ticked_jobs_cancelled(cancelled: usize, ticked: usize) -> String {
-    format!("[render] cancel_render_jobs: {cancelled} of {ticked} ticked job(s) cancelled")
+    format!(
+        "[render] cancel_render_jobs: {cancelled} of {ticked} ticked {} cancelled",
+        plural(ticked, "job", "jobs")
+    )
 }
 
 pub fn queued_jobs_cancelled(cancelled: usize) -> String {
-    format!("[render] cancel_queued_render_jobs: {cancelled} queued job(s) cancelled")
+    format!(
+        "[render] cancel_queued_render_jobs: {cancelled} queued {} cancelled",
+        plural(cancelled, "job", "jobs")
+    )
 }
 
 pub fn ticked_jobs_reset(reset: usize, ticked: usize) -> String {
-    format!("[render] reset_render_jobs: {reset} of {ticked} ticked job(s) -> Queued")
+    format!(
+        "[render] reset_render_jobs: {reset} of {ticked} ticked {} -> Queued",
+        plural(ticked, "job", "jobs")
+    )
 }
 
 pub fn ticked_jobs_removed(removed: usize, ticked: usize) -> String {
-    format!("[render] remove_render_jobs: {removed} of {ticked} ticked job(s) removed")
+    format!(
+        "[render] remove_render_jobs: {removed} of {ticked} ticked {} removed",
+        plural(ticked, "job", "jobs")
+    )
 }
 
 /// Clear Queue over a running batch: its recovery file went at once, so a
@@ -372,14 +392,18 @@ pub fn clear_queue_recovery_file_kept(path: &std::path::Path, e: &std::io::Error
 }
 
 pub fn queue_cleared(rows: usize) -> String {
-    format!("[render] clear_render_queue: {rows} row(s) removed")
+    format!(
+        "[render] clear_render_queue: {} removed",
+        counted(rows, "row", "rows")
+    )
 }
 
 /// Clear Queue confirmed while a Start checked FFmpeg, and that Start was
 /// refused: no render ran, so the list went then (#1885).
 pub fn cleared_after_refused_start(rows: usize) -> String {
     format!(
-        "[render] clear_render_queue: {rows} row(s) removed once the Start it waited for was refused"
+        "[render] clear_render_queue: {} removed once the Start it waited for was refused",
+        counted(rows, "row", "rows")
     )
 }
 
@@ -387,7 +411,8 @@ pub fn cleared_after_refused_start(rows: usize) -> String {
 /// passed its check: the list went at once and no batch started (#1885).
 pub fn cleared_at_start_commit(rows: usize) -> String {
     format!(
-        "[render] clear_render_queue: {rows} row(s) removed as the Start it waited for was about to begin; no batch started"
+        "[render] clear_render_queue: {} removed as the Start it waited for was about to begin; no batch started",
+        counted(rows, "row", "rows")
     )
 }
 
@@ -411,7 +436,9 @@ pub fn handoff_wait_gave_up(ms: u128) -> String {
 /// A scan merged nothing while Clear Queue stopped the batch (#1881).
 pub fn scan_refused_while_clearing(found: usize) -> String {
     format!(
-        "[render] queue_render_batch refused: Clear Queue is stopping the batch; {found} take(s) found were not added"
+        "[render] queue_render_batch refused: Clear Queue is stopping the batch; {} found {} not added",
+        counted(found, "take", "takes"),
+        plural(found, "was", "were")
     )
 }
 
@@ -446,7 +473,7 @@ mod tests {
     fn render_lines_keep_their_wording() {
         assert_eq!(
             videos_located(3, 1, 1, 9),
-            "[render-locate] 3 rendered video(s): 1 found again in the export folders, 1 missing (9 ms)"
+            "[render-locate] 3 rendered videos: 1 found again in the export folders, 1 missing (9 ms)"
         );
         assert_eq!(
             autosave_write_failed("denied"),
@@ -481,7 +508,7 @@ mod tests {
         );
         assert_eq!(
             queue_batch_found(5, 1, 2, 3, 4, 5),
-            "[render] queue_render_batch: 5 take(s) found; 1 new, 2 refreshed, 3 kept, 4 gone (5 of them queued)"
+            "[render] queue_render_batch: 5 takes found; 1 new, 2 refreshed, 3 kept, 4 gone (5 of them queued)"
         );
         assert_eq!(
             job_reset("j", None::<u8>),
@@ -493,15 +520,15 @@ mod tests {
         );
         assert_eq!(
             ticked_jobs_cancelled(1, 2),
-            "[render] cancel_render_jobs: 1 of 2 ticked job(s) cancelled"
+            "[render] cancel_render_jobs: 1 of 2 ticked jobs cancelled"
         );
         assert_eq!(
             queued_jobs_cancelled(4),
-            "[render] cancel_queued_render_jobs: 4 queued job(s) cancelled"
+            "[render] cancel_queued_render_jobs: 4 queued jobs cancelled"
         );
         assert_eq!(
             queue_cleared(3),
-            "[render] clear_render_queue: 3 row(s) removed"
+            "[render] clear_render_queue: 3 rows removed"
         );
     }
 
