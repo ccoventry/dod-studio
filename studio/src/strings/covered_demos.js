@@ -86,11 +86,12 @@ export const COVERED_DEMOS_STRINGS = {
     // Work set aside earlier that met other work on its highlight (also a rescan's, a split's and a repair's).
     setAsideBehindLog: (time, player, parts, work) => `[marks]   ${time} ${player}: kept its own ${ownPartNames(parts)} over the work set aside earlier, which was: ${work}`,
     setAsideStatusLog: (time, player, { status, byHand, now }) => `[marks]   ${time} ${player}: its status was ${status}${byHand ? ', set by hand' : ''}, and is now ${now}, as a capture or render had set it on the work set aside earlier`,
-    // A split's piece already in the queue, whose own work kept the split demo's out (#2368).
-    queuedPieceBehindLog: (time, player, piece, parts, work) => `[split]   ${time} ${player}: ${piece} was already in the queue and kept its own ${ownPartNames(parts)}. The split demo had: ${work}`,
-    queuedPieceStatusLog: (time, player, piece, { status, byHand, now }) => `[split]   ${time} ${player}: its status in ${piece} was ${status}${byHand ? ', set by hand' : ''}, and is now ${now}, as a capture or render had set it on the split demo`,
-    queuedPieceNote: (n) => (n > 0
-      ? ` On ${counted(n, 'highlight', 'highlights')} a piece already in the queue kept its own work over the split demo's; View Logs says what was left behind.`
+    // A split's piece already in the queue, whose own work kept the split demo's out (#2368), or, `repaired`,
+    // a repaired demo that Add its repair found there (#1735).
+    queuedPieceBehindLog: (time, player, piece, parts, work, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: ${piece} was already in the queue and kept its own ${ownPartNames(parts)}. The ${repaired ? 'damaged' : 'split'} demo had: ${work}`,
+    queuedPieceStatusLog: (time, player, piece, { status, byHand, now }, repaired = false) => `[${repaired ? 'repair' : 'split'}]   ${time} ${player}: its status in ${piece} was ${status}${byHand ? ', set by hand' : ''}, and is now ${now}, as a capture or render had set it on the ${repaired ? 'damaged' : 'split'} demo`,
+    queuedPieceNote: (n, repaired = false) => (n > 0
+      ? ` On ${counted(n, 'highlight', 'highlights')} ${repaired ? 'the repaired demo' : 'a piece'} already in the queue kept its own work over the ${repaired ? 'damaged' : 'split'} demo's; View Logs says what was left behind.`
       : ''),
     OFFER_TITLE: 'Copies of the same recording',
     offerMessage: (n) => (n === 1

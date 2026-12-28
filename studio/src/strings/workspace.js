@@ -396,7 +396,6 @@ export const WORKSPACE_STRINGS = {
       'other-moment': 'the same player and kills are there only at another moment, or in another recording',
       ambiguous: 'the same player and kills fit more than one highlight',
       taken: 'another highlight\'s work went to the same highlight',
-      'own-work': 'the same highlight in the split demo, already in the queue, has work of its own, which was kept',
     },
     splitWorkText: ({ curation, status, picked, notes, clipName, range }) => [
       curation && `Review: ${curation}`,

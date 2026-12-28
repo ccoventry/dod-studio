@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { matchSplitHighlights } from './split_carry.js';
+import { keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
+import { applyMatchedWork } from './set_aside_work.js';
 import { repairCarryReport } from './repair_carry.js';
 
 const hl = (kills, extra = {}) => ({
@@ -22,6 +23,19 @@ describe('repairCarryReport (#15)', () => {
     const report = repairCarryReport(original([from]), result, 'D:/demos/match_repaired.dem');
     expect(report.toast.type).toBe('success');
     expect(report.log).toEqual(['[repair] match.dem -> match_repaired.dem: kept the work on 1 of 1 highlight']);
+  });
+
+  it('says what a repaired demo already in the queue kept of its own, in a repair\'s words (#1735, Add its repair)', () => {
+    const from = hl([[9000, 90, 'K98'], [9300, 93, 'BAR']], { curation: 'Skip', clipName: 'old' });
+    const own = hl(from.kills, { curation: 'Keep' });
+    const result = keepQueuedPieceWork(matchSplitHighlights(original([from]), repaired([own])), ['D:/demos/match_repaired.dem']);
+    applyMatchedWork(original([from]), result);
+    expect(own).toMatchObject({ curation: 'Keep', clipName: 'old' });
+    const report = repairCarryReport(original([from]), result, 'D:/demos/match_repaired.dem');
+    expect(report.toast.type).toBe('warning');
+    expect(report.toast.text).toContain("On 1 highlight the repaired demo already in the queue kept its own work over the damaged demo's");
+    expect(report.toast.text).not.toContain('set aside earlier');
+    expect(report.log).toContainEqual(expect.stringMatching(/^\[repair\] .*match_repaired\.dem was already in the queue and kept its own Review mark\. The damaged demo had: Review: Skip/));
   });
 
   it('brings back work a rescan of the damaged file set aside, on a highlight Repair found again (#1972)', () => {

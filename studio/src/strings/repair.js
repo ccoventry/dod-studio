@@ -291,7 +291,6 @@ export const REPAIR_STRINGS = {
       'other-moment': 'the same player and kills are there only at another moment, or in another recording',
       ambiguous: 'the same player and kills fit more than one highlight',
       taken: "another highlight's work went to the same highlight",
-      'own-work': 'the same highlight in the repaired demo, already in the queue, has work of its own, which was kept',
     },
     // Highlight Details' warning above the list (#1668, detail_damage_warning.js).
     DETAIL_REPAIR_BUTTON: 'Repair',

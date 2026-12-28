@@ -28,7 +28,6 @@ import { durationTextMs } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { swapInScanned } from './queue_swap.js';
 import { repairedCopyStatus } from './repaired_copy.js';
-import { splitStatus } from './split_status.js';
 import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
@@ -44,13 +43,12 @@ const R = STRINGS.REPAIR;
  *   optionally replaceInGroup(gone, replacement) demo_groups.js's
  *   replacePart, addPieces(demo, files) queue_split.js's addSplitPieces, the
  *   Add its maps a damaged row offers once its repair's maps are split
- *   (queue_repair_hint.js), copies repaired_copy.js's checker, which
- *   learns the copy a kept repair wrote, and pieces split_status.js's, which
- *   learns the pieces a kept Repair & Split wrote.
+ *   (queue_repair_hint.js), and copies repaired_copy.js's checker, which
+ *   learns the copy a kept repair wrote.
  */
 export function createQueueRepair({
   getDemos, removeDemo, scan, getTakeIndex, refreshQueue, renderQueue,
-  replaceInGroup = () => {}, addPieces = null, copies = repairedCopyStatus, pieces = splitStatus,
+  replaceInGroup = () => {}, addPieces = null, copies = repairedCopyStatus,
 }) {
   const progress = queueProgress();
 
@@ -275,14 +273,11 @@ export function createQueueRepair({
       // (queue_split.js).
       if (from) carryWork(from, written, (r) => carryReport(from, r, written.map((w) => w.path)), swap.queued);
     } finally {
-      // The row's Add its maps then offers these pieces, and Add its repair
-      // the copy they were split from, even when the repair took another
-      // name than `<name>_repaired.dem` (an older one there), which is all
-      // native's split check and the copy check look for by themselves.
-      if (!swap && !missing) {
-        copies.remember(demo.path, result.written);
-        pieces.rememberPieces(demo.path, written.map((w) => w.path));
-      }
+      // The row's Add its maps then offers these pieces (native's split check
+      // finds them, also beside an older repair's), and Add its repair the
+      // copy they were split from, even when the repair took another name
+      // than `<name>_repaired.dem`, all the copy check looks for by itself.
+      if (!swap && !missing) copies.remember(demo.path, result.written);
       endSwap(job, name, Boolean(swap), (elapsed) => R.queueRepairSplitDoneLine(elapsed, written.length, leftOut.length, already.length), keptLine(R.queueRepairSplitKept, missing));
     }
     return Boolean(swap);

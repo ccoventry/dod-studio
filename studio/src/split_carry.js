@@ -42,7 +42,6 @@ export const UNCARRIED_REASON = Object.freeze({
   OTHER_MOMENT: 'other-moment',
   AMBIGUOUS: 'ambiguous',
   TAKEN: 'taken',
-  OWN_WORK: 'own-work',
 });
 
 /** True when `streak` carries anything the user set (what a split or a rescan carries). */
@@ -268,6 +267,12 @@ export function workText(s) {
   });
 }
 
+/** On how many highlights a queued piece's or repaired demo's own work kept
+ *  the original's out: that isn't work set aside earlier. */
+export function keptOwnCount(result) {
+  return result.joined.filter((j) => j.queued && j.behind?.length > 0).length;
+}
+
 /**
  * What a split did with the original's work: the toast (null when nothing
  * had work on it) and the activity log lines, one per highlight whose work
@@ -277,8 +282,7 @@ export function workText(s) {
 export function carryReport(original, result, piecePaths) {
   const name = fileNameOf(original.path);
   const kept = result.carried.length + result.joined.length;
-  // A queued piece's own work that kept the original's out isn't set aside.
-  const keptOwn = result.joined.filter((j) => j.queued && j.behind?.length > 0).length;
+  const keptOwn = keptOwnCount(result);
   const gaveWay = gaveWayCount(result) - keptOwn;
   const total = result.withWork;
   if (total === 0) return { toast: null, log: [] };
@@ -303,13 +307,13 @@ export function carryReport(original, result, piecePaths) {
 /** The activity log lines for work set aside earlier, or the original's work
  *  onto a piece already in the queue (`queued`), that met other work on its
  *  highlight: what it left alone, and what it replaced. */
-function joinedLines({ from, to, piece, behind = [], overruled = null, gaveWay = null, queued = false }, time, player) {
+function joinedLines({ from, to, piece, behind = [], overruled = null, gaveWay = null, queued = false }, time, player, repaired) {
   const S = STRINGS.COVERED_DEMOS;
   if (queued) {
     const pieceName = fileNameOf(piece.path);
     return [
-      behind.length > 0 && S.queuedPieceBehindLog(time, player, pieceName, behind, workText(from)),
-      overruled && S.queuedPieceStatusLog(time, player, pieceName, { ...overruled, now: to.status }),
+      behind.length > 0 && S.queuedPieceBehindLog(time, player, pieceName, behind, workText(from), repaired),
+      overruled && S.queuedPieceStatusLog(time, player, pieceName, { ...overruled, now: to.status }, repaired),
     ].filter(Boolean);
   }
   return [
@@ -323,8 +327,8 @@ function joinedLines({ from, to, piece, behind = [], overruled = null, gaveWay =
  * One activity log line per highlight of `original` whose Kill Range was
  * narrowed or whose work didn't carry, naming its time, player and all its
  * work, or whose set-aside work met other work on it. `words` holds
- * the split's or the rescan's wording; `result.holder` says whether what
- * didn't carry is set aside.
+ * the split's, the repair's (with `repaired` set) or the rescan's wording;
+ * `result.holder` says whether what didn't carry is set aside.
  */
 export function workLossLines(original, result, words) {
   const at = (s) => clockRound(highlightStartSeconds(s, original.tickrate));
@@ -334,6 +338,6 @@ export function workLossLines(original, result, words) {
       .map((c) => words.narrowed(at(c.from), who(c.from), fileNameOf(c.piece.path))),
     ...result.uncarried.map(({ from, reason }) => words.uncarried(at(from), who(from),
       from.timeline_string || '', words.reasons[reason], workText(from), !!result.holder)),
-    ...result.joined.flatMap((j) => joinedLines(j, at(j.from), who(j.from))),
+    ...result.joined.flatMap((j) => joinedLines(j, at(j.from), who(j.from), words.repaired)),
   ];
 }
