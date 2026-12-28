@@ -27,9 +27,14 @@
 //! ## Heartbeat and watchdog
 //!
 //! `commands::poll` calls [`beat`] on every frame `HUD_Frame` runs: one atomic
-//! add, plus a load to see whether the thread is known yet. No lock, no
-//! allocation. A thread of its own ([`watch`]) wakes every
-//! [`WATCH_INTERVAL_MS`] and compares the count.
+//! add, a load to see whether the thread is known yet, and a copy of the
+//! cvar's value. No lock, no allocation. A thread of its own ([`watch`]) wakes
+//! every [`WATCH_INTERVAL_MS`] and compares the count.
+//!
+//! The watchdog reads that copy, never the cvar: the engine frees its cvars as
+//! the game quits, while the watchdog is still running, and reading one then
+//! crashed the game whenever the process outlived the free by up to
+//! [`WATCH_INTERVAL_MS`] (#2358).
 //!
 //! ## Never in the way
 //!
@@ -181,6 +186,9 @@ pub(crate) static TEST_STALL: AtomicBool = AtomicBool::new(false);
 
 pub static CVAR: Cvar = Cvar::new();
 
+/// [`CVAR`]'s value as of the last frame, as `f32` bits, for the watchdog.
+static SECONDS: AtomicU32 = AtomicU32::new(DEFAULT_SECONDS.to_bits());
+
 /// Frames drawn, bumped by [`beat`].
 static HEARTBEAT: AtomicU32 = AtomicU32::new(0);
 /// Textures the engine has loaded, bumped by [`note_texture_load`].
@@ -220,7 +228,22 @@ pub fn beat() {
         let id = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
         MAIN_THREAD_ID.store(id, Ordering::Relaxed);
     }
+    copy_seconds(&CVAR, &SECONDS);
     HEARTBEAT.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Copies `cvar`'s value to `copy`, which keeps its last value while the cvar
+/// isn't registered. On the engine's thread only.
+#[inline]
+fn copy_seconds(cvar: &Cvar, copy: &AtomicU32) {
+    if let Some(seconds) = cvar.value() {
+        copy.store(seconds.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// The threshold for the watchdog's thread, from [`SECONDS`].
+fn watched_threshold() -> Option<Duration> {
+    threshold(Some(f32::from_bits(SECONDS.load(Ordering::Relaxed))))
 }
 
 /// The engine's thread, once it has drawn a frame; 0 before that.
@@ -389,7 +412,7 @@ fn watch() {
         }
         let count = HEARTBEAT.load(Ordering::Relaxed);
         let loads = LOAD_STEPS.load(Ordering::Relaxed);
-        match state.step(count, loads, epoch.elapsed(), threshold(CVAR.value())) {
+        match state.step(count, loads, epoch.elapsed(), watched_threshold()) {
             Event::Nothing => {}
             Event::Hung(stalled) => {
                 // A crash's dump being written stops frames too; that is
@@ -943,6 +966,49 @@ mod tests {
         assert_eq!(threshold(Some(f32::NAN)), None);
         assert_eq!(threshold(Some(0.2)), Some(Duration::from_secs(1)));
         assert_eq!(threshold(Some(1e9)), Some(Duration::from_secs(3600)));
+    }
+
+    #[test]
+    fn the_watchdogs_copy_follows_the_cvar_and_outlives_it() {
+        let copy = AtomicU32::new(DEFAULT_SECONDS.to_bits());
+        let read = || f32::from_bits(copy.load(Ordering::Relaxed));
+        let cvar = Cvar::new();
+        copy_seconds(&cvar, &copy);
+        assert_eq!(read(), DEFAULT_SECONDS, "not registered yet");
+        let mut engine = crate::engine::CvarSPartial {
+            name: std::ptr::null(),
+            string: std::ptr::null(),
+            flags: 0,
+            value: 5.0,
+            next: std::ptr::null_mut(),
+        };
+        cvar.set(&mut engine);
+        copy_seconds(&cvar, &copy);
+        assert_eq!(read(), 5.0);
+        // As at a quit, when the cvar reads as unregistered.
+        copy_seconds(&Cvar::new(), &copy);
+        assert_eq!(read(), 5.0);
+    }
+
+    /// The engine frees its cvars while these threads still run (#2358), and
+    /// no test can free one under them, so their source is read.
+    #[test]
+    fn the_hooks_own_loops_never_read_a_cvar() {
+        for (source, start) in [
+            (include_str!("hang.rs"), "\nfn watch() {"),
+            (include_str!("hlae_window.rs"), "\nfn watch_start() {"),
+        ] {
+            let source = source.replace('\r', "");
+            let body = source
+                .split(start)
+                .nth(1)
+                .and_then(|rest| rest.split("\n}\n").next())
+                .unwrap_or_else(|| panic!("no {start:?}"));
+            assert!(body.contains("sleep("), "{start:?} is not a loop any more");
+            for read in ["CVAR", "wanted()"] {
+                assert!(!body.contains(read), "{start:?} reads a cvar: {read}");
+            }
+        }
     }
 
     /// A stack copy from `esp` = 0x1000 holding dwords.

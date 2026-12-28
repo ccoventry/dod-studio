@@ -408,7 +408,8 @@ static CLIENT_SHUT_DOWN: AtomicBool = AtomicBool::new(false);
 /// cvar the client side registered, ours included, before SDL takes the
 /// window down, so a cvar pointer must not be read any more: `ShowWindow`
 /// reaching `behind_imports` read a freed `ds_capture_stay_behind` and
-/// crashed the game as it quit (#1080).
+/// crashed the game as it quit (#1080), and so did the hang reporter's thread
+/// (#2358). `setting::Cvar` checks this on every read.
 pub fn client_shut_down() -> bool {
     CLIENT_SHUT_DOWN.load(Ordering::Acquire)
 }

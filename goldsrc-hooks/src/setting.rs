@@ -10,6 +10,13 @@
 //! from hot hooks, so a read is one atomic pointer load and one float load:
 //! on x86 an `Acquire` load is a plain `mov`, the same instruction a
 //! `Relaxed` load compiles to. No lock, no allocation.
+//!
+//! Once the client has shut down, every one of them reads as unregistered:
+//! the engine frees the cvars on its way out, and a read after that crashed
+//! the game as it quit (#1080, #2358). That covers our detours, which can
+//! still run then. A thread of our own must not read a cvar at all, since the
+//! engine can free it between the check and the read; it reads a copy the
+//! engine's thread keeps (`hang::beat`).
 
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
@@ -48,16 +55,18 @@ impl Cvar {
         self.ptr.store(cvar, Ordering::Release);
     }
 
-    /// The cvar's value, or `None` while it isn't registered.
+    /// The cvar's value, or `None` while it isn't registered or once the
+    /// client has shut down.
     #[inline]
     pub fn value(&self) -> Option<f32> {
-        let cvar = self.ptr.load(Ordering::Acquire);
+        let cvar = self.ptr();
         if cvar.is_null() {
             return None;
         }
         // Safety: a non-null pointer is one `pfnRegisterVariable` returned
-        // (or `pfnGetCvarPointer` found), and the engine keeps every cvar for
-        // the session. Only `value` is read, at its checked offset
+        // (or `pfnGetCvarPointer` found), and the engine keeps every cvar
+        // until the client shuts down, when `ptr` turns null. Only `value` is
+        // read, at its checked offset
         // (`engine::CvarSPartial`).
         Some(unsafe { (*cvar).value })
     }
@@ -74,10 +83,20 @@ impl Cvar {
         self.try_on().unwrap_or(false)
     }
 
-    /// The raw pointer, null while unregistered, for the few modules that
-    /// write the cvar back or read a field other than `value`.
+    /// The raw pointer, null while unregistered and once the client has shut
+    /// down, for the few modules that write the cvar back or read a field
+    /// other than `value`.
     #[inline]
     pub fn ptr(&self) -> *mut CvarSPartial {
+        self.ptr_unless(crate::engine::client_shut_down())
+    }
+
+    /// [`Cvar::ptr`], given whether the engine has let go of its cvars.
+    #[inline]
+    fn ptr_unless(&self, freed: bool) -> *mut CvarSPartial {
+        if freed {
+            return std::ptr::null_mut();
+        }
         self.ptr.load(Ordering::Acquire)
     }
 }
@@ -157,6 +176,17 @@ mod tests {
         // Any non-zero value is on, negative included, as `!= 0.0` always was.
         unsafe { (*engine).value = -1.0 };
         assert!(cvar.on());
+    }
+
+    /// The engine frees its cvars as the game quits (#1080, #2358).
+    #[test]
+    fn a_freed_cvar_reads_as_unregistered() {
+        let mut engine = engine_cvar(1.0);
+        let engine: *mut CvarSPartial = &mut engine;
+        let cvar = Cvar::new();
+        cvar.set(engine);
+        assert_eq!(cvar.ptr_unless(false), engine);
+        assert!(cvar.ptr_unless(true).is_null());
     }
 
     #[test]
