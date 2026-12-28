@@ -24,7 +24,11 @@ export const CLIPS_PAGE_STRINGS = {
     RUN_CAPTURE_TEXT: 'Captures the ticked clips in the game. Render them later.',
     RUN_RENDER_TEXT: 'Renders the ticked clips that are captured and not rendered yet. No game needed.',
     RUN_MENU_LABEL: 'What the button does',
-    runLabel: (label, count) => `${label}, ${clipCount(count)}`,
+    runLabel: (label, count, again) => `${label}, ${clipCount(count)}${again ? `, ${again} again` : ''}`,
+    runAgain: (n) => `${n} again`,
+    capturesAgain: (n, total) => (n === total
+      ? `${plural(n, 'The ticked clip has', `All ${n} ticked clips have`)} a take already, and ${plural(n, 'is captured again as a new one', 'are captured again as new ones')}.`
+      : `${n} of the ${total} ticked clips ${plural(n, 'has', 'have')} a take already, and ${plural(n, 'is captured again as a new one', 'are captured again as new ones')}.`),
     RENDER_WHILE_CAPTURING: 'Start rendering while the game captures',
     RUNNING: 'A capture batch is running. Its Cancel button is at the bottom.',
     TICK_FIRST: 'Tick a clip first.',
@@ -54,6 +58,9 @@ export const CLIPS_PAGE_STRINGS = {
     TICK_BAR_LABEL: 'Ticked clips',
     TICK_ALL: 'Tick every clip shown',
     NONE_TICKED: 'None ticked',
+    // The room the ticked clips' capture needs, and what its drives have.
+    roomNeeded: (size) => `Needs ${size}`,
+    roomFree: (size) => `${size} free`,
     ticked: (ticked, total, hidden) => `${ticked} of ${total} ticked${hidden ? `, ${hidden} hidden` : ''}`,
     TICK_MENU: 'Tick…',
     TICK_MENU_LABEL: 'Tick clips by status',
@@ -121,7 +128,7 @@ export const CLIPS_PAGE_STRINGS = {
     // Under the list
     // `skipped`: listed for their takes only, and counted nowhere else.
     clipsShown: (shown, total, skipped) => {
-      const all = clipCount(total - skipped);
+      const all = clipCount(total);
       return `${shown === total ? all : `${shown} shown of ${all}`}${skipped ? `, and ${skipped} skipped with a take` : ''}`;
     },
     RENDER_LIST: 'Render list',

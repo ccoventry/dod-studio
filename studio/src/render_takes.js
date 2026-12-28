@@ -114,13 +114,14 @@ export function createTakeRenders({
     };
     /** The question was answered no: what the look added goes again. */
     const callOff = async () => {
-      const added = mine(await jobsNow()).filter((job) => job.status === JOB_STATUS.QUEUED && !queued.known.has(job.id));
-      if (added.length && !batch.running()) await ipc.removeRenderJobs(added.map((job) => job.id));
+      const added = mine(await jobsNow()).filter((job) => job.status === JOB_STATUS.QUEUED && !known.has(job.id));
+      if (added.length) await ipc.removeRenderJobs(added.map((job) => job.id));
       logFrontendEvent(S.RENDER_CALLED_OFF_LOG);
       return false;
     };
 
     let queued = await look(payload);
+    const { known } = queued;
     // A row stays in the list while its folder is there, whatever is left in it.
     if (!anyFound(queued.total ? await jobsNow() : [])) return false;
     const others = createOthers(keys);

@@ -96,6 +96,23 @@ describe('rendering the takes of a few clips', () => {
     expect(await now.render([TAKES[0]])).toBe(false);
     expect(statuses(now.list)).toEqual({ other: 'Queued' });
     expect(logFrontendEvent.mock.calls.at(-1)[0]).toBe(S.RENDER_CALLED_OFF_LOG);
+    // Also when a batch started while the question was up.
+    const late = setUp({ jobs: [row(1, 'other', 'Queued')] });
+    late.confirm.mockImplementationOnce(async () => { late.batch.on = true; return false; });
+    expect(await late.render([TAKES[0]])).toBe(false);
+    expect(statuses(late.list)).toEqual({ other: 'Queued' });
+  });
+
+  it('called off at the second question, what the first look added goes too', async () => {
+    const now = setUp({ jobs: [row(1, 'b', 'Error')] });
+    const queue = now.ipc.queueRenderBatch.getMockImplementation();
+    now.ipc.queueRenderBatch.mockImplementationOnce(queue).mockImplementationOnce(async (payload) => {
+      now.list.push(row(2, 'other', 'Queued'));
+      return queue(payload);
+    });
+    expect(await now.render(TAKES)).toBe(false);
+    expect(now.confirm).toHaveBeenCalledTimes(1);
+    expect(statuses(now.list)).toEqual({ other: 'Queued' });
   });
 
   it('a take with no files left keeps its row and is said not to be found', async () => {

@@ -19,7 +19,8 @@ test('lists the project\'s clips, each with its take and what comes next', async
   await bootClips(page);
   await expect(rows(page)).toHaveCount(8);
   await expect(page.locator('.clips-total')).toHaveText('7 clips, and 1 skipped with a take');
-  await expect(page.locator('.clips-tab')).toHaveText(['All8', 'Pending2', 'Captured5', 'Rendered1']);
+  await expect(page.locator('.shell-sidebar .shell-item[data-page="clips"]')).toContainText('7');
+  await expect(page.locator('.clips-tab')).toHaveText(['All7', 'Pending2', 'Captured4', 'Rendered1']);
   const opening = row(page, 'avalanche_opening_6k');
   await expect(opening.locator('.clip-kills')).toHaveText('Kills 1–6 of 6Thompson ×4 · Grenade · Colt');
   await expect(opening.locator('.clip-status')).toContainText('Rendered');
@@ -39,7 +40,7 @@ test('the tabs, the search and the boxes narrow the list, and Clear filters brin
   await bootClips(page);
   await tab(page, 'Captured').click();
   await expect(rows(page)).toHaveCount(5);
-  await expect(page.locator('.clips-total')).toHaveText('5 shown of 7 clips, and 1 skipped with a take');
+  await expect(page.locator('.clips-total')).toHaveText('4 shown of 7 clips, and 1 skipped with a take');
   await page.locator('.clips-search').fill('bar anzio');
   await expect(rows(page)).toHaveCount(1);
   await expect(tab(page, 'All')).toHaveText('All1');
@@ -62,7 +63,9 @@ test('a tick here is the highlight\'s own, and the main button starts today\'s b
   await tick(page, 'dod_anzio').first().check();
   await tick(page, 'dod_anzio').nth(1).check();
   await expect(tickWords(page)).toHaveText('3 of 7 ticked');
-  await expect(run(page)).toHaveText('Capture3');
+  await expect(run(page)).toHaveText('Capture1 again3');
+  await expect(run(page)).toHaveAttribute('title', /1 of the 3 ticked clips has a take already/);
+  await expect(page.locator('.clips-room')).toContainText(/Needs [\d.]+ GB/);
   // A filter hides ticked clips; the batch still takes them.
   await tab(page, 'Rendered').click();
   await expect(tickWords(page)).toHaveText('3 of 7 ticked, 3 hidden');

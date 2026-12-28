@@ -45,19 +45,23 @@ function takesByClip(takeIndex) {
 }
 
 /**
- * The page's clips in the demos' order: `{ demo, streak, uid, keys }`. `kept` holds
- * highlights listed whatever they are now: one unticked or skipped here stays in
- * reach until the page is left.
+ * The page's clips in the demos' order: `{ demo, streak, uid, keys, counted }`. `kept`
+ * holds highlights listed whatever they are now: one unticked or skipped here stays in
+ * reach until the page is left. `counted`: it is a clip in every number shown; a skipped
+ * one is listed for its take only.
  */
 export function collectClips(demos, takeIndex, kept = new Set()) {
   const takes = takesByClip(takeIndex);
   return (demos || []).flatMap((demo) => (demo.streaks || []).flatMap((streak) => {
     const uid = streakUid(demo.path, streak);
-    const listed = streak.selected === true || kept.has(streak) || isClipInProject(demo.path, streak, takes)
-      || (isSkipped(streak) && takes.has(uid));
-    return listed ? [{ demo, streak, uid, keys: takes.get(uid) || [] }] : [];
+    const counted = !isSkipped(streak) && (streak.selected === true || isClipInProject(demo.path, streak, takes));
+    const listed = counted || streak.selected === true || kept.has(streak) || takes.has(uid);
+    return listed ? [{ demo, streak, uid, keys: takes.get(uid) || [], counted }] : [];
   }));
 }
+
+/** How many clips the sidebar says the project has: as many as the page counts. */
+export const countPageClips = (demos, takeIndex) => collectClips(demos, takeIndex).filter((clip) => clip.counted).length;
 
 /** Whether a clip is drawn greyed: skipped, or a take of one marked Maybe. */
 export function isDimmed({ streak, keys }) {
@@ -147,11 +151,12 @@ export function passesFilters(clip, { search, recorder, demo }) {
   return (!recorder || clip.recorder === recorder) && (!demo || clip.demo.path === demo) && matchesSearch(clip.text, search);
 }
 
-/** How many of `clips` each tab lists, by its id. */
+/** How many clips each tab has, by its id. */
 export function tabCounts(clips) {
   const counts = Object.fromEntries(CLIP_TABS.map((tab) => [tab.id, 0]));
-  clips.forEach(({ streak }) => { counts[clipStatus(streak)] += 1; });
-  counts[''] = clips.length;
+  const counted = clips.filter((clip) => clip.counted);
+  counted.forEach(({ streak }) => { counts[clipStatus(streak)] += 1; });
+  counts[''] = counted.length;
   return counts;
 }
 
@@ -177,6 +182,16 @@ export function tickWords({ ticked, total, hidden }) {
 /** The main button's three jobs. Capture's two follow the setting "When a batch
  *  finishes"; Render is this page's own. */
 export const RUN = { CAPTURE_AND_RENDER: 'both', CAPTURE: 'capture', RENDER: 'render' };
+
+/** How many of `clips` a capture records once more: they have a take, or are said to. */
+export const capturedBefore = (clips) => clips.filter(({ streak, keys }) => keys.length > 0 || clipStatus(streak) !== PENDING).length;
+
+/** Capture's two readouts (`Required: 21.63 GB`, `Capture Output Free: 476.8 GB`) as this
+ *  page words them. One that holds no size, such as an error, is left as it is. */
+export function roomTexts(required, free) {
+  const sizeIn = (text) => text.match(/[\d.,]+ GB/)?.[0];
+  return [sizeIn(required) ? S.roomNeeded(sizeIn(required)) : required, sizeIn(free) ? S.roomFree(sizeIn(free)) : free];
+}
 
 /** What the main button does and on how many clips, with why not when it can't:
  *  `{ mode, count, reason }`. `rendersAfter`: the settings render what a batch captures. */

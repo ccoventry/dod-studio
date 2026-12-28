@@ -6,7 +6,7 @@
 
 import { button, el, find } from './shell_nodes.js';
 import { deleteNotes, isRendered, takesToDelete } from './clip_takes.js';
-import { clipStatus, takeFolderOf, tickWords } from './clips_page_logic.js';
+import { clipStatus, roomTexts, takeFolderOf, tickWords } from './clips_page_logic.js';
 import { createContextMenu } from './context_menu.js';
 import { logFrontendEvent } from './ipc_bridge.js';
 import { finishedTakeFolders } from './render_selection.js';
@@ -129,9 +129,10 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
   }
 
   function drawRoom() {
-    room.replaceChildren(...ROOM.map((id) => {
-      const from = find(id);
-      const line = el('span', '', from.textContent);
+    const readouts = ROOM.map(find);
+    const texts = roomTexts(...readouts.map((from) => from.textContent));
+    room.replaceChildren(...readouts.map((from, i) => {
+      const line = el('span', '', texts[i]);
       line.style.color = from.style.color;
       line.title = from.title;
       return line;
@@ -143,8 +144,7 @@ export function buildClipsTickBar(parent, { source, getShown, getTakeIndex, same
   drawRoom();
 
   function refresh() {
-    // A skipped clip is here for its take only, and no batch takes it.
-    const total = source.all().filter(({ streak }) => !isSkipped(streak)).length;
+    const total = source.all().filter((clip) => clip.counted).length;
     const ticked = source.ticked();
     const shown = new Set(getShown());
     const open = free([...shown]);

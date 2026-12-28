@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   canRender, clipStatus, collectClips, isDimmed, jobsByTake, killsWords, NO_RECORDER, passesFilters, renderState, RUN, runState,
-  isBlenderTake, sortClips, tabCounts, takeFolderOf, tickWords, videoOf, waitingText,
+  capturedBefore, countPageClips, isBlenderTake, roomTexts, sortClips, tabCounts, takeFolderOf, tickWords, videoOf, waitingText,
 } from './clips_page_logic.js';
 import { recordTake } from './take_index.js';
 import { recordRender } from './take_renders.js';
@@ -25,6 +25,9 @@ describe('the clips of the project', () => {
       streak(5, { curation: 'Skip' }), streak(6, { curation: 'Skip' }), streak(7),
     )];
     expect(names(collectClips(demos, takeIndex))).toEqual(['d#2', 'd#3', 'd#4', 'd#6', 'd#7']);
+    // The skipped one is there for its take; the sidebar's number leaves it out too.
+    expect(collectClips(demos, takeIndex).filter((clip) => !clip.counted).map((clip) => clip.uid)).toEqual(['d#6']);
+    expect(countPageClips(demos, takeIndex)).toBe(4);
   });
 
   it('keep one that was changed here, whatever it is now', () => {
@@ -116,6 +119,23 @@ describe('what a row says of its kills', () => {
   });
 });
 
+describe('before a capture', () => {
+  it('counts the clips it records again', () => {
+    const clips = [['t1'], []].flatMap((keys) => ['Pending', 'Captured'].map((status) => ({ keys, streak: { status } })));
+    expect(capturedBefore(clips)).toBe(3);
+    expect(S.capturesAgain(1, 1)).toBe('The ticked clip has a take already, and is captured again as a new one.');
+    expect(S.capturesAgain(2, 2)).toBe('All 2 ticked clips have a take already, and are captured again as new ones.');
+    expect(S.capturesAgain(1, 3)).toBe('1 of the 3 ticked clips has a take already, and is captured again as a new one.');
+  });
+
+  it("words Capture's own readouts of the room, and leaves an error alone", () => {
+    const { footerRequiredSpace } = STRINGS.CAPTURE_CONFIG;
+    const { exportPoolFree, EXPORT_POOL_ERROR } = STRINGS.MAIN;
+    expect(roomTexts(footerRequiredSpace('21.63'), exportPoolFree('476.8'))).toEqual(['Needs 21.63 GB', '476.8 GB free']);
+    expect(roomTexts(footerRequiredSpace('21.63'), EXPORT_POOL_ERROR)[1]).toBe(EXPORT_POOL_ERROR);
+  });
+});
+
 describe('the list', () => {
   const clip = (name, more = {}) => ({ name, text: `${name} d.dem\ndod_flash`, demo: { path: 'd' }, recorder: NO_RECORDER, keys: [], streak: streak(1), ...more });
   const none = { search: '', recorder: '', demo: '' };
@@ -131,8 +151,8 @@ describe('the list', () => {
   });
 
   it('counts each tab', () => {
-    const clips = ['Captured', 'None', undefined, 'Rendered'].map((status) => ({ streak: { status } }));
-    expect(tabCounts(clips)).toEqual({ '': 4, Pending: 2, Captured: 1, Rendered: 1 });
+    const clips = ['Captured', 'None', undefined, 'Rendered'].map((status) => ({ streak: { status }, counted: true }));
+    expect(tabCounts([...clips, { streak: { status: 'Captured' }, counted: false }])).toEqual({ '': 4, Pending: 2, Captured: 1, Rendered: 1 });
   });
 
   it('sorts, and leaves equal ones in the demos\' order', () => {

@@ -289,6 +289,17 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   cursor: not-allowed;
 }
 
+/* It stands beside the number it is part of. */
+.clips-run-again {
+  margin: 0 -4px 0 auto;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.clips-run-again:empty {
+  display: none;
+}
+
 .clips-run-count {
   min-width: 26px;
   padding: 3px 7px;

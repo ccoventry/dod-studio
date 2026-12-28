@@ -6,7 +6,7 @@
 // captured already.
 
 import { button, el, find, icon, panelOf } from './shell_nodes.js';
-import { RUN, runState, waitingText } from './clips_page_logic.js';
+import { capturedBefore, RUN, runState, waitingText } from './clips_page_logic.js';
 import { hasExportDir, isRenderBatchRunning, renderJobs } from './render_pane.js';
 import { JOB_STATUS } from './render_jobs.js';
 import { STRINGS } from './strings.js';
@@ -43,7 +43,9 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
   const main = button('clips-run-btn', undefined, { onClick: press });
   const label = el('span', 'clips-run-label');
   const count = el('span', 'clips-run-count');
-  main.append(label, count);
+  // Said on the button itself: a press records those a second time.
+  const again = el('span', 'clips-run-again');
+  main.append(label, again, count);
   const toggle = button('clips-run-more', undefined, { title: S.RUN_MENU_LABEL });
   toggle.setAttribute('aria-label', S.RUN_MENU_LABEL);
   toggle.append(icon(DOWN_ICON));
@@ -67,7 +69,8 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
   early.append(earlyBox, el('span', '', S.RENDER_WHILE_CAPTURING));
   early.title = STRINGS.RENDER_WHILE_CAPTURING.TITLE;
   const waiting = el('p', 'clip-second');
-  panel.append(early, waiting);
+  const againText = el('p', 'clip-second');
+  panel.append(early, againText, waiting);
   holder.append(main, toggle, panel);
   parent.append(holder);
 
@@ -112,10 +115,14 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
     holder.dataset.mode = state.mode;
     label.textContent = MODES[state.mode].label;
     count.textContent = state.count;
-    main.setAttribute('aria-label', S.runLabel(MODES[state.mode].label, state.count));
+    const twice = state.mode === RUN.RENDER ? 0 : capturedBefore(getTicked());
+    again.textContent = twice ? S.runAgain(twice) : '';
+    againText.textContent = twice ? S.capturesAgain(twice, state.count) : '';
+    againText.hidden = !twice;
+    main.setAttribute('aria-label', S.runLabel(MODES[state.mode].label, state.count, twice));
     // Greyed but still there for the keyboard and its tooltip, which says why.
     main.setAttribute('aria-disabled', String(!!state.reason));
-    main.title = state.reason || MODES[state.mode].text;
+    main.title = state.reason || [MODES[state.mode].text, againText.textContent].filter(Boolean).join(' ');
     choices.forEach(({ mode, choice, number }) => {
       choice.setAttribute('aria-pressed', String(mode === state.mode));
       number.textContent = mode === RUN.RENDER ? renders : ticked;

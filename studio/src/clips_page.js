@@ -159,8 +159,9 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     parts.tickBar.refresh();
     parts.run.refresh();
     const renders = renderJobs().length;
+    const counted = (clips) => clips.filter((clip) => clip.counted).length;
     const skipped = all.filter(({ streak }) => isSkipped(streak)).length;
-    parts.drawFoot({ shown: shown.length, all: all.length, skipped, renders, inRenderList: root.classList.contains(RENDER_LIST) });
+    parts.drawFoot({ shown: counted(shown), all: counted(all), skipped, renders, inRenderList: root.classList.contains(RENDER_LIST) });
     root.classList.toggle(HAS_RENDERS, renders > 0);
     root.classList.toggle(NONE_TICKED, source.ticked().length === 0);
   }

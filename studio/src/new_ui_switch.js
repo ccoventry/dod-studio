@@ -6,10 +6,10 @@
 
 import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
 import { createClipsPage } from './clips_page.js';
+import { countPageClips } from './clips_page_logic.js';
 import { createDemosPage } from './demos_page.js';
 import { createPageShell } from './page_shell.js';
 import { STRINGS } from './strings.js';
-import { countClips } from './take_index.js';
 
 const BOX = '#config-new-ui';
 
@@ -37,7 +37,7 @@ export function projectSummary({ session, demos, takeIndex }) {
     unsaved: session.needsSavePrompt(),
     newer: session.newerProjectNote(),
     demos: demos.length,
-    clips: countClips(demos, takeIndex),
+    clips: countPageClips(demos, takeIndex),
   };
 }
 
