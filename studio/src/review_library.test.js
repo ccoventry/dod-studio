@@ -417,8 +417,11 @@ describe('createReviewLibrary', () => {
 
     it('goes on without the mark when told to, and says so in the log', async () => {
       const { bridge, library, log } = await marked({ failures: 4, askUnsaved: answering(GO_ON) });
+      showToast.mockClear();
       expect(await library.flush()).toBe(true);
       expect(savedMarks(bridge)).toEqual([]);
+      // Around the tries, and around the one more that going on makes.
+      expect(showToast).toHaveBeenCalledTimes(2);
       expect(log).toHaveBeenCalledWith(STRINGS.REVIEW.libraryLeftUnsavedLog(1, new Error('locked')));
     });
 
@@ -524,6 +527,18 @@ describe('createReviewLibrary', () => {
       await new Promise((resolve) => { setTimeout(resolve, 20); });
       answer(KEEP_OPEN);
       expect(await Promise.all(closes)).toEqual([false, false]);
+      expect(askUnsaved).toHaveBeenCalledTimes(1);
+    });
+
+    it('a second close still trying when the first is answered ends with it', async () => {
+      let answer;
+      const askUnsaved = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+      const { library } = await marked({ failures: 99, askUnsaved });
+      const first = library.flush();
+      await vi.waitFor(() => expect(askUnsaved).toHaveBeenCalled());
+      const second = library.flush(); // its own tries would only start now
+      answer(KEEP_OPEN);
+      expect(await Promise.all([first, second])).toEqual([false, false]);
       expect(askUnsaved).toHaveBeenCalledTimes(1);
     });
 

@@ -228,12 +228,16 @@ export function createReviewLibrary({
     } while (last !== writing || (pending.size > 0 && !lastFailure));
   }
 
+  function showSaving() {
+    return showToast(STRINGS.REVIEW.LIBRARY_SAVING_TOAST, 'info', SAVING_TOAST_MS);
+  }
+
   /** Writes everything, trying again after a failure. Resolves whether it is
    *  all on disk. */
   async function writeWithRetries() {
     await writeEverything();
     if (pending.size === 0) return true;
-    const toast = showToast(STRINGS.REVIEW.LIBRARY_SAVING_TOAST, 'info', SAVING_TOAST_MS);
+    const toast = showSaving();
     for (const ms of retryWaitsMs) {
       await waitMs(ms);
       await writeEverything();
@@ -273,7 +277,9 @@ export function createReviewLibrary({
     if (answer !== UNSAVED_ANSWER.GO_ON) return answer;
     // Once more, and counted again: a mark made while it asked hasn't been
     // tried, and one of its writes may have saved them all.
+    const toast = showSaving();
     await writeEverything();
+    toast?.remove();
     const left = queuedStreaks();
     left.forEach((s) => leftUnsaved.set(s, workSignature(s)));
     if (left.length > 0) log(STRINGS.REVIEW.libraryLeftUnsavedLog(left.length, lastFailure ?? failure));

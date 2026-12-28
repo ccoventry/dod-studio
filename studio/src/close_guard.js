@@ -103,10 +103,11 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
         // saveSettings' own toast was held back as Studio was closing, so
         // this one says why the save failed and that Studio stayed open.
         // Sticky, as the batch's stay-open toast is (#1835): it says what
-        // the next close does.
+        // the next close does. A second close's isn't shown again, so the
+        // first one's stays the one to take down.
         saveFailedOnLastClose = true;
         setClosing(false);
-        notSavedToast = showToast(STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed(saved.error)), 'error', 0, { sticky: true }) ?? null;
+        notSavedToast = showToast(STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed(saved.error)), 'error', 0, { sticky: true }) ?? notSavedToast;
         return;
       }
       logFrontendEvent(STRINGS.CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG(saved.error));

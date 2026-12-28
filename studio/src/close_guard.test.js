@@ -131,6 +131,17 @@ describe('close guard (#1747)', () => {
     expect(closingFlag.setClosing.mock.calls).toEqual([[true], [false]]);
   });
 
+  it('two closes whose settings save fails leave a message the next close takes down (#2439)', async () => {
+    const toast = { remove: vi.fn() };
+    closingFlag.showToast.mockReturnValueOnce(toast); // the second is the same text: nothing new is shown
+    guard({ persistAppSettings: vi.fn(async () => ({ failed: true, error: 'locked' })) });
+    await Promise.all([closeHandler({ preventDefault: () => {} }), closeHandler({ preventDefault: () => {} })]);
+    expect(closingFlag.showToast).toHaveReturnedWith(toast);
+    toast.remove.mockClear();
+    await closeHandler({ preventDefault: () => {} });
+    expect(toast.remove).toHaveBeenCalledTimes(1);
+  });
+
   it('after a close answered Keep Studio open, a failed settings save is said again before one quits (#2439)', async () => {
     destroy.mockClear();
     const flushReviewLibrary = vi.fn(async () => true);
