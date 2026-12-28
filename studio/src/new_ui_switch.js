@@ -29,6 +29,13 @@ export function applyNewUi(value) {
   if (box) box.checked = saved;
 }
 
+/** Settles once start-up has shown the new look, or left it off. */
+let started = Promise.resolve();
+export const newUiStarted = () => started;
+
+/** Whether the new look shows now, whatever is saved. */
+export const isNewUiShown = () => document.documentElement.classList.contains('new-ui');
+
 /** What the sidebar shows of the project: `{ path, unsaved, newer, clips, demos }`,
  *  `newer` being what to know when a newer build saved it. */
 export function projectSummary({ session, demos, takeIndex }) {
@@ -47,7 +54,12 @@ export function projectSummary({ session, demos, takeIndex }) {
  * @param {object} app  session from project_session.js, getDemos(),
  *   getTakeIndex(), and persist() to save the settings file.
  */
-export async function startNewUi({ session, getDemos, getTakeIndex, persist }) {
+export function startNewUi(app) {
+  started = start(app);
+  return started;
+}
+
+async function start({ session, getDemos, getTakeIndex, persist }) {
   if (!await hookDllOverrideAllowed()) return;
   const box = document.querySelector(BOX);
   document.querySelector('#new-ui-row').style.display = '';

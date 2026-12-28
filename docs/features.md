@@ -143,6 +143,8 @@ Nine tabs. Every field saves to `settings.json` as soon as it changes.
 
 With **New look (unfinished)** on, all of this but Players is one **Settings** page: the same controls, moved, in sections with a list of them beside it (Game, Where files go, OBS, App; Picture, Clip length, Commands, Rendering, Clip names; Advanced). The update channel, its two switches, Check for Updates and the activity log are under App there. Help is a page in place of the Help menu, and Setup a page in place of its window.
 
+On a fresh install that page starts with a question, what do you want DoD Studio for, and asks only for the steps the answer needs: every step to capture and render clips, Half-Life and HLAE for just the in-game commands (the game doesn't start without HLAE), those two and the demos for watching and looking through demos. Capture and render also asks what the finished clips are for: **Editing** sets ProRes 422 at 120 fps, a fresh install's own settings, and **Watching and sharing** H.264 (Software) at 60 fps. The answer is under App in Settings as **What you use Studio for**; changing it there changes only what Setup asks for. Someone who used Studio before the question counts as capture and render and isn't asked. In the new look Setup opens by itself only on a fresh install, until it is finished, skipped or left for another page, and Demos then has one line naming what is still missing, in place of the checklist.
+
 ### 2.5 Demo Auditor
 
 One folder picker, then a tab per tool:

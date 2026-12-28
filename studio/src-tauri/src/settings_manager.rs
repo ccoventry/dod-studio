@@ -354,6 +354,12 @@ pub struct AppSettings {
     /// goes missing later opens the window again.
     #[serde(default)]
     pub setup_dismissed: bool,
+    /// What Studio is used for, Setup's first question in the new look
+    /// (`studio/src/setup_use.js`): "" until it is answered, which only a
+    /// fresh install is. A file from before it reads as "capture": someone
+    /// who already uses Studio is never asked.
+    #[serde(default = "setup_use_of_existing_install")]
+    pub setup_use: String,
     /// The one-time look at the pinned folders ran (#533): older builds
     /// pinned every folder + Add Folder scanned, and Studio lists them once
     /// so the user can unpin the ones they never chose.
@@ -571,6 +577,10 @@ fn default_renders_while_capturing() -> usize {
 fn default_windows_drive_keep_free_gb() -> u64 {
     native::sys::windows_drive::DEFAULT_KEEP_FREE_GB
 }
+pub(crate) fn setup_use_of_existing_install() -> String {
+    "capture".to_string()
+}
+
 fn default_dem_open_target() -> String {
     "analyzer".to_string()
 }
@@ -675,6 +685,7 @@ impl Default for AppSettings {
             demo_rename_lowercase: false,
             audit_look_in_zips: false,
             setup_dismissed: false,
+            setup_use: String::new(),
             pinned_folders_reviewed: false,
             scan_include_subfolders: default_scan_include_subfolders(),
             players: native::player_overrides::PlayerTable::default(),

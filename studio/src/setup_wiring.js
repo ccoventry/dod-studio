@@ -22,10 +22,13 @@ import { createMovieCopy } from './movie_copy_ui.js';
 import { refreshPathWarnings, refreshHlaeFfmpegStatus, linkHlaeToFfmpeg } from './config_wiring.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { staleIni, overrideIsSet } from './hlae_ffmpeg_status.js';
-import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, stepIndex, folderSpaces } from './setup_checklist.js';
+import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, folderSpaces } from './setup_checklist.js';
 import { renderSetupCard } from './setup_card.js';
 import { prefillSingleInstall } from './install_picker.js';
 import { createSetupWindow } from './setup_window.js';
+import { renderSetupLine } from './setup_line.js';
+import { applyClipSettings, applySetupUse, onSetupUsePicked, readSetupUse, setSetupUse } from './setup_use.js';
+import { isNewUiShown, newUiStarted } from './new_ui_switch.js';
 import { STRINGS } from './strings.js';
 
 const value = (sel) => document.querySelector(sel)?.value?.trim() || '';
@@ -131,9 +134,22 @@ export function createSetup({
   const card = document.querySelector('#setup-card');
   const tableWrapper = card?.parentElement?.querySelector('.table-wrapper');
 
+  /** The snapshot with the answer to the new look's question; today's look has none. */
+  const current = () => ({ ...snapshot, use: isNewUiShown() ? readSetupUse() : 'capture' });
+
+  /** What is missing, on Demos: today's checklist, or the new look's line. The answer
+   *  is whether it stands in for the empty queue. */
+  function drawCard(checklist) {
+    const line = isNewUiShown();
+    card?.classList.toggle('setup-line', line);
+    if (!line) return renderSetupCard(card, { checklist, snapshot }, { fix, open: openWindow });
+    if (card) renderSetupLine(card, checklist, openWindow);
+    return false;
+  }
+
   function draw() {
-    const checklist = setupChecklist(snapshot);
-    const showing = renderSetupCard(card, { checklist, snapshot }, { fix, open: openWindow });
+    const checklist = setupChecklist(current());
+    const showing = drawCard(checklist);
     // The card stands in for the empty queue rather than sitting above it.
     if (tableWrapper) tableWrapper.style.display = showing && snapshot.demoCount === 0 ? 'none' : '';
     win.render();
@@ -143,7 +159,7 @@ export function createSetup({
   async function refresh() {
     const mine = ++generation;
     const next = await gather();
-    if (mine !== generation) return setupChecklist(snapshot);
+    if (mine !== generation) return setupChecklist(current());
     snapshot = next;
     return draw();
   }
@@ -240,8 +256,17 @@ export function createSetup({
     },
   });
 
+  /** Setup as it was before the question: today's look, and in the new one someone who
+   *  was never asked. */
+  const isTodays = () => current().use === 'capture';
+
+  async function stopOpening() {
+    setupDismissed = true;
+    await persistAppSettings();
+  }
+
   const win = createSetupWindow({
-    getSnapshot: () => snapshot,
+    getSnapshot: current,
     pickHl: () => pickExe('#hl-path-input', STRINGS.MAIN.SELECT_HL_EXE_TITLE),
     pickHlae: () => pickExe('#hlae-path-input', STRINGS.MAIN.SELECT_HLAE_EXE_TITLE),
     linkFfmpeg: async () => { await linkHlaeToFfmpeg(); await refresh(); },
@@ -260,14 +285,24 @@ export function createSetup({
     addFolder,
     removeFolder,
     pickDemoFolder: () => pickFolder('queue.add_folder', STRINGS.MAIN.SELECT_DEMO_FOLDER_TITLE),
-    onSkip: async () => {
-      setupDismissed = true;
+    answer: async (use, { forClips }) => {
+      const before = readSetupUse();
+      setSetupUse(use);
+      applyClipSettings(use, { before, forClips });
+      draw();
       await persistAppSettings();
+    },
+    onSkip: stopOpening,
+    onLeave: async () => {
+      if (!isTodays()) await stopOpening();
     },
     onFinish: async (demoFolder) => {
       // Finishing re-arms the launch check, so a required path that goes
       // missing later brings the window back.
-      setupDismissed = false;
+      // Not in the new look, where Setup opens by itself for a fresh install alone.
+      setupDismissed = !isTodays();
+      // Someone who set Studio up in today's look isn't asked in the new one.
+      if (readSetupUse() === '') applySetupUse('capture');
       await persistAppSettings();
       switchNavTab('workspace');
       setCaptureDetailSubtab('highlights');
@@ -295,6 +330,15 @@ export function createSetup({
     document.querySelector(sel)?.addEventListener('change', () => refresh());
   }
   window.addEventListener('focus', () => refresh());
+  // The two looks draw what is missing in their own way.
+  document.querySelector('#config-new-ui')?.addEventListener('change', () => refresh());
+  onSetupUsePicked(async (use) => {
+    setSetupUse(use);
+    // An answer given in Settings brings no Setup up at the next start.
+    setupDismissed = true;
+    draw();
+    await persistAppSettings();
+  });
 
   document.querySelector('#setup-menu-btn')?.addEventListener('click', async () => {
     const checklist = await refresh();
@@ -302,13 +346,22 @@ export function createSetup({
   });
 
   /** First draw at launch; opens the window when something required is
-   *  missing and setup was not skipped. On a PC with one Half-Life install
+   *  missing and setup was not skipped, and in the new look only for a fresh
+   *  install, on its question. On a PC with one Half-Life install
    *  and no hl.exe set yet, its hl.exe is filled in first (#931), and the
    *  window opens on that step so the user sees what was picked. */
   async function start() {
+    await newUiStarted();
     const prefilled = await prefillSingleInstall().catch(() => false);
-    const checklist = await refresh();
-    if (shouldOpenSetupAtLaunch(checklist, setupDismissed)) openWindow(prefilled ? stepIndex('hl') : checklist.nextIndex);
+    let checklist = await refresh();
+    // Set up already, before there was a question or without Setup: nothing to ask.
+    if (readSetupUse() === '' && setupChecklist({ ...snapshot, use: 'capture' }).allRequiredDone) {
+      applySetupUse('capture');
+      checklist = draw();
+    }
+    if (isNewUiShown() && isTodays()) return;
+    if (!shouldOpenSetupAtLaunch(checklist, setupDismissed)) return;
+    openWindow(prefilled && checklist.steps[checklist.nextIndex].key !== 'use' ? 'hl' : checklist.nextIndex);
   }
 
   return { refresh, start, isDismissed: () => setupDismissed, isOpen: () => win.isOpen() };
