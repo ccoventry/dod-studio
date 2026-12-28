@@ -145,6 +145,7 @@ fn a_take_rendered_and_deleted_while_capturing_verifies_as_captured() {
         output_path: "D:/clips/a.mov".into(),
         output_size_bytes: Some(10),
         error: None,
+        take: None,
         take_recorded_unix_ms: None,
     };
     let meta = SessionMeta {

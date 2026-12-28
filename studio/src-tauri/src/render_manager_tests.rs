@@ -48,6 +48,7 @@ fn attempt(stream: &str, outcome: RenderOutcome, path: &str) -> RenderAttempt {
         output_path: path.to_string(),
         output_size_bytes: Some(7),
         error: None,
+        take: None,
         take_recorded_unix_ms: None,
     }
 }

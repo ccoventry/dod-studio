@@ -1146,7 +1146,9 @@ fn spawn_scheduler(
                                 output_path: String::new(),
                                 output_size_bytes: None,
                                 error: None,
-                                // Filled in by `record_render_start` (#2365).
+                                // `record_render_start` names the take (#2316)
+                                // and fills in when it was recorded (#2365).
+                                take: None,
                                 take_recorded_unix_ms: None,
                             };
                             job.begin_attempt(attempt.started_unix_ms);
