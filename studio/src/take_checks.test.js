@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { findingLine, findingLines, checkChip, checksProgress, createTakeChecks, CHECK_STATE } from './take_checks.js';
-import { RECHECK_MS } from './take_preview.js';
+import { RECHECK_MS, RETRY_MS } from './take_preview.js';
 
 const job = (over = {}) => ({ id: '0', take_folder: 'D:/caps/s/chain_01_b0/take0000', stream_folder: 'all', ...over });
 
@@ -182,6 +182,37 @@ describe('take checks (#1084)', () => {
       await settle();
       expect(t.checks.stateFor(KEY).status).toBe(CHECK_STATE.DONE);
       expect(t.checks.progress()).toBeNull();
+    });
+
+    it('whose check then failed is tried again after a wait that grows, and shows its new result', async () => {
+      const t = await checkedOnce();
+      t.check = vi.fn(async () => { throw 'no stream'; });
+      const syncAt = async (ms) => {
+        t.clock = ms;
+        t.checks.sync([job()]);
+        await settle();
+      };
+      // The drive is gone, or the video is still being copied.
+      const failedAt = RECHECK_MS;
+      await syncAt(failedAt);
+      expect(t.checks.stateFor(KEY).status).toBe(CHECK_STATE.FAILED);
+      await syncAt(failedAt + RETRY_MS - 1);
+      expect(t.check).toHaveBeenCalledTimes(1);
+      await syncAt(failedAt + RETRY_MS);
+      expect(t.check).toHaveBeenCalledTimes(2);
+      // The second failure waits twice as long.
+      await syncAt(failedAt + RETRY_MS * 3 - 1);
+      expect(t.check).toHaveBeenCalledTimes(2);
+      let answer;
+      t.check = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
+      await syncAt(failedAt + RETRY_MS * 3);
+      expect(t.checks.stateFor(KEY).status).toBe(CHECK_STATE.FAILED);
+      t.handlers.take_checks_progress({ payload: { take_folder: job().take_folder, done: 1, total: 4 } });
+      expect(t.checks.stateFor(KEY).status).toBe(CHECK_STATE.CHECKING);
+      answer({ findings: [BLACK] });
+      await settle();
+      expect(t.checks.stateFor(KEY)).toMatchObject({ status: CHECK_STATE.DONE, error: '', failures: 0 });
+      expect(t.checks.stateFor(KEY).result.findings).toEqual([BLACK]);
     });
 
     it('is asked again after a pause that stopped it', async () => {
