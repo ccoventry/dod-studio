@@ -43,6 +43,8 @@ const SAVE_DELAY_MS = 400;
 /** The waits before each further try of a last save that failed: a virus
  *  scanner or a backup that has the file open lets go of it in moments. */
 const RETRY_WAITS_MS = [250, 750];
+/** The saving message goes when the tries end, not by itself before that. */
+const SAVING_TOAST_MS = 60000;
 
 /** The answers to the question about marks the last save couldn't write. */
 export const UNSAVED_ANSWER = Object.freeze({ TRY_AGAIN: 'try_again', GO_ON: 'go_on', KEEP_OPEN: 'keep_open' });
@@ -145,9 +147,9 @@ export function createReviewLibrary({
   // The writes under way, one after another: a batch that started later must
   // not land before, and then under, an older one.
   let writing = Promise.resolve();
-  // The question about marks that can't be saved, while it is open: a second
-  // close (the title bar's X clicked again) takes the same answer.
-  let unsavedAnswer = null;
+  // The last save under way: a second close (the title bar's X clicked again)
+  // waits for the same one, and so takes the same answer.
+  let lastSave = null;
   // The highlights the user went on without, each with its work as it was then:
   // a close that comes back to them doesn't ask about the same ones twice.
   const leftUnsaved = new WeakMap();
@@ -206,6 +208,7 @@ export function createReviewLibrary({
         const entries = {};
         changes.forEach((streak, id) => { entries[id] = libraryEntry(streak); });
         await bridge.update(key, name, entries);
+        changes.forEach((streak) => leftUnsaved.delete(streak));
       } catch (err) {
         // ipc_bridge has shown the error. Queued again, so the next change
         // or the close tries once more instead of dropping the marks.
@@ -230,7 +233,7 @@ export function createReviewLibrary({
   async function writeWithRetries() {
     await writeEverything();
     if (pending.size === 0) return true;
-    const toast = showToast(STRINGS.REVIEW.LIBRARY_SAVING_TOAST, 'info');
+    const toast = showToast(STRINGS.REVIEW.LIBRARY_SAVING_TOAST, 'info', SAVING_TOAST_MS);
     for (const ms of retryWaitsMs) {
       await waitMs(ms);
       await writeEverything();
@@ -244,11 +247,15 @@ export function createReviewLibrary({
    *  the window, so a write that keeps failing is asked about. Resolves false
    *  when the user keeps Studio open instead, and otherwise true: everything is
    *  on disk, or they go on without it. */
-  async function flush() {
+  function flush() {
+    lastSave ??= saveOrAsk().finally(() => { lastSave = null; });
+    return lastSave;
+  }
+
+  async function saveOrAsk() {
     while (!(await writeWithRetries())) {
       if (queuedStreaks().every((s) => leftUnsaved.get(s) === workSignature(s))) return true;
-      unsavedAnswer ??= askAboutQueued().finally(() => { unsavedAnswer = null; });
-      const answer = await unsavedAnswer;
+      const answer = await askAboutQueued();
       if (answer === UNSAVED_ANSWER.GO_ON) return true;
       if (answer === UNSAVED_ANSWER.KEEP_OPEN) return false;
     }
@@ -263,12 +270,13 @@ export function createReviewLibrary({
   async function askAboutQueued() {
     const failure = lastFailure;
     const answer = await askUnsaved(queuedStreaks().length, failure, () => pending.size > 0);
-    // Counted again: a change meanwhile may have saved them all.
+    if (answer !== UNSAVED_ANSWER.GO_ON) return answer;
+    // Once more, and counted again: a mark made while it asked hasn't been
+    // tried, and one of its writes may have saved them all.
+    await writeEverything();
     const left = queuedStreaks();
-    if (answer === UNSAVED_ANSWER.GO_ON && left.length > 0) {
-      left.forEach((s) => leftUnsaved.set(s, workSignature(s)));
-      log(STRINGS.REVIEW.libraryLeftUnsavedLog(left.length, failure));
-    }
+    left.forEach((s) => leftUnsaved.set(s, workSignature(s)));
+    if (left.length > 0) log(STRINGS.REVIEW.libraryLeftUnsavedLog(left.length, lastFailure ?? failure));
     return answer;
   }
 

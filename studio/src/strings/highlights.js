@@ -200,7 +200,7 @@ export const HIGHLIGHTS_STRINGS = {
     // The last save as Studio closes kept failing (#2439). The error is listed under the message.
     LIBRARY_UNSAVED_TITLE: 'Review marks not saved',
     libraryUnsavedMessage: (highlights) =>
-      `The latest changes to ${counted(highlights, 'highlight', 'highlights')} couldn't be added to your saved Review marks. To keep them, try again, or keep Studio open and save them in a project.`,
+      `The latest changes to ${counted(highlights, 'highlight', 'highlights')} couldn't be added to your saved Review marks. If you go on, they are lost, unless they are in a project you saved. To keep them, try again, or keep Studio open and save them in a project.`,
     LIBRARY_KEEP_OPEN: 'Keep Studio open',
     LIBRARY_TRY_AGAIN: 'Try again',
     LIBRARY_GO_ON_UNSAVED: 'Go on without saving',

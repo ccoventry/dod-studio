@@ -80,6 +80,9 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
     // below is about the settings, so it isn't the save's try either.
     try {
       if ((await flushReviewLibrary()) === false) {
+        // The settings weren't tried this time, so the next close that can't
+        // save them says so again rather than quitting without them.
+        saveFailedOnLastClose = false;
         setClosing(false);
         return;
       }

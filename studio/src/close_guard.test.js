@@ -131,6 +131,19 @@ describe('close guard (#1747)', () => {
     expect(closingFlag.setClosing.mock.calls).toEqual([[true], [false]]);
   });
 
+  it('after a close answered Keep Studio open, a failed settings save is said again before one quits (#2439)', async () => {
+    destroy.mockClear();
+    const flushReviewLibrary = vi.fn(async () => true);
+    guard({ flushReviewLibrary, persistAppSettings: vi.fn(async () => ({ failed: true, error: 'locked' })) });
+    await closeHandler({ preventDefault: () => {} }); // says the settings aren't saved
+    flushReviewLibrary.mockResolvedValueOnce(false);
+    await closeHandler({ preventDefault: () => {} }); // Keep Studio open
+    closingFlag.showToast.mockClear();
+    await closeHandler({ preventDefault: () => {} });
+    expect(closingFlag.showToast).toHaveBeenCalledTimes(1);
+    expect(destroy).not.toHaveBeenCalled();
+  });
+
   it("the settings save's own answer reaches the guard, so a failed save keeps Studio open (#2012)", async () => {
     // As main.js passes it: the function itself, not a wrapper that could
     // drop its { failed } answer.

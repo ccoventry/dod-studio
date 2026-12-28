@@ -387,7 +387,7 @@ describe('createReviewLibrary', () => {
       expect(await library.flush()).toBe(true);
       expect(savedMarks(bridge)).toEqual(['Keep']);
       expect(askUnsaved).not.toHaveBeenCalled();
-      expect(showToast).toHaveBeenCalledWith(STRINGS.REVIEW.LIBRARY_SAVING_TOAST, 'info');
+      expect(showToast).toHaveBeenCalledWith(STRINGS.REVIEW.LIBRARY_SAVING_TOAST, 'info', expect.any(Number));
     });
 
     it('says nothing when the first write works', async () => {
@@ -416,7 +416,7 @@ describe('createReviewLibrary', () => {
     });
 
     it('goes on without the mark when told to, and says so in the log', async () => {
-      const { bridge, library, log } = await marked({ failures: 3, askUnsaved: answering(GO_ON) });
+      const { bridge, library, log } = await marked({ failures: 4, askUnsaved: answering(GO_ON) });
       expect(await library.flush()).toBe(true);
       expect(savedMarks(bridge)).toEqual([]);
       expect(log).toHaveBeenCalledWith(STRINGS.REVIEW.libraryLeftUnsavedLog(1, new Error('locked')));
@@ -432,6 +432,32 @@ describe('createReviewLibrary', () => {
       expect(await library.flush()).toBe(false);
       expect(askUnsaved).toHaveBeenCalledTimes(2);
       expect(askUnsaved.mock.calls[1][0]).toBe(2);
+    });
+
+    it('asks again about a mark that was saved after all, then changed back', async () => {
+      const { a, state, library, askUnsaved } = await marked({ failures: 4, askUnsaved: answering(GO_ON, KEEP_OPEN) });
+      await library.flush();
+      for (const mark of ['Skip', 'Keep']) {
+        a.curation = mark;
+        library.sync();
+        if (mark === 'Keep') state.failures = 99;
+        await library.flush();
+      }
+      expect(askUnsaved).toHaveBeenCalledTimes(2);
+    });
+
+    it('a mark made while it asks is tried before going on, and counted when it fails', async () => {
+      const made = {};
+      const askUnsaved = vi.fn(async () => {
+        made.b.curation = 'Maybe';
+        made.library.sync();
+        return GO_ON;
+      });
+      Object.assign(made, await marked({ failures: 99, askUnsaved }));
+      const before = made.bridge.update.mock.calls.length;
+      expect(await made.library.flush()).toBe(true);
+      expect(made.bridge.update.mock.calls.length - before).toBe(4);
+      expect(made.log).toHaveBeenCalledWith(STRINGS.REVIEW.libraryLeftUnsavedLog(2, new Error('locked')));
     });
 
     it('a mark made while the last save is being written is on disk too before it ends', async () => {
