@@ -180,6 +180,55 @@ fn sound_is_measured_on_the_video_clock_when_gaps_were_sped_up() {
     assert_eq!(notes(&evidence), vec![]);
 }
 
+/// A 60 fps direct-to-video take of a 60 s clip with six 4 s gaps at 4x, and
+/// no frame count from the hook, so its sound is held to the span. Returned
+/// with the length HLAE records it at, 0.34 s under the plan's 42 s.
+fn six_gaps_at_60_fps(sound_under_secs: f64) -> (TakeEvidence, f64) {
+    let gapped = TakePlan {
+        sped_up: (0..6u8)
+            .map(|gap| f64::from(gap) * 10.0 + 4.0)
+            .map(|from_secs| SpedUp {
+                from_secs,
+                to_secs: from_secs + 4.0,
+                speed: 4.0,
+            })
+            .collect(),
+        ..plan(60.0)
+    };
+    let recorded_secs = gapped.as_recorded_at(60.0).video_length_secs();
+    let sound_secs = recorded_secs - sound_under_secs;
+    let evidence = TakeEvidence {
+        game: Some(ClipSummary {
+            frames: None,
+            ..summary(0, 5.0, 65.0)
+        }),
+        plan: Some(gapped),
+        files: TakeFiles::DirectToVideo(MovieFiles {
+            video: Measure::Known((sound_secs * 60.0).round() as u64),
+            sound: Sound::Finished(Some(sound_secs)),
+            capture_fps: 60,
+        }),
+        ..whole_movie()
+    };
+    (evidence, recorded_secs)
+}
+
+#[test]
+fn a_whole_take_with_many_sped_up_gaps_is_held_to_the_length_hlae_records() {
+    let (evidence, recorded_secs) = six_gaps_at_60_fps(0.0);
+    assert!(42.0 - recorded_secs > TIME_SLACK_SECS, "{recorded_secs}");
+    assert_eq!(notes(&evidence), vec![]);
+}
+
+#[test]
+fn a_sound_past_the_slack_of_the_length_hlae_records_is_not_captured() {
+    let (evidence, recorded_secs) = six_gaps_at_60_fps(TIME_SLACK_SECS + 0.01);
+    let Some(Refusal::SoundShort { game_secs, .. }) = refusal(&evidence) else {
+        panic!("not refused for its sound: {:?}", judge(&evidence));
+    };
+    assert!((game_secs - recorded_secs).abs() < 1e-9);
+}
+
 #[test]
 fn no_sound_because_export_was_off_is_captured_with_a_note() {
     let evidence = movie(Measure::Known(1000), Sound::Off);

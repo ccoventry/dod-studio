@@ -660,7 +660,12 @@ fn check_movie(
     }
     let game_secs = match game_frames {
         Some(frames) if movie.capture_fps > 0 => Some(f64::from(frames) / fps),
-        _ => game.and_then(|g| span_video_secs(g, plan)),
+        _ => {
+            // HLAE holds each sped-up stretch a moment past its planned end, so
+            // a take with several runs short of the plan by more than the slack.
+            let recorded = plan.map(|plan| plan.as_recorded_at(fps));
+            game.and_then(|g| span_video_secs(g, recorded.as_ref()))
+        }
     };
     if let (Some(game_secs), Sound::Finished(Some(sound_secs))) = (game_secs, movie.sound) {
         if past(game_secs - sound_secs, TIME_SLACK_SECS) {
