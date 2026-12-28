@@ -28,7 +28,8 @@ import sys
 
 # A path matches a pattern when the pattern ends in `/` and the path starts with
 # it, or when the whole path (or, for patterns without a `/`, its file name, so
-# `Cargo.toml` is every crate's manifest) matches the glob.
+# `Cargo.toml` is every crate's manifest) matches the glob. In a pattern with a
+# `/`, `*` stays inside one folder: `tools/*.py` is not `tools/hd/a.py`.
 ALWAYS_ALL = [
     "Cargo.toml", "Cargo.lock",
     "package.json", "package-lock.json",
@@ -57,13 +58,19 @@ RUST = [
     "studio/src/render_clear_refusals.js",
     "studio/src/watch_in_game_logic.js",
 ]
+# The hook's own Python tools build into nothing, and the one Rust test that
+# reads any (source-checks' crash_sites.rs) runs on every PR (#1798). Not
+# tools/hd/: tests in native/src/hd/ read its scripts, and the app ships them.
+RUST_EXCLUDE = ["goldsrc-hooks/tools/*.py"]
 
 # Hooks 32-bit: the hook crate, the crates it depends on, and the native files
-# its tests read (native/src/sys/: the pipe and review-request tables).
+# its tests read (native/src/sys/: the pipe and review-request tables). No Python:
+# nothing in the crate reads its tools' scripts, tools/hd/ included (#1798).
 HOOKS = [
     "goldsrc-hooks/", "analysis/", "dod/", "dem-patch/", "lock-recover/", "localizations/", "native/src/sys/",
     "rustfmt.toml", "clippy.toml",
 ]
+HOOKS_EXCLUDE = ["goldsrc-hooks/tools/*.py", "goldsrc-hooks/tools/hd/*.py"]
 
 # The Playwright suite: the frontend, its harness and its config. Vitest is not
 # here; it reads Rust and web-analyzer files, so it runs on every PR (in
@@ -93,7 +100,8 @@ def matches(path, pattern):
     if pattern.endswith("/"):
         return path.startswith(pattern)
     if "/" in pattern:
-        return fnmatch.fnmatchcase(path, pattern)
+        names, globs = path.split("/"), pattern.split("/")
+        return len(names) == len(globs) and all(map(fnmatch.fnmatchcase, names, globs))
     return fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], pattern)
 
 
@@ -111,8 +119,8 @@ def decide(event, base, paths):
     if everything:
         return {name: True for name in OUTPUTS}
     areas = {
-        "rust": any_match(paths, RUST),
-        "hooks": any_match(paths, HOOKS),
+        "rust": any_match(paths, RUST, RUST_EXCLUDE),
+        "hooks": any_match(paths, HOOKS, HOOKS_EXCLUDE),
         "frontend": any_match(paths, FRONTEND, FRONTEND_EXCLUDE) or any_match(paths, FRONTEND_ALSO),
         "web_python": any_match(paths, WEB_AND_PYTHON),
         "hd_tools": any_match(paths, HD_TOOLS),
