@@ -35,7 +35,7 @@ function setFileIndicator(text) {
 }
 
 /** Says above every tab that `report` covers only the first of its demo's
- *  maps; hidden for a demo of one map and with no `report`. */
+ *  maps; hidden for a demo of one map and with no `report` (clearReport). */
 function showSeveralMaps(report) {
   const maps = multiMapList(report);
   severalMapsNotice.hidden = !maps;
@@ -54,8 +54,15 @@ function showDemoReport(file, analysis) {
   setFileIndicator(file.name);
 }
 
-function showAnalyzing(pct) {
+/** Drops the report on show, its notice too: without it a tab's click would
+ *  draw the last demo's again. The caller then writes what shows instead. */
+function clearReport() {
   showSeveralMaps(null);
+  showReport(null);
+}
+
+function showAnalyzing(pct) {
+  clearReport();
   if (!tabContent) return;
   tabContent.innerHTML = pct == null
     ? `<p class="analyzer-empty">${STRINGS.ANALYZER.ANALYZING_DEMO_ELLIPSIS}</p>`
@@ -63,7 +70,7 @@ function showAnalyzing(pct) {
 }
 
 function showFailed(err) {
-  showSeveralMaps(null);
+  clearReport();
   if (tabContent) {
     tabContent.innerHTML = `<p class="analyzer-empty" style="color:#f44336;">${STRINGS.ANALYZER.analyzeFailed(escapeHtml(err))}</p>`;
   }
@@ -243,7 +250,7 @@ function handleFiles(fileList) {
     generation++;
     batch = [];
     if (batchPanel) batchPanel.hidden = true;
-    showSeveralMaps(null);
+    clearReport();
     if (tabContent) tabContent.innerHTML = `<p class="analyzer-empty">${STRINGS.BATCH.NO_DEMO_FILES}</p>`;
     setFileIndicator('');
     return;

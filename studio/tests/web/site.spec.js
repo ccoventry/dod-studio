@@ -125,6 +125,45 @@ test('an analyzer file that fails to download says to reload, and a later drop w
   await expect(report(page)).toContainText(TAB_TEXT.summary);
 });
 
+test('a demo of several maps gets a notice above every tab, and only with its own report (#2273)', async ({ page, problems }) => {
+  // The fixture holds one map: the worker's answer is given `window.recorded`.
+  await page.addInitScript(() => {
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      set onmessage(handler) {
+        super.onmessage = (e) => {
+          if (e.data.type === 'done' && window.recorded) e.data.analysis.state.signon_maps = window.recorded;
+          handler(e);
+        };
+      }
+    };
+  });
+  await page.goto('./');
+  const demo = demoFile('ci_fixture.dem', readFileSync(FIXTURE));
+  const notice = page.locator('#several-maps-notice');
+  await expect(notice).toBeHidden();
+
+  await page.evaluate(() => { window.recorded = ['dod_anzio', 'dod_flash']; });
+  await page.setInputFiles('#file-input', demo);
+  await expect(notice).toHaveText('This demo recorded 2 maps (dod_anzio, dod_flash). '
+    + 'This report covers only the first. The DoD Studio app can split it into one demo per map.');
+  await openTab(page, 'scoreboard');
+  await expect(notice).toBeVisible();
+
+  // A demo that fails takes the last report with it, the notice too.
+  await page.setInputFiles('#file-input', demoFile('broken.dem', Buffer.from('not a demo')));
+  await expect(report(page)).toContainText('Failed to analyze demo');
+  await expect(notice).toBeHidden();
+  await openTab(page, 'summary');
+  await expect(report(page)).not.toContainText(TAB_TEXT.summary);
+  problems.expected.push((p) => p.startsWith('console: Failed to analyze'));
+
+  await page.evaluate(() => { window.recorded = null; });
+  await page.setInputFiles('#file-input', demo);
+  await expect(report(page)).toContainText(TAB_TEXT.summary);
+  await expect(notice).toBeHidden();
+});
+
 test('a batch lists every demo, and a file that is no demo says why', async ({ page, problems }) => {
   await page.goto('./');
   await page.setInputFiles('#file-input', [

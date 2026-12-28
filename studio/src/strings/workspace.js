@@ -412,6 +412,9 @@ export const WORKSPACE_STRINGS = {
     // one count when there are more than queue_split.js's FIRST_MAP_LINES_MAX.
     captureFirstMapOnlyDemo: (name, maps) => {
       const rest = maps.slice(1);
+      if (rest.every((map) => map === maps[0])) {
+        return `[capture] ${name} recorded ${maps[0]} ${maps.length} times: capturing the first only (split the demo to capture the rest)`;
+      }
       return `[capture] ${name} recorded ${maps.length} maps: capturing ${maps[0]} only; `
         + `${rest.join(', ')} ${rest.length === 1 ? 'is' : 'are'} left out (split the demo to capture ${rest.length === 1 ? 'it' : 'them'})`;
     },

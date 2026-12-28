@@ -35,6 +35,7 @@ const CEILINGS = {
   // Over the prompt once #1866's Find Moved Videos list (its toasts, labels and
   // log lines) met dev's #2302 plural wording: its size (606) plus 3%.
   'strings/render.js': 624,
+  'strings/workspace.js': 622, // its size (604) plus 3%: past 600 with a demo that loaded one map again and again named once (#2273), still the workspace's text
   'overview_draw.js': 908,
   'master_pane.js': 892,
   'project_session.js': 686,

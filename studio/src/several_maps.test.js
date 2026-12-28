@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { firstMapKills, mapNames, multiMapList } from './several_maps.js';
+import { STRINGS as WEB } from '../../web-analyzer/www/strings.js';
 
 describe('multiMapList', () => {
   it('lists the maps of a demo that recorded two or more', () => {
@@ -37,6 +38,15 @@ describe('mapNames', () => {
     expect(mapNames(['dod_anzio', 'dod_flash', 'dod_flash'])).toBe('dod_anzio, dod_flash, dod_flash');
     expect(mapNames(['dod_anzio', 'dod_anzio', 'dod_anzio'])).toBe('dod_anzio each time');
     expect(mapNames(['dod_anzio'])).toBe('dod_anzio');
+  });
+});
+
+describe("the web analyzer's notice", () => {
+  it('names the maps, and says when no one gets a kill on the first (#1938)', () => {
+    expect(WEB.severalMaps(['dod_anzio', 'dod_flash'], false)).toBe('This demo recorded 2 maps (dod_anzio, dod_flash). '
+      + 'This report covers only the first. The DoD Studio app can split it into one demo per map.');
+    expect(WEB.severalMaps(['dod_anzio', 'dod_anzio'], true)).toBe('This demo recorded 2 maps (dod_anzio each time). '
+      + 'This report covers only the first, where no one gets a kill. The DoD Studio app can split it into one demo per map.');
   });
 });
 
