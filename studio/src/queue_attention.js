@@ -15,6 +15,7 @@
 // queue; a group offer's × is Not now and its Never is saved (demo_groups.js).
 
 import { logFrontendEvent } from './ipc_bridge.js';
+import { focusableFromCode, focusBox, isOnDialogBox, returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { getRowActionHandlers, removeQueuedDemo, removeQueuedDemoAsking, setQueueAttentionView } from './master_pane.js';
 import { JOB, multiMapHint, isMultiMapDemo, isSplitting, startSplit } from './queue_multimap.js';
 import { damagedRepairHint, isRepairing, startRepair } from './queue_repair_hint.js';
@@ -62,6 +63,25 @@ function problemOf(item) {
   if (item.kind === KIND.CAMERA) return A.CAMERA_PROBLEM;
   const { half } = item.set;
   return A.groupProblem({ player: half.recorder_name, map: half.map, server: half.server, sure: half.confidence === 'Strong' });
+}
+
+/** The buttons of a row or a section's heading. The × is a row's last. */
+const buttonsIn = (place) => [...place.querySelectorAll('button')];
+
+/** Where the focus is among the window's rows: the section, the row (none on
+ *  a heading) and its place, and which button counted from the last, so the ×
+ *  stays the × when a row's own buttons change. Null anywhere else. */
+function focusSpot(rows) {
+  const active = document.activeElement;
+  if (!active || !rows.contains(active)) return null;
+  const section = active.closest('.queue-attention-section');
+  const row = active.closest('.queue-attention-row');
+  const buttons = buttonsIn(row ?? active.closest('.queue-attention-heading') ?? section);
+  return {
+    kind: section.dataset.kind,
+    row: row && { id: row.dataset.item, at: [...section.querySelectorAll('.queue-attention-row')].indexOf(row) },
+    fromLast: buttons.length - buttons.indexOf(active),
+  };
 }
 
 function cell(className) {
@@ -206,16 +226,37 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   /** A redraw replaces every button in the window, the one a confirm gives
    *  the focus back to included (Remove all is redrawn disabled while its
    *  confirm is open; a removed demo's row is gone), so the focus would be
-   *  left on nothing (#2418). It goes to the section's own do-all button, or
-   *  to Close once the section is gone or that button is disabled. Does
-   *  nothing while the focus is in the window or another dialog is open. */
+   *  left on nothing (#2418), or on the window's box. It goes to the section's
+   *  own do-all button, or to Close once the section is gone or that button is
+   *  disabled. Does nothing while a control of the window has the focus or
+   *  another dialog is open. */
   function keepFocusInWindow(kind) {
     if (!isOpen() || isDialogOpenBesides(modal)) return;
-    const active = document.activeElement;
-    if (active && active !== document.body && modal.contains(active)) return;
+    if (modal.contains(document.activeElement) && !isOnDialogBox(modal)) return;
     const section = [...($('#queue-attention-rows')?.children || [])].find((s) => s.dataset?.kind === kind);
     const doAll = section?.querySelector('.queue-attention-all');
     (doAll && !doAll.disabled ? doAll : $('#queue-attention-close-btn'))?.focus();
+  }
+
+  /** Puts the focus back where it was (`spot`, focusSpot's) after the rows
+   *  were drawn again. A dismissed row's × leaves it to the × of the row that
+   *  took its place. Any other button that is gone or disabled leaves it to
+   *  the window's box: a held Enter must not press a neighbour. */
+  function restoreFocus(rows, spot) {
+    const section = [...rows.children].find((s) => s.dataset.kind === spot.kind);
+    if (!section) {
+      keepFocusInWindow(spot.kind);
+      return;
+    }
+    const drawnRows = [...section.querySelectorAll('.queue-attention-row')];
+    let place = section.querySelector('.queue-attention-heading');
+    if (spot.row) {
+      place = drawnRows.find((r) => r.dataset.item === spot.row.id);
+      if (!place && spot.fromLast === 1) place = drawnRows[Math.min(spot.row.at, drawnRows.length - 1)];
+    }
+    const target = place && buttonsIn(place).at(-spot.fromLast);
+    if (target && !target.disabled) target.focus();
+    else focusBox(modal);
   }
 
   function actionsOf(item) {
@@ -243,6 +284,7 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     const row = document.createElement('tr');
     row.className = 'queue-attention-row';
     row.dataset.kind = item.kind;
+    row.dataset.item = item.id;
     const name = cell('queue-attention-demo');
     name.textContent = item.demos.map(nameOf).join(', ');
     name.title = item.demos.map(nameOf).join('\n');
@@ -330,7 +372,9 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     const rows = $('#queue-attention-rows');
     if (!rows) return;
     const sections = sectionsOf(items).map(sectionOf);
+    const spot = focusSpot(rows);
     rows.replaceChildren(...sections);
+    if (spot) restoreFocus(rows, spot);
     const empty = $('#queue-attention-clear');
     if (empty) empty.hidden = items.length > 0 || visibleMapProblems().length > 0;
   }
@@ -361,7 +405,13 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   function open() {
     if (!modal) return;
     modal.style.display = 'flex';
-    $('#queue-attention-close-btn')?.focus();
+    // Tab stays inside until it closes. Back to Review & fix then; when the
+    // last row was fixed the bar is gone, so the queue takes the focus instead
+    // of the page's top.
+    takeDialogFocus(modal, $('#queue-attention-close-btn'), {
+      returnTo: () => ($('#queue-attention-bar')?.hidden
+        ? focusableFromCode($('#master-demo-table')) : $('#queue-attention-review-btn')),
+    });
     const items = itemsFor(getDemos());
     logFrontendEvent(A.openedLog(items.length + visibleMapProblems().length));
     drawWindow(items);
@@ -370,16 +420,7 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   const close = () => {
     if (!modal) return;
     modal.style.display = 'none';
-    // Back to Review & fix; when the last row was fixed the bar is gone, so
-    // the queue takes the focus instead of the page's top.
-    const review = $('#queue-attention-review-btn');
-    const target = $('#queue-attention-bar')?.hidden ? $('#master-demo-table') : review;
-    if (target === review || !target) {
-      review?.focus();
-      return;
-    }
-    target.tabIndex = -1;
-    target.focus();
+    returnDialogFocus(modal);
   };
 
   $('#queue-attention-review-btn')?.addEventListener('click', open);

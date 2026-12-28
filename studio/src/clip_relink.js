@@ -100,13 +100,13 @@ export function createClipRelink({ getTakeIndex, markDirty, onBusy = () => {}, i
     try {
       const takeIndex = getTakeIndex() || {};
       const videos = projectRenderedVideos(takeIndex);
+      scans += 1;
+      resultToast?.remove?.();
+      resultToast = null;
       if (videos.length === 0) {
         io.toast(STRINGS.RENDER.findMovedNone, 'info');
         return null;
       }
-      scans += 1;
-      resultToast?.remove?.();
-      resultToast = null;
       io.progress?.show(relinkProgressView({ step: 'tagging', done: 0, total: videos.length }));
       unlisten = await Promise.resolve(io.listen('clip_relink_progress', (event) => {
         io.progress?.show(relinkProgressView(event.payload));
@@ -198,8 +198,11 @@ export function createClipRelink({ getTakeIndex, markDirty, onBusy = () => {}, i
       cancelLabel: R.FIND_MOVED_MISSING_CLOSE,
       useLabel: R.findMovedForgetLabel,
       tickedAtStart: false,
-      // The toast's button that opened the list is gone by the time it closes (#2420).
-      returnTo: () => globalThis.document?.querySelector('#find-moved-videos-btn'),
+      // The toast's button that opened the list is gone by the time it closes
+      // (#2420). It can be pressed from any tab: away from the Render tab its
+      // button is hidden, and the open tab's own takes the focus.
+      returnTo: () => ['#find-moved-videos-btn', '.nav-tab-btn.active']
+        .map((selector) => globalThis.document?.querySelector(selector)),
     });
     // Another project opened while the list was up: these are not its videos.
     if (getTakeIndex() !== takeIndex) return 0;

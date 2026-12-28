@@ -15,6 +15,7 @@
 import { logFrontendEvent } from './ipc_bridge.js';
 import { projectFolders } from './project_paths.js';
 import { queueProgress } from './queue_progress.js';
+import { focusableFromCode } from './dialog_focus.js';
 import { askMovedDemos, movedDemoEntry } from './moved_demos_dialog.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
 import { isPickingPath } from './pick_path.js';
@@ -30,14 +31,11 @@ const DIALOG_POLL_MS = 200;
  *  disabled while the look runs and had already lost the focus as the list
  *  opened (a row's own is redrawn by then), or the queue once nothing is
  *  missing and the line has gone (#2420). The table is made focusable from
- *  code only when it is the one returned, so a click on it otherwise leaves
- *  the focus where it was. */
+ *  code only when it is the one returned, and only until it loses the focus. */
 function lookAgainOrQueue() {
   const lookAgain = document.querySelector('#look-again-btn');
   if (lookAgain?.isConnected && lookAgain.getClientRects().length > 0) return [lookAgain];
-  const table = document.querySelector('#master-demo-table');
-  if (table) table.tabIndex = -1;
-  return [table];
+  return [focusableFromCode(document.querySelector('#master-demo-table'))];
 }
 
 const nameOf = (demo) => demo.name || fileNameOf(demo.path);

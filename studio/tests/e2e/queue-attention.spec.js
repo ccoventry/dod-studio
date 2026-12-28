@@ -310,6 +310,28 @@ test('opening the window puts focus in it, and closing returns it to Review & fi
   await expect(page.locator('#queue-attention-review-btn')).toBeFocused();
 });
 
+test('Tab stays inside the window, both ways (#2273)', async ({ page }) => {
+  await openWindow(page);
+  const close = page.locator('#queue-attention-close-btn');
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(modal(page).locator('button').first()).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(close).toBeFocused();
+});
+
+test('dismissing a row by keyboard leaves the focus on the next row (#2273)', async ({ page }) => {
+  await openWindow(page);
+  const rows = section(page, 'camera').locator('tbody tr');
+  await rows.first().locator('.queue-attention-dismiss').focus();
+  await page.keyboard.press('Enter');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first().locator('.queue-attention-dismiss')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(section(page, 'camera')).toHaveCount(0);
+  await expect(page.locator('#queue-attention-close-btn')).toBeFocused();
+});
+
 test('Escape leaves the window open while another dialog is on top', async ({ page }) => {
   await openWindow(page);
   await page.evaluate(() => {
@@ -589,4 +611,7 @@ test('closing after the last row is fixed puts focus on the queue, not the page 
   await expect(bar(page)).toBeHidden();
   await page.locator('#queue-attention-close-btn').click();
   expect(await page.evaluate(() => document.activeElement?.id)).toBe('master-demo-table');
+  // Focusable only until it loses the focus: a later click on it takes none.
+  await page.evaluate(() => document.activeElement.blur());
+  await expect(page.locator('#master-demo-table')).not.toHaveAttribute('tabindex');
 });

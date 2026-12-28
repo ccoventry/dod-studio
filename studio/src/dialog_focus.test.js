@@ -298,6 +298,19 @@ describe('Tab in a dialog with tick boxes (the moved-demos list, part of #2273)'
   list.querySelectorAll = (sel) => [tick, use].filter((c) => sel.includes(c.tag));
   list.zIndex = '999';
 
+  it('stops at a dropdown and a text box too', () => {
+    const kind = Object.assign(fakeElement(), { tag: 'select' });
+    const note = Object.assign(fakeElement(), { tag: 'textarea' });
+    const form = fakeElement({ box: fakeElement({ focusable: false }), controls: [kind, use, note] });
+    form.querySelectorAll = (sel) => [kind, use, note].filter((c) => sel.includes(c.tag));
+    takeDialogFocus(form, note);
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(kind);
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(note);
+    returnDialogFocus(form);
+  });
+
   it('goes round to the first tick box, and back from it to the last button', () => {
     takeDialogFocus(list, use);
     expect(tab()).toBe(true);

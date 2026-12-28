@@ -4,8 +4,9 @@
 // beneath, where Enter or Space presses it again behind the dialog and Tab
 // walks the page. themed_confirm.js's box, the unsaved-changes prompt, the
 // Clear All / Remove Tracked Demo question (queue_actions.js), the
-// moved-demos list (moved_demos_dialog.js) and the local copies question
-// (local_copies_dialog.js) use takeDialogFocus and returnDialogFocus;
+// moved-demos list (moved_demos_dialog.js), the local copies question
+// (local_copies_dialog.js) and the Needs attention window (queue_attention.js)
+// use takeDialogFocus and returnDialogFocus;
 // keepTabInside is for any dialog that handles its own keys
 // (analyzer_demo_choice_dialog.js).
 
@@ -26,7 +27,7 @@ function topDialog() {
 const isShown = (el) => !!el?.isConnected && el.getClientRects().length > 0;
 
 /** Whether any of the app's windows (`.modal`) is on screen, whether it took
- *  the focus with takeDialogFocus or not (Needs attention, the Analyzer's
+ *  the focus with takeDialogFocus or not (Find by Player, the Analyzer's
  *  demo choice). A window opened from code can leave the focus on the page. */
 const anyWindowShown = () => [...(document.querySelectorAll?.('.modal') ?? [])].some(isShown);
 
@@ -42,8 +43,23 @@ function focusIsNowhere() {
   return !active || active === document.body || !isShown(active);
 }
 
-function focusBox(modal) {
+/** Whether the focus is on `modal`'s box, where no key presses anything. */
+export const isOnDialogBox = (modal) => document.activeElement === boxOf(modal);
+
+/** `el`, able to take the focus from code until it loses it again. The queue's
+ *  table is one: left focusable, a later click on its header would take the
+ *  focus too. */
+export function focusableFromCode(el) {
+  if (!el) return el;
+  el.tabIndex = -1;
+  el.addEventListener('blur', () => el.removeAttribute('tabindex'), { once: true });
+  return el;
+}
+
+/** Puts the focus on `modal`'s box, where no key presses anything. */
+export function focusBox(modal) {
   const box = boxOf(modal);
+  if (!box) return;
   // Focusable from code only; the box is no stop of its own for Tab.
   box.tabIndex = -1;
   box.focus({ preventScroll: true });
@@ -130,6 +146,9 @@ export function keepTabInside(e, items) {
   items[e.shiftKey ? last : 0]?.focus();
 }
 
+/** What Tab stops at in a dialog. */
+const TAB_STOPS = ['button', 'input', 'select', 'textarea'].map((tag) => `${tag}:not(:disabled)`).join(', ');
+
 function trapTab(e) {
   if (e.key !== 'Tab') return;
   const { modal } = topDialog();
@@ -138,7 +157,7 @@ function trapTab(e) {
   const holder = active?.closest?.('.modal');
   if (holder && holder !== modal && drawnAt(holder) > drawnAt(modal)) return;
   // Tick boxes too: the moved-demos list's (moved_demos_dialog.js).
-  const items = [...modal.querySelectorAll('button:not(:disabled), input:not(:disabled)')].filter(isShown);
+  const items = [...modal.querySelectorAll(TAB_STOPS)].filter(isShown);
   // On the box or in a list long enough to scroll, both ahead of the buttons:
   // the browser's own next stop is inside the dialog.
   if (items.length && !e.shiftKey && modal.contains(active) && !items.includes(active)) return;

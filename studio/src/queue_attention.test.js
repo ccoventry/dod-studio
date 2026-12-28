@@ -61,11 +61,15 @@ class El {
       yield* child.descendants();
     }
   }
-  querySelector(sel) {
-    const cls = sel.replace(/^\./, '');
-    for (const el of this.descendants()) if (el.className.split(' ').includes(cls)) return el;
+  matches(sel) {
+    return this.tagName === sel || this.className.split(' ').includes(sel.replace(/^\./, ''));
+  }
+  closest(sel) {
+    for (let at = this; at; at = at.parentNode) if (at.matches(sel)) return at;
     return null;
   }
+  querySelectorAll(sel) { return [...this.descendants()].filter((el) => el.matches(sel)); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
   createTHead() {
     const head = new El('thead');
     head.insertRow = () => {
@@ -134,11 +138,43 @@ beforeEach(() => {
   vi.clearAllMocks();
   demos = [camera('a.dem'), camera('b.dem')];
   modal.style.display = 'none';
-  view.draw(demos);
+  view.reset();
   document.activeElement = body;
   removeQueuedDemo.mockImplementation((demo) => {
     demos = demos.filter((d) => d.path !== demo.path);
     return true;
+  });
+});
+
+describe('the focus after a row of Needs attention is dismissed (#2273)', () => {
+  const dismissOf = (at) => section().querySelectorAll('.queue-attention-dismiss')[at];
+
+  it('goes to the × of the row that took its place, then to Close', () => {
+    openWindow();
+    dismissOf(0).focus();
+    dismissOf(0).click();
+    expect(section().querySelectorAll('.queue-attention-row')).toHaveLength(1);
+    expect(document.activeElement).toBe(dismissOf(0));
+    dismissOf(0).click();
+    expect(section()).toBeUndefined();
+    expect(document.activeElement).toBe(byId['#queue-attention-close-btn']);
+  });
+
+  it('stays where it was when a redraw comes from elsewhere', () => {
+    openWindow();
+    garbageCan().focus();
+    const before = garbageCan();
+    view.draw(demos);
+    expect(garbageCan()).not.toBe(before);
+    expect(document.activeElement).toBe(garbageCan());
+  });
+
+  it('goes to Close when Dismiss all took the section', () => {
+    openWindow();
+    const all = section().querySelector('.queue-attention-dismiss-all');
+    all.focus();
+    all.click();
+    expect(document.activeElement).toBe(byId['#queue-attention-close-btn']);
   });
 });
 
