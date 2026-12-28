@@ -26,6 +26,7 @@ import { fileNameOf, samePath } from './path_display.js';
 import { swapInScanned } from './queue_swap.js';
 import { piecesNextTo } from './split_status.js';
 import { isRepairing } from './queue_repair_hint.js';
+import { ALREADY_REPAIRING } from './repair_error.js';
 import { alreadySentence, cutShortSentence, leftOutSentence, splitDoneToastType, splitPieces } from './split_left_out.js';
 import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
@@ -71,14 +72,25 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     refreshQueue();
   }
 
+  // Whether a repair of `demo` runs: from its row (queue_repair_hint.js) or
+  // from the game's damaged-demo notice (the job registry).
+  const repairRuns = (demo) => isRepairing(demo.path) || isDemoJobRunning(demo, DEMO_JOB.REPAIR);
+
   // The file is kept; its row goes once the pieces are in, and its
   // highlights' work moves to them. Resolves whether it split: false too
   // when the pieces' scan was cancelled or failed, and the row stayed.
   // A second split of a demo already being split would write its pieces
   // twice (#2065). While it runs, the demo can't be removed (#2137). The
   // job registry is the one record of both, matched by pathKey.
+  // Nor does one start while a repair of the demo runs, until the repaired
+  // copy is scanned in: both would swap the same row out, and leave the
+  // recording queued twice (#1735). That one resolves ALREADY_REPAIRING.
   async function splitQueuedDemo(demo, { update } = {}) {
     if (isDemoJobRunning(demo, DEMO_JOB.SPLIT)) return false;
+    if (repairRuns(demo)) {
+      showToast(STRINGS.MAIN.queueSplitBusyRepair(fileNameOf(demo.path)), 'info', 8000);
+      return ALREADY_REPAIRING;
+    }
     // Its events name the file it started on, whatever the row points at since.
     const startedOn = demo.path;
     const endJob = beginDemoJob(startedOn, DEMO_JOB.SPLIT);
@@ -163,13 +175,12 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   // would, the work carried, nothing written again. A Cancel Scan during a
   // split or a Repair & Split leaves the row with its pieces on disk, and
   // "Already split" in its Split button's place. Refused while a repair of
-  // the demo runs, from its row (queue_repair_hint.js) or from the game's
-  // damaged-demo notice (the job registry): its scan would swap the same row
-  // out a second time. Runs as the demo's split job, so a second one, a
-  // Split, a repair or a remove waits for it (#2137).
+  // the demo runs (repairRuns): its scan would swap the same row out a second
+  // time. Runs as the demo's split job, so a second one, a Split, a repair or
+  // a remove waits for it (#2137).
   async function addSplitPieces(demo, files) {
     if (isDemoJobRunning(demo, DEMO_JOB.SPLIT) || !files?.length) return false;
-    if (isRepairing(demo.path) || isDemoJobRunning(demo, DEMO_JOB.REPAIR)) {
+    if (repairRuns(demo)) {
       logFrontendEvent(STRINGS.MAIN.queueAddPiecesBusyLog(fileNameOf(demo.path)));
       return false;
     }

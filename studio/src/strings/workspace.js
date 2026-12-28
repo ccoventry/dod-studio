@@ -406,6 +406,8 @@ export const WORKSPACE_STRINGS = {
       notes && `Note: "${notes}"`,
     ].filter(Boolean).join('; '),
     queueSplitFailed: (name, err) => `Could not split ${name}: ${err}`,
+    // A Split refused while a repair of the same demo runs (queue_split.js).
+    queueSplitBusyRepair: (name) => `${name} isn't split: a repair of it is running. Try again once it ends.`,
     // The queue's line while a split runs (#951).
     queueSplitHead: (name) => `Splitting ${name}`,
     QUEUE_SPLIT_ADDING: 'adding its maps to the queue',

@@ -111,13 +111,20 @@ export function createQueueRepair({
   // swaps the same row out, and this one's would swap it a second time. The
   // row's buttons refuse that already (queue_repair_hint.js); this covers the
   // game's damaged-demo notice too, which has no bar showing the running job,
-  // so the toast is all it hears.
+  // so the toast is all it hears. While another repair of it runs it starts
+  // nothing either and resolves ALREADY_REPAIRING: the backend refuses only
+  // while the file is being written, and that repair's scan can wait behind
+  // others long after, the row still in the queue (#1735).
   async function asRepairJob(demo, job) {
     if (isDemoJobRunning(demo, DEMO_JOB.SPLIT)) {
       const name = fileNameOf(demo.path);
       logFrontendEvent(R.queueRepairBusySplitLog(name));
       showToast(R.queueRepairBusySplitToast(name), 'info', 8000);
       return false;
+    }
+    if (isDemoJobRunning(demo, DEMO_JOB.REPAIR)) {
+      showToast(R.alreadyRunningFor(fileNameOf(demo.path)), 'info', 8000);
+      return ALREADY_REPAIRING;
     }
     // Its events name the file it started on, whatever the row points at since.
     const startedOn = demo.path;

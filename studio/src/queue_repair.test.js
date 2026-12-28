@@ -140,6 +140,27 @@ describe('repairing a queued demo', () => {
     expect(demoJobOf(damaged)).toBeNull();
   });
 
+  // The backend counts a repair as running only while it writes, and the
+  // notice calls repairQueuedDemo past the row's own check.
+  it("a second repair starts nothing while the first one's scan waits (#1735)", async () => {
+    let end;
+    const scan = vi.fn(() => new Promise((resolve) => { end = resolve; }));
+    repairDemo.mockResolvedValueOnce({ verdict: 'repaired', written: 'C:/demos/damaged_repaired.dem', holes: [], percent_kept: 98, seconds_lost: 1 });
+    const { repairQueuedDemo, repairAndSplitQueuedDemo, addQueuedRepair } = queueRepair(scan);
+    const first = repairQueuedDemo(damaged);
+    await vi.waitFor(() => expect(scan).toHaveBeenCalled());
+    expect(await repairQueuedDemo(damaged)).toBe(ALREADY_REPAIRING);
+    expect(await repairAndSplitQueuedDemo(damaged)).toBe(ALREADY_REPAIRING);
+    expect(await addQueuedRepair(damaged, 'C:/demos/damaged_repaired.dem')).toBe(ALREADY_REPAIRING);
+    expect(repairDemo).toHaveBeenCalledTimes(1);
+    expect(repairThenSplit).not.toHaveBeenCalled();
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenLastCalledWith(STRINGS.REPAIR.alreadyRunningFor('damaged.dem'), 'info', 8000);
+    end({ ok: true, cancelled: true, added: [] });
+    expect(await first).toBe(true);
+    expect(demoJobOf(damaged)).toBeNull();
+  });
+
   it('names adding its repair in the remove refusal while Add its repair runs (#1735)', async () => {
     let end;
     const scan = vi.fn(() => new Promise((resolve) => { end = resolve; }));

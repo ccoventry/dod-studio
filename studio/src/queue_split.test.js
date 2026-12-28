@@ -16,6 +16,8 @@ const { showToast } = await import('./toast.js');
 const { listen } = await import('@tauri-apps/api/event');
 const { queueProgress } = await import('./queue_progress.js');
 const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf } = await import('./queue_demo_jobs.js');
+const { JOB, jobOutcome } = await import('./queue_multimap.js');
+const { STRINGS } = await import('./strings.js');
 
 const demo = (name, maps, picked) => ({
   path: `C:/demos/${name}`,
@@ -163,6 +165,22 @@ describe('splitting a queued demo', () => {
       expect(await addSplitPieces(two, ['two_split1_armory.dem', 'two_split2_anzio.dem'])).toBe(false);
       expect(scan).not.toHaveBeenCalled();
       expect(logFrontendEvent).toHaveBeenCalledWith(expect.stringContaining('Add its maps for two.dem not started'));
+      expect(demoJobOf(two)).toBe(DEMO_JOB.REPAIR);
+    } finally {
+      endRepair();
+    }
+  });
+
+  // A demo with a connection stall is repaired whole, so its Split is not
+  // greyed out as a damaged demo's is.
+  it('refuses a Split while a repair of the demo waits for its scan, says why, and reads as busy (#1735)', async () => {
+    const two = demo('two.dem', ['dod_armory', 'dod_anzio'], false);
+    const { splitQueuedDemo } = queueSplit([two]);
+    const endRepair = beginDemoJob(two.path, DEMO_JOB.REPAIR);
+    try {
+      expect(jobOutcome(await splitQueuedDemo(two))).toBe(JOB.BUSY);
+      expect(splitDemoAuto).not.toHaveBeenCalled();
+      expect(showToast).toHaveBeenCalledWith(STRINGS.MAIN.queueSplitBusyRepair('two.dem'), 'info', 8000);
       expect(demoJobOf(two)).toBe(DEMO_JOB.REPAIR);
     } finally {
       endRepair();
