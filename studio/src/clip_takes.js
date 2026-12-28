@@ -54,5 +54,5 @@ export function isRendered({ streak, keys }, { byTake, takeIndex, finished }) {
   if (clipStatus(streak) !== HIGHLIGHT_STATUS.RENDERED) return false;
   if (!keys.length) return true;
   const listed = byTake.get(keys[0]);
-  return listed ? foldersOf(listed).some((folder) => finished.has(folder)) : rendersOf(takeIndex, keys[0]).length > 0;
+  return listed ? foldersOf(listed).some((folder) => finished.has(folder)) : rendersOf(takeIndex, keys[0]).some((render) => !render.forgotten);
 }

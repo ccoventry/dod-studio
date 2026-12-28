@@ -173,12 +173,14 @@ test('after a scan, takes of other clips start only when asked for', async ({ pa
 
 test('Undo after leaving the page shows the ticks on Demos', async ({ page }) => {
   await bootClips(page);
-  await tick(page, 'Garand').check();
-  await row(page, 'Garand').locator('.clip-more').click();
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Untick all' }).click();
+  const open = (name) => page.locator(`.shell-sidebar .shell-item[data-page="${name}"]`).click();
+  // That demo is the one open on Demos.
   await row(page, 'Garand').locator('.clip-more').click();
   await menuItem(page, 'Show in Demos').click();
+  await open('clips');
+  await tick(page, 'Garand').check();
+  await page.getByRole('button', { name: 'Untick all' }).click();
+  await open('demos');
   await expect(page.locator('.highlight-card .streak-select-cb:checked')).toHaveCount(0);
   await toast(page, 'Undo').click();
   await expect(page.locator('.highlight-card .streak-select-cb:checked')).toHaveCount(1);
@@ -266,16 +268,50 @@ test('typing a note keeps the caret and shows it on the row', async ({ page }) =
   await expect(note).toHaveValue('good one');
 });
 
-test('a finished render shows in the open clip\'s history', async ({ page }) => {
+test('a finished render shows in the open clip\'s history, and leaves the focus on the clip', async ({ page }) => {
   await bootClips(page);
   await row(page, 'avalanche_opening_6k').locator('.clip-open').click();
   const videos = page.locator('.clip-details .capture-history-line').getByRole('button', { name: 'Show video' });
   await expect(videos).toHaveCount(1);
+  await videos.focus();
   await page.evaluate(() => window.__mockEmit('render_take_finished', {
     take_key: 'session_1/take0001',
     render: { started_unix_ms: Date.UTC(2026, 11, 21), stream: 'all', codec: 'prores_422', fps: 120, output_path: 'E:/clips/opening_again.mov', outcome: 'finished' },
   }));
   await expect(videos).toHaveCount(2);
+  await expect(row(page, 'avalanche_opening_6k').locator('.clip-open')).toBeFocused();
+});
+
+test('the caret stays when the clip moves in the list', async ({ page }) => {
+  await bootClips(page);
+  await filters(page).getByLabel('Sort').selectOption({ label: 'status' });
+  const clip = row(page, 'Through the window');
+  await clip.locator('.clip-open').click();
+  const note = page.locator('.clip-details .streak-notes-input');
+  await note.click();
+  await note.evaluate((box) => box.setSelectionRange(3, 3));
+  // Pending sorts first, so its row goes to the top.
+  await page.locator('.clip-details .streak-status-select').evaluate((box) => {
+    box.value = 'Pending';
+    box.dispatchEvent(new Event('change'));
+  });
+  await expect(rows(page).first()).toContainText('Through the window');
+  await expect(note).toBeFocused();
+  expect(await note.evaluate((box) => box.selectionStart)).toBe(3);
+});
+
+test('while a Start is on its way, what waits is taken care of', async ({ page }) => {
+  await bootClips(page, { jobs: [job(2), job(3)] });
+  const clip = row(page, 'Through the window');
+  await expect(clip.locator('.clip-action')).toHaveText('Render');
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.start_queued_render = () => new Promise(() => {});
+    window.__mockInvokeHandlers.get_render_jobs = () => [2, 3].map((n) => ({ id: String(n), status: 'Queued', take_key: `session_1/take000${n}`, take_folder: `t${n}` }));
+    // Render While Capturing's, for a clip of a batch.
+    window.__mockEmit('capture_clip_ready', { take_folder: 'H:/captures/session_1/take0003', capture_fps: 120, capture_mode: 'obs' });
+  });
+  await expect(clip.locator('.clip-status')).toContainText('Waiting to render');
+  await expect(clip.locator('.clip-action')).toHaveText('Cancel render');
 });
 
 test('the arrow keys stay on the page, and do not open another demo behind it', async ({ page }) => {

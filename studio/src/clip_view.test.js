@@ -63,6 +63,8 @@ describe("a clip's row", () => {
     expect(now.line).toEqual({ text: S.STARTING });
     expect(now.renderable).toBe(false);
     expect(now.renderReason).toBe(S.STARTING);
+    // Its row is out of the list for a moment, and the project knows no folder.
+    expect(view({}, [], { starting: true, folder: null }).line).toEqual({ text: S.STARTING });
   });
 
   it('a take with no known folder asks for a scan', () => {

@@ -40,6 +40,7 @@ import { queueSummaryText, batchEndStatus } from './render_batch_status.js';
 import { scanMergeMessage, scanFailureMessage } from './render_scan_summary.js';
 import { getCustomCodecArgs, getSelectedCodec, scanPayload } from './render_scan_payload.js';
 import { createTakeRenders } from './render_takes.js';
+import { isRenderStarting } from './render_queue.js';
 import { toastRenderFailure } from './render_clear_refusals.js';
 import { rowsOf, batchFrames, secondsLeft, renderingLine, scanEndLine, createRenderBatch } from './render_batch_progress.js';
 import { createClock, hideBar, showBar } from './progress_view.js';
@@ -99,7 +100,7 @@ let takeRenders = null;
 
 // What the Clips page needs of the list: its rows, a render of some takes, and Delete Take.
 export const renderJobs = () => jobs;
-export const isRenderBatchRunning = () => renderBatch.running();
+export const isRenderBatchRunning = () => renderBatch.running() || isRenderStarting();
 export const renderTakes = (takes, onChange) => takeRenders?.render(takes, onChange);
 export const isTakeStarting = (key) => !!takeRenders?.isStarting(key);
 export const deleteTakes = (folders, notes) => takeDelete?.deleteTakes(folders, notes);
@@ -779,7 +780,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     payloadFor,
     confirm: themedConfirm,
     batch: {
-      running: renderBatch.running,
+      running: isRenderBatchRunning,
       add: renderBatch.add,
       refused: () => { if (!jobs.some((j) => j.status === JOB_STATUS.RENDERING)) renderBatch.discard(); },
     },

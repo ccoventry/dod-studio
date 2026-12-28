@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
-vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
+vi.mock('./ipc_bridge.js', () => ({
+  logFrontendEvent: vi.fn(), cancelRenderJobs: vi.fn(), getRenderJobs: vi.fn(), queueRenderBatch: vi.fn(), removeRenderJobs: vi.fn(),
+  resetRenderJobs: vi.fn(), startQueuedRender: vi.fn(),
+}));
 import { createTakeRenders } from './render_takes.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
@@ -38,7 +41,7 @@ const statuses = (list) => Object.fromEntries(list.map((job) => [job.take_key, j
 function setUp(options = {}, { answer = false, running = false, payload = payloadFor } = {}) {
   const { ipc, list } = backend(options);
   // It runs from its first row on.
-  const batch = { running: () => running || batch.add.mock.calls.length > 0, add: vi.fn(), refused: vi.fn() };
+  const batch = { running: () => batch.on || batch.add.mock.calls.length > 0, on: running, add: vi.fn(), refused: vi.fn() };
   const confirm = vi.fn(async () => answer);
   const wait = vi.fn(async () => {});
   return { ipc, list, batch, confirm, wait, ...createTakeRenders({ payloadFor: payload, confirm, batch, ipc, wait }) };
@@ -73,7 +76,8 @@ describe('rendering the takes of a few clips', () => {
     const called = setUp({ jobs: jobs() });
     expect(await called.render([TAKES[0]])).toBe(false);
     expect(called.confirm.mock.calls[0][0]).toBe(S.othersWaiting(2));
-    expect(called.ipc.queueRenderBatch).not.toHaveBeenCalled();
+    expect(called.ipc.startQueuedRender).not.toHaveBeenCalled();
+    expect(statuses(called.list)).toEqual({ a: 'Queued', other: 'Queued', third: 'Queued' });
     expect(called.isStarting('a')).toBe(false);
 
     const only = setUp({ jobs: jobs() }, { answer: 'only' });
@@ -83,6 +87,63 @@ describe('rendering the takes of a few clips', () => {
     const all = setUp({ jobs: jobs() }, { answer: 'all' });
     expect(await all.render([TAKES[0]])).toBe(true);
     expect(statuses(all.list)).toEqual({ a: 'Queued', other: 'Queued', third: 'Queued' });
+  });
+
+  it('takes a scan adds while this waits for it are asked about too', async () => {
+    const now = setUp({}, { answer: 'only' });
+    now.ipc.queueRenderBatch.mockImplementationOnce(async () => {
+      now.list.push(row(1, 'other', 'Queued'), row(2, 'third', 'Queued'));
+      throw new Error('A scan for takes is already running');
+    });
+    expect(await now.render([TAKES[0]])).toBe(true);
+    expect(now.confirm.mock.calls[0][0]).toBe(S.othersWaiting(2));
+    expect(statuses(now.list)).toEqual({ a: 'Queued', other: 'Cancelled', third: 'Cancelled' });
+  });
+
+  it('asks again about takes that joined after a yes', async () => {
+    const now = setUp({ jobs: [row(1, 'other', 'Queued')] }, { answer: 'all' });
+    now.confirm.mockImplementationOnce(async () => { now.list.push(row(2, 'third', 'Queued')); return 'all'; });
+    expect(await now.render([TAKES[0]])).toBe(true);
+    expect(now.confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it('an answer given after a batch started cancels nothing', async () => {
+    const now = setUp({ jobs: [row(1, 'other', 'Queued')] }, { answer: 'only' });
+    now.confirm.mockImplementationOnce(async () => {
+      now.list[0].status = 'Rendering';
+      now.batch.on = true;
+      return 'only';
+    });
+    expect(await now.render([TAKES[0]])).toBe(true);
+    expect(now.ipc.cancelRenderJobs).not.toHaveBeenCalled();
+  });
+
+  it("a take rendered while the question was up isn't rendered twice", async () => {
+    const now = setUp({ jobs: [row(1, 'a', 'Queued'), row(2, 'other', 'Queued')] }, { answer: 'all' });
+    now.confirm.mockImplementationOnce(async () => {
+      Object.assign(now.list[0], { status: 'Finished', history: [{ started_unix_ms: Date.now() + 1 }] });
+      return 'all';
+    });
+    expect(await now.render([TAKES[0]])).toBe(true);
+    expect(now.ipc.resetRenderJobs).not.toHaveBeenCalled();
+    expect(now.ipc.removeRenderJobs).not.toHaveBeenCalled();
+    // The other one was asked for too.
+    expect(now.batch.add).toHaveBeenCalledWith([2]);
+    expect(now.ipc.startQueuedRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('nothing found leaves the other takes waiting, and asks nothing', async () => {
+    const now = setUp({ jobs: [row(1, 'other', 'Queued')], onDisk: [] }, { answer: 'only' });
+    expect(await now.render(TAKES)).toBe(false);
+    expect(now.confirm).not.toHaveBeenCalled();
+    expect(statuses(now.list)).toEqual({ other: 'Queued' });
+  });
+
+  it('a refused queue leaves the ended row in the list', async () => {
+    const now = setUp({ jobs: [row(1, 'a', 'Error')] });
+    now.ipc.queueRenderBatch.mockImplementation(async () => { throw new Error('A scan for takes is already running'); });
+    expect(await now.render([TAKES[0]])).toBe(false);
+    expect(statuses(now.list)).toEqual({ a: 'Error' });
   });
 
   it('asks nothing while a batch renders the others anyway', async () => {
@@ -113,14 +174,6 @@ describe('rendering the takes of a few clips', () => {
     expect(ipc.queueRenderBatch).toHaveBeenCalledTimes(2);
     expect(isStarting('a')).toBe(false);
     expect(onChange).toHaveBeenCalledTimes(2);
-  });
-
-  it('a scan that is running is waited for', async () => {
-    const { ipc, wait, render } = setUp();
-    ipc.queueRenderBatch.mockImplementationOnce(async () => { throw new Error('A scan for takes is already running'); });
-    expect(await render(TAKES)).toBe(true);
-    expect(ipc.queueRenderBatch).toHaveBeenCalledTimes(2);
-    expect(wait).toHaveBeenCalledWith(500);
   });
 
   it('does nothing when a render setting has to be put right first', async () => {

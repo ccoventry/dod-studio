@@ -22,6 +22,7 @@ import { refreshLaunchGuard } from './capture_pane.js';
 import { locateRenderedVideos, revealInExplorer, takeCaptureStates } from './ipc_bridge.js';
 import { deleteNotes } from './clip_takes.js';
 import { deleteTakes, renderJobs, renderTakes } from './render_pane.js';
+import { watchRenderStarts } from './render_queue.js';
 import { isSkipped } from './take_index.js';
 import { STRINGS } from './strings.js';
 
@@ -118,6 +119,8 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
   // Today's drawings of the highlights are behind what was changed here: drawn again once
   // the page is left, not at every tick.
   let behind = false;
+  let drawing = false;
+  let drawAgain = false;
 
   /** The clips the filters and the tab let through, with the open one: an edit that no
    *  longer matches must not take it away. */
@@ -127,9 +130,24 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     return all.filter((clip) => listed.has(clip) || clip.streak === kept);
   }
 
-  /** Draws what is known now: after a tick or a render's news. */
+  /** Draws what is known now: after a tick or a render's news. A box taken out of the
+   *  page as it is typed in says so at once, and that change asks for a draw inside this
+   *  one: it is drawn after it. */
   function draw() {
-    if (!open) return;
+    if (drawing) drawAgain = true;
+    if (!open || drawing) return;
+    drawing = true;
+    try {
+      do {
+        drawAgain = false;
+        drawOnce();
+      } while (drawAgain);
+    } finally {
+      drawing = false;
+    }
+  }
+
+  function drawOnce() {
     source.readRenders();
     const all = source.all();
     parts.filters.refresh(all);
@@ -248,7 +266,9 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     follow('#session-file-indicator', { childList: true }, project);
     follow('#demo-list-footer', { childList: true }, project);
     // The Render tab draws its rows at each word from the renders, their pictures and checks.
-    follow('#render-jobs-tbody', { childList: true, subtree: true }, { work: oncePerFrame(draw), undo });
+    const renders = oncePerFrame(draw);
+    follow('#render-jobs-tbody', { childList: true, subtree: true }, { work: renders, undo });
+    undo.push(watchRenderStarts(renders));
     const look = () => turn(root.dataset.page === PAGE);
     follow(':root', { attributeFilter: ['data-page'] }, { work: look, undo });
     // The arrow keys open the next demo from anywhere on the Studio tab (master_pane.js);

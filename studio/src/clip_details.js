@@ -28,8 +28,8 @@ const drawnFrom = ({ streak, keys }, takeIndex) => JSON.stringify([
   keys.map((key) => rendersOf(takeIndex, key).length),
 ]);
 
-/** The caret's place in a text box, or null: a number box has none to read. */
-const caretOf = (box) => (box.selectionStart == null ? null : [box.selectionStart, box.selectionEnd]);
+/** The caret's place in a text box, or null: a number box or a button has none to read. */
+export const caretOf = (box) => (box.selectionStart == null ? null : [box.selectionStart, box.selectionEnd]);
 
 /**
  * @param {object} app  same (queue_same_highlights.js), getTakeIndex(), getProjectTeams(), history
@@ -127,13 +127,15 @@ export function createClipDetails({ same, getTakeIndex, getProjectTeams, history
     return shown.node;
   }
 
-  /** Once the details are in the page again. */
-  function settleFocus() {
+  /** Once the details are in the page again; `row` is the clip's own button, for a focus
+   *  that was on something that is gone or can't be told apart. */
+  function settleFocus(row) {
     if (!shown.refocus) return;
     const { name, value, caret } = shown.refocus;
     shown.refocus = null;
     // "Use on both" goes with its line; the note it wrote is where the work goes on.
-    const box = shown.node.querySelector(`.${name}`) ?? shown.node.querySelector('.streak-notes-input');
+    const instead = name === 'same-highlight-use-btn' ? shown.node.querySelector('.streak-notes-input') : row;
+    const box = (name && shown.node.querySelector(`.${name}`)) || instead;
     box.focus({ preventScroll: true });
     if (caret && box.value === value) box.setSelectionRange(...caret);
   }

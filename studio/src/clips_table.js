@@ -6,6 +6,7 @@
 
 import { el } from './shell_nodes.js';
 import { clipRow } from './clip_row.js';
+import { caretOf } from './clip_details.js';
 import { shiftTickStreaks } from './streak_range_tick.js';
 import { STRINGS } from './strings.js';
 
@@ -74,10 +75,22 @@ export function createClipsTable(list, { details, same, onTick, onAction, onMenu
       inside?.remove();
       if (wanted) {
         entry.item.append(wanted);
-        details.settleFocus();
+        details.settleFocus(entry.row.querySelector('.clip-open'));
       }
     }
     return entry;
+  }
+
+  /** Runs `move`, and gives the focus and the caret back to the box that had them: one
+   *  that is moved loses them. */
+  function keepFocus(move) {
+    const box = document.activeElement;
+    const inList = list.contains(box);
+    const caret = inList ? caretOf(box) : null;
+    move();
+    if (!inList || box === document.activeElement || !list.contains(box)) return;
+    box.focus({ preventScroll: true });
+    if (caret) box.setSelectionRange(...caret);
   }
 
   /** Draws `clips` in order; `viewOf(clip)` is clip_view.js's. */
@@ -86,10 +99,12 @@ export function createClipsTable(list, { details, same, onTick, onAction, onMenu
     const next = new Map(clips.map((clip) => [clip.streak, drawOne(clip, viewOf(clip))]));
     drawn.forEach((entry, streak) => { if (!next.has(streak)) entry.item.remove(); });
     // In place unless the order changed: a moved row loses its focus and its hover.
-    let at = 0;
-    next.forEach(({ item }) => {
-      if (list.children[at] !== item) list.insertBefore(item, list.children[at] ?? null);
-      at += 1;
+    keepFocus(() => {
+      let at = 0;
+      next.forEach(({ item }) => {
+        if (list.children[at] !== item) list.insertBefore(item, list.children[at] ?? null);
+        at += 1;
+      });
     });
     drawn = next;
   }

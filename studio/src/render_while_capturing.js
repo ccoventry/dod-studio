@@ -16,13 +16,13 @@
 // Everything above the page wiring is DOM-free so it can be unit tested
 // (render_while_capturing.test.js).
 import { listen } from '@tauri-apps/api/event';
-import { queueRenderBatch, startQueuedRender } from './ipc_bridge.js';
+import { queueRenderBatch } from './ipc_bridge.js';
 import { renderPayloadFor } from './finish_clips.js';
 import { markClipCaptured, showCaptureRoomLine } from './capture_pane.js';
 import { STRINGS } from './strings.js';
 import { showToast } from './toast.js';
 import { isClearRefusal } from './render_clear_refusals.js';
-import { scanBusy } from './render_scan_summary.js';
+import { queueWhenFree, startRenders } from './render_queue.js';
 import { renderSizeText } from './byte_size.js';
 
 /** The line under the setting, from it and "After a clip is finished". */
@@ -85,18 +85,11 @@ export function createClipRenderQueue({ queue, start, payloadFor, wait, onSkip, 
       return;
     }
     let queued;
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        queued = await queue(built.payload);
-        break;
-      } catch (err) {
-        if (scanBusy(err) && attempt < retries) {
-          await wait(500);
-          continue;
-        }
-        onError?.(err);
-        return;
-      }
+    try {
+      queued = await queueWhenFree(built.payload, { queue, wait, retries });
+    } catch (err) {
+      onError?.(err);
+      return;
     }
     try {
       await start(queued);
@@ -223,7 +216,7 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
 
   const renders = createClipRenderQueue({
     queue: queueRenderBatch,
-    start: (queued) => startQueuedRender({
+    start: (queued) => startRenders({
       handoff: true,
       clearsSeen: queued?.clears,
       endsSeen: queued?.batches_ended,

@@ -14,7 +14,8 @@
 // (finish_clips.test.js); `initFinishClips` is the thin wiring to the page.
 
 import { listen } from '@tauri-apps/api/event';
-import { queueRenderBatch, startQueuedRender, revealInExplorer } from './ipc_bridge.js';
+import { revealInExplorer } from './ipc_bridge.js';
+import { queueWhenFree, startRenders } from './render_queue.js';
 import { showToast } from './toast.js';
 import { notify } from './os_notifications.js';
 import { STRINGS } from './strings.js';
@@ -509,9 +510,10 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
 
   controller = createFinishController({
     // The scan merges into the queue (#772); the controller wants how many
-    // takes it found, and its Start the Clear Queue count (#2023).
-    queue: queueRenderBatch,
-    start: (queued) => startQueuedRender({ clearsSeen: queued?.clears ?? null }),
+    // takes it found, and its Start the Clear Queue count (#2023). Another scan
+    // may be looking just as the batch ends, so it is waited for.
+    queue: (payload) => queueWhenFree(payload),
+    start: (queued) => startRenders({ clearsSeen: queued?.clears ?? null }),
     onWaiting: () => setFooter(STRINGS.FINISH.WAITING_STATUS, null, { indeterminate: true }),
     onScanning: () => setFooter(STRINGS.FINISH.SCANNING_STATUS, null, { indeterminate: true }),
     onStarted: (total) => {

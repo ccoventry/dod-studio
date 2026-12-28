@@ -47,8 +47,8 @@ pub(super) enum StartClaim {
 }
 
 /// Who asks for a Start: the Render tab's button; "Finish clips
-/// automatically", right after its own queue (#2023); or Render While
-/// Capturing's hand-off (#2011). The last two carry the Clear Queue count of
+/// automatically", right after its own queue (#2023); or a hand-off, Render
+/// While Capturing's or the Clips page's (#2011). The last two carry the Clear Queue count of
 /// the queue they just made; the hand-off also carries its batches-ended
 /// count and its cancel count (#2024).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,8 +150,8 @@ impl Drop for StartGuard<'_> {
 impl RenderManager {
     /// Claims the run for a Start, in one jobs lock, and says what it runs
     /// with and how many rows it starts. A batch that already runs refuses
-    /// it, unless `handoff` (Render While Capturing's, which has just queued
-    /// a clip): see [`Self::answer_handoff`]. Refused (and nothing claimed)
+    /// it, unless `handoff` (Render While Capturing's or the Clips page's,
+    /// which has just queued its takes): see [`Self::answer_handoff`]. Refused (and nothing claimed)
     /// when no config is known. A claim clears any Clear Queue mark, so none
     /// can reach the batch it starts (#1885). Writes nothing, so a Start that
     /// a later step refuses leaves no file (`write_start_autosave` is the

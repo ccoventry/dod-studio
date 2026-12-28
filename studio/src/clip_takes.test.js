@@ -3,7 +3,7 @@ import { deleteNotes, isRendered, takesToDelete } from './clip_takes.js';
 import { jobsByTake } from './clips_page_logic.js';
 import { finishedTakeFolders } from './render_selection.js';
 import { recordTake } from './take_index.js';
-import { recordRender } from './take_renders.js';
+import { recordRender, rendersOf } from './take_renders.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
@@ -66,5 +66,13 @@ describe('a clip that counts as rendered', () => {
     recordRender(takeIndex, 'a', { started_unix_ms: 5, stream: 'main', output_path: 'E:/a.mov' });
     expect(isRendered(clip(1, ['a'], 'Rendered'), nowOf([], takeIndex))).toBe(true);
     expect(isRendered(clip(1, [], 'Rendered'), nowOf([]))).toBe(true);
+  });
+
+  it("a forgotten video doesn't count", () => {
+    const takeIndex = {};
+    recordTake(takeIndex, 'a', [1], { captured_at: 1 });
+    recordRender(takeIndex, 'a', { started_unix_ms: 5, stream: 'main', output_path: 'E:/a.mov' });
+    rendersOf(takeIndex, 'a')[0].forgotten = true;
+    expect(isRendered(clip(1, ['a'], 'Rendered'), nowOf([], takeIndex))).toBe(false);
   });
 });
