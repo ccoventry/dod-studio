@@ -20,17 +20,19 @@ use std::time::Duration;
 /// (#2019), else its old name `DOD_FFMPEG`, with a warning. The crate's own
 /// tests read it through `test_support`, which a test binary can't reach.
 fn real_ffmpeg() -> PathBuf {
-    let ffmpeg = std::env::var_os("DODSTUDIO_TEST_FFMPEG")
+    let (variable, ffmpeg) = std::env::var_os("DODSTUDIO_TEST_FFMPEG")
+        .map(|path| ("DODSTUDIO_TEST_FFMPEG", PathBuf::from(path)))
         .or_else(|| {
-            let old = std::env::var_os("DOD_FFMPEG");
-            if old.is_some() {
-                warn_old_test_ffmpeg_name();
-            }
-            old
+            let old = std::env::var_os("DOD_FFMPEG")?;
+            warn_old_test_ffmpeg_name();
+            Some(("DOD_FFMPEG", PathBuf::from(old)))
         })
-        .map(PathBuf::from)
         .expect("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path");
-    assert!(ffmpeg.is_file(), "no FFmpeg at {}", ffmpeg.display());
+    assert!(
+        ffmpeg.is_file(),
+        "{variable} is set to {}, which is not a file",
+        ffmpeg.display()
+    );
     ffmpeg
 }
 
