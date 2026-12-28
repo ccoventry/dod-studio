@@ -84,6 +84,11 @@ impl ClipSummary {
         }
         let mut parts = Vec::new();
         match (self.start, self.stop) {
+            // The demo's clock didn't run, so it measures nothing: the clip's
+            // verdict goes by the frames instead (`clip_verdict`, #2227).
+            (Some(start), Some(stop)) if stop <= start => {
+                parts.push(format!("no usable demo time ({start:.2} to {stop:.2} s)"));
+            }
             (Some(start), Some(stop)) => parts.push(format!(
                 "demo time {start:.2}–{stop:.2} s ({:.2} s)",
                 stop - start
@@ -145,6 +150,21 @@ mod tests {
             clip.log_line(),
             "⚠️ [HLAE] Clip 1 has no STOP_RECORD: from demo time 11.00 s; 300 frames; \
              markers START_RECORD"
+        );
+    }
+
+    /// A patched demo's clip can read 0.00 at both ends (#2227).
+    #[test]
+    fn a_demo_clock_that_did_not_run_is_not_logged_as_a_length() {
+        let clip = parse(
+            "CLIP_SUMMARY\tclip=1\tstart=0.000\tstop=0.000\tframes=1200\t\
+             markers=START_RECORD,STOP_RECORD",
+        )
+        .unwrap();
+        assert_eq!(
+            clip.log_line(),
+            "[HLAE] Clip 1 recorded: no usable demo time (0.00 to 0.00 s); 1200 frames; \
+             markers START_RECORD, STOP_RECORD"
         );
     }
 
