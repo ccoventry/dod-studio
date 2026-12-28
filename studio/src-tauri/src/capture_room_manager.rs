@@ -623,8 +623,10 @@ fn renders_beside(app: &AppHandle) -> usize {
 }
 
 impl CaptureRoom {
-    // One call site where every argument is independent; a params struct would exist only to satisfy the lint.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one call site where every argument is independent; a params struct would exist only to satisfy the lint"
+    )]
     pub(crate) fn new(
         app: AppHandle,
         blocks: &[CaptureBlock],

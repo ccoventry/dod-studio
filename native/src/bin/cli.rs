@@ -259,8 +259,10 @@ fn stats_json(file: &FileInfo, analysis: &Analysis) -> Value {
     })
 }
 
-// The CLI entry point: one flag per argument, each independent.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the subcommand's entry point: one flag per argument, each independent"
+)]
 fn run_patch_streak_subcommand(
     input: PathBuf,
     output: PathBuf,

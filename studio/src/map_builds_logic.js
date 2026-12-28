@@ -35,17 +35,6 @@ export function addLibraryUse(uses, mapName, checksum, demoName, demoPath) {
   uses.set(key, use);
 }
 
-/** Map-check rows that play on a library build, grouped by map and build:
- *  [{ key, mapName, checksum, demos: [names] }], in the order first seen. */
-export function libraryUses(rows) {
-  const uses = new Map();
-  for (const row of Array.isArray(rows) ? rows : []) {
-    if (row?.state !== 'fromLibrary' || !row.mapName) continue;
-    addLibraryUse(uses, row.mapName, row.expectedChecksum, row.demoName);
-  }
-  return [...uses.values()];
-}
-
 /** What adding a build did for demos that want `wanted`: 'matches' when it
  *  is their build (they now play on it), else 'other' (kept for demos
  *  recorded on that one). */
