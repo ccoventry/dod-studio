@@ -307,14 +307,17 @@ mod tests {
         assert_eq!(hud_in_a_client_with(&stray_first), Ok(0x22));
         let stray_last = [(0x3000, BUTTONS, 0x33), (LAST, ELSEWHERE, 0x11)];
         assert_eq!(hud_in_a_client_with(&stray_last), Ok(0x33));
+    }
 
-        let why = hud_in_a_client_with(&[(0x1100, ELSEWHERE, 0x11)]).unwrap_err();
+    fn a_failed_search_says_what_it_found() {
+        let why = hud_in_a_client_with(&[(0x1100, 0x1500, 0x11)]).unwrap_err();
         assert!(why.contains("0 of 1 places"), "{why}");
         assert!(why.contains(": +0x1100 calls +0x1500 (timestamp"), "{why}");
         let why = hud_in_a_client_with(&[]).unwrap_err();
         assert!(why.contains("expected 1 (timestamp"), "{why}");
         let twice = [(0x1100, BUTTONS, 0x11), (0x3000, BUTTONS, 0x22)];
-        assert!(hud_in_a_client_with(&twice).is_err());
+        let why = hud_in_a_client_with(&twice).unwrap_err();
+        assert!(why.contains("2 of 2 places"), "{why}");
     }
 
     #[test]
@@ -322,6 +325,14 @@ mod tests {
         crate::own_process::in_own_process(
             "spectator_target::tests::the_attack_call_is_found_among_other_matches_in_the_clients_code",
             finds_the_call_that_reaches_the_buttons,
+        );
+    }
+
+    #[test]
+    fn a_refused_search_names_the_places_and_the_build() {
+        crate::own_process::in_own_process(
+            "spectator_target::tests::a_refused_search_names_the_places_and_the_build",
+            a_failed_search_says_what_it_found,
         );
     }
 
