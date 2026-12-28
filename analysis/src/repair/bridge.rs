@@ -648,9 +648,11 @@ fn assemble(bytes: &[u8], e0: usize, segments: &[Segment]) -> Vec<u8> {
         out.extend_from_slice(&bytes[s.start..s.stop]);
     }
     // The playback entry's closing NextSection frame: type, time, ordinal.
-    // It carries the last frame's clock, as the engine writes it: Repair &
-    // Split reads the last map's end from it, and at 0 s that map was too
-    // short to keep (#2368).
+    // It carries the last frame's clock, as the engine writes it. A split
+    // (`native::demo_split::map_end`) reads past one stamped 0 s to the frame
+    // before it, but in a cut-off file that can be one the damage reached,
+    // stamped far ahead; and the Analyzer takes the demo's length from this
+    // frame, since the directory below holds no track time (#2368).
     let (time, ordinal) = closing_clock(bytes, e0, segments);
     out.push(NEXT_SECTION);
     out.extend_from_slice(&time.to_le_bytes());

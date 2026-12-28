@@ -1212,9 +1212,9 @@ fn a_repair_with_no_holes_loses_zero_seconds_not_minus_zero() {
 
 /// A repaired demo's playback entry closes on its last frame's clock, as the
 /// engine closes one: a demo whose end survived keeps the engine's closing
-/// frame, and one cut off gets the repair's. That one was stamped 0 s, and
-/// Repair & Split read the last map's length from it as 0 and left that map
-/// out (#2368).
+/// frame, and one cut off gets the repair's. Stamped 0 s, that one left the
+/// demo with no length, and its last map with one of 0 in builds whose split
+/// didn't read past it (#2368).
 #[test]
 fn a_repaired_demo_closes_on_its_last_frames_clock() {
     let original = crate::tests_fixture::fixture();
