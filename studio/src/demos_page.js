@@ -38,14 +38,16 @@ function buildAddMenu(parent, undo) {
     if (panel.contains(document.activeElement)) toggle.focus();
     open(false);
   };
-  adds.forEach((add) => add.addEventListener('click', closeAfterAdd));
+  // First of its listeners: today's own can disable the button, and lose its focus, or
+  // open a window that hands the focus back to what had it.
+  adds.forEach((add) => add.addEventListener('click', closeAfterAdd, true));
   // It floats over the search and Review, so it goes once the pointer or Tab is elsewhere.
   const outside = (e) => { if (!holder.contains(e.target)) open(false); };
   document.addEventListener('pointerdown', outside, true);
   holder.addEventListener('focusout', (e) => { if (e.relatedTarget && !holder.contains(e.relatedTarget)) open(false); });
   undo.push(() => {
     document.removeEventListener('pointerdown', outside, true);
-    adds.forEach((add) => add.removeEventListener('click', closeAfterAdd));
+    adds.forEach((add) => add.removeEventListener('click', closeAfterAdd, true));
   });
   holder.append(toggle, panel);
   parent.append(holder);
