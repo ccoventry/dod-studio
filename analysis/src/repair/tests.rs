@@ -1245,6 +1245,13 @@ fn a_repaired_demo_closes_on_its_last_frames_clock() {
             last.time,
             last.frame
         );
+        // The length the Analyzer shows: 0, so none, after a 0 s closing frame.
+        let length = crate::DemoInfo::from(&demo).playback_time;
+        assert!(
+            (length - last.time).abs() < 1.0,
+            "{name}: {length} s long, ends at {}",
+            last.time
+        );
     }
 }
 
