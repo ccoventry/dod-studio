@@ -190,6 +190,7 @@ test('the menus work by key, and leave the open demo open', async ({ page }) => 
   await expect(menuItem(page, 'Clear demos with no work')).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(menuItem(page, 'Clear all demos')).toBeFocused();
+  await expect(card(page, NAMES.LONG)).toHaveClass(/table-row-selected/);
   await page.keyboard.press('Escape');
   // On its first choice, so the key changes nothing there either.
   await page.locator('#master-group-by-select').press('ArrowUp');
@@ -271,14 +272,26 @@ test('the scan\'s line goes when it is closed, and comes back with the next scan
   await bootList(page);
   const line = pane(page).locator('.demos-scan');
   await expect(line).toContainText('6 demos');
+  const said = await page.locator('#scan-status').textContent();
   await line.getByRole('button', { name: 'Hide this line' }).click();
   await expect(line).toBeHidden();
   await expect(page.locator('#demo-search-input')).toBeFocused();
   // A job that ends with no words of its own leaves it closed.
-  await page.evaluate(async () => {
+  const job = await page.evaluateHandle(async () => {
     const progress = (await import('/src/queue_progress.js')).queueProgress();
-    progress.end(progress.begin());
+    let running;
+    return { begin: () => { running = progress.begin(); }, end: (text) => progress.end(running, text) };
   });
+  await job.evaluate((j) => j.begin());
+  await expect(line).toBeVisible();
+  await job.evaluate((j) => j.end());
+  await expect(line).toBeHidden();
+  // One that ends in the closed words says them again.
+  await job.evaluate((j) => j.begin());
+  await expect(line).toBeVisible();
+  await job.evaluate((j, text) => j.end(text), said);
+  await expect(line).toContainText(said);
+  await line.getByRole('button', { name: 'Hide this line' }).click();
   await expect(line).toBeHidden();
   await page.evaluate(() => {
     window.__mockInvokeHandlers.scan_directory = () => new Promise(() => {});

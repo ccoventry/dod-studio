@@ -38,8 +38,7 @@ function buildAddMenu(parent, undo) {
     if (panel.contains(document.activeElement)) toggle.focus();
     open(false);
   };
-  // First of its listeners: today's own can disable the button, and lose its focus, or
-  // open a window that hands the focus back to what had it.
+  // First of its listeners: today's own can disable the button, which loses the focus.
   adds.forEach((add) => add.addEventListener('click', closeAfterAdd, true));
   // It floats over the search and Review, so it goes once the pointer or Tab is elsewhere.
   const outside = (e) => { if (!holder.contains(e.target)) open(false); };
