@@ -102,16 +102,34 @@ function buildHeader(parent, undo) {
   buildAddMenu(header, undo);
 }
 
-/** The scan's line and bar, there while a scan runs and with what it found. */
+/** The scan's line and bar, there while a scan runs and with what it found until that is closed. */
 function buildScanLine(parent, undo) {
   const area = el('div', 'demos-scan');
   parent.append(area);
   const status = box('#scan-status');
   const line = status.closest('.scan-status-row');
   undo.push(borrow(line, area), borrow(box('#cancel-scan-btn'), line), borrow(box('#scan-progress'), area));
-  const update = () => { area.hidden = status.textContent === STRINGS.WORKSPACE.SCAN_STATUS_READY; };
+  const spinner = box('#scan-spinner');
+  // What the closed line said: it comes back with other words.
+  let closed = STRINGS.WORKSPACE.SCAN_STATUS_READY;
+  const close = button('demos-text-btn demos-scan-close', '×', S.HIDE_SCAN_LINE);
+  close.setAttribute('aria-label', S.HIDE_SCAN_LINE);
+  const update = () => {
+    const busy = spinner.style.display !== 'none';
+    const text = status.textContent;
+    if (busy || text !== closed) closed = STRINGS.WORKSPACE.SCAN_STATUS_READY;
+    area.hidden = !busy && text === closed;
+    close.hidden = busy;
+  };
+  close.addEventListener('click', () => {
+    closed = status.textContent;
+    update();
+  });
+  line.append(close);
+  undo.push(() => close.remove());
   const observer = new MutationObserver(update);
   observer.observe(status, { childList: true });
+  observer.observe(spinner, { attributeFilter: ['style'] });
   undo.push(() => observer.disconnect());
   update();
 }

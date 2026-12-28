@@ -12,7 +12,7 @@ function demo(n, name, { map_name, mins }, marks, extra = {}) {
   const path = `D:/demos/${name}`;
   return {
     path, name, map_name, tickrate: 100, playback_frames: mins * 6000, is_pov: true, local_player_index: 2,
-    streaks: marks.map((mark, i) => ({ ...makeStreak(i, path), player_index: 2, ...mark })),
+    streaks: marks.map((mark, i) => ({ ...makeStreak(i, path), start_index: 0, end_index: 2, player_index: 2, ...mark })),
     file_key: `k${n}`, modified_unix_secs: 1_790_000_000 - n * DAY, peak_packet_entities: 100, no_camera_data: false,
     damage: null, recorder_id: '1', recorder_name: 'm00cat', teams: [], signon_maps: [map_name], highlights_version: 99,
     ...extra,
@@ -43,7 +43,12 @@ export const makeList = () => [
 export async function bootList(page, { demos = makeList(), on = true } = {}) {
   await page.addInitScript(([list, newUi]) => {
     window.__mockInvokeHandlers = {
-      get_settings: () => ({ pinned_folders: [], setup_dismissed: true, target_drives: [], render_export_dirs: [], new_ui: newUi }),
+      // Set up, so no setup card takes the list's room.
+      get_settings: () => ({
+        pinned_folders: [], setup_dismissed: true, target_drives: ['D:/captures'], render_export_dirs: [],
+        hl_path: 'C:/Games/Half-Life/hl.exe', hlae_path: 'C:/HLAE/hlae.exe', new_ui: newUi,
+      }),
+      diagnose_executable_paths: ({ paths }) => paths.map(() => 'ok'),
       hook_dll_override_allowed: () => true,
       check_hlae_ffmpeg: () => ({ state: {}, can_link: false }),
       blender_status: () => ({ blender: { exe: null, scripts: false }, maps: [], styles: [] }),

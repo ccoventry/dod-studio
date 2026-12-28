@@ -49,7 +49,7 @@ test('a card keeps its row\'s warnings and buttons, and opens its demo', async (
   await bootList(page);
   await expect(card(page, NAMES.MISSING).getByRole('button', { name: 'Locate…' })).toBeVisible();
   await expect(card(page, NAMES.TWO_MAPS).locator('.multimap-split-btn')).toBeVisible();
-  await expect(card(page, NAMES.TWO_MAPS).locator('.damaged-repair-btn')).toBeVisible();
+  await expect(card(page, NAMES.TWO_MAPS).locator('.damaged-repair-btn').first()).toBeVisible();
   await card(page, NAMES.LONG).locator('.demo-card-file').click();
   await expect(card(page, NAMES.LONG)).toHaveClass(/table-row-selected/);
   await expect(page.locator('#detail-pane')).toContainText(NAMES.LONG);
@@ -83,7 +83,7 @@ test('the filters go on together, each comes off by its own chip, and Done close
 
 test('ticks outlast a search, and say how many it hides', async ({ page }) => {
   await bootList(page);
-  await expect(tickWords(page)).toHaveText('Tick demos to review them together');
+  await expect(tickWords(page)).toHaveText('Tick demos to review');
   await expect(review(page)).toHaveText('Review in game');
   const search = page.locator('#demo-search-input');
   await search.fill('avalanche');
@@ -157,10 +157,21 @@ test('the list\'s menu takes out the demos with no work, and says what to tick f
 
 test('an empty list says how to fill it and has nothing else under the header', async ({ page }) => {
   await bootList(page, { demos: [] });
+  await expect(pane(page).locator('.demos-drop')).toBeVisible();
   await expect(pane(page).locator('.demos-drop')).toHaveText(/^No demos yet/);
   await expect(pane(page).locator('.demos-foot')).toBeHidden();
   await expect(page.locator('#master-demo-table')).toBeHidden();
   await expect(pane(page).locator('.demos-scan')).toBeHidden();
+});
+
+test('the scan\'s line goes when it is closed, and comes back with the next scan', async ({ page }) => {
+  await bootList(page);
+  const line = pane(page).locator('.demos-scan');
+  await expect(line).toContainText('6 demos');
+  await line.getByRole('button', { name: 'Hide this line' }).click();
+  await expect(line).toBeHidden();
+  await page.evaluate(() => document.querySelector('#add-folder-btn').click());
+  await expect(line).toBeVisible();
 });
 
 test('a long group heading wraps and widens nothing', async ({ page }) => {

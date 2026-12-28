@@ -112,11 +112,16 @@ html.new-ui #master-pane .queue-attention-review-btn {
   height: 16px;
 }
 
+/* Today's inline background covers base.css's arrow, so the box gets one here. */
 .demos-page select {
   height: 28px;
   min-width: 0;
   color-scheme: dark;
-  padding: 0 6px !important;
+  padding: 0 20px 0 6px !important;
+  background-image: conic-gradient(from -45deg at 50% 100%, var(--muted) 90deg, transparent 0) !important;
+  background-repeat: no-repeat !important;
+  background-position: right 8px center !important;
+  background-size: 8px 4px !important;
   border-radius: 8px !important;
   font-size: 12px !important;
 }
@@ -219,6 +224,12 @@ html.new-ui .demos-header #teams-btn {
   flex: 1;
 }
 
+.demos-scan-close {
+  flex: none;
+  font-size: 16px;
+  line-height: 1;
+}
+
 .demos-scan .progress-bar-container {
   margin-top: 8px;
 }
@@ -281,9 +292,9 @@ html.new-ui .demos-find #demo-search-input {
 
 .demos-page .demos-order select {
   flex: 1 1 0;
-  padding: 0 2px !important;
+  padding: 0 20px 0 2px !important;
   border: 0 !important;
-  background: var(--panel) !important;
+  background-color: var(--panel) !important;
 }
 
 .demos-filters-btn {
@@ -548,8 +559,8 @@ html.new-ui #master-demo-table .queue-match-header {
 
 .demo-card-length {
   flex: none;
+  font-family: Consolas, monospace;
   font-size: 12px;
-  font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 
@@ -574,6 +585,7 @@ html.new-ui #master-demo-table .queue-match-header {
 
 /* The whole name, on as many lines as it takes. */
 .demo-card-file {
+  font-family: Consolas, monospace;
   font-size: 12px;
   line-height: 1.35;
   overflow-wrap: anywhere;

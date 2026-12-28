@@ -45,6 +45,13 @@ function topLine(tr, demos, name) {
   return top;
 }
 
+/** `node`'s file name with a place to wrap after each `_`: a name is one word to
+ *  the browser, which would cut it wherever the line ends. */
+function wrapAtUnderscores(node) {
+  const parts = node.textContent.split(/(?<=_)/);
+  node.replaceChildren(...parts.flatMap((part, i) => (i ? [document.createElement('wbr'), part] : [part])));
+}
+
 function chip({ kind, text, title }) {
   const node = el('span', `demo-card-word demo-card-${kind}`, text);
   if (title) node.title = title;
@@ -73,6 +80,7 @@ export function createDemoCards({ clipsOf, crashedMap }) {
     line.append(...words.map(chip), ...rest);
     const file = el('div', 'demo-card-file');
     file.append(...name);
+    wrapAtUnderscores(name.at(-1));
     // Today's inline layout: the card has its own.
     cell.removeAttribute('style');
     cell.prepend(topLine(tr, demos, demos[0].name || demos[0].path), file, line);

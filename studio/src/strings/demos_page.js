@@ -19,6 +19,7 @@ export const DEMOS_PAGE_STRINGS = {
     REMOVE_ALL: 'Remove all demos',
     REMOVE_ALL_TITLE: 'Takes out every demo shown. The files stay where they are.',
     LIST_EMPTY: 'The list has no demos.',
+    HIDE_SCAN_LINE: 'Hide this line',
 
     // Search, order and filters
     SEARCH_PLACEHOLDER: 'Search name, path or map',
@@ -43,7 +44,7 @@ export const DEMOS_PAGE_STRINGS = {
 
     // The tick bar
     TICK_BAR_LABEL: 'Ticked demos',
-    TICK_HINT: 'Tick demos to review them together',
+    TICK_HINT: 'Tick demos to review',
     ticked: (ticked, total, hidden) => `${ticked} of ${total} ticked${hidden ? `, ${hidden} hidden` : ''}`,
     reviewButton: (ticked) => (ticked ? `Review ${ticked} in game` : 'Review in game'),
     REVIEW_OPTIONS_LABEL: 'Review options',

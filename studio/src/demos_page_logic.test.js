@@ -47,7 +47,7 @@ describe('cardWords', () => {
 
 describe('tickText', () => {
   it('counts every tick, and says how many a search or filter hides', () => {
-    expect(tickText({ ticked: [], shown: ['a', 'b'], total: 2 })).toBe('Tick demos to review them together');
+    expect(tickText({ ticked: [], shown: ['a', 'b'], total: 2 })).toBe('Tick demos to review');
     expect(tickText({ ticked: ['a'], shown: ['a', 'b'], total: 2 })).toBe('1 of 2 ticked');
     expect(tickText({ ticked: ['a', 'b', 'c'], shown: ['a'], total: 5 })).toBe('3 of 5 ticked, 2 hidden');
   });
