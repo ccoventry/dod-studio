@@ -58,17 +58,11 @@ fn report_size(bytes: u64) -> String {
     }
 }
 
-/// "1 file", "2 files".
-fn counted_files(count: usize) -> String {
-    let word = if count == 1 { "file" } else { "files" };
-    format!("{count} {word}")
-}
-
 /// The line logged when a report to send starts being got ready.
 pub fn readying(files: usize) -> String {
     format!(
         "[report] Getting a report ready to send, with {}",
-        counted_files(files)
+        counted(files, "file", "files")
     )
 }
 
@@ -87,7 +81,7 @@ pub fn ready(report: &ReadyReport, secs: f64) -> String {
     format!(
         "[report] Report {} is ready in {secs:.1} s: {}, {}{crash}{left_out}. Nothing is sent yet",
         report.id.short(),
-        counted_files(report.files.len()),
+        counted(report.files.len(), "file", "files"),
         report_size(report.total_bytes)
     )
 }
