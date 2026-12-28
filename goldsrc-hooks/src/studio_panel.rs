@@ -1095,6 +1095,8 @@ mod hook {
     pub(super) mod review_tab;
     /// The sort arrow in the lists' headings (#611).
     mod sort_arrows;
+    /// Whether the game's own console window is open (#2354).
+    mod stock_console;
     /// The Highlights tab (#565).
     mod streaks_tab;
     /// The hidden VCR bar's slider kept in step with playback (#663).
@@ -1103,6 +1105,7 @@ mod hook {
     use demos_tab::*;
     use gameui_build::gameui;
     pub(super) use gameui_build::lasting_reason;
+    pub(super) use stock_console::stock_console;
 
     type Vpanel = u32;
     type CreateInterfaceFn = unsafe extern "C" fn(*const c_char, *mut i32) -> *mut c_void;
@@ -3336,22 +3339,6 @@ mod hook {
             let (_, vp) = window(&vgui)?;
             let console = vgui.popup(CONSOLE).is_some_and(|c| vgui.visible(c));
             Some((vgui.shown(vgui.parent_of(vp)), vgui.visible(vp), console))
-        }
-    }
-
-    /// What the engine's `toggleconsole` would find. An open console counts as
-    /// open also while the menu around it is closed, as it does to the engine.
-    pub(super) fn stock_console() -> StockConsole {
-        let Ok(vgui) = Vgui::get() else {
-            return StockConsole::Closed;
-        };
-        // Safety: VGUI's own panel lookups, on the engine's thread.
-        unsafe {
-            match vgui.popup(CONSOLE) {
-                Some(console) if vgui.visible(console) => StockConsole::Open,
-                Some(console) if !vgui.shown(vgui.parent_of(console)) => StockConsole::NoMenu,
-                _ => StockConsole::Closed,
-            }
         }
     }
 
