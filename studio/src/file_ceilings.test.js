@@ -21,11 +21,11 @@ const MAX_ROOM_PERCENT = 5;
 const CEILINGS = {
   'capture_pane.js': 1512, // +5: a batch of the clips the last one left out, for the new look's Clips page (captureJust), what it takes decided in capture_pick.js; +42: a batch of one clip for the new look's Clips page (captureOne, isCaptureBusy, its tick left alone, a batch's report read against its own list), what it takes decided in capture_pick.js, and the two reasons Start is greyed out for said by the checks too, which a batch Studio starts itself reaches; +1: a batch stopped for lack of room raises a Windows notification, its title and text from capture_progress.js's stopToast (#1704); +2: freeze_warning's import and its one startFreezeWarning wiring line, its logic in freeze_warning.js (#2388); +9: the OBS and disk checks as one step, run again when a demo's file changed during the demo check, since copying demos from Google Drive takes minutes and fills a drive (#1993), its logic in local_copies.js; +4: the picked list built the same way before and after Repair first, demos damaged before their map left out both times (#1983, #2228); +6: Cancel Batch stops Repair first while it repairs (three cut-off demos took 33 s), its logic in cut_off_demos.js (#1983); +11: Repair first does not start a batch that would leave picked highlights out (the picked list read again after it, the check and its logged stop line), the check in cut_off_demos.js (#1983); +5: the before-batch offer to repair demos cut off before their end (its import, the call with its repair step, and reading the queue again after a repair), its logic in cut_off_demos.js (#1983); +3: Start Capture Batch leaves out a demo damaged before its map starts: the import of no_map_demos.js's leaveOutDemosWithNoMap, a line more in buildCapturePayload's doc comment for its picked demos, and the leave-out's comment and refusal less the picked list now built once, its logic in no_map_demos.js (#2228); +2: the batch's end and its take check reported to batch_serial, so the close prompt's cancel waits for the marks (#1981's review); +4: Start Capture Batch waits while a Watch in Game or Test Capture starts, its import and check (#2113's review); +1: the progress-only comment names Test Capture beside the OBS capture test (#2113); +2: skipped_demos_line's import and its one startSkippedDemosLine wiring line, its logic in skipped_demos_line.js (#2025); +9: configCheckRequest, the config checks' request shared with the setting values view (#478); +1: the import of batch_serial's bumpBatchSerial for the close prompt (#1835); was 1406 for hl_path_watch's readHlPath (#1630)
   'main.js': 609, // its budget, with the reasons, is main_js_budget.test.js's; here since it passed PROMPT_LINES (#1993)
-  'hd_pane.js': 1315, // lowered from 1350 to its size (694) plus 2% (#2172)
+  'hd_pane.js': 1315, // lowered from 1350 to its size (1277) plus 3% (#2172)
   'render_pane.js': 1203, // +2: Tidy Take Folders' import and its one startTakeTidy wiring line, its logic in take_tidy.js (#1527); +1: the import of render_clear_refusals' toastRenderFailure for the Clear Queue refusal warnings (#1881)
   'overviews_pane.js': 1150,
   'analyzer_report.js': 1160, // +10: the tab buttons' wiring, which Studio and the web analyzer each had, and what the two hand the report (#238)
-  'analyzer_browser.js': 868, // lowered from 900 to its size (694) plus 2% (#2172)
+  'analyzer_browser.js': 868, // lowered from 900 to its size (843) plus 3% (#2172)
   'detail_pane.js': 708, // the new look's hook, setDetailLook, and its rows (drawLookList; look_list.js puts them in the page), and Select All for its ⋯ with its Undo, the lines in highlight_line.js; its size (694) plus 2%: a highlight's card is built in highlight_card.js (part of #621) and what its boxes do is wired in highlight_fields.js, which the new look's Clips page shares (the UI facelift)
   // Every frontend call into the backend goes through it, one thin wrapper per
   // command (#2172: its size, 2313, plus 3%).
@@ -33,13 +33,13 @@ const CEILINGS = {
   // Over the 600-line prompt when it came in (#2172), at their size plus 3%.
   'strings/capture_config.js': 1014,
   // Over the prompt once #1866's Find Moved Videos list (its toasts, labels and
-  // log lines) met dev's #2302 plural wording: its size (694) plus 2%.
+  // log lines) met dev's #2302 plural wording: its size (606) plus 3%.
   'strings/render.js': 624,
   'overview_draw.js': 908,
   'master_pane.js': 914, // +22: the new look's hooks (the queue's rows as cards, its kills chips), their logic in demo_card.js, demos_page.js and demos_filters.js (the UI facelift)
   'project_session.js': 686,
-  'finish_clips.js': 716, // its size (694) plus 2%: past 600 with a batch's take that a scan or a Start by hand has in hand (#440), still one job
-  'project_demos.js': 667, // its size (694) plus 2%: past 600 with Locate… scanning a better copy in a damaged row's place (#1972) and pointing rows at copies on this PC (#1993), still one job, demos that went missing, moved or changed
+  'finish_clips.js': 716, // its size (696) plus 3%: past 600 with a batch's take that a scan or a Start by hand has in hand (#440), still one job
+  'project_demos.js': 667, // its size (648) plus 3%: past 600 with Locate… scanning a better copy in a damaged row's place (#1972) and pointing rows at copies on this PC (#1993), still one job, demos that went missing, moved or changed
 };
 
 /** A file's line count as these ceilings measure it (a trailing newline counts one more). */

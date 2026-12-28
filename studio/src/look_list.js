@@ -15,17 +15,21 @@ export function createLookList(makeBar) {
    *  `picked` are the same. A new one shuts its list and drops the focus. */
   function barOf(demo, picked) {
     if (!demo) return null;
-    const players = JSON.stringify(playersOf(demo));
-    const isRight = kept?.demo === demo && kept.players === players && kept.node.querySelector('select').value === picked;
+    const listed = playersOf(demo);
+    const players = JSON.stringify(listed);
+    // One picked in another demo, who isn't in this one, leaves the box at everyone.
+    const says = listed.some(({ name }) => name === picked) ? picked : '';
+    const isRight = kept?.demo === demo && kept.players === players && kept.node.querySelector('select').value === says;
     if (!isRight) kept = { demo, players, node: makeBar(demo) };
     return kept.node;
   }
 
   function fill(container, { list, warning, hltvDemo, picked }) {
     const bar = barOf(hltvDemo, picked);
-    // The same list is of the same demos, so an equal warning's button is for them too.
+    // The same list is of the same demos, so an equal warning's button is for them too. Only
+    // while it has the focus: a new one asks again what a repair can do.
     const top = container.contains(list) ? container.firstElementChild : null;
-    const said = warning && top?.isEqualNode(warning) ? top : warning;
+    const said = warning && top?.contains(document.activeElement) && top.isEqualNode(warning) ? top : warning;
     [...container.childNodes].forEach((node) => { if (![said, bar, list].includes(node)) node.remove(); });
     // Only what isn't there yet: a node put in its own place again loses the focus too.
     if (!container.contains(list)) container.append(list);

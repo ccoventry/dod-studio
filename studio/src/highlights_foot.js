@@ -11,10 +11,11 @@ const S = STRINGS.HIGHLIGHTS_SIDE;
 
 /** Whether a `batch` that ended is still to be said: `seen` is when the last one ended that
  *  the Clips page showed, and `paths` are the project's demos. One with highlights of none
- *  of them is another project's. */
+ *  of them is another project's. One that ended before it had any (cancelled while the demos
+ *  were made ready) said so in a message, and nobody could tell whose it was later. */
 export function isNews(batch, { seen, paths }) {
   if (!batch || batch.ended === seen) return false;
-  return !batch.uids.length || paths.some((path) => batch.uids.some((uid) => uid.startsWith(`${path}#`)));
+  return paths.some((path) => batch.uids.some((uid) => uid.startsWith(`${path}#`)));
 }
 
 /**

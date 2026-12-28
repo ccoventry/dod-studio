@@ -120,8 +120,14 @@ test('the arrow opens its kills, which of them to clip, and the note, where they
   const [from, to] = ['First kill', 'Last kill'].map((name) => line.getByRole('spinbutton', { name }));
   await expect(from).toHaveValue('1');
   await expect(to).toHaveValue('7');
+  // The reset has its place before there is something to reset.
+  const reset = line.locator('.kr-reset-btn');
+  await expect(reset).toBeHidden();
+  const place = await line.getByRole('textbox', { name: 'Note' }).boundingBox();
   await from.fill('2');
   await from.press('Tab');
+  await expect(reset).toBeVisible();
+  expect((await line.getByRole('textbox', { name: 'Note' }).boundingBox()).x).toBe(place.x);
   await expect(to).toBeFocused();
   await to.fill('6');
   await to.press('Tab');
@@ -287,7 +293,9 @@ test('a note being typed goes on while the game answers for others, and the arro
   const note = line.getByRole('textbox', { name: 'Note' });
   await note.click();
   await page.keyboard.type('Across the ');
-  // The foot's words are left as they are: written again, they would be read out again.
+  // With a note it is a clip. The foot's words are left as they are after that: written
+  // again, they would be read out again.
+  await expect(foot(page)).toContainText('5 from this demo');
   const said = await foot(page).locator('p').evaluateHandle((p) => p.firstChild);
   await answer(page, { n: 0, verdict: 'maybe' });
   await expect(chosen(lines(page).nth(0))).toHaveText('Maybe');
@@ -329,6 +337,22 @@ test('a press right after typing does what it was on', async ({ page }) => {
   await demos();
   await expect(line.locator('.highlights-cut')).toHaveText('Kills 2–3 of 3');
   await expect(line.getByRole('textbox', { name: 'Note' })).toHaveValue('Typed, and the box not left');
+});
+
+test('Undo of Tick all leaves a project opened since alone', async ({ page }) => {
+  await bootSide(page);
+  const dot = page.locator('.shell-unsaved-dot');
+  await side(page).locator('.highlights-more').click();
+  await page.locator('.context-menu-item').filter({ hasText: 'Tick all for capture' }).click();
+  await expect(dot).toBeVisible();
+  const undo = await toast(page).getByRole('button', { name: 'Undo' }).elementHandle();
+  await page.evaluate(() => document.querySelector('#load-project-btn').click());
+  await page.locator('#unsaved-changes-discard-btn').click();
+  await page.locator('#themed-confirm-cancel-btn').click();
+  await expect(dot).toBeHidden();
+  await undo.evaluate((btn) => btn.click());
+  await expect.poll(() => page.evaluate(() => window.__mockInvocations.filter((i) => i.cmd === 'log_frontend_event').map((i) => i.args.message).join())).toContain('Tick all for capture undone, 0 ticks.');
+  await expect(dot).toBeHidden();
 });
 
 test('Watch is there again after a start that ended while another demo was open', async ({ page }) => {

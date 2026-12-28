@@ -14,5 +14,6 @@ describe('a batch that ended, as Demos says it', () => {
   it('is not news in another project, also with nothing captured', () => {
     expect(isNews(batch, { seen: null, paths: ['D:/b.dem'] })).toBe(false);
     expect(isNews(batch, { seen: null, paths: [] })).toBe(false);
+    expect(isNews({ ...batch, uids: [] }, { seen: null, paths: ['D:/b.dem'] })).toBe(false);
   });
 });
