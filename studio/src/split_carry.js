@@ -265,12 +265,15 @@ export function applyCarriedWork(original, carried) {
   return uids;
 }
 
-/** Everything the user set on a highlight, as text for the activity log. */
+/** Everything the user set on a highlight, as text for the activity log and
+ *  the question whose marks to use (queue_marks_question.js). A None set by
+ *  hand counts, as in hasWork. */
 export function workText(s) {
   const last = Math.max((s.kills || []).length - 1, 0);
+  const status = s.status ?? HIGHLIGHT_STATUS.NONE;
   return STRINGS.MAIN.splitWorkText({
     curation: s.curation,
-    status: s.status !== HIGHLIGHT_STATUS.NONE ? s.status : undefined,
+    status: status !== HIGHLIGHT_STATUS.NONE || s.statusByHand ? status : undefined,
     picked: s.selected === true,
     range: isRangeModified(s) ? `${(s.start_index ?? 0) + 1}-${(s.end_index ?? last) + 1} of ${last + 1}` : '',
     clipName: s.clipName?.trim(),

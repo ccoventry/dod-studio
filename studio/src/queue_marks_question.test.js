@@ -64,6 +64,11 @@ describe('createMarksQuestion (#1735)', () => {
     expect(byHand.confirm).toHaveBeenCalledTimes(1);
   });
 
+  it('names a status set back to None by hand, so no line is empty', async () => {
+    const { confirm } = await ask({ status: 'None', statusByHand: true }, { status: 'Pending', statusByHand: true }, 'queued');
+    expect(confirm.mock.calls[0][1].details[0].secondary).toEqual([S.marksNew('Status: Pending'), S.marksOld('Status: None')]);
+  });
+
   it('keeps the original in place on Cancel', async () => {
     const { question, goAhead } = await ask({ curation: 'Skip' }, { curation: 'Keep' }, false);
     expect([goAhead, question.answer]).toEqual([false, MARKS.CANCEL]);
