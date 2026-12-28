@@ -130,8 +130,8 @@ function buildScanLine(parent, { undo, onStep }) {
 function fillKey(key, totals) {
   const W = STRINGS.WORKSPACE;
   const head = el('span', 'demo-card-highlights', W.TABLE_HEADER_REVIEW);
-  head.title = W.TABLE_HEADER_REVIEW_TITLE;
-  key.replaceChildren(head, countsSpan(totals.review, { label: W.TABLE_HEADER_REVIEW, letters: true }));
+  head.title = S.KEY_TITLE;
+  key.replaceChildren(head, countsSpan(totals.review, { label: S.KEY_LABEL, letters: true }));
   key.hidden = totals.demos === 0;
 }
 

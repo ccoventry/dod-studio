@@ -90,7 +90,7 @@ test('the key over the cards says what each number is, with the totals of the de
   await expect(key).toHaveText('Review– 9 / K 3 / M 0 / S 2');
   await expect(pane(page).locator('.demos-foot')).toHaveText('6 demos · 14 highlights · 1 selectedC 1 / R 1');
   // In words for a screen reader, and for a pointer.
-  await expect(key.getByRole('img', { name: 'Review: 9 not reviewed, 3 Keep, 0 Maybe, 2 Skip', exact: true })).toBeVisible();
+  await expect(key.getByRole('img', { name: 'Review, all the demos shown: 9 not reviewed, 3 Keep, 0 Maybe, 2 Skip', exact: true })).toBeVisible();
   await expect(card(page, NAMES.HLTV).getByRole('img', { name: 'Review: 1 not reviewed, 1 Keep, 0 Maybe, 0 Skip', exact: true }))
     .toHaveAttribute('title', 'Review: 1 not reviewed, 1 Keep, 0 Maybe, 0 Skip');
   // The marks line up under the key's.
@@ -100,6 +100,17 @@ test('the key over the cards says what each number is, with the totals of the de
   await expect(key).toHaveText('Review– 1 / K 1 / M 0 / S 0');
   await page.locator('#demo-search-input').fill('nothing by this name');
   await expect(key).toBeHidden();
+});
+
+test('another copy of a recording is counted once, as in today\'s columns', async ({ page }) => {
+  const [demo] = makeList();
+  // Kill times on the demo's own clock, which is how two files are known as one recording.
+  const streaks = demo.streaks.map((s) => ({ ...s, kills: s.kills.map(([tick, , weapon]) => [tick, tick / 100, weapon]), viewdemo_times: s.kills.map(([tick]) => tick / 100) }));
+  const bare = streaks.map((s) => ({ ...s, curation: undefined, status: undefined }));
+  await bootList(page, { demos: [{ ...demo, streaks }, { ...demo, name: 'zz_copy.dem', path: 'D:/other/zz_copy.dem', file_key: 'copy', streaks: bare }] });
+  await expect(card(page, NAMES.AVALANCHE).locator('.demo-card-word').nth(1)).toHaveText('2 / 2 / 0 / 1');
+  await expect(card(page, 'zz_copy.dem').locator('.demo-card-word')).toHaveText(['5 highlights', '0 / 0 / 0 / 0']);
+  await expect(pane(page).locator('.demos-key')).toHaveText('Review– 2 / K 2 / M 0 / S 1');
 });
 
 test('the filters go on together, each comes off by its own chip, and Done closes the panel', async ({ page }) => {
@@ -399,6 +410,7 @@ test('an empty list says how to fill it and has nothing else under the header', 
   await expect(pane(page).locator('.demos-drop')).toBeVisible();
   await expect(pane(page).locator('.demos-drop')).toHaveText(/^No demos yet/);
   await expect(pane(page).locator('.demos-foot')).toBeHidden();
+  await expect(pane(page).locator('.demos-key')).toBeHidden();
   await expect(page.locator('#master-demo-table')).toBeHidden();
   await expect(pane(page).locator('.demos-scan')).toBeHidden();
   await page.evaluate(() => {
