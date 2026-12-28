@@ -1,6 +1,7 @@
 // waitForBoot's failure says what the page was doing (#1625), on a page that
 // is not the app: a stand-in `dodStudioBoot` in each state.
 import { test, expect, waitForBoot, bootFailureMessage } from './fixtures.js';
+import { MAX_LOADS } from './refused_loads.js';
 
 test('a boot that never finishes fails with its state and the scripts loaded', async ({ page }) => {
   await page.setContent('<script>window.dodStudioBoot = { state: () => "waiting" };</script>');
@@ -88,4 +89,37 @@ test("the failure counts the scripts that arrived, not the page's capped timing 
   await page.goto('/stalled-boot.html');
   const failure = await waitForBoot(page, { timeoutMs: 400 }).then(() => null, (e) => e.message);
   expect(failure).toContain(bootFailureMessage('waiting', 2));
+});
+
+// A page whose one module needs `/needed.js`, whose connection is refused on
+// the loads `refusedOn` says, as the CI runners do now and then.
+async function routeRefusedModule(page, refusedOn) {
+  const seen = { loads: 0 };
+  await page.route('**/refused-module.html', (route) => {
+    seen.loads += 1;
+    return route.fulfill({
+      contentType: 'text/html',
+      body: "<script type=\"module\">import '/needed.js'; window.__harnessReady = true;</script>",
+    });
+  });
+  await page.route('**/needed.js', (route) => (refusedOn(seen.loads)
+    ? route.abort('connectionrefused')
+    : route.fulfill({ contentType: 'text/javascript', body: '' })));
+  return seen;
+}
+
+test('a page whose script was refused a connection is loaded again at once, and says so (#1801, #2139)', async ({ page }, testInfo) => {
+  const seen = await routeRefusedModule(page, (load) => load === 1);
+  await page.goto('/refused-module.html');
+  expect(await page.evaluate(() => window.__harnessReady)).toBe(true);
+  expect(seen.loads).toBe(2);
+  const note = testInfo.annotations.find((a) => a.type === 'load-retried');
+  expect(note?.description).toMatch(/connection refused for: .*needed\.js/);
+});
+
+test('a script refused on every load is left to fail the test (#1801)', async ({ page }) => {
+  const seen = await routeRefusedModule(page, () => true);
+  await page.goto('/refused-module.html');
+  expect(await page.evaluate(() => window.__harnessReady)).toBeUndefined();
+  expect(seen.loads).toBe(MAX_LOADS);
 });

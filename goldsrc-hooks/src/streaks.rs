@@ -47,8 +47,8 @@ pub struct Streak {
     /// The last kill's, the same way.
     pub last_kill: f32,
     /// Each kill's weapon, and from the second on the time since the one
-    /// before: "K98, (+0:04) K98, (+0:12) Grenade", the Highlights page's
-    /// Details column (`CaptureStreak::update_visuals`).
+    /// before: "K98, (+0:04) K98, (+0:12) Grenade", the weapon line of
+    /// the Highlights page's card (`CaptureStreak::update_visuals`).
     pub details: String,
     /// The player's number (entity index, what `ds_spec_target`
     /// takes) when they scored these kills.
@@ -95,8 +95,8 @@ impl Streak {
         })
     }
 
-    /// From the first kill to the last, as the Highlights page's Dur. column
-    /// shows it.
+    /// From the first kill to the last, as the Highlights page's card shows
+    /// it.
     pub fn duration_text(&self) -> String {
         gap_text(self.last_kill - self.first_kill)
     }
@@ -357,6 +357,9 @@ fn find(path: &Path, generation: u64) -> Result<(Found, &'static str), String> {
         }));
     }
     log(&format!("analysing {}", path.display()));
+    // Taken before the read: a demo finished meanwhile is not cached with the
+    // analysis of its first part (#1971, `analysis::cache::store`).
+    let before = analysis::cache::read_stamp(path);
     let bytes = std::fs::read(path).map_err(|e| format!("could not read the demo: {e}"))?;
     let analysis = analysis::Analysis::try_from_bytes_with_progress(&bytes, |done, total| {
         if total > 0 && GENERATION.load(Ordering::Acquire) == generation {
@@ -367,8 +370,12 @@ fn find(path: &Path, generation: u64) -> Result<(Found, &'static str), String> {
     })?;
     drop(bytes);
     let saved = root.as_deref().and_then(|root| {
-        let info = analysis::cache::FileInfo::of(path).ok()?;
-        analysis::cache::store(root, path, &info, &analysis)
+        let file_info = analysis::cache::FileInfo::of(path).ok()?;
+        let read = analysis::cache::DemoRead {
+            before: before?,
+            file_info: &file_info,
+        };
+        analysis::cache::store(root, path, &read, &analysis)
     });
     Ok((
         streaks_of(&analysis),
@@ -733,7 +740,7 @@ mod tests {
     }
 
     /// The in-game tab's Details and Dur. columns match the Highlights page's
-    /// on the table Studio and `CaptureStreak::update_visuals` are tested on
+    /// card on the table Studio and `CaptureStreak::update_visuals` are tested on
     /// (#2203). Each case's kills are chosen by its indexes as
     /// `update_visuals` chooses them. The tab lists a streak's kills by time
     /// and the page keeps them as given, so a case with kills out of time

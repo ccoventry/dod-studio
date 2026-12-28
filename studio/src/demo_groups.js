@@ -21,6 +21,7 @@ import { logFrontendEvent } from './ipc_bridge.js';
 import { setDemoGroupBadge, setQueueGroups, removeQueuedDemo } from './master_pane.js';
 import { createContextMenu } from './context_menu.js';
 import { isDemoTracked } from './take_index.js';
+import { busyRemoveText, demoJobOf } from './queue_demo_jobs.js';
 import { themedConfirm } from './themed_confirm.js';
 import { setDetailGroupParts } from './detail_pane.js';
 import { showToast } from './toast.js';
@@ -41,7 +42,7 @@ function namesOf(demos) {
  * Details (a group's list changes with it). Returns:
  * `getState()` / `setState(raw)` for the project file, `offer(grouping)` for
  * each match grouping's answer, `replacePart(gone, replacement)` for a part
- * another copy stands in for, and `menuActions(demo)` for a queue row's
+ * another copy or its repaired demo stands in for, and `menuActions(demo)` for a queue row's
  * right-click menu (`{ group, ungroup }`, each a function or null).
  * `isQuiet()` holds the question back while Rescan Recent Sessions opens
  * projects in the background (#1663): it would flash up and vanish with each
@@ -108,10 +109,21 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
   });
   setDetailGroupParts(viewOf);
 
-  // Every part leaves the queue; with work on any of them, asked first.
+  /** Whether a part has a Split or Repair running, with a toast saying so. */
+  function refuseBusyGroup(view) {
+    const busy = view.parts.filter((d) => demoJobOf(d));
+    if (busy.length) showToast(W.removeGroupRefused(busyRemoveText(busy)), 'warning', 8000);
+    return busy.length > 0;
+  }
+
+  // Every part leaves the queue; with work on any of them, asked first. A
+  // group with a part being split or repaired stays whole (#2137).
   async function removeGroup(view) {
+    if (refuseBusyGroup(view)) return;
     if (view.parts.some(isDemoTracked)
       && !(await themedConfirm(W.removeGroupConfirm(view.parts.length), { destructive: true }))) return;
+    // Split all may have started a part's split during the confirm.
+    if (refuseBusyGroup(view)) return;
     view.parts.forEach((d) => removeQueuedDemo(d));
   }
 
@@ -203,10 +215,18 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
     offers,
     answer,
     /** `gone` is leaving the queue and `replacement`, a copy of the same
-     *  recording, stays (#1963): it takes `gone`'s place in its group. The
-     *  caller redraws the queue and marks the project unsaved. */
+     *  recording (#1963) or its repaired demo (#2081), stays: it takes
+     *  `gone`'s place in its saved answer, and the log says so, since the saved
+     *  group's keys change with no other line saying why. The caller redraws
+     *  the queue and marks the project unsaved. */
     replacePart(gone, replacement) {
-      decisions = withPartReplaced(decisions, gone, replacement);
+      const next = withPartReplaced(decisions, gone, replacement);
+      const at = next.findIndex((d, i) => d !== decisions[i]);
+      const changed = next[at];
+      // A group shown open stays open under its new keys.
+      if (changed && open.delete(setId(decisions[at].keys))) open.add(setId(changed.keys));
+      decisions = next;
+      if (changed) logFrontendEvent(W.partReplacedLog(changed.decision, ...namesOf([gone, replacement])));
     },
     menuActions(demo) {
       if (groupOf(decisions, demo, getDemos())) return { ungroup: () => ungroup(demo), group: null };

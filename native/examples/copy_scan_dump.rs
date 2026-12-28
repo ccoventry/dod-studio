@@ -4,9 +4,11 @@
 //!
 //!     cargo run --release -p native --example copy_scan_dump -- <out.json> <folder or demo>...
 //!
-//! Reads the analyzer cache where it has the demo, and writes nothing but
-//! `<out.json>`. A folder's own demos only, not its subfolders'; a
-//! byte-identical copy (same file key) is left out, as a scan leaves it out.
+//! Reads the analyzer cache of test builds and examples, in the temp folder
+//! (`native::analyzer_cache_root`, #2030), not Studio's: the first run analyses
+//! every demo and saves it there, a later one reads it back. A folder's own
+//! demos only, not its subfolders'; a byte-identical copy (same file key) is
+//! left out, as a scan leaves it out.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -42,12 +44,13 @@ fn scan(path: &Path, file_key: &str) -> Result<Value, String> {
         .iter()
         .map(|s| {
             let first_tick = s.kills.first().map_or(s.start_tick, |k| k.0);
-            let facts = native::clip_facts::streak_facts(&analysis, s.player_index, first_tick)
+            let facts = native::clip_facts::streak_facts(&analysis, None, s.player_index, first_tick)
                 .unwrap_or_default();
             json!({
                 "player_index": s.player_index, "steam_id": s.steam_id, "target_player": s.target_player,
                 "kills": s.kills, "victims": facts.victims, "spectated": s.spectated,
                 "viewdemo_times": s.viewdemo_times, "headshots": facts.headshots, "flag_tags": facts.flag_tags,
+                "shots": facts.shots,
                 "start_index": s.start_index, "end_index": s.end_index,
             })
         })

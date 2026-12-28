@@ -415,6 +415,42 @@ mod tests {
         assert_eq!(err, "cannot parse demo: magic is not HLDEMO: `not a de`");
     }
 
+    /// A copy that stopped after the file got its full size has zeros for a
+    /// directory: no entries, which `playdemo` refuses as corrupt. It read as
+    /// an empty demo, and the integrity check called it OK (#2059).
+    #[test]
+    fn a_directory_of_zeros_does_not_read() {
+        let mut bytes = crate::tests_fixture::fixture();
+        let len = bytes.len();
+        bytes[len * 2 / 3..].fill(0);
+        let err = check_demo_bytes(&bytes).unwrap_err();
+        assert!(
+            err.contains(dem::demo_parser::EMPTY_DIRECTORY_REASON),
+            "{err}"
+        );
+    }
+
+    /// A count past what any demo has does not read either, with the count
+    /// named; the analyzer reads such a demo by walking its frames, to their
+    /// end, and calls it cut off there for its lost directory (#1983).
+    #[test]
+    fn a_directory_of_too_many_entries_does_not_read() {
+        let mut bytes = crate::tests_fixture::fixture();
+        let directory = dod::le::u32_at(&bytes, 540).unwrap() as usize;
+        bytes[directory..directory + 4].copy_from_slice(&1025u32.to_le_bytes());
+        let err = check_demo_bytes(&bytes).unwrap_err();
+        assert!(err.contains("1025 entries"), "{err}");
+        let read = crate::Analysis::try_from_bytes(&bytes).expect("read by its frames");
+        let whole = crate::tests_fixture::analysis();
+        let damage = read.demo_info.damage.expect("the lost directory is noted");
+        assert!(damage.is_cut_off(), "{damage:?}");
+        assert_eq!(damage.byte_offset, directory as u64);
+        assert_eq!(
+            read.state.current_time.viewdemo_offset,
+            whole.state.current_time.viewdemo_offset
+        );
+    }
+
     fn fixture_demo() -> Demo {
         dem::open_demo_from_bytes(&crate::tests_fixture::fixture()).expect("ci_fixture.dem parses")
     }

@@ -46,6 +46,22 @@ test('a problem in Studio ticks the activity log; the game adds the hook log; th
   expect(await ticked(page)).toEqual(['L/activity_20261130.md', 'L/dodstudio_goldsrc_hooks_20261130.log']);
 });
 
+test("the game's console log is ticked for the game and a capture, not for Studio, and says what goes", async ({ page }) => {
+  await page.addInitScript(({ files }) => {
+    const log = { path: 'G/qconsole.log', name: 'qconsole.log', kind: 'console_log', size_bytes: 4096, kept_bytes: null, modified_unix_secs: 2 };
+    window.__mockInvokeHandlers.report_files = () => ({ files: [...files, log], desktop_dir: null });
+  }, { files: FILES });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await page.evaluate(() => document.querySelector('#report-menu-btn').click());
+  await expect(page.locator('#report-files')).toContainText('the last game Studio started');
+  expect(await ticked(page)).not.toContain('G/qconsole.log');
+  for (const where of ['game', 'capture']) {
+    await page.locator(`input[name="report-where"][value="${where}"]`).check();
+    expect(await ticked(page)).toContain('G/qconsole.log');
+  }
+});
+
 test('a suggestion ticks nothing and offers no crash dump', async ({ page }) => {
   await openDialog(page);
   await page.locator('input[name="report-kind"][value="suggestion"]').check();

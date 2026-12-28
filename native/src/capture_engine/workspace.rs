@@ -184,15 +184,14 @@ impl Workspace {
             return None;
         }
 
-        // `build_batch_queue` creates a `_route_N` junction beside hl.exe for
+        // `build_batch_queue` makes or keeps a capture link beside hl.exe for
         // every drive it routes blocks to. It has no way to clean them up —
-        // it returns long before the capture ends — so they are listed here
-        // by the same indices and unlinked with everything else. Indices this
-        // batch never routed to simply are not there, which `remove_dir`
-        // reports as NotFound and the guard ignores.
-        let route_junctions: Vec<PathBuf> = (0..config.capture_directories.len())
-            .map(|idx| hl_exe_parent.join(format!("_route_{}", idx)))
-            .collect();
+        // it returns long before the capture ends — so they are found here,
+        // by pointing at this batch's session folders, and unlinked with
+        // everything else. Which name each took is not fixed (a real folder
+        // in the way makes it take the next, #2350), and another Studio's
+        // batch's links point at its own session, so they are not listed.
+        let route_junctions = crate::patch::batch_capture_links(config, hl_exe_parent);
         if let Err(msg) =
             link_capture_folders(&config.capture_directories, hl_exe_parent, leftovers)
         {

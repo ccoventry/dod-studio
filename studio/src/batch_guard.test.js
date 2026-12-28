@@ -145,7 +145,7 @@ describe('when the batch ends', () => {
     t.guard.refuseDuringBatch();
     t.status(false);
     const lines = t.log.mock.calls.map(([line]) => line);
-    expect(lines.at(-1)).toBe('[project] the batch ended after 5000 ms: released, 1 attempt(s) refused');
+    expect(lines.at(-1)).toBe('[project] the batch ended after 5000 ms: released, 1 attempt refused');
   });
 
   it('tells each listener when a batch starts and ends', () => {

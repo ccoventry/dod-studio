@@ -148,6 +148,11 @@ describe('capturedWithText (part of #1085)', () => {
     expect(capturedWithText({ settings }).text).not.toContain('gaps');
   });
 
+  it('a take saved with a gap speed past 4x names the 4x its gaps played at', () => {
+    const old = { ...settings, kill_gaps: { mode: 'fast_forward', over_seconds: 8, speed: 16 } };
+    expect(capturedWithText({ settings: old }).text).toContain('gaps over 8 s at 4x');
+  });
+
   it('a take without a record says not recorded, and nothing more', () => {
     expect(capturedWithText({}).text).toBe('Captured with: not recorded');
     expect(capturedWithText(undefined).text).toBe('Captured with: not recorded');

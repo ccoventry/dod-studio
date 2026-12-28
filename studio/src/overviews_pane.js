@@ -23,6 +23,7 @@ import {
 } from './overview_draw.js';
 import { THEMES, themeOf } from './overview_themes.js';
 import { fitEdits } from './overview_fit.js';
+import { startOverviewKeys } from './overview_keys.js';
 
 const INSTALL_KEY = 'overviews.install';
 // Each map keeps the theme it was made in; the one last picked on any map
@@ -408,16 +409,14 @@ export function initOverviewsPane() {
     updateCursor(lastPointer);
   });
 
-  document.addEventListener('keydown', (event) => {
-    if (pane.style.display === 'none' || !scene) return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.target.closest('input, select, textarea')) {
-      event.preventDefault();
-      undo();
-    }
-    if ((event.key === 'Delete') && selectedLabel && !event.target.closest('input, select, textarea')) {
+  startOverviewKeys({
+    isEditing: () => pane.style.display !== 'none' && !!scene,
+    undo,
+    deleteLabel: () => {
+      if (!selectedLabel) return;
       change({ ...edits, labels: edits.labels.filter((l) => l.id !== selectedLabel) });
       selectedLabel = null;
-    }
+    },
   });
 
   // The tool to go back to after Pick from map.

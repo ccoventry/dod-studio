@@ -113,11 +113,23 @@ mod tests {
         };
         let cached = demo("cached.dem");
         let info = FileInfo::of(&cached).unwrap();
-        analysis::cache::store(&root, &cached, &info, &Analysis::default()).unwrap();
+        analysis::cache::store(
+            &root,
+            &cached,
+            &analysis::cache::DemoRead::now(&cached, &info).unwrap(),
+            &Analysis::default(),
+        )
+        .unwrap();
         // Cached in the cloud: its players file answers it, nothing downloads.
         let cached_cloud = demo("cached_cloud.dem");
         let info = FileInfo::of(&cached_cloud).unwrap();
-        analysis::cache::store(&root, &cached_cloud, &info, &Analysis::default()).unwrap();
+        analysis::cache::store(
+            &root,
+            &cached_cloud,
+            &analysis::cache::DemoRead::now(&cached_cloud, &info).unwrap(),
+            &Analysis::default(),
+        )
+        .unwrap();
         let local = demo("local.dem");
         let cloud = demo("cloud.dem");
         let paths: Vec<String> = [&cached, &cached_cloud, &local, &cloud]

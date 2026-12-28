@@ -1,0 +1,82 @@
+<!doctype html>
+<!--
+  Harness for demos on Google Drive before the game plays them (#1993): the
+  real local_copies.js, local_copies_dialog.js, project_demos.js and
+  review_mode.js, wired as main.js wires them, behind Review highlights.
+  Demos on G: are on Google Drive. window.__room answers local_copy_room for a
+  folder, window.__picked is what Change… picks, and window.__copyHold, when
+  set, a promise the copy waits for. window.__moreOnDrive, set before the page
+  loads, adds that many Google Drive demos. #queue lists the rows' paths.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>local copies harness</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <button id="review-highlights-btn">Review highlights</button>
+  <select id="review-covers-select"><option value="all">All</option></select>
+  <select id="review-order-select"><option value="time">Chronological</option></select>
+  <ul id="queue"></ul>
+
+  <script type="module">
+    import { initReviewMode } from '/src/review_mode.js';
+    import { createProjectDemos } from '/src/project_demos.js';
+    import { createLocalCopies, getLocalCopyFolder } from '/src/local_copies.js';
+
+    const MB = 1024 ** 2;
+    const SIZES = { 'carp8.6draftharryaxis.dem': 84 * MB, 'ktps8w1-harrington-m00cat.dem': 61.4 * MB };
+    const nameOf = (path) => path.split('\\').pop();
+    const demo = (path, at) => ({
+      name: nameOf(path), path, file_key: `k-${at}`, is_pov: true,
+      streaks: [{ target_player: 'p', player_index: 1, kills: [[at, at, 'K98']], viewdemo_times: [at], kill_count: 1, source_demo: path }],
+    });
+    const demos = [
+      demo('G:\\My Drive\\DoD demos\\carp8.6draftharryaxis.dem', 10),
+      demo('G:\\My Drive\\DoD demos\\KTP S8\\ktps8w1-harrington-m00cat.dem', 20),
+      demo('D:\\demos\\local.dem', 30),
+    ];
+    for (let i = 0; i < (window.__moreOnDrive || 0); i += 1) demos.push(demo(`G:\\My Drive\\more\\more-${i}.dem`, 100 + i));
+    window.__room = (folder) => ({
+      exists: true, on_google_drive: folder.startsWith('G:'), free_bytes: 212.4 * 1024 * MB,
+      needed_bytes: 145.4 * MB, headroom_bytes: 1024 * MB,
+    });
+    const handlers = window.__mockInvokeHandlers;
+    handlers.demos_on_google_drive = ({ paths }) => paths.filter((p) => p.startsWith('G:')).map((path) => ({ path, bytes: SIZES[nameOf(path)] ?? MB }));
+    handlers.local_copy_room = ({ folder }) => window.__room(folder);
+    handlers['plugin:dialog|open'] = () => window.__picked;
+    handlers.start_local_copies = async ({ demos: wanted, folder }) => {
+      await window.__copyHold;
+      return { copied: wanted.map((d) => ({ from: d.path, to: `${folder}\\${nameOf(d.path)}`, made: true })), failed: [], cancelled: false };
+    };
+    handlers.start_highlight_review = ({ highlights }) => ({ count: highlights.length, launched: false });
+    // A game is running, as launched: false says, so no Steam check (#1598).
+    handlers.check_running_game = () => ({ state: 'match', pid: 1 });
+    const calls = (cmd) => window.__mockInvocations.filter((c) => c.cmd === cmd).map((c) => c.args);
+    window.__calls = calls;
+    window.__sent = () => calls('start_highlight_review').map((args) => args.highlights.map((h) => h.demo));
+    window.__folder = getLocalCopyFolder;
+
+    const draw = () => document.querySelector('#queue').replaceChildren(...demos.map((d) => {
+      const li = document.createElement('li');
+      li.textContent = d.path;
+      return li;
+    }));
+    const projectDemos = createProjectDemos({
+      getDemos: () => demos, getTakeIndex: () => ({}), getScanPaths: () => [], refreshQueue: draw, scan: async () => {}, removeDemo: () => {},
+    });
+    const localCopies = createLocalCopies({
+      getDemos: () => demos, useLocalCopies: projectDemos.useLocalCopies,
+      getGame: () => ({ hlPath: 'C:\\Games\\Half-Life\\hl.exe', gameFolder: 'dod' }),
+    });
+    initReviewMode({
+      getGamePath: () => '', getDemos: () => demos, getCheckedPaths: () => [], getShownPaths: () => demos.map((d) => d.path),
+      getRecorders: () => [], recorderOf: () => null, onChanged: () => {},
+      settleMissingDemos: localCopies.thenOffer(async () => ({ ok: true, touched: false, dropped: new Set() })),
+    });
+    draw();
+    window.__harnessReady = true;
+  </script>
+</body>
+</html>
