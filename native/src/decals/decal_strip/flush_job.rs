@@ -462,6 +462,7 @@ fn report(
     // here has to be looked at rather than trusted.
     if stats.flush_on_camera_frames > 0 {
         crate::log_markdown(&crate::messages::decal_flush_may_be_on_camera(
+            stats.flush_positions,
             stats.flush_on_camera_frames,
             stats.camera_samples,
         ));

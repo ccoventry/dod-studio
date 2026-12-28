@@ -3,6 +3,7 @@
 //! logged by `native::patch::protocol47_files`.
 
 use native::patch::protocol47_files::UndoWhich;
+use native::utils::plural::{counted, plural};
 use std::fmt::Display;
 
 /// A second Convert or Undo while one runs.
@@ -33,12 +34,17 @@ pub fn scan_ended(
 ) -> String {
     let how = if cancelled { "cancelled" } else { "done" };
     format!(
-        "[protocol 47] search {how} in {took}: {found} protocol-47 demo(s), {with_twin} with a converted copy found, {converted} converted one(s) Undo can put back"
+        "[protocol 47] search {how} in {took}: {found} protocol-47 {}, {with_twin} with a converted copy found, {converted} converted {} Undo can put back",
+        plural(found, "demo", "demos"),
+        plural(converted, "one", "ones")
     )
 }
 
 pub fn convert_started(count: usize) -> String {
-    format!("[protocol 47] converting {count} demo(s) in place")
+    format!(
+        "[protocol 47] converting {} in place",
+        counted(count, "demo", "demos")
+    )
 }
 
 pub fn convert_ended(
@@ -54,13 +60,15 @@ pub fn convert_ended(
         .unwrap_or_default();
     let how = if cancelled { " (cancelled)" } else { "" };
     format!(
-        "[protocol 47] converted {converted} demo(s) in {took}{how} ({adopted} by taking an existing converted copy), {skipped} skipped{record}"
+        "[protocol 47] converted {} in {took}{how} ({adopted} by taking an existing converted copy), {skipped} skipped{record}",
+        counted(converted, "demo", "demos")
     )
 }
 
 pub fn forgotten(count: usize) -> String {
     format!(
-        "[protocol 47] Undo no longer offered for {count} converted demo(s); their files stay as they are"
+        "[protocol 47] Undo no longer offered for {count} converted {}; their files stay as they are",
+        plural(count, "demo", "demos")
     )
 }
 
@@ -77,8 +85,9 @@ pub fn undo_started(which: &UndoWhich) -> String {
         UndoWhich::LastBatch => "[protocol 47] undoing the last convert".to_string(),
         UndoWhich::Demos(rows) => {
             format!(
-                "[protocol 47] putting back {} converted demo(s)",
-                rows.len()
+                "[protocol 47] putting back {} converted {}",
+                rows.len(),
+                plural(rows.len(), "demo", "demos")
             )
         }
     }
@@ -86,7 +95,10 @@ pub fn undo_started(which: &UndoWhich) -> String {
 
 pub fn undo_ended(done: usize, skipped: usize, took: &str, cancelled: bool) -> String {
     let how = if cancelled { " (cancelled)" } else { "" };
-    format!("[protocol 47] put back {done} demo(s) in {took}{how}, {skipped} left as they are")
+    format!(
+        "[protocol 47] put back {} in {took}{how}, {skipped} left as they are",
+        counted(done, "demo", "demos")
+    )
 }
 
 pub fn undo_leftover(path: impl Display) -> String {
@@ -107,7 +119,7 @@ mod tests {
     fn a_convert_logs_its_counts_and_record() {
         assert_eq!(
             convert_ended(3, 1, 2, "1.2 s", Some("r.json"), false),
-            "[protocol 47] converted 3 demo(s) in 1.2 s (1 by taking an existing converted copy), 2 skipped, undo record r.json"
+            "[protocol 47] converted 3 demos in 1.2 s (1 by taking an existing converted copy), 2 skipped, undo record r.json"
         );
     }
 }
