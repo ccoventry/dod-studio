@@ -1,8 +1,8 @@
 // close_guard.js
 // What stands between the user and losing work when the window closes or the
 // page reloads: a running batch (#545), running renders (#1439) or a combine
-// (#1496), a protocol-47 convert (#1553), an unsaved project, and a settings
-// edit still in a focused field. Kept out of main.js,
+// (#1496), a protocol-47 convert (#1553), an unsaved project, review marks that
+// can't be saved (#2439), and a settings edit still in a focused field. Kept out of main.js,
 // which only wires (#683).
 
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -25,7 +25,8 @@ const CLOSE_FAILED_TOAST_MS = 6000;
 /**
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
  *   from project_session.js, flushReviewLibrary() writes the review marks
- *   still queued (a rejection is logged and the close goes on),
+ *   still queued, asks when it can't, and resolves false when the user keeps
+ *   Studio open (a rejection is logged and the close goes on),
  *   persistAppSettings() saves the settings file and answers
  *   { failed, error } (settings_sync.js).
  */
@@ -78,7 +79,10 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
     // close, or leave the closing flag on with Studio open, and the toast
     // below is about the settings, so it isn't the save's try either.
     try {
-      await flushReviewLibrary();
+      if ((await flushReviewLibrary()) === false) {
+        setClosing(false);
+        return;
+      }
     } catch (err) {
       logFrontendEvent(STRINGS.CLOSE_REVIEW_FLUSH_FAILED_LOG(err?.message ?? String(err), err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
     }

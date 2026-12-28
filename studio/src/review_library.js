@@ -11,7 +11,7 @@
 // marked; the latest mark of a highlight wins. A write that fails is queued
 // again for the next change. The last one, as Studio closes, has no next
 // change: it tries again a few times, then says what isn't saved and asks
-// before Studio goes on without it (#2439).
+// before Studio goes on without it, or stays open (#2439).
 //
 // Bringing in: a demo sync() hasn't seen before (one a scan just added) is
 // looked up by its contents (`source_key`, size + head hash), so a moved,
@@ -43,6 +43,9 @@ const SAVE_DELAY_MS = 400;
 /** The waits before each further try of a last save that failed: a virus
  *  scanner or a backup that has the file open lets go of it in moments. */
 const RETRY_WAITS_MS = [250, 750];
+
+/** The answers to the question about marks the last save couldn't write. */
+export const UNSAVED_ANSWER = Object.freeze({ TRY_AGAIN: 'try_again', GO_ON: 'go_on', KEEP_OPEN: 'keep_open' });
 
 /** The demo's contents key, the same on every highlight a scan made. */
 export function demoKey(demo) {
@@ -126,7 +129,7 @@ export function createReviewLibrary({
   onBroughtIn = () => {},
   bridge = { get: reviewLibraryGet, update: reviewLibraryUpdate },
   ask = askToBringIn,
-  askUnsaved = askToGoOnUnsaved,
+  askUnsaved = askAboutUnsaved,
   saveDelayMs = SAVE_DELAY_MS,
   retryWaitsMs = RETRY_WAITS_MS,
   isQuiet = () => false,
@@ -145,6 +148,9 @@ export function createReviewLibrary({
   // The question about marks that can't be saved, while it is open: a second
   // close (the title bar's X clicked again) takes the same answer.
   let unsavedAnswer = null;
+  // The highlights the user went on without, each with its work as it was then:
+  // a close that comes back to them doesn't ask about the same ones twice.
+  const leftUnsaved = new WeakMap();
   // Why the newest batch wasn't all written, or null when it was.
   let lastFailure = null;
   // The lookups under way: `read` settles once the library was read and any
@@ -209,39 +215,61 @@ export function createReviewLibrary({
     }
   }
 
-  /** The last save before Studio ends (close_guard.js). A write that fails is
-   *  tried again, and one that keeps failing is asked about, since nothing
-   *  queued outlives the window. Resolves once everything is on disk, or the
-   *  user goes on without it. It goes by what is still queued, not by its own
-   *  write: a second close may have taken the batch and failed with it. */
+  /** Writes until nothing is queued or being written, or a write fails: a mark
+   *  made during a slow write is in a later one, which the timer started. */
+  async function writeEverything() {
+    let last;
+    do {
+      last = writeQueued();
+      await last;
+    } while (last !== writing || (pending.size > 0 && !lastFailure));
+  }
+
+  /** Writes everything, trying again after a failure. Resolves whether it is
+   *  all on disk. */
+  async function writeWithRetries() {
+    await writeEverything();
+    if (pending.size === 0) return true;
+    const toast = showToast(STRINGS.REVIEW.LIBRARY_SAVING_TOAST, 'info');
+    for (const ms of retryWaitsMs) {
+      await waitMs(ms);
+      await writeEverything();
+      if (pending.size === 0) break;
+    }
+    toast?.remove();
+    return pending.size === 0;
+  }
+
+  /** The last save before Studio ends (close_guard.js). Nothing queued outlives
+   *  the window, so a write that keeps failing is asked about. Resolves false
+   *  when the user keeps Studio open instead, and otherwise true: everything is
+   *  on disk, or they go on without it. */
   async function flush() {
-    await writeQueued();
-    for (let tries = 0; pending.size > 0; tries += 1) {
-      if (tries < retryWaitsMs.length) {
-        await waitMs(retryWaitsMs[tries]);
-      } else if (await goOnUnsaved()) {
-        return;
-      }
-      await writeQueued();
+    while (!(await writeWithRetries())) {
+      if (queuedStreaks().every((s) => leftUnsaved.get(s) === workSignature(s))) return true;
+      unsavedAnswer ??= askAboutQueued().finally(() => { unsavedAnswer = null; });
+      const answer = await unsavedAnswer;
+      if (answer === UNSAVED_ANSWER.GO_ON) return true;
+      if (answer === UNSAVED_ANSWER.KEEP_OPEN) return false;
     }
+    return true;
   }
 
-  /** The answer to the question about what is still queued, logged when it is
-   *  to go on without it. */
-  function goOnUnsaved() {
-    if (!unsavedAnswer) {
-      const count = unsavedCount();
-      const failure = lastFailure;
-      unsavedAnswer = askUnsaved(count, failure).then((goOn) => {
-        if (goOn) log(STRINGS.REVIEW.libraryLeftUnsavedLog(count, failure));
-        return goOn;
-      }).finally(() => { unsavedAnswer = null; });
-    }
-    return unsavedAnswer;
+  function queuedStreaks() {
+    return [...pending.values()].flatMap(({ changes }) => [...changes.values()]);
   }
 
-  function unsavedCount() {
-    return [...pending.values()].reduce((n, { changes }) => n + changes.size, 0);
+  /** Asks about what is still queued, and notes what the user goes on without. */
+  async function askAboutQueued() {
+    const failure = lastFailure;
+    const answer = await askUnsaved(queuedStreaks().length, failure, () => pending.size > 0);
+    // Counted again: a change meanwhile may have saved them all.
+    const left = queuedStreaks();
+    if (answer === UNSAVED_ANSWER.GO_ON && left.length > 0) {
+      left.forEach((s) => leftUnsaved.set(s, workSignature(s)));
+      log(STRINGS.REVIEW.libraryLeftUnsavedLog(left.length, failure));
+    }
+    return answer;
   }
 
   /** Saves the highlights whose work changed, and looks up demos not seen
@@ -374,16 +402,22 @@ function askToBringIn(plans, highlights, stillWanted) {
   }, { stillWanted });
 }
 
-/** Asks whether to go on without the marks that can't be saved. Esc is "Try
- *  again", the answer that loses nothing. It waits only for another question,
- *  not for a window such as Report a problem: that one would hold up the close
- *  with nothing on screen to say why, and this box is drawn over it. */
-async function askToGoOnUnsaved(count, err) {
-  return confirmInTurn(STRINGS.REVIEW.libraryUnsavedMessage(count), {
+/** Asks what to do about marks that can't be saved as Studio closes, and
+ *  resolves one of UNSAVED_ANSWER; Esc keeps Studio open. It waits only for
+ *  another question, not for a window such as Report a problem: that one would
+ *  hold up the close with nothing on screen to say why, and this box is drawn
+ *  over it. */
+async function askAboutUnsaved(count, err, stillWanted) {
+  const answer = await confirmInTurn(STRINGS.REVIEW.libraryUnsavedMessage(count), {
     title: STRINGS.REVIEW.LIBRARY_UNSAVED_TITLE,
     details: [{ primary: String(err?.message ?? err) }],
-    confirmLabel: STRINGS.REVIEW.LIBRARY_GO_ON_UNSAVED,
-    cancelLabel: STRINGS.REVIEW.LIBRARY_TRY_AGAIN,
-    destructive: true,
-  }, { io: { confirm: themedConfirm, dialogOpen: isThemedConfirmOpen, wait: waitMs } });
+    choices: [
+      { id: UNSAVED_ANSWER.TRY_AGAIN, label: STRINGS.REVIEW.LIBRARY_TRY_AGAIN, primary: true },
+      { id: UNSAVED_ANSWER.GO_ON, label: STRINGS.REVIEW.LIBRARY_GO_ON_UNSAVED, destructive: true },
+    ],
+    cancelLabel: STRINGS.REVIEW.LIBRARY_KEEP_OPEN,
+  }, { stillWanted, io: { confirm: themedConfirm, dialogOpen: isThemedConfirmOpen, wait: waitMs } });
+  if (answer === false) return UNSAVED_ANSWER.KEEP_OPEN;
+  // Null: they were saved before it could be asked, which another try finds out.
+  return answer ?? UNSAVED_ANSWER.TRY_AGAIN;
 }

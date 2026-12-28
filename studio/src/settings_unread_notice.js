@@ -46,10 +46,11 @@ function writeTold(told) {
 
 /** Remembers these settings as the ones the toast has named, and returns
  *  whether they are news: some, and not the set it named last. A start with
- *  none forgets that set, so the same setting unread again later is news. */
+ *  none forgets that set, so the same setting unread again later is news; one
+ *  that couldn't ask (null) leaves it. */
 function rememberUnreadSet(paths) {
-  const list = Array.isArray(paths) ? paths : [];
-  const set = [...list].sort().join('\n');
+  if (!paths) return false;
+  const set = [...paths].sort().join('\n');
   if (set === readTold()) return false;
   writeTold(set);
   return set !== '';

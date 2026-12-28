@@ -5,11 +5,12 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn(async () => true), isThemedConfirmOpen: vi.fn(() => false) }));
 
 import {
-  createReviewLibrary, demoKey, highlightId, libraryEntry, matchSavedMarks, workSignature,
+  createReviewLibrary, demoKey, highlightId, libraryEntry, matchSavedMarks, UNSAVED_ANSWER, workSignature,
 } from './review_library.js';
 import { applyReviewAnswer } from './review_queue.js';
 import { streakUid } from './take_index.js';
 import { STRINGS } from './strings.js';
+import { showToast } from './toast.js';
 import { isThemedConfirmOpen, themedConfirm } from './themed_confirm.js';
 
 const KEY = '123456:abcdef';
@@ -353,61 +354,138 @@ describe('createReviewLibrary', () => {
   });
 
   describe('the last save, as Studio closes (#2439)', () => {
-    /** A queue with one marked highlight, and a bridge whose next `failures`
-     *  writes fail. `inDialog` asks through the themed dialog. */
-    async function marked({ failures, inDialog = false, askUnsaved = inDialog ? undefined : vi.fn(async () => true) }) {
+    const { TRY_AGAIN, GO_ON, KEEP_OPEN } = UNSAVED_ANSWER;
+    const answering = (...answers) => {
+      const ask = vi.fn();
+      answers.forEach((answer) => ask.mockResolvedValueOnce(answer));
+      return ask;
+    };
+
+    /** A queue with a marked and an unmarked highlight, and a bridge whose next
+     *  `failures` writes fail. `inDialog` asks through the themed dialog. */
+    async function marked({ failures, inDialog = false, askUnsaved = inDialog ? undefined : answering() }) {
       const a = hl(KILLS_A);
-      const d = demo('C:/demos/a.dem', [a]);
+      const b = hl(KILLS_B);
       const bridge = memoryBridge();
       const inner = bridge.update.getMockImplementation();
-      let left = failures;
+      const state = { failures };
       bridge.update.mockImplementation(async (...args) => {
-        if (left > 0) { left -= 1; throw new Error('locked'); }
+        if (state.failures > 0) { state.failures -= 1; throw new Error('locked'); }
         return inner(...args);
       });
       const log = vi.fn();
-      const { library } = setup({ demos: [d], bridge, askUnsaved, log });
+      const { library } = setup({ demos: [demo('C:/demos/a.dem', [a, b])], bridge, askUnsaved, log });
       await library.sync();
       a.curation = 'Keep';
       library.sync();
-      return { a, bridge, library, askUnsaved, log };
+      return { a, b, bridge, state, inner, library, askUnsaved, log };
     }
-    const savedMark = (bridge) => bridge.demos[KEY]?.highlights['3#100#300'].curation;
+    const savedMarks = (bridge) => Object.values(bridge.demos[KEY]?.highlights || {}).map((e) => e.curation);
 
     it('tries a failed write again by itself, and asks nothing when that works', async () => {
       const { bridge, library, askUnsaved } = await marked({ failures: 2 });
-      await library.flush();
-      expect(savedMark(bridge)).toBe('Keep');
+      expect(await library.flush()).toBe(true);
+      expect(savedMarks(bridge)).toEqual(['Keep']);
       expect(askUnsaved).not.toHaveBeenCalled();
+      expect(showToast).toHaveBeenCalledWith(STRINGS.REVIEW.LIBRARY_SAVING_TOAST, 'info');
     });
 
-    it('asks once it keeps failing, and Try again saves the mark', async () => {
-      const { bridge, library, askUnsaved, log } = await marked({ failures: 3, askUnsaved: vi.fn(async () => false) });
-      await library.flush();
+    it('says nothing when the first write works', async () => {
+      const { library } = await marked({ failures: 0 });
+      showToast.mockClear();
+      expect(await library.flush()).toBe(true);
+      expect(showToast).not.toHaveBeenCalled();
+    });
+
+    it('asks once it keeps failing, and Try again waits and tries as often as the first time', async () => {
+      const { bridge, library, askUnsaved, log } = await marked({ failures: 5, askUnsaved: answering(TRY_AGAIN) });
+      expect(await library.flush()).toBe(true);
       expect(askUnsaved).toHaveBeenCalledTimes(1);
-      expect(askUnsaved).toHaveBeenCalledWith(1, expect.objectContaining({ message: 'locked' }));
-      expect(savedMark(bridge)).toBe('Keep');
+      expect(askUnsaved).toHaveBeenCalledWith(1, expect.objectContaining({ message: 'locked' }), expect.any(Function));
+      expect(savedMarks(bridge)).toEqual(['Keep']);
       expect(log).not.toHaveBeenCalled();
     });
 
-    it('goes on without the mark when told to, says so in the log, and keeps it queued', async () => {
-      const { bridge, library, log } = await marked({ failures: 3 });
-      await library.flush();
-      expect(savedMark(bridge)).toBeUndefined();
+    it('Keep Studio open ends the last save and keeps the mark queued', async () => {
+      const { bridge, library, log } = await marked({ failures: 3, askUnsaved: answering(KEEP_OPEN) });
+      expect(await library.flush()).toBe(false);
+      expect(savedMarks(bridge)).toEqual([]);
+      expect(log).not.toHaveBeenCalled();
+      expect(await library.flush()).toBe(true);
+      expect(savedMarks(bridge)).toEqual(['Keep']);
+    });
+
+    it('goes on without the mark when told to, and says so in the log', async () => {
+      const { bridge, library, log } = await marked({ failures: 3, askUnsaved: answering(GO_ON) });
+      expect(await library.flush()).toBe(true);
+      expect(savedMarks(bridge)).toEqual([]);
       expect(log).toHaveBeenCalledWith(STRINGS.REVIEW.libraryLeftUnsavedLog(1, new Error('locked')));
-      // Studio stayed open after all (its settings save failed too).
-      await library.flush();
-      expect(savedMark(bridge)).toBe('Keep');
+    });
+
+    it('asks once for the same unsaved marks, and again when another mark joins them', async () => {
+      const { b, library, askUnsaved } = await marked({ failures: 99, askUnsaved: answering(GO_ON, KEEP_OPEN) });
+      expect(await library.flush()).toBe(true);
+      expect(await library.flush()).toBe(true);
+      expect(askUnsaved).toHaveBeenCalledTimes(1);
+      b.curation = 'Maybe';
+      library.sync();
+      expect(await library.flush()).toBe(false);
+      expect(askUnsaved).toHaveBeenCalledTimes(2);
+      expect(askUnsaved.mock.calls[1][0]).toBe(2);
+    });
+
+    it('a mark made while the last save is being written is on disk too before it ends', async () => {
+      const { b, bridge, inner, library } = await marked({ failures: 0 });
+      let release;
+      const held = new Promise((resolve) => { release = resolve; });
+      bridge.update.mockImplementationOnce(async (...args) => { await held; return inner(...args); });
+      bridge.update.mockImplementationOnce(async (...args) => {
+        await new Promise((resolve) => { setTimeout(resolve, 10); });
+        return inner(...args);
+      });
+      const last = library.flush();
+      b.curation = 'Maybe';
+      library.sync();
+      await new Promise((resolve) => { setTimeout(resolve, 5); }); // the timer takes it
+      release();
+      await last;
+      expect(savedMarks(bridge)).toEqual(['Keep', 'Maybe']);
+    });
+
+    it('a change made during a try that works is written, not asked about', async () => {
+      const { b, bridge, inner, library, askUnsaved } = await marked({ failures: 2 });
+      const failing = bridge.update.getMockImplementation();
+      bridge.update.mockImplementation(async (...args) => {
+        if (bridge.update.mock.calls.length === 3) { b.curation = 'Maybe'; library.sync(); return inner(...args); }
+        return failing(...args);
+      });
+      expect(await library.flush()).toBe(true);
+      expect(savedMarks(bridge)).toEqual(['Keep', 'Maybe']);
+      expect(askUnsaved).not.toHaveBeenCalled();
+    });
+
+    it('nothing is logged as lost when it was saved while the question was open', async () => {
+      const setUp = {};
+      const askUnsaved = vi.fn(async (_count, _err, stillWanted) => {
+        expect(stillWanted()).toBe(true);
+        setUp.b.curation = 'Maybe';
+        setUp.library.sync();
+        await vi.waitFor(() => expect(stillWanted()).toBe(false));
+        return GO_ON;
+      });
+      Object.assign(setUp, await marked({ failures: 3, askUnsaved }));
+      expect(await setUp.library.flush()).toBe(true);
+      expect(savedMarks(setUp.bridge)).toEqual(['Keep', 'Maybe']);
+      expect(setUp.log).not.toHaveBeenCalled();
     });
 
     it('a second close that takes the failing batch does not let the first one end without it', async () => {
-      const { bridge, library, askUnsaved } = await marked({ failures: 3, askUnsaved: vi.fn(async () => false) });
+      const { bridge, library } = await marked({ failures: 2 });
       const first = library.flush();
       const second = library.flush();
       await first;
-      expect(savedMark(bridge)).toBe('Keep');
+      expect(savedMarks(bridge)).toEqual(['Keep']);
       await second;
-      expect(askUnsaved.mock.calls.length).toBeLessThanOrEqual(1);
     });
 
     it('a second close while it asks takes the same answer', async () => {
@@ -418,24 +496,26 @@ describe('createReviewLibrary', () => {
       await vi.waitFor(() => expect(askUnsaved).toHaveBeenCalled());
       // Long enough for the second close to run out of tries as well.
       await new Promise((resolve) => { setTimeout(resolve, 20); });
-      answer(true);
-      await Promise.all(closes);
+      answer(KEEP_OPEN);
+      expect(await Promise.all(closes)).toEqual([false, false]);
       expect(askUnsaved).toHaveBeenCalledTimes(1);
     });
 
-    it('asks in the themed dialog, where Esc tries again', async () => {
-      const { bridge, library } = await marked({ failures: 3, inDialog: true });
-      themedConfirm.mockResolvedValueOnce(false); // Esc, or the Try again button
-      await library.flush();
+    it('asks in the themed dialog, where Cancel and Esc keep Studio open', async () => {
+      const { library } = await marked({ failures: 3, inDialog: true });
+      themedConfirm.mockResolvedValueOnce(false);
+      expect(await library.flush()).toBe(false);
       expect(themedConfirm).toHaveBeenLastCalledWith(STRINGS.REVIEW.libraryUnsavedMessage(1), expect.objectContaining({
-        cancelLabel: STRINGS.REVIEW.LIBRARY_TRY_AGAIN, destructive: true, details: [{ primary: 'locked' }],
+        cancelLabel: STRINGS.REVIEW.LIBRARY_KEEP_OPEN,
+        choices: [expect.objectContaining({ id: TRY_AGAIN }), expect.objectContaining({ id: GO_ON, destructive: true })],
+        details: [{ primary: 'locked' }],
       }));
-      expect(savedMark(bridge)).toBe('Keep');
     });
 
     it('waits for a question already open to be answered', async () => {
       const { library } = await marked({ failures: 3, inDialog: true });
       themedConfirm.mockClear();
+      themedConfirm.mockResolvedValueOnce(GO_ON);
       isThemedConfirmOpen.mockReturnValueOnce(true).mockReturnValueOnce(true);
       await library.flush();
       expect(isThemedConfirmOpen.mock.calls.length).toBeGreaterThanOrEqual(3);

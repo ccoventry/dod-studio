@@ -121,6 +121,16 @@ describe('close guard (#1747)', () => {
     expect(ipc.logFrontendEvent).toHaveBeenCalledWith(STRINGS.CLOSE_REVIEW_FLUSH_FAILED_LOG('review library write failed', err.stack));
   });
 
+  it('a flush answered Keep Studio open saves no settings, keeps the window and clears the closing flag (#2439)', async () => {
+    closingFlag.setClosing.mockClear();
+    destroy.mockClear();
+    const app = guard({ flushReviewLibrary: vi.fn(async () => false) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(app.persistAppSettings).not.toHaveBeenCalled();
+    expect(destroy).not.toHaveBeenCalled();
+    expect(closingFlag.setClosing.mock.calls).toEqual([[true], [false]]);
+  });
+
   it("the settings save's own answer reaches the guard, so a failed save keeps Studio open (#2012)", async () => {
     // As main.js passes it: the function itself, not a wrapper that could
     // drop its { failed } answer.

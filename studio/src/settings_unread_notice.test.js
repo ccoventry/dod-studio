@@ -68,6 +68,12 @@ describe('the toast shows once per set of unread settings (#1706)', () => {
     expect(await start(['/render_codec'])).toHaveLength(1);
   });
 
+  it('a start that could not ask keeps the set it remembered', async () => {
+    await start(['/render_codec']);
+    expect(await start(null)).toEqual([]);
+    expect(await start(['/render_codec'])).toEqual([]);
+  });
+
   it('still shows when nothing can be stored', async () => {
     const refuse = () => { throw new Error('denied'); };
     vi.stubGlobal('localStorage', { getItem: refuse, setItem: refuse });
