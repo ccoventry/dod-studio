@@ -367,6 +367,7 @@ mod tests {
             path,
             name: name.to_string(),
             kind,
+            from_byte: 0,
             size_bytes: bytes.len() as u64,
             kept_bytes: None,
             modified_unix_secs: 1_798_189_200,
