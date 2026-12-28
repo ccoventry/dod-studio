@@ -213,7 +213,11 @@ export const POP_UPS = {
     await page.locator('#report-ready').waitFor();
   }],
   // Its longest usual first step: Steam's own install with its dod folder.
-  setup: ['#setup-modal', press('#setup-menu-btn'), { settings: { hl_path: 'C:/Steam/steamapps/common/Half-Life/hl.exe' } }],
+  setup: ['#setup-modal', async (page) => {
+    await press('#setup-menu-btn')(page);
+    await page.locator('#setup-steps li').first().click();
+    await page.locator('#setup-hl-play-warning').waitFor();
+  }, { settings: { hl_path: 'C:/Steam/steamapps/common/Half-Life/hl.exe' } }],
 };
 
 /** Opens `name` and answers its window. */

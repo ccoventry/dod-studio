@@ -217,11 +217,12 @@ test('a window’s scroll bar stands out from what it is on, 3 to 1', async ({ p
 });
 
 test('Find by Player cuts no tick, kind or length', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 600 });
   await bootFor(page, 'foundByPlayer');
   const popUp = await openPopUp(page, 'foundByPlayer');
   await expect(popUp.locator('#find-by-player-body')).toContainText('2:00:08');
-  // The map and the player's name may end in "…".
-  const cut = await popUp.locator('#find-by-player-body td:not(:nth-child(3), :nth-child(5))').evaluateAll((cells) => cells
+  // A long player's name may end in "…".
+  const cut = await popUp.locator('#find-by-player-body td:not(:nth-child(5))').evaluateAll((cells) => cells
     .filter((td) => td.scrollWidth > td.clientWidth).map((td) => `${td.cellIndex}: ${td.textContent}`));
   expect(cut).toEqual([]);
 });

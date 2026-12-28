@@ -153,6 +153,11 @@ html.new-ui .modal .modal-content :is(button, input, select, textarea, summary, 
   outline-offset: 1px;
 }
 
+html.new-ui .modal .info-icon:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* A cell that says more to the keyboard and the mouse (Find by Player's Type). */
 html.new-ui .modal .modal-content td[tabindex="0"]:focus-visible {
   outline: 2px solid var(--accent);
@@ -355,7 +360,11 @@ html.new-ui #find-by-player-table th:nth-child(4) {
 /* A small window: the file's name needs the room more than the map's and the player's. */
 @media (max-width: 900px) {
   html.new-ui #find-by-player-table th:nth-child(3) {
-    width: 104px;
+    width: 112px;
+  }
+
+  html.new-ui #find-by-player-table th:nth-child(4) {
+    width: 64px;
   }
 
   html.new-ui #find-by-player-table th:nth-child(5) {
