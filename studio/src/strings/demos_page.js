@@ -2,14 +2,18 @@
 // and the files it draws with). What it shares with today's queue stays in workspace.js.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { DEMOS_LIST, LIST, withListWords } from '../list_words.js';
 import { withCommas } from '../number_text.js';
 import { plural } from '../plural.js';
 import { CAPTURE_STRINGS } from './capture.js';
 import { CAPTURE_CONFIG_STRINGS } from './capture_config.js';
+import { COVERED_DEMOS_STRINGS } from './covered_demos.js';
 import { HIGHLIGHTS_STRINGS } from './highlights.js';
 import { MISSING_DEMOS_STRINGS } from './missing_demos.js';
 import { QUEUE_ATTENTION_STRINGS } from './queue_attention.js';
 import { RENDER_STRINGS } from './render.js';
+import { REPAIR_STRINGS } from './repair.js';
+import { SHELL_STRINGS } from './shell.js';
 import { WORKSPACE_STRINGS } from './workspace.js';
 
 /** "1 demo", "43,053 demos". */
@@ -21,6 +25,21 @@ const withBigNumbers = (area, keys) => Object.fromEntries(keys.map((key) => {
   const say = area[key];
   return [key, (...args) => say(...args).replace(/\d{4,}/g, withCommas)];
 }));
+// Where today's texts name the demo queue, which this page calls the list. Only texts
+// said the moment they are shown (a menu, a question, a toast, a row): one that stays
+// drawn, like the HLTV box's choices, would keep the other look's word after a switch.
+const { NOTHING_TO_REVIEW, fromGameAddingToast, fromGameNotAdded, hltvNoneChosen } = HIGHLIGHTS_STRINGS.REVIEW;
+const LIST_AREAS = {
+  CONTEXT_MENU: { texts: SHELL_STRINGS.CONTEXT_MENU, name: LIST },
+  WORKSPACE: { texts: WORKSPACE_STRINGS.WORKSPACE, name: LIST },
+  MAIN: { texts: WORKSPACE_STRINGS.MAIN, name: LIST },
+  DEMO_GROUPS: { texts: WORKSPACE_STRINGS.DEMO_GROUPS, name: LIST },
+  REVIEW: { texts: { NOTHING_TO_REVIEW, fromGameAddingToast, fromGameNotAdded, hltvNoneChosen }, name: LIST },
+  COVERED_DEMOS: { texts: COVERED_DEMOS_STRINGS.COVERED_DEMOS, name: LIST },
+  REPAIR: { texts: REPAIR_STRINGS.REPAIR, name: LIST },
+  QUEUE_ATTENTION: { texts: QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION, name: DEMOS_LIST },
+};
+
 const { MISSING_DEMOS } = MISSING_DEMOS_STRINGS;
 const missingCounts = withBigNumbers(MISSING_DEMOS, [
   'line', 'checking', 'searching', 'samePlace', 'searchingNear', 'checkingFound', 'onlineOnlyNote', 'damagedFoundNote',
@@ -109,9 +128,9 @@ export const DEMOS_PAGE_STRINGS = {
     totalsTitle: (status, review, ticked) => `The demos shown, added up\nStatus: ${status}\nReview: ${review}\nTicked for capture: ${withCommas(ticked)}`,
     DROP_HERE: 'Drop demos or folders to add them',
     READING: 'Reading demos…',
-    // Today's texts that say "select" for a tick, or a big number bare, by where they are
+    // Today's texts that say "select" for a tick, a big number bare, or "queue", by where they are
     // in the catalog: said this way while the look is on (instead_words.js).
-    INSTEAD: {
+    INSTEAD: withListWords({
       WORKSPACE: {
         rowCheckLabel: (demoName) => `Tick ${demoName}`,
         headingCheckLabel: (heading) => `Tick every demo in ${heading}`,
@@ -130,7 +149,7 @@ export const DEMOS_PAGE_STRINGS = {
         NO_DEMOS_SELECTED: 'No demos ticked. Tick one in the list first.',
         allSelectedHiddenToast: (count) => `${plural(count, 'The ticked demo is', `All ${withCommas(count)} ticked demos are`)} hidden by the search or the filters, so there is nothing to take out.`,
         hiddenCheckedNote: (count) => ` (${counted(count, 'other ticked demo', 'other ticked demos')} hidden by the search or the filters ${plural(count, 'stays', 'stay')} in the list)`,
-        removeSelectedConfirm: (count, hiddenNote) => `Remove ${counted(count, 'ticked demo', 'ticked demos')} from the queue?${hiddenNote}`,
+        removeSelectedConfirm: (count, hiddenNote) => `Remove ${counted(count, 'ticked demo', 'ticked demos')} from the list?${hiddenNote}`,
       },
       // The capture bar under the list, and what a card's badges say.
       CAPTURE: withBigNumbers(CAPTURE_STRINGS.CAPTURE, [
@@ -149,7 +168,7 @@ export const DEMOS_PAGE_STRINGS = {
         result: (found) => (found.name ? MISSING_DEMOS : missingCounts).result(found),
       },
       QUEUE_ATTENTION: withBigNumbers(QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION, ['barText', 'removeAllConfirm']),
-    },
+    }, LIST_AREAS),
 
     EMPTY: 'No demos yet. Add some with + Add demos, or drop demos or folders here.',
   },

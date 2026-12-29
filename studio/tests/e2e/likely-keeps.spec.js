@@ -38,7 +38,7 @@ async function removeDemo(page, name, { hasWork }) {
   await more.scrollIntoViewIfNeeded();
   await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
   await more.click();
-  await page.locator('.context-menu-item', { hasText: 'Remove from Queue' }).click();
+  await page.locator('.context-menu-item', { hasText: 'Remove from List' }).click();
   if (hasWork) await page.locator('#clear-all-confirm-btn').click();
   await expect(page.locator('#master-demo-table-body tr')).toHaveCount(2);
 }

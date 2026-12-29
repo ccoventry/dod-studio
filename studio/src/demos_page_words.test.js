@@ -7,7 +7,10 @@ import { STRINGS } from './strings.js';
 const { INSTEAD } = STRINGS.DEMOS_PAGE;
 const swapped = Object.entries(INSTEAD).flatMap(([area, texts]) => Object.keys(texts).map((key) => [area, key]));
 const texts = () => swapped.map(([area, key]) => STRINGS[area][key]);
-const TICKS = swapped.filter(([area, key]) => /tick/i.test(String(INSTEAD[area][key])));
+const TICKS = [
+  ['WORKSPACE', 'rowCheckLabel'], ['WORKSPACE', 'headingCheckLabel'], ['MAIN', 'CLEAR_SELECTED_TITLE'], ['MAIN', 'CLEAR_SELECTED_ANYWAY'],
+  ['MAIN', 'NO_DEMOS_SELECTED'], ['MAIN', 'allSelectedHiddenToast'], ['MAIN', 'hiddenCheckedNote'], ['MAIN', 'removeSelectedConfirm'],
+];
 const said = (area, key) => {
   const text = STRINGS[area][key];
   return typeof text === 'function' ? text(2, '') : text;
@@ -16,7 +19,6 @@ const said = (area, key) => {
 describe('the Demos page\'s words in the new look', () => {
   it('say tick where today\'s say select, and today\'s are back after', () => {
     const today = texts();
-    expect(TICKS).toHaveLength(8);
     TICKS.forEach(([area, key]) => expect(said(area, key)).toMatch(/select/i));
     const back = sayInstead(INSTEAD);
     TICKS.forEach(([area, key]) => {
@@ -33,7 +35,7 @@ describe('the Demos page\'s words in the new look', () => {
     expect(groupHeader('dod_anzio', 1, 9327)).toBe('dod_anzio · 1 demo, 9,327 highlights');
     expect(startedToast(43053, false, 0)).toBe('Reviewing 43,053 highlights in Day of Defeat.');
     expect(startedToast(1, true, 1)).toBe('Reviewing 1 highlight in Day of Defeat (starting the game). 1 older highlight needs a rescan first.');
-    expect(INSTEAD.MAIN.removeSelectedConfirm(1, '')).toBe('Remove 1 ticked demo from the queue?');
+    expect(INSTEAD.MAIN.removeSelectedConfirm(1, '')).toBe('Remove 1 ticked demo from the list?');
     expect(INSTEAD.MAIN.hiddenCheckedNote(1)).toBe(' (1 other ticked demo hidden by the search or the filters stays in the list)');
   });
 
@@ -85,6 +87,33 @@ describe('the Demos page\'s words in the new look', () => {
     expect(ENTITY_LIMIT.ANNIVERSARY_HINT).toContain('allows 1,024 and');
     // A demo's name keeps its date.
     expect(MISSING_DEMOS.result({ name: '2026-09-07_match.dem', missing: 1 })).toBe('2026-09-07_match.dem is still missing.');
+  });
+
+  it('call the queue the list in menus, questions and toasts, and leave the log alone', () => {
+    const { CONTEXT_MENU, DEMO_GROUPS, WORKSPACE, MAIN, REVIEW, REPAIR, QUEUE_ATTENTION } = INSTEAD;
+    expect(CONTEXT_MENU.REMOVE).toBe('Remove from List');
+    expect(DEMO_GROUPS.MENU_REMOVE_GROUP).toBe('Remove all parts from List');
+    expect(DEMO_GROUPS.removeGroupConfirm(3)).toMatch(/^Remove all 3 parts from the list\?/);
+    expect(MAIN.QUEUE_ALREADY_EMPTY).toBe('The list is already empty.');
+    expect(MAIN.clearedAllToast(false, 2, '')).toBe('Cleared 2 demos from the list.');
+    expect(REVIEW.NOTHING_TO_REVIEW).toMatch(/^The Demos list shows no demos/);
+    expect(REPAIR.queueButtonTitle('1:00')).toContain('takes its place in the list');
+    expect(WORKSPACE.removeWhileSplitRefused('a.dem')).toContain('stays in the list');
+    // A window with a list of its own names the page's.
+    expect(QUEUE_ATTENTION.REMOVE_ALL_TITLE).toContain('out of the Demos list and the project');
+    Object.values(INSTEAD).forEach((area) => {
+      Object.entries(area).forEach(([key, text]) => {
+        expect(key).not.toMatch(/log$/i);
+        if (typeof text === 'string') expect(text).not.toMatch(/\bqueue\b/i);
+      });
+    });
+  });
+
+  it('never change a demo\'s name, a path or a heading', () => {
+    const { WORKSPACE } = INSTEAD;
+    expect(WORKSPACE.removeDemoConfirm('from the queue.dem')).toMatch(/^Remove "from the queue\.dem" from the list\?/);
+    expect(WORKSPACE.missingBadgeTitle('D:/the queue/a.dem')).toContain('D:/the queue/a.dem');
+    expect(WORKSPACE.groupHeader('The queue', 1, 2)).toBe('The queue · 1 demo, 2 highlights');
   });
 
   it('cut a player\'s many names in a heading, never its counts', () => {
