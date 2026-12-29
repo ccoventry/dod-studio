@@ -71,31 +71,39 @@ pub fn poll() {
 
 fn poll_automatic_stop() {
     let playing = crate::engine::playing_demo();
-    if WAS_PLAYING.swap(playing, Ordering::Relaxed) && !playing {
-        demo_closed();
-    }
+    let closed = WAS_PLAYING.swap(playing, Ordering::Relaxed) && !playing;
+    stop_if_closed(closed, playdemostop);
 }
 
 /// Runs a demo command's own handler, which closes the demo that plays before
 /// it opens the one it names: with no frame in between, the poll wouldn't see
 /// the first one close. A bare command closes nothing.
 pub fn across_demo_command(handler: impl FnOnce()) {
+    // One that closed since the last poll (`disconnect` on the same line).
+    poll_automatic_stop();
     let closes = crate::engine::playing_demo() && !cmd_list::args().is_empty();
+    across(closes, handler, playdemostop);
+    WAS_PLAYING.store(crate::engine::playing_demo(), Ordering::Relaxed);
+}
+
+/// [`across_demo_command`] once it is known whether the command closes a demo.
+fn across(closes: bool, handler: impl FnOnce(), setting: impl FnOnce() -> f32) {
     handler();
-    if closes {
-        demo_closed();
+    stop_if_closed(closes, setting);
+}
+
+/// Notes HLAE's own stop when a demo has closed.
+fn stop_if_closed(closed: bool, setting: impl FnOnce() -> f32) {
+    if closed && on() && automatic_stop(setting()) {
+        ON.store(false, Ordering::Relaxed);
     }
 }
 
-fn demo_closed() {
-    if !on() {
-        return;
-    }
-    let setting = crate::engine::engfuncs()
-        .map(|e| unsafe { (e.pfn_get_cvar_float)(c"mirv_movie_playdemostop".as_ptr()) });
-    if automatic_stop(setting.unwrap_or(0.0)) {
-        ON.store(false, Ordering::Relaxed);
-    }
+/// `mirv_movie_playdemostop`, 0 without an engine to ask.
+fn playdemostop() -> f32 {
+    crate::engine::engfuncs().map_or(0.0, |e| unsafe {
+        (e.pfn_get_cvar_float)(c"mirv_movie_playdemostop".as_ptr())
+    })
 }
 
 /// Whether HLAE ends its recording by itself as a demo closes, with
@@ -193,8 +201,23 @@ mod tests {
 
     #[test]
     fn an_automatic_stop_ends_the_recording() {
-        assert!(automatic_stop(1.0));
-        assert!(!automatic_stop(0.0), "off by default");
+        let _flag = lock_recover::lock_or_recover(&FLAG);
+        // (a demo closes, the setting): whether the recording goes on.
+        for (closes, setting, goes_on) in
+            [(true, 1.0, false), (true, 0.0, true), (false, 1.0, true)]
+        {
+            ON.store(true, Ordering::Relaxed);
+            across(
+                closes,
+                || assert!(on(), "until the demo closes"),
+                || setting,
+            );
+            assert_eq!(on(), goes_on, "closes {closes}, setting {setting}");
+            ON.store(true, Ordering::Relaxed);
+            stop_if_closed(closes, || setting);
+            assert_eq!(on(), goes_on, "closes {closes}, setting {setting}");
+        }
+        ON.store(false, Ordering::Relaxed);
     }
 
     /// Through `playdemo`, `viewdemo` and `timedemo`, where no poll sees the
@@ -206,10 +229,14 @@ mod tests {
             let call = format!("across_demo_command(|| unsafe {{ call_real(&REAL_{command}) }})");
             assert!(source.contains(&call), "{command}");
         }
+        let _flag = lock_recover::lock_or_recover(&FLAG);
         let mut ran = false;
         across_demo_command(|| ran = true);
         assert!(ran, "the command itself always runs");
     }
+
+    /// The tests that move the recording flag share it.
+    static FLAG: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// What [`on`] said inside HLAE's own handler, and how often that ran.
     static INSIDE: AtomicBool = AtomicBool::new(false);
@@ -223,6 +250,7 @@ mod tests {
     /// The first recorded frame counts, and the last one does too.
     #[test]
     fn a_recording_lasts_from_its_start_to_its_stop() {
+        let _flag = lock_recover::lock_or_recover(&FLAG);
         let handler: ConsoleCommandFn = hlaes_own;
         for real in &REAL {
             real.store(handler as usize, Ordering::Relaxed);
@@ -253,5 +281,8 @@ mod tests {
         let (_, poll) = source.split_once("pub fn poll() {").unwrap();
         let (poll, _) = poll.split_once("\n}\n").unwrap();
         assert!(poll.contains("poll_automatic_stop();") && poll.contains("poll_wrap();"));
+        let own = source.split("mod tests").next().unwrap();
+        assert!(own.contains("stop_if_closed(closed, playdemostop);"));
+        assert!(own.contains("wrap(entry, &REAL[i], WRAPPERS[i]);"));
     }
 }
