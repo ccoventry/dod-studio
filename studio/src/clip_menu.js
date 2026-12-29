@@ -40,7 +40,7 @@ async function withVideo(video, show) {
  *   render(takes), notesFor(clip, folder) what a delete's question says of the take
  *   (clip_takes.js), and showInDemos(clip).
  * @returns {{ run: (clip, view, id) => void, open: (clip, view, at) => void }}
- *   run() does what the row's button says; open() shows the menu at `{ at, byKey }`.
+ *   run() does what the row's button says; open() shows the menu at `{ at, byKey, onClose }`.
  */
 export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
   const menu = createContextMenu();
@@ -91,13 +91,14 @@ export function createClipMenu({ jobsOf, render, notesFor, showInDemos }) {
     return { label: S.DELETE_TAKE, title: S.DELETE_TAKE_TITLE, danger: true, disabled: reason, onSelect: remove };
   }
 
-  function open(clip, view, { at, byKey }) {
+  function open(clip, view, { at, byKey, onClose }) {
     const W = STRINGS.WATCH_IN_GAME;
     const rendered = view.video || view.failed;
     menu.open({
       at,
       label: S.moreFor(view.name),
       focusFirst: byKey,
+      onClose,
       items: [
         captureItem(clip, view),
         view.busy

@@ -30,6 +30,8 @@ export const HIGHLIGHTS_SIDE_STRINGS = {
     tickAllUndoneLog: (n) => `Demos page: Tick all for capture undone, ${counted(n, 'tick', 'ticks')}.`,
 
     // A highlight's line
+    // Over the list until the first one was opened.
+    OPEN_HINT: 'Click a highlight to see more',
     numbered: (rowNum) => `Highlight ${rowNum}`,
     marks: (rowNum) => `${HIGHLIGHTS_STRINGS.HIGHLIGHTS.REVIEW_LABEL}, highlight ${rowNum}`,
     MARKS_TITLE: `${HIGHLIGHTS_STRINGS.HIGHLIGHTS.REVIEW_TITLE} Press the chosen one again to clear it.`,

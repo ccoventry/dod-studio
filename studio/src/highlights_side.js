@@ -87,13 +87,14 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, copie
   // streak -> its clip, per demo, for those the Clips page lists; read again before
   // each draw and after each change, as a take or a mark may have come since.
   let clips = new Map();
+  const hint = createOpenHint('highlight', 'highlights-open-hint', S.OPEN_HINT);
   const foot = createHighlightsFoot({ getDemos, batch, openClips: showClips, addDemos });
 
   const clipsOf = (demo) => {
     if (!clips.has(demo)) clips.set(demo, new Map(collectClips([demo], getTakeIndex()).map((clip) => [clip.streak, clip])));
     return clips.get(demo);
   };
-  const clipCount = () => shown.demos.reduce((sum, demo) => sum + [...clipsOf(demo).values()].filter((clip) => clip.counted).length, 0);
+  const clipCount = () => shown.demos.reduce((sum, demo) => sum + [...clipsOf(demo).values()].filter((clip) => clip.counted || clip.waits).length, 0);
   /** Opens the Clips page on these demos' clips, with `streak`'s open; on all of them for
    *  a demo with none, and for a batch, whose clips can be of any demo. */
   function showClips(streak = null) {
@@ -175,6 +176,8 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, copie
     const list = find('#detail-streaks-container');
     const fillHeader = buildHeader(pane);
     const drawFoot = foot.show(pane, undo);
+    list.before(hint.node);
+    undo.push(() => hint.node.remove());
     const refreshFoot = () => drawFoot({ demos: shown.demos, clips: clipCount });
     // Another demo starts at its top, and not where the last one was read to. Clips can
     // open one too, in the same scrolling pane, so then it waits for this page to show.
@@ -195,6 +198,7 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, copie
     const lines = createHighlightLines({
       clipOf: (demo, streak) => clipsOf(demo).get(streak) ?? null,
       openInClips: showClips,
+      onOpen: hint.opened,
       onChange() {
         clips = new Map();
         refreshFoot();
@@ -212,6 +216,7 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, copie
         shown = view;
         fillHeader(view);
         refreshFoot();
+        hint.refresh(view.demos.reduce((sum, demo) => sum + (demo.streaks?.length ?? 0), 0));
         goToTop();
         if (!view.demos.length) list.querySelector('p').textContent = S.EMPTY;
       },

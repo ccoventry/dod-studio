@@ -29,7 +29,7 @@ html.new-ui[data-page="clips"] #render-studio-panel {
 /* Today's page stays whole under the new one: its buttons are pressed from the menus,
    and its list is what "Render list" shows. */
 html.new-ui[data-page="clips"] #render-studio-panel > :not(.clips-page, .clips-foot),
-html.new-ui.clips-render-list .clips-page > :is(.clips-find, .clips-tick-bar, .clips-table),
+html.new-ui.clips-render-list .clips-page > :is(.clips-find, .clips-filter-panel, .demos-filters-on, .clips-table),
 html.new-ui.clips-render-list .clips-page .clips-tabs {
   display: none;
 }
@@ -116,6 +116,33 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 .clips-foot :is(button, input, select, textarea):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+/* What a row's own small buttons are: a sign with no box, until it is pointed at. */
+.clip-icon-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.clip-icon-btn:hover:not(:disabled) {
+  background: var(--panel-raised);
+  color: var(--text-strong);
+}
+
+.clip-icon-btn .shell-icon {
+  width: 18px;
+  height: 18px;
 }
 
 /* The design's tick box; its class twice, to pass base.css's rule for every checkbox. */
@@ -209,6 +236,21 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   margin-right: 7px;
   border-radius: 50%;
   background: var(--clip-status);
+}
+
+/* No status, so apart from them. */
+.clips-tab-maybe {
+  position: relative;
+  margin-left: 13px;
+}
+
+.clips-tab-maybe::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 6px;
+  left: -16px;
+  border-left: 1px solid var(--line);
 }
 
 .clips-tab-count {
@@ -585,57 +627,114 @@ html.new-ui .clips-strip-takes .batch-results-table button {
   font-size: 13px;
 }
 
-/* The word and its box as one control. */
-.clips-select {
-  flex: 0 1 auto;
+/* The word and what is picked, with no box: it is read more often than pressed. */
+.clips-sort {
+  flex: none;
   display: flex;
   align-items: center;
-  min-width: 0;
-  height: 34px;
-  padding-left: 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
+  height: 28px;
+  border-radius: 6px;
   color: var(--muted);
   font-size: 13px;
   white-space: nowrap;
 }
 
-.clips-select:focus-within {
-  border-color: var(--accent);
-}
-
-.clips-select select {
-  flex: 1;
-  min-width: 0;
-  max-width: 190px;
+.clips-sort select {
+  field-sizing: content;
   height: 100%;
-  padding: 0 22px 0 6px;
+  padding: 0 18px 0 4px;
   border: 0;
-  border-radius: 10px;
   background-color: transparent;
+  background-position: right 2px center;
   color: var(--text-strong);
   font-size: 13px;
   font-weight: 600;
-  text-overflow: ellipsis;
 }
 
-.clips-select option {
+.clips-page option {
   background: var(--panel);
 }
 
-/* ── Tick bar ──────────────────────────────────────────────────────────────── */
+.clips-filters-btn {
+  flex: none;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
 
-.clips-tick-bar {
+.clips-filters-btn:is(:hover, [aria-expanded="true"]) {
+  background: var(--panel-raised);
+  color: var(--text-strong);
+}
+
+.clips-filters-btn.is-on {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.clips-filter-panel {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  padding: 8px 10px 8px 16px;
+  gap: 10px 20px;
+  padding: 10px 14px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--panel);
   font-size: 13px;
+}
+
+.clips-filter {
+  flex: 1 1 260px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.clips-filter :is(select, input) {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text-strong);
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+
+.clips-filter-actions {
+  display: flex;
+  gap: 16px;
+  margin-left: auto;
+}
+
+/* ── Tick bar: the list's own top ──────────────────────────────────────────── */
+
+.clips-tick-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 42px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 13px;
+}
+
+.clips-tick-more {
+  width: 24px;
+  height: 24px;
+  margin-left: -4px;
 }
 
 .clips-tick-words {
@@ -643,20 +742,26 @@ html.new-ui .clips-strip-takes .batch-results-table button {
   color: var(--text-strong);
 }
 
-.clips-room {
+.clips-for-ticked {
   flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+  margin-left: 6px;
+}
+
+.clips-room {
+  flex: 1 1 auto;
   display: flex;
   flex-wrap: wrap;
   gap: 0 14px;
   color: var(--muted);
 }
 
-.clips-tick-bar > .clips-control {
-  height: 30px;
-}
-
-.clips-room[hidden] + .clips-control {
-  margin-left: auto;
+.clips-text-btn:disabled {
+  color: var(--text-faint);
+  opacity: 1;
 }
 
 /* ── What today's jobs say of their work ───────────────────────────────────── */
@@ -683,31 +788,38 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 
 .clips-table {
   flex: 1 1 0px;
+  display: flex;
+  flex-direction: column;
   min-height: 160px;
-  overflow: hidden auto;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--bg-input);
+}
+
+.clips-scroll {
+  flex: 1 1 0px;
+  min-height: 0;
+  overflow: hidden auto;
   container: clips / inline-size;
+}
+
+.clips-open-hint {
+  margin: 0;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-faint);
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .clip-row {
   display: grid;
-  grid-template-columns: 20px minmax(0, 2.5fr) minmax(0, 1.3fr) 52px minmax(0, 1.3fr) minmax(0, 1.2fr) 168px;
+  grid-template-columns: 20px minmax(0, 2.6fr) minmax(0, 1.5fr) minmax(0, 1fr) 84px 156px 28px;
   align-items: center;
   gap: 4px 14px;
-  padding: 9px 12px 9px 16px;
-}
-
-.clips-columns {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
+  min-height: 58px;
+  padding: 8px 10px 8px 16px;
+  cursor: pointer;
 }
 
 /* Rows out of sight aren't laid out, so hundreds open at once. */
@@ -717,22 +829,35 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   border-bottom: 1px solid var(--border-faint);
 }
 
-/* What is brought into sight stops under the column names, which stay on top. */
-.clip-item :is(.clip-row, button, input, select, textarea) {
-  scroll-margin-top: 40px;
+/* All of it can be pressed, so all of it answers the pointer. */
+.clip-item:not(.clip-is-open):has(> .clip-row:hover) {
+  background: var(--panel);
 }
 
-.clip-item:hover {
-  background: var(--panel);
+.clip-row:hover .clip-arrow {
+  color: var(--text-strong);
 }
 
 .clip-is-open {
-  background: var(--panel);
+  background: var(--surface-sunken);
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-/* Greyed by colour, not see-through, so its words stay readable. */
-/* Not its buttons: they work as any other row's. */
+.clip-arrow[aria-expanded="true"] .shell-icon {
+  transform: rotate(180deg);
+}
+
+/* The ⋯ is there once its row is pointed at, has the focus or is open. Never out of
+   reach: a screen reader and Tab find it, and a touch screen, with nothing to point,
+   shows it always. */
+@media (hover: hover) {
+  .clip-item:not(:hover, :focus-within, .clip-is-open, .clip-has-menu) .clip-more {
+    opacity: 0;
+  }
+}
+
+/* Greyed by colour, not see-through, so its words stay readable. Not its buttons: they
+   work as any other row's. */
 .clip-dimmed > :not(.clip-actions) {
   --text-strong: var(--muted);
   --text: var(--muted);
@@ -756,20 +881,6 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   align-items: center;
   gap: 12px;
   min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text-strong);
-  text-align: left;
-}
-
-.clip-open:hover:not(:disabled) {
-  background: none;
-}
-
-.clip-open:hover:not(:disabled) .clip-name {
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 
 .clip-badge {
@@ -793,7 +904,7 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 }
 
 .clip-text > span,
-.clip-row > div > span {
+.clip-status > span {
   display: block;
 }
 
@@ -825,18 +936,11 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   color: var(--text);
 }
 
-.clip-demo,
-.clip-time {
+.clip-kills {
   overflow-wrap: anywhere;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--muted);
-}
-
-.clip-time {
   font-size: 13px;
+  line-height: 1.4;
   color: var(--text);
-  font-variant-numeric: tabular-nums;
 }
 
 .clip-status-word {
@@ -876,8 +980,9 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 
 .clip-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 6px;
 }
 
 .clip-actions > .clip-action[aria-disabled="true"] {
@@ -885,65 +990,56 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   cursor: default;
 }
 
-.clip-actions > button {
+.clip-actions > .clip-action {
   height: 32px;
 }
 
 .clips-empty {
-  margin: 0;
   padding: 40px 20px;
   text-align: center;
   color: var(--muted);
 }
 
-/* Not wide enough for the columns: the demo, time and kills go under the name. */
+.clips-empty > p {
+  margin: 0 0 10px;
+}
+
+/* Not wide enough for the columns: the weapons go under the name, the day under the status. */
 @container clips (max-width: 900px) {
-  .clips-columns {
-    display: none;
-  }
-
-  .clip-item :is(.clip-row, button, input, select, textarea) {
-    scroll-margin-top: 0;
-  }
-
   .clip-row {
-    grid-template-columns: 20px minmax(0, 1.4fr) 48px minmax(0, 1fr) auto;
+    grid-template-columns: 20px minmax(0, 1.7fr) minmax(0, 1fr) auto 28px;
     grid-template-areas:
-      "tick name name status actions"
-      ". demo time kills kills";
+      "tick name status actions arrow"
+      "tick kills day actions arrow";
+    row-gap: 2px;
   }
 
   .clip-tick { grid-area: tick; }
   .clip-open { grid-area: name; }
-  .clip-demo { grid-area: demo; padding-left: 52px; }
-  .clip-time { grid-area: time; }
-  .clip-kills { grid-area: kills; }
+  .clip-kills { grid-area: kills; padding-left: 52px; font-size: 12px; }
   .clip-status { grid-area: status; }
+  .clip-day { grid-area: day; padding-left: 15px; }
   .clip-actions { grid-area: actions; }
+  .clip-arrow { grid-area: arrow; }
 }
 
-/* ── An open clip ──────────────────────────────────────────────────────────── */
+/* ── An open clip: as an open highlight on Demos, whose parts it shares
+   (highlights_side.css) ───────────────────────────────────────────────────── */
 
+/* In line with the name over it. */
 .clip-details {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 10px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 28px;
   padding: 4px 16px 16px 102px;
-  font-size: 12px;
+  font-size: 13px;
 }
 
-.clip-details > * {
-  grid-area: auto;
-  grid-column: 2;
-  margin: 0;
-}
-
-.clip-details > .clip-details-picture {
-  grid-row: 1 / span 4;
-  grid-column: 1;
-}
-
-.clip-details-picture:empty {
+.clip-details [hidden][hidden],
+.clip-picture:empty,
+.clip-tags:empty,
+.clip-details .same-highlight-slot:empty {
   display: none;
 }
 
@@ -960,53 +1056,67 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   border-radius: 8px;
 }
 
-.clip-details-marks,
-.clip-details-marks > * {
+/* The name and the note take the room, the boxes between them what they need. */
+.clip-details .clip-name-field {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.clip-details .highlights-note-field {
+  flex: 1 1 100%;
+}
+
+.clip-details .highlight-state {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  color: var(--muted);
 }
 
-.clip-details-marks {
-  gap: 8px 20px;
-}
-
-.clip-details .streak-curation-select,
 .clip-details .streak-status-select {
   flex: none;
-  height: 28px;
-  padding: 0 24px 0 8px;
+  height: 30px;
+  padding: 0 24px 0 9px;
   border-radius: 8px;
+  font-size: 13px;
+}
+
+/* In line with the words of the other parts, not their boxes. */
+.clip-marks-field .highlights-marks {
+  margin-left: -8px;
+}
+
+.clip-details > :is(.clip-tags, .same-highlight-slot, .clip-takes) {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.clip-takes {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.clip-takes > .capture-history-list {
+  margin-top: 5px;
+  padding: 0;
+  background: none;
   font-size: 12px;
 }
 
-.clip-details :is(input, textarea) {
-  min-height: 28px;
-  border-radius: 8px;
-}
-
-.clip-details .same-highlight-slot:empty {
-  display: none;
-}
-
-.clip-details > .capture-history-list {
-  grid-column: 1 / -1;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
+.clip-takes button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-strong);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 @container clips (max-width: 900px) {
   .clip-details {
-    grid-template-columns: minmax(0, 1fr);
     padding-left: 48px;
-  }
-
-  .clip-details > *,
-  .clip-details > .clip-details-picture {
-    grid-row: auto;
-    grid-column: 1;
   }
 }
 
@@ -1034,12 +1144,33 @@ html.new-ui .clips-foot #scan-render-btn {
   text-underline-offset: 2px;
 }
 
-.clips-add {
-  margin-left: auto;
+/* The render list's own, in place of the clips'. */
+html.new-ui:not(.clips-render-list) .clips-foot > :is(.clips-back, #scan-render-btn),
+html.new-ui.clips-render-list .clips-foot > :is(.clips-total, .clips-capture-line) {
+  display: none;
 }
 
-/* The bottom bar: how a batch would run, then the renders while there are any. The page's
-   own button starts it, its strip shows and stops it, and its tick bar has the room. */
+.clips-capture-line {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 10px;
+}
+
+.clips-capture-problems {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.clips-capture-problems > .clip-problem {
+  color: var(--danger-light);
+}
+
+/* The bottom bar: why a batch can't run, then the renders while there are any. The page's
+   own button starts it, its strip shows and stops it, its tick bar has the room, and the
+   line under the list says how it would run. */
 html.new-ui[data-page="clips"] #pinned-action-bar {
   flex-direction: column;
   align-items: stretch;
@@ -1051,10 +1182,16 @@ html.new-ui[data-page="clips"] #footer-capture-studio {
 }
 
 html.new-ui[data-page="clips"]:not(.clips-has-renders) #footer-render-studio,
-html.new-ui[data-page="clips"] #footer-capture-studio .capture-studio-footer-row,
+html.new-ui[data-page="clips"] #footer-capture-studio :is(#capture-summary-strip, .capture-studio-footer-row),
 html.new-ui[data-page="clips"] #render-batch-progress,
 html.new-ui[data-page="clips"].clips-none-ticked #disk-space-warning-banner {
   display: none !important;
+}
+
+/* With neither there is nothing to say. */
+html.new-ui[data-page="clips"].clips-none-ticked:not(.clips-has-renders) #pinned-action-bar,
+html.new-ui[data-page="clips"]:not(.clips-has-renders) #pinned-action-bar:not(:has(#disk-space-warning-banner[style*="block"])) {
+  display: none;
 }
 
 /* ── Narrow windows ───────────────────────────────────────────────────────── */
@@ -1075,21 +1212,6 @@ html.new-ui[data-page="clips"].clips-none-ticked #disk-space-warning-banner {
   }
 }
 
-/* The search over the three boxes, each with a third of the row. */
-@media (max-width: 900px) {
-  .clips-find .clips-search {
-    flex-basis: 100%;
-  }
-
-  .clips-select {
-    flex: 1 1 0;
-  }
-
-  .clips-select select {
-    max-width: none;
-  }
-}
-
 /* A low window's room goes to the list. */
 @media (max-height: 720px) {
   .clips-page {
@@ -1097,7 +1219,8 @@ html.new-ui[data-page="clips"].clips-none-ticked #disk-space-warning-banner {
   }
 
   .clips-tick-bar {
-    padding-block: 5px;
+    min-height: 36px;
+    padding-block: 3px;
   }
 
   .clips-foot {

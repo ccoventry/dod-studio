@@ -2,10 +2,11 @@
 // The new look's Clips page, in the Render tab's place: every clip of the project with
 // what comes next for it, from its capture to its video. A header with the tabs, the
 // menus and the one main button; the running batch, or how the last one ended
-// (clips_batch_strip.js); search and filters; the tick bar; the list
-// (clips_table.js); and under it the way to today's render list, which stays whole on
-// the page behind "Render list". The highlights are the project's own and the renders
-// the Render tab's, so nothing here is kept twice. Off, everything is back where it was.
+// (clips_batch_strip.js); search and filters; the list (clips_table.js) under its tick
+// bar; and a line that says how the clips are captured. Today's render list stays whole on
+// the page, behind "Render list" in the ⋯ menu. The highlights are the project's own and
+// the renders the Render tab's, so nothing here is kept twice. Off, everything is back
+// where it was.
 
 import { borrow, button, el, find } from './shell_nodes.js';
 import { createCaptureHistory } from './capture_history.js';
@@ -14,10 +15,11 @@ import { createClipMenu } from './clip_menu.js';
 import { refreshClipNamePreview } from './clip_name_ui.js';
 import { createClipsBatch } from './clips_batch.js';
 import { buildBatchStrip } from './clips_batch_strip.js';
+import { buildCaptureLine } from './clips_capture_line.js';
 import { buildClipsFilters, buildTabs } from './clips_filters.js';
 import { buildClipsMenus, buildWorkStrip } from './clips_menus.js';
 import { askForMissing } from './capture_needs.js';
-import { clipStatus, passesFilters, RUN, sortClips } from './clips_page_logic.js';
+import { CLIP_TABS, isUnderTab, MAYBE_TAB, passesFilters, RUN, sortClips } from './clips_page_logic.js';
 import { buildClipsRun } from './clips_run.js';
 import { createClipsSource } from './clips_source.js';
 import { createClipsTable } from './clips_table.js';
@@ -26,6 +28,7 @@ import { refreshLaunchGuard } from './capture_pane.js';
 import { locateRenderedVideos, revealInExplorer, takeCaptureStates } from './ipc_bridge.js';
 import { deleteNotes } from './clip_takes.js';
 import { deleteTakes, renderJobs, renderTakes } from './render_pane.js';
+import { createOpenHint } from './open_hint.js';
 import { watchRenderStarts } from './render_queue.js';
 import { isSkipped } from './take_index.js';
 import { captureOf } from './take_record.js';
@@ -44,42 +47,45 @@ const NONE_TICKED = 'clips-none-ticked';
 
 const openDemos = () => find('.capture-detail-subtab-btn[data-capture-subtab="highlights"]').click();
 
-/** The table: its headings, its list and the words an empty one says. */
-function buildTable(parent) {
-  const columns = el('div', 'clip-row clips-columns');
-  // Each cell says what it is in its own words.
-  columns.setAttribute('aria-hidden', 'true');
-  const { CLIP, DEMO, TIME, KILLS, STATUS } = S.COLUMNS;
-  columns.append(...['', CLIP, DEMO, TIME, KILLS, STATUS, ''].map((word) => el('span', '', word)));
-  const list = el('div', 'clips-list');
-  const empty = el('p', 'clips-empty');
+/** The table: its tick bar, the list that scrolls under it, and what an empty one says,
+ *  with the way out of it. `buildBar(table)` puts the tick bar in, `hint` is the line over
+ *  the first clip. */
+function buildTable(parent, { buildBar, hint, clearFilters }) {
   const table = el('div', 'clips-table');
-  table.append(columns, list, empty);
+  const bar = buildBar(table);
+  const scroller = el('div', 'clips-scroll');
+  const list = el('div', 'clips-list');
+  const empty = el('div', 'clips-empty');
+  const words = el('p');
+  const clear = button('clips-text-btn', S.CLEAR_FILTERS, { onClick: clearFilters });
+  const add = button('clips-text-btn', S.ADD_CLIPS, { title: S.ADD_CLIPS_TITLE, onClick: openDemos });
+  empty.append(words, clear, add);
+  scroller.append(hint, list, empty);
+  table.append(scroller);
   parent.append(table);
   return {
-    list,
-    sayEmpty(shown, total) {
-      columns.hidden = !shown;
-      empty.hidden = shown > 0;
-      empty.textContent = total ? S.NONE_MATCH : S.EMPTY;
+    list, bar,
+    /** `why` nothing is listed, or null; `filtered`: a search or a filter leaves clips out;
+     *  `none`: the project has no clip at all. */
+    sayEmpty(why, { filtered, none }) {
+      empty.hidden = !why;
+      words.textContent = why ?? '';
+      clear.hidden = !filtered;
+      add.hidden = !none;
     },
   };
 }
 
-/** The line under the list: how many clips, the render list's switch, Scan for Takes and
- *  the way to more clips. */
-function buildFoot(parent, { undo, onSwitch }) {
+/** The line under the list: how many clips and how they are captured, or in the render
+ *  list's place the way back and Scan for Takes. */
+function buildFoot(parent, { undo, onBack }) {
   const foot = el('div', 'clips-foot');
   parent.append(foot);
   const total = el('span', 'clips-total');
-  const renderList = button('clips-text-btn', S.RENDER_LIST, { title: S.RENDER_LIST_TITLE, onClick: onSwitch });
-  foot.append(total, renderList);
+  foot.append(total, button('clips-text-btn clips-back', S.BACK_TO_CLIPS, { onClick: onBack }));
   undo.push(() => foot.remove(), borrow(find('#scan-render-btn'), foot));
-  foot.append(button('clips-text-btn clips-add', S.ADD_CLIPS, { title: S.ADD_CLIPS_TITLE, onClick: openDemos }));
-  return ({ shown, all, rest, renders, inRenderList }) => {
-    total.textContent = S.clipsShown(shown, all, rest);
-    renderList.textContent = inRenderList ? S.BACK_TO_CLIPS : S.renderList(renders);
-  };
+  buildCaptureLine(foot, undo);
+  return (words) => { total.textContent = words; };
 }
 
 /** `work` once per frame, however often it is asked for: a render's news comes several
@@ -126,6 +132,7 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     getTakeIndex, getDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer,
     videoLabel: STRINGS.CLIPS_PAGE.SHOW_VIDEO,
   });
+  const hint = createOpenHint('clip', 'clips-open-hint', S.OPEN_HINT);
   // What hide() undoes, last first; null while hidden.
   let undo = null;
   // The page's parts, each made by show().
@@ -149,9 +156,12 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
    *  longer matches must not take it away. */
   function inList(all, passing) {
     const kept = parts.rows.openStreak();
-    const listed = new Set(tab ? passing.filter(({ streak }) => clipStatus(streak) === tab) : passing);
+    const listed = new Set(passing.filter(isListed));
     return all.filter((clip) => listed.has(clip) || clip.streak === kept);
   }
+
+  /** Whether the tab lists `clip`. What a batch left is all of it in sight. */
+  const isListed = (clip) => (only && !tab) || isUnderTab(clip, tab);
 
   const passes = (clip) => (!only || only.uids.has(clip.uid)) && passesFilters(clip, parts.filters.value());
 
@@ -187,29 +197,43 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     const all = source.all();
     parts.filters.refresh(all);
     const passing = all.filter(passes);
-    parts.drawTabs(passing, tab);
+    parts.drawTabs(passing, tab, all.some((clip) => isUnderTab(clip, MAYBE_TAB)));
     shown = sortClips(inList(all, passing), parts.filters.sort(), getTakeIndex());
     if (only) shown = [...shown.filter(({ uid }) => only.first.has(uid)), ...shown.filter(({ uid }) => !only.first.has(uid))];
     parts.rows.draw(shown, source.viewOf);
-    parts.table.sayEmpty(shown.length, all.length);
-    parts.tickBar.refresh();
+    hint.refresh(shown.length);
+    const filtered = !!only || parts.filters.isOn();
+    parts.table.sayEmpty(shown.length ? null : whyEmpty(all, passing, filtered), { filtered: filtered && all.length > 0, none: !all.length });
+    parts.table.bar.refresh();
     parts.run.refresh();
     parts.batch.refresh();
-    const renders = renderJobs().length;
-    const counted = (clips) => clips.filter((clip) => clip.counted).length;
-    const uncounted = all.filter((clip) => !clip.counted);
-    const skipped = uncounted.filter(({ streak, keys }) => isSkipped(streak) && keys.length).length;
-    const rest = { skipped, left: uncounted.length - skipped };
-    parts.drawFoot({ shown: counted(shown), all: counted(all), rest, renders, inRenderList: root.classList.contains(RENDER_LIST) });
-    root.classList.toggle(HAS_RENDERS, renders > 0);
+    parts.drawFoot(footWords(all));
+    root.classList.toggle(HAS_RENDERS, renderJobs().length > 0);
     root.classList.toggle(NONE_TICKED, source.ticked().length === 0);
+  }
+
+  /** Why the list is empty, in words. */
+  function whyEmpty(all, passing, filtered) {
+    if (!all.length) return S.EMPTY;
+    if (!tab && passing.length) return S.ONLY_MAYBES;
+    return filtered ? S.NONE_MATCH : S.noneUnder(CLIP_TABS.find(({ id }) => id === tab).label);
+  }
+
+  /** How many clips there are, and how many of them are shown. */
+  function footWords(all) {
+    if (tab === MAYBE_TAB) return S.maybesShown(shown.length);
+    const counted = (clips) => clips.filter((clip) => clip.counted).length;
+    const waiting = all.filter((clip) => clip.waits).length;
+    const uncounted = all.filter((clip) => !clip.counted && !clip.waits);
+    const skipped = uncounted.filter(({ streak, keys }) => isSkipped(streak) && keys.length).length;
+    return S.clipsShown(counted(shown), counted(all), { skipped, left: uncounted.length - skipped, waiting });
   }
 
   /** After another tab or filter was picked: an open clip it leaves out closes. */
   function filtered() {
     const streak = parts.rows.openStreak();
     const clip = source.all().find((one) => one.streak === streak);
-    if (clip && !(passes(clip) && (!tab || clipStatus(streak) === tab))) parts.rows.close();
+    if (clip && !(passes(clip) && isListed(clip))) parts.rows.close();
     draw();
   }
 
@@ -261,7 +285,11 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     only = null;
     tab = '';
     root.classList.remove(RENDER_LIST);
-    parts.filters.pickDemos({ paths, name }, source.all());
+    const all = source.all();
+    parts.filters.pickDemos({ paths, name }, all);
+    // Its own tab, or the one all of the demo's clips are under.
+    const asked = all.filter((clip) => (streak ? clip.streak === streak : passes(clip)));
+    if (asked.length && asked.every((clip) => clip.waits)) tab = MAYBE_TAB;
     if (streak) parts.rows.openOn(streak);
     else parts.rows.close();
     draw();
@@ -284,26 +312,33 @@ export function createClipsPage({ getDemos, getTakeIndex, getProjectTeams, markD
     page.append(header);
     header.append(el('h1', 'clips-title', STRINGS.NEW_UI.PAGES.CLIPS));
     const drawTabs = buildTabs(header, (id) => { tab = id; filtered(); });
-    buildClipsMenus(header);
+    const switchList = () => { root.classList.toggle(RENDER_LIST); draw(); };
+    buildClipsMenus(header, () => (root.classList.contains(RENDER_LIST)
+      ? { label: S.BACK_TO_CLIPS, onSelect: switchList }
+      : { label: S.renderList(renderJobs().length), title: S.RENDER_LIST_TITLE, onSelect: switchList }));
     const run = buildClipsRun(header, { getTicked: source.ticked, viewOf: source.viewOf, render, undo });
     const batchStrip = buildBatchStrip(page, { news: batch, source, render, finish, only: { get: () => only, set: showOnly } });
     const filters = buildClipsFilters(page, filtered);
-    const tickBar = buildClipsTickBar(page, {
-      source, getShown: () => shown, getTakeIndex, same: sameHighlights, onTick: changed, renderJobs, deleteTakes, undo,
-    });
     const strip = buildWorkStrip(page, undo);
-    const table = buildTable(page);
+    const table = buildTable(page, {
+      buildBar: (parent) => buildClipsTickBar(parent, {
+        source, getShown: () => shown, getTakeIndex, same: sameHighlights, onTick: changed, renderJobs, deleteTakes, undo,
+      }),
+      hint: hint.node,
+      clearFilters: () => { only = null; filters.clear(); },
+    });
     const notesFor = (clip, folder) => deleteNotes([clip], [folder], { jobs: renderJobs(), takeIndex: getTakeIndex(), all: source.all() });
     const menu = createClipMenu({ jobsOf: source.jobsOf, render, notesFor, showInDemos });
     const rows = createClipsTable(table.list, {
-      details: createClipDetails({ same: sameHighlights, getTakeIndex, getProjectTeams, history, thumbOf: source.thumbOf, onEdit: changed }),
+      details: createClipDetails({ same: sameHighlights, getTakeIndex, getProjectTeams, history, thumbOf: source.thumbOf, showInDemos, onEdit: changed }),
+      onOpen: hint.opened,
       same: sameHighlights,
       onTick: changed,
       onAction: (clip, id) => menu.run(clip, source.viewOf(clip), id),
       onMenu: (clip, where) => menu.open(clip, source.viewOf(clip), where),
     });
-    const drawFoot = buildFoot(panel, { undo, onSwitch: () => { root.classList.toggle(RENDER_LIST); draw(); } });
-    return { drawTabs, run, batch: batchStrip, filters, tickBar, strip, table, rows, drawFoot };
+    const drawFoot = buildFoot(panel, { undo, onBack: switchList });
+    return { drawTabs, run, batch: batchStrip, filters, strip, table, rows, drawFoot };
   }
 
   /** The window came to the page, or left it. */

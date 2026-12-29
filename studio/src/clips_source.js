@@ -40,8 +40,8 @@ export function createClipsSource({ getDemos, getTakeIndex, getProjectTeams, bat
   // read once per readRenders(), as every draw asks for each clip's.
   let jobRows = new Map();
   let views = new Map();
-  // Highlights that stay listed whatever they are now.
-  const kept = new Set();
+  // Highlights that stay listed whatever they are now, and whether outside the Maybe tab.
+  const kept = new Map();
 
   const jobsOf = (clip) => byTake.get(clip.keys[0]) ?? [];
 
@@ -83,7 +83,7 @@ export function createClipsSource({ getDemos, getTakeIndex, getProjectTeams, bat
       views = new Map();
     },
     /** Keeps what is listed now until letGo(), whatever is changed on it. */
-    keepAll() { clips.forEach(({ streak }) => kept.add(streak)); },
+    keepAll() { clips.forEach(({ streak, waits }) => kept.set(streak, !waits)); },
     letGo() { kept.clear(); },
   };
 }

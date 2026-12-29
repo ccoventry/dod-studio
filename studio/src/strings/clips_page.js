@@ -14,6 +14,10 @@ export const CLIPS_PAGE_STRINGS = {
     TAB_ALL: 'All',
     EXPORT: 'Export',
     EXPORT_MENU_LABEL: 'Export',
+    // What the Export menu's lines are for, over each part of it.
+    EXPORT_INTO_VEGAS: 'Into VEGAS',
+    EXPORT_AFTER_MOVE: 'After files moved',
+    EXPORT_OTHER: 'Other',
     MORE_LABEL: 'More for clips and takes',
 
     // The main button and its menu
@@ -43,12 +47,19 @@ export const CLIPS_PAGE_STRINGS = {
     waitingHoldsUp: (n) => `The render list has ${counted(n, 'other take', 'other takes')} waiting. These clips render only once ${plural(n, 'it is', 'they are')} rendered or cancelled there.`,
 
     // Search and filters
-    SEARCH_PLACEHOLDER: 'Search clips',
-    SEARCH_TITLE: 'Finds clips by name, demo, map, player, weapon or note',
+    SEARCH_LABEL: 'Search clips',
+    SEARCH_PLACEHOLDER: 'Search name, player, map, demo, weapon or note',
+    filtersButton: (on) => (on ? `Filters · ${on}` : 'Filters'),
+    FILTERS_LABEL: 'Filters',
+    FILTERS_ON_LABEL: 'Filters on',
+    CLOSE_FILTERS: 'Done',
+    removeFilter: (label) => `Remove filter ${label}`,
     RECORDED_BY: 'Recorded by',
+    recordedBy: (player) => `Recorded by ${player}`,
     ANYONE: 'anyone',
     DEMO: 'Demo',
     ALL_DEMOS: 'all demos',
+    NO_SUCH_DEMO: 'No demo has that in its name',
     SORT: 'Sort',
     SORT_DEMOS: 'demo order',
     SORT_NAME: 'name',
@@ -64,8 +75,7 @@ export const CLIPS_PAGE_STRINGS = {
     // The room the ticked clips' capture needs, and what its drives have.
     roomNeeded: (size) => `Needs ${size}`,
     roomFree: (size) => `${size} free`,
-    ticked: (ticked, total, hidden) => `${ticked} of ${total} ticked${hidden ? `, ${hidden} hidden` : ''}`,
-    TICK_MENU: 'Tick…',
+    ticked: (ticked, hidden) => `${ticked} ticked${hidden ? `, ${hidden} hidden` : ''}`,
     TICK_MENU_LABEL: 'Tick clips by status',
     TICK_PENDING: 'Pending',
     TICK_CAPTURED: 'Captured, not rendered',
@@ -83,17 +93,24 @@ export const CLIPS_PAGE_STRINGS = {
     DELETE_TAKES: 'Delete takes…',
     DELETE_TAKES_TITLE: 'Moves every take of the ticked clips to the Recycle Bin. Asks first, with their size.',
     NEEDS_TICK_WITH_TAKE: 'Tick a clip with a take first.',
-    NEEDS_SCAN: 'Press Scan for Takes first, so Studio knows what is on the disk.',
+    NEEDS_SCAN: 'Press Scan for Takes first, under ⋯ at the top, so Studio knows what is on the disk.',
 
     // A clip's row
-    COLUMNS: { CLIP: 'Clip', DEMO: 'Demo', TIME: 'Time', KILLS: 'Kills', STATUS: 'Status' },
     LIST_LABEL: 'Clips',
+    // Over the list until the first clip was opened.
+    OPEN_HINT: 'Click a clip to see more',
     tick: (name) => `Tick ${name}`,
     TICK_TITLE: 'Take this clip in the next batch',
     moreFor: (name) => `More for ${name}`,
     killRange: (first, last, total) => (first === last ? `Kill ${first} of ${total}` : `Kills ${first}–${last} of ${total}`),
     weaponCount: (weapon, count) => `${weapon} ×${count}`,
-    takeOf: (name, day) => `${name} · ${day}`,
+    /** `Kills 2–5 of 6` goes on in the middle of a line here. */
+    weaponsOfCut: (weapons, range) => `${weapons}, ${range[0].toLowerCase()}${range.slice(1)}`,
+    capturedAt: (take, when) => `Captured ${when}, ${take}`,
+    moreAbout: (name) => `${name}: its name, kills, note, status and takes`,
+    MORE_TITLE: 'Its name, kills, note, status and takes',
+    LESS_TITLE: 'Close',
+    DEMO_MISSING: 'Demo missing',
     rendering: (percent) => `Rendering, ${percent}%`,
     STARTING: 'Looking for the take…',
     WAITING: 'Waiting to render',
@@ -128,20 +145,33 @@ export const CLIPS_PAGE_STRINGS = {
       const list = [...names, ...(more ? [`${more} more`] : [])].join(', ');
       return `${plural(n, 'Another clip loses its', `${n} other clips lose their`)} take too${names.length ? `: ${list}` : ''}.`;
     },
-    // Beside the open clip's review mark.
+    // Under an open clip
     REVIEW: 'Review',
     STATUS: 'Status',
+    TAKES: 'Takes and renders',
     TAKE_PICTURE_TITLE: 'Nine frames across the take',
 
     // Under the list
     // Then the rows that are no clip: `skipped` listed for their takes, `left` unticked
-    // or skipped here and listed until the page is left.
-    clipsShown: (shown, total, { skipped, left }) => {
+    // or skipped here and listed until the page is left; and the Maybes that wait under
+    // their own tab.
+    clipsShown: (shown, total, { skipped, left, waiting = 0 }) => {
       const all = clipCount(total);
-      const rest = [skipped && `${skipped} skipped with a take`, left && `${left} you took out just now`].filter(Boolean);
+      const rest = [skipped && `${skipped} skipped with a take`, left && `${left} you took out just now`, waiting && `${waiting} more under Maybe`].filter(Boolean);
       return [shown === total ? all : `${shown} shown of ${all}`, ...rest].join(', ');
     },
-    RENDER_LIST: 'Render list',
+    /** The Maybe tab's own. */
+    maybesShown: (n) => `${clipCount(n)} marked Maybe`,
+    // How the ticked clips are captured, and what they are finished as.
+    captures: ({ width, height, fps }) => `Captures ${width}×${height} at ${fps} fps`,
+    capturesObs: ({ width, height, obsFps }) => `Captures ${width}×${height} with OBS at ${obsFps} fps`,
+    capturesAgr: (fps) => (fps > 0 ? `Captures for Blender at ${fps} fps` : 'Captures for Blender, with no frame rate set'),
+    finishedAs: (codec) => `, finished as ${codec}`,
+    KEPT_AS_CAPTURED: ', kept as captured',
+    withCommands: (what) => `, with ${what}`,
+    commandsOf: (profile) => `the commands of ${profile}`,
+    CHANGE: 'Change',
+    CHANGE_TITLE: 'Opens Settings, where the size, the frame rate and the codec are set',
     renderList: (n) => (n ? `Render list · ${n}` : 'Render list'),
     RENDER_LIST_TITLE: 'Every take that was found, with its render settings, speed, size and history',
     BACK_TO_CLIPS: 'Back to the clips',
@@ -149,6 +179,8 @@ export const CLIPS_PAGE_STRINGS = {
     ADD_CLIPS_TITLE: 'Opens Demos. A highlight you mark Keep or tick there is a clip here.',
     EMPTY: 'No clips yet. In Demos, mark a highlight Keep or tick it, and it shows here.',
     NONE_MATCH: 'No clip matches the search and filters.',
+    noneUnder: (tab) => `No clip is under ${tab} now.`,
+    ONLY_MAYBES: 'Nothing picked yet: these clips are all under Maybe. Mark one Keep, or tick it.',
 
     CAPTURE_ONE_LOG: 'Clips page: capturing one clip alone, whatever is ticked.',
 

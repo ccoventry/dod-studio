@@ -4,7 +4,7 @@
 // doing, and the one thing the row's button does next.
 
 import {
-  canRender, clipStatus, isBlenderTake, isDimmed, killsWords, renderState, takeFolderOf, videoOf,
+  canRender, clipStatus, isBlenderTake, isDimmed, killsLine, renderState, takeFolderOf, videoOf,
 } from './clips_page_logic.js';
 import { SPOT } from './clip_batch.js';
 import { CURATION } from './take_index.js';
@@ -33,18 +33,29 @@ function mainAction({ state, take, video, status }) {
   return null;
 }
 
-/** The line under the status: the render at work, else the newest take. `live`: its
- *  text changes many times a second, and nothing else in the row with it. */
-function stateLine({ state, keys, takeIndex }) {
+/** The line under the status: what the render is doing, or null. `live`: its text changes
+ *  many times a second, and nothing else in the row with it. */
+function stateLine(state) {
   if (state?.kind === 'starting') return { text: S.STARTING };
   if (state?.kind === 'rendering') return { text: S.rendering(state.percent), live: true };
   if (state?.kind === 'queued') return { text: S.WAITING };
-  if (state?.kind === 'failed') return { text: S.RENDER_FAILED, problem: true };
+  return state?.kind === 'failed' ? { text: S.RENDER_FAILED, problem: true } : null;
+}
+
+/** The day of `at` as a row says it: `Dec 20`, and the year when it isn't this one's. */
+function dayText(at, now) {
+  const day = new Date(at);
+  const year = day.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' };
+  return day.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...year });
+}
+
+/** When its newest take was captured, `{ text, title }` with the time and the take's name
+ *  in the tooltip, or null. A take from before that was kept has only its name to say. */
+function captureDay(keys, takeIndex) {
   if (!keys.length) return null;
   const at = captureOf(takeIndex, keys[0])?.captured_at;
   const name = keys[0].split('/').pop();
-  // The day in the row, and the time too where the row is pointed at.
-  return at ? { text: S.takeOf(name, formatWhen(at).split(' ')[0]), title: formatWhen(at) } : { text: name };
+  return at ? { text: dayText(at, new Date()), title: S.capturedAt(name, formatWhen(at)) } : { text: name, title: '' };
 }
 
 /** What is wrong with the newest take, `[{ label, title }]`: the Render tab's own marks,
@@ -105,17 +116,19 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
   return {
     name: clip.name,
     kills: Number(streak.kill_count) || 0,
-    about: [clip.player, clip.mapName, maybe || skipped].filter(Boolean).join(' · '),
+    about: [clip.player, clip.mapName, clip.time, maybe || skipped].filter(Boolean).join(' · '),
     note: String(streak.notes || '').trim(),
     demoName: demo.name || demo.path,
-    demoMissing: !!demo.missing,
-    time: clip.time,
-    ...killsWords(streak),
+    weapons: killsLine(streak),
     status,
     place,
     byHand: !place && streak.statusByHand === true,
-    line: place ? place.line ?? null : stateLine({ state, keys, takeIndex }),
-    problems: place ? [] : [...batchProblem(trouble, status), ...takeProblems(jobs, warningOf)],
+    line: place ? place.line ?? null : stateLine(state),
+    day: place ? null : captureDay(keys, takeIndex),
+    problems: [
+      ...(demo.missing ? [{ label: S.DEMO_MISSING, title: demo.path }] : []),
+      ...(place ? [] : [...batchProblem(trouble, status), ...takeProblems(jobs, warningOf)]),
+    ],
     // A clip in the batch has nothing to do but wait for it.
     action: place ? null : mainAction({ state, take: forBlender ? null : take, video, status }),
     renderable: canRender({ streak, take, state, forBlender }),

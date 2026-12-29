@@ -618,6 +618,11 @@ html.new-ui .context-menu-item {
   font-size: 13px;
 }
 
+html.new-ui .context-menu-heading {
+  padding: 9px 12px 3px;
+  font-size: 12px;
+}
+
 html.new-ui :is(.context-menu-item:hover, .context-menu-item.active, .search-select-option.active) {
   background: var(--panel-raised);
 }

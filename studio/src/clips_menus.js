@@ -10,11 +10,12 @@ import { STRINGS } from './strings.js';
 const S = STRINGS.CLIPS_PAGE;
 
 const EXPORTS = [
-  '#combine-open-btn', '#export-vegas-edl-btn', '#export-project-edl-btn', '#export-marker-list-btn', null,
-  '#vegas-script-install-btn', '#vegas-relink-export-btn', '#vegas-relink-backup-btn',
+  { heading: S.EXPORT_INTO_VEGAS }, '#export-project-edl-btn', '#export-vegas-edl-btn', '#vegas-script-install-btn',
+  { heading: S.EXPORT_AFTER_MOVE }, '#vegas-relink-export-btn', '#vegas-relink-backup-btn',
+  { heading: S.EXPORT_OTHER }, '#combine-open-btn', '#export-marker-list-btn',
 ];
 
-const UPKEEP = ['#find-moved-videos-btn', '#tidy-take-folders-btn'];
+const UPKEEP = ['#scan-render-btn', { separator: true }, '#find-moved-videos-btn', '#tidy-take-folders-btn'];
 
 /** Each job's bar, its line and its Cancel, there only while they have something to say. */
 const WORK = [
@@ -26,8 +27,14 @@ const WORK = [
   '#render-scan-progress',
 ];
 
-/** A menu of today's buttons, each under its own name and tooltip. */
-function menuOf(toggle, label, ids) {
+/** Today's button `id` as a menu's line, under its own name and tooltip. */
+function pressItem(id) {
+  const target = find(id);
+  return { label: target.textContent.trim(), title: target.title, disabled: target.disabled && (target.title || true), onSelect: () => target.click() };
+}
+
+/** A menu of `getItems()`: today's buttons by their ids, and items of its own. */
+function menuOf(toggle, label, getItems) {
   const menu = createContextMenu();
   toggle.setAttribute('aria-label', label);
   toggle.setAttribute('aria-haspopup', 'menu');
@@ -37,21 +44,18 @@ function menuOf(toggle, label, ids) {
       at: { x: at.left, y: at.bottom + 4 },
       label,
       focusFirst: e.detail === 0,
-      items: ids.map((id) => {
-        if (!id) return { separator: true };
-        const target = find(id);
-        return { label: target.textContent.trim(), title: target.title, disabled: target.disabled && (target.title || true), onSelect: () => target.click() };
-      }),
+      items: getItems().map((item) => (typeof item === 'string' ? pressItem(item) : item)),
     });
   });
 }
 
-/** The two menus' buttons, into the header. */
-export function buildClipsMenus(parent) {
+/** The two menus' buttons, into the header. `renderList()` is the ⋯ menu's line for the
+ *  render list. */
+export function buildClipsMenus(parent, renderList) {
   const more = button('clips-control clips-icon-btn', '⋯', { title: S.MORE_LABEL });
-  menuOf(more, S.MORE_LABEL, UPKEEP);
+  menuOf(more, S.MORE_LABEL, () => [renderList(), ...UPKEEP]);
   const exports = button('clips-control', S.EXPORT);
-  menuOf(exports, S.EXPORT_MENU_LABEL, EXPORTS);
+  menuOf(exports, S.EXPORT_MENU_LABEL, () => EXPORTS);
   parent.append(more, exports);
 }
 

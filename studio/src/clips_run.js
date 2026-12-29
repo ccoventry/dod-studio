@@ -6,7 +6,7 @@
 // captured already.
 
 import { askForMissing, asksFor, missingFor, refreshMissing } from './capture_needs.js';
-import { button, el, find, icon, panelOf } from './shell_nodes.js';
+import { button, DOWN_ICON, el, find, icon, panelOf } from './shell_nodes.js';
 import { isCaptureBusy } from './capture_pane.js';
 import { capturedBefore, RUN, runState, waitingText } from './clips_page_logic.js';
 import { hasExportDir, isRenderBatchRunning, renderJobs } from './render_pane.js';
@@ -16,7 +16,6 @@ import { placesNow } from './place_names.js';
 import { onSetupRead } from './setup_shared.js';
 
 const S = STRINGS.CLIPS_PAGE;
-const DOWN_ICON = 'M7 10l5 5 5-5';
 
 const MODES = {
   [RUN.CAPTURE_AND_RENDER]: { label: S.RUN_BOTH, text: S.RUN_BOTH_TEXT },

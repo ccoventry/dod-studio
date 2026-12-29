@@ -24,9 +24,9 @@ function view(streak = {}, jobs = [], { take = true, warningOf = () => null, run
 }
 
 describe("a clip's row", () => {
-  it('names the clip, who it is of, its map and a Maybe', () => {
-    expect(view().about).toBe('Ace · dod_flash');
-    expect(view({ curation: 'Maybe' }).about).toBe('Ace · dod_flash · Maybe');
+  it('names the clip, who it is of, its map, its time and a Maybe', () => {
+    expect(view().about).toBe('Ace · dod_flash · 3:20');
+    expect(view({ curation: 'Maybe' }).about).toBe('Ace · dod_flash · 3:20 · Maybe');
     expect(view({ notes: ' nice ' }).note).toBe('nice');
   });
 
@@ -70,8 +70,15 @@ describe("a clip's row", () => {
     expect(view({}, [], { take: false }).action).toBe(null);
   });
 
-  it('says what its render is doing, else which take it has', () => {
-    expect(view().line).toEqual({ text: 'take0015 · 2026-12-03', title: formatWhen(AT) });
+  it('says the day of its newest take, with the take in the tooltip', () => {
+    // No year on one of this year's, so the test's own date gives the words.
+    const day = new Date(AT).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(new Date().getFullYear() === 2026 ? {} : { year: 'numeric' }) });
+    expect(view().day).toEqual({ text: day, title: S.capturedAt('take0015', formatWhen(AT)) });
+    expect(view({}, [], { take: false }).day).toBe(null);
+  });
+
+  it('says what its render is doing', () => {
+    expect(view().line).toBe(null);
     expect(view({}, [{ status: 'Rendering', progress: 45 }]).line).toEqual({ text: 'Rendering, 45%', live: true });
     expect(view({}, [{ status: 'Queued' }]).line).toEqual({ text: S.WAITING });
     expect(view({}, [{ status: 'Error' }]).line).toEqual({ text: S.RENDER_FAILED, problem: true });
@@ -82,7 +89,7 @@ describe("a clip's row", () => {
     const staged = view({}, [{ status: 'Queued' }], { running: false });
     expect(staged.action.id).toBe(CLIP_ACTION.RENDER);
     expect(staged.renderable).toBe(true);
-    expect(staged.line.text).toContain('take0015');
+    expect(staged.line).toBe(null);
     expect(view({}, [{ status: 'Queued' }]).renderable).toBe(false);
   });
 

@@ -4,7 +4,7 @@
 // (take_index.js's isClipInProject); here also every ticked one, since the next batch
 // takes it, and a skipped one with a take, since the take is still on the disk.
 
-import { CURATION, isClipInProject, isSkipped, streakUid } from './take_index.js';
+import { CURATION, isClipInProject, isRangeModified, isSkipped, streakUid } from './take_index.js';
 import { capturedAtOf, captureOf } from './take_record.js';
 import { isHudRender, rendersOf } from './take_renders.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
@@ -15,12 +15,17 @@ import { STRINGS } from './strings.js';
 const S = STRINGS.CLIPS_PAGE;
 const { PENDING, CAPTURED, RENDERED } = HIGHLIGHT_STATUS;
 
-/** The tabs over the list: every clip, then one per status, in the order work goes. */
+/** The tab of the clips marked Maybe, which no status names. */
+export const MAYBE_TAB = 'maybe';
+
+/** The tabs over the list: every clip, then one per status, in the order work goes, and
+ *  the Maybes. */
 export const CLIP_TABS = [
   { id: '', label: S.TAB_ALL },
   { id: PENDING, label: PENDING },
   { id: CAPTURED, label: CAPTURED },
   { id: RENDERED, label: RENDERED },
+  { id: MAYBE_TAB, label: STRINGS.HIGHLIGHTS.CURATION_MAYBE },
 ];
 
 export const CLIP_SORT = { DEMOS: 'demos', NAME: 'name', KILLS: 'kills', TAKE: 'take', STATUS: 'status' };
@@ -45,20 +50,35 @@ function takesByClip(takeIndex) {
   return takes;
 }
 
+/** Whether nothing was done yet about a clip marked Maybe: no tick, no take, no status. */
+const isUndecided = (streak, keys) => streak.curation === CURATION.MAYBE && streak.selected !== true && !keys.length && clipStatus(streak) === PENDING;
+
 /**
- * The page's clips in the demos' order: `{ demo, streak, uid, keys, counted }`. `kept`
- * holds highlights listed whatever they are now: one unticked or skipped here stays in
- * reach until the page is left. `counted`: it is a clip in every number shown; a skipped
- * one is listed for its take only.
+ * The page's clips in the demos' order: `{ demo, streak, uid, keys, counted, waits }`.
+ * `kept` holds highlights listed whatever they are now, and whether they were outside the
+ * Maybe tab: one unticked or skipped here stays in reach, where it was, until the page is
+ * left. `waits`: it is under the Maybe tab only, as nothing was done about it yet.
+ * `counted`: it is a clip in every number but that tab's; a skipped one is listed for its
+ * take only.
  */
-export function collectClips(demos, takeIndex, kept = new Set()) {
+export function collectClips(demos, takeIndex, kept = new Map()) {
   const takes = takesByClip(takeIndex);
   return (demos || []).flatMap((demo) => (demo.streaks || []).flatMap((streak) => {
     const uid = streakUid(demo.path, streak);
-    const counted = !isSkipped(streak) && (streak.selected === true || isClipInProject(demo.path, streak, takes));
-    const listed = counted || streak.selected === true || kept.has(streak) || takes.has(uid);
-    return listed ? [{ demo, streak, uid, keys: takes.get(uid) || [], counted }] : [];
+    const keys = takes.get(uid) || [];
+    const isClip = !isSkipped(streak) && (streak.selected === true || isClipInProject(demo.path, streak, takes));
+    const undecided = isClip && isUndecided(streak, keys);
+    const listed = isClip || streak.selected === true || kept.has(streak) || keys.length > 0;
+    if (!listed) return [];
+    const waits = kept.get(streak) === false ? undecided || !isClip : undecided && !kept.has(streak);
+    return [{ demo, streak, uid, keys, counted: isClip && !undecided, waits }];
   }));
+}
+
+/** Whether `clip` is under the tab `tab`. */
+export function isUnderTab(clip, tab) {
+  if (tab === MAYBE_TAB) return clip.waits || clip.streak.curation === CURATION.MAYBE;
+  return !clip.waits && (!tab || clipStatus(clip.streak) === tab);
 }
 
 /** How many clips the sidebar says the project has: as many as the page counts. */
@@ -133,6 +153,14 @@ function weaponsText(kills) {
   return [...counts].map(([name, count]) => (count > 1 ? S.weaponCount(name, count) : name)).join(' · ');
 }
 
+/** What the row of a clip says of its kills: `Thompson ×4 · Colt`, and `, kills 2–5 of 6`
+ *  after it for one that is cut. */
+export function killsLine(streak) {
+  const { range, weapons } = killsWords(streak);
+  if (!weapons) return range;
+  return isRangeModified(streak) ? S.weaponsOfCut(weapons, range) : weapons;
+}
+
 /** `Kills 2–5 of 6` and `Thompson ×4 · Colt`, for the clip's Kill Range. */
 export function killsWords(streak) {
   const kills = streak.kills || [];
@@ -164,6 +192,7 @@ export function tabCounts(clips) {
   const counted = clips.filter((clip) => clip.counted);
   counted.forEach(({ streak }) => { counts[clipStatus(streak)] += 1; });
   counts[''] = counted.length;
+  counts[MAYBE_TAB] = clips.filter(({ streak }) => streak.curation === CURATION.MAYBE).length;
   return counts;
 }
 
@@ -181,9 +210,9 @@ export function sortClips(clips, sort, takeIndex) {
   return compare ? [...clips].sort(compare) : clips;
 }
 
-/** The tick bar's words for the `ticked` ones of `total` clips, `hidden` of them not shown. */
-export function tickWords({ ticked, total, hidden }) {
-  return ticked ? S.ticked(ticked, total, hidden) : S.NONE_TICKED;
+/** The tick bar's words for the `ticked` clips, `hidden` of them not shown. */
+export function tickWords({ ticked, hidden }) {
+  return ticked ? S.ticked(ticked, hidden) : S.NONE_TICKED;
 }
 
 /** The main button's three jobs. Capture's two follow the setting "When a batch

@@ -6,6 +6,9 @@
 
 const SVG = 'http://www.w3.org/2000/svg';
 
+/** The arrow of what opens under it. */
+export const DOWN_ICON = 'M7 10l5 5 5-5';
+
 /** An element with a class and a text, either left out. */
 export function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -47,6 +50,17 @@ export function panelOf(toggle, panel) {
   };
   [toggle, panel].forEach((node) => node.addEventListener('keydown', shut));
   return open;
+}
+
+/** Runs `open(e)` at a click anywhere on `row` but on a control of its own, or one that
+ *  ends a drag over its words, which selected some to copy. The row's own arrow is the
+ *  button for the keyboard and a screen reader. */
+export function onRowPress(row, open) {
+  row.addEventListener('click', (e) => {
+    if (e.target.closest('button, input, select, textarea, a')) return;
+    if (String(window.getSelection())) return;
+    open(e);
+  });
 }
 
 /** One of the design's line icons, from its path. */

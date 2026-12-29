@@ -61,12 +61,18 @@ export function wireStatus(card, streak, onChange) {
   });
 }
 
+/** Shows the clip's name in its box: the typed one, else the automatic one greyed. */
+export function drawClipName(input, { demo, streak, projectTeams }) {
+  const typed = streak.clipName || '';
+  if (input.value !== typed) input.value = typed;
+  input.placeholder = automaticClipName(demo, streak, getClipNameTemplate(), { projectTeams }).name;
+}
+
 /** The clip name box (#441): the automatic name shows greyed until a typed one replaces
  *  it. `onChange()` hears of a name once it is entered. */
 export function wireClipName(card, { demo, streak, projectTeams, onChange }) {
   const input = card.querySelector('.streak-clip-name-input');
-  input.value = streak.clipName || '';
-  input.placeholder = automaticClipName(demo, streak, getClipNameTemplate(), { projectTeams }).name;
+  drawClipName(input, { demo, streak, projectTeams });
   input.addEventListener('input', (e) => {
     streak.clipName = e.target.value;
   });

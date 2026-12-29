@@ -6,18 +6,21 @@
 
 import { el } from './shell_nodes.js';
 import { clipRow } from './clip_row.js';
-import { caretOf } from './clip_details.js';
 import { shiftTickStreaks } from './streak_range_tick.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
 
+/** The caret's place in a text box, or null: a number box or a button has none to read. */
+const caretOf = (box) => (box.selectionStart == null ? null : [box.selectionStart, box.selectionEnd]);
+
 /**
  * @param {HTMLElement} list
  * @param {object} app  details (clip_details.js), same (queue_same_highlights.js),
- *   onTick(streaks) after ticks changed, onAction(clip, id), onMenu(clip, { at, byKey }).
+ *   onOpen() when a clip is opened, onTick(streaks) after ticks changed,
+ *   onAction(clip, id), onMenu(clip, { at, byKey, onClose }).
  */
-export function createClipsTable(list, { details, same, onTick, onAction, onMenu }) {
+export function createClipsTable(list, { details, same, onOpen, onTick, onAction, onMenu }) {
   /** streak -> { item, row, from, clip } for the rows in the page. */
   let drawn = new Map();
   /** The same for every row drawn so far, so one a filter hid comes back as it was. */
@@ -36,14 +39,22 @@ export function createClipsTable(list, { details, same, onTick, onAction, onMenu
         streak.selected = on;
         onTick();
       },
-      open() {
+      open({ note = false }) {
         openStreak = openStreak === streak ? null : streak;
+        if (openStreak) onOpen();
         redraw();
+        if (note && openStreak) details.focusNote();
       },
       action: (id) => onAction(entry.clip, id),
       menu(toggle, e) {
         const box = toggle?.getBoundingClientRect();
-        onMenu(entry.clip, { at: box ? { x: box.left, y: box.bottom + 4 } : { x: e.clientX, y: e.clientY }, byKey: !!toggle && e.detail === 0 });
+        // Its dots stay while its menu is there (clips_page.css).
+        const { classList } = entry.item;
+        classList.add('clip-has-menu');
+        onMenu(entry.clip, {
+          at: box ? { x: box.left, y: box.bottom + 4 } : { x: e.clientX, y: e.clientY }, byKey: !!toggle && e.detail === 0,
+          onClose: () => classList.remove('clip-has-menu'),
+        });
       },
     };
   }
@@ -63,11 +74,13 @@ export function createClipsTable(list, { details, same, onTick, onAction, onMenu
     entry.clip = clip;
     const open = clip.streak === openStreak;
     const live = view.line?.live ? view.line.text : null;
-    const from = JSON.stringify([live === null ? view : { ...view, line: 'live' }, open]);
+    // An open clip's note is in its box.
+    const said = open ? { ...view, note: '' } : view;
+    const from = JSON.stringify([live === null ? said : { ...said, line: 'live' }, open]);
     if (entry.from !== from) {
       entry.item.setAttribute('role', 'listitem');
       entry.item.classList.toggle('clip-is-open', open);
-      swapRow(entry, clipRow(view, { open, on: handlers(entry) }));
+      swapRow(entry, clipRow(said, { open, on: handlers(entry) }));
       entry.from = from;
     }
     if (live !== null) entry.row.querySelector('.clip-line').textContent = live;
@@ -76,11 +89,9 @@ export function createClipsTable(list, { details, same, onTick, onAction, onMenu
     const wanted = open ? details.of(clip) : undefined;
     if (inside !== wanted) {
       inside?.remove();
-      if (wanted) {
-        entry.item.append(wanted);
-        details.settleFocus(entry.row.querySelector('.clip-open'));
-      }
+      if (wanted) entry.item.append(wanted);
     }
+    if (wanted) details.settleFocus(entry.row.querySelector('.clip-arrow'));
     return entry;
   }
 
@@ -116,10 +127,11 @@ export function createClipsTable(list, { details, same, onTick, onAction, onMenu
    *  brings its row into sight then. */
   function openOn(streak) {
     openStreak = streak;
+    onOpen();
     requestAnimationFrame(() => {
       const row = drawn.get(streak)?.row;
       row?.scrollIntoView({ block: 'start' });
-      row?.querySelector('.clip-open').focus({ preventScroll: true });
+      row?.querySelector('.clip-arrow').focus({ preventScroll: true });
     });
   }
 
