@@ -372,7 +372,8 @@ is the complete list):
   demo file, its kill range (with the scan's in grey beside it when it was
   changed) and how long it lasts, and its whole note, labels and values in
   two colours (#660, #1399, #1437, #1601, `src/review_keys.rs`,
-  `src/review_keys_draw.rs`, `src/review_header.rs`; where the review is,
+  `src/review_keys_draw.rs`, `src/review_header.rs`; which key says each
+  letter on the player's keyboard, in `src/review_key_places.rs`, #1799; where the review is,
   demo and highlight and overall, in `src/review_progress.rs`, #1583); Up and
   Down step the speed through 0.25x to 4x while it plays
   (`src/review_speed.rs`), and PgDn and PgUp jump to the next or previous

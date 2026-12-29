@@ -487,6 +487,7 @@ mod review_ask;
 mod review_form;
 mod review_header;
 mod review_in_player;
+mod review_key_places;
 mod review_keys;
 mod review_load;
 mod review_lock;

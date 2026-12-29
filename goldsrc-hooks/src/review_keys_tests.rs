@@ -511,8 +511,6 @@ fn up_and_down_change_the_speed_while_live_and_in_the_lockout() {
         decide(true, KEY_DOWN_ARROW, KeyMode::Locked, 0),
         (true, None, bit << 1)
     );
-    assert_eq!(virtual_key(KEY_UP_ARROW), Some(0x26));
-    assert_eq!(virtual_key(KEY_DOWN_ARROW), Some(0x28));
 }
 
 #[test]
@@ -531,8 +529,6 @@ fn page_down_and_up_move_by_demo_while_live() {
         decide(true, KEY_PAGE_DOWN, KeyMode::Off, 0),
         (false, None, 0)
     );
-    assert_eq!(virtual_key(KEY_PAGE_UP), Some(0x21));
-    assert_eq!(virtual_key(KEY_PAGE_DOWN), Some(0x22));
 }
 
 #[test]
@@ -547,17 +543,6 @@ fn the_demo_keys_are_greyed_in_a_review_of_one_demo() {
     panel.several_demos = true;
     assert!(panel.key_live(Action::NextDemo));
     assert!(panel.key_live(Action::PreviousDemo));
-}
-
-#[test]
-fn the_key_line_lists_the_demo_keys() {
-    assert!(
-        LAST_LINE
-            .iter()
-            .any(|(key, word, action)| *key == "PgUp/PgDn"
-                && *word == "demo"
-                && *action == Some(Action::NextDemo))
-    );
 }
 
 #[test]
@@ -656,25 +641,6 @@ fn a_release_in_time_clears_its_bit_as_usual() {
     assert_eq!(released(held, up, |_| false), (0, 0));
     // Down again by the next poll (a new press): nothing is dropped.
     assert_eq!(released(1, 1, |k| k == Y), (0, 0));
-}
-
-#[test]
-fn a_key_with_no_virtual_key_counts_as_down() {
-    assert!(key_is_down(27));
-}
-
-#[test]
-fn every_key_has_a_virtual_key() {
-    for k in all_keys() {
-        let vk = virtual_key(k.code).unwrap_or_else(|| panic!("{}", k.label));
-        // Windows names a letter by its upper-case ASCII code.
-        if k.label.len() == 1 {
-            assert_eq!(vk, k.label.as_bytes()[0] as i32);
-        }
-    }
-    assert_eq!(virtual_key(b' ' as i32), Some(0x20));
-    assert_eq!(virtual_key(27), None);
-    assert_eq!(virtual_key(-1), None);
 }
 
 #[test]

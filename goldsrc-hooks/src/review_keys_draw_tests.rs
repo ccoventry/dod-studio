@@ -73,3 +73,10 @@ fn a_line_without_keys_is_left_as_it_is() {
     let fitted = fit_keys(lines(&panel()), NARROW, measure);
     assert_eq!(text(&fitted[0]), "Loading the demo...");
 }
+
+#[test]
+fn the_key_line_lists_the_demo_keys() {
+    assert!(LAST_LINE.iter().any(|k| k.label() == "PgUp/PgDn"
+        && k.word == "demo"
+        && k.action == Some(Action::NextDemo)));
+}
