@@ -69,7 +69,7 @@ const COMMANDS = {
     sample: 'The crosshair is a sample, 27 px across.',
   },
   ds_hud_crosshair_outline_color: { title: "Crosshair border's colour", what: 'Three numbers, 0 to 255 each: red, green and blue. Shows once the border has a thickness.', lines: ['Black, the default', 'White'] },
-  ds_hud_hide_voice_menus: { title: 'Hide the voice-command menus', what: "Hides the numbered voice-command and hand-signal menus the recorder opened.", note: "While it's on, +commandmenu doesn't open in live play either." },
+  ds_hud_hide_command_menus: { title: 'Hide the command and voice menus', what: "Hides the menus the recorder opened: the command menu (on X by default, built from commandmenu.txt) and the voice menus (C, V and B).", note: "While it's on, these menus don't show in live play either." },
   ds_hud_hide_mg_hint: { title: 'Hide the MG reload prompt', what: 'Hides the machine gun\'s "Deploy your machine gun to Reload!" prompt.' },
   ds_hud_hints_follow_ah: { title: 'Demo hints follow my _ah', what: "Lets your own _ah decide whether a demo shows its hint box, top left. With this on, _ah 0 hides it.", note: 'The game saves _ah and tells servers about it, so _ah 0 turns off hints in live play too.' },
   ds_hud_chat_move_up: {
@@ -178,7 +178,7 @@ const COMMANDS = {
     values: ['90', '100', '110'], defaultText: "The game's own, 90",
     lines: ["Back to the game's own", 'Let a sniper scope zoom in while it is set'], note: "While it's set, even to 90, a sniper scope doesn't zoom in unless you add the handleZoom line above. Any number from 1 to 179 works.",
   },
-  hud_draw: { title: 'Draw the HUD', what: "The game's switch for the whole HUD: crosshair, kill feed, ammo, chat and the rest.", note: 'Off still leaves the scoreboard, the spectator bars, the overview map, the hint box and the menus.' },
+  hud_draw: { title: 'Draw the HUD', what: "The game's switch for the whole HUD: crosshair, kill feed, ammo, chat and the rest.", note: 'Off still leaves the scoreboard, the spectator bars, the overview map, the hint box and the command menu.' },
   r_drawviewmodel: { title: 'Draw the gun', what: "The game's switch for the gun in first person." },
   r_decals: {
     title: 'Decals kept on walls', what: 'How many bullet holes, blood splashes and sprays stay before new ones replace the oldest.',

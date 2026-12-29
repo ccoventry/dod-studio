@@ -67,7 +67,7 @@ export const COMMAND_GROUPS = [
         dials: [dial('SIZE', { min: 0, max: 8, step: 1, stock: 0, start: 2 }, setting('ds_hud_crosshair_outline_size'))],
       },
       lines('ds_hud_crosshair_outline_color', ['ds_hud_crosshair_outline_color "0 0 0"', 'ds_hud_crosshair_outline_color "255 255 255"'], { def: '0 0 0', works: 'ALL' }),
-      onOff('ds_hud_hide_voice_menus', '0', { works: 'POV' }),
+      onOff('ds_hud_hide_command_menus', '0', { works: 'POV' }),
       onOff('ds_hud_hide_mg_hint'),
       onOff('ds_hud_hints_follow_ah'),
       {
