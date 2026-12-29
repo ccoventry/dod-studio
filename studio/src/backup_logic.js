@@ -45,7 +45,9 @@ export function lastReadOn(demo) {
 export function stateTitle(demo) {
   const state = demoState(demo);
   if (demo.went_bad) return S.WENT_BAD_TITLE;
-  return state === 'whole' ? S.comparedWhole(lastReadOn(demo)) : S.STATE_TITLE[state];
+  if (state === 'size' && copiesToCompare(demo).length) return S.SIZE_TITLE_WITH_CHECKSUM;
+  if (state !== 'whole') return S.STATE_TITLE[state];
+  return sureCopies(demo).some((c) => c.by_checksum) ? S.COMPARED_BY_CHECKSUM : S.comparedWhole(lastReadOn(demo));
 }
 
 /// What to say of a demo that went bad where no line of a copy does, or ''.
@@ -72,10 +74,17 @@ export function demosToCopy(demos, sizeToo = false) {
 /// The demos Compare in Full compares, each with the copies it tries: the ones
 /// that look backed up, and those that went bad and may be repaired by now.
 export function demosToCompare(demos) {
-  return demos.filter((d) => stateOfCopies(d) === 'ends').map((d) => ({
-    demo: d.path,
-    copies: d.copies.filter((c) => c.likeness === 'ends' && !c.may_be_demo).map((c) => c.path),
-  }));
+  return demos
+    .filter((d) => stateOfCopies(d) !== 'whole')
+    .map((d) => ({ demo: d.path, copies: copiesToCompare(d).map((c) => c.path) }))
+    .filter((d) => d.copies.length);
+}
+
+/** The copies of a demo that a full compare can settle, the likeliest first:
+ *  one matched by its ends, and one in the cloud whose drive told its checksum. */
+function copiesToCompare(demo) {
+  const canSettle = (c) => !c.may_be_demo && (c.likeness === 'ends' || (c.likeness === 'size_only' && c.by_checksum));
+  return demo.copies.filter(canSettle);
 }
 
 /// The demos with a sure copy, each with all the copies that Read Backups Again
@@ -85,7 +94,7 @@ export function demosToReadAgain(demos) {
   return demos.filter((d) => !d.went_bad && sureCopies(d).length).map((d) => ({
     demo: d.path,
     copies: [
-      ...d.copies.filter((c) => c.likeness !== 'size_only' && !c.may_be_demo),
+      ...d.copies.filter((c) => (c.likeness !== 'size_only' || c.by_checksum) && !c.may_be_demo),
       ...(d.no_backup ?? []).filter((c) => c.found !== 'the_demo'),
     ].map((c) => c.path),
   }));
@@ -118,6 +127,9 @@ export function backupTotals(demos) {
     sizeOnly: count('size'),
     inDoubt: count('doubt'),
     missing: count('missing'),
+    toCompare: demosToCompare(demos).length,
+    // The size matches among those: a cloud drive told their checksum.
+    byDrive: demos.filter((d) => demoState(d) === 'size' && copiesToCompare(d).length).length,
     unreadable: count('unreadable'),
     wentBad: demos.filter((d) => d.went_bad).length,
   };
@@ -258,7 +270,7 @@ const wholeCopy = (path, read_whole_at) => ({ path, likeness: 'whole', read_whol
 function compareResult(copy, result) {
   if (!result) return copy;
   if (NO_BACKUP.includes(result.found)) return null;
-  if (result.found === 'same') return { ...copy, likeness: 'whole', read_whole_at: result.read_whole_at };
+  if (result.found === 'same') return { ...copy, likeness: 'whole', read_whole_at: result.read_whole_at, by_checksum: result.by_checksum };
   return result.found === 'may_be_demo' ? { ...copy, may_be_demo: true } : copy;
 }
 

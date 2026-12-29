@@ -37,7 +37,7 @@ describe('a demo\'s state (#1331)', () => {
 
   it('never counts a size match, or one by its ends, as a sure backup', () => {
     const demos = [demo('a', [whole]), demo('e', [ends]), demo('b', [bySize]), demo('c'), demo('d', [], { unreadable: true })];
-    expect(backupTotals(demos)).toEqual({ total: 5, backedUp: 1, looks: 1, sizeOnly: 1, inDoubt: 0, missing: 1, unreadable: 1, wentBad: 0 });
+    expect(backupTotals(demos)).toEqual({ total: 5, backedUp: 1, looks: 1, sizeOnly: 1, inDoubt: 0, missing: 1, toCompare: 1, byDrive: 0, unreadable: 1, wentBad: 0 });
     const S = STRINGS.BACKUPS;
     expect(S.footer(backupTotals(demos))).toBe("Demos checked: 5 | Backed up: 1 | Looks backed up: 1 | Size match: 1 | Not backed up: 1 | Couldn't be read: 1");
     expect(S.checked(backupTotals(demos))).toBe("5 demos: 1 backed up, 1 not backed up, 1 looks backed up, 1 size match, 1 couldn't be read.");
@@ -56,6 +56,46 @@ describe('a demo\'s state (#1331)', () => {
     expect(stateTitle(demo('a', [{ ...whole, read_whole_at: at }]))).toBe(`Compared in full on ${day}: every byte of the copy was the same.`);
     expect(stateTitle(demo('a', [ends]))).toMatch(/middle was not compared/);
     expect(stateTitle(demo('a', [bySize]))).toMatch(/^Matched by size only/);
+  });
+});
+
+describe('a copy in Google Drive, whose checksum Drive tells (#1331)', () => {
+  const told = { ...bySize, by_checksum: true };
+  const S = STRINGS.BACKUPS;
+
+  it('is a size match until Compare in Full, which takes it too', () => {
+    const demos = [demo('a', [told]), demo('b', [bySize]), demo('c', [ends, told]), demo('d', [whole, told]), demo('e', [{ ...told, may_be_demo: true }])];
+    expect(demos.map(demoState)).toEqual(['size', 'size', 'ends', 'whole', 'doubt']);
+    expect(demosToCompare(demos)).toEqual([
+      { demo: 'a', copies: [told.path] },
+      { demo: 'c', copies: [ends.path, told.path] },
+    ]);
+    expect(stateTitle(demos[0])).toMatch(/^Matched by size only so far.*downloads nothing\.$/);
+    expect(stateTitle(demos[1])).toBe(S.STATE_TITLE.size);
+    const totals = backupTotals([demos[0], demos[2]]);
+    expect(totals.toCompare).toBe(2);
+    expect(S.copyNothing(totals)).toMatch(/2 are not backed up for sure\. Compare them in full/);
+    // A compare can't settle all of them: the box for the rest is named.
+    expect(S.copyNothing(backupTotals(demos.slice(0, 3)))).toMatch(/2 are matched by size only.*Tick the box/);
+  });
+
+  it('is backed up once its checksum is the demo\'s, and the row says how that is known', () => {
+    const result = { demo: 'a', copy: told.path, found: 'same', read_whole_at: null, by_checksum: true, why: null };
+    const [after] = afterCompare([demo('a', [told])], { compared: [result], failed: [] });
+    expect(demoState(after)).toBe('whole');
+    expect(stateTitle(after)).toBe(S.COMPARED_BY_CHECKSUM);
+    // Also of one that was read once: that day is not when it was settled.
+    expect(stateTitle({ ...after, copies: after.copies.map((c) => ({ ...c, read_whole_at: 5 })) })).toBe(S.COMPARED_BY_CHECKSUM);
+    // Compared again by reading both, it says that.
+    const [read] = afterCompare([after], { compared: [{ ...result, by_checksum: false }], failed: [] });
+    expect(stateTitle(read)).toMatch(/^Compared in full: every byte/);
+  });
+
+  it('is no backup when the checksum is another', () => {
+    const why = 'G:\\b\\x.dem is as big as this demo but holds something else';
+    const [after] = afterCompare([demo('a', [told])], { compared: [{ demo: 'a', copy: told.path, found: 'different', read_whole_at: null, by_checksum: false, why }], failed: [] });
+    expect(demoState(after)).toBe('missing');
+    expect(after.no_backup.map((c) => c.why)).toEqual([why]);
   });
 });
 

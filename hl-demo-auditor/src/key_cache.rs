@@ -17,7 +17,7 @@
 //! file of this cache that can't be read is never written over.
 
 use crate::volumes::Volumes;
-use crate::{ContentHashes, Stamp, ZipDemoEntry, canonical_unopened};
+use crate::{ContentHashes, Md5, Stamp, ZipDemoEntry, canonical_unopened};
 use lock_recover::lock_or_recover;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
@@ -54,6 +54,10 @@ pub struct KeyEntry {
     /// that was forgotten.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_at: Option<u64>,
+    /// The MD5 of what `full` is of, once it was compared with the checksum a
+    /// cloud drive keeps of its copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub md5: Option<Md5>,
     /// The serial number of the drive it was on ([`KeyCache::by_drive`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<u32>,
@@ -127,6 +131,7 @@ impl KeyEntry {
         Self {
             tail: None,
             full: None,
+            md5: None,
             // One with no name is told from what is found later by its time.
             full_at: self.full_at.filter(|_| self.finding == 0),
             was: self.held_before(),
@@ -173,6 +178,7 @@ impl KeyEntry {
             // The end goes with the contents, also when they were forgotten.
             if self.full.is_some() {
                 self.tail = self.tail.or(tail);
+                self.md5 = self.md5.or(old.md5.filter(|_| old.full == self.full));
             }
         }
         self.copy_of = copy_of;
@@ -212,6 +218,7 @@ impl KeyEntry {
             went_bad: was.is_some(),
             full_at: if is_news { seconds_now() } else { old.full_at },
             finding: if is_news { new_id() } else { old.finding },
+            md5: None,
             ..self.clone()
         };
     }
@@ -230,6 +237,7 @@ impl KeyEntry {
         let was = self.held_before().or(old.held_before());
         if !is_later {
             (self.tail, self.full, self.full_at) = (None, None, seconds_now());
+            self.md5 = None;
             self.went_bad |= old.went_bad;
         } else if self.full.is_some() {
             self.went_bad = was.is_some_and(|was| self.full != Some(was));
@@ -255,6 +263,35 @@ fn nothing_of(stamp: Stamp) -> ContentHashes {
         full: 0,
     }
 }
+
+/// The checksum a cloud drive told of a file, and what the file was like then.
+/// The drive goes on telling the old one after a change, until it has worked out
+/// the new one ([`KeyCache::is_told_of_it_now`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct ToldEntry {
+    size: u64,
+    modified_ns: u64,
+    md5: Md5,
+    /// The file changed since, and the drive still tells the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    changed: Option<ChangedSince>,
+}
+
+/// A changed file as it was first seen, in seconds since 1970.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct ChangedSince {
+    size: u64,
+    modified_ns: u64,
+    seen_at: u64,
+}
+
+/// How long a file of the same size but another date has to stay as it is, with
+/// the checksum of before, until only its date counts as changed: far longer than
+/// an upload that is slow or waits for the network. A drive that is full, paused
+/// or signed out for that long is taken for one that is done, since without an end
+/// a program that touches the dates would cost all its files their checksum for
+/// good.
+const ONLY_THE_DATE_SECONDS: u64 = 7 * 24 * 60 * 60;
 
 /// One zip as the audit last saw it: its `.dem` entries, or why it could
 /// not be read.
@@ -306,6 +343,9 @@ struct CacheFile {
     entries: HashMap<String, KeyEntry>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     archives: HashMap<String, ArchiveEntry>,
+    /// As `archives`, no version of its own.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    told: HashMap<String, ToldEntry>,
     /// [`ARCHIVE_NAMES`] when `archives` was written.
     #[serde(default)]
     archive_names: u32,
@@ -328,6 +368,13 @@ enum Change {
     Pruned(KeyEntry),
 }
 
+/// What a run did to what a drive told, as [`Change`] says of an entry.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+enum ToldChange {
+    Set(ToldEntry),
+    Pruned(ToldEntry),
+}
+
 impl Change {
     /// Makes this [`Change::Set`] one that also replaces what a run before
     /// `old`, a [`Change::Replaced`] or [`Change::Forgot`], had saved.
@@ -346,20 +393,35 @@ pub struct Changes {
     entries: HashMap<String, Change>,
     /// `None` for a zip that is gone.
     archives: HashMap<String, Option<ArchiveEntry>>,
+    #[serde(default)]
+    told: HashMap<String, ToldChange>,
 }
 
 impl Changes {
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty() && self.archives.is_empty()
+        self.entries.is_empty() && self.archives.is_empty() && self.told.is_empty()
     }
 
-    /// Writes the changes over `entries` and `archives`. A hash that is there
-    /// for the same unchanged file stays when the change doesn't have it.
+    /// Writes the changes over `entries`, `archives` and what drives `told`. A
+    /// hash that is there for the same unchanged file stays when the change
+    /// doesn't have it.
     fn put_in(
         self,
         entries: &mut HashMap<String, KeyEntry>,
         archives: &mut HashMap<String, ArchiveEntry>,
+        told: &mut HashMap<String, ToldEntry>,
     ) {
+        for (key, change) in self.told {
+            match change {
+                ToldChange::Set(entry) => {
+                    told.insert(key, entry);
+                }
+                ToldChange::Pruned(entry) if told.get(&key) == Some(&entry) => {
+                    told.remove(&key);
+                }
+                ToldChange::Pruned(_) => {}
+            }
+        }
         for (key, change) in self.archives {
             match change {
                 Some(mut entry) => {
@@ -438,6 +500,18 @@ impl Changes {
                 _ => {}
             }
         }
+        for (key, old) in older.told {
+            match (self.told.get(&key), old) {
+                (None, _) => {
+                    self.told.insert(key, old);
+                }
+                // As for an entry above.
+                (Some(ToldChange::Pruned(entry)), ToldChange::Set(old)) if *entry != old => {
+                    self.told.insert(key, ToldChange::Set(old));
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -448,6 +522,7 @@ impl Changes {
 pub struct KeyCache {
     entries: HashMap<String, KeyEntry>,
     archives: HashMap<String, ArchiveEntry>,
+    told: HashMap<String, ToldEntry>,
     changes: Changes,
     seen: HashSet<String>,
     volumes: Volumes,
@@ -512,6 +587,7 @@ impl KeyCache {
         Ok(Self {
             entries: saved.entries,
             archives: saved.archives,
+            told: saved.told,
             saved_taken_in: saved.taken_in,
             ..Self::default()
         })
@@ -674,6 +750,7 @@ impl KeyCache {
             tail: None,
             full: None,
             full_at: None,
+            md5: None,
             volume: self.volumes.of(path),
             copy_of: None,
             was: None,
@@ -703,6 +780,65 @@ impl KeyCache {
         self.set(text(path), entry);
     }
 
+    /// `path`'s MD5, beside a whole-file hash that still holds.
+    pub fn set_md5(&mut self, path: &Path, stamp: Stamp, md5: Md5) {
+        let entry = self.sure_entry(path, stamp);
+        if let Some(entry) = entry.filter(|e| e.full.is_some()) {
+            let md5 = Some(md5);
+            self.set(text(path), KeyEntry { md5, ..entry });
+        }
+    }
+
+    /// Whether `md5`, which its cloud drive tells of `path`, is of the file as it
+    /// is now, as far as that shows; remembered for the next time. It isn't for a
+    /// file that changed since the drive told the same, unless that is long ago.
+    pub fn is_told_of_it_now(&mut self, path: &Path, stamp: Stamp, md5: Md5) -> bool {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        self.is_told_at(path, stamp, md5, now.map_or(0, |now| now.as_secs()))
+    }
+
+    fn is_told_at(&mut self, path: &Path, stamp: Stamp, md5: Md5, now: u64) -> bool {
+        // Nothing would show that such a file changed.
+        if is_unnameable(path, stamp) {
+            return false;
+        }
+        let Stamp { size, modified_ns } = stamp;
+        let is_as_now = |then: (u64, u64)| then == (size, modified_ns);
+        let key = text(path);
+        let told = ToldEntry {
+            size,
+            modified_ns,
+            md5,
+            changed: None,
+        };
+        let entry = match self.told.get(&key) {
+            Some(old) if old.md5 == md5 && !is_as_now((old.size, old.modified_ns)) => {
+                let changed = old
+                    .changed
+                    // A clock that was ahead would make it last.
+                    .filter(|c| is_as_now((c.size, c.modified_ns)) && c.seen_at <= now)
+                    .unwrap_or(ChangedSince {
+                        size,
+                        modified_ns,
+                        seen_at: now,
+                    });
+                let is_long_ago = now - changed.seen_at >= ONLY_THE_DATE_SECONDS;
+                match is_long_ago && size == old.size {
+                    true => told,
+                    false => ToldEntry {
+                        changed: Some(changed),
+                        ..*old
+                    },
+                }
+            }
+            _ => told,
+        };
+        if self.told.insert(key.clone(), entry) != Some(entry) {
+            self.changes.told.insert(key, ToldChange::Set(entry));
+        }
+        entry.changed.is_none()
+    }
+
     /// Everything a read of all of `path` found, stamped as it was read.
     /// `path` is its canonical form, as the key pass names files. Where it isn't
     /// what it was when it was good, the file went bad.
@@ -714,7 +850,11 @@ impl KeyCache {
         let is_good = held == Some(hashes.full);
         let was = held.filter(|_| !is_good);
         let went_bad = was.is_some();
+        // Read again with the same contents, it still has the same MD5.
+        let is_same = |e: &&KeyEntry| e.full == Some(hashes.full);
+        let md5 = old.as_ref().filter(is_same).and_then(|e| e.md5);
         let read = KeyEntry {
+            md5,
             is_good,
             was,
             went_bad,
@@ -754,6 +894,7 @@ impl KeyCache {
             tail: Some(hashes.tail),
             full: Some(hashes.full),
             full_at: seconds_now(),
+            md5: None,
             volume: self.volumes.of(path),
             copy_of: None,
             was: None,
@@ -788,7 +929,40 @@ impl KeyCache {
         }
     }
 
-    /// Drops `path`, e.g. once it has been deleted.
+    /// [`Self::found_good`] of a file of which only its cloud drive told, by its
+    /// checksum, that it is the same as one that holds `full`. Anything else that
+    /// was read of it isn't what it holds.
+    pub fn told_good(&mut self, path: &Path, stamp: Stamp, full: Option<u64>) {
+        let Some(known) = self.sure_entry(path, stamp) else {
+            return;
+        };
+        if known.full.is_some() && known.full == full {
+            self.found_good(path, stamp);
+        } else if known.full.is_some() || known.was.is_some() {
+            self.forget_and_mark(path, stamp, |entry| {
+                (entry.was, entry.went_bad) = (None, false);
+            });
+        }
+    }
+
+    /// The file at `path` isn't what is remembered of it: its cloud drive tells
+    /// the checksum of something else.
+    pub fn found_another(&mut self, path: &Path, stamp: Stamp) {
+        self.forget_and_mark(path, stamp, |entry| entry.went_bad = entry.was.is_some());
+    }
+
+    fn forget_and_mark(&mut self, path: &Path, stamp: Stamp, mark: impl FnOnce(&mut KeyEntry)) {
+        self.forget_contents(path, Some(stamp));
+        let key = text(path);
+        if let Some(entry) = self.entries.get_mut(&key) {
+            mark(entry);
+            let change = Change::Replaced(entry.clone());
+            self.changes.entries.insert(key, change);
+        }
+    }
+
+    /// Drops `path`, e.g. once it has been deleted. Not what a cloud drive told of
+    /// it: the drive can tell that of the next file of this name too.
     pub fn forget(&mut self, path: &Path) {
         let key = text(path);
         self.entries.remove(&key);
@@ -826,7 +1000,7 @@ impl KeyCache {
             entries: entries
                 .map(|(key, entry)| (key.clone(), Change::Replaced(entry.without_contents())))
                 .collect(),
-            archives: HashMap::new(),
+            ..Changes::default()
         }
     }
 
@@ -876,6 +1050,11 @@ impl KeyCache {
         } else {
             Vec::new()
         };
+        for key in gone(&mut self.told.keys()) {
+            if let Some(entry) = self.told.remove(&key) {
+                self.changes.told.insert(key, ToldChange::Pruned(entry));
+            }
+        }
         for key in gone_demos {
             if let Some(entry) = self.entries.remove(&key) {
                 let change = match self.changes.entries.get(&key) {
@@ -900,7 +1079,7 @@ impl KeyCache {
     pub fn go_by(&mut self, unsaved: &Changes) {
         unsaved
             .clone()
-            .put_in(&mut self.entries, &mut self.archives);
+            .put_in(&mut self.entries, &mut self.archives, &mut self.told);
     }
 
     /// Takes in `newer`, by a run after this one, over this one's changes.
@@ -916,7 +1095,7 @@ impl KeyCache {
         self.changes.add_older(unsaved);
         self.changes
             .clone()
-            .put_in(&mut self.entries, &mut self.archives);
+            .put_in(&mut self.entries, &mut self.archives, &mut self.told);
     }
 
     pub fn has_changes(&self) -> bool {
@@ -944,7 +1123,9 @@ impl KeyCache {
         let (saved, is_broken) = read_to_replace(file)?;
         let mut entries = saved.entries;
         let mut archives = saved.archives;
-        self.changes.clone().put_in(&mut entries, &mut archives);
+        let mut told = saved.told;
+        let changes = self.changes.clone();
+        changes.put_in(&mut entries, &mut archives, &mut told);
         entries.values_mut().for_each(|entry| entry.knew.clear());
         let mut taken_in = saved.taken_in;
         taken_in.retain(|id| !self.taken_in.contains(id));
@@ -954,6 +1135,7 @@ impl KeyCache {
             version: VERSION,
             entries,
             archives,
+            told,
             archive_names: ARCHIVE_NAMES,
             taken_in: taken_in.clone(),
         })

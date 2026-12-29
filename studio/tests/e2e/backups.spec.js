@@ -228,6 +228,20 @@ test('size matches are copied too once their box is ticked', async ({ page }) =>
   await expect.poll(async () => (await calls(page, 'copy_demo_backups')).at(-1)?.demos).toEqual([FOUND[1], FOUND[2], FOUND[3]].map((d) => d.path));
 });
 
+test('a copy in Google Drive is compared by the checksum Drive keeps of it', async ({ page }) => {
+  await openTab(page);
+  const copy = { path: `${CLOUD}\\old name.dem`, likeness: 'size_only', read_whole_at: null, by_checksum: true };
+  await check(page, found([demo('kalt.dem', [copy])]));
+  await expect(rows(page).locator('.backup-state')).toHaveText('Size match');
+  await page.click('#backup-compare-btn');
+  await expect.poll(async () => (await calls(page, 'compare_demo_backups')).at(-1)?.demos).toEqual([{ demo: `${DEMOS}\\league\\kalt.dem`, copies: [copy.path] }]);
+  const same = { demo: `${DEMOS}\\league\\kalt.dem`, copy: copy.path, found: 'same', read_whole_at: null, by_checksum: true, why: null };
+  await finish(page, 'Compare', { compared: [same], failed: [], cancelled: false, stopped: null });
+  await expect(rows(page).locator('.backup-state')).toHaveText('Backed up');
+  await expect(rows(page).locator('.backup-state')).toHaveAttribute('title', /checksum Google Drive keeps/);
+  await expect(page.locator('#backup-compare-btn')).toBeHidden();
+});
+
 test('folders the check left out are named', async ({ page }) => {
   await openTab(page);
   await check(page, found(FOUND, { left_out: ['a', 'b', 'c', 'd', 'e'].map((n) => `${DEMOS}\\${n}`) }));

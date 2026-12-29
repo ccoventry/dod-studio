@@ -17,6 +17,7 @@
 //! refused, since its demos would be their own backups, by whatever paths the
 //! two were picked (`sys::file_identity`, `own_folder.rs`).
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,8 +26,8 @@ use std::time::Instant;
 
 use hl_demo_auditor::test_demos::TestDemoFilter;
 use hl_demo_auditor::{
-    AuditProgress, BackupSearch, Damaged, DemoStatus, DifferentFile, Likeness, find_folder_backups,
-    scan_roots_and_left_out,
+    AuditProgress, BackupSearch, Damaged, DemoStatus, DifferentFile, Likeness, Md5,
+    find_folder_backups, scan_roots_and_left_out,
 };
 use serde::Serialize;
 
@@ -143,6 +144,8 @@ pub struct BackupCopy {
     /// It may be the demo itself, shown a second time by a server, another Google
     /// account or another program's drive: the drives don't tell.
     pub may_be_demo: bool,
+    /// [`hl_demo_auditor::FolderCopy::by_checksum`].
+    pub by_checksum: bool,
 }
 
 /// A file that is no backup of a demo, and why.
@@ -216,24 +219,26 @@ pub struct Scan {
 /// Which demos in `request`'s folders have a copy in its backup folders.
 /// `cache_file` is the Duplicates check's memory of each demo's key, read and
 /// added to, so a second scan opens only new files. Opens no file that is only
-/// in the cloud. Logs its start and end.
+/// in the cloud, and asks Google Drive for the checksum it keeps of one instead.
+/// Logs its start and end.
 pub fn scan(
     request: &ScanRequest,
     cache_file: &Path,
     cancel: &AtomicBool,
     progress: Option<Sender<AuditProgress>>,
 ) -> Result<Scan, BackupError> {
-    let mut cloud = CloudCheck::new();
+    let cloud = RefCell::new(CloudCheck::new());
     let mut drives = Drives::new();
     let mut tools = ScanTools {
-        in_cloud: &mut |path| cloud.is_online_only(path),
+        in_cloud: &mut |path| cloud.borrow_mut().is_online_only(path),
+        checksum: &mut |path| cloud.borrow_mut().checksum(path),
         ask_drives: &mut |pair| drives.ask(pair),
         cancel,
         progress,
     };
     let scan = scan_with(request, cache_file, &mut tools)?;
     if !scan.cancelled {
-        cloud.log_drives_met();
+        cloud.borrow().log_drives_met();
     }
     Ok(scan)
 }
@@ -242,6 +247,8 @@ pub fn scan(
 struct ScanTools<'a> {
     /// Whether a file's data is only in the cloud.
     in_cloud: &'a mut dyn FnMut(&Path) -> bool,
+    /// The checksum its cloud drive keeps of such a file.
+    checksum: &'a mut dyn FnMut(&Path) -> Option<Md5>,
     /// Whether a folder of demos and one of backups are one.
     ask_drives: &'a mut dyn FnMut(&Pair<'_>) -> Told,
     cancel: &'a AtomicBool,
@@ -266,6 +273,7 @@ fn scan_with(
     let mut cache = audit_keys::load(cache_file);
     let mut search = BackupSearch {
         in_cloud: &mut *tools.in_cloud,
+        checksum: &mut *tools.checksum,
         cache: &mut cache,
         cancel,
         progress,
@@ -318,7 +326,11 @@ fn scan_with(
         return Ok(scan);
     };
     scan.demos = demos;
-    log_markdown(&messages::scan_ended(&scan, found.reads, secs));
+    log_markdown(&messages::scan_ended(
+        &scan,
+        (found.reads, found.checksums),
+        secs,
+    ));
     Ok(scan)
 }
 
@@ -377,6 +389,7 @@ fn judge_copies(
                 likeness: copy.likeness,
                 read_whole_at: copy.read_whole_at,
                 may_be_demo: false,
+                by_checksum: copy.by_checksum,
             });
         }
         judged.push(ScannedDemo {

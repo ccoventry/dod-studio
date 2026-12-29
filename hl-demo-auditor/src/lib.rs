@@ -11,6 +11,7 @@ pub mod kept_copy;
 mod key_cache;
 mod keys;
 mod lanes;
+mod md5;
 pub mod messages;
 pub mod repair;
 pub mod test_demos;
@@ -24,14 +25,15 @@ pub use analysis::fnv1a::{Fnv1a, fnv1a_hash};
 pub use archive::{ContentHasher, ZipDemoEntry, ZipRef};
 pub use backup::{ArchiveListing, ArchivedCopy, Backup, BackupIndex};
 pub use folder_backup::{
-    BackupSearch, Damaged, DemoStatus, DifferentFile, FolderBackups, FolderCopy, Likeness,
-    find_folder_backups,
+    BackupSearch, Checksums, Damaged, DemoStatus, DifferentFile, FolderBackups, FolderCopy,
+    Likeness, find_folder_backups,
 };
 pub use key_cache::{ArchiveEntry, Changes, KeyCache, KeyEntry, new_id};
 pub use keys::{
     ContentHashes, Stamp, canonical_unopened, content_hashes, get_file_key, stamp, stamp_unopened,
     tail_hash,
 };
+pub use md5::{Md5, Md5Reader, NotAnMd5};
 pub use walk::{
     SYSTEM_FOLDERS, Walked, collect_demos, comparable_path, is_windows_folder,
     is_windows_folder_in, scan_dir, scan_roots, scan_roots_and_left_out, shown_path,

@@ -10,14 +10,19 @@
 //! same, and what an earlier read found says which of the two files changed.
 //!
 //! No demo is written to, on either side. A file whose data is only in the
-//! cloud isn't read, since that would download it.
+//! cloud isn't read, since that would download it. Google Drive tells the
+//! checksum it keeps of all of such a file, and the other one's own is compared
+//! with that instead.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use hl_demo_auditor::{ContentHashes, KeyCache, KeyEntry, canonical_unopened, stamp_unopened};
+use hl_demo_auditor::{
+    ContentHashes, KeyCache, KeyEntry, Md5, Stamp, canonical_unopened, stamp_unopened,
+};
 use serde::{Deserialize, Serialize};
 
 use super::copy::FailedDemo;
@@ -62,7 +67,8 @@ pub enum Found {
     /// Every byte is the demo's.
     Same,
     Different,
-    /// The demo isn't what it was when it was last read, and the copy still is.
+    /// The demo isn't what it was when it was last read. The copy still is, or
+    /// only its checksum is known, and that is another one.
     DemoWentBad,
     /// It can't be read to its end, or is gone.
     Unreadable,
@@ -80,6 +86,8 @@ pub struct ComparedCopy {
     pub found: Found,
     /// When all of the copy was read, in seconds since 1970, if that is known.
     pub read_whole_at: Option<u64>,
+    /// It is the same by the checksum its cloud drive, or the demo's, keeps.
+    pub by_checksum: bool,
     /// What to say of a copy that isn't the same.
     pub why: Option<String>,
 }
@@ -190,9 +198,10 @@ pub fn compare_demos(
         false => messages::compare_started(request.demos.len()),
     });
     let mut cache = audit_keys::load(cache_file);
-    let mut cloud = CloudCheck::new();
+    let cloud = RefCell::new(CloudCheck::new());
     let mut tools = CompareTools {
-        in_cloud: &mut |path| cloud.is_online_only(path),
+        in_cloud: &mut |path| cloud.borrow_mut().is_online_only(path),
+        checksum: &mut |path| cloud.borrow_mut().checksum(path),
         own,
         read: &mut ReadWhole::from_drive,
         cache: &mut cache,
@@ -222,6 +231,8 @@ pub(super) type ReadFile<'a> =
 pub(super) struct CompareTools<'a> {
     /// Whether opening a file would download it.
     pub(super) in_cloud: &'a mut dyn FnMut(&Path) -> bool,
+    /// The checksum a cloud drive keeps of such a file.
+    pub(super) checksum: &'a mut dyn FnMut(&Path) -> Option<Md5>,
     /// Whether a copy is the demo itself.
     pub(super) own: OwnFolders<'a>,
     pub(super) read: &'a mut ReadFile<'a>,
@@ -254,6 +265,8 @@ pub(super) fn compare_demos_with(
         read_now: HashMap::new(),
         reading: Vec::new(),
         outdated_before: HashMap::new(),
+        disproved: HashSet::new(),
+        told_same: HashMap::new(),
     };
     for (i, (demo, size)) in demos.iter().zip(sizes).enumerate() {
         job.at.demo = i + 1;
@@ -313,6 +326,30 @@ enum Ended {
 /// What was learned of a copy that isn't the same, with what to say of it.
 type NotTheSame = (Found, String);
 
+/// How two files were found to be the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SameBy {
+    Reading,
+    /// By the checksum a cloud drive keeps of one of them.
+    Checksum,
+}
+
+/// A file's MD5, and what tells whether it still holds.
+#[derive(Clone, Copy)]
+struct FileMd5 {
+    /// From before the MD5 was found.
+    stamp: Stamp,
+    md5: Md5,
+    /// Its other hash, unless its cloud drive told the MD5.
+    full: Option<u64>,
+}
+
+impl FileMd5 {
+    fn is_told(&self) -> bool {
+        self.full.is_none()
+    }
+}
+
 /// Why nothing was learned of a copy, and whether that is for its demo.
 struct NotCompared {
     why: CompareError,
@@ -342,6 +379,8 @@ struct ReadNow {
     whole: ReadWhole,
     /// The hash it had before ([`KeyEntry::held_before`]).
     held_before: Option<u64>,
+    /// The MD5 of that, if it is known.
+    md5_before: Option<Md5>,
 }
 
 /// One compare job under way.
@@ -359,6 +398,12 @@ struct CompareJob<'a, 't> {
     /// For each of [`CompareReport::changed`], how many results there were before
     /// the demo whose compare found that.
     outdated_before: HashMap<String, usize>,
+    /// The files that a cloud drive told another checksum of than the one of what
+    /// was remembered of them.
+    disproved: HashSet<PathBuf>,
+    /// Those told the same checksum as the other file of a pair, with that one's
+    /// other hash.
+    told_same: HashMap<PathBuf, (Stamp, Option<u64>)>,
 }
 
 /// Which part of a demo's share of the bar reading a file fills.
@@ -407,6 +452,7 @@ impl CompareJob<'_, '_> {
             same.iter().for_each(|copy| self.found_good(copy));
             self.found_good(path);
         }
+        self.drop_older_reads([path].into_iter().chain(demo.copies.iter().map(Path::new)));
         for copy in &demo.copies {
             let path = Path::new(copy);
             let is_unreadable = unreadable.iter().any(|u| u == path);
@@ -432,11 +478,29 @@ impl CompareJob<'_, '_> {
         });
     }
 
+    /// Drops what was read of `files` before a cloud drive told, by its checksum,
+    /// that they hold something else, whatever was found of their demo.
+    fn drop_older_reads<'p>(&mut self, files: impl Iterator<Item = &'p Path>) {
+        for path in files {
+            let Some(&(stamp, full)) = self.told_same.get(path) else {
+                continue;
+            };
+            let read = entry_of(path, self.tools.cache).and_then(|entry| entry.full);
+            if read.is_some() && read != full {
+                let name = canonical_unopened(path);
+                self.tools.cache.forget_contents(&name, Some(stamp));
+            }
+        }
+    }
+
     /// What `path` holds now is what a later read has to find.
     fn found_good(&mut self, path: &Path) {
-        if let Some(stamp) = stamp_unopened(path) {
-            let path = canonical_unopened(path);
-            self.tools.cache.found_good(&path, stamp);
+        let name = canonical_unopened(path);
+        let cache = &mut *self.tools.cache;
+        if let Some(&(stamp, full)) = self.told_same.get(path) {
+            cache.told_good(&name, stamp, full);
+        } else if let Some(stamp) = stamp_unopened(path) {
+            cache.found_good(&name, stamp);
         }
     }
 
@@ -453,15 +517,22 @@ impl CompareJob<'_, '_> {
         // A second copy is read only where the first one isn't the same.
         let reads = if all { demo.copies.len() } else { 1 };
         let parts = reads as u64 + 1;
-        for (i, copy) in demo.copies.iter().enumerate() {
+        check_cancel(self.tools.cancel).map_err(|_| Ended::Cancelled)?;
+        // Those in the cloud first: a checksum settles one by reading the demo
+        // alone, and what that read found serves the others.
+        let is_in_cloud = |copy: &&String| (self.tools.in_cloud)(Path::new(copy));
+        let (there, here): (Vec<_>, Vec<_>) = demo.copies.iter().partition(is_in_cloud);
+        for (i, copy) in there.into_iter().chain(here).enumerate() {
             check_cancel(self.tools.cancel).map_err(|_| Ended::Cancelled)?;
             let of_copy = Part {
                 before: size / parts * (i.min(reads - 1) as u64 + 1),
                 parts,
                 size,
             };
-            let (found, why) = match self.compare_copy(Path::new(&demo.demo), copy, of_copy) {
-                Ok(Ok(())) => (Found::Same, None),
+            let compared = self.compare_copy(Path::new(&demo.demo), copy, of_copy);
+            let by_checksum = matches!(compared, Ok(Ok(SameBy::Checksum)));
+            let (found, why) = match compared {
+                Ok(Ok(_)) => (Found::Same, None),
                 Ok(Err((found, why))) => (found, Some(why)),
                 Err(NotCompared {
                     why: CompareError::Read(ReadError::Cancelled),
@@ -478,10 +549,14 @@ impl CompareJob<'_, '_> {
                     return Err(Ended::NoBackupFolder);
                 }
                 Err(NotCompared { why, for_the_demo }) => {
-                    failures.push(match &why {
+                    let line = match &why {
                         CompareError::Read(ReadError::Failed { .. }) => messages::keep_backups(why),
                         _ => why.to_string(),
-                    });
+                    };
+                    // What keeps the demo from its copies is the same for each.
+                    if !failures.contains(&line) {
+                        failures.push(line);
+                    }
                     // Its other copies would fail the same way.
                     if for_the_demo {
                         break;
@@ -494,6 +569,7 @@ impl CompareJob<'_, '_> {
                 copy: copy.clone(),
                 found,
                 read_whole_at: self.read_whole_at(Path::new(copy)),
+                by_checksum,
                 why,
             });
             is_backed_up |= found == Found::Same;
@@ -521,12 +597,21 @@ impl CompareJob<'_, '_> {
         }
     }
 
-    /// Whether this job read other contents in `path` than an earlier one.
+    /// The MD5 of `path` before this job read it, if it did and that is known.
+    fn md5_before(&self, path: &Path) -> Option<Md5> {
+        match self.read_now.get(path) {
+            Some(read) => read.md5_before,
+            None => md5_of_held(&entry_of(path, self.tools.cache)?),
+        }
+    }
+
+    /// Whether this job found other contents in `path` than an earlier one.
     fn has_changed(&self, path: &Path) -> bool {
-        self.read_now.get(path).is_some_and(|read| {
+        let is_other = self.read_now.get(path).is_some_and(|read| {
             let now = read.whole.hashes.full;
             read.held_before.is_some_and(|before| before != now)
-        })
+        });
+        is_other || self.disproved.contains(path)
     }
 
     fn read_whole_at(&self, copy: &Path) -> Option<u64> {
@@ -540,7 +625,7 @@ impl CompareJob<'_, '_> {
         demo: &Path,
         copy: &str,
         of_copy: Part,
-    ) -> Result<Result<(), NotTheSame>, NotCompared> {
+    ) -> Result<Result<SameBy, NotTheSame>, NotCompared> {
         let copy = Path::new(copy);
         let (roots, backups) = self.folders;
         let demo_root = listed_folder_of(demo, roots).map_err(NotCompared::for_the_demo)?;
@@ -549,12 +634,173 @@ impl CompareJob<'_, '_> {
         if let Err(e) = std::fs::symlink_metadata(copy) {
             return Ok(Err(unreadable(copy, e)));
         }
-        self.check_not_in_cloud(demo)
+        let in_cloud = [demo, copy].map(|file| (self.tools.in_cloud)(file));
+        // Before minutes go into a demo or copy that was replaced since the scan.
+        // One that is gone says so when it is read.
+        let sizes = stamp_unopened(demo).zip(stamp_unopened(copy));
+        let is_replaced = sizes.is_some_and(|(demo, copy)| demo.size != copy.size);
+        if in_cloud != [false, false] && is_replaced {
+            let why = messages::differs_since_the_check(copy.display());
+            return Ok(Err((Found::Different, why)));
+        }
+        let told_of_demo = self
+            .told_in_cloud(demo, in_cloud[0])
             .map_err(NotCompared::for_the_demo)?;
-        self.check_not_in_cloud(copy)?;
+        let told = (told_of_demo, self.told_in_cloud(copy, in_cloud[1])?);
         if let Some(is_demo) = self.ask_if_the_demo((demo, demo_root), (copy, backup)) {
             return Ok(Err(is_demo));
         }
+        match told {
+            (None, None) => self.compare_by_reading((demo, demo_root), (copy, backup), of_copy),
+            // Neither can be read, and two accounts of Google Drive's can show
+            // one file, which has one checksum.
+            (Some(_), Some(_)) => Err(CompareError::InCloud(text(demo)).into()),
+            told => self.compare_by_checksum((demo, demo_root), (copy, backup), told, of_copy),
+        }
+    }
+
+    /// Compares two files of which the cloud drive `told` the checksum of one,
+    /// each with the listed folder it is in. The other one is here.
+    fn compare_by_checksum(
+        &mut self,
+        (demo, demo_root): (&Path, &Path),
+        (copy, backup): (&Path, &Path),
+        told: (Option<FileMd5>, Option<FileMd5>),
+        of_copy: Part,
+    ) -> Result<Result<SameBy, NotTheSame>, NotCompared> {
+        // Reading this one is all there is to do, but for the other copies that
+        // are read again.
+        let part = |of_file: Part| match self.tools.again {
+            true => of_file,
+            false => Part {
+                before: 0,
+                parts: 1,
+                ..of_file
+            },
+        };
+        let (of_demo, of_copy) = (
+            part(Part {
+                before: 0,
+                ..of_copy
+            }),
+            part(of_copy),
+        );
+        self.note_reading(demo)?;
+        self.note_reading(copy)?;
+        let (original, there) = match told {
+            (Some(original), _) => {
+                let known = self.known_copy(demo, copy);
+                match self.md5_of(copy, known, of_copy) {
+                    Err(CompareError::Read(e)) => return self.failed_copy(copy, backup, e),
+                    there => (original, there?),
+                }
+            }
+            (None, there) => {
+                let known = self.known(demo);
+                let original = self.md5_of(demo, known, of_demo).map_err(|e| match e {
+                    CompareError::Read(e) => NotCompared::for_the_demo(gone_or(e, demo_root)),
+                    // A copy that is here can still be compared by reading.
+                    e => e.into(),
+                })?;
+                let Some(there) = there else {
+                    return Err(CompareError::InCloud(text(copy)).into());
+                };
+                (original, there)
+            }
+        };
+        self.check_unchanged((demo, demo_root), &original)?;
+        self.check_unchanged((copy, backup), &there)?;
+        if original.md5 == there.md5 {
+            let (told, stamp) = match there.is_told() {
+                true => (copy, there.stamp),
+                false => (demo, original.stamp),
+            };
+            let full = original.full.or(there.full);
+            // Whether it is good is for all its copies to say (`compare_one`).
+            if self.before(told).is_some_and(|before| Some(before) != full) {
+                let name = canonical_unopened(told);
+                self.tools.cache.found_another(&name, stamp);
+                self.disproved.insert(told.to_path_buf());
+            }
+            self.told_same.insert(told.to_path_buf(), (stamp, full));
+            return Ok(Ok(SameBy::Checksum));
+        }
+        Ok(Err(self.why_other_checksum((demo, original), (copy, there))))
+    }
+
+    /// Which of the two changed where their checksums differ, one of them told by
+    /// a drive. What was remembered of that one, where it isn't known to hold
+    /// that still, is no proof any more, or the next scan would go by it.
+    fn why_other_checksum(
+        &mut self,
+        (demo, original): (&Path, FileMd5),
+        (copy, there): (&Path, FileMd5),
+    ) -> NotTheSame {
+        let (read, now, told, told_now) = match there.is_told() {
+            true => (demo, original, copy, there),
+            false => (copy, there, demo, original),
+        };
+        let entry = entry_of(told, self.tools.cache);
+        // It held what the other one does, and has another checksum.
+        let is_another = entry
+            .as_ref()
+            .is_some_and(|e| [e.full, e.held_before()].contains(&now.full));
+        let read_was_told = self.md5_before(read) == Some(told_now.md5);
+        // By its own MD5, or as the other one was when it had that MD5.
+        let is_as_told = entry.is_some_and(|e| {
+            let is_as_read_was = e.full.is_none() || e.full == self.before(read);
+            e.md5 == Some(told_now.md5) || (read_was_told && is_as_read_was)
+        });
+        let canonical = canonical_unopened(told);
+        if is_another {
+            self.tools.cache.found_another(&canonical, told_now.stamp);
+            self.disproved.insert(told.to_path_buf());
+        } else if !is_as_told {
+            let stamp = Some(told_now.stamp);
+            self.tools.cache.forget_contents(&canonical, stamp);
+        }
+        let (demo_changed, copy_changed) = match there.is_told() {
+            true => (read_was_told, is_another),
+            false => (is_another, read_was_told),
+        };
+        let copy = copy.display();
+        match (demo_changed, copy_changed) {
+            (false, true) => (Found::Different, messages::copy_went_bad(copy)),
+            (true, false) => (Found::DemoWentBad, messages::demo_went_bad(copy)),
+            (false, false) if self.has_changed(read) => match there.is_told() {
+                true => (Found::DemoWentBad, messages::demo_changed(copy)),
+                false => (Found::Different, messages::copy_changed(copy)),
+            },
+            _ => (Found::Different, messages::other_checksum(copy)),
+        }
+    }
+
+    /// What a read of `copy` that ended with `e` says of it.
+    fn failed_copy(
+        &mut self,
+        copy: &Path,
+        backup: &Path,
+        e: ReadError,
+    ) -> Result<Result<SameBy, NotTheSame>, NotCompared> {
+        match e {
+            ReadError::Failed { source, .. } if backup.is_dir() => {
+                // An earlier read of it is no proof any more.
+                let stamp = stamp_unopened(copy);
+                let name = canonical_unopened(copy);
+                self.tools.cache.forget_contents(&name, stamp);
+                Ok(Err(unreadable(copy, source)))
+            }
+            e => Err(gone_or(e, backup).into()),
+        }
+    }
+
+    /// Compares two files by reading both, each with the listed folder it is in.
+    fn compare_by_reading(
+        &mut self,
+        (demo, demo_root): (&Path, &Path),
+        (copy, backup): (&Path, &Path),
+        of_copy: Part,
+    ) -> Result<Result<SameBy, NotTheSame>, NotCompared> {
         let of_demo = Part {
             before: 0,
             ..of_copy
@@ -562,28 +808,23 @@ impl CompareJob<'_, '_> {
         self.note_reading(demo)?;
         let original = match self.known(demo) {
             Some(known) => Ok(known),
-            None => self.read(demo, of_demo),
+            None => self.read(demo, of_demo, false),
         };
         let original = original.map_err(|e| NotCompared::for_the_demo(gone_or(e, demo_root)))?;
-        self.note_reading(copy)?;
-        // A demo that isn't what it was may have been replaced, and its copy with
-        // it, under the same size and date.
-        let is_doubted = self.is_known_bad(demo)
-            && !self.read_now.contains_key(copy)
-            && !(self.tools.in_cloud)(copy);
-        let there = match self.known(copy).filter(|_| !is_doubted) {
+        let there = match self.known_copy(demo, copy) {
             Some(known) => Ok(known),
-            None => self.read(copy, of_copy),
+            // Its data can have gone to the cloud while the demo was read.
+            None if (self.tools.in_cloud)(copy) => {
+                return Err(CompareError::InCloud(text(copy)).into());
+            }
+            None => {
+                self.note_reading(copy)?;
+                self.read(copy, of_copy, false)
+            }
         };
         let there = match there {
-            Err(ReadError::Failed { source, .. }) if backup.is_dir() => {
-                // An earlier read of it is no proof any more.
-                let stamp = stamp_unopened(copy);
-                let name = canonical_unopened(copy);
-                self.tools.cache.forget_contents(&name, stamp);
-                return Ok(Err(unreadable(copy, source)));
-            }
-            read => read.map_err(|e| gone_or(e, backup))?,
+            Err(e) => return self.failed_copy(copy, backup, e),
+            Ok(there) => there,
         };
         // Reading the other one can take minutes.
         if stamp_unopened(demo) != Some(original.stamp) {
@@ -591,13 +832,25 @@ impl CompareJob<'_, '_> {
             return Err(gone_or(changed, demo_root).into());
         }
         if original.hashes == there.hashes {
-            return Ok(Ok(()));
+            return Ok(Ok(SameBy::Reading));
         }
         Ok(Err(why_different(
             copy,
             (original.hashes, there.hashes),
             (self.before(demo), self.before(copy)),
         )))
+    }
+
+    /// [`Self::known`] of a copy of `demo`. One that isn't what it was may have
+    /// been replaced, and its copy with it, under the same size and date.
+    fn known_copy(&mut self, demo: &Path, copy: &Path) -> Option<ReadWhole> {
+        let is_doubted = self.is_known_bad(demo)
+            && !self.read_now.contains_key(copy)
+            && !(self.tools.in_cloud)(copy);
+        match is_doubted {
+            true => None,
+            false => self.known(copy),
+        }
     }
 
     /// What this job goes by without reading `path`: an earlier read of all of
@@ -623,13 +876,69 @@ impl CompareJob<'_, '_> {
             .map_err(|e| CompareError::CantNote(audit_keys::unsaved_file(cache_file), e))
     }
 
-    /// Refuses a file whose data is only in the cloud, unless its contents are
-    /// known.
-    fn check_not_in_cloud(&mut self, path: &Path) -> Result<(), CompareError> {
-        let is_known = self.known(path).is_some();
-        match !is_known && (self.tools.in_cloud)(path) {
-            true => Err(CompareError::InCloud(text(path))),
-            false => Ok(()),
+    /// The checksum its drive tells of a file whose data is only in the cloud, as
+    /// `in_cloud` says. `None` for a file that is here, or whose contents are
+    /// [`Self::known`]; without either nothing can be said of it.
+    fn told_in_cloud(
+        &mut self,
+        path: &Path,
+        in_cloud: bool,
+    ) -> Result<Option<FileMd5>, CompareError> {
+        if !in_cloud {
+            return Ok(None);
+        }
+        // The stamp first: a file replaced from here on shows.
+        let stamp = stamp_unopened(path);
+        let told = stamp.zip((self.tools.checksum)(path));
+        let canonical = canonical_unopened(path);
+        let cache = &mut *self.tools.cache;
+        let told = told.filter(|&(stamp, md5)| cache.is_told_of_it_now(&canonical, stamp, md5));
+        match told.is_some() || self.known(path).is_some() {
+            true => Ok(told.map(|(stamp, md5)| FileMd5 {
+                stamp,
+                md5,
+                full: None,
+            })),
+            false => Err(CompareError::InCloud(text(path))),
+        }
+    }
+
+    /// The MD5 of a file that is here, by what is `known` of it, else read now
+    /// and remembered.
+    fn md5_of(
+        &mut self,
+        path: &Path,
+        known: Option<ReadWhole>,
+        part: Part,
+    ) -> Result<FileMd5, CompareError> {
+        let read = match known {
+            Some(ReadWhole { md5: Some(_), .. }) => known,
+            // One that is remembered without its MD5 can be in the cloud by now.
+            _ if (self.tools.in_cloud)(path) => return Err(CompareError::InCloud(text(path))),
+            _ => Some(self.read(path, part, true)?),
+        };
+        let found = read.and_then(|read| {
+            Some(FileMd5 {
+                stamp: read.stamp,
+                md5: read.md5?,
+                full: Some(read.hashes.full),
+            })
+        });
+        Ok(found.ok_or_else(|| ReadError::Changed(path.to_path_buf()))?)
+    }
+
+    /// Refuses a file that changed since its MD5 was found, which can be minutes
+    /// ago: the other one is read in between.
+    fn check_unchanged(
+        &mut self,
+        (path, folder): (&Path, &Path),
+        found: &FileMd5,
+    ) -> Result<(), CompareError> {
+        let is_as_it_was = stamp_unopened(path) == Some(found.stamp)
+            && (!found.is_told() || (self.tools.checksum)(path) == Some(found.md5));
+        match is_as_it_was {
+            true => Ok(()),
+            false => Err(gone_or(ReadError::Changed(path.to_path_buf()), folder)),
         }
     }
 
@@ -658,9 +967,11 @@ impl CompareJob<'_, '_> {
         }
     }
 
-    /// `path`'s contents, read now and remembered. It is `part` of its demo's
-    /// share of the bar.
-    fn read(&mut self, path: &Path, part: Part) -> Result<ReadWhole, ReadError> {
+    /// `path`'s contents, `with_md5` its MD5 too, read now and remembered. It is
+    /// `part` of its demo's share of the bar.
+    fn read(&mut self, path: &Path, part: Part, with_md5: bool) -> Result<ReadWhole, ReadError> {
+        // Read a second time for its MD5, it was that before the first.
+        let (held_before, md5_before) = (self.before(path), self.md5_before(path));
         let CompareTools {
             read: read_file,
             cache,
@@ -668,7 +979,6 @@ impl CompareJob<'_, '_> {
             progress,
             ..
         } = &mut *self.tools;
-        let held_before = entry_of(path, cache).and_then(|entry| entry.held_before());
         let finished = self.finished_bytes;
         let at = &mut self.at;
         let mut on_bytes = |bytes: u64| {
@@ -676,14 +986,25 @@ impl CompareJob<'_, '_> {
             at.done_bytes = at.done_bytes.max(finished + part.done(bytes));
             progress(at);
         };
-        let read = read_file(path, cancel, &mut on_bytes)?;
+        let read = match with_md5 {
+            true => ReadWhole::from_drive_with_md5(path, cancel, &mut on_bytes)?,
+            false => read_file(path, cancel, &mut on_bytes)?,
+        };
         self.report.from_memory += usize::from(read.from_memory);
         read.remember(path, cache);
+        let known_md5 = || entry_of(path, cache).and_then(|entry| entry.md5);
+        let read = ReadWhole {
+            md5: read.md5.or_else(known_md5),
+            ..read
+        };
         let now = ReadNow {
             whole: read,
             held_before,
+            md5_before,
         };
         self.read_now.insert(path.to_path_buf(), now);
+        // What its drive told of it before is the older by now.
+        self.told_same.remove(path);
         Ok(read)
     }
 }
@@ -691,6 +1012,11 @@ impl CompareJob<'_, '_> {
 /// What is remembered of the file at `path`, if it is as it was then.
 fn entry_of(path: &Path, cache: &KeyCache) -> Option<KeyEntry> {
     cache.sure_entry(&canonical_unopened(path), stamp_unopened(path)?)
+}
+
+/// The MD5 of what `entry`'s file held when it was good, as far as is known.
+fn md5_of_held(entry: &KeyEntry) -> Option<Md5> {
+    entry.md5.filter(|_| entry.held_before() == entry.full)
 }
 
 /// What to say of `copy`, whose contents aren't its demo's (`now`: the demo's

@@ -6,6 +6,8 @@ pub mod analysis_server;
 pub mod bring_forward;
 /// A job object that ends the processes put in it when Studio exits (#1439).
 pub mod child_job;
+/// The checksum Google Drive keeps of a file, told without a download (#1331).
+mod cloud_checksum;
 /// Whether reading a file would download it from a cloud drive (#992).
 pub mod cloud_file;
 /// Releases the mouse a killed game left confined (#1095).
