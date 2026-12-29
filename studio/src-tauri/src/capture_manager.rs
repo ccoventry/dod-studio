@@ -733,8 +733,10 @@ fn mark_short_takes(
         .enumerate()
         .filter(|(_, v)| v.captured && !v.rendered)
         .filter_map(|(i, _)| judge(i).map(|s| (i, s)))
-        // Render While Capturing renders only a whole take: a short one it
-        // finished is what a delete that stopped partway left.
+        // Render While Capturing renders only a whole take, so a short one it
+        // finished is what a delete that stopped partway left. A short take
+        // rendered by hand before the batch ends counts as captured too: the
+        // history doesn't say who asked for the render.
         .filter(|(i, _)| !rendered_while_capturing(&manifest.blocks[*i].take_folder))
         .collect();
     if let Some(settle) = settle
