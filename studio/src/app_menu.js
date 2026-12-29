@@ -30,6 +30,13 @@ const SUBMENU_OPEN_CLASS = 'submenu-open';
  *  contents can be brought up to date however it was opened (#2060). */
 export const MENU_OPEN_EVENT = 'menuopen';
 
+/** The `data-` key (`data-opens-page`) on a `.menu-dropdown` that is a page in the
+ *  new look (page_shell.js): its key sends MENU_OPEN_EVENT and opens no menu, and the
+ *  arrows and the mouse pass it by. */
+export const PAGE_MENU = 'opensPage';
+
+const isPageMenu = (menu) => menu.dataset?.[PAGE_MENU] !== undefined;
+
 /** Writes `text` as a menu item's label: into its `.menu-label` span, whose
  *  first letter is the item's key in the open menu, never over the item,
  *  which would take the span and the key with it (#2060). Throws when the
@@ -288,13 +295,18 @@ export function initAppMenu() {
   }
 
   function showMenu(menu) {
-    menu.classList.add('open');
+    if (!isPageMenu(menu)) menu.classList.add('open');
     menu.dispatchEvent(new Event(MENU_OPEN_EVENT));
   }
 
   function openByKey(name) {
     const menu = document.querySelector(`.menu-dropdown[data-menu="${name}"]`);
     if (!menu) return;
+    if (isPageMenu(menu)) {
+      closeOpenMenu(focusBeforeKeys);
+      showMenu(menu);
+      return;
+    }
     if (!menu.classList.contains('open')) {
       // Alt + H with File already open from the keys keeps where the
       // focus was before File, not File's item. With File open from the
@@ -317,7 +329,7 @@ export function initAppMenu() {
    *  round, as Alt + its letter does: underlines shown, its first item
    *  focused. */
   function switchMenu(step) {
-    const list = [...menus];
+    const list = [...menus].filter((m) => !isPageMenu(m));
     const open = list.find((m) => m.classList.contains('open'));
     if (open) openByKey(menuItemAfter(list, open, step).dataset.menu);
   }

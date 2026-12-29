@@ -54,6 +54,7 @@ import { readScanWorkers, startScanWorkers } from './scan_workers.js';
 import { createDemoFolders } from './demo_folders.js';
 import { createLayoutSplits } from './layout_splits.js';
 import { startNavTabs } from './nav_tabs.js';
+import { startNewUi } from './new_ui_switch.js';
 import { startCloseGuard } from './close_guard.js';
 import { readHlPath, startHlPathWatch } from './hl_path_watch.js';
 import { renderQueueFooter } from './queue_footer.js';
@@ -322,7 +323,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
-    pickedDemosPresent,
+    pickedDemosPresent, replaceInGroup: demoGroups.replacePart,
   });
 
   // Demos damaged partway (#15): queue_repair.js; the row's buttons run it.
@@ -443,6 +444,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       confirmTrackedRemove: (demo) => requestTrackedDeleteConfirm(demo), removeDemo: removeQueuedDemo })),
     sameHighlights,
   });
+  startNewUi({ session: projectSession, getDemos: queue.getDemos, getTakeIndex: () => takeIndex, reviewMode, clips: { queue, sameHighlights, getProjectTeams: () => projectTeams, markDirty: () => markProjectDirty() }, persist: () => persistAppSettings() }); // the new look's switch
   // Right-click menu on the queue's rows: demo_context_menu.js.
   startDemoContextMenu({ startReview: reviewMode.startReview, ensureDemoFiles, demoGroupActions: demoGroups.menuActions });
   // The in-game Review tab's From the start / From here (#1142).
@@ -494,11 +496,12 @@ window.addEventListener("DOMContentLoaded", async () => {
     ),
     onSettingsChange: persistAppSettings,
   });
-  // "After a clip is finished" (#644): the setting, and the backend's reports.
-  initTakeCleanup({ onSettingsChange: persistAppSettings });
+  // "After a clip is finished" (#644): the setting, and the backend's reports. It and the
+  // next one decide whether a batch bigger than the drive may start.
+  initTakeCleanup({ onSettingsChange: () => { persistAppSettings(); refreshLaunchGuard(); } });
   startLastBatchDeletes(); // Last Batch hears the takes Studio deletes (#2272)
   // "Render while capturing" (#861): queues each take as the batch records it.
-  initRenderWhileCapturing({ onSettingsChange: persistAppSettings });
+  initRenderWhileCapturing({ onSettingsChange: () => { persistAppSettings(); refreshLaunchGuard(); } });
 
   // Render-batch crash-recovery prompt — checked once on startup, same
   // pattern as dev's StartupState::PendingRenderRecovery. Render is now a

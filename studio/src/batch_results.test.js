@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { resultsOf, takeLabel, preGameLine, deletedTakeKeys, rowAfterDelete, withDeletedTakes } from './batch_results.js';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { batchCaughtUp, batchEnded, batchStarted, lastBatch, onLastBatch, resultsOf, takeLabel, preGameLine, deletedTakeKeys, rowAfterDelete, withDeletedTakes } from './batch_results.js';
 import { STRINGS } from './strings.js';
 
 const dispatch = (over = {}) => ({
@@ -247,6 +247,49 @@ describe('takes Studio deleted since the check (#2272)', () => {
     const { results, changed } = withDeletedTakes(checked(), deletedTakeKeys([{ take_folder: 'D:/cap/s2/b0' }]));
     expect(changed).toBe(0);
     expect(results.totals.bytes).toBe(175);
+  });
+});
+
+describe('a batch that ran while Studio was closed', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is the last batch, whose takes its own record of the highlights names', () => {
+    vi.stubGlobal('document', { querySelector: () => null });
+    const heard = vi.fn();
+    onLastBatch(heard);
+    batchCaughtUp({
+      streak_uids: ['a', 'b', 'c'],
+      blocks: [
+        block({ source_streak_indices: [0, 1], captured: true, renderable: true, take_folder: 'D:/cap/s1/b0' }),
+        block({ source_streak_indices: [2], cut_short: true, cut_by: 'game_closed', take_folder: 'D:/cap/s1/b1' }),
+      ],
+    }, []);
+    expect(heard).toHaveBeenCalledTimes(1);
+    const last = lastBatch();
+    expect(last).toMatchObject({ kind: 'unwatched', outcome: 'Ran while Studio was closed.', noTakeCheck: false, line: '', obsLine: '' });
+    expect(last.rows.map(({ uids, status, captured }) => ({ uids, status, captured }))).toEqual([
+      { uids: ['a', 'b'], status: 'ok', captured: true },
+      { uids: ['c'], status: 'cut_short', captured: false },
+    ]);
+    expect(last.rows[1].text).toContain('the game closed');
+  });
+
+  it('says where a setting is as the look that shows does', () => {
+    vi.stubGlobal('document', { querySelector: () => null, documentElement: { classList: { contains: () => true } } });
+    batchStarted();
+    batchEnded('error', 'Change the list in Configuration → Destinations.');
+    expect(lastBatch().outcome).toContain('in Settings, under Where files go');
+  });
+
+  it("never takes the place of this Studio's own, running or ended", () => {
+    vi.stubGlobal('document', { querySelector: () => null });
+    const caught = { streak_uids: ['a'], blocks: [block({ captured: true })] };
+    batchStarted();
+    batchCaughtUp(caught, []);
+    expect(lastBatch()).toBe(null);
+    batchEnded('completed', '');
+    batchCaughtUp(caught, []);
+    expect(lastBatch().kind).toBe('completed');
   });
 });
 

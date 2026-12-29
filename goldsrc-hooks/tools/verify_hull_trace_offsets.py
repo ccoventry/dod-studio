@@ -23,6 +23,8 @@ documented; only the binary can prove the facts the stub relies on:
      plane number at `+0`; and the plane read that crashed (`+0x6c8d1` in
      the pre-Anniversary build) is `[hull+4] + planenum*20`. The two builds'
      compilers spell these differently, so each has its own list.
+  4b. The start and end points the stub checks (`START_ARG`, `END_ARG`, from
+     `esp` at entry) are arguments the function loads as pointers (#2407).
   5. `PM_HullPointContents`, which walks the same hulls, refuses a node
      outside `hull+8 ..= hull+0xc` (with a `Sys_Error`), so real map data
      always passes the stub's range check.
@@ -278,6 +280,14 @@ def verify(dll) -> int:
         else:
             check(False, f"{what}: no `{rx.pattern}` after the previous match")
             break
+
+    # -- 4b. the points --------------------------------------------------------
+    for const in ("START_ARG", "END_ARG"):
+        # `esp` at entry points at the return address; `push ebp` moves it 4.
+        at = int(rust_const(src, const), 0) + 4
+        loads = [i for i in body if i.mnemonic == "mov"
+                 and re.fullmatch(rf"e\w\w, dword ptr \[ebp \+ {at:#x}\]", i.op_str)]
+        check(loads, f"{const}: [ebp+{at:#x}] is loaded as a pointer at {[hex(i.address - base) for i in loads]}")
 
     # -- 5. the sibling that keeps the range check ----------------------------
     print("\n== PM_HullPointContents ==")

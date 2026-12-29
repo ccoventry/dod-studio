@@ -1,7 +1,6 @@
 import { listen } from '@tauri-apps/api/event';
 import {
   queueRenderBatch,
-  startQueuedRender,
   cancelRenderJob,
   resetRenderJob,
   removeRenderJob,
@@ -32,14 +31,16 @@ import { showToast } from './toast.js';
 import { listenFfmpegMissing } from './ffmpeg_missing_toast.js';
 import { streakUid, resolveTake, setVerifiedStatus } from './take_index.js';
 import { allHighlights } from './set_aside.js';
-import { clipNamesForTakes, maxNameLength } from './clip_name.js';
-import { getClipNameTemplate, clipNameTemplateErrors } from './clip_name_ui.js';
 import { setFieldError, clearFieldError } from './field_error.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { historySummary, historyLines } from './render_history.js';
 import { sortJobs, nextSort, batchProgress, JOB_STATUS } from './render_jobs.js';
 import { queueSummaryText, batchEndStatus } from './render_batch_status.js';
 import { scanMergeMessage, scanFailureMessage } from './render_scan_summary.js';
+import { getCustomCodecArgs, getSelectedCodec, scanPayload } from './render_scan_payload.js';
+import { createTakeRenders } from './render_takes.js';
+import { isRenderStarting, startRenders } from './render_queue.js';
 import { toastRenderFailure } from './render_clear_refusals.js';
 import { rowsOf, batchFrames, secondsLeft, renderingLine, scanEndLine, createRenderBatch } from './render_batch_progress.js';
 import { createClock, hideBar, showBar } from './progress_view.js';
@@ -53,7 +54,7 @@ import { startVegasScriptInstall } from './vegas_script_install.js';
 import { startTakeTidy } from './take_tidy.js';
 import { pickSaveFile } from './pick_path.js';
 import { notify } from './os_notifications.js';
-import { finishClipsOwnsJobs, finishCodecsInUse } from './finish_clips.js';
+import { finishClipsOwnsJobs, finishCodecsInUse, finishPayload, splitWaitingTakes } from './finish_clips.js';
 import { escapeHtml as esc } from './html.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { createTakeDelete, renderingTakeFolders, progressLine, DELETE_TAKE_OWNER } from './take_delete.js';
@@ -61,7 +62,7 @@ import { themedConfirm, isAnyDialogOpen } from './themed_confirm.js';
 import { createRenderSelection } from './render_selection.js';
 import { createRenderJobsRestore } from './render_jobs_restore.js';
 import { startCodecHint, startFinishCodecHints } from './codec_hint.js';
-import { warnNvencSessions, startNvencSessionWarning } from './nvenc_sessions.js';
+import { startNvencSessionWarning } from './nvenc_sessions.js';
 import { startTakePreview } from './take_preview.js';
 import { startTakeChecks } from './take_checks.js';
 import { fillNameCell } from './partial_take.js';
@@ -70,6 +71,9 @@ import { renderSizeText } from './byte_size.js';
 
 /** How often the crash-recovery prompt looks again while another dialog is open. */
 const STARTUP_PROMPT_POLL_MS = 500;
+
+/** A finished render's `clip_type` when it is the HUD's own video (Separate HUD). */
+const HUD_CLIP_TYPE = 'hud_only';
 
 let jobs = []; // RenderJobView[] — latest snapshot from 'render_jobs_snapshot'
 // The ticked rows (#70), set up by initRenderUI.
@@ -86,6 +90,7 @@ let lastJobsFingerprint = null;
 // clock redraws the line every second (`redrawBatchLine`, set by
 // initRenderUI).
 let redrawBatchLine = () => {};
+let lastRenderEnd = null;
 const renderBatch = createRenderBatch({ redraw: () => redrawBatchLine(), log: logFrontendEvent });
 // Delete Take (#644), set up by initRenderUI.
 let takeDelete = null;
@@ -94,16 +99,21 @@ let takePreview = null;
 let takeChecks = null;
 // initRenderUI's getExportDirs, for the Start button's check.
 let exportDirsSource = null;
+// The new look's Clips page renders its clips' takes with this (render_takes.js), set up by initRenderUI.
+let takeRenders = null;
 
-/** The batch panel's currently-selected codec, defaulting like the select's own first option. */
-function getSelectedCodec() {
-  return document.querySelector('#render-codec-select')?.value || 'prores_422';
+// What the Clips page needs of the list: its rows, a render of some takes, and Delete Take.
+export const renderJobs = () => jobs;
+export const isRenderBatchRunning = () => renderBatch.running() || isRenderStarting();
+export const renderTakes = (takes, onChange, capture) => takeRenders?.render(takes, onChange, capture);
+/** The running batch's rows and the seconds they have left (null: not known yet), and how
+ *  the last one ended (`finish()`'s result), until the next starts. */
+export function renderBatchNow() {
+  const rows = rowsOf(jobs, renderBatch.ids());
+  return { rows, left: secondsLeft(batchFrames(rows), renderBatch.ms()), ended: renderBatch.running() ? null : lastRenderEnd };
 }
-
-/** The batch panel's current Custom-codec FFmpeg args text, if any. */
-function getCustomCodecArgs() {
-  return document.querySelector('#render-custom-codec-input')?.value?.trim() || '';
-}
+export const isTakeStarting = (key) => !!takeRenders?.isStarting(key);
+export const deleteTakes = (folders, notes) => takeDelete?.deleteTakes(folders, notes);
 
 /** Shows the Custom-args input only while Custom is the selected codec. */
 function syncCustomCodecVisibility() {
@@ -270,7 +280,7 @@ function wireActionsCell(cell) {
       const title = document.querySelector('#render-error-log-title');
       const body = document.querySelector('#render-error-log-body');
       if (title) title.textContent = job ? STRINGS.RENDER.errorLogTitleForJob(job.name) : STRINGS.RENDER.ERROR_LOG_TITLE_DEFAULT;
-      if (body) body.textContent = (job && job.error_log) || '';
+      if (body) body.textContent = placesNow((job && job.error_log) || '');
       if (modal) modal.style.display = 'flex';
     });
   });
@@ -509,14 +519,8 @@ function renderJobsTable() {
   takeChecks?.sync(jobs);
 }
 
-/**
- * The selection's own controls (#70): the header tick, the count, and the
- * footer buttons, which act on the ticked rows and say on how many. Start
- * waits while anything renders (the scheduler is already running) and
- * Delete Take folders while a delete runs, like the per-row button.
- */
 /** Whether Render Settings has at least one export folder. */
-function hasExportDir() {
+export function hasExportDir() {
   return (exportDirsSource?.() || []).some(Boolean);
 }
 
@@ -526,6 +530,12 @@ export function refreshRenderButtons() {
   syncSelectionControls();
 }
 
+/**
+ * The selection's own controls (#70): the header tick, the count, and the
+ * footer buttons, which act on the ticked rows and say on how many. Start
+ * waits while anything renders (the scheduler is already running) and
+ * Delete Take folders while a delete runs, like the per-row button.
+ */
 function syncSelectionControls() {
   if (!selection) return;
   const { ticked, total } = selection.counts();
@@ -564,7 +574,7 @@ function syncSelectionControls() {
     noExportDir && queued > 0 ? R.EXPORT_DIR_FIELD_EMPTY : '',
     { autoClear: false });
   setButton('#start-render-btn', queued, R.startRenderBatch,
-    noExportDir ? R.START_RENDER_NO_EXPORT_DIR_TITLE
+    noExportDir ? placesNow(R.START_RENDER_NO_EXPORT_DIR_TITLE)
       : queued ? R.START_RENDER_TITLE : R.START_RENDER_NONE_TITLE,
     queued === 0 || rendering > 0 || noExportDir);
   setButton('#cancel-render-btn', targets.cancel.length, R.cancelSelected, R.CANCEL_SELECTED_TITLE);
@@ -770,6 +780,26 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     getAllDemos: () => (getAllDemos ? getAllDemos() : []),
   });
   const onTakeStatusChange = takeTracking?.onStatusChange || null;
+  const payloadFor = (directories) => scanPayload(directories, {
+    exportDirs: (getExportDirs ? getExportDirs() : []).filter(Boolean),
+    takeIndex: getTakeIndex ? getTakeIndex() : null,
+    demos: getAllDemos ? getAllDemos() : [],
+    projectTeams: getProjectTeams(),
+  });
+  takeRenders = createTakeRenders({
+    payloadsFor: (folders, capture) => {
+      const { payloads, rest } = splitWaitingTakes(folders);
+      if (!rest.length) return payloads;
+      const mine = capture ? finishPayload(rest, capture) : payloadFor(rest);
+      return mine && [...payloads, mine];
+    },
+    confirm: themedConfirm,
+    batch: {
+      running: isRenderBatchRunning,
+      add: renderBatch.add,
+      refused: () => { if (!jobs.some((j) => j.status === JOB_STATUS.RENDERING)) renderBatch.discard(); },
+    },
+  });
 
   initErrorLogModal();
   takeDelete = createTakeDelete({
@@ -823,7 +853,10 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
   // even after a restart or re-scan replaced the original streak objects:
   // it was recorded by uid at capture time, not by a live object reference.
   listen('render_take_finished', (event) => {
-    const { take_key: takeKey } = event.payload || {};
+    const { take_key: takeKey, clip_type: clipType } = event.payload || {};
+    // Separate HUD renders two videos of one take, and the small HUD one is
+    // often first: the clip is rendered once the picture's own video is done.
+    if (clipType === HUD_CLIP_TYPE) return;
     // Folder has no session parent to derive a key from (e.g. copied out of
     // its session folder): a documented limitation, not an error. The
     // backend's `[render-take-finished]` line already logs the missing key
@@ -843,9 +876,6 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     demos.forEach(demo => {
       allHighlights(demo).forEach(streak => {
         if (!uids.has(streakUid(demo.path, streak))) return;
-        // Idempotent: separate_hud produces two render jobs (all + hudcolor)
-        // sharing one take_key, so this fires twice per take — the second
-        // pass is just a no-op instead of a double-toast.
         if (streak.statusByHand) markCleared = true;
         if (setVerifiedStatus(streak, HIGHLIGHT_STATUS.RENDERED)) advanced += 1;
       });
@@ -929,12 +959,13 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     // of cancelling the takes you did not want and letting the rest run, where
     // it read as though nothing had rendered at all.
     const ended = renderBatch.finish(jobs);
+    lastRenderEnd = ended;
     const { rows: batch, finished, failed, cancelled } = ended;
     updateBatchProgress();
 
     // A batch the finish step (#440) queued has already said how it ended, in
     // its own words ("12 clips ready") — a second toast would repeat it.
-    if (batch.length > 0 && !finishClipsOwnsJobs(jobs)) {
+    if (batch.length > 0 && !finishClipsOwnsJobs(batch)) {
       // Severity follows what actually happened rather than what is present:
       // a deliberate partial cancel where the rest rendered is a success, not
       // an "info" event. Only a real failure is an error.
@@ -981,32 +1012,8 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
         return;
       }
 
-      const codecVal = getSelectedCodec();
-      const customCodecArgsVal = getCustomCodecArgs();
-      if (codecVal === 'custom' && !customCodecArgsVal) {
-        setFieldError(document.querySelector('#render-custom-codec-input'), STRINGS.RENDER.CUSTOM_CODEC_ARGS_REQUIRED);
-        showToast(STRINGS.RENDER.CUSTOM_CODEC_ARGS_REQUIRED, 'error');
-        return;
-      }
-      const fpsVal = parseInt(document.querySelector('#render-fps-input')?.value, 10) || 300;
-      const maxConcurrentVal = Math.min(8, Math.max(1, parseInt(document.querySelector('#render-max-concurrent-input')?.value, 10) || 2));
-      warnNvencSessions([codecVal], maxConcurrentVal);
-      const exportDirs = (getExportDirs ? getExportDirs() : []).filter(Boolean);
-      // #441: a bad template is caught here, before anything is queued, not
-      // halfway through a batch.
-      const templateErrors = clipNameTemplateErrors();
-      if (templateErrors.length) {
-        showToast(STRINGS.CLIP_NAME.renderTemplateInvalid(templateErrors[0]), 'error');
-        return;
-      }
-      const clipNames = clipNamesForTakes(
-        getTakeIndex ? getTakeIndex() : null,
-        getAllDemos ? getAllDemos() : [],
-        getClipNameTemplate(),
-        { maxLength: maxNameLength(exportDirs), projectTeams: getProjectTeams() },
-      );
-      // FFmpeg override is shared with the capture config panel.
-      const ffmpegPathVal = document.querySelector('#ffmpeg-override-path-input')?.value?.trim() || null;
+      const renderPayload = payloadFor(captureLocations);
+      if (!renderPayload) return;
 
       scanFoundCount = 0;
       scanRunning = true;
@@ -1014,17 +1021,6 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
       scanClock.start();
       showBar(scanBar, { indeterminate: true });
       paintScan();
-
-      const renderPayload = {
-        render_directories: captureLocations,
-        codec: codecVal,
-        custom_codec_args: customCodecArgsVal,
-        fps: fpsVal,
-        ffmpeg_path: ffmpegPathVal || null,
-        export_directories: exportDirs,
-        max_concurrent_renders: maxConcurrentVal,
-        clip_names: clipNames,
-      };
 
       // Merges into the real job table (below) via the render_jobs_snapshot
       // event this emits (#772): new takes join as Queued rows, rows already
@@ -1076,7 +1072,7 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
       startRenderBtn.disabled = true;
       if (cancelRenderBtn) cancelRenderBtn.disabled = false;
 
-      startQueuedRender()
+      startRenders()
         .then(() => {
           showToast(STRINGS.RENDER.RENDER_BATCH_QUEUED, 'success');
         })

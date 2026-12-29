@@ -69,7 +69,10 @@ pub fn error_box_watch_ended(launcher_pid: u32, game_pid: Option<u32>) -> String
 
 /// A running game that was started with other settings than Studio has now.
 /// `hook_note` is one of the `hook_*` notes below, or empty.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one line that sets the running game beside the settings, one argument for each value"
+)]
 pub fn launch_game_other_settings(
     pid: u32,
     differs: impl Debug,
