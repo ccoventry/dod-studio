@@ -61,7 +61,8 @@ export const AUDITOR_STRINGS = {
     deletingLine: (done, total, permanent) => (permanent
       ? `Deleting permanently: ${done} / ${total}`
       : `Moving to the Recycle Bin: ${done} / ${total}`),
-    doneStatus: (demos, groups, elapsed, archiveDemos = 0) => `Done in ${elapsed}: ${demos} demo${demos === 1 ? '' : 's'} checked${archiveDemos > 0 ? ` and ${archiveDemos} inside archives` : ''}, ${groups} with copies.`,
+    // `testDemos`: made by DoD Studio's own tests, so left out (#2135).
+    doneStatus: (demos, groups, elapsed, archiveDemos = 0, testDemos = 0) => `Done in ${elapsed}: ${demos} demo${demos === 1 ? '' : 's'} checked${archiveDemos > 0 ? ` and ${archiveDemos} inside archives` : ''}, ${groups} with copies.${testDemos > 0 ? ` ${testDemos} test demo${testDemos === 1 ? '' : 's'} left out.` : ''}`,
     NO_DUPLICATES_ROW: 'No duplicates found! Your demos are clean.',
     groupToggleLabel: (expanded, count) => `${expanded ? '▼' : '▶'} Group (${count} files)`,
     identicalHash: (hash) => `Identical Hash: ${hash}`,
