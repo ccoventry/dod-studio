@@ -149,8 +149,9 @@
 //!   where the game would otherwise crash; `GOLDSRC_HOOKS_TEMPENT_FIX=0` turns
 //!   it off.
 //! - `hull_trace_guard`: stop the engine crashing when a player-movement trace
-//!   walks a previous map's collision data (issue #384). On by default for the
-//!   same reason; `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` turns it off.
+//!   walks a previous map's collision data (issue #384), and freezing when one
+//!   starts or ends nowhere (issue #2407). On by default for the same reason;
+//!   `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` turns it off.
 //! - `demo_damage`: when a demo stops because its file is damaged (or
 //!   `viewdemo` loads it only up to the damage), says so in the console, the
 //!   DoD Studio window and on screen, and tells Studio over the events pipe
@@ -267,6 +268,9 @@
 //!   while the DLL is loaded, since joining a VAC-secured server with it
 //!   loaded is a ban risk (issue #451). `connect local` (`map`) still works;
 //!   `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off.
+//! - `restart_guard`: refuse `_restart`, as a change of video mode ends in it:
+//!   the engine would come back in the same process without this DLL and HLAE,
+//!   or crash (issues #2353, #2354).
 //! - `spec_mode_guard`: drop `spec_mode` while no map is loaded, which
 //!   crashes the game in `client.dll` (issue #1965).
 //! - `world_shaders`: the `ds_map_allow_shaders` cvar -- let the 25th
@@ -470,6 +474,7 @@ mod pov_live_bob;
 mod pov_map_keys;
 mod pov_recorder_shots;
 mod remote;
+mod restart_guard;
 mod review;
 mod review_ask;
 mod review_form;

@@ -25,9 +25,10 @@ vi.mock('./teams_pane.js', () => ({ refreshTeamsPane: () => {} }));
  *  `change` first when it holds an edit (`edited`). */
 function fakeElement({ box = null, controls = [], focusable = true } = {}) {
   const listeners = {};
+  const classes = new Set();
   const el = {
     style: { display: '' },
-    classList: { toggle: () => {} },
+    classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)), contains: (name) => classes.has(name) },
     isConnected: true,
     parent: null,
     addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
@@ -87,8 +88,10 @@ globalThis.window = {
   },
   removeEventListener: (type, fn) => { windowListeners = windowListeners.filter(([t, f]) => t !== type || f !== fn); },
 };
-// styles.css draws a themed confirm over the unsaved-changes prompt.
-globalThis.getComputedStyle = (el) => ({ zIndex: el.zIndex ?? (el === confirmModal ? '1100' : '1070') });
+// styles.css draws a themed confirm over the unsaved-changes prompt, unless the prompt
+// opened over it.
+const promptAt = (el) => (el.classList?.contains('over-question') ? '1110' : '1070');
+globalThis.getComputedStyle = (el) => ({ zIndex: el.zIndex ?? (el === confirmModal ? '1100' : promptAt(el)) });
 const { initThemedConfirm, isThemedConfirmOpen, themedConfirm } = await import('./themed_confirm.js');
 const { createProjectSession } = await import('./project_session.js');
 const { takeDialogFocus, returnDialogFocus } = await import('./dialog_focus.js');
@@ -147,14 +150,35 @@ describe('the keyboard focus when a dialog opens', () => {
     expect(document.activeElement).toBe(unsavedBox);
   });
 
-  it('stays with a confirm drawn over the unsaved-changes prompt that opens', () => {
+  it('goes to the unsaved-changes prompt that opens over a confirm, and back to the confirm', () => {
     themedConfirm('Delete 3 takes?');
     session.requestUnsavedChangesConfirmation({ closing: true });
+    expect(document.activeElement).toBe(unsavedBox);
+    cancelClose.focus();
+    key('keydown', 'Tab');
+    expect(document.activeElement).toBe(save);
+    cancelClose.fire('click');
+    expect(document.activeElement).toBe(confirmBox);
+    cancel.fire('click');
+    expect(document.activeElement).toBe(pageButton);
+  });
+
+  it('goes to a confirm that opens over the prompt, and back to the prompt', () => {
+    session.requestUnsavedChangesConfirmation({ closing: true });
+    themedConfirm('Save a copy instead?');
     expect(document.activeElement).toBe(confirmBox);
     cancel.fire('click');
     expect(document.activeElement).toBe(unsavedBox);
     cancelClose.fire('click');
     expect(document.activeElement).toBe(pageButton);
+  });
+
+  it('stays in the prompt while the confirm beneath is drawn again with more in it', () => {
+    themedConfirm('Remove 2 copies?', { replacedAnswer: null });
+    session.requestUnsavedChangesConfirmation({ closing: true });
+    themedConfirm('Remove 3 copies?', { replacedAnswer: null, redraw: true });
+    expect(unsavedModal.classList.contains('over-question')).toBe(true);
+    expect(document.activeElement).toBe(unsavedBox);
   });
 
   it('leaves a field whose change handler finds the dialog open and can answer it', async () => {
