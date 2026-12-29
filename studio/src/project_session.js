@@ -34,6 +34,7 @@ import { allHighlights } from './set_aside.js';
 import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { unsavedTargetLine } from './unsaved_target.js';
 import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
+import { drawOverQuestion } from './themed_confirm.js';
 import { closeMovedDemosDialog } from './moved_demos_dialog.js';
 
 /** How long the toasts that say where a backup went, or what a newer file's
@@ -145,16 +146,21 @@ export function createProjectSession({
     return hasUnsavedChanges && hasSavableProject();
   }
 
+  /** What to know of an open project a newer build saved, or ''. */
+  function newerProjectNote() {
+    if (!currentSessionPath || !isNewerProject(openedFile)) return '';
+    return canSaveOver(openedFile) ? STRINGS.PROJECT_FILE.NEWER_TITLE : STRINGS.PROJECT_FILE.NEEDS_COPY_TITLE;
+  }
+
   function updateSessionFileIndicator() {
     const el = document.querySelector('#session-file-indicator');
     if (!el) return;
     const dirtySuffix = hasUnsavedChanges ? ' • unsaved' : '';
-    const newer = currentSessionPath && isNewerProject(openedFile);
+    const newer = newerProjectNote();
     el.classList.toggle('newer-project', !!newer);
     if (newer) {
-      const S = STRINGS.PROJECT_FILE;
-      el.textContent = `${fileNameOf(currentSessionPath)}${dirtySuffix} • ${S.MADE_WITH_NEWER}`;
-      el.title = `${currentSessionPath}\n${canSaveOver(openedFile) ? S.NEWER_TITLE : S.NEEDS_COPY_TITLE}`;
+      el.textContent = `${fileNameOf(currentSessionPath)}${dirtySuffix} • ${STRINGS.PROJECT_FILE.MADE_WITH_NEWER}`;
+      el.title = `${currentSessionPath}\n${newer}`;
     } else if (currentSessionPath) {
       const filename = fileNameOf(currentSessionPath) || currentSessionPath;
       el.textContent = filename + dirtySuffix;
@@ -630,6 +636,7 @@ export function createProjectSession({
     pendingUnsavedChangesResolve?.(false);
     if (unsavedChangesModal) {
       fillUnsavedPrompt({ closing, projectPath: currentSessionPath, needsCopy: !canSaveOver(openedFile) });
+      drawOverQuestion(unsavedChangesModal);
       unsavedChangesModal.style.display = 'flex';
     }
     // Before the focus moves, which runs the left field's change handler.
@@ -662,6 +669,7 @@ export function createProjectSession({
     noteOwnChange,
     saveProjectSession,
     needsSavePrompt,
+    newerProjectNote,
     requestUnsavedChangesConfirmation,
     saveTargetLine,
     openProject,
