@@ -91,7 +91,8 @@ pub(crate) fn read(cvar: &Cvar, cache: &Cached, name: &str, default: &str) -> [u
     if ptr.is_null() {
         return default_rgb(default);
     }
-    // Safety: a registered cvar lives for the session.
+    // Safety: a registered cvar lives until the client shuts down, when
+    // `ptr` is null.
     let string = unsafe { (*ptr).string };
     if string.is_null() {
         return default_rgb(default);
