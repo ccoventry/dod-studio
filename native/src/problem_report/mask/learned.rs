@@ -56,7 +56,7 @@ impl<'u, 'b> RunEnds<'u, 'b> {
 pub(super) fn learn_texts(units: &Units<'_>, values: &mut BareValues, ticker: &mut Ticker<'_>) {
     let step = units.width.bytes();
     let mut learn = |name: &str, value: Range<usize>, max_units: usize| {
-        let cut = value.start..value.end.min(value.start + max_units * step);
+        let cut = first_units_of(units, &value, max_units);
         let Some(text) = text_of(units, &cut) else {
             return;
         };
@@ -94,8 +94,7 @@ pub(super) fn learn_texts(units: &Units<'_>, values: &mut BareValues, ticker: &m
         if ascii != whole {
             learn(&name, ascii, max_units);
         }
-        let first = whole.start..whole.end.min(whole.start + max_units * step);
-        if !is_binary(units, &first) {
+        if !is_binary(units, &first_units_of(units, &whole, max_units)) {
             learn(&name, whole, max_units);
         }
         if names_a_secret(&name) {
@@ -107,6 +106,18 @@ pub(super) fn learn_texts(units: &Units<'_>, values: &mut BareValues, ticker: &m
             }
         }
     }
+}
+
+/// The first `max_units` of `range`, or up to three fewer so that no UTF-8
+/// character is cut.
+fn first_units_of(units: &Units<'_>, range: &Range<usize>, max_units: usize) -> Range<usize> {
+    let end = range.start + max_units * units.width.bytes();
+    if range.end <= end {
+        return range.clone();
+    }
+    let is_inside = |at: usize| units.width == Width::Narrow && units.bytes[at] & 0xC0 == 0x80;
+    let back = (0..3).take_while(|k| is_inside(end - k)).count();
+    range.start..end - back
 }
 
 /// Whether `unit` can be in a line of text: in 8 bits any but a control

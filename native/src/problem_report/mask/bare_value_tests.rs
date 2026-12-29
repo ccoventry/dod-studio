@@ -384,12 +384,22 @@ fn a_module_keeps_its_name_whatever_a_variable_holds() {
 fn a_long_value_inside_a_longer_text_goes_everywhere() {
     let long = "q7Rt2mZx9LbW4vKp".repeat(55);
     let padded = format!("{long}==");
+    let first = format!("{}&n=11&m=22", &long[..320]);
     let padding = "a/".repeat(150);
     let password = "h7Rt2mZx9";
     let database = format!("postgres://app:{password}@db.example/{padding}");
     for (text, value) in [
         (format!("?state=ab12&code={long}"), long.as_str()),
         (format!("a=1&data={long}=="), &padded),
+        (format!("note={first}"), &first),
+        (
+            // The limit falls in the middle of a letter.
+            format!(
+                "db=postgres://app:hé7Rt2mZx9@db.example/x{}",
+                "п".repeat(3_000)
+            ),
+            "hé7Rt2mZx9",
+        ),
         (
             "a=1&next=q7Rt2mZx9LbW4vKp=rest/ofIt88-and-more".to_string(),
             "q7Rt2mZx9LbW4vKp=rest/ofIt88-and-more",
