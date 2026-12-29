@@ -18,9 +18,9 @@ const REPORT = {
     playback_frames: 1000, game_directory: 'dod', demo_type: 'POV', map_checksum: 1,
   },
   state: {
-    players: [player('76561197960265731', 'ste"alth <3', 'Allies'), player('PLAYER_3', 'Bot Fritz', 'Axis')],
+    players: [player('76561197960265731', 'ste"alth <3 &lt;', 'Allies'), player('PLAYER_3', 'Bot Fritz', 'Axis')],
     rounds: [],
-    chat_messages: [{ chat_type: 'Mm2', time: time(75), sender_name: 'ste"alth <3', sender_team: 'Allies', sender_dead: true, text: 'rush  middle' }],
+    chat_messages: [{ chat_type: 'Mm2', time: time(75), sender_name: 'ste"alth <3 &lt;', sender_team: 'Allies', sender_dead: true, text: 'rush  middle' }],
     team_scores: { timeline: [] }, current_time: time(600), allies_are_british: false, clan_match_detected: false, kill_positions: [],
   },
 };
@@ -45,7 +45,7 @@ test("a scoreboard player's name and SteamID are copied, and the row isn't picke
   const row = page.locator('.scoreboard-player-row', { hasText: 'ste"alth' });
   await row.click({ button: 'right' });
   await item(page, 'Copy name').click();
-  await expect.poll(() => copied(page)).toBe('ste"alth <3');
+  await expect.poll(() => copied(page)).toBe('ste"alth <3 &lt;');
   await row.click({ button: 'right' });
   await item(page, 'Copy SteamID').click();
   await expect.poll(() => copied(page)).toBe('STEAM_0:1:1');
@@ -61,6 +61,18 @@ test('a chat line is copied as it reads', async ({ page }) => {
   await line.click({ button: 'right' });
   await item(page, 'Copy line').click();
   const text = await line.evaluate((el) => el.textContent.trim());
-  expect(text).toContain('ste"alth <3: rush');
+  expect(text).toContain('ste"alth <3 &lt;: rush');
   await expect.poll(() => copied(page)).toBe(text);
+});
+
+test('Shift+F10 works on the line or the player last clicked', async ({ page }) => {
+  await openTab(page, 'chat');
+  await page.locator('.analyzer-chat-row').click();
+  await page.keyboard.press('Shift+F10');
+  await expect(item(page, 'Copy line')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await openTab(page, 'scoreboard');
+  await page.locator('.scoreboard-player-row', { hasText: 'ste"alth' }).click();
+  await page.keyboard.press('Shift+F10');
+  await expect(item(page, 'Copy name')).toBeFocused();
 });

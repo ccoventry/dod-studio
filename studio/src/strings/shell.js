@@ -105,7 +105,7 @@ export const SHELL_STRINGS = {
     copied: (what) => `${what} copied to clipboard.`,
     COPY_FAILED: 'Failed to copy to the clipboard.',
     copiedLog: (what, demo) => `Right-click menu: copied ${what.toLowerCase()} of ${demo}.`,
-    copyFailedLog: (what, err) => `Right-click menu: could not copy ${what.toLowerCase()}: ${err}`,
+    copyFailedLog: (what, err) => `Right-click menu: could not copy (${what}): ${err}`,
     openFolderLog: (path) => `Right-click menu: opened the folder of ${path} in Explorer.`,
   },
   // ── Draggable splits between panels (#47) ────────────────────────────────

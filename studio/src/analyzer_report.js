@@ -329,6 +329,8 @@ function renderScoreboardTab(container) {
       // ways (dropdown -> scoreboard already did via renderPlayerDetailsTab).
       if (highlightedPlayerId) selectedPlayerId = highlightedPlayerId;
       renderScoreboardTab(container);
+      // The row drawn in its place keeps the click's focus, which Studio's Menu key needs.
+      container.querySelector(`tr.scoreboard-player-row[data-player-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
     });
   });
 }
@@ -341,7 +343,7 @@ function renderScoreboardRow(p, color) {
   const preDemoBadge = p.has_pre_demo_activity ? ` <span title="${STRINGS.ANALYZER.PRE_DEMO_ACTIVITY_TITLE}" style="color:#ffb74d;">*</span>` : '';
   const rowColor = isSelected ? '#ffffff' : color;
   return `
-    <tr class="scoreboard-player-row" data-player-id="${esc(p.id)}" data-player-name="${esc(p.name)}" style="color:${rowColor};cursor:pointer;${isSelected ? 'background:rgba(255,255,255,0.08);' : ''}">
+    <tr class="scoreboard-player-row" tabindex="-1" data-player-id="${esc(p.id)}" data-player-name="${esc(p.name)}" style="color:${rowColor};cursor:pointer;${isSelected ? 'background:rgba(255,255,255,0.08);' : ''}">
       <td>${esc(p.name)}${povBadge}${reconnBadge}${preDemoBadge}</td>
       <td>${esc(p.class || STRINGS.ANALYZER.UNKNOWN_CLASS)}</td>
       <td style="text-align:right;">${p.stats[0]}</td>
@@ -1147,6 +1149,6 @@ function renderChatLogList() {
       const teamBadge = m.chat_type === 'Mm2' ? `<span style="color:${teamColor(m.sender_team)};">${STRINGS.ANALYZER.CHAT_TEAM_BADGE}</span> ` : '';
       body = `${teamBadge}<span style="color:${teamColor(m.sender_team)};font-weight:600;">${esc(m.sender_name || STRINGS.ANALYZER.CHAT_SENDER_UNKNOWN)}:</span> ${esc(m.text)}`;
     }
-    return `<div class="analyzer-chat-row"><span class="chat-timestamp">[${time}]</span> ${deadBadge}${body}</div>`;
+    return `<div class="analyzer-chat-row" tabindex="-1"><span class="chat-timestamp">[${time}]</span> ${deadBadge}${body}</div>`;
   }).join('');
 }

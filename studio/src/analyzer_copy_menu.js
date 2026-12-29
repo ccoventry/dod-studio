@@ -13,8 +13,8 @@ const S = STRINGS.ANALYZER_COPY_MENU;
 
 const copy = (text, what) => copyText(text, what, S.copiedLog(what));
 
-/** The items for the player `name` whose id in the report is `id`: a bot's or
- *  HLTV's is no SteamID, so its copy is dimmed. */
+/** The items for the player `name` whose id in the report is `id`: one the
+ *  demo carries no SteamID for (a bot, or anyone in some old demos) has it dimmed. */
 export function playerMenuItems({ name, id }, run = copy) {
   const steamId = steamIdForms(id)?.classic;
   return [
