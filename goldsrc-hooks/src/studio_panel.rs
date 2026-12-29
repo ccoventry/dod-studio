@@ -90,6 +90,12 @@ mod saved_settings;
     allow(dead_code, reason = "only the 32-bit window lays its tabs out")
 )]
 mod tab_fit;
+/// How much bigger its windows are laid out for text that is drawn bigger.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window reads its text's size")
+)]
+mod text_scale;
 /// The Settings tab's changes, for this session only.
 mod tried_settings;
 /// The game's own console and VCR bar kept in use where the window can't open.

@@ -286,7 +286,7 @@ fn laid_out_controls() -> impl Iterator<Item = &'static str> {
 }
 
 /// Grows the new form and its controls with the font on a GameUI that
-/// scales its font with the screen (`review_form::layout_scale`): the layout
+/// scales its font with the screen (`text_scale::layout_scale`): the layout
 /// file's sizes are the pre-Anniversary font's.
 unsafe fn scale_layout(vgui: &Vgui, vp: Vpanel) {
     unsafe {

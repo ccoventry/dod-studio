@@ -25,7 +25,7 @@ pub(super) unsafe fn text_scale(vgui: &Vgui) -> (i32, i32) {
             return (1, 1);
         }
         let screen_tall = review_form::root(vgui).map_or(0, |root| vgui.rect(root).3);
-        crate::review_form::layout_scale(screen_tall, base_tall(vgui))
+        crate::studio_panel::text_scale::layout_scale(screen_tall, base_tall(vgui))
     }
 }
 
