@@ -1312,7 +1312,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         // for it to come up before giving up.
         if (captureModeInEffect() === 'obs') { // the batch's: the open project's (#1085)
           precheck.step('obs');
-          await runObsConnectionTest();
+          await runObsConnectionTest({ setUp: false });
           if (!isObsConnected() && !(await launchObsAndRetry())) {
             stopWith(STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING);
             return false;

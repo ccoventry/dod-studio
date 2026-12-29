@@ -120,6 +120,7 @@ pub fn streak_facts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use analysis::ViewTurn;
 
     #[test]
     fn faction_names() {
@@ -143,6 +144,11 @@ mod tests {
                     zoomed: Some(false),
                     quiet_before: Some(10.0),
                     quiet_after: None,
+                    turn: Some(ViewTurn {
+                        degrees: 21.5,
+                        degrees_longer: 23.0,
+                        peak: 312.5,
+                    }),
                 },
                 distance: Some(612.0),
             }),
@@ -152,7 +158,11 @@ mod tests {
             json,
             serde_json::json!([
                 null,
-                {"zoomed": false, "quiet_before": 10.0, "quiet_after": null, "distance": 612.0},
+                {
+                    "zoomed": false, "quiet_before": 10.0, "quiet_after": null,
+                    "turn": {"degrees": 21.5, "degrees_longer": 23.0, "peak": 312.5},
+                    "distance": 612.0,
+                },
             ])
         );
         let read: Vec<Option<KillShot>> = serde_json::from_value(json).unwrap();

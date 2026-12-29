@@ -9,11 +9,39 @@
 // keeps the scheduler's book of them.
 
 use super::RenderJobRuntime;
+use lock_recover::{read_or_recover, write_or_recover};
 use native::hlcr::renderer::segment_runners::{
     Runners, SegmentRunners, must_reclaim, occupied, plan_grants, raise_within, runner_budget,
 };
 use native::hlcr::renderer::thread_share::{Game, LiveThreadShare, ShareCount, thread_share};
 use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+
+/// "Max Concurrent Renders" as Settings saved it last; `None` until Settings
+/// load. A batch's config carries the number of the last scan, so without
+/// this a player who lowers it and retries gets the old number again. When
+/// the page couldn't load Settings it saves nothing (`settings_sync.js`), so
+/// the box changes nothing until Studio restarts, like the FFmpeg path and
+/// the export folders.
+#[derive(Clone, Default)]
+pub(crate) struct LiveRendersAtOnce(Arc<RwLock<Option<usize>>>);
+
+impl LiveRendersAtOnce {
+    /// Settings were loaded or saved with `renders`. Returns the number when
+    /// that changed it, for the activity log. Held to the 1 to 8 the scan's
+    /// payload is (`render_scan_payload.js`).
+    pub(crate) fn saved(&self, renders: i32) -> Option<usize> {
+        let renders = renders.clamp(1, 8) as usize;
+        let before = write_or_recover(&self.0).replace(renders);
+        (before != Some(renders)).then_some(renders)
+    }
+
+    /// The number a batch renders at now; `queued_with` while Settings
+    /// haven't loaded.
+    pub(super) fn now(&self, queued_with: usize) -> usize {
+        read_or_recover(&self.0).unwrap_or(queued_with)
+    }
+}
 
 /// What the scheduler may run at once: the batch's own number, or, while a
 /// capture runs, Render While Capturing's "Renders at once" (at least one, at most
@@ -181,6 +209,23 @@ mod tests {
     use super::*;
     use native::hlcr::autosave::RenderJobStatus as AutosaveJobStatus;
     use native::hlcr::renderer::segment_runners::RunnerSlot;
+
+    /// The scheduler's copy sees a save made after the batch started, held to
+    /// what the Render tab allows.
+    #[test]
+    fn a_number_saved_mid_batch_replaces_the_one_the_batch_was_queued_with() {
+        let settings_side = LiveRendersAtOnce::default();
+        let scheduler_side = settings_side.clone();
+        assert_eq!(scheduler_side.now(4), 4, "Settings not loaded yet");
+        assert_eq!(settings_side.saved(4), Some(4));
+        assert_eq!(settings_side.saved(4), None, "the same number is no change");
+        assert_eq!(settings_side.saved(2), Some(2));
+        assert_eq!(scheduler_side.now(4), 2);
+        settings_side.saved(0);
+        assert_eq!(scheduler_side.now(4), 1);
+        settings_side.saved(40);
+        assert_eq!(scheduler_side.now(4), 8);
+    }
 
     #[test]
     fn renders_while_a_capture_runs_follow_the_setting_within_the_batchs_own_number() {

@@ -5,7 +5,9 @@
 //! list can mark a take gone while its line stays.
 
 use crate::render_manager::{HistoryEntry, history_for};
+use native::hlcr::render_locate::{RecordedVideo, locate_videos};
 use native::log_markdown;
+use native::sys::cloud_file::CloudCheck;
 use serde::Serialize;
 use std::path::Path;
 use std::time::Instant;
@@ -20,7 +22,7 @@ pub struct TakeCaptureState {
     renders: Vec<HistoryEntry>,
 }
 
-fn state_of(take_folder: &str) -> TakeCaptureState {
+fn state_of(take_folder: &str, cloud: &mut CloudCheck) -> TakeCaptureState {
     if take_folder.is_empty() || !Path::new(take_folder).is_dir() {
         return TakeCaptureState {
             exists: false,
@@ -29,7 +31,7 @@ fn state_of(take_folder: &str) -> TakeCaptureState {
     }
     TakeCaptureState {
         exists: true,
-        renders: history_for(take_folder),
+        renders: history_for(take_folder, cloud),
     }
 }
 
@@ -37,30 +39,35 @@ fn state_of(take_folder: &str) -> TakeCaptureState {
 /// network or cloud drive can take seconds to answer (#789).
 #[tauri::command(async)]
 pub fn take_capture_states(take_folders: Vec<String>) -> Vec<TakeCaptureState> {
-    take_folders.iter().map(|f| state_of(f)).collect()
+    let mut cloud = CloudCheck::new();
+    take_folders
+        .iter()
+        .map(|f| state_of(f, &mut cloud))
+        .collect()
 }
 
 /// Where each rendered video the project recorded is now (#1264), in order:
-/// its own path while it is there, else the first file of that name in the
-/// render export folders, the open project's included (a video the user moved), else `None` (missing).
+/// its own path while it is there, else the first file of that name that is it
+/// in the render export folders, the open project's included (a video the user
+/// moved), else `None` (missing).
 /// Off the main thread, like `take_capture_states`: a moved video means a
 /// walk of the export folders, which can sit on a slow drive.
 #[tauri::command(async)]
-pub fn locate_rendered_videos(app: AppHandle, paths: Vec<String>) -> Vec<Option<String>> {
+pub fn locate_rendered_videos(app: AppHandle, videos: Vec<RecordedVideo>) -> Vec<Option<String>> {
     let export_dirs = crate::project_folders::export_dirs_to_search(&app);
     let started = Instant::now();
-    let located = native::hlcr::render_locate::locate_videos(&paths, &export_dirs);
+    let located = locate_videos(&videos, &export_dirs);
     let moved = located
         .iter()
-        .zip(&paths)
-        .filter(|(found, path)| found.as_deref().is_some_and(|f| f != Path::new(path)))
+        .zip(&videos)
+        .filter(|(found, v)| found.as_deref().is_some_and(|f| f != Path::new(&v.path)))
         .count();
     let missing = located.iter().filter(|found| found.is_none()).count();
     // Only a lookup that had to search is worth a line: one per opened list
     // whose videos are all in place would bury the log.
     if moved + missing > 0 {
         log_markdown(&crate::messages::render::videos_located(
-            paths.len(),
+            videos.len(),
             moved,
             missing,
             started.elapsed().as_millis(),
@@ -78,16 +85,16 @@ mod tests {
 
     #[test]
     fn a_missing_or_unrecorded_folder_is_gone_with_no_renders() {
-        let gone = state_of("C:/made-up/session/chain_00_b0");
+        let gone = state_of("C:/made-up/session/chain_00_b0", &mut CloudCheck::new());
         assert!(!gone.exists && gone.renders.is_empty());
-        assert!(!state_of("").exists);
+        assert!(!state_of("", &mut CloudCheck::new()).exists);
     }
 
     #[test]
     fn a_folder_that_is_there_exists_even_without_history() {
         let dir = std::env::temp_dir().join("dod_capture_history_state_test");
         std::fs::create_dir_all(&dir).unwrap();
-        let state = state_of(&dir.to_string_lossy());
+        let state = state_of(&dir.to_string_lossy(), &mut CloudCheck::new());
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(state.exists && state.renders.is_empty());
     }

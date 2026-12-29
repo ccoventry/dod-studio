@@ -1,6 +1,7 @@
 // The site's text: Studio's Demo Analyzer text (the report's own, shared with
 // the desktop app, #238), plus what only this site says.
 import { ANALYZER_STRINGS } from '../../studio/src/strings/analyzer.js';
+import { mapNames } from '../../studio/src/several_maps.js';
 
 export const STRINGS = {
   ...ANALYZER_STRINGS,
@@ -11,6 +12,12 @@ export const STRINGS = {
 
   // The worker could not start, or died (analyzer_client.js).
   ANALYZER_STOPPED: 'The analyzer stopped or could not load. Reload the page and try again.',
+
+  // A demo that recorded more than one map (#217). `noKills`: no one gets a
+  // kill on the first, so the report is empty for that reason (#1938).
+  severalMaps: (maps, noKills) => `This demo recorded ${maps.length} maps (${mapNames(maps)}). `
+    + `This report covers only the first${noKills ? ', where no one gets a kill' : ''}. `
+    + 'The DoD Studio app can split it into one demo per map.',
 
   // Several demos picked at once (#102); Studio has no batch list.
   BATCH: {

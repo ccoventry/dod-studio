@@ -11,6 +11,7 @@ vi.mock('./ipc_bridge.js', () => ({
 vi.mock('@tauri-apps/plugin-dialog', () => ({ confirm: vi.fn(async () => true) }));
 vi.mock('./capture_pane.js', () => ({}));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
+vi.mock('./new_ui_switch.js', () => ({ isNewUiShown: () => false }));
 
 /** The groups of settings that show for some capture modes only. */
 const GROUPS = {

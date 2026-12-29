@@ -1,12 +1,15 @@
 // place_names.js
 // Today's messages say where a setting is by Configuration's tabs ("Configuration →
 // Paths", "the Pipeline tab"), which the new look doesn't have: there the same message
-// names the Settings page's section. Today's look shows it as written.
+// names the Settings page's section, and its Clips page for the Render tab. Today's look
+// shows it as written.
 // Text already on the page when the look changes is put right by renamePlaces().
 
 import { STRINGS } from './strings.js';
 
 const { SECTIONS } = STRINGS.SETTINGS_PAGE;
+const { CLIPS } = STRINGS.NEW_UI.PAGES;
+const { RENDER_LIST } = STRINGS.CLIPS_PAGE;
 
 /** Each tab as the messages name it, and the section (or page) its setting is in now.
  *  Two tabs' settings went to more than one section, so the message itself tells which. */
@@ -94,5 +97,9 @@ function inNewLook(text) {
     .replace(/\bon the Configuration page\b|\bin Configuration\b/g, 'in Settings')
     .replace(/\b(the ones|copied from) Configuration\b/g, '$1 Settings')
     .replace('(Configuration)', '(Settings)')
-    .replace("Output Format's own", `${SECTIONS.picture.title}'s own`);
+    .replace("Output Format's own", `${SECTIONS.picture.title}'s own`)
+    .replace(/\bin Render tab\b/g, `in ${CLIPS}`)
+    // What is in it (its rows, Retry, Start Render Batch) is behind that page's own link.
+    .replace(/\bin the Render tab(?:'s list)?\b/g, `in the ${CLIPS} page's ${RENDER_LIST}`)
+    .replace(/\bthe Render tab\b/g, `the ${CLIPS} page`);
 }

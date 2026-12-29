@@ -276,6 +276,12 @@ pub struct AppSettings {
     pub update_channel: String,
     #[serde(default = "default_auto_check_updates")]
     pub auto_check_updates: bool,
+    /// Whether Studio looks once a day for a newer HLAE (#1492). `None` in a
+    /// file from before the setting: the Setup page then goes by
+    /// `auto_check_updates`, so someone who turned Studio's own checks off
+    /// isn't given a new one.
+    #[serde(default)]
+    pub auto_check_hlae: Option<bool>,
     /// "When a batch finishes" (#440): `true` queues and starts a Render
     /// Studio job for every take the batch verified, so each clip ends up as
     /// one video with audio in the export folder without a Render tab visit.
@@ -387,6 +393,10 @@ pub struct AppSettings {
     /// reads its subfolders' demos. On by default, today's behaviour.
     #[serde(default = "default_scan_include_subfolders")]
     pub scan_include_subfolders: bool,
+    /// "Show Test Demos" (#2135): folder scans also list the demos DoD
+    /// Studio's own tests made ([`apply_show_test_demos`]).
+    #[serde(default)]
+    pub show_test_demos: bool,
     /// Configuration > Players (#428): the spray and crosshair each player
     /// gets in a demo, what everyone else gets, and whether the game uses it.
     /// Mirrored for the hook DLL by `players_tab::mirror_table` on load and
@@ -706,6 +716,7 @@ impl Default for AppSettings {
             notify_updates: default_notify_updates(),
             update_channel: default_update_channel(),
             auto_check_updates: default_auto_check_updates(),
+            auto_check_hlae: None,
             // On for a fresh install only: see the field.
             finish_clips_after_batch: true,
             finish_codec_obs: default_finish_codec_obs(),
@@ -729,6 +740,7 @@ impl Default for AppSettings {
             setup_closed: false,
             pinned_folders_reviewed: false,
             scan_include_subfolders: default_scan_include_subfolders(),
+            show_test_demos: false,
             players: native::player_overrides::PlayerTable::default(),
             hidden_installs: Vec::new(),
             review_covers: default_review_covers(),
@@ -850,6 +862,7 @@ impl SettingsManager {
             crate::pc_id::keep_in(&native::shared::paths::get_appdata_dir(), &settings.pc_id);
         apply_game_folder(&settings);
         apply_windows_drive_keep_free(&settings);
+        apply_show_test_demos(&settings);
         // At start too, so the hook's copy follows a settings.json edited or
         // restored while Studio was closed.
         crate::players_tab::mirror_table(&settings);
@@ -882,6 +895,19 @@ pub fn apply_windows_drive_keep_free(settings: &AppSettings) {
     if native::sys::windows_drive::keep_free_bytes() != before {
         native::log_markdown(&crate::messages::settings::windows_drive_keep_free(
             native::sys::windows_drive::keep_free_bytes(),
+        ));
+    }
+}
+
+/// Hands "Show Test Demos" to the folder scans (#2135), on load and on every
+/// save. Logged only when it changes.
+pub fn apply_show_test_demos(settings: &AppSettings) {
+    use hl_demo_auditor::test_demos;
+    let before = test_demos::shown();
+    test_demos::set_shown(settings.show_test_demos);
+    if settings.show_test_demos != before {
+        native::log_markdown(native::messages::test_demos::shown_turned(
+            settings.show_test_demos,
         ));
     }
 }

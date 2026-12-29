@@ -57,7 +57,7 @@
         : { exists: false, renders: [] }
     ));
     const nowAt = { 'D:/out/live.mov': 'D:/out/live.mov', 'D:/out/moved.mov': 'E:/sorted/moved.mov' };
-    window.__mockInvokeHandlers.locate_rendered_videos = ({ paths }) => paths.map((path) => nowAt[path] ?? null);
+    window.__mockInvokeHandlers.locate_rendered_videos = ({ videos }) => videos.map(({ path }) => nowAt[path] ?? null);
     window.__mockInvokeHandlers.reveal_in_explorer = ({ path }) => { window.__revealed.push(path); };
 
     initDetailPane(() => [demo], () => {}, () => {}, { getTakeIndex: () => takeIndex });

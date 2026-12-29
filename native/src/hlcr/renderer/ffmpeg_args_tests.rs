@@ -306,11 +306,16 @@ fn threads_are_shared_between_concurrent_renders() {
 #[test]
 fn each_take_shape_has_its_inputs() {
     let bmp_in = "-probesize 32 -analyzeduration 0 -framerate 30 -i";
-    let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge[hud] -map [hud] -map 2:a";
+    let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge=shortest=1[hud] -map [hud] -map 2:a";
     let cases = [
         (
             clip(ClipType::Single, "all", Some("sound.wav"), None, None),
             format!("{bmp_in} all/%05d.bmp -i sound.wav"),
+        ),
+        // FFmpeg reads a lone `%` as part of the number.
+        (
+            clip(ClipType::Single, "100% hud", Some("sound.wav"), None, None),
+            format!("{bmp_in} 100%% hud/%05d.bmp -i sound.wav"),
         ),
         (
             clip(
@@ -388,7 +393,7 @@ fn a_take_with_no_sound_gets_a_silent_track_where_its_wav_would_go() {
     let track = "-f lavfi -i anullsrc=r=22050:cl=stereo";
     let seq_track = format!("-t 1.333 {track}");
     let video_track = format!("-t 1.167 {track}");
-    let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge[hud] -map [hud] -map 2:a";
+    let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge=shortest=1[hud] -map [hud] -map 2:a";
     let cases = [
         (
             no_sound(clip(ClipType::Single, "all", None, None, None)),
@@ -525,6 +530,7 @@ fn a_take_with_no_sound_renders_with_a_silent_track_in_a_real_ffmpeg() {
         let args = FfmpegArgs {
             clip,
             fps: 30,
+            picture_filter: None,
             encode: &encode,
             threads: 2,
             out_file: &out_file,
@@ -574,6 +580,7 @@ fn a_whole_command_line_runs_inputs_encoder_threads_audio_then_output() {
     let args = FfmpegArgs {
         clip: &clip,
         fps: 30,
+        picture_filter: None,
         encode: &encode,
         threads: 8,
         out_file: &out_file,
@@ -588,6 +595,36 @@ fn a_whole_command_line_runs_inputs_encoder_threads_audio_then_output() {
     assert_eq!(args, expected);
 }
 
+/// The picture's filter goes in after the inputs and before the encoder, so
+/// a Custom render's own arguments still come after it (#1680).
+#[test]
+fn a_picture_filter_goes_between_the_inputs_and_the_encoder() {
+    let clip = clip(
+        ClipType::Single,
+        "all",
+        Some("sound.wav"),
+        Some("video.avi"),
+        None,
+    );
+    let config = config(RenderCodec::H264Software, "");
+    let encode = encode_settings(false, &config).unwrap();
+    let args = FfmpegArgs {
+        clip: &clip,
+        fps: 30,
+        picture_filter: Some("null"),
+        encode: &encode,
+        threads: 8,
+        out_file: Path::new("clip.mp4"),
+        tags: FileTags::default(),
+    }
+    .to_args();
+    let line = args.join(" ");
+    assert!(
+        line.contains(" -i all/video.avi -i sound.wav -vf null -c:v libx264 "),
+        "{line}"
+    );
+}
+
 #[test]
 fn a_tagged_mov_render_writes_the_tag_as_a_kept_custom_key_before_the_output() {
     let clip = clip(ClipType::Single, "all", Some("sound.wav"), None, None);
@@ -597,6 +634,7 @@ fn a_tagged_mov_render_writes_the_tag_as_a_kept_custom_key_before_the_output() {
     let args = FfmpegArgs {
         clip: &clip,
         fps: 30,
+        picture_filter: None,
         encode: &encode,
         threads: 8,
         out_file: &out_file,

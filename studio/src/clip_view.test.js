@@ -121,4 +121,10 @@ describe("a clip's row", () => {
     expect(labels).toEqual([STRINGS.RENDER.PARTIAL_TAKE_LABEL, STRINGS.RENDER.NO_SOUND_LABEL, '2 warnings']);
     expect(view().problems).toEqual([]);
   });
+
+  it('marks a finished video that ends before its take', () => {
+    const history = [{ outcome: 'finished', output_path: 'D:/a.mov', stops_short: { frames: 70, of: 120 } }];
+    const job = { status: 'Finished', output_path: 'D:/a.mov', history };
+    expect(view({}, [job]).problems.map((p) => p.label)).toEqual([STRINGS.RENDER.STOPS_SHORT_LABEL]);
+  });
 });

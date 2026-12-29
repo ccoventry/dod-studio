@@ -1,4 +1,5 @@
 mod activity_log_cmd;
+mod after_damage_cmd;
 mod analyzer_cmd;
 mod audit_cmd;
 mod audit_manager;
@@ -42,9 +43,11 @@ mod game_folder;
 mod game_process_manager;
 mod hand_over;
 mod hd_manager;
+mod hlae_release_cmd;
 mod hook_batch;
 mod hook_dll_list;
 mod installs_manager;
+mod known_demos_cmd;
 mod launch_error_boxes;
 mod local_copies_manager;
 mod manifest_file;
@@ -108,6 +111,7 @@ mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
 mod take_tidy_manager;
+mod takes_recording;
 mod test_capture;
 mod trimmed_demos;
 mod unreached_clips;
@@ -173,25 +177,7 @@ pub fn run() {
     // empty location and hand the user a default config.
     let migration = native::shared::paths::migrate_legacy_appdata_dir();
     if migration.did_something() {
-        native::log_markdown(&format!(
-            "📁 **Settings** — moved {} from %APPDATA%\\{} to %APPDATA%\\{}{}{} (#257)",
-            native::utils::plural::counted(migration.moved.len(), "item", "items"),
-            native::shared::paths::LEGACY_APPDATA_DIR_NAME,
-            native::shared::paths::APPDATA_DIR_NAME,
-            if migration.skipped.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "; left {} already present at the destination",
-                    migration.skipped.len()
-                )
-            },
-            if migration.failed.is_empty() {
-                String::new()
-            } else {
-                format!("; FAILED to move {:?}", migration.failed)
-            },
-        ));
+        native::log_markdown(&messages::settings::appdata_moved(&migration));
     }
 
     // The render manager starts from the export folders settings.json has,
@@ -207,6 +193,9 @@ pub fn run() {
         // As loaded, not a change: nothing to log.
         render_manager.resumable().saved(loaded.render_resumable);
         render_manager.ffmpeg().saved(&loaded.ffmpeg_path);
+        render_manager
+            .renders_at_once()
+            .saved(loaded.render_max_concurrent);
     }
 
     let app = tauri::Builder::default()
@@ -225,6 +214,7 @@ pub fn run() {
         .manage(AuditManager::default())
         .manage(demo_split_manager::DemoSplitManager::default())
         .manage(demo_repair_manager::DemoRepairManager::default())
+        .manage(after_damage_cmd::AfterDamageTries::default())
         .manage(protocol47_convert_manager::Protocol47ConvertManager::default())
         .manage(movie_copy_manager::MovieCopyManager::default())
         .manage(local_copies_manager::LocalCopiesManager::default())
@@ -307,6 +297,8 @@ pub fn run() {
             demo_cache_cmd::cancel_demo_cache,
             player_search_cmd::find_demos_by_player,
             player_search_cmd::cancel_player_search,
+            known_demos_cmd::other_demo_copies,
+            known_demos_cmd::match_demos_of,
             activity_log_cmd::log_frontend_event,
             activity_log_cmd::get_activity_log_path,
             executable_paths_cmd::validate_paths,
@@ -407,7 +399,7 @@ pub fn run() {
             get_render_jobs,
             settings_cmd::get_settings,
             settings_cmd::save_settings,
-            settings_cmd::take_unread_settings_notice,
+            settings_cmd::unread_settings_paths,
             settings_cmd::take_settings_reset_notice,
             settings_cmd::builtin_command_profiles,
             project_session_cmd::save_project_session,
@@ -434,6 +426,8 @@ pub fn run() {
             demo_repair_manager::cancel_demo_repair,
             demo_repair_manager::demo_repairable,
             demo_repair_manager::demos_without_directory,
+            after_damage_cmd::highlights_after_damage,
+            after_damage_cmd::cancel_highlights_after_damage,
             protocol47_convert_manager::find_protocol47_demos_cmd,
             protocol47_convert_manager::cancel_protocol47_scan,
             protocol47_convert_manager::cancel_protocol47_run,
@@ -526,6 +520,8 @@ pub fn run() {
             blender_manager::blender_cancel,
             vegas_manager::vegas_install_script,
             updater_manager::check_for_update,
+            hlae_release_cmd::look_for_newer_hlae,
+            hlae_release_cmd::newer_hlae,
             updater_manager::download_and_install_update,
             updater_manager::restart_app,
             updater_manager::release_history,

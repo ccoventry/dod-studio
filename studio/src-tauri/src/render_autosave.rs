@@ -5,7 +5,7 @@
 // as job rows and a Start config (#770, #1178). A child module of
 // `render_manager`, which owns the job list these functions read and write.
 
-use super::{RenderJobRuntime, RenderJobView, RenderManager, history_for, take_rate};
+use super::{HistoryEntry, RenderJobRuntime, RenderJobView, RenderManager, history_for, take_rate};
 use crate::project_folders::ProjectKey;
 use crate::render_export_dirs::{JobExportDirs, LiveExportDirs};
 use crate::render_live_ffmpeg::path_for_setting;
@@ -17,6 +17,7 @@ use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::scanner::{ClipData, ClipType};
 use native::hlcr::take_cleanup::attempt_stream;
 use native::log_markdown;
+use native::sys::cloud_file::CloudCheck;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -147,36 +148,29 @@ pub(super) fn is_stub_clip(clip: &ClipData) -> bool {
 /// Brings the file in line with `jobs` while no batch runs: rewritten when a
 /// Queued row is left to render, removed (with the session) when none is, as
 /// the end of a batch does. The batch's own settings come from the session
-/// the file was written from, else from `fallback`. Without either there is
-/// nothing to describe the batch with and the file is left alone.
+/// the file was written from. Without one no batch is held (a scan's rows
+/// that were never started, #2356): no file is made for them, and one on
+/// disk is left as it is. It isn't this process's, as every path that drops
+/// the session removes the file with it, so it is an earlier run's crashed
+/// batch whose recovery prompt hasn't been answered yet.
 pub(super) fn sync_idle_autosave_to(
     path: &Path,
     render_session: &Arc<Mutex<Option<RenderSessionData>>>,
     jobs: &[RenderJobRuntime],
-    fallback: Option<&RenderConfig>,
 ) {
     let mut held = lock_or_recover(render_session);
-    if !jobs.iter().any(|j| j.status == "Queued") {
-        let _ = std::fs::remove_file(path);
-        *held = None;
-        return;
-    }
     let head = match held.as_ref() {
         Some(s) => RenderSessionData {
             jobs: Vec::new(),
             ..s.clone()
         },
-        None => match fallback {
-            Some(c) => RenderSessionData {
-                source_folder: c.source_folder.clone(),
-                fps: c.fps,
-                target_codec: c.target_codec.to_str_id().to_string(),
-                target_custom_codec_args: c.custom_codec_args.clone(),
-                jobs: Vec::new(),
-            },
-            None => return,
-        },
+        None => return,
     };
+    if !jobs.iter().any(|j| j.status == "Queued") {
+        let _ = std::fs::remove_file(path);
+        *held = None;
+        return;
+    }
     let session = session_of_rows(head, jobs, held.as_ref());
     save_autosave_to(path, &session);
     *held = Some(session);
@@ -396,9 +390,10 @@ pub struct RenderAutosaveSummary {
 
 /// What the recovery prompt offers, or `None` when no job is left to render
 /// (cancelled rows and ones that had failed before are not, #1730):
-/// a scan writes the autosave too, so a scan after a batch ended (or one
-/// whose takes were all rendered before) leaves a file with nothing left to
-/// render, and the prompt said "didn't finish cleanly" over "Pending: 0".
+/// a scan into a recovered batch (and any scan of an older build, #2356)
+/// writes the autosave too, so one whose takes were all rendered before
+/// leaves a file with nothing left to render, and the prompt said "didn't
+/// finish cleanly" over "Pending: 0".
 fn recovery_summary(session: RenderSessionData) -> Option<RenderAutosaveSummary> {
     let pending_count = session
         .jobs
@@ -482,17 +477,33 @@ pub(super) fn recovered_config(
     })
 }
 
+/// Whether the file at `output_path` isn't the video of the newest render
+/// `history` has there. A path it doesn't know (no history left) isn't judged,
+/// nor is one with no file: its drive may only be unplugged.
+fn name_was_taken(history: &[HistoryEntry], output_path: &str) -> bool {
+    !output_path.is_empty()
+        && history
+            .iter()
+            .rev()
+            .find(|h| h.attempt.output_path == output_path)
+            .is_some_and(|h| !h.output_exists)
+        && Path::new(output_path).is_file()
+}
+
 /// The autosave's jobs as rows: Completed ones Finished, Pending ones Queued,
 /// or Cancelled or Error as they were (`EndedRow`, #1730).
 /// Each job recovers with its own codec/fps (#85): the snapshot records them
 /// per job, and `set_render_job_codec` updates it when a job's Skip toggle
 /// changes. A snapshot from before that falls back to the batch's. Its export
-/// folders come back the same way ([`JobExportDirs::recovered`]).
+/// folders come back the same way ([`JobExportDirs::recovered`]). A finished
+/// job comes back without its video when its take's history says the file there
+/// isn't that video: another row's render may have taken its name since.
 pub(super) fn recovered_jobs(
     session: &RenderSessionData,
     recovery: &RecoverySettings,
     live: &LiveExportDirs,
 ) -> Vec<RenderJobRuntime> {
+    let mut cloud = CloudCheck::new();
     session
         .jobs
         .iter()
@@ -507,11 +518,17 @@ pub(super) fn recovered_jobs(
                     ("Error", 0, log.clone())
                 }
             };
+            let history = history_for(&rj.take_folder, &mut cloud);
+            let output_path = if name_was_taken(&history, &rj.output_path) {
+                String::new()
+            } else {
+                rj.output_path.clone()
+            };
             // Only worth a stat for a job that actually finished and has a real
             // path recorded — a re-queued job has neither yet.
             let output_size_bytes = (rj.status == AutosaveJobStatus::Completed
-                && !rj.output_path.is_empty())
-            .then(|| std::fs::metadata(&rj.output_path).ok().map(|m| m.len()))
+                && !output_path.is_empty())
+            .then(|| std::fs::metadata(&output_path).ok().map(|m| m.len()))
             .flatten();
             RenderJobRuntime {
                 id: i.to_string(),
@@ -547,7 +564,7 @@ pub(super) fn recovered_jobs(
                 speed: String::new(),
                 progress,
                 error_log,
-                output_path: rj.output_path.clone(),
+                output_path,
                 output_size_bytes,
                 cancel_flag: Arc::new(AtomicBool::new(false)),
                 codec: RenderCodec::from_str_id(&settings.codec),
@@ -564,7 +581,7 @@ pub(super) fn recovered_jobs(
                     live,
                 ),
                 capture_dir: rj.capture_directory.as_ref().map(PathBuf::from),
-                history: history_for(&rj.take_folder),
+                history,
                 current_attempt: None,
                 attempt_clock: None,
                 resumed: false,

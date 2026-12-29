@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
+import { mapNames } from '../several_maps.js';
 import { leftOutNote, restSetAside } from './set_aside.js';
 
 // The search for a moved demo ran out of time (or entries) before it had
@@ -123,17 +124,29 @@ export const WORKSPACE_STRINGS = {
     REMOVE_DEMO_TITLE: 'Remove demo from queue',
     // #217: a queued demo that recorded more than one map.
     multiMapSplitButton: (count) => `${count} maps · Split`,
-    multiMapSplitTitle: (maps) => `This demo recorded ${maps.length} maps (${maps.join(', ')}). `
+    multiMapSplitTitle: (maps) => `This demo recorded ${maps.length} maps (${mapNames(maps)}). `
       + 'Its highlights and captures use the first map only; the maps after it are left out. '
       + 'Click to split it: each map of a minute or more becomes a demo of its own in the queue, in place of this one. The file itself is kept.',
     MULTI_MAP_ALREADY_SPLIT: 'Already split',
-    multiMapAlreadySplitTitle: (maps, files) => `This demo recorded ${maps.length} maps (${maps.join(', ')}), already split next to it: `
+    multiMapAlreadySplitTitle: (maps, files) => `This demo recorded ${maps.length} maps (${mapNames(maps)}), already split next to it: `
       + `${files.join(', ')}. This row uses the first map only.`,
     MULTI_MAP_SPLITTING: 'This demo is being split.',
     // #2137: a remove refused while a Split or Repair of the demo runs.
     removeWhileSplitRefused: (name) => `"${name}" stays in the queue while it is being split. Remove it once the split ends.`,
     removeWhileRepairRefused: (name) => `"${name}" stays in the queue while it is being repaired. Remove it once the repair ends.`,
     removeWhileJobsRefused: (count) => `${count} demos stay in the queue while they are being split or repaired. Remove them once that ends.`,
+    // Open Project, Open Recent, an open from Explorer and New Session
+    // refused while a queued demo's job runs (#2262, queue_demo_jobs.js).
+    projectWhileSplitRefused: (name) => `"${name}" is being split: this project stays open until the split ends.`,
+    projectWhileRepairRefused: (name) => `"${name}" is being repaired: this project stays open until the repair ends.`,
+    projectWhileRepairSplitRefused: (name) => `"${name}" is being repaired and split: this project stays open until that ends.`,
+    projectWhileJobsRefused: (count) => `${counted(count, 'demo is', 'demos are')} being split or repaired: this project stays open until that ends.`,
+    // The same, between two demos of a Split all or Repair all run.
+    projectWhileSplitAllRefused: 'Split all is running: this project stays open until it ends.',
+    projectWhileRepairAllRefused: 'Repair all is running: this project stays open until it ends.',
+    // A Split or Repair asked for while Rescan Recent Sessions opens other
+    // sessions (#2262): it would end in another session.
+    demoJobWhileRescanRefused: (name) => `"${name}" can't be split or repaired while Rescan Recent Sessions runs. Try again once it ends.`,
     removeDemoConfirm: (name) => `Remove "${name}" from the queue? It has tracked work (a Pending/Captured/Rendered status, a note, or an edited kill range) that will be lost.`,
     trackedBadgeTooltip: (reasons) => `Tracked — has ${reasons.join(', ')}. Protected from Clear Untracked in Workspace mode.`,
     rowDeleteLog: (name, trackedNote) => `[queue] Row delete: removed "${name}"${trackedNote}`,
@@ -428,6 +441,9 @@ export const WORKSPACE_STRINGS = {
     // one count when there are more than queue_split.js's FIRST_MAP_LINES_MAX.
     captureFirstMapOnlyDemo: (name, maps) => {
       const rest = maps.slice(1);
+      if (rest.every((map) => map === maps[0])) {
+        return `[capture] ${name} recorded ${maps[0]} ${maps.length} times: capturing the first only (split the demo to capture the rest)`;
+      }
       return `[capture] ${name} recorded ${maps.length} maps: capturing ${maps[0]} only; `
         + `${rest.join(', ')} ${rest.length === 1 ? 'is' : 'are'} left out (split the demo to capture ${rest.length === 1 ? 'it' : 'them'})`;
     },
@@ -451,10 +467,11 @@ export const WORKSPACE_STRINGS = {
       const was = last > 0 ? ` (about ${n(last)} last time)` : '';
       return `Looking for demos: ${n(folders)} folder${folders === 1 ? '' : 's'}${was}, ${n(demos)} demo${demos === 1 ? '' : 's'} found`;
     },
-    // Then 64 KB of each, to skip demos already queued and identical copies.
-    keyingLine: (done, total) => {
+    // Then 64 KB of each, to skip demos already queued and identical copies; all of
+    // `whole`, one that looks like another (#1584).
+    keyingLine: (done, total, whole = null) => {
       const n = (x) => Number(x || 0).toLocaleString('en-US');
-      return `Checking which demos are new: ${n(done)} of ${n(total)}`;
+      return `Checking which demos are new: ${n(done)} of ${n(total)}${whole ? `, reading all of ${whole} to tell it from a copy` : ''}`;
     },
     scanDoneLine: (elapsed, { added = 0, rescanned = 0, unchanged = 0, leftOut = 0, replaced = 0 } = {}) => {
       const parts = [
@@ -468,6 +485,8 @@ export const WORKSPACE_STRINGS = {
     scanCancelledLine: (elapsed, added) => `Cancelled after ${elapsed}: ${added > 0 ? `${added} demo${added === 1 ? '' : 's'} added` : 'nothing added'}`,
     // Appended to the two lines above when the scan skipped demos (#23).
     skippedStatusSuffix: (n) => (n > 0 ? `, ${n} could not be read` : ''),
+    // The demos DoD Studio's own tests made, which a folder scan leaves out (#2135).
+    testDemosStatusSuffix: (n) => (n > 0 ? `, ${counted(n, 'test demo', 'test demos')} left out` : ''),
     // `skipped` is [{name, reason}]; names the first three, counts the rest.
     skippedDemosToast: (skipped) => {
       const shown = skipped.slice(0, 3).map((s) => `${s.name} (${s.reason})`).join('; ');

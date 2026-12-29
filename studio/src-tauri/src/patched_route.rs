@@ -19,7 +19,7 @@ use crate::capture_manager::CaptureManifest;
 pub(crate) fn fit_plans(dir: &Path, jobs: &mut [PatchJob], manifest: Option<&mut CaptureManifest>) {
     let kept_gaps = kill_gaps::keep_gaps(jobs);
     if kept_gaps > 0 {
-        native::log_markdown(&kill_gaps::kept_gaps_message(kept_gaps));
+        native::log_markdown(&native::messages::kill_gaps::kept_at_real_time(kept_gaps));
     }
     let blocks = jobs.iter_mut().flat_map(|job| &mut job.blocks);
     let without_kills = blocks.map(drop_unplaceable).filter(|&took| took).count();
