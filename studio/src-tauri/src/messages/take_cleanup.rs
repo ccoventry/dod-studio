@@ -32,6 +32,11 @@ pub fn take_cleanup_failed(error: impl Display) -> String {
     format!("[take-cleanup] {error}")
 }
 
+/// A take left alone because the game may still be recording it.
+pub fn take_cleanup_stays_recording(take_folder: impl Display) -> String {
+    format!("[take-cleanup] {take_folder} stays: it is still being recorded.")
+}
+
 /// A take left alone because its render history doesn't show it finished.
 pub fn take_cleanup_stays_unfinished(take_folder: impl Display) -> String {
     format!(
@@ -50,7 +55,7 @@ pub fn take_cleanup_stays_stops_short(
     )
 }
 
-/// A partial OBS take left alone after its clip finished (#2110): only the
+/// A partial take left alone after its clip finished (#2110): only the
 /// user deletes it.
 pub fn take_cleanup_stays_partial(
     take_folder: impl Display,
@@ -65,6 +70,8 @@ pub fn take_cleanup_stays_partial(
         PartialTake::Salvaged => "OBS's stop failed at the clip's end".to_string(),
         PartialTake::NotStopped => "Studio never saw OBS stop this recording".to_string(),
         PartialTake::Unreadable => "its OBS state file can't be read".to_string(),
+        PartialTake::SoundUnfinished => "its sound file was never finished".to_string(),
+        PartialTake::Other => "not the whole clip".to_string(),
     };
     format!(
         "[take-cleanup] {take_folder} stays: a partial take ({why}), so it is only deleted by hand (Delete Take)."
@@ -229,6 +236,10 @@ mod tests {
         assert!(
             take_cleanup_stays_partial("D:/takes/b0", PartialTake::Unreadable)
                 .contains("(its OBS state file can't be read)")
+        );
+        assert!(
+            take_cleanup_stays_partial("D:/takes/b0", PartialTake::SoundUnfinished)
+                .contains("(its sound file was never finished)")
         );
     }
 

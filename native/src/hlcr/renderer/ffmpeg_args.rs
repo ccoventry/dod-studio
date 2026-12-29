@@ -221,19 +221,15 @@ pub(super) fn silent_track_bytes(frame_count: usize, fps: u32) -> u64 {
 
 /// How long a take with no sound's silent track may run: its picture's
 /// length plus a second, which `-shortest` then trims to the picture.
-/// The length is the larger of the row's frame count and the frames on disk
-/// now: a scan can stage a take that is still being written, and a Queued
-/// row keeps its count across later scans, so the row's count alone could
-/// cut the render short. The picture's rate is the one a frame sequence is
-/// read at, or a video's own from its AVI header (HLAE writes a video take
-/// as an AVI). `None` where either is unknown: no frames counted (an
-/// autosave-recovered stub whose take is gone) or an unreadable header, and
-/// `-shortest` alone ends the track.
+/// The length is the frames it has now (`scanner::frames_now`). The
+/// picture's rate is the one a frame sequence is read at, or a video's own
+/// from its AVI header (HLAE writes a video take as an AVI). `None` where
+/// either is unknown: no frames counted (an autosave-recovered stub whose
+/// take is gone) or an unreadable header, and `-shortest` alone ends the
+/// track.
 fn silent_track_secs(clip: &ClipData, fps: u32) -> Option<f64> {
     let stream = Path::new(&clip.take_folder).join(&clip.img_folder);
-    let frames = clip
-        .frame_count
-        .max(crate::hlcr::scanner::stream_frame_count(&stream));
+    let frames = crate::hlcr::scanner::frames_now(clip);
     if frames == 0 {
         return None;
     }

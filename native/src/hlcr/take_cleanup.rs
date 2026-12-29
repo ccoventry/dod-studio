@@ -13,12 +13,13 @@
 //! file must still be on disk (`render_locate::own_video_in_place`: another
 //! video that took its name since is not it). A failed, cancelled, interrupted
 //! or never-rendered take, or one whose clip file has since gone, is never
-//! touched: the take would be the only copy left. Nor is an OBS take that is
-//! not the whole clip (`obs::take_state::PartialTake`: a late start, the
-//! batch's end cutting the clip (#2115), a failed stop, a recording Studio never
-//! saw stop, or a state file that can't be read, #2110), however its render
-//! went: only the user deletes that one. Nor is a take whose video stops
-//! before it does (`take_meta::StopsShort`): it couldn't be read whole.
+//! touched: the take would be the only copy left. Nor is a take that is
+//! not the whole clip (`obs::take_state::PartialTake`: an OBS take's late
+//! start, the batch's end cutting it (#2115), a failed stop, a recording Studio
+//! never saw stop, or a state file that can't be read, #2110; or a sound file
+//! never finished), however its render went: only the user deletes that one. Nor
+//! is a take whose video stops before it does (`take_meta::StopsShort`): it
+//! couldn't be read whole.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -27,8 +28,9 @@ use std::time::{Duration, Instant};
 use crate::hlcr::render_locate::own_video_in_place;
 use crate::hlcr::scanner::{ClipData, ClipType, scan_folder_background};
 use crate::hlcr::take_delete::{TakeDeletion, plan_take_deletion};
+use crate::hlcr::take_length::why_partial;
 use crate::hlcr::take_meta::{self, RenderAttempt, RenderOutcome};
-use crate::obs::take_state::{PartialTake, partial_take};
+use crate::obs::take_state::PartialTake;
 use crate::sys::cloud_file::CloudCheck;
 
 /// The "After a clip is finished" setting.
@@ -172,8 +174,9 @@ pub fn streams_on_disk(take_folder: &Path) -> Vec<String> {
 /// Why "After a clip is finished" keeps a take all of whose jobs finished.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeptAfterFinish {
-    /// An OBS take that is not the whole clip (#2110): rendered by hand it is
-    /// still the only copy of what was recorded, so only the user deletes it.
+    /// A take that is not the whole clip (`take_length::why_partial`, #2110):
+    /// rendered by hand it is still the only copy of what was recorded, so
+    /// only the user deletes it.
     Partial(PartialTake),
     /// Its render history doesn't show every stream finished with its clip
     /// file still there.
@@ -184,13 +187,13 @@ pub enum KeptAfterFinish {
 }
 
 /// Whether the take at `take_folder`, whose jobs all finished, stays rather
-/// than going after its clip finished, and why. Reads the take's OBS state,
-/// its render history and its streams from the disk.
+/// than going after its clip finished, and why. Reads the take's OBS state, its
+/// sound file's header, its render history and its streams from the disk.
 pub fn kept_after_finish(
     take_folder: &Path,
     output_exists: impl FnMut(&RenderAttempt) -> bool,
 ) -> Option<KeptAfterFinish> {
-    if let Some(partial) = partial_take(take_folder) {
+    if let Some(partial) = why_partial(take_folder) {
         return Some(KeptAfterFinish::Partial(partial));
     }
     let history = take_meta::read_history(take_folder);
@@ -442,8 +445,8 @@ fn scan_takes(
     scan_folder_background(capture_dirs.to_vec(), clip_tx, status_tx);
 
     let mut streams_by_take: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    // A partial OBS take (#2110) is never deleted to make room: only the
-    // user deletes it.
+    // A partial take (#2110) is never deleted to make room: only the user
+    // deletes it.
     let mut partial: HashSet<String> = HashSet::new();
     for clip in clip_rx.try_iter() {
         if clip.partial.is_some() {
