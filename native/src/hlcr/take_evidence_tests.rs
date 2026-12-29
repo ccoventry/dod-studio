@@ -686,8 +686,8 @@ fn an_empty_block_with_only_a_partial_record_is_judged_by_it_when_it_is_whole() 
     }
 }
 
-/// A crash mid-write leaves it cut off, and it is all a rendered and deleted
-/// take left.
+/// An older Studio's crash mid-write left it cut off, and it is all a rendered
+/// and deleted take left.
 #[test]
 fn an_empty_block_with_an_unreadable_record_is_untold() {
     let block = Scratch::new("evidence_bad_record");

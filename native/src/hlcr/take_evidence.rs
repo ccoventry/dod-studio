@@ -145,8 +145,8 @@ pub enum Unread {
     Folder(String),
     /// The folder holds files, but no take Studio knows the shape of.
     UnknownFiles,
-    /// `dodstudio_take.json` is there and can't be read, and nothing else is:
-    /// the take may have been rendered and deleted, or never recorded.
+    /// `dodstudio_take.json`, or the partial a crash left of it, is there and
+    /// can't be read, and nothing else is: the take may have been rendered and deleted, or never recorded.
     TakeRecord,
     /// `dodstudio_obs_take.json` is there and can't be read, so whether OBS
     /// started late or was stopped isn't known.
