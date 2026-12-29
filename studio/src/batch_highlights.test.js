@@ -63,26 +63,70 @@ describe('a batch whose demo is replaced while it runs (#1735)', () => {
     }));
   });
 
-  it('keeps the kills the batch records when the highlight in its place has more', () => {
-    const { now } = captured((original, takeIndex) => {
-      const repaired = fresh('C:/two_repaired.dem');
-      repaired.streaks.forEach((s) => { s.kills.push([s.end_tick + 40, s.kills[0][1] + 0.9, 'Colt']); s.victims.push('c'); });
-      renameUidsInTakeIndex(takeIndex, applyMatchedWork(original, matchSplitHighlights(original, [repaired])));
-      return repaired;
+  describe('with more kills in the highlight that took its place', () => {
+    /** `demo` with a kill more at the end of each highlight. */
+    const longer = (demo) => {
+      demo.streaks.forEach((s) => { s.kills.push([s.end_tick + 40, s.kills[0][1] + 0.9, 'Colt']); s.victims.push('c'); });
+      return demo;
+    };
+    const swapTo = (demo) => (original, takeIndex) => {
+      renameUidsInTakeIndex(takeIndex, applyMatchedWork(original, matchSplitHighlights(original, [demo])));
+      return demo;
+    };
+    const ranges = (demo) => demo.streaks.map((s) => [s.start_index, s.end_index]);
+
+    it('gives it the Kill Range the clip has, once it is captured', () => {
+      const { now } = captured(swapTo(longer(fresh('C:/two_repaired.dem'))));
+      expect(now.streaks.map((s) => s.status)).toEqual(['Captured', 'Captured', undefined]);
+      expect(ranges(now)).toEqual([[0, 1], [0, 1], [undefined, undefined]]);
+      expect(now.streaks[1].kill_count).toBe(2);
     });
-    expect(now.streaks.map((s) => [s.status, s.start_index, s.end_index])).toEqual([['Captured', 0, 1], ['Captured', 0, 1], [undefined, undefined, undefined]]);
+
+    it('also when that demo is replaced in turn', () => {
+      const { now } = captured((original, takeIndex) => {
+        const repaired = swapTo(longer(fresh('C:/two_repaired.dem')))(original, takeIndex);
+        return swapTo(longer(fresh('C:/two_repaired_split1.dem')))(repaired, takeIndex);
+      });
+      expect(ranges(now)).toEqual([[0, 1], [0, 1], [undefined, undefined]]);
+    });
+
+    it('leaves a range the user has set since, and one whose clip failed', () => {
+      const demo = longer(fresh('C:/two_repaired.dem'));
+      const { now } = captured((original, takeIndex) => {
+        swapTo(demo)(original, takeIndex);
+        Object.assign(demo.streaks[1], { start_index: 1, end_index: 2 });
+        return demo;
+      });
+      expect(ranges(now)[1]).toEqual([1, 2]);
+
+      const original = { path: 'C:/two.dem', map_name: 'dod_anzio', tickrate: 100, streaks: [hl(1000, 'K98')] };
+      createDispatches().add({ sessionId: 's', streaks: original.streaks, demoPaths: [original.path] });
+      const failed = swapTo(longer(fresh('C:/two_repaired.dem')))(original, {});
+      expect(ranges(failed)[0]).toEqual([undefined, undefined]);
+    });
+
+    it('covers both of two that a repair joined into one life', () => {
+      const one = { ...hl(1000, 'K98'), kills: [[1000, 10, 'K98'], [1050, 10.5, 'K98'], [1200, 12, 'BAR'], [1250, 12.5, 'BAR'], [1300, 13, 'Colt']], victims: ['a', 'b', 'a', 'b', 'c'] };
+      const original = { path: 'C:/two.dem', map_name: 'dod_anzio', tickrate: 100, streaks: [hl(1000, 'K98'), hl(1200, 'BAR')] };
+      const dispatches = createDispatches();
+      dispatches.add({ sessionId: 's', streaks: original.streaks, demoPaths: [original.path, original.path] });
+      swapTo({ ...fresh('C:/two_repaired.dem'), streaks: [one] })(original, {});
+      const marked = markBlockCaptured({ take_key: 's/b0', source_streak_indices: [0, 1] }, dispatches.of('s'), {});
+      expect(marked.advanced).toBe(1);
+      expect([one.start_index, one.end_index]).toEqual([0, 3]);
+    });
   });
 
   it('leaves a highlight an Undo brought back to itself, for the next batch', () => {
     const [own, copys] = [hl(1000, 'K98'), hl(1000, 'K98')];
     noteSent([own]);
-    takesPlace(own, copys, 'C:/copy.dem');
+    takesPlace({ from: own, to: copys, piece: { path: 'C:/copy.dem' }, start_index: 0, end_index: 1 });
     const dispatches = createDispatches();
     dispatches.add({ sessionId: 'next', streaks: [own], demoPaths: ['C:/own.dem'] });
     expect(dispatches.of('next').streaks[0]).toBe(own);
     // And back again, with no way round in a circle.
-    takesPlace(own, copys, 'C:/copy.dem');
-    takesPlace(copys, own, 'C:/own.dem');
+    takesPlace({ from: own, to: copys, piece: { path: 'C:/copy.dem' }, start_index: 0, end_index: 1 });
+    takesPlace({ from: copys, to: own, piece: { path: 'C:/own.dem' }, start_index: 0, end_index: 1 });
     expect(dispatches.of('next')).toMatchObject({ demoPaths: ['C:/own.dem'] });
     expect(dispatches.of('next').streaks[0]).toBe(own);
   });

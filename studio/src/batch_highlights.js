@@ -12,6 +12,9 @@
 const sent = new WeakSet();
 /** A replaced one -> `{ streak, demoPath }` of the highlight in its place. */
 const inPlaceOf = new WeakMap();
+/** One that took a place -> `{ start_index, end_index }`, the kills in it that
+ *  the batch was sent for: a repair or a rescan can find more in that life. */
+const sentKills = new WeakMap();
 
 /** `streaks`, in the queue now, go to a batch. */
 export function noteSent(streaks) {
@@ -19,18 +22,36 @@ export function noteSent(streaks) {
     sent.add(streak);
     // One that was replaced and brought back (an Undo) stands for itself again.
     inPlaceOf.delete(streak);
+    sentKills.delete(streak);
   });
 }
 
 /** Whether a batch was sent with `streak`, or with one it stands for. */
 export const wasSent = (streak) => sent.has(streak);
 
-/** `to`, of the demo at `demoPath`, takes `from`'s place in the queue. */
-export function takesPlace(from, to, demoPath) {
+/** Takes a match of the kill matcher (split_carry.js): `to`, of the demo
+ *  `piece`, takes `from`'s place in the queue, and `from`'s Kill Range is
+ *  `start_index` to `end_index` in it. */
+export function takesPlace({ from, to, piece, start_index, end_index }) {
   if (from === to || !sent.has(from)) return;
-  noteSent([to]); // Nothing stands for it, so no chain comes round to its start.
-  inPlaceOf.set(from, { streak: to, demoPath });
+  sent.add(to);
+  inPlaceOf.delete(to); // Nothing stands for it, so no chain comes round to its start.
+  inPlaceOf.set(from, { streak: to, demoPath: piece.path });
+  // Replaced before: its range was every kill, the batch's may be fewer.
+  const own = sentKills.get(from);
+  const shift = start_index - (from.start_index ?? 0);
+  const kills = own ? { start_index: own.start_index + shift, end_index: own.end_index + shift } : { start_index, end_index };
+  // Two that a repair joined into one life: both are in it.
+  const other = sentKills.get(to);
+  sentKills.set(to, other ? {
+    start_index: Math.min(other.start_index, kills.start_index),
+    end_index: Math.max(other.end_index, kills.end_index),
+  } : kills);
 }
+
+/** The kills of `streak` a batch was sent for, `{ start_index, end_index }`,
+ *  when it took the place of one it was sent with; else undefined. */
+export const killsSentFor = (streak) => sentKills.get(streak);
 
 /** Points `batch`'s `streaks` and `demoPaths` at the highlights that stand for
  *  them now, in the same order, as the batch's report names them by number. */

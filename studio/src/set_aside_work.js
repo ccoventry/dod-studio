@@ -6,7 +6,7 @@
 
 import { applyCarriedWork } from './split_carry.js';
 import { carryPick } from './capture_pick.js';
-import { takesPlace, wasSent } from './batch_highlights.js';
+import { takesPlace } from './batch_highlights.js';
 import { WORK, isVerified, moveWork, moveWorkOverSaved, moveWorkWinning } from './covered_demo_work.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { isRangeModified, streakUid } from './take_index.js';
@@ -39,13 +39,10 @@ export function applyMatchedWork(original, result, { isSaved = () => false, orig
   const renames = applyCarriedWork(original, result.carried);
   // The clip being captured alone goes on as its new highlight (Repair first),
   // and so do those a running batch was sent with.
-  [...result.carried, ...result.joined, ...(result.pick || [])].forEach(({ from, to, piece }) => {
-    carryPick(from, to);
-    takesPlace(from, to, piece.path);
+  [...result.carried, ...result.joined, ...(result.pick || [])].forEach((entry) => {
+    carryPick(entry.from, entry.to);
+    takesPlace(entry);
   });
-  // The batch records the kills it was sent with, also when there are more now.
-  (result.pick || []).filter(({ from, to }) => wasSent(from) && !rangeCounts(to))
-    .forEach(({ to, start_index, end_index }) => Object.assign(to, { start_index, end_index }));
   // Newer work on a highlight the damaged scan had cut short: its "every
   // kill" is fewer than there are now, and must not keep the older range out.
   const joinedOnto = new Set(result.joined.map((j) => j.to));
