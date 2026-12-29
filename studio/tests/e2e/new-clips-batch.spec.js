@@ -129,6 +129,7 @@ for (const [codec, finishes] of [['hevc_nvenc', true], ['utvideo', false]]) {
     await goTo(page, 3);
     await endBatch(page, payload, { results: ['ok', 'ok', 'ok', 'ok'], settings: { codec } });
     await expect(strip(page)).toContainText('4 captured');
+    if (!finishes) await page.waitForTimeout(500);
     await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBe(finishes ? 1 : 0);
   });
 }

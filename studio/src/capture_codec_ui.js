@@ -49,12 +49,24 @@ export function takeBytesPerSecond(setup, { width, height, captureFps }) {
 
 // The capture pane's setup can run again; one listener is enough.
 let started = false;
+// The notice on screen, about the batch that is running or ran last.
+let notice = null;
+
+/** Takes the last batch's notice down. */
+export function clearCodecNotice() {
+  notice?.remove();
+  notice = null;
+}
 
 /** Says so when a batch set to HEVC (NVENC) records in Ut Video: the text is
- *  the backend's, which knows the setting that asked for it. */
+ *  the backend's, which knows the setting that asked for it. `toast` gives the
+ *  toast it put up. */
 export function startCodecNotice({ listen, toast }) {
   if (started) return;
   started = true;
-  listen('capture_codec_changed', (event) => toast(event.payload))
+  listen('capture_codec_changed', (event) => {
+    clearCodecNotice();
+    notice = toast(event.payload) ?? null;
+  })
     .catch((err) => console.error('Failed to register the capture codec listener:', err));
 }

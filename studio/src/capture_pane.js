@@ -35,7 +35,7 @@ import { syncCommandProfileRow, getAllCommandProfiles, getActiveCommandProfile }
 import { profileState } from './command_profiles.js';
 import { initCaptureSummary, renderCaptureSummary } from './capture_summary_ui.js';
 import { computeRequiredCaptureBytes, bytesPerFrameFor } from './capture_estimate.js';
-import { codecSetup, takeBytesPerSecond, startCodecNotice } from './capture_codec_ui.js';
+import { clearCodecNotice, codecSetup, takeBytesPerSecond, startCodecNotice } from './capture_codec_ui.js';
 import { readKillGaps, estimateKillGaps, wireKillGaps } from './kill_gaps_setting.js';
 import { uiStatusText } from './status_line.js';
 import { createCapturePrecheck } from './capture_precheck.js';
@@ -1471,6 +1471,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // Split out of the click handler so the process-conflict modal can park it
   // and run it later unchanged.
   function startBatchWithPayload(activePayload, state) {
+    clearCodecNotice(); // the last batch's
     return startCaptureBatch(activePayload)
         // No "queued" toast: this resolves before the backend has built the
         // queue, which can still refuse the batch a moment later (#1097). The
