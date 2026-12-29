@@ -485,8 +485,8 @@ impl ClEntityS {
 
 /// Partial mirror of `ref_params_s` (`common/ref_params.h`) up through the
 /// fields used here: the view's vectors, the frame's time, the states
-/// `V_CalcRefdef` branches on, `simorg` and `nextView`. Its layout is the same as a demo frame's `refparams` block,
-/// which `dem-patch` reads.
+/// `V_CalcRefdef` branches on, `simorg` and `nextView`. Its layout is the same
+/// as a demo frame's `refparams` block, which `dem-patch` reads.
 #[repr(C)]
 pub struct RefParamsPartial {
     pub vieworg: [f32; 3],

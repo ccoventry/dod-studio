@@ -1265,7 +1265,8 @@ So the three shared slots are chain-safe in either install order, and stay so.
 
 One detail of the swapper: for `startmovie` and `endmovie` HLAE throws the old
 handler away rather than keeping it, so those two commands are replaced, not
-wrapped. Nothing of ours wraps either.
+wrapped. `hlae_recording.rs` wraps both, once HLAE's own commands are in the
+list, so after HLAE has replaced them.
 
 ### 14.9 Landmarks
 

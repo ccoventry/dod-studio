@@ -482,7 +482,7 @@ pub fn poll() {
     crate::events::poll();
     // Only until +map is wrapped (#1441).
     crate::pov_map_keys::poll();
-    // Only until HLAE's recording commands are wrapped (#897).
+    // Wraps HLAE's recording commands, and sees a demo close on one (#897).
     crate::hlae_recording::poll();
     crate::batch_end::poll();
     texture_hires::poll_hd();

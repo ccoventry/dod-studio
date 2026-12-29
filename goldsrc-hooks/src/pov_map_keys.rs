@@ -52,8 +52,8 @@
 //! the hook log and the console, naming `_cl_minimap 0` as the way out. With
 //! `ds_hud_overview_in_pov 1` the map is there to see, so it says nothing,
 //! unless this engine has no place for that setting. A clip HLAE records has
-//! no map even then, only what the map hides, so a recording that starts with
-//! one up gets a line in the hook log, once a demo.
+//! no map even then, only what the map hides, so the first map held back from
+//! a recording gets a line in the hook log, once a demo.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
@@ -115,13 +115,16 @@ fn minimap() -> Option<f32> {
     Some(unsafe { (engfuncs.pfn_get_cvar_float)(c"_cl_minimap".as_ptr()) })
 }
 
-/// Called by `hlae_recording` as HLAE starts to record.
-pub fn hlae_recording_started() {
-    if !crate::anim_fix::pov_demo_playing() || NOTED_RECORDING.load(Ordering::Relaxed) {
+/// Called by `overview_in_pov` on every frame it holds a map back from HLAE's
+/// recording: a frame that is really recorded, not only a start command.
+/// Every batch, OBS mode's too, ends with a start and a stop that record
+/// nothing (`sys_capture_done_path`).
+pub fn map_held_back_from_recording() {
+    if NOTED_RECORDING.swap(true, Ordering::Relaxed) {
         return;
     }
-    if let Some(line) = minimap().and_then(|v| recording_note(v, PovMap::now())) {
-        NOTED_RECORDING.store(true, Ordering::Relaxed);
+    if let Some(value) = minimap() {
+        let line = recording_note(value);
         unsafe { crate::debug::report(&format!("pov_map_keys: {line}")) };
     }
 }
@@ -158,16 +161,12 @@ fn side_effect(value: f32) -> &'static str {
     }
 }
 
-/// The hook log's line for a recording HLAE starts in a POV demo with a map
-/// up. With no map up there is nothing to say, and with a map that doesn't
-/// draw [`stuck_map_warning`] said it when the demo started.
-fn recording_note(value: f32, map: PovMap) -> Option<String> {
-    (value != 0.0 && map == PovMap::Shows).then(|| {
-        format!(
-            "HLAE records with _cl_minimap {value} ({}), and its clips have no overview map in a POV demo (#897)",
-            side_effect(value)
-        )
-    })
+/// The hook log's line for a map held back from a POV demo's recording.
+fn recording_note(value: f32) -> String {
+    format!(
+        "HLAE records with _cl_minimap {value} ({}), and its clips have no overview map in a POV demo (#897)",
+        side_effect(value)
+    )
 }
 
 /// The warning for a POV demo starting with `_cl_minimap` at `value`, or
@@ -335,10 +334,8 @@ mod tests {
     }
 
     #[test]
-    fn a_recording_hlae_starts_with_a_map_up_is_noted() {
-        let line = recording_note(1.0, PovMap::Shows).unwrap();
+    fn the_recordings_line_names_what_the_clips_lack() {
+        let line = recording_note(1.0);
         assert!(line.contains("no crosshair") && line.contains("no overview map"));
-        assert_eq!(recording_note(0.0, PovMap::Shows), None);
-        assert_eq!(recording_note(1.0, PovMap::Off), None, "said at the start");
     }
 }

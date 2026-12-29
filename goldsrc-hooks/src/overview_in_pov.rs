@@ -66,7 +66,7 @@
 //! there: it cancels the view in a POV demo, and elsewhere both calls see the
 //! same struct. So the second call gets the three as the main view had them
 //! ([`before_calc_refdef`]), and a map view that still asks for another one
-//! is ended ([`ended`]).
+//! is ended ([`after`]).
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 
@@ -163,27 +163,27 @@ pub unsafe fn before_calc_refdef(params: *mut RefParamsPartial, main_view: bool)
         return;
     }
     // Safety: the caller's.
-    let params = unsafe { &mut *params };
+    before(
+        unsafe { &mut *params },
+        main_view,
+        crate::anim_fix::pov_demo_playing(),
+    );
+}
+
+/// Keeps the main view's states, and puts them back for a POV demo's map view.
+fn before(params: &mut RefParamsPartial, main_view: bool, pov_demo: bool) {
     if main_view {
-        keep_state(params);
-    } else if crate::anim_fix::pov_demo_playing() {
-        put_state_back(params);
+        let state = [params.intermission, params.paused, params.spectator];
+        for (slot, value) in LIVE_STATE.iter().zip(state) {
+            slot.store(value, Ordering::Relaxed);
+        }
+    } else if pov_demo {
+        let [intermission, paused, spectator] =
+            std::array::from_fn(|i| LIVE_STATE[i].load(Ordering::Relaxed));
+        params.intermission = intermission;
+        params.paused = paused;
+        params.spectator = spectator;
     }
-}
-
-fn keep_state(params: &RefParamsPartial) {
-    let state = [params.intermission, params.paused, params.spectator];
-    for (slot, value) in LIVE_STATE.iter().zip(state) {
-        slot.store(value, Ordering::Relaxed);
-    }
-}
-
-fn put_state_back(params: &mut RefParamsPartial) {
-    let [intermission, paused, spectator] =
-        std::array::from_fn(|i| LIVE_STATE[i].load(Ordering::Relaxed));
-    params.intermission = intermission;
-    params.paused = paused;
-    params.spectator = spectator;
 }
 
 /// Called right after `client.dll`'s `V_CalcRefdef`, with what
@@ -197,35 +197,52 @@ pub unsafe fn after_calc_refdef(params: *mut RefParamsPartial, main_view: bool) 
     if params.is_null() || INSTALLED_BASE.load(Ordering::Relaxed) == 0 {
         return;
     }
-    let views = if main_view {
-        &FIRST_VIEWS
-    } else {
-        &SECOND_VIEWS
+    let playback = Playback {
+        pov_demo: crate::anim_fix::pov_demo_playing(),
+        on: SETTING.on(),
+        hlae_records: crate::hlae_recording::on(),
     };
-    views.fetch_add(1, Ordering::Relaxed);
     // Safety: the caller's.
-    let asked = unsafe { (*params).next_view };
-    let recording = crate::hlae_recording::on();
-    if let Some(next) = next_view(main_view, SETTING.on(), recording, asked) {
-        NEXT_VIEW.store(next, Ordering::Relaxed);
-    } else if asked != 0 {
-        // Safety: the caller's.
-        unsafe { (*params).next_view = ended(crate::anim_fix::pov_demo_playing(), asked) };
+    let held_back = after(unsafe { &mut *params }, main_view, playback);
+    if held_back {
+        crate::pov_map_keys::map_held_back_from_recording();
     }
 }
 
-/// What the stub stores into the engine's `nextView` in a POV demo, once the
-/// client has asked for `asked`: the game's own 0 while the setting is off or
-/// HLAE records. `None` after the map view's own call, which leaves it alone.
-fn next_view(main_view: bool, on: bool, hlae_records: bool, asked: i32) -> Option<i32> {
-    main_view.then_some(if on && !hlae_records { asked } else { 0 })
+/// What [`after`] decides by.
+#[derive(Clone, Copy)]
+struct Playback {
+    pov_demo: bool,
+    /// [`SETTING`].
+    on: bool,
+    hlae_records: bool,
 }
 
-/// `nextView` after a map view's own call that left it at `asked`: 0 in a POV
-/// demo, since the client never wants a third view and the engine's loop has
-/// no other way out.
-fn ended(pov_demo_playing: bool, asked: i32) -> i32 {
-    if pov_demo_playing { 0 } else { asked }
+/// After the main view's call, keeps what the stub stores into the engine's
+/// `nextView`: the map view the client asked for, or the game's own 0 while
+/// the setting is off or HLAE records. The map view's own call leaves that
+/// alone, and is ended if it still asks for another view in a POV demo: the
+/// client never wants a third, and the engine's loop has no other way out.
+///
+/// True when a map that would show is held back from HLAE's recording.
+fn after(params: &mut RefParamsPartial, main_view: bool, playback: Playback) -> bool {
+    let Playback {
+        pov_demo,
+        on,
+        hlae_records,
+    } = playback;
+    if !main_view {
+        SECOND_VIEWS.fetch_add(1, Ordering::Relaxed);
+        if pov_demo {
+            params.next_view = 0;
+        }
+        return false;
+    }
+    FIRST_VIEWS.fetch_add(1, Ordering::Relaxed);
+    let asked = params.next_view;
+    let shown = if on && !hlae_records { asked } else { 0 };
+    NEXT_VIEW.store(shown, Ordering::Relaxed);
+    pov_demo && on && hlae_records && asked != 0
 }
 
 /// The stub: the kept bytes, `nextView = [value]`, then back past the span.
@@ -341,54 +358,126 @@ mod tests {
         }
     }
 
+    /// The tests below share the module's statics.
+    static VIEWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A POV demo on screen with the setting on.
+    const SHOWS: Playback = Playback {
+        pov_demo: true,
+        on: true,
+        hlae_records: false,
+    };
+
+    fn view(next_view: i32) -> RefParamsPartial {
+        // Safety: numbers and raw pointers, for which all zeroes is a value.
+        let mut params: RefParamsPartial = unsafe { std::mem::zeroed() };
+        params.next_view = next_view;
+        params
+    }
+
+    /// What the stub stores after a main view that asked for `asked`, and
+    /// whether that is a map held back from a recording.
+    fn main_view(asked: i32, playback: Playback) -> (i32, bool) {
+        let held_back = after(&mut view(asked), true, playback);
+        (NEXT_VIEW.load(Ordering::Relaxed), held_back)
+    }
+
     /// #1822: off, the default, a POV demo's playback is the game's own.
     #[test]
     fn off_the_map_view_is_cancelled_as_the_game_does() {
-        assert_eq!(next_view(true, false, false, 1), Some(0));
+        let _views = lock_recover::lock_or_recover(&VIEWS);
+        let off = Playback { on: false, ..SHOWS };
+        assert_eq!(main_view(1, off), (0, false));
         assert!(!SETTING.fallback.load(Ordering::Relaxed), "off by default");
     }
 
     #[test]
     fn on_the_viewers_own_map_setting_decides() {
-        let on = |asked| next_view(true, true, false, asked);
-        assert_eq!(on(1), Some(1), "_cl_minimap asks for a map");
-        assert_eq!(on(0), Some(0), "_cl_minimap 0, or a zoomed scope");
+        let _views = lock_recover::lock_or_recover(&VIEWS);
+        assert_eq!(main_view(1, SHOWS).0, 1, "_cl_minimap asks for a map");
+        assert_eq!(main_view(0, SHOWS).0, 0, "_cl_minimap 0, or zoomed in");
     }
 
     #[test]
     fn the_map_view_is_cancelled_while_hlae_records() {
-        assert_eq!(next_view(true, true, true, 1), Some(0));
+        let _views = lock_recover::lock_or_recover(&VIEWS);
+        let records = Playback {
+            hlae_records: true,
+            ..SHOWS
+        };
+        assert_eq!(main_view(1, records).0, 0);
     }
 
-    /// It asks for no map itself; keeping that would lose the map from any
-    /// frame drawn again without a new main view.
+    #[test]
+    fn a_map_held_back_from_a_recording_is_noted() {
+        let _views = lock_recover::lock_or_recover(&VIEWS);
+        let records = Playback {
+            hlae_records: true,
+            ..SHOWS
+        };
+        assert!(main_view(1, records).1);
+        assert!(!main_view(0, records).1, "no map up");
+        let off = Playback {
+            on: false,
+            ..records
+        };
+        assert!(!main_view(1, off).1, "it wouldn't show anyway");
+        let hltv = Playback {
+            pov_demo: false,
+            ..records
+        };
+        assert!(!main_view(1, hltv).1, "HLAE's own doing");
+    }
+
     #[test]
     fn the_map_views_own_call_leaves_the_kept_value_alone() {
-        assert_eq!(next_view(false, true, false, 0), None);
-        assert_eq!(next_view(false, true, false, 1), None);
-        assert_eq!(next_view(false, false, true, 0), None);
+        let _views = lock_recover::lock_or_recover(&VIEWS);
+        assert_eq!(main_view(1, SHOWS).0, 1);
+        assert!(!after(&mut view(0), false, SHOWS));
+        assert_eq!(NEXT_VIEW.load(Ordering::Relaxed), 1);
     }
 
     /// The frame that ends a recorded pause: live unpaused, recorded paused.
     #[test]
-    fn the_map_view_is_worked_out_with_the_live_pause_state() {
-        // Safety: numbers and raw pointers, for which all zeroes is a value.
-        let mut params: RefParamsPartial = unsafe { std::mem::zeroed() };
-        params.spectator = 1;
-        keep_state(&params);
-        // The engine copies the recorded view over it.
-        (params.intermission, params.paused, params.spectator) = (1, 1, 0);
-        put_state_back(&mut params);
-        assert_eq!(
-            (params.intermission, params.paused, params.spectator),
-            (0, 0, 1)
-        );
+    fn a_pov_demos_map_view_gets_the_main_views_state_back() {
+        let _views = lock_recover::lock_or_recover(&VIEWS);
+        let state = |p: &RefParamsPartial| (p.intermission, p.paused, p.spectator);
+        for (pov_demo, expected) in [(true, (0, 0, 1)), (false, (1, 1, 0))] {
+            let mut params = view(0);
+            params.spectator = 1;
+            before(&mut params, true, pov_demo);
+            // The engine copies the recorded view over it.
+            (params.intermission, params.paused, params.spectator) = (1, 1, 0);
+            before(&mut params, false, pov_demo);
+            assert_eq!(state(&params), expected, "POV demo: {pov_demo}");
+        }
     }
 
     #[test]
-    fn a_map_view_that_asks_for_another_is_ended() {
-        assert_eq!(ended(true, 1), 0);
-        assert_eq!(ended(false, 1), 1, "HLTV and live play are the game's own");
+    fn a_map_view_left_asking_is_ended_only_in_a_pov_demo() {
+        let _views = lock_recover::lock_or_recover(&VIEWS);
+        let mut params = view(1);
+        after(&mut params, false, SHOWS);
+        assert_eq!(params.next_view, 0);
+        let hltv = Playback {
+            pov_demo: false,
+            ..SHOWS
+        };
+        let mut params = view(1);
+        after(&mut params, false, hltv);
+        assert_eq!(params.next_view, 1, "the game's own there");
+    }
+
+    /// Without it the map gets into HLAE's clips (#897).
+    #[test]
+    fn hlaes_recording_is_asked_about_after_each_view() {
+        let source = include_str!("overview_in_pov.rs");
+        let body = source
+            .split("pub unsafe fn after_calc_refdef(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("after_calc_refdef's body");
+        assert!(body.contains("hlae_records: crate::hlae_recording::on(),"));
     }
 
     #[test]

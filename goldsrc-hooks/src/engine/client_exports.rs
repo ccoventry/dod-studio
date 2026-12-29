@@ -297,8 +297,8 @@ pub(super) unsafe extern "C" fn tramp_draw_normal_triangles() {
 }
 
 /// Runs `client.dll`'s own `HUD_DrawTransparentTriangles` (where the sniper
-/// scope is drawn), after `demo_scope` and `position` have read the
-/// view being rendered, and with its black fill around the scope (#799).
+/// scope is drawn), after `demo_scope` and `position` have read the view being
+/// rendered, and with its black fill around the scope (#799).
 pub(super) unsafe extern "C" fn tramp_draw_transparent_triangles() {
     let real = REAL_DRAW_TRANSPARENT_TRIANGLES.load(Ordering::Acquire);
     if real.is_null() {
@@ -671,5 +671,17 @@ mod tests {
             .expect("it runs the client's own code");
         assert!(before.contains("crate::overview_in_pov::before_calc_refdef(pparams, main_view)"));
         assert!(after.contains("crate::overview_in_pov::after_calc_refdef(pparams, main_view)"));
+    }
+
+    /// Without it `ds_debug_texture` has no view to ask from (#897).
+    #[test]
+    fn the_drawn_view_is_noted_before_the_clients_triangles() {
+        let source = include_str!("client_exports.rs");
+        let (before, _) = source
+            .split("fn tramp_draw_transparent_triangles(")
+            .nth(1)
+            .and_then(|body| body.split_once("unsafe { real() }"))
+            .expect("tramp_draw_transparent_triangles runs the client's own code");
+        assert!(before.contains("crate::position::note_drawn_view();"));
     }
 }
