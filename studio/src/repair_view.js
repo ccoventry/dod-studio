@@ -78,13 +78,13 @@ export function repairProgressBar() {
  * The Damaged Demos tab's "Breaks at" cell for a demo's first hole: `{ text,
  * title }`. A first hole where the file was cut off before its end
  * (`cut_at_hole`, #1983) says so; a gap ahead of such a cut reads as a gap,
- * and one with nothing unread is a recording that lost only its directory.
+ * and a recording that lost only its directory (`all_there`) as no gap.
  * `size(bytes)` words the bytes left unread.
  */
 export function breaksAtCell(hole, size) {
   const R = STRINGS.REPAIR;
   const clock = clockFloor(hole?.after_secs || 0);
-  if (hole?.no_directory && !hole.cut_at_hole && !hole.bytes_unread) return { text: R.NO_GAP, title: R.NO_GAP_TITLE };
+  if (hole?.all_there) return { text: R.NO_GAP, title: R.NO_GAP_TITLE };
   const rest = size(hole?.bytes_unread || 0);
   return hole?.cut_at_hole
     ? { text: R.cutOffAt(clock, rest), title: R.cutOffTitle(clock, hole.missing_end) }

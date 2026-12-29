@@ -117,9 +117,8 @@ pub(crate) fn refuse_damage_taken_for_the_end(demo: &Demo, bytes: &[u8]) -> Resu
         .ok()
         .and_then(|(_, damage)| damage)
         .filter(|d| (d.byte_offset as u64) < hole.byte_offset);
-    // The recording's end is the file's, less what a copy left as zeros.
-    let rest = bytes.get(hole.byte_offset as usize..).unwrap_or_default();
-    if damage.is_none() && (hole.cut_at_hole || rest.iter().all(|&b| b == 0)) {
+    // With a wrong address the parser reads the directory as frames.
+    if damage.is_none() && hole.cut_at_hole && !hole.wrong_address {
         return Ok(());
     }
     let last = demo.directory.entries.iter().rev().find_map(|e| {

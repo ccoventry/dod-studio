@@ -255,8 +255,8 @@ fn stopped_copy_end(bytes: &[u8]) -> Option<usize> {
 /// lost with the end of the file). Damage to those four bytes can name any
 /// place in the recording, so where no directory reads at the address the one
 /// at the end of the file counts, and without that the address is believed
-/// only right behind the frame that closes a recording. The frames of a copy that stopped at full
-/// size end where its zeros start ([`stopped_copy_end`]), as if the file had
+/// only right behind the frame that closes a recording. The frames of a copy
+/// that stopped at full size end where its zeros start ([`stopped_copy_end`]), as if the file had
 /// been cut off there, as the analyzer's tolerant parse reads it. Otherwise
 /// the frame the copy stopped in keeps its header and reads with a body of
 /// zeros, which the repair took for a join (#2059).
@@ -295,20 +295,6 @@ pub(crate) fn first_section_end(bytes: &[u8], end: usize) -> Option<usize> {
             return Some(pos);
         }
     }
-}
-
-/// Whether the recording was closed right where its frames stop, at `at`: the
-/// frame that ends its playback is the last one, though the directory after it
-/// is gone. In a file whose rest is zeros that frame can end in some of them,
-/// so it can also start at `at`. `e0` is the end of the signon, which closes on
-/// such a frame of its own.
-pub(super) fn is_closed_at(bytes: &[u8], e0: usize, at: usize) -> bool {
-    let starts_at = || {
-        bytes.get(at) == Some(&NEXT_SECTION)
-            && only_zeros_from(bytes, (at + FRAME_HEADER_SIZE).min(bytes.len()))
-    };
-    (at > e0 && follows_a_section_end(bytes, at))
-        || (starts_at() && follows_a_section_end(bytes, at + FRAME_HEADER_SIZE))
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ use super::directory::{Entry, directory_at_end, entries, follows_a_section_end};
 use super::frame_walk::{
     DEMO_HEADER_SIZE, DIRECTORY_OFFSET_POS, FRAME_HEADER_SIZE, MIN_RUN_FRAMES, NEXT_SECTION, Run,
     entry0_end, frame_end, frame_starts, frame_time, frame_type, frames_end, incoming_sequence,
-    is_closed_at, walk,
+    only_zeros_from, walk,
 };
 use super::joins::JOIN_SEQUENCE_JUMP;
 
@@ -37,13 +37,14 @@ const MIN_FRAMES_BEFORE_JOIN: usize = 2;
 /// Frames at each side of a hole whose times are checked against the
 /// recording around them ([`drop_misplaced_edge_frames`]).
 const EDGE_FRAMES: usize = 8;
+/// Frames whose median says what the recording's clock reads at a place.
+const CLOCK_FRAMES: usize = EDGE_FRAMES * 3;
 /// The most that is left of a damaged directory behind a recording's end: more
 /// can hold recording. The game writes one of two entries, 188 bytes.
 const MAX_DIRECTORY_REST: usize = 4096;
-/// How far into its clock a second recording behind a hole can start: the hole
-/// can hold its first frames. A block of the same recording written over a
-/// later part of it steps the clock back too, and mostly to later than this.
-const NEW_CLOCK_SECS: f32 = 30.0;
+/// The longest stretch taken for an old block of the recording written over a
+/// later part of it ([`leave_out_old_blocks`]).
+const MAX_OLD_BLOCK: usize = 4 * 1024 * 1024;
 /// How far an edge frame's time may stray from its side of the hole.
 const EDGE_TIME_SLACK_SECS: f32 = 1.0;
 
@@ -142,20 +143,16 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
     let mut pos = DEMO_HEADER_SIZE;
     let mut last_time = 0.0f32;
     let mut stopped_early = false;
-    // Whether the recording ended where its frames stop, not at damage.
-    let is_whole_at = |at: usize| {
-        !no_directory || directory_at_end(bytes) == Some(end) || is_closed_at(bytes, e0, at)
-    };
     for hole in 0..=MAX_HOLES {
         if (hooks.is_cancelled)() {
             return Err(BridgeError::Cancelled);
         }
         (hooks.progress)(pos as f32 / end as f32);
-        let (mut starts, mut break_at) = frame_starts(bytes, pos, end);
-        if no_directory && let Some(directory) = directory_among(bytes, e0, &starts) {
-            starts.pop();
-            break_at = directory;
-        }
+        let (mut starts, break_at) = match no_directory {
+            true => frames_before_directory(bytes, e0, pos, end),
+            false => frame_starts(bytes, pos, end),
+        };
+        let all_there = !no_directory || is_all_there(bytes, e0, end, &starts, break_at);
         let reached_end = break_at >= end.saturating_sub(END_SLACK_BYTES);
         if hole == 0 && reached_end && !no_directory {
             return Ok(Bridged::default());
@@ -198,7 +195,7 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
             // The repair ends before the recording does: the file was cut
             // off, or the end of the last stretch does not parse (or none of
             // it does), which no cut lists.
-            stopped_early = !(kept_whole && is_whole_at(break_at));
+            stopped_early = !(kept_whole && all_there);
             break;
         }
         if hole == MAX_HOLES {
@@ -209,12 +206,8 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
             Some(next) => pos = next,
             None if (hooks.is_cancelled)() => return Err(BridgeError::Cancelled),
             None => {
-                // What doesn't read behind the recording's own end is what is
-                // left of its directory.
-                let is_directory = no_directory
-                    && end - break_at <= MAX_DIRECTORY_REST
-                    && is_closed_at(bytes, e0, break_at);
-                stopped_early = !(kept_whole && is_directory);
+                // What doesn't read can be what is left of the directory.
+                stopped_early = !(kept_whole && no_directory && all_there);
                 break;
             }
         }
@@ -224,6 +217,7 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
     {
         return Err(BridgeError::NothingParses);
     }
+    let other_recording = leave_out_old_blocks(bytes, e0, &mut segments, &mut trims);
     make_room_for_joins(bytes, e0, &mut segments, &trims)?;
     let (frames, edge_frames_dropped) = drop_misplaced_edge_frames(bytes, e0, &segments);
     let cuts = cuts_between(bytes, &segments, &frames);
@@ -234,48 +228,146 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
         cuts,
         edge_frames_dropped,
         bytes_kept,
-        bytes_total: recording_end(bytes, end) - e0,
+        bytes_total: match stopped_early {
+            true => recording_end(bytes, end) - e0,
+            false => end - e0,
+        },
         stopped_early,
         other_recording: entries(bytes).iter().filter(|e| e.is_playback()).count() > 1
-            || clock_starts_over(bytes, e0, &segments, &frames),
+            || other_recording
+            || clock_starts_over(bytes, e0, &frames),
     })
 }
 
-/// The last of the frames `starts` when it is a directory that doesn't read:
-/// its entry count, 1 to a few, passes for a frame's type, with the zeros after
-/// it for a time of 0 s. It is right behind the frame that ends the playback.
-fn directory_among(bytes: &[u8], e0: usize, starts: &[usize]) -> Option<usize> {
-    starts.last().copied().filter(|&last| {
-        last > e0 && follows_a_section_end(bytes, last) && frame_time(bytes, last) == Some(0.0)
-    })
-}
-
-/// Whether the clock starts over somewhere past the signon in what is kept
-/// (`pieces`: `segments` less the damaged edge frames), where only another
-/// recording's can: behind a section end, or behind a hole and near 0
-/// ([`NEW_CLOCK_SECS`]). Told by the frames on both sides, so no damaged time
-/// decides it.
-fn clock_starts_over(bytes: &[u8], e0: usize, segments: &[Segment], pieces: &[Segment]) -> bool {
-    const SIDE: usize = EDGE_FRAMES * 3;
-    let after_signon = |s: &Segment| Segment {
-        start: s.start.max(e0),
-        stop: s.stop.max(e0),
+/// The frames of a demo that lost its directory from `start` up to where they
+/// stop, as [`frame_starts`] has them, less a directory at their end that
+/// doesn't read: its entry count, 1 to a few, passes for a frame's type, with
+/// the zeros after it for a time of 0 s, right behind the frame that ends the
+/// playback.
+pub(super) fn frames_before_directory(
+    bytes: &[u8],
+    e0: usize,
+    start: usize,
+    end: usize,
+) -> (Vec<usize>, usize) {
+    let (mut starts, stop) = frame_starts(bytes, start, end);
+    let is_directory = |&at: &usize| {
+        at >= e0 && follows_a_section_end(bytes, at) && frame_time(bytes, at) == Some(0.0)
     };
+    match starts.pop_if(|at| is_directory(at)) {
+        Some(directory) => (starts, directory),
+        None => (starts, stop),
+    }
+}
+
+/// Whether the recording of a demo that lost its directory is all there: its
+/// frames, `starts`, stop at `stop` because it ended, not at damage. The frame
+/// that closes it is the last of them, or the last thing in a file whose rest is
+/// zeros, some of them its own. What follows it is then what is left of the
+/// directory: little, and none of it a frame of the time the recording was at.
+pub(super) fn is_all_there(
+    bytes: &[u8],
+    e0: usize,
+    end: usize,
+    starts: &[usize],
+    stop: usize,
+) -> bool {
+    if directory_at_end(bytes) == Some(end) {
+        return stop + END_SLACK_BYTES >= end;
+    }
+    let is_section_end = |at: usize| at >= e0 && bytes.get(at) == Some(&NEXT_SECTION);
+    let rest_at = (stop + FRAME_HEADER_SIZE).min(bytes.len());
+    if is_section_end(stop) && only_zeros_from(bytes, rest_at) {
+        return true;
+    }
+    let timed = |&&at: &&usize| bytes[at] != NEXT_SECTION && bytes[at] != u8::MAX;
+    let last_time = (starts.iter().rev().find(timed)).and_then(|&at| frame_time(bytes, at));
+    let goes_on = |at: usize| {
+        frame_end(bytes, at, end).is_some()
+            && bytes[at] != u8::MAX
+            && (frame_time(bytes, at).zip(last_time))
+                .is_some_and(|(time, last)| (time - last).abs() < EDGE_TIME_SLACK_SECS)
+    };
+    starts.last().is_some_and(|&last| is_section_end(last))
+        && end.saturating_sub(stop) <= MAX_DIRECTORY_REST
+        && !(stop..end).any(goes_on)
+}
+
+/// Leaves out the segments where the clock steps back over a hole and a later
+/// one brings it past where it was: an old block of the recording, written over
+/// a part of it. Answers whether the clock stepped back for good, which only
+/// another recording's does. Told by the frames on both sides of a hole, so no
+/// damaged time decides it.
+fn leave_out_old_blocks(
+    bytes: &[u8],
+    e0: usize,
+    segments: &mut Vec<Segment>,
+    trims: &mut Vec<Option<Trim>>,
+) -> bool {
+    let clocks = |seg: &Segment| {
+        let frames = timed_frames(bytes, after_signon(e0, seg));
+        let first: Vec<&TimedFrame> = frames.iter().take(CLOCK_FRAMES).collect();
+        let last: Vec<&TimedFrame> = frames.iter().rev().take(CLOCK_FRAMES).collect();
+        (median_time(&first).zip(median_time(&last))).filter(|_| frames.len() >= EDGE_FRAMES)
+    };
+    // Where each segment's clock starts and ends.
+    let mut times: Vec<Option<(f32, f32)>> = segments.iter().map(clocks).collect();
+    let mut reached: Option<f32> = None;
+    let mut i = 0;
+    while i < segments.len() {
+        let Some((first, last)) = times[i] else {
+            i += 1;
+            continue;
+        };
+        if let Some(reached) = reached
+            && first < reached - EDGE_TIME_SLACK_SECS
+        {
+            let goes_on = |t: &Option<(f32, f32)>| {
+                t.is_some_and(|(first, _)| first >= reached - EDGE_TIME_SLACK_SECS)
+            };
+            let Some(after) = times[i..].iter().position(goes_on).map(|n| i + n) else {
+                return true;
+            };
+            let block: usize = segments[i..after].iter().map(|s| s.stop - s.start).sum();
+            if block > MAX_OLD_BLOCK {
+                return true;
+            }
+            segments.drain(i..after);
+            trims.drain(i..after);
+            times.drain(i..after);
+            continue;
+        }
+        reached = Some(last);
+        i += 1;
+    }
+    false
+}
+
+/// `seg` without what of it is in the signon, which ends at `e0`.
+fn after_signon(e0: usize, seg: &Segment) -> Segment {
+    Segment {
+        start: seg.start.max(e0),
+        stop: seg.stop.max(e0),
+    }
+}
+
+/// Whether the clock starts over behind a section end past the signon in the
+/// kept `pieces`, where only another recording's can. Told as
+/// [`leave_out_old_blocks`] tells it.
+fn clock_starts_over(bytes: &[u8], e0: usize, pieces: &[Segment]) -> bool {
     let frames: Vec<TimedFrame> = (pieces.iter())
-        .flat_map(|piece| timed_frames(bytes, after_signon(piece)))
+        .flat_map(|piece| timed_frames(bytes, after_signon(e0, piece)))
         .collect();
-    let section_ends =
-        (pieces.iter()).flat_map(|piece| stray_section_ends(bytes, &[], e0, after_signon(piece)));
-    let holes = segments.iter().skip(1).map(|s| (s.start, NEW_CLOCK_SECS));
-    let section_ends = section_ends.map(|at| (at, f32::MAX));
-    section_ends.chain(holes).any(|(at, latest)| {
+    let mut section_ends = (pieces.iter())
+        .flat_map(|piece| stray_section_ends(bytes, &[], e0, after_signon(e0, piece)));
+    section_ends.any(|at| {
         let (before, after) = frames.split_at(frames.partition_point(|f| f.start < at));
-        let before: Vec<&TimedFrame> = before.iter().rev().take(SIDE).collect();
-        let after: Vec<&TimedFrame> = after.iter().take(SIDE).collect();
-        after.len() == SIDE
-            && (median_time(&before).zip(median_time(&after))).is_some_and(|(before, after)| {
-                after < latest && after < before - EDGE_TIME_SLACK_SECS
-            })
+        let before: Vec<&TimedFrame> = before.iter().rev().take(CLOCK_FRAMES).collect();
+        let after: Vec<&TimedFrame> = after.iter().take(CLOCK_FRAMES).collect();
+        before.len() >= EDGE_FRAMES
+            && after.len() == CLOCK_FRAMES
+            && (median_time(&before).zip(median_time(&after)))
+                .is_some_and(|(before, after)| after < before - EDGE_TIME_SLACK_SECS)
     })
 }
 
@@ -623,7 +715,9 @@ fn drop_misplaced_edge_frames(
             return;
         };
         for f in edge {
-            if (f.time - reference).abs() > EDGE_TIME_SLACK_SECS {
+            // In the first second of play a time near zero is in line, but one
+            // this near and not zero is another field read as a time.
+            if (f.time - reference).abs() > EDGE_TIME_SLACK_SECS || is_no_time(f.time) {
                 drop_at.push((f.start, f.stop));
             }
         }
@@ -668,6 +762,12 @@ fn drop_misplaced_edge_frames(
         }
     }
     (kept, drop_at.len())
+}
+
+/// Whether no clock ever reads `time`: closer to 0 than any frame rate gets,
+/// yet not 0.
+fn is_no_time(time: f32) -> bool {
+    time != 0.0 && time.abs() < f32::EPSILON
 }
 
 /// The holes between `segments`, timed by the frames kept around each one

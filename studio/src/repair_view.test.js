@@ -14,7 +14,7 @@ describe('breaksAtCell', () => {
     expect(cut.title).toBe("Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.");
     const short = breaksAtCell({ after_secs: 410.2, bytes_unread: 20, no_directory: true, cut_at_hole: true, missing_end: true }, size);
     expect(short.title).toBe(STRINGS.REPAIR.cutOffTitle('6:50', true));
-    const list = breaksAtCell({ after_secs: 308.7, bytes_unread: 0, no_directory: true, cut_at_hole: false }, size);
+    const list = breaksAtCell({ after_secs: 308.7, bytes_unread: 0, no_directory: true, cut_at_hole: true, all_there: true }, size);
     expect(list.text).toBe('No gap, the list of its parts');
     expect(list.title).toContain('The recording is all there');
     const gap = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: false, cut_at_hole: false }, size);

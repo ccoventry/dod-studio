@@ -103,7 +103,7 @@ pub fn refusal(reason: &Refusal) -> String {
             format!("{count} entity counts disagree with what the game holds")
         }
         Refusal::SeveralRecordings => {
-            "it holds more than one recording, and a repair could keep only the first".to_string()
+            "its clock starts over partway, as in a demo joined from two recordings, and a repair can't keep both".to_string()
         }
         Refusal::StillStalls { at_secs } => {
             format!(

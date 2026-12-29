@@ -547,6 +547,8 @@ mod tests {
                 bytes_unread: 0,
                 no_directory: false,
                 cut_at_hole: false,
+                all_there: false,
+                wrong_address: false,
                 missing_end: false,
             },
             repaired: None,

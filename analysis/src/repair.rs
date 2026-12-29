@@ -408,8 +408,13 @@ fn repair_address(
         return Ok(None);
     }
     let stalled = repair_stall(&fixed, report_step, is_cancelled)?;
-    if !matches!(stalled, RepairOutcome::NotDamaged) {
-        return Ok(Some(stalled));
+    match &stalled {
+        RepairOutcome::NotDamaged => {}
+        // The parser stopped at a section end in the middle.
+        RepairOutcome::Repaired { report, .. } if report.checks.frames < starts.len() => {
+            return Ok(None);
+        }
+        _ => return Ok(Some(stalled)),
     }
     let checks = check(&fixed, &mut |f| report_step(RepairStep::Checking, f));
     // A frame that doesn't parse, or an entry that names the wrong frames.
@@ -559,10 +564,15 @@ pub struct FirstHole {
     pub no_directory: bool,
     /// This hole is where the file was cut off: it has no directory and its
     /// frames read up to its end, the last one cut short at most. False for a
-    /// recording that is all there, without its directory or with a wrong
-    /// address of it, and for a gap, even in a file that also lost its directory, whose repair cuts the
+    /// gap, even in a file that also lost its directory, whose repair cuts the
     /// gap out and brings back what follows it (#1983).
     pub cut_at_hole: bool,
+    /// The recording is all there: only its directory, or the header's address
+    /// of it, is damaged or gone.
+    pub all_there: bool,
+    /// The directory reads, at the end of the file, and the header names
+    /// another place for it.
+    pub wrong_address: bool,
     /// The file lacks the end of a recording that was finished
     /// ([`missing_end`]), whatever this hole is: a repair can't bring it back,
     /// but a fuller copy of the demo can.
@@ -579,23 +589,28 @@ pub struct FirstHole {
 /// frame whose header is intact is not a hole; the analyzer's tolerant parse
 /// (#811) still sees it.
 pub fn find_first_hole(bytes: &[u8]) -> Option<FirstHole> {
-    let end = frame_walk::frames_end(bytes);
-    let run = frame_walk::walk(bytes, frame_walk::DEMO_HEADER_SIZE, end, usize::MAX);
+    let end = frames_end(bytes);
+    let start = frame_walk::DEMO_HEADER_SIZE;
     let no_directory = lost_directory(bytes);
-    let is_closed = || {
-        directory::directory_at_end(bytes) == Some(end)
-            || frame_walk::entry0_end(bytes, end)
-                .is_some_and(|e0| frame_walk::is_closed_at(bytes, e0, run.cut))
-    };
-    (no_directory || run.cut < end.saturating_sub(bridge::END_SLACK_BYTES)).then(|| FirstHole {
-        after_secs: bridge::time_at_end(bytes, frame_walk::DEMO_HEADER_SIZE, run.cut)
-            .or(run.last_time)
-            .unwrap_or(0.0),
-        byte_offset: run.cut as u64,
-        bytes_unread: end.saturating_sub(run.cut) as u64,
+    let mut cut = frame_walk::walk(bytes, start, end, usize::MAX).cut;
+    if !no_directory && cut >= end.saturating_sub(bridge::END_SLACK_BYTES) {
+        return None;
+    }
+    let mut all_there = false;
+    if no_directory && let Some(e0) = frame_walk::entry0_end(bytes, end) {
+        let (starts, stop) = bridge::frames_before_directory(bytes, e0, start, end);
+        all_there = bridge::is_all_there(bytes, e0, end, &starts, stop);
+        cut = stop;
+    }
+    Some(FirstHole {
+        after_secs: bridge::time_at_end(bytes, start, cut).unwrap_or(0.0),
+        byte_offset: cut as u64,
+        bytes_unread: end.saturating_sub(cut) as u64,
         no_directory,
-        cut_at_hole: no_directory && frame_walk::cut_short_at(bytes, run.cut, end) && !is_closed(),
-        missing_end: no_directory && missing_end(bytes),
+        cut_at_hole: no_directory && (all_there || frame_walk::cut_short_at(bytes, cut, end)),
+        all_there,
+        wrong_address: no_directory && directory::directory_at_end(bytes) == Some(end),
+        missing_end: no_directory && !all_there && missing_end(bytes),
     })
 }
 

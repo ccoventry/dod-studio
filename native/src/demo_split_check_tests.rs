@@ -453,6 +453,14 @@ fn a_damaged_demo_without_a_directory_is_repaired_first() {
     no_address.truncate(directory as usize);
     let demo = dem::open_demo_from_bytes(&no_address).unwrap();
     assert_eq!(refuse_damage_taken_for_the_end(&demo, &no_address), Ok(()));
+    // A byte short of the frame that closes it, or a few past it: a crash.
+    let mut crashed = two_map_demo(200.0, false);
+    crashed[crate::patch::DIRECTORY_OFFSET_POS..][..4].fill(0);
+    for length in [directory as usize - 1, directory as usize + 5] {
+        let crashed = &crashed[..length];
+        let demo = dem::open_demo_from_bytes(crashed).unwrap();
+        assert_eq!(refuse_damage_taken_for_the_end(&demo, crashed), Ok(()));
+    }
     // Undamaged, it splits as far as it was recorded.
     std::fs::write(&path, &whole).unwrap();
     assert_eq!(split(&path, Keep::AtLeast(60.0)).unwrap().written.len(), 2);

@@ -43,6 +43,29 @@ fn damage_that_reads_as_a_section_end_ends_nothing() {
     }
 }
 
+/// Behind a stray section end the rest of its frame can read as a packet of any
+/// number, which got thousands of filler packets to join it to the recording.
+/// Its time gives it away, though in the first second no time is far off.
+#[test]
+fn a_section_end_in_the_first_second_gets_no_filler() {
+    let whole = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../test-fixtures/dodstudio_benchmark_anzio.dem"
+    ))
+    .unwrap();
+    let end = frame_walk::frames_end(&whole);
+    let e0 = frame_walk::entry0_end(&whole, end).unwrap();
+    let (starts, _) = frame_walk::frame_starts(&whole, e0, end);
+    for frame in [24, 30, 35] {
+        assert_eq!(whole[starts[frame]], 4);
+        let mut bytes = whole.clone();
+        bytes[starts[frame]] = NEXT_SECTION;
+        bytes[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE].fill(0);
+        let (report, _) = repaired(&bytes);
+        assert!(report.checks.frames < starts.len(), "{frame}: {report:?}");
+    }
+}
+
 /// A result that parses to fewer frames than were kept is never returned,
 /// however few are missing.
 #[test]
@@ -85,7 +108,8 @@ fn a_damaged_directory_address_ends_no_recording() {
     bytes[DIRECTORY_OFFSET_POS + 2] = 0x10;
     assert!(lost_directory(&bytes));
     let hole = find_first_hole(&bytes).unwrap();
-    assert!(!hole.cut_at_hole && !hole.missing_end, "{hole:?}");
+    assert!(hole.all_there && hole.wrong_address, "{hole:?}");
+    assert!(!hole.missing_end, "{hole:?}");
     let (report, kept) = repaired(&bytes);
     assert_eq!(kept, playback_frames(&whole));
     assert!(!report.ends_at_last_hole, "{report:?}");
@@ -218,13 +242,14 @@ fn a_demo_that_lost_only_its_directory_ends_where_it_ended() {
             "and its address",
             with(&|b| {
                 b[DIRECTORY_OFFSET_POS + 2] ^= 0x11;
-                b[end + 100..end + 120].fill(0xEE);
+                b[end + 180..end + 184].fill(0xEE);
             }),
         ),
     ] {
         assert!(lost_directory(&bytes), "{case}");
         let hole = find_first_hole(&bytes).unwrap();
-        assert!(!hole.cut_at_hole, "{case}: {hole:?}");
+        assert!(hole.all_there && hole.cut_at_hole, "{case}: {hole:?}");
+        assert!(!hole.wrong_address && !hole.missing_end, "{case}: {hole:?}");
         let (report, kept) = repaired(&bytes);
         assert!(!report.ends_at_last_hole, "{case}: {report:?}");
         assert_eq!(kept.len(), frames.len(), "{case}");
@@ -238,6 +263,14 @@ fn a_demo_cut_off_at_its_signon_has_nothing_to_repair() {
     let whole = crate::tests_fixture::fixture();
     let e0 = frame_walk::entry0_end(&whole, directory_of(&whole)).unwrap();
     assert_eq!(repair(&whole[..e0]), Err(RepairError::NothingParses));
+    // Nor with its directory there, damaged, and behind a wrong address.
+    let mut nothing = whole[..e0].to_vec();
+    nothing.extend_from_slice(&whole[e0 - 9..e0]);
+    nothing.extend_from_slice(&whole[directory_of(&whole)..]);
+    let at = nothing.len() - 40;
+    nothing[at..].fill(0xEE);
+    nothing[DIRECTORY_OFFSET_POS + 2] ^= 0x11;
+    assert_eq!(repair(&nothing), Err(RepairError::NothingParses));
 }
 
 /// A block near the end that reads as nothing, with the address damaged too:
@@ -258,4 +291,113 @@ fn a_break_ahead_of_a_directory_is_said() {
     bytes[at] = NEXT_SECTION;
     bytes[at + 9..].fill(0xEE);
     assert!(repaired(&bytes).0.ends_at_last_hole);
+}
+
+/// The network frame a demo is cut off behind can end in bytes that read as a
+/// section end.
+#[test]
+fn a_cut_behind_bytes_that_look_like_a_section_end_is_still_a_cut() {
+    let whole = crate::tests_fixture::fixture();
+    let end = directory_of(&whole);
+    let e0 = frame_walk::entry0_end(&whole, end).unwrap();
+    let (starts, _) = frame_walk::frame_starts(&whole, e0, end);
+    let looks_closed: Vec<usize> = (starts.iter().skip(1).copied())
+        .filter(|&at| directory::follows_a_section_end(&whole, at))
+        .collect();
+    assert!(looks_closed.len() > 10, "{}", looks_closed.len());
+    for at in [looks_closed[0], looks_closed[looks_closed.len() / 2]] {
+        let mut cut = whole[..at].to_vec();
+        cut[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE].fill(0);
+        assert!(!find_first_hole(&cut).unwrap().all_there, "{at}");
+        assert!(repaired(&cut).0.ends_at_last_hole, "{at}");
+    }
+}
+
+/// The type of one of the last frames damaged into a section end, in a demo
+/// without its directory: the few frames behind it are not a directory.
+#[test]
+fn a_break_right_before_the_end_is_said() {
+    let whole = crate::tests_fixture::fixture();
+    let end = directory_of(&whole);
+    let (starts, _) = frame_walk::frame_starts(&whole, DEMO_HEADER_SIZE, end);
+    for back in [3, 10, 25, 40] {
+        let at = starts[starts.len() - back];
+        for case in ["address", "both", "cut off"] {
+            let mut bytes = whole.clone();
+            bytes[at] = NEXT_SECTION;
+            match case {
+                "address" => bytes[DIRECTORY_OFFSET_POS + 2] ^= 0x11,
+                "both" => {
+                    bytes[DIRECTORY_OFFSET_POS + 2] ^= 0x11;
+                    bytes[end + 180..end + 184].fill(0xEE);
+                }
+                _ => bytes.truncate(end),
+            }
+            let (report, kept) = repaired(&bytes);
+            let all = playback_frames(&whole).len();
+            // One frame is the damaged one itself.
+            assert!(
+                report.ends_at_last_hole || kept.len() + 2 >= all,
+                "{back} {case}: {} of {all}, {report:?}",
+                kept.len()
+            );
+        }
+    }
+}
+
+/// An old block of the recording written over a later part of it (a file put
+/// together again by a recovery tool) is cut out, not taken for a second
+/// recording, and its clock never plays.
+#[test]
+fn an_old_block_of_the_recording_is_cut_out() {
+    let whole = crate::tests_fixture::fixture();
+    let end = directory_of(&whole);
+    let e0 = frame_walk::entry0_end(&whole, end).unwrap();
+    let mut left_out = 0;
+    for (from, to) in [
+        (e0, end / 2),
+        (e0 + 1000, end / 2 + 77),
+        (end / 4, end / 2),
+        (end / 4 + 333, end / 2),
+    ] {
+        let mut bytes = whole.clone();
+        bytes.copy_within(from..from + 500_000, to);
+        let (out, report) = match repair(&bytes).unwrap() {
+            RepairOutcome::Repaired { bytes, report } => (bytes, report),
+            // The frame the block starts in kept its time and lost its place
+            // among the packets, which no join can use.
+            RepairOutcome::Refused { reasons, .. } => {
+                assert!(!reasons.contains(&Refusal::SeveralRecordings), "{from}");
+                continue;
+            }
+            RepairOutcome::NotDamaged => panic!("{from}: not damaged"),
+        };
+        assert!(report.percent_kept() > 90.0, "{from}: {report:?}");
+        assert!(
+            steps_back(&playback_frames(&out)) <= 1.0,
+            "{from}: {report:?}"
+        );
+        left_out += usize::from(report.percent_kept() < 97.0);
+    }
+    assert!(left_out > 0);
+}
+
+/// How far the clock of `frames` steps back at most, one damaged frame aside.
+fn steps_back(frames: &[(f32, i32)]) -> f32 {
+    let times: Vec<f32> = frames.iter().map(|f| f.0).filter(|t| *t > 0.0).collect();
+    (times.windows(40).step_by(20))
+        .map(|w| w[0] - w[39])
+        .fold(0.0, f32::max)
+}
+
+/// No directory, and a gap over the join of two recordings that the second one
+/// resumes well into: its clock never gets back to where the first one's was.
+#[test]
+fn a_gap_over_the_join_of_two_recordings_is_refused() {
+    let bytes = joined(|entries| entries.push(entries[1].clone()));
+    let join = directory_of(&crate::tests_fixture::fixture());
+    let mut cut = bytes[..directory_of(&bytes)].to_vec();
+    cut[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE].fill(0);
+    cut[join - 100_000..join + 3_000_000].fill(0xEE);
+    assert_eq!(refused_for(&cut), [Refusal::SeveralRecordings]);
 }
