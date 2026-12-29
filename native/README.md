@@ -1,7 +1,7 @@
 # native
 
 The core engine crate: almost all of DoD Studio's non-UI logic. It drives HLAE
-and `hl.exe` for capture batches (`capture_engine.rs`), scans and patches demo
+and `hl.exe` for capture batches (`capture_engine/`), scans and patches demo
 files (`patch/`), manages takes and FFmpeg transcoding (`hlcr/`), and holds the
 path, disk and hashing helpers the app and the CLIs share. The Studio app
 (`studio/src-tauri`) is a thin Tauri layer over it.

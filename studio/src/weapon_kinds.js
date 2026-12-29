@@ -23,6 +23,9 @@ const KINDS = {
 /** The rifles with a scope. Not the Scoped FG42, an automatic. */
 const SNIPER_RIFLES = new Set(['scoped k98', 'springfield', 'scoped enfield']);
 
+/** The guns, grenades and rockets by the names a scan writes: every weapon but the melee ones. */
+export const RANGED_WEAPONS = Object.entries(KINDS).filter(([kind]) => kind !== 'melee').flatMap(([, names]) => names);
+
 const nameKey = (name) => String(name || '').replace(/^Weapon::/, '').trim().toLowerCase();
 
 const KIND_OF = new Map(Object.entries(KINDS).flatMap(([kind, names]) => names.map((name) => [name.toLowerCase(), kind])));
@@ -31,6 +34,11 @@ const KIND_OF = new Map(Object.entries(KINDS).flatMap(([kind, names]) => names.m
  *  know (the scan's "Unknown" included): such a kill gets no weapon tag. */
 export function weaponKind(name) {
   return KIND_OF.get(nameKey(name)) ?? null;
+}
+
+/** Whether two names are the same weapon, however each was written. */
+export function isSameWeapon(a, b) {
+  return nameKey(a) === nameKey(b);
 }
 
 /** Whether the weapon named `name` is a bolt rifle with a scope. */

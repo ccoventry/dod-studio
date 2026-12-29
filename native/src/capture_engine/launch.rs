@@ -180,8 +180,14 @@ pub(super) fn start_game(
     let handoff = plan.handoff();
     let reuse_game = plan.reuse_game;
 
+    // The batch watches for this folder, so one left from before would read
+    // as this batch done at once; one that isn't Studio's, or can't be
+    // cleared, is left as it is, so the batch can't start (#2273).
     let dummy_path = export_dir.join("DOD_BATCH_DONE");
-    let _ = std::fs::remove_dir_all(&dummy_path);
+    if let Some(msg) = super::workspace::signal_folder_stop(&dummy_path) {
+        super::abort(&batch.tx, &msg);
+        return None;
+    }
 
     let mut cmd = config.build_hlae_process(&plan.extra_args);
 

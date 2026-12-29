@@ -115,3 +115,27 @@ test("a cloud folder's demos with no cache entry are not read", async ({ page })
     .filter((c) => c.cmd === 'index_demo_players' && c.args.paths.length > 0).length);
   expect(reads).toBe(0);
 });
+
+// Demos DoD Studio's own tests made (#2135): the backend leaves them out of
+// the folder's list and says how many.
+test('the Demos list says how many test demos it left out', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => {
+    const browse = window.__mockInvokeHandlers.browse_directory;
+    window.__mockInvokeHandlers.browse_directory = async (args) => {
+      const listing = await browse(args);
+      return { ...listing, test_demos: args.path === 'D:\\Users\\name' ? 2 : 0 };
+    };
+    window.__openDemo('D:\\Users\\name\\x.dem');
+  });
+  await expect(row(page, 'D:\\Users\\name\\a.dem')).toBeVisible();
+  await expect(page.locator('#analyzer-demo-tbody tr').last())
+    .toHaveText('2 test demos left out (Configuration → Pipeline → Show Test Demos).');
+
+  // With a filter nothing matches, the line stays.
+  await page.locator('#analyzer-filter-search').fill('dstest');
+  await expect(page.locator('#analyzer-demo-tbody tr')).toHaveText([
+    'No demos match the current filters.',
+    '2 test demos left out (Configuration → Pipeline → Show Test Demos).',
+  ]);
+});

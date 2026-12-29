@@ -7,6 +7,8 @@ vi.mock('./ipc_bridge.js', () => ({
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
 
 import { GROUP_BY, parseGroupBy, groupDemos } from './queue_group_by.js';
+import { sayInstead } from './instead_words.js';
+import { STRINGS } from './strings.js';
 
 const demo = (name, extra = {}) => ({
   name, path: `C:\\demos\\${name}`, streaks: [], ...extra,
@@ -70,6 +72,17 @@ describe('groupDemos', () => {
       ['HLTV demos · 1 demo, 0 highlights', 'hltv.dem'],
       ['No recording player found · 1 demo, 0 highlights', 'lost.dem'],
     ]);
+  });
+
+  it('has the whole label in the tooltip only when the header cuts it short', () => {
+    const name = 'an old name / '.repeat(12);
+    const shown = [demo('p1.dem', { is_pov: true })];
+    const header = () => groupDemos(shown, GROUP_BY.PLAYER, { recorderOf: () => ({ id: '76561197972576011', name }) })[0];
+    expect(header().title).toBe('');
+    const back = sayInstead(STRINGS.DEMOS_PAGE.INSTEAD);
+    expect(header().text).toMatch(/… · 1 demo, 0 highlights$/);
+    expect(header().title).toMatch(/\(STEAM_/);
+    back();
   });
 
   it('groups by folder without case or slash differences, the full folder in the tooltip', () => {
