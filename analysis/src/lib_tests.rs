@@ -83,7 +83,7 @@ fn find_library_demo(
 /// environment and the PRE install. Panics when it is not there, so an
 /// `#[ignore]`d test that needs it fails loudly instead of passing without
 /// checking anything.
-fn library_demo(name: &str) -> std::path::PathBuf {
+pub(crate) fn library_demo(name: &str) -> std::path::PathBuf {
     let env_folder = std::env::var_os("DOD_ANALYSIS_DEMOS").map(std::path::PathBuf::from);
     find_library_demo(
         name,

@@ -106,11 +106,8 @@ pub async fn link_hlae_ffmpeg(
 
     match result {
         Ok(ini) => {
-            native::log_markdown(&format!(
-                "[hlae-ffmpeg] wrote {} pointing at {} — HLAE can now spawn FFmpeg for \
-                 `mirv_movie_ffmpeg`.",
-                ini.display(),
-                ffmpeg.display()
+            native::log_markdown(&crate::messages::settings::hlae_ffmpeg_linked(
+                &ini, &ffmpeg,
             ));
             Ok(serde_json::json!({ "ini": ini.to_string_lossy() }))
         }
