@@ -85,6 +85,33 @@ describe('asking which copies are on this PC (#1584)', () => {
     expect(t.ask).toHaveBeenCalledTimes(2);
   });
 
+  it('asks about a drive that is back as for an open demo, once the demo was opened', async () => {
+    const [a, b] = [short('a'), short('b')];
+    const gone = [longer('whole', { driveGone: true })];
+    const t = setup([a, b], { [a.path]: gone, [b.path]: gone });
+    t.names();
+    t.copies.opened([a]);
+    await turn();
+    t.target.dispatchEvent(new Event('focus'));
+    await turn();
+    expect(t.askedOf().slice(-2)).toEqual([[[a.path], true], [[b.path], false]]);
+  });
+
+  it('keeps an open demo\'s answer when the one for the list comes after it', async () => {
+    const a = short('a');
+    const t = setup([a], {});
+    let answerList;
+    t.ask.mockImplementation((_, opened) => (opened ? Promise.resolve([[longer('whole')]]) : new Promise((resolve) => { answerList = resolve; })));
+    t.names();
+    await turn();
+    t.copies.opened([a]);
+    await turn();
+    expect(t.names()).toEqual(['E:\\whole.dem']);
+    answerList([[]]);
+    await turn();
+    expect(t.names()).toEqual(['E:\\whole.dem']);
+  });
+
   it('asks nothing again on focus while it is still asking, or with nobody listening', async () => {
     const a = short('a');
     const t = setup([a], { [a.path]: [longer('whole', { driveGone: true })] });
@@ -126,7 +153,7 @@ describe('asking which copies are on this PC (#1584)', () => {
     const t = setup([a, b], { [a.path]: all, [b.path]: all });
     t.names();
     await turn();
-    t.copies.refuse(a, 'E:\\whole.dem');
+    t.copies.refuse(a, 'e:/Whole.dem');
     expect(t.names()).toEqual(['E:\\next.dem', 'E:\\whole.dem']);
     t.copies.refuse(a, 'E:\\next.dem');
     expect(t.names()).toEqual([null, 'E:\\whole.dem']);

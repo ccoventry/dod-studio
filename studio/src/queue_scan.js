@@ -351,18 +351,24 @@ export function createQueueScan({
       if (carryReport.toast) showToast(carryReport.toast.text, carryReport.toast.type, 10000);
       // After markProjectDirty, which has the review library look up the new
       // demos' saved marks: those move with the rest of a demo's work.
+      const openBefore = getDemos()[getSelectedDemoIdx()];
       const settler = settle ?? (leaveOutCopies ? settleCopies : null);
       const { leftOut, replaced } = settler && addedDemos.length > 0
         ? await leaveCopiesOut((added, options) => settler(added, { ...options, cancelled }), addedDemos, place, (marks) => takeBack(marks + 1))
         : { leftOut: [], replaced: [] };
-      if (cancelled) showToast(STRINGS.MAIN.scanCancelledToast(newlyScanned.length - leftOut.length), 'info');
-      else if (!settle) showToast(STRINGS.MAIN.scanCompleteToast(newlyScanned.length, unchanged), 'success');
+      if (!settle) {
+        showToast(...(cancelled
+          ? [STRINGS.MAIN.scanCancelledToast(newlyScanned.length - leftOut.length), 'info']
+          : [STRINGS.MAIN.scanCompleteToast(newlyScanned.length, unchanged), 'success']));
+      }
       // The backend wrote the activity log's line (#531).
       if (outcome.cap?.depth || outcome.cap?.entries) showToast(STRINGS.MAIN.scanCapToast(outcome.cap), 'warning', 12000);
       // The first demo scanned, or the copy that stands in for it.
       const firstScanned = leftOut.find((p) => p.demo === newlyScanned[0])?.keepers[0] ?? newlyScanned[0];
-      const firstIdx = firstScanned ? getDemos().indexOf(firstScanned) : -1;
-      const selectedDemoIdx = firstIdx >= 0 || getDemos().length === 0 ? (firstIdx >= 0 ? firstIdx : null) : 0;
+      const fallbackIdx = getDemos().length > 0 ? 0 : null;
+      // A settler can have taken out both what was scanned and its keeper: what was open stays.
+      const selectedDemoIdx = [firstScanned, firstScanned && openBefore]
+        .map((demo) => getDemos().indexOf(demo)).find((idx) => idx >= 0) ?? fallbackIdx;
       setSelectedDemoIdx(selectedDemoIdx);
       // renderMasterList calls this with (null, null) whenever the queue is
       // empty (e.g. after Clear All) — selectDemoAndRenderDetail resets the

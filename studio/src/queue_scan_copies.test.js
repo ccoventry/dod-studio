@@ -87,6 +87,21 @@ describe('a scan and copies of one recording', () => {
     expect(plain.demos).toEqual([other, stick]);
   });
 
+  it('tells the settler of a cancel, says nothing of its own, and leaves open what was when both demos are gone', async () => {
+    const [first, reading, stick, whole] = [demoOf('first', [7]), demoOf('reading', [8]), demoOf('stick', [1]), demoOf('whole', [1, 2])];
+    h.outcome = { demos: [whole], unchanged: 0, copies: [], cancelled: true };
+    const t = make([first, reading, stick]);
+    t.selected = 1;
+    const settle = vi.fn(async (added) => {
+      t.demos = [first, reading];
+      return { leftOut: added.map((demo) => ({ demo, keepers: [stick] })), replaced: [] };
+    });
+    await t.scan.triggerAutoScan([whole.path], { besides: stick, settle });
+    expect(settle.mock.calls[0][1].cancelled).toBe(true);
+    expect(showToast).not.toHaveBeenCalled();
+    expect(t.selected).toBe(1);
+  });
+
   it('offers a picked copy of a row that was scanned again, or kept its old key, in that row\'s place', async () => {
     const [old, fresh, now] = [demoOf('old', [1]), demoOf('old', [1]), demoOf('now', [2])];
     const copy = (n, row, queued) => ({ path: `C:/new/${n}.dem`, same_as: row.path, queued });

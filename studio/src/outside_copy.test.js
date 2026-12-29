@@ -60,6 +60,9 @@ describe('a better copy of a demo outside the project (#1584)', () => {
     expect(found(own('frozen', { no_camera_data: true }), copy('whole', same))).toEqual(['whole.dem', WORSE.OTHER]);
     expect(found(own('stalls', { stall_stop_secs: 5 }), copy('whole', { ...same, scan: null }))).toBeNull();
     expect(found(own('stalls', { stall_stop_secs: 5 }), copy('cut', { lengthSecs: 900 }))).toBeNull();
+    expect(found(own('stalls', { stall_stop_secs: 5 }), copy('too', { ...same, scan: scan({ stalls: true }) }))).toBeNull();
+    expect(found(own('frozen', { no_camera_data: true }), copy('too', { ...same, scan: scan({ noCameraData: true }) }))).toBeNull();
+    expect(found(own('stalls', { stall_stop_secs: 5 }), copy('x_repaired', same))).toBeNull();
   });
 
   it('is never the damaged demo that this one was repaired from', () => {

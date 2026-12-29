@@ -75,6 +75,17 @@ struct Known {
     recording: Option<String>,
     /// `None` for one that was opened, but not by this version's scan.
     scan: Option<ScannedAs>,
+    /// The files as large as it that it was compared with, by [`comparable_path`].
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    compared: HashMap<String, Compared>,
+}
+
+/// Whether a demo and another file of its size hold the same bytes.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Compared {
+    /// The other file's modified time then.
+    modified_ns: u64,
+    is_same: bool,
 }
 
 impl Known {
@@ -170,6 +181,7 @@ impl KnownDemos {
 
     fn put(&mut self, demo: Opened) {
         let key = comparable_path(&demo.path);
+        let before = self.at(&demo.path, demo.stamp).cloned();
         let known = Known {
             path: demo.path.display().to_string(),
             size: demo.stamp.size,
@@ -178,10 +190,20 @@ impl KnownDemos {
             // A file as it was keeps what an earlier scan said of it.
             scan: demo
                 .scan
-                .or_else(|| self.at(&demo.path, demo.stamp).and_then(|k| k.scan.clone())),
+                .or_else(|| before.as_ref().and_then(|k| k.scan.clone())),
+            compared: before.map_or_else(HashMap::new, |k| k.compared),
         };
         let previous = self.disk.files.insert(key, known.clone());
         self.changed |= previous != Some(known);
+    }
+
+    /// Notes how the demo at `path` compared with the file `other`.
+    fn note_compared(&mut self, path: &Path, stamp: Stamp, other: String, compared: Compared) {
+        let entry = self.disk.files.get_mut(&comparable_path(path));
+        if let Some(entry) = entry.filter(|k| k.has(stamp)) {
+            entry.compared.insert(other, compared);
+            self.changed = true;
+        }
     }
 
     /// Forgets the file `key`, unless it was written again since it was `seen`.
@@ -311,8 +333,9 @@ impl Stores {
 /// The other files of each of `demos`' recordings that Studio knows of, from the
 /// memory and Find by Player's cache. `opened`: the demos were opened, not just
 /// listed. One whose recording isn't known then has its start read and is
-/// remembered with what its row says, and a file as large as it that no scan read
-/// is compared with it ([`Lookup`]'s copies leave out one that is the same).
+/// remembered with what its row says, and one that is damaged is compared with each
+/// file of its size that no scan read ([`Lookup`]'s copies leave out one that is the
+/// same, or that wasn't compared yet).
 pub fn other_copies(stores: &Stores, demos: &[ProjectDemo], opened: bool) -> Lookup {
     let online_only = |path: &Path| CloudCheck::new().is_online_only(path);
     look(stores, demos, opened, &online_only)
@@ -340,6 +363,7 @@ fn look(
         presence: FilePresence::new(),
         by_recording: HashMap::new(),
         learned: Vec::new(),
+        compared: Vec::new(),
         gone: Vec::new(),
     };
     let recordings: Vec<Option<String>> = demos.iter().map(|d| finder.recording_of(d)).collect();
@@ -349,14 +373,17 @@ fn look(
         .zip(&recordings)
         .map(|(demo, recording)| finder.beside(demo, recording.as_deref()))
         .collect();
-    let (learned, gone) = (finder.learned, finder.gone);
+    let (learned, compared, gone) = (finder.learned, finder.compared, finder.gone);
     let forgotten = gone.len();
-    let not_saved = if learned.is_empty() && gone.is_empty() {
+    let not_saved = if learned.is_empty() && compared.is_empty() && gone.is_empty() {
         None
     } else {
         change(&stores.known, |now| {
             gone.iter().for_each(|(key, seen)| now.forget(key, seen));
             learned.into_iter().for_each(|demo| now.put(demo));
+            for (path, stamp, other, outcome) in compared {
+                now.note_compared(&path, stamp, other, outcome);
+            }
         })
         .err()
     };
@@ -379,6 +406,8 @@ struct Finder<'a> {
     by_recording: HashMap<String, Vec<(String, OtherCopy)>>,
     /// Files to remember, with what was learned of them.
     learned: Vec<Opened>,
+    /// Demos that were compared: each one's path and stamp, the other file and how it was.
+    compared: Vec<(PathBuf, Stamp, String, Compared)>,
     /// The remembered files that are gone or changed, as they were seen.
     gone: Vec<(String, Known)>,
 }
@@ -444,10 +473,13 @@ impl Finder<'_> {
             if self.has_scanned(file.recording, file.key) {
                 continue;
             }
-            let path = file
-                .path
-                .map_or_else(|| shown(Path::new(file.key)), str::to_string);
-            let on_drive = on_disk(Path::new(&path), file.stamp, &mut self.presence);
+            let written = file.path.unwrap_or(file.key);
+            let on_drive = on_disk(Path::new(written), file.stamp, &mut self.presence);
+            // An older entry's spelling is asked of the disk, so only once that answers.
+            let path = match (file.path, &on_drive) {
+                (None, OnDrive::There) => shown(Path::new(file.key)),
+                _ => written.to_string(),
+            };
             self.add(
                 file.recording,
                 file.key,
@@ -498,22 +530,16 @@ impl Finder<'_> {
             .filter(|(key, _)| *key != own)
             .map(|(_, copy)| copy.clone())
             .collect();
-        copies.retain(|copy| !self.may_be_same_file(demo, recording, copy));
+        copies.retain(|copy| !self.may_be_same_file(demo, copy));
         copies.sort_by(|a, b| a.path.cmp(&b.path));
         copies
     }
 
-    /// Whether `copy`, a file no scan read, is or may be a byte for byte copy of `demo`,
-    /// or `demo` itself by another path: as damaged as it is, and no better. Told by
-    /// their contents, as a copy damaged in its middle has the size, start and end of the
-    /// whole demo. Two that differ do so early on or at the damage; two that don't are
-    /// read once, as the copy is then remembered with the demo's own scan.
-    fn may_be_same_file(
-        &mut self,
-        demo: &ProjectDemo,
-        recording: Option<&str>,
-        copy: &OtherCopy,
-    ) -> bool {
+    /// Whether `copy`, a file no scan read, is or may be a byte for byte copy of the
+    /// damaged `demo`, or `demo` itself by another path: as damaged as it is, and no
+    /// better. Told by their contents, as a copy damaged in its middle has the size, start
+    /// and end of the whole demo; the memory keeps the answer.
+    fn may_be_same_file(&mut self, demo: &ProjectDemo, copy: &OtherCopy) -> bool {
         let (own, other) = (Path::new(&demo.path), Path::new(&copy.path));
         if copy.scan.is_some() || copy.drive_gone {
             return false;
@@ -521,26 +547,36 @@ impl Finder<'_> {
         let Some(stamp) = hl_demo_auditor::stamp(own).filter(|s| s.size == copy.size) else {
             return false;
         };
+        // One of an undamaged demo's size is no longer than it, whatever it holds.
+        if demo.scan_of(stamp).is_some_and(|scan| !scan.damaged) {
+            return false;
+        }
+        // Before the read: a file written meanwhile isn't the one compared.
+        let Some(other_stamp) = hl_demo_auditor::stamp(other) else {
+            return true;
+        };
+        let other_key = comparable_path(other);
+        let before = self
+            .known
+            .at(own, stamp)
+            .and_then(|k| k.compared.get(&other_key))
+            .filter(|c| c.modified_ns == other_stamp.modified_ns);
+        if let Some(compared) = before {
+            return compared.is_same;
+        }
         if !self.opened || (self.online_only)(own) || (self.online_only)(other) {
             return true;
         }
-        // Before the read: a file written meanwhile isn't the one compared.
-        let other_stamp = hl_demo_auditor::stamp(other);
-        match (same_contents(own, other), other_stamp) {
-            (Ok(false), _) => false,
-            (Ok(true), Some(other_stamp)) => {
-                if let Some(scan) = demo.scan_of(stamp) {
-                    self.learned.push(Opened {
-                        path: other.to_path_buf(),
-                        stamp: other_stamp,
-                        recording: recording.map(str::to_string),
-                        scan: Some(scan.clone()),
-                    });
-                }
-                true
-            }
-            _ => true,
-        }
+        let Ok(is_same) = same_contents(own, other) else {
+            return true;
+        };
+        let outcome = Compared {
+            modified_ns: other_stamp.modified_ns,
+            is_same,
+        };
+        self.compared
+            .push((own.to_path_buf(), stamp, other_key, outcome));
+        is_same
     }
 }
 

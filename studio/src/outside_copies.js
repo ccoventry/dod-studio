@@ -1,7 +1,8 @@
 // outside_copies.js
 // Asks the backend which other copies of the project's demos are on this PC (#1584,
 // native::known_demos) and keeps the answers while a list is drawn over and over. A demo
-// on the list is only looked up; for an open one the backend also reads what it has to. Only the new look says any of it: nothing is asked until it asks.
+// on the list is only looked up; for one that was opened the backend also reads what it
+// has to. Only the new look says any of it: nothing is asked until it asks.
 
 import { otherDemoCopies } from './ipc_bridge.js';
 import { betterOutside } from './outside_copy.js';
@@ -33,6 +34,9 @@ export function createOutsideCopies({ getDemos, ask = otherDemoCopies, target = 
   const asking = new WeakSet();
   let gathered = [];
   let open = [];
+  // Those opened since Studio started: asked about as such from then on, and what comes
+  // back for the list, which knows less, no longer counts for them.
+  const wasOpened = new WeakSet();
   const listeners = new Set();
   // Copies that a scan showed to be no better than their demo, by its object: not said
   // again while Studio is open.
@@ -62,7 +66,7 @@ export function createOutsideCopies({ getDemos, ask = otherDemoCopies, target = 
     const { paths, better } = answersNow();
     if (!better.has(demo)) {
       const no = refused.get(demo);
-      better.set(demo, betterOutside(demo, no ? copies.filter((copy) => !no.has(copy.path)) : copies, paths));
+      better.set(demo, betterOutside(demo, no ? copies.filter((copy) => !no.has(pathKey(copy.path))) : copies, paths));
     }
     return better.get(demo);
   }
@@ -75,6 +79,7 @@ export function createOutsideCopies({ getDemos, ask = otherDemoCopies, target = 
     demos.forEach((demo) => asking.delete(demo));
     const said = (demo) => JSON.stringify(betterKnown(demo));
     const changed = demos.filter((demo, i) => {
+      if (!opened && wasOpened.has(demo)) return false;
       const before = said(demo);
       // Not answered: as if there were none, until it is opened.
       answers.set(demo, found?.[i] ?? []);
@@ -102,7 +107,10 @@ export function createOutsideCopies({ getDemos, ask = otherDemoCopies, target = 
     // Nobody listens with the new look off.
     if (listeners.size === 0) return;
     const again = getDemos().filter((demo) => !asking.has(demo) && answers.get(demo)?.some((copy) => copy.driveGone));
-    if (again.length > 0) askAbout(again, false);
+    [true, false].forEach((opened) => {
+      const demos = again.filter((demo) => wasOpened.has(demo) === opened);
+      if (demos.length > 0) askAbout(demos, opened);
+    });
   });
 
   return {
@@ -116,11 +124,12 @@ export function createOutsideCopies({ getDemos, ask = otherDemoCopies, target = 
     opened(demos) {
       if (demos.length === open.length && demos.every((demo, i) => demo === open[i])) return;
       open = [...demos];
+      open.forEach((demo) => wasOpened.add(demo));
       if (open.length > 0) askAbout(open, true);
     },
     /** The copy at `path` turned out no better than `demo`. */
     refuse(demo, path) {
-      refused.set(demo, new Set([...(refused.get(demo) ?? []), path]));
+      refused.set(demo, new Set([...(refused.get(demo) ?? []), pathKey(path)]));
       known.better.delete(demo);
     },
     tell,
