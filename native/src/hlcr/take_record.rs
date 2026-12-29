@@ -392,6 +392,7 @@ mod tests {
             outcome: RenderOutcome::Started,
             output_path: String::new(),
             output_size_bytes: None,
+            stops_short: None,
             error: None,
         };
         keep(

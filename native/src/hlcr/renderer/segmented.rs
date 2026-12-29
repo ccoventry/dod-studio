@@ -36,7 +36,9 @@ use super::segment_plan::{
 };
 use super::segment_runs::{SegmentRun, Step, render_segment, run_segments};
 use super::thread_share::SegmentThreads;
-use super::{LEARNED_RATE_MARGIN, RenderJob, RenderUpdate, RoomAsk, remove_partial_output};
+use super::{
+    LEARNED_RATE_MARGIN, RenderJob, RenderUpdate, RoomAsk, remove_partial_output, stops_short,
+};
 use crate::hlcr::config::RenderCodec;
 use crate::hlcr::scanner::{ClipData, ClipType};
 use crate::messages::render as msg;
@@ -859,7 +861,7 @@ async fn join_segments(
         clear_speed();
     }
     match end {
-        RunEnd::Succeeded { last_frame } => {
+        RunEnd::Succeeded { last_frame, log } => {
             let container = count_frames(&output.partial, render.encode.file_ext);
             let check = check_frames(container, last_frame, render.plan.total_frames);
             if matches!(check, FrameCheck::Short(_)) {
@@ -884,6 +886,7 @@ async fn join_segments(
                 FrameCheck::Whole => {}
             }
             crate::log_markdown(&msg::segments_joined(&job.job_id, count, began.elapsed()));
+            stops_short::report(job, &output.partial, last_frame, log.as_deref());
             // Named before the segments go: Studio closing in between leaves
             // the clip, or the segments to join again, never neither. The
             // job's `Finished` waits for the removal.

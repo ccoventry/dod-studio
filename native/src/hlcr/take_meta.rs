@@ -145,6 +145,15 @@ pub enum RenderOutcome {
     Cancelled,
 }
 
+/// A video that ends before its take does: the frames it holds, `of` how
+/// many it should. FFmpeg ends the picture at the first frame it can't read
+/// and exits with success, so only the count tells.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StopsShort {
+    pub frames: usize,
+    pub of: usize,
+}
+
 /// One render of a take: when, with what, and what came of it (#438).
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct RenderAttempt {
@@ -163,6 +172,12 @@ pub struct RenderAttempt {
     pub output_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_size_bytes: Option<u64>,
+    /// Set on a finished attempt whose video ends before its take does: the
+    /// take could not be read further. Automatic take cleanup keeps such a
+    /// take. Absent for a whole video, and in attempts written before it
+    /// existed, which read as whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stops_short: Option<StopsShort>,
     /// The first line of the error, for a failed attempt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -381,6 +396,27 @@ pub fn record_render_start(take_folder: &Path, attempt: &RenderAttempt) -> std::
     update_history(take_folder, |renders| renders.push(attempt.clone()))
 }
 
+/// Records that the video of the attempt that started at `started_unix_ms`
+/// on `stream` stops short. Call it before [`record_render_end`], and leave
+/// that one out when this fails: a take whose file doesn't say its render
+/// finished is kept, one that says only that would be cleaned up.
+pub fn record_stops_short(
+    take_folder: &Path,
+    started_unix_ms: u64,
+    stream: &str,
+    short: StopsShort,
+) -> std::io::Result<()> {
+    update_history(take_folder, |renders| {
+        if let Some(attempt) = renders
+            .iter_mut()
+            .rev()
+            .find(|a| a.started_unix_ms == started_unix_ms && a.stream == stream)
+        {
+            attempt.stops_short = Some(short);
+        }
+    })
+}
+
 /// Records how the attempt that started at `started_unix_ms` on `stream`
 /// ended.
 pub fn record_render_end(
@@ -583,6 +619,7 @@ mod tests {
             outcome: RenderOutcome::Started,
             output_path: String::new(),
             output_size_bytes: None,
+            stops_short: None,
             error: None,
         }
     }

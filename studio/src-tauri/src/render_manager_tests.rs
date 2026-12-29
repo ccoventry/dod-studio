@@ -47,6 +47,7 @@ fn attempt(stream: &str, outcome: RenderOutcome, path: &str) -> RenderAttempt {
         outcome,
         output_path: path.to_string(),
         output_size_bytes: Some(7),
+        stops_short: None,
         error: None,
     }
 }
@@ -2042,6 +2043,33 @@ fn an_avi_take_with_the_batchs_rate_logs_its_footage() {
         ended_render_stats(&job, true, Some(1)).footage_ms,
         Some(30_000)
     );
+}
+
+/// The attempt in progress says its video stops short, so the row and the
+/// take's file do; an earlier render of the take stays as it was.
+#[test]
+fn a_video_that_stops_short_is_noted_on_the_render_in_progress() {
+    let mut job = ended_job(120, Some(60), false);
+    let mut now = entry("all", RenderOutcome::Started, "", false);
+    now.attempt.started_unix_ms = 2;
+    let mut before = entry("all", RenderOutcome::Finished, "E:/out/a.mov", true);
+    before.attempt.started_unix_ms = 1;
+    job.history = vec![before, now];
+    job.current_attempt = Some(2);
+    let id = job.id.clone();
+    let jobs = Mutex::new(vec![job]);
+    let short = native::hlcr::take_meta::StopsShort {
+        frames: 70,
+        of: 120,
+    };
+    note_stops_short(&jobs, "another row", short);
+    note_stops_short(&jobs, &id, short);
+    let noted: Vec<_> = jobs.lock().unwrap()[0]
+        .history
+        .iter()
+        .map(|h| h.attempt.stops_short)
+        .collect();
+    assert_eq!(noted, [None, Some(short)]);
 }
 
 /// #2006: the renderer's report marks its own row only.

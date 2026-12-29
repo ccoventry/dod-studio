@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use super::config::{RenderCodec, RenderConfig};
 use super::kill_times::{self, NoKillTimes};
 use super::scanner::{ClipData, ClipType};
+use super::take_meta::StopsShort;
 use lock_recover::lock_or_recover;
 
 mod clip_frames;
@@ -19,6 +20,7 @@ mod segment_plan;
 pub mod segment_runners;
 mod segment_runs;
 mod segmented;
+mod stops_short;
 pub mod thread_share;
 /// What marks a render's unfinished file name (#1439): a folder walk for
 /// finished clips skips names with it.
@@ -31,6 +33,7 @@ pub enum RenderUpdate {
     Status(String, String),                 // (job_id, status_text)
     OutputPath(String, String),             // (job_id, absolute path to the encoded file)
     Resumed(String, bool), // (job_id, whether segments an earlier render finished are kept, #2006)
+    StopsShort(String, StopsShort), // (job_id, where the video stops), before its Finished
     Finished(String, bool, Option<String>), // (job_id, success, error_log)
 }
 

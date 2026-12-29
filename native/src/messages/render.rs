@@ -6,6 +6,8 @@
 use std::fmt::{Debug, Display};
 
 use crate::hlcr::kill_times::NoKillTimes;
+use crate::hlcr::scanner::ClipType;
+use crate::hlcr::take_meta::StopsShort;
 use crate::utils::plural::{counted, plural};
 
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -241,6 +243,40 @@ pub fn segment_short(
 ) -> String {
     format!(
         "[render] job {job_id}: segment {number} came out with {frames} of its {expected} frames (the take ends early there); rendering it in one piece"
+    )
+}
+
+/// How many of FFmpeg's last lines [`stops_short`] quotes: it prints its
+/// reason last, and a damaged take can print one a frame.
+const STOPS_SHORT_LOG_LINES: usize = 3;
+
+/// A finished video stops before its take does, or a HUD video's HUD stands
+/// still from there: the take could not be read further. `ffmpeg_log` is what FFmpeg printed, `None` when it said
+/// nothing (an empty frame file).
+pub fn stops_short(
+    job_id: impl Display,
+    take_folder: impl Display,
+    clip_type: ClipType,
+    short: StopsShort,
+    ffmpeg_log: Option<&str>,
+) -> String {
+    let lines: Vec<&str> = ffmpeg_log
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let said = match &lines[lines.len().saturating_sub(STOPS_SHORT_LOG_LINES)..] {
+        [] => "FFmpeg gave no reason".to_string(),
+        last => format!("FFmpeg said: {}", last.join(" / ")),
+    };
+    let what = match clip_type {
+        ClipType::Single => "the video",
+        ClipType::HudOnly => "the HUD in its video",
+    };
+    format!(
+        "[render] job {job_id}: {what} stops at frame {} of {}: the take can't be read further. The video is kept, and take cleanup leaves the take alone ({take_folder}). {said}",
+        short.frames, short.of
     )
 }
 
@@ -598,6 +634,36 @@ mod tests {
         assert_eq!(
             kill_times("j1", &Err(NoKillTimes::LengthOff)),
             "[render] job j1: the video gets no kill times: the take is not as long as planned"
+        );
+    }
+
+    #[test]
+    fn a_video_that_stops_short_says_where_and_why() {
+        let short = StopsShort {
+            frames: 70,
+            of: 120,
+        };
+        let line = stops_short(
+            "7",
+            "D:/t/take0000",
+            ClipType::Single,
+            short,
+            Some("a\nb\n\nc\nd: I/O error\n"),
+        );
+        assert!(
+            line.contains("the video stops at frame 70 of 120: the take can't be read further"),
+            "{line}"
+        );
+        assert!(
+            line.ends_with("FFmpeg said: b / c / d: I/O error"),
+            "{line}"
+        );
+        let line = stops_short("7", "D:/t/take0000", ClipType::Single, short, None);
+        assert!(line.ends_with("FFmpeg gave no reason"), "{line}");
+        let line = stops_short("7", "D:/t/take0000", ClipType::HudOnly, short, None);
+        assert!(
+            line.contains("the HUD in its video stops at frame 70 of 120"),
+            "{line}"
         );
     }
 

@@ -1101,6 +1101,9 @@ fn describe(updates: &[RenderUpdate]) -> Vec<String> {
             RenderUpdate::Status(id, s) => format!("{id} status {s}"),
             RenderUpdate::OutputPath(id, _) => format!("{id} output"),
             RenderUpdate::Resumed(id, resumed) => format!("{id} resumed {resumed}"),
+            RenderUpdate::StopsShort(id, short) => {
+                format!("{id} stops at {} of {}", short.frames, short.of)
+            }
             RenderUpdate::Finished(id, ok, err) => {
                 format!("{id} finished {ok} {}", err.as_deref().unwrap_or("-"))
             }
@@ -1497,6 +1500,162 @@ async fn a_render_job_finishes_with_prores_aw_and_both_nvenc_choices() {
         );
         assert_eq!(files_in(&export_dir), vec![file], "{codec:?}");
     }
+}
+
+/// `clip` rendered with `codec`: where its video stops short, if it does,
+/// after checking that it finished.
+async fn stops_short_after(
+    clip: ClipData,
+    codec: RenderCodec,
+    export_dir: &Path,
+) -> Option<(usize, usize)> {
+    let config = RenderConfig {
+        ffmpeg_path: real_ffmpeg().to_string_lossy().into_owned(),
+        target_codec: codec,
+        custom_codec_args: "-c:v ffv1".to_string(),
+        fps: 30,
+        ..source_copy_config(export_dir)
+    };
+    let updates = run(clip, config, false).await;
+    assert_eq!(last_finished(&updates), Some((true, None)), "{updates:?}");
+    updates.iter().find_map(|u| match u {
+        RenderUpdate::StopsShort(_, short) => Some((short.frames, short.of)),
+        _ => None,
+    })
+}
+
+/// FFmpeg ends a video at a frame it can't read and exits with success: the
+/// render says where, in every container, and still finishes with its video.
+#[tokio::test]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+async fn a_render_cut_off_by_an_unreadable_frame_says_where_it_stops() {
+    let codecs = [
+        RenderCodec::ProRes422,
+        RenderCodec::H264Software,
+        RenderCodec::HuffYuv,
+    ];
+    let root = scratch("ffmpeg_stops_short");
+    let (take_folder, export_dir) = take_dirs(&root);
+    make_bmp_take(&real_ffmpeg(), &take_folder);
+    let mut clip = take_clip(&take_folder);
+    clip.wav_file = Some("sound.wav".to_string());
+    clip.frame_count = 10;
+    for codec in codecs {
+        let whole = stops_short_after(clip.clone(), codec, &export_dir).await;
+        assert_eq!(whole, None, "{codec:?}");
+    }
+    let sixth = take_folder.join("all").join("00005.bmp");
+    std::fs::write(&sixth, b"").unwrap();
+    for codec in codecs {
+        let empty = stops_short_after(clip.clone(), codec, &export_dir).await;
+        assert_eq!(empty, Some((5, 10)), "{codec:?}");
+    }
+    std::fs::remove_file(&sixth).unwrap();
+    let gone = stops_short_after(clip.clone(), codecs[0], &export_dir).await;
+    assert_eq!(gone, Some((5, 10)));
+    // Its arguments could have cut the video themselves.
+    let custom = stops_short_after(clip.clone(), RenderCodec::Custom, &export_dir).await;
+    assert_eq!(custom, None);
+    // Nothing to count against.
+    clip.frame_count = 0;
+    assert_eq!(stops_short_after(clip, codecs[0], &export_dir).await, None);
+}
+
+/// Sound that ends before the picture ends the video there (`-shortest`):
+/// that video is as whole as its take.
+#[tokio::test]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+async fn a_render_trimmed_to_shorter_sound_is_whole() {
+    let root = scratch("ffmpeg_short_sound");
+    let (take_folder, export_dir) = take_dirs(&root);
+    let ffmpeg = real_ffmpeg();
+    make_bmp_take(&ffmpeg, &take_folder);
+    let made = std::process::Command::new(&ffmpeg)
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
+        .args(["-i", "sine=frequency=440:duration=0.2"])
+        .arg(take_folder.join("sound.wav"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut clip = take_clip(&take_folder);
+    clip.wav_file = Some("sound.wav".to_string());
+    clip.frame_count = 10;
+    for codec in [RenderCodec::ProRes422, RenderCodec::H264Software] {
+        let short = stops_short_after(clip.clone(), codec, &export_dir).await;
+        assert_eq!(short, None, "{codec:?}");
+    }
+}
+
+/// A HUD video goes on with a HUD that stands still once its colour or alpha
+/// ends, so both are counted, whatever codec is picked for the clip: Custom
+/// arguments are never the HUD's.
+#[tokio::test]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+async fn a_hud_render_says_where_its_colour_or_alpha_stops() {
+    let root = scratch("ffmpeg_hud_stops_short");
+    let (take_folder, export_dir) = take_dirs(&root);
+    make_bmp_take(&real_ffmpeg(), &take_folder);
+    for stream in ["hudcolor", "hudalpha"] {
+        std::fs::create_dir_all(take_folder.join(stream)).unwrap();
+        for frame in 0..10 {
+            let name = format!("{frame:05}.bmp");
+            std::fs::copy(
+                take_folder.join("all").join(&name),
+                take_folder.join(stream).join(&name),
+            )
+            .unwrap();
+        }
+    }
+    let clip = ClipData {
+        clip_type: ClipType::HudOnly,
+        img_folder: "hudcolor".to_string(),
+        alpha_folder: Some("hudalpha".to_string()),
+        wav_file: Some("sound.wav".to_string()),
+        frame_count: 10,
+        ..take_clip(&take_folder)
+    };
+    let whole = stops_short_after(clip.clone(), RenderCodec::Custom, &export_dir).await;
+    assert_eq!(whole, None);
+    std::fs::remove_file(take_folder.join("hudalpha").join("00007.bmp")).unwrap();
+    let alpha = stops_short_after(clip.clone(), RenderCodec::Custom, &export_dir).await;
+    assert_eq!(alpha, Some((7, 10)));
+    std::fs::write(take_folder.join("hudcolor").join("00004.bmp"), b"").unwrap();
+    let colour = stops_short_after(clip, RenderCodec::Custom, &export_dir).await;
+    assert_eq!(colour, Some((4, 10)));
+}
+
+/// An AVI take whose file ends before its header says it does.
+#[tokio::test]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+async fn a_render_of_a_cut_off_avi_says_where_it_stops() {
+    let ffmpeg = real_ffmpeg();
+    let root = scratch("ffmpeg_avi_stops_short");
+    let (take_folder, export_dir) = take_dirs(&root);
+    make_bmp_take(&ffmpeg, &take_folder);
+    let avi = take_folder.join("all").join("video.avi");
+    let made = std::process::Command::new(&ffmpeg)
+        .args(["-y", "-hide_banner", "-loglevel", "error"])
+        .args(["-framerate", "30", "-i"])
+        .arg(take_folder.join("all").join("%05d.bmp"))
+        .args(["-c:v", "utvideo"])
+        .arg(&avi)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let clip = ClipData {
+        video_file: Some("video.avi".to_string()),
+        wav_file: Some("sound.wav".to_string()),
+        frame_count: 10,
+        ..take_clip(&take_folder)
+    };
+    let codec = RenderCodec::ProRes422;
+    let whole = stops_short_after(clip.clone(), codec, &export_dir).await;
+    assert_eq!(whole, None);
+    let bytes = std::fs::read(&avi).unwrap();
+    std::fs::write(&avi, &bytes[..bytes.len() / 2]).unwrap();
+    let (frames, of) = stops_short_after(clip, codec, &export_dir).await.unwrap();
+    assert!((3..=6).contains(&frames), "{frames}");
+    assert_eq!(of, 10);
 }
 
 /// FFmpeg failing after it has started writing (a broken frame halfway,

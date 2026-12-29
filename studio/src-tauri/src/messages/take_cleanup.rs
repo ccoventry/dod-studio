@@ -39,6 +39,17 @@ pub fn take_cleanup_stays_unfinished(take_folder: impl Display) -> String {
     )
 }
 
+/// A take left alone because its video stops before it does.
+pub fn take_cleanup_stays_stops_short(
+    take_folder: impl Display,
+    short: native::hlcr::take_meta::StopsShort,
+) -> String {
+    format!(
+        "[take-cleanup] {take_folder} stays: its video stops at frame {} of {}, so it is only deleted by hand (Delete Take).",
+        short.frames, short.of
+    )
+}
+
 /// A partial OBS take left alone after its clip finished (#2110): only the
 /// user deletes it.
 pub fn take_cleanup_stays_partial(

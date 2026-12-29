@@ -67,6 +67,7 @@ import { startTakePreview } from './take_preview.js';
 import { startTakeChecks } from './take_checks.js';
 import { fillNameCell } from './partial_take.js';
 import { appendNoSoundMark } from './no_sound_take.js';
+import { appendStopsShortMark } from './stops_short.js';
 import { renderSizeText } from './byte_size.js';
 
 /** How often the crash-recovery prompt looks again while another dialog is open. */
@@ -385,6 +386,7 @@ function updateJobRow(row, j, rowState = {}) {
 
   fillNameCell(row.querySelector('.rj-name'), j);
   appendNoSoundMark(row.querySelector('.rj-name'), j);
+  appendStopsShortMark(row.querySelector('.rj-name'), j);
   row.querySelector('.rj-stream').textContent = j.stream;
   row.querySelector('.rj-frames').textContent = j.frames;
   row.querySelector('.rj-date').textContent = j.date;

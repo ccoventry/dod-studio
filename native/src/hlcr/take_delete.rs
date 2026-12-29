@@ -685,6 +685,7 @@ mod tests {
             outcome: take_meta::RenderOutcome::Started,
             output_path: String::new(),
             output_size_bytes: None,
+            stops_short: None,
             error: None,
         };
         take_meta::write(

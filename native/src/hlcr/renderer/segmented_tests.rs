@@ -688,6 +688,14 @@ fn make_sound(ffmpeg: &str, take: &Path, seconds: u32) {
     ffmpeg_ok(ffmpeg, take, &args);
 }
 
+/// The frames the render says its video stops at, of how many.
+fn stops_short(updates: &[RenderUpdate]) -> Option<(usize, usize)> {
+    updates.iter().find_map(|u| match u {
+        RenderUpdate::StopsShort(_, short) => Some((short.frames, short.of)),
+        _ => None,
+    })
+}
+
 /// Each video frame's hash, in order.
 fn frame_hashes(ffmpeg: &str, file: &Path) -> Vec<String> {
     let out = std::process::Command::new(ffmpeg)
@@ -1147,6 +1155,8 @@ async fn a_take_whose_last_frame_is_damaged_renders_in_one_piece() {
         })
         .expect("no output path");
     assert_eq!(frame_hashes(&ffmpeg, &clip_file).len(), FRAMES - 1);
+    // One frame is within the slack: the take's last one, cut as it stopped.
+    assert_eq!(stops_short(&updates), None);
     assert!(!export.join(SEGMENTS_DIR).exists());
 }
 
@@ -1505,8 +1515,30 @@ async fn pictures_ending_mid_segment_render_in_one_piece_whatever_runs_beside_it
                 )
             });
         assert_eq!(frame_hashes(&ffmpeg, &clip_file).len(), 45, "{runners}");
+        assert_eq!(stops_short(&updates), Some((45, FRAMES)), "{runners}");
         assert!(!export.join(SEGMENTS_DIR).exists(), "{runners}");
     }
+}
+
+/// A HUD segment whose alpha ends inside it still holds every frame (the
+/// HUD stands still), so the join is whole and only the streams' own count
+/// tells.
+#[tokio::test]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+async fn a_joined_hud_video_says_where_its_alpha_stops() {
+    let ffmpeg = real_ffmpeg();
+    let root = Scratch::new("segmented_hud_stops");
+    let take = make_take(&ffmpeg, &root, false, true);
+    let export = root.join("export");
+    std::fs::create_dir_all(&export).unwrap();
+    let clip = clip_for(&take, None, true);
+    let config = config_for(&[&export], RenderCodec::ProRes422, &ffmpeg);
+    let whole = render(clip.clone(), config.clone()).await;
+    assert_eq!(stops_short(&whole), None);
+    std::fs::remove_file(take.join("hudalpha").join("00040.bmp")).unwrap();
+    let cut = render(clip, config).await;
+    assert_eq!(stops_short(&cut), Some((40, FRAMES)));
+    finished_clip(&cut);
 }
 
 /// #1698: a render whose segments stop with nothing

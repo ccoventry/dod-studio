@@ -16,7 +16,8 @@
 //! not the whole clip (`obs::take_state::PartialTake`: a late start, the
 //! batch's end cutting the clip (#2115), a failed stop, a recording Studio never
 //! saw stop, or a state file that can't be read, #2110), however its render
-//! went: only the user deletes that one.
+//! went: only the user deletes that one. Nor is a take whose video stops
+//! before it does (`take_meta::StopsShort`): it couldn't be read whole.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -86,12 +87,20 @@ pub fn attempt_stream(clip: &ClipData) -> String {
     }
 }
 
+/// The newest attempt on `stream`, by start time.
+fn last_attempt<'a>(history: &'a [RenderAttempt], stream: &str) -> Option<&'a RenderAttempt> {
+    history
+        .iter()
+        .filter(|a| a.stream == stream)
+        .max_by_key(|a| a.started_unix_ms)
+}
+
 /// When a take's clip was finished, or `None` when it isn't.
 ///
 /// Finished means every one of `streams` has a last attempt (by start time)
-/// that finished, with its output file still there (`output_exists`). The
-/// time is the latest of those attempts' start times, which orders takes
-/// oldest first.
+/// that finished with a video of the whole take, which is still there
+/// (`output_exists`). The time is the latest of those attempts' start times,
+/// which orders takes oldest first.
 pub fn finished_at(
     history: &[RenderAttempt],
     streams: &[String],
@@ -102,11 +111,9 @@ pub fn finished_at(
     }
     let mut latest = 0;
     for stream in streams {
-        let last = history
-            .iter()
-            .filter(|a| &a.stream == stream)
-            .max_by_key(|a| a.started_unix_ms)?;
+        let last = last_attempt(history, stream)?;
         let verified = last.outcome == RenderOutcome::Finished
+            && last.stops_short.is_none()
             && !last.output_path.is_empty()
             && output_exists(&last.output_path);
         if !verified {
@@ -128,14 +135,13 @@ pub fn clip_moved(
 ) -> bool {
     let mut missing = false;
     for stream in streams {
-        let Some(last) = history
-            .iter()
-            .filter(|a| &a.stream == stream)
-            .max_by_key(|a| a.started_unix_ms)
-        else {
+        let Some(last) = last_attempt(history, stream) else {
             return false;
         };
-        if last.outcome != RenderOutcome::Finished || last.output_path.is_empty() {
+        if last.outcome != RenderOutcome::Finished
+            || last.stops_short.is_some()
+            || last.output_path.is_empty()
+        {
             return false;
         }
         missing |= !output_exists(&last.output_path);
@@ -168,6 +174,9 @@ pub enum KeptAfterFinish {
     /// Its render history doesn't show every stream finished with its clip
     /// file still there.
     Unfinished,
+    /// A stream's finished video stops before the take does: the take
+    /// couldn't be read whole, so its files are still the only whole copy.
+    StopsShort(take_meta::StopsShort),
 }
 
 /// Whether the take at `take_folder`, whose jobs all finished, stays rather
@@ -182,9 +191,13 @@ pub fn kept_after_finish(
     }
     let history = take_meta::read_history(take_folder);
     let streams = streams_on_disk(take_folder);
-    finished_at(&history, &streams, output_exists)
-        .is_none()
-        .then_some(KeptAfterFinish::Unfinished)
+    if finished_at(&history, &streams, output_exists).is_some() {
+        return None;
+    }
+    let short = streams
+        .iter()
+        .find_map(|stream| last_attempt(&history, stream)?.stops_short);
+    Some(short.map_or(KeptAfterFinish::Unfinished, KeptAfterFinish::StopsShort))
 }
 
 /// A take folder's path as a comparable key: the scanner and the Render tab

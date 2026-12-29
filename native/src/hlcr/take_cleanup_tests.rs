@@ -1,4 +1,5 @@
 use super::*;
+use crate::hlcr::take_meta::StopsShort;
 use crate::test_support::Scratch;
 
 fn attempt(stream: &str, started: u64, outcome: RenderOutcome, output: &str) -> RenderAttempt {
@@ -11,6 +12,7 @@ fn attempt(stream: &str, started: u64, outcome: RenderOutcome, output: &str) -> 
         outcome,
         output_path: output.to_string(),
         output_size_bytes: None,
+        stops_short: None,
         error: None,
     }
 }
@@ -109,6 +111,82 @@ fn a_take_whose_clip_file_is_gone_is_not_finished() {
         finished_at(&no_path, &streams(&["all"]), EVERY_FILE_EXISTS),
         None
     );
+}
+
+/// An attempt that finished with a video of 70 of the take's 120 frames.
+fn stops_short(stream: &str, started: u64, output: &str) -> RenderAttempt {
+    RenderAttempt {
+        stops_short: Some(StopsShort {
+            frames: 70,
+            of: 120,
+        }),
+        ..attempt(stream, started, RenderOutcome::Finished, output)
+    }
+}
+
+/// The take is the only whole copy, until a later render of it is whole.
+#[test]
+fn a_take_whose_video_stops_short_is_not_finished() {
+    let s = streams(&["all", "hud:hud"]);
+    let mut history = vec![
+        attempt("all", 5, RenderOutcome::Finished, "E:/out/a.mov"),
+        attempt("hud:hud", 6, RenderOutcome::Finished, "E:/out/hud.mov"),
+        stops_short("all", 10, "E:/out/a_1.mov"),
+    ];
+    assert_eq!(finished_at(&history, &s, EVERY_FILE_EXISTS), None);
+    // It stays for that, not because its clip moved.
+    assert!(!clip_moved(&history, &s, |_| false));
+    history.push(attempt(
+        "all",
+        20,
+        RenderOutcome::Finished,
+        "E:/out/a_2.mov",
+    ));
+    assert_eq!(finished_at(&history, &s, EVERY_FILE_EXISTS), Some(20));
+}
+
+/// Neither clean-up takes it, after the clip finished or to make room, and
+/// the first says why. A history written before renders were counted reads
+/// as it did.
+#[test]
+fn a_take_whose_video_stops_short_is_never_cleaned_up() {
+    let capture = Scratch::new("take_cleanup_stops_short");
+    let video = capture.join("a.mov");
+    std::fs::write(&video, b"video").unwrap();
+    let video = video.to_string_lossy().into_owned();
+    let block = capture.join("session_1").join("chain_01_b0");
+    let take = block.join("take0000");
+    std::fs::create_dir_all(take.join("all")).unwrap();
+    std::fs::write(take.join("all").join("00000.bmp"), b"BM").unwrap();
+    std::fs::write(take.join("sound.wav"), b"RIFF").unwrap();
+    let started = attempt("all", 100, RenderOutcome::Started, "");
+    take_meta::record_render_start(&take, &started).unwrap();
+    let short = StopsShort {
+        frames: 70,
+        of: 120,
+    };
+    take_meta::record_stops_short(&take, 100, "all", short).unwrap();
+    let is_file = |p: &str| Path::new(p).is_file();
+    let to_make_room = || finished_takes(&[capture.path().to_path_buf()], &HashSet::new());
+    // Its end not written: kept as a render that never finished.
+    assert!(to_make_room().is_empty());
+
+    let ended = RenderOutcome::Finished;
+    take_meta::record_render_end(&take, 100, "all", ended, &video, None, None).unwrap();
+    assert_eq!(
+        kept_after_finish(&take, is_file),
+        Some(KeptAfterFinish::StopsShort(short))
+    );
+    assert!(to_make_room().is_empty());
+
+    let file = block.join(take_meta::TAKE_FILE);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let render = json["renders"][0].as_object_mut().unwrap();
+    assert!(render.remove("stops_short").is_some());
+    std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
+    assert_eq!(kept_after_finish(&take, is_file), None);
+    assert_eq!(to_make_room().len(), 1);
 }
 
 #[test]
