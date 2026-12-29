@@ -169,3 +169,120 @@ html.new-ui .setup-page .setup-modal-content :is(button, select):focus-visible {
     gap: 14px;
   }
 }
+
+/* ── The question (setup_question.js) ──────────────────────────────────────── */
+
+.setup-page .setup-use {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.setup-page .setup-use-option {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.setup-page .setup-use-option:hover {
+  border-color: var(--border-accent);
+}
+
+.setup-page .setup-use-option:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--panel-raised);
+}
+
+.setup-page .setup-use-option:has(> .setup-use-pick > :focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.setup-page .setup-use-pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  cursor: pointer;
+}
+
+.setup-page .setup-use-pick input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+  color-scheme: dark;
+  outline: none;
+}
+
+.setup-page .setup-use-label,
+.setup-page .setup-use-hint,
+.setup-page .setup-use-needs {
+  display: block;
+}
+
+.setup-page .setup-use-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.setup-page .setup-use-hint {
+  color: var(--text-secondary);
+}
+
+.setup-page .setup-use-needs {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* Under its answer's text, past the radio. */
+.setup-page .setup-use-clips {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  padding: 0 14px 14px 44px;
+}
+
+.setup-page .setup-use-clips > .setup-use-label {
+  grid-column: 1 / -1;
+  font-size: 13px;
+}
+
+.setup-page .setup-use-clips .setup-use-option {
+  background: var(--panel);
+}
+
+/* ── What Demos says while something is missing (setup_line.js) ────────────── */
+
+html.new-ui .setup-card.setup-line {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 14px;
+  border-color: var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 13px;
+  color: var(--text-strong);
+}
+
+html.new-ui .setup-line-text::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+html.new-ui .setup-line-open {
+  margin-left: auto;
+}
+
+/* Its row in Settings is in the page always, hidden in today's tabs. */
+html.new-ui #setup-use-row {
+  display: flex;
+}
