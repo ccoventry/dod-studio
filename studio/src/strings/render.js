@@ -547,7 +547,7 @@ export const RENDER_STRINGS = {
   // ── Render batch crash-recovery modal ────────────────────────────────────
   RENDER_RECOVERY_MODAL: {
     TITLE: '🎬 Render Batch Interrupted',
-    BODY: "The last render batch didn't finish cleanly (app closed or crashed mid-batch).",
+    BODY: 'DoD Studio closed before its last render batch was done.',
     SOURCE_LABEL: 'Source:',
     COMPLETED_LABEL: '✅ Completed:',
     PENDING_LABEL: '⏳ Pending:',

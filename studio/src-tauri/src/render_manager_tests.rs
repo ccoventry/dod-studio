@@ -2776,3 +2776,90 @@ fn scan_window_opens_before_the_walk() {
     assert!(window < walk, "the window must open before the walk");
     assert!(body.find("read_scanned(").expect("read") > walk);
 }
+
+// ── Two Studios open at once, one recovery file ──────────────────────────────
+
+/// Another open Studio whose batch is in the recovery file at `path`: its
+/// lock, held through a file of its own, until dropped.
+fn another_studio_has(path: &Path) -> std::fs::File {
+    let lock = lock_file_of(path);
+    lock.try_lock().expect("the recovery file is free");
+    lock
+}
+
+fn lock_file_of(path: &Path) -> std::fs::File {
+    std::fs::File::options()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(native::hlcr::autosave_lock::lock_path(path))
+        .unwrap()
+}
+
+/// The recovery file another Studio wrote for its batch of `x` and `y`.
+fn another_studios_batch(tag: &str) -> (crate::test_support::Scratch, PathBuf, String) {
+    let dir = crate::test_support::Scratch::new(tag);
+    let path = dir.path().join(".render_autosave.json");
+    let saved = serde_json::to_string(&session(vec![
+        autosave_job("x", AutosaveJobStatus::Completed, true),
+        autosave_job("y", AutosaveJobStatus::Pending, true),
+    ]))
+    .unwrap();
+    std::fs::write(&path, &saved).unwrap();
+    (dir, path, saved)
+}
+
+/// PC test of #2536: with a batch rendering in one Studio, a second one
+/// offered to recover it, and would have rendered the same clips again.
+#[test]
+fn a_batch_another_open_studio_has_is_not_offered_or_recovered_here() {
+    let (_dir, path, saved) = another_studios_batch("rm_two_studios_offer");
+    let other = another_studio_has(&path);
+    assert!(next_start_offer(&path).is_none());
+    let second = RenderManager::new();
+    let refused = second.recover_from(&path, &settings());
+    assert_eq!(
+        refused.err().as_deref(),
+        Some(crate::messages::render::RECOVERED_ELSEWHERE)
+    );
+    assert!(!second.holds_batch());
+    remove_autosave_at(&path).expect("a Discard leaves it alone");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+
+    drop(other); // That Studio closed or crashed mid-batch.
+    let offer = next_start_offer(&path).expect("offered again");
+    assert_eq!((offer.completed_count, offer.pending_count), (1, 1));
+}
+
+/// The second Studio's own batch, start to end, leaves the first one's file
+/// as it is; once the first is gone, a write takes the file over.
+#[test]
+fn a_batch_here_never_touches_another_open_studios_recovery_file() {
+    let (_dir, theirs, saved) = another_studios_batch("rm_two_studios_batch");
+    let other = another_studio_has(&theirs);
+    let (manager, _own_dir, _) = recovered_manager("rm_two_studios_second");
+    start(&manager, &theirs).expect("starts");
+    set_status(&manager, 'b', "Finished");
+    end_batch(&manager, &theirs);
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), saved);
+    manager.clear_or_defer(&theirs);
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), saved);
+
+    drop(other);
+    let (manager, _own_dir, _) = recovered_manager("rm_two_studios_after");
+    start(&manager, &theirs).expect("starts");
+    assert_ne!(std::fs::read_to_string(&theirs).unwrap(), saved);
+}
+
+/// The Studio with the batch keeps the file locked from Start until the
+/// batch ends, and lets go of it then.
+#[test]
+fn a_running_batch_holds_the_recovery_file_until_it_ends() {
+    let (manager, _dir, path) = recovered_manager("rm_two_studios_hold");
+    start(&manager, &path).expect("starts");
+    let look = lock_file_of(&path);
+    assert!(look.try_lock().is_err(), "held while the batch runs");
+    set_status(&manager, 'b', "Finished");
+    end_batch(&manager, &path);
+    look.try_lock().expect("free once the batch has ended");
+}

@@ -2338,12 +2338,12 @@
     </div>
 
     <!-- Render batch crash-recovery prompt — shown on startup when
-         .render_autosave.json is found (the batch didn't finish cleanly
-         last session). Mirrors dev's own "Render Batch Interrupted" modal. -->
+         .render_autosave.json is found (Studio closed or crashed before
+         the batch was done) and no other open Studio has that batch. Mirrors dev's own "Render Batch Interrupted" modal. -->
     <div id="render-recovery-modal" class="modal" style="display: none;">
       <div class="modal-content" style="max-width: 480px; padding: 20px;">
         <h2 data-str="RENDER_RECOVERY_MODAL.TITLE">🎬 Render Batch Interrupted</h2>
-        <p data-str="RENDER_RECOVERY_MODAL.BODY">The last render batch didn't finish cleanly (app closed or crashed mid-batch).</p>
+        <p data-str="RENDER_RECOVERY_MODAL.BODY">DoD Studio closed before its last render batch was done.</p>
         <p><span data-str="RENDER_RECOVERY_MODAL.SOURCE_LABEL">Source:</span> <span id="render-recovery-source"></span></p>
         <p><span data-str="RENDER_RECOVERY_MODAL.COMPLETED_LABEL">✅ Completed:</span> <span id="render-recovery-completed"></span> &nbsp; <span data-str="RENDER_RECOVERY_MODAL.PENDING_LABEL">⏳ Pending:</span> <span id="render-recovery-pending"></span></p>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end;">

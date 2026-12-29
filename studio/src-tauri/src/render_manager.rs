@@ -56,7 +56,7 @@ mod start;
 pub use autosave::RenderAutosaveSummary;
 use autosave::{
     RecoverySettings, autosave_path, is_stub_clip, mark_finished_in_autosave_to, recovered_config,
-    recovered_jobs, stub_needs_scan,
+    recovered_jobs, remove_autosave_at, stub_needs_scan,
 };
 use clear::ClearOutcome;
 pub use job_view::RenderJobView;
@@ -1269,7 +1269,7 @@ impl SchedulerHandles {
             return false;
         }
         *lock_or_recover(&self.wake_lock) = None; // Drop releases the wake lock.
-        let _ = std::fs::remove_file(autosave);
+        let _ = remove_autosave_at(autosave);
         *lock_or_recover(&self.render_session) = None;
         // Clear Queue (#70) asked while this batch ran: every render has
         // stopped by now, so the whole list can go.
@@ -1744,7 +1744,7 @@ fn settle_batch_state_to(state: &RenderManager, autosave: &Path) {
     }
     *lock_or_recover(&state.last_config) = None;
     *lock_or_recover(&state.recovery_gap) = None;
-    let _ = std::fs::remove_file(autosave);
+    let _ = remove_autosave_at(autosave);
     *lock_or_recover(&state.render_session) = None;
 }
 
@@ -1987,11 +1987,7 @@ pub fn check_render_autosave(
 
 #[tauri::command(async)]
 pub fn discard_render_autosave() -> Result<(), String> {
-    match std::fs::remove_file(autosave_path()) {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(crate::messages::failed_to_discard_render_autosave(e)),
-    }
+    remove_autosave_at(&autosave_path()).map_err(crate::messages::failed_to_discard_render_autosave)
 }
 
 /// Repopulates the job table from `.render_autosave.json` — Completed jobs

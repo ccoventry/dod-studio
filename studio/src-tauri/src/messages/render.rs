@@ -31,6 +31,12 @@ pub fn autosave_write_failed(err: impl Display) -> String {
     format!("[render_autosave] Failed to write lockfile: {err}")
 }
 
+pub const AUTOSAVE_ANOTHER_STUDIOS: &str = "[render_autosave] Another open DoD Studio has its render batch in the recovery file, so this one's batch isn't saved for recovery";
+
+pub const RECOVERY_NOT_OFFERED: &str = "[render_autosave] The saved render batch is another open DoD Studio's: not offered for recovery here";
+
+pub const RECOVERED_ELSEWHERE: &str = "Another open DoD Studio has this render batch now.";
+
 pub fn autosave_read_failed(path: impl Display, err: impl Display) -> String {
     format!("Couldn't read {path}: {err}")
 }
