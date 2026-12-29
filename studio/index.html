@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="/src/settings_page.css" />
     <link rel="stylesheet" href="/src/setup_page.css" />
     <link rel="stylesheet" href="/src/help_page.css" />
+    <link rel="stylesheet" href="/src/pop_ups.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title data-str="NAV.APP_TITLE">DoD Studio</title>
     <!-- Classic, not a module, and first: it notices when the modules never start. -->
@@ -388,6 +389,15 @@
                 <button id="goldsrc-hooks-browse-btn" data-str="CAPTURE_CONFIG.BROWSE_BUTTON">Browse</button>
               </div>
               <div id="goldsrc-hooks-path-warning" class="path-warning" style="display: none;"></div>
+              <!-- Shown only in the new look's Settings, under App (setup_use.js). -->
+              <div class="input-row" id="setup-use-row" hidden>
+                <label for="config-setup-use" data-str="SETUP_PAGE.USE_LABEL">What you use Studio for:</label>
+                <select id="config-setup-use">
+                  <option value="capture" data-str="SETUP_PAGE.USES.capture.label">Capture and render clips for me</option>
+                  <option value="commands" data-str="SETUP_PAGE.USES.commands.label">Just the in-game commands, I record myself</option>
+                  <option value="demos" data-str="SETUP_PAGE.USES.demos.label">Watch and look through demos</option>
+                </select>
+              </div>
               <!-- Shown in local and debug builds (new_ui_switch.js). -->
               <div class="input-row" id="new-ui-row" style="display: none;">
                 <label for="config-new-ui" data-str="NEW_UI.SWITCH_LABEL" data-str-title="NEW_UI.SWITCH_TITLE">New look (unfinished):</label>
