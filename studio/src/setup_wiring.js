@@ -420,7 +420,7 @@ export function createSetup({
     renders: snapshot.renderExportDirs.map(({ path }) => path).join(', '),
   })[key];
 
-  /** Someone who captures or renders after all: Setup asks for those steps from now on. */
+  /** Someone who captures after all: Setup asks for those steps from now on. */
   async function useForClips() {
     const use = readSetupUse();
     if (use !== '' && kindOfUse(use) === 'capture') return;

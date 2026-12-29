@@ -67,6 +67,17 @@ test('one clip asks too, and Esc leaves everything as it was', async ({ page }) 
   expect(await page.locator('#config-setup-use').inputValue()).toBe('commands');
 });
 
+test('a render alone leaves what Studio is used for as it was', async ({ page }) => {
+  await bootClips(page, { settings: COMMANDS_ONLY, exportDir: '' });
+  await page.locator('.clip-item').filter({ hasText: 'Through the window' }).locator('.clip-action').click();
+  await willPick(page, 'D:/finished');
+  await need(page, 'renders').getByRole('button', { name: 'Add a folder: Where finished clips go' }).click();
+  await dialog(page).getByRole('button', { name: 'Render 1 clip' }).click();
+  await expect.poll(async () => (await calls(page, 'queue_render_batch')).length).toBe(1);
+  await expect(page.locator('#config-setup-use')).toHaveValue('commands');
+  expect(await lastSaved(page, 'setup_use')).toBe('commands');
+});
+
 test('with no Half-Life set, a press opens Setup on it, with a capture\'s steps', async ({ page }) => {
   await bootClips(page, { settings: { ...COMMANDS_ONLY, hl_path: '' } });
   await run(page).click();

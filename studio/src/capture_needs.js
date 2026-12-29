@@ -94,8 +94,15 @@ export function askForMissing({ mode, label, notReady = () => '', run, onlyCaptu
   const rows = new Map(keys.map((key) => [key, row(key)]));
   const why = el('p', 'clips-needs-why');
   why.setAttribute('role', 'status');
-  const go = button('primary-btn', label, { onClick: () => { close(); setup.useForClips(); run(); } });
-  const only = button('', S.ONLY_CAPTURE, { title: S.ONLY_CAPTURE_TITLE, onClick: () => { close(); setup.useForClips(); onlyCapture(); } });
+  /** Rendering a clip that is there needs none of a capture's steps, so it leaves what
+   *  Studio is used for, and with it what Setup asks for, alone. */
+  const goOn = (start) => () => {
+    close();
+    if (mode !== RUN.RENDER) setup.useForClips();
+    start();
+  };
+  const go = button('primary-btn', label, { onClick: goOn(run) });
+  const only = button('', S.ONLY_CAPTURE, { title: S.ONLY_CAPTURE_TITLE, onClick: goOn(onlyCapture) });
   const buttons = el('div', 'clips-needs-buttons');
   buttons.append(button('', S.CANCEL, { onClick: close }), only, go);
   const content = el('div', 'modal-content clips-needs');
