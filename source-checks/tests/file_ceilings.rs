@@ -176,9 +176,12 @@ const CEILINGS: &[(&str, usize)] = &[
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
     // Raised to 1212 by #2067: the job carries its take's kill times and logs
     // them (the rules are in kill_times.rs).
+    // Raised to 1229 by #1680: the job carries its picture's filter (which one
+    // is decided in renderer/chroma_siting.rs), and stops there when it was
+    // cancelled, or Studio closed, while FFmpeg was asked about it.
     // +6: a job that only adds the sound to a finished recording, what it does
     // in renderer/added_sound.rs (#1863).
-    ("native/src/hlcr/renderer.rs", 1218),
+    ("native/src/hlcr/renderer.rs", 1235),
     ("native/src/maps/bsp.rs", 1139),
     // +3: the finished picture's codec, its exact colours and why (#1863).
     ("native/src/patch/types.rs", 1085),
