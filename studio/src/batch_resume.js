@@ -117,7 +117,7 @@ export function createBatchResume({
     // The user has started another batch since: a yes would be refused, and
     // could close the game that batch runs in.
     if (isCaptureBusy()) {
-      io.toast(S.otherBatchRunning(result.total - result.captured), 'info', OTHER_BATCH_TOAST_MS);
+      io.toast(S.otherBatchRunning(result.total - result.captured, batch.project_path && fileName(batch.project_path)), 'info', OTHER_BATCH_TOAST_MS);
       return;
     }
     const yes = await io.confirm(text, { title: S.TITLE, confirmLabel: batch.one_alone ? S.CAPTURE_ONE_BUTTON : S.CAPTURE_BUTTON, cancelLabel: S.NOT_NOW_BUTTON });
@@ -129,11 +129,11 @@ export function createBatchResume({
     if (batch.one_alone) {
       const one = highlightOf(getDemos(), uids[0]);
       if (one && !isSkipped(one)) await startCapture(one);
-      else io.toast(S.NONE_FOUND, 'error');
+      else io.toast(one ? S.ALL_SKIPPED : S.NONE_FOUND, 'error');
       return;
     }
     if (applySelectOnly(getDemos(), uids) === 0) {
-      io.toast(S.NONE_FOUND, 'error');
+      io.toast(countListed(getDemos(), uids) > 0 ? S.ALL_SKIPPED : S.NONE_FOUND, 'error');
       return;
     }
     onSelectionChange();

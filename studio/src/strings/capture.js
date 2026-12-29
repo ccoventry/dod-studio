@@ -171,8 +171,9 @@ export const CAPTURE_STRINGS = {
     CAPTURE_ONE_BUTTON: 'Capture it now',
     NOT_NOW_BUTTON: 'Not now',
     NONE_FOUND: 'Could not find those highlights in the project, so no batch was started.',
+    ALL_SKIPPED: 'What is left to capture is marked Skip, so no batch was started.',
     // Not offered, as another batch runs or is about to.
-    otherBatchRunning: (left) => `The batch that ran while DoD Studio was closed left ${counted(left, 'clip', 'clips')} uncaptured. Another capture batch is running, so capture ${plural(left, 'it', 'them')} once that one has ended.`,
+    otherBatchRunning: (left, project) => `The batch that ran while DoD Studio was closed left ${counted(left, 'clip', 'clips')}${project ? ` of the project ${project}` : ''} uncaptured. Another capture batch is running, so capture ${plural(left, 'it', 'them')} once that one has ended.`,
   },
   // ── Highlights unticked once a batch has captured them (batch_untick.js) ──
   BATCH_UNTICK: {

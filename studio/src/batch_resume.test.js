@@ -117,7 +117,16 @@ describe('createBatchResume', () => {
     d[0].streaks[1].curation = 'Skip';
     await resume.offer(alone, { captured: 0, total: 1 });
     expect(app.startCapture).toHaveBeenCalledTimes(1);
-    expect(app.io.toast).toHaveBeenCalledWith(expect.stringContaining('Could not find'), 'error');
+    expect(app.io.toast).toHaveBeenCalledWith(expect.stringContaining('marked Skip'), 'error');
+  });
+
+  it('says so when all that is left is marked Skip, and starts nothing', async () => {
+    const d = demos();
+    const { app, resume } = setup({ queue: d });
+    [d[0].streaks[2], d[1].streaks[0]].forEach((s) => { s.curation = 'Skip'; });
+    await resume.offer(batch(d), result);
+    expect(app.startCapture).not.toHaveBeenCalled();
+    expect(app.io.toast).toHaveBeenCalledWith(expect.stringContaining('marked Skip'), 'error');
   });
 
   it('waits for a dialog the user has open before asking', async () => {
@@ -140,6 +149,8 @@ describe('createBatchResume', () => {
     expect(app.startCapture).not.toHaveBeenCalled();
     expect(d[0].streaks.map((s) => s.selected)).toEqual([true, undefined, true]);
     expect(app.io.toast).toHaveBeenCalledWith(expect.stringMatching(/left 2 clips uncaptured\. Another capture batch is running/), 'info', 12000);
+    await resume.offer(batch(d, { project_path: 'C:/projects/match.dodstudio' }), result);
+    expect(app.io.toast).toHaveBeenLastCalledWith(expect.stringContaining('left 2 clips of the project match.dodstudio uncaptured.'), 'info', 12000);
   });
 
   it('does not reopen the project that is already open', async () => {
