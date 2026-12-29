@@ -298,7 +298,7 @@ fn a_variable_cut_anywhere_by_the_edge_of_its_memory_loses_its_value() {
 #[test]
 fn a_variable_whose_end_other_data_overwrote_loses_what_is_left() {
     for (text, want) in [
-        ("\nAPP_MODE=zq wor\x05\0", "\nAPP_MODE=xxxxxx\x05\0"),
+        ("\nAPP_MODE=zq wor\x05\0", "\nAPP_MODE=xxxxxxx\0"),
         ("\x05=zq words\x05\0", "\x05=xxxxxxxx\x05\0"),
         ("\x05DE=zq wo\x05\0", "\x05DE=xxxxx\x05\0"),
     ] {
@@ -397,6 +397,28 @@ fn a_program_file_in_a_folder_with_an_equals_sign_keeps_its_name() {
 }
 
 #[test]
+fn a_piece_of_a_variable_goes_whole_when_three_letters_of_its_name_are_left() {
+    // Other data wrote over the start of the name and into the value, as in a
+    // saved report of a real crash.
+    for value in [
+        &b"q"[..],
+        b"zq\x85\x06",
+        b"\x06zq",
+        b"zq\x85p\x06\x07 mine",
+        b"\xE0\x9A\x41\x06\x01words of mine",
+    ] {
+        for before in [&b"\0"[..], b"\x05", b"A", b"\n"] {
+            let name = [before, b"IER="].concat();
+            let left = masked_memory(&[&name, value, b"\0after\0"].concat());
+            let want = [&name[..], &b"x".repeat(value.len()), b"\0after\0"].concat();
+            assert_eq!(left, want);
+        }
+    }
+    let left = masked_memory(&wide("\0IER=zq\u{6}\u{7} mine\0after\0"));
+    assert_eq!(left, wide("\0IER=xxxxxxxxx\0after\0"));
+}
+
+#[test]
 fn only_a_whole_kept_name_keeps_its_value() {
     for before in ["\x01", "\n", "A", "$"] {
         assert_eq!(
@@ -414,10 +436,7 @@ fn only_a_whole_kept_name_keeps_its_value() {
         "\0OS=xxxxxxxxxxxxxxxxxxxxxxxx\0"
     );
     // Other data wrote over its end.
-    assert_eq!(
-        masked("\0windir=C:\\Win mine\x05"),
-        "\0windir=xxxxxxxxxxx\x05"
-    );
+    assert_eq!(masked("\0windir=C:\\Win mine\x05"), "\0windir=xxxxxxxxxxxx");
 }
 
 #[test]

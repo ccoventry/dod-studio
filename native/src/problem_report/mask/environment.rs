@@ -15,15 +15,19 @@
 //! start or end anywhere in a variable.
 //!
 //! What can stay of a value:
-//! - up to seven letters with neither the name nor the `=` next to them, or
-//!   with one of them when other data overwrote the name or the end;
-//! - one or a few letters after a name of one or two (`AB=1`);
+//! - what comes after a NUL that other data wrote into it;
+//! - up to seven letters with neither the name nor the `=` next to them;
+//!
+//! and, where other data left fewer than three letters or digits of the name
+//! right before the `=`, or none:
+//! - up to six letters, when the end is overwritten too, and up to three when
+//!   it isn't (`AB=1`);
 //! - what follows two control characters in a row, one that the piece starts
 //!   with, or one next to a letter that isn't European text (in 8-bit text,
 //!   one outside ASCII; in UTF-16 also a typographic mark);
-//! - text in which such letters leave no eight others in a row, when its name
-//!   is lost, blank or made of them, or its end was overwritten: that can't be
-//!   told from code and numbers.
+//! - text in which such letters leave no eight others in a row.
+//!
+//! None of these can be told from code and numbers.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -66,6 +70,11 @@ const MAX_NAME_UNITS: usize = 128;
 
 /// The longest value Windows takes.
 const MAX_VALUE_UNITS: usize = 32_767;
+
+/// The fewest letters and digits right before a `=` that are a name by
+/// themselves, or what is left of one (`IER=`): what follows goes up to a NUL,
+/// whatever it holds, since other data can have overwritten a part of it.
+const MIN_SURE_NAME_UNITS: usize = 3;
 
 /// The fewest units that are a variable on its own, name, `=` and value
 /// together, when a NUL or the piece's end follows (`ABC=1`). Code and numbers
@@ -379,20 +388,35 @@ impl<'u, 'b> Reader<'u, 'b> {
     /// nothing follows the `=`.
     fn variable_around(&mut self, equals: usize) -> Option<Variable> {
         let value_from = equals + self.step();
-        let value_end = self.value_end(value_from);
-        if value_end == value_from {
-            return None;
-        }
         let blank = u16::from(b' ');
         let is_in_a_word = {
             let width = self.units.width;
             move |u| u != blank && u != u16::from(b'=') && is_text_unit(u, width)
         };
         let blanks = self.run_before(equals, |u| u == blank);
+        let value_end = if self.has_a_sure_name(blanks.start) {
+            run_end(self.units, value_from, usize::MAX, |u| u != 0)
+        } else {
+            self.value_end(value_from)
+        };
+        if value_end == value_from {
+            return None;
+        }
         Some(Variable {
             name: self.run_before(blanks.start, is_in_a_word),
             value: value_from..value_end,
         })
+    }
+
+    /// Whether a name ends at `at` that is one by itself
+    /// ([`MIN_SURE_NAME_UNITS`]). The dump's own tables hold none.
+    fn has_a_sure_name(&self, at: usize) -> bool {
+        self.kind != PieceKind::Tables
+            && (1..=MIN_SURE_NAME_UNITS).all(|back| {
+                at.checked_sub(back * self.step())
+                    .and_then(|unit_at| self.units.get(unit_at))
+                    .is_some_and(is_name_unit)
+            })
     }
 
     /// The units right before `at` that `belongs` takes, at most
@@ -437,7 +461,8 @@ impl<'u, 'b> Reader<'u, 'b> {
         let units = name + 1 + value.len() / self.step();
         let is_named = (name >= MIN_BLOCK_NAME_UNITS && units >= MIN_ENDED_UNITS)
             || (name > 0 && units >= MIN_TEXT_UNITS);
-        text >= self.min_text()
+        self.has_a_sure_name(variable.name.end)
+            || text >= self.min_text()
             || self.holds_text(value.start)
             || ((is_named || text >= MIN_ENDED_UNITS) && self.is_ended(value))
     }
