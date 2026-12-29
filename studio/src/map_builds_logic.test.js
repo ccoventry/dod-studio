@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { addOutcome, buildKey, buildText, fileName, libraryUses } from './map_builds_logic.js';
+import { addLibraryUse, addOutcome, buildKey, buildText, fileName } from './map_builds_logic.js';
 import { STRINGS } from './strings.js';
 
 describe('map builds on the Maps needed banner (#1547)', () => {
@@ -16,18 +16,14 @@ describe('map builds on the Maps needed banner (#1547)', () => {
   });
 
   it('groups the demos playing on a library build by map and build, each demo once', () => {
-    const rows = [
-      { state: 'fromLibrary', mapName: 'dod_x', expectedChecksum: 2, demoName: 'a.dem' },
-      { state: 'fromLibrary', mapName: 'dod_x', expectedChecksum: 2, demoName: 'a.dem' },
-      { state: 'fromLibrary', mapName: 'dod_x', expectedChecksum: 3, demoName: 'b.dem' },
-      { state: 'ok', mapName: 'dod_x', expectedChecksum: 1, demoName: 'c.dem' },
-      { state: 'wrongBuild', mapName: 'dod_y', expectedChecksum: 4, demoName: 'd.dem' },
-    ];
-    expect(libraryUses(rows)).toEqual([
+    const uses = new Map();
+    addLibraryUse(uses, 'dod_x', 2, 'a.dem');
+    addLibraryUse(uses, 'dod_x', 2, 'a.dem');
+    addLibraryUse(uses, 'dod_x', 3, 'b.dem');
+    expect([...uses.values()]).toEqual([
       { key: buildKey('dod_x', 2), mapName: 'dod_x', checksum: 2, demos: ['a.dem'] },
       { key: buildKey('dod_x', 3), mapName: 'dod_x', checksum: 3, demos: ['b.dem'] },
     ]);
-    expect(libraryUses(undefined)).toEqual([]);
   });
 
   it('counts the demos on the note in plain words', () => {

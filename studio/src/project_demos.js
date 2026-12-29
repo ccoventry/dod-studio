@@ -19,6 +19,7 @@ import { movedDemoEntry } from './moved_demos_dialog.js';
 import { renameDemoJobs } from './queue_demo_jobs.js';
 import { knownDemo } from './demo_identity.js';
 import { allHighlights, highlightsSetAside } from './set_aside.js';
+import { isPicked } from './capture_pick.js';
 
 /**
  * @param {object} app  What this needs from main.js:
@@ -244,7 +245,7 @@ export function createProjectDemos({
   // `onProgress({ done, total })` counts the changed-demo check, for Start
   // Capture's line (#953).
   async function pickedDemosPresent({ onProgress = null } = {}) {
-    const picked = getDemos().filter((d) => (d.streaks || []).some((s) => s.selected === true));
+    const picked = getDemos().filter((d) => (d.streaks || []).some(isPicked));
     if (picked.length === 0) return true;
     const missing = await checkMissingDemos(null, [], picked);
     if (missing === null) toastToRead(M.PICKED_CHECK_FAILED, 'error');

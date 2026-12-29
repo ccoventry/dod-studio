@@ -12,7 +12,7 @@ import { refreshInitCommandWarnings } from './capture_pane.js';
 // warnings are only as fresh as their last check, so it runs again whenever
 // that tab comes into view: opening it, returning to Configuration on it, or
 // coming back to this window (from Explorer or an editor) while it shows.
-function refreshCommandWarningsIfShown() {
+export function refreshCommandWarningsIfShown() {
   const tab = document.getElementById('tab-custom-commands');
   if (tab && tab.offsetParent !== null) refreshInitCommandWarnings();
 }

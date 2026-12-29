@@ -329,6 +329,7 @@ mod tests {
                 .iter()
                 .map(|b| format!("u{}", b.block_index))
                 .collect(),
+            one_alone: false,
             streak_sources: blocks.iter().map(|_| "a.dem".to_string()).collect(),
             project_path: None,
             settings: None,

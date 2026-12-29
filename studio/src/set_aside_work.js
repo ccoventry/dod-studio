@@ -5,6 +5,7 @@
 // fills in what that lacks, as between two copies (covered_demo_work.js).
 
 import { applyCarriedWork } from './split_carry.js';
+import { carryPick } from './capture_pick.js';
 import { moveWork, moveWorkOverSaved } from './covered_demo_work.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { isRangeModified, streakUid } from './take_index.js';
@@ -32,6 +33,8 @@ function inKillsOf(to, { from, start_index, end_index }) {
  */
 export function applyMatchedWork(original, result, { isSaved = () => false } = {}) {
   const renames = applyCarriedWork(original, result.carried);
+  // The clip being captured alone goes on as its new highlight (Repair first).
+  [...result.carried, ...result.joined, ...(result.pick || [])].forEach(({ from, to }) => carryPick(from, to));
   // Newer work on a highlight the damaged scan had cut short: its "every
   // kill" is fewer than there are now, and must not keep the older range out.
   const joinedOnto = new Set(result.joined.map((j) => j.to));
