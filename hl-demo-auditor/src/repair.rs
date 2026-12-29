@@ -207,8 +207,9 @@ fn write_new(original: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
 }
 
 /// Checks that the file at `part`, to be named `out`, holds `bytes`: people
-/// delete the damaged original once its repair is saved, and a failing drive
-/// or another program writing the same file is only seen by reading it.
+/// delete the damaged original once its repair is saved. It sees another
+/// program's write to the same file, and a drive that fails at once; the system
+/// can answer from memory, so not every failing drive.
 fn reads_back(part: &Path, bytes: &[u8], out: &Path) -> Result<(), String> {
     match fs::read(part) {
         Ok(saved) if saved == bytes => Ok(()),
@@ -294,7 +295,7 @@ fn is_demo_header(start: &[u8]) -> bool {
 
 /// Whether a file is a demo of a Source game, which this game doesn't play.
 fn is_source_demo(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"HL2DEMO")
+    bytes.starts_with(b"HL2DEMO") || bytes.starts_with(b"PBDEMS2")
 }
 
 /// What a demo and its repair share, byte for byte: the header but for the
@@ -762,6 +763,28 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Some recordings end their signon in two section ends, and a repair in
+    /// one: the demo never knew its own repair, and each run wrote another.
+    #[test]
+    fn a_repair_of_a_demo_with_two_section_ends_is_known_again() {
+        let dir = temp_dir("find_two_ends");
+        let whole = fixture();
+        let e0 = analysis::repair::signon_end(&whole).unwrap();
+        let mut bytes = whole.clone();
+        bytes.splice(e0..e0, whole[e0 - 9..e0].to_vec());
+        let at = bytes.len() / 2;
+        bytes[at..at + 100_000].fill(0xEE);
+        // With no directory: the frames alone say what is in it.
+        bytes[540..544].fill(0);
+        let demo = dir.join("m.dem");
+        fs::write(&demo, &bytes).unwrap();
+        analysis::repair::no_hooks(|hooks| repair_file(&demo, hooks)).unwrap();
+        let found = find_damaged_demos(&dir, false, &AtomicBool::new(false), &mut |_, _, _| {});
+        let of_demo = found.damaged.iter().find(|d| d.path == demo).unwrap();
+        assert!(of_demo.repaired.is_some(), "{found:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_damaged_test_made_demo_is_left_out() {
         let dir = temp_dir("find_test_made");
@@ -811,7 +834,9 @@ mod tests {
         // Another game's, which has nothing to do here.
         let mut source = b"HL2DEMO\0".to_vec();
         source.resize(2_000, 7);
-        fs::write(dir.join("source.dem"), source).unwrap();
+        fs::write(dir.join("source.dem"), &source).unwrap();
+        source[..7].copy_from_slice(b"PBDEMS2");
+        fs::write(dir.join("source2.dem"), source).unwrap();
         // A dangling link stands in for a file the system won't open.
         #[cfg(unix)]
         std::os::unix::fs::symlink(dir.join("gone"), dir.join("z.dem")).unwrap();

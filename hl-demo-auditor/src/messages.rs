@@ -102,6 +102,9 @@ pub fn refusal(reason: &Refusal) -> String {
         Refusal::CountsDisagree { count } => {
             format!("{count} entity counts disagree with what the game holds")
         }
+        Refusal::SeveralRecordings => {
+            "it holds more than one recording, and a repair could keep only the first".to_string()
+        }
         Refusal::StillStalls { at_secs } => {
             format!(
                 "the game would still stop at {}, where the recorder's connection stalled",

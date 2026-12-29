@@ -120,7 +120,7 @@ export const REPAIR_STRINGS = {
     // `partly`: of the demos checked before a Cancel, not of the folder.
     found: (n, partly) => {
       if (n === 0) return partly ? 'None of them has more than one map.' : 'No demo here has more than one map.';
-      return `${n} demo${n === 1 ? '' : 's'} with more than one map.`;
+      return `${counted(n, 'demo', 'demos')} with more than one map.`;
     },
     // None found, and some files couldn't be read (unchecked_files.js).
     NONE_AMONG_READ: 'No demo among the files that could be read has more than one map.',
@@ -177,10 +177,12 @@ export const REPAIR_STRINGS = {
     breaksTitle: (missing = false) => 'Where the first gap starts, in time since the recording started. Everything after it is unreadable until repaired.' + missingEndShort(missing),
     breaksAt: (clock, rest) => `${clock} (${rest} unread)`,
     // A file cut off before its end (#1983): told apart from a gap.
+    NO_GAP: 'No gap, the list of its parts',
+    NO_GAP_TITLE: "The recording is all there. The list of its parts at the end of the file, or the header's note of where that is, is damaged, so the game won't play it until it's repaired.",
     cutOffAt: (clock, rest) => `${clock}, cut off (${rest} unread)`,
     cutOffTitle: (clock, missing = false) => `${cutOffDemo(clock)}${missingEndShort(missing)}`,
     scanning: (done, total, demo) => `Checking demos: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
-    found: (n) => (n === 0 ? 'No demo here with a gap or a missing end.' : `${n} damaged demo${n === 1 ? '' : 's'}.`),
+    found: (n) => (n === 0 ? 'No demo here with a gap or a missing end.' : `${counted(n, 'damaged demo', 'damaged demos')}.`),
     // None found, and some files couldn't be read (unchecked_files.js).
     NONE_AMONG_READ: 'No gap or missing end in the files that could be read.',
     cancelledFound: (n) => `Cancelled: ${n} damaged demo${n === 1 ? '' : 's'} found before it stopped.`,

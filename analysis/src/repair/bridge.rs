@@ -9,11 +9,11 @@
 //! the match). So each resume point is judged on the shape of the run it
 //! starts ([`Run::is_plausible`]) and confirmed by parsing that run.
 
-use super::directory::{Entry, directory_at_end, entries};
+use super::directory::{Entry, directory_at_end, entries, follows_a_section_end};
 use super::frame_walk::{
     DEMO_HEADER_SIZE, DIRECTORY_OFFSET_POS, FRAME_HEADER_SIZE, MIN_RUN_FRAMES, NEXT_SECTION, Run,
     entry0_end, frame_end, frame_starts, frame_time, frame_type, frames_end, incoming_sequence,
-    walk,
+    is_closed_at, walk,
 };
 use super::joins::JOIN_SEQUENCE_JUMP;
 
@@ -37,6 +37,13 @@ const MIN_FRAMES_BEFORE_JOIN: usize = 2;
 /// Frames at each side of a hole whose times are checked against the
 /// recording around them ([`drop_misplaced_edge_frames`]).
 const EDGE_FRAMES: usize = 8;
+/// The most that is left of a damaged directory behind a recording's end: more
+/// can hold recording. The game writes one of two entries, 188 bytes.
+const MAX_DIRECTORY_REST: usize = 4096;
+/// How far into its clock a second recording behind a hole can start: the hole
+/// can hold its first frames. A block of the same recording written over a
+/// later part of it steps the clock back too, and mostly to later than this.
+const NEW_CLOCK_SECS: f32 = 30.0;
 /// How far an edge frame's time may stray from its side of the hole.
 const EDGE_TIME_SLACK_SECS: f32 = 1.0;
 
@@ -74,9 +81,10 @@ pub(crate) struct Bridged {
     /// The original's frame area, the end that is missing from the file
     /// included.
     pub bytes_total: usize,
-    /// The original holds another recording behind the first
-    /// (`appenddemo`), in directory entries of its own.
-    pub joined_recording: bool,
+    /// What is kept holds another recording behind the first (`appenddemo`),
+    /// which the one playback entry the splice has can't hold: the game would
+    /// stop before it, or rush through it, as its clock starts over.
+    pub other_recording: bool,
     /// The end of the recording was not reached: it never resumed after the
     /// last hole, or what follows that hole does not parse to its end.
     pub stopped_early: bool,
@@ -84,18 +92,14 @@ pub(crate) struct Bridged {
 
 impl Bridged {
     /// The playback frames the result has to hold: those of the spliced demo
-    /// up to the frame that ends its playback, or all of them when they are
-    /// another recording's, which the one entry the splice has can't hold.
-    /// What else can follow is an entry HLAE's demo tools add.
+    /// up to the frame that ends its playback. What can follow is an entry
+    /// HLAE's demo tools add.
     pub fn playback_frames(&self) -> usize {
         let end = frames_end(&self.bytes);
         let e0 = entry0_end(&self.bytes, end).unwrap_or(end);
         let starts = frame_starts(&self.bytes, e0, end).0;
         let first_end = starts.iter().position(|&at| self.bytes[at] == NEXT_SECTION);
-        match first_end {
-            Some(at) if !self.joined_recording => at + 1,
-            _ => starts.len(),
-        }
+        first_end.map_or(starts.len(), |at| at + 1)
     }
 }
 
@@ -138,12 +142,20 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
     let mut pos = DEMO_HEADER_SIZE;
     let mut last_time = 0.0f32;
     let mut stopped_early = false;
+    // Whether the recording ended where its frames stop, not at damage.
+    let is_whole_at = |at: usize| {
+        !no_directory || directory_at_end(bytes) == Some(end) || is_closed_at(bytes, e0, at)
+    };
     for hole in 0..=MAX_HOLES {
         if (hooks.is_cancelled)() {
             return Err(BridgeError::Cancelled);
         }
         (hooks.progress)(pos as f32 / end as f32);
-        let (mut starts, break_at) = frame_starts(bytes, pos, end);
+        let (mut starts, mut break_at) = frame_starts(bytes, pos, end);
+        if no_directory && let Some(directory) = directory_among(bytes, e0, &starts) {
+            starts.pop();
+            break_at = directory;
+        }
         let reached_end = break_at >= end.saturating_sub(END_SLACK_BYTES);
         if hole == 0 && reached_end && !no_directory {
             return Ok(Bridged::default());
@@ -186,7 +198,7 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
             // The repair ends before the recording does: the file was cut
             // off, or the end of the last stretch does not parse (or none of
             // it does), which no cut lists.
-            stopped_early = (no_directory && directory_at_end(bytes) != Some(end)) || !kept_whole;
+            stopped_early = !(kept_whole && is_whole_at(break_at));
             break;
         }
         if hole == MAX_HOLES {
@@ -197,7 +209,12 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
             Some(next) => pos = next,
             None if (hooks.is_cancelled)() => return Err(BridgeError::Cancelled),
             None => {
-                stopped_early = true;
+                // What doesn't read behind the recording's own end is what is
+                // left of its directory.
+                let is_directory = no_directory
+                    && end - break_at <= MAX_DIRECTORY_REST
+                    && is_closed_at(bytes, e0, break_at);
+                stopped_early = !(kept_whole && is_directory);
                 break;
             }
         }
@@ -219,7 +236,46 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
         bytes_kept,
         bytes_total: recording_end(bytes, end) - e0,
         stopped_early,
-        joined_recording: entries(bytes).iter().filter(|e| e.type_ == 1).count() > 1,
+        other_recording: entries(bytes).iter().filter(|e| e.is_playback()).count() > 1
+            || clock_starts_over(bytes, e0, &segments, &frames),
+    })
+}
+
+/// The last of the frames `starts` when it is a directory that doesn't read:
+/// its entry count, 1 to a few, passes for a frame's type, with the zeros after
+/// it for a time of 0 s. It is right behind the frame that ends the playback.
+fn directory_among(bytes: &[u8], e0: usize, starts: &[usize]) -> Option<usize> {
+    starts.last().copied().filter(|&last| {
+        last > e0 && follows_a_section_end(bytes, last) && frame_time(bytes, last) == Some(0.0)
+    })
+}
+
+/// Whether the clock starts over somewhere past the signon in what is kept
+/// (`pieces`: `segments` less the damaged edge frames), where only another
+/// recording's can: behind a section end, or behind a hole and near 0
+/// ([`NEW_CLOCK_SECS`]). Told by the frames on both sides, so no damaged time
+/// decides it.
+fn clock_starts_over(bytes: &[u8], e0: usize, segments: &[Segment], pieces: &[Segment]) -> bool {
+    const SIDE: usize = EDGE_FRAMES * 3;
+    let after_signon = |s: &Segment| Segment {
+        start: s.start.max(e0),
+        stop: s.stop.max(e0),
+    };
+    let frames: Vec<TimedFrame> = (pieces.iter())
+        .flat_map(|piece| timed_frames(bytes, after_signon(piece)))
+        .collect();
+    let section_ends =
+        (pieces.iter()).flat_map(|piece| stray_section_ends(bytes, &[], e0, after_signon(piece)));
+    let holes = segments.iter().skip(1).map(|s| (s.start, NEW_CLOCK_SECS));
+    let section_ends = section_ends.map(|at| (at, f32::MAX));
+    section_ends.chain(holes).any(|(at, latest)| {
+        let (before, after) = frames.split_at(frames.partition_point(|f| f.start < at));
+        let before: Vec<&TimedFrame> = before.iter().rev().take(SIDE).collect();
+        let after: Vec<&TimedFrame> = after.iter().take(SIDE).collect();
+        after.len() == SIDE
+            && (median_time(&before).zip(median_time(&after))).is_some_and(|(before, after)| {
+                after < latest && after < before - EDGE_TIME_SLACK_SECS
+            })
     })
 }
 
