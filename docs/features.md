@@ -103,9 +103,9 @@ Every visible label comes from `studio/src/strings.js`, which overwrites the fal
 | **Fast 2K**, **Fast 3K**, ... | The longest run of kills each at most 1.5 s after the one before, with any weapon; at least two shots, so one bullet's double kill isn't also fast |
 | **2 HS** | Headshots, told from the helmet that flies off in the demo (#1128), in POV and HLTV demos alike. When some of the kills can't be told (two kills on one frame, a British victim, whose helmet may not pop, or in an HLTV demo any kill with no helmet seen, since the HLTV proxy loses about half of them), the tooltip says how many; with no headshot known there is no tag. Clip names have `{headshots}` |
 | **Grenade**, **Melee**, **Pistol** | A kill with one; melee is a knife, spade, bayonet or rifle butt |
-| **Capping** | The recording player of a POV demo scored a kill standing in a flag's capture area (#1132) |
-| **Flag defence** | The victim stood in one, which the demo only says when the victim recorded it (#1132) |
-| **Cleared the flag** | The kill stopped a timed capture, in POV and HLTV demos alike (#1132) |
+| **Cap out** | The kill led into the killer's team taking the last flag it needed: that capture won the round within 15 s after the kill, and the killer was one of those who took it or the victim fell within 1,000 units (about 25 m) of it. POV and HLTV demos alike (#1132; `docs/highlight_finding.md`, "Flag tags") |
+| **Saved the last flag (WIP)** | A work in progress, so it can still be wrong or missing: the enemy held every other flag, the victim fell within 500 units of the last one (or was taking it), and the enemy didn't get it in the 20 s after. A flag nobody takes in the whole demo can't be placed, so its kills go without (#1132) |
+| **Cleared the flag** | The kill stopped a timed capture of any other flag, in POV and HLTV demos alike (#1132) |
 
 **Tags on Highlights** (Configuration → Pipeline; in the new look Settings → App) has a box for each tag, all ticked to begin with (#1132). Unticking one takes that tag off every card at once and changes nothing else: no highlight is hidden, dropped or sorted by it. It is saved for the app, not the project (`hidden_highlight_tags`, the ones that are off), so a tag a later version adds starts on.
 

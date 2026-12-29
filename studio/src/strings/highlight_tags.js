@@ -24,8 +24,8 @@ export const HIGHLIGHT_TAGS_STRINGS = {
       grenade: { label: 'Grenade', title: 'A kill with a grenade.' },
       melee: { label: 'Melee', title: 'A kill with a knife, spade, bayonet or rifle butt.' },
       pistol: { label: 'Pistol', title: 'A kill with a pistol.' },
-      while_capping: { label: 'Capping', title: 'A kill while standing on a flag to capture it.' },
-      flag_defence: { label: 'Flag defence', title: 'A kill on someone who was capturing a flag.' },
+      cap_out: { label: 'Cap out', title: 'A kill just before the player\'s team took the last flag it needed.' },
+      saved_last_flag: { label: 'Saved the last flag (WIP)', title: 'Work in progress: a kill near the only flag the enemy still needed, which the enemy then didn\'t get. It can still be wrong or missing.' },
       cleared_flag: { label: 'Cleared the flag', title: 'A kill that stopped a flag from being captured.' },
     },
     pickedLog: (label, shown) => `Highlight tags: ${label} is ${shown ? 'shown on the cards again' : 'off the cards'}.`,
@@ -58,15 +58,15 @@ export const HIGHLIGHT_TAGS_STRINGS = {
     MELEE_TITLE: 'A kill with a knife, spade, bayonet or rifle butt.',
     PISTOL: 'Pistol',
     PISTOL_TITLE: 'A kill with a pistol.',
-    // #1132: what was going on at the flags (flag_tags.js).
+    // #1132: the big moments at the flags (flag_tags.js).
     FLAG_LABELS: {
-      while_capping: 'Capping',
-      flag_defence: 'Flag defence',
+      cap_out: 'Cap out',
+      saved_last_flag: 'Saved the last flag (WIP)',
       cleared_flag: 'Cleared the flag',
     },
     FLAG_TITLES: {
-      while_capping: 'The player was standing in a flag\'s capture area, capping it, at this kill. The demo only says this for the player who recorded it.',
-      flag_defence: 'The victim was standing in a flag\'s capture area, capping it, at this kill. The demo only says this when the victim recorded it.',
+      cap_out: 'The player\'s team took the last flag it needed and won the round within 15 s after this kill. The player was one of those who took it, or the victim fell near it.',
+      saved_last_flag: 'Work in progress: this tag can still be wrong or missing. The enemy held every other flag when this kill was made right by the last one, and didn\'t get it in the 20 s after. A flag nobody takes in the whole demo can\'t be placed, so its kills go without.',
       cleared_flag: 'This kill stopped a timed capture: one of the cappers died and the capture bar went away within about a second. Told from the timing, so once in a while a kill elsewhere gets it.',
     },
   },

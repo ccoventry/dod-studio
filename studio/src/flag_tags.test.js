@@ -5,13 +5,17 @@ const streak = (flag_tags, extra = {}) => ({ flag_tags, start_index: 0, end_inde
 
 describe('flagTagCounts', () => {
   it('counts each tag over the whole highlight, in a fixed order', () => {
-    const s = streak([['cleared_flag'], [], ['while_capping', 'cleared_flag']]);
-    expect(flagTagCounts(s)).toEqual([['while_capping', 1], ['cleared_flag', 2]]);
+    const s = streak([['cleared_flag'], [], ['cap_out', 'cleared_flag']]);
+    expect(flagTagCounts(s)).toEqual([['cap_out', 1], ['cleared_flag', 2]]);
   });
 
   it('counts only the Kill Range', () => {
-    const s = streak([['while_capping'], [], ['cleared_flag']], { start_index: 1, end_index: 2 });
+    const s = streak([['cap_out'], [], ['cleared_flag']], { start_index: 1, end_index: 2 });
     expect(flagTagCounts(s)).toEqual([['cleared_flag', 1]]);
+  });
+
+  it('leaves out a tag from another version', () => {
+    expect(flagTagCounts(streak([['while_capping'], ['saved_last_flag', 'flag_defence']]))).toEqual([['saved_last_flag', 1]]);
   });
 
   it('is empty for a highlight scanned before the tags were kept, or with none', () => {

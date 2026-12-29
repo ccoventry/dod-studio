@@ -17,7 +17,7 @@ export const HIGHLIGHT_TAG_IDS = Object.freeze([
   'multi_kill', 'grenade_multi_kill', 'fast', 'headshots',
   'wallshot', 'corner_shot', 'noscope', 'flick', 'snipe',
   'grenade', 'melee', 'pistol',
-  'while_capping', 'flag_defence', 'cleared_flag',
+  'cap_out', 'saved_last_flag', 'cleared_flag',
 ]);
 
 let off = new Set();

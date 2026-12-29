@@ -12,7 +12,7 @@
 //!   more players, and a count, never names. That gives
 //!   [`CaptureAreas::attackers`], per team, in both demo types.
 //!
-//! The kill tags ([`KillAreaTags`]) take only what the demo shows:
+//! What it says about a kill ([`KillAreaTags`]) is only what the demo shows:
 //!
 //! - **capping**, for the killer and for the victim: known for the recorder
 //!   of a POV demo, from `ClientAreas`; [`Capping::Unknown`] for everyone
@@ -59,27 +59,40 @@ pub struct KillAreaTags {
     pub victim_capping: Capping,
     /// This kill broke a timed capture.
     pub cleared_flag: bool,
+    /// The one flag the victim's team did not hold, when it held every other
+    /// ([`flag_moments`](crate::flag_moments), like the two below).
+    pub last_flag: Option<u8>,
+    /// This kill led into the killer's team taking the last flag it needed.
+    pub cap_out: bool,
+    /// This kill kept that last flag out of the enemy's hands.
+    pub saved_last_flag: bool,
 }
 
 /// A tag a highlight shows on one of its kills, from the killer's side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FlagTag {
-    /// The killer was capping.
-    WhileCapping,
-    /// The victim was capping.
-    FlagDefence,
-    /// The kill broke a timed capture.
+    /// The kill led into the killer's team capping the enemy out.
+    CapOut,
+    /// The kill kept the enemy from the one flag it still needed.
+    SavedLastFlag,
+    /// The kill broke a timed capture of any other flag.
     ClearedFlag,
+    /// A tag of another version, kept in a project it scanned: never made.
+    #[serde(other)]
+    Unknown,
 }
 
 impl KillAreaTags {
     /// The tags a highlight shows for this kill, in a fixed order.
     pub fn flag_tags(&self) -> Vec<FlagTag> {
         [
-            (self.killer_capping == Capping::Yes, FlagTag::WhileCapping),
-            (self.victim_capping == Capping::Yes, FlagTag::FlagDefence),
-            (self.cleared_flag, FlagTag::ClearedFlag),
+            (self.cap_out, FlagTag::CapOut),
+            (self.saved_last_flag, FlagTag::SavedLastFlag),
+            (
+                self.cleared_flag && !self.saved_last_flag,
+                FlagTag::ClearedFlag,
+            ),
         ]
         .into_iter()
         .filter_map(|(on, tag)| on.then_some(tag))
@@ -403,11 +416,9 @@ mod tests {
         let tags = kill(&mut state, 3.05, 1, 2);
         assert_eq!(tags.killer_capping, Capping::Yes);
         assert_eq!(tags.victim_capping, Capping::Unknown);
-        assert_eq!(tags.flag_tags(), [FlagTag::WhileCapping]);
         let tags = kill(&mut state, 3.06, 2, 1);
         assert_eq!(tags.victim_capping, Capping::Yes);
         assert_eq!(tags.killer_capping, Capping::Unknown);
-        assert_eq!(tags.flag_tags(), [FlagTag::FlagDefence]);
         assert_eq!(state.capture_areas.recorder_visits.len(), 1);
         assert_eq!(state.capture_areas.recorder_visits[0].left, Some(at(3.06)));
     }
@@ -551,13 +562,13 @@ mod tests {
     #[test]
     fn flag_tags_are_looked_up_by_frame_and_victim() {
         let mut state = pov();
-        area(&mut state, 1.0, 0, 1);
         kill(&mut state, 1.01, 1, 2);
         let victim = state.players[1].id.clone();
         state.kill_positions[0].victim = Some(victim.clone());
+        state.kill_positions[0].capture_area.cap_out = true;
         assert_eq!(
             flag_tags_of(&state.kill_positions, &at(1.01), &victim),
-            [FlagTag::WhileCapping]
+            [FlagTag::CapOut]
         );
         assert!(flag_tags_of(&state.kill_positions, &at(7.0), &victim).is_empty());
     }

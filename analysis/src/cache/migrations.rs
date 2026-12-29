@@ -656,9 +656,9 @@ mod tests {
     }
 
     #[test]
-    fn no_older_entry_upgrades_to_26() {
+    fn no_older_entry_upgrades_to_27() {
         let current = super::super::SCHEMA_VERSION;
-        assert_eq!(current, 26);
+        assert_eq!(current, 27);
         for version in 0..current {
             assert!(chain(MIGRATIONS, version, current).is_none(), "v{version}");
         }

@@ -23,7 +23,7 @@ test('every highlight is a card in the demo\'s order, tagged or not', async ({ p
 test('the tags say what each clip holds, with the reason on hover', async ({ page }) => {
   await expect(tags(page, 1)).toHaveText(['Double kill', 'Wallshot', 'Noscope', 'Flick (WIP)', '2 HS']);
   await expect(tags(page, 2)).toHaveText(['Luger snipe', 'Fast 4K', '1 HS', 'Pistol']);
-  await expect(tags(page, 3)).toHaveText(['Double kill', 'Grenade double', '3 HS', 'Grenade ×2', 'Melee', 'Pistol', 'Capping', 'Cleared the flag ×2']);
+  await expect(tags(page, 3)).toHaveText(['Double kill', 'Grenade double', '3 HS', 'Grenade ×2', 'Melee', 'Pistol', 'Cap out', 'Cleared the flag ×2']);
   await expect(tags(page, 5)).toHaveText(['Corner shot', 'Pistol']);
   await expect(tags(page, 1).nth(1)).toHaveAttribute('title', /^The bullet went through a wall/);
   await expect(tags(page, 1).nth(3)).toHaveAttribute('title', /^Work in progress/);
@@ -57,10 +57,10 @@ test('narrowing the Kill Range updates the tags, the badge and the weapons, and 
   await card.locator('.kr-start-input').fill('4');
   await card.locator('.kr-start-input').press('Tab');
   await expect(card.locator('.streak-kills')).toHaveText('4K');
-  await expect(tags(page, 3)).toHaveText(['Double kill', '2 HS', 'Melee', 'Pistol', 'Capping']);
+  await expect(tags(page, 3)).toHaveText(['Double kill', '2 HS', 'Melee', 'Pistol', 'Cap out']);
   await card.locator('.kr-end-input').fill('5');
   await card.locator('.kr-end-input').press('Tab');
-  await expect(tags(page, 3)).toHaveText(['1 HS', 'Melee', 'Pistol', 'Capping']);
+  await expect(tags(page, 3)).toHaveText(['1 HS', 'Melee', 'Pistol', 'Cap out']);
   await expect(card.locator('.highlight-weapons')).toHaveText('Spade, (+0:03) Luger');
   await card.locator('.kr-reset-btn').click();
   await expect(card.locator('.streak-kills')).toHaveText('7K');

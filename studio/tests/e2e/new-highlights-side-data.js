@@ -45,7 +45,7 @@ export const makeDemos = () => [
     }),
     streak(570, [[0, 'MP40'], [1.1, 'MP40'], [2.3, 'MP40'], [3.2, 'Luger']], { curation: 'Maybe', headshots: ['no', 'yes', 'no', 'no'] }),
     streak(665, [[0, 'K98'], [3.5, 'Stick'], [3.5, 'Stick'], [9, 'Spade'], [12.2, 'Luger'], [16, 'K98'], [16, 'K98']], {
-      status: 'Pending', headshots: ['yes', 'no', 'no', 'no', 'yes', 'yes', 'no'], flag_tags: [[], ['cleared_flag'], ['cleared_flag'], [], ['while_capping'], [], []],
+      status: 'Pending', headshots: ['yes', 'no', 'no', 'no', 'yes', 'yes', 'no'], flag_tags: [[], ['cleared_flag'], ['cleared_flag'], [], ['cap_out'], [], []],
     }),
     streak(888, [[0, 'Garand'], [8, 'Garand']]),
     streak(1051, [[0, 'K98'], [4, 'K98'], [7.9, 'Luger']], { curation: 'Skip' }),

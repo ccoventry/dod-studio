@@ -179,7 +179,6 @@ mod tests {
         let analysis = Analysis::try_from_bytes(&bytes).unwrap();
         let highlights = analysis::highlights::highlights(&analysis);
         let mut headshots = 0;
-        let mut while_capping = 0;
         for highlight in highlights.shown() {
             let first = highlight.kills[0].frame_index as i32;
             let slot = usize::from(highlight.slot.unwrap());
@@ -197,11 +196,6 @@ mod tests {
                 .map(|k| k.flag_tags.clone())
                 .collect();
             assert_eq!(facts.flag_tags, shown);
-            while_capping += facts
-                .flag_tags
-                .iter()
-                .filter(|tags| tags.contains(&FlagTag::WhileCapping))
-                .count();
             headshots += facts
                 .headshots
                 .iter()
@@ -216,7 +210,5 @@ mod tests {
                 .sum::<usize>()
         );
         assert!(headshots > 0);
-        // The recorder scored three kills on a flag (#1132).
-        assert_eq!(while_capping, 3);
     }
 }
