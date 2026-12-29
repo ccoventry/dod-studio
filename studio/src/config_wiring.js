@@ -13,7 +13,10 @@ import {
 import { refreshLaunchGuard } from './capture_pane.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
 import { lookForFfmpeg } from './finish_needs.js';
-import { runObsConnectionTest } from './obs_connection_ui.js';
+import { runObsConnectionTest, startObsSetupWarnings } from './obs_connection_ui.js';
+import { isNewUiShown } from './new_ui_switch.js';
+import { themedConfirm } from './themed_confirm.js';
+import { confirmInTurn } from './themed_confirm_turn.js';
 import { showToast } from './toast.js';
 // The Steam-install and program-name checks (#373) are shared with the
 // Setup window (#599).
@@ -111,6 +114,33 @@ function obsSettingsFromForm() {
   };
 }
 
+/** A yes or no asked in a window of the app's own in the new look (`askInApp`), and in
+ *  Windows' white box in today's. `options` are the box's. */
+function askInLook(message, options, askInApp) {
+  if (!isNewUiShown()) return confirm(message, options);
+  return askInApp(message, { title: options.title, confirmLabel: options.okLabel, cancelLabel: options.cancelLabel });
+}
+
+/** Whether to stop the recording. Nobody clicked for this one, so the app's window
+ *  waits its turn. */
+function askToStopObs(directory) {
+  const S = STRINGS.CAPTURE_CONFIG;
+  return askInLook(S.obsOrphanPrompt(directory), {
+    title: S.OBS_ORPHAN_TITLE, kind: 'warning', okLabel: S.OBS_ORPHAN_STOP, cancelLabel: S.OBS_ORPHAN_LEAVE,
+  }, confirmInTurn);
+}
+
+/** Stops the recording into `directory`: the video kept, or null when it had stopped.
+ *  The new look's question can wait behind another window, and OBS may be recording
+ *  a new take by the time it is answered, so there it looks again first. */
+async function stopObsOrphan(directory) {
+  if (isNewUiShown()) {
+    const now = await obsCheckOrphan(obsSettingsFromForm());
+    if (!now?.recording || !now.ours || now.directory !== directory) return null;
+  }
+  return obsRecoverOrphan(obsSettingsFromForm());
+}
+
 /**
  * Offers to stop an OBS recording left running by a previous session.
  *
@@ -132,15 +162,10 @@ export async function checkObsOrphanOnStartup() {
   });
   if (!report?.recording || !report.ours) return;
 
-  const stop = await confirm(STRINGS.CAPTURE_CONFIG.obsOrphanPrompt(report.directory), {
-    title: STRINGS.CAPTURE_CONFIG.OBS_ORPHAN_TITLE,
-    kind: 'warning',
-    okLabel: STRINGS.CAPTURE_CONFIG.OBS_ORPHAN_STOP,
-    cancelLabel: STRINGS.CAPTURE_CONFIG.OBS_ORPHAN_LEAVE
-  }).catch(() => false);
+  const stop = await askToStopObs(report.directory).catch(() => false);
   if (!stop) return;
 
-  await obsRecoverOrphan(obsSettingsFromForm())
+  await stopObsOrphan(report.directory)
     .then((video) => {
       showToast(
         video
@@ -277,12 +302,15 @@ export async function linkHlaeToFfmpeg() {
     // before raising the UAC prompt, so the prompt is never a surprise, and
     // say what it is for.
     if (result?.needs_elevation) {
-      const agreed = await confirm(
+      const agreed = await askInLook(
         STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_ELEVATE_PROMPT(result.ini),
         {
           title: STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_ELEVATE_TITLE,
           okLabel: STRINGS.CAPTURE_CONFIG.HLAE_FFMPEG_ELEVATE_CONFIRM
-        }
+        },
+        // At once, over Setup when its FFmpeg step asked: in turn would wait for
+        // Setup to close.
+        (message, options) => themedConfirm(message, { ...options, replacedAnswer: false })
       );
       // Say so rather than going quiet. Declining is a choice, but a button
       // that does nothing visible reads as a button that failed.
@@ -416,6 +444,7 @@ export function initConfigWiring({ persistAppSettings }) {
   applyCaptureModeUI();
 
   document.querySelector('#obs-test-btn')?.addEventListener('click', () => runObsConnectionTest());
+  startObsSetupWarnings();
 
   const obsBrowseBtn = document.querySelector('#obs-browse-btn');
   if (obsBrowseBtn) {

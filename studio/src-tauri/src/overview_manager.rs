@@ -200,57 +200,9 @@ pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<Save
 #[tauri::command]
 pub async fn overview_export(request: Export) -> Result<Saved, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        files::export(&request)
-            .inspect(|saved| native::log_markdown(&export_log(&request.map, saved)))
+        files::export(&request).inspect(|saved| {
+            native::log_markdown(&crate::messages::overview::exported(&request.map, saved))
+        })
     }))
     .await
-}
-
-/// The activity log's line for an exported overview.
-fn export_log(map: &str, saved: &Saved) -> String {
-    let mut line = format!(
-        "[overview] exported {map}: {}",
-        native::utils::plural::counted(saved.written.len(), "file", "files")
-    );
-    if !saved.backed_up.is_empty() {
-        let kept = saved.backed_up.len();
-        let was = if kept == 1 { "wasn't" } else { "weren't" };
-        line.push_str(&format!(
-            ", {kept} that {was} DoD Studio's last save kept in dodstudio_backup first"
-        ));
-    }
-    if !saved.removed.is_empty() {
-        line.push_str(&format!(
-            ", {} older {} removed",
-            saved.removed.len(),
-            native::utils::plural::plural(saved.removed.len(), "one", "ones")
-        ));
-    }
-    line
-}
-
-#[cfg(test)]
-mod log_tests {
-    use super::*;
-
-    #[test]
-    fn the_export_line_counts_files_backups_and_removals() {
-        let saved = Saved {
-            written: vec!["a.tga".into(), "a.txt".into()],
-            backed_up: vec!["old.tga".into()],
-            removed: vec![],
-        };
-        assert_eq!(
-            export_log("dod_anzio", &saved),
-            "[overview] exported dod_anzio: 2 files, 1 that wasn't DoD Studio's last save kept in dodstudio_backup first"
-        );
-        let saved = Saved {
-            backed_up: vec!["old.tga".into(), "old.txt".into()],
-            ..saved
-        };
-        assert_eq!(
-            export_log("dod_anzio", &saved),
-            "[overview] exported dod_anzio: 2 files, 2 that weren't DoD Studio's last save kept in dodstudio_backup first"
-        );
-    }
 }

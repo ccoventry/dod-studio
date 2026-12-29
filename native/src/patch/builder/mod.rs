@@ -274,8 +274,8 @@ pub fn plays_primer(hook_dll: bool) -> bool {
     !hook_dll
 }
 
-/// Builds a capture batch: one [`PatchJob`] per demo and player whose
-/// highlights `raw_streaks` lists (plus the primer first when
+/// Builds a capture batch: one [`PatchJob`] per demo and player (and slot, on
+/// an HLTV demo) whose highlights `raw_streaks` lists (plus the primer first when
 /// [`plays_primer`]), each block routed to a capture drive, and the helper
 /// cfg every job's scheduled commands call into. Returns the jobs in play
 /// order and the headroom left on each capture drive the batch records to.
@@ -600,11 +600,12 @@ fn primer_job(
     (job, alias_line)
 }
 
-/// Builds chain job `job_idx` from one planned pass (one demo and player's
-/// highlights, already cut into blocks): routes each block to a drive in
-/// `drives`, schedules every clip, and appends the job's route and `_next`
-/// aliases to `helper_cfg`. Errors when a block fits on no drive or a
-/// capture directory's path can't be made absolute.
+/// Builds chain job `job_idx` from one planned pass (the highlights of one
+/// demo and player, and slot on an HLTV demo, already cut into blocks):
+/// routes each block to a drive in `drives`, schedules every clip, and
+/// appends the job's route and `_next` aliases to `helper_cfg`. Errors when a
+/// block fits on no drive or a capture directory's path can't be made
+/// absolute.
 fn chain_job(
     batch: &BatchContext,
     job_idx: usize,
@@ -623,8 +624,8 @@ fn chain_job(
 
     // An HLTV demo's camera follows no one by itself (#247): every clip
     // puts it on the highlight's player, by number (slot + 1), and the
-    // lock keeps it there through their death. A job is one player's
-    // highlights (grouped by demo and player).
+    // lock keeps it there through their death. A job's highlights all come
+    // from one slot (`group_highlights`), so the first one's is every clip's.
     let spectate = first
         .spectated
         .then(|| format!("{SPEC_TARGET} {}", first.player_index + 1));
@@ -778,7 +779,11 @@ fn schedule_clips(
 ) -> Vec<(i32, String)> {
     let config = batch.config;
     let demo_fps = job.demo_fps;
-    let mut schedule = JobSchedule::start(config, job);
+    let clip_1_speed_drop = cut.streaks.first().map_or(0, |streak| {
+        let frame_times = frame_times_for(streak, batch.global_arrays);
+        clip_window(streak, frame_times, config, demo_fps).speed_drop_tick
+    });
+    let mut schedule = JobSchedule::start(config, job, clip_1_speed_drop);
     let ramp_speed = config.kill_gaps.ramp_speed();
 
     for (i, streak) in cut.streaks.iter().enumerate() {
@@ -789,11 +794,12 @@ fn schedule_clips(
         }
 
         // On the clock the hook records on (`viewdemo_clock`), from the
-        // same highlights `runtime_batch` builds it from: `frame_times`
-        // stops at the demo's loading segment and never reaches a clip's
-        // frames.
-        let clock =
-            crate::patch::viewdemo_clock::clock_for(&streak.source_demo, batch.highlights).ok();
+        // same highlights and kills `runtime_batch` builds it from:
+        // `frame_times` stops at the demo's loading segment and never
+        // reaches a clip's frames.
+        let clock = crate::patch::viewdemo_clock::clock_for(&streak.source_demo, batch.highlights)
+            .map(|clock| clock.of_clip(&cut.kill_frames[i]))
+            .ok();
         let timeline = kill_gaps::Timeline {
             frame_times,
             fps: demo_fps,
@@ -821,7 +827,7 @@ fn schedule_clips(
                 .map(|plan| with_kills(plan, batch, &cut.sources[i], &timeline, &window));
         }
 
-        schedule.push_custom_commands(&window, frame_times, streak);
+        schedule.push_custom_commands(i, &window, frame_times, streak);
         schedule.push_clip_stages(i, &window, &cut.chained_to_previous, &ramps);
     }
 
@@ -928,6 +934,9 @@ mod grouping_tests;
 
 #[cfg(test)]
 mod blocks_tests;
+
+#[cfg(test)]
+mod first_clip_tests;
 
 #[cfg(test)]
 mod golden_tests;

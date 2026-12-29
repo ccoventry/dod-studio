@@ -332,8 +332,8 @@ impl Building<'_> {
     }
 }
 
-/// The crash dump with the account, the PC name and the Steam sign-ins
-/// masked, as in a saved report.
+/// The crash dump with what it says about its owner masked, as in a saved
+/// report ([`mask`]).
 fn masked_dump(dump: &ReportFile, identity: &Identity) -> Result<Attachment, OutgoingError> {
     let mut bytes = read_dump(&dump.path)?;
     mask::mask_bytes(&mut bytes, identity);

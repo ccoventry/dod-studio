@@ -13,7 +13,7 @@ import { refreshMapWarnings } from './map_warnings.js';
 import { refreshTeamsPane } from './teams_pane.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { scanIsCurrent } from './scan_version.js';
-import { fillFileTails, queuedDemo } from './demo_identity.js';
+import { fillFileTails, keepWhatItHeld, noteWhatTheyHold, queuedDemo } from './demo_identity.js';
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
 import { keepSetAside } from './set_aside.js';
 import { updateStreakVisuals } from './detail_pane.js';
@@ -173,6 +173,12 @@ export function createQueueScan({
   // are all in another copy in the project gets no row, and one it covers is
   // replaced (#1963). Off for a scan that needs the rows it asked for (a
   // split's pieces, a repaired demo, a rescan, the game's own review).
+  // `settle(added, options)`: what is done with the demos it adds in place of
+  // that, with settleCopies' arguments, and in its options whether the scan was
+  // `cancelled`, and its answer. It is called with no demos when none could be read;
+  // the caller says how it went. `besides`: a queued demo the path scanned is another
+  // copy of, which it is never skipped for (#1584). `staysOpen`: the open demo stays the
+  // open one, not the first scanned.
   // `within`: the scan is a step of a bigger job on the queue's line (a
   // split's, queue_split.js), as a queue_progress.js place; it draws there
   // and leaves the job's end to its owner. Otherwise it is its own job.
@@ -219,7 +225,7 @@ export function createQueueScan({
   // #2081) takes its place in its demo group before demo groups asks about
   // the sets the grouping finds. It must not wait for a scan.
   async function runScan(pathsToScan, {
-    pickedFiles = false, leaveOutCopies = false, within = null, onScanId = null, beforeGrouping = null,
+    pickedFiles = false, leaveOutCopies = false, settle = null, besides = null, staysOpen = false, within = null, onScanId = null, beforeGrouping = null,
   } = {}) {
     const failed = { ok: false, addedNothingCancelled: false, copies: [], pickedFiles };
     cancelling = false;
@@ -259,7 +265,7 @@ export function createQueueScan({
       // or a field a scan now fills missing: scan_version.js) are scanned,
       // past the analyzer cache when their file is another one now. One with
       // no key goes too, so its file is never taken for a new one's copy.
-      const known = getDemos().map((d) => queuedDemo(d, !scanIsCurrent(d)));
+      const known = getDemos().filter((d) => d !== besides).map((d) => queuedDemo(d, !scanIsCurrent(d)));
       const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), { includeSubfolders: includeSubfolders(), gamePath: gamePath() });
       const {
         demos: scanned, unchanged, copies: unparsedCopies = [], cancelled = false,
@@ -270,12 +276,13 @@ export function createQueueScan({
         logFrontendEvent(STRINGS.SCAN_PROGRESS.endsFilledLog(endsFilled));
         noteOwnChange();
       }
+      noteWhatTheyHold([...getDemos(), ...scanned], outcome.differing);
       // An identical copy under another name would be a second row for the
       // same demo, capturing every highlight twice (#21). The scan skips them
-      // by key before parsing (`unparsedCopies`, each naming the queued or
-      // scanned demo it copies); the split below is a fallback for any that
-      // reach here parsed.
-      const { keep: newlyScanned, copies } = splitIdenticalCopies(getDemos(), scanned);
+      // before parsing (`unparsedCopies`, each naming the queued or scanned
+      // demo it copies); the split below is a fallback for any that reach
+      // here parsed.
+      const { keep: newlyScanned, copies } = splitIdenticalCopies(getDemos().filter((d) => d !== besides), scanned);
       // A protocol-47 original kept beside its converted demo (#1553) is
       // not the same file, so it is never offered in that row's place, and
       // picked on its own it would add nothing without a word: say why.
@@ -308,6 +315,7 @@ export function createQueueScan({
           // keep with the demo what this scan doesn't have.
           const previous = getDemos()[existingIdx];
           const result = matchRescanHighlights(previous, demo);
+          keepWhatItHeld(demo, previous);
           renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(previous, result));
           [...result.carried, ...result.joined].forEach((c) => { if (!c.exact || c.behind) updateStreakVisuals(c.to); });
           keepSetAside(demo, result.setAside);
@@ -347,18 +355,29 @@ export function createQueueScan({
       if (carryReport.toast) showToast(carryReport.toast.text, carryReport.toast.type, 10000);
       // After markProjectDirty, which has the review library look up the new
       // demos' saved marks: those move with the rest of a demo's work.
-      const { leftOut, replaced } = leaveOutCopies && addedDemos.length > 0
-        ? await leaveCopiesOut(addedDemos, place, (marks) => takeBack(marks + 1))
+      const openBefore = getDemos()[getSelectedDemoIdx()];
+      const settler = settle ?? (leaveOutCopies ? settleCopies : null);
+      const { leftOut, replaced } = settle || (settler && addedDemos.length > 0)
+        ? await leaveCopiesOut((added, options) => settler(added, { ...options, cancelled, copies }), addedDemos, place, (marks) => takeBack(marks + 1))
         : { leftOut: [], replaced: [] };
-      if (cancelled) showToast(STRINGS.MAIN.scanCancelledToast(newlyScanned.length - leftOut.length), 'info');
-      else showToast(STRINGS.MAIN.scanCompleteToast(newlyScanned.length, unchanged), 'success');
+      if (!settle) {
+        showToast(...(cancelled
+          ? [STRINGS.MAIN.scanCancelledToast(newlyScanned.length - leftOut.length), 'info']
+          : [STRINGS.MAIN.scanCompleteToast(newlyScanned.length, unchanged), 'success']));
+      }
       // The backend wrote the activity log's line (#531).
       if (outcome.cap?.depth || outcome.cap?.entries) showToast(STRINGS.MAIN.scanCapToast(outcome.cap), 'warning', 12000);
       // The first demo scanned, or the copy that stands in for it.
       const firstScanned = leftOut.find((p) => p.demo === newlyScanned[0])?.keepers[0] ?? newlyScanned[0];
-      const selectedDemoIdx = firstScanned
-        ? getDemos().indexOf(firstScanned)
-        : (getDemos().length > 0 ? 0 : null);
+      const fallbackIdx = getDemos().length > 0 ? 0 : null;
+      // A caller's settler can have taken out what was scanned, or got nothing: what was
+      // open stays.
+      // As it is now, for one that the user opened while the copies were settled.
+      const openNow = getDemos()[getSelectedDemoIdx()];
+      const standsIn = replaced.find((plan) => plan.demo === openBefore)?.keepers[0];
+      const toOpen = staysOpen ? [standsIn, openNow, firstScanned] : [firstScanned, settle && openBefore];
+      const selectedDemoIdx = toOpen
+        .map((demo) => getDemos().indexOf(demo)).find((idx) => idx >= 0) ?? fallbackIdx;
       setSelectedDemoIdx(selectedDemoIdx);
       // renderMasterList calls this with (null, null) whenever the queue is
       // empty (e.g. after Clear All) — selectDemoAndRenderDetail resets the
@@ -391,7 +410,8 @@ export function createQueueScan({
         : STRINGS.MAIN.scanDoneLine(seconds, {
           added, rescanned: rescans.length, unchanged, leftOut: leftOut.length, replaced: replaced.length,
         }))
-        + STRINGS.MAIN.skippedStatusSuffix(Number(outcome.skipped) || 0);
+        + STRINGS.MAIN.skippedStatusSuffix(Number(outcome.skipped) || 0)
+        + STRINGS.MAIN.testDemosStatusSuffix(Number(outcome.test_demos) || 0);
       progress.end(job, endLine);
       if (keptOriginals.length > 0) {
         showToast(STRINGS.MAIN.keptOriginalsToast(keptOriginals.map((c) => ({
@@ -422,12 +442,12 @@ export function createQueueScan({
 
   // The scan's demos are in the queue whatever happens here: a failure
   // leaves the copies as rows and is logged, never the scan's own error.
-  async function leaveCopiesOut(addedDemos, place, takeBackMarks) {
+  async function leaveCopiesOut(settle, addedDemos, place, takeBackMarks) {
     progress.show(place.job, placed(nest(place, SCAN_STEPS.grouping), {
       text: STRINGS.COVERED_DEMOS.LOOKING, pct: 0, indeterminate: false,
     }));
     try {
-      return await settleCopies(addedDemos, { takeBackMarks });
+      return await settle(addedDemos, { takeBackMarks });
     } catch (err) {
       logFrontendEvent(STRINGS.COVERED_DEMOS.failedLog(err));
       return { leftOut: [], replaced: [] };

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks `hud_sprites.rs`'s `cl_enginefunc_t` slots against a real DoD `client.dll` (#808).
+"""Checks `hud_sprites.rs`'s and `hud_sprite_guard.rs`'s `cl_enginefunc_t` slots against a real DoD `client.dll` (#808, #2480).
 
 `hud_sprites.rs` redirects five pointers in client.dll's own `gEngfuncs` copy:
 `SPR_Load` (slot 0), `SPR_Set` (4), `SPR_Draw` (5), `SPR_DrawHoles` (6) and
@@ -17,6 +17,10 @@ the way the HUD would:
   3. `SPR_Load` sites push literal paths ending in `.spr` (`68 imm32` just
      before the call), and `SPR_Set` sites clean up four cdecl arguments
      (`add esp, 0x10` right after).
+  4. Slot 62 (`GetSpritePointer`, `hud_sprite_guard.rs`) is called too, at
+     least once with a `push` within the 8 bytes before the call. That shows a
+     slot in use that takes an argument, not which function it is: that comes
+     from the SDK's order, tied to `pfnWeaponAnim` at compile time.
 
 Usage:
     python goldsrc-hooks/tools/verify_hud_sprite_slots.py [client.dll ...]
@@ -41,7 +45,15 @@ DEFAULT_DLLS = [
     STEAM / "Half-Life - POST-Anniversary for Movies" / "dod" / "cl_dlls" / "client.dll",
 ]
 RUST = Path(__file__).resolve().parent.parent / "src" / "hud_sprites.rs"
+GUARD_RUST = RUST.with_name("hud_sprite_guard.rs")
 SLOTS = ["SPR_LOAD", "SPR_SET", "SPR_DRAW", "SPR_DRAW_HOLES", "SPR_DRAW_ADDITIVE"]
+
+
+def guard_slot(src):
+    m = re.search(r"const ENGFUNCS_SLOT_GET_SPRITE_POINTER: usize = (\d+);", src)
+    if not m:
+        sys.exit(f"ENGFUNCS_SLOT_GET_SPRITE_POINTER not in {GUARD_RUST}")
+    return int(m.group(1))
 
 
 def rust_slots(src):
@@ -63,7 +75,7 @@ def find_all(hay, needle, lo, hi):
     return out
 
 
-def verify(path, slots):
+def verify(path, slots, sprite_pointer):
     print(f"== {path}")
     ok = True
 
@@ -132,13 +144,23 @@ def verify(path, slots):
     # add for both); the ones that don't are proof enough of the arity.
     check(four >= 1,
           f"{four} of {len(sites['SPR_SET'])} SPR_Set site(s) clean up four or more cdecl arguments right after the call")
+
+    # 4. slot 62: a byte 50..57 (`push reg`) just before `ff 15 imm32`.
+    needle = b"\xff\x15" + (gengfuncs + 4 * sprite_pointer).to_bytes(4, "little")
+    asks = find_all(img, needle, t0, t1)
+    pushed = sum(1 for at in asks if any(0x50 <= b <= 0x57 for b in img[at - 8:at]))
+    check(pushed > 0,
+          f"slot {sprite_pointer} (GetSpritePointer by the SDK's order) is called {len(asks)} time(s), {pushed} with an argument")
     return ok
 
 
 def main():
     paths = [Path(a) for a in sys.argv[1:]] or [p for p in DEFAULT_DLLS if p.is_file()]
+    if not paths:
+        sys.exit("no client.dll found: give its path")
     slots = rust_slots(RUST.read_text(encoding="utf-8"))
-    ok = all([verify(p, slots) for p in paths])
+    sprite_pointer = guard_slot(GUARD_RUST.read_text(encoding="utf-8"))
+    ok = all([verify(p, slots, sprite_pointer) for p in paths])
     print("\nSLOTS VERIFIED" if ok else "\nMISMATCH -- do not ship")
     return 0 if ok else 1
 

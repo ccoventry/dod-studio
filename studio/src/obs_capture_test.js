@@ -114,7 +114,7 @@ export function createObsCaptureTest({ getState, persist }) {
     const noHookDll = await hookDllRefusal();
     if (noHookDll) return noHookDll;
     step(STRINGS.OBS_TEST.CHECKING_OBS);
-    await runObsConnectionTest({ auto: true });
+    await runObsConnectionTest({ auto: true, setUp: false });
     if (!isObsConnected() && !(await launchObsAndRetry())) return STRINGS.OBS_TEST.OBS_NOT_CONNECTED;
     step(STRINGS.OBS_TEST.CHECKING_GAME);
     let gameOpen = false;

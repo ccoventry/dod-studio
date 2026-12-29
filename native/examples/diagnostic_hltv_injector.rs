@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Path::new("local/demos/hltv_test.dem")
     };
-    let output_path = Path::new("local/demos/hltv_test_out.dem");
+    let output_path = Path::new("local/demos/dstest_hltv_out.dem");
 
     if !input_path.exists() {
         eprintln!("Input demo not found at {}", input_path.display());
