@@ -172,7 +172,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
     // Raised to 1212 by #2067: the job carries its take's kill times and logs
     // them (the rules are in kill_times.rs).
-    ("native/src/hlcr/renderer.rs", 1212),
+    // Raised to 1229 by #1680: the job carries its picture's filter (which one
+    // is decided in renderer/chroma_siting.rs), and stops there when it was
+    // cancelled, or Studio closed, while FFmpeg was asked about it.
+    ("native/src/hlcr/renderer.rs", 1229),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one
