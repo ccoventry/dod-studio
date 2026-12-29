@@ -8,9 +8,10 @@
 //! writes the plan to a file instead of patching a copy of each demo, and sends
 //! `ds_capture_batch start "<file>"` over the game's pipe (#413). For each demo
 //! the batch loads it with `viewdemo`, waits for the whole file to be read,
-//! runs the demo's init commands, goes back if the demo played past its first
-//! timed line meanwhile ([`late_load`]), then runs its timed commands on the
-//! demo player's clock. Where the patched demo would fast-forward to the next clip,
+//! runs the demo's init commands, waits for its recorded frames when the
+//! picture needs them ([`recorded_frames`]), goes back if the demo played
+//! past its first timed line as it loaded ([`late_load`]), then runs its timed
+//! commands on the demo player's clock. Where the patched demo would fast-forward to the next clip,
 //! the batch seeks there (`ds_demo_seek_to`'s stepped seek, #601). At the
 //! demo's `next` time it moves on to the next demo, and after the last one it
 //! runs the `end` commands.
@@ -63,6 +64,7 @@
 //! Commands and [`poll`] run on the game's main thread.
 
 mod late_load;
+mod recorded_frames;
 
 use lock_recover::lock_or_recover;
 use std::sync::Mutex;
@@ -376,6 +378,9 @@ enum Phase {
         frames: u32,
         seen_loading: bool,
     },
+    /// Loaded, its init commands sent at `since`; waiting for its recorded
+    /// frames when the picture needs them ([`recorded_frames`]).
+    ReadingFrames { since: Instant },
     /// Running the demo's schedule.
     Playing { cursor: Cursor, beat: Instant },
     /// Held between two clips (`hold`, #861), the demo paused, until `go`;
@@ -708,9 +713,23 @@ pub fn poll() {
             }
             let _ = crate::demo_seek::set_time_scale(1.0);
             let _ = crate::demo_seek::set_paused(false);
-            late_load::go_back(batch.at, &plan.entries, &c);
             // The window and the menu would be in every frame recorded.
             crate::studio_panel::close_for_playback();
+            batch.phase = Phase::ReadingFrames {
+                since: Instant::now(),
+            };
+        }
+        Phase::ReadingFrames { since } => {
+            let clock = crate::demo_seek::clock().filter(|c| c.active && !c.loading);
+            let step = recorded_frames::wait(batch.at, since, clock.is_some());
+            if step == recorded_frames::Step::Hold {
+                return;
+            }
+            let Some(c) = clock else {
+                skip(&mut guard, "the demo stopped playing".into());
+                return;
+            };
+            late_load::go_back(batch.at, &batch.plan.demos[batch.at].entries, &c);
             batch.phase = Phase::Playing {
                 cursor: Cursor { next: 0 },
                 beat: Instant::now(),
@@ -1045,6 +1064,7 @@ pub unsafe extern "C" fn command() {
             Some(b) => {
                 let what = match &b.phase {
                     Phase::Loading { .. } => "loading".to_string(),
+                    Phase::ReadingFrames { .. } => "reading its recorded frames".to_string(),
                     Phase::Held { .. } => "held between clips".to_string(),
                     Phase::WaitingForRecording { since, .. } => format!(
                         "waiting {:.1} s for OBS to record",
