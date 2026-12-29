@@ -575,8 +575,8 @@ static STOPPED_TAKING: AtomicBool = AtomicBool::new(false);
 /// Marks Studio as closing for files opened from Explorer, so from now on
 /// another copy opens them in a window of its own (#2080). For the moments
 /// between the decision and the window going: the close guard calls it once
-/// every close prompt has said close (it then saves the settings and destroys
-/// the window), the updater's restart before it restarts, and the updater's
+/// every close prompt has said close (it then saves the Review marks and the
+/// settings, and destroys the window), the updater's restart before it restarts, and the updater's
 /// install once the update is unpacked, before it quits Studio. Whichever of
 /// them leaves Studio open after all undoes it ([`take_open_files_again`]).
 /// Logs it.
@@ -587,9 +587,10 @@ pub fn stop_taking_open_files() {
     }
 }
 
-/// Undoes [`stop_taking_open_files`] when Studio stays open: a close's
-/// settings save failed or its window did not go (#2012), or an update's
-/// installer could not be started. Files opened from Explorer open in this
+/// Undoes [`stop_taking_open_files`] when Studio stays open: the user kept it
+/// open over Review marks that couldn't be saved (#2439), a close's settings
+/// save failed or its window did not go (#2012), or an update's installer
+/// could not be started. Files opened from Explorer open in this
 /// window again. Logs it.
 #[tauri::command]
 pub fn take_open_files_again() {
