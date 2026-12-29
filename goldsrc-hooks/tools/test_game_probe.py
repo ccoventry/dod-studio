@@ -336,15 +336,15 @@ class RunLaunchTests(unittest.TestCase):
 class AtLaunchCopyTests(unittest.TestCase):
     """run() with --at-launch: its copy of the demo never stays in the game's folder (#2135)."""
 
-    def run_at_launch(self, **patches):
+    def run_at_launch(self, demo="a-b", **patches):
         """What the game's folder held as the game started, and once the run was over."""
         with tempfile.TemporaryDirectory() as tmp:
             root = game_probe.Path(tmp).resolve()
             (root / "dod").mkdir()
-            (root / "dod" / "a-b.dem").write_bytes(b"demo")
+            (root / "dod" / f"{demo}.dem").write_bytes(b"demo")
             args = SimpleNamespace(out=str(root / "run1"), owner_data=False, fullscreen=False, game="dod",
                                    width=1280, height=720, addons=False, demoedit=False, launch_args="",
-                                   demo="a-b", play="viewdemo", at_launch=True, quiet=False, install="pre",
+                                   demo=demo, play="viewdemo", at_launch=True, quiet=False, install="pre",
                                    account_label="test", step=[])
             paths = (root, root / "hl.exe", root / "hlae" / "HLAE.exe", root / "afx.dll", root / "hooks.dll")
 
@@ -367,7 +367,7 @@ class AtLaunchCopyTests(unittest.TestCase):
                     mock.patch.object(game_probe.subprocess, "Popen", side_effect=start):
                 try:
                     game_probe.run(args)
-                except (game_probe.Refused, OSError):
+                except (game_probe.Refused, OSError, KeyboardInterrupt):
                     pass
             return during, demos()
 
@@ -377,8 +377,12 @@ class AtLaunchCopyTests(unittest.TestCase):
     def test_a_run_refused_or_never_started_leaves_no_copy(self):
         refused = self.run_at_launch(account_error=game_probe.Refused("another account"))
         self.assertEqual(refused, ([], ["a-b.dem"]))
-        _, after = self.run_at_launch(start_error=OSError("no HLAE"))
-        self.assertEqual(after, ["a-b.dem"])
+        for error in (OSError("no HLAE"), KeyboardInterrupt()):
+            _, after = self.run_at_launch(start_error=error)
+            self.assertEqual(after, ["a-b.dem"])
+
+    def test_a_demo_with_the_copys_own_name_is_refused_and_kept(self):
+        self.assertEqual(self.run_at_launch(demo="dstest_probe"), ([], ["dstest_probe.dem"]))
 
 
 class QuietRunTests(unittest.TestCase):

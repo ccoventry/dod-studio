@@ -935,6 +935,9 @@ def run(args):
         if not source.is_file():
             raise Refused(f"demo not found: {source}")
         probe_copy = install / args.game / "dstest_probe.dem"
+        # The copy is deleted after the run, so it can't be the demo asked for.
+        if probe_copy.exists() and probe_copy.samefile(source):
+            raise Refused(f"{source.name} is the name --at-launch gives its own copy; rename that demo first")
         game_cmd += f" +{args.play} dstest_probe"
     config = install / args.game / "config.cfg"
     config_before = None
@@ -956,7 +959,7 @@ def run(args):
             "-hookDllPath", str(afx), "-hookDllPath", str(dll),
             "-programPath", str(hl), "-cmdLine", game_cmd,
         ], cwd=str(hlae.parent), env=env)
-    except OSError:
+    except BaseException:  # Ctrl+C while it copies too
         if probe_copy:
             probe_copy.unlink(missing_ok=True)
         raise
