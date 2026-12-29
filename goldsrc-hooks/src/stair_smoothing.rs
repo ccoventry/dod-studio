@@ -61,11 +61,12 @@
 //! next to that time alone missed many of the renders of a moving recorder
 //! (#1765). It goes by the clock of the render that read each view, not by
 //! the view's own time, so how far behind follows the frame rate: up to
-//! 0.02 s rounded up to a whole rendered frame. Measured on both builds in
+//! 0.02 s rounded up to a whole rendered frame. That is from measuring, not
+//! read in the code that keeps the views: on both builds, in
 //! `ktps9w9-m00cat-clinic-m2-harr-allies`, 95 % of the renders of a moving
-//! body were within 32.8 ms at 60 frames a second and 23.1-24.5 ms at 120;
-//! the same demo's frame times played through that rule give 33.6 and 24.7,
-//! and by the views' own times 19.5 at both.
+//! body were at most 32.8 ms behind at 60 frames a second and 23.1-24.5 ms at
+//! 120. The gaps between that demo's frames around 5:16, played through this
+//! rule, give 33.6 and 24.7; by the views' own times it would be 19.5 at both.
 //!
 //! What is left under `playdemo`: a body that stands still doesn't tell where
 //! on its path it is, and [`RecordedFrames`] takes 0.02 s behind for it. With
