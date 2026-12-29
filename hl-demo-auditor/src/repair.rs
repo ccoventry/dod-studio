@@ -16,6 +16,7 @@ use analysis::repair::{
     lost_directory_with, missing_end_with, repair_demo,
 };
 
+use crate::test_demos::TestDemoFilter;
 use crate::walk::scan_dir;
 
 /// What a repair adds to the original's name.
@@ -364,7 +365,8 @@ fn checked_in(
 /// hole, and one damaged since (a copy cut off partway) is listed. The files
 /// it could say nothing of are listed apart ([`DamagedSearch`]).
 /// `progress(done, total, demo)` is called before each demo is read; `cancel`
-/// stops the search, keeping what it found.
+/// stops the search, keeping what it found. Test-made demos are left out
+/// ([`crate::test_demos`]).
 pub fn find_damaged_demos(
     folder: &Path,
     recursive: bool,
@@ -384,6 +386,9 @@ pub fn find_damaged_demos(
                 }),
         );
     }
+    // Not logged here (this crate has no activity log): Damaged Demos' Find
+    // also lists the old protocol-47 demos of the same folder, which logs it.
+    TestDemoFilter::saved(&[folder]).take_out(&mut demos);
     demos.sort();
     let total = demos.len();
     let mut found = DamagedSearch::default();
@@ -754,6 +759,18 @@ mod tests {
                 dir.join("m_repaired_split1_armory.dem")
             ]
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_test_made_demo_is_left_out() {
+        let dir = temp_dir("find_test_made");
+        fs::write(dir.join("broken.dem"), damaged_fixture()).unwrap();
+        fs::write(dir.join("dstest_broken.dem"), damaged_fixture()).unwrap();
+        let cancel = AtomicBool::new(false);
+        let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {});
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].path, dir.join("broken.dem"));
         let _ = fs::remove_dir_all(&dir);
     }
 

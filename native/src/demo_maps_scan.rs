@@ -152,7 +152,8 @@ fn from_analyzer_cache(root: &Path, demo: &Path) -> Option<Vec<String>> {
 
 /// The demos under `folder` (its subfolders when `recursive`), less the
 /// originals an in-place convert kept beside their converted demos (#1553):
-/// each recording is listed once, under its converted name.
+/// each recording is listed once, under its converted name. Test-made demos
+/// are left out too (`test_demos`).
 fn demos_in(folder: &Path, recursive: bool, out: &mut Vec<PathBuf>) {
     let walker = crate::sys::folder_walk::Walker::new().skip_system_folders();
     let walker = if recursive {
@@ -160,7 +161,8 @@ fn demos_in(folder: &Path, recursive: bool, out: &mut Vec<PathBuf>) {
     } else {
         walker.max_depth(1)
     };
-    let demos = walker.demos(folder);
+    let mut demos = walker.demos(folder);
+    crate::test_demos::leave_out(folder, &mut demos);
     out.extend(crate::patch::protocol47_files::kept::without_kept_originals(demos).0);
 }
 
@@ -311,6 +313,16 @@ mod tests {
         let mut found = Vec::new();
         demos_in(dir.path(), false, &mut found);
         assert_eq!(found, vec![dir.join("match.dem")]);
+    }
+
+    #[test]
+    fn a_test_made_demo_is_left_out() {
+        let dir = crate::test_support::Scratch::new("demo_maps_test_made");
+        std::fs::write(dir.join("match_split1_anzio.dem"), b"").unwrap();
+        std::fs::write(dir.join("dstest_match.dem"), b"").unwrap();
+        let mut found = Vec::new();
+        demos_in(dir.path(), false, &mut found);
+        assert_eq!(found, vec![dir.join("match_split1_anzio.dem")]);
     }
 
     #[test]

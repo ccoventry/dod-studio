@@ -114,6 +114,8 @@ pub mod player_overrides;
 pub mod player_search;
 /// The review mode's queue and answers (#623).
 pub mod review_queue;
+/// Leaving the demos DoD Studio's own tests made out of folder scans (#2135).
+pub mod test_demos;
 
 /// Helpers this crate's own tests share. See `Scratch` on why a temporary
 /// directory needs a guard rather than a trailing `remove_dir_all` (#253).
