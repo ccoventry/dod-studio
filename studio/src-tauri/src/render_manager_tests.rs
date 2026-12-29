@@ -568,6 +568,62 @@ fn start_after_a_retry_of_a_finished_batch_writes_the_recovery_file() {
     assert_eq!(status_of(&on_disk, "b"), AutosaveJobStatus::Pending);
 }
 
+/// A second Reset click that lands once the scheduler started the row: put
+/// back to Queued, a second FFmpeg would render the take beside the first,
+/// which nothing could cancel any more.
+#[test]
+fn a_reset_leaves_a_row_that_is_rendering_alone() {
+    let (manager, _dir, path) = recovered_manager("rm_reset_rendering");
+    set_status(&manager, 'a', "Rendering");
+    set_status(&manager, 'b', "Error");
+    let a = id_of(&manager, 'a');
+    let running = manager.reset_ended_rows(&path, |j| j.id == a);
+    assert_eq!(running, Ok(vec![]));
+    assert_eq!(lock_or_recover(&manager.jobs)[0].status, "Rendering");
+    let all = manager.reset_ended_rows(&path, |_| true);
+    assert_eq!(all, Ok(vec!["Error".to_string()]));
+}
+
+/// A render sends its Finished status a moment before the update that records
+/// its video: a batch ended in between would lose the video from the project
+/// and the take's history.
+#[test]
+fn a_batch_waits_for_the_last_renders_end_to_be_recorded() {
+    let (manager, _dir, path) = recovered_manager("rm_end_recorded");
+    set_status(&manager, 'a', "Finished");
+    set_status(&manager, 'b', "Finished");
+    lock_or_recover(&manager.jobs)[1].begin_attempt(5_000);
+    assert!(!manager.handles().end_batch_if_idle(&path));
+    lock_or_recover(&manager.jobs)[1].current_attempt = None;
+    assert!(manager.handles().end_batch_if_idle(&path));
+}
+
+/// The NVENC session error says to lower Max Concurrent Renders and retry:
+/// the Start after it runs the number Settings has now, not the last scan's.
+#[test]
+fn a_start_runs_as_many_renders_at_once_as_settings_has_now() {
+    let (manager, _dir, _path) = recovered_manager("rm_renders_at_once");
+    let at_once = || {
+        let (config, _) = start_config_of(&manager).expect("starts");
+        config.max_concurrent_renders
+    };
+    assert_eq!(at_once(), 3, "the batch's own until Settings load");
+    manager.renders_at_once().saved(2);
+    assert_eq!(at_once(), 2);
+}
+
+/// The scheduler's passes read the number through its handles: one saved
+/// after Start took them reaches the batch that is running.
+#[test]
+fn a_running_batch_follows_a_number_saved_after_it_started() {
+    let (manager, _dir, _path) = recovered_manager("rm_renders_at_once_running");
+    let (config, _) = start_config_of(&manager).expect("starts");
+    let handles = manager.handles();
+    assert_eq!(handles.batch_renders(&config), 3);
+    manager.renders_at_once().saved(1);
+    assert_eq!(handles.batch_renders(&config), 1);
+}
+
 #[test]
 fn start_after_a_reset_of_a_cancelled_batch_writes_the_recovery_file() {
     let (manager, _dir, path) = recovered_manager("rm_1690_reset");

@@ -84,7 +84,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // reading is `native::obs::take_state::partial_take`'s). Lowered to 2064
     // by #2116, its size (2004) plus 3%, once the Render tab's row view
     // (`RenderJobView` and `to_view`) moved to render_job_view.rs.
-    ("studio/src-tauri/src/render_manager.rs", 2064),
+    // Raised to 2089 for #2362, #2535 and #2536 together, each within the old
+    // number by itself: when the crash-recovery file is written, where a video
+    // stops short of its take, and a lowered limit on renders at once.
+    ("studio/src-tauri/src/render_manager.rs", 2089),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
@@ -120,7 +123,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
     // settling (its logic is in stop_after_clip.rs).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1250),
+    // Raised to 1260: a take that never settles is told to the page.
+    ("studio/src-tauri/src/capture_room_manager.rs", 1260),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
@@ -193,7 +197,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // cancelled, or Studio closed, while FFmpeg was asked about it.
     // Raised to 1233 for the update that
     // says a video stops short of its take (the count is in stops_short.rs).
-    ("native/src/hlcr/renderer.rs", 1233),
+    // Raised again: what renders have claimed on a drive is read beside the
+    // ledger's own key.
+    ("native/src/hlcr/renderer.rs", 1242),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

@@ -34,7 +34,7 @@ const CEILINGS = {
   'strings/capture_config.js': 1014,
   // Over the prompt once #1866's Find Moved Videos list (its toasts, labels and
   // log lines) met dev's #2302 plural wording: its size (606) plus 3%.
-  'strings/render.js': 624,
+  'strings/render.js': 629, // +5: the texts of #2362, #2535 and #2536 together, each within the old number by itself
   // Over the prompt with #2262's refusals while a queued demo's job runs: its
   // size (612) plus 3%.
   'strings/workspace.js': 630,

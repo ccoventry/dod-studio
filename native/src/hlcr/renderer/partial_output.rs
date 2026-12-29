@@ -12,7 +12,8 @@
 //! out removes the listed files after it has ended their FFmpegs.
 
 use lock_recover::lock_or_recover;
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,10 +38,19 @@ pub fn partial_path(out_file: &Path) -> PathBuf {
     out_file.with_file_name(name)
 }
 
+/// What an unfinished file is listed under: its path as Windows compares
+/// it, which ignores case and takes either slash. Two renders whose clip
+/// names differ only in case would otherwise write one file.
+fn list_key(partial: &Path) -> String {
+    let path: PathBuf = partial.components().collect();
+    path.to_string_lossy().to_lowercase()
+}
+
 /// The renders in flight in this Studio: each one's unfinished file.
 #[derive(Default)]
 pub struct InFlight {
-    paths: Mutex<HashSet<PathBuf>>,
+    /// By [`list_key`].
+    paths: Mutex<HashMap<String, PathBuf>>,
     /// The listed files that are render segments (#1451), not a render's
     /// own name: a segmented render holds one of each, and is one render.
     segments: Mutex<HashSet<PathBuf>>,
@@ -67,7 +77,7 @@ impl Drop for Reserved<'_> {
         if self.list.exiting.load(Ordering::SeqCst) {
             return;
         }
-        self.list.lock().remove(&self.partial);
+        self.list.lock().remove(&list_key(&self.partial));
         self.list.lock_segments().remove(&self.partial);
         self.list.lock_combines().remove(&self.partial);
     }
@@ -93,9 +103,9 @@ impl InFlight {
         self.exiting.store(true, Ordering::SeqCst);
     }
 
-    // The set stays valid after a panic mid-update: each change is one
+    // The list stays valid after a panic mid-update: each change is one
     // insert or remove.
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashSet<PathBuf>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, PathBuf>> {
         lock_or_recover(&self.paths)
     }
 
@@ -115,12 +125,12 @@ impl InFlight {
         let mut paths = self.lock();
         let mut counter = 1;
         let mut out_file = dir.join(format!("{stem}{ext}"));
-        while out_file.exists() || paths.contains(&partial_path(&out_file)) {
+        while out_file.exists() || paths.contains_key(&list_key(&partial_path(&out_file))) {
             out_file = dir.join(format!("{stem}_{counter}{ext}"));
             counter += 1;
         }
         let partial = partial_path(&out_file);
-        paths.insert(partial.clone());
+        paths.insert(list_key(&partial), partial.clone());
         drop(paths);
         if partial.exists() {
             crate::log_markdown(&crate::messages::render::leftover_partial_replaced(
@@ -140,7 +150,7 @@ impl InFlight {
     /// like any other; the finished segments beside it stay for the resume.
     pub fn hold(&self, out_file: PathBuf) -> Reserved<'_> {
         let partial = partial_path(&out_file);
-        self.lock().insert(partial.clone());
+        self.lock().insert(list_key(&partial), partial.clone());
         self.lock_segments().insert(partial.clone());
         Reserved {
             list: self,
@@ -159,9 +169,10 @@ impl InFlight {
     /// and the first to finish would unlist it for both.
     pub fn hold_combine(&self, out_file: PathBuf) -> Option<Reserved<'_>> {
         let partial = partial_path(&out_file);
-        if !self.lock().insert(partial.clone()) {
-            return None;
-        }
+        match self.lock().entry(list_key(&partial)) {
+            Entry::Occupied(_) => return None,
+            Entry::Vacant(free) => free.insert(partial.clone()),
+        };
         self.lock_combines().insert(partial.clone());
         Some(Reserved {
             list: self,
@@ -208,7 +219,7 @@ impl InFlight {
     /// just-ended process still holds until one deadline for all of them. A
     /// file already gone counts as neither removed nor failed.
     pub fn remove_all(&self) -> Removed {
-        let mut left: Vec<PathBuf> = self.lock().iter().cloned().collect();
+        let mut left: Vec<PathBuf> = self.lock().values().cloned().collect();
         let segments = self.lock_segments().len();
         let combines = self.lock_combines().len();
         let mut result = Removed {
@@ -308,6 +319,27 @@ mod tests {
         let reserved = list.reserve(&dir, "Kill", ".mov");
         assert_eq!(reserved.out_file, dir.join("Kill_1.mov"));
         assert_eq!(reserved.partial, dir.join("Kill_1.partial.mov"));
+    }
+
+    /// Windows ignores case in file names: `Ace` and `ace` started together
+    /// would write one file.
+    #[test]
+    fn two_renders_whose_names_differ_only_in_case_get_two_files() {
+        let dir = Scratch::new("partial_reserve_case");
+        let list = InFlight::default();
+        let _first = list.reserve(&dir, "\u{c9}lan Ace", ".mov");
+        let second = list.reserve(&dir, "\u{e9}lan ace", ".mov");
+        assert_eq!(second.out_file, dir.join("\u{e9}lan ace_1.mov"));
+        assert!(
+            list.hold_combine(dir.join("\u{e9}LAN ACE.mov")).is_none(),
+            "a combine can't write the first render's file"
+        );
+        // Dropping one gives back its own name only.
+        drop(second);
+        assert_eq!(
+            list.reserve(&dir, "\u{e9}lan ace", ".mov").out_file,
+            dir.join("\u{e9}lan ace_1.mov")
+        );
     }
 
     /// Two renders of one clip name started together: the second must not
