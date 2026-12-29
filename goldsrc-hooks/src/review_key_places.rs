@@ -117,8 +117,9 @@ fn place_of(key: &Key, layout: &impl Layout) -> Place {
     let Some((number, scan)) = own
         .filter(says_it)
         .or_else(|| typing_places().find(says_it))
-        // No key with this letter: the English place it is, even if another
-        // review key is there; that one then answers, and the box shows it.
+        // No key with this letter: the English place it is. With another
+        // review key there too, the first of the two in the box's order
+        // answers, and the box shows the same key for both.
         .or(own)
     else {
         return english(i32::from(letter));
@@ -241,7 +242,7 @@ struct WindowsLayout(usize);
 const MAPVK_VSC_TO_VK: u32 = 1;
 /// `ToUnicodeEx`'s "leave the keyboard's own state alone": without it a dead
 /// key looked up here would put its accent on the next letter typed. Windows
-/// before 10 version 1607 ignores it; only the review's 9 letters are looked
+/// before 10 version 1607 ignores it; only the review's own letters are looked
 /// up, and only when the layout changes.
 const LEAVE_STATE_ALONE: u32 = 1 << 2;
 
