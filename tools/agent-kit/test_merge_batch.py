@@ -2,6 +2,7 @@ import contextlib
 import io
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -664,6 +665,65 @@ class GitTests(unittest.TestCase):
         self.git("worktree", "lock", str(self.batch.tree))
         self.assertIn("lock", self.batch.clean_up("batch/1-2-3"))
         self.assertTrue(self.batch.known("batch/1-2-3"))
+
+    def failing(self, *words):
+        """`git <words...>` fails from here on, as when Windows refuses it."""
+        real = gh_util.git
+
+        def git(args):
+            if tuple(args[:len(words)]) == words:
+                raise gh_util.ToolError("Permission denied")
+            return real(args)
+
+        return mock.patch.object(gh_util, "git", git)
+
+    def test_a_folder_another_program_holds_stays_whole_for_the_next_group(self):
+        self.join(1)
+        self.land()
+        with self.failing("worktree", "move"):
+            self.assertIn("open in another program", self.batch.clean_up("batch/1-2-3"))
+        self.assertTrue(self.batch.is_worktree())
+        self.assertTrue(self.batch.known("batch/1-2-3"))
+        self.batch.open_branch("batch/7")
+        self.assertIsNone(self.batch.clean_up("batch/1-2-3"))
+        self.assertFalse(self.batch.known("batch/1-2-3"))
+        self.assertTrue(self.batch.is_worktree(), "the next group's folder is not the merged one's to delete")
+        self.assertIsNone(self.batch.clean_up("batch/7"))
+        self.assertFalse(self.batch.tree.exists())
+
+    def test_a_program_standing_in_the_folder_blocks_nothing_for_good(self):
+        # On Windows the first clean-up is refused; elsewhere it goes through.
+        self.join(1)
+        self.land()
+        inside = subprocess.Popen([sys.executable, "-c", "print('in', flush=True); input()"], cwd=self.batch.tree,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            inside.stdout.readline()
+            said = self.batch.clean_up("batch/1-2-3")
+            self.assertEqual(said is None, not self.batch.tree.exists(), said)
+            self.batch.open_branch("batch/7")
+        finally:
+            inside.communicate(b"\n")
+        for branch in ("batch/1-2-3", "batch/7"):
+            self.assertIsNone(self.batch.clean_up(branch))
+        self.assertFalse(self.batch.tree.exists())
+        self.assertEqual(self.git("branch", "--list", "batch/*"), "")
+
+    def test_a_folder_git_only_half_deletes_is_named_and_out_of_the_way(self):
+        self.join(1)
+        self.land()
+        with self.failing("worktree", "remove"):
+            self.assertRegex(self.batch.clean_up("batch/1-2-3"), "delete what is left of .*wt-old-1 by hand")
+        self.batch.open_branch("batch/7")
+        self.assertIsNone(self.batch.clean_up("batch/7"))
+        self.assertTrue(self.batch.tree.with_name("wt-old-1").exists(), "never deleted without git's word")
+
+    def test_a_folder_that_is_no_worktree_is_kept_and_named_by_the_clean_up(self):
+        self.join(1)
+        self.land()
+        (self.batch.tree / ".git").unlink()
+        self.assertIn("not a worktree", self.batch.clean_up("batch/1-2-3"))
+        self.assertTrue((self.batch.tree / "a.txt").exists())
 
     def test_files_and_commits_made_during_the_run_are_kept(self):
         self.join(1)

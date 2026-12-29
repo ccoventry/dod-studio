@@ -348,24 +348,49 @@ class Git:
     def push(self, branch):
         self._in_tree("push", "--quiet", "origin", f"HEAD:refs/heads/{branch}")
 
+    def remove_tree(self):
+        """Deletes the worktree. What is left of it, or None.
+
+        Windows refuses to delete a folder that a program stands in, and `git worktree remove` has by
+        then emptied it and dropped its link: a folder nobody owns, in the next group's way. A rename is
+        refused whole, so the folder is moved aside first and stays a working one when that fails. Only
+        git deletes here, and only a folder it lists as this clone's worktree."""
+        aside = next(p for n in range(1, 100)
+                     if not (p := self.tree.with_name(f"{self.tree.name}-old-{n}")).exists())
+        try:
+            gh_util.git(["worktree", "move", str(self.tree), str(aside)])
+        except ToolError as e:
+            raise ToolError(f"{self.tree} is open in another program, or locked. Close that and run this again; the"
+                            f" next group can use the folder all the same ({e})") from e
+        try:
+            gh_util.run(["git", "switch", "--quiet", "--detach"], cwd=aside)  # what stays doesn't hold the branch
+            gh_util.git(["worktree", "remove", str(aside)])
+        except ToolError as e:
+            return f"delete what is left of {aside} by hand, nothing needs it ({e})"
+        return None
+
     def clean_up(self, branch):
-        """Removes the worktree and the merged branch. Why it couldn't, or None: the group is in by
-        then, so nothing here stops the run. A commit made while the checks ran is kept."""
+        """Removes the merged branch, and the worktree when it is on that branch. Why it couldn't, or
+        None: the group is in by then, so nothing here stops the run. A commit made while the checks
+        ran is kept."""
+        left = None
         try:
             self.fetch([])
             if not self.known(branch):
                 return None
             if gh_util.git(["rev-list", "--count", f"origin/{BASE}..{branch}"]).strip() != "0":
                 return f"{branch} holds commits that did not go in: kept, with {self.tree}"
-            if self.tree.exists() and self.is_worktree():
+            if self.tree.exists() and not self.is_worktree():
+                left = f"{self.tree} is not a worktree of this clone: look at what it holds, then move or delete it"
+            elif self.tree.exists() and self._in_tree("branch", "--show-current") == branch:
                 if self._in_tree("status", "--porcelain"):
                     return f"{self.tree} holds files that aren't committed: kept, with {branch}"
-                gh_util.git(["worktree", "remove", str(self.tree)])
+                left = self.remove_tree()
             gh_util.git(["worktree", "prune"])  # a folder deleted by hand still holds the branch
             gh_util.git(["branch", "--quiet", "-D", branch])
         except ToolError as e:
             return str(e)
-        return None
+        return left
 
 
 # --- One group -------------------------------------------------------------------------
