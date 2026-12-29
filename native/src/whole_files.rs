@@ -19,6 +19,11 @@ use crate::log_markdown;
 use crate::messages::whole_files as messages;
 use crate::sys::cloud_file::CloudCheck;
 
+/// Where the Demo Auditor remembers files, in the app data folder.
+pub fn memory_file() -> PathBuf {
+    crate::shared::paths::get_appdata_dir().join("audit_keys.json")
+}
+
 /// How what two files hold compares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Held {
@@ -83,14 +88,12 @@ impl<'a> WholeFiles<'a> {
         if !self.can_be_told(a) || !self.can_be_told(b) {
             return None;
         }
-        let (a, b) = (self.hashes_of(a)?, self.hashes_of(b)?);
-        Some(if a.size != b.size || a.head != b.head {
-            Held::OtherStart
-        } else if a.full != b.full {
-            Held::OtherAfter
-        } else {
-            Held::Same
-        })
+        Some(held(self.hashes_of(a)?, self.hashes_of(b)?))
+    }
+
+    /// [`Self::compare`] by what is remembered, reading neither.
+    pub fn compare_remembered(&mut self, a: &Path, b: &Path) -> Option<Held> {
+        Some(held(self.remembered(a)?, self.remembered(b)?))
     }
 
     fn can_be_told(&mut self, path: &Path) -> bool {
@@ -142,7 +145,7 @@ impl<'a> WholeFiles<'a> {
         self.cache.get_or_insert_with(|| KeyCache::load(&self.file))
     }
 
-    /// Saves what was read, and says how much that was. A memory that can't
+    /// Saves what was read, and logs and returns how much that was. A memory that can't
     /// be saved costs the next comparison the same reads, no more.
     pub fn finish(mut self) -> Reads {
         if let Some(cache) = &mut self.cache
@@ -150,7 +153,20 @@ impl<'a> WholeFiles<'a> {
         {
             log_markdown(&messages::not_saved(self.file.display(), e));
         }
+        if self.reads.files > 0 {
+            log_markdown(&messages::read_whole(&self.reads));
+        }
         self.reads
+    }
+}
+
+fn held(a: ContentHashes, b: ContentHashes) -> Held {
+    if a.size != b.size || a.head != b.head {
+        Held::OtherStart
+    } else if a.full != b.full {
+        Held::OtherAfter
+    } else {
+        Held::Same
     }
 }
 

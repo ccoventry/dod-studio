@@ -972,10 +972,7 @@ pub async fn scan_directory_impl(
                 }));
             },
         );
-        let reads = whole.finish();
-        if reads.files > 0 {
-            log_markdown(&crate::messages::scan::whole_demos_read(&reads));
-        }
+        whole.finish();
         let Some(sorted) = sorted else {
             // Cancelled while checking which demos are queued (#1992).
             log_markdown(crate::messages::scan::CANCELLED_WHILE_CHECKING_NEW);
