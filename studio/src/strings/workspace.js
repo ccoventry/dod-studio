@@ -134,6 +134,9 @@ export const WORKSPACE_STRINGS = {
     removeWhileSplitRefused: (name) => `"${name}" stays in the queue while it is being split. Remove it once the split ends.`,
     removeWhileRepairRefused: (name) => `"${name}" stays in the queue while it is being repaired. Remove it once the repair ends.`,
     removeWhileJobsRefused: (count) => `${count} demos stay in the queue while they are being split or repaired. Remove them once that ends.`,
+    // Its pieces or repaired copy never came into the queue (demo_swap.js).
+    swapPutBack: (name) => `${name} is back in the queue with its marks: what was written from it wasn't added. The new files are next to it.`,
+    swapPutBackLog: (name) => `[queue] ${name} put back: the scan of what was split or repaired from it added nothing`,
     // Open Project, Open Recent, an open from Explorer and New Session
     // refused while a queued demo's job runs (#2262, queue_demo_jobs.js).
     projectWhileSplitRefused: (name) => `"${name}" is being split: this project stays open until the split ends.`,

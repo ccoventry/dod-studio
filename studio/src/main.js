@@ -319,7 +319,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Demos that recorded more than one map (#217): queue_split.js.
   const { splitQueuedDemo, captureDemosReady } = createQueueSplit({
     getDemos: queue.getDemos,
-    removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
+    removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)), putBackDemo: (demo) => queue.replace([...queue.getDemos(), demo]),
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
@@ -329,7 +329,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Demos damaged partway (#15): queue_repair.js; the row's buttons run it.
   const { repairQueuedDemo, repairAndSplitQueuedDemo } = createQueueRepair({
     getDemos: queue.getDemos,
-    removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
+    removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)), putBackDemo: (demo) => queue.replace([...queue.getDemos(), demo]),
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),

@@ -36,6 +36,7 @@ import { unsavedTargetLine } from './unsaved_target.js';
 import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
 import { drawOverQuestion } from './themed_confirm.js';
 import { closeMovedDemosDialog } from './moved_demos_dialog.js';
+import { withSwappedDemos } from './demo_swap.js';
 import { refuseDuringDemoJobs } from './queue_demo_jobs.js';
 
 /** How long the toasts that say where a backup went, or what a newer file's
@@ -118,11 +119,14 @@ export function createProjectSession({
   // queue's line (#958).
   const openProgress = createProjectOpenProgress();
 
+  /** The queue, and a demo out of it while its pieces are scanned in. */
+  const demosToSave = () => withSwappedDemos(getDemos());
+
   /** Every highlight's durable uid across every currently-scanned demo — the
    *  "still exists" set pruneTakeIndex() checks the take index against on save. */
   function collectAllUids() {
     const uids = [];
-    getDemos().forEach(demo => {
+    demosToSave().forEach(demo => {
       // Those a rescan set aside too: their takes are theirs again once found.
       allHighlights(demo).forEach(streak => uids.push(streakUid(demo.path, streak)));
     });
@@ -134,7 +138,7 @@ export function createProjectSession({
   // session file exists to write it back to — clearing everything is a
   // real, meaningful change relative to that file, not a no-op.
   function hasSavableProject() {
-    return getDemos().length > 0 || !!currentSessionPath;
+    return demosToSave().length > 0 || !!currentSessionPath;
   }
 
   // Whether closing, reloading, loading or starting a new session should ask
@@ -288,8 +292,8 @@ export function createProjectSession({
         // The folders this project's demos are in, not the app-wide pinned
         // list (that is every folder ever added, nothing to do with the
         // project). Read back only to look for demos that have moved (#21).
-        scanPaths: projectFolders(getDemos()),
-        demos: getDemos(),
+        scanPaths: projectFolders(demosToSave()),
+        demos: demosToSave(),
         // Pruned against what's actually still scanned so the index
         // doesn't accumulate uids for demos removed from the project.
         takeIndex: prunedTakes,
@@ -319,7 +323,7 @@ export function createProjectSession({
       ownChangesInFile = ownChangesInThisSave;
       fileCount += 1;
       updateSessionFileIndicator();
-      logFrontendEvent(projectSavedLine(filePath, getDemos().length));
+      logFrontendEvent(projectSavedLine(filePath, demosToSave().length));
       if (!quiet) {
         showToast(STRINGS.MAIN.projectSavedToast(filePath), 'success');
         if (newerNoticePending) showToast(STRINGS.PROJECT_FILE.NEWER_SAVED_TOAST, 'info', UPDATE_TOAST_MS);
