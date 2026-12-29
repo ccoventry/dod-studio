@@ -16,8 +16,9 @@ fn the_audit_log_lines_say_what_ran_how_long_and_what_was_read() {
     );
     let mut times = AuditTimes {
         cancelled: false,
-        walk_secs: 5.04,
+        walk_secs: 5.0,
         key_secs: 1.55,
+        ask_secs: 0.04,
         demos: 3217,
         groups: 1007,
         copies: 1909,

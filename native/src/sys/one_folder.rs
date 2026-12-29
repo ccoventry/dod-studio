@@ -1,11 +1,13 @@
-//! Whether two folders are one, reached by two ways: a file is made in one and
-//! looked for in the other. It settles what a server's own answers leave open:
-//! one folder shown as two, each with file numbers and holds of its own.
+//! Whether two folders are one, reached by two ways: a file is made in one, and
+//! then one of the same name in the other. If that name is taken already, the
+//! folders are one. It settles what a server's own answers leave open: one
+//! folder shown as two, each with file numbers and holds of its own.
 //!
-//! The file is empty, hidden, and gone as soon as it has been looked for. Its
-//! name was never asked about before, so no answer remembered by Windows can
-//! stand in for the server's.
+//! The second file is made, not just looked for: Windows answers a look from
+//! its memory of the folder's listing for some seconds, never a file to make.
+//! Both files are empty, hidden and gone at once.
 
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -37,10 +39,34 @@ pub fn compare(a: &Path, b: &Path) -> Folders {
 /// Whether a file made in `folder` is there in `other` too.
 fn shows_in(folder: &Path, other: &Path) -> io::Result<bool> {
     let mark = Mark::make(folder)?;
-    match fs::symlink_metadata(other.join(&mark.name)) {
-        Ok(_) => Ok(true),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+    match Mark::named(other, &mark.name) {
+        Ok(_second) => Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(true),
         Err(e) => Err(e),
+    }
+}
+
+/// Pairs of folders asked about already: a list of copies has a few, and a NAS
+/// with a bin of its own keeps every file made there.
+#[derive(Default)]
+pub struct KnownFolders(HashMap<(PathBuf, PathBuf), Folders>);
+
+impl KnownFolders {
+    /// [`compare`], once for each pair of folders it can tell of.
+    pub fn compare(&mut self, a: &Path, b: &Path) -> Folders {
+        self.compare_by(a, b, compare)
+    }
+
+    fn compare_by(&mut self, a: &Path, b: &Path, ask: impl Fn(&Path, &Path) -> Folders) -> Folders {
+        let pair = (a.to_path_buf(), b.to_path_buf());
+        if let Some(&known) = self.0.get(&pair) {
+            return known;
+        }
+        let answer = ask(a, b);
+        if answer != Folders::CantTell {
+            self.0.insert(pair, answer);
+        }
+        answer
     }
 }
 
@@ -61,24 +87,32 @@ impl Mark {
             MADE.fetch_add(1, Ordering::Relaxed),
             now.unwrap_or_default().as_nanos()
         );
-        let path = folder.join(&name);
+        Self::named(folder, &name)
+    }
+
+    /// Refused when `folder` has the name already.
+    fn named(folder: &Path, name: &str) -> io::Result<Self> {
+        let path = folder.join(name);
         let mut options = OpenOptions::new();
         // Never a file that is there already.
         options.write(true).create_new(true);
         #[cfg(windows)]
         gone_when_closed(&mut options);
         let file = Some(options.open(&path)?);
-        Ok(Self { name, path, file })
+        Ok(Self {
+            name: name.to_string(),
+            path,
+            file,
+        })
     }
 }
 
 impl Drop for Mark {
     fn drop(&mut self) {
-        // Windows takes it away as it closes, also when Studio ends here.
+        // Windows takes it away as it closes, also when Studio ends here. Not
+        // every drive does, and there the name is still only this file's.
         drop(self.file.take());
-        if cfg!(not(windows)) {
-            let _ = fs::remove_file(&self.path);
-        }
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -111,5 +145,22 @@ mod tests {
         for folder in [&a, &b] {
             assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
         }
+    }
+    #[test]
+    fn a_pair_of_folders_is_asked_about_once() {
+        let asked = std::cell::Cell::new(0);
+        let mut known = KnownFolders::default();
+        let (a, b) = (Path::new("a"), Path::new("b"));
+        let mut ask = |answer| {
+            known.compare_by(a, b, |_, _| {
+                asked.set(asked.get() + 1);
+                answer
+            })
+        };
+        // A folder out of reach for a moment is asked about again.
+        assert_eq!(ask(Folders::CantTell), Folders::CantTell);
+        assert_eq!(ask(Folders::Apart), Folders::Apart);
+        assert_eq!(ask(Folders::One), Folders::Apart);
+        assert_eq!(asked.get(), 2);
     }
 }

@@ -4,6 +4,11 @@ use hl_demo_auditor::find_duplicates_cached;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
+/// [`super::check_same_contents`] with nothing asked yet.
+fn check_same_contents(copy: &Path, keep: &Path) -> Result<(), Refusal> {
+    super::check_same_contents(copy, keep, &mut KnownFolders::default())
+}
+
 /// `bytes` as file `name` in `dir`.
 fn file(dir: &Scratch, name: &str, bytes: &[u8]) -> PathBuf {
     let path = dir.join(name);

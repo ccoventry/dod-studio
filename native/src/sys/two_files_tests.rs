@@ -2,6 +2,16 @@ use super::*;
 use crate::test_support::Scratch;
 use std::fs;
 
+/// [`super::are_two_files`] with nothing asked yet.
+fn are_two_files(a: &Path, b: &Path) -> Result<bool, Doubt> {
+    super::are_two_files(a, b, &mut KnownFolders::default())
+}
+
+/// [`super::is_one_in_one_folder`] with nothing asked yet.
+fn is_one_in_one_folder(a: &Path, b: &Path) -> Option<bool> {
+    super::is_one_in_one_folder(a, b, &mut KnownFolders::default())
+}
+
 #[test]
 fn a_copy_is_a_second_file_and_a_hard_link_is_not() {
     let dir = Scratch::new("two_files");
@@ -20,6 +30,7 @@ fn side(place: &Place, identity: Option<FileIdentity>, changed: Option<i64>) -> 
         place: place.clone(),
         identity,
         changed,
+        created: None,
     }
 }
 
@@ -46,11 +57,13 @@ fn only_a_sure_answer_is_two_files() {
         (disk("c"), disk("c"), Two, Two),
         (disk("c"), disk("d"), Two, folders_or_hold),
         (disk("c"), cloud("g"), Two, AskByHolding),
-        (disk("c"), program("p"), Two, folders_or_hold),
         (cloud("g"), cloud("g"), Two, Two),
-        (program("p"), program("p"), Two, Two),
-        // One cloud file can be in the drives of two accounts, and one NAS
-        // behind two programs' drives.
+        // A program can number one file by each path to it.
+        (program("p"), program("p"), AskByHolding, MayBeOne),
+        // Another program's drive can show the very place it is compared
+        // with, and say another time.
+        (disk("c"), program("p"), MayBeOne, MayBeOne),
+        // One cloud file can be in the drives of two accounts.
         (cloud("g"), cloud("h"), MayBeOne, MayBeOne),
         (program("p"), program("q"), MayBeOne, MayBeOne),
         (cloud("g"), program("p"), MayBeOne, MayBeOne),
@@ -96,6 +109,14 @@ fn only_a_sure_answer_is_two_files() {
         &side(&disk("c"), other, Some(2)),
     );
     assert_eq!(numberless, AskByHolding);
+    // A Windows copy keeps the time of the last change, not when it was made.
+    let made_at = |created| Side {
+        created: Some(created),
+        ..side(&program("p"), None, Some(1))
+    };
+    assert_eq!(judge(&made_at(1), &made_at(2)), AskByHolding);
+    assert_eq!(judge(&made_at(1), &made_at(1)), MayBeOne);
+    assert_eq!(same_number(&program("p"), &program("p")), One);
 }
 
 /// A server that shows one folder as two, whatever it answers of the files.
@@ -188,6 +209,13 @@ fn one_file_by_a_name_an_address_and_its_local_path_is_one_file() {
     // Shown when a pair below fails.
     for path in [&file, &copy, &same_name].into_iter().flat_map(|f| ways(f)) {
         println!("{path:?}: {:?}", Side::of(&path));
+        let share = fs::canonicalize(&path)
+            .ok()
+            .and_then(|p| system::share_of(&p));
+        println!(
+            "{share:?}: {:?}",
+            share.as_deref().map(system::network_type)
+        );
     }
     for (i, a) in ways(&file).iter().enumerate() {
         for (j, b) in ways(&file).iter().enumerate() {
@@ -211,20 +239,28 @@ fn one_file_by_a_name_an_address_and_its_local_path_is_one_file() {
         }
     }
     for host in ["localhost", "127.0.0.1"] {
-        let place = system::place_of(&on_own_share(&file, host)).unwrap();
-        assert_eq!(place, Place::Share, "{host}");
+        let served = on_own_share(&file, host);
+        let share = system::share_of(&served).unwrap();
+        let name = share.to_string_lossy();
+        assert!(name.starts_with(&format!(r"\\{host}\")), "{name}");
+        assert_eq!(system::network_type(&share).unwrap(), system::SMB, "{host}");
+        assert_eq!(system::place_of(&served).unwrap(), Place::Share, "{host}");
     }
 }
 
-/// Only an answer that names Windows' own protocol says that holds count.
+/// Only Windows' own network folders are known to keep to a hold.
 #[cfg(windows)]
 #[test]
-fn a_network_folder_that_does_not_answer_is_not_trusted() {
-    let (smb, dav, nfs) = (0x0002_0000, 0x002e_0000, 0x0042_0000);
-    assert_eq!(system::network_place(Some(smb)), Place::Share);
+fn a_network_folder_of_another_kind_is_not_trusted() {
+    // WebDAV, NFS, and one that no network knows.
+    let (dav, nfs) = (0x002e, 0x0042);
+    assert_eq!(system::network_place(Some(system::SMB)), Place::Share);
     for other in [Some(dav), Some(nfs), None] {
         assert_eq!(system::network_place(other), Place::Unguarded);
     }
+    assert_eq!(system::share_of(Path::new(r"\\?\C:\a.dem")), None);
+    let real = system::share_of(Path::new(r"\\?\UNC\nas\demos\x\a.dem"));
+    assert_eq!(real.unwrap(), *r"\\nas\demos");
 }
 
 /// Google Drive's letter looks like a disk in every other way.

@@ -67,12 +67,16 @@ pub struct VolumeSigns {
 /// What kind of drive a folder is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DriveKind {
+    /// One that Windows' own file systems serve.
     Disk,
     GoogleDrive,
-    /// Another program's virtual drive, which can show anything: a NAS, a
-    /// pool of disks.
+    /// Another program's drive, which can show anything: a NAS, a pool of
+    /// disks, a cloud.
     OtherProgram,
 }
+
+/// Windows' own file system drivers.
+const DISK_DRIVERS: [&str; 7] = ["Ntfs", "ReFS", "ReFSv1", "exfat", "fastfat", "cdfs", "udfs"];
 
 impl VolumeSigns {
     pub fn is_streaming(&self) -> bool {
@@ -117,18 +121,17 @@ impl StreamingDrives {
         })
     }
 
-    /// What kind of drive `folder` is on, going by who serves it. `None` when
-    /// it can't be opened. A program built on another library than Google
-    /// Drive's can still pass for a disk.
+    /// What kind of drive `folder` is on, going by the driver that serves it.
+    /// `None` when it can't be opened.
     pub fn kind_of(&self, folder: &Path) -> Option<DriveKind> {
-        let signs = self.signs(folder)?;
-        let volume = win::Folder::open(folder)?.volume_identity();
-        Some(if signs.is_streaming() {
-            DriveKind::GoogleDrive
-        } else if volume.is_none_or(|v| v.serial == self.identity.serial) {
-            DriveKind::OtherProgram
-        } else {
-            DriveKind::Disk
+        if self.signs(folder)?.is_streaming() {
+            return Some(DriveKind::GoogleDrive);
+        }
+        let folder = win::Folder::open(folder)?;
+        let is_disk = DISK_DRIVERS.iter().any(|d| folder.is_served_by(d));
+        Some(match is_disk {
+            true => DriveKind::Disk,
+            false => DriveKind::OtherProgram,
         })
     }
 
@@ -375,24 +378,8 @@ mod tests {
             };
             drives.signs(dir.path()).unwrap().is_streaming()
         };
-        assert!(is_streaming(own.clone()));
-        assert!(!is_streaming(other.clone()));
-        // The library's serial number with another file system: a drive of
-        // another program.
-        let kind = |identity| {
-            let drives = StreamingDrives {
-                drivers: Vec::new(),
-                identity,
-            };
-            drives.kind_of(dir.path()).unwrap()
-        };
-        let same_library = VolumeIdentity {
-            file_system: "FAT32".into(),
-            ..own.clone()
-        };
-        assert_eq!(kind(own), DriveKind::GoogleDrive);
-        assert_eq!(kind(same_library), DriveKind::OtherProgram);
-        assert_eq!(kind(other), DriveKind::Disk);
+        assert!(is_streaming(own));
+        assert!(!is_streaming(other));
     }
 
     #[cfg(windows)]
@@ -453,7 +440,10 @@ mod tests {
         let installed = StreamingDrives::installed();
         for folder in [dir.path().to_path_buf(), dir.join("My Drive")] {
             assert!(!installed.signs(&folder).unwrap().is_streaming());
+            assert_eq!(installed.kind_of(&folder), Some(DriveKind::Disk));
         }
+        assert_eq!(stand_in.kind_of(dir.path()), Some(DriveKind::GoogleDrive));
+        assert_eq!(installed.kind_of(&dir.join("not there")), None);
     }
 
     /// Run by hand where Google Drive streams: `DOD_STREAMING_FOLDERS` and

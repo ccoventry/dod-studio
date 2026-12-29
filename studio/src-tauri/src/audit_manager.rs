@@ -346,6 +346,8 @@ struct AuditTimes {
     cancelled: bool,
     walk_secs: f64,
     key_secs: f64,
+    /// Asking the drives about the copies found.
+    ask_secs: f64,
     demos: usize,
     groups: usize,
     copies: usize,
@@ -360,7 +362,7 @@ struct AuditTimes {
 /// the key pass took, what it found, and how many files it had to open (the
 /// rest were remembered from an earlier scan, #888).
 fn audit_end_log(t: &AuditTimes) -> String {
-    let total = t.walk_secs + t.key_secs;
+    let total = t.walk_secs + t.key_secs + t.ask_secs;
     if t.cancelled {
         return format!(
             "[audit] cancelled after {}",
@@ -524,6 +526,7 @@ pub async fn run_demo_audit_impl(
         let archive_demos = audit.zip_demos;
         let demos = loose_demos + archive_demos;
         let key_secs = key_started.elapsed().as_secs_f64();
+        let ask_started = Instant::now();
         let last = progress_handle.join().unwrap_or_default();
         let cancelled = cancel_token.load(Ordering::Relaxed);
         if !cancelled {
@@ -586,6 +589,7 @@ pub async fn run_demo_audit_impl(
             cancelled,
             walk_secs,
             key_secs,
+            ask_secs: ask_started.elapsed().as_secs_f64(),
             demos,
             groups: groups.len(),
             copies: groups.iter().map(|g| g.files.len() - 1).sum(),

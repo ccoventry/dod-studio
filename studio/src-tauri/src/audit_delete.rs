@@ -8,6 +8,7 @@
 use crate::audit_manager::key_cache_file;
 use hl_demo_auditor::KeyCache;
 use hl_demo_auditor::kept_copy::{CopyAndKept, Deleted, delete_unchanged, kept_goes_too};
+use native::sys::one_folder::KnownFolders;
 use native::sys::two_files::{Doubt, are_two_files};
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -102,7 +103,12 @@ fn read_chunk(file: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
 /// Whether `copy` is a true copy of `keep`: another file with every byte
 /// the same. The audit's key reads only the first 64 KiB, so two different
 /// demos can share a group; this keeps the delete from trusting that.
-fn check_same_contents(copy: &Path, keep: &Path) -> Result<(), Refusal> {
+/// `folders` is what the pairs before this one asked about their folders.
+fn check_same_contents(
+    copy: &Path,
+    keep: &Path,
+    folders: &mut KnownFolders,
+) -> Result<(), Refusal> {
     let kept_is_there = keep.symlink_metadata().is_ok_and(|m| m.is_file());
     if !kept_is_there {
         return Err(Refusal::Other(crate::messages::kept_copy_missing(
@@ -116,7 +122,7 @@ fn check_same_contents(copy: &Path, keep: &Path) -> Result<(), Refusal> {
         return Err(Refusal::MayBeKept(why));
     }
     // A NAS by its name and by its address: two canonical paths, one file.
-    match are_two_files(copy, keep) {
+    match are_two_files(copy, keep, folders) {
         Ok(true) => {}
         Ok(false) => {
             let why = crate::messages::copy_is_the_kept_copy(copy);
@@ -186,7 +192,7 @@ fn compare_readers(
 fn check_copies(
     copies: &[DeleteCopy],
     cache: &mut KeyCache,
-    compare: impl Fn(&Path, &Path) -> Result<(), Refusal>,
+    mut compare: impl FnMut(&Path, &Path) -> Result<(), Refusal>,
     on_checked: impl Fn(usize),
 ) -> (Vec<CopyAndKept>, Vec<DeleteFailure>) {
     let pairs: Vec<_> = copies
@@ -251,7 +257,9 @@ pub fn delete_audit_files_impl(
     let checking = copies.len();
     let cache_file = key_cache_file();
     let mut cache = KeyCache::load(&cache_file);
-    let (deletable, refused) = check_copies(&copies, &mut cache, check_same_contents, |done| {
+    let mut folders = KnownFolders::default();
+    let compare = |copy: &Path, keep: &Path| check_same_contents(copy, keep, &mut folders);
+    let (deletable, refused) = check_copies(&copies, &mut cache, compare, |done| {
         emit("checking", done, checking);
     });
     outcome.failed = refused;
