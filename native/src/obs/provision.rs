@@ -205,12 +205,12 @@ fn ensure_profile(client: &mut ObsClient, loan: &mut Loan) -> Result<Option<Stri
     }
     if !profiles.iter().any(|p| p == PROFILE_NAME) {
         client.create_profile(PROFILE_NAME)?;
-        log_markdown(&crate::messages::obs_profile_created(PROFILE_NAME));
+        log_markdown(&crate::messages::obs_setup::profile_created(PROFILE_NAME));
     }
     let left = (current != PROFILE_NAME).then_some(current);
     if left.is_some() {
         client.set_profile(PROFILE_NAME)?;
-        log_markdown(&crate::messages::obs_profile_switched(PROFILE_NAME));
+        log_markdown(&crate::messages::obs_setup::profile_switched(PROFILE_NAME));
     }
     if let Some(users) = loan.owed_sound() {
         share_sound_settings(client, users);
@@ -448,7 +448,7 @@ fn ensure_scene_and_sources(
     let scenes = client.scene_names()?;
     if !scenes.iter().any(|s| s == SCENE_NAME) {
         client.create_scene(SCENE_NAME)?;
-        log_markdown(&crate::messages::obs_scene_created(SCENE_NAME));
+        log_markdown(&crate::messages::obs_setup::scene_created(SCENE_NAME));
     }
 
     ensure_game_capture_source(client, width, height)?;
@@ -460,7 +460,7 @@ fn ensure_scene_and_sources(
     }
     loan.leaving_scene(collection, &current);
     client.set_scene(SCENE_NAME)?;
-    log_markdown(&crate::messages::obs_scene_switched(SCENE_NAME));
+    log_markdown(&crate::messages::obs_setup::scene_switched(SCENE_NAME));
     Ok(())
 }
 

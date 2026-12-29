@@ -1,5 +1,5 @@
-//! Activity-log lines for putting the user's own OBS setup back
-//! (`obs::borrowed`).
+//! Activity-log lines for switching OBS to DoD Studio's own setup
+//! (`obs::provision`) and putting the user's back (`obs::borrowed`).
 
 use std::fmt::Display;
 
@@ -27,6 +27,22 @@ pub fn no_answer(request: &str, still_there: bool) -> String {
 pub const LEFT_TO_OTHER_LOAN: &str = "🎬 **OBS** — DoD Studio is still using this OBS (a Test \
      Connection or a batch, or another DoD Studio), and puts your own profile, scene and sound \
      back when it is done.";
+
+pub fn profile_created(profile: &str) -> String {
+    format!("🎬 **OBS** — created the `{profile}` profile (first run on this OBS install).")
+}
+
+pub fn profile_switched(profile: &str) -> String {
+    format!("🎬 **OBS** — switched to profile `{profile}` (restored afterwards).")
+}
+
+pub fn scene_created(scene: &str) -> String {
+    format!("🎬 **OBS** — created the `{scene}` scene (first run in this scene collection).")
+}
+
+pub fn scene_switched(scene: &str) -> String {
+    format!("🎬 **OBS** — switched to scene `{scene}` (restored afterwards).")
+}
 
 pub fn given_back(what: impl Display) -> String {
     format!("🎬 **OBS** — put your own setup back: {what}.")

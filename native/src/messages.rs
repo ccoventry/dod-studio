@@ -1515,14 +1515,6 @@ pub fn obs_recording_quality_not_set(profile: &str, err: impl Display) -> String
     )
 }
 
-pub fn obs_profile_created(profile: &str) -> String {
-    format!("🎬 **OBS** — created the `{profile}` profile (first run on this OBS install).")
-}
-
-pub fn obs_profile_switched(profile: &str) -> String {
-    format!("🎬 **OBS** — switched to profile `{profile}` (restored afterwards).")
-}
-
 pub fn obs_only_profile_applies_next_start(profile: &str) -> String {
     format!(
         "⚠️ **OBS** — `{profile}` is OBS's only profile, so its new recording settings \
@@ -1550,14 +1542,6 @@ pub fn obs_encoder_file_not_written(
         "⚠️ **OBS** — couldn't write `{file}` ({err}), so the `{profile}` profile records \
          in OBS's Simple mode, which may drop frames at 120 fps."
     )
-}
-
-pub fn obs_scene_created(scene: &str) -> String {
-    format!("🎬 **OBS** — created the `{scene}` scene (first run in this scene collection).")
-}
-
-pub fn obs_scene_switched(scene: &str) -> String {
-    format!("🎬 **OBS** — switched to scene `{scene}` (restored afterwards).")
 }
 
 pub fn obs_audio_offset_set(source: &str, ms: i64) -> String {
