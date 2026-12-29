@@ -32,6 +32,17 @@ describe('splitIdenticalCopies', () => {
     expect(splitIdenticalCopies([demo('C:\\demos\\old.dem', '10-aa')], [damaged]).keep).toEqual([]);
   });
 
+  // #1584: a copy damaged in its middle has the whole demo's size, start and end.
+  it('keeps a demo that the scan read whole and found to differ, from that one only', () => {
+    const withEnd = (path) => ({ ...demo(path, '10-aa'), file_tail: 'e1' });
+    const queued = [withEnd('C:\\demos\\whole.dem')];
+    const stick = withEnd('D:\\stick\\whole.dem');
+    const again = withEnd('D:\\stick\\again.dem');
+    const differing = [{ path: 'd:/stick/whole.dem', other: 'C:\\demos\\whole.dem' }];
+    expect(splitIdenticalCopies(queued, [stick, again], differing)).toEqual({ keep: [stick], copies: [{ demo: again, sameAs: queued[0] }] });
+    expect(splitIdenticalCopies(queued, [stick]).copies).toEqual([{ demo: stick, sameAs: queued[0] }]);
+  });
+
   it('keeps a rescan of a queued path, and demos with no key', () => {
     const queued = [demo('C:\\demos\\a.dem', '10-aa')];
     const rescan = demo('C:\\demos\\a.dem', '10-aa');
