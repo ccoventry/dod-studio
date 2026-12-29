@@ -218,9 +218,10 @@ pub(super) fn silent_track_bytes(frame_count: usize, fps: u32) -> u64 {
 /// length plus a second, which `-shortest` then trims to the picture.
 /// The length is the frames it has now (`scanner::frames_now`). The
 /// picture's rate is the one a frame sequence is read at, or a video's own
-/// from its AVI header (HLAE writes a video take as an AVI). `None` where either is unknown: no frames counted (an
-/// autosave-recovered stub whose take is gone) or an unreadable header, and
-/// `-shortest` alone ends the track.
+/// from its AVI header (HLAE writes a video take as an AVI). `None` where
+/// either is unknown: no frames counted (an autosave-recovered stub whose
+/// take is gone) or an unreadable header, and `-shortest` alone ends the
+/// track.
 fn silent_track_secs(clip: &ClipData, fps: u32) -> Option<f64> {
     let stream = Path::new(&clip.take_folder).join(&clip.img_folder);
     let frames = crate::hlcr::scanner::frames_now(clip);

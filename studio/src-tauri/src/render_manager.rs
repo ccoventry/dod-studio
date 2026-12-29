@@ -370,9 +370,7 @@ fn job_config(config: &RenderConfig, job: &RenderJobRuntime, per_job: PerJob) ->
         export_directories: per_job.export_directories,
         target_codec: job.codec,
         custom_codec_args: job.custom_codec_args.clone(),
-        // A take rendered before its batch ends has no rate in its own file
-        // yet, which a render reads first (`take_meta::render_fps`).
-        fps: job.take_fps.unwrap_or(job.fps),
+        fps: job.render_rate(),
         max_concurrent_renders: per_job.thread_share,
         clip_tag: per_job.clip_tag,
         resumable_renders: per_job.resumable,
@@ -561,8 +559,7 @@ impl RenderManager {
                 clip: j.clip.clone(),
                 codec: j.codec,
                 custom_args: j.custom_codec_args.clone(),
-                // The scheduler hands each job its own fps snapshot.
-                fps: j.fps,
+                fps: j.render_rate(),
             })
             .collect()
     }
@@ -708,7 +705,7 @@ fn ended_render_stats(job: &RenderJobRuntime, success: bool, took_ms: Option<u64
     let rate = if job.clip.video_file.is_some() {
         job.take_fps
     } else {
-        Some(job.take_fps.unwrap_or(job.fps))
+        Some(job.render_rate())
     };
     RenderStats {
         took_ms,
@@ -729,7 +726,23 @@ fn note_resumed(jobs: &Mutex<Vec<RenderJobRuntime>>, id: &str, kept: bool) {
     }
 }
 
+/// Gives row `id` the frames its take has now, as the renderer counted them:
+/// the row's count can be from while the take still recorded.
+fn note_frames(jobs: &Mutex<Vec<RenderJobRuntime>>, id: &str, frames: usize) {
+    if let Some(job) = lock_or_recover(jobs).iter_mut().find(|j| j.id == id) {
+        job.clip.frame_count = frames;
+    }
+}
+
 impl RenderJobRuntime {
+    /// The rate its frames are read at unless the take's own file says
+    /// (`take_meta::render_fps`): the one it is known to be captured at (a
+    /// take rendered before its batch ends has no file yet, #2010), else the
+    /// setting it was queued with.
+    fn render_rate(&self) -> u32 {
+        self.take_fps.unwrap_or(self.fps)
+    }
+
     /// Records that an attempt started at `started` (Unix ms): what the next
     /// update finds it by, its monotonic clock, and no kept segments yet, so
     /// a retry that renders in one piece never inherits the last attempt's
@@ -773,6 +786,10 @@ fn apply_render_update(
         }
         RenderUpdate::Resumed(id, kept) => {
             note_resumed(jobs, &id, kept);
+            None
+        }
+        RenderUpdate::Frames(id, frames) => {
+            note_frames(jobs, &id, frames);
             None
         }
         RenderUpdate::Status(id, status) => {
@@ -1133,7 +1150,7 @@ fn spawn_scheduler(
                                 } else {
                                     String::new()
                                 },
-                                fps: job.take_fps.unwrap_or(job.fps),
+                                fps: job.render_rate(),
                                 outcome: RenderOutcome::Started,
                                 output_path: String::new(),
                                 output_size_bytes: None,

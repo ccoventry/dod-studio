@@ -130,9 +130,11 @@ pub fn no_export_folder_with_room(folders: usize, needed: u64, note: impl Displa
 
 pub const FPS_FROM_TAKE: &str = "the rate the take was captured at";
 
-pub fn fps_from_render_settings(take_folder: impl Display) -> String {
+/// The rate the job was queued with, for a take whose own file has none: its
+/// batch's capture rate where Studio knows it (#2010), else the setting's.
+pub fn fps_from_row(take_folder: impl Display) -> String {
     format!(
-        "Render Settings' Source FPS (the take doesn't say what it was captured at; {take_folder})"
+        "the rate its row shows: its batch's capture rate if known, else Render Settings' Source FPS (the take's own file doesn't say what it was captured at; {take_folder})"
     )
 }
 
@@ -566,8 +568,8 @@ mod tests {
             "[render-fps] job j1 — reading the frames at 60 fps, the rate the take was captured at"
         );
         assert_eq!(
-            fps_from_render_settings("D:/t"),
-            "Render Settings' Source FPS (the take doesn't say what it was captured at; D:/t)"
+            fps_from_row("D:/t"),
+            "the rate its row shows: its batch's capture rate if known, else Render Settings' Source FPS (the take's own file doesn't say what it was captured at; D:/t)"
         );
     }
 

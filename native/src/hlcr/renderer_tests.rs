@@ -1101,6 +1101,7 @@ fn describe(updates: &[RenderUpdate]) -> Vec<String> {
             RenderUpdate::Status(id, s) => format!("{id} status {s}"),
             RenderUpdate::OutputPath(id, _) => format!("{id} output"),
             RenderUpdate::Resumed(id, resumed) => format!("{id} resumed {resumed}"),
+            RenderUpdate::Frames(id, frames) => format!("{id} frames {frames}"),
             RenderUpdate::Finished(id, ok, err) => {
                 format!("{id} finished {ok} {}", err.as_deref().unwrap_or("-"))
             }

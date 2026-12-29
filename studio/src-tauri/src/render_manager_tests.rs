@@ -968,6 +968,15 @@ fn a_take_with_no_frame_count_has_no_footage() {
     );
 }
 
+/// A take that grew after its scan logs the footage that was rendered.
+#[test]
+fn a_take_counted_again_logs_all_its_footage() {
+    let jobs = Mutex::new(vec![ended_job(300, Some(300), false)]);
+    note_frames(&jobs, "1", 3000);
+    let stats = ended_render_stats(&lock_or_recover(&jobs)[0], true, Some(1));
+    assert_eq!(stats.footage_ms, Some(10_000));
+}
+
 /// #2006: only the renderer knows it kept segments, so a render it reports
 /// as resumed has no footage and any other keeps it, whatever the history
 /// holds (queued at another rate, a switched FFmpeg that threw them away).
@@ -2096,12 +2105,16 @@ fn a_frame_take_queued_with_the_batchs_rate_reads_as_captured() {
 }
 
 /// The row says it reads the frames as captured, so its render does: a take
-/// whose file has no rate yet is not read at Render Settings' Source FPS.
+/// whose file has no rate yet is not read at Render Settings' Source FPS. The
+/// room made for it is worked out at the same rate.
 #[test]
 fn a_take_with_only_its_batchs_rate_renders_at_it() {
     let rate_of = |take_fps| {
         let mut job = ended_job(3000, take_fps, false);
         job.fps = 300;
+        let manager = RenderManager::new();
+        lock_or_recover(&manager.jobs).push(job.clone());
+        let room_rate = manager.takes_in(&["Rendering"])[0].fps;
         let per_job = PerJob {
             export_directories: Vec::new(),
             thread_share: 1,
@@ -2110,10 +2123,11 @@ fn a_take_with_only_its_batchs_rate_renders_at_it() {
             live_thread_share: Default::default(),
             segment_runners: Default::default(),
         };
-        job_config(&RenderConfig::default(), &job, per_job).fps
+        let render_rate = job_config(&RenderConfig::default(), &job, per_job).fps;
+        (render_rate, room_rate)
     };
-    assert_eq!(rate_of(Some(120)), 120);
-    assert_eq!(rate_of(None), 300);
+    assert_eq!(rate_of(Some(120)), (120, 120));
+    assert_eq!(rate_of(None), (300, 300));
 }
 
 /// #2010: the batch's rate goes into the recovery file and comes back out

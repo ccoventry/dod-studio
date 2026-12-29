@@ -14,6 +14,7 @@ mod ffmpeg_failure;
 mod ffmpeg_run;
 // Also a combine's (#1496).
 pub(crate) mod partial_output;
+mod recount;
 mod segment_board;
 mod segment_plan;
 pub mod segment_runners;
@@ -31,6 +32,7 @@ pub enum RenderUpdate {
     Status(String, String),                 // (job_id, status_text)
     OutputPath(String, String),             // (job_id, absolute path to the encoded file)
     Resumed(String, bool), // (job_id, whether segments an earlier render finished are kept, #2006)
+    Frames(String, usize), // (job_id, the frames its take has now, when not the row's count)
     Finished(String, bool, Option<String>), // (job_id, success, error_log)
 }
 
@@ -400,6 +402,7 @@ pub async fn run_render_job(
     if is_exiting() {
         return;
     }
+    let clip = recount::with_frames_now(clip, &job_id, &tx).await;
     let job = RenderJob::new(job_id, clip, config, tx, cancel_rx);
     let fps_used = job.fps_used;
 
@@ -618,12 +621,11 @@ struct RenderJob {
 impl RenderJob {
     fn new(
         job_id: String,
-        mut clip: ClipData,
+        clip: ClipData,
         config: RenderConfig,
         tx: mpsc::Sender<RenderUpdate>,
         cancel: Arc<AtomicBool>,
     ) -> Self {
-        clip.frame_count = super::scanner::frames_now(&clip);
         let take_folder = PathBuf::from(&clip.take_folder);
         let (fps_used, fps_from_take) = super::take_meta::render_fps(&take_folder, config.fps);
         let is_hud = clip.clip_type == ClipType::HudOnly;
@@ -771,7 +773,7 @@ fn log_render_fps(job: &RenderJob, fps_used: u32, fps_from_take: bool) {
         let source = if fps_from_take {
             crate::messages::render::FPS_FROM_TAKE.to_string()
         } else {
-            crate::messages::render::fps_from_render_settings(job.take_folder.display())
+            crate::messages::render::fps_from_row(job.take_folder.display())
         };
         crate::log_markdown(&crate::messages::render::render_fps(
             &job.job_id,
