@@ -7,6 +7,7 @@
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
 import { languageFileNote, languageFileButton, isListedFolder, gameFolderOptions } from './game_folder.js';
+import { newerHlaeHtml } from './hlae_update.js';
 import {
   SETUP_STEPS,
   defaultDemoFolder,
@@ -34,6 +35,7 @@ export function ffmpegAppRow(snap, S) {
  * @param {object} deps
  *   getSnapshot(): the current state (setup_wiring.js's snapshot).
  *   pickHl(), pickHlae(), linkFfmpeg(), openHlaePage(): step actions.
+ *   openNewerHlaePage(): the page of the newer HLAE the note names (#1492).
  *   pickFfmpeg(), useHlaeFfmpeg(), openFfmpegPage(): the FFmpeg step's own.
  *   setGameFolder(name): the Half-Life step's game folder pick.
  *   showLanguageFile(): opens Explorer on the language file a dod copy
@@ -159,7 +161,7 @@ export function createSetupWindow(deps) {
       <div class="setup-field">
         <div class="setup-field-label">${escapeHtml(S.HLAE_FIELD)} ${exeStatus(snap.hlaePath, snap.hlaeState, S.HLAE_FOUND, EXE_NAMES.hlae)}</div>
         ${pathRow(snap.hlaePath, 'setup-hlae-browse', S.BROWSE)}
-      </div>`;
+      </div>${newerHlaeHtml(snap.newerHlae)}`;
   }
 
   function ffmpegStep(snap) {
@@ -276,6 +278,7 @@ export function createSetupWindow(deps) {
     on('setup-hl-movie-copy', () => deps.openMovieCopy());
     on('setup-hlae-browse', () => deps.pickHlae());
     on('setup-hlae-get', () => deps.openHlaePage());
+    on('setup-hlae-newer-open', () => deps.openNewerHlaePage());
     on('setup-ffmpeg-get', () => deps.openFfmpegPage());
     on('setup-ffmpeg-browse', () => deps.pickFfmpeg());
     on('setup-ffmpeg-use-hlae', () => deps.useHlaeFfmpeg());

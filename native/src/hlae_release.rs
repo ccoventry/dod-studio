@@ -1,0 +1,214 @@
+//! Whether a newer HLAE is out (#1492): once a day at most, GitHub's latest
+//! HLAE release is read and kept in the app's data folder, and the Setup page
+//! compares it with the installed one. It only tells: nothing here downloads
+//! or changes an HLAE, because a newer one is not always better for DoD
+//! Studio. The request is a plain GET that says nothing about the user, the
+//! PC or the HLAE on it.
+
+use crate::messages::hlae_release as msg;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// GitHub's newest HLAE release, drafts and prereleases left out.
+pub const LATEST_RELEASE_URL: &str =
+    "https://api.github.com/repos/advancedfx/advancedfx/releases/latest";
+
+/// The HLAE release captures were last tested with. Raise it once a batch
+/// with a newer one has recorded and rendered well
+/// (docs/housekeeping.md, "Third-party tools").
+pub const TESTED_VERSION: &str = "2.194.0";
+
+/// How long after a look, one that failed included, the next one may be.
+const LOOK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
+const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The last look's file name in the app's data folder.
+const LAST_LOOK_FILE: &str = "hlae_release_check.json";
+
+/// What the last look left: when it was, and the newest release's tag as the
+/// last look that got an answer read it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+struct LastLook {
+    looked_at_unix_secs: u64,
+    #[serde(default)]
+    latest_tag: Option<String>,
+}
+
+/// A newer HLAE than the installed one, as the Setup page tells it.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct NewerHlae {
+    /// `2.195.0`
+    pub latest: String,
+    /// `2.194.0`
+    pub installed: String,
+    /// [`TESTED_VERSION`]
+    pub tested: String,
+    /// Whether `latest` is past `tested`.
+    pub untested: bool,
+    /// The release's page on GitHub.
+    pub url: String,
+}
+
+/// Why a look got no answer.
+#[derive(Debug, PartialEq)]
+pub enum LookError {
+    /// When this look was could not be saved, so GitHub was not asked: it
+    /// would be asked again at every start.
+    NotSaved(String),
+    /// Offline, timed out, or refused (GitHub limits requests per address).
+    NoAnswer(String),
+    /// The answer holds no version.
+    Unreadable(String),
+}
+
+impl std::fmt::Display for LookError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotSaved(text) | Self::NoAnswer(text) | Self::Unreadable(text) => {
+                f.write_str(text)
+            }
+        }
+    }
+}
+
+/// A version's numbers, compared left to right; a missing one counts as 0, so
+/// a tag's `v2.194.0` equals a file version's `2.194.0.0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Version([u32; 4]);
+
+impl Version {
+    /// Reads `v2.194.0`, `2.194.0.0` or `2.192.4.0+55ebb71` (HLAE.exe's
+    /// product version, with its build's git hash). `None` for anything else,
+    /// a `-beta` suffix included.
+    fn parse(text: &str) -> Option<Self> {
+        let text = text.strip_prefix('v').unwrap_or(text);
+        let numbers = text.split_once('+').map_or(text, |(numbers, _)| numbers);
+        let mut version = [0; 4];
+        let mut slots = version.iter_mut();
+        for part in numbers.split('.') {
+            if !part.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            *slots.next()? = part.parse().ok()?;
+        }
+        Some(Self(version))
+    }
+
+    /// Reads a release's tag: numbers and dots alone after its `v`, since the
+    /// tag goes into the release page's address ([`newer_than`]).
+    fn of_tag(tag: &str) -> Option<Self> {
+        Self::parse(tag).filter(|_| !tag.contains('+'))
+    }
+}
+
+/// `2.194.0`, with the fourth number only when it isn't 0, as HLAE's own
+/// releases are named.
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let [major, minor, patch, build] = self.0;
+        write!(f, "{major}.{minor}.{patch}")?;
+        if build != 0 {
+            write!(f, ".{build}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Asks `url` (a GitHub "latest release") for the newest HLAE, unless `dir`'s
+/// last look was less than a day before `now`, and saves the answer in `dir`.
+/// `Ok(None)` when it wasn't time, else the version found. A look that fails
+/// counts as the day's one and leaves the last answer standing. Waits on the
+/// network, so call it off the main thread.
+pub fn look_if_due(url: &str, dir: &Path, now: SystemTime) -> Result<Option<String>, LookError> {
+    let last = read_last_look(dir);
+    let now = now
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    if !is_due(&last, now) {
+        return Ok(None);
+    }
+    // Before asking, so a look that ends with Studio counts too.
+    let mut look = LastLook {
+        looked_at_unix_secs: now,
+        ..last
+    };
+    save_last_look(dir, &look)?;
+    let (tag, version) = fetch_latest(url)?;
+    look.latest_tag = Some(tag);
+    save_last_look(dir, &look)?;
+    Ok(Some(version.to_string()))
+}
+
+/// A look saved in the future (the PC's clock was wrong) doesn't hold the
+/// next one back.
+fn is_due(last: &LastLook, now: u64) -> bool {
+    now.checked_sub(last.looked_at_unix_secs)
+        .is_none_or(|since| since >= LOOK_EVERY.as_secs())
+}
+
+/// The newer release `dir`'s last look found, for the HLAE at `hlae_exe`.
+/// `None` when that one is as new, its version can't be read, or no look has
+/// had an answer yet. Reads two files and never the network.
+pub fn newer_than_installed(dir: &Path, hlae_exe: &Path) -> Option<NewerHlae> {
+    let tag = read_last_look(dir).latest_tag?;
+    let (installed, _) = crate::tool_versions::versions(hlae_exe, Path::new(""));
+    newer_than(&tag, &installed?)
+}
+
+fn newer_than(latest_tag: &str, installed: &str) -> Option<NewerHlae> {
+    let latest = Version::of_tag(latest_tag)?;
+    let installed = Version::parse(installed)?;
+    (latest > installed).then(|| NewerHlae {
+        latest: latest.to_string(),
+        installed: installed.to_string(),
+        tested: TESTED_VERSION.to_string(),
+        untested: Version::parse(TESTED_VERSION).is_none_or(|tested| latest > tested),
+        url: format!("https://github.com/advancedfx/advancedfx/releases/tag/{latest_tag}"),
+    })
+}
+
+fn read_last_look(dir: &Path) -> LastLook {
+    std::fs::read_to_string(dir.join(LAST_LOOK_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_last_look(dir: &Path, look: &LastLook) -> Result<(), LookError> {
+    let path = dir.join(LAST_LOOK_FILE);
+    let failed =
+        |e: &dyn std::fmt::Display| LookError::NotSaved(msg::could_not_save(path.display(), e));
+    let text = serde_json::to_string(look).map_err(|e| failed(&e))?;
+    std::fs::write(&path, text).map_err(|e| failed(&e))
+}
+
+/// The newest release's tag, and the version in it.
+fn fetch_latest(url: &str) -> Result<(String, Version), LookError> {
+    let text = crate::utils::http::get_with_timeout(url, FETCH_TIMEOUT)
+        .and_then(|mut response| {
+            response
+                .body_mut()
+                .read_to_string()
+                .map_err(|e| crate::messages::labeled(url, e))
+        })
+        .map_err(LookError::NoAnswer)?;
+    parse_latest(&text)
+}
+
+fn parse_latest(json: &str) -> Result<(String, Version), LookError> {
+    #[derive(Deserialize)]
+    struct Release {
+        tag_name: String,
+    }
+    let Release { tag_name } =
+        serde_json::from_str(json).map_err(|e| LookError::Unreadable(msg::reply_unreadable(e)))?;
+    let version = Version::of_tag(&tag_name)
+        .ok_or_else(|| LookError::Unreadable(msg::tag_not_a_version(&tag_name)))?;
+    Ok((tag_name, version))
+}
+
+#[cfg(test)]
+#[path = "hlae_release_tests.rs"]
+mod tests;

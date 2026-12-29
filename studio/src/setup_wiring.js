@@ -26,6 +26,7 @@ import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, stepIndex, folder
 import { renderSetupCard } from './setup_card.js';
 import { prefillSingleInstall } from './install_picker.js';
 import { createSetupWindow } from './setup_window.js';
+import { newerHlaeFor, startHlaeChecks } from './hlae_update.js';
 import { STRINGS } from './strings.js';
 
 const value = (sel) => document.querySelector(sel)?.value?.trim() || '';
@@ -114,12 +115,13 @@ export function createSetup({
         ffmpegUsable = false;
       }
     }
+    const newerHlae = hlaePath && hlaeState === 'ok' ? await newerHlaeFor(hlaePath) : null;
     const [targetDrives, renderExportDirs] = await Promise.all([
       freeSpace(getTargetDrives()),
       freeSpace(getRenderExportDirs()),
     ]);
     return {
-      hlPath, hlState, hlaePath, hlaeState, hlBuild, ffmpegUsable, ffmpegCanLink,
+      hlPath, hlState, hlaePath, hlaeState, newerHlae, hlBuild, ffmpegUsable, ffmpegCanLink,
       gameFolder: getGameFolder(), gameFolders, gameFolderLanguage,
       appFfmpeg, appFfmpegProblem, hlaeBundledFfmpeg, hlaeStaleIni,
       targetDrives, renderExportDirs,
@@ -246,6 +248,10 @@ export function createSetup({
     pickHlae: () => pickExe('#hlae-path-input', STRINGS.MAIN.SELECT_HLAE_EXE_TITLE),
     linkFfmpeg: async () => { await linkHlaeToFfmpeg(); await refresh(); },
     openHlaePage: () => openUrl(STRINGS.SETUP.HLAE_URL).catch((err) => console.error('Error opening the HLAE page:', err)),
+    openNewerHlaePage: () => {
+      const url = snapshot.newerHlae?.url;
+      if (url) openUrl(url).catch((err) => console.error("Error opening the newer HLAE's page:", err));
+    },
     // Fills Configuration's FFmpeg Override Path, the one setting Render,
     // Finish clips and the HLAE link all read.
     pickFfmpeg: () => pickExe('#ffmpeg-override-path-input', STRINGS.MAIN.SELECT_FFMPEG_EXE_TITLE),
@@ -308,6 +314,7 @@ export function createSetup({
   async function start() {
     const prefilled = await prefillSingleInstall().catch(() => false);
     const checklist = await refresh();
+    startHlaeChecks({ persist: persistAppSettings, onChange: refresh });
     if (shouldOpenSetupAtLaunch(checklist, setupDismissed)) openWindow(prefilled ? stepIndex('hl') : checklist.nextIndex);
   }
 

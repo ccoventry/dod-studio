@@ -42,6 +42,7 @@ mod game_folder;
 mod game_process_manager;
 mod hand_over;
 mod hd_manager;
+mod hlae_release_cmd;
 mod hook_batch;
 mod hook_dll_list;
 mod installs_manager;
@@ -522,6 +523,8 @@ pub fn run() {
             blender_manager::blender_cancel,
             vegas_manager::vegas_install_script,
             updater_manager::check_for_update,
+            hlae_release_cmd::look_for_newer_hlae,
+            hlae_release_cmd::newer_hlae,
             updater_manager::download_and_install_update,
             updater_manager::restart_app,
             updater_manager::release_history,

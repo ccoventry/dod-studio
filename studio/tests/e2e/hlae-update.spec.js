@@ -1,0 +1,77 @@
+// "A newer HLAE is out" in the real page (#1492): the daily look at start, the
+// note on Setup's HLAE step with its button, and the setting that stops both.
+import { test, expect, waitForBoot } from './fixtures.js';
+
+const URL = 'https://github.com/advancedfx/advancedfx/releases/tag/v2.195.0';
+
+// `known`: what the last look had found before this start; a look at start
+// finds 2.195.0 when `finds` is set.
+async function boot(page, { settings = {}, known = null, finds = false } = {}) {
+  await page.addInitScript(({ saved, before, found, url }) => {
+    const newer = { latest: '2.195.0', installed: '2.192.4', tested: '2.194.0', untested: true, url };
+    let answer = before ? newer : null;
+    window.__mockInvokeHandlers = {
+      get_settings: () => ({
+        setup_dismissed: true, hl_path: 'C:/Half-Life/hl.exe', hlae_path: 'C:/HLAE/HLAE.exe', ...saved,
+      }),
+      diagnose_executable_paths: ({ paths }) => paths.map((p) => (p ? 'ok' : 'empty')),
+      list_game_folders: () => ['dod'],
+      game_folder_language_file: () => null,
+      look_for_newer_hlae: () => { if (found) answer = newer; return found; },
+      newer_hlae: () => answer,
+    };
+  }, { saved: settings, before: known, found: finds, url: URL });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+}
+
+async function openHlaeStep(page) {
+  await page.evaluate(() => document.querySelector('#setup-menu-btn').click());
+  await expect(page.locator('#setup-modal')).toBeVisible();
+  await page.locator('#setup-steps li', { hasText: 'HLAE' }).click();
+}
+
+const calls = (page, cmd) => page.evaluate((name) => window.__mockInvocations.filter((c) => c.cmd === name), cmd);
+
+test("a look at start puts the note on Setup's HLAE step, and its button opens that release", async ({ page }) => {
+  await boot(page, { finds: true });
+  await openHlaeStep(page);
+  const note = page.locator('#setup-hlae-newer');
+  await expect(note).toContainText('HLAE 2.195.0 is out. You have 2.192.4.');
+  await page.locator('#setup-hlae-newer-open').click();
+  await expect.poll(async () => JSON.stringify(await calls(page, 'plugin:opener|open_url'))).toContain(URL);
+  expect(await calls(page, 'look_for_newer_hlae')).toHaveLength(1);
+});
+
+test('no newer HLAE, no note', async ({ page }) => {
+  await boot(page);
+  await openHlaeStep(page);
+  await expect(page.locator('#setup-step-content')).toContainText('Found HLAE.');
+  await expect(page.locator('#setup-hlae-newer')).toHaveCount(0);
+});
+
+test('turned off, Studio neither looks nor shows what an earlier look found', async ({ page }) => {
+  await boot(page, { settings: { auto_check_hlae: false }, known: true });
+  await openHlaeStep(page);
+  await expect(page.locator('#setup-step-content')).toContainText('Found HLAE.');
+  await expect(page.locator('#setup-hlae-newer')).toHaveCount(0);
+  expect(await calls(page, 'look_for_newer_hlae')).toHaveLength(0);
+});
+
+test("settings from before it follow Studio's own update check", async ({ page }) => {
+  await boot(page, { settings: { auto_check_updates: false } });
+  await expect(page.locator('#config-auto-check-hlae')).not.toBeChecked();
+  expect(await calls(page, 'look_for_newer_hlae')).toHaveLength(0);
+});
+
+test('turning it on saves it, looks at once and shows the note', async ({ page }) => {
+  await boot(page, { settings: { auto_check_hlae: false }, finds: true });
+  await page.evaluate(() => {
+    document.querySelector('#config-auto-check-hlae').checked = true;
+    document.querySelector('#config-auto-check-hlae').dispatchEvent(new Event('change'));
+  });
+  await expect.poll(async () => (await calls(page, 'look_for_newer_hlae')).length).toBe(1);
+  await expect.poll(async () => JSON.stringify(await calls(page, 'save_settings'))).toContain('"auto_check_hlae":true');
+  await openHlaeStep(page);
+  await expect(page.locator('#setup-hlae-newer')).toContainText('2.195.0');
+});

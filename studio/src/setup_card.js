@@ -13,7 +13,10 @@ export function doneSummary(key, snapshot) {
   const S = STRINGS.SETUP;
   switch (key) {
     case 'hl': return snapshot.hlPath || '';
-    case 'hlae': return snapshot.hlaePath || '';
+    case 'hlae': {
+      const path = snapshot.hlaePath || '';
+      return snapshot.newerHlae ? S.hlaeNewerShort(snapshot.newerHlae.latest, path) : path;
+    }
     case 'ffmpeg': return S.FFMPEG_FOUND;
     case 'captures':
     case 'renders': {
