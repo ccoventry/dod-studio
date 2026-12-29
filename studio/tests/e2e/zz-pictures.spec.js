@@ -31,7 +31,7 @@ for (const newUi of [false, true]) {
         hook_dll_override_allowed: () => true,
         demo_backup_folders: () => [{ path: usb, exists: true, free_bytes: 212 * 1024 * MB, kept_free_bytes: 1024 * MB }, { path: cloud, exists: true, free_bytes: 41 * 1024 * MB, kept_free_bytes: 1024 * MB }],
         scan_demo_backups: () => ({ demos: DEMOS, missing_folders: [], missing_backups: [], left_out: [], unread_backups: [], same_drive: [], test_demos: 0, cancelled: false }),
-        compare_demo_backups: () => ({ compared: [{ demo: DEMOS[3].path, copy: DEMOS[3].copies[0].path, found: 'different', read_whole_at: 1798000000, why: `${DEMOS[3].copies[0].path} starts and ends as this demo does but is not the same in between: one of the two is damaged or was changed. Keep both until you know which.` }, { demo: DEMOS[4].path, copy: DEMOS[4].copies[0].path, found: 'same', read_whole_at: 1798000000, why: null }], failed: [], cancelled: false, stopped: null }),
+        compare_demo_backups: () => ({ compared: [{ demo: DEMOS[3].path, copy: DEMOS[3].copies[0].path, found: 'different', read_whole_at: 1798000000, why: `${DEMOS[3].copies[0].path} starts and ends as this demo does but is not the same in between: one of the two is damaged or was changed. Keep both until you know which.` }, { demo: DEMOS[4].path, copy: DEMOS[4].copies[0].path, found: 'same', read_whole_at: 1798000000, why: null }], failed: [], in_cloud: [], cancelled: false, stopped: null }),
       };
     }, { DEMOS, usb, cloud, newUi, MB });
     await page.goto('/index.html');
