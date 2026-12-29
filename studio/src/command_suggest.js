@@ -17,7 +17,7 @@ const MAX_SUGGESTIONS = 12;
 // Copies of native::game_config::cfg_scan's tiers (command_suggest.test.js checks
 // them against cfg_scan.rs). Banned for three reasons, so three lists.
 export const OWNED_BY_STUDIO = ['mirv_recordmovie_start', 'mirv_recordmovie_stop', 'mirv_movie_ffmpeg', 'host_framerate',
-  'r_norefresh', 'ds_capture_batch', 'ds_capture_schedule', 'ds_player_spray'];
+  'r_norefresh', 'ds_capture_batch', 'ds_capture_schedule', 'ds_capture_rerun_configs', 'ds_player_spray'];
 export const GAME_QUITS_OVER = ['r_drawentities', 'cl_lw'];
 export const FREEZES_THE_GAME = ['ds_debug_hang_test'];
 export const SCHEDULED_BANNED = ['r_decals', 'mirv_fov', 'gl_widescreenfov', 'mirv_movie_filename', 'mirv_agr',

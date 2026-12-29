@@ -178,10 +178,10 @@ test.describe('value rules (#216)', () => {
     });
 
     const banner = page.locator('#scheduled-commands-warning-banner');
-    await expect(banner).toContainText('change a value for the rest of the batch');
+    await expect(banner).toContainText('change a value for later clips');
     const row = banner.locator('li code');
     await expect(row).toContainText('the first clip records at 10 (movie.cfg, line 3)');
-    await expect(row).toContainText('every later clip at 1 (Scheduled, 0.5 s after)');
+    await expect(row).toContainText('later clips at 1 (Scheduled, 0.5 s after)');
   });
 });
 

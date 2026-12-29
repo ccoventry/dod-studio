@@ -90,16 +90,30 @@ pub(super) fn helper_cfg_preamble(config: &PatcherConfig, dod_dir: &std::path::P
     helper_cfg_content.push_str(&record_alias_lines(config));
     helper_cfg_content.push_str("alias sys_capture_done_path \"mirv_movie_filename DOD_STUDIO_EXIT_TRIGGER; mirv_recordmovie_start; mirv_recordmovie_stop\"\n");
 
+    helper_cfg_content.push_str(&ffmpeg_section(config));
+    helper_cfg_content
+}
+
+/// The helper cfg's lines for HLAE's FFmpeg pipe in this capture mode, with
+/// their comment.
+fn ffmpeg_section(config: &PatcherConfig) -> String {
     match config.capture_mode {
-        crate::patch::CaptureMode::DirectToVideo => {
-            helper_cfg_content.push_str(&direct_to_video_lines(config));
-        }
-        crate::patch::CaptureMode::Agr => helper_cfg_content.push_str(AGR_SOUND_LINES),
+        crate::patch::CaptureMode::DirectToVideo => direct_to_video_lines(config),
+        crate::patch::CaptureMode::Agr => AGR_SOUND_LINES.to_string(),
         crate::patch::CaptureMode::FrameSequence | crate::patch::CaptureMode::Obs => {
-            helper_cfg_content.push_str(FFMPEG_OFF_LINES);
+            FFMPEG_OFF_LINES.to_string()
         }
     }
-    helper_cfg_content
+}
+
+/// The helper cfg's `mirv_movie_ffmpeg` commands, for a batch that runs the
+/// game's configs again: a config can set them, unlike the cfg's aliases.
+pub fn ffmpeg_commands(config: &PatcherConfig) -> Vec<String> {
+    ffmpeg_section(config)
+        .lines()
+        .filter(|line| line.starts_with("mirv_movie_ffmpeg "))
+        .map(str::to_string)
+        .collect()
 }
 
 /// The other modes turn HLAE's FFmpeg pipe off. A batch in a game that is

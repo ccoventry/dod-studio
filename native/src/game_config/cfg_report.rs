@@ -89,7 +89,7 @@ pub struct ValueConflictRow {
 }
 
 /// Rule 2 of #216: an unpaired Scheduled `After` that differs from the
-/// baseline, so every clip after the first records at its value.
+/// baseline, so later clips record at its value (`AsymmetricAfter`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AsymmetricAfterRow {
@@ -232,7 +232,7 @@ pub struct CfgReport {
     /// commands. Replaces the old override and shadowed lists.
     pub conflicts: Vec<ValueConflictRow>,
     /// Rule 2 (#216): unpaired Scheduled `After` commands that leave a
-    /// different value in place for every later clip.
+    /// different value in place for later clips.
     pub asymmetric: Vec<AsymmetricAfterRow>,
     /// Scheduled commands that must not run mid-demo.
     pub custom: Vec<CustomCommandWarning>,

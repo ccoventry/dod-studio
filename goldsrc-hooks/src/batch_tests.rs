@@ -169,39 +169,93 @@ fn a_batch_asks_for_the_configs_with_the_lines_to_run_after_them() {
     assert_eq!(not_asked.after_configs, None);
 }
 
-/// Once the configs have run, Studio's lines go out and then the demo loads.
-#[test]
-fn the_demo_loads_after_the_configs_and_studios_lines() {
+thread_local! {
+    /// The configs this test's game folder has.
+    static PRESENT: std::cell::RefCell<Vec<&'static str>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Called by `configs_again` in test builds.
+pub(super) fn present_configs() -> Vec<&'static str> {
+    PRESENT.with(|present| present.borrow().clone())
+}
+
+/// Every line run since the last call, each `viewdemo` as its demo's name.
+fn taken() -> Vec<String> {
+    let ran = RAN.with(|ran| std::mem::take(&mut *ran.borrow_mut()));
+    ran.into_iter()
+        .map(
+            |line| match ["a.dem", "b.dem"].iter().find(|d| line.contains(**d)) {
+                Some(demo) => format!("load {demo}"),
+                None => line,
+            },
+        )
+        .collect()
+}
+
+/// A batch of two demos in a game with both configs.
+fn two_demos(after_configs: Option<Vec<String>>) -> Option<Batch> {
+    PRESENT.with(|present| *present.borrow_mut() = vec!["autoexec.cfg", "config.cfg"]);
     let dod = crate::texture_hires::game_dir();
-    let mut guard = Some(Batch {
+    let demo = |name: &str| DemoPlan {
+        demo: dod.join(name).to_string_lossy().into_owned(),
+        ..DemoPlan::default()
+    };
+    Some(Batch {
         plan: Plan {
-            demos: vec![DemoPlan {
-                demo: dod.join("a.dem").to_string_lossy().into_owned(),
-                ..DemoPlan::default()
-            }],
-            after_configs: Some(vec!["ds_capture_stay_behind 1".to_string()]),
+            demos: vec![demo("a.dem"), demo("b.dem")],
+            after_configs,
             ..Plan::default()
         },
         at: 0,
-        phase: Phase::Configs { frames: 0 },
+        phase: Phase::Playing {
+            cursor: Cursor { next: 0 },
+            beat: Instant::now(),
+        },
         started: Instant::now(),
         skipped: Vec::new(),
-    });
-    RAN.with(|ran| ran.borrow_mut().clear());
-    // The configs get a whole frame to run in first.
-    configs_again::poll(&mut guard, 1);
-    assert_eq!(
-        guard.as_ref().map(|b| b.phase.clone()),
-        Some(Phase::Configs { frames: 1 })
-    );
-    assert!(RAN.with(|ran| ran.borrow().is_empty()));
-    configs_again::poll(&mut guard, 2);
-    let ran = RAN.with(|ran| std::mem::take(&mut *ran.borrow_mut()));
-    assert_eq!(ran.len(), 2, "{ran:?}");
-    assert_eq!(ran[0], "ds_capture_stay_behind 1");
-    assert!(ran[1].contains("viewdemo"), "{ran:?}");
-    let batch = guard.expect("the batch goes on");
-    assert!(matches!(batch.phase, Phase::Loading { .. }));
+    })
+}
+
+/// What [`poll`] does with a batch in [`Phase::Configs`] on one frame.
+fn configs_frame(guard: &mut Option<Batch>) {
+    let phase = guard.as_ref().map(|b| b.phase.clone());
+    let Some(Phase::Configs { left, frames }) = phase else {
+        panic!("not running the configs: {phase:?}");
+    };
+    configs_again::poll(guard, left, frames + 1);
+}
+
+/// Each demo, the first and the later ones, gets the configs one frame apart,
+/// then Studio's lines, and only then loads.
+#[test]
+fn every_demo_loads_after_the_configs_and_studios_lines() {
+    let mut guard = two_demos(Some(vec!["ds_capture_stay_behind 1".to_string()]));
+    for (at, demo) in ["load a.dem", "load b.dem"].into_iter().enumerate() {
+        go_to(&mut guard, at);
+        assert_eq!(taken(), ["exec autoexec.cfg"]);
+        configs_frame(&mut guard);
+        assert_eq!(taken(), ["exec config.cfg"]);
+        configs_frame(&mut guard);
+        assert!(taken().is_empty());
+        configs_frame(&mut guard);
+        assert_eq!(taken(), ["ds_capture_stay_behind 1", demo]);
+    }
+}
+
+#[test]
+fn a_batch_that_does_not_ask_loads_its_demos_at_once() {
+    let mut guard = two_demos(None);
+    go_to(&mut guard, 0);
+    assert_eq!(taken(), ["load a.dem"]);
+}
+
+#[test]
+fn a_game_with_neither_config_loads_its_demos_at_once() {
+    let mut guard = two_demos(Some(Vec::new()));
+    PRESENT.with(|present| present.borrow_mut().clear());
+    go_to(&mut guard, 0);
+    assert_eq!(taken(), ["load a.dem"]);
 }
 
 #[test]

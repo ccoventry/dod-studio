@@ -11,7 +11,7 @@
 //      Commands (the app's own additions included) and Scheduled Commands
 //      before a clip. The last one wins, so the rest quietly stop applying
 //      (#216's Rule 1). And a Scheduled After with no Before for that cvar
-//      leaves its value in place for every later clip (Rule 2).
+//      leaves its value in place for later clips (Rule 2).
 //
 // ADVISORY ONLY. Nothing here, or anywhere in this app, writes to a config file.
 //

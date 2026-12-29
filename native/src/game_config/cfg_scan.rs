@@ -200,12 +200,14 @@ pub struct ValueConflict {
 
 /// Rule 2: a Scheduled `After` command with no `Before` for the same cvar,
 /// whose value differs from the baseline. Scheduled Commands fire around every
-/// highlight, so nothing puts the value back: the first clip records at the
-/// baseline and every later clip at the `After`'s value.
+/// highlight, so nothing puts the value back after a clip: the first clip
+/// records at the baseline and later clips of the same demo at the `After`'s
+/// value. So do later demos' clips, unless a config states the baseline and
+/// the batch runs the configs again (`patch::configs_again`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AsymmetricAfter {
     pub cvar: String,
-    /// The last unpaired `After` to fire, which is the value every later clip
+    /// The last unpaired `After` to fire, which is the value a later clip
     /// starts from.
     pub after: StatedValue,
     /// Rule 1's effective value, which the first clip records at.
@@ -571,6 +573,11 @@ pub const FAST_FORWARD_CVARS: &[&str] = &["fps_override", "fps_max", "gl_vsync"]
 /// - `ds_capture_batch` / `ds_capture_schedule` — the hook DLL's runners for a
 ///   batch run without patched demos (#434). One started from a batch's own
 ///   commands would replace the batch that is running.
+/// - `ds_capture_rerun_configs` — whether a batch runs the game's configs
+///   again before each demo (`patch::configs_again`). Initial Commands run
+///   after that, so a value here would count from the second demo on, and
+///   stay on for the next batch in the same game. It belongs in a config or
+///   the game's console.
 /// - `ds_player_spray` — writes the game's own spray file (`tempdecal.wad`)
 ///   (#428). A demo draws the sprays it recorded (or Configuration > Players'),
 ///   never that file, so from a batch it would change the user's spray on
@@ -587,6 +594,7 @@ pub const BANNED_COMMANDS: &[&str] = &[
     "r_norefresh",
     "ds_capture_batch",
     "ds_capture_schedule",
+    "ds_capture_rerun_configs",
     "ds_player_spray",
     "ds_debug_hang_test",
     "r_drawentities",

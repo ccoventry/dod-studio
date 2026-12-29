@@ -21,7 +21,9 @@ use super::console_line::console_words;
 const RERUN: [&str; 2] = ["autoexec.cfg", "config.cfg"];
 
 /// Commands that act again each time they run, or that hold back or replace
-/// what the batch sent after them.
+/// what the batch sent after them. A sound (`play`, `speak`, `mp3`) or a
+/// screenshot is not one: it is over by the clip or only leaves a file, and
+/// refusing it would cost everyone who greets their game with one the rerun.
 const NOT_TWICE: &[&str] = &[
     // Leave the menu or the demo, for a server, a map or another demo.
     "connect",
@@ -44,18 +46,37 @@ const NOT_TWICE: &[&str] = &[
     "ds_demo_reload",
     "ds_demo_review",
     "ds_capture_batch",
-    // Close or restart the game.
+    "ds_capture_schedule",
+    "ds_demo_seek_by",
+    "ds_demo_seek_to",
+    "listen",
+    "new",
+    // Runs the game's own launch line again.
+    "stuffcmds",
+    // Close, stop or restart the game, or its window.
     "quit",
     "exit",
+    "ds_debug_hang_test",
     "_restart",
+    "_set_vid_level",
+    "_setaddons_folder",
+    "_setgamedir",
+    "_sethdmodels",
+    "_setrenderer",
+    "_setvideomode",
     // Start or stop a recording.
     "record",
-    "stop",
+    "appenddemo",
     "startmovie",
     "endmovie",
     "mirv_recordmovie_start",
     "mirv_recordmovie_stop",
     "mirv_agr",
+    // Change a file.
+    "removedemo",
+    "setdemoinfo",
+    "swapdemo",
+    "ds_player_spray",
     // Leaves the rest of the config for the next frame, so the demo's load
     // may run in the middle of it.
     "wait",
@@ -64,14 +85,21 @@ const NOT_TWICE: &[&str] = &[
     "sizeup",
     "sizedown",
     "pause",
+    "snapto",
     "toggleconsole",
 ];
 
-/// Bounds on the files read, so an `exec` chain can't hang a batch's start.
-/// Past one, the file counts as unread.
+/// Bounds on what is followed, so a chain of `exec`s or aliases can't hang a
+/// batch's start. Past one, the file counts as unread.
 const MAX_DEPTH: usize = 8;
 const MAX_READS: usize = 256;
+const MAX_COMMANDS: usize = 20_000;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Whether the command `name` is one that acts each time it runs.
+pub fn acts_each_time(name: &str) -> bool {
+    NOT_TWICE.iter().any(|c| c.eq_ignore_ascii_case(name))
+}
 
 /// Something that keeps the configs from running again.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,24 +111,21 @@ pub enum RepeatRisk {
         file: PathBuf,
         line: usize,
     },
-    /// The game runs this file and Studio couldn't check it.
+    /// The game runs this file and Studio couldn't check all of it.
     Unread { file: PathBuf },
 }
 
 /// The first line of the configs in `game_dir` (`<hl.exe dir>/dod`), or of a
 /// file they `exec`, that shouldn't run twice; `None` when all may.
 pub fn first_repeat_risk(game_dir: &Path) -> Option<RepeatRisk> {
-    let mut walk = Walk {
-        dirs: exec_search_dirs(game_dir),
-        open: Vec::new(),
-        aliases: HashMap::new(),
-        reads: 0,
-    };
+    let own_dirs = exec_search_dirs(game_dir);
+    let rerun = RERUN.map(|config| resolve_exec(&own_dirs, config));
+    let mut walk = Walk::new(own_dirs, game_dir);
     // Twice, as the game will: an alias used above the line that makes it
     // does nothing on the first run and works on the second.
     (0..2)
-        .flat_map(|_| RERUN)
-        .find_map(|config| walk.exec(config))
+        .flat_map(|_| rerun.iter().flatten())
+        .find_map(|config| walk.file(config))
 }
 
 /// The way through the configs, with the aliases made so far.
@@ -108,24 +133,41 @@ struct Walk {
     dirs: Vec<PathBuf>,
     /// The files open above the current line: an `exec` of one is a loop.
     open: Vec<PathBuf>,
+    /// The aliases the current command came through: one of them again is a
+    /// loop.
+    through: Vec<String>,
     aliases: HashMap<String, String>,
     reads: usize,
+    commands: usize,
 }
 
 impl Walk {
-    fn exec(&mut self, target: &str) -> Option<RepeatRisk> {
-        let file = resolve_exec(&self.dirs, target)?;
-        if self.open.contains(&file) {
+    /// `dirs` are the mod folder's own; an `exec` ends its search in the
+    /// `valve` folder beside it, whose configs the hook never runs by itself.
+    fn new(mut dirs: Vec<PathBuf>, game_dir: &Path) -> Self {
+        dirs.push(game_dir.with_file_name("valve"));
+        Self {
+            dirs,
+            open: Vec::new(),
+            through: Vec::new(),
+            aliases: HashMap::new(),
+            reads: 0,
+            commands: 0,
+        }
+    }
+
+    fn file(&mut self, file: &Path) -> Option<RepeatRisk> {
+        if self.open.iter().any(|open| open == file) {
             return None;
         }
-        let Some(text) = self.read(&file) else {
-            return Some(RepeatRisk::Unread { file });
+        let Some(text) = self.read(file) else {
+            return Some(unread(file));
         };
-        self.open.push(file.clone());
+        self.open.push(file.to_path_buf());
         let found = text.lines().enumerate().find_map(|(index, line)| {
             commands_in(line)
                 .iter()
-                .find_map(|command| self.run(command, &file, index + 1, 0))
+                .find_map(|command| self.run(command, file, index + 1))
         });
         self.open.pop();
         found
@@ -145,15 +187,12 @@ impl Walk {
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    /// Follows one command on `line` of `file`; `inside` counts the aliases
-    /// it came through.
-    fn run(
-        &mut self,
-        command: &str,
-        file: &Path,
-        line: usize,
-        inside: usize,
-    ) -> Option<RepeatRisk> {
+    /// Follows one command on `line` of `file`.
+    fn run(&mut self, command: &str, file: &Path, line: usize) -> Option<RepeatRisk> {
+        self.commands += 1;
+        if self.commands > MAX_COMMANDS {
+            return Some(unread(file));
+        }
         let words = console_words(command);
         let name = words.first()?.to_lowercase();
         if name == "alias" {
@@ -164,10 +203,11 @@ impl Walk {
             return None;
         }
         if name == "exec" {
-            return self.exec(words.get(1)?);
+            let next = resolve_exec(&self.dirs, words.get(1)?)?;
+            return self.file(&next);
         }
         // The engine looks for a command before it looks for an alias.
-        if NOT_TWICE.contains(&name.as_str()) {
+        if acts_each_time(&name) {
             return Some(RepeatRisk::Command {
                 command: name,
                 file: file.to_path_buf(),
@@ -175,12 +215,24 @@ impl Walk {
             });
         }
         let body = self.aliases.get(&name)?.clone();
-        if inside >= MAX_DEPTH {
+        if self.through.contains(&name) {
             return None;
         }
-        commands_in(&body)
+        if self.through.len() >= MAX_DEPTH {
+            return Some(unread(file));
+        }
+        self.through.push(name);
+        let found = commands_in(&body)
             .iter()
-            .find_map(|command| self.run(command, file, line, inside + 1))
+            .find_map(|command| self.run(command, file, line));
+        self.through.pop();
+        found
+    }
+}
+
+fn unread(file: &Path) -> RepeatRisk {
+    RepeatRisk::Unread {
+        file: file.to_path_buf(),
     }
 }
 
@@ -276,6 +328,59 @@ mod tests {
         let large = vec![b'\n'; MAX_FILE_BYTES as usize + 1];
         assert!(matches!(
             risk("risk_large", &[("config.cfg", &large)]),
+            Some(RepeatRisk::Unread { .. })
+        ));
+    }
+
+    #[test]
+    fn every_command_on_the_list_is_found_in_a_config() {
+        for name in NOT_TWICE {
+            let line = format!("{name} x\n");
+            assert_eq!(
+                found(risk("risk_each", &[("config.cfg", line.as_bytes())])),
+                at(name, "config.cfg", 1)
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_only_valve_has_is_checked() {
+        let scratch = Scratch::new("risk_valve");
+        let (dod, valve) = (scratch.path().join("dod"), scratch.path().join("valve"));
+        std::fs::create_dir_all(&dod).unwrap();
+        std::fs::create_dir_all(&valve).unwrap();
+        std::fs::write(valve.join("old.cfg"), "quit\n").unwrap();
+        // Half-Life's own start-up config, which a DoD batch never runs.
+        std::fs::write(valve.join("autoexec.cfg"), "map crossfire\n").unwrap();
+        std::fs::write(dod.join("config.cfg"), "volume 1\n").unwrap();
+        assert_eq!(first_repeat_risk(&dod), None);
+        std::fs::write(dod.join("config.cfg"), "exec old.cfg\n").unwrap();
+        assert_eq!(found(first_repeat_risk(&dod)), at("quit", "old.cfg", 1));
+    }
+
+    #[test]
+    fn an_alias_chain_past_the_bound_is_a_risk() {
+        let mut config: String = (0..=MAX_DEPTH)
+            .map(|n| format!("alias a{n} a{}\n", n + 1))
+            .collect();
+        config.push_str("a0\n");
+        assert!(matches!(
+            risk("risk_deep", &[("config.cfg", config.as_bytes())]),
+            Some(RepeatRisk::Unread { .. })
+        ));
+    }
+
+    #[test]
+    fn aliases_that_fan_out_end() {
+        let mut config: String = (0..7)
+            .map(|n| {
+                let body = vec![format!("a{}", n + 1); 50].join(";");
+                format!("alias a{n} \"{body}\"\n")
+            })
+            .collect();
+        config.push_str("a0\n");
+        assert!(matches!(
+            risk("risk_fan", &[("config.cfg", config.as_bytes())]),
             Some(RepeatRisk::Unread { .. })
         ));
     }

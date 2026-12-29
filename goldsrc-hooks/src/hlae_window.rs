@@ -728,9 +728,20 @@ fn watch_start() {
     ));
 }
 
+/// Whether the game stays behind this frame. A batch that is running the
+/// game's configs again (`settling`) sends the setting right after them, so a
+/// config's `0` in between doesn't bring the game back over the user's windows.
+fn stays_on(wanted: bool, was_on: bool, settling: bool) -> bool {
+    wanted || (was_on && settling)
+}
+
 /// Follows the setting. Called every frame from `commands::poll`.
 pub fn poll() {
-    let on = wanted();
+    let on = stays_on(
+        wanted(),
+        WAS_ON.load(Ordering::Acquire),
+        crate::batch::configs_again::settling(),
+    );
     if on != SKIPPING.load(Ordering::Acquire) {
         set_skipping(on);
     }
@@ -786,6 +797,15 @@ pub fn poll() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_config_that_runs_again_does_not_bring_the_game_back() {
+        assert!(stays_on(false, true, true));
+        // Turned off by the user, and never on.
+        assert!(!stays_on(false, true, false));
+        assert!(!stays_on(false, false, true));
+        assert!(stays_on(true, false, false));
+    }
 
     #[test]
     fn the_pattern_starts_with_the_byte_it_swaps() {

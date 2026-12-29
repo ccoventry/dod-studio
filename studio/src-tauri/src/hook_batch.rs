@@ -194,11 +194,8 @@ fn prepare_as(
     }
     // Last, so a copy made just now is there to look at (#1978).
     let text = native::patch::handed_demos::batch_with_checks(&text);
-    let after_configs = native::patch::configs_again::lines_after(
-        window,
-        config.player_overrides,
-        !in_place.is_empty(),
-    );
+    let after_configs =
+        native::patch::configs_again::lines_after(config, &dod_dir, window, !in_place.is_empty());
     let text =
         native::patch::configs_again::batch_with_configs(text, &dll, &dod_dir, &after_configs);
     if let Err(e) = std::fs::write(&path, text) {

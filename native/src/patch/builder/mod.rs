@@ -22,7 +22,7 @@ use std::sync::{Arc, atomic::AtomicBool};
 
 mod alloc;
 mod blocks;
-mod helper_cfg;
+pub mod helper_cfg;
 pub mod kill_gaps;
 mod passes;
 pub mod planned_kills;

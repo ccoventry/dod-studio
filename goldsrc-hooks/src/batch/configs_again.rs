@@ -14,14 +14,16 @@
 //! Before the demo loads, not with its init commands: `brightness` and
 //! `gamma` only partly reach a map that has loaded (`map_cfgs.rs`). In order:
 //!
-//! 1. `exec autoexec.cfg`, then `exec config.cfg`, the order the game runs
-//!    them in at start (`docs/goldsrc_dod_quirks.md`, "Command Precedence");
+//! 1. `exec autoexec.cfg`, and a frame later `exec config.cfg`, the order the
+//!    game runs them in at start (`docs/goldsrc_dod_quirks.md`, "Command
+//!    Precedence");
 //! 2. [`SETTLE_FRAMES`] frames, so they have run. The engine runs what is
-//!    left in its buffer first when a long config doesn't fit beside it, which
-//!    would otherwise be the demo's load;
+//!    left in its buffer first when a long config doesn't fit beside it: the
+//!    next config, or the demo's load, if they were sent together;
 //! 3. the DoD Studio window's saved settings, which the game got once, after
 //!    its configs;
-//! 4. Studio's own lines for the batch ([`AFTER_LINE`]);
+//! 4. Studio's own lines for the batch ([`AFTER_LINE`]), the values Initial
+//!    Commands set among them;
 //! 5. the demo's `viewdemo`, whose map cfgs (`map_cfgs.rs`) still run after
 //!    all of these, and once it has loaded its init commands.
 //!
@@ -32,7 +34,7 @@
 //! with no line that shouldn't run twice (`native::game_config::repeat_risks`).
 //! Both lines are comments to a hook DLL without this.
 
-use super::{Batch, Phase, load, run, trace};
+use super::{BATCH, Batch, Phase, load, run, trace};
 use crate::names::console_name;
 use crate::setting::Setting;
 
@@ -75,84 +77,102 @@ pub(super) fn read_line(line: &str, lines: &mut Option<Vec<String>>) -> bool {
     true
 }
 
-/// The `exec` lines to run now: one for each config the game folder or its
-/// `_addon` has, so a missing one prints no "couldn't exec". None while the
-/// setting is off.
-fn exec_lines() -> Vec<String> {
-    if !SETTING.on() {
-        return Vec::new();
+/// The configs the game folder or its `_addon` has, so a missing one prints
+/// no "couldn't exec".
+fn present() -> Vec<&'static str> {
+    #[cfg(test)]
+    return super::tests::present_configs();
+    #[cfg(not(test))]
+    {
+        let folders = crate::map_cfgs::search_folders(&crate::texture_hires::game_dir());
+        CONFIGS
+            .into_iter()
+            .filter(|cfg| folders.iter().any(|dir| dir.join(cfg).is_file()))
+            .collect()
     }
-    let folders = crate::map_cfgs::search_folders(&crate::texture_hires::game_dir());
-    exec_lines_in(&folders)
 }
 
-/// [`exec_lines`], looking in `folders`.
-fn exec_lines_in(folders: &[std::path::PathBuf]) -> Vec<String> {
-    CONFIGS
-        .iter()
-        .filter(|cfg| folders.iter().any(|dir| dir.join(cfg).is_file()))
-        .map(|cfg| format!("exec {cfg}"))
-        .collect()
-}
-
-/// Sends the configs ahead of `batch`'s current demo, whose load then waits
-/// for them ([`poll`]). False when there is nothing to send: the batch didn't
-/// ask, the setting is off or the game has neither config.
+/// Starts sending the configs ahead of `batch`'s current demo, whose load
+/// then waits for them ([`poll`]). False when there is nothing to send: the
+/// batch didn't ask, the setting is off or the game has neither config.
 pub(super) fn send(batch: &mut Batch) -> bool {
     if batch.plan.after_configs.is_none() {
         return false;
     }
-    let configs = exec_lines();
+    let configs = if SETTING.on() { present() } else { Vec::new() };
     if configs.is_empty() {
+        // Once a batch, at its first demo.
+        if batch.at == 0 {
+            let why = if SETTING.on() {
+                "the game folder has neither"
+            } else {
+                "ds_capture_rerun_configs is 0"
+            };
+            trace(&format!(
+                "{} don't run again before each demo: {why}",
+                CONFIGS.join(" and ")
+            ));
+        }
         return false;
     }
-    for line in &configs {
-        run(line);
-    }
     trace(&format!(
-        "demo {} of {}: {} again, so it starts from their settings",
+        "demo {} of {}: running {} again",
         batch.at + 1,
         batch.plan.demos.len(),
         configs.join(", ")
     ));
-    batch.phase = Phase::Configs { frames: 0 };
+    send_next(batch, configs);
     true
 }
 
-/// `frames` frames after [`send`]: waits, or once the configs have run sends
-/// the settings that go on top of them and loads the demo.
-pub(super) fn poll(guard: &mut Option<Batch>, frames: u32) {
+/// Sends the first of `configs`; the rest wait for their own frame.
+fn send_next(batch: &mut Batch, mut configs: Vec<&'static str>) {
+    if !configs.is_empty() {
+        run(&format!("exec {}", configs.remove(0)));
+    }
+    batch.phase = Phase::Configs {
+        left: configs,
+        frames: 0,
+    };
+}
+
+/// One frame of the wait: sends the next config of `left`, or `frames` frames
+/// after the last one the settings that go on top of them and the demo's
+/// load.
+pub(super) fn poll(guard: &mut Option<Batch>, left: Vec<&'static str>, frames: u32) {
     let Some(batch) = guard.as_mut() else { return };
-    if frames < SETTLE_FRAMES {
-        batch.phase = Phase::Configs { frames };
+    if !left.is_empty() {
+        send_next(batch, left);
         return;
     }
-    crate::studio_panel::send_saved_settings_again();
-    for line in batch.plan.after_configs.iter().flatten() {
-        run(line);
+    if frames < SETTLE_FRAMES {
+        batch.phase = Phase::Configs { left, frames };
+        return;
     }
+    let saved = crate::studio_panel::send_saved_settings_again();
+    let lines = batch.plan.after_configs.iter().flatten();
+    let mut sent = 0;
+    for line in lines {
+        run(line);
+        sent += 1;
+    }
+    trace(&format!(
+        "then sent the DoD Studio window's saved settings ({saved}) and Studio's lines ({sent})"
+    ));
     load(guard);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_configs_that_are_there_run_and_autoexec_first() {
-        let root = std::env::temp_dir().join(format!("ds_configs_again_{}", std::process::id()));
-        let folders = [root.join("dod_addon"), root.join("dod")];
-        for folder in &folders {
-            std::fs::create_dir_all(folder).unwrap();
-        }
-        assert!(exec_lines_in(&folders).is_empty());
-        std::fs::write(folders[1].join("config.cfg"), "").unwrap();
-        assert_eq!(exec_lines_in(&folders), ["exec config.cfg"]);
-        std::fs::write(folders[0].join("autoexec.cfg"), "").unwrap();
-        assert_eq!(
-            exec_lines_in(&folders),
-            ["exec autoexec.cfg", "exec config.cfg"]
-        );
-        std::fs::remove_dir_all(&root).unwrap();
-    }
+/// Whether the configs are on their way, or the lines after them are, so a
+/// setting Studio keeps on for the batch can read as a config left it. Those
+/// lines run on the frame after the load is sent.
+pub(crate) fn settling() -> bool {
+    BATCH.try_lock().is_ok_and(|guard| {
+        guard.as_ref().is_some_and(|batch| match batch.phase {
+            Phase::Configs { .. } => true,
+            Phase::Loading { frames, .. } => {
+                batch.plan.after_configs.is_some() && frames < SETTLE_FRAMES
+            }
+            _ => false,
+        })
+    })
 }

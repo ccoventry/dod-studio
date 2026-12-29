@@ -160,9 +160,7 @@ pub(super) fn apply_saved_settings() {
         {
             defaults.push((name.to_string(), before));
         }
-        if let Ok(line) = std::ffi::CString::new(format!("{name} {value}\n")) {
-            crate::engine::client_cmd(&line);
-        }
+        send_setting(&name, value);
         applied.push(format!("{name} {value}"));
     }
     if !applied.is_empty() {
@@ -179,15 +177,21 @@ pub(super) fn apply_saved_settings() {
 /// Sends the saved settings again, after a capture batch has run the game's
 /// own configs again (`batch::configs_again`): the game got them after its
 /// configs the first time too. What Reset puts back stays as first noted.
-pub(crate) fn send_saved_settings_again() {
+/// Returns how many it sent.
+pub(crate) fn send_saved_settings_again() -> usize {
     let Ok(text) = std::fs::read_to_string(settings_path()) else {
-        return;
+        return 0;
     };
-    for (name, value) in text.lines().filter_map(settings_line) {
-        if let Ok(line) = std::ffi::CString::new(format!("{name} {value}\n")) {
-            crate::engine::client_cmd(&line);
-        }
-    }
+    text.lines()
+        .filter_map(settings_line)
+        .filter(|(name, value)| send_setting(name, value))
+        .count()
+}
+
+/// Sends one saved setting; false when the engine didn't take it.
+fn send_setting(name: &str, value: &str) -> bool {
+    std::ffi::CString::new(format!("{name} {value}\n"))
+        .is_ok_and(|line| crate::engine::client_cmd(&line))
 }
 
 /// A cvar's value as text (an HD style is a word, not a number), or `None`

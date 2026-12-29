@@ -42,8 +42,13 @@ pub const OTHER_DRIVES_ON: &str = "ds_demo_other_drives 1";
 /// path ([`HOOK_FULL_PATH_MARKER`]). An older DLL, or one that can't be
 /// read, doesn't.
 pub fn hook_plays_other_drives(dll: &Path) -> bool {
-    let needle = HOOK_FULL_PATH_MARKER.as_bytes();
-    std::fs::read(dll).is_ok_and(|bytes| bytes.windows(needle.len()).any(|w| w == needle))
+    dll_has_text(dll, HOOK_FULL_PATH_MARKER)
+}
+
+/// Whether the hook DLL at `dll` holds `text`, which a build that can do
+/// something carries. False for one that can't be read.
+pub(crate) fn dll_has_text(dll: &Path, text: &str) -> bool {
+    std::fs::read(dll).is_ok_and(|bytes| bytes.windows(text.len()).any(|w| w == text.as_bytes()))
 }
 
 /// [`viewdemo_arg`], and with `other_drives` (the hook DLL plays another

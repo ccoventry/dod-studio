@@ -3,13 +3,16 @@
 
 use crate::game_config::repeat_risks::RepeatRisk;
 
-/// The batch asks for it.
+/// The batch asks for it. The hook's own log says what ran at each demo.
 pub fn configs_run_again() -> String {
     format!(
-        "Before each demo the game runs autoexec.cfg and config.cfg again, so every demo starts from the same settings ({} 0 in the console turns this off)",
+        "Asked the game to run autoexec.cfg and config.cfg again before each demo, so every demo starts from the same settings ({} 0 typed in the game turns this off until the game closes)",
         crate::patch::configs_again::SETTING
     )
 }
+
+/// The hook DLL is from before this.
+pub const HOOK_DLL_TOO_OLD: &str = "The game doesn't run its configs again before each demo of this batch: the hook DLL is an older one that can't. A setting changed in one demo can stay on in the next";
 
 /// The batch leaves the configs as the game ran them at its start, because
 /// of `risk`.

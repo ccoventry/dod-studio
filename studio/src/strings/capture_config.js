@@ -567,11 +567,11 @@ export const CAPTURE_CONFIG_STRINGS = {
     sourceBefore: (secs) => `Scheduled, ${secs} s before`,
     sourceAfter: (secs) => `Scheduled, ${secs} s after`,
     // Rule 2 of #216: an After with no Before for the same cvar.
-    ASYMMETRIC_TITLE: 'These Scheduled Commands change a value for the rest of the batch:',
+    ASYMMETRIC_TITLE: 'These Scheduled Commands change a value for later clips:',
     ASYMMETRIC_ADVICE:
-      'Scheduled Commands run around every clip, and nothing puts this value back. So the first clip records at one value and every clip after it at another. Add a Before command for the same setting with the value each clip should start from.',
+      'Scheduled Commands run around every clip, and nothing puts this value back after a clip. So the first clip records at one value and later clips of the same demo at another. Clips of later demos do too, unless one of your configs sets the value and the game runs it again before each demo. Add a Before command for the same setting with the value each clip should start from.',
     asymmetricRow: (cvar, baseline, baselineSource, after, afterSource) =>
-      `${cvar}: the first clip records at ${baseline} (${baselineSource}), every later clip at ${after} (${afterSource})`,
+      `${cvar}: the first clip records at ${baseline} (${baselineSource}), later clips at ${after} (${afterSource})`,
     // Which setting owns a value the pipeline appends for itself, so the advice
     // can name the control rather than leaving the user to hunt for it.
     SETTING_FOR_CVAR: {

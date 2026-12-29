@@ -7,7 +7,8 @@
 //! Studio plans the batch as before (`native::patch::build_batch_queue`), then
 //! writes the plan to a file instead of patching a copy of each demo, and sends
 //! `ds_capture_batch start "<file>"` over the game's pipe (#413). For each demo
-//! the batch loads it with `viewdemo`, waits for the whole file to be read,
+//! the batch runs the game's own configs again ([`configs_again`]), loads the
+//! demo with `viewdemo`, waits for the whole file to be read,
 //! runs the demo's init commands, goes back if the demo played past its first
 //! timed line meanwhile ([`late_load`]), then runs its timed commands on the
 //! demo player's clock. Where the patched demo would fast-forward to the next clip,
@@ -35,12 +36,15 @@
 //! - `end <command>`: after the last demo (outside any section).
 //!
 //! Times are the demo player's clock, the one `ds_demo_seek_to` takes. Lines
-//! starting with `//` and blank lines are skipped, but for one:
+//! starting with `//` and blank lines are skipped, but for three, each a comment
+//! to an older hook DLL, which refuses a file with any other line it doesn't
+//! know:
 //!
 //! - `//check <size>:<modified>`: the demo's file as Studio last saw it
 //!   ([`DemoStamp`]): one that is another file on its turn is skipped
-//!   (#1978). A comment to an older hook DLL, which refuses a file with any
-//!   other line it doesn't know.
+//!   (#1978);
+//! - `//configs`, ahead of the demos: run the game's own configs again before
+//!   each demo, then the command of each `//after_configs <command>` line.
 //!
 //! ## Going back in one demo (#1085)
 //!
@@ -377,9 +381,12 @@ impl Cursor {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Phase {
-    /// The game's own configs sent; waiting `frames` frames for them to run
-    /// before the demo loads (`configs_again`).
-    Configs { frames: u32 },
+    /// The game's own configs are running again before the demo loads
+    /// (`configs_again`): `left` to send, `frames` since the last one.
+    Configs {
+        left: Vec<&'static str>,
+        frames: u32,
+    },
     /// `viewdemo` sent; waiting for the demo to be read.
     Loading {
         since: Instant,
@@ -678,7 +685,7 @@ pub fn poll() {
     };
     let Some(batch) = guard.as_mut() else { return };
     match batch.phase.clone() {
-        Phase::Configs { frames } => configs_again::poll(&mut guard, frames + 1),
+        Phase::Configs { left, frames } => configs_again::poll(&mut guard, left, frames + 1),
         Phase::Loading {
             since,
             frames,

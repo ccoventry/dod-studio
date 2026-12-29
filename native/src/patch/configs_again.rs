@@ -5,10 +5,11 @@
 //! clip's Scheduled Commands, a demo or the player in an open game (#725)
 //! changes after that stays for every later demo, unless an Initial Command
 //! states it. So Studio asks the hook DLL, in the batch file, to run both
-//! again before each demo loads, and gives it the lines to run after them:
-//! what Studio set once for the batch and a config may have set back
-//! ([`lines_after`]). Initial Commands still come last, once the demo has
-//! loaded. The order and its reasons are in goldsrc-hooks
+//! again before each demo loads, and gives it the lines to run after them
+//! ([`lines_after`]): what Studio set once for the batch and a config may have
+//! set back, and the values Initial Commands set. Those run once the demo has
+//! loaded too, as always, but `brightness`, `gamma` and an HD style only fully
+//! reach a map that loads after them. The order and its reasons are in goldsrc-hooks
 //! `batch/configs_again.rs`.
 //!
 //! Studio doesn't ask when a config has a line that shouldn't run twice
@@ -21,8 +22,12 @@
 
 use std::path::Path;
 
-use crate::game_config::repeat_risks::first_repeat_risk;
+use crate::game_config::cfg_scan::{commands_in, follow_initial_exec};
+use crate::game_config::console_line::assignment;
+use crate::game_config::repeat_risks::{acts_each_time, first_repeat_risk};
 use crate::messages::configs_again as text;
+use crate::patch::types::PatcherConfig;
+use crate::preview_in_place::dll_has_text;
 
 /// The batch file's line that asks for the rerun (goldsrc-hooks
 /// `batch::configs_again::ASK_LINE`).
@@ -35,53 +40,77 @@ const AFTER_LINE: &str = "//after_configs\t";
 /// The hook's switch, which a DLL that can do this carries as text.
 pub const SETTING: &str = "ds_capture_rerun_configs";
 
-/// Whether the hook DLL at `dll` runs the configs again when asked. An older
-/// one, or one that can't be read, doesn't.
-fn hook_reruns_configs(dll: &Path) -> bool {
-    std::fs::read(dll).is_ok_and(|bytes| {
-        bytes
-            .windows(SETTING.len())
-            .any(|w| w == SETTING.as_bytes())
-    })
-}
-
-/// What a batch sets once and a config could set back, sent again after the
-/// configs: the helper cfg (the batch's aliases and HLAE's FFmpeg settings),
-/// where the game's window goes (`window`), Configuration > Players' box
-/// (#428) and, when a demo plays from another drive, the hook's opens (#779).
+/// The lines that go between the configs and a demo's load, for a batch of
+/// `config`: HLAE's FFmpeg settings and Configuration > Players' box (#428),
+/// which the batch sets once; the values Initial Commands set
+/// ([`initial_values`]); then what a load needs whatever those say, where the
+/// game's window goes (`window`) and, when a demo plays from another drive,
+/// the hook's opens (#779).
+///
+/// Not the helper cfg itself: a config can't clear its aliases, and Studio
+/// rewrites that one file for every batch and watch it plans, so a batch
+/// that read it again could take over another one's.
 pub fn lines_after(
+    config: &PatcherConfig,
+    game_dir: &Path,
     window: Vec<String>,
-    player_overrides: Option<bool>,
     other_drives_in_place: bool,
 ) -> Vec<String> {
-    let mut lines = vec![crate::patch::batch_reuse::HELPER_CFG_LINE.to_string()];
+    let lines = crate::patch::builder::helper_cfg::ffmpeg_commands(config);
+    let mut lines =
+        crate::game_handoff::with_player_overrides(lines, config.player_overrides, true);
+    lines.extend(initial_values(&config.init_commands, game_dir));
     lines.extend(window);
-    let mut lines = crate::game_handoff::with_player_overrides(lines, player_overrides, true);
     if other_drives_in_place {
         lines.push(crate::preview_in_place::OTHER_DRIVES_ON.to_string());
     }
     lines
 }
 
-/// The batch file `text` asking the hook DLL at `dll` to run the configs in
-/// `game_dir` again before each demo and `after` after them. `text` as it is
+/// The Initial Commands that set a value, and the values in the configs they
+/// `exec`, in order. Not `r_decals`, which loading a demo replaces (#2057),
+/// nor a command that acts each time it runs.
+fn initial_values(commands: &[String], game_dir: &Path) -> Vec<String> {
+    let mut lines = Vec::new();
+    for command in commands.iter().flat_map(|line| commands_in(line)) {
+        if let Some(exec) = follow_initial_exec(game_dir, &command) {
+            for set in exec.settings {
+                if sent_early(&set.cvar) {
+                    lines.push(format!("{} \"{}\"", set.cvar, set.value));
+                }
+            }
+        } else if assignment(&command).is_some_and(|(name, _)| sent_early(&name)) {
+            lines.push(command);
+        }
+    }
+    lines
+}
+
+/// Whether setting `name` ahead of a demo's load is wanted ([`initial_values`]).
+fn sent_early(name: &str) -> bool {
+    !name.eq_ignore_ascii_case("r_decals") && !acts_each_time(name)
+}
+
+/// The batch file `batch` asking the hook DLL at `dll` to run the configs in
+/// `game_dir` again before each demo and `after` after them. `batch` as it is
 /// when the DLL can't, or when a config has a line that shouldn't run twice.
 /// The activity log says which.
-pub fn batch_with_configs(text: String, dll: &Path, game_dir: &Path, after: &[String]) -> String {
-    if !hook_reruns_configs(dll) {
-        return text;
+pub fn batch_with_configs(batch: String, dll: &Path, game_dir: &Path, after: &[String]) -> String {
+    if !dll_has_text(dll, SETTING) {
+        crate::log_markdown(text::HOOK_DLL_TOO_OLD);
+        return batch;
     }
     if let Some(risk) = first_repeat_risk(game_dir) {
         crate::log_markdown(&text::configs_run_once(&risk));
-        return text;
+        return batch;
     }
     crate::log_markdown(&text::configs_run_again());
-    asking(&text, after)
+    asking(&batch, after)
 }
 
-/// `text` with the two kinds of line below its first line, the header.
-fn asking(text: &str, after: &[String]) -> String {
-    let (header, rest) = text.split_once('\n').unwrap_or((text, ""));
+/// `batch` with the two kinds of line below its first line, the header.
+fn asking(batch: &str, after: &[String]) -> String {
+    let (header, rest) = batch.split_once('\n').unwrap_or((batch, ""));
     let after: String = after
         .iter()
         .map(|line| format!("{AFTER_LINE}{line}\n"))
@@ -92,6 +121,7 @@ fn asking(text: &str, after: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::patch::CaptureMode;
     use crate::test_support::Scratch;
 
     const FILE: &str = "dodstudio-batch 1\ndemo\ta.dem\nnext\t10.000\n";
@@ -134,21 +164,84 @@ mod tests {
         );
     }
 
+    /// A game folder whose `look.cfg` an Initial Command can `exec`.
+    fn lines_for(tag: &str, config: &PatcherConfig, other_drives: bool) -> Vec<String> {
+        let scratch = Scratch::new(tag);
+        let dod = scratch.path().join("dod");
+        std::fs::create_dir_all(&dod).unwrap();
+        std::fs::write(dod.join("look.cfg"), "brightness 2\nr_decals 100\n").unwrap();
+        let window = vec!["ds_capture_stay_behind 1".to_string()];
+        lines_after(config, &dod, window, other_drives)
+    }
+
     #[test]
     fn studios_own_settings_go_back_on_top_of_the_configs() {
-        let window = vec!["ds_capture_stay_behind 1".to_string()];
+        let mut config = PatcherConfig {
+            capture_mode: CaptureMode::FrameSequence,
+            player_overrides: Some(true),
+            ..PatcherConfig::default()
+        };
+        config.init_commands.clear();
         assert_eq!(
-            lines_after(window.clone(), Some(true), true),
+            lines_for("after_studio", &config, true),
             [
-                "exec dodstudio_helper.cfg",
-                "ds_capture_stay_behind 1",
+                "mirv_movie_ffmpeg all enabled 0",
                 "ds_player_overrides 1",
+                "ds_capture_stay_behind 1",
                 "ds_demo_other_drives 1",
             ]
         );
+    }
+
+    /// The helper cfg is one file every plan rewrites, so no demo reads it
+    /// again; its FFmpeg lines go in the batch file, for each capture mode.
+    #[test]
+    fn hlaes_ffmpeg_lines_go_back_without_the_helper_cfg() {
+        for (mode, enabled) in [
+            (CaptureMode::DirectToVideo, 1),
+            (CaptureMode::Agr, 1),
+            (CaptureMode::FrameSequence, 0),
+            (CaptureMode::Obs, 0),
+        ] {
+            let config = PatcherConfig {
+                capture_mode: mode,
+                ..PatcherConfig::default()
+            };
+            let lines = lines_for("after_ffmpeg", &config, false);
+            assert_eq!(lines[0], format!("mirv_movie_ffmpeg all enabled {enabled}"));
+            assert_eq!(
+                lines.iter().any(|l| l.contains("all options")),
+                enabled == 1,
+                "{lines:?}"
+            );
+            assert!(!lines.iter().any(|l| l.starts_with("exec ")), "{lines:?}");
+        }
+    }
+
+    /// `gamma` in Initial Commands has to be in force as the map loads: set
+    /// after it, only a part of it shows (goldsrc-hooks `map_cfgs.rs`).
+    #[test]
+    fn a_value_initial_commands_set_is_there_as_the_map_loads() {
+        let config = PatcherConfig {
+            capture_mode: CaptureMode::FrameSequence,
+            init_commands: [
+                "gamma 3; echo x",
+                "exec look.cfg",
+                "r_decals 256",
+                "jump_look",
+            ]
+            .map(str::to_string)
+            .to_vec(),
+            ..PatcherConfig::default()
+        };
         assert_eq!(
-            lines_after(window, None, false),
-            ["exec dodstudio_helper.cfg", "ds_capture_stay_behind 1"]
+            lines_for("after_initial", &config, false),
+            [
+                "mirv_movie_ffmpeg all enabled 0",
+                "gamma 3",
+                "brightness \"2\"",
+                "ds_capture_stay_behind 1",
+            ]
         );
     }
 
