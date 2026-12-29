@@ -1,6 +1,7 @@
 //! Activity-log lines for the DoD Studio tag on rendered clips and the scan
 //! that finds moved clips by it (#1442).
 
+use native::utils::plural::{counted, plural};
 use std::fmt::Display;
 
 /// The first finished render of a batch on `drive` whose stream tag could
@@ -19,7 +20,9 @@ pub fn stream_tag_not_written(
 /// The scan starting: how many recorded clips, over how many folders.
 pub fn scan_started(clips: usize, folders: usize) -> String {
     format!(
-        "[clip-relink] looking for {clips} rendered clip(s) in {folders} folder(s) and their subfolders"
+        "[clip-relink] looking for {clips} rendered {} in {} and their subfolders",
+        plural(clips, "clip", "clips"),
+        counted(folders, "folder", "folders")
     )
 }
 
@@ -52,16 +55,16 @@ pub fn scan_finished(counts: &ScanCounts, ms: u128) -> String {
         "; the folder listing stopped at its limit"
     };
     format!(
-        "[clip-relink] {ended} {ms} ms: {} in place, found elsewhere by in-file tag {}, by stream tag {}, by size + hash {}; {} still missing, {} replaced by a later render; {} video file(s) checked, {} file(s) in the cloud left unread; {} stream tag(s) written, {} couldn't be{stopped}",
+        "[clip-relink] {ended} {ms} ms: {} in place, found elsewhere by in-file tag {}, by stream tag {}, by size + hash {}; {} still missing, {} replaced by a later render; {} checked, {} in the cloud left unread; {} written, {} couldn't be{stopped}",
         counts.in_place,
         counts.by_file_tag,
         counts.by_stream_tag,
         counts.by_fingerprint,
         counts.missing,
         counts.superseded,
-        counts.files_checked,
-        counts.cloud_skipped,
-        counts.tags_written,
+        counted(counts.files_checked, "video file", "video files"),
+        counted(counts.cloud_skipped, "file", "files"),
+        counted(counts.tags_written, "stream tag", "stream tags"),
         counts.tags_failed,
     )
 }
@@ -93,7 +96,7 @@ mod tests {
         };
         assert_eq!(
             scan_finished(&counts, 120),
-            "[clip-relink] done in 120 ms: 3 in place, found elsewhere by in-file tag 2, by stream tag 1, by size + hash 1; 4 still missing, 1 replaced by a later render; 50 video file(s) checked, 2 file(s) in the cloud left unread; 6 stream tag(s) written, 0 couldn't be"
+            "[clip-relink] done in 120 ms: 3 in place, found elsewhere by in-file tag 2, by stream tag 1, by size + hash 1; 4 still missing, 1 replaced by a later render; 50 video files checked, 2 files in the cloud left unread; 6 stream tags written, 0 couldn't be"
         );
         counts.search_complete = false;
         assert!(scan_finished(&counts, 1).ends_with("stopped at its limit"));
@@ -105,7 +108,7 @@ mod tests {
     fn the_start_line_counts_clips_and_folders() {
         assert_eq!(
             scan_started(5, 2),
-            "[clip-relink] looking for 5 rendered clip(s) in 2 folder(s) and their subfolders"
+            "[clip-relink] looking for 5 rendered clips in 2 folders and their subfolders"
         );
     }
 

@@ -638,9 +638,10 @@ async fn checks_a_real_take_and_caches_the_result() {
 
 /// The live check: `DS_TAKE_CHECKS_TAKES` lists take folders (HLAE's
 /// `take0000`, `;`-separated) to check, each printed with its findings
-/// and how long the pass took. Needs FFmpeg (`DODSTUDIO_TEST_FFMPEG`).
+/// and how long the pass took. Needs FFmpeg (`DODSTUDIO_TEST_FFMPEG`, or
+/// `ffmpeg` on PATH).
 #[tokio::test]
-#[ignore = "needs real takes: set DS_TAKE_CHECKS_TAKES and DODSTUDIO_TEST_FFMPEG"]
+#[ignore = "needs real takes and FFmpeg: set DS_TAKE_CHECKS_TAKES, and DODSTUDIO_TEST_FFMPEG unless ffmpeg is on PATH"]
 async fn real_takes() {
     let ffmpeg = test_ffmpeg().expect("no FFmpeg: set DODSTUDIO_TEST_FFMPEG");
     let list = std::env::var("DS_TAKE_CHECKS_TAKES").expect("DS_TAKE_CHECKS_TAKES is not set");

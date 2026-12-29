@@ -376,6 +376,9 @@ fn fresh_install_defaults_and_missing_fields_match() {
         assert!(s.review_tick_yes);
         assert!(s.review_fast_forward);
         assert_eq!(s.review_fast_forward_gap, 8);
+        assert_eq!(s.review_likely_kinds, ["kills", "melee", "noscope"]);
+        assert_eq!(s.review_likely_min_kills, 3);
+        assert_eq!(s.review_likely_weapon, "BAR");
         assert!(s.pick_folders.is_empty());
         assert_eq!(s.local_copy_folder, "");
     }
@@ -449,6 +452,23 @@ fn the_rescan_offer_stamp_roundtrips_and_an_older_file_has_none() {
     )
     .expect("a settings file");
     assert_eq!(older.rescan_offered_for, "");
+}
+
+#[test]
+fn the_new_look_roundtrips_and_an_older_file_has_it_off() {
+    let original = AppSettings {
+        new_ui: true,
+        ..AppSettings::default()
+    };
+    let json = serde_json::to_string(&original).unwrap();
+    let restored: AppSettings = serde_json::from_str(&json).unwrap();
+    assert!(restored.new_ui);
+    let older: AppSettings = serde_json::from_str(
+        r#"{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+            "language": "en", "pre_roll_seconds": 2.0, "post_roll_seconds": 0.6}"#,
+    )
+    .expect("a settings file");
+    assert!(!older.new_ui);
 }
 
 /// A settings file from before migration 3, with this Players table.
