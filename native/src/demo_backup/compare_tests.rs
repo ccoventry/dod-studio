@@ -215,14 +215,15 @@ fn a_demo_is_not_read_for_a_copy_that_is_gone() {
 }
 
 #[test]
-fn a_file_replaced_since_the_check_is_not_called_damaged() {
+fn a_file_that_differs_since_the_check_blames_neither() {
     let f = Folders::new("compare_replaced");
     let demo = f.write("demos/a.dem", &long_demo(1));
     let copy = f.write("backup/a.dem", &long_demo(2));
     let report = compare(&f, &[with_copies(&demo, &[&copy])]);
     assert_eq!(found(&report), [Found::Different]);
     let why = report.compared[0].why.as_deref().unwrap();
-    assert!(why.contains("is not what it was"), "{why}");
+    assert!(why.contains("doesn't start and end as this demo does any more"));
+    assert!(why.ends_with("Keep both until you know which."), "{why}");
     let copy = f.write("backup/b.dem", &damaged());
     let report = compare(&f, &[with_copies(&demo, &[&copy])]);
     let why = report.compared[0].why.as_deref().unwrap();
@@ -245,6 +246,36 @@ fn a_file_that_gets_shorter_while_it_is_read_changed() {
     });
     let why = read.unwrap_err().to_string();
     assert!(why.contains("changed while"), "{why}");
+}
+
+/// A drive pulled out: the job has to see that, not take it for a change.
+#[cfg(unix)]
+#[test]
+fn a_file_gone_while_it_is_read_stays_a_failed_read() {
+    let f = Folders::new("compare_gone_mid");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let read = ReadWhole::of(&demo, &AtomicBool::new(false), &mut |_| {
+        if let Ok(file) = fs::File::options().write(true).open(&demo) {
+            file.set_len(100).unwrap();
+            fs::remove_file(&demo).unwrap();
+        }
+    });
+    let why = read.unwrap_err().to_string();
+    assert!(why.contains("could not be read"), "{why}");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_locked_copy_says_nothing() {
+    let f = Folders::new("compare_locked");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copy = f.write("backup/a.dem", &long_demo(1));
+    let holder = fs::File::open(&copy).unwrap();
+    holder.lock().unwrap();
+    let report = compare(&f, &[with_copies(&demo, &[&copy])]);
+    assert_eq!(report.compared, []);
+    assert!(report.failed[0].why.contains("being written"), "{report:?}");
+    drop(holder);
 }
 
 #[test]

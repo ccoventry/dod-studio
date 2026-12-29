@@ -53,9 +53,12 @@ impl std::error::Error for ReadError {
 
 pub(super) fn read_error(path: &Path) -> impl Fn(io::Error) -> ReadError {
     let path = path.to_path_buf();
-    move |source| ReadError::Failed {
-        path: path.clone(),
-        source,
+    move |source| match is_in_use(&source) {
+        true => ReadError::InUse(path.clone()),
+        false => ReadError::Failed {
+            path: path.clone(),
+            source,
+        },
     }
 }
 
@@ -129,9 +132,6 @@ impl ReadWhole {
             // One that got shorter fails too. A drive that is gone tells no
             // stamp, and stays a failed read.
             Err(ReadError::Failed { .. }) if now.is_some_and(|now| now != stamp) => Err(changed()),
-            Err(ReadError::Failed { source, .. }) if is_in_use(&source) => {
-                Err(ReadError::InUse(path.to_path_buf()))
-            }
             Err(e) => Err(e),
         }
     }
@@ -200,11 +200,5 @@ pub(super) fn open_unwritten(path: &Path) -> Result<File, ReadError> {
         const FILE_SHARE_DELETE: u32 = 4;
         options.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
     }
-    options.open(path).map_err(|e| {
-        if is_in_use(&e) {
-            ReadError::InUse(path.to_path_buf())
-        } else {
-            read_error(path)(e)
-        }
-    })
+    options.open(path).map_err(read_error(path))
 }

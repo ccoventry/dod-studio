@@ -356,7 +356,7 @@ impl CompareJob<'_, '_> {
         let ends = |h: ContentHashes| (h.size, h.head, h.tail);
         let why = match ends(demo) == ends(copy_of_it) {
             true => messages::differs_in_the_middle(copy.display()),
-            false => messages::is_another_file_now(copy.display()),
+            false => messages::differs_since_the_check(copy.display()),
         };
         Ok(Err((Found::Different, why)))
     }

@@ -544,6 +544,8 @@ impl CopyJob<'_, '_> {
         let read_back = hash_file(copy, copy_size, &partial.path, cancel, &mut on_bytes).map_err(
             |e| match e {
                 ReadError::Failed { source, .. } => not_read_back(source),
+                // By the name the copy would have got.
+                ReadError::InUse(_) => ReadError::InUse(named.clone()).into(),
                 other => other.into(),
             },
         )?;

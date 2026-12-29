@@ -276,9 +276,12 @@ pub fn differs_in_the_middle(copy: impl Display) -> String {
     )
 }
 
-/// A match no longer has the demo's size, start and end.
-pub fn is_another_file_now(copy: impl Display) -> String {
-    format!("{copy} is not what it was when the backups were checked, and it isn't this demo.")
+/// A match no longer has the demo's size, start and end. Either can have
+/// changed since the check.
+pub fn differs_since_the_check(copy: impl Display) -> String {
+    format!(
+        "{copy} doesn't start and end as this demo does any more: one of the two was replaced, changed or damaged. Keep both until you know which."
+    )
 }
 
 pub fn compare_started(count: usize) -> String {
