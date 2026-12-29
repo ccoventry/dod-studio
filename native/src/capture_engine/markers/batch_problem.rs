@@ -62,6 +62,19 @@ impl BatchProblem {
     }
 }
 
+/// Whether `label` says that the hook skipped a demo and goes on.
+pub(super) fn is_skipped_demo(label: &str) -> bool {
+    parse(label).is_some_and(|p| p.demo.is_some())
+}
+
+/// Why the hook refused to start a batch, if `label` says so: the problem
+/// names no demo, since none is started. Nothing else follows it, and a batch
+/// that already runs in the game goes on (`goldsrc-hooks`' `batch.rs`,
+/// `start`).
+pub(super) fn refusal(label: &str) -> Option<String> {
+    parse(label).filter(|p| p.demo.is_none()).map(|p| p.why)
+}
+
 /// A `BATCH_` label from the hook that this Studio does not know: a newer
 /// hook DLL's, logged rather than dropped, so what it says still reaches the
 /// activity log. `known` are the ones the capture loop reads.
@@ -133,6 +146,20 @@ mod tests {
         let p = parse("BATCH_PROBLEM\tthe batch has no demos").unwrap();
         assert_eq!(p.demo, None);
         assert_eq!(p.why, "the batch has no demos");
+    }
+
+    /// Only a problem that names no demo says the batch never started.
+    #[test]
+    fn a_refusal_is_a_problem_with_no_demo() {
+        assert_eq!(
+            refusal("BATCH_PROBLEM\tline 4: the time must be 0 or more").as_deref(),
+            Some("line 4: the time must be 0 or more")
+        );
+        assert_eq!(
+            refusal("BATCH_PROBLEM\tdemo 1 of 2 skipped: the demo stopped playing"),
+            None
+        );
+        assert_eq!(refusal("BATCH_HELD"), None);
     }
 
     #[test]

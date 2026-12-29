@@ -473,14 +473,24 @@ pub enum FrameInput<'a> {
     VideoAt(&'a Path, f64),
 }
 
+/// FFmpeg's name for a numbered sequence of pictures in `folder`: HLAE's
+/// numbers of `digits` digits. A `%` in the folder's own path is doubled, or
+/// FFmpeg reads it as part of the number.
+pub(super) fn sequence_pattern(folder: &str, digits: usize, extension: &str) -> String {
+    format!("{}/%0{digits}d.{extension}", folder.replace('%', "%%"))
+}
+
 /// FFmpeg's arguments for writing one frame, scaled to `width`, as a JPEG.
+/// Both files are named as they are: FFmpeg would read a `%d` in a folder's
+/// name as a frame number.
 pub fn frame_args(input: &FrameInput, out: &Path, width: u32) -> Vec<String> {
     let mut args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y"]
         .map(String::from)
         .to_vec();
     match input {
         FrameInput::File(file) => {
-            args.extend(["-i".to_string(), file.to_string_lossy().into_owned()]);
+            args.extend(["-f", "image2", "-pattern_type", "none", "-i"].map(String::from));
+            args.push(file.to_string_lossy().into_owned());
         }
         FrameInput::VideoAt(video, secs) => args.extend([
             "-ss".to_string(),
@@ -498,6 +508,8 @@ pub fn frame_args(input: &FrameInput, out: &Path, width: u32) -> Vec<String> {
         format!("scale={width}:-2"),
         "-q:v".to_string(),
         "4".to_string(),
+        "-update".to_string(),
+        "1".to_string(),
         out.to_string_lossy().into_owned(),
     ]);
     args
@@ -1030,6 +1042,33 @@ mod tests {
         std::fs::write(&video, b"abcdef").unwrap();
         assert_eq!(read_cached(&take, "all"), None);
         let _ = std::fs::remove_dir_all(&take);
+    }
+
+    /// FFmpeg reads `%d` anywhere in a picture's path as a frame number.
+    /// Skipped (passes) where no FFmpeg runs.
+    #[tokio::test]
+    async fn a_picture_is_made_in_a_folder_with_a_percent_sign() {
+        let Some(ffmpeg) = test_ffmpeg() else {
+            eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+            return;
+        };
+        let folder = temp_take("percent").join("100%done");
+        std::fs::create_dir_all(&folder).unwrap();
+        let made = std::process::Command::new(&ffmpeg)
+            .current_dir(&folder)
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .args(["testsrc2=size=64x48:rate=30", "-frames:v", "1", "00000.bmp"])
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let out = folder.join("frame_0.jpg");
+        let cancel = AtomicBool::new(false);
+        let file = folder.join("00000.bmp");
+        extract_frame(&ffmpeg, &FrameInput::File(&file), &out, &cancel)
+            .await
+            .unwrap();
+        assert!(out.is_file());
+        let _ = std::fs::remove_dir_all(folder.parent().unwrap());
     }
 
     /// Makes a 3 s, 30 fps test video and a 12-frame BMP sequence with

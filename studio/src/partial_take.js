@@ -31,10 +31,14 @@ export function partialTakeMark(partial) {
 export function fillNameCell(cell, job) {
   if (!cell) return;
   cell.textContent = job.name;
-  const mark = partialTakeMark(job.partial);
-  if (!mark) return;
+  appendMark(cell, partialTakeMark(job.partial), 'rj-partial');
+}
+
+/** Adds a row's `mark` (`{ label, title }`, `null` for none) after its name. */
+export function appendMark(cell, mark, className) {
+  if (!cell || !mark) return;
   const chip = document.createElement('span');
-  chip.className = 'rj-partial';
+  chip.className = className;
   chip.textContent = mark.label;
   chip.title = mark.title;
   cell.append(' ', chip);

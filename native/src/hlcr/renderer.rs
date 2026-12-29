@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use super::config::{RenderCodec, RenderConfig};
 use super::kill_times::{self, NoKillTimes};
 use super::scanner::{ClipData, ClipType};
+use super::take_meta::StopsShort;
 use lock_recover::lock_or_recover;
 
 mod chroma_siting;
@@ -20,6 +21,7 @@ mod segment_plan;
 pub mod segment_runners;
 mod segment_runs;
 mod segmented;
+mod stops_short;
 pub mod thread_share;
 /// What marks a render's unfinished file name (#1439): a folder walk for
 /// finished clips skips names with it.
@@ -32,6 +34,7 @@ pub enum RenderUpdate {
     Status(String, String),                 // (job_id, status_text)
     OutputPath(String, String),             // (job_id, absolute path to the encoded file)
     Resumed(String, bool), // (job_id, whether segments an earlier render finished are kept, #2006)
+    StopsShort(String, StopsShort), // (job_id, where the video stops), before its Finished
     Finished(String, bool, Option<String>), // (job_id, success, error_log)
 }
 
@@ -251,6 +254,18 @@ fn ledger_key(dir: &Path) -> PathBuf {
     crate::sys::disk::volume_key(dir)
         .map(PathBuf::from)
         .unwrap_or_else(|| dir.to_path_buf())
+}
+
+/// What the renders in `ledger` (`run_render_job`'s reservations) have
+/// claimed on `volume`, a `sys::disk::volume_key`. The keys are compared as
+/// they are ([`ledger_key`]): the volume of a key read as a path is another
+/// name than the key's, without its trailing `\`.
+pub fn reserved_on(ledger: &HashMap<PathBuf, u64>, volume: &str) -> u64 {
+    ledger
+        .iter()
+        .filter(|(key, _)| key.as_os_str() == volume)
+        .map(|(_, &bytes)| bytes)
+        .sum()
 }
 
 /// What [`try_reserve`] found: the directory it reserved on, if any, and the
@@ -585,7 +600,7 @@ pub fn segments_fit_under(export_dir: &Path) -> bool {
 /// (#1451), the clip otherwise (`job_reservation_estimate`). For the take
 /// cleanup that makes room before a batch starts, so a long take gets the
 /// room to render in segments. Reads the take's wav header and, for an AVI
-/// take, its video header.
+/// take, its video header; lists the folder of a frame sequence.
 pub fn job_peak_reservation_estimate(
     clip: &ClipData,
     codec: RenderCodec,
