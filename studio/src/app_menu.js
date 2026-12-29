@@ -386,6 +386,10 @@ export function initAppMenu() {
   }
 
   document.addEventListener('click', () => closeAll());
+  // A right click elsewhere sends no click, and may open a menu of its own.
+  document.addEventListener('contextmenu', (e) => {
+    if (!openPanel()?.contains(e.target)) closeAll();
+  }, true);
   startOpenMenuKeys({
     win: window,
     doc: document,

@@ -33,36 +33,41 @@ export function textBoxItems({ selected, empty, readOnly, secret }, act) {
   ];
 }
 
-/** What `text` becomes in `box`: a one-line box takes its lines side by side,
- *  as the browser's own paste does. */
+/** What the clipboard's `text` becomes in `box`, as with the browser's own
+ *  paste: a one-line box takes the lines side by side and drops the line break
+ *  that a copied cell or line ends in, a larger one keeps them. */
 export function textFor(box, text) {
-  return box.tagName === 'TEXTAREA' ? text : text.replace(/\r\n|\r|\n/g, ' ');
+  const lines = text.replace(/\r\n?/g, '\n');
+  return box.tagName === 'TEXTAREA' ? lines : lines.replace(/\n+$/, '').replace(/\n/g, ' ');
 }
 
-/** `readClipboard` and `toast` are for tests. */
-export function createTextBoxMenu({ win = window, doc = document, readClipboard = clipboardText, toast = showToast } = {}) {
+/** Puts the clipboard's text in `box` over its selected text, or says why not.
+ *  `readClipboard` and `toast` are for tests. */
+export async function pasteInto(box, { readClipboard = clipboardText, toast = showToast } = {}) {
+  const S = STRINGS.TEXT_BOX_MENU;
+  let text;
+  try {
+    text = textFor(box, await readClipboard() ?? '');
+  } catch (err) {
+    toast(S.readFailed(err), 'error');
+    return;
+  }
+  if (!text) {
+    toast(S.NO_TEXT, 'info');
+    return;
+  }
+  // The focus may have left the box, or the box the page, during the read.
+  const doc = box.ownerDocument;
+  if (doc.activeElement !== box || !doc.execCommand('insertText', false, text)) toast(S.PASTE_FAILED, 'error');
+}
+
+/** @returns {{ openFor: (e: MouseEvent) => void }} */
+export function createTextBoxMenu({ win = window, doc = document } = {}) {
   const S = STRINGS.TEXT_BOX_MENU;
   const menu = createContextMenu({ doc, win, keepFocus: true });
 
   function clip(command) {
-    if (!doc.execCommand(command)) toast(S.COPY_FAILED, 'error');
-  }
-
-  async function paste(box) {
-    let text;
-    try {
-      text = await readClipboard();
-    } catch (err) {
-      toast(S.pasteFailed(err), 'error');
-      return;
-    }
-    if (!text) {
-      toast(S.NO_TEXT, 'info');
-      return;
-    }
-    // The box went, or the person moved on to another, during the read.
-    if (doc.activeElement !== box) return;
-    doc.execCommand('insertText', false, textFor(box, text));
+    if (!doc.execCommand(command)) showToast(S.COPY_FAILED, 'error');
   }
 
   /** Opens the menu for a `contextmenu` event in a text box; anywhere else
@@ -86,7 +91,7 @@ export function createTextBoxMenu({ win = window, doc = document, readClipboard 
       }, {
         cut: () => clip('cut'),
         copy: () => clip('copy'),
-        paste: () => paste(box),
+        paste: () => pasteInto(box),
         selectAll: () => box.select(),
       }),
     });

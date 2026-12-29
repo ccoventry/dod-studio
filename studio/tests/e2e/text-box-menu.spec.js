@@ -117,11 +117,81 @@ test('Shift+F10 opens it on its first item, and its keys stay out of the box', a
   await expect(page.locator('#plain')).toHaveValue('dod_anzio');
 });
 
-test('typing closes the menu and reaches the box', async ({ page }) => {
+test('a letter, Delete or Backspace with the menu open changes nothing in the box', async ({ page }) => {
   await rightClickSelected(page, '#plain');
-  await page.keyboard.press('x');
+  for (const key of ['p', 'Delete', 'Backspace']) await page.keyboard.press(key);
+  await expect(menu(page)).toBeVisible();
+  await expect(page.locator('#plain')).toHaveValue('dod_anzio');
+});
+
+test('Ctrl+C, X, V and Z do their own work with the menu open, and close it', async ({ page }) => {
+  const box = page.locator('#plain');
+  const press = async (key) => {
+    await box.click({ button: 'right' });
+    await expect(menu(page)).toBeVisible();
+    await page.keyboard.press(key);
+    await expect(menu(page)).toHaveCount(0);
+  };
+  await box.focus();
+  await box.selectText();
+  await press('Control+c');
+  expect(await copied(page)).toBe('dod_anzio');
+  await box.selectText();
+  await press('Control+x');
+  await expect(box).toHaveValue('');
+  await press('Control+v');
+  await expect(box).toHaveValue('dod_anzio');
+  await press('Control+z');
+  await expect(box).toHaveValue('');
+});
+
+test("Enter held down after a pick doesn't reach the box, and the next press does", async ({ page }) => {
+  await rightClickSelected(page, '#lines');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
   await expect(menu(page)).toHaveCount(0);
-  await expect(page.locator('#plain')).toHaveValue('x');
+  await expect(page.locator('#lines')).toHaveValue('one');
+  await page.keyboard.up('Enter');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#lines')).toHaveValue('\n');
+});
+
+test('the box points a screen reader at the item the keys are on, only while the menu is open', async ({ page }) => {
+  const box = page.locator('#plain');
+  await box.focus();
+  await box.dispatchEvent('contextmenu', { button: 0, bubbles: true, cancelable: true });
+  await page.keyboard.press('End');
+  const pointedAt = await box.evaluate((el) => document.getElementById(el.getAttribute('aria-activedescendant'))?.textContent);
+  expect(pointedAt).toBe('Select all');
+  expect(await box.evaluate((el) => document.getElementById(el.getAttribute('aria-controls'))?.className)).toBe('context-menu');
+  await page.keyboard.press('Escape');
+  await expect(box).not.toHaveAttribute('aria-activedescendant');
+  await expect(box).not.toHaveAttribute('aria-controls');
+});
+
+test('Paste works in a number box and a password box, and gives what Ctrl+V gives', async ({ page }) => {
+  await page.evaluate(() => { window.__clipboard = '240\r\n'; });
+  await rightClickSelected(page, '#count');
+  await item(page, 'Paste').click();
+  await expect(page.locator('#count')).toHaveValue('240');
+  await rightClickSelected(page, '#secret');
+  await item(page, 'Paste').click();
+  await expect(page.locator('#secret')).toHaveValue('240');
+
+  await page.evaluate(() => navigator.clipboard.writeText('240\n'));
+  await page.locator('#empty').focus();
+  await page.keyboard.press('Control+v');
+  await expect(page.locator('#empty')).toHaveValue('240');
+});
+
+test('a dialog that opens by itself closes the menu, and Esc answers the dialog', async ({ page }) => {
+  await rightClickSelected(page, '#plain');
+  await page.evaluate(() => window.__ask());
+  await expect(menu(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#themed-confirm-modal')).toBeHidden();
 });
 
 test('in a dialog the menu is over it, and Esc closes the menu alone', async ({ page }) => {

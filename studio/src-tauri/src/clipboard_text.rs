@@ -5,6 +5,7 @@
 // permission first, so Studio reads it.
 
 /// The clipboard's text, or `None` when it holds something else or nothing.
+/// Fails when another program keeps the clipboard to itself, and off Windows.
 #[tauri::command(async)]
 pub fn clipboard_text() -> Result<Option<String>, String> {
     #[cfg(windows)]

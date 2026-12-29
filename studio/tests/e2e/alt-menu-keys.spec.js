@@ -188,3 +188,15 @@ test('a dialog that comes up over an open menu takes Esc, and the menu closes', 
   await expect(help).not.toHaveClass(/open/);
   expect(await page.evaluate(() => window.__escSeen)).toBe(1);
 });
+
+test('a right click on a text box closes an open File menu, so the keys belong to the box menu (#1111)', async ({ page }) => {
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  await page.keyboard.press('Alt+f');
+  await expect(file).toHaveClass(/open/);
+  const search = page.locator('#demo-search-input');
+  await search.click({ button: 'right' });
+  await expect(file).not.toHaveClass(/open/);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('.context-menu-item.active')).toHaveText('Paste');
+  await expect(search).toBeFocused();
+});

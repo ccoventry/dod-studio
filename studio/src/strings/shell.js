@@ -121,7 +121,8 @@ export const SHELL_STRINGS = {
     SECRET: "A password can't be copied.",
     COPY_FAILED: 'Failed to copy to the clipboard.',
     NO_TEXT: 'There is no text on the clipboard to paste.',
-    pasteFailed: (err) => `Could not read the clipboard: ${err}`,
+    readFailed: (err) => `Could not read the clipboard: ${err}`,
+    PASTE_FAILED: 'Nothing was pasted: the text box was not ready for it.',
   },
   // ── Draggable splits between panels (#47) ────────────────────────────────
   LAYOUT: {

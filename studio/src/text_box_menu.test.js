@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { textBoxItems, textFor } from './text_box_menu.js';
+import { pasteInto, textBoxItems, textFor } from './text_box_menu.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.TEXT_BOX_MENU;
@@ -39,7 +39,46 @@ describe('textFor', () => {
   it('puts lines side by side in a one-line box', () => {
     expect(textFor({ tagName: 'INPUT' }, 'a\r\nb\nc')).toBe('a b c');
   });
-  it('keeps them in a box with several lines', () => {
-    expect(textFor({ tagName: 'TEXTAREA' }, 'a\r\nb')).toBe('a\r\nb');
+  it('drops the line break at the end of the copied text in a one-line box', () => {
+    expect(textFor({ tagName: 'INPUT' }, 'D:\\demos\r\n')).toBe('D:\\demos');
+  });
+  it('keeps the lines in a box with several, without their carriage returns', () => {
+    expect(textFor({ tagName: 'TEXTAREA' }, 'a\r\nb\r\n')).toBe('a\nb\n');
+  });
+});
+
+describe('pasteInto', () => {
+  /** Pastes what `readClipboard` gives into a box, focused unless said otherwise. */
+  async function paste(readClipboard, { focused = true, inserted = true } = {}) {
+    const execCommand = vi.fn(() => inserted);
+    const box = { tagName: 'INPUT', ownerDocument: { execCommand } };
+    box.ownerDocument.activeElement = focused ? box : {};
+    const toast = vi.fn();
+    await pasteInto(box, { readClipboard, toast });
+    return { execCommand, toast };
+  }
+
+  it('types the text into the box', async () => {
+    const { execCommand, toast } = await paste(async () => 'dod_flash');
+    expect(execCommand.mock.calls).toEqual([['insertText', false, 'dod_flash']]);
+    expect(toast).not.toHaveBeenCalled();
+  });
+  it.each([['no text', null], ['only a line break', '\r\n']])('leaves the box alone when the clipboard holds %s, and says so', async (_, held) => {
+    const { execCommand, toast } = await paste(async () => held);
+    expect(execCommand).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith(S.NO_TEXT, 'info');
+  });
+  it('says why the clipboard could not be read', async () => {
+    const { toast } = await paste(async () => { throw 'another program is using it'; });
+    expect(toast).toHaveBeenCalledWith(S.readFailed('another program is using it'), 'error');
+  });
+  it('types nothing into another box when the focus moved during the read', async () => {
+    const { execCommand, toast } = await paste(async () => 'x', { focused: false });
+    expect(execCommand).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith(S.PASTE_FAILED, 'error');
+  });
+  it('says so when the box took nothing', async () => {
+    const { toast } = await paste(async () => 'x', { inserted: false });
+    expect(toast).toHaveBeenCalledWith(S.PASTE_FAILED, 'error');
   });
 });

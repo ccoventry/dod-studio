@@ -8,10 +8,16 @@
 /** Gap kept between the menu and the window edge. */
 const VIEWPORT_MARGIN = 4;
 
-/** What an open menu does something with (`onKeydown`). */
-const MENU_KEYS = new Set(['Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' ', 'Tab']);
+const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'AltGraph', 'Meta']);
 
-const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta']);
+/** Whether a keydown is a shortcut (Ctrl+C). AltGr, which Windows sends as
+ *  Ctrl+Alt, only types a character. */
+const isShortcut = (e) => (e.ctrlKey || e.altKey || e.metaKey) && !e.getModifierState('AltGraph');
+
+/** What a `keepFocus` menu sets on the box it is about while it is open. */
+const SPOKEN_ATTRIBUTES = ['aria-controls', 'aria-activedescendant'];
+
+let menusCreated = 0;
 
 /**
  * Where a menu of `size` goes when asked for `at`, so all of it stays inside
@@ -69,7 +75,7 @@ export function nextIndex(items, from, dir) {
 /**
  * @param {object} [opts]
  * @param {Document} [opts.doc]
- * @param {Window} [opts.win]
+ * @param {Window} [opts.win]  the window `doc` is in
  * @param {boolean} [opts.keepFocus]  leaves the focus where it is, for a menu
  *   about a text box (text_box_menu.js): leaving the box would save what is
  *   typed in it and drop its selection. The menu's keys are read off the
@@ -85,12 +91,16 @@ export function createContextMenu({ doc = document, win = doc.defaultView, keepF
   let onClose = null;
   let stopListening = () => {};
 
+  const id = `context-menu-${++menusCreated}`;
+
   const isOpen = () => menuEl !== null;
 
   function setActive(i) {
     activeIdx = i;
     rows.forEach((r, k) => r.el.classList.toggle('active', k === i));
-    if (i >= 0 && !keepFocus) rows[i].el.focus({ preventScroll: true });
+    if (i < 0) return;
+    if (keepFocus) doc.activeElement.setAttribute('aria-activedescendant', rows[i].el.id);
+    else rows[i].el.focus({ preventScroll: true });
   }
 
   function close({ restoreFocus = true } = {}) {
@@ -131,24 +141,53 @@ export function createContextMenu({ doc = document, win = doc.defaultView, keepF
       if (next >= 0) setActive(next);
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      if (activeIdx >= 0) choose(activeIdx);
+      // Not a key still held down from what opened the menu.
+      if (activeIdx >= 0 && !e.repeat) choose(activeIdx);
     } else if (e.key === 'Tab') {
       e.preventDefault();
       close();
     }
   }
 
-  /** The keys of an open `keepFocus` menu. They go no further, so the box and
-   *  a dialog around it never see them. Any other key, Ctrl+C and typing
-   *  included, closes the menu and does its own work; a lone modifier waits. */
+  /** Ties an open `keepFocus` menu to `box`, which has the focus: a screen
+   *  reader reads the item the box points at, and the menu closes with the
+   *  focus leaving the box, such as for a dialog that opens by itself. */
+  function speakFor(box) {
+    const before = SPOKEN_ATTRIBUTES.map((name) => [name, box.getAttribute(name)]);
+    box.setAttribute('aria-controls', id);
+    const left = () => close();
+    box.addEventListener('blur', left);
+    const stop = stopListening;
+    stopListening = () => {
+      stop();
+      box.removeEventListener('blur', left);
+      for (const [name, value] of before) {
+        if (value === null) box.removeAttribute(name);
+        else box.setAttribute(name, value);
+      }
+    };
+  }
+
+  /** The key that closed a `keepFocus` menu, until it is let go. */
+  let heldKey = null;
+
+  /** The keys of an open `keepFocus` menu. The box and a dialog around it see
+   *  none of them, a letter least of all: it would replace the selected text.
+   *  A shortcut (Ctrl+C) closes the menu and does its own work. Nor does the
+   *  box see the repeats of a key held down since it closed the menu. */
   function onWindowKeydown(e) {
-    if (!menuEl || MODIFIER_KEYS.has(e.key)) return;
-    if (!MENU_KEYS.has(e.key) || e.ctrlKey || e.altKey || e.metaKey) {
+    if (heldKey !== null && !(e.repeat && e.key === heldKey)) heldKey = null;
+    if (!menuEl && heldKey === null) return;
+    if (MODIFIER_KEYS.has(e.key)) return;
+    if (menuEl && isShortcut(e)) {
       close();
       return;
     }
     e.stopImmediatePropagation();
+    e.preventDefault();
+    if (!menuEl) return;
     onKeydown(e);
+    if (!menuEl) heldKey = e.key;
   }
   if (keepFocus) win.addEventListener('keydown', onWindowKeydown, true);
 
@@ -171,6 +210,7 @@ export function createContextMenu({ doc = document, win = doc.defaultView, keepF
 
     menuEl = doc.createElement('div');
     menuEl.className = 'context-menu';
+    menuEl.id = id;
     menuEl.setAttribute('role', 'menu');
     if (label) menuEl.setAttribute('aria-label', label);
     menuEl.tabIndex = -1;
@@ -196,6 +236,7 @@ export function createContextMenu({ doc = document, win = doc.defaultView, keepF
         el.setAttribute('aria-disabled', 'true');
       } else {
         const idx = rows.length;
+        el.id = `${id}-item-${idx}`;
         el.addEventListener('mousemove', () => { if (activeIdx !== idx) setActive(idx); });
         el.addEventListener('click', () => choose(idx));
         rows.push({ item, el });
@@ -235,9 +276,11 @@ export function createContextMenu({ doc = document, win = doc.defaultView, keepF
       win.removeEventListener('resize', away);
     };
 
-    // Without keepFocus, focus goes to the menu either way so Esc and the arrows work; a
-    // keyboard open also lands on the first item, a pointer open waits for the pointer.
-    if (!keepFocus) menuEl.focus({ preventScroll: true });
+    // Focus goes to the menu either way so Esc and the arrows work (keepFocus
+    // reads them off the window); a keyboard open also lands on the first item,
+    // a pointer open waits for the pointer.
+    if (keepFocus) speakFor(doc.activeElement);
+    else menuEl.focus({ preventScroll: true });
     if (focusFirst) setActive(nextIndex(rows.map((r) => r.item), -1, 1));
   }
 
