@@ -174,6 +174,9 @@ fn a_recovered_row_whose_name_was_taken_has_no_video() {
     );
     std::fs::write(&video, b"7 bytes").unwrap();
     assert_eq!(recovered(), [row(&video, Some(7)), row(&video, Some(7))]);
+    // Nothing took its name: the video's drive may only be unplugged.
+    std::fs::remove_file(&video).unwrap();
+    assert_eq!(recovered(), [row(&video, None), row(&video, None)]);
 }
 
 #[test]

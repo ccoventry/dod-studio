@@ -401,15 +401,17 @@ pub(super) fn recovered_config(
     })
 }
 
-/// Whether `history` says the newest render to `output_path` no longer has its
-/// video there. A path it doesn't know (no history left) isn't judged.
-fn video_is_gone(history: &[HistoryEntry], output_path: &str) -> bool {
+/// Whether the file at `output_path` isn't the video of the newest render
+/// `history` has there. A path it doesn't know (no history left) isn't judged,
+/// nor is one with no file: its drive may only be unplugged.
+fn name_was_taken(history: &[HistoryEntry], output_path: &str) -> bool {
     !output_path.is_empty()
         && history
             .iter()
             .rev()
             .find(|h| h.attempt.output_path == output_path)
             .is_some_and(|h| !h.output_exists)
+        && Path::new(output_path).is_file()
 }
 
 /// The autosave's jobs as rows: Completed ones Finished, Pending ones Queued,
@@ -417,8 +419,8 @@ fn video_is_gone(history: &[HistoryEntry], output_path: &str) -> bool {
 /// Each job recovers with its own codec/fps (#85): the snapshot records them
 /// per job, and `set_render_job_codec` updates it when a job's Skip toggle
 /// changes. A snapshot from before that falls back to the batch's. A finished
-/// job comes back without its video when its take's history says that video
-/// isn't there: another row's render may have taken its name since.
+/// job comes back without its video when its take's history says the file there
+/// isn't that video: another row's render may have taken its name since.
 pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntime> {
     let mut cloud = CloudCheck::new();
     session
@@ -436,7 +438,7 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                 }
             };
             let history = history_for(&rj.take_folder, &mut cloud);
-            let output_path = if video_is_gone(&history, &rj.output_path) {
+            let output_path = if name_was_taken(&history, &rj.output_path) {
                 String::new()
             } else {
                 rj.output_path.clone()
