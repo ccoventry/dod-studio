@@ -74,6 +74,14 @@ pub const KNOWN_CRASHES: &[(&str, &str)] = &[
         "client.dll+0x888a9",
         "DoD's client ran `spec_mode` with no map loaded and wrote past the stack (#1965). Not the map's fault. The hook guards this; its spec_mode_guard log line says why it didn't.",
     ),
+    (
+        "hw.dll+0x11938",
+        "The HUD drew a sprite the game had already unloaded, most likely an objective icon as a demo loaded (#2480). Not the map's fault. The hook guards this; its hud_sprite_guard log line says why it didn't.",
+    ),
+    (
+        "hw.dll+0x19d0d1",
+        "The HUD drew a sprite the game had already unloaded, most likely an objective icon as a demo loaded (#2480, 25th Anniversary build). Not the map's fault. The hook guards this; its hud_sprite_guard log line says why it didn't.",
+    ),
 ];
 
 /// What the cause of a crash at `site` is, when it is known.

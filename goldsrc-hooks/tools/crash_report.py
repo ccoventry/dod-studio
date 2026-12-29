@@ -30,6 +30,8 @@ import argparse, collections, glob, json, os, re
 # is guarded by src/tempent_fix.rs, so seeing one means the fix did not install
 # (the log's "tempent_fix:" lines say why).
 TEMPENT = "#374: DoD writes into a NULL temp entity ({}) -- tempent_fix guards this; check its log line"
+UNLOADED_SPRITE = ("#2480: the HUD drew a sprite the game had already unloaded, most likely an objective icon as a "
+                   "demo loaded; not the map's fault -- hud_sprite_guard guards this; check its log line")
 KNOWN = {
     "client.dll+0x225cc": TEMPENT.format("hit puff dust"),
     "client.dll+0x226a4": TEMPENT.format("hit puff blood"),
@@ -82,6 +84,11 @@ KNOWN = {
     # for an empty one, so with no map loaded it writes past the stack.
     "client.dll+0x888a9": "#1965: spec_mode ran with no map loaded and DoD's client wrote past the stack; "
                           "not the map's fault -- spec_mode_guard guards this; check its log line",
+    # #2480: SPR_Set reads the model of a sprite the engine has unloaded; seen
+    # as CHudDodIcons::Draw's carried item (client.dll+0x2dd2b) when a demo
+    # loads over another. The first is the pre-Anniversary build's.
+    "hw.dll+0x11938": UNLOADED_SPRITE,
+    "hw.dll+0x19d0d1": UNLOADED_SPRITE,
 }
 # The hook DLL's own offsets move with every build, so its known crashes are
 # matched by the address they read instead: `reading 0x...` -> what it most
