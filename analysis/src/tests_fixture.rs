@@ -186,7 +186,7 @@ const EXPECTED_HIGHLIGHTS: [(&str, usize); 4] = [
 
 #[test]
 fn optimized_matches_unoptimized() {
-    crate::tests::assert_optimized_matches_unoptimized(&fixture());
+    crate::tests::assert_optimized_matches_unoptimized(&fixture()).unwrap();
 }
 
 #[test]

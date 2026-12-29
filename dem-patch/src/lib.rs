@@ -414,6 +414,11 @@ mod test {
     /// engine does when it jumps to the next entry's offset there, so the
     /// engine never reads it either (`docs/goldsrc_viewdemo.md` §2). Every
     /// other byte must come back as it was.
+    ///
+    /// One odd file never hides the demos after it (#2140): a demo that
+    /// doesn't parse is skipped and named at the end, and so is every demo
+    /// that came back changed. More skipped than compared fails too, since
+    /// that is a broken parser rather than a few damaged files.
     #[test]
     #[ignore = "re-encodes more and longer demos than CI carries: DOD_ROUNDTRIP_DEMO or the PRE install's dod folder"]
     fn many_real_recordings_re_encode_byte_for_byte() {
@@ -431,21 +436,177 @@ mod test {
             source.display()
         );
 
+        let (mut same, mut skipped, mut changed) = (0, vec![], vec![]);
         for path in &demos {
             let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let demo =
-                open_demo_from_bytes(&bytes).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let written = demo
-                .write_to_bytes()
-                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            match round_trip(&bytes) {
+                RoundTrip::Same(notes) => {
+                    same += 1;
+                    println!("{}: {} bytes, the same{notes}", path.display(), bytes.len());
+                }
+                RoundTrip::Unreadable(why) => skipped.push(format!("{}: {why}", path.display())),
+                RoundTrip::Changed(why) => changed.push(format!("{}: {why}", path.display())),
+            }
+        }
+        println!(
+            "{same} the same, {} skipped because they don't parse:\n{}",
+            skipped.len(),
+            skipped.join("\n")
+        );
+        assert!(
+            changed.is_empty(),
+            "re-encoding changed {} of {} demos:\n{}",
+            changed.len(),
+            demos.len(),
+            changed.join("\n")
+        );
+        assert!(
+            same > skipped.len(),
+            "only {same} of {} demos were compared; the rest don't parse:\n{}",
+            demos.len(),
+            skipped.join("\n")
+        );
+    }
+
+    /// What re-encoding one demo came to.
+    #[derive(Debug, PartialEq)]
+    enum RoundTrip {
+        /// The same bytes, with what was allowed to differ.
+        Same(String),
+        /// The strict parse refuses it, with its reason: nothing to compare.
+        Unreadable(String),
+        /// Parsed and written back differently, or not written at all.
+        Changed(String),
+    }
+
+    /// Parses `source`, writes it back and compares the two.
+    fn round_trip(source: &[u8]) -> RoundTrip {
+        let demo = match open_demo_from_bytes(source) {
+            Ok(demo) => demo,
+            Err(e) => return RoundTrip::Unreadable(e.to_string()),
+        };
+        let written = match demo.write_to_bytes() {
+            Ok(written) => written,
+            Err(e) => return RoundTrip::Changed(format!("not written: {e}")),
+        };
+        let compared = if demo.header.directory_offset == 0 {
+            assert_same_frames_without_a_directory(&written, source)
+        } else {
             let engine_counts = demo
                 .directory
                 .entries
                 .first()
                 .is_none_or(|e| e.frame_count == 0);
-            let notes = assert_same_but_allowed(&written, &bytes, engine_counts)
-                .unwrap_or_else(|why| panic!("{}: re-encoding changed it: {why}", path.display()));
-            println!("{}: {} bytes, the same{notes}", path.display(), bytes.len());
+            assert_same_but_allowed(&written, source, engine_counts)
+        };
+        match compared {
+            Ok(notes) => RoundTrip::Same(notes),
+            Err(why) => RoundTrip::Changed(why),
+        }
+    }
+
+    /// `written` against a `source` that has no directory (offset 0: the
+    /// recording never finished, so the game never wrote one). The writer ends
+    /// the frames with a `NextSection` when the last one isn't, and adds a
+    /// directory, so only the header before the offset and the recorded frames
+    /// are compared. The source may run on past them by less than one frame,
+    /// the one it was cut off in.
+    fn assert_same_frames_without_a_directory(
+        written: &[u8],
+        source: &[u8],
+    ) -> std::result::Result<String, String> {
+        /// More than any frame of a real recording holds.
+        const LONGEST_FRAME: usize = 128 * 1024;
+        /// A `NextSection` frame: type, time, frame.
+        const NEXT_SECTION: usize = 9;
+        if written[..540] != source[..540] {
+            return Err(format!(
+                "header: {:?}",
+                first_difference(&written[..540], &source[..540])
+            ));
+        }
+        let directory = i32::from_le_bytes(written[540..544].try_into().unwrap()) as usize;
+        let (mut frames, recorded) = (&written[544..directory], &source[544..]);
+        if !recorded.starts_with(frames) {
+            frames = match frames.split_last_chunk::<NEXT_SECTION>() {
+                Some((before, last)) if last[0] == 5 => before,
+                _ => frames,
+            };
+        }
+        if !recorded.starts_with(frames) {
+            return Err(format!("frames: {:?}", first_difference(frames, recorded)));
+        }
+        let left = recorded.len() - frames.len();
+        if left > LONGEST_FRAME {
+            return Err(format!("{left} bytes after the frames were never read"));
+        }
+        Ok(format!(
+            " (no directory: frames compared, {left} bytes of a cut-off frame left)"
+        ))
+    }
+
+    /// The comparison above on copies of `ci_fixture.dem`, so CI runs it.
+    mod round_trip_outcomes {
+        use super::*;
+
+        fn fixture() -> Vec<u8> {
+            let path = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../test-fixtures/ci_fixture.dem"
+            );
+            std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"))
+        }
+
+        /// The fixture as a recording that never finished: cut `short` bytes
+        /// before its directory, whose offset is 0.
+        fn unfinished(short: usize) -> Vec<u8> {
+            let mut bytes = fixture();
+            let directory = i32::from_le_bytes(bytes[540..544].try_into().unwrap()) as usize;
+            bytes.truncate(directory - short);
+            bytes[540..544].fill(0);
+            bytes
+        }
+
+        #[test]
+        fn a_recording_that_never_finished_is_the_same_up_to_its_last_whole_frame() {
+            // Whole; without its closing NextSection; cut off inside a frame.
+            for (short, left) in [(0, 0), (9, 0), (20, 30)] {
+                let RoundTrip::Same(notes) = round_trip(&unfinished(short)) else {
+                    panic!("{short} bytes short: not the same");
+                };
+                assert!(notes.contains(&format!(", {left} bytes")), "{notes}");
+            }
+        }
+
+        #[test]
+        fn a_changed_frame_of_an_unfinished_recording_is_still_a_difference() {
+            let source = unfinished(0);
+            let mut written = open_demo_from_bytes(&source)
+                .unwrap()
+                .write_to_bytes()
+                .unwrap();
+            let directory = i32::from_le_bytes(written[540..544].try_into().unwrap()) as usize;
+            written[directory - 30] ^= 1;
+            let why = assert_same_frames_without_a_directory(&written, &source).unwrap_err();
+            assert!(why.starts_with("frames:"), "{why}");
+        }
+
+        #[test]
+        fn frames_left_unread_in_an_unfinished_recording_are_a_difference() {
+            let source = unfinished(0);
+            let written = open_demo_from_bytes(&unfinished(1024 * 1024))
+                .unwrap()
+                .write_to_bytes()
+                .unwrap();
+            let why = assert_same_frames_without_a_directory(&written, &source).unwrap_err();
+            assert!(why.contains("never read"), "{why}");
+        }
+
+        #[test]
+        fn a_demo_that_does_not_parse_is_unreadable_and_not_a_difference() {
+            let mut bytes = fixture();
+            bytes[540..544].copy_from_slice(&i32::MAX.to_le_bytes());
+            assert!(matches!(round_trip(&bytes), RoundTrip::Unreadable(_)));
         }
     }
 
