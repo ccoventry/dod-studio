@@ -35,4 +35,6 @@ test('a page that does not open says so, with its address', async ({ page }) => 
   await page.locator('#help-menu-btn').click();
   await page.locator('#guide-menu-btn').click();
   await expect(page.locator('#toast-container')).toContainText('could not be opened in your browser: no browser. Its address is https://github.com/ccoventry/dod-studio/wiki/Guide');
+  // It stays until it is closed, so there is time to copy the address.
+  await expect(page.locator('#toast-container .toast-close')).toBeVisible();
 });
