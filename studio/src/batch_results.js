@@ -278,7 +278,7 @@ export function lastBatch() {
   const { obs, line } = obsOf(state.rows);
   return {
     ended: state.endedAt, kind: state.kind,
-    outcome: state.kind ? S.outcome(state.kind, state.text) : '',
+    outcome: state.kind ? placesNow(S.outcome(state.kind, state.text)) : '',
     noTakeCheck: !!state.noTakeCheck,
     line: preGameLine(state.kind, state.text),
     obsLine: line,

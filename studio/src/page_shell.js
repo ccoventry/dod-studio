@@ -255,7 +255,11 @@ export function createPageShell({ getProject }) {
     };
     undo.push(follow(Object.values(BARS).map((b) => b.bar), { subtree: true, attributeFilter: ['class'] }, drawPage));
     focusTitle = () => {
-      if (!isAnyDialogOpen() && !sidebar.contains(document.activeElement)) title.focus({ preventScroll: true });
+      if (isAnyDialogOpen() || sidebar.contains(document.activeElement)) return;
+      // Demos and Clips have a title of their own in the page, and no top bar.
+      const shown = document.querySelector(`.${root.dataset.page}-title`) ?? title;
+      shown.tabIndex = -1;
+      shown.focus({ preventScroll: true });
     };
     // Players and Settings differ by one of Configuration's tabs, which sends no
     // PAGE_PICKED: drawn as it is pressed, for the same reason as leaveOwn's.

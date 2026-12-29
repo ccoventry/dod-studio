@@ -299,6 +299,11 @@ test('what the button does is today\'s setting, and Render renders the captured 
   await expect(run(page)).toHaveAttribute('title', /captured and not rendered/);
   await tick(page, 'Through the window').check();
   await expect(run(page)).toHaveText('Render1');
+  // Where the missing folder is set is said as this look's Settings page names it.
+  await page.evaluate(() => document.querySelector('#render-export-dir-list .list-editor-remove-btn').click());
+  await tick(page, 'Through the window').uncheck();
+  await tick(page, 'Through the window').check();
+  await expect(run(page)).toHaveAttribute('title', 'Add an export folder in Settings, under Where files go first.');
 });
 
 test('a row\'s Render sends its own take and follows it to the video', async ({ page }) => {

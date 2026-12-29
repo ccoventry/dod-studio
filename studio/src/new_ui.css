@@ -257,7 +257,8 @@ html.new-ui .shell-sidebar button:focus-visible {
 }
 
 /* It takes the keyboard's place when a page opens, and is nothing to press. */
-.shell-title:focus {
+.shell-title:focus,
+html.new-ui :is(.demos-title, .clips-title):focus {
   outline: none;
 }
 
