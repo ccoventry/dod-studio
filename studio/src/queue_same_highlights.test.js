@@ -48,6 +48,14 @@ describe('createQueueSameHighlights', () => {
     expect(same.repeatOf(demos[0].streaks[0])).toBeNull();
   });
 
+  it('works the answer out again for another list in the same turn', () => {
+    let demos = queue();
+    const same = createQueueSameHighlights({ getDemos: () => demos, log: vi.fn(), now: () => 0 });
+    expect(same.repeatOf(demos[0].streaks[0])).not.toBeNull();
+    demos = demos.slice(0, 1);
+    expect(same.repeatOf(demos[0].streaks[0])).toBeNull();
+  });
+
   it('works the answer out again when a rescan replaces a demo\'s highlights', async () => {
     const { demos, same } = setUp();
     const old = demos[0].streaks[0];

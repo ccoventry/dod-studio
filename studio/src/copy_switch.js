@@ -174,6 +174,10 @@ export function createCopySwitch({
    *  part in the scan (queue_scan.js). */
   function settleBrought(demo, better, { takeBackMarks, cancelled }) {
     const name = fileNameOf(better.path);
+    if (!getDemos().includes(better)) {
+      refuse(demo, S.SWITCH_NOTHING);
+      return { leftOut: [], replaced: [] };
+    }
     // The scan put it in the list as it was, which may have been looked at this turn.
     checked = null;
     const isHere = getDemos().includes(demo);
@@ -194,6 +198,7 @@ export function createCopySwitch({
     const why = heldBack(demo);
     if (why) return refuse(demo, why);
     let settled = null;
+    let later = null;
     let isCancelled = false;
     let row = null;
     await scan([path], {
@@ -202,16 +207,30 @@ export function createCopySwitch({
       settle: async ([better], options) => {
         isCancelled = options.cancelled;
         row = options.copies?.[0]?.sameAs ?? null;
-        // The good one's saved marks, so its notes and the demo's are joined. Not waited for
-        // while the user is asked about them: that would hold up the next scan.
-        if (better) await lookedUp();
-        if (better) settled = settleBrought(demo, better, options);
+        // The good one's saved marks first, so its notes and the demo's are joined.
+        const asking = better && await lookedUp();
+        // While the user is asked about them the scan ends: it would hold up the next one.
+        if (asking) later = asking.answered.then(() => settleLate(demo, better, options)).catch((err) => { log(S.failedLog(err)); return false; });
+        else if (better) settled = settleBrought(demo, better, options);
         return settled ?? { leftOut: [], replaced: [] };
       },
     });
+    if (later) return later;
     if (!settled && row && !isCancelled) return switchToRow(demo, path, row);
     if (!settled) refuse(demo, isCancelled ? S.SWITCH_CANCELLED : S.switchNotScanned(fileNameOf(path)));
     return settled?.replaced.length > 0;
+  }
+
+  /** settleBrought once the user was asked about the saved marks, with the page's part, which
+   *  the scan does otherwise. Both stay when nothing can be taken out by then. */
+  function settleLate(demo, better, options) {
+    const held = heldBack(demo) ?? heldBack(better);
+    if (held) return refuse(demo, held);
+    const isSwitched = settleBrought(demo, better, options).replaced.length > 0;
+    const open = isSwitched ? better : demo;
+    if (getDemos().includes(open)) openDemo(open);
+    regroupMatches();
+    return isSwitched;
   }
 
   /** Switches `demo` to `row`, which the scan found to be the same demo as the file at `path`.

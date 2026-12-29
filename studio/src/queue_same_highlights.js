@@ -54,8 +54,9 @@ export function createQueueSameHighlights({ getDemos, log = logFrontendEvent, no
   let signature = null;
   let result = NONE;
   // Checked once per turn of the event loop: a draw of the whole queue asks
-  // once per highlight, and the queue only changes between turns.
-  let checkedThisTurn = false;
+  // once per highlight, and the queue only changes between turns, or
+  // with its list: the one checked this turn, or null.
+  let checked = null;
   // The counts the activity log last heard (null: none yet), so each change is logged once.
   let logged = null;
 
@@ -63,10 +64,10 @@ export function createQueueSameHighlights({ getDemos, log = logFrontendEvent, no
    *  matching runs again when the queue's demos change; which copy is kept,
    *  when the owner's work or answers on a matched highlight change. */
   function current() {
-    if (checkedThisTurn) return result;
-    checkedThisTurn = true;
-    queueMicrotask(() => { checkedThisTurn = false; });
     const demos = getDemos() || [];
+    if (checked === demos) return result;
+    checked = demos;
+    queueMicrotask(() => { checked = null; });
     const shapeNow = shapeOf(demos);
     if (!sameShape(shapeNow, shape)) {
       const startedAt = now();
