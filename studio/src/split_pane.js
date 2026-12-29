@@ -156,6 +156,7 @@ export function initSplitPane() {
     const box = document.createElement('div');
     box.className = 'split-demo';
     box.dataset.demo = String(i);
+    box.dataset.demoPath = d.path;
     box.innerHTML = `
         <div class="split-demo-head">
           <strong class="split-demo-name" title="${escapeHtml(d.path)}">${escapeHtml(fileNameOf(d.path))}</strong>
@@ -246,7 +247,7 @@ export function initSplitPane() {
       const written = outcome?.written ?? [];
       const heading = outcome?.cancelled ? STRINGS.SPLIT.cancelledSplit(written.length) : STRINGS.SPLIT.wrote(written.length);
       result.innerHTML = `${escapeHtml(heading)}<ul class="split-written">${
-        written.map((w, k) => `<li>${escapeHtml(STRINGS.SPLIT.writtenLine(fileNameOf(w.path), clockLong(w.seconds), mb(w.size_bytes)))}
+        written.map((w, k) => `<li data-demo-path="${escapeHtml(w.path)}">${escapeHtml(STRINGS.SPLIT.writtenLine(fileNameOf(w.path), clockLong(w.seconds), mb(w.size_bytes)))}
           <button type="button" class="split-reveal" data-k="${k}">${escapeHtml(STRINGS.SPLIT.SHOW_IN_FOLDER)}</button></li>`).join('')
       }</ul>`;
       result.querySelectorAll('.split-reveal').forEach((b) => {

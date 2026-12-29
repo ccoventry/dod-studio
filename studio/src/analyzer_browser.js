@@ -581,7 +581,7 @@ function renderDemoTable() {
     const classes = ['analyzer-demo-row', isSelected ? 'selected' : '', isCursor ? 'keyboard-selected' : ''].filter(Boolean).join(' ');
     const player = filteredPlayerIn(entry);
     const role = player ? ` · ${player.recorder ? STRINGS.ANALYZER.ROLE_RECORDED : STRINGS.ANALYZER.ROLE_PLAYED}` : '';
-    return `<tr class="${classes}" data-path="${esc(entry.path)}" title="${esc(entry.path)}">
+    return `<tr class="${classes}" data-path="${esc(entry.path)}" data-demo-path="${esc(entry.path)}" title="${esc(entry.path)}">
       <td>${esc(entry.name)}</td>
       <td>${esc(demoTypeOf(entry) + role)}</td>
       <td>${esc(mapCellText(entry, { reading: STRINGS.ANALYZER.MAP_READING, dash: STRINGS.ANALYZER.EMPTY_DASH }))}</td>

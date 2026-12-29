@@ -158,6 +158,7 @@ export function createRepairPane() {
   /// before), where it breaks, size, and its Repair button.
   function addRow(d) {
     const tr = document.createElement('tr');
+    tr.dataset.demoPath = d.path;
     const name = fileNameOf(d.path);
     const maps = (d.maps || []).length > 1
       ? `<span class="split-demo-meta" title="${escapeHtml(d.maps.join(', '))}">${escapeHtml(R.mapsCount(d.maps.length))}</span> `

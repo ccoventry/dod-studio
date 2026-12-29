@@ -247,6 +247,8 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     const row = document.createElement('tr');
     row.className = 'queue-attention-row';
     row.dataset.kind = item.kind;
+    // Its menu is one demo's (demo_file_menu.js); a group's row is about two.
+    if (item.demos.length === 1) row.dataset.demoPath = item.demos[0].path;
     const name = cell('queue-attention-demo');
     name.textContent = item.demos.map(nameOf).join(', ');
     name.title = item.demos.map(nameOf).join('\n');

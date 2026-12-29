@@ -66,6 +66,7 @@ import { createReviewMissingDemos } from './review_missing_demos.js';
 import { createQueueState } from './queue_state.js';
 import { createQueueScan } from './queue_scan.js';
 import { startFindByPlayer } from './find_by_player.js';
+import { startDemoFileMenu } from './demo_file_menu.js';
 import { createProjectRescan } from './project_rescan.js';
 import { createRescanRecent, isRescanRecentRunning } from './rescan_recent.js';
 import { createQueueMatchGroups } from './queue_match_groups.js';
@@ -601,6 +602,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   startOpenFromExplorer({ openProject, isScanning, persist: () => persistAppSettings(),
     addDemosToQueue: (paths) => triggerAutoScan(paths, { pickedFiles: true, leaveOutCopies: true }) });
   startFindByPlayer({ getDemos: queue.getDemos, getPinnedFolders: demoFolders.pinned, addDemos: (paths) => triggerAutoScan(paths, { pickedFiles: true, leaveOutCopies: true }) });
+  startDemoFileMenu({ getDemos: queue.getDemos, addDemos: (paths) => triggerAutoScan(paths, { pickedFiles: true, leaveOutCopies: true }), ensureDemoFiles });
 
   // Ctrl+N/O/S, swallowed reload keys, no browser context menu: app_shortcuts.js.
   startAppShortcuts();

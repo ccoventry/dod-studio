@@ -139,3 +139,14 @@ test('the Demos list says how many test demos it left out', async ({ page }) => 
     '2 test demos left out (Configuration → Pipeline → Show Test Demos).',
   ]);
 });
+
+test('a right click on a demo in the list offers to add it, and opens nothing by itself (#1111)', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => { window.__openDemo('D:\\Users\\name\\x.dem'); });
+  const other = row(page, 'D:\\Users\\name\\a.dem');
+  await other.click({ button: 'right' });
+  await expect(other).not.toHaveClass(/selected/);
+  await expect(page.locator('.context-menu-item')).toHaveText(['Add to Queue', 'Open Folder in Explorer', 'Copy Demo Name', 'Copy Path']);
+  await page.locator('.context-menu-item', { hasText: 'Add to Queue' }).click();
+  expect(await page.evaluate(() => window.__added)).toEqual([['D:\\Users\\name\\a.dem']]);
+});

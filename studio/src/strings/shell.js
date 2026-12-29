@@ -108,6 +108,13 @@ export const SHELL_STRINGS = {
     copyFailedLog: (what, err) => `Right-click menu: could not copy ${what.toLowerCase()}: ${err}`,
     openFolderLog: (path) => `Right-click menu: opened the folder of ${path} in Explorer.`,
   },
+  // The menu of a demo listed outside the queue (demo_file_menu.js), beside CONTEXT_MENU's own.
+  DEMO_FILE_MENU: {
+    ADD: 'Add to Queue',
+    ALREADY_ADDED: 'This demo is in the queue already.',
+    adding: (name) => `Adding ${name} to the queue.`,
+    addLog: (path) => `Right-click menu: adding ${path} to the queue.`,
+  },
   // ── Draggable splits between panels (#47) ────────────────────────────────
   LAYOUT: {
     SPLIT_HANDLE_TITLE: 'Drag to resize, double-click to reset',

@@ -71,6 +71,10 @@
     const { initAnalyzerPane, openAnalyzerDemo } = await import('/src/analyzer_pane.js');
     initAnalyzerPane({ getPinnedFolders: () => [], getDemoFolderHistory: () => [] });
     window.__openDemo = openAnalyzerDemo;
+    // The Demos list's right-click menu (#1111), with nothing in the queue.
+    const { startDemoFileMenu } = await import('/src/demo_file_menu.js');
+    window.__added = [];
+    startDemoFileMenu({ getDemos: () => [], addDemos: (paths) => { window.__added.push(paths); }, ensureDemoFiles: async () => true });
     window.__harnessReady = true;
   </script>
 </body>

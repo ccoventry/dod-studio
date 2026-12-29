@@ -148,6 +148,11 @@ export const DEMOS_PAGE_STRINGS = {
         // One row's own look says its demo's name and no count.
         result: (found) => (found.name ? MISSING_DEMOS : missingCounts).result(found),
       },
+      DEMO_FILE_MENU: {
+        ADD: 'Add to Demos',
+        ALREADY_ADDED: 'This demo is in Demos already.',
+        adding: (name) => `Adding ${name} to Demos.`,
+      },
       QUEUE_ATTENTION: withBigNumbers(QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION, ['barText', 'removeAllConfirm']),
     },
 
