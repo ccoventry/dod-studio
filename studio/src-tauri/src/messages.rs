@@ -751,6 +751,32 @@ pub fn copy_is_the_kept_copy(copy: &Path) -> String {
     format!("Not deleted: {} is the copy being kept", shown(copy))
 }
 
+/// The copy and the kept one can't be told to be two files (#844).
+pub fn copy_may_be_the_kept_copy(copy: &Path, keep: &Path, err: impl Display) -> String {
+    format!(
+        "Not deleted: {} may be the same file as the copy being kept, {}, by another path: {}",
+        shown(copy),
+        shown(keep),
+        err
+    )
+}
+
+pub fn kept_copy_goes_too(copy: &Path, keep: &Path) -> String {
+    format!(
+        "Not deleted: the copy {} was to be kept for, {}, is ticked to be deleted too",
+        shown(copy),
+        shown(keep)
+    )
+}
+
+pub fn changed_since_compared(copy: &Path, keep: &Path) -> String {
+    format!(
+        "Not deleted: {} or the copy being kept, {}, changed or went away after they were compared",
+        shown(copy),
+        shown(keep)
+    )
+}
+
 pub fn copy_compare_failed(copy: &Path, keep: &Path, err: impl Display) -> String {
     format!(
         "Not deleted: {} could not be compared with {}: {}",

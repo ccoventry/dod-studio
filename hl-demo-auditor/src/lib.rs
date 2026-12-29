@@ -11,6 +11,8 @@ mod keys;
 mod lanes;
 pub mod messages;
 pub mod repair;
+#[cfg(test)]
+mod test_support;
 mod walk;
 mod zips;
 /// The demo key's hash, defined once in `analysis` (#1107).
@@ -26,6 +28,8 @@ pub use walk::{
 
 use duplicates::find_duplicates_with;
 use lanes::Readers;
+
+pub mod kept_copy;
 
 /// A demo file's identity: its size plus an FNV-1a hash of its first 64 KB.
 ///

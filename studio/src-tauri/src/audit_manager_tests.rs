@@ -283,6 +283,20 @@ fn the_kept_copy_itself_or_a_missing_one_is_never_a_reason_to_delete() {
     assert!(!Refusal::Other(err).into_failure("x".into()).not_a_copy);
 }
 
+/// One file at two paths, as a NAS listed by its name and by its address
+/// shows it, is a perfect copy of itself: deleting it deletes the demo.
+#[test]
+fn the_kept_copy_by_another_path_is_never_deleted() {
+    let s = Scratch::new("one_file");
+    let keep = s.file("keep.dem", &demo_bytes(1));
+    let same = s.0.join("same.dem");
+    std::fs::hard_link(&keep, &same).unwrap();
+    let Err(Refusal::Other(err)) = check_same_contents(&same, &keep) else {
+        panic!("the kept file by another path must be refused");
+    };
+    assert!(err.contains("is the copy being kept"), "{err}");
+}
+
 fn kept_order(files: &[&str], rules: &KeepRules) -> Vec<String> {
     order_for_keeping(paths(files), rules)
         .into_iter()

@@ -17,6 +17,7 @@
 //! only. The names here still say `zip` (`ZipAt`, `lookInZips`) for any of
 //! the three: they are the wire and settings names zip support shipped with.
 
+use hl_demo_auditor::kept_copy::{CopyAndKept, Deleted, delete_unchanged, kept_goes_too};
 use hl_demo_auditor::{
     AuditProgress, Backup, DuplicateGroup, KeyCache, ZipRef, find_duplicates_in, scan_roots,
     scan_roots_and_zips,
@@ -602,6 +603,10 @@ pub struct DeleteCopy {
     pub keep: String,
 }
 
+/// The copies deleted between two looks at whether each is still as it was
+/// compared: as many as the Recycle Bin takes in one call.
+const DELETED_AT_ONCE: usize = 50;
+
 /// Bytes read from each file per comparison step.
 const COMPARE_CHUNK: usize = 1 << 20;
 
@@ -631,6 +636,17 @@ fn check_same_contents(copy: &Path, keep: &Path) -> Result<(), Refusal> {
         && a == b
     {
         return Err(Refusal::Other(crate::messages::copy_is_the_kept_copy(copy)));
+    }
+    // A NAS by its name and by its address: two canonical paths, one file.
+    match native::sys::two_files::are_two_files(copy, keep) {
+        Ok(true) => {}
+        Ok(false) => {
+            return Err(Refusal::Other(crate::messages::copy_is_the_kept_copy(copy)));
+        }
+        Err(e) => {
+            let why = crate::messages::copy_may_be_the_kept_copy(copy, keep, e);
+            return Err(Refusal::Other(why));
+        }
     }
     let unreadable =
         |e: std::io::Error| Refusal::Other(crate::messages::copy_compare_failed(copy, keep, e));
@@ -684,7 +700,8 @@ fn compare_readers(
 
 /// Deletes the picked copies: to the Recycle Bin, or for good when
 /// `permanent`. Each is first compared byte for byte with the copy its group
-/// keeps, and one that differs is not deleted. Emits `audit_delete_progress`
+/// keeps, and one that differs is not deleted, nor one that changed, or whose
+/// kept copy did, by the time its turn to be deleted comes. Emits `audit_delete_progress`
 /// (`step` "checking" then "deleting", `done`, `total`), throttled.
 pub fn delete_audit_files_impl(
     app_handle: &AppHandle,
@@ -710,50 +727,65 @@ pub fn delete_audit_files_impl(
     let checking = copies.len();
     let cache_file = key_cache_file();
     let mut cache = KeyCache::load(&cache_file);
+    let pairs: Vec<_> = copies
+        .iter()
+        .map(|c| (Path::new(&c.path), Path::new(&c.keep)))
+        .collect();
+    let kept_goes_too = kept_goes_too(&pairs);
     let mut deletable = vec![];
-    for (i, copy) in copies.into_iter().enumerate() {
-        let path = Path::new(&copy.path);
-        let keep = Path::new(&copy.keep);
-        match check_deletable(path)
+    for (i, (path, keep)) in pairs.into_iter().enumerate() {
+        let pair = CopyAndKept::look(path, keep);
+        let checked = check_deletable(path)
             .map_err(Refusal::Other)
-            .and_then(|()| check_same_contents(path, keep))
-        {
-            Ok(()) => deletable.push(copy.path),
+            .and_then(|()| {
+                if kept_goes_too[i] {
+                    let why = crate::messages::kept_copy_goes_too(path, keep);
+                    return Err(Refusal::Other(why));
+                }
+                check_same_contents(path, keep)
+            });
+        match checked {
+            Ok(()) => deletable.push(pair),
             Err(refusal) => {
                 if matches!(refusal, Refusal::NotACopy(_)) {
                     remember_differing(&mut cache, path, keep);
                 }
-                outcome.failed.push(refusal.into_failure(copy.path))
+                outcome
+                    .failed
+                    .push(refusal.into_failure(copies[i].path.clone()))
             }
         }
         emit("checking", i + 1, checking);
     }
     let total = deletable.len();
-    let mut report = |done: usize| emit("deleting", done, total);
-
-    let errors: Vec<Option<String>> = if permanent {
-        let mut errors = Vec::with_capacity(total);
-        for (i, path) in deletable.iter().enumerate() {
-            errors.push(std::fs::remove_file(path).err().map(|e| e.to_string()));
-            report(i + 1);
+    let mut handled = 0;
+    let deleted = delete_unchanged(deletable, DELETED_AT_ONCE, |list| {
+        let before = handled;
+        handled += list.len();
+        if permanent {
+            let errors = list.iter().map(|path| std::fs::remove_file(path).err());
+            let errors = errors.map(|e| e.map(|e| e.to_string())).collect();
+            emit("deleting", handled, total);
+            errors
+        } else {
+            native::sys::recycle_bin::recycle(list, |done| emit("deleting", before + done, total))
         }
-        errors
-    } else {
-        let list = deletable.iter().map(PathBuf::from).collect();
-        native::sys::recycle_bin::recycle(list, &mut report)
-    };
-    for (path, error) in deletable.into_iter().zip(errors) {
-        match error {
-            None => {
-                cache.forget(Path::new(&path));
-                outcome.deleted.push(path)
+    });
+    emit("deleting", total, total);
+    for (pair, what) in deleted {
+        let path = pair.copy().to_string_lossy().into_owned();
+        let error = match what {
+            Deleted::Yes => {
+                cache.forget(pair.copy());
+                outcome.deleted.push(path);
+                continue;
             }
-            Some(e) => outcome.failed.push(DeleteFailure {
-                error: crate::messages::failed_to_delete_audit_file(Path::new(&path), e),
-                path,
-                not_a_copy: false,
-            }),
-        }
+            Deleted::Changed => crate::messages::changed_since_compared(pair.copy(), pair.kept()),
+            Deleted::Failed(e) => crate::messages::failed_to_delete_audit_file(pair.copy(), e),
+        };
+        outcome
+            .failed
+            .push(Refusal::Other(error).into_failure(path));
     }
     let _ = cache.save(&cache_file);
     for line in crate::messages::audit_delete::end_logs(&outcome, started.elapsed().as_secs_f64()) {

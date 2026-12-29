@@ -27,6 +27,7 @@ use source_tree::{blank_comments_and_strings, read, relative, rust_files};
 
 /// The `Scratch` guards themselves, which wrap `temp_dir()` on purpose.
 const HELPERS: &[&str] = &[
+    "hl-demo-auditor/src/test_support.rs",
     "native/src/test_support.rs",
     "studio/src-tauri/src/test_support.rs",
 ];
