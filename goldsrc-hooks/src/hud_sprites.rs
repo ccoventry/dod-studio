@@ -29,6 +29,9 @@
 //! (#428): `SPR_Set` also notes whether the sheet is one of the crosshair's,
 //! and a draw of it goes through `player_crosshair::swap`.
 //!
+//! And they keep the game from drawing a sprite it has already unloaded, which
+//! crashes the engine (`hud_sprite_guard`, #2480).
+//!
 //! Installed from `engine/client_exports.rs` as soon as client.dll's `Initialize` has run,
 //! before the HUD's first `VidInit` loads its sheets (a hook put in on the
 //! first `add` would never see those loads and could not name a handle).
@@ -194,8 +197,9 @@ fn note_drawn(sheet: &str) {
 static HANDLES: RwLock<Vec<(i32, String)>> = RwLock::new(Vec::new());
 
 /// What `SPR_Set` picked last: the index into [`HANDLES`] (`usize::MAX` for
-/// unknown), and whether that whole sheet is hidden. Atomics, since the draws
-/// run many times a frame.
+/// unknown), and whether none of it is drawn: the whole sheet is hidden, or
+/// the game has unloaded it (`hud_sprite_guard`). Atomics, since the draws run
+/// many times a frame.
 static CURRENT: AtomicUsize = AtomicUsize::new(usize::MAX);
 static CURRENT_HIDDEN: AtomicBool = AtomicBool::new(false);
 /// The handle and colour `SPR_Set` was given last, and whether its sheet is
@@ -256,7 +260,7 @@ unsafe extern "C" fn hook_spr_load(name: *const c_char) -> i32 {
 
 unsafe extern "C" fn hook_spr_set(handle: i32, r: i32, g: i32, b: i32) {
     use crate::player_crosshair::Sheet;
-    let (index, hidden, sheet, soft) = match HANDLES.read() {
+    let (index, hidden, unloaded, sheet, soft) = match HANDLES.read() {
         Ok(map) => match map.iter().position(|(h, _)| *h == handle) {
             Some(i) => {
                 let path = &map[i].1;
@@ -264,22 +268,27 @@ unsafe extern "C" fn hook_spr_set(handle: i32, r: i32, g: i32, b: i32) {
                 (
                     i,
                     crate::hide_asset::should_hide(path, DrawnAs::HudSprite),
+                    crate::hud_sprite_guard::unloaded(handle, path),
                     Sheet::of(path),
                     crate::hud_sprite_edges::soft_sheet(path),
                 )
             }
-            None => (usize::MAX, false, Sheet::Other, 0),
+            None => (usize::MAX, false, false, Sheet::Other, 0),
         },
-        Err(_) => (usize::MAX, false, Sheet::Other, 0),
+        Err(_) => (usize::MAX, false, false, Sheet::Other, 0),
     };
     CURRENT.store(index, Ordering::Relaxed);
     CURRENT_SOFT.store(soft, Ordering::Relaxed);
-    CURRENT_HIDDEN.store(hidden, Ordering::Relaxed);
+    CURRENT_HIDDEN.store(hidden || unloaded, Ordering::Relaxed);
     CURRENT_HANDLE.store(handle, Ordering::Relaxed);
     for (slot, value) in CURRENT_RGB.iter().zip([r, g, b]) {
         slot.store(value, Ordering::Relaxed);
     }
     CURRENT_SHEET.store(sheet as u8, Ordering::Relaxed);
+    if unloaded {
+        // The engine's SPR_Set reads the model without looking (#2480).
+        return;
+    }
     let real = REAL_SPR_SET.load(Ordering::Acquire);
     if !real.is_null() {
         let real: SprSetFn = unsafe { std::mem::transmute(real) };
@@ -287,8 +296,9 @@ unsafe extern "C" fn hook_spr_set(handle: i32, r: i32, g: i32, b: i32) {
     }
 }
 
-/// Whether the draw about to happen is of something hidden: the whole sheet,
-/// or this rectangle of it as a hidden `hud.txt` entry.
+/// Whether the draw about to happen is of something hidden: the whole sheet
+/// (or one the game has unloaded), or this rectangle of it as a hidden
+/// `hud.txt` entry.
 fn skip_draw(prc: *const Wrect) -> bool {
     if CURRENT_HIDDEN.load(Ordering::Relaxed) {
         return true;
@@ -577,6 +587,10 @@ pub fn install() {
     }
     if done == hooks.len() {
         INSTALLED_AT.store(gengfuncs as usize, Ordering::Release);
+        // Only with every draw hooked: a skipped `SPR_Set` relies on the
+        // draws after it being dropped too.
+        // Safety: the live copy.
+        unsafe { crate::hud_sprite_guard::install(gengfuncs) };
     }
     unsafe {
         crate::debug::report(&format!(
@@ -628,6 +642,91 @@ mod tests {
             (icons[0].rect.left, icons[0].rect.top),
             (icons[1].rect.left, icons[1].rect.top)
         );
+    }
+
+    static ENGINE_SETS: RwLock<Vec<i32>> = RwLock::new(Vec::new());
+    static ENGINE_DRAWS: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "C" fn engine_set(handle: i32, _: i32, _: i32, _: i32) {
+        ENGINE_SETS.write().unwrap().push(handle);
+    }
+    unsafe extern "C" fn engine_draw(_: i32, _: i32, _: i32, _: *const Wrect) {
+        ENGINE_DRAWS.fetch_add(1, Ordering::Relaxed);
+    }
+    /// The engine's list after a load emptied it: 9002 still has a model.
+    unsafe extern "C" fn engine_sprite(handle: i32) -> *const c_void {
+        if handle == 9002 {
+            std::ptr::dangling()
+        } else {
+            std::ptr::null()
+        }
+    }
+
+    /// #2480: the item icon a player carries is drawn once more after a demo
+    /// load emptied the engine's sprite list. The numbers are far above any
+    /// other test's.
+    #[test]
+    fn a_sprite_the_game_has_unloaded_never_reaches_the_engine() {
+        const UNLOADED: i32 = 9001;
+        const LOADED: i32 = 9002;
+        const NEVER_HANDED_OUT: i32 = 9003;
+        HANDLES.write().unwrap().extend([
+            (UNLOADED, "sprites/obj_icons/test_tnt.spr".to_string()),
+            (LOADED, "sprites/test_hud.spr".to_string()),
+        ]);
+        REAL_SPR_SET.store(engine_set as *mut c_void, Ordering::Release);
+        for slot in [
+            &REAL_SPR_DRAW,
+            &REAL_SPR_DRAW_HOLES,
+            &REAL_SPR_DRAW_ADDITIVE,
+        ] {
+            slot.store(engine_draw as *mut c_void, Ordering::Release);
+        }
+        let rect = Wrect {
+            left: 0,
+            right: 8,
+            top: 0,
+            bottom: 8,
+        };
+        let draw_all = |handle| {
+            ENGINE_SETS.write().unwrap().clear();
+            ENGINE_DRAWS.store(0, Ordering::Relaxed);
+            // Safety: stand-ins for the engine's functions, and a live rect.
+            unsafe {
+                hook_spr_set(handle, 255, 255, 255);
+                hook_spr_draw(0, 0, 0, &rect);
+                hook_spr_draw_holes(0, 0, 0, &rect);
+                hook_spr_draw_additive(0, 0, 0, &rect);
+            }
+            (
+                ENGINE_SETS.read().unwrap().clone(),
+                ENGINE_DRAWS.load(Ordering::Relaxed),
+            )
+        };
+
+        crate::hud_sprite_guard::set_for_test(engine_sprite as *mut c_void);
+        assert_eq!(draw_all(UNLOADED), (vec![], 0), "skipped whole");
+        assert_eq!(draw_all(LOADED), (vec![LOADED], 3), "the next one draws");
+        assert_eq!(
+            draw_all(NEVER_HANDED_OUT),
+            (vec![NEVER_HANDED_OUT], 3),
+            "a number SPR_Load never gave is left to the engine"
+        );
+
+        crate::hud_sprite_guard::set_for_test(std::ptr::null_mut());
+        assert_eq!(
+            draw_all(UNLOADED),
+            (vec![UNLOADED], 3),
+            "guard off: as before"
+        );
+        REAL_SPR_SET.store(std::ptr::null_mut(), Ordering::Release);
+        for slot in [
+            &REAL_SPR_DRAW,
+            &REAL_SPR_DRAW_HOLES,
+            &REAL_SPR_DRAW_ADDITIVE,
+        ] {
+            slot.store(std::ptr::null_mut(), Ordering::Release);
+        }
     }
 
     #[test]
