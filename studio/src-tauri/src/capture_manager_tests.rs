@@ -45,7 +45,7 @@ fn obs_drop_rate_payload_rounds_and_names_the_take() {
 }
 
 /// Render While Capturing (#861) renders a batch's takes only when the
-/// setting is on, the batch is not AGR, and it is not a Test Capture (#2113).
+/// setting is on, the batch is not AGR, and it is not a test's (#2113, #646).
 #[test]
 fn render_while_capturing_needs_the_setting_a_non_agr_batch_and_no_test_capture() {
     use native::patch::CaptureMode;
@@ -65,6 +65,12 @@ fn render_while_capturing_needs_the_setting_a_non_agr_batch_and_no_test_capture(
         true,
         CaptureMode::DirectToVideo,
         "test_capture_20261217_100000"
+    ));
+    // The OBS capture test's clip (#646).
+    assert!(!renders_while_capturing(
+        true,
+        CaptureMode::Obs,
+        "obs_test_20261217_100000_120fps"
     ));
 }
 
