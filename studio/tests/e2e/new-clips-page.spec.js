@@ -2,7 +2,7 @@
 // for each, the one main button, and today's render list behind it. The real app shell,
 // with a project open.
 import { test, expect } from './fixtures.js';
-import { bootClips, job, makeDemos, makeProject, sendJobs } from './new-clips-page-data.js';
+import { bootClips, job, makeDemos, makeProject, sendJobs, openMenu } from './new-clips-page-data.js';
 
 const rows = (page) => page.locator('.clip-item');
 const row = (page, name) => rows(page).filter({ hasText: name });
@@ -11,13 +11,6 @@ const filters = (page) => page.locator('.clips-find');
 const run = (page) => page.locator('.clips-run-btn');
 const tickWords = (page) => page.locator('.clips-tick-words');
 const tab = (page, name) => page.locator('.clips-tab').filter({ hasText: name });
-/** Presses a clip's ⋯ once the list stopped scrolling to it: a scroll closes the menu. */
-const openMenu = async (clip) => {
-  const more = clip.locator('.clip-more');
-  await more.scrollIntoViewIfNeeded();
-  await more.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
-  await more.click();
-};
 const menuItem = (page, name) => page.locator('.context-menu-item').filter({ hasText: name });
 const toast = (page, text) => page.locator('#toast-container').getByText(text);
 const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c).map((i) => i.args), cmd);
