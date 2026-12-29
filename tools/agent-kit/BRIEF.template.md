@@ -173,6 +173,9 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   crash box you started is left on screen. A screenshot or a click that turns out to have hit another window:
   delete the file at once, say so plainly in your results, describe nothing it showed, and ask for the owner's
   eyes instead of a second automated try.
+- A game on a hidden desktop (`CreateDesktop`) shares the user's mouse all the same: use a hook DLL
+  that has `goldsrc-hooks/src/other_desktop.rs`, run `tools/agent-kit/mouse_guard.py` on the desktop in use from
+  before the game starts, and pass `--quiet` to `game_probe.py`, so it stays silent if its desktop is looked at.
 - Anything that listens to or records sound, and any clip made to show someone a moment: send the stock
   `stopsound` once after the demo has loaded and again after each `ds_demo_seek_to` settles, before the
   measured pass. It mutes the map's ambient loops (birds, fake mortars), which muddy any sound test.

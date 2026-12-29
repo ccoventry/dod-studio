@@ -816,11 +816,11 @@ fn the_file_is_written_through_a_temp_file_that_does_not_stay() {
     assert_eq!(saved(&path).jobs.len(), 2);
 }
 
-/// #1658: the scheduler's follower, from the manager's own handle (what
-/// `save_settings` updates), puts a path picked mid-batch into the config
-/// every job of the next pass is built from, and a Retry'd job runs it.
-#[test]
-fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
+/// #1658: the batch's follower, from the manager's own handle (what
+/// `save_settings` updates), puts a path picked mid-batch into the config of
+/// each job that starts after it, a Retry'd one included.
+#[tokio::test]
+async fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
     let manager = RenderManager::new();
     manager.ffmpeg().saved(&None);
     let jobs = recovered_jobs(&session(vec![autosave_job(
@@ -832,27 +832,49 @@ fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
         ffmpeg_path: "ffmpeg".to_string(),
         ..RenderConfig::default()
     };
-    let (mut config, mut follower, _) = manager.ffmpeg().start_blocking(queued);
-    let per_job = || PerJob {
-        export_directories: Vec::new(),
-        thread_share: 1,
-        clip_tag: None,
-        resumable: true,
-        live_thread_share: Default::default(),
-        segment_runners: Default::default(),
+    let (config, ffmpeg, _) = manager.ffmpeg().start_blocking(queued);
+    let started_now = async || {
+        let per_job = PerJob {
+            export_directories: Vec::new(),
+            thread_share: 1,
+            clip_tag: None,
+            resumable: true,
+            live_thread_share: Default::default(),
+            segment_runners: Default::default(),
+        };
+        let mut started = job_config(&config, &jobs[0], per_job);
+        let never = AtomicBool::new(false);
+        assert!(ffmpeg.apply_logged(&|_| {}, &never, &mut started).await);
+        started.ffmpeg_path
     };
-    assert!(follower.apply(&mut config).is_none());
-    assert_eq!(
-        job_config(&config, &jobs[0], per_job()).ffmpeg_path,
-        "ffmpeg"
-    );
+    let before = started_now().await;
+    assert_eq!(before, config.ffmpeg_path);
     let picked = std::env::current_exe()
         .unwrap()
         .to_string_lossy()
         .into_owned();
     manager.ffmpeg().saved(&Some(picked.clone()));
-    assert!(follower.apply(&mut config).is_some());
-    assert_eq!(job_config(&config, &jobs[0], per_job()).ffmpeg_path, picked);
+    assert_eq!(started_now().await, picked);
+}
+
+/// A render cancelled while its FFmpeg is looked for ends as one cancelled
+/// later does: the status first, then exactly one `Finished` (#2455).
+#[test]
+fn a_render_cancelled_before_it_begins_ends_cancelled() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    send_cancelled(&tx, "7".to_string());
+    drop(tx);
+    let updates: Vec<RenderUpdate> = rx.iter().collect();
+    assert!(
+        matches!(
+            &updates[..],
+            [
+                RenderUpdate::Status(status_of, status),
+                RenderUpdate::Finished(ended, false, Some(_)),
+            ] if status_of == "7" && status == "Cancelled" && ended == "7"
+        ),
+        "{updates:?}"
+    );
 }
 
 /// #1658, #1689: the settings line looks at no file, so a save of a path on a

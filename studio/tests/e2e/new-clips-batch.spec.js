@@ -69,7 +69,7 @@ test('Stop after this clip asks once, and what is left is one press away', async
   await expect(strip(page)).toContainText('Stopped after a clip. 2 not reached.');
   await expect(strip(page).getByRole('button', { name: 'Capture the 2 left' })).toBeEnabled();
   // A batch that was stopped renders nothing by itself: the strip offers it, not a message.
-  await expect(page.locator('#toast-container')).not.toContainText('Render tab');
+  await expect(page.locator('#toast-container')).not.toContainText('clips were not finished');
   await expect(strip(page).getByRole('button', { name: 'Render the 2 captured' })).toBeEnabled();
   // Their own stop is no fault.
   await expect(place(page, THIRD).locator('.clip-problem')).toHaveCount(0);

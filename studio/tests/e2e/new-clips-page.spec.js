@@ -419,7 +419,7 @@ async function finishWaits(page) {
     window.__send();
   }, folder);
   await endBatch(page, payload);
-  await expect(page.locator('#batch-status')).toContainText('waiting for the Render tab');
+  await expect(page.locator('#batch-status')).toContainText('waiting for the Clips page');
   return folder;
 }
 
