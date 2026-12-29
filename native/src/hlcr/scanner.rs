@@ -240,8 +240,8 @@ fn stream_dimensions(folder: &Path) -> (u32, u32) {
 }
 
 /// Frames in a stream folder, whichever shape it was captured in. The
-/// renderer counts a take with no sound's picture again with it when the
-/// render starts (#2300).
+/// renderer counts a take's picture again with it when the render starts
+/// ([`frames_now`]).
 pub(crate) fn stream_frame_count(folder: &Path) -> usize {
     if let Some(video) = stream_video_path(folder) {
         // Only AVI carries the count somewhere this cheap to reach. An
@@ -329,6 +329,16 @@ pub fn take_wav(folder: &Path) -> Option<PathBuf> {
     collect_wav_files(folder)
         .first()
         .map(|name| folder.join(name))
+}
+
+/// The frames the take of `clip` has now, for its render to count on: the
+/// larger of its row's count and what is on disk. A scan can stage a take the
+/// game is still writing, and nothing has to scan it again before it renders,
+/// so the row's count alone could cut the clip short. One folder listing, or
+/// an AVI's header.
+pub(crate) fn frames_now(clip: &ClipData) -> usize {
+    let stream = Path::new(&clip.take_folder).join(&clip.img_folder);
+    clip.frame_count.max(stream_frame_count(&stream))
 }
 
 /// Whether nothing under `block_folder` is a picture: no video file in any

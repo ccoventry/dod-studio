@@ -618,11 +618,12 @@ struct RenderJob {
 impl RenderJob {
     fn new(
         job_id: String,
-        clip: ClipData,
+        mut clip: ClipData,
         config: RenderConfig,
         tx: mpsc::Sender<RenderUpdate>,
         cancel: Arc<AtomicBool>,
     ) -> Self {
+        clip.frame_count = super::scanner::frames_now(&clip);
         let take_folder = PathBuf::from(&clip.take_folder);
         let (fps_used, fps_from_take) = super::take_meta::render_fps(&take_folder, config.fps);
         let is_hud = clip.clip_type == ClipType::HudOnly;

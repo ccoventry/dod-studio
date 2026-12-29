@@ -135,6 +135,30 @@ async fn a_take_of_three_segments_is_planned_in_three() {
     assert_eq!(spans, [30, 30, 10]);
 }
 
+/// A row staged while its take was still recording carries the frames there
+/// were then: the render plans every frame on disk as it starts, or the clip
+/// would be cut at the old count and still pass its own check.
+#[test]
+fn a_take_that_grew_since_its_scan_is_planned_whole() {
+    let root = Scratch::new("segmented_grown");
+    let take = bare_take(&root);
+    for frame in 0..90 {
+        std::fs::write(take.join("all").join(format!("{frame:05}.bmp")), b"").unwrap();
+    }
+    let config = || config_for(&[&root], RenderCodec::ProRes422, "ffmpeg");
+    let planned = |row_frames: usize| {
+        let clip = ClipData {
+            frame_count: row_frames,
+            ..clip_for(&take, None, false)
+        };
+        prepare(&job_for(clip, config()), FPS).map(|p| p.plan.total_frames)
+    };
+    assert_eq!(planned(70), Some(90));
+    // Short enough then for one piece, long enough now for segments.
+    assert_eq!(planned(20), Some(90));
+    assert_eq!(planned(90), Some(90));
+}
+
 #[tokio::test]
 async fn claiming_throws_away_this_takes_other_settings_and_keeps_other_takes() {
     let root = Scratch::new("segmented_stale");
@@ -1546,4 +1570,22 @@ async fn a_stop_nothing_explains_is_an_error_and_keeps_the_segments() {
         )
     );
     assert!(export.join(SEGMENTS_DIR).is_dir(), "the segments stay");
+}
+
+/// The same through FFmpeg: the clip holds the frames recorded after the scan.
+#[tokio::test]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+async fn a_take_scanned_while_it_recorded_renders_every_frame() {
+    let ffmpeg = real_ffmpeg();
+    let root = Scratch::new("segmented_grown_render");
+    let take = make_take(&ffmpeg, &root, false, false);
+    let out = root.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let stale = ClipData {
+        frame_count: FRAMES - 5,
+        ..clip_for(&take, None, false)
+    };
+    let config = config_for(&[&out], RenderCodec::ProRes422, &ffmpeg);
+    let clip = finished_clip(&render(stale, config).await);
+    assert_eq!(frame_hashes(&ffmpeg, &clip).len(), FRAMES);
 }
