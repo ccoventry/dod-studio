@@ -380,7 +380,7 @@ html.new-ui .modal .clips-needs .page-link {
   padding: 0;
 }
 
-html.new-ui .modal .clips-needs .page-link:hover:not(:disabled, .primary-btn) {
+html.new-ui .modal .clips-needs .page-link:hover:not(:disabled):not(.primary-btn) {
   background: none;
 }
 
