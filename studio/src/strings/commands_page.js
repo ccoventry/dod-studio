@@ -155,7 +155,7 @@ const COMMANDS = {
   ds_map_fix_old_build: { title: 'Fix demos on an older map build', what: "For a demo recorded on an older build of its map: draws each wall, door and water where it belongs, and hides what today's map no longer has." },
   ds_map_fix_dark_first_load: { title: 'Fix the dark first demo', what: 'The first demo after the game starts no longer plays far too dark.', note: 'Pre-Anniversary game only. Set it before the demo starts.' },
   ds_map_relight_on_gamma: { title: 'Gamma changes relight the map', what: 'A brightness, gamma or lightgamma change relights the map at once, so the world matches the players.', note: 'Pre-Anniversary game only.' },
-  ds_map_fix_forcehltv_models: { title: 'Map models with dem_forcehltv', what: "A POV demo played as HLTV draws the map's own models, like sandbags and banisters, which the game leaves out there." },
+  ds_map_fix_forcehltv_models: { title: 'Map models with dem_forcehltv', what: "A POV demo played as HLTV draws the map's own models, like sandbags and banisters, which the game leaves out there.", note: 'Turning it off takes effect from the next map.' },
 
   // Sound
   ds_sound_mute_voice_commands: { title: 'Mute voice commands', what: 'Silences "Fire in the hole!" and the other voice commands.' },
