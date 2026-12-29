@@ -29,6 +29,12 @@ export function codecSetup(mode, lists) {
   return { mode, codec: picked(), commands };
 }
 
+/** Whether a batch started now records its clips finished, for the page's own
+ *  settings. `lists` as `codecSetup`'s. */
+export function pageRecordsFinished(lists) {
+  return recordsFinished(codecSetup(document.querySelector('#config-capture-mode')?.value, lists));
+}
+
 /** What a second of a take is billed at, for the takes billed by their length
  *  rather than their frames: OBS's at its quality's rate (#1096), and one
  *  recorded in HEVC (NVENC) (#1863). `undefined` for any other. */

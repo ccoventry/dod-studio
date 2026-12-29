@@ -1,0 +1,25 @@
+/* help_page.css: the new look's Help page (help_page.js). Its `.help-` classes are only
+   in the page while the look is on (new_ui_css.test.js). */
+
+html.new-ui[data-page="help"] .help-page {
+  display: block;
+}
+
+.help-page > .page-card {
+  max-width: 860px;
+  padding-top: 0;
+}
+
+.help-page .page-row:first-child {
+  border-top: 0;
+}
+
+.help-page .page-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.help-moved {
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--muted);
+}

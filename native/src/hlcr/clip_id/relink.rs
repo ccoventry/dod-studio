@@ -31,7 +31,7 @@ pub const SEARCH_ENTRY_BUDGET: usize = 200_000;
 
 /// Extensions a render can have (`renderer::ffmpeg_args::encode_settings`,
 /// and an OBS take's own file copied by Skip).
-const VIDEO_EXTENSIONS: [&str; 5] = ["mov", "mp4", "mkv", "avi", "m4v"];
+pub const VIDEO_EXTENSIONS: [&str; 5] = ["mov", "mp4", "mkv", "avi", "m4v"];
 
 /// One rendered clip as the project recorded it.
 #[derive(Debug, Clone)]

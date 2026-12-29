@@ -307,3 +307,69 @@ fn test_layers_leave_a_lossless_codec_and_other_modes_alone() {
 fn test_default_is_the_one_proven_in_a_real_capture() {
     assert_eq!(CaptureCodec::default(), CaptureCodec::UtVideo);
 }
+
+/// The conversion to YUV as the finished picture's recording asks for it, on
+/// HLAE's own `bgr24`: FFmpeg's fast one rounds red and blue down, which shows
+/// as a green tint (#1863).
+#[test]
+fn test_the_finished_picture_keeps_the_games_colours() {
+    use std::io::Write;
+    let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
+        eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+        return;
+    };
+    let args = CaptureCodec::HevcNvenc.args();
+    let convert = |flags: &str| ["-sws_flags", flags, "-pix_fmt", "yuv420p"].map(String::from);
+    let pipe = |from: &str, to: &[String], picture: &[u8]| -> Vec<u8> {
+        let mut child = std::process::Command::new(&ffmpeg)
+            .args(["-v", "error", "-f", "rawvideo", "-s", "320x180"])
+            .args(["-pix_fmt", from, "-i", "-"])
+            .args(to)
+            .args(["-f", "rawvideo", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let picture = picture.to_vec();
+        let feed = std::thread::spawn(move || stdin.write_all(&picture));
+        let out = child.wait_with_output().unwrap();
+        feed.join().unwrap().unwrap();
+        out.stdout
+    };
+    // Columns of flat colour, as walls and sky are.
+    let game: Vec<u8> = (0..180)
+        .flat_map(|_| 0..320usize)
+        .flat_map(|x| [40 + x / 16 * 7, 60 + x / 16 * 6, 180 - x / 16 * 5])
+        .map(|v| v as u8)
+        .collect();
+    // How far each of blue, green and red is off on average, once read back.
+    let off = |to: &[String]| -> [f64; 3] {
+        let yuv = pipe("bgr24", to, &game);
+        let exact = "accurate_rnd+full_chroma_int";
+        let back = ["-sws_flags", exact, "-pix_fmt", "bgr24"].map(String::from);
+        let seen = pipe("yuv420p", &back, &yuv);
+        assert_eq!(seen.len(), game.len());
+        [0, 1, 2].map(|c| {
+            let sum: i64 = seen
+                .iter()
+                .zip(&game)
+                .skip(c)
+                .step_by(3)
+                .map(|(s, g)| i64::from(*s) - i64::from(*g))
+                .sum();
+            sum as f64 / (game.len() / 3) as f64
+        })
+    };
+    let ours = off(&convert(value_after(args, "-sws_flags")));
+    assert!(
+        ours.iter().all(|c| c.abs() < 0.5),
+        "blue, green, red: {ours:?}"
+    );
+    // What it is there for: without the flags, blue and red are too low.
+    let fast = off(&["-pix_fmt", "yuv420p"].map(String::from));
+    assert!(
+        fast[0] < -1.0 && fast[2] < -1.0,
+        "blue, green, red: {fast:?}"
+    );
+}

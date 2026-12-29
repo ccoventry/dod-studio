@@ -67,8 +67,14 @@ const CEILINGS: &[(&str, usize)] = &[
     // arm for the hook's freeze warning and `freeze_payload`, the event's
     // shape, with its test (the parsing is native's markers/game_freeze.rs,
     // the warning freeze_warning.js). Raised to 2341 by #621's tags: the `shots`
-    // and `through` fields a highlight carries to the page.
-    ("studio/src-tauri/src/capture_manager.rs", 2341),
+    // and `through` fields a highlight carries to the page. Raised to 2360 by
+    // #1863: a batch set to record finished clips settles its codec and has it
+    // tested before the game starts (movie_layers.rs, capture_guards.rs).
+    ("studio/src-tauri/src/capture_manager.rs", 2360),
+    // The batch's poll loop and nothing else. Over the prompt with "Stop after
+    // this clip": which marker starts and ends a clip, and the end of a hold
+    // the hook could not report (the ask itself is in stop.rs).
+    ("native/src/capture_engine/watch.rs", 1048),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
@@ -98,10 +104,16 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
-    ("studio/src-tauri/src/settings_manager.rs", 860),
+    // Raised to 865 by the new look's switch (#2454), one more such field, and
+    // to 890 by Likely Keeps' ticks (#2463), three more, and to 910 by the answer
+    // to Setup's question and its flag (#2464), two more.
+    ("studio/src-tauri/src/settings_manager.rs", 910),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
-    // capture fits on the drive (Continue / Hold / CannotFit).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1245),
+    // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
+    // Clips page's "Stop after this clip": it asks whether a take is still
+    // settling (its logic is in stop_after_clip.rs). +2: the clip event says
+    // whether the take was recorded finished (#1863).
+    ("studio/src-tauri/src/capture_room_manager.rs", 1252),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
@@ -152,7 +164,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app. Raised from
     // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
-    ("native/src/messages.rs", 2300),
+    // Raised again by #2302: the arguments that pick a word by its count.
+    // +1: the re-export of the finished recording's lines (#1863).
+    ("native/src/messages.rs", 2352),
     // Raised to 1957 by #2247, its size (1900) plus 3%: the 188 lines after
     // its `mod tests;` (`CameraView` and the camera pose lookups) went
     // uncounted until the count stopped ending at an out-of-line test module.
@@ -166,7 +180,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // in renderer/added_sound.rs (#1863).
     ("native/src/hlcr/renderer.rs", 1218),
     ("native/src/maps/bsp.rs", 1139),
-    ("native/src/patch/types.rs", 1082),
+    // +3: the finished picture's codec, its exact colours and why (#1863).
+    ("native/src/patch/types.rs", 1085),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one
     // job; the Undo log's journal lives in `demo_rename_journal.rs`. The
     // review's round 3 cases (a journal another program holds open at the

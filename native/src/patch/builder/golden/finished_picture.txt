@@ -204,7 +204,7 @@ alias sys_capture_done_path "mirv_movie_filename DOD_STUDIO_EXIT_TRIGGER; mirv_r
 # Direct-to-video capture
 mirv_movie_ffmpeg all enabled 1
 mirv_movie_ffmpeg all options "-c:v utvideo -pix_fmt gbrp {QUOTE}{AFX_STREAM_PATH}\video.avi{QUOTE}"
-mirv_movie_ffmpeg main options "-c:v hevc_nvenc -preset p4 -tune hq -rc constqp -qp 15 -pix_fmt yuv420p -tag:v hvc1 {QUOTE}{AFX_STREAM_PATH}\video.mp4{QUOTE}"
+mirv_movie_ffmpeg main options "-c:v hevc_nvenc -preset p4 -tune hq -rc constqp -qp 15 -sws_flags accurate_rnd+full_chroma_int -pix_fmt yuv420p -tag:v hvc1 {QUOTE}{AFX_STREAM_PATH}\video.mp4{QUOTE}"
 # Demo specific next demos
 alias dodstudio_chain_01_route_0 "mirv_movie_filename _dodstudio_capture_link_0/dodstudio_chain_01_b0"
 alias dodstudio_chain_01_next "playdemo dodstudio_chain_02"

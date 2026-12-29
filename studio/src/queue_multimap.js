@@ -15,6 +15,7 @@ import { ALREADY_REPAIRING } from './repair_error.js';
 import { isAlreadySplit, splitStatus } from './split_status.js';
 import { isDamagedDemo } from './repair_view.js';
 import { mapsToSplit, repairableStatus, splitDamageReason } from './repair_status.js';
+import { isPicked } from './capture_pick.js';
 import { pathKey } from './path_display.js';
 import { STRINGS } from './strings.js';
 
@@ -27,7 +28,7 @@ export function isMultiMapDemo(demo) {
 /** The demos with a highlight picked for the next batch that recorded more
  *  than one map. */
 export function pickedMultiMapDemos(demos) {
-  return (demos || []).filter((d) => isMultiMapDemo(d) && (d.streaks || []).some((s) => s.selected === true));
+  return (demos || []).filter((d) => isMultiMapDemo(d) && (d.streaks || []).some(isPicked));
 }
 
 /**

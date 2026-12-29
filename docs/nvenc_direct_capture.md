@@ -239,7 +239,7 @@ other by far more than any encoder costs, not which encoder is better.
 ## What it means
 
 - **On the same frames the pipe is within 0.07 VMAF of the render**; its 0.8 dB lower luma PSNR comes
-  from FFmpeg's default bgr24 conversion, which an output option likely removes (not tested in the pipe).
+  from FFmpeg's default bgr24 conversion, which Studio's options replace ("Measured since").
 - **The preset sets the capture's pace.** p6's ceiling (about 90 fps) is close to what its captures reached
   (72-80 fps); p4's (about 195) is not. #1816 found its NVENC renders limited by the Ut Video decode, so p4
   is expected to render no faster than p6 there; not measured. `h264_nvenc` p6's ceiling (147 fps) is
@@ -278,11 +278,12 @@ default. How a batch goes:
 The space check bills 6.2 GB a minute at 2560x1440 and 300 fps, 20% above the largest take measured
 (5.15 GB a minute, #1914's busy clip; quiet clips came to 2.7 to 4.8), scaled up for a bigger picture or a higher rate.
 
-**What it gives up:** the lossless original, and with it any later change of colours: the recording has
-FFmpeg's default conversion to 4:2:0, the same one a render uses today, so its clips match rendered ones
-in a project. #2128 (render colours) is about that conversion for both. Also, FFmpeg writes an MP4's index when the clip ends. A game killed or a PC that loses
-power mid-clip leaves a file nothing can read, so that clip has to be captured again; the clips before
-it are whole.
+**What it gives up:** the lossless original, and with it any later change of colours. The recording has
+the same BT.601 matrix a render uses today, so its clips match rendered ones in a project; #2128 (render
+colours) is about that matrix for both. `-sws_flags accurate_rnd+full_chroma_int` makes the conversion
+exact ("Measured since"). Also, FFmpeg writes an MP4's index when the clip ends. A game killed or a PC
+that loses power mid-clip leaves a file nothing can read, so that clip has to be captured again; the
+clips before it are whole.
 
 ## Measured since (2026-12-27)
 
@@ -297,6 +298,14 @@ today, takes on an SSD:
 | Sound against picture over 60 s | 0.0 ms | 0.0 ms |
 
 - Size: 2.7 to 4.8 GB a minute on most clips, and 5.15 on #1914's (a clip whose picture stays busy).
+- Four clips of 58 s in all from a movie project (four demos on four maps, its own settings, POST): 0.64 of
+  today's time (177 s a minute of clips against 274), 2.7 GB a minute against 85 recorded and 29.5 rendered,
+  and VMAF 0.03 to 0.69 above ProRes 422.
+- **Colour:** as recorded for these numbers, FFmpeg's fast conversion left red 1.3 and blue 1.5 of 255 too
+  low (green within 0.05), a slight green tint that VMAF and luma PSNR can't show. ProRes 422 is within
+  0.23. With `-sws_flags accurate_rnd+full_chroma_int` the same encode of the same frames is within 0.09, so
+  Studio records with it. It costs more CPU: 1.7 times FFmpeg's time for the conversion on one thread, and
+  FFmpeg spreads it over several. Its pace in a real capture isn't measured yet.
 - VEGAS Pro 21 imports the `.mov` files of both installs with their sound and shows the right frames; its
   jumps take 451 ms against 340 ms for ProRes 422.
 - HLAE keeps `mirv_movie_ffmpeg main options` apart from `all options`: with the HUD streams in Ut Video
@@ -308,7 +317,7 @@ today, takes on an SSD:
 ## Commands
 
 The NVENC capture as these measurements ran it (`all options` replaced Ut Video's; Studio sets it on
-`main` alone, above):
+`main` alone, with the exact colour conversion, above):
 
     mirv_movie_ffmpeg all enabled 1
     mirv_movie_ffmpeg all options "-c:v hevc_nvenc -preset p4 -tune hq -rc constqp -qp 15 -pix_fmt yuv420p -tag:v hvc1 {QUOTE}{AFX_STREAM_PATH}\video.mp4{QUOTE}"
