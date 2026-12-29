@@ -599,10 +599,10 @@ window.addEventListener("DOMContentLoaded", async () => {
     // One startup prompt at a time: the rescan offer (#938) waits for the pins review.
     .finally(() => rescanRecent.offerAfterUpdate().catch((err) => console.error("Rescan recent sessions:", err)));
 
-  startOpenFromExplorer({ openProject, isScanning, persist: () => persistAppSettings(),
-    addDemosToQueue: (paths) => triggerAutoScan(paths, { pickedFiles: true, leaveOutCopies: true }) });
-  startFindByPlayer({ getDemos: queue.getDemos, getPinnedFolders: demoFolders.pinned, addDemos: (paths) => triggerAutoScan(paths, { pickedFiles: true, leaveOutCopies: true }) });
-  startDemoFileMenu({ getDemos: queue.getDemos, addDemos: (paths) => triggerAutoScan(paths, { pickedFiles: true, leaveOutCopies: true }), ensureDemoFiles });
+  const addPickedDemos = (paths) => triggerAutoScan(paths, { pickedFiles: true, leaveOutCopies: true });
+  startOpenFromExplorer({ openProject, isScanning, persist: () => persistAppSettings(), addDemosToQueue: addPickedDemos });
+  startFindByPlayer({ getDemos: queue.getDemos, getPinnedFolders: demoFolders.pinned, addDemos: addPickedDemos });
+  startDemoFileMenu({ getDemos: queue.getDemos, addDemos: addPickedDemos, ensureDemoFiles });
 
   // Ctrl+N/O/S, swallowed reload keys, no browser context menu: app_shortcuts.js.
   startAppShortcuts();

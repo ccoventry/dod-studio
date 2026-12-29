@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { demoFileMenuItems } from './demo_file_menu.js';
 import { STRINGS } from './strings.js';
+
+vi.mock('./demo_menu_actions.js', () => ({ copyOfDemo: vi.fn(), createDemoFileActions: vi.fn() }));
+vi.mock('./row_menu.js', () => ({ startRowMenu: vi.fn() }));
+vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
+const { demoFileMenuItems } = await import('./demo_file_menu.js');
 
 const F = STRINGS.DEMO_FILE_MENU;
 const act = { openInAnalyzer: vi.fn(), add: vi.fn(), openFolder: vi.fn(), copyName: vi.fn(), copyPath: vi.fn() };

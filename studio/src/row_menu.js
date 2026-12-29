@@ -12,6 +12,17 @@ const SAME_KEY_PRESS_MS = 600;
 /** Gap between what has the focus and a menu opened by key under it. */
 const BELOW_FOCUS_PX = 4;
 
+/** Whether a keydown is the Menu key or Shift+F10. */
+export const isMenuKey = (e) => e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10');
+
+/** Opens the menu of `row`, or of nothing, as the Menu key in it does: for a list
+ *  whose cursor is drawn rather than focused. */
+export function askRowMenu(row) {
+  if (!row) return;
+  row.focus({ preventScroll: true });
+  row.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true }));
+}
+
 /**
  * Gives the rows of `list` a menu: on a right click, and on the Menu key or
  * Shift+F10 with the focus in a row. The row is outlined while it is open. A
@@ -48,7 +59,7 @@ export function startRowMenu(list, selector, menuOf) {
     else open(e, { x: e.clientX, y: e.clientY }, false);
   });
   list.addEventListener('keydown', (e) => {
-    if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+    if (!isMenuKey(e)) return;
     const box = e.target.getBoundingClientRect();
     if (open(e, { x: box.left, y: box.bottom + BELOW_FOCUS_PX }, true)) keyAt = performance.now();
   });

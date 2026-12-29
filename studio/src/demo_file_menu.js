@@ -48,9 +48,16 @@ export function startDemoFileMenu({ getDemos, addDemos, ensureDemoFiles }) {
   const S = STRINGS.CONTEXT_MENU;
   const F = STRINGS.DEMO_FILE_MENU;
   const queuedAt = (path) => getDemos().find((demo) => pathKey(demo.path) === pathKey(path));
-  const file = createDemoFileActions(async ([demo]) => {
+  async function isThere([demo]) {
     const queued = queuedAt(demo.path);
     return !queued || ensureDemoFiles([queued]);
+  }
+  const file = createDemoFileActions(isThere);
+  // The window would stay over the Analyzer. Still up when the file turns out gone.
+  const fromAttention = createDemoFileActions(async (demos) => {
+    if (!(await isThere(demos))) return false;
+    document.querySelector('#queue-attention-close-btn').click();
+    return true;
   });
 
   function add({ name, path }) {
@@ -66,11 +73,7 @@ export function startDemoFileMenu({ getDemos, addDemos, ensureDemoFiles }) {
     return {
       label: S.label(demo.name),
       items: demoFileMenuItems({ queued: !!queuedAt(path), inAnalyzer: selector === ANALYZER_LIST }, {
-        openInAnalyzer: () => {
-          // The window would stay over the Analyzer.
-          if (selector === ATTENTION_LIST) document.querySelector('#queue-attention-close-btn').click();
-          file.openInAnalyzer(demo);
-        },
+        openInAnalyzer: () => (selector === ATTENTION_LIST ? fromAttention : file).openInAnalyzer(demo),
         add: () => add(demo),
         openFolder: () => file.openFolder(demo),
         copyName: () => copyOfDemo(demo.name, S.WHAT_NAME, demo),

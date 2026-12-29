@@ -27,6 +27,10 @@ describe('the Demos page\'s words in the new look', () => {
     expect(texts()).toEqual(today);
   });
 
+  it('call the queue Demos where a menu elsewhere adds to it', () => {
+    expect([INSTEAD.DEMO_FILE_MENU.ADD, INSTEAD.DEMO_FILE_MENU.adding('a.dem')]).toEqual(['Add to Demos', 'Adding a.dem to Demos.']);
+  });
+
   it('write a big number with commas, and a count of one as one', () => {
     const { groupHeader } = INSTEAD.WORKSPACE;
     const { startedToast } = INSTEAD.REVIEW;

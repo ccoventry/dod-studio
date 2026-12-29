@@ -150,3 +150,24 @@ test('a right click on a demo in the list offers to add it, and opens nothing by
   await page.locator('.context-menu-item', { hasText: 'Add to Queue' }).click();
   expect(await page.evaluate(() => window.__added)).toEqual([['D:\\Users\\name\\a.dem']]);
 });
+
+test('the keys of a demo\'s menu leave the list behind it alone, and Shift+F10 opens it at the cursor (#1111)', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => { window.__openDemo('D:\\Users\\name\\x.dem'); });
+  const other = row(page, 'D:\\Users\\name\\a.dem');
+  await other.click({ button: 'right' });
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.context-menu')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__added)).toEqual([['D:\\Users\\name\\a.dem']]);
+  await expect(page.locator('#analyzer-demo-tbody .keyboard-selected')).toHaveCount(0);
+  await expect(other).not.toHaveClass(/selected/);
+  await page.keyboard.press('ArrowDown');
+  const cursor = page.locator('#analyzer-demo-tbody .keyboard-selected');
+  await expect(cursor).toHaveCount(1);
+  await page.keyboard.press('Shift+F10');
+  await expect(page.locator('.context-menu-item.active')).toHaveText('Add to Queue');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.context-menu')).toHaveCount(0);
+  await expect(cursor).toBeFocused();
+});

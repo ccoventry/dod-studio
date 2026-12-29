@@ -18,6 +18,7 @@ import { escapeHtml as esc } from './html.js';
 import { placesNow } from './place_names.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
 import { isPageCovered } from './nav.js';
+import { askRowMenu, isMenuKey } from './row_menu.js';
 import { shortenPath, isFolderPath, parentDirOf, ancestorChain, isAncestorOf, demoDateISO } from './analyzer_browser_logic.js';
 
 // ── Explorer sidebar state — a real native folder tree (drives -> subfolders,
@@ -581,7 +582,7 @@ function renderDemoTable() {
     const classes = ['analyzer-demo-row', isSelected ? 'selected' : '', isCursor ? 'keyboard-selected' : ''].filter(Boolean).join(' ');
     const player = filteredPlayerIn(entry);
     const role = player ? ` · ${player.recorder ? STRINGS.ANALYZER.ROLE_RECORDED : STRINGS.ANALYZER.ROLE_PLAYED}` : '';
-    return `<tr class="${classes}" data-path="${esc(entry.path)}" data-demo-path="${esc(entry.path)}" title="${esc(entry.path)}">
+    return `<tr class="${classes}" tabindex="-1" data-path="${esc(entry.path)}" data-demo-path="${esc(entry.path)}" title="${esc(entry.path)}">
       <td>${esc(entry.name)}</td>
       <td>${esc(demoTypeOf(entry) + role)}</td>
       <td>${esc(mapCellText(entry, { reading: STRINGS.ANALYZER.MAP_READING, dash: STRINGS.ANALYZER.EMPTY_DASH }))}</td>
@@ -600,6 +601,8 @@ function selectDemo(path) {
   openDemo(path);
 }
 
+const cursorRow = () => document.querySelector(`#analyzer-demo-tbody tr[data-path="${CSS.escape(browserCursorPath ?? browserSelectedDemo ?? '')}"]`);
+
 function handleDemoTableKeydown(e) {
   const list = sortedFilteredDemos();
   if (list.length === 0) return;
@@ -615,8 +618,10 @@ function handleDemoTableKeydown(e) {
     const newIdx = idx === -1 ? (dir > 0 ? 0 : list.length - 1) : Math.min(list.length - 1, Math.max(0, idx + dir));
     browserCursorPath = list[newIdx].path;
     renderDemoTable();
-    const row = document.querySelector(`#analyzer-demo-tbody tr[data-path="${CSS.escape(browserCursorPath)}"]`);
-    row?.scrollIntoView({ block: 'nearest' });
+    cursorRow()?.scrollIntoView({ block: 'nearest' });
+  } else if (isMenuKey(e) && !e.defaultPrevented) {
+    e.preventDefault();
+    askRowMenu(cursorRow()); // demo_file_menu.js's
   } else if (e.key === 'Enter') {
     const target = browserCursorPath ?? browserSelectedDemo;
     if (target) selectDemo(target);

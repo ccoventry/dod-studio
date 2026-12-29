@@ -42,6 +42,13 @@ const menu = (page) => page.locator('.context-menu');
 const item = (page, label) => menu(page).getByRole('menuitem', { name: label, exact: true });
 const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c).map((i) => i.args), cmd);
 
+/** A right click once the page is still: a menu closes when it scrolls. */
+async function rightClick(page, node, options = {}) {
+  await node.scrollIntoViewIfNeeded();
+  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+  await node.click({ button: 'right', ...options });
+}
+
 async function openAuditor(page, tab) {
   await page.locator('.nav-tab-btn[data-nav="demo-auditor"]').click();
   await page.locator('#audit-target-folder-input').fill('D:\\demos');
@@ -64,7 +71,7 @@ for (const { tab, start, row } of [
     await openAuditor(page, tab);
     await page.locator(start).click();
     const demo = page.locator(row).first();
-    await demo.click({ button: 'right', position: { x: 60, y: 10 } });
+    await rightClick(page, demo, { position: { x: 60, y: 10 } });
     await expect(menu(page)).toHaveAccessibleName('Actions for listed.dem');
     await expect(menu(page).getByRole('menuitem')).toHaveText([
       'Open in Demo Analyzer', 'Add to Queue', 'Open Folder in Explorer', 'Copy Demo Name', 'Copy Path',
@@ -81,11 +88,11 @@ test('in Duplicates each copy has its own menu, and one in the queue is not adde
   await openAuditor(page, 'duplicates');
   await page.locator('#run-audit-btn').click();
   const copy = (name) => page.locator('#audit-results-body tr.audit-file-row', { hasText: name });
-  await copy('queued.dem').locator('.audit-file-path').click({ button: 'right' });
+  await rightClick(page, copy('queued.dem').locator('.audit-file-path'));
   await expect(item(page, 'Add to Queue')).toHaveAttribute('aria-disabled', 'true');
   await expect(item(page, 'Add to Queue')).toHaveAttribute('title', 'This demo is in the queue already.');
   await page.keyboard.press('Escape');
-  await copy('listed.dem').locator('.audit-file-path').click({ button: 'right' });
+  await rightClick(page, copy('listed.dem').locator('.audit-file-path'));
   await item(page, 'Open Folder in Explorer').click();
   await expect.poll(() => calls(page, 'reveal_in_explorer')).toEqual([{ path: LISTED }]);
 });
@@ -93,7 +100,7 @@ test('in Duplicates each copy has its own menu, and one in the queue is not adde
 test('Add to Queue scans that demo, and says so on the page', async ({ page }) => {
   await openAuditor(page, 'repair');
   await page.locator('#repair-find-btn').click();
-  await page.locator('#repair-body .repair-name').click({ button: 'right' });
+  await rightClick(page, page.locator('#repair-body .repair-name'));
   await item(page, 'Add to Queue').click();
   await expect(page.locator('.toast', { hasText: 'Adding listed.dem to the queue.' })).toBeVisible();
   await expect.poll(async () => (await calls(page, 'scan_directory')).map((args) => args.paths)).toEqual([[LISTED]]);
@@ -114,10 +121,21 @@ test('Shift+F10 on a row\'s tick opens the menu on its first item, and Esc goes 
 test('from the needs-attention window, the Analyzer opens and the window is gone', async ({ page }) => {
   await fillQueue(page);
   await page.locator('#queue-attention-review-btn').click();
-  await page.locator('.queue-attention-row .queue-attention-demo').click({ button: 'right' });
+  await rightClick(page, page.locator('.queue-attention-row .queue-attention-demo'));
   await expect(menu(page)).toHaveAccessibleName('Actions for queued.dem');
   await item(page, 'Open in Demo Analyzer').click();
   await expect(page.locator('#queue-attention-modal')).toBeHidden();
   await expect(page.locator('#pane-demo-analyzer')).toBeVisible();
   await expect.poll(() => calls(page, 'analyze_demo_full')).toHaveLength(1);
+});
+
+test('the needs-attention window stays when the file is gone', async ({ page }) => {
+  await fillQueue(page);
+  await page.locator('#queue-attention-review-btn').click();
+  await page.evaluate(() => { window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map(() => false); });
+  await rightClick(page, page.locator('.queue-attention-row .queue-attention-demo').first());
+  await item(page, 'Open in Demo Analyzer').click();
+  await expect(page.locator('.toast', { hasText: 'queued.dem' })).toBeVisible();
+  await expect(page.locator('#queue-attention-modal')).toBeVisible();
+  expect(await calls(page, 'analyze_demo_full')).toEqual([]);
 });
