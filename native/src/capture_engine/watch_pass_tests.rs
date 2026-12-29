@@ -818,6 +818,157 @@ fn the_cancel_line_tells_a_room_stop_from_the_users_cancel() {
         cancel_line(None, "6 min"),
         "[HLAE] Cancelled by user after 6 min"
     );
+    assert_eq!(
+        cancel_line(Some(&StopReason::AfterClip), "6 min"),
+        "[HLAE] Stopped after a clip, as asked, after 6 min"
+    );
+}
+
+/// "Stop after this clip" asks the game to hold only once the clip it names is
+/// recording: the hook also holds at the end of a run-up, before that clip.
+#[test]
+fn a_stop_after_the_clip_asks_for_a_hold_once_that_clip_records() {
+    let rig = Rig::new("watch_pass_after_clip");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = rig.watch(false, &procs);
+    watch.io.hook_runs_batch = true;
+    let says = |watch: &mut BatchWatch<'_>, line: &str| {
+        rig.markers.send(parse_marker(line).unwrap()).unwrap();
+        assert!(watch.pass().is_continue());
+    };
+    says(&mut watch, "[dod-studio] DEMO_START 1 1 2");
+    says(&mut watch, "[dod-studio] NEXT_CLIP 1 1 1 2");
+    rig.stop_cause.ask_after_clip();
+    assert!(watch.pass().is_continue());
+    assert!(watch.hold_retry_at.is_none(), "no hold on the way to it");
+    says(&mut watch, "[dod-studio] START_RECORD - Tick 900");
+    // There is no game here to take it, so the send is tried and fails.
+    assert!(watch.hold_retry_at.is_some(), "a hold while it records");
+}
+
+/// A batch that waits for room is ended where it holds: with a full drive the
+/// next clip can be tens of GB more.
+#[test]
+fn a_stop_asked_while_the_batch_waits_for_room_records_no_other_clip() {
+    let rig = Rig::new("watch_pass_stop_while_held");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = rig.watch(false, &procs);
+    watch.io.hook_runs_batch = true;
+    let says = |watch: &mut BatchWatch<'_>, line: &str| {
+        rig.markers.send(parse_marker(line).unwrap()).unwrap();
+        assert!(watch.pass().is_continue());
+    };
+    says(&mut watch, "[dod-studio] START_RECORD - Tick 900");
+    says(&mut watch, "[dod-studio] STOP_RECORD - Tick 1900");
+    says(&mut watch, "[dod-studio] NEXT_CLIP 1 1 2 2");
+    // Render While Capturing's hold is on, and its room opens up as the user
+    // presses Stop: the game is not told to go on.
+    watch.hold_sent = true;
+    rig.hold.store(true, Ordering::Relaxed);
+    says(&mut watch, "[dod-studio] BATCH_HELD");
+    assert!(rig.stop_cause.ask_after_clip());
+    rig.hold.store(false, Ordering::Relaxed);
+    assert!(watch.pass().is_continue());
+    assert!(watch.hold_sent && watch.hold_retry_at.is_none());
+}
+
+/// What the game says of the hold is what a stop goes by. The word to go on
+/// that never reached it changes nothing.
+#[test]
+fn a_stop_knows_a_batch_that_holds_from_one_that_went_on() {
+    let rig = Rig::new("watch_pass_held_or_going");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = rig.watch(false, &procs);
+    watch.io.hook_runs_batch = true;
+    watch.hold_sent = true;
+    rig.hold.store(true, Ordering::Relaxed);
+    let mut asked_after = |label: &str| {
+        rig.stop_cause.clear();
+        for line in ["[dod-studio] BATCH_HELD", label] {
+            rig.markers.send(parse_marker(line).unwrap()).unwrap();
+        }
+        assert!(watch.pass().is_continue());
+        rig.stop_cause.ask_after_clip()
+    };
+    assert!(asked_after("[dod-studio] BATCH_HELD"));
+    assert!(!asked_after("[dod-studio] BATCH_GOING"));
+    rig.stop_cause.clear();
+    rig.stop_cause.batch_held(true);
+    rig.hold.store(false, Ordering::Relaxed);
+    // There is no game here to take it, so the send fails.
+    assert!(watch.pass().is_continue());
+    assert!(watch.hold_retry_at.is_some());
+    assert!(rig.stop_cause.ask_after_clip());
+}
+
+/// The hook's word that it holds goes over the events pipe only: without one
+/// the batch would hold for good.
+#[test]
+fn a_hold_nobody_reports_still_ends_the_batch_after_the_clip() {
+    let rig = Rig::new("watch_pass_unheard_hold");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = rig.watch(false, &procs);
+    let holds = || {
+        rig.events
+            .try_iter()
+            .filter(|e| matches!(e, EngineEvent::Held))
+            .count()
+    };
+    rig.markers
+        .send(parse_marker("[dod-studio] START_RECORD - Tick 900").unwrap())
+        .unwrap();
+    rig.markers
+        .send(parse_marker("[dod-studio] STOP_RECORD - Tick 1900").unwrap())
+        .unwrap();
+    rig.stop_cause.ask_after_clip();
+    watch.hold_sent = true;
+    assert!(watch.pass().is_continue());
+    assert_eq!(holds(), 0, "its own word may still come");
+    watch.clip_ended_at = Instant::now().checked_sub(HELD_UNHEARD);
+    assert!(watch.pass().is_continue());
+    assert!(watch.pass().is_continue());
+    assert_eq!(holds(), 1, "said once");
+}
+
+/// A stop due on the batch's last clip has nothing to stop. Held there, the
+/// batch would never write what says it is done.
+#[test]
+fn a_complete_batch_is_not_held_for_a_stop() {
+    let rig = Rig::new("watch_pass_stop_at_the_end");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = rig.watch(false, &procs);
+    let says = |line: &str| rig.markers.send(parse_marker(line).unwrap()).unwrap();
+    says("[dod-studio] START_RECORD - Tick 900");
+    assert!(watch.pass().is_continue());
+    rig.stop_cause.ask_after_clip();
+    assert!(rig.stop_cause.after_clip_due());
+    says("[dod-studio] STOP_RECORD - Tick 1900");
+    says("[dod-studio] BATCH_COMPLETE");
+    assert!(watch.pass().is_continue());
+    assert!(!rig.stop_cause.after_clip_due());
+}
+
+/// A demo that stops while it records sends no `STOP_RECORD`: the next demo's
+/// start is what the fallback counts from.
+#[test]
+fn a_clip_whose_end_never_came_still_has_its_fallback() {
+    let rig = Rig::new("watch_pass_stop_without_end");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = rig.watch(false, &procs);
+    let says = |line: &str| rig.markers.send(parse_marker(line).unwrap()).unwrap();
+    says("[dod-studio] START_RECORD - Tick 900");
+    assert!(watch.pass().is_continue());
+    rig.stop_cause.ask_after_clip();
+    assert!(watch.clip_ended_at.is_none());
+    says("[dod-studio] DEMO_START 2 2 1");
+    assert!(watch.pass().is_continue());
+    assert!(watch.clip_ended_at.is_some());
 }
 
 /// A batch that never saw its game (cancelled while HLAE was starting it)
