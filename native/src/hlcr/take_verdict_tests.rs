@@ -728,9 +728,10 @@ fn a_record_of_a_longer_lead_in_that_was_not_prompt_keeps_the_plans_lead() {
 #[test]
 fn a_record_seconds_over_the_lead_in_neither_forgives_nor_asks_for_more() {
     // A take of 2026-12-25: 10,985 ms kept, not known to be prompt, in a file
-    // 0.522 s short of the clip and its 1 s lead. The record counts from the
-    // ask, about ten seconds before OBS recorded, so it can't show that what
-    // is missing was at the start, and no 11 s of lead is asked for either.
+    // 0.522 s short of the clip and its 1 s lead. The file can't hold 11 s
+    // of lead, so the record most likely counts from the ask, ten seconds
+    // before OBS recorded. It can't show that what is missing was at the
+    // start, and no 11 s of lead is asked for either.
     assert_eq!(
         refusal(&obs_started_inside_lead(Some(10_985), 10.478)),
         Some(Refusal::ObsVideoShort {

@@ -802,8 +802,8 @@ fn check_obs(
 ///   an on-time file has. Held to the plan's lead instead, the clip's end
 ///   could be short by the extra lead, unseen.
 /// - **A longer lead without that** (OBS's word came late, as on a retried
-///   start, so `lead_ms` counts from the ask and overstates the lead by as
-///   long as OBS took to start, which can be seconds; or a record from
+///   start, so `lead_ms` counts from the ask and can overstate the lead by
+///   as long as OBS took to start, which can be seconds; or a record from
 ///   before `lead_prompt` was kept): the plan's lead stands, as before,
 ///   with that floor. Measured on one take of 2026-12-25: 10,985 ms kept,
 ///   in a file that ran only 0.48 s longer than its clip. The clip's end

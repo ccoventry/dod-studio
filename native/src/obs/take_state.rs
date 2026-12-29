@@ -18,8 +18,8 @@
 //!   is whatever OBS wrote before that (#2066): cut off, not the whole clip.
 //! - **lead off**: OBS started well inside the clip's lead-in, or well ahead
 //!   of it, so the clip is whole but its video holds less or more ahead of
-//!   it than planned ([`lead_ms`](ObsTakeState::lead_ms)): its kill times
-//!   would be off.
+//!   it than planned, or may do ([`lead_ms`](ObsTakeState::lead_ms)): its
+//!   kill times would be off.
 //! - **not recorded**: OBS's recording of the clip did not start (#2271),
 //!   so whatever its folder holds is not the clip's recording.
 //! - **cut by the batch's end**: the batch ended (Cancel, the game closing,
@@ -88,7 +88,8 @@ pub const LEAD_SLACK: Duration = Duration::from_millis(250);
 /// whose first frame came at `clip_started`, when it is off [`LEAD_IN`] by
 /// more than [`LEAD_SLACK`] either way; `None` for an ordinary one. A long
 /// one is the game waiting on a go-ahead that came late: a still picture at
-/// the head of the video.
+/// the head of the video when OBS recorded meanwhile, nothing there when it
+/// was OBS that started late.
 pub(super) fn odd_lead_ms(obs_started: Instant, clip_started: Instant) -> Option<u64> {
     let lead = clip_started.saturating_duration_since(obs_started);
     (lead.abs_diff(LEAD_IN) > LEAD_SLACK).then_some(lead.as_millis() as u64)
