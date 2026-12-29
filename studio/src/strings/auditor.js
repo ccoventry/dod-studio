@@ -71,6 +71,8 @@ export const AUDITOR_STRINGS = {
     KEEP_CHANGED_NOTE: 'Kept copy changed by you',
     NOT_A_COPY_LABEL: '   ≠ Not an exact copy',
     NOT_A_COPY_TITLE: "Compared byte for byte with the kept copy when you deleted, and it's different: another demo that only starts the same way. It isn't deleted or counted as a copy.",
+    MAY_BE_KEPT_LABEL: '   = May be the kept copy itself',
+    MAY_BE_KEPT_TITLE: "Studio couldn't make sure that this and the kept copy are two files. They may be one file at two places, and then deleting this one deletes both. It isn't deleted or counted as a copy.",
     KEEP_RESET_BUTTON: 'Reset',
     keepResetTitle: (path) => `Keep the copy the audit picked again: ${path}`,
     PREFER_FOLDER_BUTTON: 'Keep copies already in a folder…',

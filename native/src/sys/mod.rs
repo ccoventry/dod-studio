@@ -15,6 +15,8 @@ pub mod disk;
 /// Whether an install's engine DLLs are builds goldsrc-hooks was checked
 /// against, for the unsupported-build warning.
 pub mod engine_build;
+/// Whether two paths lead to the same file or folder (#1331).
+pub mod file_identity;
 /// A remove refused because another program has the file open (#2013).
 pub mod file_in_use;
 /// Moving a file without replacing one at the new name (#1553).
@@ -64,6 +66,8 @@ pub mod launcher;
 pub mod minimize;
 /// The DLLs a running process has loaded: which hook DLL a game has (#725).
 pub mod modules;
+/// Whether two folders are one, by a file made in one and looked for in the other.
+pub mod one_folder;
 pub mod packet_limit;
 pub mod pe;
 pub mod process;
@@ -79,6 +83,8 @@ pub mod streaming_drive;
 pub mod studio_pipe;
 /// Which folder a `subst` drive letter stands for (#2274).
 pub mod subst_drive;
+/// Whether two paths are surely two files, before one is deleted (#844).
+pub mod two_files;
 /// Which volume a folder is on, by its serial number: another USB stick at
 /// the same drive letter is another volume (#1553).
 pub mod volume;

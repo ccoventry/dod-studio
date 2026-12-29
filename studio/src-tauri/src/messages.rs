@@ -755,6 +755,32 @@ pub fn copy_is_the_kept_copy(copy: &Path) -> String {
     format!("Not deleted: {} is the copy being kept", shown(copy))
 }
 
+/// `why` is a `native::sys::two_files::Doubt` (#844).
+pub fn copy_may_be_the_kept_copy(copy: &Path, keep: &Path, why: impl Display) -> String {
+    format!(
+        "Not deleted: {} could not be told apart from the copy being kept, {}: {}",
+        shown(copy),
+        shown(keep),
+        why
+    )
+}
+
+pub fn kept_copy_goes_too(copy: &Path, keep: &Path) -> String {
+    format!(
+        "Not deleted: the copy {} was to be kept for, {}, is ticked to be deleted too",
+        shown(copy),
+        shown(keep)
+    )
+}
+
+pub fn changed_since_compared(copy: &Path, keep: &Path) -> String {
+    format!(
+        "Not deleted: {} or the copy being kept, {}, changed or went away after they were compared",
+        shown(copy),
+        shown(keep)
+    )
+}
+
 pub fn copy_compare_failed(copy: &Path, keep: &Path, err: impl Display) -> String {
     format!(
         "Not deleted: {} could not be compared with {}: {}",

@@ -308,6 +308,24 @@ test('a copy the delete finds different is marked, unticked and counted out', as
   await expect(page.locator('#audit-results-body')).not.toContainText('Not an exact copy');
 });
 
+test('a copy that may be the kept one by another path is marked, unticked and counted out', async ({ page }) => {
+  await loadHarness(page);
+  await runAudit(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.delete_audit_files = ({ copies }) => ({
+      deleted: [copies[0].path],
+      failed: [{ path: copies[1].path, error: 'Not deleted: E:\\old\\a.dem could not be told apart from the copy being kept', may_be_kept: true }],
+    });
+  });
+  await page.click('#delete-selected-audits-btn');
+  await confirm(page);
+  const row = page.locator('#audit-results-body tr.audit-file-row', { hasText: 'E:\\old\\a.dem' });
+  await expect(row.locator('.audit-file-status')).toHaveText('= May be the kept copy itself');
+  await expect(row.locator('input.audit-row-cb')).toBeDisabled();
+  await expect(row.locator('input.audit-row-cb')).not.toBeChecked();
+  await expect(page.locator('#audit-list-footer')).toHaveText('Duplicates Found: 1 | Wasted Space: 2.0 MB');
+});
+
 test('a file that fails to delete stays listed and is reported', async ({ page }) => {
   await loadHarness(page);
   await runAudit(page);

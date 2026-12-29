@@ -6,12 +6,15 @@ use std::sync::mpsc::Sender;
 pub mod archive;
 pub mod backup;
 mod duplicates;
+pub mod kept_copy;
 mod key_cache;
 mod keys;
 mod lanes;
 pub mod messages;
 pub mod repair;
 pub mod test_demos;
+#[cfg(test)]
+mod test_support;
 mod walk;
 mod zips;
 /// The demo key's hash, defined once in `analysis` (#1107).

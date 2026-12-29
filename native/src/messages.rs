@@ -66,6 +66,7 @@ pub mod take_tidy;
 pub mod test_demos;
 pub mod tool_versions;
 pub mod trimmed_copies;
+pub mod two_files;
 pub mod viewdemo_clock;
 pub mod windows_drive;
 

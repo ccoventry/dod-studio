@@ -30,6 +30,8 @@ pub struct AuditTimes {
     pub cancelled: bool,
     pub walk_secs: f64,
     pub key_secs: f64,
+    /// Asking the drives about the copies found.
+    pub ask_secs: f64,
     pub demos: usize,
     pub groups: usize,
     pub copies: usize,
@@ -44,7 +46,7 @@ pub struct AuditTimes {
 /// the key pass took, what it found, and how many files it had to open (the
 /// rest were remembered from an earlier scan, #888).
 pub fn end_log(t: &AuditTimes) -> String {
-    let total = t.walk_secs + t.key_secs;
+    let total = t.walk_secs + t.key_secs + t.ask_secs;
     if t.cancelled {
         return format!(
             "[audit] cancelled after {}",
@@ -128,8 +130,9 @@ mod tests {
         );
         let mut times = AuditTimes {
             cancelled: false,
-            walk_secs: 5.04,
+            walk_secs: 5.0,
             key_secs: 1.55,
+            ask_secs: 0.25,
             demos: 3217,
             groups: 1007,
             copies: 1909,
@@ -145,7 +148,7 @@ mod tests {
         };
         assert_eq!(
             end_log(&times),
-            "[audit] finished after 6.6 s (walk 5.0 s, keys 1.6 s): 3217 demos checked, \
+            "[audit] finished after 6.8 s (walk 5.0 s, keys 1.6 s): 3217 demos checked, \
              1007 groups with copies, 1909 copies, 129.00 GB; opened 2930 starts, 2919 ends, \
              0 whole files, the rest remembered"
         );
@@ -160,7 +163,7 @@ mod tests {
             end_log(&times)
         );
         times.cancelled = true;
-        assert_eq!(end_log(&times), "[audit] cancelled after 6.6 s");
+        assert_eq!(end_log(&times), "[audit] cancelled after 6.8 s");
     }
 
     #[test]

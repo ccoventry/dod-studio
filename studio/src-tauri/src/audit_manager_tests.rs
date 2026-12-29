@@ -1,5 +1,4 @@
 use super::*;
-use hl_demo_auditor::find_duplicates_cached;
 
 /// Writes a zip at `path` with `entries` (name, bytes, deflated?).
 fn write_zip(path: &Path, entries: &[(&str, &[u8], bool)]) {
@@ -25,8 +24,8 @@ fn write_zip(path: &Path, entries: &[(&str, &[u8], bool)]) {
 #[test]
 fn backed_up_demos_are_marked_and_never_offered_because_of_an_archive() {
     let s = Scratch::new("backups");
-    let shared = demo_bytes(4);
-    let alone = demo_bytes(5);
+    let shared = long_demo(4);
+    let alone = long_demo(5);
     let a = s.file("a.dem", &shared);
     let b = s.file("b.dem", &shared);
     let solo = s.file("solo.dem", &alone);
@@ -101,6 +100,13 @@ fn paths(list: &[&str]) -> Vec<PathBuf> {
     list.iter().map(PathBuf::from).collect()
 }
 
+/// Longer than what the audit's key reads, ending in `last`.
+fn long_demo(last: u8) -> Vec<u8> {
+    let mut bytes = vec![7u8; 200_000];
+    bytes.push(last);
+    bytes
+}
+
 /// A fresh folder for one test, removed when dropped.
 struct Scratch(PathBuf);
 impl Scratch {
@@ -123,100 +129,47 @@ impl Drop for Scratch {
     }
 }
 
-/// Same size and first 64 KiB, so the audit groups them, but not the
-/// same demo past that.
-fn demo_bytes(tail: u8) -> Vec<u8> {
-    let mut bytes = vec![7u8; COMPARE_CHUNK + 70_000];
-    *bytes.last_mut().unwrap() = tail;
-    bytes
-}
-
+/// The audit lists such a file once, so nothing of it is ticked or counted.
 #[test]
-fn a_byte_for_byte_copy_can_be_deleted() {
-    let s = Scratch::new("same");
-    let keep = s.file("keep.dem", &demo_bytes(1));
-    let copy = s.file("copy.dem", &demo_bytes(1));
-    assert_eq!(check_same_contents(&copy, &keep), Ok(()));
-}
-
-#[test]
-fn a_copy_that_differs_past_the_key_is_not_deleted() {
-    let s = Scratch::new("differs");
-    let keep = s.file("keep.dem", &demo_bytes(1));
-    let copy = s.file("copy.dem", &demo_bytes(2));
-    let Err(Refusal::NotACopy(err)) = check_same_contents(&copy, &keep) else {
-        panic!("a different file must be refused as not a copy");
-    };
-    let last = (COMPARE_CHUNK + 70_000 - 1).to_string();
-    assert!(err.contains(&format!("differ from byte {last}")), "{err}");
-    let failure = Refusal::NotACopy(err).into_failure("copy.dem".into());
-    assert!(failure.not_a_copy);
-}
-
-#[test]
-fn a_copy_of_another_size_is_not_deleted() {
-    let s = Scratch::new("size");
-    let keep = s.file("keep.dem", b"abcdef");
+fn a_file_at_two_paths_is_one_row() {
+    let s = Scratch::new("one_row");
+    let keep = s.file("a.dem", b"abc");
     let copy = s.file("copy.dem", b"abc");
-    let Err(Refusal::NotACopy(err)) = check_same_contents(&copy, &keep) else {
-        panic!("another size must be refused as not a copy");
+    let link = s.0.join("link.dem");
+    std::fs::hard_link(&keep, &link).unwrap();
+    let row = |path: &Path| AuditFile {
+        path: path.to_string_lossy().into_owned(),
+        in_use: None,
+        backups: Vec::new(),
     };
-    assert!(err.contains("differ from byte 3"), "{err}");
-}
-
-/// A copy found different is remembered, and the next scan lists it
-/// apart from the copy it was grouped with (#888).
-#[test]
-fn a_copy_found_different_is_not_grouped_again() {
-    let s = Scratch::new("remember");
-    let keep = s.file("keep.dem", &demo_bytes(1));
-    let copy = s.file("copy.dem", &demo_bytes(1));
-    // Same first and last bytes as keep: only the middle differs.
-    let mut middle = demo_bytes(1);
-    middle[COMPARE_CHUNK / 2] = 9;
-    let odd = s.file("odd.dem", &middle);
-    let files = vec![keep.clone(), copy.clone(), odd.clone()];
-    let never = AtomicBool::new(false);
-    let mut cache = KeyCache::default();
-    let before = find_duplicates_cached(files.clone(), &never, &None, &mut cache);
-    assert_eq!(before.groups.len(), 1);
-    assert_eq!(before.groups[0].files.len(), 3, "the ends match");
-
-    assert!(matches!(
-        check_same_contents(&odd, &keep),
-        Err(Refusal::NotACopy(_))
-    ));
-    remember_differing(&mut cache, &odd, &keep);
-    let after = find_duplicates_cached(files, &never, &None, &mut cache);
-    assert_eq!(after.groups.len(), 1);
-    let names: Vec<_> = after.groups[0]
-        .files
-        .iter()
-        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(names, ["copy.dem", "keep.dem"]);
-
-    // Files of two sizes are never grouped: nothing to remember.
-    let short = s.file("short.dem", b"abc");
-    let mut untouched = KeyCache::default();
-    remember_differing(&mut untouched, &short, &keep);
-    assert!(!untouched.has_changes());
-}
-
-#[test]
-fn the_kept_copy_itself_or_a_missing_one_is_never_a_reason_to_delete() {
-    let s = Scratch::new("self");
-    let keep = s.file("keep.dem", b"abc");
-    let Err(Refusal::Other(err)) = check_same_contents(&keep, &keep) else {
-        panic!("the kept file itself must be refused");
+    let group = |files: &[&PathBuf]| SerializedDuplicateGroup {
+        size: 3,
+        header_hash: 0,
+        files: files.iter().map(|f| row(f)).collect(),
     };
-    assert!(err.contains("is the copy being kept"), "{err}");
-    let gone = s.0.join("gone.dem");
-    let Err(Refusal::Other(err)) = check_same_contents(&keep, &gone) else {
-        panic!("a missing kept copy must be refused");
+    let mut groups = vec![group(&[&keep, &link, &copy]), group(&[&keep, &link])];
+    assert_eq!(drop_repeated_files(&mut groups, |_| true), 2);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].files, [row(&keep), row(&copy)]);
+    // As the audit's own groups go to the page.
+    let found = DuplicateGroup {
+        key: hl_demo_auditor::FileKey {
+            size: 3,
+            header_hash: 0,
+        },
+        files: vec![keep.clone(), link.clone(), copy.clone()],
     };
-    assert!(err.contains("no longer there"), "{err}");
-    assert!(!Refusal::Other(err).into_failure("x".into()).not_a_copy);
+    let (rows, _, repeated) = rows_to_show(vec![found], &[], &KeepRules::default(), |_| true);
+    assert_eq!((rows[0].files.len(), repeated), (2, 1));
+    // A Cancel is heard before a group is asked about.
+    let mut asked = 0;
+    let mut groups = vec![group(&[&keep, &link]), group(&[&keep, &link])];
+    let stop_at_once = |_: &AuditFile| {
+        asked += 1;
+        false
+    };
+    assert_eq!(drop_repeated_files(&mut groups, stop_at_once), 0);
+    assert_eq!(asked, 1);
 }
 
 fn kept_order(files: &[&str], rules: &KeepRules) -> Vec<String> {
@@ -335,23 +288,6 @@ fn comparable_strips_the_verbatim_prefix_and_case() {
         r"\\nas\d\x.dem"
     );
     assert_eq!(comparable(Path::new("C:/a/")), r"c:\a");
-}
-
-#[test]
-fn only_demo_files_are_deletable() {
-    let dir = crate::test_support::Scratch::new("audit_deletable");
-    let demo = dir.path().join("a.dem");
-    let other = dir.path().join("a.txt");
-    std::fs::write(&demo, b"x").unwrap();
-    std::fs::write(&other, b"x").unwrap();
-    assert!(check_deletable(&demo).is_ok());
-    assert!(check_deletable(&other).is_err());
-    assert!(check_deletable(dir.path()).is_err());
-    let err = check_deletable(&dir.path().join("gone.dem")).unwrap_err();
-    assert!(
-        err.contains(&dir.path().join("gone.dem").display().to_string()),
-        "{err}"
-    );
 }
 
 #[test]

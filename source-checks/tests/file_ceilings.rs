@@ -100,7 +100,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // test-made demos out and its count goes to the page and the log (which
     // demos those are is `hl_demo_auditor::test_demos`').
     ("studio/src-tauri/src/scan_manager.rs", 1230),
-    ("studio/src-tauri/src/audit_manager.rs", 760),
+    // Lowered from 760 by #2522, its size plus 3%: the delete is
+    // audit_delete.rs.
+    ("studio/src-tauri/src/audit_manager.rs", 593),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
