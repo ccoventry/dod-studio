@@ -1,9 +1,12 @@
 # Builds and runs the VEGAS scripts' tests: the nameplate script's joining
-# rule and the relink script's matching (#1514). No VEGAS needed to run them;
+# rule, the relink script's matching (#1514) and the kill marker script's
+# reading and placing (#2067). No VEGAS needed to run them;
 # its API DLL is needed to compile the scripts they test. Each script defines
 # its own EntryPoint, so each is built into its own test program.
 # Runs inside VEGAS: vegas_harness.py builds a copy of the relink script that
 # answers its questions in code and writes its boxes to a file (see its header).
+# kill_markers_in_vegas.py starts a VEGAS and tests the kill marker script on
+# timelines of its own, with nobody clicking (see its header).
 param([string]$Vegas = "C:\Program Files\VEGAS\VEGAS Pro 21.0")
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot
@@ -15,7 +18,8 @@ Copy-Item (Join-Path $Vegas "ScriptPortal.Vegas.dll") $out -Force
 # written; only a -Path that PowerShell resolves would read the brackets as a wildcard.
 $suites = @(
     @{ Script = "[DoD Studio] Nameplates.cs"; Test = "NameplateMergeTest" },
-    @{ Script = "[DoD Studio] Relink Clips.cs"; Test = "RelinkMatchTest" }
+    @{ Script = "[DoD Studio] Relink Clips.cs"; Test = "RelinkMatchTest" },
+    @{ Script = "[DoD Studio] Kill Markers.cs"; Test = "KillMarkersTest" }
 )
 # VEGAS compiles scripts without System.Core (a HashSet failed to load): /noconfig drops csc's default
 # references so the same mistake fails here.
