@@ -2,7 +2,7 @@
 // queue_heading_menu.js), in the real shell: the new look's ⋯, the keyboard,
 // and Remove, which always asks first.
 import { test, expect } from './fixtures.js';
-import { bootList, makeHalf } from './new-demos-list-data.js';
+import { NAMES, bootList, makeHalf } from './new-demos-list-data.js';
 
 const headings = (page) => page.locator('#master-demo-table .queue-match-header');
 const cards = (page) => page.locator('#master-demo-table-body .demo-card');
@@ -63,7 +63,7 @@ test('today\'s look has the menu and no ⋯', async ({ page }) => {
   await expect(heading.locator('.demo-card-menu')).toBeHidden();
   // The menu's arrows are not the list's, which opens the next demo.
   const opened = page.locator('#master-demo-table-body tr.table-row-selected td:nth-child(2)');
-  await page.locator('#master-demo-table-body tr:not(.queue-match-header) td:nth-child(2)').first().click();
+  await page.locator('#master-demo-table-body tr', { hasText: NAMES.SINGLES }).locator('td:nth-child(2) > span').first().click();
   const name = await opened.textContent();
   await heading.getByRole('checkbox').focus();
   await page.keyboard.press('Shift+F10');
