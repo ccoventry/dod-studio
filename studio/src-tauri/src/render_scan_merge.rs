@@ -296,9 +296,9 @@ pub(super) fn merge_scan(
                 continue;
             }
             if let Some(take) = found {
-                if is_stub(&job.clip) {
-                    job.history = take.history;
-                }
+                // Of the take as it is now, like the clip below (#2365): a row
+                // queued again may stand for one that was replaced since.
+                job.history = take.history;
                 let clip_name = job.clip.clip_name.take().or(take.clip.clip_name.clone());
                 job.clip = ClipData {
                     clip_name,
@@ -703,6 +703,18 @@ mod tests {
         assert_eq!(rows[0].clip.clip_name.as_deref(), Some("ace"));
         assert_eq!(rows[0].codec, RenderCodec::ProRes);
         assert_eq!((summary.kept, summary.pending), (1, 1));
+    }
+
+    /// Else, cancelled, it would read as a take whose clip was finished.
+    #[test]
+    fn a_queued_row_whose_take_was_replaced_drops_the_old_renders_mark() {
+        let mut queued = row("5", "T:/a", "Queued");
+        queued.history = vec![finished_render(5000, "V:/ace.mov", true)];
+        let mut found = scanned("T:/a", 999);
+        found.history = vec![finished_render(5000, "V:/ace.mov", false)];
+        let (rows, _) = merge(vec![queued], vec![found], &[]);
+        assert_eq!(rows[0].status, "Queued");
+        assert!(!rows[0].history[0].may_be_its_render);
     }
 
     #[test]
