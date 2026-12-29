@@ -221,3 +221,14 @@ test('a right-click menu over a line of the open File menu leaves File open as t
   await expect(item).toHaveCount(0);
   await expect(file).not.toHaveClass(/open/);
 });
+
+test('Shift+F10 on a demo closes an open File menu, so the keys belong to the demo\'s menu (#1111)', async ({ page }) => {
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  await page.locator('#file-menu-btn').click();
+  await expect(file).toHaveClass(/open/);
+  await page.locator('#master-demo-table-body tr', { hasText: 'first.dem' }).focus();
+  await expect(file).toHaveClass(/open/);
+  await page.keyboard.press('Shift+F10');
+  await expect(page.locator('.context-menu')).toBeVisible();
+  await expect(file).not.toHaveClass(/open/);
+});

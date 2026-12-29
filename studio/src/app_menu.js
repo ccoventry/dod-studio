@@ -393,9 +393,15 @@ export function initAppMenu() {
   }
 
   document.addEventListener('click', () => closeAll());
-  // A right click elsewhere sends no click, and may open a menu of its own.
-  document.addEventListener('contextmenu', (e) => {
+  // A right click elsewhere sends no click, and may open a menu of its own. So
+  // may the Menu key and Shift+F10, whose own `contextmenu` event comes late or,
+  // for a row that takes the key, not at all.
+  const closeFromElsewhere = (e) => {
     if (!isInOpenMenu(e.target, openPanel())) closeAll();
+  };
+  document.addEventListener('contextmenu', closeFromElsewhere, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) closeFromElsewhere(e);
   }, true);
   startOpenMenuKeys({
     win: window,
