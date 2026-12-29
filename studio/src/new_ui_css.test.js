@@ -83,6 +83,14 @@ describe('a main button of the new look', () => {
     ['bg', 'panel'].forEach((beside) => expect(contrast(token('text-faint'), token(beside)), beside).toBeGreaterThanOrEqual(4.5));
   });
 
+  it('is as grey on the yellow banner and on Clips', () => {
+    const rule = (file, selector) => read(file).split(`${selector} {`)[1].split('}')[0];
+    expect(rule('new_ui.css', '.analyzer-warning-banner button.primary-btn:disabled')).toContain('background: var(--panel);');
+    ['.clips-run > .clips-run-btn[aria-disabled="true"]', '.clips-strip-again:disabled'].forEach((selector) => {
+      expect(rule('clips_page.css', selector)).toMatch(/background: transparent;[^}]*color: var\(--text-faint\);/);
+    });
+  });
+
   it.each([
     ['new_ui.css', 'html.new-ui button.primary-btn'],
     // Grey with nothing to review too.

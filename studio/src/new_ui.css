@@ -338,6 +338,7 @@ html.new-ui .analyzer-warning-banner button.primary-btn:not(:disabled) {
   border-color: var(--button-line);
 }
 
+/* Nor can the faint words be read on it. */
 html.new-ui .analyzer-warning-banner button.primary-btn:disabled {
   background: var(--panel);
 }
