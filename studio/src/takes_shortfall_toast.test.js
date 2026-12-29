@@ -55,6 +55,11 @@ describe('takesShortfallToast (#1434)', () => {
     expect(takesShortfallToast(short, 1, 2).type).toBe('error');
   });
 
+  it('is info when the user had it stop after a clip', () => {
+    const p = payload([...taken(3), ...unreached(6)], 'after_clip');
+    expect(takesShortfallToast(p, 3, 9)).toEqual({ text: '3/9 takes found on disk — 6 not reached (the batch was stopped after a clip).', type: 'info' });
+  });
+
   // #1685: a stop for room is a warning, not the info of a Cancel and not an error.
   it('is a warning when Render While Capturing stopped the batch for room', () => {
     const p = payload([...taken(12), cut('room'), ...unreached(18)], 'room');

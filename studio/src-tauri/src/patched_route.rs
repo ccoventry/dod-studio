@@ -84,6 +84,7 @@ mod tests {
             capture_mode: String::new(),
             agr_fps: 0,
             streak_uids: vec![],
+            one_alone: false,
             streak_sources: vec![],
             project_path: None,
             settings: None,

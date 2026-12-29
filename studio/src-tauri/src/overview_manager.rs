@@ -141,9 +141,12 @@ pub fn overview_reset_edits(map: String) -> Result<(), String> {
 /// Writes the high-quality copy (`<map>_hd.tga`). The pixels come as the raw
 /// request body -- 48 MB at 4096x3072, too big to send as JSON -- and where
 /// to put them in the `x-overview` header, URI-encoded JSON:
-/// `{install, map, width, height}`. Always to `dod_addon` (`files::save_hd`).
+/// `{install, map, width, height}`. Always to `dod_addon` (`files::save_hd`,
+/// which backs up a file there that isn't its own last write). Answers what
+/// it did: the path written, and the backups made first, for the page's line
+/// after Save.
 #[tauri::command]
-pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<Saved, String> {
     let tauri::ipc::InvokeBody::Raw(rgba) = request.body() else {
         return Err(crate::messages::OVERVIEW_IMAGE_NOT_RAW_BYTES.to_string());
     };
@@ -173,13 +176,20 @@ pub async fn overview_export_hd(request: tauri::ipc::Request<'_>) -> Result<Stri
             meta.height,
             &rgba,
         )
-        .inspect(|path| {
+        .inspect(|saved| {
+            let path = saved.written.first().cloned().unwrap_or_default();
             native::log_markdown(&crate::messages::overview::hd_saved(
                 &meta.map,
                 meta.width,
                 meta.height,
-                Path::new(path).display(),
+                Path::new(&path).display(),
             ));
+            if !saved.backed_up.is_empty() {
+                native::log_markdown(&crate::messages::overview::hd_kept_first(
+                    &meta.map,
+                    &saved.backed_up,
+                ));
+            }
         })
     }))
     .await

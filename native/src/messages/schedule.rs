@@ -4,9 +4,11 @@
 
 use std::fmt::Display;
 
-/// A Scheduled Command that lands while playback is fast-forwarding. The
-/// note has eight moving parts, each a different clause of one sentence.
-#[allow(clippy::too_many_arguments)]
+/// A Scheduled Command that lands while playback is fast-forwarding.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the note has eight moving parts, each a different clause of one sentence"
+)]
 pub fn runs_during_fast_forward(
     command: impl Display,
     relation: impl Display,

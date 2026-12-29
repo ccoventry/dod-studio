@@ -1,0 +1,57 @@
+import { describe, it, expect } from 'vitest';
+import { footText, lengthSecs, recorderText, tickText } from './demos_page_logic.js';
+import { queueTotals } from './queue_totals.js';
+
+const demo = (streaks) => ({ path: 'a.dem', streaks });
+
+describe('lengthSecs', () => {
+  it('is the frames over the frames a second, a folded recording\'s parts added up', () => {
+    const half = { playback_frames: 60_000, tickrate: 100 };
+    expect(lengthSecs([half])).toBe(600);
+    expect(lengthSecs([half, { playback_frames: 9000, tickrate: 50 }])).toBe(780);
+  });
+
+  it('says nothing rather than a length that leaves one part out', () => {
+    const lost = { playback_frames: 0, tickrate: 100 };
+    expect(lengthSecs([lost])).toBe(null);
+    expect(lengthSecs([{ playback_frames: 60_000, tickrate: 100 }, lost])).toBe(null);
+    expect(lengthSecs([{}])).toBe(null);
+    expect(lengthSecs([])).toBe(null);
+  });
+});
+
+describe('recorderText', () => {
+  it('is the player\'s name, or their id where a scan found no name', () => {
+    expect(recorderText({ is_pov: true }, { id: '1', name: ' m00cat ' })).toBe('m00cat');
+    expect(recorderText({ is_pov: true }, { id: '1', name: '' })).toBe('1');
+  });
+
+  it('says an HLTV demo is one, and that nobody was found for another', () => {
+    expect(recorderText({ is_pov: false }, null)).toBe('HLTV demo');
+    expect(recorderText({ is_pov: true }, null)).toBe('No recording player found');
+    expect(recorderText({}, null)).toBe('No recording player found');
+  });
+});
+
+describe('tickText', () => {
+  it('counts every tick, and says how many a search or filter hides', () => {
+    expect(tickText({ ticked: [], shown: ['a', 'b'], total: 2 })).toBe('None ticked');
+    expect(tickText({ ticked: ['a'], shown: ['a', 'b'], total: 2 })).toBe('1 of 2 ticked');
+    expect(tickText({ ticked: ['a', 'b', 'c'], shown: ['a'], total: 5 })).toBe('3 of 5 ticked, 2 hidden');
+  });
+});
+
+describe('footText', () => {
+  const totals = queueTotals([demo([{ status: 'Pending', selected: true }, {}])]);
+
+  it('adds up the demos shown, and says so when some are not', () => {
+    expect(footText({ totals, total: 1 }).text).toBe('1 demo · 2 highlights · 1 ticked for capture');
+    expect(footText({ totals, total: 4 }).text).toBe('1 of 4 demos · 2 highlights · 1 ticked for capture');
+  });
+
+  it('keeps today\'s other totals in its tooltip', () => {
+    const { title } = footText({ totals, total: 1 });
+    expect(title).toContain('1 Pending');
+    expect(title).toContain('Ticked for capture: 1');
+  });
+});

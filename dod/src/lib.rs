@@ -1354,7 +1354,10 @@ impl UserMessage {
     /// Decodes the user message named `msg_name` from its payload `msg_data`.
     ///
     /// Returns [`Error::ParserError`] when the name is not valid text, the message is unknown, or the payload does not fit the message's layout.
-    #[allow(deprecated)]
+    #[expect(
+        deprecated,
+        reason = "the two messages the mod registers but never sends are still decoded here"
+    )]
     pub fn new<'a>(msg_name: &'a [u8], msg_data: &'a [u8]) -> Result<UserMessage, Error> {
         let msg_name = from_utf8(msg_name).map_err(|_| Error::ParserError)?;
         let msg_name = msg_name.trim_end_matches('\x00');

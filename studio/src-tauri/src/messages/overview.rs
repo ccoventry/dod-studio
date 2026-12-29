@@ -31,9 +31,10 @@ pub fn exported(map: &str, saved: &Saved) -> String {
         native::utils::plural::counted(saved.written.len(), "file", "files")
     );
     if !saved.backed_up.is_empty() {
+        let kept = saved.backed_up.len();
+        let was = if kept == 1 { "wasn't" } else { "weren't" };
         line.push_str(&format!(
-            ", {} of your own backed up",
-            saved.backed_up.len()
+            ", {kept} that {was} DoD Studio's last save kept in dodstudio_backup first"
         ));
     }
     if !saved.removed.is_empty() {
@@ -44,6 +45,18 @@ pub fn exported(map: &str, saved: &Saved) -> String {
         ));
     }
     line
+}
+
+/// Before writing the high-quality copy of `map`, files that weren't DoD
+/// Studio's last write were copied to `kept` (each in its own folder's
+/// `dodstudio_backup`).
+pub fn hd_kept_first(map: impl Display, kept: &[String]) -> String {
+    let count = kept.len();
+    let files = if count == 1 { "file" } else { "files" };
+    format!(
+        "[overview] kept {count} {files} for the high-quality {map} in dodstudio_backup first: {}",
+        kept.join(", ")
+    )
 }
 
 #[cfg(test)]
@@ -62,6 +75,26 @@ mod tests {
             hd_saved("m", 4096, 3072, "D:/m_hd.tga"),
             "[overview] saved the high-quality m (4096x3072): D:/m_hd.tga"
         );
+        assert_eq!(
+            hd_kept_first(
+                "m",
+                &["D:/dod_addon/overviews/dodstudio_backup/m_hd.tga".into()]
+            ),
+            "[overview] kept 1 file for the high-quality m in dodstudio_backup first: \
+             D:/dod_addon/overviews/dodstudio_backup/m_hd.tga"
+        );
+        assert_eq!(
+            hd_kept_first(
+                "m",
+                &[
+                    "D:/dod_addon/overviews/dodstudio_backup/m_hd (2).tga".into(),
+                    "D:/dod/overviews/dodstudio_backup/m_hd.tga".into()
+                ]
+            ),
+            "[overview] kept 2 files for the high-quality m in dodstudio_backup first: \
+             D:/dod_addon/overviews/dodstudio_backup/m_hd (2).tga, \
+             D:/dod/overviews/dodstudio_backup/m_hd.tga"
+        );
     }
 
     #[test]
@@ -73,7 +106,15 @@ mod tests {
         };
         assert_eq!(
             exported("dod_anzio", &saved),
-            "[overview] exported dod_anzio: 2 files, 1 of your own backed up"
+            "[overview] exported dod_anzio: 2 files, 1 that wasn't DoD Studio's last save kept in dodstudio_backup first"
+        );
+        let saved = Saved {
+            backed_up: vec!["old.tga".into(), "old.txt".into()],
+            ..saved
+        };
+        assert_eq!(
+            exported("dod_anzio", &saved),
+            "[overview] exported dod_anzio: 2 files, 2 that weren't DoD Studio's last save kept in dodstudio_backup first"
         );
         let saved = Saved {
             written: vec!["a.tga".into()],
