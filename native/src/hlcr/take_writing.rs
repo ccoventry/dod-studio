@@ -3,16 +3,20 @@
 //! its `sound.wav` from its first moment, so by its shape alone it is as
 //! renderable while the game records it as it is when done.
 //!
-//! Three things tell, together a [`CaptureLook`]:
+//! Two things tell, together a [`CaptureLook`]:
 //!
 //! - The batch this Studio runs says which clip it records
 //!   ([`WatchedBlocks`], from its `START_RECORD` and `STOP_RECORD`), whatever
 //!   the capture mode, and until the clip's files are closed after the stop.
-//! - A take of a batch that may be running whose sound file was never
-//!   finished ([`is_unfinished_take`]).
-//! - A batch nobody here watches (a second Studio window's, or one a restart
-//!   left running, #545): the newest take it has on disk, unless its sound
-//!   says it is done. That covers a take with no wav (OBS, sound export off).
+//! - A take of a batch that may be running says it by its own files: a sound
+//!   file or an AVI whose writer hasn't finished it, or, for a batch nobody
+//!   here watches (a second Studio window's, or one a restart left running,
+//!   #545), a frame sequence with no sound (sound export off) that got a frame
+//!   in the last moments. An OBS clip needs none of this: it gets the name the
+//!   scan looks for only once OBS has closed it.
+//!
+//! Only files count, never a guess such as "the newest take": a manifest can
+//! stay planned after its batch is over, and its finished takes stay listed.
 //!
 //! With no capture running none of it applies: a take whose sound was never
 //! finished is then a cut-short one, listed as any other.
@@ -20,32 +24,36 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use lock_recover::lock_or_recover;
 
-use super::scanner::{ClipData, is_renderable_take, is_take_folder, take_wav};
+use super::scanner::{
+    ClipData, avi_is_whole, collect_image_folders, is_take_folder, stream_video_path, take_wav,
+};
 use super::take_cleanup::folder_key;
 use super::take_length::{is_unfinished_take, take_folders, wav_seconds};
 use super::take_record::block_folder_of;
-use crate::capture_engine::clip_verdict::recording_order;
 use crate::patch::types::CaptureBlock;
 
 /// How long after its stop a clip counts as still being written when nobody
-/// looks at its files: HLAE's FFmpeg closes the video a moment after.
+/// looks at its files: HLAE's FFmpeg closes the video a moment after. Also how
+/// long after its newest frame a frame sequence with no sound does, for a
+/// batch whose stops aren't heard here.
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
 
-/// The same when Render While Capturing looks at them and says when they are
-/// done ([`WatchedBlocks::settled`]): just past the two minutes it looks for.
-const SETTLES_WITHIN: Duration = Duration::from_secs(125);
+/// How far past the end of Render While Capturing's own look a take that
+/// never settled is let go.
+const SETTLE_MARGIN: Duration = Duration::from_secs(5);
 
 /// Who notices that a stopped clip's files are closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClosedBy {
     /// Nobody: it counts as closed after [`CLOSES_WITHIN`].
     Time,
-    /// Render While Capturing, which calls [`WatchedBlocks::settled`].
-    Settling,
+    /// Render While Capturing, which looks at them for this long at most and
+    /// calls [`WatchedBlocks::settled`].
+    Settling(Duration),
 }
 
 struct Watched {
@@ -80,7 +88,7 @@ impl WatchedBlocks {
     pub fn stopped(&self, closed_by: ClosedBy, now: Instant) {
         let closes_in = match closed_by {
             ClosedBy::Time => CLOSES_WITHIN,
-            ClosedBy::Settling => SETTLES_WITHIN,
+            ClosedBy::Settling(looks_for) => looks_for + SETTLE_MARGIN,
         };
         let mut list = lock_or_recover(&self.0);
         list.retain(|w| w.closed_at.is_none_or(|at| at > now));
@@ -122,16 +130,20 @@ pub enum BatchOf {
     Elsewhere,
 }
 
+/// A batch that may be running, as one of its blocks sees it.
+#[derive(Debug, Clone, Copy)]
+struct PlannedBy {
+    capture_fps: i32,
+    batch_of: BatchOf,
+}
+
 /// What captures may be writing at one moment. Empty when none runs.
 #[derive(Debug, Default)]
 pub struct CaptureLook {
     /// The blocks [`WatchedBlocks::at`] gave, by key.
     watched: HashMap<String, PathBuf>,
-    /// Every block of the batches that may be running, with the rate its
-    /// batch captures at.
-    planned: HashMap<String, i32>,
-    /// The newest take's block of each batch [`BatchOf::Elsewhere`], by key.
-    newest: HashMap<String, PathBuf>,
+    /// Every block of the batches that may be running, by key.
+    planned: HashMap<String, PlannedBy>,
 }
 
 impl CaptureLook {
@@ -145,47 +157,83 @@ impl CaptureLook {
 
     /// Adds a batch that may be running: `blocks` as its manifest plans them.
     pub fn add_batch(&mut self, blocks: &[CaptureBlock], capture_fps: i32, batch_of: BatchOf) {
+        let planned_by = PlannedBy {
+            capture_fps,
+            batch_of,
+        };
         self.planned
-            .extend(blocks.iter().map(|b| (key_of(&b.take_folder), capture_fps)));
-        if batch_of == BatchOf::Elsewhere {
-            let newest = recording_order(blocks)
-                .into_iter()
-                .rev()
-                .map(|i| &blocks[i].take_folder)
-                .find(|folder| is_renderable_take(folder));
-            self.newest
-                .extend(newest.map(|folder| (key_of(folder), folder.clone())));
-        }
+            .extend(blocks.iter().map(|b| (key_of(&b.take_folder), planned_by)));
     }
 
     /// Whether a capture may still be writing the take at `take_folder`.
-    /// Reads its sound file's header only when a capture may be running.
+    /// Reads its files only when a batch that may be running planned it.
     pub fn may_be_writing(&self, take_folder: &Path) -> bool {
         let key = block_key(take_folder);
-        self.watched.contains_key(&key)
-            || (self.planned.contains_key(&key) && is_unfinished_take(take_folder))
-            || (self.newest.contains_key(&key) && !holds_sound(take_folder))
+        if self.watched.contains_key(&key) {
+            return true;
+        }
+        self.planned.get(&key).is_some_and(|by| {
+            is_unfinished_take(take_folder)
+                || holds_unfinished_avi(take_folder)
+                || (by.batch_of == BatchOf::Elsewhere
+                    && !holds_sound(take_folder)
+                    && got_a_frame_since(take_folder, SystemTime::now() - CLOSES_WITHIN))
+        })
     }
 
     /// The rate the take at `take_folder` is captured at, when a batch that
     /// may be running planned it: its own file doesn't say until the batch
     /// ends (#2010).
     pub fn capture_fps(&self, take_folder: &Path) -> Option<u32> {
-        let fps = *self.planned.get(&block_key(take_folder))?;
+        let fps = self.planned.get(&block_key(take_folder))?.capture_fps;
         u32::try_from(fps).ok().filter(|&fps| fps > 0)
     }
 
-    /// The takes being written that their own files can't tell, by
-    /// `folder_key`, for a clean-up that names the takes it leaves alone.
-    pub fn take_keys(&self) -> HashSet<String> {
+    /// The takes this Studio's batch is writing, by `folder_key`, for a
+    /// clean-up that names the takes it leaves alone. Another batch's needs no
+    /// naming: clean-up takes only rendered takes, and none is listed for a
+    /// render while it is written.
+    pub fn watched_take_keys(&self) -> HashSet<String> {
         self.watched
             .values()
-            .chain(self.newest.values())
             .flat_map(|block| take_folders(block))
-            .filter(|folder| is_take_folder(folder) && self.may_be_writing(folder))
+            .filter(|folder| is_take_folder(folder))
             .map(|take| key_of(&take))
             .collect()
     }
+}
+
+/// The stream folders of the take at `take_folder`.
+fn streams_of(take_folder: &Path) -> impl Iterator<Item = PathBuf> {
+    take_folders(take_folder)
+        .into_iter()
+        .flat_map(|folder| collect_image_folders(&folder))
+}
+
+/// Whether one of the take's streams is an AVI its writer hasn't finished:
+/// HLAE closes the sound file itself, and its FFmpeg the video a moment later.
+fn holds_unfinished_avi(take_folder: &Path) -> bool {
+    streams_of(take_folder)
+        .filter_map(|stream| stream_video_path(&stream))
+        .any(|video| {
+            video
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("avi"))
+                && !avi_is_whole(&video)
+        })
+}
+
+/// Whether one of the take's frame sequences got a frame after `since`. A
+/// time ahead of this computer's clock (a network drive's) counts as old, so
+/// it never hides a take. One folder listing per stream.
+fn got_a_frame_since(take_folder: &Path, since: SystemTime) -> bool {
+    let now = SystemTime::now();
+    streams_of(take_folder)
+        .filter(|stream| stream_video_path(stream).is_none())
+        .filter_map(|stream| std::fs::read_dir(stream).ok())
+        .flat_map(|frames| frames.flatten())
+        .filter_map(|frame| frame.metadata().ok()?.modified().ok())
+        .any(|written| written > since && written <= now)
 }
 
 /// Whether the take has a sound file with sound in it: for one that isn't

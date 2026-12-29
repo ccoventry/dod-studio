@@ -4,9 +4,10 @@
 //! those takes out, and take clean-up leaves them alone.
 
 use crate::capture_manager::{CaptureManager, CaptureManifest, Records};
+use crate::capture_room_manager::SETTLE_LIMIT;
 use lock_recover::lock_or_recover;
 use native::hlcr::take_writing::{BatchOf, CaptureLook, ClosedBy, WatchedBlocks};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 use tauri::{AppHandle, Manager};
@@ -37,44 +38,58 @@ pub(crate) fn clip_started(manifest: &Mutex<Option<CaptureManifest>>, records: R
 }
 
 /// `STOP_RECORD`. `settles`: Render While Capturing waits for the take to
-/// stop changing and then calls [`clip_settled`].
+/// stop changing, for [`SETTLE_LIMIT`] at most, and then calls
+/// [`clip_settled`].
 pub(crate) fn clip_stopped(settles: bool) {
     let closed_by = if settles {
-        ClosedBy::Settling
+        ClosedBy::Settling(SETTLE_LIMIT)
     } else {
         ClosedBy::Time
     };
     WATCHED.stopped(closed_by, Instant::now());
 }
 
-/// Render While Capturing is done waiting for the take in `block_folder`,
-/// which stopped changing (`closed`) or didn't.
-pub(crate) fn clip_settled(block_folder: &Path, closed: bool) {
-    if closed {
-        WATCHED.settled(block_folder);
-    }
+/// Render While Capturing saw the take in `block_folder` stop changing.
+pub(crate) fn clip_settled(block_folder: &Path) {
+    WATCHED.settled(block_folder);
+}
+
+/// The batch this Studio runs, at one moment.
+struct OwnBatch {
+    /// The blocks it is writing ([`WATCHED`]).
+    watched: Vec<PathBuf>,
+    /// Its session, once its manifest is made.
+    session_id: Option<String>,
 }
 
 /// What captures may be writing now. Lists the running games and, with one
 /// that may be capturing, reads the planned manifests. Blocking.
 pub(crate) fn look(app: &AppHandle) -> CaptureLook {
     let capture = app.state::<CaptureManager>();
-    // Read once: past the end of the batch its last marker says nothing.
-    let running = capture.is_running();
-    let mut look = CaptureLook::new(if running {
-        WATCHED.at(Instant::now())
+    // Asked once: past the end of the batch its last marker and its manifest
+    // say nothing.
+    let own = capture.is_running().then(|| OwnBatch {
+        watched: WATCHED.at(Instant::now()),
+        session_id: lock_or_recover(&capture.last_manifest)
+            .as_ref()
+            .map(|m| m.session_id.clone()),
+    });
+    let planned = if crate::take_delete_manager::a_capture_may_be_running(app) {
+        crate::manifest_file::read_planned_in(&crate::manifest_file::manifests_dir())
     } else {
         Vec::new()
-    });
-    if !crate::take_delete_manager::a_capture_may_be_running(app) {
-        return look;
-    }
-    let own_session = lock_or_recover(&capture.last_manifest)
-        .as_ref()
-        .filter(|_| running)
-        .map(|m| m.session_id.clone());
-    let dir = crate::manifest_file::manifests_dir();
-    for batch in crate::manifest_file::read_planned_in(&dir) {
+    };
+    look_from(own, &planned)
+}
+
+/// [`look`] from what it read: `own`, and the `planned` manifests of the
+/// batches that may be running, `own`'s among them.
+fn look_from(own: Option<OwnBatch>, planned: &[CaptureManifest]) -> CaptureLook {
+    let (watched, own_session) = own
+        .map(|own| (own.watched, own.session_id))
+        .unwrap_or_default();
+    let mut look = CaptureLook::new(watched);
+    for batch in planned {
         let batch_of = if own_session.as_ref() == Some(&batch.session_id) {
             BatchOf::ThisStudio
         } else {
@@ -84,3 +99,7 @@ pub(crate) fn look(app: &AppHandle) -> CaptureLook {
     }
     look
 }
+
+#[cfg(test)]
+#[path = "takes_recording_tests.rs"]
+mod tests;

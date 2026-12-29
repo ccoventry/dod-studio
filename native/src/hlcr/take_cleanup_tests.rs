@@ -902,7 +902,12 @@ fn a_take_whose_sound_is_unfinished_stays() {
     write_unfinished_sound(&take);
     let is_file = |p: &str| Path::new(p).is_file();
     let dirs = vec![capture.path().to_path_buf()];
-    assert!(kept_after_finish(&take, is_file).is_some());
+    assert_eq!(
+        kept_after_finish(&take, is_file),
+        Some(KeptAfterFinish::Partial(
+            crate::obs::take_state::PartialTake::SoundUnfinished
+        ))
+    );
     assert_eq!(finished_takes(&dirs, &HashSet::new()), vec![]);
 
     std::fs::write(take.join("sound.wav"), whole_sound).unwrap();

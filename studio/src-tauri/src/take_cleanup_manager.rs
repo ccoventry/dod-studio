@@ -464,14 +464,6 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             }
             match kept_after_finish(path, |p| Path::new(p).is_file()) {
                 None => {}
-                Some(KeptAfterFinish::SoundUnfinished) => {
-                    log_markdown(
-                        &crate::messages::take_cleanup::take_cleanup_stays_sound_unfinished(
-                            path.display(),
-                        ),
-                    );
-                    continue;
-                }
                 Some(KeptAfterFinish::Unfinished) => {
                     log_markdown(
                         &crate::messages::take_cleanup::take_cleanup_stays_unfinished(
@@ -676,7 +668,7 @@ fn planned_last_next(failed: &[PathBuf], failed_lately: &HashSet<String>) -> usi
 /// rendering or still being recorded. Blocking.
 fn takes_in_use(app: &AppHandle) -> HashSet<String> {
     let mut busy = app.state::<RenderManager>().busy_take_keys();
-    busy.extend(crate::takes_recording::look(app).take_keys());
+    busy.extend(crate::takes_recording::look(app).watched_take_keys());
     busy
 }
 

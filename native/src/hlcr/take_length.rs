@@ -21,6 +21,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::take_plan::TakePlan;
+use crate::obs::take_state::{PartialTake, partial_take};
 
 /// How much shorter than its audio a take's video may be and still count as
 /// whole: a tenth, and never less than half a second, so a frame or two at
@@ -146,6 +147,15 @@ pub fn is_unfinished_take(block_folder: &Path) -> bool {
             .and_then(|wav| read_wav_header(&wav))
             .is_some_and(|(buf, file_len)| wav_unfinished_in(&buf, file_len))
     })
+}
+
+/// Why the take at `take_folder` is not the whole clip, whichever mode
+/// captured it: what OBS mode recorded beside it (#2110), or a sound file
+/// never finished. `None` for a whole take. Reads that file and the sound
+/// file's header.
+pub fn why_partial(take_folder: &Path) -> Option<PartialTake> {
+    partial_take(take_folder)
+        .or_else(|| is_unfinished_take(take_folder).then_some(PartialTake::SoundUnfinished))
 }
 
 /// The start of the wav at `path` and the file's length.

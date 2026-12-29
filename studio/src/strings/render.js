@@ -306,13 +306,14 @@ export const RENDER_STRINGS = {
     takeSheetSeconds: (secs) => `${secs} s`,
     takeSheetFrame: (frame) => `frame ${frame}`,
     TAKE_SHEET_CLOSE: 'Close',
-    // A partial OBS take (#2110): the mark beside its name and its tooltip.
+    // A partial take (#2110): the mark beside its name and its tooltip.
     PARTIAL_TAKE_LABEL: 'Partial',
     partialTakeStartedLate: (ms) => `Partial take: OBS started recording ${ms} ms after the clip began, so its opening is missing.`,
     PARTIAL_TAKE_CUT_BY_BATCH_END: 'Partial take: the batch ended while this clip recorded, so the take stops early.',
     PARTIAL_TAKE_SALVAGED: "Partial take: OBS's stop failed at the clip's end, so the take may be cut off.",
     PARTIAL_TAKE_NOT_STOPPED: 'Partial take: Studio never saw OBS stop this recording, so it may not be the whole clip.',
     PARTIAL_TAKE_UNREADABLE: "Partial take: its OBS state file can't be read, so whether it is the whole clip can't be told.",
+    PARTIAL_TAKE_SOUND_UNFINISHED: 'Partial take: its sound file was never finished (the game or HLAE closed mid-clip), so the take stops early.',
     PARTIAL_TAKE_OTHER: 'Partial take: not the whole clip.',
     PARTIAL_TAKE_KEPT: `Take cleanup ("After a clip is finished") never removes it by itself: use Delete Take if you don't want it.`,
     // A take with no sound (#2300): the mark beside its name and its tooltip.

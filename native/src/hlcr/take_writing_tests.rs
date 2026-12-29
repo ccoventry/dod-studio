@@ -61,6 +61,39 @@ fn write_sound(take: &Path, sound: Sound) {
     std::fs::write(take.join("sound.wav"), wav).unwrap();
 }
 
+/// Gives the take's frames the time `written`.
+fn date_frames(block: &CaptureBlock, written: SystemTime) {
+    for frame in std::fs::read_dir(block.take_folder.join("take0000/all")).unwrap() {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(frame.unwrap().path())
+            .unwrap();
+        file.set_modified(written).unwrap();
+    }
+}
+
+fn long_ago() -> SystemTime {
+    SystemTime::now() - CLOSES_WITHIN * 2
+}
+
+/// Puts `video` in the take as its stream's `name`, for its frames.
+fn write_video(block: &CaptureBlock, name: &str, video: &[u8]) {
+    let stream = block.take_folder.join("take0000").join("all");
+    let _ = std::fs::remove_dir_all(&stream);
+    std::fs::create_dir_all(&stream).unwrap();
+    std::fs::write(stream.join(name), video).unwrap();
+}
+
+/// An AVI of `riff_size`, its header's `RIFF` size as its writer left it.
+fn avi(riff_size: u32) -> Vec<u8> {
+    let mut avi = b"RIFF".to_vec();
+    avi.extend_from_slice(&riff_size.to_le_bytes());
+    avi.extend_from_slice(b"AVI ");
+    avi.resize(8 + WHOLE_RIFF as usize, 0);
+    avi
+}
+const WHOLE_RIFF: u32 = 100;
+
 /// What Scan for Takes lists in `capture` given `look`, by clip number, and
 /// how many it says are still recording.
 fn scan(capture: &Scratch, look: CaptureLook) -> (Vec<String>, usize) {
@@ -113,26 +146,32 @@ fn the_clip_being_recorded_is_left_out_of_a_scan() {
 /// has to find it then, and no earlier scan before it.
 #[test]
 fn a_settled_clip_is_listed_at_once() {
+    const LOOKS_FOR: Duration = Duration::from_secs(120);
     let watched = WatchedBlocks::default();
     let (first, second) = (Path::new("D:/cap/s/b0"), Path::new("D:/cap/s/b1"));
     let now = Instant::now();
     watched.started(first);
-    watched.stopped(ClosedBy::Settling, now);
+    watched.stopped(ClosedBy::Settling(LOOKS_FOR), now);
     let later = now + CLOSES_WITHIN * 2;
     watched.started(second);
     assert_eq!(watched.at(later), [first, second]);
     watched.settled(Path::new("d:\\CAP\\s\\b0\\"));
     assert_eq!(watched.at(later), [second]);
     // One that never settles is not held for good.
-    watched.stopped(ClosedBy::Settling, later);
-    assert!(watched.at(later + SETTLES_WITHIN).is_empty());
+    watched.stopped(ClosedBy::Settling(LOOKS_FOR), later);
+    assert_eq!(
+        watched.at(later + LOOKS_FOR),
+        [second],
+        "still looked at when its time is up"
+    );
+    assert!(watched.at(later + LOOKS_FOR + SETTLE_MARGIN).is_empty());
     watched.started(first);
     watched.clear();
     assert!(watched.at(now).is_empty());
 }
 
-/// A batch another Studio window runs: its newest take is the one that may
-/// still record, sound or no sound.
+/// A batch another Studio window runs: the take it writes to is the one that
+/// records, sound or no sound.
 #[test]
 fn the_clip_another_window_records_is_left_out() {
     for (sound, left_out) in [
@@ -147,12 +186,78 @@ fn the_clip_another_window_records_is_left_out() {
             block(&capture, 1, Some(sound)),
             block(&capture, 2, None),
         ];
+        date_frames(&blocks[0], long_ago());
         let mut look = CaptureLook::default();
         look.add_batch(&blocks, 300, BatchOf::Elsewhere);
-        assert_eq!(look.take_keys().len(), left_out);
         let (listed, count) = scan(&capture, look);
         assert_eq!(count, left_out);
         assert_eq!(listed.len(), 2 - left_out);
+    }
+}
+
+/// An OBS clip gets the name a scan looks for once OBS has closed it, so the
+/// newest one another window's batch has on disk is done, while the next one
+/// records under OBS's own name.
+#[test]
+fn another_windows_finished_obs_clip_stays_listed() {
+    let capture = Scratch::new("take_writing_obs");
+    let blocks = [
+        block(&capture, 0, Some(Sound::Off)),
+        block(&capture, 1, Some(Sound::Off)),
+    ];
+    // Enough of an MP4 for `scanner::media_probe` to find its sound track.
+    let mut with_sound = b"\0\0\0\x10ftypisom\0\0\0\0".to_vec();
+    with_sound.extend_from_slice(b"hdlr\0\0\0\0\0\0\0\0soun");
+    write_video(&blocks[0], "video.mp4", &with_sound);
+    write_video(&blocks[1], "2026-01-01 12-00-00.mp4", &with_sound);
+    let mut look = CaptureLook::default();
+    look.add_batch(&blocks, 300, BatchOf::Elsewhere);
+    assert_eq!(scan(&capture, look), (vec!["b0".to_string()], 0));
+}
+
+/// A batch's manifest can stay planned after it is over (Studio was
+/// restarted meanwhile). Its last take has no sound to say it's done, and is
+/// left out only for moments after its last frame, not for as long as some
+/// game captures.
+#[test]
+fn a_stale_batchs_finished_take_stays_listed_while_another_captures() {
+    let capture = Scratch::new("take_writing_stale");
+    let stale = [block(&capture, 0, Some(Sound::Off))];
+    let other = Scratch::new("take_writing_stale_other");
+    let running = [block(&other, 0, Some(Sound::Recording))];
+    let look = || {
+        let mut look = CaptureLook::new(vec![running[0].take_folder.clone()]);
+        look.add_batch(&running, 300, BatchOf::ThisStudio);
+        look.add_batch(&stale, 300, BatchOf::Elsewhere);
+        look
+    };
+    assert_eq!(scan(&capture, look()), (vec![], 1), "it just got a frame");
+    // The second: a network drive's clock an hour ahead.
+    for written in [long_ago(), SystemTime::now() + CLOSES_WITHIN * 360] {
+        date_frames(&stale[0], written);
+        assert_eq!(scan(&capture, look()), (vec!["b0".to_string()], 0));
+    }
+}
+
+/// HLAE closes the sound file, and its FFmpeg the video after it, however
+/// long that takes: the video's own header says when.
+#[test]
+fn a_take_whose_video_is_still_being_closed_is_left_out() {
+    for batch_of in [BatchOf::ThisStudio, BatchOf::Elsewhere] {
+        let capture = Scratch::new("take_writing_video_open");
+        let blocks = [block(&capture, 0, Some(Sound::Finished))];
+        let look = || {
+            let mut look = CaptureLook::default();
+            look.add_batch(&blocks, 300, batch_of);
+            look
+        };
+        // As FFmpeg versions leave it while they write.
+        for unfinished in [0, u32::MAX] {
+            write_video(&blocks[0], "video.avi", &avi(unfinished));
+            assert_eq!(scan(&capture, look()), (vec![], 1), "{batch_of:?}");
+        }
+        write_video(&blocks[0], "video.avi", &avi(WHOLE_RIFF));
+        assert_eq!(scan(&capture, look()), (vec!["b0".to_string()], 0));
     }
 }
 
@@ -183,6 +288,8 @@ fn a_hud_pair_being_recorded_counts_once() {
         std::fs::write(folder.join("00000.bmp"), b"bmp").unwrap();
     }
     let look = CaptureLook::new(vec![recording.take_folder]);
+    // What clean-up is told to leave alone.
+    assert_eq!(look.watched_take_keys().len(), 1);
     assert_eq!(scan(&capture, look), (vec![], 1));
 }
 

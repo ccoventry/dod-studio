@@ -63,7 +63,7 @@ pub(crate) mod route;
 
 /// How long a take may keep changing after `STOP_RECORD` before it is handed
 /// over anyway: HLAE's FFmpeg closes the video a moment after the stop.
-const SETTLE_LIMIT: Duration = Duration::from_secs(120);
+pub(crate) const SETTLE_LIMIT: Duration = Duration::from_secs(120);
 /// How often a settling take is looked at (`settle` waits twice this).
 const POLL: Duration = Duration::from_millis(500);
 /// How often the hold watcher looks at a held batch's drive
@@ -732,8 +732,6 @@ impl CaptureRoom {
         let room = Arc::clone(self);
         std::thread::spawn(move || {
             let settled = settle(&block.folder, &room.cancel);
-            // Before its render is queued: that scan has to find it.
-            crate::takes_recording::clip_settled(&block.folder, settled.is_some());
             // A take that stopped writing early (#1105) is partial: never
             // rendered (and so never deleted) from here, nor learned from.
             // Take verification after the batch calls it out.
@@ -765,6 +763,8 @@ impl CaptureRoom {
                 ));
                 return;
             };
+            // Before its render is queued: that scan has to find it.
+            crate::takes_recording::clip_settled(&block.folder);
             if let Some(held) = held {
                 log_markdown(&held.log_line(index + 1, &block.folder));
                 return;

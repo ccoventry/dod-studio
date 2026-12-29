@@ -19,6 +19,11 @@ pub(crate) fn avi_video_frames(path: &Path) -> Option<usize> {
     avi_frame_count(path)
 }
 
+/// Whether an AVI's writer finished it: see `media_probe::avi_is_whole`.
+pub(crate) fn avi_is_whole(path: &Path) -> bool {
+    media_probe::avi_is_whole(path)
+}
+
 /// What a clip's frames are. Saved renders and settings spell it `"single"`
 /// and `"hud_only"`; a spelling this build does not know reads as `single`,
 /// as the text comparisons it replaces did. It is saved back as `"single"`,
@@ -103,13 +108,12 @@ pub struct ClipData {
     /// no loaded project knows, which keeps the `<demo>_<take>` name.
     #[serde(default)]
     pub clip_name: Option<String>,
-    /// Why the take is not the whole clip, from the OBS state beside it
-    /// (`obs::take_state::PartialTake`, #2110): a late start, a failed stop,
-    /// a recording Studio never saw stop, a state file that can't be read, or
-    /// a clip the batch's end cut (#2115).
+    /// Why the take is not the whole clip (`take_length::why_partial`): from
+    /// the OBS state beside it (#2110), a late start, a failed stop, a
+    /// recording Studio never saw stop, a state file that can't be read, or a
+    /// clip the batch's end cut (#2115); or a sound file never finished.
     /// The Render tab marks the row, and take cleanup never deletes the take
-    /// by itself. Read by the scan; `None` for a whole take and every other
-    /// mode's.
+    /// by itself. Read by the scan; `None` for a whole take.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partial: Option<crate::obs::take_state::PartialTake>,
     /// The take has no sound at all (#2300): HLAE wrote it with
@@ -174,7 +178,7 @@ fn collect_wav_files(take_folder: &Path) -> Vec<String> {
 /// `all`, `hudcolor`, `hudalpha` and so on. Measured against a real capture —
 /// FFmpeg mode changes what is inside the stream folder and nothing else about
 /// the layout.
-fn collect_image_folders(take_folder: &Path) -> Vec<PathBuf> {
+pub(super) fn collect_image_folders(take_folder: &Path) -> Vec<PathBuf> {
     let mut image_folders = Vec::new();
     if let Ok(read_dir) = std::fs::read_dir(take_folder) {
         for sub_entry in read_dir.flatten() {
@@ -557,8 +561,9 @@ pub fn scan_folder_background(
             } else {
                 wav_files.first().cloned()
             };
-            // An OBS take Studio saw start late or fail to stop (#2110).
-            let partial = crate::obs::take_state::partial_take(&take_folder);
+            // An OBS take Studio saw start late or fail to stop (#2110), or
+            // one whose sound was never finished.
+            let partial = crate::hlcr::take_length::why_partial(&take_folder);
 
             let take_name = take_folder
                 .file_name()
