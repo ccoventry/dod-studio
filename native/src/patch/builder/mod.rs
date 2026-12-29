@@ -42,7 +42,7 @@ use blocks::{Blocks, HighlightGroup, cut_blocks, group_highlights};
 use helper_cfg::record_alias_lines;
 use helper_cfg::{
     helper_cfg_preamble, next_alias_line, remove_previous_batch_cfgs, route_alias_line,
-    write_chain_sources, write_helper_cfg,
+    write_helper_cfg,
 };
 use passes::{Pass, plan_batch};
 pub use route_links::batch_capture_links;
@@ -461,11 +461,6 @@ pub(super) fn build_batch_queue_with(
     }
     make_agr_take_folders(config, &jobs)?;
     write_helper_cfg(&dod_dir, &helper_cfg)?;
-    // Only for the names in the game's problem lines, so a batch goes on
-    // without it.
-    if let Err(e) = write_chain_sources(&dod_dir, &jobs) {
-        crate::log_markdown(&crate::messages::game_problem::sources_not_written(e));
-    }
 
     let planned = drives.one_at_a_time;
     if planned.blocks > 0 {

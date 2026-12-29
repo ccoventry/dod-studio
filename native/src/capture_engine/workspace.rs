@@ -508,6 +508,7 @@ mod tests {
         std::fs::write(dod.join("dodstudio_primer.dem"), b"x").unwrap();
         std::fs::write(dod.join("dodstudio_chain_01.dem"), b"x").unwrap();
         std::fs::write(dod.join("dodstudio_chain_02.dem"), b"x").unwrap();
+        std::fs::write(dod.join("dodstudio_chain_sources.txt"), b"x").unwrap();
         std::fs::write(dod.join("not_a_chain_demo.dem"), b"x").unwrap();
 
         {
@@ -524,6 +525,7 @@ mod tests {
         assert!(!dod.join("dodstudio_primer.dem").exists());
         assert!(!dod.join("dodstudio_chain_01.dem").exists());
         assert!(!dod.join("dodstudio_chain_02.dem").exists());
+        assert!(!dod.join("dodstudio_chain_sources.txt").exists());
         assert!(
             dod.join("not_a_chain_demo.dem").exists(),
             "must not touch an unrelated file"
@@ -539,6 +541,7 @@ mod tests {
         std::fs::create_dir_all(&dod).unwrap();
         std::fs::write(dod.join("dodstudio_primer.dem"), b"x").unwrap();
         std::fs::write(dod.join("dodstudio_chain_01.dem"), b"x").unwrap();
+        std::fs::write(dod.join("dodstudio_chain_sources.txt"), b"x").unwrap();
 
         {
             let _guard = CaptureCleanupGuard::new(
@@ -554,6 +557,7 @@ mod tests {
 
         assert!(dod.join("dodstudio_primer.dem").exists());
         assert!(dod.join("dodstudio_chain_01.dem").exists());
+        assert!(dod.join("dodstudio_chain_sources.txt").exists());
     }
 
     /// A hook-run batch's copies of demos from another drive go with the

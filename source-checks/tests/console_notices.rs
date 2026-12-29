@@ -5,10 +5,10 @@
 //! line, only in a call: in the files below every console line is a notice,
 //! so their shipped code may print only through `console_notice`, or
 //! `notice::warn`, which calls it and lists the line on the Problems tab too
-//! (#1602). Files that print both notices and replies (`batch.rs`, `review.rs`, a setting's
-//! "not applied" next to its usage) keep a named helper for each and are left
-//! to review: telling which a line is needs a reader. Every print goes
-//! through `commands.rs` either way, which alone calls the engine's
+//! (#1602). Files that print both notices and replies (`batch.rs`, `review.rs`,
+//! a setting's "not applied" next to its usage) keep a named helper for each
+//! and are left to review: telling which a line is needs a reader. Every print
+//! goes through `commands.rs` either way, which alone calls the engine's
 //! `pfn_console_print`. Reads the sources as text, without comments and
 //! strings, so it runs in the fast `Source checks` CI job.
 

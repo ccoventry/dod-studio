@@ -1621,6 +1621,7 @@ pub async fn start_capture_batch_impl(
         // Fast-forwarded gaps need the hook's demo player (#831): a patched
         // batch records them at real time, and its takes' labels say so.
         if runtime_batch.is_none() {
+            native::patch::chain_sources::write(&patch_jobs);
             crate::patched_route::fit_plans(
                 &crate::manifest_file::manifests_dir(),
                 &mut patch_jobs,
