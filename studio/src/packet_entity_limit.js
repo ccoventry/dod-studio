@@ -9,6 +9,7 @@
 
 import { enginePacketEntityLimit } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 
 /** The pre-Anniversary engine's limit, assumed until the engine is read. */
 const PRE_ANNIVERSARY_LIMIT = 256;
@@ -44,6 +45,6 @@ export function overLimitBadge(demo) {
   badge.className = 'entity-limit-badge';
   badge.textContent = STRINGS.ENTITY_LIMIT.BADGE;
   badge.title = STRINGS.ENTITY_LIMIT.badgeTitle(demo.peak_packet_entities, limit)
-    + (limit === PRE_ANNIVERSARY_LIMIT ? ` ${STRINGS.ENTITY_LIMIT.ANNIVERSARY_HINT}` : '');
+    + (limit === PRE_ANNIVERSARY_LIMIT ? ` ${placesNow(STRINGS.ENTITY_LIMIT.ANNIVERSARY_HINT)}` : '');
   return badge;
 }
