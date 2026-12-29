@@ -27,6 +27,7 @@ import { setTestCaptureBatch } from './obs_test_flag.js';
 import { confirmMissingWads } from './missing_wads.js';
 import { confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { showToast } from './toast.js';
+import { placesNow } from './place_names.js';
 import { STRINGS } from './strings.js';
 import {
   TRY_EVENT, watchPayload, testCapturePayload, watchStep, landedTestTake, isTryBusy, setTryBusy, setTryHintSource,
@@ -73,7 +74,7 @@ export function createWatchInGame({ getState, offerLocalCopies = async () => tru
     if (!strip) return;
     clearTimeout(hideTimer);
     strip.hidden = false;
-    if (lineEl) lineEl.textContent = text;
+    if (lineEl) lineEl.textContent = placesNow(text);
     if (bar) {
       const measured = Number.isFinite(done) && Number.isFinite(total) && total > 0;
       bar.hidden = false;

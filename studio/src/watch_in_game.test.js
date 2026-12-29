@@ -93,6 +93,15 @@ describe('the Try buttons without the hook DLL (#2409)', () => {
     expect(ipc.hookDllMissing).not.toHaveBeenCalled();
   });
 
+  it("the strip's line names the new look's Settings, as the toast does", async () => {
+    document.documentElement = { classList: { contains: (name) => name === 'new-ui' } };
+    ipc.watchHookDllMissing.mockResolvedValue('No hook DLL. Pick it in Configuration > Paths > GoldSrc Hooks DLL.');
+    createWatchInGame({ getState: () => ({}), offerLocalCopies: vi.fn(() => Promise.resolve(true)) });
+    await click('watch');
+    expect(elements['watch-progress-text'].textContent)
+      .toBe('Watch in Game did not start: No hook DLL. Pick it in Settings, under Advanced > Hook DLL.');
+  });
+
   it('lets the buttons go for another try after a refusal', async () => {
     ipc.hookDllMissing.mockResolvedValue(TEXT);
     createWatchInGame({ getState: () => ({}), offerLocalCopies: vi.fn(() => Promise.resolve(true)) });

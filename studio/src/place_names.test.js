@@ -10,6 +10,8 @@ const { CAPTURE, CFG, FINISH, HIGHLIGHTS, RENDER } = STRINGS;
 describe('where a message says a setting is', () => {
   it.each([
     ['the game’s paths', CAPTURE.PATHS_MISSING_WARNING, 'hlae.exe in Settings, under Game (marked in red)'],
+    // messages/capture.rs, `hook_dll_missing_for`, a build made from source.
+    ['the hook DLL', "DoD Studio's hook DLL, hooks.dll, isn't in D:/repo, and more. Build it, then pick it in Configuration > Paths > GoldSrc Hooks DLL.", 'pick it in Settings, under Advanced > Hook DLL.'],
     ['the FFmpeg row', STRINGS.BATCH_CATCH_UP.noVideo(1), '(the HLAE FFmpeg row in Settings, under Game)'],
     ['a capture folder', CAPTURE.NO_CAPTURE_OUTPUT_DIR, 'folder in Settings, under Where files go first.'],
     ['an export folder', FINISH.SKIPPED_NO_EXPORT_DIR, 'folder in Settings, under Where files go first.'],
