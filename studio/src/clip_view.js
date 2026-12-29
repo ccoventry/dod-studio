@@ -7,6 +7,7 @@ import {
   canRender, clipStatus, isBlenderTake, isDimmed, killsWords, renderState, takeFolderOf, videoOf,
 } from './clips_page_logic.js';
 import { SPOT } from './clip_batch.js';
+import { changedSinceCapture } from './captured_range.js';
 import { CURATION } from './take_index.js';
 import { captureOf } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
@@ -75,6 +76,12 @@ function batchProblem(trouble, status) {
   return [{ label: status === HIGHLIGHT_STATUS.PENDING ? B.underPending(trouble.text) : trouble.text, title: trouble.title, muted: trouble.muted }];
 }
 
+/** A Kill Range that its take doesn't have, muted: a note on the clip, nothing gone wrong. */
+function changedSince(streak) {
+  const since = changedSinceCapture(streak);
+  return since ? [{ ...since, muted: true }] : [];
+}
+
 /** Why its take can't be rendered or opened here, or ''. */
 function takeReason({ take, keys, forBlender }) {
   if (forBlender) return S.BLENDER_TAKE;
@@ -115,7 +122,7 @@ export function clipView(clip, { takeIndex, byTake, warningOf, running, isStarti
     place,
     byHand: !place && streak.statusByHand === true,
     line: place ? place.line ?? null : stateLine({ state, keys, takeIndex }),
-    problems: place ? [] : [...batchProblem(trouble, status), ...takeProblems(jobs, warningOf)],
+    problems: place ? [] : [...changedSince(streak), ...batchProblem(trouble, status), ...takeProblems(jobs, warningOf)],
     // A clip in the batch has nothing to do but wait for it.
     action: place ? null : mainAction({ state, take: forBlender ? null : take, video, status }),
     renderable: canRender({ streak, take, state, forBlender }),

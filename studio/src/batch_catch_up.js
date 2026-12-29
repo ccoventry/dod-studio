@@ -25,6 +25,7 @@ import { listen } from '@tauri-apps/api/event';
 import { catchUpUnwatchedBatches, filesExist, logFrontendEvent, readProjectFile, writeTextFile } from './ipc_bridge.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { streakUid, recordTake, setVerifiedStatus } from './take_index.js';
+import { noteCapturedRange } from './captured_range.js';
 import { captureOf } from './take_record.js';
 import { captureRateOf, attachCaptures, capturesToSave } from './take_record.js';
 import { openProjectText, buildProjectFile, saveProjectFile } from './project_file.js';
@@ -156,6 +157,8 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
     allHighlights(demo).forEach((streak) => {
       const status = wanted.get(streakUid(demo.path, streak));
       if (!status) return;
+      // The manifest doesn't say which Kill Range the batch was sent with.
+      noteCapturedRange(streak, null);
       if (streak.status === HIGHLIGHT_STATUS.RENDERED && !streak.statusByHand) return;
       if (streak.statusByHand) changed = true;
       if (setVerifiedStatus(streak, status)) {

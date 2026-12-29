@@ -23,6 +23,7 @@
 // from the highlights whose pattern fits exactly one place; if that still
 // leaves more than one, or none, the work is reported, never guessed.
 
+import { carryCapturedRange } from './captured_range.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { isRangeModified, streakUid } from './take_index.js';
 import { highlightStartSeconds } from './highlight_time.js';
@@ -261,6 +262,8 @@ export function applyCarriedWork(original, carried) {
   carried.forEach(({ from, to, piece, start_index, end_index }) => {
     if (from.status !== undefined) to.status = from.status;
     if (from.statusByHand) to.statusByHand = true;
+    // Its places in `kills` mean the same kills only while the highlight is whole.
+    if ((to.kills || []).length === (from.kills || []).length) carryCapturedRange(from, to, 0);
     if (from.selected !== undefined) to.selected = from.selected;
     if (from.notes !== undefined) to.notes = from.notes;
     if (from.clipName !== undefined) to.clipName = from.clipName;

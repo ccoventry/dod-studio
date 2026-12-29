@@ -23,6 +23,7 @@
 // none. Neither is then the answer: it stays without a mark, and without their
 // ticks, so Review asks about it (differingMarks, the owner's call on #1590).
 
+import { carryCapturedRange } from './captured_range.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { CURATION, isRangeModified, isSkipped, setCuration, setVerifiedStatus, streakUid } from './take_index.js';
 import { mergedNotes } from './same_highlight_answer.js';
@@ -96,10 +97,11 @@ function moveClipName(from, to) {
   return { moved: WORK.CLIP_NAME };
 }
 
-function moveStatus(from, to) {
+function moveStatus(from, to, at) {
   if (!statusMoves(from, to)) return hasStatus(from) && to.status !== from.status ? { behind: WORK.STATUS } : null;
   setVerifiedStatus(to, from.status);
   if (from.statusByHand) to.statusByHand = true;
+  carryCapturedRange(from, to, at);
   return { moved: WORK.STATUS };
 }
 
@@ -137,7 +139,7 @@ export function moveWork(from, to, at, { unanswered = false } = {}) {
   // The range before the status: a status moved here came with its range.
   const parts = [
     !unanswered && moveMark(from, to), moveRange(from, to, at), moveClipName(from, to),
-    moveStatus(from, to), !(unanswered && from.curation) && moveTick(from, to), moveNote(from, to),
+    moveStatus(from, to, at), !(unanswered && from.curation) && moveTick(from, to), moveNote(from, to),
   ].filter(Boolean);
   return {
     moved: parts.filter((p) => p.moved).map((p) => p.moved),

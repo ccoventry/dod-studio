@@ -1,3 +1,4 @@
+import { killRangeOf } from './captured_range.js';
 import { STRINGS } from './strings.js';
 
 /** How many not-yet-created folders the launch banner names before "...and N more". */
@@ -15,6 +16,13 @@ export function createDispatches() {
   let sent = [];
   return {
     add(dispatch) { sent = [dispatch, ...sent].slice(0, DISPATCHES_KEPT); },
+    /** `payload` as it leaves for the backend, its batch keeping the Kill Range each
+     *  highlight has now: its `streaks` are the rows' own, which can change from here on. */
+    sent(payload) {
+      const dispatch = this.of(payload.session_id);
+      if (dispatch) dispatch.killRanges = dispatch.streaks.map(killRangeOf);
+      return payload;
+    },
     /** The batch `sessionId`, or null when this window didn't send it. */
     of: (sessionId) => sent.find((dispatch) => dispatch.sessionId === sessionId) ?? null,
   };
