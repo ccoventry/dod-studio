@@ -196,8 +196,6 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   /** The choice of folder, shown only when there is one to make. */
   function renderTarget() {
     const connected = folderStates().filter((s) => s.exists);
-    // The choice stays when a folder listed before it answers later.
-    pickedTarget = target()?.path ?? pickedTarget;
     targetWrap.hidden = connected.length < 2;
     targetSelect.disabled = !!job;
     targetSelect.replaceChildren(...connected.map(({ path }) => new Option(path, path)));

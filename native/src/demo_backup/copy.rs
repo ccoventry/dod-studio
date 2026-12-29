@@ -106,7 +106,7 @@ enum CopyError {
     NotFromScan(PathBuf),
     /// The scanned folder it is in isn't there any more.
     FolderGone(PathBuf),
-    /// The folder it goes to is a link back to the scanned demos.
+    /// The folder it goes to is one of the scanned folders by another path.
     LeadsBack(PathBuf),
     /// Another program has it open to write: a demo being recorded.
     InUse(PathBuf),

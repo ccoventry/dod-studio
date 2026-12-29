@@ -233,6 +233,23 @@ mod tests {
         assert_eq!(place("/games/demos"), None);
     }
 
+    /// The drive of a share can keep its folders' identities to itself.
+    #[cfg(windows)]
+    #[test]
+    fn a_share_is_the_same_in_any_spelling() {
+        let root = |path: &str| Root {
+            given: PathBuf::from(path),
+            canonical: PathBuf::from(path),
+            identity: None,
+        };
+        let share = root(r"\\?\UNC\NAS\media");
+        assert_eq!(
+            share.place_of(&root(r"\\nas\media\demos")),
+            Some(PathBuf::from("demos"))
+        );
+        assert_eq!(share.place_of(&root(r"\\nas\other\demos")), None);
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_drive_and_a_share_are_folders_by_name() {

@@ -322,10 +322,10 @@ fn list_files(
     // A link to a folder that is listed itself was looked in there. One in a
     // backup folder that leads to the demos stays named: no backup is there.
     let is_listed = |folder: &Path, listed: &[&[Root]]| {
-        let is_link = std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_symlink());
         let there = Root::new(folder);
         let mut roots = listed.iter().copied().flatten();
-        is_link && roots.any(|root| root.place_of(&there).is_some())
+        leads_elsewhere(folder, &there.canonical)
+            && roots.any(|root| root.place_of(&there).is_some())
     };
     found
         .left_out
@@ -342,6 +342,17 @@ fn list_files(
         copies: copies.demos,
         left_out,
     }
+}
+
+/// Whether `folder`, whose canonical path is `canonical`, is a link to another
+/// place. A closed folder is no link, and a disk mounted as a folder leads to
+/// itself: neither was looked in anywhere.
+fn leads_elsewhere(folder: &Path, canonical: &Path) -> bool {
+    let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else {
+        return false;
+    };
+    canonical != folder
+        && std::fs::canonicalize(parent).is_ok_and(|parent| parent.join(name) != canonical)
 }
 
 fn missing(folders: &[String]) -> Vec<String> {

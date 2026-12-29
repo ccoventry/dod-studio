@@ -155,6 +155,21 @@ test('a network drive that is off holds up no other folder', async ({ page }) =>
   await expect(page.locator('#backup-folder-list')).toContainText('200.00 GB free');
 });
 
+test('the picked folder is the target again once its drive is back', async ({ page }) => {
+  await openTab(page);
+  await page.selectOption('#backup-target', CLOUD);
+  await holdFolders(page);
+  const reopen = async () => {
+    for (const tab of ['split', 'backups']) await page.locator(`[data-auditor-tab="${tab}"]`).click();
+  };
+  await reopen();
+  await answerFolders(page, 1, [{ path: CLOUD, exists: false, free_bytes: null }]);
+  await expect(page.locator('#backup-target-wrap')).toBeHidden();
+  await reopen();
+  await answerFolders(page, 3, [connected(CLOUD)]);
+  await expect(page.locator('#backup-target')).toHaveValue(CLOUD);
+});
+
 test('while no drive has answered, Back Up says Studio is still looking', async ({ page }) => {
   await openTab(page, { silent: [USB, CLOUD] });
   await check(page);

@@ -555,6 +555,21 @@ fn a_linked_folder_is_named_not_skipped_silently() {
     assert_eq!(scan.left_out, Vec::<String>::new());
 }
 
+/// A disk mounted as a folder is a link by its file type, and its canonical
+/// path is the folder it is mounted at.
+#[test]
+fn only_a_link_to_another_place_leads_elsewhere() {
+    let f = Folders::new("mounted");
+    let folder = f.path("demos");
+    let canonical = fs::canonicalize(&folder).unwrap();
+    assert!(!leads_elsewhere(&folder, &canonical));
+    f.link_folder("link", "demos");
+    assert!(leads_elsewhere(&f.path("link"), &canonical));
+    // One that can't be resolved keeps the path it was given.
+    let gone = f.path("gone");
+    assert!(!leads_elsewhere(&gone, &gone));
+}
+
 #[test]
 fn a_link_whose_drive_is_off_stays() {
     let f = Folders::new("link_off");
