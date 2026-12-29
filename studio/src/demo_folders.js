@@ -5,8 +5,9 @@
 // demo-count toggle and its sidebar width. Kept out of main.js, which only
 // wires (#683).
 
-import { initAnalyzerPane, refreshAnalyzerQuickLinks } from './analyzer_pane.js';
+import { initAnalyzerPane, refreshAnalyzerFolders, refreshAnalyzerQuickLinks } from './analyzer_pane.js';
 import { pinnedFoldersOnly } from './project_paths.js';
+import { startShowTestDemos } from './test_demos_setting.js';
 
 /** @param {object} app  persist() saves the settings file; getGamePath() is
  *  the hl.exe path as typed now (the Demo Analyzer checks maps against it). */
@@ -77,6 +78,8 @@ export function createDemoFolders({ persist, getGamePath }) {
       getAnalyzerExplorerWidth: () => explorerWidth,
       setAnalyzerExplorerWidth: async (px) => { explorerWidth = px; await persist(); },
     });
+    // The setting changes what every folder of the Explorer lists (#2135).
+    startShowTestDemos({ persist, onSaved: refreshAnalyzerFolders });
   }
 
   return {
