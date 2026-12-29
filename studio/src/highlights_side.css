@@ -124,6 +124,58 @@ html.new-ui #detail-pane .detail-damage-warning button {
   font-size: 12px !important;
 }
 
+/* A demo the project has a better copy of. Its line says the damage too, so the damage
+   warning goes while it is there; Repair stays on the demo's card. */
+html.new-ui .highlights-says-damage .detail-damage-warning {
+  display: none;
+}
+
+.highlights-better {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.highlights-better-words {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.highlights-better-what {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--status-pending);
+}
+
+.highlights-better-which {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+html.new-ui #detail-pane :is(.highlights-better, .highlights-match) button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+html.new-ui #detail-pane .highlights-better-keep {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--text-strong);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* ── Over the highlights ───────────────────────────────────────────────────── */
 
 /* An HLTV demo's Player box. The lines go by under it, so it is the page's own colour
@@ -597,6 +649,18 @@ html.new-ui #detail-pane .highlights-link {
 
 .highlights-foot > p {
   flex: 1 1 220px;
+}
+
+.highlights-match {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 10px;
+}
+
+html.new-ui #detail-pane .highlights-foot > [hidden] {
+  display: none;
 }
 
 /* ── Narrow lists and low windows ──────────────────────────────────────────── */

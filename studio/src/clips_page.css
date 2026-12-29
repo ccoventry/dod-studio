@@ -284,9 +284,14 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 }
 
 .clips-run > .clips-run-btn[aria-disabled="true"] {
-  background: var(--panel-raised);
-  color: var(--muted);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text-faint);
   cursor: not-allowed;
+}
+
+.clips-run > .clips-run-btn[aria-disabled="true"] > .clips-run-count {
+  color: inherit;
 }
 
 /* It stands beside the number it is part of. */
@@ -366,6 +371,50 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 .clips-panel > p {
   margin: 0;
   padding: 0 10px 8px;
+}
+
+/* ── What a press still lacks (capture_needs.js) ───────────────────────────── */
+
+.clips-needs {
+  max-width: 620px;
+}
+
+/* A link beside the row's button, not a button of the window's (pop_ups.css). */
+html.new-ui .modal .clips-needs .page-link {
+  min-height: 0;
+  padding: 0;
+}
+
+html.new-ui .modal .clips-needs .page-link:hover:not(:disabled):not(.primary-btn) {
+  background: none;
+}
+
+/* A long path wraps rather than widening the window. */
+.clips-needs-value {
+  flex: 1 1 100%;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.clips-needs-done .clips-needs-value {
+  color: var(--text-strong);
+}
+
+.clips-needs-done .clips-needs-value::before {
+  content: '✓ ';
+}
+
+.clips-needs-why:not(:empty) {
+  padding: 12px 0 0;
+  border-top: 1px solid var(--line);
+}
+
+.clips-needs-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
 }
 
 /* ── The running batch, and how the last one ended ─────────────────────────── */
@@ -451,8 +500,10 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 }
 
 .clips-strip-again:disabled {
-  background: var(--panel-raised);
-  color: var(--muted);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text-faint);
+  opacity: 1;
 }
 
 .clips-strip-close {
@@ -468,7 +519,8 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   margin: 8px 0 0 !important;
 }
 
-.clips-strip .progress-bar-fill {
+.clips-strip .progress-bar-fill,
+.clips-strip .progress-bar-step::after {
   background: var(--strip-colour);
 }
 

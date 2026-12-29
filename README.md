@@ -190,15 +190,17 @@ its text and logs before that.
   started, with any chat and server addresses in it. It is ticked for you only
   when the problem was in the game or in a capture. Games started outside DoD
   Studio, such as from Steam, are left out.
-- **Taken out of the logs first:** your Windows user name, your PC name and
-  folder paths (`D:\Videos\Match 1\a.mp4` becomes `a.mp4`). It can miss one now
-  and then, so look before you send.
+- **Taken out of the logs first:** your Windows user name, your PC name, email
+  addresses, sign-in tokens and folder paths (`D:\Videos\Match 1\a.mp4` becomes
+  `a.mp4`). It can miss one now and then, so look before you send.
 - **Passwords:** DoD Studio doesn't write your passwords to its logs. The game's
   console can show one, like after `rcon_password` or in chat, and it is hidden
   where DoD Studio recognizes it. One written another way can stay, so look
   before you send.
-- **Crash dumps:** a copy of the program's memory, so one can hold anything that
-  was in it. A dump is never ticked for you. Tick one only when asked.
+- **Crash dumps:** a copy of the program's memory. DoD Studio hides your Windows
+  user name, your PC name, email addresses, passwords and sign-in tokens where it
+  recognizes them, but a dump can hold anything that was in memory. A dump is
+  never ticked for you. Tick one only when asked.
 - **Where it goes:** through a small relay at Cloudflare to a private project at
   [Sentry](https://sentry.io), a service for collecting reports. Only the people
   who work on DoD Studio can read it there. Your internet address is not kept

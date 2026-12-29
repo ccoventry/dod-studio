@@ -26,12 +26,13 @@ export function wasRendered(job) {
  * When a take's clip was finished, from its rows in the list, or `null` when
  * it isn't (#644). The same rule as #716's automatic cleanup
  * (`take_cleanup::finished_at`): every stream of the take (both halves of a
- * HUD pair) has a last render attempt, by start time, that finished, and that
- * clip file is still on disk. A row waiting or rendering (a Retry queues a
- * finished take again) keeps the take unfinished. The time is the latest of
- * those attempts' start times. #716 reads the streams from the take folder;
- * here they are the take's rows, since this only picks rows to tick and
- * Delete Take still asks before anything goes.
+ * HUD pair) has a last render attempt, by start time, that finished with a
+ * video of the whole take, and that clip file is still on disk. A row waiting
+ * or rendering (a Retry queues a finished take again) keeps the take
+ * unfinished. The time is the latest of those attempts' start times. #716
+ * reads the streams from the take folder; here they are the take's rows,
+ * since this only picks rows to tick and Delete Take still asks before
+ * anything goes.
  */
 export function takeFinishedAt(takeJobs) {
   if (!takeJobs?.length) return null;
@@ -42,7 +43,7 @@ export function takeFinishedAt(takeJobs) {
     for (const h of j.history || []) {
       if (!last || (h.started_unix_ms || 0) > (last.started_unix_ms || 0)) last = h;
     }
-    if (!last || last.outcome !== 'finished' || !last.output_exists) return null;
+    if (!last || last.outcome !== 'finished' || last.stops_short || !last.output_exists) return null;
     latest = Math.max(latest, last.started_unix_ms || 0);
   }
   return latest;

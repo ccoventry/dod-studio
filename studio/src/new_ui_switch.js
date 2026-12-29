@@ -58,6 +58,8 @@ export function projectSummary({ session, demos, takeIndex }) {
  * Shows the switch where it applies and the new look while it is on.
  * @param {object} app  session from project_session.js, getDemos(),
  *   getTakeIndex(), reviewMode (review_mode.js's),
+ *   `copies` (queue_covered_demos.js), for a demo with a better copy,
+ *   addDemos(paths), which scans demos into the project,
  *   ensureDemoFiles (demo_file_recheck.js's ensurePresent),
  *   `clips` with what else clips_page.js needs of the project, and persist() to
  *   save the settings file.
@@ -67,14 +69,14 @@ export function startNewUi(app) {
   return started;
 }
 
-async function start({ session, getDemos, getTakeIndex, reviewMode, ensureDemoFiles, clips, persist }) {
+async function start({ session, getDemos, getTakeIndex, reviewMode, copies, addDemos, ensureDemoFiles, clips, persist }) {
   if (!await hookDllOverrideAllowed()) return;
   const box = document.querySelector(BOX);
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
-  const demosPage = createDemosPage({ getDemos, reviewMode, persist });
+  const demosPage = createDemosPage({ getDemos, reviewMode, copies, persist });
   const clipsPage = createClipsPage({ getDemos, getTakeIndex, ...clips });
-  const highlightsSide = createHighlightsSide({ getDemos, reviewMode, getTakeIndex, ensureDemoFiles, batch: clipsPage.batch, openClips: clipsPage.openOn });
+  const highlightsSide = createHighlightsSide({ getDemos, reviewMode, getTakeIndex, copies, addDemos, ensureDemoFiles, batch: clipsPage.batch, openClips: clipsPage.openOn });
   const pages = [shell, demosPage, highlightsSide, clipsPage, createSettingsPage(), createHelpPage(), createSetupPage(shell), createPopUps()];
   const show = () => {
     pages.forEach((page) => page.show());

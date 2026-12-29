@@ -1,0 +1,635 @@
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use serde_json::json;
+
+use super::super::fake_obs::{FakeObs, Reply, serve_all};
+use super::super::take_folders::TakeFolders;
+use super::super::{ObsSession, provision};
+use super::*;
+use crate::patch::ObsConfig;
+
+const MINE: &str = "Mine";
+const LIVE: &str = "Live";
+const DESKTOP: &str = "Desktop Audio";
+const MIC: &str = "Mic/Aux";
+
+/// The user's OBS as a fake keeps it between requests.
+#[derive(Debug, Clone, PartialEq)]
+struct State {
+    /// OBS is running.
+    open: bool,
+    profile: String,
+    collection: String,
+    scenes: Vec<String>,
+    scene: String,
+    muted: BTreeSet<String>,
+    recording: bool,
+    /// The user closes OBS as this request comes: it and every later one get
+    /// "not ready" while `closing`, until OBS is gone.
+    closes_at: Option<&'static str>,
+    closing: bool,
+    /// Requests OBS refuses.
+    refuses: Vec<&'static str>,
+    /// Profile settings that were written, by profile and name.
+    settings: BTreeMap<(String, String), String>,
+    /// How often OBS asked for a restart: at a switch between two profiles
+    /// whose sound settings differ.
+    restart_questions: usize,
+    /// Nobody answers that question: the switch is made, but its request gets
+    /// no answer, nor does any later one when this says `true`.
+    unanswered: Option<bool>,
+}
+
+impl State {
+    fn setting(&self, profile: &str, name: &str) -> String {
+        let key = (profile.to_string(), name.to_string());
+        self.settings.get(&key).cloned().unwrap_or_default()
+    }
+}
+
+/// A user's own OBS: on their profile and scene, both sound inputs heard.
+struct UsersObs {
+    fake: FakeObs,
+    state: Arc<Mutex<State>>,
+}
+
+impl UsersObs {
+    fn new() -> Self {
+        let state = Arc::new(Mutex::new(State {
+            open: true,
+            profile: MINE.into(),
+            collection: "Untitled".into(),
+            scenes: vec![LIVE.into(), "Break".into()],
+            scene: LIVE.into(),
+            muted: BTreeSet::new(),
+            recording: false,
+            closes_at: None,
+            closing: false,
+            refuses: Vec::new(),
+            settings: BTreeMap::new(),
+            restart_questions: 0,
+            unanswered: None,
+        }));
+        let obs = Arc::clone(&state);
+        let fake = serve_all(move |kind, data| answer(&mut obs.lock().unwrap(), kind, data));
+        remove_files(&fake.url);
+        Self { fake, state }
+    }
+
+    fn now(&self) -> State {
+        self.state.lock().unwrap().clone()
+    }
+
+    /// The user (or OBS itself) changes something.
+    fn change(&self, how: impl FnOnce(&mut State)) {
+        how(&mut self.state.lock().unwrap());
+    }
+
+    fn config(&self) -> ObsConfig {
+        let (host, port) = self
+            .fake
+            .url
+            .trim_start_matches("ws://")
+            .rsplit_once(':')
+            .unwrap();
+        ObsConfig {
+            host: host.into(),
+            port: port.parse().unwrap(),
+            ..ObsConfig::default()
+        }
+    }
+
+    /// Test Connection, as Studio's `obs_test_connection` runs it.
+    fn check(&self) -> Result<(), ObsError> {
+        let mut client = ObsClient::connect(&self.fake.url, "")?;
+        provision::refuse_if_busy(&mut client, &self.fake.url, &AtomicBool::new(false))?;
+        let address = (&*self.fake.url, "");
+        let quality = Default::default();
+        let found = provision::try_setup(&mut client, address, (1280, 720, 120), quality)?;
+        assert_eq!(found.current_profile, PROFILE_NAME, "set up for the report");
+        Ok(())
+    }
+
+    fn start_batch(&self) -> Result<ObsSession, ObsError> {
+        let folders = TakeFolders::by_demo(vec![vec![PathBuf::from("unused")]]);
+        let cancel = Arc::new(AtomicBool::new(false));
+        ObsSession::start(&self.config(), folders, 1280, 720, 120, cancel).map(|(s, _)| s)
+    }
+
+    /// A batch's session, OBS set up for it.
+    fn batch(&self) -> ObsSession {
+        let session = self.start_batch().expect("the batch starts");
+        let now = self.now();
+        assert_eq!((&*now.profile, &*now.scene), (PROFILE_NAME, SCENE_NAME));
+        assert!(now.muted.contains(DESKTOP) && now.muted.contains(MIC));
+        session
+    }
+
+    /// OBS that closed is opened again.
+    fn reopen(&self) {
+        self.change(|o| (o.closes_at, o.closing) = (None, false));
+    }
+
+    fn assert_own_setup(&self) {
+        let now = self.now();
+        assert_eq!((&*now.profile, &*now.scene), (MINE, LIVE));
+        assert_eq!(now.muted, BTreeSet::new());
+        assert_eq!(read_owed(&self.fake.url), Owed::default());
+    }
+}
+
+impl Drop for UsersObs {
+    fn drop(&mut self) {
+        remove_files(&self.fake.url);
+    }
+}
+
+fn answer(obs: &mut State, kind: &str, data: &serde_json::Value) -> Option<Reply> {
+    if !obs.open {
+        return None;
+    }
+    obs.closing |= obs.closes_at == Some(kind);
+    if obs.closing {
+        return Some(Reply::not_ready());
+    }
+    if obs.refuses.contains(&kind) {
+        return Some(Reply::err("refused"));
+    }
+    let text = |key: &str| data[key].as_str().unwrap_or_default().to_string();
+    let input = text("inputName");
+    let is_users_input = input == DESKTOP || input == MIC;
+    Some(match kind {
+        "GetVersion" => Reply::ok(json!({
+            "obsVersion": "30.0.0",
+            "obsWebSocketVersion": "5.4.0",
+            "availableRequests": super::super::client::REQUIRED_REQUESTS,
+        })),
+        "GetProfileList" => Reply::ok(json!({
+            "profiles": [MINE, "Other", PROFILE_NAME],
+            "currentProfileName": obs.profile,
+        })),
+        "SetCurrentProfile" => {
+            let to = text("profileName");
+            let sound = |profile: &str| match &*obs.setting(profile, "SampleRate") {
+                "" => "48000".to_string(),
+                rate => rate.to_string(),
+            };
+            let asks = sound(&obs.profile) != sound(&to);
+            obs.restart_questions += usize::from(asks);
+            obs.profile = to;
+            if let Some(box_stays_up) = obs.unanswered.filter(|_| asks) {
+                obs.open = !box_stays_up;
+                return None;
+            }
+            Reply::ok(json!({}))
+        }
+        "GetProfileParameter" => {
+            let name = text("parameterName");
+            let default = match &*name {
+                "SampleRate" => "48000",
+                "ChannelSetup" => "Stereo",
+                _ => "",
+            };
+            let value = obs.setting(&obs.profile, &name);
+            Reply::ok(json!({ "parameterValue": value, "defaultParameterValue": default }))
+        }
+        "SetProfileParameter" => {
+            let key = (obs.profile.clone(), text("parameterName"));
+            obs.settings.insert(key, text("parameterValue"));
+            Reply::ok(json!({}))
+        }
+        "GetSceneCollectionList" => Reply::ok(json!({
+            "sceneCollections": ["Untitled", "Second"],
+            "currentSceneCollectionName": obs.collection,
+        })),
+        "GetSceneList" => {
+            let scenes = obs.scenes.iter().map(|s| json!({ "sceneName": s }));
+            Reply::ok(json!({ "scenes": scenes.collect::<Vec<_>>() }))
+        }
+        "CreateScene" => {
+            obs.scenes.push(text("sceneName"));
+            Reply::ok(json!({}))
+        }
+        "GetCurrentProgramScene" => Reply::ok(json!({ "currentProgramSceneName": obs.scene })),
+        "SetCurrentProgramScene" if obs.scenes.contains(&text("sceneName")) => {
+            obs.scene = text("sceneName");
+            Reply::ok(json!({}))
+        }
+        "SetCurrentProgramScene" => Reply::err("no such scene"),
+        "GetInputMute" if is_users_input => {
+            Reply::ok(json!({ "inputMuted": obs.muted.contains(&input) }))
+        }
+        "SetInputMute" if is_users_input => {
+            if data["inputMuted"] == true {
+                obs.muted.insert(input);
+            } else {
+                obs.muted.remove(&input);
+            }
+            Reply::ok(json!({}))
+        }
+        "GetRecordStatus" => Reply::ok(json!({ "outputActive": obs.recording })),
+        _ => Reply::ok(json!({})),
+    })
+}
+
+/// Test Connection and batch after batch from one Studio: each ends with OBS
+/// as the user had it.
+#[test]
+fn every_check_and_batch_gives_obs_back() {
+    let obs = UsersObs::new();
+    for _ in 0..2 {
+        obs.check().expect("connects");
+        obs.assert_own_setup();
+        obs.batch().finish();
+        obs.assert_own_setup();
+    }
+}
+
+/// Its setup fails half way, or it ends before its game starts and drops its
+/// session unfinished.
+#[test]
+fn a_batch_that_never_runs_gives_obs_back() {
+    let obs = UsersObs::new();
+    obs.change(|o| o.refuses = vec!["SetVideoSettings"]);
+    obs.check().expect_err("OBS refused the video settings");
+    assert!(obs.fake.sent("SetCurrentProfile") > 0, "OBS was changed");
+    obs.assert_own_setup();
+    obs.change(|o| o.refuses.clear());
+    drop(obs.batch());
+    obs.assert_own_setup();
+}
+
+#[test]
+fn an_input_the_user_had_muted_stays_muted() {
+    let obs = UsersObs::new();
+    obs.change(|o| o.muted = BTreeSet::from([MIC.into()]));
+    obs.batch().finish();
+    let now = obs.now();
+    assert_eq!(now.muted, BTreeSet::from([MIC.to_string()]));
+    assert_eq!((&*now.profile, &*now.scene), (MINE, LIVE));
+}
+
+/// What the user changed during the batch is theirs, and stays.
+#[test]
+fn what_the_user_changed_during_a_batch_stays() {
+    let obs = UsersObs::new();
+    let mut session = obs.batch();
+    obs.change(|o| {
+        o.profile = "Other".into();
+        o.scene = "Break".into();
+        o.muted.remove(MIC);
+    });
+    obs.fake.requests.lock().unwrap().clear();
+    session.finish();
+    let now = obs.now();
+    assert_eq!((&*now.profile, &*now.scene), ("Other", "Break"));
+    assert_eq!(now.muted, BTreeSet::new());
+    assert_eq!(obs.fake.sent("SetCurrentProfile"), 0);
+    assert_eq!(obs.fake.sent("SetCurrentProgramScene"), 0);
+    assert_eq!(obs.fake.sent("SetInputMute"), 1, "only the desktop sound");
+    assert_eq!(read_owed(&obs.fake.url), Owed::default());
+}
+
+/// Between two batches the user moves to another profile and scene: the
+/// second batch gives those back, not the first one's.
+#[test]
+fn a_later_batch_gives_back_what_the_user_moved_to() {
+    let obs = UsersObs::new();
+    obs.batch().finish();
+    obs.change(|o| {
+        o.profile = "Other".into();
+        o.scene = "Break".into();
+        o.muted.insert(MIC.into());
+    });
+    let before = obs.now();
+    obs.batch().finish();
+    assert_eq!(obs.now(), before);
+}
+
+/// OBS closed mid-batch and opened again comes up as it was closed. The next
+/// connection, the check of a later batch or a Test Connection, puts it back.
+#[test]
+fn an_obs_closed_before_the_batch_ended_is_given_back_at_the_next_connection() {
+    let obs = UsersObs::new();
+    let mut session = obs.batch();
+    obs.change(|o| o.open = false);
+    let warning = session.finish().expect("a warning for the user");
+    assert!(warning.contains("Before you stream"), "{warning}");
+    assert_eq!(obs.now().profile, PROFILE_NAME);
+    obs.change(|o| o.open = true);
+    obs.check().expect("connects");
+    obs.assert_own_setup();
+}
+
+/// OBS closed while a Test Connection or a batch's start still sets it up:
+/// the error in the window says that the user's own setup isn't back, and
+/// doesn't take a closing OBS for a recording one.
+#[test]
+fn a_setup_that_fails_as_obs_closes_says_what_is_not_back() {
+    for is_batch in [false, true] {
+        let obs = UsersObs::new();
+        obs.change(|o| o.closes_at = Some("SetCurrentProgramScene"));
+        let failed = if is_batch {
+            obs.start_batch().map(drop)
+        } else {
+            obs.check()
+        };
+        let said = failed.expect_err("OBS closed").to_string();
+        assert!(
+            said.starts_with("OBS refused SetCurrentProgramScene"),
+            "{said}"
+        );
+        assert!(said.contains("Before you stream"), "{said}");
+        assert!(said.contains("OBS isn't ready: it is"), "{said}");
+        assert!(!said.contains("recording or streaming"), "{said}");
+        obs.reopen();
+        obs.check().expect("connects");
+        obs.assert_own_setup();
+    }
+}
+
+/// OBS closed while it is being put back: "not ready" is no answer about the
+/// scene or the mutes, so they stay owed.
+#[test]
+fn an_obs_closing_while_it_is_given_back_is_owed_the_rest() {
+    let obs = UsersObs::new();
+    let mut session = obs.batch();
+    obs.change(|o| o.closes_at = Some("SetCurrentProgramScene"));
+    assert!(session.finish().is_some(), "a warning for the user");
+    obs.reopen();
+    obs.check().expect("connects");
+    obs.assert_own_setup();
+}
+
+/// An OBS that crashed can come up again on the user's own setup, its last
+/// save: what was owed is dropped, and nothing is switched.
+#[test]
+fn an_obs_that_came_back_on_the_users_setup_is_left_as_it_is() {
+    let obs = UsersObs::new();
+    let mut session = obs.batch();
+    obs.change(|o| {
+        o.open = false;
+        o.profile = "Other".into();
+        o.scene = "Break".into();
+        o.muted.clear();
+    });
+    session.finish();
+    obs.change(|o| o.open = true);
+    let before = obs.now();
+    super::super::check_orphan(&obs.config()).expect("connects");
+    assert_eq!(obs.now(), before);
+    assert_eq!(read_owed(&obs.fake.url), Owed::default());
+}
+
+/// The connection drops while OBS runs on: OBS still gets its setup back,
+/// over a new one.
+#[test]
+fn a_lost_connection_does_not_stop_the_giving_back() {
+    let obs = UsersObs::new();
+    let mut session = obs.batch();
+    obs.change(|o| o.open = false);
+    let handle = session.stop_handle();
+    let mut guard = handle.lock().unwrap();
+    assert!(guard.as_mut().unwrap().is_recording().is_err(), "it drops");
+    drop(guard);
+    obs.change(|o| o.open = true);
+    session.finish();
+    obs.assert_own_setup();
+}
+
+/// A Test Connection pressed between two clips, or in a second Studio, must
+/// not take OBS away from the batch, nor judge a setup that isn't its own.
+#[test]
+fn a_check_during_a_batch_leaves_obs_to_the_batch() {
+    let obs = UsersObs::new();
+    let mut session = obs.batch();
+    obs.fake.requests.lock().unwrap().clear();
+    assert!(matches!(obs.check(), Err(ObsError::InUse)));
+    assert_eq!(obs.fake.requests.lock().unwrap().len(), 0);
+    let now = obs.now();
+    assert_eq!((&*now.profile, &*now.scene), (PROFILE_NAME, SCENE_NAME));
+    assert!(now.muted.contains(MIC));
+    // Nor tell the user to stop the batch's recording.
+    obs.change(|o| o.recording = true);
+    assert!(matches!(obs.check(), Err(ObsError::InUse)));
+    obs.change(|o| o.recording = false);
+    session.finish();
+    obs.assert_own_setup();
+}
+
+/// An installed Studio started beside a dev build that is running a batch.
+#[test]
+fn a_studio_starting_up_leaves_obs_to_another_studios_batch() {
+    let obs = UsersObs::new();
+    let mut session = obs.batch();
+    super::super::check_orphan(&obs.config()).expect("connects");
+    assert_eq!(obs.now().profile, PROFILE_NAME);
+    session.finish();
+    obs.assert_own_setup();
+}
+
+#[test]
+fn a_batch_is_refused_while_a_check_has_obs() {
+    let obs = UsersObs::new();
+    let check = Loan::take(&obs.fake.url, "").unwrap();
+    assert!(matches!(obs.start_batch(), Err(ObsError::InUse)));
+    drop(check);
+    obs.batch().finish();
+    obs.assert_own_setup();
+}
+
+/// The lock is the running Studio's, not the file: one left behind by a
+/// Studio that crashed refuses nothing.
+#[test]
+fn a_lock_file_left_behind_refuses_nothing() {
+    let obs = UsersObs::new();
+    drop(lock_file(&obs.fake.url).unwrap());
+    obs.check().expect("connects");
+    obs.batch().finish();
+    obs.assert_own_setup();
+}
+
+/// A recording OBS is still running blocks a profile's canvas: nothing is
+/// switched under it, and it is owed on.
+#[test]
+fn nothing_is_put_back_under_a_running_recording() {
+    let obs = UsersObs::new();
+    let mut session = obs.batch();
+    obs.change(|o| o.recording = true);
+    let warning = session.finish().expect("a warning for the user");
+    assert!(
+        warning.contains("back yet (OBS is recording or streaming)"),
+        "{warning}"
+    );
+    let now = obs.now();
+    assert_eq!((&*now.profile, &*now.scene), (PROFILE_NAME, SCENE_NAME));
+    obs.change(|o| o.recording = false);
+    // As Studio's start-up check does after a crash.
+    super::super::check_orphan(&obs.config()).expect("connects");
+    obs.assert_own_setup();
+}
+
+/// Another scene collection has its own scenes and inputs, under the same
+/// names: those are left alone, and the first collection's wait for it.
+#[test]
+fn another_scene_collection_is_left_alone_until_the_first_is_back() {
+    let obs = UsersObs::new();
+    let mut session = obs.batch();
+    let first = obs.now();
+    obs.change(|o| {
+        o.collection = "Second".into();
+        o.scenes = vec!["Theirs".into()];
+        o.scene = "Theirs".into();
+    });
+    session.finish();
+    let now = obs.now();
+    assert_eq!((&*now.profile, &*now.scene), (MINE, "Theirs"));
+    assert!(now.muted.contains(MIC), "muted there by the user");
+    obs.change(|o| {
+        *o = State {
+            profile: MINE.into(),
+            ..first
+        }
+    });
+    super::super::check_orphan(&obs.config()).expect("connects");
+    obs.assert_own_setup();
+}
+
+/// A scene deleted during the batch can't come back; the rest still does.
+#[test]
+fn a_scene_deleted_since_does_not_hold_up_the_rest() {
+    let obs = UsersObs::new();
+    let mut session = obs.batch();
+    obs.change(|o| o.scenes.retain(|s| s != LIVE));
+    session.finish();
+    let now = obs.now();
+    assert_eq!((&*now.profile, &*now.scene), (MINE, SCENE_NAME));
+    assert_eq!(now.muted, BTreeSet::new());
+    assert_eq!(read_owed(&obs.fake.url), Owed::default());
+}
+
+/// An OBS with nothing owed isn't connected to again.
+#[test]
+fn an_unused_loan_never_connects() {
+    let obs = UsersObs::new();
+    drop(Loan::take(&obs.fake.url, "").unwrap());
+    assert!(obs.fake.requests.lock().unwrap().is_empty());
+}
+
+/// OBS asks for a restart, and answers nothing until the user does, when it
+/// switches between profiles whose sound settings differ: that must not come
+/// back at every batch.
+#[test]
+fn only_the_first_switch_can_make_obs_ask_for_a_restart() {
+    let obs = UsersObs::new();
+    let rate = (MINE.to_string(), "SampleRate".to_string());
+    obs.change(|o| drop(o.settings.insert(rate, "44100".into())));
+    obs.check().expect("connects");
+    assert_eq!(obs.now().setting(PROFILE_NAME, "SampleRate"), "44100");
+    obs.batch().finish();
+    assert_eq!(obs.now().restart_questions, 1);
+}
+
+/// The question left open fails that one use, and is the only one: neither
+/// the way back asks, nor the next use when the box keeps OBS from being given
+/// back until then.
+#[test]
+fn an_unanswered_restart_question_does_not_come_back() {
+    for box_stays_up in [false, true] {
+        let obs = UsersObs::new();
+        let rate = (MINE.to_string(), "SampleRate".to_string());
+        obs.change(|o| {
+            o.settings.insert(rate, "44100".into());
+            o.unanswered = Some(box_stays_up);
+        });
+        obs.check().expect_err("the switch is never answered");
+        obs.change(|o| o.open = true);
+        obs.check().expect("connects");
+        obs.assert_own_setup();
+        assert_eq!(obs.now().restart_questions, 1, "{box_stays_up}");
+    }
+}
+
+/// OBS closed before the batch ended, and the user set it right by hand. A
+/// mic they mute after that is theirs.
+#[test]
+fn a_mic_the_user_muted_after_taking_obs_back_stays_muted() {
+    let obs = UsersObs::new();
+    let mut session = obs.batch();
+    obs.change(|o| o.open = false);
+    session.finish();
+    obs.change(|o| {
+        o.open = true;
+        o.profile = MINE.into();
+        o.scene = LIVE.into();
+        o.muted = BTreeSet::from([MIC.into()]);
+    });
+    let before = obs.now();
+    obs.change(|o| o.refuses = vec!["GetProfileList"]);
+    obs.check().expect_err("refused");
+    assert_eq!(obs.now().muted, before.muted, "after a check that failed");
+    obs.change(|o| o.refuses.clear());
+    super::super::check_orphan(&obs.config()).expect("connects");
+    assert_eq!(obs.now().muted, before.muted, "at Studio's start");
+    obs.check().expect("connects");
+    assert_eq!(obs.now().muted, before.muted, "after a check");
+}
+
+/// Without the collection's name the scene and mutes could not be put back.
+#[test]
+fn a_setup_that_cannot_read_the_scene_collection_changes_nothing() {
+    let obs = UsersObs::new();
+    obs.change(|o| o.refuses = vec!["GetSceneCollectionList"]);
+    obs.check().expect_err("refused");
+    obs.assert_own_setup();
+}
+
+/// A full drive, or a folder that can't be written.
+#[test]
+fn obs_is_given_back_when_nothing_can_be_written_down() {
+    let obs = UsersObs::new();
+    let path = file(&obs.fake.url, "json");
+    std::fs::create_dir_all(&path).unwrap();
+    obs.batch().finish();
+    let _ = std::fs::remove_dir(&path);
+    obs.assert_own_setup();
+}
+
+/// A Studio killed while it wrote.
+#[test]
+fn a_file_that_cannot_be_read_is_deleted() {
+    let obs = UsersObs::new();
+    let path = file(&obs.fake.url, "json");
+    make_folder(&path).unwrap();
+    std::fs::write(&path, r#"{"profile": "Mi"#).unwrap();
+    super::super::check_orphan(&obs.config()).expect("connects");
+    assert!(!path.exists());
+}
+
+/// Every switch of profile rebuilds OBS's outputs and can make it ask.
+#[test]
+fn a_batch_switches_profile_only_there_and_back() {
+    let obs = UsersObs::new();
+    obs.check().expect("connects");
+    obs.fake.requests.lock().unwrap().clear();
+    obs.batch().finish();
+    assert_eq!(obs.fake.sent("SetCurrentProfile"), 2);
+}
+
+/// An OBS that takes the connection and then answers nothing (a box of its
+/// own is up) can't hold up the batch's end.
+#[test]
+fn an_obs_that_never_answers_does_not_hold_up_the_end() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("ws://{}", listener.local_addr().unwrap());
+    remove_files(&address);
+    let mut loan = Loan::take(&address, "").unwrap();
+    loan.leaving_profile(MINE, Vec::new());
+    let since = Instant::now();
+    assert!(loan.give_back_within(Duration::from_millis(300)).is_some());
+    assert!(since.elapsed() < Duration::from_secs(5));
+    assert_eq!(read_owed(&address).profile.unwrap().name, MINE);
+    drop(loan);
+    remove_files(&address);
+}

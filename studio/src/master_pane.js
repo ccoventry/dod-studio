@@ -540,10 +540,10 @@ export async function removeQueuedDemoAsking(demo) {
   return removeQueuedDemo(demo);
 }
 
-/** Clears all row checkboxes — call after Clear Untracked/All, or any other
- *  action that changes the queue wholesale and makes the old selection
- *  meaningless. Clear Selected does NOT use this for rows it never touched —
- *  see setCheckedDemoPaths below. */
+/** Clears all row checkboxes — call when none of them means anything any
+ *  more (a project opened). A change that leaves demos in the queue (the Clear
+ *  actions, a Split's or Repair's swap) puts their ticks back right after,
+ *  with setCheckedDemoPaths below (queue_state.js's keepTicksInQueue). */
 export function clearCheckedPaths() {
   checkedPaths.clear();
   ticks.forgetAnchor();
@@ -552,11 +552,11 @@ export function clearCheckedPaths() {
   syncClearSelectedButtonState();
 }
 
-/** Replaces the checked set outright — used by Clear Selected (main.js) to
- *  restore the checkboxes on rows it left untouched because a search filter
- *  hid them. Those demos were never acted on, so their checked state
- *  shouldn't be wiped just because clearCheckedPaths() runs as part of the
- *  same click (it resets everything, including rows the action never saw). */
+/** Replaces the checked set outright — used to keep the ticks of the demos
+ *  still in the queue when its list is swapped (queue_state.js's
+ *  keepTicksInQueue), a row the search hides included: clearCheckedPaths()
+ *  resets everything, rows the action never saw too. Draws nothing: the
+ *  boxes follow on the next renderMasterList. */
 export function setCheckedDemoPaths(paths) {
   checkedPaths.clear();
   ticks.forgetAnchor();

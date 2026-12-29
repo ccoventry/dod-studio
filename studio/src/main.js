@@ -42,6 +42,7 @@ import { initInfoTooltips } from './info_tooltip.js';
 import { initOsNotifications, updateNotificationSettings } from './os_notifications.js';
 import { initUpdater } from './updater_pane.js';
 import { startWhatsNew } from './whats_new.js';
+import { startHelpLinks } from './help_links.js';
 import { startProblemReport } from './report_problem.js';
 import { startCrashNotice } from './crash_notice.js';
 import { initAppMenu } from './app_menu.js';
@@ -89,6 +90,7 @@ import { createSettingValues } from './setting_values.js';
 import { createReviewLibrary } from './review_library.js';
 import { createQueueSameHighlights } from './queue_same_highlights.js';
 import { createQueueCoveredDemos } from './queue_covered_demos.js';
+import { createOutsideCopies } from './outside_copies.js';
 import { createHltvPicker } from './review_hltv_picker.js';
 import { createSetup } from './setup_wiring.js';
 import { offerPinnedReview } from './pinned_review.js';
@@ -192,10 +194,10 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Demos whose highlights are all in another copy in the project (#1963): queue_covered_demos.js.
   const coveredDemos = createQueueCoveredDemos({
     getDemos: queue.getDemos, replaceDemos: queue.replace, getTakeIndex: () => takeIndex, lookedUp: reviewLibrary.lookedUp, isBroughtIn: reviewLibrary.isBroughtIn,
-    isHeld: () => batchGuard.isHeld() || isCatchUpPending() || reviewMode.isReviewing(), replaceInGroup: demoGroups.replacePart,
+    isHeld: () => batchGuard.isHeld() || isCatchUpPending() || reviewMode.isReviewing(), replaceInGroup: demoGroups.replacePart, openDemo: queue.open,
     checkedRows: { get: getCheckedDemoPaths, set: (paths) => { setCheckedDemoPaths(paths); queue.renderQueue(); } },
     onMoved: (streaks) => streaks.forEach(updateStreakVisuals), redrawDemos: (changed) => queue.redrawDemos(changed, shownDemos()), regroupMatches: () => regroupMatches(),
-    markDirty: () => markProjectDirty(), saveIfOnlyChange: projectSession.saveIfOnlyChange,
+    markDirty: () => markProjectDirty(), saveIfOnlyChange: projectSession.saveIfOnlyChange, outside: createOutsideCopies({ getDemos: queue.getDemos }), scan: (paths, opts) => triggerAutoScan(paths, opts),
   });
   // File → Open Recent (#935), saved in the settings file.
   const recentProjects = createRecentProjects({ openProject, persistAppSettings: () => persistAppSettings(), heldReason: batchGuard.heldReason });
@@ -284,6 +286,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // present. Not awaited: a background check shouldn't block startup.
   initUpdater(settings, persistAppSettings, batchGuard);
   startWhatsNew();
+  startHelpLinks();
   startCrashNotice(startProblemReport());
   initAppMenu();
   if (pinnedListCleaned) persistAppSettings();
@@ -445,7 +448,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       confirmTrackedRemove: (demo) => requestTrackedDeleteConfirm(demo), removeDemo: removeQueuedDemo })),
     sameHighlights,
   });
-  startNewUi({ session: projectSession, getDemos: queue.getDemos, getTakeIndex: () => takeIndex, reviewMode, ensureDemoFiles, clips: { queue, sameHighlights, getProjectTeams: () => projectTeams, markDirty: () => markProjectDirty() }, persist: () => persistAppSettings() }); // the new look's switch
+  startNewUi({ session: projectSession, getDemos: queue.getDemos, getTakeIndex: () => takeIndex, reviewMode, copies: coveredDemos, addDemos: (paths) => triggerAutoScan(paths, { leaveOutCopies: true, staysOpen: true }), ensureDemoFiles, clips: { queue, sameHighlights, getProjectTeams: () => projectTeams, markDirty: () => markProjectDirty() }, persist: () => persistAppSettings() }); // the new look's switch
   // Right-click menu on the queue's rows: demo_context_menu.js.
   startDemoContextMenu({ startReview: reviewMode.startReview, ensureDemoFiles, demoGroupActions: demoGroups.menuActions });
   // The in-game Review tab's From the start / From here (#1142).

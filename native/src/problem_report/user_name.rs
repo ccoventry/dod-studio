@@ -103,11 +103,11 @@ const MAP_PREFIX: &str = "dod_";
 
 /// The most characters looked at on each side of a name for the word it
 /// stands in: a file's name is no longer than that.
-const MAX_WORD_LEN: usize = 260;
+pub(super) const MAX_WORD_LEN: usize = 260;
 
 /// One way to write a user name.
-struct Spelling {
-    text: String,
+pub(super) struct Spelling {
+    pub(super) text: String,
     len: usize,
     is_ordinary: bool,
 }
@@ -154,7 +154,7 @@ fn mark_user_name(text: &str, identity: &Identity) -> String {
 /// account's: as it is, URL-encoded, and with `-`, `_` or nothing for a blank
 /// or a full stop. The longest first, so a short one never leaves the rest of
 /// a longer one behind.
-fn spellings(identity: &Identity) -> Vec<Spelling> {
+pub(super) fn spellings(identity: &Identity) -> Vec<Spelling> {
     let names = identity
         .profile_name()
         .into_iter()
@@ -201,7 +201,7 @@ fn is_ordinary(lower: &str, len: usize) -> bool {
 
 /// Whether the text at `start..end`, spelled like the user name, is it and
 /// not a part of another word, a word of the log's own or a map.
-fn is_the_user_name(text: &str, start: usize, end: usize, spelling: &Spelling) -> bool {
+pub(super) fn is_the_user_name(text: &str, start: usize, end: usize, spelling: &Spelling) -> bool {
     let (before, name, after) = (&text[..start], &text[start..end], &text[end..]);
     let starts = starts_a_part(before, name);
     let ends = ends_a_part(name, after);
