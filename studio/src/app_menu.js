@@ -23,7 +23,7 @@ const OPEN_MENU_KEYS = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight
 const MENU_KEYS_CLASS = 'menu-keys';
 
 // On Open Recent's row while the keys hold its submenu open (#2060).
-const SUBMENU_OPEN_CLASS = 'submenu-open';
+export const SUBMENU_OPEN_CLASS = 'submenu-open';
 
 /** Sent on a `.menu-dropdown` each time it opens, from a click, the mouse
  *  moving over from the other open menu, or Alt + its letter, so a menu's
@@ -124,7 +124,8 @@ export function startOpenMenuKeys({ win, doc, menu, dialogOpen = () => isAnyDial
     'keydown',
     (e) => {
       const rows = menu.rows();
-      if (!rows) return;
+      // A right-click menu over the open one, on a line of Open Recent, has the keys.
+      if (!rows || doc.activeElement?.closest?.('.context-menu')) return;
       if (dialogOpen()) {
         const active = doc.activeElement;
         menu.closeForDialog();

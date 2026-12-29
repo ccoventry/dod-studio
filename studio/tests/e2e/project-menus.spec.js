@@ -1,0 +1,92 @@
+// The right-click menus of Open Recent and of the project's name in the new
+// look (project_menus.js, #1111), in the real app shell.
+import { test, expect, waitForBoot } from './fixtures.js';
+
+test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
+
+const MONDAY = 'D:/p/monday.dodstudio';
+const GONE = 'D:/p/gone.dodstudio';
+
+async function boot(page, { newUi = false } = {}) {
+  await page.addInitScript(({ recent, gone, on }) => {
+    window.__mockInvokeHandlers = {
+      get_settings: () => ({ setup_dismissed: true, recent_projects: recent, new_ui: on }),
+      hook_dll_override_allowed: () => true,
+      files_exist: ({ paths }) => paths.map((p) => p !== gone),
+      load_project_session: () => JSON.stringify({ version: '0.12.0', demos: [] }),
+    };
+  }, { recent: [MONDAY, GONE], gone: GONE, on: newUi });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+}
+
+const menu = (page) => page.locator('.context-menu');
+const item = (page, label) => menu(page).getByRole('menuitem', { name: label, exact: true });
+const row = (page, name) => page.locator('.recent-project-item', { hasText: name });
+const file = (page) => page.locator('.menu-dropdown[data-menu="file"]');
+const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c).map((i) => i.args), cmd);
+
+async function openRecent(page) {
+  await page.locator('#file-menu-btn').click();
+  await page.locator('#recent-projects-menu').hover();
+  await expect(row(page, 'gone')).toHaveClass(/missing/);
+}
+
+test('a line of Open Recent stays in sight beside its menu, and Remove from list takes it off without opening it', async ({ page }) => {
+  await boot(page);
+  await openRecent(page);
+  await row(page, 'monday').click({ button: 'right' });
+  await expect(menu(page)).toHaveAccessibleName('Actions for monday.dodstudio');
+  await item(page, 'Remove from list').hover();
+  await expect(row(page, 'monday')).toBeVisible();
+  await item(page, 'Remove from list').click();
+  await expect(menu(page)).toHaveCount(0);
+  await expect(file(page)).not.toHaveClass(/open/);
+  await expect(page.locator('.recent-project-item')).toHaveCount(1);
+  expect(await calls(page, 'load_project_session')).toEqual([]);
+});
+
+test('a session file that is gone has no folder to show, and its path can still be copied', async ({ page }) => {
+  await boot(page);
+  await openRecent(page);
+  await row(page, 'gone').click({ button: 'right' });
+  await expect(item(page, 'Open Folder in Explorer')).toHaveAttribute('title', 'Session file not found');
+  await item(page, 'Copy Path').click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(GONE);
+});
+
+test('from the keys, the menu has the arrows, and Esc goes back to the line in the open list', async ({ page }) => {
+  await boot(page);
+  await openRecent(page);
+  await page.keyboard.press('ArrowDown');
+  await page.locator('#recent-projects-menu').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(row(page, 'monday')).toBeFocused();
+  await page.keyboard.press('Shift+F10');
+  await page.keyboard.press('ArrowDown');
+  await expect(menu(page).locator('.context-menu-item.active')).toHaveText('Copy Path');
+  await page.keyboard.press('Escape');
+  await expect(menu(page)).toHaveCount(0);
+  await expect(row(page, 'monday')).toBeFocused();
+  await expect(row(page, 'monday')).toBeVisible();
+});
+
+test("the project's name in the new look has its folder and path once it has a file", async ({ page }) => {
+  await boot(page, { newUi: true });
+  const name = page.locator('.shell-project-name');
+  await name.click({ button: 'right' });
+  await expect(item(page, 'Copy Path')).toHaveAttribute('title', 'This project is not saved to a file yet.');
+  await page.keyboard.press('Escape');
+  await openRecent(page);
+  await row(page, 'monday').click();
+  await expect(name).toHaveText('monday');
+  await name.click({ button: 'right' });
+  await item(page, 'Open Folder in Explorer').click();
+  await expect.poll(() => calls(page, 'reveal_in_explorer')).toEqual([{ path: MONDAY }]);
+});
+
+test("in today's look the File button has no menu of its own", async ({ page }) => {
+  await boot(page);
+  await page.locator('#file-menu-btn').click({ button: 'right' });
+  await expect(menu(page)).toHaveCount(0);
+});
