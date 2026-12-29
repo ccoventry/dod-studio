@@ -36,7 +36,7 @@ The script is [`vegas/[DoD Studio] Nameplates.cs`](../vegas/%5BDoD%20Studio%5D%2
 
 With some clips selected it does only those; with none selected, every video clip on the timeline. The box at the end says which it did.
 
-It adds a track called **Nameplates** above every video track (so above a HUD pass laid over a clip too, which never covers it), and on it one still per clip: the player's nameplate, from the clip's start to its end, faded in and out, in the bottom-left corner. A clip you slowed down or trimmed in VEGAS before running it gets a nameplate as long as it is now.
+It adds a track called **Nameplates** above every video track (so above a HUD pass laid over a clip too, which never covers it), and on it one still per clip: the player's nameplate, from the clip's start to its end, in the bottom-left corner. It fades in and out unless you pick another style (see [below](#how-a-nameplate-comes-in-and-goes-out)). A clip you slowed down or trimmed in VEGAS before running it gets a nameplate as long as it is now.
 
 **A clip you cut into pieces gets one nameplate, not one per piece.** Events that are on the same track, play the same media file (the same entry in the clip list) and touch end to start are one clip: the nameplate runs from the first piece's start to the last piece's end. "Touch" allows a gap of up to 4 frames (`JOIN_FRAMES`, in the script's defaults) and any overlap, so a crossfade between pieces still joins them. Speed changes (ctrl-drag slow motion or fast forward) don't matter: the script compares the media, never the length or the offset. A different clip between two pieces, or a real gap, starts a new nameplate. The box at the end says how many it added and how many pieces it joined, for example "5 nameplates for 9 events." then "4 split pieces joined into the clip before them." The joining rule is `GroupPieces` in the script; `powershell -ExecutionPolicy Bypass -File vegas\tests\run.ps1` runs its tests (no VEGAS needed to run them).
 
@@ -57,12 +57,27 @@ The defaults are at the top of the script, with a comment each:
 | `NAMEPLATE_HEIGHT` | `0.20` | its height, as a share of the frame's height |
 | `MARGIN` | `0.04` | the gap to the frame's edges, as a share of the frame's height |
 | `CORNER` | `"BottomLeft"` | `BottomLeft`, `BottomRight`, `TopLeft` or `TopRight` |
-| `FADE_IN_SECONDS`, `FADE_OUT_SECONDS` | `0.25` | fades; `0` for none, never more than a third of a short clip |
+| `IN_STYLE`, `OUT_STYLE` | `"Fade"` | how it comes in and goes out: `Fade`, `Cut` or `Slide` |
+| `IN_SECONDS`, `OUT_SECONDS` | `0.25` | how long the fade or slide takes; `0` is a cut, and it never takes more than a third of a short clip |
 | `JOIN_FRAMES` | `4` | how many frames apart (or overlapping) events may be and still share a nameplate |
 | `JOIN_SAME_PLAYER` | `true` | back-to-back clips of the same player share one nameplate; `false` gives each clip its own |
 | `TRACK_NAME` | `"Nameplates"` | the new track's name |
 
 Edit them in any text editor and run the script again. The placement is each event's Pan/Crop, so one clip's nameplate can be moved on its own afterwards (Event Pan/Crop), or all of them at once with the track's Track Motion.
+
+A nameplate already on the timeline keeps the look it was added with: to give it the new settings, take the earlier run back with Ctrl+Z, or delete that nameplate, before you run the script again. In **Add Scripts to VEGAS…** a copy you edited shows as Out of date, and installing over it puts the defaults back, so untick it there to keep your settings.
+
+### How a nameplate comes in and goes out
+
+`IN_STYLE` is for the clip's start and `OUT_STYLE` for its end, so the two can differ (#1404):
+
+- `Fade`: fades in place.
+- `Cut`: is there from the clip's first frame to its last.
+- `Slide`: comes in from the side of the frame its corner is on (from the left for `BottomLeft`), and leaves the same way. It slows down as it arrives.
+
+One nameplate over a cut clip, or over back-to-back clips of one player, comes in once and goes out once. With any other word the script says so and adds nothing.
+
+A slide is made of Pan/Crop keyframes on the nameplate's event. So if you change that event's length afterwards, open Event Pan/Crop and move the last two keyframes to the new end; a fade follows the event's edge by itself. To move a sliding nameplate somewhere else, use Track Motion, or change every keyframe.
 
 ## The clip list's format
 

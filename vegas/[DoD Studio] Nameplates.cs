@@ -15,6 +15,9 @@
  * gets one nameplate over the whole run, not one per piece. So do back-to-back
  * clips of the same player (JOIN_SAME_PLAYER below).
  *
+ * Each one fades in and out; IN_STYLE and OUT_STYLE below make it cut or
+ * slide instead (#1404).
+ *
  * Run it from Tools > Scripting > Run Script... with the clips on the
  * timeline. With some clips selected it does only those (File > Import > EDL
  * leaves the first imported clip selected: use Edit > Select None first); with
@@ -52,10 +55,17 @@ public class EntryPoint
     // "TopRight".
     const string CORNER = "BottomLeft";
 
-    // Fade in at the clip's start and out at its end, in seconds; 0 for none.
-    // A fade never takes more than a third of a short clip.
-    const double FADE_IN_SECONDS = 0.25;
-    const double FADE_OUT_SECONDS = 0.25;
+    // How a nameplate comes in at the clip's start and goes out at its end:
+    // "Fade", "Cut" (there from the first frame to the last) or "Slide" (in
+    // from, and out to, the side of the frame its corner is on). The two can
+    // differ.
+    const string IN_STYLE = "Fade";
+    const string OUT_STYLE = "Fade";
+
+    // How long the fade or slide takes, in seconds; 0 is a cut. It never takes
+    // more than a third of a short clip.
+    const double IN_SECONDS = 0.25;
+    const double OUT_SECONDS = 0.25;
 
     // The new track's name.
     const string TRACK_NAME = "Nameplates";
@@ -106,6 +116,13 @@ public class EntryPoint
 
     public void FromVegas(Vegas vegas)
     {
+        string problem = StyleProblem(IN_STYLE, OUT_STYLE);
+        if (problem != null)
+        {
+            Say(problem);
+            return;
+        }
+
         Project project = vegas.Project;
         bool selectedOnly;
         List<VideoEvent> clips = ClipsToDo(project, out selectedOnly);
@@ -851,8 +868,9 @@ public class EntryPoint
         return top == int.MaxValue ? 0 : top;
     }
 
-    /// The nameplate as a still on `track`, over `clip`'s span, faded and
-    /// placed in its corner. False when VEGAS can't open the picture.
+    /// The nameplate as a still on `track`, over the span given, in its corner,
+    /// coming in and going out in its styles. Null when VEGAS can't open the
+    /// picture.
     static VideoEvent AddNameplate(Project project, VideoTrack track, Timecode start, Timecode clipLength, ClipEntry entry)
     {
         Media media = project.MediaPool.Find(entry.Nameplate);
@@ -864,45 +882,153 @@ public class EntryPoint
         plate.AddTake(picture);
         if (!string.IsNullOrEmpty(entry.Player)) plate.Name = entry.Player;
         double length = clipLength.ToMilliseconds() / 1000.0;
-        double most = length / 3.0;
-        if (FADE_IN_SECONDS > 0) plate.FadeIn.Length = Timecode.FromSeconds(Math.Min(FADE_IN_SECONDS, most));
-        if (FADE_OUT_SECONDS > 0) plate.FadeOut.Length = Timecode.FromSeconds(Math.Min(FADE_OUT_SECONDS, most));
-        Place(project, plate, picture.Width, picture.Height);
+        double fadeIn = SecondsFor(PlateStyle.Fade, IN_STYLE, IN_SECONDS, length);
+        double fadeOut = SecondsFor(PlateStyle.Fade, OUT_STYLE, OUT_SECONDS, length);
+        if (fadeIn > 0) plate.FadeIn.Length = Timecode.FromSeconds(fadeIn);
+        if (fadeOut > 0) plate.FadeOut.Length = Timecode.FromSeconds(fadeOut);
+        if (picture.Width <= 0 || picture.Height <= 0 || NAMEPLATE_HEIGHT <= 0) return plate;
+        double frameWidth = project.Video.Width * project.Video.PixelAspectRatio;
+        PanBox rest = RestingBox(frameWidth, project.Video.Height, picture.Width, picture.Height, CORNER);
+        PanBox away = AwayBox(rest, project.Video.Height, picture.Width, CORNER);
+        double slideIn = SecondsFor(PlateStyle.Slide, IN_STYLE, IN_SECONDS, length);
+        double slideOut = SecondsFor(PlateStyle.Slide, OUT_STYLE, OUT_SECONDS, length);
+        SetPanCrop(project, plate, PanSteps(rest, away, length, slideIn, slideOut));
         return plate;
     }
 
-    /// Sets the event's Pan/Crop so the picture shows NAMEPLATE_HEIGHT of the
-    /// frame tall, MARGIN in from CORNER, with the rest of the frame clear.
-    ///
-    /// Pan/Crop works backwards: its box is the part of the picture, in the
-    /// picture's own pixels, that fills the whole frame. So a box larger than
-    /// the picture shrinks it, and moving the box moves the picture the other
-    /// way. The box keeps the frame's shape, so nothing is stretched.
-    static void Place(Project project, VideoEvent plate, int pictureWidth, int pictureHeight)
+    /// How a nameplate comes in or goes out; the settings spell these names.
+    internal enum PlateStyle { Fade, Cut, Slide }
+
+    /// The style a setting names, whatever its case, or null when it names none.
+    internal static PlateStyle? StyleNamed(string name)
     {
-        if (pictureWidth <= 0 || pictureHeight <= 0 || NAMEPLATE_HEIGHT <= 0) return;
-        double frameWidth = project.Video.Width * project.Video.PixelAspectRatio;
-        double frameHeight = project.Video.Height;
-        double boxHeight = pictureHeight / NAMEPLATE_HEIGHT;
-        double boxWidth = boxHeight * frameWidth / frameHeight;
+        foreach (PlateStyle style in Enum.GetValues(typeof(PlateStyle)))
+        {
+            if (string.Equals(style.ToString(), name.Trim(), StringComparison.OrdinalIgnoreCase)) return style;
+        }
+        return null;
+    }
+
+    /// What the box says when a style setting has a typo, or null when both
+    /// name a style. Nameplates added with another style than the one asked for
+    /// would have to be undone first.
+    internal static string StyleProblem(string inStyle, string outStyle)
+    {
+        StringBuilder text = new StringBuilder();
+        if (StyleNamed(inStyle) == null) text.AppendLine("IN_STYLE is \"" + inStyle + "\".");
+        if (StyleNamed(outStyle) == null) text.AppendLine("OUT_STYLE is \"" + outStyle + "\".");
+        if (text.Length == 0) return null;
+        return text + "It has to be \"Fade\", \"Cut\" or \"Slide\". Change it at the top of the script and run it again. No nameplates were added.";
+    }
+
+    /// How many seconds `wanted` takes at one end of a nameplate `length`
+    /// seconds long: none when that end's `setting` names another style.
+    internal static double SecondsFor(PlateStyle wanted, string setting, double seconds, double length)
+    {
+        return StyleNamed(setting) == wanted && seconds > 0 ? Math.Min(seconds, length / 3.0) : 0;
+    }
+
+    /// The part of a picture that fills the frame, in the picture's own pixels.
+    ///
+    /// Pan/Crop works backwards: a box larger than the picture shrinks it, and
+    /// moving the box moves the picture the other way.
+    internal class PanBox
+    {
+        public double Left, Upper, Width, Height;
+    }
+
+    /// The box, and when in the event (seconds from its start) it is reached.
+    internal class PanStep
+    {
+        public double Seconds;
+        public PanBox Box;
+    }
+
+    static bool IsRight(string corner) { return corner.EndsWith("Right", StringComparison.OrdinalIgnoreCase); }
+
+    /// The box that shows the picture NAMEPLATE_HEIGHT of the frame tall,
+    /// MARGIN in from `corner`, with the rest of the frame clear. It keeps the
+    /// frame's shape, so nothing is stretched.
+    internal static PanBox RestingBox(double frameWidth, double frameHeight, int pictureWidth, int pictureHeight, string corner)
+    {
+        PanBox box = new PanBox();
+        box.Height = pictureHeight / NAMEPLATE_HEIGHT;
+        box.Width = box.Height * frameWidth / frameHeight;
         // Frame pixels per picture pixel, so the margin can be given in the
         // picture's pixels.
-        double scale = frameHeight / boxHeight;
+        double scale = frameHeight / box.Height;
         double margin = MARGIN * frameHeight / scale;
+        bool top = corner.StartsWith("Top", StringComparison.OrdinalIgnoreCase);
+        box.Left = IsRight(corner) ? pictureWidth - box.Width + margin : -margin;
+        box.Upper = top ? -margin : pictureHeight - box.Height + margin;
+        return box;
+    }
 
-        bool right = CORNER.EndsWith("Right", StringComparison.OrdinalIgnoreCase);
-        bool top = CORNER.StartsWith("Top", StringComparison.OrdinalIgnoreCase);
-        double left = right ? pictureWidth - boxWidth + margin : -margin;
-        double upper = top ? -margin : pictureHeight - boxHeight + margin;
+    /// `rest` moved sideways until the picture is just out of the frame, past
+    /// the side `corner` is on. One frame pixel further, so that no blended
+    /// edge of the picture shows.
+    internal static PanBox AwayBox(PanBox rest, double frameHeight, int pictureWidth, string corner)
+    {
+        double framePixel = rest.Height / frameHeight;
+        PanBox box = new PanBox();
+        box.Width = rest.Width;
+        box.Height = rest.Height;
+        box.Upper = rest.Upper;
+        box.Left = IsRight(corner) ? -rest.Width - framePixel : pictureWidth + framePixel;
+        return box;
+    }
 
-        VideoMotionBounds bounds = new VideoMotionBounds(
-            new VideoMotionVertex((float)left, (float)upper),
-            new VideoMotionVertex((float)(left + boxWidth), (float)upper),
-            new VideoMotionVertex((float)(left + boxWidth), (float)(upper + boxHeight)),
-            new VideoMotionVertex((float)left, (float)(upper + boxHeight)));
-        foreach (VideoMotionKeyframe keyframe in plate.VideoMotion.Keyframes)
+    /// The Pan/Crop steps of a nameplate `length` seconds long: `rest` all the
+    /// way, but for a slide in from `away` or out to it that takes any time.
+    /// The first step is always at 0.
+    internal static List<PanStep> PanSteps(PanBox rest, PanBox away, double length, double slideIn, double slideOut)
+    {
+        List<PanStep> steps = new List<PanStep>();
+        AddStep(steps, 0, slideIn > 0 ? away : rest);
+        if (slideIn > 0) AddStep(steps, slideIn, rest);
+        if (slideOut > 0)
         {
-            keyframe.Bounds = bounds;
+            AddStep(steps, length - slideOut, rest);
+            AddStep(steps, length, away);
+        }
+        return steps;
+    }
+
+    static void AddStep(List<PanStep> steps, double seconds, PanBox box)
+    {
+        PanStep step = new PanStep();
+        step.Seconds = seconds;
+        step.Box = box;
+        steps.Add(step);
+    }
+
+    /// Gives a new event's Pan/Crop these steps, one keyframe each. The event
+    /// already has the keyframe at 0.
+    static void SetPanCrop(Project project, VideoEvent plate, List<PanStep> steps)
+    {
+        VideoMotionKeyframes keyframes = plate.VideoMotion.Keyframes;
+        foreach (PanStep step in steps)
+        {
+            VideoMotionKeyframe keyframe = keyframes[0];
+            if (step.Seconds > 0)
+            {
+                keyframe = new VideoMotionKeyframe(project, Timecode.FromSeconds(step.Seconds));
+                keyframes.Add(keyframe);
+            }
+            PanBox box = step.Box;
+            float left = (float)box.Left, upper = (float)box.Upper;
+            float right = (float)(box.Left + box.Width), lower = (float)(box.Upper + box.Height);
+            keyframe.Bounds = new VideoMotionBounds(
+                new VideoMotionVertex(left, upper),
+                new VideoMotionVertex(right, upper),
+                new VideoMotionVertex(right, lower),
+                new VideoMotionVertex(left, lower));
+            if (steps.Count == 1) continue;
+            // The box's middle goes with it, and each step eases into the next
+            // in a straight line, so the nameplate rests still between slides.
+            keyframe.Center = new VideoMotionVertex((left + right) / 2, (upper + lower) / 2);
+            keyframe.Smoothness = 0;
+            keyframe.Type = VideoKeyframeType.Smooth;
         }
     }
 
