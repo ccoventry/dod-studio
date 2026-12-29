@@ -81,6 +81,7 @@ mod render_log_stats;
 mod render_manager;
 mod report_cmd;
 mod report_send_cmd;
+mod reveal_file;
 mod review_copies;
 mod review_library;
 mod review_manager;

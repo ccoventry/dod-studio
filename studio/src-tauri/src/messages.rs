@@ -786,7 +786,7 @@ pub fn failed_to_open_explorer(err: impl Display) -> String {
     format!("Failed to open Explorer: {}", err)
 }
 
-// These three are the macOS and Linux arms of `audit_manager::reveal_in_explorer`
+// These three are the macOS and Linux arms of `reveal_file::reveal`
 // (its `#[cfg(target_os = "macos")]` and `#[cfg(not(any(windows, macos)))]`
 // blocks), so a Windows build has no call to them. Allowed rather than gated,
 // so the tests below keep covering the wording on every platform.

@@ -70,7 +70,7 @@ pub fn cancel_audit(state: tauri::State<'_, AuditManager>) -> Result<(), String>
 
 #[tauri::command(async)]
 pub fn reveal_in_explorer(path: String) -> Result<(), String> {
-    audit_manager::reveal_in_explorer_impl(path)
+    crate::reveal_file::reveal(&path)
 }
 
 /// Opens Windows' Recycle Bin (the Demo Auditor's deletes go there).
