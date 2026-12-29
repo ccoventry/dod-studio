@@ -1535,14 +1535,13 @@ fn first_wave_pieces(
 /// Every Queued row renders (#70): the tick boxes scope Cancel, Retry,
 /// Remove and Delete, not Start. A row to leave out is cancelled or removed.
 ///
-/// `handoff` is Render While Capturing's: it queues each clip and calls this,
-/// and a batch that already runs takes the clip, so that is a success
-/// (#1868); it waits out another Start's FFmpeg check, and is refused while
+/// `handoff` is Render While Capturing's, the Clips page's and "Finish clips
+/// automatically"'s: each queues some takes and calls this, and a batch that
+/// already runs takes the clip, so that is a success (#1868); it waits out another Start's FFmpeg check, and is refused while
 /// Clear Queue stops the batch (#1881, `claim_start`). Any other Start while
 /// a batch runs is refused. `clears_seen` is the `clears` of the queue's
 /// summary, so a Clear Queue that took the clip just before this Start is
-/// refused in its own words too (#2011, `cleared_since_queue`); "Finish clips
-/// automatically" sends it too, with `handoff` off (#2023). A hand-off's
+/// refused in its own words too (#2011, #2023, `cleared_since_queue`). Its
 /// `ends_seen` and `cancels_seen` are the summary's `batches_ended` and
 /// `cancels`, so a batch that took the clip and ended before this Start is
 /// no failure (#2024, `taken_by_ended_batch`).
