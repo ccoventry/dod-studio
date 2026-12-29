@@ -35,9 +35,9 @@ export function startRowMenu(list, selector, menuOf) {
     row.classList.add('context-target');
     menu.open({
       ...spec, at, focusFirst: byKey,
-      onClose() {
+      onClose(how) {
         row.classList.remove('context-target');
-        spec.onClose?.();
+        spec.onClose?.(how);
       },
     });
     return true;

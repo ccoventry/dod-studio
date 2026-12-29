@@ -44,6 +44,32 @@ test('a line of Open Recent stays in sight beside its menu, and Remove from List
   await expect(file(page)).not.toHaveClass(/open/);
   await expect(page.locator('.recent-project-item')).toHaveCount(1);
   expect(await calls(page, 'load_project_session')).toEqual([]);
+  expect(JSON.stringify(await page.evaluate(() => window.__mockInvocations))).toContain(`took ${MONDAY} off Open Recent`);
+});
+
+test('Open Folder says so when the file has gone since, and logs no folder opened', async ({ page }) => {
+  await boot(page);
+  await openRecent(page);
+  await row(page, 'monday').click({ button: 'right' });
+  await page.evaluate(() => { window.__mockInvokeHandlers.files_exist = ({ paths }) => paths.map(() => false); });
+  await item(page, 'Open Folder in Explorer').click();
+  await expect(page.locator('.toast', { hasText: `Session file not found: ${MONDAY}` })).toBeVisible();
+  expect(await calls(page, 'reveal_in_explorer')).toEqual([]);
+  expect(JSON.stringify(await page.evaluate(() => window.__mockInvocations))).not.toContain('opened the folder of');
+});
+
+test('the menu\'s arrows are not the queue\'s behind it', async ({ page }) => {
+  await boot(page);
+  await openRecent(page);
+  // Heard as the queue's own listener would.
+  await page.evaluate(() => { window.__heard = []; document.addEventListener('keydown', (e) => window.__heard.push(e.key)); });
+  await row(page, 'monday').focus();
+  await page.keyboard.press('Shift+F10');
+  await page.evaluate(() => { window.__heard.length = 0; });
+  await page.keyboard.press('ArrowDown');
+  await expect(menu(page).locator('.context-menu-item.active')).toHaveText('Copy Path');
+  expect(await page.evaluate(() => window.__heard)).toEqual([]);
+  await expect(file(page)).toHaveClass(/open/);
 });
 
 test('after Esc the list goes on: by the arrows, and shut by the mouse on another item', async ({ page }) => {

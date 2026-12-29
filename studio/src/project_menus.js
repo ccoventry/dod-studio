@@ -65,10 +65,10 @@ function startRecentMenu(forget, act) {
     return {
       label: S.label(fileNameOf(path)),
       items: items.map((item) => (item.separator ? item : { ...item, onSelect: picked(item.onSelect) })),
-      onClose() {
+      onClose({ restoreFocus }) {
         watch.disconnect();
         // The missing-file check may have drawn the list again under the menu.
-        if (!row.isConnected && document.activeElement === document.body) {
+        if (restoreFocus && !row.isConnected) {
           [...panel.querySelectorAll('.recent-project-item')].find((line) => line.dataset.path === path)?.focus();
         }
         // With the focus back on a line the keys go on in the list, so it stays theirs.

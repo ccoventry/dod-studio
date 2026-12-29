@@ -83,7 +83,7 @@ export const SHELL_STRINGS = {
     RECENT_MISSING_MESSAGE: "This session file isn't there any more. Remove it from Open Recent?",
     RECENT_MISSING_REMOVE: 'Remove from list',
     RECENT_MISSING_KEEP: 'Keep',
-    // Right-click on the project's name in the new look (project_menus.js, #1111).
+    // Right-click on a line of it, and on the project's name in the new look (project_menus.js, #1111).
     RECENT_REMOVE: 'Remove from List',
     recentRemovedLog: (path) => `Right-click menu: took ${path} off Open Recent.`,
     projectGone: (path) => `Session file not found: ${path}`,

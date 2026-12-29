@@ -47,8 +47,8 @@ export function itemState(item) {
   return { enabled: !disabled, tooltip: disabled ? reason : (item.title || '') };
 }
 
-/** The keys an open menu acts on. */
-const MENU_KEYS = new Set(['Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' ', 'Tab']);
+/** The keys an open menu keeps to itself: those it acts on, and those that open one. */
+const MENU_KEYS = new Set(['Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' ', 'Tab', 'ContextMenu', 'F10']);
 
 /**
  * The index the arrow keys land on from `from` (-1 for none yet), stepping
@@ -98,7 +98,7 @@ export function createContextMenu({ doc = document } = {}) {
     const done = onClose;
     onClose = null;
     if (restoreFocus && back && back.isConnected) back.focus({ preventScroll: true });
-    if (done) done();
+    if (done) done({ restoreFocus });
   }
 
   function choose(i) {
@@ -141,7 +141,8 @@ export function createContextMenu({ doc = document } = {}) {
    *   or `{ separator: true }`; see normalizeItems and itemState.
    * @param {string} [spec.label]  accessible name of the menu
    * @param {boolean} [spec.focusFirst]  start on the first choosable item (a keyboard open)
-   * @param {Function} [spec.onClose]  called once when it goes away
+   * @param {Function} [spec.onClose]  called once when it goes away, with
+   *   `{ restoreFocus }`: whether the focus went back to what had it
    */
   function open({ at, items, label = '', focusFirst = false, onClose: closed = null }) {
     close({ restoreFocus: false });
