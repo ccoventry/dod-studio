@@ -326,7 +326,7 @@ export function createProjectDemos({
   // and one answer settles every scan waiting on it (#2130).
   const askPickedCopies = createMergedQuestion({
     name: STRINGS.MAIN.PICKED_COPIES_TITLE,
-    ask: (groups, replacedAnswer) => themedConfirm(STRINGS.MAIN.PICKED_COPIES_MESSAGE, {
+    ask: (groups, replacedAnswer, redraw) => themedConfirm(STRINGS.MAIN.PICKED_COPIES_MESSAGE, {
       title: STRINGS.MAIN.PICKED_COPIES_TITLE,
       confirmLabel: STRINGS.MAIN.PICKED_COPIES_OK,
       hideCancel: true,
@@ -336,18 +336,20 @@ export function createProjectDemos({
         title: kept.path,
       })),
       replacedAnswer,
+      redraw,
     }),
     merge: mergeKeptGroups,
   });
   const askSwitchToCopies = createMergedQuestion({
     name: STRINGS.MAIN.IDENTICAL_COPIES_TITLE,
-    ask: (offered, replacedAnswer) => themedConfirm(STRINGS.MAIN.IDENTICAL_COPIES_MESSAGE, {
+    ask: (offered, replacedAnswer, redraw) => themedConfirm(STRINGS.MAIN.IDENTICAL_COPIES_MESSAGE, {
       title: STRINGS.MAIN.IDENTICAL_COPIES_TITLE,
       confirmLabel: STRINGS.MAIN.IDENTICAL_COPIES_SWITCH,
       cancelLabel: STRINGS.MAIN.IDENTICAL_COPIES_KEEP,
       details: offered.map(switchEntry),
       footer: STRINGS.MAIN.IDENTICAL_COPIES_QUESTION,
       replacedAnswer,
+      redraw,
     }),
     merge: mergeOffered,
     // A row that left the queue while the question waited (a project opened
@@ -577,7 +579,7 @@ export function createProjectDemos({
       const move = relocateDemo(demo, newPath);
       // The user's word stands from here on: with its old end saved, Start
       // Capture Batch would call the file changed every time.
-      if (otherEnd) delete demo.file_tail;
+      if (otherEnd) ['file_tail', 'file_full'].forEach((key) => delete demo[key]);
       refreshQueue(true);
       followMoves([move]);
       showToast(STRINGS.MAIN.relocatedDemosToast(1), 'success');

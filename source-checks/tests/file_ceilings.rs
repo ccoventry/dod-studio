@@ -84,8 +84,11 @@ const CEILINGS: &[(&str, usize)] = &[
     // and its fill, which pass the scan's partial OBS take to the row (the
     // reading is `native::obs::take_state::partial_take`'s). Lowered to 2064
     // by #2116, its size (2004) plus 3%, once the Render tab's row view
-    // (`RenderJobView` and `to_view`) moved to render_job_view.rs.
-    ("studio/src-tauri/src/render_manager.rs", 2064),
+    // (`RenderJobView` and `to_view`) moved to render_job_view.rs. Raised to
+    // 2076 by #2365: each history entry says whether it can be the take's own
+    // render, and only such a one stages the take as Finished (the rule is
+    // `native`'s, `take_recorded::may_be_its_render`).
+    ("studio/src-tauri/src/render_manager.rs", 2076),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
@@ -96,16 +99,27 @@ const CEILINGS: &[(&str, usize)] = &[
     // whether a queued one is unchanged in scan_known.rs. #621's tags add the
     // `shots` and `through` fields' fill and their empty starts, beside
     // `flag_tags`, and the game's maps, passed to each demo's facts
-    // (`ScanOptions`).
-    ("studio/src-tauri/src/scan_manager.rs", 1201),
-    ("studio/src-tauri/src/audit_manager.rs", 850),
+    // (`ScanOptions`). Raised to 1230 by #2135: the folder walk leaves
+    // test-made demos out and its count goes to the page and the log (which
+    // demos those are is `hl_demo_auditor::test_demos`'). Raised to 1239 by
+    // #2299: what a scan adds to a highlight for its tags is a function of its
+    // own (`with_facts`), which the look after a damage also calls. +18: the
+    // demos that only look like copies go to the page (#1584), and the step
+    // names a demo that is read whole; telling them is scan_copies.rs's and
+    // native's whole_files.rs's. Raised to its size with
+    // the demos a scan read going into the memory of the demos Studio opened
+    // (#1584), whose own code is known_demos_cmd.rs.
+    ("studio/src-tauri/src/scan_manager.rs", 1267),
+    ("studio/src-tauri/src/audit_manager.rs", 760),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
     // Raised to 865 by the new look's switch (#2454), one more such field, and
     // to 890 by Likely Keeps' ticks (#2463), three more, and to 910 by the answer
-    // to Setup's question and its flag (#2464), two more.
-    ("studio/src-tauri/src/settings_manager.rs", 910),
+    // to Setup's question and its flag (#2464), two more. Raised to 930 by Show
+    // Test Demos (#2135), one more and its hand-over to the folder scans, and to
+    // 937 by the look for a newer HLAE (#1492), one more.
+    ("studio/src-tauri/src/settings_manager.rs", 937),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
@@ -156,13 +170,19 @@ const CEILINGS: &[(&str, usize)] = &[
     // the user-message parsers, all after its `mod tests;` at the top, which
     // hid them from the count. One job, the demo's message formats.
     ("dod/src/lib.rs", 2061),
-    // `native`.
-    ("native/src/game_config/cfg_scan.rs", 1300),
+    // `native`. cfg_scan.rs raised from 1300 to 1411 (1370 plus 3%) by the
+    // userconfig.cfg fix (part of #2273): `ENTRY_POINTS`' doc comment says why
+    // that file is followed through an `exec`, not run at start, and why the
+    // list is in run order; `read_config` stops loops per `exec` chain, so a
+    // config exec'd twice is read at both places, and its `Walk` keeps one
+    // copy of each line read twice and bounds files and reads apart.
+    ("native/src/game_config/cfg_scan.rs", 1411),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app. Raised from
     // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
-    // Raised again by #2302: the arguments that pick a word by its count.
-    ("native/src/messages.rs", 2351),
+    // Raised again by #2302: the arguments that pick a word by its count, and
+    // to its size with two more catalogs in files of their own named here (#1584).
+    ("native/src/messages.rs", 2355), // +2: one text each from #2387 (the rule for Captured) and #2474 (several maps)
     // Raised to 1957 by #2247, its size (1900) plus 3%: the 188 lines after
     // its `mod tests;` (`CameraView` and the camera pose lookups) went
     // uncounted until the count stopped ending at an out-of-line test module.
@@ -172,7 +192,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
     // Raised to 1212 by #2067: the job carries its take's kill times and logs
     // them (the rules are in kill_times.rs).
-    ("native/src/hlcr/renderer.rs", 1212),
+    // Raised to 1229 by #1680: the job carries its picture's filter (which one
+    // is decided in renderer/chroma_siting.rs), and stops there when it was
+    // cancelled, or Studio closed, while FFmpeg was asked about it.
+    ("native/src/hlcr/renderer.rs", 1229),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

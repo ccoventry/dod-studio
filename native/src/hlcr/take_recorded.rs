@@ -31,7 +31,7 @@
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
-use super::scanner::{collect_image_folders, collect_wav_files, stream_video_path};
+use super::scanner::{FIRST_FRAME, collect_image_folders, collect_wav_files, stream_video_path};
 use super::take_meta::RenderAttempt;
 
 /// The modified time, ms since 1970, of the oldest file a take was recorded
@@ -41,7 +41,7 @@ pub fn recorded_unix_ms(take_folder: &Path) -> Option<u64> {
     let streams = collect_image_folders(take_folder)
         .into_iter()
         .filter_map(|stream| {
-            let first_frame = stream.join("00000.bmp");
+            let first_frame = stream.join(FIRST_FRAME);
             if first_frame.is_file() {
                 Some(first_frame)
             } else {

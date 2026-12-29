@@ -1,4 +1,5 @@
 use super::*;
+use crate::hlcr::clip_id::stream_tag::write_stream_tag;
 use crate::test_support::Scratch;
 
 fn attempt(stream: &str, started: u64, outcome: RenderOutcome, output: &str) -> RenderAttempt {
@@ -21,7 +22,12 @@ fn streams(names: &[&str]) -> Vec<String> {
     names.iter().map(|s| s.to_string()).collect()
 }
 
-const EVERY_FILE_EXISTS: fn(&str) -> bool = |_| true;
+/// Whether a render's own video is there, asked for one render alone.
+fn in_place(render: &RenderAttempt) -> bool {
+    own_video_in_place(render, &mut CloudCheck::new())
+}
+
+const EVERY_FILE_EXISTS: fn(&RenderAttempt) -> bool = |_| true;
 
 #[test]
 fn the_setting_maps_to_what_happens_after_finish_and_before_a_job() {
@@ -332,10 +338,6 @@ fn found_in(capture: &Scratch) -> Vec<PathBuf> {
         .collect()
 }
 
-fn a_file(path: &str) -> bool {
-    Path::new(path).is_file()
-}
-
 /// #2365: a take recorded by hand into `X`, rendered and cleaned up with its
 /// folder, leaves its record in app data (#1527). A new recording into `X`
 /// makes `X/take0000` again, after that render started: it was never
@@ -356,7 +358,7 @@ fn a_new_take_where_a_cleaned_up_one_was_is_not_finished_by_its_render() {
 
     assert!(found_in(&capture).is_empty(), "never rendered");
     assert_eq!(
-        kept_after_finish(&take, a_file),
+        kept_after_finish(&take, in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 }
@@ -379,7 +381,7 @@ fn a_new_take_given_a_freed_number_is_not_finished_by_the_old_takes_render() {
 
     assert!(!found_in(&capture).contains(&new), "never rendered");
     assert_eq!(
-        kept_after_finish(&new, a_file),
+        kept_after_finish(&new, in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 }
@@ -408,7 +410,7 @@ fn a_render_started_before_its_takes_file_time_counts_by_its_stored_time() {
     take_recorded_at(&take, 2_000_000);
 
     assert_eq!(found_in(&capture), vec![take.clone()]);
-    assert_eq!(kept_after_finish(&take, a_file), None);
+    assert_eq!(kept_after_finish(&take, in_place), None);
 }
 
 /// #2365 (review finding 2): a different, older take moved by hand into the
@@ -431,13 +433,13 @@ fn another_take_moved_where_a_cleaned_up_one_was_is_not_finished_by_its_render()
 
     assert!(found_in(&capture).is_empty(), "never rendered");
     assert_eq!(
-        kept_after_finish(&take, a_file),
+        kept_after_finish(&take, in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 
     recorded_at(&take, 900_000);
     assert_eq!(found_in(&capture), vec![take.clone()], "the rendered take");
-    assert_eq!(kept_after_finish(&take, a_file), None);
+    assert_eq!(kept_after_finish(&take, in_place), None);
 }
 
 /// #2365: a take copied in Explorer keeps its files' modified times, so a
@@ -455,7 +457,7 @@ fn a_copied_take_still_reads_its_render() {
     take_recorded_at(&take, 500_000);
 
     assert_eq!(found_in(&capture), vec![take.clone()]);
-    assert_eq!(kept_after_finish(&take, a_file), None);
+    assert_eq!(kept_after_finish(&take, in_place), None);
 }
 
 /// A take recorded at 0 in `X/take0000`, with `history` in `X`, each attempt
@@ -497,7 +499,7 @@ fn an_older_matching_render_does_not_stand_in_for_a_newer_turned_down_one() {
 
     assert!(found_in(&capture).is_empty(), "its newest render failed");
     assert_eq!(
-        kept_after_finish(&take, a_file),
+        kept_after_finish(&take, in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 }
@@ -520,7 +522,7 @@ fn an_older_builds_attempt_between_does_not_bring_an_older_render_back() {
 
     assert!(found_in(&capture).is_empty(), "its newest render failed");
     assert_eq!(
-        kept_after_finish(&take, a_file),
+        kept_after_finish(&take, in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 }
@@ -546,7 +548,7 @@ fn an_older_builds_render_before_a_turned_down_one_keeps_the_take() {
         "no render of this take counts"
     );
     assert_eq!(
-        kept_after_finish(&take, a_file),
+        kept_after_finish(&take, in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 }
@@ -618,13 +620,12 @@ fn of_takes_side_by_side_only_the_rendered_one_is_finished() {
         None,
     )
     .unwrap();
-    let is_file = |p: &str| Path::new(p).is_file();
 
     assert_eq!(
-        kept_after_finish(&takes[0], is_file),
+        kept_after_finish(&takes[0], in_place),
         Some(KeptAfterFinish::Unfinished)
     );
-    assert_eq!(kept_after_finish(&takes[1], is_file), None);
+    assert_eq!(kept_after_finish(&takes[1], in_place), None);
     let found: Vec<_> = finished_takes(&[capture.path().to_path_buf()], &HashSet::new())
         .into_iter()
         .map(|t| t.take_folder)
@@ -662,7 +663,12 @@ fn takes_side_by_side_recorded_apart_are_each_finished_by_their_own_render() {
     finished.sort();
     assert_eq!(finished, takes);
     for take in &takes {
-        assert_eq!(kept_after_finish(take, is_file), None, "{}", take.display());
+        assert_eq!(
+            kept_after_finish(take, in_place),
+            None,
+            "{}",
+            take.display()
+        );
     }
 }
 
@@ -692,10 +698,6 @@ fn found(capture: &Scratch) -> Vec<PathBuf> {
         .collect()
 }
 
-fn is_file(path: &str) -> bool {
-    Path::new(path).is_file()
-}
-
 /// #2316: a render saved before take names, named for take0001, finishes
 /// take0001. Cleanup deletes take0001 without the shared file, which then
 /// sits beside take0000 alone, and the next pass must not count that
@@ -716,7 +718,7 @@ fn a_render_named_for_a_take_never_finishes_the_take_left_beside_it() {
 
     assert!(found(&capture).is_empty(), "take0000 was never rendered");
     assert_eq!(
-        kept_after_finish(&takes[0], is_file),
+        kept_after_finish(&takes[0], in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 }
@@ -737,7 +739,7 @@ fn a_render_named_for_a_moved_take_never_finishes_the_one_left() {
 
     assert!(found(&capture).is_empty());
     assert_eq!(
-        kept_after_finish(&takes[0], is_file),
+        kept_after_finish(&takes[0], in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 }
@@ -774,7 +776,7 @@ fn an_older_build_dropping_the_names_finishes_no_other_take() {
     std::fs::remove_dir_all(&takes[1]).unwrap();
     assert!(found(&capture).is_empty());
     assert_eq!(
-        kept_after_finish(&takes[0], is_file),
+        kept_after_finish(&takes[0], in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 }
@@ -796,7 +798,7 @@ fn an_attempt_no_take_owns_keeps_a_take_while_it_is_the_newest() {
         ],
     );
     assert_eq!(
-        kept_after_finish(&takes[1], is_file),
+        kept_after_finish(&takes[1], in_place),
         Some(KeptAfterFinish::Unfinished)
     );
     assert!(found(&capture).is_empty());
@@ -808,7 +810,7 @@ fn an_attempt_no_take_owns_keeps_a_take_while_it_is_the_newest() {
             attempt("all", 100, RenderOutcome::Finished, &out),
         ],
     );
-    assert_eq!(kept_after_finish(&takes[1], is_file), None);
+    assert_eq!(kept_after_finish(&takes[1], in_place), None);
     assert_eq!(found(&capture), vec![takes[1].clone()]);
 
     // Started in the same millisecond as the take's finished render: it
@@ -821,7 +823,7 @@ fn an_attempt_no_take_owns_keeps_a_take_while_it_is_the_newest() {
         ],
     );
     assert_eq!(
-        kept_after_finish(&takes[1], is_file),
+        kept_after_finish(&takes[1], in_place),
         Some(KeptAfterFinish::Unfinished)
     );
     assert!(found(&capture).is_empty());
@@ -865,12 +867,12 @@ fn an_old_clip_named_render_never_finishes_the_take_left_after_a_retry() {
     )
     .unwrap();
     assert_eq!(found(&capture), vec![takes[1].clone()]);
-    assert_eq!(kept_after_finish(&takes[1], is_file), None);
+    assert_eq!(kept_after_finish(&takes[1], in_place), None);
 
     std::fs::remove_dir_all(&takes[1]).unwrap();
     assert!(found(&capture).is_empty(), "take0000 was never rendered");
     assert_eq!(
-        kept_after_finish(&takes[0], is_file),
+        kept_after_finish(&takes[0], in_place),
         Some(KeptAfterFinish::Unfinished)
     );
     assert!(takes[0].join("sound.wav").is_file());
@@ -900,7 +902,7 @@ fn an_old_clip_named_render_never_finishes_the_take_left_by_hand() {
 
         assert!(found(&capture).is_empty(), "moved: {moved}");
         assert_eq!(
-            kept_after_finish(&takes[0], is_file),
+            kept_after_finish(&takes[0], in_place),
             Some(KeptAfterFinish::Unfinished),
             "moved: {moved}"
         );
@@ -935,7 +937,7 @@ fn an_older_build_dropping_a_clip_named_renders_name_finishes_no_other_take() {
     std::fs::remove_dir_all(&takes[1]).unwrap();
     assert!(found(&capture).is_empty());
     assert_eq!(
-        kept_after_finish(&takes[0], is_file),
+        kept_after_finish(&takes[0], in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 }
@@ -958,7 +960,7 @@ fn a_lone_take_rendered_before_take_names_stays_until_rendered_again() {
     );
     assert!(found(&capture).is_empty());
     assert_eq!(
-        kept_after_finish(&take, is_file),
+        kept_after_finish(&take, in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 
@@ -976,7 +978,7 @@ fn a_lone_take_rendered_before_take_names_stays_until_rendered_again() {
     )
     .unwrap();
     assert_eq!(found(&capture), vec![take.clone()]);
-    assert_eq!(kept_after_finish(&take, is_file), None);
+    assert_eq!(kept_after_finish(&take, in_place), None);
 }
 
 /// #2316: a take recorded by hand two folders below a record
@@ -1000,7 +1002,7 @@ fn a_take_two_folders_down_is_never_finished_by_a_same_named_takes_render() {
 
     assert_eq!(found(&capture), vec![near.clone()]);
     assert_eq!(
-        kept_after_finish(&far, is_file),
+        kept_after_finish(&far, in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 }
@@ -1030,9 +1032,9 @@ fn a_render_of_a_take_named_like_another_plus_more_never_finishes_the_other() {
     );
 
     assert_eq!(found(&capture), vec![old.clone()]);
-    assert_eq!(kept_after_finish(&old, is_file), None);
+    assert_eq!(kept_after_finish(&old, in_place), None);
     assert_eq!(
-        kept_after_finish(&take, is_file),
+        kept_after_finish(&take, in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 }
@@ -1058,7 +1060,7 @@ fn a_default_name_two_takes_share_finishes_neither() {
     assert!(found(&capture).is_empty(), "either may be the one rendered");
     for take in [&near, &far] {
         assert_eq!(
-            kept_after_finish(take, is_file),
+            kept_after_finish(take, in_place),
             Some(KeptAfterFinish::Unfinished)
         );
     }
@@ -1083,9 +1085,9 @@ fn a_render_of_a_take_named_like_another_plus_a_wav_of_the_other_never_finishes_
     );
 
     assert_eq!(found(&capture), vec![old.clone()]);
-    assert_eq!(kept_after_finish(&old, is_file), None);
+    assert_eq!(kept_after_finish(&old, in_place), None);
     assert_eq!(
-        kept_after_finish(&take, is_file),
+        kept_after_finish(&take, in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 }
@@ -1110,7 +1112,7 @@ fn a_default_name_two_takes_shared_counts_again_once_the_other_folder_is_gone() 
 
     std::fs::remove_dir_all(folder.join("A")).unwrap();
     assert_eq!(found(&capture), vec![near.clone()]);
-    assert_eq!(kept_after_finish(&near, is_file), None);
+    assert_eq!(kept_after_finish(&near, in_place), None);
 }
 
 /// #2316 review: a folder in the record named like it but holding no take
@@ -1130,7 +1132,7 @@ fn a_plain_folder_named_like_the_record_leaves_the_takes_render_its_own() {
     );
 
     assert_eq!(found(&capture), vec![take.clone()]);
-    assert_eq!(kept_after_finish(&take, is_file), None);
+    assert_eq!(kept_after_finish(&take, in_place), None);
 }
 
 /// #2316 review: a take folder named exactly like its record folder is
@@ -1150,7 +1152,7 @@ fn a_take_named_like_its_record_folder_is_finished_by_its_own_render() {
     );
 
     assert_eq!(found(&capture), vec![take.clone()]);
-    assert_eq!(kept_after_finish(&take, is_file), None);
+    assert_eq!(kept_after_finish(&take, in_place), None);
 }
 
 /// A partial OBS take (#2110) rendered by hand is finished by its history,
@@ -1191,25 +1193,24 @@ fn a_partial_obs_take_is_kept_however_its_render_went() {
             ..ObsTakeState::default()
         },
     );
-    let is_file = |p: &str| Path::new(p).is_file();
 
     assert_eq!(
-        kept_after_finish(&salvaged, is_file),
+        kept_after_finish(&salvaged, in_place),
         Some(KeptAfterFinish::Partial(PartialTake::Salvaged))
     );
     assert_eq!(
-        kept_after_finish(&late, is_file),
+        kept_after_finish(&late, in_place),
         Some(KeptAfterFinish::Partial(PartialTake::StartedLate {
             ms: 605
         }))
     );
     assert_eq!(
-        kept_after_finish(&not_stopped, is_file),
+        kept_after_finish(&not_stopped, in_place),
         Some(KeptAfterFinish::Partial(PartialTake::NotStopped))
     );
-    assert_eq!(kept_after_finish(&whole, is_file), None);
+    assert_eq!(kept_after_finish(&whole, in_place), None);
     assert_eq!(
-        kept_after_finish(&unrendered, is_file),
+        kept_after_finish(&unrendered, in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 
@@ -1290,7 +1291,7 @@ fn a_takes_streams_are_read_from_its_folder() {
     let a = rendered(&capture, "a.mov");
     let main_only = vec![attempt("all", 10, RenderOutcome::Finished, &a)];
     assert_eq!(
-        finished_at(&main_only, &on_disk, |p| Path::new(p).is_file()),
+        finished_at(&main_only, &on_disk, in_place),
         None,
         "the HUD half was never rendered"
     );
@@ -1580,6 +1581,45 @@ fn nothing_is_planned_when_every_finished_take_is_still_not_enough() {
     assert_eq!((needed_bytes, available_bytes), (10_000, freed_by(&take)));
     assert_eq!(moved_takes, 0);
     assert!(take.join("sound.wav").is_file(), "planning deletes nothing");
+}
+
+/// A finished take whose video had `size` bytes, rendered to `video`.
+fn take_of_video(capture: &Scratch, block: &str, video: &str, size: u64) -> PathBuf {
+    let mut render = attempt("all", 100, RenderOutcome::Finished, video);
+    render.output_size_bytes = Some(size);
+    take_with_history(capture, block, vec![render])
+}
+
+#[test]
+fn a_take_whose_video_name_was_taken_by_another_video_is_kept() {
+    let capture = Scratch::new("take_cleanup_name_taken");
+    let video = rendered(&capture, "clip.mov");
+    let size = std::fs::metadata(&video).unwrap().len();
+    let old = take_of_video(&capture, "chain_01_b0", &video, size + 10);
+    let own = take_of_video(&capture, "chain_01_b1", &video, size);
+    let found: Vec<_> = finished_takes(&[capture.path().to_path_buf()], &HashSet::new())
+        .into_iter()
+        .map(|t| t.take_folder)
+        .collect();
+    assert_eq!(found, vec![own]);
+    assert!(old.is_dir());
+}
+
+/// Two uncompressed videos of one length have one size, so the size alone
+/// can't tell them apart.
+#[test]
+fn a_take_whose_video_name_went_to_a_video_of_the_same_size_is_kept() {
+    let capture = Scratch::new("take_cleanup_name_taken_same_size");
+    let video = rendered(&capture, "clip.avi");
+    let size = std::fs::metadata(&video).unwrap().len();
+    take_of_video(&capture, "chain_01_b0", &video, size);
+    let finished = || finished_takes(&[capture.path().to_path_buf()], &HashSet::new()).len();
+    assert_eq!(finished(), 1, "a video with no tag goes by its size");
+    let tag = |started| crate::hlcr::clip_id::ClipTag::new("s/t", started, "all").to_string();
+    write_stream_tag(Path::new(&video), &tag(100)).unwrap();
+    assert_eq!(finished(), 1, "its own tag");
+    write_stream_tag(Path::new(&video), &tag(200)).unwrap();
+    assert_eq!(finished(), 0, "another render's tag");
 }
 
 #[test]

@@ -74,6 +74,39 @@ fn the_recorders_pov_demo_is_found_once_with_its_copy_named() {
 }
 
 #[test]
+fn a_test_made_copy_is_left_out_and_counted() {
+    let dir = library("player_search_test_made");
+    let fixture = crate::test_support::ci_fixture();
+    std::fs::write(dir.path().join("dstest_fixture.dem"), &fixture).unwrap();
+    let cache = dir.path().join("cache").join("player_search.json");
+
+    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!(outcome.test_demos, 1);
+    assert_eq!(outcome.demos_found, 3);
+    assert_eq!(outcome.matches.len(), 1);
+    assert_eq!(outcome.matches[0].copies.len(), 1);
+}
+
+#[test]
+fn a_picked_test_folder_is_searched_beside_the_folder_around_it() {
+    let dir = library("player_search_test_folder");
+    let tests = dir.path().join("dstest");
+    std::fs::create_dir_all(&tests).unwrap();
+    std::fs::write(tests.join("a.dem"), crate::test_support::ci_fixture()).unwrap();
+    let cache = dir.path().join("cache").join("player_search.json");
+    let mut both = request(dir.path(), recorder_query(), &ALL_KINDS);
+    // In another letter case, as a typed or saved path can be: the walk then
+    // reaches the demo by two spellings.
+    both.folders.push(dir.path().join("DSTEST"));
+
+    let outcome = run(&both, &cache);
+
+    assert_eq!(outcome.test_demos, 0);
+    assert_eq!(outcome.demos_found, 4);
+}
+
+#[test]
 fn a_second_search_reads_no_demo() {
     let dir = library("player_search_warm");
     let cache = dir.path().join("cache").join("player_search.json");
@@ -84,6 +117,26 @@ fn a_second_search_reads_no_demo() {
 
     assert_eq!((second.read_now, second.from_cache), (0, 1));
     assert_eq!(second.matches, first.matches);
+}
+
+#[test]
+fn a_cache_from_before_paths_were_kept_gets_them_at_the_next_search() {
+    let dir = library("player_search_spelling");
+    let cache = dir.path().join("cache").join("player_search.json");
+    let asked = request(dir.path(), recorder_query(), &ALL_KINDS);
+    run(&asked, &cache);
+    let read = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&cache).unwrap());
+    let now = read().unwrap();
+    let mut older = now.clone();
+    for file in older["files"].as_object_mut().unwrap().values_mut() {
+        assert!(file.as_object_mut().unwrap().remove("path").is_some());
+    }
+    std::fs::write(&cache, older.to_string()).unwrap();
+
+    let outcome = run(&asked, &cache);
+
+    assert_eq!(outcome.read_now, 0);
+    assert_eq!(read().unwrap(), now);
 }
 
 #[test]

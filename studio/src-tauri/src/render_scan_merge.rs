@@ -21,6 +21,7 @@ use native::hlcr::take_meta::RenderOutcome;
 use native::hlcr::take_recorded::{may_be_its_render, recorded_unix_ms};
 use native::log_markdown;
 use native::shared::paths::take_key;
+use native::sys::cloud_file::CloudCheck;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -61,12 +62,13 @@ pub(super) fn read_scanned(
     batch_capture_fps: Option<u32>,
 ) -> (Vec<ScannedTake>, HashSet<String>) {
     let listed: HashSet<&str> = known_folders.iter().map(String::as_str).collect();
+    let mut cloud = CloudCheck::new();
     let scanned: Vec<ScannedTake> = clips
         .into_iter()
         .map(|mut clip| {
             clip.clip_name = take_key(Path::new(&clip.take_folder))
                 .and_then(|key| clip_names.get(&key).cloned());
-            let history = history_for(&clip.take_folder);
+            let history = history_for(&clip.take_folder, &mut cloud);
             // A stream rendered before, with the file still there, comes in
             // as Finished (#70): Start renders what has no render yet, and
             // Retry queues it again.
@@ -187,8 +189,16 @@ fn finished_another_take(job: &RenderJobRuntime, take: &ScannedTake) -> bool {
     if take.finished_output.is_some() || job.current_attempt.is_some() {
         return false;
     }
+    // A row whose video's name went to another render has no video of its own
+    // left to go by (`give_video`), only its stream's newest finished render.
+    let stream = attempt_stream(&take.clip);
     let own = job.history.iter().rev().find(|h| {
-        h.attempt.outcome == RenderOutcome::Finished && h.attempt.output_path == job.output_path
+        h.attempt.outcome == RenderOutcome::Finished
+            && if job.output_path.is_empty() {
+                h.attempt.stream == stream
+            } else {
+                h.attempt.output_path == job.output_path
+            }
     });
     let Some(own) = own.map(|h| &h.attempt) else {
         return false;
@@ -617,6 +627,29 @@ mod tests {
         assert_eq!(scan_with(Vec::new(), Some(9000)), queued);
         assert_eq!(scan_with(Vec::new(), Some(4000)), kept);
         assert_eq!(scan_with(Vec::new(), None), kept);
+    }
+
+    /// The same for a row whose video's name another render took (#2539), so
+    /// it has no video of its own left: its stream's newest finished render
+    /// tells, not an older one or another stream's.
+    #[test]
+    fn a_finished_row_without_its_video_is_queued_when_its_take_was_replaced() {
+        let scan_with = |own_is_the_takes: bool| {
+            let mut other_stream = finished_render(6000, "V:/hud.mov", !own_is_the_takes);
+            other_stream.attempt.stream = "hud:hudcolor".to_string();
+            let mut finished = row("7", "T:/a", "Finished");
+            finished.history = vec![
+                finished_render(1000, "V:/a.mov", !own_is_the_takes),
+                finished_render(5000, "V:/b.mov", own_is_the_takes),
+                other_stream,
+            ];
+            let mut found = scanned("T:/a", 999);
+            found.history = finished.history.clone();
+            let (rows, _) = merge(vec![finished], vec![found], &[]);
+            rows[0].status.clone()
+        };
+        assert_eq!(scan_with(false), "Queued");
+        assert_eq!(scan_with(true), "Finished");
     }
 
     #[test]

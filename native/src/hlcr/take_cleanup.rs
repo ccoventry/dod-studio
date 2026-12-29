@@ -10,8 +10,9 @@
 //! The one rule everything here serves: **only a take whose clip finished is
 //! ever eligible.** Every stream of the take must have a last render attempt
 //! that finished (#438's history in `dodstudio_take.json`), and that render's
-//! file must still be on disk. A failed, cancelled, interrupted or
-//! never-rendered take, or one whose clip file has since gone, is never
+//! file must still be on disk (`render_locate::own_video_in_place`: another
+//! video that took its name since is not it). A failed, cancelled, interrupted
+//! or never-rendered take, or one whose clip file has since gone, is never
 //! touched: the take would be the only copy left. Only renders of the take
 //! as it is now count (`take_recorded`, #2365: the take's recorded time each
 //! render stored, or for an older build's render its start), so a new
@@ -29,11 +30,13 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::hlcr::render_locate::own_video_in_place;
 use crate::hlcr::scanner::{ClipData, ClipType, scan_folder_background};
 use crate::hlcr::take_delete::{TakeDeletion, plan_take_deletion};
 use crate::hlcr::take_meta::{self, RenderAttempt, RenderOutcome};
 use crate::hlcr::take_recorded::renders_since_recorded;
 use crate::obs::take_state::{PartialTake, partial_take};
+use crate::sys::cloud_file::CloudCheck;
 
 /// The "After a clip is finished" setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +106,7 @@ pub fn attempt_stream(clip: &ClipData) -> String {
 pub fn finished_at(
     history: &[RenderAttempt],
     streams: &[String],
-    output_exists: impl Fn(&str) -> bool,
+    mut output_exists: impl FnMut(&RenderAttempt) -> bool,
 ) -> Option<u64> {
     if streams.is_empty() {
         return None;
@@ -116,7 +119,7 @@ pub fn finished_at(
             .max_by_key(|a| a.started_unix_ms)?;
         let verified = last.outcome == RenderOutcome::Finished
             && !last.output_path.is_empty()
-            && output_exists(&last.output_path);
+            && output_exists(last);
         if !verified {
             return None;
         }
@@ -149,13 +152,14 @@ fn held_by_uncertain(
 }
 
 /// Whether a take's clip was finished but isn't where it was rendered any
-/// more (moved, renamed or deleted by the user): every one of `streams` has
-/// a last attempt that finished, and one of their files is gone. Such a take
-/// stays, and the "Making room" warning says why.
+/// more (moved, renamed or deleted by the user, or its name taken by another
+/// video since): every one of `streams` has a last attempt that finished, and
+/// one of their files is gone. Such a take stays, and the "Making room" warning
+/// says why.
 pub fn clip_moved(
     history: &[RenderAttempt],
     streams: &[String],
-    output_exists: impl Fn(&str) -> bool,
+    mut output_exists: impl FnMut(&RenderAttempt) -> bool,
 ) -> bool {
     let mut missing = false;
     for stream in streams {
@@ -169,7 +173,7 @@ pub fn clip_moved(
         if last.outcome != RenderOutcome::Finished || last.output_path.is_empty() {
             return false;
         }
-        missing |= !output_exists(&last.output_path);
+        missing |= !output_exists(last);
     }
     missing
 }
@@ -208,7 +212,7 @@ pub enum KeptAfterFinish {
 /// its render history and its streams from the disk.
 pub fn kept_after_finish(
     take_folder: &Path,
-    output_exists: impl Fn(&str) -> bool,
+    output_exists: impl FnMut(&RenderAttempt) -> bool,
 ) -> Option<KeptAfterFinish> {
     if let Some(partial) = partial_take(take_folder) {
         return Some(KeptAfterFinish::Partial(partial));
@@ -474,7 +478,7 @@ fn scan_takes(
 
     let mut takes: Vec<FinishedTake> = Vec::new();
     let mut moved: Vec<PathBuf> = Vec::new();
-    let is_file = |p: &str| Path::new(p).is_file();
+    let mut cloud = CloudCheck::new();
     for (folder, streams) in streams_by_take {
         if busy.contains(&folder_key(&folder)) || partial.contains(&folder) {
             continue;
@@ -485,12 +489,12 @@ fn scan_takes(
         if held_by_uncertain(&counted, &history.uncertain, &streams) {
             continue;
         }
-        if let Some(at) = finished_at(&counted, &streams, is_file) {
+        if let Some(at) = finished_at(&counted, &streams, |r| own_video_in_place(r, &mut cloud)) {
             takes.push(FinishedTake {
                 take_folder: PathBuf::from(folder),
                 finished_unix_ms: at,
             });
-        } else if clip_moved(&counted, &streams, is_file) {
+        } else if clip_moved(&counted, &streams, |r| own_video_in_place(r, &mut cloud)) {
             moved.push(PathBuf::from(folder));
         }
     }

@@ -4,14 +4,17 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/src/icon.png" />
     <link rel="stylesheet" href="/src/styles.css" />
+    <link rel="stylesheet" href="/src/after_damage.css" />
     <link rel="stylesheet" href="/src/tokens.css" />
     <link rel="stylesheet" href="/src/new_ui.css" />
     <link rel="stylesheet" href="/src/demos_page.css" />
     <link rel="stylesheet" href="/src/clips_page.css" />
+    <link rel="stylesheet" href="/src/highlights_side.css" />
     <link rel="stylesheet" href="/src/page_cards.css" />
     <link rel="stylesheet" href="/src/settings_page.css" />
     <link rel="stylesheet" href="/src/setup_page.css" />
     <link rel="stylesheet" href="/src/help_page.css" />
+    <link rel="stylesheet" href="/src/pop_ups.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title data-str="NAV.APP_TITLE">DoD Studio</title>
     <!-- Classic, not a module, and first: it notices when the modules never start. -->
@@ -64,6 +67,9 @@
                 <button class="menu-dropdown-item" id="update-check-btn" data-str-title="FOOTER.CHECK_UPDATES_TITLE" title="Check for app updates"><span class="menu-label" data-str="FOOTER.CHECK_UPDATES_BUTTON">Check for Updates</span></button>
                 <!-- #1013: whats_new.js. -->
                 <button class="menu-dropdown-item" id="whats-new-menu-btn" data-str-title="WHATS_NEW.MENU_ITEM_TITLE"><span class="menu-label" data-str="WHATS_NEW.MENU_ITEM">What's New</span></button>
+                <!-- #1014: help_links.js. -->
+                <button class="menu-dropdown-item" id="guide-menu-btn" data-str-title="HELP_LINKS.GUIDE_TITLE"><span class="menu-label" data-str="HELP_LINKS.GUIDE_ITEM">Guide (Online)</span></button>
+                <button class="menu-dropdown-item" id="commands-menu-btn" data-str-title="HELP_LINKS.COMMANDS_TITLE"><span class="menu-label" data-str="HELP_LINKS.COMMANDS_ITEM">In-Game Console Commands (Online)</span></button>
                 <button class="menu-dropdown-item" id="report-menu-btn" data-str-title="REPORT.MENU_ITEM_TITLE"><span class="menu-label" data-str="REPORT.MENU_ITEM">Report a problem / Suggest something…</span></button>
                 <button class="menu-dropdown-item" id="view-logs-btn" data-str-title="FOOTER.VIEW_LOGS_TITLE" title="Open today's activity log in Explorer"><span class="menu-label" data-str="FOOTER.VIEW_LOGS_BUTTON">View Logs</span></button>
                 <button class="menu-dropdown-item" id="setup-menu-btn" data-str-title="SETUP.MENU_ITEM_TITLE"><span class="menu-label" data-str="SETUP.MENU_ITEM">Setup…</span></button>
@@ -708,6 +714,11 @@
                 <div class="control-group">
                   <input type="checkbox" id="config-auto-clear-temp-demos" checked />
                   <label for="config-auto-clear-temp-demos" data-str="CAPTURE_CONFIG.AUTO_CLEAR_TEMP_DEMOS_LABEL">Auto-clear Temp Demos</label>
+                </div>
+                <!-- #2135: test_demos_setting.js. -->
+                <div class="control-group">
+                  <input type="checkbox" id="config-show-test-demos" />
+                  <label for="config-show-test-demos" data-str="CAPTURE_CONFIG.SHOW_TEST_DEMOS_LABEL" data-str-title="CAPTURE_CONFIG.SHOW_TEST_DEMOS_TITLE">Show Test Demos</label>
                 </div>
               </div>
               <div class="input-row">
@@ -2480,6 +2491,14 @@
               <span class="setting-switch-slider"></span>
             </label>
           </div>
+          <div class="setting-toggle">
+            <span class="setting-label"><span data-str="UPDATE_MODAL.HLAE_CHECK_LABEL">Look for a Newer HLAE</span><span class="info-icon" data-str-title="UPDATE_MODAL.HLAE_CHECK_TITLE"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg></span></span>
+            <label class="setting-switch">
+              <!-- Not ticked here, unlike the two above: settings that can't be read must not turn the look on (hlae_update.js). -->
+              <input type="checkbox" id="config-auto-check-hlae" />
+              <span class="setting-switch-slider"></span>
+            </label>
+          </div>
         </div>
         <div class="input-row" style="margin-top: 12px; align-items: center; gap: 10px;">
           <button id="check-updates-now-btn" data-str="UPDATE_MODAL.CHECK_NOW_BUTTON">Check for Updates Now</button>
@@ -2579,6 +2598,7 @@
               <p data-str="REPORT.PRIVACY_EXACT_FOLDERS"></p>
               <p data-str="REPORT.PRIVACY_EXACT_STEAM_NAMES"></p>
               <p data-str="REPORT.PRIVACY_EXACT_PASSWORDS"></p>
+              <p data-str="REPORT.PRIVACY_EXACT_EMAILS"></p>
               <p data-str="REPORT.PRIVACY_EXACT_DUMPS"></p>
               <p data-str="REPORT.PRIVACY_EXACT_LEFT"></p>
             </details>

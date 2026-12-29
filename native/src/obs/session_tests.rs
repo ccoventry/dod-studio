@@ -304,6 +304,7 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
         })
     );
     // The stop ends the recording and keeps the late start.
@@ -318,11 +319,13 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
         })
     );
 
     // OBS started inside the lead-in: in time, but its lead is kept for
-    // the kill times (#2067).
+    // the kill times (#2067), and that OBS's word came promptly, so the
+    // lead counts from it (#1674).
     let mut session = session_recording(&dest, clip);
     let first_frame = clip + std::time::Duration::from_millis(400);
     assert_eq!(session.on_marker(&start_record_at(first_frame)), None);
@@ -332,6 +335,27 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
         take_state::read(&block),
         Some(ObsTakeState {
             lead_ms: Some(400),
+            lead_prompt: true,
+            ..ObsTakeState::default()
+        })
+    );
+
+    // OBS's word came late (a retried start): the lead counts from the
+    // ask, so it is kept as not prompt.
+    let mut session = session_recording(&dest, clip);
+    session.obs_started = Some(RecordStarted {
+        at: clip + std::time::Duration::from_millis(800),
+        earliest: clip,
+        waited_for_previous: None,
+    });
+    let first_frame = clip + std::time::Duration::from_millis(1600);
+    assert_eq!(session.on_marker(&start_record_at(first_frame)), None);
+    let _obs = stops_cleanly(&mut session, &dest);
+    session.finish();
+    assert_eq!(
+        take_state::read(&block),
+        Some(ObsTakeState {
+            lead_ms: Some(1600),
             ..ObsTakeState::default()
         })
     );
@@ -350,6 +374,7 @@ fn a_recording_that_started_after_the_clip_is_reported_late_once() {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
         },
     );
     let _obs = stops_cleanly(&mut session, &dest);
@@ -390,6 +415,7 @@ fn a_take_salvaged_after_a_failed_stop_is_marked_salvaged() {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
         })
     );
 
@@ -443,6 +469,7 @@ fn the_state_says_recording_until_the_stop_answers() {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
         },
     );
     let seen = Arc::new(Mutex::new(None));
@@ -473,6 +500,7 @@ fn the_state_says_recording_until_the_stop_answers() {
             not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
+            lead_prompt: false,
         }),
         "once it failed"
     );
