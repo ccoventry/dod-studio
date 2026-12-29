@@ -19,7 +19,7 @@
 //! file at a time) and publishes a [`Timeline`] of 111-192 KB. A POV demo
 //! played with `ds_view_hide_screen_shake` on is read the same way, for the
 //! recorder's own views ([`recorded`], `crate::stair_smoothing`, #1745):
-//! 0.24-0.64 s and 2.6-4.0 MB a demo (38 demos, measured in a 64-bit build;
+//! 0.24-0.64 s and about 4-6 MB a demo (38 demos, measured in a 64-bit build;
 //! the game's 32-bit thread is slower). `anim_fix` asks who made the demo
 //! playing as HLTV ([`recording`], #1755): a POV demo forced to HLTV keeps its
 //! recorder's own weapon animations. Until it answers, and for any demo it

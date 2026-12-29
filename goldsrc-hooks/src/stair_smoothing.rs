@@ -65,8 +65,9 @@
 //! That is from measuring, not read in the code that keeps the views: on both
 //! builds, in `ktps9w9-m00cat-clinic-m2-harr-allies`, 95 % of the renders
 //! of a moving body were at most 32.8 ms behind at 60 frames a second and
-//! 23.1-24.5 ms at 120. The gaps between that demo's frames around 5:16, played through this
-//! rule, give 33.6 and 24.7; by the views' own times it would be 19.5 at both.
+//! 23.1-24.5 ms at 120. The gaps between that demo's frames around 5:16,
+//! played through this rule, give 33.6 and 24.7; by the views' own times it
+//! would be 19.5 at both.
 //!
 //! Either way a body that stands doesn't tell where on its path it is, and
 //! the eye may still be climbing: guessed from the time alone, the smoothing
@@ -93,9 +94,9 @@
 //! - as the hook draws it (`--hook`, rendered frames inside shake windows at
 //!   30, 60, 120 and 300 a second, the body blended as the demo player
 //!   blends it under `viewdemo`), against this same code run on the recorded
-//!   frames: 0 misses of more than 4 units at any rate from [`RecordedFrames`], which
-//!   shows the lookup and the blend are right (the bullet above is what
-//!   shows the code matches the recorder). [`carry`] on the rendered frames
+//!   frames: 0 misses of more than 4 units at any rate from
+//!   [`RecordedFrames`], which shows the lookup and the blend are right (the
+//!   bullet above is what shows the code matches the recorder). [`carry`] on the rendered frames
 //!   missed 66, 18, 19 and 23 times (in 9-12 demos), 1, 3, 6 and 7 respawns
 //!   among them, before it drew the way into a spawn on the body (#1760).
 //!
