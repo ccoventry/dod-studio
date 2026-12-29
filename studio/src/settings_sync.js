@@ -130,13 +130,11 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
 
     const recordStartLead = numberField('#config-record-start-lead', 5.0);
     const recordStopTrail = numberField('#config-record-stop-trail', 5.0);
-    const initialDelay = numberField('#config-initial-delay', 3.0);
     // No longer on the form (the Timing tab's FF Speed box is gone); the
     // saved value goes back as it came.
     const fastForwardSpeed = getFastForwardStep();
 
     const saveLocalPatchedCopy = document.querySelector('#config-save-local-patched')?.checked || false;
-    const hookRunsBatch = document.querySelector('#config-hook-runs-batch')?.checked ?? true;
     const keepGameBehind = document.querySelector('#config-keep-game-behind')?.checked ?? true;
 
     const renderCodec = selectValueKeeping(document.querySelector('#render-codec-select'), 'prores_422');
@@ -207,7 +205,6 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       scan_include_subfolders: document.querySelector('#scan-include-subfolders')?.checked ?? true,
       record_start_lead: recordStartLead,
       record_stop_trail: recordStopTrail,
-      initial_delay: initialDelay,
       fast_forward_speed: fastForwardSpeed,
       kill_gaps: readKillGaps(),
       target_drives: state.targetDrives,
@@ -217,7 +214,6 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       command_profile_active: getActiveCommandProfile(),
       builtin_profile_notice: getBuiltinProfileNotice(),
       save_local_patched_copy: saveLocalPatchedCopy,
-      hook_runs_batch: hookRunsBatch,
       keep_game_behind: keepGameBehind,
       render_codec: renderCodec,
       render_custom_codec_args: renderCustomCodecArgs,
@@ -432,21 +428,13 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
     const inputEl = document.querySelector('#config-record-stop-trail');
     if (inputEl) inputEl.value = settings.record_stop_trail;
   }
-  if (settings.initial_delay != null) {
-    const inputEl = document.querySelector('#config-initial-delay');
-    if (inputEl) inputEl.value = settings.initial_delay;
-  }
-  // All five timing fields are set by this point — reflect the loaded
+  // All four timing fields are set by this point — reflect the loaded
   // values in the Timings tab's visual timeline (#150).
   renderTimingDiagram();
   setFastForwardStep(settings.fast_forward_speed);
   applyKillGaps(settings.kill_gaps);
   const saveLocalPatchedEl = document.querySelector('#config-save-local-patched');
   if (saveLocalPatchedEl) saveLocalPatchedEl.checked = !!settings.save_local_patched_copy;
-  const hookRunsBatchEl = document.querySelector('#config-hook-runs-batch');
-  if (hookRunsBatchEl) hookRunsBatchEl.checked = settings.hook_runs_batch !== false;
-  // Again: Initial Delay shows only with Seek Between Clips off.
-  renderTimingDiagram();
   const keepGameBehindEl = document.querySelector('#config-keep-game-behind');
   if (keepGameBehindEl) keepGameBehindEl.checked = settings.keep_game_behind !== false;
   setSelectKeeping(document.querySelector('#render-codec-select'), settings.render_codec, 'prores_422');

@@ -89,6 +89,9 @@ export const CAPTURE_STRINGS = {
     insufficientDiskSpaceToast: (required, available) => `Insufficient disk space. Required: ${required} GB, Available: ${available} GB`,
     INITIALIZING_CAPTURE_BATCH: 'Initializing capture batch...',
     BATCH_IN_OPEN_GAME_TOAST: 'Running the batch in the game that is already open. It stays open afterwards.',
+    // A batch that can't jump to its clips; `why` is the backend's
+    // (seek_route.rs, hook_batch.rs).
+    patchedInstead: (why) => `This batch can't jump to its clips: ${why}. It plays patched copies of your demos instead, which takes longer.`,
     // On the message that hl.exe or HLAE isn't at its path (broken_path.js).
     OPEN_BROKEN_PATH: 'Open the setting',
     startBatchError: (err) => `Error starting batch: ${err}`,

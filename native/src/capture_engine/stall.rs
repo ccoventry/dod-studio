@@ -9,22 +9,23 @@ use crate::patch::runtime_batch::ClipLengths;
 use crate::utils::duration_text::duration_text;
 use std::time::{Duration, Instant};
 
-/// Longest a batch may go without a console marker before OBS mode calls it
-/// stalled.
+/// Longest a batch may go without a console marker before it is called
+/// stalled, where that is checked ([`stalled`]).
 ///
 /// Every other guard in the capture loop keys off hl.exe being gone or a file
 /// appearing, so none of them notices the engine being alive and well but no
 /// longer playing the demo: `disconnect` typed into the console, a demo that
-/// failed to load, a frozen engine. On the frame-sequence path that wastes
-/// time. In OBS mode it records until the disk fills, which is why the
-/// watchdog lives here.
+/// failed to load or ended early, a frozen engine. In a patched batch that
+/// leaves every clip after it uncaptured, and in OBS mode it records until
+/// the disk fills.
 ///
 /// The floor has to clear the longest *legitimate* silence between clips. In
 /// a patched demo that is one breadcrumb interval of real-time playback; a
 /// batch the hook runs has no breadcrumbs, and its longest is a demo's load,
 /// which the hook gives up on after three minutes. While a clip records, the
-/// hook's batch is silent for the whole clip, so the clip's planned length
-/// comes on top (`MarkerClock::clip`). A breadcrumb interval is not a fixed
+/// hook's batch is silent for the whole clip, and a game that writes frames
+/// runs slower than real time, so what the clip may take comes on top
+/// (`MarkerClock::clip`). A breadcrumb interval is not a fixed
 /// number of seconds — demo ticks are frames, so their wall-clock spacing
 /// depends on the fps the demo was recorded at. And an unfocused game stops
 /// fast-forwarding altogether (GoldSrc throttles without focus), so
@@ -61,8 +62,8 @@ fn marker_stall_deadline(longest_gap: Duration) -> Duration {
 /// When markers arrived, for the stall check.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub(super) struct MarkerClock {
-    /// Stays `None` until the first marker; outside OBS mode the stall
-    /// check only asks whether one has come (#1214).
+    /// Stays `None` until the first marker; for a batch the hook runs outside
+    /// OBS mode the stall check only asks whether one has come (#1214).
     pub(super) last_marker_at: Option<Instant>,
     pub(super) longest_gap: Duration,
     /// How long the clip that records now is planned to, played in real time;
@@ -95,15 +96,15 @@ impl MarkerClock {
     }
 
     /// Whether `marker` starts or ends a clip's recording, for the silence it
-    /// is allowed; `lengths` are the batch's planned ones. An echo inside the
+    /// is allowed; `lengths` are the batch's own (`WatchInputs`). An echo inside the
     /// clip (a Scheduled Command's, a breadcrumb) changes nothing. A demo the
     /// hook skips ends its clip too: it stopped, and no `STOP_RECORD` came.
-    pub(super) fn on_clip(&mut self, marker: &Marker, lengths: Option<&ClipLengths>) {
+    pub(super) fn on_clip(&mut self, marker: &Marker, lengths: &ClipLengths) {
         match marker.kind {
             MarkerKind::StartRecord => {
-                self.clip = lengths
-                    .zip(marker.tick)
-                    .and_then(|(lengths, tick)| lengths.get(&tick).copied())
+                self.clip = marker
+                    .tick
+                    .and_then(|tick| lengths.get(&tick).copied())
                     .unwrap_or_default();
             }
             MarkerKind::Breadcrumb => {}
@@ -121,18 +122,39 @@ pub(super) struct Stall {
     pub(super) never_started: bool,
 }
 
+/// Which silences of a batch are a stall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StallCheck {
+    /// OBS mode: any, for a stall fills the drive.
+    Obs,
+    /// A patched batch in another mode: any too. A patched demo that stops
+    /// never reaches the frame that starts the next one, so the game sits at
+    /// its menu with the rest uncaptured until someone presses Cancel.
+    Patched,
+    /// A batch the hook runs in another mode: only a start that never came.
+    /// The hook goes on to the next demo by itself.
+    StartOnly,
+}
+
+impl StallCheck {
+    pub(super) fn of(obs_mode: bool, hook_runs_batch: bool) -> Self {
+        match (obs_mode, hook_runs_batch) {
+            (true, _) => StallCheck::Obs,
+            (false, false) => StallCheck::Patched,
+            (false, true) => StallCheck::StartOnly,
+        }
+    }
+}
+
 /// Whether the batch has stalled: the game is alive and the batch is not
 /// advancing. A batch held for renders (#861) sends no markers on purpose.
 ///
-/// OBS mode counts from the last marker, or from `start` (when the batch
-/// began in the game) when none has arrived yet, a demo that never started
-/// playing, and lets a clip that records take its planned length first. Every
-/// other mode checks only that second case, against
-/// [`FIRST_MARKER_DEADLINE`] (#1214): there a stall mid-batch wastes time but
-/// fills no drive, while a demo that never starts leaves the game at its menu
-/// until someone presses Cancel.
+/// It counts from the last marker, and lets a clip that records take what it
+/// may first. Before any marker it counts from `start` (when the batch began
+/// in the game): a demo that never started playing, against
+/// [`FIRST_MARKER_DEADLINE`] outside OBS mode (#1214).
 pub(super) fn stalled(
-    obs_mode: bool,
+    check: StallCheck,
     holding: bool,
     clock: &MarkerClock,
     start: Option<Instant>,
@@ -141,13 +163,12 @@ pub(super) fn stalled(
     if holding || !hl_alive {
         return None;
     }
-    let (since, deadline) = match (obs_mode, clock.last_marker_at) {
-        (true, last) => (
-            last.or(start)?,
-            marker_stall_deadline(clock.longest_gap) + clock.clip,
-        ),
-        (false, None) => (start?, FIRST_MARKER_DEADLINE),
-        (false, Some(_)) => return None,
+    let mid_batch = marker_stall_deadline(clock.longest_gap) + clock.clip;
+    let (since, deadline) = match (check, clock.last_marker_at) {
+        (StallCheck::Obs, None) => (start?, mid_batch),
+        (_, None) => (start?, FIRST_MARKER_DEADLINE),
+        (StallCheck::StartOnly, Some(_)) => return None,
+        (_, Some(last)) => (last, mid_batch),
     };
     (since.elapsed() > deadline).then_some(Stall {
         since,

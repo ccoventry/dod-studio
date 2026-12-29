@@ -397,7 +397,7 @@ pub enum KillGapMode {
     #[default]
     Keep,
     /// Recorded at `KillGaps::speed` (`dem_speed`), so the clip plays the
-    /// gap sped up. Seek Between Clips only: a patched demo has no demo
+    /// gap sped up. A seeking batch only: a patched demo has no demo
     /// player clock to speed up (`builder::kill_gaps`).
     FastForward,
 }
@@ -692,6 +692,8 @@ fn default_keep_game_behind() -> bool {
     true
 }
 
+/// Every batch seeks unless `patch::seek_route`, or writing its batch file,
+/// finds that it can't.
 pub fn default_hook_runs_batch() -> bool {
     true
 }

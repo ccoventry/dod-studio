@@ -306,6 +306,7 @@ mod tests {
     fn the_batch_starts_on_its_first_planned_demo() {
         let job = |name: &str| CaptureJob {
             patched_demo_path: PathBuf::from("game").join("dod").join(name),
+            clip_waits: Default::default(),
         };
         let with_primer = [job("dodstudio_primer.dem"), job("dodstudio_chain_01.dem")];
         assert_eq!(
@@ -436,6 +437,7 @@ mod tests {
         let hooks = dir.path().join("hooks.dll");
         let jobs = [CaptureJob {
             patched_demo_path: dir.path().join("dodstudio-chain-01.dem"),
+            clip_waits: Default::default(),
         }];
         let mut cfg = config(&hooks);
         cfg.player_overrides = Some(true);

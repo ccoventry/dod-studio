@@ -1,5 +1,5 @@
 //! What Initial Commands state for a cvar, in the order they run: the lines
-//! typed there and, in a Seek Between Clips batch, the settings of each config
+//! typed there and, in a seeking batch, the settings of each config
 //! an `exec` there runs (#1975).
 
 use super::cfg_scan::{
@@ -84,7 +84,7 @@ fn followed_settings(game_dir: &Path, command: &str) -> Arc<Vec<CvarSetting>> {
 /// `(name, value)` with the name as written, oldest first, so the caller
 /// takes the last one that parses, as the console does.
 ///
-/// Only what the batch delivers counts. A Seek Between Clips batch
+/// Only what the batch delivers counts. A seeking batch
 /// (`hook_runs_batch`) runs every Initial Command through the console, so an
 /// `exec x.cfg` runs its file (and the files it execs in turn) where the
 /// `exec` stands. A patched batch writes them into the demo, where the game's

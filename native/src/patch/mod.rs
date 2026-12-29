@@ -50,7 +50,7 @@ pub const BREADCRUMB_INTERVAL_TICKS: i32 = 5000;
 
 pub mod types;
 
-/// A Seek Between Clips batch in the game that is already open (#725).
+/// A seeking batch in the game that is already open (#725).
 pub mod batch_reuse;
 pub mod builder;
 /// The capture folders a batch can record to (#2446).
@@ -73,6 +73,7 @@ pub mod protocol47_files;
 pub mod protocol48_copies;
 pub mod runtime_batch;
 pub mod scanner;
+pub mod seek_route;
 pub mod settled_demo;
 pub mod sound_mute;
 pub mod source_copies;

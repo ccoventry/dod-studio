@@ -164,7 +164,7 @@ pub enum ValueSource {
     /// An Initial Command the pipeline appends for itself
     /// (`game_config::final_init_commands`), e.g. `mirv_movie_fps` from Capture FPS.
     App,
-    /// A line in a file an Initial Command `exec`s (Seek Between Clips only:
+    /// A line in a file an Initial Command `exec`s (a seeking batch only:
     /// the demo filter drops the `exec` in a patched batch).
     Exec { file: PathBuf, line: usize },
     /// A line of the in-game DoD Studio window's saved settings
@@ -808,10 +808,10 @@ pub const SCHEDULED_BANNED_COMMANDS: &[&str] = &[
 // filter as `svc_stufftext` before it reaches the command buffer (`hw+0x1dce0`
 // pre-Anniversary, `hw+0x1aaa30` on the 25th Anniversary build;
 // `docs/goldsrc_hw_dll_survey.md` §13.3). A command it matches is dropped with
-// nothing printed. A patched batch (Seek Between Clips off, or a batch that
+// nothing printed. A patched batch (one that
 // can't seek) writes Initial and Scheduled Commands into the demo as
-// `ConsoleCommand` frames (`engine.rs`), so both are filtered there. A Seek
-// Between Clips batch doesn't: the hook DLL runs both lists through
+// `ConsoleCommand` frames (`engine.rs`), so both are filtered there. A
+// seeking batch doesn't: the hook DLL runs both lists through
 // `ClientCmd` (`runtime_batch.rs`, goldsrc-hooks `batch.rs`), which skips the
 // filter, so the Commands tab reports this tier only while that setting is
 // off. A config the engine execs at start-up is a different path and is not
@@ -1103,7 +1103,7 @@ pub fn scan_cached(game_dir: &Path) -> std::sync::Arc<CfgScan> {
 
 // ── Following an Initial Command's `exec` ────────────────────────────────────
 //
-// In a Seek Between Clips batch the hook DLL runs Initial Commands through
+// In a seeking batch the hook DLL runs Initial Commands through
 // `ClientCmd`, which skips the demo filter, so an `exec movie.cfg` there runs
 // the file. Its settings then join the value rules at the place of the `exec`.
 // Read-only, like the rest of this module.

@@ -35,7 +35,11 @@ impl PlayedCopies {
     /// made, just before the game starts: `Err` (logged) when a demo the batch
     /// plays, or patched or converted, from its original isn't the file that
     /// was checked any more, and the batch must not start.
-    pub fn capture_jobs(&self, patched: Vec<PatchJob>) -> Result<Vec<CaptureJob>, PreGameEnd> {
+    pub fn capture_jobs(
+        &self,
+        patched: Vec<PatchJob>,
+        config: &PatcherConfig,
+    ) -> Result<Vec<CaptureJob>, PreGameEnd> {
         crate::trimmed_demos::check_originals(&self.originals).map_err(|line| {
             native::log_markdown(&crate::messages::batch::batch_not_started(&line));
             PreGameEnd::Failed(line)
@@ -43,6 +47,7 @@ impl PlayedCopies {
         Ok(patched
             .into_iter()
             .map(|job| CaptureJob {
+                clip_waits: native::capture_engine::patched_clips::clip_waits(&job.blocks, config),
                 patched_demo_path: job.output_demo,
             })
             .collect())
@@ -81,10 +86,11 @@ mod tests {
             pins: Default::default(),
             originals: std::mem::take(&mut demo.originals),
         };
-        assert!(copies.capture_jobs(Vec::new()).is_ok());
+        let config = PatcherConfig::default();
+        assert!(copies.capture_jobs(Vec::new(), &config).is_ok());
         demo.replace();
         assert!(matches!(
-            copies.capture_jobs(Vec::new()),
+            copies.capture_jobs(Vec::new(), &config),
             Err(PreGameEnd::Failed(line)) if line.starts_with("a.dem could not be read")
         ));
     }

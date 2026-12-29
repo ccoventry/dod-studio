@@ -2922,7 +2922,7 @@ fn a_patched_batch_plans_its_takes_at_real_time() {
 
 #[test]
 fn a_patched_obs_batch_keeps_its_takes_lead_in() {
-    // Seek Between Clips off: the gaps are kept at real time, but OBS still
+    // A patched batch: the gaps are kept at real time, but OBS still
     // starts each take on its AUDIO_SYNC, so the plan keeps its lead (#2357).
     let mut config = mock_config();
     fast_forward_gaps(&mut config);

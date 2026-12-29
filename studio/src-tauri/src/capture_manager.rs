@@ -174,11 +174,8 @@ pub struct CapturePayload {
     pub obs_recording_quality: String,
     #[serde(default)]
     pub save_local_patched_copy: bool,
-    /// `PatcherConfig::hook_runs_batch`: on unless the payload says otherwise.
-    #[serde(default = "native::patch::types::default_hook_runs_batch")]
-    pub hook_runs_batch: bool,
     /// The open game to run the batch in instead of launching one (#725),
-    /// from `running_game_for_batch`. Only a Seek Between Clips batch can.
+    /// from `running_game_for_batch`. Only a batch that seeks can.
     #[serde(default)]
     pub reuse_game_pid: Option<u32>,
     /// `PatcherConfig::keep_game_behind`.
@@ -217,8 +214,6 @@ pub struct CapturePayload {
     pub record_start_lead: f32,
     #[serde(default)]
     pub record_stop_trail: f32,
-    #[serde(default = "default_initial_delay")]
-    pub initial_delay: f32,
     #[serde(default = "default_fast_forward_speed")]
     pub fast_forward_speed: f32,
     #[serde(default)]
@@ -251,9 +246,6 @@ pub struct CapturePayload {
     pub kill_gaps: native::patch::types::KillGaps,
 }
 
-fn default_initial_delay() -> f32 {
-    3.0
-}
 fn default_fast_forward_speed() -> f32 {
     0.05
 }
@@ -492,7 +484,6 @@ pub(crate) fn config_from_payload(payload: &CapturePayload) -> PatcherConfig {
     cfg.agr_fps = payload.agr_fps;
     cfg.record_start_lead = payload.record_start_lead;
     cfg.record_stop_trail = payload.record_stop_trail;
-    cfg.initial_delay = payload.initial_delay;
     cfg.fast_forward_speed = payload.fast_forward_speed;
     cfg.kill_gaps = payload.kill_gaps;
     cfg.ffmpeg_override_path = payload.ffmpeg_override_path.clone();
@@ -523,7 +514,6 @@ pub(crate) fn config_from_payload(payload: &CapturePayload) -> PatcherConfig {
         ),
     };
     cfg.save_local_patched_copy = payload.save_local_patched_copy;
-    cfg.hook_runs_batch = payload.hook_runs_batch;
     cfg.keep_game_behind = payload.keep_game_behind;
     cfg.auto_clear_logs = payload.auto_clear_logs;
     cfg.auto_clear_temp_demos = payload.auto_clear_temp_demos;
@@ -1296,6 +1286,10 @@ pub async fn start_capture_batch_impl(
 
     // ── Build PatcherConfig from the IPC payload ───────────────────────────────
     let mut patcher_config = config_from_payload(&payload);
+    // Every batch seeks where the game and the hook DLL can; where they
+    // can't, it is planned as a patched one from here on.
+    let cannot_seek = native::patch::seek_route::cannot_seek(&patcher_config);
+    patcher_config.hook_runs_batch = cannot_seek.is_none();
     // Configuration > Players' box (#428) is a saved setting, not part of
     // the batch's payload.
     patcher_config.player_overrides = Some(saved_settings(&app_handle).players.use_in_game);
@@ -1541,78 +1535,43 @@ pub async fn start_capture_batch_impl(
             }
         };
         // ── Or hand the plan to the hook DLL instead of patching (#434) ─────────
-        let runtime_batch = if patcher_config.hook_runs_batch {
-            match crate::hook_batch::prepare(
+        let prepared = match cannot_seek {
+            Some(why) => Err(why.to_string()),
+            None => crate::hook_batch::prepare(
                 &patch_jobs,
                 &raw_streaks,
                 &patcher_config,
                 &copies.hook_plays,
-            ) {
-                Ok(mut batch) => {
-                    batch.reuse_game = reuse_game_pid;
-                    Some(batch)
-                }
-                // A patched batch starts the game on its first demo, so it
-                // can't run in the open game the frontend picked (#725).
-                Err(why) if reuse_game_pid.is_some() => {
-                    let status = crate::messages::batch_needs_fresh_game(&why);
-                    log_markdown(&crate::messages::capture::batch_not_started_line(&status));
-                    return end_before_game(
-                        &app_handle_clone,
-                        &is_running_arc,
-                        Some(&manifest_arc),
-                        PreGameEnd::Failed(status),
-                    );
-                }
-                Err(why) => {
-                    log_markdown(&crate::messages::capture::batch_patched_instead_of_seeking(
-                        why,
-                    ));
-                    // The Commands tab checked these for a seeking batch, which
-                    // runs them all; a patched one puts them in the demo, where
-                    // the game's filter drops some (`cfg_scan::demo_filter_rule`).
-                    let mut commands = patcher_config.init_commands.clone();
-                    commands.extend(
-                        patcher_config
-                            .custom_commands
-                            .iter()
-                            .map(|c| c.command.clone()),
-                    );
-                    if let Some(line) = crate::messages::dropped_when_patched(
-                        &native::game_config::cfg_scan::demo_filtered_commands(&commands),
-                    ) {
-                        log_markdown(&line);
-                    }
-                    // The jobs and the recorded settings were planned for a
-                    // seeking batch, which counts what a config an Initial
-                    // `exec` sets; patched, the filter drops that `exec`, so
-                    // the ring, the flush and the FOV go by the patched rule
-                    // (#1975).
-                    patcher_config.hook_runs_batch = false;
-                    native::game_config::pin_decals_for_patched_batch(
-                        &mut patch_jobs,
-                        &patcher_config,
-                    );
-                    if let Some(manifest) = lock_or_recover(&manifest_arc).as_mut() {
-                        let settings = native::hlcr::take_settings::CaptureSettings::from_config(
-                            &patcher_config,
-                            env!("CARGO_PKG_VERSION"),
-                        );
-                        // The log and the file on disk said the seeking
-                        // batch's settings; say the ones the takes get.
-                        if manifest.settings.as_ref() != Some(&settings) {
-                            log_markdown(&crate::messages::capture::take_settings_recorded(
-                                &settings,
-                            ));
-                            manifest.settings = Some(settings);
-                            crate::manifest_file::write(manifest, "planned", None);
-                        }
-                    }
-                    None
-                }
+            ),
+        };
+        let mut patched_because = None;
+        let runtime_batch = match prepared {
+            Ok(mut batch) => {
+                batch.reuse_game = reuse_game_pid;
+                Some(batch)
             }
-        } else {
-            None
+            // A patched batch starts the game on its first demo, so it
+            // can't run in the open game the frontend picked (#725).
+            Err(why) if reuse_game_pid.is_some() => {
+                let status = crate::messages::batch_needs_fresh_game(&why);
+                log_markdown(&crate::messages::capture::batch_not_started_line(&status));
+                return end_before_game(
+                    &app_handle_clone,
+                    &is_running_arc,
+                    Some(&manifest_arc),
+                    PreGameEnd::Failed(status),
+                );
+            }
+            Err(why) => {
+                crate::patched_route::fall_back(
+                    &why,
+                    &mut patch_jobs,
+                    &mut patcher_config,
+                    lock_or_recover(&manifest_arc).as_mut(),
+                );
+                patched_because = Some(why);
+                None
+            }
         };
 
         // Fast-forwarded gaps need the hook's demo player (#831): a patched
@@ -1720,6 +1679,7 @@ pub async fn start_capture_batch_impl(
                 "capture_patching_started",
                 serde_json::json!({
                     "total": total_patch_jobs,
+                    "why": patched_because,
                 }),
             );
         }
@@ -1869,7 +1829,7 @@ pub async fn start_capture_batch_impl(
             );
         }
 
-        let capture_jobs = match copies.capture_jobs(patch_jobs) {
+        let capture_jobs = match copies.capture_jobs(patch_jobs, &patcher_config) {
             Ok(jobs) => jobs,
             Err(end) => {
                 return end_before_game(

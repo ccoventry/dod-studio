@@ -6,11 +6,11 @@
 // config file or sets anything in the game.
 
 use crate::capture_manager::CustomCommandPayload;
-use crate::game_process_manager::{LaunchRequest, launch_config, saved_settings};
 use native::game_config::cfg_report::CfgReportRequest;
 use native::game_config::values_view::{NotLive, SettingValues, setting_values as build_view};
 use native::log_markdown;
 use native::patch::CustomCommand;
+use native::patch::seek_route::cannot_seek;
 
 /// Lists every setting. Asking the game can wait seconds for a frame, so it
 /// runs on a blocking thread, never the window's.
@@ -22,20 +22,20 @@ pub async fn setting_values(
     custom_commands: Vec<CustomCommandPayload>,
     capture_fps: Option<i32>,
     decal_flush: Option<bool>,
-    hook_runs_batch: Option<bool>,
 ) -> Result<SettingValues, String> {
-    let request = CfgReportRequest {
+    let launch = crate::config_checks_cmd::launch_for(&app, &game_path);
+    let mut request = CfgReportRequest {
         game_path,
         init_commands,
         scheduled_commands: custom_commands.iter().map(CustomCommand::from).collect(),
         capture_fps,
         decal_flush,
-        hook_runs_batch,
+        hook_runs_batch: None,
     };
-    let launch = launch_config(&saved_settings(&app), &LaunchRequest::default());
     log_markdown(crate::messages::setting_values::STARTED);
     let started = std::time::Instant::now();
     let view = tokio::task::spawn_blocking(move || {
+        request.hook_runs_batch = Some(cannot_seek(&launch).is_none());
         build_view(&request, launch.goldsrc_hooks_dll().as_deref())
     })
     .await

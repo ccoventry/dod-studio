@@ -3,7 +3,7 @@
 // number.
 //
 // `parseFloat(value) || fallback` also threw away a typed 0, so Pre-roll,
-// Post-roll and Initial Delay could never be 0: each came back as its default
+// Post-roll could never be 0: each came back as its default
 // on save, in the capture payload and in the disk estimate.
 
 /**

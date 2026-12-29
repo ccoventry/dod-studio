@@ -66,7 +66,6 @@ export const SETTINGS_PAGE_STRINGS = {
       killGaps: { label: 'Long waits between kills' },
       preRoll: { label: 'Run-up, not recorded', hint: 'Seconds the game plays before recording starts. Pre-roll in the older look.' },
       postRoll: { label: 'Wait after recording', hint: 'Seconds before the game moves on. Post-roll in the older look.' },
-      initialDelay: { label: 'Wait after a demo loads', hint: 'Seconds. Initial Delay in the older look.' },
       timeline: { label: 'How that plays out' },
 
       codec: { label: 'Codec' },
@@ -81,7 +80,6 @@ export const SETTINGS_PAGE_STRINGS = {
       nameTemplate: { label: 'Name clips like', hint: 'Click a word to add it.' },
 
       decals: { label: 'Clean the walls between clips', hint: "Bullet holes and blood from one clip don't show in the next." },
-      seek: { label: 'Jump straight to each clip', hint: 'Off: Studio makes a patched copy of every demo first.' },
       scanWorkers: { label: 'Demos read at once' },
       tempDemos: { label: 'Clear temporary demos automatically' },
       testDemos: { label: 'Show test demos', hint: "Ones DoD Studio's own tests made. Off: scans and lists leave them out." },

@@ -573,8 +573,8 @@ render pass stays *optional* here rather than becoming a requirement.
 ### The game waits for the recording (#1109)
 
 The lead is a margin, not a guarantee: a slow OBS, a retried `StartRecord` or a clamped lead could
-still start the file after the clip's first frame. So with the hook running the batch (Seek Between
-Clips), the batch file has a `ds_capture_batch wait_for_recording` line at every `AUDIO_SYNC`
+still start the file after the clip's first frame. So with the hook running the batch (one that
+seeks), the batch file has a `ds_capture_batch wait_for_recording` line at every `AUDIO_SYNC`
 (`runtime_batch`): the hook pauses the demo there and says `BATCH_WAITING_FOR_RECORDING` on the
 events pipe, Studio starts OBS on the `AUDIO_SYNC` marker as before, and once `OUTPUT_STARTED` is in
 it sends `ds_capture_batch recording` and the demo plays on. The lead-in then plays its full second

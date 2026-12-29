@@ -74,7 +74,6 @@ const LENGTH = [
   { id: 'killGaps', long: 'narrow', nodes: [['#config-kill-gap-seconds', STACKED]], keepLabels: true },
   seconds('preRoll', '#config-pre-roll'),
   seconds('postRoll', '#config-post-roll'),
-  seconds('initialDelay', '#config-initial-delay', { shownWith: ['#config-initial-delay-group'] }),
   { id: 'timeline', nodes: ['.timing-diagram'] },
 ];
 
@@ -95,7 +94,6 @@ const NAMES = [
 
 const ADVANCED = [
   { id: 'decals', field: '#config-decal-flush', nodes: [['#config-decal-flush', GROUP]] },
-  { id: 'seek', field: '#config-hook-runs-batch', nodes: [['#config-hook-runs-batch', GROUP]] },
   { id: 'scanWorkers', field: '#config-scan-workers', nodes: [['#config-scan-workers', INPUT_ROW]] },
   { id: 'tempDemos', field: '#config-auto-clear-temp-demos', nodes: [['#config-auto-clear-temp-demos', GROUP]] },
   { id: 'testDemos', field: '#config-show-test-demos', nodes: [['#config-show-test-demos', GROUP]] },

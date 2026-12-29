@@ -414,8 +414,8 @@ command filter (#679). Source: `goldsrc-hooks/src/schedule.rs`.
 
 ### `ds_capture_batch`
 
-Studio's **Seek Between Clips** (#434): runs a capture batch on the original
-demos instead of patched copies. `start "<file>"` reads the batch file Studio
+Runs one of Studio's capture batches (#434): the original demos, jumping from
+clip to clip, instead of patched copies. `start "<file>"` reads the batch file Studio
 wrote (`native::patch::runtime_batch`): `dodstudio-batch 1`, then per demo a
 `demo <path>` line, its `init` commands, and `at <seconds> <command>`,
 `seek <seconds> <to>` and `next <seconds>` lines on the demo player's clock,

@@ -66,18 +66,28 @@ fn a_go_before_the_first_marker_leaves_the_clock_unset() {
 }
 
 #[test]
-fn a_stall_mid_batch_is_only_called_in_obs_mode_with_the_game_up_and_not_held() {
+fn a_stall_mid_batch_is_only_called_with_the_game_up_and_not_held() {
+    use StallCheck::{Obs, Patched, StartOnly};
     let quiet = MarkerClock {
         last_marker_at: Some(ago(301)),
         longest_gap: Duration::from_secs(5),
         ..MarkerClock::default()
     };
-    let stall = stalled(true, false, &quiet, Some(ago(400)), true).expect("stalled");
+    let stall = stalled(Obs, false, &quiet, Some(ago(400)), true).expect("stalled");
     assert!(!stall.never_started);
     assert_eq!(Some(stall.since), quiet.last_marker_at);
-    assert_eq!(stalled(false, false, &quiet, Some(ago(400)), true), None);
-    assert_eq!(stalled(true, true, &quiet, Some(ago(400)), true), None);
-    assert_eq!(stalled(true, false, &quiet, Some(ago(400)), false), None);
+    assert_eq!(
+        stalled(StartOnly, false, &quiet, Some(ago(400)), true),
+        None
+    );
+    assert_eq!(stalled(Obs, true, &quiet, Some(ago(400)), true), None);
+    assert_eq!(stalled(Obs, false, &quiet, Some(ago(400)), false), None);
+
+    // A patched batch's is one in every mode.
+    assert_eq!(
+        stalled(Patched, false, &quiet, Some(ago(400)), true),
+        Some(stall)
+    );
 
     // Not yet past the deadline, which a long gap already seen widens.
     let recent = MarkerClock {
@@ -85,13 +95,13 @@ fn a_stall_mid_batch_is_only_called_in_obs_mode_with_the_game_up_and_not_held() 
         longest_gap: Duration::ZERO,
         ..MarkerClock::default()
     };
-    assert_eq!(stalled(true, false, &recent, Some(ago(400)), true), None);
+    assert_eq!(stalled(Obs, false, &recent, Some(ago(400)), true), None);
     let slow_demo = MarkerClock {
         last_marker_at: Some(ago(400)),
         longest_gap: Duration::from_secs(200),
         ..MarkerClock::default()
     };
-    assert_eq!(stalled(true, false, &slow_demo, Some(ago(500)), true), None);
+    assert_eq!(stalled(Obs, false, &slow_demo, Some(ago(500)), true), None);
 }
 
 /// No marker at all counts from the batch's start in the game, and says the
@@ -99,32 +109,60 @@ fn a_stall_mid_batch_is_only_called_in_obs_mode_with_the_game_up_and_not_held() 
 #[test]
 fn a_batch_with_no_markers_counts_from_its_start() {
     let none = MarkerClock::default();
-    let stall = stalled(true, false, &none, Some(ago(301)), true).expect("stalled");
+    let stall = stalled(StallCheck::Obs, false, &none, Some(ago(301)), true).expect("stalled");
     assert!(stall.never_started);
-    assert_eq!(stalled(true, false, &none, None, true), None);
-    assert_eq!(stalled(true, false, &none, Some(ago(10)), true), None);
+    assert_eq!(stalled(StallCheck::Obs, false, &none, None, true), None);
+    assert_eq!(
+        stalled(StallCheck::Obs, false, &none, Some(ago(10)), true),
+        None
+    );
 }
 
-/// Outside OBS mode only a batch with no marker at all is called
-/// stalled, `FIRST_MARKER_DEADLINE` after its start in the game
+/// Where a stall mid-batch isn't checked, only a batch with no marker at
+/// all is called stalled, `FIRST_MARKER_DEADLINE` after its start in the game
 /// (#1214); not while held, nor with the game gone.
 #[test]
-fn outside_obs_mode_only_a_demo_that_never_started_is_a_stall() {
+fn without_the_mid_batch_check_only_a_demo_that_never_started_is_a_stall() {
     let none = MarkerClock::default();
     let over = FIRST_MARKER_DEADLINE.as_secs() + 1;
-    let stall = stalled(false, false, &none, Some(ago(over)), true).expect("stalled");
+    let stall =
+        stalled(StallCheck::StartOnly, false, &none, Some(ago(over)), true).expect("stalled");
     assert!(stall.never_started);
+    // A patched batch's start is given as long.
+    let patched = stalled(StallCheck::Patched, false, &none, Some(ago(over)), true);
+    assert!(patched.expect("stalled").never_started);
     let under = FIRST_MARKER_DEADLINE.as_secs() - 1;
-    assert_eq!(stalled(false, false, &none, Some(ago(under)), true), None);
-    assert_eq!(stalled(false, false, &none, None, true), None);
-    assert_eq!(stalled(false, true, &none, Some(ago(over)), true), None);
-    assert_eq!(stalled(false, false, &none, Some(ago(over)), false), None);
+    assert_eq!(
+        stalled(StallCheck::StartOnly, false, &none, Some(ago(under)), true),
+        None
+    );
+    assert_eq!(
+        stalled(StallCheck::StartOnly, false, &none, None, true),
+        None
+    );
+    assert_eq!(
+        stalled(StallCheck::StartOnly, true, &none, Some(ago(over)), true),
+        None
+    );
+    assert_eq!(
+        stalled(StallCheck::StartOnly, false, &none, Some(ago(over)), false),
+        None
+    );
     let started = MarkerClock {
         last_marker_at: Some(ago(3600)),
         longest_gap: Duration::ZERO,
         ..MarkerClock::default()
     };
-    assert_eq!(stalled(false, false, &started, Some(ago(4000)), true), None);
+    assert_eq!(
+        stalled(
+            StallCheck::StartOnly,
+            false,
+            &started,
+            Some(ago(4000)),
+            true
+        ),
+        None
+    );
 }
 
 #[test]

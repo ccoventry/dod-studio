@@ -17,7 +17,7 @@ use super::markers::{
     marker_event,
 };
 use super::processes::Processes;
-use super::stall::{MarkerClock, stall_texts, stalled};
+use super::stall::{MarkerClock, StallCheck, stall_texts, stalled};
 use crate::game_handoff::{BatchStart, GameHandoff, StartState, is_early_lines_echo};
 use crate::log_markdown;
 use crate::messages;
@@ -249,9 +249,10 @@ pub(super) struct WatchInputs<'a> {
     pub(super) obs_mode: bool,
     /// The hook runs the batch (#434): the only kind that can hold (#861).
     pub(super) hook_runs_batch: bool,
-    /// How long each clip records, for a batch the hook runs: it echoes
-    /// nothing while a clip plays. A patched demo's breadcrumbs do.
-    pub(super) clip_lengths: Option<&'a ClipLengths>,
+    /// How long each clip may record in silence: its planned length in a
+    /// batch the hook runs, which echoes nothing while a clip plays, and
+    /// `patched_clips::clip_waits` in a patched one.
+    pub(super) clip_lengths: &'a ClipLengths,
     pub(super) reuse_game: Option<u32>,
     pub(super) marker_rx: &'a Receiver<crate::obs::Marker>,
     pub(super) log_path: &'a Path,
@@ -859,7 +860,7 @@ impl<'a> BatchWatch<'a> {
 
     fn end_on_stall(&mut self) -> ControlFlow<()> {
         let Some(stall) = stalled(
-            self.io.obs_mode,
+            StallCheck::of(self.io.obs_mode, self.io.hook_runs_batch),
             self.hold_sent,
             &self.clock,
             self.start_in_game(),
@@ -869,9 +870,13 @@ impl<'a> BatchWatch<'a> {
         };
         // A game that isn't writing its console log sends no markers even
         // while it plays, so outside OBS mode, where markers only report
-        // progress, their absence proves nothing; `check_console_log_written`
-        // has said so in the log already.
-        if !self.io.obs_mode && console_log_len(self.io.log_path) == self.io.log_len_before_launch {
+        // progress, a batch that never sent one proves nothing;
+        // `check_console_log_written` has said so in the log already. One
+        // that did has a way for them to come, the log or the hook's pipe.
+        if stall.never_started
+            && !self.io.obs_mode
+            && console_log_len(self.io.log_path) == self.io.log_len_before_launch
+        {
             return ControlFlow::Continue(());
         }
         let (line, reason) = stall_texts(stall.since.elapsed(), stall.never_started);

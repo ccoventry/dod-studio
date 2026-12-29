@@ -356,7 +356,7 @@ fn report(tag: &str, init: &[&str], custom: &[&str], fps: i32) -> CfgReport {
     report_mode(tag, init, custom, fps, None)
 }
 
-/// `report` with Seek Between Clips off: a patched batch.
+/// `report` for a patched batch, where the install can't seek.
 fn report_patched(tag: &str, init: &[&str], custom: &[&str], fps: i32) -> CfgReport {
     report_mode(tag, init, custom, fps, Some(false))
 }
@@ -633,7 +633,7 @@ fn a_dropped_scheduled_command_never_conflicts_with_a_config() {
         patched.conflicts
     );
 
-    // Seek Between Clips: nothing is filtered, so the two do conflict.
+    // A seeking batch: nothing is filtered, so the two do conflict.
     let seek = report_with_files("kept_vs_config", &[config], &[], custom(), Some(true));
     assert!(
         conflict(&seek, "cl_killsound").is_some(),
@@ -668,7 +668,7 @@ fn with_seek_between_clips_on_nothing_is_reported_as_dropped() {
 }
 
 /// `fake_game`, plus `files` written under the install root (e.g.
-/// `dod_addon/wsod.cfg`), with Seek Between Clips as given.
+/// `dod_addon/wsod.cfg`), for a batch that seeks or not, as given.
 fn report_with_files(
     tag: &str,
     files: &[(&str, &str)],
@@ -1069,7 +1069,7 @@ fn an_unreadable_initial_commands_r_decals_leaves_the_configs_re_sent_value_in_e
 
 #[test]
 fn an_unreadable_r_decals_in_a_file_initial_commands_exec_leaves_the_re_sent_value_in_effect() {
-    // The Seek Between Clips form: an Initial `exec` runs a file stating
+    // The seeking form: an Initial `exec` runs a file stating
     // `r_decals -1`, and the 300 Studio sends again after it is what counts.
     let (dir, game) = fake_game_with_r_decals("decal_exec_unread", "300");
     std::fs::write(dir.join("dod").join("decals.cfg"), "r_decals -1\n").unwrap();
@@ -1281,7 +1281,7 @@ fn an_initial_command_the_demo_filter_drops_names_nothing() {
             .collect::<Vec<_>>(),
         ["r_decals"]
     );
-    // With Seek Between Clips on, nothing is filtered and it counts.
+    // In a seeking batch nothing is filtered and it counts.
     let hooked = report_for(game, init, Vec::new(), Some(120), Some(false), Some(true));
     assert!(hooked.unseen.is_empty());
 }

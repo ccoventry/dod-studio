@@ -18,6 +18,7 @@ mod launch;
 mod leftovers;
 mod markers;
 mod obs_capture;
+pub mod patched_clips;
 mod preflight;
 mod processes;
 mod stall;
@@ -42,6 +43,10 @@ pub use stop::{StopCause, StopReason};
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CaptureJob {
     pub patched_demo_path: std::path::PathBuf,
+    /// How long each of its clips may record in silence
+    /// ([`patched_clips::clip_waits`]).
+    #[serde(default)]
+    pub clip_waits: crate::patch::runtime_batch::ClipLengths,
 }
 
 #[derive(Clone, Debug)]
@@ -154,9 +159,22 @@ struct Batch {
     drive_headroom: Vec<crate::patch::DriveHeadroom>,
     obs_take_folders: crate::obs::TakeFolders,
     runtime_batch: Option<crate::patch::runtime_batch::RuntimeBatch>,
+    /// The patched batch's clips' waits, every job's together
+    /// ([`all_clip_waits`]).
+    patched_clip_waits: crate::patch::runtime_batch::ClipLengths,
     batch_start: Arc<crate::game_handoff::BatchStart>,
     hold: Arc<AtomicBool>,
     map_demos: Vec<PathBuf>,
+}
+
+/// Every job's clip waits in one list, the longer of two on one tick.
+fn all_clip_waits(jobs: &[CaptureJob]) -> crate::patch::runtime_batch::ClipLengths {
+    let mut all = crate::patch::runtime_batch::ClipLengths::new();
+    for (&tick, &wait) in jobs.iter().flat_map(|job| &job.clip_waits) {
+        let longest = all.entry(tick).or_default();
+        *longest = wait.max(*longest);
+    }
+    all
 }
 
 #[expect(
@@ -202,6 +220,7 @@ pub fn spawn_capture_engine(
     map_demos: Vec<PathBuf>,
 ) {
     let batch = Batch {
+        patched_clip_waits: all_clip_waits(&jobs),
         jobs,
         hl_path,
         tx,
@@ -372,7 +391,10 @@ fn watch_inputs<'a>(
         batch_start: &batch.batch_start,
         obs_mode: feed.obs_mode,
         hook_runs_batch: batch.runtime_batch.is_some(),
-        clip_lengths: batch.runtime_batch.as_ref().map(|b| &b.clip_lengths),
+        clip_lengths: batch
+            .runtime_batch
+            .as_ref()
+            .map_or(&batch.patched_clip_waits, |b| &b.clip_lengths),
         reuse_game,
         marker_rx: &feed.marker_rx,
         log_path: &feed.log_path,
@@ -641,10 +663,10 @@ mod tests {
     }
 
     /// The poll loop hears how long each clip of a batch the hook runs
-    /// records, without which a long OBS clip passes for a frozen game. A
-    /// patched batch has breadcrumbs instead.
+    /// records, without which a long OBS clip passes for a frozen game, and
+    /// how long a patched batch's may.
     #[test]
-    fn the_poll_loop_is_given_a_hook_batchs_clip_lengths() {
+    fn the_poll_loop_is_given_the_batchs_clip_lengths() {
         use crate::patch::runtime_batch::RuntimeBatch;
         let text = "demo\ta.dem\n\
             at\t10.000\techo \"[dod-studio] START_RECORD - Tick 900\"\n\
@@ -659,6 +681,7 @@ mod tests {
             drive_headroom: Vec::new(),
             obs_take_folders: crate::obs::TakeFolders::default(),
             runtime_batch: Some(RuntimeBatch::new("batch.txt".into(), text)),
+            patched_clip_waits: [(700, std::time::Duration::from_secs(40))].into(),
             batch_start: Arc::default(),
             hold: Arc::default(),
             map_demos: Vec::new(),
@@ -675,13 +698,13 @@ mod tests {
         let path = std::path::Path::new("");
         let inputs = watch_inputs(&batch, &feed, None, path, path);
         assert!(inputs.hook_runs_batch);
-        let lengths = inputs.clip_lengths.expect("a hook batch's lengths");
-        assert_eq!(lengths[&900], std::time::Duration::from_secs(420));
+        let secs = std::time::Duration::from_secs;
+        assert_eq!(*inputs.clip_lengths, [(900, secs(420))].into());
 
         batch.runtime_batch = None;
         let inputs = watch_inputs(&batch, &feed, None, path, path);
         assert!(!inputs.hook_runs_batch);
-        assert_eq!(inputs.clip_lengths, None);
+        assert_eq!(*inputs.clip_lengths, [(700, secs(40))].into());
     }
 
     #[test]
