@@ -23,9 +23,8 @@
 //! 3. the DoD Studio window's saved settings, which the game got once, after
 //!    its configs;
 //! 4. Studio's own lines for the batch ([`AFTER_LINE`]), the values Initial
-//!    Commands set among them;
-//!    They go out [`FRAME_BYTES`] at a time, one frame each: the engine drops
-//!    what doesn't fit its buffer, and the load would be last in it;
+//!    Commands set among them, at most [`FRAME_BYTES`] a frame: the engine
+//!    drops what doesn't fit its buffer, and the load would be last in it;
 //! 5. the demo's `viewdemo`, whose map cfgs (`map_cfgs.rs`) still run after
 //!    all of these, and once it has loaded its init commands.
 //!
@@ -99,6 +98,12 @@ fn present() -> Vec<&'static str> {
     }
 }
 
+/// The configs to run: those [`present`], or none while the setting isn't
+/// `on`.
+pub(super) fn to_run(on: bool, present: impl FnOnce() -> Vec<&'static str>) -> Vec<&'static str> {
+    if on { present() } else { Vec::new() }
+}
+
 /// Starts sending the configs ahead of `batch`'s current demo, whose load
 /// then waits for them ([`poll`]). False when there is nothing to send: the
 /// batch didn't ask, the setting is off or the game has neither config.
@@ -107,7 +112,7 @@ pub(super) fn send(batch: &mut Batch) -> bool {
         return false;
     }
     let on = SETTING.on();
-    let configs = if on { present() } else { Vec::new() };
+    let configs = to_run(on, present);
     if configs.is_empty() {
         // Once a batch, at its first demo.
         if batch.at == 0 {

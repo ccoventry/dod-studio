@@ -288,6 +288,13 @@ fn the_configs_count_as_settling_until_the_lines_after_them_have_run() {
 }
 
 #[test]
+fn the_configs_run_again_only_while_the_setting_is_on() {
+    let both = || vec!["autoexec.cfg", "config.cfg"];
+    assert_eq!(configs_again::to_run(true, both), both());
+    assert!(configs_again::to_run(false, both).is_empty());
+}
+
+#[test]
 fn the_log_says_why_the_configs_do_not_run_again() {
     let off = configs_again::not_run_again(false);
     assert!(off.ends_with("ds_capture_rerun_configs is 0"), "{off}");

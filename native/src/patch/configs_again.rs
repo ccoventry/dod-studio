@@ -69,8 +69,9 @@ pub fn lines_after(
 }
 
 /// The values Initial Commands set, those in the configs they `exec`
-/// included: each setting once, with the value it ends on. `dem_forcehltv` is
-/// one, so it counts from a batch's first demo. A value inside an alias is not
+/// included: each setting once, with the value it ends on (a config
+/// `exec`'d twice inside another counts at its first place only).
+/// `dem_forcehltv` is one, so it counts from a batch's first demo. A value inside an alias is not
 /// found, and comes only once the demo has loaded.
 fn initial_values(commands: &[String], game_dir: &Path) -> Vec<String> {
     let mut values: Vec<(String, String)> = Vec::new();
