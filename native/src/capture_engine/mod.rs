@@ -27,6 +27,8 @@ mod workspace;
 pub use game::batch_game_pid;
 /// For the open game's sort, which lets the freeze lines through (#2404).
 pub(crate) use markers::is_game_freeze;
+/// For OBS mode's take folders, which move past a skipped demo's.
+pub(crate) use markers::skipped_demo;
 pub use markers::{BatchProblem, ClipSummary, GameFreeze};
 use std::path::PathBuf;
 use std::sync::{
@@ -146,7 +148,7 @@ struct Batch {
     stop_cause: Arc<StopCause>,
     config: crate::patch::PatcherConfig,
     drive_headroom: Vec<crate::patch::DriveHeadroom>,
-    obs_take_folders: Vec<PathBuf>,
+    obs_take_folders: crate::obs::TakeFolders,
     runtime_batch: Option<crate::patch::runtime_batch::RuntimeBatch>,
     batch_start: Arc<crate::game_handoff::BatchStart>,
     hold: Arc<AtomicBool>,
@@ -170,14 +172,14 @@ pub fn spawn_capture_engine(
     // pre-launch check re-validates these same numbers instead of
     // re-querying disk space itself for just the primary export dir.
     drive_headroom: Vec<crate::patch::DriveHeadroom>,
-    // Each planned block's take folder, in the order the batch will record
-    // them — the same flattened order the capture manifest uses.
+    // Each planned block's take folder, by demo and in the order the batch
+    // will record them.
     //
     // Only read in `CaptureMode::Obs`, where the engine has to know where a
     // block's output belongs *before* the recording starts, so OBS can be
     // pointed straight at it. In every other mode HLAE decides that from
     // `mirv_movie_filename` and this is empty.
-    obs_take_folders: Vec<PathBuf>,
+    obs_take_folders: crate::obs::TakeFolders,
     // The hook's batch file (`patch::runtime_batch`), when this batch runs on
     // the original demos from the hook DLL instead of patched copies (#434).
     // `jobs` is then empty: nothing is patched into `dod/`, the game starts on
@@ -766,7 +768,7 @@ mod tests {
         let block = root.join("chain_01_b0");
         std::fs::create_dir_all(&block).unwrap();
         std::fs::write(block.join("take0000"), b"x").unwrap();
-        let mut session = crate::obs::ObsSession::planned_for_test(vec![block.clone()]);
+        let mut session = crate::obs::ObsSession::planned_for_test(vec![vec![block.clone()]]);
         let parse = |line| crate::obs::log_tail::parse_marker(line).unwrap();
         let markers = [
             parse("[dod-studio] AUDIO_SYNC - Tick 800"),

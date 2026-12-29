@@ -22,6 +22,11 @@ pub(crate) fn is_game_freeze(label: &str) -> bool {
     game_freeze::parse(label).is_some()
 }
 
+/// The demo, 1-based, that `label` says the hook's batch skipped (#2025).
+pub(crate) fn skipped_demo(label: &str) -> Option<u32> {
+    batch_problem::parse(label)?.demo
+}
+
 /// The listener's event for one console marker, if it has one: progress,
 /// clip recordings, holds, the kill feed's layout. The hook's per-clip
 /// summary (#1221) goes to the activity log here, since every marker the

@@ -529,6 +529,11 @@ depending on it twice. The measurement removed the reason: markers reach `qconso
 3. On **`STOP_RECORD`** for block *i*, send `StopRecord`.
 4. `StopRecord` returns `outputPath`.
 
+Block *i* is the next one of the plan, moved up by the markers that say where the batch is
+(`DEMO_START`, `NEXT_CLIP`, and the hook's word that it skipped a demo): a demo the game skips, or
+that stops early, sends no `AUDIO_SYNC` for the clips it had left, so a plain count would record every
+later clip into an earlier clip's folder (`native/src/obs/take_folders.rs`).
+
 Three properties make this work, and two of them are now measured rather than argued:
 
 - **OBS's start latency fits the lead many times over.** `AUDIO_SYNC` fires

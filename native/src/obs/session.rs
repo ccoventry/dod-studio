@@ -27,6 +27,7 @@ use crate::patch::ObsConfig;
 use super::client::{ObsClient, ObsError, ObsPreflight, RecordStarted, SETTLE_WAIT_WORTH_LOGGING};
 use super::log_tail::{Marker, MarkerKind};
 use super::provision;
+use super::take_folders::TakeFolders;
 use super::take_state::{self, ObsTakeState};
 use super::{STOP_MARKER, TRIGGER_MARKER};
 
@@ -104,10 +105,8 @@ pub struct ObsSession {
     /// the batch like `dead`, with this as the reason: every later block
     /// would be refused the same way, each with another error box in OBS.
     refused: Option<String>,
-    /// Block take folders in the order the batch will record them — the same
-    /// flattened order the capture manifest uses.
-    take_folders: Vec<PathBuf>,
-    next_block: usize,
+    /// Where each clip records, and how far the batch has got in it.
+    take_folders: TakeFolders,
     /// Destination folder of the recording in progress, if any.
     active: Option<PathBuf>,
     active_since: Option<std::time::Instant>,
@@ -152,7 +151,7 @@ impl ObsSession {
     /// the single worst outcome this path can have.
     pub fn start(
         cfg: &ObsConfig,
-        take_folders: Vec<PathBuf>,
+        take_folders: TakeFolders,
         game_width: i32,
         game_height: i32,
         capture_fps: i32,
@@ -215,7 +214,6 @@ impl ObsSession {
                 dead: false,
                 refused: None,
                 take_folders,
-                next_block: 0,
                 active: None,
                 active_since: None,
                 obs_started: None,
@@ -266,6 +264,7 @@ impl ObsSession {
     /// custom-command echoes cost nothing. Returns the clip OBS started
     /// recording late, at that clip's `START_RECORD`.
     pub fn on_marker(&mut self, marker: &Marker) -> Option<LateStart> {
+        self.take_folders.on_marker(marker);
         match marker.kind {
             k if k == TRIGGER_MARKER => self.begin_block(),
             k if k == STOP_MARKER => self.end_block(),
@@ -315,14 +314,14 @@ impl ObsSession {
             log_markdown(crate::messages::OBS_BLOCK_STARTED_WHILE_RECORDING);
             self.end_block();
         }
-        let Some(take_folder) = self.take_folders.get(self.next_block).cloned() else {
-            self.skipped.push(format!(
-                "block {} has no planned take folder",
-                self.next_block
-            ));
-            return;
+        let take_folder = match self.take_folders.take_next() {
+            Ok(folder) => folder,
+            Err(place) => {
+                self.skipped
+                    .push(format!("block {place} has no planned take folder"));
+                return;
+            }
         };
-        self.next_block += 1;
 
         let dest = take_folder.join(TAKE_FOLDER).join(STREAM_FOLDER);
         if let Err(e) = std::fs::create_dir_all(&dest) {
@@ -630,8 +629,7 @@ impl ObsSession {
             cancel: Arc::new(AtomicBool::new(false)),
             dead: true,
             refused: None,
-            take_folders: Vec::new(),
-            next_block: 0,
+            take_folders: TakeFolders::default(),
             active: None,
             active_since: None,
             obs_started: None,
@@ -719,12 +717,11 @@ impl ObsSession {
 
 #[cfg(test)]
 impl ObsSession {
-    /// A session about to record `take_folders` in order, with no OBS
-    /// connection and nothing recording.
-    pub(crate) fn planned_for_test(take_folders: Vec<PathBuf>) -> Self {
+    /// A session about to record `demos`, each one's take folders in order,
+    /// with no OBS connection and nothing recording.
+    pub(crate) fn planned_for_test(demos: Vec<Vec<PathBuf>>) -> Self {
         ObsSession {
-            take_folders,
-            next_block: 0,
+            take_folders: TakeFolders::by_demo(demos),
             active: None,
             active_since: None,
             obs_started: None,
@@ -741,8 +738,7 @@ impl ObsSession {
             cancel: Arc::new(AtomicBool::new(false)),
             dead: false,
             refused: None,
-            take_folders: Vec::new(),
-            next_block: 1,
+            take_folders: TakeFolders::default(),
             active: Some(dest.to_path_buf()),
             active_since: Some(obs_started),
             obs_started: Some(RecordStarted {

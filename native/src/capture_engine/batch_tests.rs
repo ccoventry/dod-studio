@@ -86,7 +86,7 @@ struct Run {
     /// whatever the test hands a clone to, at a point the batch reports.
     /// Never on a timer, which a slow runner outlasts (#2139).
     cancel: Arc<AtomicBool>,
-    obs_take_folders: Vec<PathBuf>,
+    obs_take_folders: crate::obs::TakeFolders,
     /// Set for a batch the hook DLL runs (Seek Between Clips).
     runtime_batch: Option<RuntimeBatch>,
 }
@@ -98,7 +98,7 @@ impl Run {
             config: folders.config(),
             drive_headroom: Vec::new(),
             cancel: Arc::default(),
-            obs_take_folders: Vec::new(),
+            obs_take_folders: crate::obs::TakeFolders::default(),
             runtime_batch: None,
         }
     }
@@ -471,7 +471,8 @@ fn cancel_while_the_start_waits_on_obs_is_a_cancel() {
         .unwrap();
     run.config.obs.host = host.to_string();
     run.config.obs.port = port.parse().unwrap();
-    run.obs_take_folders = vec![folders.capture_dir().join("chain_01_b0")];
+    run.obs_take_folders =
+        crate::obs::TakeFolders::by_demo(vec![vec![folders.capture_dir().join("chain_01_b0")]]);
     let job = folders.demo("clip.dem", 16);
     assert_eq!(
         run.events(vec![job]),

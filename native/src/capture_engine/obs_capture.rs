@@ -26,19 +26,19 @@ pub(super) enum StartFailed {
 /// folder. The error says whether the batch was cancelled or why it aborts.
 pub(super) fn start(
     config: &crate::patch::PatcherConfig,
-    obs_take_folders: &[std::path::PathBuf],
+    obs_take_folders: &crate::obs::TakeFolders,
     cancel_token: &Arc<AtomicBool>,
     tx: &Sender<EngineEvent>,
     cleanup: &mut CaptureCleanupGuard,
 ) -> Result<(crate::obs::ObsSession, Option<crate::obs::DropPoller>), StartFailed> {
-    if obs_take_folders.is_empty() {
+    if obs_take_folders.all().is_empty() {
         return Err(StartFailed::Problem(
             crate::messages::OBS_NO_BLOCKS_PLANNED.into(),
         ));
     }
     match crate::obs::ObsSession::start(
         &config.obs,
-        obs_take_folders.to_vec(),
+        obs_take_folders.clone(),
         config.resolution_width,
         config.resolution_height,
         config.obs_capture_fps,
@@ -63,7 +63,7 @@ pub(super) fn start(
             let drop_tx = tx.clone();
             let drop_poller = crate::obs::DropPoller::spawn(
                 config.obs.clone(),
-                obs_take_folders.to_vec(),
+                obs_take_folders.all().to_vec(),
                 config.obs_capture_fps,
                 Arc::clone(cancel_token),
                 move |report| {

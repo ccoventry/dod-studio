@@ -799,6 +799,51 @@ fn the_same_highlights_in_any_order_make_the_same_director_events() {
     check_any_order("order_director", director_view);
 }
 
+/// OBS's take folders (`obs::take_folders`): the triggers of the demos that
+/// play each pick their own clip's folder, whether or not the game skipped
+/// demos before them, which send no triggers, only the hook's word.
+#[test]
+fn every_obs_trigger_picks_its_own_clips_folder_after_skipped_demos() {
+    use crate::obs::{MarkerKind, TakeFolders, log_tail::parse_marker};
+    let mut batches_with_skips = 0;
+    for case in cases()
+        .iter()
+        .filter(|c| c.settings.mode == CaptureMode::Obs)
+    {
+        let demos: Vec<&PatchJob> = case.jobs.iter().filter(|j| !j.blocks.is_empty()).collect();
+        for skipped in 0..demos.len() {
+            let mut folders = TakeFolders::of_jobs(&case.jobs);
+            for demo in 1..=skipped {
+                let of = demos.len();
+                let line = format!("[dod-studio] BATCH_PROBLEM\tdemo {demo} of {of} skipped: why");
+                folders.on_marker(&parse_marker(&line).expect("a marker"));
+            }
+            for job in &demos[skipped..] {
+                let picked: Vec<_> = job
+                    .scheduled_commands
+                    .iter()
+                    .filter_map(|(_, command)| parse_marker(command.trim_end_matches('"')))
+                    .filter_map(|marker| {
+                        folders.on_marker(&marker);
+                        (marker.kind == MarkerKind::AudioSync).then(|| folders.take_next())
+                    })
+                    .collect();
+                let own: Vec<_> = job
+                    .blocks
+                    .iter()
+                    .map(|b| Ok(b.take_folder.clone()))
+                    .collect();
+                assert_eq!(picked, own, "{}, {skipped} demos skipped", case.name);
+            }
+            batches_with_skips += usize::from(skipped > 0);
+        }
+    }
+    assert!(
+        batches_with_skips >= 10,
+        "{batches_with_skips} batches with skips"
+    );
+}
+
 /// The generator makes every placement the rules are meant to cover, so a
 /// change to it can't quietly stop testing one.
 #[test]
