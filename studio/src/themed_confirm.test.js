@@ -48,7 +48,7 @@ function pressKey(key) {
   }
   return e;
 }
-const { initThemedConfirm, themedConfirm, isThemedConfirmOpen } = await import('./themed_confirm.js');
+const { drawOverQuestion, initThemedConfirm, themedConfirm, isThemedConfirmOpen } = await import('./themed_confirm.js');
 
 describe('themedConfirm OK colour', () => {
   const ok = els['#themed-confirm-ok-btn'];
@@ -156,5 +156,40 @@ describe('themedConfirm Esc', () => {
   it('does nothing once no box is open', () => {
     expect(isThemedConfirmOpen()).toBe(false);
     expect(pressKey('Escape').stopped).toBe(false);
+  });
+});
+
+// Closing Studio asks about unsaved changes over whatever is up, an open question included.
+describe('drawOverQuestion', () => {
+  beforeAll(() => initThemedConfirm());
+  const opened = () => Object.assign(fakeElement(), { style: { display: 'flex' } });
+  const isOver = (dialog) => dialog.classList.contains('over-question');
+
+  it('draws a dialog over the open question, and keeps Esc off the question meanwhile', () => {
+    themedConfirm('Delete 3 takes?');
+    const prompt = opened();
+    drawOverQuestion(prompt);
+    expect(isOver(prompt)).toBe(true);
+    expect(pressKey('Escape').stopped).toBe(false);
+    expect(isThemedConfirmOpen()).toBe(true);
+    prompt.style.display = 'none';
+    pressKey('Escape');
+    expect(isThemedConfirmOpen()).toBe(false);
+  });
+
+  it('puts a question that opens later back on top, with its Esc', () => {
+    themedConfirm('Delete 3 takes?');
+    const prompt = opened();
+    drawOverQuestion(prompt);
+    themedConfirm('Save over it?');
+    expect(isOver(prompt)).toBe(false);
+    pressKey('Escape');
+    expect(isThemedConfirmOpen()).toBe(false);
+  });
+
+  it('leaves a dialog where it is when no question is open', () => {
+    const prompt = opened();
+    drawOverQuestion(prompt);
+    expect(isOver(prompt)).toBe(false);
   });
 });
