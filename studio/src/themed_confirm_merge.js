@@ -34,9 +34,9 @@ const defaultIo = {
 };
 
 /**
- * `ask(items, replacedAnswer)` opens the question for `items` with
- * themedConfirm, passing `replacedAnswer` on as its `replacedAnswer`, and
- * resolves the answer. `name` is the question in the activity log.
+ * `ask(items, replacedAnswer, redraw)` opens the question for `items` with
+ * themedConfirm, passing `replacedAnswer` and `redraw` on as its options of
+ * those names, and resolves the answer. `name` is the question in the activity log.
  * `merge(items, more)` is the list with `more` added (appended by default).
  * `keep(items)` the items still worth asking about, called before the
  * question opens or is asked again and before `onAnswer`: the queue may have
@@ -62,8 +62,8 @@ export function createMergedQuestion({
   // `asked` the open dialog's promise, null while it waits.
   let pending = null;
 
-  function open(question) {
-    question.asked = ask(question.items, REPLACED);
+  function open(question, redraw = false) {
+    question.asked = ask(question.items, REPLACED, redraw);
     return question.asked;
   }
 
@@ -115,7 +115,7 @@ export function createMergedQuestion({
       pending.items = merge(pending.items, items);
       pending.adds += 1;
       log(T.mergedLog(name, pending.items.length, pending.adds));
-      if (pending.asked) open(pending);
+      if (pending.asked) open(pending, true);
       return pending.done;
     }
     const question = { items, adds: 1, asked: null, done: null };
