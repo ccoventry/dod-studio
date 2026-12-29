@@ -288,7 +288,12 @@ fn every_default_layout_is_built_in_and_names_its_own_file() {
 fn the_window_is_never_narrower_than_its_tabs() {
     // Tabs ending at 200 inside a sheet, in a frame 8 px wider than its
     // client area: the tabs, both margins, the border and a little slack.
-    assert_eq!(minimum_size(200, 528, 520), (200 + 8 + 8 + 8, MIN_TALL));
+    assert_eq!(
+        minimum_size(700, 528, 520, 560),
+        (700 + 8 + 8 + 8, MIN_TALL)
+    );
+    // Nor than its layouts, which are drawn wider than few or short tabs.
+    assert_eq!(minimum_size(460, 528, 520, 560), (560, MIN_TALL));
 }
 
 #[test]

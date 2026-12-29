@@ -212,7 +212,7 @@ unsafe fn form(vgui: &Vgui) -> Option<(*mut c_void, Vpanel)> {
 
 /// The top of the panel chain GameUI hangs from (`StaticPanel`), which stays
 /// shown with the menu closed.
-pub(super) unsafe fn root(vgui: &Vgui) -> Result<Vpanel, String> {
+unsafe fn root(vgui: &Vgui) -> Result<Vpanel, String> {
     unsafe {
         let mut panel = vpanel_of(base_panel(vgui)?);
         for _ in 0..32 {
@@ -410,7 +410,7 @@ unsafe fn fit_then_take_clicks(vgui: &Vgui, vp: Vpanel) {
 
 /// What the form's control `name` is, as a text box to fit: its font's
 /// height once its first layout has given it a font.
-unsafe fn box_font(vgui: &Vgui, vp: Vpanel, name: &str) -> BoxFont {
+pub(super) unsafe fn box_font(vgui: &Vgui, vp: Vpanel, name: &str) -> BoxFont {
     unsafe {
         let Some(child) = vgui.child_named(vp, name) else {
             return BoxFont::Missing;

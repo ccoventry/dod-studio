@@ -248,8 +248,29 @@ fn frame_part(name: &str) -> bool {
 struct Saved {
     at: Rect,
     /// `None` on lines written before #1020, and for windows that lay
-    /// themselves out (the console), whose design isn't recorded.
+    /// themselves out (the console), whose design isn't recorded. DoD
+    /// Studio's window says its own (`studio_panel::designed_size`).
     design: Option<(i32, i32)>,
+}
+
+/// The default size of DoD Studio's window until #899, and
+/// since.
+const STUDIO_SIZES: [(i32, i32); 2] = [(560, 320), (560, 336)];
+
+/// `saved` for DoD Studio's window, which had no design in its line before
+/// #899: it was saved from the default size of then, or from the player's own
+/// layout, which `design` still is.
+fn studio_saved(saved: Saved, design: Option<(i32, i32)>) -> Saved {
+    let [before, now] = STUDIO_SIZES;
+    let from = if design == Some(now) {
+        Some(before)
+    } else {
+        design
+    };
+    Saved {
+        design: saved.design.or(from),
+        ..saved
+    }
 }
 
 /// The size to give a window being put back at `saved`, whose `.res` laid it
@@ -679,14 +700,22 @@ mod hook {
                 let Some(saved) = state.saved.as_mut() else {
                     continue;
                 };
+                let ours = (frame as usize == crate::studio_panel::object())
+                    .then(crate::studio_panel::designed_size)
+                    .flatten();
+                let designed = ours.or(window.design.as_ref().map(|d| d.size));
                 if !window.restored {
                     window.restored = true;
                     if let Some(&want) = saved.get(&window.key) {
                         let (mut sw, mut sh) = (0, 0);
                         screen(api.surface, &mut sw, &mut sh);
                         let at = on_screen(want.at, sw, sh);
-                        let size = restored_size(want, window.design.as_ref().map(|d| d.size))
-                            .filter(|_| api.sizeable(frame));
+                        let want = if ours.is_some() {
+                            studio_saved(want, ours)
+                        } else {
+                            want
+                        };
+                        let size = restored_size(want, designed).filter(|_| api.sizeable(frame));
                         if let Some((w, h)) = size {
                             set_size(api.panel, vp, w, h);
                             if let Some(design) = &window.design {
@@ -707,7 +736,7 @@ mod hook {
                 }
                 let now = Saved {
                     at: api.rect(vp),
-                    design: window.design.as_ref().map(|d| d.size),
+                    design: designed,
                 };
                 if now.at.w > 0 && now.at.h > 0 && saved.get(&window.key) != Some(&now) {
                     saved.insert(window.key.clone(), now);

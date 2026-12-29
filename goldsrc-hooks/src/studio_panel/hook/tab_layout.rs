@@ -14,16 +14,43 @@ pub(super) fn enlarged(px: i32) -> i32 {
     tab_fit::enlarged(px, PERCENT.load(Ordering::Acquire))
 }
 
+/// How tall the text in the tabs' boxes is, 0 until a tab with one was shown:
+/// a box has no font before that.
+static TEXT_TALL: AtomicI32 = AtomicI32::new(0);
+/// A text box of each tab that has one, by the tab's place in [`PAGES`].
+const TEXT_BOXES: [(usize, &str); 4] = [
+    (PLAYBACK_PAGE, "GotoTime"),
+    (DEMOS_PAGE, "DemoFilter"),
+    (STREAKS_PAGE, "StreakPlayer"),
+    (REVIEW_PAGE, "ReviewNote"),
+];
+
+/// Reads [`TEXT_TALL`] from the tab showing. Measured rather than worked out
+/// from the screen's height, since a `TrackerScheme.res` can turn the growth
+/// off: Studio's own setting for the menus' size writes one (#985).
+unsafe fn measure_text(vgui: &Vgui) -> i32 {
+    unsafe {
+        for (index, name) in TEXT_BOXES {
+            let page = vpanel_of(PAGE_OBJECTS[index].load(Ordering::Acquire) as *mut c_void);
+            if page != 0
+                && vgui.visible(page)
+                && let Some(tall) = review_form::box_font(vgui, page, name).tall()
+            {
+                TEXT_TALL.store(tall, Ordering::Release);
+            }
+        }
+        TEXT_TALL.load(Ordering::Acquire)
+    }
+}
+
 /// Works out how big to lay the window out. Runs every frame, before the tab
 /// strip and the help line are placed.
 pub(super) unsafe fn update_size(vgui: &Vgui, frame_vp: Vpanel) {
     unsafe {
         let (_, _, wide, tall) = vgui.rect(frame_vp);
-        let percent = match (gameui(), *lock_or_recover(&WINDOW_DESIGN)) {
+        let percent = match (gameui(), designed_size()) {
             (Ok((_, build)), Some(design)) if build.font_scales_with_screen => {
-                let screen_tall = review_form::root(vgui).map_or(0, |root| vgui.rect(root).3);
-                let text = crate::review_form::layout_scale(screen_tall, true);
-                tab_fit::layout_percent(text, design, (wide, tall))
+                tab_fit::layout_percent(measure_text(vgui), design, (wide, tall))
             }
             _ => 100,
         };
@@ -74,7 +101,7 @@ pub(super) unsafe fn fit_pages(vgui: &Vgui, lent: &mut Lent) {
                 continue;
             }
             if design.size.is_none() {
-                design.size = designed_size(vgui, (w, h));
+                design.size = designed_tab(vgui, (w, h));
             }
             let Some(size) = design.size else { continue };
             // The loading strip takes the top of the tab (#797): fit the
@@ -112,11 +139,11 @@ pub(super) unsafe fn fit_pages(vgui: &Vgui, lent: &mut Lent) {
 /// The size of a tab, `now` in size, in a window as big as its `.res` laid it
 /// out: #410 may have resized the window already. `None` until the sheet has
 /// laid the tab out, nearly as wide as itself, and as tall less the tab row.
-unsafe fn designed_size(vgui: &Vgui, now: (i32, i32)) -> Option<(i32, i32)> {
+unsafe fn designed_tab(vgui: &Vgui, now: (i32, i32)) -> Option<(i32, i32)> {
     unsafe {
         let (_, window) = window(vgui)?;
         let (_, _, wide, tall) = vgui.rect(window);
-        let (design_wide, design_tall) = (*lock_or_recover(&WINDOW_DESIGN))?;
+        let (design_wide, design_tall) = designed_size()?;
         let sheet = vpanel_of(SHEET.load(Ordering::Acquire) as *mut c_void);
         let (_, _, sheet_wide, sheet_tall) = vgui.rect(sheet);
         if now.0 < sheet_wide - 24 || now.1 < sheet_tall - enlarged(64) {

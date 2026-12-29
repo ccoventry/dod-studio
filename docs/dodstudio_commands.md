@@ -926,7 +926,8 @@ The layouts are in `dod_addon\dodstudio_ui\` (or `dod\dodstudio_ui\` when the ga
 one per tab (`Playback.res`, `Demos.res`, `Highlights.res`, `Console.res`, `Settings.res`, `Commands.res`, `Review.res`), and `ReviewForm.res` for the review's kill range and note form (#1139), written
 the first time and never overwritten. The empty `...Slot` controls in
 `Playback.res` and `Console.res` mark where the lent controls go. Edit a tab in-game with Ctrl+Shift+Alt+B on it, then
-Save. A button's `Command` can be a VCR command (`play`, `pause`, `faster`,
+Save; give the window its default size first, since Save writes the places the
+controls have at the window's size now. A button's `Command` can be a VCR command (`play`, `pause`, `faster`,
 `slower`, `stepf`, `stepb`, `start`, `end`, `stop`, `load`, `events`, `save`)
 or `engine <console command>`. See `src/studio_panel.rs` (#408).
 

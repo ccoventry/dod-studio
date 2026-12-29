@@ -86,6 +86,33 @@ fn a_window_saved_from_another_layout_keeps_its_own_size() {
     );
 }
 
+/// #899 made DoD Studio's window 16 px taller by default: one saved before
+/// comes back that much taller, and a layout of the player's own as it was.
+#[test]
+fn the_studio_window_saved_before_grows_by_what_its_default_did() {
+    let line = |w, h| Saved {
+        at: Rect { x: 9, y: 9, w, h },
+        design: None,
+    };
+    let [_, now] = STUDIO_SIZES;
+    let restored = |saved, design| restored_size(studio_saved(saved, design), design);
+    assert_eq!(restored(line(560, 320), Some(now)), Some(now));
+    assert_eq!(restored(line(1446, 1040), Some(now)), Some((1446, 1056)));
+    let own = Some((700, 500));
+    assert_eq!(restored(line(800, 600), own), Some((800, 600)));
+    // Saved since, the line says.
+    let since = Saved {
+        design: Some(now),
+        ..line(600, 400)
+    };
+    assert_eq!(restored(since, Some(now)), Some((600, 400)));
+    let res = include_str!("../ui/DodStudio.res");
+    assert!(
+        res.contains("\"tall\"\t\t\"336\""),
+        "STUDIO_SIZES is the layout's"
+    );
+}
+
 /// A line from before #1020 doesn't say which layout it was saved from:
 /// a window whose design is known keeps its own size (the squashed PRE
 /// bar again otherwise); one that lays itself out, like the console,

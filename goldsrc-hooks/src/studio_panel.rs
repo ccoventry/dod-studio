@@ -85,7 +85,10 @@ mod panel_toggles;
 /// The layout files, and what the Settings tab used to save.
 mod saved_settings;
 /// Where a tab's controls go at the tab's size now.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window lays its tabs out")
+)]
 mod tab_fit;
 /// The Settings tab's changes, for this session only.
 mod tried_settings;
@@ -825,13 +828,27 @@ pub fn parked_bar() -> u32 {
     PARKED.load(Ordering::Acquire)
 }
 
+/// The size the window's `.res` gives it, once it is built, for #410's saved
+/// sizes.
+pub(crate) fn designed_size() -> Option<(i32, i32)> {
+    *lock_or_recover(&WINDOW_DESIGN)
+}
+
+/// The window's size as its `.res` laid it out, read straight after loading
+/// it: what the tabs' designs are worked back to.
+static WINDOW_DESIGN: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
+
 /// The smallest the window may be: wide enough for every tab, plus the frame's
-/// own border, and [`MIN_TALL`] high.
-fn minimum_size(tabs_right: i32, frame_wide: i32, client_wide: i32) -> (i32, i32) {
-    (
-        tabs_right + 2 * SHEET_MARGIN + (frame_wide - client_wide).max(0) + 8,
-        MIN_TALL,
-    )
+/// own border, and for its layouts (`design_wide`), whose controls near the
+/// right edge would be cut off; and [`MIN_TALL`] high.
+fn minimum_size(
+    tabs_right: i32,
+    frame_wide: i32,
+    client_wide: i32,
+    design_wide: i32,
+) -> (i32, i32) {
+    let tabs = tabs_right + 2 * SHEET_MARGIN + (frame_wide - client_wide).max(0) + 8;
+    (tabs.max(design_wide), MIN_TALL)
 }
 
 /// What a button's command asks for.
@@ -1096,6 +1113,7 @@ mod hook {
     mod sort_arrows;
     /// The Highlights tab (#565).
     mod streaks_tab;
+    /// Lays each tab out for its size (#899).
     mod tab_layout;
     /// The hidden VCR bar's slider kept in step with playback (#663).
     mod vcr_sync;
@@ -1191,10 +1209,6 @@ mod hook {
         unsafe extern "thiscall" fn(*mut c_void, *const c_char, *const c_char) -> *const c_char;
     type GetActivePageFn = unsafe extern "thiscall" fn(*mut c_void) -> *mut c_void;
     type GetXyFn = unsafe extern "thiscall" fn(*mut c_void, Vpanel, *mut i32, *mut i32);
-
-    /// The window's size as its `.res` laid it out, read straight after
-    /// loading it: what the tabs' designs are worked back to.
-    static WINDOW_DESIGN: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
 
     /// Frames left to keep giving the borrowed console input line the
     /// keyboard after the console key opened the Console tab.
@@ -1843,7 +1857,8 @@ mod hook {
             let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
             client_area(frame, &mut x, &mut y, &mut w, &mut h);
             let _ = (x, y, h);
-            let want = minimum_size(tabs_right, vgui.rect(vp).2, w);
+            let design_wide = designed_size().map_or(0, |(wide, _)| wide);
+            let want = minimum_size(tabs_right, vgui.rect(vp).2, w, design_wide);
             if want != lent.minimum {
                 let set_min: XyFn = slot(vgui.panel, IPANEL_SET_MINIMUM_SIZE);
                 set_min(vgui.panel, vp, want.0, want.1);
