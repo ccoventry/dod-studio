@@ -87,6 +87,7 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
         // save them says so again rather than quitting without them.
         saveFailedOnLastClose = false;
         setClosing(false);
+        takeOpenFilesAgain();
         return;
       }
     } catch (err) {

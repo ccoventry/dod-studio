@@ -89,6 +89,13 @@ describe('close guard (#1747)', () => {
     expect(ipc.takeOpenFilesAgain).toHaveBeenCalledTimes(1);
   });
 
+  it('takes files from Explorer again when the question about unsaved Review marks keeps Studio open (#2080, #2439)', async () => {
+    ipc.takeOpenFilesAgain.mockClear();
+    guard({ flushReviewLibrary: vi.fn(async () => false) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(ipc.takeOpenFilesAgain).toHaveBeenCalledTimes(1);
+  });
+
   it('takes files from Explorer again when the window is still there well after its destroy rejected (#2080, #2012)', async () => {
     vi.useFakeTimers();
     ipc.takeOpenFilesAgain.mockClear();
