@@ -388,6 +388,7 @@ mod engine;
 mod engine_buttons;
 mod engine_center_print;
 mod env_models;
+mod event_trace;
 mod events;
 mod ex_interp;
 mod fast_load;
