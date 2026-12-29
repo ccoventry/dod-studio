@@ -991,7 +991,7 @@
 		"enabled"		"1"
 		"labelText"		"Seeking skips what it jumps over"
 		"textAlignment"		"west"
-		"helptext"		"ds_demo_seek_skip_between: a jump skips the events and commands it passes over."
+		"helptext"		"ds_demo_seek_skip_between: your own jumps skip what they pass over; a capture's never do."
 	}
 	"cvar_ds_demo_other_drives"
 	{

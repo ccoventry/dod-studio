@@ -542,6 +542,22 @@ fn mirv_movie_filename_a_config_states_is_reported_as_a_noop() {
     );
 }
 
+/// In a config it is for the jumps the user types, which it still changes.
+#[test]
+fn ds_demo_seek_skip_between_is_a_noop_in_initial_commands_only() {
+    let (dir, game) = fake_game_with_mirv_movie_filename("noop_seek_skip");
+    let line = "ds_demo_seek_skip_between 1";
+    std::fs::write(dir.join("dod").join("movie.cfg"), line).unwrap();
+    let noops = |init: Vec<String>| {
+        let r = report_for(game.clone(), init, vec![], Some(120), Some(false), None);
+        let from = r.noop_init.into_iter().map(|row| (row.command, row.source));
+        from.collect::<Vec<_>>()
+    };
+    assert_eq!(noops(vec![]), []);
+    let typed = (line.to_string(), "Initial Commands".to_string());
+    assert_eq!(noops(vec![line.into()]), [typed]);
+}
+
 fn filtered(rows: &[FilteredCommandRow]) -> Vec<(&str, &str, &str)> {
     rows.iter()
         .map(|f| (f.command.as_str(), f.rule.as_str(), f.pattern.as_str()))
