@@ -59,7 +59,7 @@ export function createHighlightsFoot({ getDemos, batch, openClips }) {
     // It lies over the page's end, so what takes the focus is scrolled clear of it.
     const scroller = pane.parentElement;
     const height = new ResizeObserver(() => scroller.style.setProperty('--highlights-foot', `${foot.offsetHeight}px`));
-    height.observe(foot);
+    height.observe(foot, { box: 'border-box' });
     undo.push(() => { refresh = null; }, () => foot.remove(), () => observer.disconnect(), () => {
       height.disconnect();
       scroller.style.removeProperty('--highlights-foot');

@@ -665,6 +665,11 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   border-bottom: 1px solid var(--border-faint);
 }
 
+/* What is brought into sight stops under the column names, which stay on top. */
+.clip-item :is(.clip-row, button, input, select, textarea) {
+  scroll-margin-top: 40px;
+}
+
 .clip-item:hover {
   background: var(--panel);
 }
@@ -843,6 +848,10 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 @container clips (max-width: 900px) {
   .clips-columns {
     display: none;
+  }
+
+  .clip-item :is(.clip-row, button, input, select, textarea) {
+    scroll-margin-top: 0;
   }
 
   .clip-row {
