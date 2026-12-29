@@ -41,6 +41,7 @@ import { CLIPS_BATCH_STRINGS } from './strings/clips_batch.js';
 import { CAPTURE_NEEDS_STRINGS } from './strings/capture_needs.js';
 import { CLIPS_PAGE_STRINGS } from './strings/clips_page.js';
 import { HIGHLIGHTS_SIDE_STRINGS } from './strings/highlights_side.js';
+import { MATCH_LINE_STRINGS } from './strings/match_line.js';
 import { SETTINGS_PAGE_STRINGS } from './strings/settings_page.js';
 import { HELP_SETUP_PAGES_STRINGS } from './strings/help_setup_pages.js';
 import { POP_UPS_STRINGS } from './strings/pop_ups.js';
@@ -82,6 +83,7 @@ export const STRINGS = {
   ...CAPTURE_NEEDS_STRINGS,
   ...CLIPS_PAGE_STRINGS,
   ...HIGHLIGHTS_SIDE_STRINGS,
+  ...MATCH_LINE_STRINGS,
   ...SETTINGS_PAGE_STRINGS,
   ...HELP_SETUP_PAGES_STRINGS,
   ...POP_UPS_STRINGS,

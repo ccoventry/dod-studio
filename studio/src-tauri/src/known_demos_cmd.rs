@@ -3,6 +3,7 @@
 
 use crate::scan_manager::SerializedDemo;
 use native::known_demos::{self, Opened, OtherCopy, ProjectDemo, ScannedAs, Stores};
+use native::match_demos::{self, MatchDemo, OpenDemo};
 use native::messages::known_demos as lines;
 
 /// What a scan said of `demo`, as the memory keeps it.
@@ -14,6 +15,7 @@ pub fn scanned_as(demo: &SerializedDemo) -> ScannedAs {
         damaged: demo.damage.is_some(),
         no_camera_data: demo.no_camera_data == Some(true),
         stalls: demo.stall_stop_secs.is_some_and(|secs| secs > 0.0),
+        is_hltv: !demo.is_pov,
     }
 }
 
@@ -51,6 +53,31 @@ pub async fn other_demo_copies(
             started.elapsed().as_millis(),
         ));
         look.copies
+    }))
+    .await
+}
+
+/// The demos of the open demo's match that Studio knows of, HLTV for a POV demo and POV
+/// for an HLTV one; `loads` is how many map loads it goes through. Looks at each on disk,
+/// as [`other_demo_copies`] does.
+#[tauri::command]
+pub async fn match_demos_of(
+    path: String,
+    is_hltv: bool,
+    loads: usize,
+) -> Result<Vec<MatchDemo>, String> {
+    crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
+        let started = std::time::Instant::now();
+        let open = OpenDemo {
+            path: std::path::Path::new(&path),
+            is_hltv,
+            loads,
+        };
+        let found = match_demos::match_demos(&Stores::of_studio(), &open);
+        let ms = started.elapsed().as_millis();
+        let offered = found.iter().filter(|demo| demo.path.is_some()).count();
+        native::log_markdown(&lines::match_looked(is_hltv, offered, ms));
+        found
     }))
     .await
 }

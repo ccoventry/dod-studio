@@ -24,8 +24,9 @@
 //! Studio keeps it in `known_demos.json` in the app data folder. It is only a
 //! memory: a missing, unreadable or other version's file starts it empty.
 
-use crate::player_search::recording;
-use crate::player_search::roster_cache::RosterCache;
+use crate::player_search::recording::{self, RecordingStart, ServerStart};
+use crate::player_search::roster::Roster;
+use crate::player_search::roster_cache::{RecordingFile, RosterCache};
 use crate::sys::cloud_file::CloudCheck;
 use crate::sys::file_presence::FilePresence;
 use crate::sys::junction::plain_canonical;
@@ -38,7 +39,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// Bumped when what an entry holds changes its meaning: an older file is dropped.
-const VERSION: u32 = 1;
+/// Version 1's entries lack [`Known::began`].
+const VERSION: u32 = 2;
 
 /// One reader or writer of the file at a time: a scan's end and a demo opened
 /// meanwhile would each write back what they read.
@@ -63,23 +65,36 @@ pub struct ScannedAs {
     pub no_camera_data: bool,
     /// A connection stall stops it outside Studio (#2297).
     pub stalls: bool,
+    /// An HLTV demo; a POV demo otherwise.
+    pub is_hltv: bool,
+}
+
+/// Where and with whom a recording began, for telling the other demos of its match
+/// (`match_demos`).
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Began {
+    /// Its first map.
+    pub(crate) map: String,
+    pub(crate) server: ServerStart,
 }
 
 /// One remembered file.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Known {
+pub(crate) struct Known {
     /// The path as it was given, for showing.
-    path: String,
+    pub(crate) path: String,
     size: u64,
     modified_ns: u64,
     /// Its recording key; `None` for a demo whose start has none.
-    recording: Option<String>,
+    pub(crate) recording: Option<String>,
+    /// `None` when its start names no server.
+    pub(crate) began: Option<Began>,
     /// `None` for one that was opened, but not by this version's scan.
-    scan: Option<ScannedAs>,
+    pub(crate) scan: Option<ScannedAs>,
 }
 
 impl Known {
-    fn stamp(&self) -> Stamp {
+    pub(crate) fn stamp(&self) -> Stamp {
         Stamp {
             size: self.size,
             modified_ns: self.modified_ns,
@@ -110,19 +125,53 @@ pub struct KnownDemos {
 pub struct Opened {
     path: PathBuf,
     stamp: Stamp,
-    recording: Option<String>,
+    start: DemoStart,
     scan: Option<ScannedAs>,
 }
 
-/// Which recording the demo at `path` is; the outer `None` when it couldn't be read.
-fn read_recording(path: &Path) -> Option<Option<String>> {
-    let mut file = std::fs::File::open(path).ok()?;
-    recording::recording_key(&mut file).ok()
+/// What a demo's start says: which recording it is, and where that began.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DemoStart {
+    pub(crate) recording: Option<String>,
+    pub(crate) began: Option<Began>,
+}
+
+impl DemoStart {
+    /// The demo at `path`'s; `None` when it couldn't be read.
+    pub(crate) fn read(path: &Path) -> Option<Self> {
+        let mut file = std::fs::File::open(path).ok()?;
+        let start = recording::read_start(&mut file).ok()?;
+        Some(
+            start.map_or_else(Self::default, |RecordingStart { key, server, map }| Self {
+                recording: Some(key),
+                began: server.map(|server| Began { map, server }),
+            }),
+        )
+    }
+
+    fn known(entry: &Known) -> Self {
+        Self {
+            recording: entry.recording.clone(),
+            began: entry.began.clone(),
+        }
+    }
+
+    fn in_roster(roster: &Roster) -> Self {
+        Self {
+            recording: roster.recording.clone(),
+            began: roster.server.clone().map(|server| Began {
+                map: roster.map.clone(),
+                server,
+            }),
+        }
+    }
 }
 
 impl KnownDemos {
-    /// The memory in `file`; empty when it is missing, unreadable or another version's.
+    /// The memory in `file`, read while nobody writes it; empty when it is missing,
+    /// unreadable or another version's.
     pub fn load(file: &Path) -> Self {
+        let _one_at_a_time = lock_or_recover(&STORE);
         Self::load_to_change(file).unwrap_or_default()
     }
 
@@ -145,11 +194,16 @@ impl KnownDemos {
     }
 
     /// The entry of the file at `path`, while the file is as it was.
-    fn at(&self, path: &Path, stamp: Stamp) -> Option<&Known> {
+    pub(crate) fn at(&self, path: &Path, stamp: Stamp) -> Option<&Known> {
         self.disk
             .files
             .get(&comparable_path(path))
             .filter(|k| k.has(stamp))
+    }
+
+    /// Every entry, with its file's [`comparable_path`].
+    pub(crate) fn files(&self) -> impl Iterator<Item = (&String, &Known)> {
+        self.disk.files.iter()
     }
 
     /// The demo at `path` as a scan just read it. Its start is read for the
@@ -157,14 +211,14 @@ impl KnownDemos {
     /// gone or its start can't be read: it isn't remembered.
     pub fn opened(&self, path: &Path, scan: ScannedAs) -> Option<Opened> {
         let stamp = hl_demo_auditor::stamp(path)?;
-        let recording = match self.at(path, stamp) {
-            Some(known) => known.recording.clone(),
-            None => read_recording(path)?,
+        let start = match self.at(path, stamp) {
+            Some(known) => DemoStart::known(known),
+            None => DemoStart::read(path)?,
         };
         Some(Opened {
             path: path.to_path_buf(),
             stamp,
-            recording,
+            start,
             scan: Some(scan),
         })
     }
@@ -176,7 +230,8 @@ impl KnownDemos {
             path: demo.path.display().to_string(),
             size: demo.stamp.size,
             modified_ns: demo.stamp.modified_ns,
-            recording: demo.recording,
+            recording: demo.start.recording,
+            began: demo.start.began,
             // A file as it was keeps what an earlier scan said of it.
             scan: demo.scan.or_else(|| before.and_then(|k| k.scan.clone())),
         };
@@ -306,7 +361,7 @@ impl Stores {
         }
     }
 
-    fn is_own(&self, key: &str) -> bool {
+    pub(crate) fn is_own(&self, key: &str) -> bool {
         self.own_folders
             .iter()
             .any(|f| key.starts_with(&format!("{}\\", comparable_path(f))))
@@ -333,10 +388,7 @@ fn look(
     opened: bool,
     online_only: &dyn Fn(&Path) -> bool,
 ) -> Lookup {
-    let known = {
-        let _one_at_a_time = lock_or_recover(&STORE);
-        KnownDemos::load(&stores.known)
-    };
+    let known = KnownDemos::load(&stores.known);
     let mut finder = Finder {
         rosters: &RosterCache::load(&stores.rosters),
         known: &known,
@@ -403,21 +455,23 @@ impl Finder<'_> {
         }
         let stamp = hl_demo_auditor::stamp(path)?;
         let entry = self.known.at(path, stamp);
-        let remembered = entry
-            .map(|k| k.recording.clone())
-            .or_else(|| self.rosters.recording_of(path, stamp));
-        let recording = match remembered {
-            Some(recording) => recording,
+        let remembered = entry.map(DemoStart::known).or_else(|| {
+            let roster = self.rosters.roster_at(path, stamp);
+            roster.map(DemoStart::in_roster)
+        });
+        let start = match remembered {
+            Some(start) => start,
             // Reading one that is only in the cloud would download it.
-            None if self.opened && !(self.online_only)(path) => read_recording(path)?,
+            None if self.opened && !(self.online_only)(path) => DemoStart::read(path)?,
             _ => return None,
         };
+        let recording = start.recording.clone();
         let scan = demo.scan_of(stamp);
         if entry.is_none_or(|k| scan.is_some() && k.scan.as_ref() != scan) {
             self.learned.push(Opened {
                 path: path.to_path_buf(),
                 stamp,
-                recording: recording.clone(),
+                start,
                 scan: scan.cloned(),
             });
         }
@@ -449,18 +503,12 @@ impl Finder<'_> {
                 },
             );
         }
-        for file in self.rosters.files_of(wanted) {
+        for file in self.rosters.recording_files() {
             // What a scan said is worth more than the roster's quick read.
-            if self.has_scanned(file.recording, file.key) {
+            if !wanted.contains(file.recording) || self.has_scanned(file.recording, file.key) {
                 continue;
             }
-            let written = file.path.unwrap_or(file.key);
-            let on_drive = on_disk(Path::new(written), file.stamp, &mut self.presence);
-            // An older entry's spelling is asked of the disk, so only once that answers.
-            let path = match (file.path, &on_drive) {
-                (None, OnDrive::There) => shown(Path::new(file.key)),
-                _ => written.to_string(),
-            };
+            let (path, on_drive) = searched_on_disk(&file, &mut self.presence);
             self.add(
                 file.recording,
                 file.key,
@@ -469,8 +517,8 @@ impl Finder<'_> {
                     path,
                     size: file.stamp.size,
                     scan: None,
-                    length_secs: file.length_secs,
-                    maps: file.maps.to_vec(),
+                    length_secs: file.roster.length_secs,
+                    maps: file.roster.maps.clone(),
                     drive_gone: false,
                 },
             );
@@ -542,7 +590,7 @@ impl Finder<'_> {
 }
 
 /// Where a remembered file is now.
-enum OnDrive {
+pub(crate) enum OnDrive {
     /// There, and as it was.
     There,
     /// Its drive isn't.
@@ -554,7 +602,7 @@ enum OnDrive {
     Unknown,
 }
 
-fn on_disk(path: &Path, was: Stamp, presence: &mut FilePresence) -> OnDrive {
+pub(crate) fn on_disk(path: &Path, was: Stamp, presence: &mut FilePresence) -> OnDrive {
     if !presence.drive_answers(path) {
         return OnDrive::DriveGone;
     }
@@ -566,6 +614,21 @@ fn on_disk(path: &Path, was: Stamp, presence: &mut FilePresence) -> OnDrive {
         }
         Err(_) => OnDrive::Unknown,
     }
+}
+
+/// The path of a file that Find by Player read, for showing, and where it is now.
+pub(crate) fn searched_on_disk(
+    file: &RecordingFile,
+    presence: &mut FilePresence,
+) -> (String, OnDrive) {
+    let written = file.path.unwrap_or(file.key);
+    let on_drive = on_disk(Path::new(written), file.stamp, presence);
+    // An older entry's spelling is asked of the disk, so only once that answers.
+    let path = match (file.path, &on_drive) {
+        (None, OnDrive::There) => shown(Path::new(file.key)),
+        _ => written.to_string(),
+    };
+    (path, on_drive)
 }
 
 /// `path`, which an older Find by Player kept only in lower case, as the disk writes

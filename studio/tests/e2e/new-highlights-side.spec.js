@@ -60,8 +60,9 @@ const problems = (page) => lines(page).evaluateAll((all) => all.flatMap((line, n
 for (const [width, height] of [[1440, 900], [1000, 700], [800, 600]]) {
   test(`the open demo's name is whole and nothing is cut, ${width}px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await bootSide(page);
+    await bootSide(page, { match: makeCopies()[1] });
     await expect(side(page).getByRole('heading', { name: NAMES.AVALANCHE })).toBeVisible();
+    await expect(foot(page).getByRole('button', { name: 'Add it' })).toBeVisible();
     await expect(facts(page)).toHaveText('m00cat · dod_avalanche · 24:30 · 6 highlights');
     for (const name of [NAMES.AVALANCHE, NAMES.HLTV]) {
       await openDemo(page, name);
@@ -451,8 +452,9 @@ const HLTV = { is_pov: false, local_player_index: null, recorder_id: null, recor
 for (const [width, height, kind, more] of [[1440, 700, 'a POV', {}], [800, 600, 'an HLTV', HLTV]]) {
   test(`Tab goes by where things stand in ${kind} demo, and what it reaches is in sight, ${width}px wide`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await bootSide(page, { demos: [{ ...longDemo(2), ...more }] });
+    await bootSide(page, { demos: [{ ...longDemo(2), ...more }], match: makeCopies()[1] });
     await expect(lines(page)).toHaveCount(12);
+    await expect(foot(page).getByRole('button', { name: /^Add/ })).toBeVisible();
     await arrow(lines(page).nth(1)).click();
     await side(page).locator('.highlights-more').focus();
     /** Where the focus is: its line, its place in that line, and whether what stays on top or below covers it. */
@@ -894,4 +896,29 @@ test('a better copy on a drive that is not connected is named, and Switch waits 
   await expect(swap).toHaveAttribute('title', 'Connect its drive first');
   await notice.getByRole('button', { name: 'Keep this one' }).click();
   await expect(notice).toHaveCount(0);
+});
+
+test('the HLTV demo of the match on this PC is one quiet line, and Add it brings it in', async ({ page }) => {
+  const [first, second] = makeCopies();
+  const hltv = { ...second, path: 'E:/hltv/kalt_hltv.dem', name: 'kalt_hltv.dem', is_pov: false, file_key: '300000000-9', recorder_id: null, recorder_name: null };
+  await bootSide(page, { demos: [first], name: NAMES.DAMAGED, scanned: true, match: hltv });
+  const line = foot(page).locator('.highlights-match');
+  await expect(line).toHaveText('The HLTV demo of this match is on this PC too.Add it');
+  await line.getByRole('button', { name: 'Add it' }).click();
+  await expect(page.locator('.demo-card')).toHaveCount(2);
+  await expect(side(page).locator('.highlights-title')).toHaveText(NAMES.DAMAGED);
+  await expect(line).toBeHidden();
+  await expect(foot(page).getByRole('button', { name: 'Open Clips' })).toBeFocused();
+});
+
+test('a demo with no highlights has the match\'s line at its foot, and nothing else there', async ({ page }) => {
+  const [damaged, whole] = makeCopies();
+  await bootSide(page, { demos: [{ ...damaged, damage: null, streaks: [] }], name: NAMES.DAMAGED, scanned: true, match: { ...whole, is_pov: false, file_key: '300000000-9' } });
+  await expect(foot(page).getByRole('button', { name: 'Add it' })).toBeVisible();
+  await expect(foot(page).getByRole('button', { name: 'Open Clips' })).toBeHidden();
+  await expect(foot(page).locator('p')).toBeHidden();
+  // Once it is added, the focus goes to what is there.
+  await foot(page).getByRole('button', { name: 'Add it' }).click();
+  await expect(foot(page)).toBeHidden();
+  await expect(side(page).locator('.highlights-review')).toBeFocused();
 });

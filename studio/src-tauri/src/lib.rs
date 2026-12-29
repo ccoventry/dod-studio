@@ -290,6 +290,7 @@ pub fn run() {
             player_search_cmd::find_demos_by_player,
             player_search_cmd::cancel_player_search,
             known_demos_cmd::other_demo_copies,
+            known_demos_cmd::match_demos_of,
             activity_log_cmd::log_frontend_event,
             activity_log_cmd::get_activity_log_path,
             executable_paths_cmd::validate_paths,

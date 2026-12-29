@@ -160,7 +160,7 @@ html.new-ui .highlights-says-damage .detail-damage-warning {
   color: var(--muted);
 }
 
-html.new-ui #detail-pane .highlights-better button[aria-disabled="true"] {
+html.new-ui #detail-pane :is(.highlights-better, .highlights-match) button[aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
 }
@@ -630,6 +630,18 @@ html.new-ui #detail-pane .highlights-link {
 
 .highlights-foot > p {
   flex: 1 1 220px;
+}
+
+.highlights-match {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 10px;
+}
+
+html.new-ui #detail-pane .highlights-foot > [hidden] {
+  display: none;
 }
 
 /* ── Narrow lists and low windows ──────────────────────────────────────────── */

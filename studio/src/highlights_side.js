@@ -73,12 +73,13 @@ function greyWhileSending(review) {
 
 /**
  * @param {object} app  getDemos(), reviewMode (review_mode.js), getTakeIndex(), copies
- *   (queue_covered_demos.js) for a demo with a better copy, and the Clips page's
+ *   (queue_covered_demos.js) for a demo with a better copy, addDemos(paths), which scans
+ *   them into the project, and the Clips page's
  *   openClips(pick) and what it knows of the capture batch, `batch` (clips_page.js).
  * @returns {{ show: () => void, hide: () => void }}  Each does nothing when the
  *   side is already that way.
  */
-export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, copies, batch, openClips }) {
+export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, copies, addDemos, batch, openClips }) {
   // What hide() undoes, last first; null while hidden.
   let undo = null;
   // The demos listed and what their list is called.
@@ -86,7 +87,7 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, copie
   // streak -> its clip, per demo, for those the Clips page lists; read again before
   // each draw and after each change, as a take or a mark may have come since.
   let clips = new Map();
-  const foot = createHighlightsFoot({ getDemos, batch, openClips: showClips });
+  const foot = createHighlightsFoot({ getDemos, batch, openClips: showClips, addDemos });
 
   const clipsOf = (demo) => {
     if (!clips.has(demo)) clips.set(demo, new Map(collectClips([demo], getTakeIndex()).map((clip) => [clip.streak, clip])));

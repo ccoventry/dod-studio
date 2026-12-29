@@ -80,10 +80,11 @@ function makeProject(demos) {
 
 /** Boots the shell in the new look with a project of `demos` open and its demo `name` opened.
  *  `outside`: a demo that isn't in the project, a copy of the first of them, that nobody scanned
- *  yet; `driveGone`: its drive isn't there. `scanned`: they have all that a scan now reads, so Studio doesn't offer to scan them again. */
-export async function bootSide(page, { demos = makeDemos(), name = NAMES.AVALANCHE, scanned = false, outside = null, driveGone = false } = {}) {
+ *  yet; `driveGone`: its drive isn't there. `match`: the one demo there is of every
+ *  other one's match, not in the project. `scanned`: they have all that a scan now reads, so Studio doesn't offer to scan them again. */
+export async function bootSide(page, { demos = makeDemos(), name = NAMES.AVALANCHE, scanned = false, outside = null, driveGone = false, match = null } = {}) {
   await bootList(page, { demos: [] });
-  await page.evaluate(([json, other, away]) => {
+  await page.evaluate(([json, other, away, hltv]) => {
     window.__reviews = [];
     Object.assign(window.__mockInvokeHandlers, {
       'plugin:dialog|open': () => 'D:/projects/WSOD.dodstudio',
@@ -91,6 +92,8 @@ export async function bootSide(page, { demos = makeDemos(), name = NAMES.AVALANC
       files_exist: ({ paths }) => paths.map(() => true),
       other_demo_copies: ({ demos: asked }) => asked.map(({ path }) => (other && path !== other.path
         ? [{ path: other.path, size: 200_000_000, lengthSecs: other.playback_frames / other.tickrate, maps: other.signon_maps, scan: null, driveGone: away }] : [])),
+      match_demos_of: ({ path }) => (hltv && path !== hltv.path ? [{ path: hltv.path, files: [hltv.path] }] : []),
+      ...(hltv && { scan_directory: () => ({ demos: [hltv], unchanged: 0, copies: [], cancelled: false }) }),
       ...(other && { scan_directory: () => ({ demos: [other], unchanged: 0, copies: [], cancelled: false }) }),
       take_capture_states: ({ takeFolders }) => takeFolders.map(() => ({ exists: true, renders: [] })),
       locate_rendered_videos: ({ paths }) => paths,
@@ -102,7 +105,7 @@ export async function bootSide(page, { demos = makeDemos(), name = NAMES.AVALANC
       },
     });
     document.querySelector('#load-project-btn').click();
-  }, [makeProject(demos), outside, driveGone]);
+  }, [makeProject(demos), outside, driveGone, match]);
   // The offer to scan the project's demos again.
   if (!scanned) await page.locator('#themed-confirm-cancel-btn').click();
   await page.locator('#master-demo-table-body .demo-card').nth(demos.length - 1).waitFor();
