@@ -30,10 +30,10 @@
 
   <script type="module">
     window.__mockInvokeHandlers = {
-      find_multi_map_demos_cmd: () => [
+      find_multi_map_demos_cmd: () => ({ unread: [], demos: [
         { path: 'C:\\demos\\two.dem', size_bytes: 88000000, maps: ['dod_lennon2', 'dod_lennon2'], source: 'scan', split_files: ['two_dod_lennon2_1.dem', null] },
         { path: 'C:\\demos\\sub\\three.dem', size_bytes: 90000000, maps: ['dod_armory_b6', 'dod_avalanche', 'dod_armory_b6'], source: 'cache' },
-      ],
+      ] }),
       demo_map_segments: ({ path }) => (window.__holdSegments ? new Promise((r) => { window.__releaseSegments = r; }) : Promise.resolve()).then(() => path.endsWith('two.dem')
         ? [
           { index: 0, map: 'dod_lennon2', map_checksum: 1, start_seconds: 0, end_seconds: 1288.3, frames: 1 },

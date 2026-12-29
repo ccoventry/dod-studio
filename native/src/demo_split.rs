@@ -33,6 +33,7 @@ use dem::types::{
     NetworkMessageType,
 };
 
+use crate::demo_split_check::{content_of_map, date_piece, map_ended, piece_seconds};
 pub use crate::demo_split_pieces::CutShort;
 use crate::demo_split_pieces::{Pieces, already_split, to_recycle_bin, write_piece};
 
@@ -177,7 +178,7 @@ fn has_full_snapshot(frame: &Frame) -> bool {
 
 /// Where each map starts in a parsed demo: (entry, frame) of its
 /// `SvcServerInfo`. The first map starts at entry 0, frame 0.
-fn starts(demo: &Demo) -> Vec<(usize, usize)> {
+pub(crate) fn starts(demo: &Demo) -> Vec<(usize, usize)> {
     let mut out = vec![(0, 0)];
     for (ei, e) in demo.directory.entries.iter().enumerate().skip(1) {
         for (fi, f) in e.frames.iter().enumerate() {
@@ -190,7 +191,7 @@ fn starts(demo: &Demo) -> Vec<(usize, usize)> {
 }
 
 /// A directory entry's type for playback frames (`DEMO_NORMAL`).
-const PLAYBACK_ENTRY: i32 = 1;
+pub(crate) const PLAYBACK_ENTRY: i32 = 1;
 
 /// Where the last map ends: the last playback entry, given every entry's
 /// type in order, or the last entry when none is one. HLAE's demo tools add
@@ -293,7 +294,7 @@ pub fn segments(demo: &Demo) -> Vec<MapSegment> {
         .collect()
 }
 
-fn next_section(time: f32, frame: i32) -> Frame {
+pub(crate) fn next_section(time: f32, frame: i32) -> Frame {
     Frame {
         time,
         frame,
@@ -312,6 +313,16 @@ fn entry_like(template: &DirectoryEntry, frames: Vec<Frame>, playback: bool) -> 
     }
     e.frames = frames;
     e
+}
+
+/// The last frame of the signon that starts `map_frames`: the last full
+/// snapshot of the run that follows the baseline. `None` when it has none.
+pub(crate) fn signon_end(map_frames: &[Frame]) -> Option<usize> {
+    let mut end = map_frames.iter().position(has_full_snapshot)?;
+    while map_frames.get(end + 1).is_some_and(has_full_snapshot) {
+        end += 1;
+    }
+    Some(end)
 }
 
 /// The demo holding only map `index` of `demo`, or `None` when there is no
@@ -350,16 +361,7 @@ pub fn extract(
         .filter(|(e, _)| *e == ei)
         .map_or(source.len(), |(_, f)| *f);
     let map_frames = &source[fi..end];
-    // The signon runs to the last full snapshot of the run that follows the
-    // baseline.
-    let first_full = map_frames.iter().position(has_full_snapshot)?;
-    let mut signon_end = first_full;
-    while map_frames
-        .get(signon_end + 1)
-        .is_some_and(has_full_snapshot)
-    {
-        signon_end += 1;
-    }
+    let signon_end = signon_end(map_frames)?;
 
     let mut loading: Vec<Frame> = map_frames[..=signon_end]
         .iter()
@@ -726,8 +728,8 @@ fn left_out(segs: &[MapSegment], keep: &[usize]) -> Vec<LeftOut> {
 }
 
 /// Writes maps `keep` of the demo at `path` as demos of their own, next to
-/// it, and checks each one reads back as a demo with exactly that one map.
-/// The original is never changed. A map's BSP checksum, for a header that
+/// it, and checks each one reads back as a demo with exactly that one map and
+/// every frame of it. The original is never changed. A map's BSP checksum, for a header that
 /// needs one, is looked up in the demo's own `maps` folder and then in
 /// `map_dirs`.
 pub fn split_file(
@@ -850,8 +852,12 @@ fn split_file_recycling(
         .unwrap_or_default();
     let pieces = if auto {
         let maps: Vec<String> = segs.iter().map(|s| s.map.clone()).collect();
+        let lengths: Vec<f32> = (0..segs.len())
+            .map(|i| piece_seconds(&demo, &segs, i))
+            .collect();
         already_split(
             &segs,
+            &lengths,
             keep,
             &crate::demo_maps_scan::split_files(path, &maps),
             dir,
@@ -865,6 +871,7 @@ fn split_file_recycling(
         }
     };
     let keep = pieces.missing;
+    let recorded = std::fs::metadata(path).and_then(|m| m.modified()).ok();
     let mut done = SplitDone {
         written: Vec::new(),
         already: pieces.already,
@@ -926,6 +933,16 @@ fn split_file_recycling(
                 back_segs.len(),
             ));
         }
+        let had = content_of_map(&demo, &bytes, i);
+        let has = content_of_map(&back, &out, 0);
+        if had != has {
+            return Err(crate::messages::demo_split::map_is_incomplete(
+                i + 1,
+                &seg.map,
+                has.map_or(0, |c| c.frames),
+                had.map_or(0, |c| c.frames),
+            ));
+        }
         if cancel() {
             done.cancelled = true;
             return Ok(done);
@@ -933,6 +950,8 @@ fn split_file_recycling(
         let name = split_name(&stem, &segs, seg);
         let there = pieces.in_the_way.iter().find(|f| f.index == i);
         let (target, cut_short) = write_piece(dir, &name, &out, there, recycle)?;
+        date_piece(&target, recorded.and_then(|at| map_ended(at, &segs, i)));
+        crate::forget_analysis(&target);
         done.cut_short.extend(cut_short);
         done.written.push(Written {
             index: i,

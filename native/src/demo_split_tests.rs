@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::{demo_in_own_folder, two_map_demo};
 
 fn ci_fixture() -> Vec<u8> {
     std::fs::read(concat!(
@@ -471,73 +472,6 @@ fn a_cancelled_split_writes_nothing_and_says_so() {
     let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
     assert_eq!(left.len(), 1, "only the original");
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// The CI fixture recorded as a demo of two maps: its whole playback, then
-/// its signon again, as a level change re-sends it, and the first `second`
-/// seconds of its playback as the next map, on the clock after the first's.
-/// With `closing_at_zero` the playback entry closes on a frame stamped 0 s,
-/// as a repair of a cut-off demo wrote it before #2368; otherwise on the
-/// last frame's clock, as the game closes one.
-fn two_map_demo(second: f32, closing_at_zero: bool) -> Vec<u8> {
-    let bytes = ci_fixture();
-    let mut demo = dem::open_demo_from_bytes(&bytes).unwrap();
-    let is_body =
-        |f: &Frame| !matches!(f.frame_data, FrameData::NextSection | FrameData::DemoStart);
-    let signon: Vec<Frame> = demo.directory.entries[0]
-        .frames
-        .iter()
-        .filter(|f| is_body(f))
-        .cloned()
-        .collect();
-    let playback = &demo.directory.entries[1].frames;
-    let mut frames: Vec<Frame> = playback
-        .iter()
-        .filter(|f| !matches!(f.frame_data, FrameData::NextSection))
-        .cloned()
-        .collect();
-    let body: Vec<Frame> = playback.iter().filter(|f| is_body(f)).cloned().collect();
-    let (t0, n0) = (body[0].time, body[0].frame);
-    let (t_end, n_end) = frames.last().map(|f| (f.time, f.frame)).unwrap();
-    frames.extend(signon.into_iter().map(|mut f| {
-        f.time = t_end;
-        f.frame = n_end;
-        f
-    }));
-    frames.extend(
-        body.into_iter()
-            .filter(|f| f.time - t0 <= second)
-            .map(|mut f| {
-                f.time = t_end + (f.time - t0);
-                f.frame = n_end + (f.frame - n0);
-                f
-            }),
-    );
-    let (t_last, n_last) = frames.last().map(|f| (f.time, f.frame)).unwrap();
-    frames.push(if closing_at_zero {
-        next_section(0.0, 0)
-    } else {
-        next_section(t_last, n_last)
-    });
-    let e = &mut demo.directory.entries[1];
-    e.frame_count = frames.len() as i32;
-    e.track_time = t_last;
-    e.frames = frames;
-    demo.write_to_bytes_reusing_source_cancellable(&bytes, &|| false)
-        .unwrap()
-        .unwrap()
-}
-
-/// `bytes` as `two.dem` in a scratch folder of its own, for a split to
-/// write next to: (the folder, the demo).
-fn demo_in_own_folder(
-    name: &str,
-    bytes: &[u8],
-) -> (crate::test_support::Scratch, std::path::PathBuf) {
-    let dir = crate::test_support::Scratch::new(name);
-    let demo = dir.path().join("two.dem");
-    std::fs::write(&demo, bytes).unwrap();
-    (dir, demo)
 }
 
 #[test]

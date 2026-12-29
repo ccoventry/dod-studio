@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use hl_demo_auditor::repair::{holds_demo_header, lost_directory_in};
 
 use crate::demo_split::{MapSegment, Written, segments_in, split_name};
+use crate::demo_split_check::is_piece_length;
 use crate::messages::demo_split as messages;
 
 /// A file under a piece's name that an earlier split didn't finish: it does
@@ -44,8 +45,9 @@ pub(crate) struct InTheWay {
 /// answers for the demo `stem`). A file found under a piece's name counts
 /// only when it is a whole demo ([`holds_its_directory`]) of that one map:
 /// one cut short (an older build's split that failed while writing it) is
-/// written again (#2368), unless the whole piece is beside it under a number
-/// ([`numbered_beside`]).
+/// written again (#2368), and so is the map whose piece's name another
+/// recording has, told by its length (`lengths`, one per map of `segs`), unless
+/// the whole piece is beside it under a number ([`numbered_beside`]).
 ///
 /// Only a file under the name a split gives a piece today is in the way.
 /// `split_files` also answers the name used before (`<demo>_<map>.dem`),
@@ -53,6 +55,7 @@ pub(crate) struct InTheWay {
 /// nothing to do with the split.
 pub(crate) fn already_split(
     segs: &[MapSegment],
+    lengths: &[f32],
     keep: Vec<usize>,
     found: &[Option<String>],
     dir: &Path,
@@ -76,7 +79,8 @@ pub(crate) fn already_split(
             map: seg.map.clone(),
             seconds: seg.seconds(),
         };
-        let there = read_as_piece(&path, &seg.map);
+        let seconds = lengths.get(i).copied().unwrap_or(seg.seconds());
+        let there = read_as_piece(&path, &seg.map, seconds);
         if let Found::Piece { size_bytes } = there {
             pieces.already.push(already(&path, size_bytes));
             continue;
@@ -85,13 +89,13 @@ pub(crate) fn already_split(
         let piece_beside = || {
             numbered_beside(dir, name).find_map(|name| {
                 let path = dir.join(name);
-                match read_as_piece(&path, &seg.map) {
+                match read_as_piece(&path, &seg.map, seconds) {
                     Found::Piece { size_bytes } => Some(already(&path, size_bytes)),
                     Found::CutShort | Found::Other => None,
                 }
             })
         };
-        if cut_short && let Some(piece) = piece_beside() {
+        if let Some(piece) = piece_beside() {
             pieces.already.push(piece);
             continue;
         }
@@ -117,8 +121,9 @@ enum Found {
     Other,
 }
 
-/// Reads the file at `path` in full as the piece of the map `map`.
-fn read_as_piece(path: &Path, map: &str) -> Found {
+/// Reads the file at `path` in full as the piece of the map `map`, which is to
+/// be `seconds` long.
+fn read_as_piece(path: &Path, map: &str, seconds: f32) -> Found {
     let Ok(bytes) = std::fs::read(path) else {
         return Found::Other;
     };
@@ -126,9 +131,11 @@ fn read_as_piece(path: &Path, map: &str) -> Found {
         .filter(|b| holds_its_directory(b))
         .and_then(|b| segments_in(b).ok());
     match whole.as_deref() {
-        Some([only]) if only.map == map => Found::Piece {
-            size_bytes: bytes.len() as u64,
-        },
+        Some([only]) if only.map == map && is_piece_length(only.seconds(), seconds) => {
+            Found::Piece {
+                size_bytes: bytes.len() as u64,
+            }
+        }
         Some(_) => Found::Other,
         None => Found::CutShort,
     }

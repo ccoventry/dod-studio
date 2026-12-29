@@ -16,6 +16,7 @@ import { STRINGS } from './strings.js';
 import { clockLong } from './time_format.js';
 import { setAuditorFooter } from './auditor_footer.js';
 import { fileNameOf } from './path_display.js';
+import { unreadSentence, withSentences } from './unchecked_files.js';
 
 /** A map shorter than this is ticked off by default: almost always the next
  *  map loading as the recording stopped. */
@@ -103,12 +104,12 @@ export function initSplitPane() {
     updateFooter();
     showProgress(0, STRINGS.SPLIT.scanning(0, 0, ''));
     try {
-      const demos = await findMultiMapDemos(folder, !!recursive?.checked);
+      const { demos, unread } = await findMultiMapDemos(folder, !!recursive?.checked);
       reading = true;
       const listed = await readAndList(demos);
-      status.textContent = listed < demos.length
-        ? STRINGS.SPLIT.cancelledListed(listed, demos.length)
-        : STRINGS.SPLIT.found(demos.length);
+      const found = demos.length === 0 && unread.length > 0 ? STRINGS.SPLIT.NONE_AMONG_READ : STRINGS.SPLIT.found(demos.length);
+      const line = listed < demos.length ? STRINGS.SPLIT.cancelledListed(listed, demos.length) : found;
+      status.textContent = withSentences(line, unreadSentence(unread));
     } catch (err) {
       status.textContent = STRINGS.SPLIT.scanFailed(err);
     } finally {

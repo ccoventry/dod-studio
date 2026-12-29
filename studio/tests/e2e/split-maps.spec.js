@@ -81,7 +81,10 @@ test.describe('Split Maps', () => {
     await gotoHarness(page);
     await page.evaluate(() => {
       const list = window.__mockInvokeHandlers.find_multi_map_demos_cmd;
-      window.__mockInvokeHandlers.find_multi_map_demos_cmd = () => list().map((d) => (d.path.endsWith('three.dem') ? { ...d, split_files: ['three_part1.dem', null, null] } : d));
+      window.__mockInvokeHandlers.find_multi_map_demos_cmd = () => ({
+        unread: [],
+        demos: list().demos.map((d) => (d.path.endsWith('three.dem') ? { ...d, split_files: ['three_part1.dem', null, null] } : d)),
+      });
     });
     await findDemos(page);
     const three = demo(page, 'three.dem');
@@ -89,6 +92,19 @@ test.describe('Split Maps', () => {
     await expect(three.locator('.split-keep').nth(0)).not.toBeChecked();
     await expect(three.locator('.split-keep').nth(1)).toBeChecked();
     await expect(page.locator('#footer-audit-summary')).toHaveText('Multi-map demos: 2 | Already split: 1');
+  });
+
+  test('a demo that could not be read is named after the count', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => {
+      const list = window.__mockInvokeHandlers.find_multi_map_demos_cmd;
+      window.__mockInvokeHandlers.find_multi_map_demos_cmd = () => ({ ...list(), unread: [{ path: 'C:\\demos\\held.dem', error: 'in use' }] });
+    });
+    await page.locator('#audit-target-folder-input').fill('C:\\demos');
+    await page.locator('.auditor-tab-btn[data-auditor-tab="split"]').click();
+    await page.locator('#split-find-btn').click();
+    await expect(page.locator('#split-status')).toHaveText(
+      "2 demos with more than one map. 1 file couldn't be read, so it wasn't checked: held.dem (in use).");
   });
 
   test('Split sends the ticked maps and lists what was written', async ({ page }) => {

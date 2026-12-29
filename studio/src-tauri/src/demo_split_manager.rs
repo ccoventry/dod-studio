@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use native::demo_maps_scan::{DemoMaps, find_multi_map_demos};
+use native::demo_maps_scan::{MultiMapSearch, find_multi_map_demos};
 use native::demo_split::{
     Keep, MapSegment, SplitDone, SplitProgress, Written, quick_demo_segments,
     split_file_cancellable,
@@ -41,7 +41,7 @@ pub async fn find_multi_map_demos_cmd(
     state: tauri::State<'_, DemoSplitManager>,
     folder: String,
     recursive: bool,
-) -> Result<Vec<DemoMaps>, String> {
+) -> Result<MultiMapSearch, String> {
     let cancel = Arc::clone(&state.cancel);
     cancel.store(false, Ordering::SeqCst);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
@@ -80,8 +80,15 @@ pub async fn find_multi_map_demos_cmd(
             &cancel,
             &mut progress,
         );
+        for demo in &found.unread {
+            native::log_markdown(&crate::messages::split::scan_unread(
+                demo.path.display(),
+                &demo.error,
+            ));
+        }
         native::log_markdown(&crate::messages::split::scan_ended(
-            found.len(),
+            found.demos.len(),
+            found.unread.len(),
             started.elapsed().as_secs_f64(),
             cancel.load(Ordering::Relaxed),
         ));
