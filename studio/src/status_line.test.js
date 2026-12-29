@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { STRINGS } from './strings.js';
-import { setStatusLine, uiStatusText } from './status_line.js';
+import { isSaidElsewhere, saidElsewhere, setStatusLine, uiStatusText } from './status_line.js';
 
 describe('capture status line (#534)', () => {
   it("drops the engine's log-only pointers", () => {
@@ -26,5 +26,18 @@ describe('capture status line (#534)', () => {
     vi.unstubAllGlobals();
     expect(el.textContent).toContain('Settings, under OBS');
     expect(el.title).toBe(el.textContent);
+  });
+
+  it('a line marked as said elsewhere in today’s look still is once the new look renamed it', () => {
+    const [today, renamed] = [STRINGS.FINISH.doneSummary(3, 1, 0), '3 clips ready, 1 failed — see the Clips page.'];
+    const el = { dataset: {}, textContent: today };
+    saidElsewhere(el);
+    expect(isSaidElsewhere(el)).toBe(true);
+    vi.stubGlobal('document', { documentElement: { classList: { contains: () => true } } });
+    el.textContent = renamed;
+    expect(isSaidElsewhere(el)).toBe(true);
+    el.textContent = 'Something new';
+    expect(isSaidElsewhere(el)).toBe(false);
+    vi.unstubAllGlobals();
   });
 });
