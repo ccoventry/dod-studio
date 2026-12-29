@@ -74,6 +74,39 @@ fn the_recorders_pov_demo_is_found_once_with_its_copy_named() {
 }
 
 #[test]
+fn a_test_made_copy_is_left_out_and_counted() {
+    let dir = library("player_search_test_made");
+    let fixture = crate::test_support::ci_fixture();
+    std::fs::write(dir.path().join("dstest_fixture.dem"), &fixture).unwrap();
+    let cache = dir.path().join("cache").join("player_search.json");
+
+    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!(outcome.test_demos, 1);
+    assert_eq!(outcome.demos_found, 3);
+    assert_eq!(outcome.matches.len(), 1);
+    assert_eq!(outcome.matches[0].copies.len(), 1);
+}
+
+#[test]
+fn a_picked_test_folder_is_searched_beside_the_folder_around_it() {
+    let dir = library("player_search_test_folder");
+    let tests = dir.path().join("dstest");
+    std::fs::create_dir_all(&tests).unwrap();
+    std::fs::write(tests.join("a.dem"), crate::test_support::ci_fixture()).unwrap();
+    let cache = dir.path().join("cache").join("player_search.json");
+    let mut both = request(dir.path(), recorder_query(), &ALL_KINDS);
+    // In another letter case, as a typed or saved path can be: the walk then
+    // reaches the demo by two spellings.
+    both.folders.push(dir.path().join("DSTEST"));
+
+    let outcome = run(&both, &cache);
+
+    assert_eq!(outcome.test_demos, 0);
+    assert_eq!(outcome.demos_found, 4);
+}
+
+#[test]
 fn a_second_search_reads_no_demo() {
     let dir = library("player_search_warm");
     let cache = dir.path().join("cache").join("player_search.json");
@@ -631,7 +664,7 @@ fn a_trim_of_a_found_demo_is_listed_as_its_other_length_not_a_row() {
     assert_ne!(other.key, found.key);
     assert!(
         crate::messages::player_search::ended_line(&outcome)
-            .contains(", 1 other length(s) of a listed recording folded into its row"),
+            .contains(", 1 other length of a listed recording folded into its row"),
         "the activity log counts them"
     );
 }
@@ -721,9 +754,8 @@ fn a_version_2_roster_has_only_its_start_read_for_the_recording_key() {
         "both rosters had only their start read"
     );
     assert!(
-        crate::messages::player_search::ended_line(&outcome).contains(
-            ", 2 from the cache, 0 read, 1 match(es), 2 start(s) read for the new grouping"
-        ),
+        crate::messages::player_search::ended_line(&outcome)
+            .contains(", 2 from the cache, 0 read, 1 match, 2 starts read for the new grouping"),
         "the activity log names the start reads apart"
     );
     assert_eq!(outcome.matches.len(), 1);
@@ -849,7 +881,7 @@ fn a_start_that_cannot_be_read_is_counted_logged_and_tried_again() {
     assert!(run.cache.needs_recording("k"), "tried again next search");
     let line = crate::messages::player_search::ended_line(outcome);
     assert!(
-        line.contains(", 1 start(s) could not be read, tried again next search (first: "),
+        line.contains(", 1 start could not be read, tried again next search (first: "),
         "{line}"
     );
 }

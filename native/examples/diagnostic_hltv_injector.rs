@@ -1,4 +1,4 @@
-#![allow(unused_mut, unused_variables, unused_assignments, dead_code)]
+#![expect(unused_variables, dead_code, reason = "R&D probe, not shipped code")]
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -10,7 +10,6 @@ const NETMSG_INFO_SIZE: usize = 464;
 const DIR_ENTRY_SIZE: usize = 92;
 const MAX_PAYLOAD_LIMIT_BYTES: usize = 2_097_152;
 
-#[allow(dead_code)]
 fn write_hltv_director_frame(
     writer: &mut BufWriter<File>,
     time: f32,
@@ -38,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Path::new("local/demos/hltv_test.dem")
     };
-    let output_path = Path::new("local/demos/hltv_test_out.dem");
+    let output_path = Path::new("local/demos/dstest_hltv_out.dem");
 
     if !input_path.exists() {
         eprintln!("Input demo not found at {}", input_path.display());

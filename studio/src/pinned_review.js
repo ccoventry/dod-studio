@@ -53,6 +53,7 @@ function showList(pinned) {
   const message = document.createElement('p');
   message.textContent = S.MESSAGE;
   const list = document.createElement('div');
+  list.className = 'pinned-review-list';
   list.style.cssText = 'display: flex; flex-direction: column; gap: 6px; margin: 10px 0; max-height: 50vh; overflow-y: auto;';
   const boxes = pinned.map((folder) => {
     const label = document.createElement('label');

@@ -14,7 +14,7 @@ Configuration > **Players**. Add each player (from the queue's demos, or by Stea
 
 ## 2. Render, then export
 
-Capture and render the highlights as usual. Then on the Render tab click **Export VEGAS EDL…** and save the EDL. Studio saves it as a `.txt` because VEGAS Pro's File > Import > EDL Text File dialog only lists `*.txt`. Studio writes writes two files:
+Capture and render the highlights as usual. Then on the Render tab click **Export VEGAS EDL…** and save the EDL. Studio saves it as a `.txt` because VEGAS Pro's File > Import > EDL Text File dialog only lists `*.txt`. Studio writes two files:
 
 - `dod_highlights.txt`: the finished renders, one after another (#110), in VEGAS's own EDL text format: a HUD-only render goes on its own video track above its clip (#1251).
 - `dod_highlights.dodstudio.json`: the clip list. For each clip: its file, whose highlight it is (SteamID, the **Use as** name or else the in-game name) and that player's nameplate path.

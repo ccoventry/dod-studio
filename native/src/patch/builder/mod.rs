@@ -575,7 +575,7 @@ fn primer_job(
 
     // Every patched demo lands directly in the game's own dod/ folder --
     // that's the only place GoldSrc's `playdemo` can find it. This used
-    // to resolve to capture_directories[0] instead, with capture_engine.rs
+    // to resolve to capture_directories[0] instead, with the capture engine
     // copying it into dod/ as a second step -- pure redundant I/O, since
     // that copy loop already ran everything upfront before hl.exe even
     // launched, so dod/'s drive needed the full batch footprint either

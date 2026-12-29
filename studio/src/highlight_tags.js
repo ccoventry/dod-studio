@@ -110,9 +110,9 @@ function longestFastRun(shots) {
   return { kills, count: fast.filter((run) => run.kills === kills).length };
 }
 
-/** A sniper rifle's kill without its scope. Only `false` says so: `null` is a
- *  demo that didn't tell. */
-const isNoscope = ({ weapon, fired }) => isSniperRifle(weapon) && fired?.zoomed === false;
+/** A sniper rifle's kill without its scope: `fired` is the scan's `shots` entry
+ *  for it. Only `false` says so: `null` is a demo that didn't tell. */
+export const isNoscope = ({ weapon, fired }) => isSniperRifle(weapon) && fired?.zoomed === false;
 
 /** A lone bullet from an automatic or a pistol, from a distance. */
 const isSnipe = ({ kind, fired, distance }) => SNIPE_KINDS.has(kind)
