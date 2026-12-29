@@ -316,6 +316,11 @@ pub(super) struct ChainJob<'a> {
     pub spectate: Option<String>,
 }
 
+/// The Initial Delay, in demo ticks.
+fn initial_delay_ticks(config: &PatcherConfig, demo_fps: f32) -> i32 {
+    (config.initial_delay * demo_fps) as i32
+}
+
 /// A chain job's scheduled commands as they are built.
 ///
 /// Commands are kept in the order they are pushed, and [`Self::into_sorted`]
@@ -341,15 +346,24 @@ impl<'a> JobSchedule<'a> {
     /// with nothing drawn. The markers never come after clip 1's own: a
     /// DEMO_START ends the clip recording as one that never stopped
     /// (goldsrc-hooks `clip_log.rs`).
+    ///
+    /// The Initial Delay is a patched demo's setting, hidden with Seek Between
+    /// Clips on. The hook waits for the demo itself, so there it never holds
+    /// the fast-forward back: that starts a tick ahead of the speed drop at
+    /// the latest, whenever there is anything ahead of it.
     pub fn start(config: &'a PatcherConfig, job: ChainJob<'a>, clip_1_speed_drop: i32) -> Self {
-        let initial_delay_ticks = (config.initial_delay * job.demo_fps) as i32;
+        let latest_opening = if config.hook_runs_batch {
+            (clip_1_speed_drop - 1).max(0)
+        } else {
+            clip_1_speed_drop
+        };
+        let opening_tick = initial_delay_ticks(config, job.demo_fps).min(latest_opening);
         let mut schedule = JobSchedule {
             config,
             job,
-            fast_forwards_to_clip_1: clip_1_speed_drop > initial_delay_ticks,
+            fast_forwards_to_clip_1: clip_1_speed_drop > opening_tick,
             commands: Vec::new(),
         };
-        let opening_tick = initial_delay_ticks.min(clip_1_speed_drop);
         if schedule.fast_forwards_to_clip_1 {
             schedule.push(opening_tick, "sys_fast_forward");
         }
@@ -369,8 +383,8 @@ impl<'a> JobSchedule<'a> {
         );
         schedule.push_echos(opening_tick, &demo_start);
 
-        // Fast-forward towards clip 1 starts at the very same tick as
-        // DEMO_START above — playback has nothing to do before it. Read back
+        // The run-up to clip 1, if there is any, starts at the very same tick
+        // as DEMO_START above — playback has nothing to do before it. Read back
         // as `MarkerKind::NextClip` for the "fast-forwarding to clip N of M"
         // OS notification (issue #98).
         schedule.push_next_clip(opening_tick, 1);
@@ -391,6 +405,28 @@ impl<'a> JobSchedule<'a> {
         if let Some(target) = self.job.spectate.clone() {
             self.push(tick, IN_EYE);
             self.push(tick, target);
+        }
+    }
+
+    /// Puts the camera on the player again for a patched clip 1 that nothing
+    /// fast-forwards to. Its other lines may run on the demo's very first
+    /// frame, where `ds_spec_target` does nothing while the spectator view or
+    /// the player isn't up yet, and the hook, unlike a patched demo, waits for
+    /// the demo to settle. Once at the Initial Delay, and at the record start
+    /// too unless the delay comes between the speed drop and it: a Scheduled
+    /// Command that moves the camera there is left alone where it can be.
+    fn push_spectate_again(&mut self, window: &ClipWindow) {
+        let delay = initial_delay_ticks(self.config, self.job.demo_fps);
+        let first = if delay > window.speed_drop_tick {
+            delay.min(window.record_start_tick)
+        } else {
+            window.record_start_tick
+        };
+        if first > window.speed_drop_tick {
+            self.push_spectate(first);
+        }
+        if delay > first && delay < window.record_stop_tick {
+            self.push_spectate(delay);
         }
     }
 
@@ -444,7 +480,9 @@ impl<'a> JobSchedule<'a> {
     /// never runs, once the demo's last block has handed over (the hook reads
     /// no line after its `next`, and a patched demo has made way for the next),
     /// else [`fast_forward_note`]'s. `None` when there is nothing to say, as
-    /// ahead of a clip 1 that nothing fast-forwards to.
+    /// in the batch's first demo ahead of a clip 1 that nothing fast-forwards
+    /// to. A later patched demo still opens in the fast-forward that the one
+    /// before it ended in.
     pub(super) fn off_speed_note(
         &self,
         custom: &crate::patch::CustomCommand,
@@ -453,13 +491,26 @@ impl<'a> JobSchedule<'a> {
         window: &ClipWindow,
     ) -> Option<String> {
         if self.is_last_clip(clip_index) && target_tick > self.hand_over_tick(window) {
-            return Some(crate::messages::schedule::never_runs_after_the_last_clip(
-                crate::game_config::command_mask::masked(&custom.command),
-                custom.offset,
-                self.config.record_stop_trail + self.config.post_roll_seconds,
-            ));
+            let command = crate::game_config::command_mask::masked(&custom.command);
+            return Some(if window.cut_at_demo_end {
+                let held = self.hand_over_tick(window) - window.last_kill_frame as i32;
+                crate::messages::schedule::never_runs_past_the_demos_end(
+                    command,
+                    custom.offset,
+                    (held as f32 / self.job.demo_fps.max(1.0)).max(0.0),
+                )
+            } else {
+                crate::messages::schedule::never_runs_after_the_last_clip(
+                    command,
+                    custom.offset,
+                    self.config.record_stop_trail + self.config.post_roll_seconds,
+                )
+            });
         }
-        if clip_index == 0 && !self.fast_forwards_to_clip_1 && target_tick < window.speed_drop_tick
+        if self.job.index == 0
+            && clip_index == 0
+            && !self.fast_forwards_to_clip_1
+            && target_tick < window.speed_drop_tick
         {
             return None;
         }
@@ -510,6 +561,10 @@ impl<'a> JobSchedule<'a> {
 
             // At Sound Flush (Stage 1.5)
             self.push(sound_flush, "sys_sound");
+        }
+
+        if i == 0 && !self.fast_forwards_to_clip_1 && !self.config.hook_runs_batch {
+            self.push_spectate_again(window);
         }
 
         // OBS starts each take's recording on its AUDIO_SYNC

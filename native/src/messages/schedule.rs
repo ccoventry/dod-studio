@@ -42,6 +42,18 @@ pub fn never_runs_after_the_last_clip(command: impl Display, offset: f32, held: 
     )
 }
 
+/// [`never_runs_after_the_last_clip`] for a last clip that the demo's end cuts
+/// short: only a shorter offset helps there. `held` is rounded down to the
+/// tenth shown, so the offset advised is one that runs.
+pub fn never_runs_past_the_demos_end(command: impl Display, offset: f32, held: f32) -> String {
+    let held = (held * 10.0).floor() / 10.0;
+    format!(
+        "⚠️ **Scheduled command never runs after a demo's last clip** — `{command}` is set \
+         {offset:.1}s after the highlight, but the demo ends just over {held:.1}s after the last \
+         kill. To have it run, keep the offset to {held:.1}s or less."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -54,6 +66,16 @@ mod tests {
              is set 8.0s after the highlight, but the batch leaves the demo 6.0s after the last \
              kill, once the Stop Trail and the Post-roll have played. To have it run, keep the \
              offset to 6.0s or less, or raise the Post-roll."
+        );
+    }
+
+    #[test]
+    fn the_note_for_a_clip_cut_at_the_demos_end_advises_an_offset_that_runs() {
+        assert_eq!(
+            never_runs_past_the_demos_end("r_drawviewmodel 1", 3.0, 2.97),
+            "⚠️ **Scheduled command never runs after a demo's last clip** — `r_drawviewmodel 1` \
+             is set 3.0s after the highlight, but the demo ends just over 2.9s after the last \
+             kill. To have it run, keep the offset to 2.9s or less."
         );
     }
 

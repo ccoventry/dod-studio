@@ -3213,21 +3213,43 @@ fn a_scheduled_command_landing_on_a_stage_tick_runs_one_tick_after_it() {
     }
 }
 
-/// The activity-log note on `command` for the clip of a kill at `kill`, the
-/// first or the last (`clip_index`) of its demo's two, with the shipped
-/// rolls: Start Lead, Stop Trail and Pre-roll 5 s, Post-roll 1 s.
-fn note_on(
-    (command, offset, relation): (&str, f32, CommandRelation),
+/// A clip a Scheduled Command's activity-log note is asked for: one of its
+/// demo's two, in the first of two demos of a patched batch with the shipped
+/// rolls (Start Lead, Stop Trail and Pre-roll 5 s, Post-roll 1 s).
+#[derive(Clone, Copy)]
+struct NotedClip {
     kill: i32,
     clip_index: usize,
+    job_index: usize,
+    demo_frames: i32,
+}
+
+/// The first (`clip_index` 0) or the last (1) clip of the first demo, its
+/// kill at `kill`.
+fn noted_clip(kill: i32, clip_index: usize) -> NotedClip {
+    NotedClip {
+        kill,
+        clip_index,
+        job_index: 0,
+        demo_frames: 30_000,
+    }
+}
+
+/// The activity-log note on `command` for `clip`.
+fn note_on(
+    (command, offset, relation): (&str, f32, CommandRelation),
+    clip: NotedClip,
 ) -> Option<String> {
     let mut config = mock_config();
+    config.hook_runs_batch = false;
     config.initial_delay = 3.0;
     config.pre_roll_seconds = 5.0;
     config.record_start_lead = 5.0;
     config.record_stop_trail = 5.0;
     config.post_roll_seconds = 1.0;
-    let window = clip_window(&streak_with_kills(kill, kill, &[kill]), &[], &config, 100.0);
+    let mut streak = streak_with_kills(clip.kill, clip.kill, &[clip.kill]);
+    streak.total_demo_frames = clip.demo_frames;
+    let window = clip_window(&streak, &[], &config, 100.0);
     let custom = crate::patch::CustomCommand {
         command: command.to_string(),
         offset,
@@ -3235,30 +3257,68 @@ fn note_on(
     };
     let job = ChainJob {
         demo_name: "dodstudio_chain_01",
-        index: 0,
+        index: clip.job_index,
         total: 2,
         clip_count: 2,
         demo_fps: 100.0,
         spectate: None,
     };
     let tick = schedule::custom_command_tick(&custom, &window, &[], 100.0);
-    JobSchedule::start(&config, job, window.speed_drop_tick)
-        .off_speed_note(&custom, tick, clip_index, &window)
+    JobSchedule::start(&config, job, window.speed_drop_tick).off_speed_note(
+        &custom,
+        tick,
+        clip.clip_index,
+        &window,
+    )
 }
 
 #[test]
 fn an_after_command_past_a_demos_last_clip_is_noted_as_never_running() {
     let after = |offset| ("r_drawviewmodel 1", offset, CommandRelation::After);
-    let note = note_on(after(8.0), 3000, 1).expect("a note");
+    let note = note_on(after(8.0), noted_clip(3000, 1)).expect("a note");
     assert!(note.contains("never runs"), "{note}");
     assert!(note.contains("`r_drawviewmodel 1`"), "{note}");
     // The Stop Trail and the Post-roll both hold the demo.
     assert!(note.contains("6.0s"), "{note}");
-    assert_eq!(note_on(after(6.0), 3000, 1), None, "the last that runs");
+    assert_eq!(
+        note_on(after(6.0), noted_clip(3000, 1)),
+        None,
+        "the last that runs"
+    );
 
     // Between two clips the demo plays on, in fast-forward.
-    let note = note_on(after(8.0), 3000, 0).expect("a note");
+    let note = note_on(after(8.0), noted_clip(3000, 0)).expect("a note");
     assert!(note.contains("runs during fast-forward"), "{note}");
+}
+
+/// The batch's last demo hands over a tick later, once BATCH_COMPLETE has run.
+#[test]
+fn an_after_command_beside_the_last_demos_batch_complete_still_runs() {
+    let after = ("r_drawviewmodel 1", 6.01, CommandRelation::After);
+    let never_runs = |job_index| {
+        let clip = NotedClip {
+            job_index,
+            ..noted_clip(3000, 1)
+        };
+        note_on(after, clip).is_some_and(|note| note.contains("never runs"))
+    };
+    assert!(never_runs(0), "the first demo has made way");
+    assert!(!never_runs(1), "the last one is still up");
+}
+
+/// The rolls don't hold a demo past its own end, so neither their sum nor a
+/// longer Post-roll is any help there.
+#[test]
+fn an_after_command_past_a_clip_cut_at_the_demos_end_is_told_when_the_demo_ends() {
+    let after = |offset| ("r_drawviewmodel 1", offset, CommandRelation::After);
+    let cut = NotedClip {
+        demo_frames: 3302,
+        ..noted_clip(3000, 1)
+    };
+    let note = note_on(after(3.0), cut).expect("a note");
+    assert!(note.contains("keep the offset to 2.9s or less"), "{note}");
+    assert!(!note.contains("Post-roll"), "{note}");
+    assert_eq!(note_on(after(2.9), cut), None, "the offset it advises runs");
 }
 
 /// What the note tells of is what the schedule does: the hand-over to the
@@ -3288,9 +3348,17 @@ fn a_before_command_ahead_of_a_clip_nothing_fast_forwards_to_gets_no_note() {
     let early = ("echo early", 10.5, CommandRelation::Before);
     // A kill 11 s in: the pre-roll starts at 1 s, and the demo plays at
     // normal speed from its first frame.
-    assert_eq!(note_on(early, 1100, 0), None);
-    let note = note_on(early, 3000, 0).expect("a note");
-    assert!(note.contains("runs during fast-forward"), "{note}");
+    let near = noted_clip(1100, 0);
+    assert_eq!(note_on(early, near), None);
+    // The next demo opens in the fast-forward the first one ended in.
+    let second_demo = NotedClip {
+        job_index: 1,
+        ..near
+    };
+    for clip in [second_demo, noted_clip(3000, 0)] {
+        let note = note_on(early, clip).expect("a note");
+        assert!(note.contains("runs during fast-forward"), "{note}");
+    }
 }
 
 #[test]
