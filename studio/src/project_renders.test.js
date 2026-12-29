@@ -73,6 +73,15 @@ describe('opening a project', () => {
     expect(markDirty).toHaveBeenCalledTimes(1);
   });
 
+  it("a HUD's own video is picked up but does not render its take", async () => {
+    const hud = { ...finished(3), stream: 'hud:hudcolor' };
+    const alone = setUp([{ exists: true, renders: [hud] }, { exists: false, renders: null }]);
+    expect(await alone.renders.pickUpTakeFolderRenders()).toEqual({ added: 1, takeKeys: [] });
+    expect(rendersOf(alone.index, 's/b0')).toHaveLength(1);
+    const both = setUp([{ exists: true, renders: [hud, finished(4)] }, { exists: false, renders: [] }]);
+    expect(await both.renders.pickUpTakeFolderRenders()).toEqual({ added: 2, takeKeys: ['s/b0'] });
+  });
+
   it('drops the answer when another project opened meanwhile', async () => {
     const setup = setUp([{ exists: true, renders: [finished(1)] }, { exists: true, renders: [] }]);
     setup.io.fetchStates = vi.fn(async () => { setup.swap({}); return [{ exists: true, renders: [finished(1)] }, { exists: true, renders: [] }]; });

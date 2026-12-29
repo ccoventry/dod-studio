@@ -34,7 +34,7 @@ fn parse_userinfo(user_info: &dem::types::ByteString) -> std::collections::HashM
         })
 }
 
-#[allow(dead_code)]
+#[expect(dead_code, reason = "R&D probe: the fields are only printed")]
 #[derive(Debug, Clone)]
 enum Event {
     Connect {
