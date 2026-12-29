@@ -298,6 +298,10 @@ pub struct CfgReport {
     /// so anything Initial or Scheduled Commands set ends up saved in it.
     /// Advisory: the app never changes the file or its attributes.
     pub config_cfg_writable: bool,
+    /// HLAE will write the HUD as streams of its own
+    /// (`crate::game_config::separate_hud`), so the Capture tab's disk
+    /// estimate bills each take for them, as the batch does.
+    pub separate_hud: bool,
 }
 
 /// Whether `<game_dir>/config.cfg` exists and is not read-only. The engine's
@@ -401,6 +405,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
         fatal_cvars: fatal_rows(&scan),
         renamed: renamed_everywhere(&scan, &values.exec_renamed, init_commands, &command_texts),
         config_cfg_writable,
+        separate_hud: crate::game_config::separate_hud(&cfg),
     }
 }
 
@@ -460,6 +465,7 @@ impl DemoFilter {
 fn pipeline_config(request: &CfgReportRequest) -> crate::patch::PatcherConfig {
     let mut cfg = crate::patch::PatcherConfig {
         init_commands: request.init_commands.clone(),
+        custom_commands: request.scheduled_commands.clone(),
         game_path: request.game_path.clone(),
         ..Default::default()
     };

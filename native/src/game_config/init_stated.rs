@@ -94,11 +94,33 @@ fn followed_settings(game_dir: &Path, command: &str) -> Arc<Vec<CvarSetting>> {
 /// assignment is read as the value rules read it ([`assigned_cvar`]: any
 /// case, value unquoted). Reads configs; never writes one.
 pub(super) fn init_values_for(config: &PatcherConfig, names: &[&str]) -> Vec<(String, String)> {
+    values_in(config, config.init_commands.iter(), names)
+}
+
+/// [`init_values_for`] for the batch's Scheduled Commands, in the order they
+/// are listed. The batch delivers them the same way: through the console when
+/// the hook runs it, else inside the demo, past the same filter.
+pub(super) fn scheduled_values_for(
+    config: &PatcherConfig,
+    names: &[&str],
+) -> Vec<(String, String)> {
+    values_in(
+        config,
+        config.custom_commands.iter().map(|c| &c.command),
+        names,
+    )
+}
+
+fn values_in<'a>(
+    config: &PatcherConfig,
+    lines: impl Iterator<Item = &'a String>,
+    names: &[&str],
+) -> Vec<(String, String)> {
     let seeking = config.hook_runs_batch;
     let game_dir = if seeking { game_dir_for(config) } else { None };
     let wanted = |cvar: &str| names.iter().any(|n| cvar.eq_ignore_ascii_case(n));
     let mut out = Vec::new();
-    for line in &config.init_commands {
+    for line in lines {
         if !seeking && demo_filter_rule(line).is_some() {
             continue;
         }

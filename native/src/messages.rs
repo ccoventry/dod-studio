@@ -2356,6 +2356,10 @@ pub fn agr_capture(fps: impl Display) -> String {
     )
 }
 
+pub const SEPARATE_HUD_CAPTURE: &str = "🎬 **Separate HUD** — `mirv_movie_separate_hud` is on, so \
+     HLAE writes the HUD as two streams of its own beside each clip's picture. The free space \
+     each clip needs is counted for all three.";
+
 // ── vegas.rs ─────────────────────────────────────────────────────────────
 
 pub const VEGAS_NO_SCRIPT: &str = "This copy of DoD Studio doesn't have all its VEGAS scripts to install (the vegas folder in the DoD Studio repo).";

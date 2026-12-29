@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { streakSeconds, streakKillSeconds, rampSavedSeconds, computeRequiredCaptureBytes, AGR_BYTES_PER_FRAME, bytesPerFrameFor, obsBytesPerSecond } from './capture_estimate.js';
+import { streakSeconds, streakKillSeconds, rampSavedSeconds, computeRequiredCaptureBytes, AGR_BYTES_PER_FRAME, bytesPerFrameFor, separateHudFactor, obsBytesPerSecond } from './capture_estimate.js';
 
 const opts = {
   preRollSeconds: 2, postRollSeconds: 0.6,
@@ -48,6 +48,27 @@ describe('computeRequiredCaptureBytes', () => {
     const demos = [{ streaks: [streak(10, 14)] }];
     const agr = { ...opts, bytesPerFrame: AGR_BYTES_PER_FRAME };
     expect(computeRequiredCaptureBytes(demos, agr)).toBe(4 * AGR_BYTES_PER_FRAME);
+  });
+});
+
+describe('separateHudFactor', () => {
+  it('counts the HUD streams where HLAE writes them to disk', () => {
+    expect(separateHudFactor('frame_sequence', 'utvideo', true)).toBe(3);
+    expect(separateHudFactor('direct_to_video', 'rawvideo', true)).toBe(3);
+    expect(separateHudFactor('direct_to_video', 'utvideo', true)).toBe(2);
+    expect(separateHudFactor('obs', 'utvideo', true)).toBe(1);
+    expect(separateHudFactor('agr', 'utvideo', true)).toBe(1);
+  });
+
+  it('leaves a take with the HUD in its picture as it is', () => {
+    expect(separateHudFactor('frame_sequence', 'utvideo', false)).toBe(1);
+    expect(separateHudFactor('direct_to_video', 'utvideo', false)).toBe(1);
+  });
+
+  it('multiplies what the batch needs', () => {
+    const demos = [{ streaks: [{ selected: true, kills: [[0, 10, 'x'], [0, 14, 'y']] }] }];
+    expect(computeRequiredCaptureBytes(demos, { ...opts, streamsFactor: 3 }))
+      .toBe(3 * computeRequiredCaptureBytes(demos, opts));
   });
 });
 

@@ -74,16 +74,14 @@ export function rampSavedSeconds(killSeconds, killGaps) {
  * on a Seek Between Clips batch, #831), each take is billed less the
  * stretches its long gaps record sped up ([`rampSavedSeconds`]).
  *
- * Does not account for `mirv_movie_separate_hud 1` typed into Initial
- * Commands — that triples the real cost (HUD pass recorded as its own
- * stream), but there is no longer a dedicated setting to read it from, and
- * this does not parse Initial Commands text to find it.
+ * `streamsFactor` multiplies a take for the HUD streams written beside its
+ * picture ([`separateHudFactor`]).
  */
 export function computeRequiredCaptureBytes(currentScannedDemos, opts) {
   const {
     preRollSeconds, postRollSeconds,
     recordStartLead, recordStopTrail,
-    captureFps, resWidth, resHeight, bytesPerFrame, bytesPerSecond, killGaps,
+    captureFps, resWidth, resHeight, bytesPerFrame, bytesPerSecond, killGaps, streamsFactor = 1,
   } = opts;
   let totalSeconds = 0;
 
@@ -136,7 +134,7 @@ export function computeRequiredCaptureBytes(currentScannedDemos, opts) {
   // backend bills each block.
   if (bytesPerSecond != null) return Math.ceil(bytesPerSecond * Math.ceil(Math.max(0, totalSeconds)));
   const frames = Math.ceil(Math.max(0, totalSeconds) * captureFps);
-  return frames * (bytesPerFrame ?? resWidth * resHeight * 3);
+  return frames * (bytesPerFrame ?? resWidth * resHeight * 3) * streamsFactor;
 }
 
 /** What one recorded AGR frame costs on disk — see `sys::disk::AGR_BYTES_PER_FRAME`. */
@@ -155,6 +153,19 @@ export function bytesPerFrameFor(mode, codec, width, height) {
   if (mode === 'agr') return AGR_BYTES_PER_FRAME;
   if (mode === 'direct_to_video' && codec !== 'rawvideo') return width * height * LOSSLESS_VIDEO_BYTES_PER_PIXEL;
   return undefined;
+}
+
+/**
+ * How many times its picture a take is billed at when HLAE writes the HUD as
+ * two streams of its own (`mirv_movie_separate_hud`, the config report's
+ * `separateHud`): three raw streams, or a lossless video with each HUD stream
+ * at half of it. OBS captures one picture and AGR keeps none, so neither
+ * grows. Mirrors `sys::disk::RAW_SEPARATE_HUD_FACTOR` and
+ * `LOSSLESS_SEPARATE_HUD_FACTOR`, as `block_byte_estimate` uses them.
+ */
+export function separateHudFactor(mode, codec, separateHud) {
+  if (!separateHud || mode === 'obs' || mode === 'agr') return 1;
+  return mode === 'direct_to_video' && codec !== 'rawvideo' ? 2 : 3;
 }
 
 /**

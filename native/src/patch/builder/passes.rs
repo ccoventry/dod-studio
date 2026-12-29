@@ -185,6 +185,38 @@ mod tests {
         );
     }
 
+    /// HLAE writes `hudcolor` and `hudalpha` beside the picture with
+    /// `mirv_movie_separate_hud 1`: whole raw frames, or lossless video at half
+    /// the picture's bill each. OBS captures one picture, and an AGR take keeps
+    /// none.
+    #[test]
+    fn a_take_is_billed_for_its_separate_hud_streams_where_hlae_writes_them() {
+        use crate::patch::{types::CaptureCodec, types::CaptureMode as Mode};
+        let bill = |mode: Mode, codec: CaptureCodec, hud: &str| -> Vec<u64> {
+            let mut config = config();
+            config.capture_mode = mode;
+            config.ffmpeg_capture_codec = codec;
+            config.init_commands = vec![hud.to_string()];
+            let highlights = [streak("a.dem", "m00cat", &[3000, 3200], 100.0)];
+            plan_batch(&highlights, &config).swap_remove(0).block_bytes
+        };
+        for (mode, codec, factor) in [
+            (Mode::FrameSequence, CaptureCodec::UtVideo, 3),
+            (Mode::DirectToVideo, CaptureCodec::RawVideo, 3),
+            (Mode::DirectToVideo, CaptureCodec::UtVideo, 2),
+            (Mode::Obs, CaptureCodec::UtVideo, 1),
+            (Mode::Agr, CaptureCodec::UtVideo, 1),
+        ] {
+            let one = bill(mode, codec, "mirv_movie_separate_hud 0");
+            assert!(one[0] > 0, "{mode:?}");
+            assert_eq!(
+                bill(mode, codec, "mirv_movie_separate_hud 1"),
+                [one[0] * factor],
+                "{mode:?} {codec:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_demo_with_no_rate_is_read_at_30_fps() {
         let highlights = [streak("a.dem", "m00cat", &[3000], 0.0)];

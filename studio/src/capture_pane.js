@@ -18,7 +18,7 @@ import { showBrokenPath } from './broken_path.js';
 import { requestProcessGuardedLaunch } from './detail_pane.js';
 import { createListEditor } from './list_editor.js';
 import { attachCommandSuggest } from './command_suggest.js';
-import { refreshCfgWarnings, bannedCommandCount } from './cfg_warnings.js';
+import { refreshCfgWarnings, bannedCommandCount, separateHudOn } from './cfg_warnings.js';
 import { isObsConnected, obsConnectionChecked } from './obs_status.js';
 import { runObsConnectionTest, launchObsAndRetry, setObsCheckListener } from './obs_connection_ui.js';
 import { renderTimingDiagram } from './timing_diagram.js';
@@ -34,7 +34,7 @@ import { requestFinishClips, finishSummary } from './finish_clips.js';
 import { syncCommandProfileRow, getAllCommandProfiles, getActiveCommandProfile } from './command_profiles_ui.js';
 import { profileState } from './command_profiles.js';
 import { initCaptureSummary, renderCaptureSummary } from './capture_summary_ui.js';
-import { computeRequiredCaptureBytes, bytesPerFrameFor, obsBytesPerSecond } from './capture_estimate.js';
+import { computeRequiredCaptureBytes, bytesPerFrameFor, separateHudFactor, obsBytesPerSecond } from './capture_estimate.js';
 import { readKillGaps, estimateKillGaps, wireKillGaps } from './kill_gaps_setting.js';
 import { uiStatusText } from './status_line.js';
 import { createCapturePrecheck } from './capture_precheck.js';
@@ -284,6 +284,7 @@ export async function refreshLaunchGuard(state) {
   // compressed (#1096) — sizing either like a frame sequence would block
   // batches that fit with room to spare.
   const captureMode = document.querySelector('#config-capture-mode')?.value;
+  const captureCodec = document.querySelector('#config-capture-codec')?.value;
   const agrMode = captureMode === 'agr';
   const agrFpsRaw = numberField('#config-agr-fps', 0, { integer: true, positive: true });
   // Sizing a blocked (blank) AGR batch still needs some rate.
@@ -296,12 +297,9 @@ export async function refreshLaunchGuard(state) {
     captureFps: agrMode ? agrFpsVal : captureFpsVal,
     resWidth: resWidthVal,
     resHeight: resHeightVal,
-    bytesPerFrame: bytesPerFrameFor(
-      captureMode,
-      document.querySelector('#config-capture-codec')?.value,
-      resWidthVal,
-      resHeightVal,
-    ),
+    bytesPerFrame: bytesPerFrameFor(captureMode, captureCodec, resWidthVal, resHeightVal),
+    // Two streams more a take with the HUD written apart from the picture.
+    streamsFactor: separateHudFactor(captureMode, captureCodec, separateHudOn()),
     // An OBS take is billed by its length at its quality's rate (#1096).
     bytesPerSecond: captureMode === 'obs'
       ? obsBytesPerSecond(

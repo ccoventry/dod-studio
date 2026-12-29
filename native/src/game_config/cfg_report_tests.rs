@@ -1522,3 +1522,25 @@ fn the_old_bob_name_is_named_with_its_new_name() {
         ]
     );
 }
+
+/// The Capture tab bills a take for its HUD streams by this flag, so it finds
+/// the command where the batch does: Initial Commands and Scheduled ones.
+#[test]
+fn separate_hud_is_reported_wherever_it_is_typed() {
+    let (_root, game_path) = fake_game("separate_hud");
+    let hud = "mirv_movie_separate_hud 1".to_string();
+    let request = |init: Vec<String>, scheduled: Vec<CustomCommand>| CfgReportRequest {
+        game_path: game_path.clone(),
+        init_commands: init,
+        scheduled_commands: scheduled,
+        ..Default::default()
+    };
+    let scheduled = CustomCommand {
+        command: hud.clone(),
+        offset: 2.0,
+        relation: CommandRelation::Before,
+    };
+    assert!(!cfg_report(request(vec![], vec![])).separate_hud);
+    assert!(cfg_report(request(vec![hud], vec![])).separate_hud);
+    assert!(cfg_report(request(vec![], vec![scheduled])).separate_hud);
+}

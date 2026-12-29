@@ -229,3 +229,20 @@ test('a refused batch shows only its error, in plain words, once', async ({ page
   expect(toasts.filter((a) => a.includes('[toast success]'))).toEqual([]);
   expect(toasts.filter((a) => a.includes('[toast error]'))).toHaveLength(1);
 });
+
+test('the space a batch needs counts the HUD streams once the config check finds them on', async ({ page }) => {
+  await loadHarness(page);
+  const needed = (separateHud) => page.evaluate(async (on) => {
+    window.__mockInvokeHandlers.scan_game_configs = () => ({ separateHud: on });
+    const m = await import('/src/capture_pane.js');
+    await m.refreshInitCommandWarnings();
+    const guard = await m.refreshLaunchGuard({
+      targetDrives: ['D:/captures'],
+      currentScannedDemos: [{ streaks: [{ selected: true, kills: [[0, 10, 'x'], [0, 14, 'y']] }] }],
+    });
+    return guard.requiredBytes;
+  }, separateHud);
+  const picture = await needed(false);
+  expect(picture).toBeGreaterThan(0);
+  expect(await needed(true)).toBe(3 * picture);
+});
