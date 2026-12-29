@@ -1,6 +1,7 @@
 // messages/capture.rs
 // Activity-log lines and status texts of the capture batch's Tauri layer
-// (`capture_manager.rs`, `capture_room_manager.rs`): the take check after a
+// (`capture_manager.rs`, `capture_batch_cmd.rs`, `capture_guards.rs`,
+// `capture_room_manager.rs`): the take check after a
 // batch, the batch start-up failures and render-while-capturing (#237). Each
 // function returns the text only; the caller still decides where it goes.
 
@@ -210,7 +211,17 @@ pub fn take_verify_block_line(
     format!("[take-verify] {take_key} captured={captured} renderable={renderable} at {folder}")
 }
 
-// ── capture_manager.rs: batch start-up ───────────────────────────────────
+// ── capture_batch_cmd.rs, capture_guards.rs, capture_manager.rs: start-up ─
+
+/// The user pressed Cancel on a capture batch.
+pub fn cancel_requested(is_running: bool) -> String {
+    format!("[capture] Cancel requested (is_running={is_running})")
+}
+
+/// A batch refused before it started, with the error the user is shown.
+pub fn batch_refused(why: &str) -> String {
+    format!("**Capture batch refused:** {why}")
+}
 
 /// A `[capture]` line carrying an error that stopped the batch.
 pub fn capture_error_line(err: impl Display) -> String {
@@ -671,6 +682,14 @@ pub fn room_stopping_batch(clip: usize, why: impl Display) -> String {
     )
 }
 
+/// What a hold that gives up adds about the partial takes on its drive.
+pub fn room_partial_takes_note(size: impl Display, count: usize) -> String {
+    format!(
+        " ({size} of the drive is {} kept for you to check, which Studio never deletes)",
+        counted(count, "partial take", "partial takes")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -845,5 +864,29 @@ mod tests {
                 .starts_with("None of the batch's 4 clips has a planned size, so")
         );
         assert_eq!(room_unplanned_clips("x"), "[render-while-capturing] x");
+    }
+
+    #[test]
+    fn cancel_and_refusal_lines_keep_their_wording() {
+        assert_eq!(
+            cancel_requested(true),
+            "[capture] Cancel requested (is_running=true)"
+        );
+        assert_eq!(
+            batch_refused("no room"),
+            "**Capture batch refused:** no room"
+        );
+    }
+
+    #[test]
+    fn the_partial_takes_note_counts_them() {
+        assert_eq!(
+            room_partial_takes_note("3.0 GB", 1),
+            " (3.0 GB of the drive is 1 partial take kept for you to check, which Studio never deletes)"
+        );
+        assert_eq!(
+            room_partial_takes_note("3.0 GB", 2),
+            " (3.0 GB of the drive is 2 partial takes kept for you to check, which Studio never deletes)"
+        );
     }
 }

@@ -91,6 +91,19 @@ pub fn could_not_tell_window_checked(err: impl Display) -> String {
     format!("[batch-catch-up] Could not tell the window the batch's clips were checked: {err}")
 }
 
+/// Why a take OBS started late isn't counted, `ms` after its first frame.
+pub fn recording_started_late(ms: impl Display) -> String {
+    format!(
+        "OBS started recording {ms} ms after the clip's first frame, so the take is missing its opening"
+    )
+}
+
+/// Why a take that was still recording isn't counted; `how` says what became
+/// of it.
+pub fn nobody_stopped_the_recording(how: impl Display) -> String {
+    format!("{how}, so nobody stopped the recording at the clip's end")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,6 +141,18 @@ mod tests {
         assert_eq!(
             could_not_tell_window_checked("gone"),
             "[batch-catch-up] Could not tell the window the batch's clips were checked: gone"
+        );
+    }
+
+    #[test]
+    fn the_reasons_a_take_is_not_counted_keep_their_wording() {
+        assert_eq!(
+            recording_started_late(120),
+            "OBS started recording 120 ms after the clip's first frame, so the take is missing its opening"
+        );
+        assert_eq!(
+            nobody_stopped_the_recording("was still recording"),
+            "was still recording, so nobody stopped the recording at the clip's end"
         );
     }
 }
