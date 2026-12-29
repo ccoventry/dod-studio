@@ -74,6 +74,21 @@ fn the_recorders_pov_demo_is_found_once_with_its_copy_named() {
 }
 
 #[test]
+fn a_test_made_copy_is_left_out_and_counted() {
+    let dir = library("player_search_test_made");
+    let fixture = crate::test_support::ci_fixture();
+    std::fs::write(dir.path().join("dstest_fixture.dem"), &fixture).unwrap();
+    let cache = dir.path().join("cache").join("player_search.json");
+
+    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!(outcome.test_demos, 1);
+    assert_eq!(outcome.demos_found, 3);
+    assert_eq!(outcome.matches.len(), 1);
+    assert_eq!(outcome.matches[0].copies.len(), 1);
+}
+
+#[test]
 fn a_second_search_reads_no_demo() {
     let dir = library("player_search_warm");
     let cache = dir.path().join("cache").join("player_search.json");
