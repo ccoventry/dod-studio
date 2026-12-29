@@ -35,7 +35,8 @@ const STAGE_TITLES = { starting: S.STARTING_GAME, loading: S.LOADING_DEMO, check
 
 /**
  * The running capture, `{ title, detail }`. `run` and `position` are clip_batch.js's,
- * null while Start Capture Batch only checks; `held`: it waits between two clips for room;
+ * null while Start Capture Batch only checks; `held`: it waits between two clips, for room
+ * or for an unplugged capture drive (#2014);
  * `rendering`: the rows of a render batch that
  * runs beside it; `nameOf(uid)`: a clip's name, or ''.
  */
@@ -53,6 +54,16 @@ export function captureWords({ run, position, held = false, rendering = [], name
     title: S.capturing(position.n, position.total),
     detail: listText(namesText(position.uids.map(nameOf).filter(Boolean)), leftText(left), also),
   };
+}
+
+/** Whether the strip says already what Capture's own status line says of the batch `run`:
+ *  the clip it is at. What the batch waits for (room, or a capture drive that was
+ *  unplugged, #2014) is only in the line. `held` as in captureWords(). */
+export function saysStatusLine(run, held) {
+  if (run?.stage !== 'capturing' || run.test) return false;
+  // As a wait for room begins, the line is about the clip before it until the drive was
+  // looked at.
+  return !run.room || run.stopsHere || (held && run.room === 'holding');
 }
 
 /** The running renders, the same. `names`: the clips rendering now; `unwatched`: a batch

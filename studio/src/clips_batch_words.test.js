@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { againLabel, captureWords, endWords, isNotReached, leftText, renderCounts, renderWords } from './clips_batch_words.js';
+import { againLabel, captureWords, endWords, isNotReached, leftText, renderCounts, renderWords, saysStatusLine } from './clips_batch_words.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_BATCH;
@@ -40,6 +40,22 @@ describe('the strip while the game captures', () => {
     expect(words({ stage: 'checking', stopsHere: true }).title).toBe(S.CHECKING_TAKES);
   });
 
+  it("leaves Capture's own line out until it says what the batch waits for", () => {
+    const run = { stage: 'capturing', test: false, room: null, stopsHere: false };
+    expect(saysStatusLine(run, false)).toBe(true);
+    expect(saysStatusLine({ ...run, room: 'holding' }, false)).toBe(false);
+    // The game holds, and the line is still about the clip before.
+    expect(saysStatusLine({ ...run, room: 'holding' }, true)).toBe(true);
+    expect(saysStatusLine({ ...run, room: 'held' }, true)).toBe(false);
+    // The drive to plug back in and how long is left are in the line alone (#2014).
+    expect(saysStatusLine({ ...run, room: 'drive_gone' }, false)).toBe(false);
+    expect(saysStatusLine({ ...run, room: 'drive_gone' }, true)).toBe(false);
+    expect(saysStatusLine({ ...run, room: 'drive_gone', stopsHere: true }, true)).toBe(true);
+    expect(saysStatusLine({ ...run, stage: 'loading' }, false)).toBe(false);
+    expect(saysStatusLine({ ...run, test: true }, false)).toBe(false);
+    expect(saysStatusLine(null, false)).toBe(false);
+  });
+
   it('names one take of two highlights once, and a clip that is no longer listed not at all', () => {
     expect(words({}, { position: { n: 1, total: 2, uids: ['a', 'b'] } }).detail).toBe('avalanche_6k and 1 more');
     expect(words({}, { position: { n: 1, total: 2, uids: ['gone'] } }).detail).toBe('');
@@ -77,6 +93,12 @@ describe('how the last batch ended', () => {
     expect(againLabel(rows(0, 2))).toBe('Capture the 2 again');
     expect(againLabel(rows(0, 1))).toBe('Capture it again');
     expect(rows(1, 1, 1).map(isNotReached)).toEqual([false, false, true]);
+  });
+
+  it('says that an unplugged capture drive ended it (#2014)', () => {
+    const outcome = STRINGS.BATCH_RESULTS.outcome('drive_stop');
+    const stopped = batch({ kind: 'drive_stop', outcome, rows: rows(3, 1, 5), ms: null });
+    expect(endWords({ batch: stopped }).detail).toBe("Stopped: the next clip's capture drive was unplugged. 1 needs another go. 5 not reached.");
   });
 
   it('says of one Studio did not watch only what is on disk', () => {

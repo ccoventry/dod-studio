@@ -6,7 +6,7 @@
 // strip doesn't say it already.
 
 import { captureJust, isCaptureBusy } from './capture_pane.js';
-import { againLabel, captureWords, endWords, renderCounts, renderWords } from './clips_batch_words.js';
+import { againLabel, captureWords, endWords, renderCounts, renderWords, saysStatusLine } from './clips_batch_words.js';
 import { cancelQueuedRenderJobs, cancelRenderJobs, logFrontendEvent } from './ipc_bridge.js';
 import { batchProgress, JOB_STATUS } from './render_jobs.js';
 import { isRenderBatchRunning, renderBatchNow } from './render_pane.js';
@@ -150,9 +150,7 @@ export function buildBatchStrip(parent, { news, source, render, finish, only }) 
   /** The strip's own lines, but for what it says itself. */
   function linesText(run) {
     const status = find('#batch-status');
-    // As a wait begins, the line is about the clip before it until the drive was looked at.
-    const early = news.isHeld() && run.room !== 'held';
-    const said = isSaidElsewhere(status) || (run?.stage === 'capturing' && !run.test && (!run.room || run.stopsHere || early));
+    const said = isSaidElsewhere(status) || saysStatusLine(run, news.isHeld());
     status.classList.toggle('clips-said', said);
     return [...lines.children]
       .filter((line) => !line.hidden && !line.matches('.clips-said, .clips-idle'))

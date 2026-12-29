@@ -23,7 +23,9 @@ export function createClipBatch({ now = () => Date.now() } = {}) {
     recording: -1, // the one whose recording started last
     done: new Set(), // the clips the game said it recorded
     skipped: new Map(), // the demos the game skipped, and why
-    room: null, // Render While Capturing's word on its hold (#861), or null
+    // Render While Capturing's word on its hold: 'holding' or 'held' for room (#861),
+    // 'drive_gone' for an unplugged capture drive (#2014), or null.
+    room: null,
     held: false, // the game waits between two clips
     stopping: false,
     stopsHere: false, // the stop leaves out the clip the game would go to as well
