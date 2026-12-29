@@ -98,11 +98,13 @@ pub fn release(autosave: &Path) {
 
 /// Removes the recovery file and lets go of it: this process has no batch
 /// any more. Another Studio's batch, worked on or left unfinished, stays. A
-/// file already gone is not an error.
+/// file already gone is not an error; one that can't be removed (another
+/// program has it open) stays this process's, for its next batch to replace.
 pub fn remove(autosave: &Path) -> std::io::Result<()> {
-    let ours = lock_or_recover(&KNOWN).remove(autosave);
-    // Held to the end of this function, past the removal.
-    let _lock = match ours {
+    let mut known = lock_or_recover(&KNOWN);
+    let ours = known.remove(autosave);
+    // Held past the removal.
+    let lock = match ours {
         Some(Known::Ours { _lock: lock }) => lock,
         _ => match try_lock(autosave) {
             Some(lock) if !has_clips_left(autosave) => lock,
@@ -110,7 +112,10 @@ pub fn remove(autosave: &Path) -> std::io::Result<()> {
         },
     };
     match std::fs::remove_file(autosave) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            known.insert(autosave.to_path_buf(), Known::Ours { _lock: lock });
+            Err(e)
+        }
         _ => Ok(()),
     }
 }
@@ -276,6 +281,21 @@ mod tests {
         drop(other);
         remove(&autosave).unwrap();
         assert!(!autosave.exists());
+    }
+
+    /// A folder where the file belongs stands for a file another program
+    /// keeps open: it can't be removed as one.
+    #[test]
+    fn a_file_that_cant_be_removed_stays_this_processs() {
+        let (_dir, autosave) = scratch("autosave_lock_stuck");
+        std::fs::create_dir(&autosave).unwrap();
+        assert_eq!(claim(&autosave), Claim::Ours);
+        remove(&autosave).unwrap_err();
+        assert!(try_lock(&autosave).is_none(), "still held");
+        assert_eq!(claim(&autosave), Claim::Ours);
+        std::fs::remove_dir(&autosave).unwrap();
+        remove(&autosave).unwrap();
+        drop(another_studio(&autosave));
     }
 
     /// Looking is not taking: it leaves the file free, and two windows that

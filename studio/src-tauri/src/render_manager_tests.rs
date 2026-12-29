@@ -3101,6 +3101,8 @@ fn a_whole_batch_and_an_idle_list(theirs: &Path, tag: &str) {
     let (manager, _own_dir, _) = recovered_manager(&format!("{tag}_cancel"));
     manager.cancel_rows_to(theirs, |j| j.status == "Queued");
     still("the last queued row cancelled");
+
+    let (manager, _own_dir, _) = recovered_manager(&format!("{tag}_emptied"));
     lock_or_recover(&manager.jobs).clear();
     settle_batch_state_to(&manager, theirs);
     still("an emptied list");
