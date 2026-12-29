@@ -6,7 +6,8 @@ import { bootSide, makeDemos, NAMES, openDemo } from './new-highlights-side-data
 
 const warning = (page) => page.locator('.detail-damage-warning');
 const after = (page) => page.locator('#detail-streaks-container .after-damage');
-const rows = (page) => after(page).getByRole('listitem');
+// Not by their role: the tags on a row are a list too.
+const rows = (page) => after(page).locator('.after-damage-row');
 const repairs = (page) => after(page).getByRole('button');
 const calls = (page, command) => page.evaluate((cmd) => window.__mockInvocations.filter((c) => c.cmd === cmd).map((c) => c.args), command);
 
@@ -38,7 +39,7 @@ test.describe("today's look", () => {
     await progress(page, look.tryId, 0.425);
     await expect(warning(page)).toContainText('Looking for what Repair brings back… 42%');
     await expect(after(page)).toBeHidden();
-    await answer(page, { tickrate: 100, streaks: [highlight(330), highlight(299)] });
+    await answer(page, { tickrate: 100, maps: 1, streaks: [highlight(330), highlight(299)] });
     await expect(warning(page)).toContainText('Damaged at 5:00. Repair brings back 2 highlights after this, greyed at the end of the list.');
     await expect(after(page).locator('.after-damage-heading')).toHaveText('2 highlights after the damage at 5:00. Repair the demo to use them.');
     await expect(rows(page).first()).toContainText('5:30');
@@ -60,6 +61,7 @@ test.describe("today's look", () => {
     expect(await page.evaluate(() => window.__repaired)).toEqual(['broken.dem']);
     for (const n of [0, 1]) await expect(repairs(page).nth(n)).toBeDisabled();
     await expect(repairs(page).first()).toHaveText('Repairing…');
+    await expect(repairs(page).first()).toHaveAccessibleName('Repairing the demo, for the highlight at 5:30');
     await expect(warning(page).locator('.multimap-split-progress')).toHaveCount(1);
     await show(page, 'broken'); // anything that redraws the pane
     await expect(rows(page)).toHaveCount(2);
@@ -114,8 +116,8 @@ test.describe("today's look", () => {
     await show(page, 'broken');
     await expect(warning(page)).toContainText('Looking for what Repair brings back');
     await page.evaluate(() => window.__setBatch(true));
-    expect(await calls(page, 'cancel_highlights_after_damage')).toHaveLength(1);
     await expect(warning(page)).toContainText('Repair may recover some of them.');
+    expect(await calls(page, 'cancel_highlights_after_damage')).toHaveLength(1);
     await page.evaluate(() => window.__setBatch(false));
     await expect(warning(page)).toContainText('Looking for what Repair brings back');
     expect(await calls(page, 'highlights_after_damage')).toHaveLength(2);
@@ -126,9 +128,12 @@ test.describe("today's look", () => {
     await answer(page, { tickrate: 100, streaks: [highlight(330), highlight(400, { target_player: 'Late' })] });
     await expect(rows(page)).toHaveCount(2);
     await expect(rows(page).nth(1)).toContainText('Late');
+    await expect(repairs(page).nth(1)).toHaveAccessibleName('Repair the demo to use the highlight at 6:40, Late');
     await page.selectOption('#detail-player-filter', 'Early');
     await expect(rows(page)).toHaveCount(1);
     await expect(rows(page)).toContainText('Early');
+    await expect(warning(page)).toContainText('Repair brings back 2 highlights after this, 1 of them greyed at the end of the list (the Player box hides the rest).');
+    await expect(after(page).locator('.after-damage-heading')).toHaveText('1 of 2 highlights after the damage at 5:00. Repair the demo to use it.');
   });
 
   test("a group's part is named over its rows", async ({ page }) => {
@@ -136,6 +141,33 @@ test.describe("today's look", () => {
     await answer(page, { tickrate: 100, streaks: [highlight(200)] });
     await expect(warning(page)).toContainText('Part 2/2 (half2.dem) is damaged at 2:05. Repair brings back 1 highlight after this, greyed at the end of the list.');
     await expect(after(page).locator('.after-damage-heading')).toHaveText('Part 2/2: 1 highlight after the damage at 2:05. Repair the demo to use it.');
+    await expect(repairs(page)).toHaveAccessibleName('Repair the demo to use the highlight at 3:20, part 2/2');
+    // Taken out of its group while it is open.
+    await page.evaluate(() => { window.__grouped = false; window.__show('half2'); });
+    await expect(after(page).locator('.after-damage-heading')).toHaveText('1 highlight after the damage at 2:05. Repair the demo to use it.');
+  });
+
+  test('a demo damaged before its first highlight says none were found up to there, over those after it', async ({ page }) => {
+    await page.evaluate(() => { window.__demos.broken.streaks = []; });
+    await show(page, 'broken');
+    await answer(page, { tickrate: 100, streaks: [highlight(330)] });
+    await expect(rows(page)).toHaveCount(1);
+    await expect(page.locator('#detail-streaks-container')).toContainText('No highlights detected before the damage.');
+  });
+
+  test('the note about captures that reach the damage is written once, not with every percent', async ({ page }) => {
+    await show(page, 'broken');
+    await expect(warning(page)).toContainText('0%');
+    const [{ tryId }] = await calls(page, 'highlights_after_damage');
+    await page.evaluate(() => {
+      window.__writes = 0;
+      new MutationObserver((all) => { window.__writes += all.length; })
+        .observe(document.querySelector('.detail-damage-afterroll'), { childList: true, characterData: true, subtree: true });
+    });
+    await progress(page, tryId, 0.2);
+    await progress(page, tryId, 0.4);
+    await expect(warning(page)).toContainText('40%');
+    expect(await page.evaluate(() => window.__writes)).toBe(0);
   });
 });
 

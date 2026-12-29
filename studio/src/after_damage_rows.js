@@ -5,7 +5,8 @@
 // are comes from after_damage_tries.js; the kills lost in the gap stay lost.
 //
 // One element stays in the page while a damaged demo is open, and is filled again
-// only when its rows change, so a redraw of the list keeps the focus on a Repair.
+// only when its rows change: the new look's list, drawn again around it, keeps the focus
+// on a Repair. Today's list is built anew with everything in it.
 
 import { listen as tauriListen } from '@tauri-apps/api/event';
 import { TRY, createAfterDamageTries } from './after_damage_tries.js';
@@ -23,13 +24,13 @@ import { STRINGS } from './strings.js';
 const S = STRINGS.AFTER_DAMAGE;
 const H = STRINGS.HIGHLIGHTS;
 
-function row(demo, streak, { tickrate, showPlayer, onRepair }) {
+function row({ demo, part, tickrate, showPlayer }, streak, onRepair) {
   const node = el('div', 'after-damage-row');
   node.setAttribute('role', 'listitem');
   const count = Number(streak.kill_count) || 0;
   const kills = el('div', 'after-damage-kills', String(count));
   kills.append(el('small', '', H.KILLS_UNIT));
-  kills.title = H.killsTitle(count);
+  kills.title = S.kills(count);
   const time = clockFloor(highlightStartSeconds(streak, tickrate));
   const words = el('div', 'after-damage-words');
   const what = el('div', 'after-damage-what');
@@ -42,9 +43,14 @@ function row(demo, streak, { tickrate, showPlayer, onRepair }) {
   if (startsBefore(streak, demo.damage)) words.append(el('div', 'after-damage-note', S.STARTS_BEFORE));
   if (tags.childElementCount) words.append(tags);
   const repair = button('after-damage-repair', S.REPAIR, { title: S.REPAIR_TITLE, onClick: onRepair });
-  repair.setAttribute('aria-label', S.repairFor(time));
   node.append(kills, words, repair);
-  return node;
+  const of = [showPlayer && streak.target_player, part && S.partOf(part)].filter(Boolean);
+  const showRepairing = (isRepairing) => {
+    repair.disabled = isRepairing;
+    repair.textContent = isRepairing ? S.REPAIRING : S.REPAIR;
+    repair.setAttribute('aria-label', (isRepairing ? S.repairingFor : S.repairFor)(time, of));
+  };
+  return { node, showRepairing };
 }
 
 /**
@@ -58,54 +64,48 @@ function row(demo, streak, { tickrate, showPlayer, onRepair }) {
 function createAfterDamageRows({ tries, getRepair }) {
   const node = el('div', 'after-damage');
   let listed = { parts: [], options: {} };
-  // What the rows on show were made of.
+  // What the rows on show were made of, and the rows (row()'s) of each.
   let drawn = [];
 
-  /** The damaged demos with rows to show: `{ demo, index, clock, tickrate, streaks }`. */
+  /** The damaged demos with rows to show, and what those say:
+   *  `{ demo, part, heading, showPlayer, tickrate, streaks }`. */
   function found() {
-    const { isVisible = () => true } = listed.options;
+    const { numbers = null, count = 0, showPlayer = false, isVisible = () => true } = listed.options;
     return damagedParts(listed.parts).flatMap(({ demo, index, clock }) => {
       const answer = tries.of(demo);
       if (answer?.status !== TRY.FOUND) return [];
       const streaks = answer.streaks.filter((streak) => isVisible(demo, streak));
-      return streaks.length ? [{ demo, index, clock, tickrate: answer.tickrate, streaks }] : [];
+      if (!streaks.length) return [];
+      const part = numbers ? { number: numbers[index], count } : null;
+      const heading = S.heading({ shown: streaks.length, count: answer.streaks.length }, clock, part);
+      return [{ demo, part, heading, showPlayer, tickrate: answer.tickrate, streaks }];
     });
   }
 
-  function block({ demo, index, clock, tickrate, streaks }) {
-    const { numbers = null, count = 0, showPlayer = false } = listed.options;
-    const part = numbers ? { number: numbers[index], count } : null;
-    const heading = el('p', 'after-damage-heading', S.heading(streaks.length, clock, part));
+  function block(what) {
+    const { demo, streaks } = what;
+    const heading = el('p', 'after-damage-heading', what.heading);
     heading.title = S.HEADING_TITLE;
     const list = el('div', 'after-damage-list');
     list.setAttribute('role', 'list');
     list.setAttribute('aria-label', heading.textContent);
     const onRepair = () => { runRepairJob(demo, getRepair()).catch(() => {}); }; // a repair that fails has said so and logged it (queue_repair_hint.js)
-    list.append(...streaks.map((streak) => row(demo, streak, { tickrate, showPlayer, onRepair })));
-    return [heading, list];
+    const rows = streaks.map((streak) => row(what, streak, onRepair));
+    list.append(...rows.map((r) => r.node));
+    return { ...what, rows, nodes: [heading, list] };
   }
 
-  function showRepairing() {
-    const repairing = drawn.map(({ demo }) => tries.isRepairing(demo));
-    node.querySelectorAll('.after-damage-list').forEach((list, i) => {
-      list.querySelectorAll('.after-damage-repair').forEach((repair) => {
-        repair.disabled = repairing[i];
-        repair.textContent = repairing[i] ? S.REPAIRING : S.REPAIR;
-      });
-    });
-  }
-
-  const isDrawn = (now) => now.length === drawn.length && now.every(({ demo, streaks }, i) => demo === drawn[i].demo
-    && streaks.length === drawn[i].streaks.length && streaks.every((streak, k) => streak === drawn[i].streaks[k]));
+  const isDrawn = (now) => now.length === drawn.length && now.every((what, i) => ['demo', 'heading', 'showPlayer'].every((k) => what[k] === drawn[i][k])
+    && what.streaks.length === drawn[i].streaks.length && what.streaks.every((streak, k) => streak === drawn[i].streaks[k]));
 
   function refresh() {
     const now = found();
     if (!isDrawn(now)) {
-      drawn = now;
-      node.replaceChildren(...now.flatMap(block));
+      drawn = now.map(block);
+      node.replaceChildren(...drawn.flatMap(({ nodes }) => nodes));
     }
-    node.hidden = now.length === 0;
-    showRepairing();
+    node.hidden = drawn.length === 0;
+    drawn.forEach(({ demo, rows }) => rows.forEach((r) => r.showRepairing(tries.isRepairing(demo))));
   }
   tries.onChange((demo) => { if (listed.parts.includes(demo)) refresh(); });
 
@@ -128,15 +128,14 @@ export function afterDamageRows(parts, options) {
  * Starts the look after the damage: installs the rows and answers the tries, which
  * Highlight Details' warning (detail_damage_warning.js) also reads.
  * @param {object} app  getRepair() as above; getGamePath() the game's exe, for the
- *   tags that need the map; batchGuard batch_guard.js's.
+ *   tags that need the map; isBusy() whether a batch or a scan runs or starts.
  */
-export function startAfterDamage({ getRepair, getGamePath, batchGuard, listen = tauriListen }) {
+export function startAfterDamage({ getRepair, getGamePath, isBusy, listen = tauriListen }) {
   const tries = createAfterDamageTries({
     look: (request) => highlightsAfterDamage({ ...request, gamePath: getGamePath() || undefined }),
     stop: (tryId) => { cancelHighlightsAfterDamage(tryId).catch(() => {}); }, // ipc_bridge.js reported it, and its answer is ignored
-    isHeld: batchGuard.isHeld,
+    isBusy,
   });
-  batchGuard.onChange(tries.batchChanged);
   Promise.resolve(listen('after_damage_progress', (event) => tries.progress(event.payload)))
     .catch((err) => console.error('Failed to register after_damage_progress listener:', err));
   installed = createAfterDamageRows({ tries, getRepair });

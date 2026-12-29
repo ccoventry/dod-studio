@@ -533,7 +533,7 @@ function drawDetailView(demo, selectedDemoIdx) {
   container.innerHTML = '';
   if (damageWarning) container.append(damageWarning);
   if (rows.length === 0) {
-    container.insertAdjacentHTML('beforeend', `<p style="color: var(--text-muted);">${STRINGS.HIGHLIGHTS.EMPTY_NO_STREAKS}</p>`);
+    container.insertAdjacentHTML('beforeend', `<p style="color: var(--text-muted);">${after ? STRINGS.HIGHLIGHTS.EMPTY_BEFORE_DAMAGE : STRINGS.HIGHLIGHTS.EMPTY_NO_STREAKS}</p>`);
     if (after) container.append(after);
     return;
   }

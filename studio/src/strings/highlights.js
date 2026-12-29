@@ -72,6 +72,8 @@ export const HIGHLIGHTS_STRINGS = {
     LAUNCH_STANDALONE_TITLE: "Starts the game with DoD Studio, no demo loaded. Previews, reviews and capture batches use this game while it's open. Only close it when Studio asks.",
     EMPTY_SELECT_DEMO: 'Select a demo in the Master List to view its highlights.',
     EMPTY_NO_STREAKS: 'No highlights detected in this demo.',
+    // A damaged demo is scanned up to the damage, and what comes after it is listed below.
+    EMPTY_BEFORE_DAMAGE: 'No highlights detected before the damage.',
     // The bar over the cards.
     SELECT_ALL_LABEL: 'Select All',
     // The card's own fields.

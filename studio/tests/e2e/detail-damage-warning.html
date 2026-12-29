@@ -76,12 +76,8 @@
     };
     let current = null;
     let batch = false;
-    const onBatch = [];
-    window.__setBatch = (running) => { batch = running; onBatch.forEach((listener) => listener(running)); };
-    const tries = startAfterDamage({
-      getRepair: () => handlers.repair, getGamePath: () => 'C:/Games/Half-Life/hl.exe',
-      batchGuard: { isHeld: () => batch, onChange: (listener) => onBatch.push(listener) },
-    });
+    window.__setBatch = (running) => { batch = running; };
+    const tries = startAfterDamage({ getRepair: () => handlers.repair, getGamePath: () => 'C:/Games/Half-Life/hl.exe', isBusy: () => batch });
     setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => handlers, redraw: () => { if (current) renderDetailView(demos[current], 0); }, tries }));
     // Builds and attaches `count` hints for a demo's path, then a pair (a, b)
     // built before either is attached: the order of events where the first-built
@@ -101,7 +97,8 @@
       demos: [demos[name]], find: async (paths) => paths.map((path) => ({ path, missing_end: false })), confirm: async () => 'repair', log: () => {},
     }).then((cut) => Object.fromEntries(cut.repaired));
     const group = { parts: [demos.half1, demos.half2], numbers: [1, 2], count: 2 };
-    setDetailGroupParts((demo) => (['half1.dem', 'half2.dem'].includes(demo.name) ? group : null));
+    window.__grouped = true;
+    setDetailGroupParts((demo) => (window.__grouped && ['half1.dem', 'half2.dem'].includes(demo.name) ? group : null));
     initDetailPane(() => Object.values(demos), () => {}, () => {});
     window.__show = (name) => { current = name; renderDetailView(demos[name], 0); };
     window.__harnessReady = true;

@@ -54,10 +54,16 @@ const afterIt = (offer, tried, after) => {
   if (after?.count === undefined) {
     return `: highlights after this aren't listed.${after ? ' Looking for what Repair brings back…' : detailOffer(offer, tried)}`;
   }
-  const back = after.count > 0
-    ? `${counted(after.count, 'highlight', 'highlights')} after this${after.shown > 0 ? ', greyed at the end of the list' : ''}`
-    : 'more of the recording, with no highlights in it';
-  return `. Repair brings back ${back}.${offer === 'running' ? DETAIL_OFFER.running : ''}`;
+  const { count, shown, laterMaps } = after;
+  const greyed = shown > 0 ? `, ${shown < count ? `${shown} of them ` : ''}greyed at the end of the list` : '';
+  const allHidden = `the Player box hides ${plural(count, 'it', 'them')}`;
+  const hidden = shown < count ? ` (${shown > 0 ? 'the Player box hides the rest' : allHidden})` : '';
+  const back = count > 0
+    ? `${counted(count, 'highlight', 'highlights')} after this${greyed}${hidden}`
+    : `more of the recording, with no highlights ${laterMaps ? 'on its first map' : 'in it'}`;
+  // Only a demo's first map is listed; a split makes a demo of each.
+  const maps = laterMaps ? ' Repair & Split can list more from its later maps.' : '';
+  return `. Repair brings back ${back}.${maps}${offer === 'running' ? DETAIL_OFFER.running : ''}`;
 };
 // A demo cut off before its end (#1983): nothing follows the cut, so its
 // repair is for the console, whose playdemo refuses the file until then. A

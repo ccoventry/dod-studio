@@ -341,7 +341,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     repairSplit: (demo, update) => repairAndSplitQueuedDemo(demo, { update }),
   };
   setRepairDemoHandlers(repairHandlers);
-  setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => repairHandlers, redraw: () => queue.redrawSelected(), tries: startAfterDamage({ getRepair: () => repairHandlers.repair, getGamePath: readHlPath, batchGuard }) })); // Highlight Details' warning (#1668) and the highlights after the damage (#2299)
+  setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => repairHandlers, redraw: () => queue.redrawSelected(), tries: startAfterDamage({ getRepair: () => repairHandlers.repair, getGamePath: readHlPath, isBusy: () => batchGuard.isHeld() || isScanning() }) })); // Highlight Details' warning (#1668) and the highlights after the damage (#2299)
 
   // Configuration's paths, capture mode, OBS and HLAE FFmpeg: config_wiring.js.
   initConfigWiring({ persistAppSettings });

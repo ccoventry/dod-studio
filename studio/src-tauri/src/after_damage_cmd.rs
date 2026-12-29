@@ -44,6 +44,8 @@ impl AfterDamageTries {
 pub struct FoundAfterDamage {
     /// Frames a second of the repaired demo.
     pub tickrate: f32,
+    /// How many maps the repaired demo recorded; the highlights are the first's.
+    pub maps: usize,
     /// The highlights with a kill after the damage. For showing only: their
     /// ticks are the repaired demo's, which no file holds.
     pub streaks: Vec<SerializedStreak>,
@@ -144,7 +146,11 @@ fn find_after_damage(
                 .into_iter()
                 .map(|row| with_facts(row, &analysis, map.as_deref()))
                 .collect();
-            Some(FoundAfterDamage { tickrate, streaks })
+            Some(FoundAfterDamage {
+                tickrate,
+                maps: analysis.state.signon_maps.len(),
+                streaks,
+            })
         }
     };
     Ok(found)
@@ -169,7 +175,12 @@ mod tests {
         path
     }
 
-    fn try_it(path: &Path, cancel: bool) -> Result<Option<FoundAfterDamage>, String> {
+    /// A try of the demo at `path` with this `cancel` flag, which `emit` can set.
+    fn try_it(
+        path: &Path,
+        cancel: &AtomicBool,
+        emit: &mut dyn FnMut(f32),
+    ) -> Result<Option<FoundAfterDamage>, String> {
         let (_, analysis) = native::patch::scan_demo_for_highlights_with_analysis(path)
             .map_err(|e| e.to_string())?;
         let damage = analysis.demo_info.damage.expect("damaged");
@@ -177,8 +188,8 @@ mod tests {
             path,
             damage.read_up_to_secs,
             &WallMaps::default(),
-            &AtomicBool::new(cancel),
-            &mut |_| {},
+            cancel,
+            emit,
         )
     }
 
@@ -186,7 +197,10 @@ mod tests {
     fn the_rows_after_the_damage_have_their_facts_and_nothing_a_batch_could_use() {
         let scratch = Scratch::new("after_damage");
         let path = damaged_fixture(&scratch);
-        let found = try_it(&path, false).unwrap().expect("it resumes");
+        let found = try_it(&path, &AtomicBool::new(false), &mut |_| {})
+            .unwrap()
+            .expect("it resumes");
+        assert_eq!(found.maps, 1);
         assert_eq!(found.streaks.len(), 2);
         for streak in &found.streaks {
             assert_eq!(streak.shots.len(), streak.kills.len());
@@ -198,10 +212,19 @@ mod tests {
     }
 
     #[test]
-    fn a_cancelled_try_finds_nothing_and_a_missing_file_is_an_error() {
+    fn a_try_cancelled_on_its_way_finds_nothing() {
         let scratch = Scratch::new("after_damage_cancelled");
         let path = damaged_fixture(&scratch);
-        assert!(try_it(&path, true).unwrap().is_none());
+        let cancel = AtomicBool::new(false);
+        let found = try_it(&path, &cancel, &mut |_| {
+            cancel.store(true, Ordering::SeqCst);
+        });
+        assert!(found.unwrap().is_none());
+    }
+
+    #[test]
+    fn a_missing_file_is_an_error_that_names_it() {
+        let scratch = Scratch::new("after_damage_missing");
         let missing = scratch.path().join("gone.dem");
         let maps = WallMaps::default();
         let gone = find_after_damage(&missing, 1.0, &maps, &AtomicBool::new(false), &mut |_| {});

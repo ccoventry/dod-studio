@@ -17,7 +17,7 @@ const REPAIR_SHARE: f32 = 0.7;
 pub struct TryHooks<'a> {
     /// Called with how far the whole try is, 0.0 to 1.0.
     pub progress: &'a mut dyn FnMut(f32),
-    /// Checked through the repair and before its result is read.
+    /// Checked through the repair, and before and after its result is read.
     pub is_cancelled: &'a dyn Fn() -> bool,
 }
 
@@ -77,6 +77,10 @@ pub fn after_damage(
     })
     .map_err(RepairError::DoesNotParse)?;
     drop(repaired);
+    // The reading itself can't be stopped.
+    if is_cancelled() {
+        return Err(RepairError::Cancelled);
+    }
     let mut highlights = highlights::highlights(&analysis);
     highlights
         .all
@@ -154,15 +158,22 @@ mod tests {
 
     #[test]
     fn a_demo_with_nothing_after_the_damage_is_unreadable() {
-        let whole = fixture();
-        let cut = whole[..whole.len() / 2].to_vec();
+        let mut cut = fixture();
+        cut.truncate(cut.len() / 2);
         let damage = damage_secs(&cut);
         assert!(matches!(try_it(cut, damage), Ok(AfterDamage::Unreadable)));
-        assert!(matches!(try_it(whole, 0.0), Ok(AfterDamage::Unreadable)));
     }
 
     #[test]
-    fn a_try_goes_up_to_the_end_and_stops_when_it_is_cancelled() {
+    fn a_demo_that_is_not_damaged_is_unreadable() {
+        assert!(matches!(
+            try_it(fixture(), 0.0),
+            Ok(AfterDamage::Unreadable)
+        ));
+    }
+
+    #[test]
+    fn a_try_tells_how_far_it_is_up_to_the_end() {
         let mut seen = Vec::new();
         let hooks = TryHooks {
             progress: &mut |p| seen.push(p),
@@ -171,15 +182,27 @@ mod tests {
         after_damage(damaged_at(0.2), 0.0, hooks).unwrap();
         assert!(seen.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
         assert!((seen.last().unwrap() - 1.0).abs() < 1e-3);
+    }
 
-        // Cancelled once the repair is made, before its result is read.
+    /// How far a try cancelled at `share` of it went; it must end as cancelled.
+    fn cancelled_at(share: f32) -> f32 {
         let furthest = std::cell::Cell::new(0.0_f32);
         let hooks = TryHooks {
             progress: &mut |p| furthest.set(p),
-            is_cancelled: &|| furthest.get() >= REPAIR_SHARE,
+            is_cancelled: &|| furthest.get() >= share,
         };
         let stopped = after_damage(damaged_at(0.2), 0.0, hooks);
         assert_eq!(stopped.err(), Some(RepairError::Cancelled));
-        assert!(furthest.get() <= REPAIR_SHARE);
+        furthest.get()
+    }
+
+    #[test]
+    fn a_try_cancelled_once_the_repair_is_made_does_not_read_its_result() {
+        assert!(cancelled_at(REPAIR_SHARE) <= REPAIR_SHARE);
+    }
+
+    #[test]
+    fn a_try_cancelled_while_its_result_is_read_ends_as_cancelled() {
+        assert!(cancelled_at(0.8) > REPAIR_SHARE);
     }
 }

@@ -94,7 +94,9 @@ export function createDetailDamageWarning({ getHandlers, getTail = configuredTai
         percent.textContent = after?.percent === undefined ? '' : R.detailLooking(after.percent);
         const all = damaged + (missingEnd ? R.MISSING_END : '');
         if (text.textContent !== all) text.textContent = all;
-        note.textContent = near > 0 ? R.detailAfterRoll(near, secondsText(tail), tellsToRepairFirst(offer, tried)) : '';
+        // Written only when it changes, as the text is: the box is read out as it does.
+        const noted = near > 0 ? R.detailAfterRoll(near, secondsText(tail), tellsToRepairFirst(offer, tried)) : '';
+        if (note.textContent !== noted) note.textContent = noted;
       };
       lines.push({ demo, line, paint });
       // The texts follow the hint's answer (its check runs when it is built).
