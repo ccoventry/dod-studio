@@ -13,7 +13,7 @@ ds_hud_hide_command_menus 1
 ## Good to know
 
 - While it's on, these menus don't show in live play either.
-- The recorded number presses still work, so weapons switch as they did.
+- A hidden voice menu still takes the recorded number presses, so weapons switch as they did.
 - Server plugins' menus and votes are `ds_hud_hide_plugin_text`.
 
 ## Related
