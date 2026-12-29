@@ -80,8 +80,8 @@ function makeProject(demos) {
 
 /** Boots the shell in the new look with a project of `demos` open and its demo `name` opened.
  *  `outside`: a demo that isn't in the project, a copy of the first of them, that nobody scanned
- *  yet; `driveGone`: its drive isn't there. `match`: the HLTV demo of the match of every POV one,
- *  not in the project. `scanned`: they have all that a scan now reads, so Studio doesn't offer to scan them again. */
+ *  yet; `driveGone`: its drive isn't there. `match`: the one demo there is of every
+ *  other one's match, not in the project. `scanned`: they have all that a scan now reads, so Studio doesn't offer to scan them again. */
 export async function bootSide(page, { demos = makeDemos(), name = NAMES.AVALANCHE, scanned = false, outside = null, driveGone = false, match = null } = {}) {
   await bootList(page, { demos: [] });
   await page.evaluate(([json, other, away, hltv]) => {
@@ -92,7 +92,7 @@ export async function bootSide(page, { demos = makeDemos(), name = NAMES.AVALANC
       files_exist: ({ paths }) => paths.map(() => true),
       other_demo_copies: ({ demos: asked }) => asked.map(({ path }) => (other && path !== other.path
         ? [{ path: other.path, size: 200_000_000, lengthSecs: other.playback_frames / other.tickrate, maps: other.signon_maps, scan: null, driveGone: away }] : [])),
-      match_demos_of: ({ isHltv }) => (hltv && !isHltv ? [{ path: hltv.path, files: [hltv.path] }] : []),
+      match_demos_of: ({ path }) => (hltv && path !== hltv.path ? [{ path: hltv.path, files: [hltv.path] }] : []),
       ...(hltv && { scan_directory: () => ({ demos: [hltv], unchanged: 0, copies: [], cancelled: false }) }),
       ...(other && { scan_directory: () => ({ demos: [other], unchanged: 0, copies: [], cancelled: false }) }),
       take_capture_states: ({ takeFolders }) => takeFolders.map(() => ({ exists: true, renders: [] })),

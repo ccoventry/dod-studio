@@ -96,6 +96,15 @@ describe('the other demos of a match (#1584)', () => {
     t.end();
     await turn();
     expect([t.says(), t.focused]).toEqual([null, 0]);
+    // Pressed by a screen reader, say, with the focus nowhere.
+    t.demos = [pov];
+    await t.show(pov);
+    document.activeElement = null;
+    t.add.click();
+    t.demos = [pov, { ...demoOf('proxy', [1]), path: 'E:\\proxy.dem' }];
+    t.end();
+    await turn();
+    expect([t.says(), t.focused]).toEqual([null, 0]);
   });
 
   it('goes by the newest answer, and keeps the last one when there is none', async () => {
@@ -115,7 +124,7 @@ describe('the other demos of a match (#1584)', () => {
 
   it('draws nothing for an answer that comes after another demo was opened, nor the same words twice', async () => {
     const [pov, other] = [demoOf('pov', [1]), demoOf('other', [1])];
-    const t = setup([pov, other], {});
+    const t = setup([pov, other], { [pov.path]: [at('proxy')] });
     let answer;
     t.ask.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
     await t.show(pov);
@@ -125,21 +134,30 @@ describe('the other demos of a match (#1584)', () => {
     expect(t.changes).toBe(0);
     await t.show(pov);
     await t.show(pov);
-    expect(t.wrote()).toBe(1);
+    await t.show(other);
+    await t.show(pov);
+    expect(t.wrote()).toBe(2);
   });
 
   it('is there still when adding them came to nothing', async () => {
     const pov = demoOf('pov', [1]);
     const t = setup([pov], { [pov.path]: [at('proxy')] });
     await t.show(pov);
+    document.activeElement = t.add;
     t.add.click();
     t.end();
     await turn();
     expect(t.says()).toEqual(['The HLTV demo of this match is on this PC too.', 'Add it', 'false']);
+    // Its button is there still, with the focus.
+    expect(t.focused).toBe(0);
   });
 
   it('names each once for a half in parts, and none when one is in the project by any of its files', () => {
     expect(matchPaths([at('a'), at('b'), at('a')], new Set())).toEqual(['E:\\a.dem', 'E:\\b.dem']);
     expect(matchPaths([at('a'), at('b', 'D:\\cut\\B.dem')], new Set(['d:\\cut\\b.dem']))).toEqual([]);
+    // One that isn't offered still tells that it is in the project.
+    const whole = { path: null, files: ['E:\\whole.dem'] };
+    expect(matchPaths([at('piece'), whole], new Set())).toEqual(['E:\\piece.dem']);
+    expect(matchPaths([at('piece'), whole], new Set(['e:\\whole.dem']))).toEqual([]);
   });
 });

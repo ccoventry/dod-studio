@@ -152,14 +152,19 @@ impl Library {
     }
 
     fn names(&mut self, path: &Path, is_hltv: bool) -> Vec<String> {
-        let demos = self.beside(path, is_hltv);
-        demos.iter().map(|d| file_name(&d.path)).collect()
+        offered(&self.beside(path, is_hltv))
     }
 }
 
-fn file_name(path: &str) -> String {
-    let name = Path::new(path).file_name().unwrap();
-    name.to_string_lossy().into_owned()
+/// The names of the files that `demos` offers.
+fn offered(demos: &[MatchDemo]) -> Vec<String> {
+    let paths = demos.iter().filter_map(|d| d.path.as_deref());
+    paths
+        .map(|path| {
+            let name = Path::new(path).file_name().unwrap();
+            name.to_string_lossy().into_owned()
+        })
+        .collect()
 }
 
 #[test]
@@ -185,8 +190,7 @@ fn an_hltv_demo_that_goes_through_both_halves_is_of_the_second_too() {
     assert_eq!(library.names(&second, false), ["hltv.dem"]);
     // The project says how many loads the open one goes through.
     let demos = library.beside_with(&hltv, true, 2);
-    let names: Vec<_> = demos.iter().map(|d| file_name(&d.path)).collect();
-    assert_eq!(names, ["pov_h1.dem", "pov_h2.dem"]);
+    assert_eq!(offered(&demos), ["pov_h1.dem", "pov_h2.dem"]);
 }
 
 #[test]
@@ -207,7 +211,34 @@ fn the_piece_of_a_whole_match_stands_for_it_in_its_own_half() {
     library.scanned("hltv_split2_anzio.dem", SECOND_HALF, scan(true, 1));
 
     assert_eq!(library.names(&first, false), ["hltv.dem"]);
-    assert_eq!(library.names(&second, false), ["hltv_split2_anzio.dem"]);
+    let demos = library.beside(&second, false);
+    assert_eq!(offered(&demos), ["hltv_split2_anzio.dem"]);
+    // The whole one is told too, as it may be the one in the project.
+    assert_eq!(demos.len(), 2);
+}
+
+#[test]
+fn a_players_whole_match_counts_beside_another_players_second_half() {
+    let mut library = Library::new("match_demos_players");
+    let hltv = library.scanned("hltv_h2.dem", SECOND_HALF, scan(true, 1));
+    library.scanned("one_whole.dem", FIRST_HALF, scan(false, 2));
+    library.scanned("two_h2.dem", SECOND_HALF, scan(false, 1));
+
+    assert_eq!(library.names(&hltv, true), ["one_whole.dem", "two_h2.dem"]);
+}
+
+#[test]
+fn a_file_that_changed_since_its_search_is_known_as_it_is_now() {
+    let mut library = Library::new("match_demos_changed");
+    let pov = library.scanned("pov.dem", FIRST_HALF, scan(false, 1));
+    let hltv = library.searched("hltv.dem", FIRST_HALF, DemoType::Hltv);
+    std::fs::write(&hltv, "written again, longer").unwrap();
+    assert_eq!(library.names(&pov, false), [""; 0]);
+
+    library.scanned("hltv.dem", FIRST_HALF, scan(true, 1));
+    let demos = library.beside(&pov, false);
+    assert_eq!(offered(&demos), ["hltv.dem"]);
+    assert_eq!(demos[0].files.len(), 1);
 }
 
 #[test]
@@ -269,13 +300,13 @@ fn one_recordings_files_are_one_demo_by_its_best_file_that_is_there() {
 
     let demos = library.beside(&pov, false);
     assert_eq!(demos.len(), 1);
-    assert_eq!(file_name(&demos[0].path), "whole.dem");
+    assert_eq!(offered(&demos), ["whole.dem"]);
     assert_eq!(demos[0].files.len(), 3);
 
     // A project can still have it at the path that is gone.
     std::fs::remove_file(whole).unwrap();
     let demos = library.beside(&pov, false);
-    assert_eq!(file_name(&demos[0].path), "a_cut.dem");
+    assert_eq!(offered(&demos), ["a_cut.dem"]);
     assert_eq!(demos[0].files.len(), 3);
 }
 
@@ -305,7 +336,10 @@ fn nothing_is_said_of_files_that_are_gone_or_studios_own() {
     library.scanned("own/trimmed.dem", FIRST_HALF, scan(true, 1));
     library.searched("own/converted.dem", FIRST_HALF, DemoType::Hltv);
 
-    assert!(library.beside(&pov, false).is_empty());
+    let demos = library.beside(&pov, false);
+    assert_eq!(offered(&demos), [""; 0]);
+    // A project can still have the one that is gone.
+    assert_eq!(demos.len(), 1);
 }
 
 #[test]

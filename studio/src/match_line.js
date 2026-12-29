@@ -18,7 +18,7 @@ const S = STRINGS.MATCH_LINE;
 export function matchPaths(found, queued) {
   const isQueued = found.some(({ files }) => files.some((path) => queued.has(pathKey(path))));
   // A half's parts have the same ones.
-  return isQueued ? [] : [...new Map(found.map(({ path }) => [pathKey(path), path])).values()];
+  return isQueued ? [] : [...new Map(found.filter(({ path }) => path).map(({ path }) => [pathKey(path), path])).values()];
 }
 
 /** What the backend is asked of `demo`: its path, whether it is an HLTV demo, and how many

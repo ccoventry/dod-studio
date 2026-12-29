@@ -75,7 +75,8 @@ pub async fn match_demos_of(
         };
         let found = match_demos::match_demos(&Stores::of_studio(), &open);
         let ms = started.elapsed().as_millis();
-        native::log_markdown(&lines::match_looked(is_hltv, found.len(), ms));
+        let offered = found.iter().filter(|demo| demo.path.is_some()).count();
+        native::log_markdown(&lines::match_looked(is_hltv, offered, ms));
         found
     }))
     .await

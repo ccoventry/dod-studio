@@ -453,6 +453,7 @@ for (const [width, height, kind, more] of [[1440, 700, 'a POV', {}], [800, 600, 
     await page.setViewportSize({ width, height });
     await bootSide(page, { demos: [{ ...longDemo(2), ...more }], match: makeCopies()[1] });
     await expect(lines(page)).toHaveCount(12);
+    await expect(foot(page).getByRole('button', { name: /^Add/ })).toBeVisible();
     await arrow(lines(page).nth(1)).click();
     await side(page).locator('.highlights-more').focus();
     /** Where the focus is: its line, its place in that line, and whether what stays on top or below covers it. */
@@ -848,4 +849,8 @@ test('a demo with no highlights has the match\'s line at its foot, and nothing e
   await expect(foot(page).getByRole('button', { name: 'Add it' })).toBeVisible();
   await expect(foot(page).getByRole('button', { name: 'Open Clips' })).toBeHidden();
   await expect(foot(page).locator('p')).toBeHidden();
+  // Once it is added, the focus goes to what is there.
+  await foot(page).getByRole('button', { name: 'Add it' }).click();
+  await expect(foot(page)).toBeHidden();
+  await expect(side(page).locator('.highlights-review')).toBeFocused();
 });

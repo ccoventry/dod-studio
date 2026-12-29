@@ -26,7 +26,9 @@ use std::path::Path;
 #[serde(rename_all = "camelCase")]
 pub struct MatchDemo {
     /// Its best file that is there: the undamaged one as far as is known, then the longest.
-    pub path: String,
+    /// `None` for one that isn't offered: none is there, or its piece stands for it. The
+    /// project can still have it.
+    pub path: Option<String>,
     /// Every path it is known by, `path` among them, also of files that are gone: a
     /// project can still have it under one of those.
     pub files: Vec<String>,
@@ -80,7 +82,7 @@ pub fn match_demos(stores: &Stores, open: &OpenDemo) -> Vec<MatchDemo> {
     };
     let told = search.searched(&rosters, &known);
     search.scanned(&known, &told);
-    demos_of(search.found.into_values().collect())
+    demos_of(search.found.into_values().collect(), !open.is_hltv)
 }
 
 /// Where the demo at `path` began, from the memory or else its start: the copies' lookup
@@ -196,36 +198,41 @@ impl Search<'_> {
     }
 }
 
-/// The recordings that are there, by path. A demo of a whole match gives way to one that
-/// begins on the open demo's own half: Split Maps' piece of it, most often.
-fn demos_of(recordings: Vec<Vec<Found>>) -> Vec<MatchDemo> {
-    let there: Vec<Vec<Found>> = recordings
+/// The recordings, by path. When HLTV demos are looked for, one of a whole match gives way
+/// to one that begins on the open demo's own half: Split Maps' piece of it, most often. POV
+/// demos are of different players, so each counts.
+fn demos_of(recordings: Vec<Vec<Found>>, of_hltv: bool) -> Vec<MatchDemo> {
+    let begins_before = |files: &[Found]| files.iter().any(|f| f.begins_before);
+    let has_own_half = recordings
+        .iter()
+        .any(|files| files.iter().any(|f| f.is_there) && !begins_before(files));
+    let mut demos: Vec<MatchDemo> = recordings
         .into_iter()
-        .filter(|files| files.iter().any(|f| f.is_there))
-        .collect();
-    let begins_before = |files: &Vec<Found>| files.iter().any(|f| f.begins_before);
-    let has_own_half = there.iter().any(|files| !begins_before(files));
-    let mut demos: Vec<MatchDemo> = there
-        .into_iter()
-        .filter(|files| !has_own_half || !begins_before(files))
-        .filter_map(best)
+        .map(|files| {
+            let gives_way = of_hltv && has_own_half && begins_before(&files);
+            let demo = best(files);
+            MatchDemo {
+                path: demo.path.filter(|_| !gives_way),
+                ..demo
+            }
+        })
         .collect();
     demos.sort_by(|a, b| a.path.cmp(&b.path));
     demos
 }
 
 /// One recording's files as one demo.
-fn best(mut files: Vec<Found>) -> Option<MatchDemo> {
+fn best(mut files: Vec<Found>) -> MatchDemo {
     files.sort_by(|a, b| {
         (!a.is_there, a.damaged)
             .cmp(&(!b.is_there, b.damaged))
             .then(b.length_secs.total_cmp(&a.length_secs))
             .then_with(|| a.path.cmp(&b.path))
     });
-    Some(MatchDemo {
-        path: files.first()?.path.clone(),
+    MatchDemo {
+        path: files.first().filter(|f| f.is_there).map(|f| f.path.clone()),
         files: files.into_iter().map(|f| f.path).collect(),
-    })
+    }
 }
 
 #[cfg(test)]
