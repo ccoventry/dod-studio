@@ -15,7 +15,7 @@ const { logFrontendEvent, splitDemoAuto } = await import('./ipc_bridge.js');
 const { showToast } = await import('./toast.js');
 const { listen } = await import('@tauri-apps/api/event');
 const { queueProgress } = await import('./queue_progress.js');
-const { DEMO_JOB, demoJobOf } = await import('./queue_demo_jobs.js');
+const { DEMO_JOB, demoJobOf, holdDemoJobsForRescan } = await import('./queue_demo_jobs.js');
 
 const demo = (name, maps, picked) => ({
   path: `C:/demos/${name}`,
@@ -51,6 +51,7 @@ describe('captureDemosReady', () => {
     const { captureDemosReady } = queueSplit([
       demo('two.dem', ['dod_armory', 'dod_anzio'], true),
       demo('three.dem', ['dod_flash', 'dod_flash', 'dod_avalanche'], true),
+      demo('again.dem', ['dod_flash', 'dod_flash', 'dod_flash'], true),
       demo('unpicked.dem', ['dod_armory', 'dod_anzio'], false),
       demo('one.dem', ['dod_anzio'], true),
     ]);
@@ -58,6 +59,7 @@ describe('captureDemosReady', () => {
     expect(logFrontendEvent.mock.calls.map((c) => c[0])).toEqual([
       '[capture] two.dem recorded 2 maps: capturing dod_armory only; dod_anzio is left out (split the demo to capture it)',
       '[capture] three.dem recorded 3 maps: capturing dod_flash only; dod_flash, dod_avalanche are left out (split the demo to capture them)',
+      '[capture] again.dem recorded dod_flash 3 times: capturing the first only (split the demo to capture the rest)',
     ]);
   });
 
@@ -284,5 +286,17 @@ describe('splitting a queued demo', () => {
     expect(splitDemoAuto).toHaveBeenCalledTimes(1);
     fail(new Error('test'));
     await split;
+  });
+
+  it('starts nothing while Rescan Recent Sessions opens other sessions (#2262)', async () => {
+    const two = demo('two.dem', ['dod_armory', 'dod_anzio'], false);
+    const release = holdDemoJobsForRescan();
+    try {
+      expect(await queueSplit([two]).splitQueuedDemo(two)).toBe(false);
+      expect(splitDemoAuto).not.toHaveBeenCalled();
+      expect(demoJobOf(two)).toBeNull();
+    } finally {
+      release();
+    }
   });
 });

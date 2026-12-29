@@ -1,26 +1,28 @@
 // demos_page.js
 // The new look's Demos list, the left side of the Demos page: a header, the scan's
-// line, the search and filters (demos_filters.js), the tick bar (demos_tick_bar.js),
-// then the queue with a card per demo (demo_card.js). The queue itself is
+// line, the search and filters (demos_filters.js), Review (demos_review_row.js), the tick
+// bar (demos_tick_bar.js), then the queue with a card per demo (demo_card.js). The queue itself is
 // master_pane.js's, and every control here is today's own, moved or pressed, so what
 // each does is decided in one place. Off, everything is back where it was.
 
-import { borrow, button, el, find, panelOf } from './shell_nodes.js';
+import { borrow, button, el, find, panelOf, retext } from './shell_nodes.js';
 import { refreshLaunchGuard } from './capture_pane.js';
 import { createContextMenu } from './context_menu.js';
 import { createDemoCards } from './demo_card.js';
 import { sayInstead } from './instead_words.js';
 import { createCrashedMaps } from './demos_crashed_maps.js';
 import { buildDemosFilters } from './demos_filters.js';
+import { buildReviewRow } from './demos_review_row.js';
 import { buildTickBar } from './demos_tick_bar.js';
-import { footText } from './demos_page_logic.js';
 import { withCommas } from './number_text.js';
 import { getVisibleDemos, setQueueLook } from './master_pane.js';
-import { countsSpan, statusSpans } from './queue_counts.js';
 import { queueTotals } from './queue_totals.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.DEMOS_PAGE;
+
+/** How long the scan's line says that a project opened. */
+const OPENED_LINE_MS = 6000;
 
 // Each part goes into the page before it borrows, so a control it has just moved
 // is still found by its id.
@@ -55,7 +57,7 @@ function buildAddMenu(parent, undo) {
   parent.append(holder);
 }
 
-/** The list's own ⋯ menu: today's three Clear buttons, pressed where they are. */
+/** The list's own ⋯ menu: Teams and today's three Clear buttons, pressed where they are. */
 function buildListMenu(parent) {
   const menu = createContextMenu();
   const toggle = button('demos-control demos-icon-btn', '⋯', { title: S.LIST_MENU_LABEL });
@@ -75,6 +77,8 @@ function buildListMenu(parent) {
       // A key press, which has no pointer to wait for.
       focusFirst: e.detail === 0,
       items: [
+        item('#teams-btn', { label: find('#teams-btn').textContent, title: find('#teams-btn').title, reason: true }),
+        { separator: true },
         item('#clear-untracked-btn', { label: S.CLEAR_NO_WORK, title: S.CLEAR_NO_WORK_TITLE, reason: S.LIST_EMPTY }),
         item('#clear-selected-btn', { label: S.CLEAR_TICKED, title: S.CLEAR_TICKED_TITLE, reason: S.CLEAR_TICKED_NONE }),
         { separator: true },
@@ -89,7 +93,6 @@ function buildHeader(parent, undo) {
   const header = el('div', 'demos-header');
   parent.append(header);
   header.append(el('h1', 'demos-title', STRINGS.NEW_UI.PAGES.DEMOS));
-  undo.push(borrow(find('#teams-btn'), header));
   buildListMenu(header);
   buildAddMenu(header, undo);
 }
@@ -135,7 +138,7 @@ function keepCancelFocus(undo) {
  * The scan's line and bar, there while a scan runs and with what it found until
  * that is closed. `onStep(busy)` hears of each change, `busy` while it runs.
  */
-function buildScanLine(parent, { undo, onStep }) {
+function buildScanLine(parent, { getDemos, undo, onStep }) {
   const area = el('div', 'demos-scan');
   parent.append(area);
   const status = find('#scan-status');
@@ -145,10 +148,24 @@ function buildScanLine(parent, { undo, onStep }) {
   keepCancelFocus(undo);
   const close = button('demos-text-btn demos-scan-close', '×', { title: S.HIDE_SCAN_LINE });
   close.setAttribute('aria-label', S.HIDE_SCAN_LINE);
+  let leaving = null;
+  /** That a project opened needs no press to go away. */
+  const leaveSoon = () => {
+    clearTimeout(leaving);
+    const text = STRINGS.MAIN.projectOpenedLine(getDemos().length);
+    if (status.textContent !== text) return;
+    leaving = setTimeout(() => {
+      if (status.textContent !== text || spinner.style.display !== 'none') return;
+      status.textContent = STRINGS.WORKSPACE.SCAN_STATUS_READY;
+      update();
+    }, OPENED_LINE_MS);
+  };
+  undo.push(() => clearTimeout(leaving));
   const update = () => {
     const busy = spinner.style.display !== 'none';
     area.hidden = !busy && status.textContent === STRINGS.WORKSPACE.SCAN_STATUS_READY;
     close.hidden = busy;
+    if (!busy) leaveSoon();
     onStep(busy);
   };
   close.addEventListener('click', () => {
@@ -167,21 +184,12 @@ function buildScanLine(parent, { undo, onStep }) {
   update();
 }
 
-/** What heads the cards' Review marks, over them: a letter and today's total for each. */
-function fillKey(key, totals) {
-  const W = STRINGS.WORKSPACE;
-  const head = el('span', 'demo-card-highlights', W.TABLE_HEADER_REVIEW);
-  head.title = S.KEY_TITLE;
-  key.replaceChildren(head, countsSpan(totals.review, { label: S.KEY_LABEL, letters: true }));
-  key.hidden = totals.demos === 0;
-}
-
-/** Keeps the arrow keys of a menu, a dropdown or a number box from also opening the
+/** Keeps the arrow keys of a menu, a dropdown, a note or a number box from also opening the
  *  next demo, as they do from anywhere on the page (master_pane.js). */
 function keepArrows(undo) {
   const keep = (e) => {
     if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
-    if (e.target.closest?.('.context-menu, select, input[type="number"]')) e.stopPropagation();
+    if (e.target.closest?.('.context-menu, select, textarea, input[type="number"]')) e.stopPropagation();
   };
   document.addEventListener('keydown', keep);
   undo.push(() => document.removeEventListener('keydown', keep));
@@ -189,11 +197,13 @@ function keepArrows(undo) {
 
 /**
  * @param {object} app  getDemos() the queue, reviewMode is review_mode.js's, for the Review
- *   button's count, and persist() saves the settings file.
+ *   button's count, copies.betterOf(demo) says which better copy there is of a demo and
+ *   copies.onOutsideChange(listener) when that may have changed (queue_covered_demos.js),
+ *   and persist() saves the settings file.
  * @returns {{ show: () => void, hide: () => void }}  Each does nothing when the
  *   page is already that way.
  */
-export function createDemosPage({ getDemos, reviewMode, persist }) {
+export function createDemosPage({ getDemos, reviewMode, copies, persist }) {
   // What hide() undoes, last first; null while hidden.
   let undo = null;
 
@@ -209,21 +219,19 @@ export function createDemosPage({ getDemos, reviewMode, persist }) {
     pane.prepend(page);
     buildHeader(page, undo);
     const drop = el('div', 'demos-drop');
-    const foot = el('div', 'demos-foot');
-    const key = el('div', 'demos-key');
     let reading = false;
     const sayDrop = () => {
       const empty = reading ? S.READING : S.EMPTY;
       drop.textContent = getDemos().length ? S.DROP_HERE : empty;
     };
-    buildScanLine(page, { undo, onStep: (busy) => { reading = busy; sayDrop(); } });
+    buildScanLine(page, { getDemos, undo, onStep: (busy) => { reading = busy; sayDrop(); } });
     const filters = buildDemosFilters(page, undo);
-    const tickBar = buildTickBar(page, { getDemos, reviewMode, persist, undo });
+    const reviewRow = buildReviewRow(page, { getDemos, reviewMode, persist, undo });
+    const tickBar = buildTickBar(list, undo);
+    undo.push(retext(find('#queue-attention-review-btn'), S.FIX));
     keepArrows(undo);
     list.append(drop);
-    list.before(key);
-    list.after(foot);
-    undo.push(() => [page, key, drop, foot].forEach((node) => node.remove()));
+    undo.push(() => [page, drop].forEach((node) => node.remove()));
 
     const crashed = createCrashedMaps({ redraw: () => { if (undo === mine) setQueueLook(look); } });
     let waiting = false;
@@ -232,20 +240,15 @@ export function createDemosPage({ getDemos, reviewMode, persist }) {
       if (undo !== mine) return;
       const total = getDemos().length;
       filters.refresh();
-      tickBar.refresh();
+      reviewRow.refresh();
       const shown = getVisibleDemos();
-      const totals = queueTotals(shown, same);
-      fillKey(key, totals);
-      const words = footText({ totals, total });
-      foot.replaceChildren(el('span', '', words.text), ...statusSpans(totals.status));
-      foot.title = words.title;
-      foot.hidden = total === 0;
+      tickBar.refresh({ shown, totals: queueTotals(shown, same), total });
       sayDrop();
       pane.classList.toggle('demos-none', total === 0);
       crashed.look(getDemos());
     }
     const look = {
-      ...createDemoCards({ crashedMap: crashed.chipFor }),
+      ...createDemoCards({ crashedMap: crashed.chipFor, betterOf: copies.betterOf }),
       // Once after the draw or the ticks it heard of, however many there were.
       changed({ same }) {
         if (waiting) return;
@@ -260,6 +263,7 @@ export function createDemosPage({ getDemos, reviewMode, persist }) {
       window.removeEventListener('focus', lookAgain);
       pane.classList.remove('demos-none');
     });
+    undo.push(copies.onOutsideChange(() => setQueueLook(look)));
     setQueueLook(look);
     refresh(undefined);
   }

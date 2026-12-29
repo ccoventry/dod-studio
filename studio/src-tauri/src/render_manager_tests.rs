@@ -108,6 +108,117 @@ fn a_stream_rendered_before_is_staged_from_its_newest_surviving_output() {
     assert_eq!(last_finished_output(&history, "other"), None);
 }
 
+/// A take whose finished render's video had 7 bytes (`attempt`), and that
+/// video's path.
+fn take_rendered_to(scratch: &crate::test_support::Scratch, video: &str) -> (String, PathBuf) {
+    use native::hlcr::take_meta::{self, SessionMeta};
+    let take = scratch.path().join("take");
+    std::fs::create_dir_all(&take).unwrap();
+    let video = scratch.path().join(video);
+    let mut meta = SessionMeta::new("s", 300);
+    meta.renders = vec![attempt(
+        "all",
+        RenderOutcome::Finished,
+        &video.to_string_lossy(),
+    )];
+    take_meta::write(&take, &meta).unwrap();
+    (take.to_string_lossy().into_owned(), video)
+}
+
+/// What a scan of `take` stages as its finished video.
+fn staged_video(take: &str) -> Option<(String, Option<u64>)> {
+    let history = history_for(take, &mut CloudCheck::new());
+    assert_eq!(history.len(), 1);
+    last_finished_output(&history, "all")
+}
+
+#[test]
+fn a_video_that_took_an_old_ones_name_does_not_stage_the_old_take_as_finished() {
+    use native::hlcr::clip_id::stream_tag::write_stream_tag;
+    let scratch = crate::test_support::Scratch::new("render_name_taken");
+    let (take, video) = take_rendered_to(&scratch, "clip.mov");
+    std::fs::write(&video, b"another video").unwrap();
+    assert_eq!(staged_video(&take), None);
+    std::fs::write(&video, b"7 bytes").unwrap();
+    let there = Some((video.to_string_lossy().into_owned(), Some(7)));
+    assert_eq!(staged_video(&take), there);
+    // The size alone can't tell two uncompressed videos of one length apart.
+    write_stream_tag(&video, "v1/s/other/99/all").unwrap();
+    assert_eq!(staged_video(&take), None);
+}
+
+#[test]
+fn a_recovered_row_whose_name_was_taken_has_no_video() {
+    let scratch = crate::test_support::Scratch::new("render_recover_name_taken");
+    let (take, video) = take_rendered_to(&scratch, "clip.mov");
+    let mut saved = autosave_job("old", AutosaveJobStatus::Completed, true);
+    saved.take_folder = take;
+    saved.output_path = video.to_string_lossy().into_owned();
+    let mut no_history = saved.clone();
+    no_history.take_folder = "Z:/no-such-takes/gone".to_string();
+    let session = session(vec![saved, no_history]);
+    let recovered = || -> Vec<_> {
+        recovered_jobs(&session)
+            .into_iter()
+            .map(|job| (job.status, job.output_path, job.output_size_bytes))
+            .collect()
+    };
+    let row = |path: &Path, size| {
+        let path = path.to_string_lossy().into_owned();
+        ("Finished".to_string(), path, size)
+    };
+    std::fs::write(&video, b"another video").unwrap();
+    assert_eq!(
+        recovered(),
+        [row(Path::new(""), None), row(&video, Some(13))]
+    );
+    std::fs::write(&video, b"7 bytes").unwrap();
+    assert_eq!(recovered(), [row(&video, Some(7)), row(&video, Some(7))]);
+    // Nothing took its name: the video's drive may only be unplugged.
+    std::fs::remove_file(&video).unwrap();
+    assert_eq!(recovered(), [row(&video, None), row(&video, None)]);
+}
+
+#[test]
+fn a_finished_row_loses_the_name_a_new_render_took() {
+    let row = |id: &str, path: &str, start: u64| {
+        let mut job = ended_job(10, None, false);
+        job.id = id.to_string();
+        job.status = "Finished".to_string();
+        job.output_path = path.to_string();
+        let mut past = entry("all", RenderOutcome::Finished, path, true);
+        past.attempt.started_unix_ms = start;
+        job.history = vec![past];
+        job
+    };
+    // Row 1 is rendered again, after its own video went; row 3's path is the
+    // same one from an export folder saved with the other slash.
+    let mut jobs = vec![
+        row("0", "E:/out/clip.mov", 1),
+        row("1", "E:/out/CLIP.mov", 2),
+        row("2", "E:/out/other.mov", 3),
+        row("3", "E:\\out/clip.mov", 4),
+    ];
+    give_video(&mut jobs, "1", "E:/out/CLIP.mov".to_string(), Some(20));
+    let videos: Vec<_> = jobs
+        .iter()
+        .map(|j| (j.output_path.as_str(), j.output_size_bytes))
+        .collect();
+    let other_size = ended_job(10, None, false).output_size_bytes;
+    assert_eq!(
+        videos,
+        [
+            ("", None),
+            ("E:/out/CLIP.mov", Some(20)),
+            ("E:/out/other.mov", other_size),
+            ("", None)
+        ]
+    );
+    assert!(jobs.iter().all(|j| j.status == "Finished"));
+    let there: Vec<_> = jobs.iter().map(|j| j.history[0].output_exists).collect();
+    assert_eq!(there, [false, false, true, false]);
+}
+
 #[test]
 fn a_deleted_or_failed_render_does_not_count() {
     let history = vec![
@@ -816,11 +927,11 @@ fn the_file_is_written_through_a_temp_file_that_does_not_stay() {
     assert_eq!(saved(&path).jobs.len(), 2);
 }
 
-/// #1658: the scheduler's follower, from the manager's own handle (what
-/// `save_settings` updates), puts a path picked mid-batch into the config
-/// every job of the next pass is built from, and a Retry'd job runs it.
-#[test]
-fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
+/// #1658: the batch's follower, from the manager's own handle (what
+/// `save_settings` updates), puts a path picked mid-batch into the config of
+/// each job that starts after it, a Retry'd one included.
+#[tokio::test]
+async fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
     let manager = RenderManager::new();
     manager.ffmpeg().saved(&None);
     let jobs = recovered_jobs(&session(vec![autosave_job(
@@ -832,27 +943,49 @@ fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
         ffmpeg_path: "ffmpeg".to_string(),
         ..RenderConfig::default()
     };
-    let (mut config, mut follower, _) = manager.ffmpeg().start_blocking(queued);
-    let per_job = || PerJob {
-        export_directories: Vec::new(),
-        thread_share: 1,
-        clip_tag: None,
-        resumable: true,
-        live_thread_share: Default::default(),
-        segment_runners: Default::default(),
+    let (config, ffmpeg, _) = manager.ffmpeg().start_blocking(queued);
+    let started_now = async || {
+        let per_job = PerJob {
+            export_directories: Vec::new(),
+            thread_share: 1,
+            clip_tag: None,
+            resumable: true,
+            live_thread_share: Default::default(),
+            segment_runners: Default::default(),
+        };
+        let mut started = job_config(&config, &jobs[0], per_job);
+        let never = AtomicBool::new(false);
+        assert!(ffmpeg.apply_logged(&|_| {}, &never, &mut started).await);
+        started.ffmpeg_path
     };
-    assert!(follower.apply(&mut config).is_none());
-    assert_eq!(
-        job_config(&config, &jobs[0], per_job()).ffmpeg_path,
-        "ffmpeg"
-    );
+    let before = started_now().await;
+    assert_eq!(before, config.ffmpeg_path);
     let picked = std::env::current_exe()
         .unwrap()
         .to_string_lossy()
         .into_owned();
     manager.ffmpeg().saved(&Some(picked.clone()));
-    assert!(follower.apply(&mut config).is_some());
-    assert_eq!(job_config(&config, &jobs[0], per_job()).ffmpeg_path, picked);
+    assert_eq!(started_now().await, picked);
+}
+
+/// A render cancelled while its FFmpeg is looked for ends as one cancelled
+/// later does: the status first, then exactly one `Finished` (#2455).
+#[test]
+fn a_render_cancelled_before_it_begins_ends_cancelled() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    send_cancelled(&tx, "7".to_string());
+    drop(tx);
+    let updates: Vec<RenderUpdate> = rx.iter().collect();
+    assert!(
+        matches!(
+            &updates[..],
+            [
+                RenderUpdate::Status(status_of, status),
+                RenderUpdate::Finished(ended, false, Some(_)),
+            ] if status_of == "7" && status == "Cancelled" && ended == "7"
+        ),
+        "{updates:?}"
+    );
 }
 
 /// #1658, #1689: the settings line looks at no file, so a save of a path on a
