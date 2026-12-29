@@ -59,13 +59,14 @@ impl ObsConnectionReport {
     }
 }
 
-/// Tests the OBS connection, provisions (and switches into) dod-studio' own
-/// profile and scene, and reports everything the settings panel shows.
+/// Tests the OBS connection, provisions dod-studio' own profile and scene,
+/// reports everything the settings panel shows, and puts OBS back on the
+/// user's own setup (`native::obs::Loan`).
 ///
 /// **Not read-only**, unlike its old contract — this is the "validated" hook
 /// point `obs::provision::ensure_dod_studio_setup` runs from (see that
 /// module's docs): creates/repairs the dod-studio profile, scene and sources
-/// if needed, and switches into them. Refuses first if OBS is already
+/// if needed, switching into them while it does. Refuses first if OBS is already
 /// recording or streaming under whatever the user's own profile is, so this
 /// never mutates live state out from under something unrelated. Called on
 /// every proactive check (mode switch, startup, manual Test Connection
@@ -127,12 +128,15 @@ pub async fn obs_test_connection(
             Ok(_) => {}
             Err(e) => return ObsConnectionReport::failed(e),
         }
+        // Ends with the check: OBS is back on the user's own setup when the
+        // report comes, unless a batch is using it.
+        let loan = native::obs::Loan::take(&url, &password);
         if let Err(e) = native::obs::provision::ensure_dod_studio_setup(
             &mut client,
+            &loan,
             game_width,
             game_height,
             obs_capture_fps,
-            1,
             quality,
         ) {
             return ObsConnectionReport::failed(e);
@@ -177,8 +181,9 @@ pub struct ObsOrphanReport {
 
 /// Asks OBS whether it is still recording a dod-studio take from a previous run.
 ///
-/// Read-only, and quiet about failure on purpose: this runs at start-up, where
-/// "OBS is not running" is the normal answer and not something to report.
+/// Quiet about failure on purpose: this runs at start-up, where "OBS is not
+/// running" is the normal answer and not something to report. When OBS isn't
+/// recording, it also puts back what that previous run left changed in OBS.
 ///
 /// The case it exists for is the one no `Drop` can cover — a panic (release
 /// builds abort rather than unwind), a hard kill, a `tauri dev` restart, a

@@ -2,7 +2,7 @@
 //! whatever a test's handler returns, so the order of requests `ObsClient`
 //! sends (and what it does with OBS's answers) can be checked without OBS.
 
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -65,62 +65,99 @@ impl FakeObs {
 
 /// Serves one connection on a free local port until the client hangs up.
 pub fn serve(mut handler: impl FnMut(&str, &Value) -> Reply + Send + 'static) -> FakeObs {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
-    let url = format!("ws://{}", listener.local_addr().unwrap());
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    let log = Arc::clone(&requests);
+    let (listener, fake) = listen();
+    let log = Arc::clone(&fake.requests);
     std::thread::spawn(move || {
-        let Ok((stream, _)) = listener.accept() else {
-            return;
-        };
-        let Ok(mut ws) = tungstenite::accept(stream) else {
-            return;
-        };
-        let send = |ws: &mut tungstenite::WebSocket<_>, v: Value| {
-            ws.send(Message::Text(v.to_string().into())).is_ok()
-        };
-        if !send(&mut ws, json!({ "op": 0, "d": { "rpcVersion": 1 } })) {
-            return;
-        }
-        while let Ok(msg) = ws.read() {
-            let Message::Text(text) = msg else {
-                continue;
-            };
-            let Ok(m) = serde_json::from_str::<Value>(&text) else {
-                continue;
-            };
-            match m["op"].as_u64() {
-                Some(1) => {
-                    send(
-                        &mut ws,
-                        json!({ "op": 2, "d": { "negotiatedRpcVersion": 1 } }),
-                    );
-                }
-                Some(6) => {
-                    let d = &m["d"];
-                    let kind = d["requestType"].as_str().unwrap_or_default().to_string();
-                    log.lock().unwrap().push(kind.clone());
-                    let reply = handler(&kind, &d["requestData"]);
-                    send(
-                        &mut ws,
-                        json!({ "op": 7, "d": {
-                            "requestType": kind,
-                            "requestId": d["requestId"],
-                            "requestStatus": {
-                                "result": reply.ok,
-                                "code": if reply.ok { 100 } else { 500 },
-                                "comment": reply.comment,
-                            },
-                            "responseData": reply.data,
-                        }}),
-                    );
-                    for event in reply.events {
-                        send(&mut ws, json!({ "op": 5, "d": event }));
-                    }
-                }
-                _ => {}
-            }
+        if let Ok((stream, _)) = listener.accept() {
+            drop(listener);
+            answer(stream, &log, |kind, data| Some(handler(kind, data)));
         }
     });
-    FakeObs { url, requests }
+    fake
+}
+
+/// Serves every connection to one free local port, for code that opens a
+/// second one. While `handler` gives `None`, OBS is closed: the connection
+/// that asked, and any made meanwhile, drops.
+pub fn serve_all(handler: impl FnMut(&str, &Value) -> Option<Reply> + Send + 'static) -> FakeObs {
+    let (listener, fake) = listen();
+    let log = Arc::clone(&fake.requests);
+    let handler = Arc::new(Mutex::new(handler));
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (log, handler) = (Arc::clone(&log), Arc::clone(&handler));
+            std::thread::spawn(move || {
+                answer(stream, &log, |kind, data| {
+                    (handler.lock().unwrap())(kind, data)
+                });
+            });
+        }
+    });
+    fake
+}
+
+fn listen() -> (TcpListener, FakeObs) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let requests = Arc::default();
+    (listener, FakeObs { url, requests })
+}
+
+/// Answers one client's requests, noting each in `log`, until it hangs up or
+/// `handler` gives `None`.
+fn answer(
+    stream: TcpStream,
+    log: &Mutex<Vec<String>>,
+    mut handler: impl FnMut(&str, &Value) -> Option<Reply>,
+) {
+    let Ok(mut ws) = tungstenite::accept(stream) else {
+        return;
+    };
+    let send = |ws: &mut tungstenite::WebSocket<_>, v: Value| {
+        ws.send(Message::Text(v.to_string().into())).is_ok()
+    };
+    if !send(&mut ws, json!({ "op": 0, "d": { "rpcVersion": 1 } })) {
+        return;
+    }
+    while let Ok(msg) = ws.read() {
+        let Message::Text(text) = msg else {
+            continue;
+        };
+        let Ok(m) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        match m["op"].as_u64() {
+            Some(1) => {
+                send(
+                    &mut ws,
+                    json!({ "op": 2, "d": { "negotiatedRpcVersion": 1 } }),
+                );
+            }
+            Some(6) => {
+                let d = &m["d"];
+                let kind = d["requestType"].as_str().unwrap_or_default().to_string();
+                log.lock().unwrap().push(kind.clone());
+                let Some(reply) = handler(&kind, &d["requestData"]) else {
+                    return;
+                };
+                send(
+                    &mut ws,
+                    json!({ "op": 7, "d": {
+                        "requestType": kind,
+                        "requestId": d["requestId"],
+                        "requestStatus": {
+                            "result": reply.ok,
+                            "code": if reply.ok { 100 } else { 500 },
+                            "comment": reply.comment,
+                        },
+                        "responseData": reply.data,
+                    }}),
+                );
+                for event in reply.events {
+                    send(&mut ws, json!({ "op": 5, "d": event }));
+                }
+            }
+            _ => {}
+        }
+    }
 }

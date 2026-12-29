@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex};
 use crate::log_markdown;
 use crate::patch::ObsConfig;
 
+use super::borrowed::Loan;
 use super::client::{ObsClient, ObsError, ObsPreflight, RecordStarted, SETTLE_WAIT_WORTH_LOGGING};
 use super::log_tail::{Marker, MarkerKind};
 use super::provision;
@@ -119,10 +120,9 @@ pub struct ObsSession {
     /// The recording in progress's lead-in when it is an odd one
     /// (`take_state::odd_lead_ms`), kept in the state file the same way.
     active_lead_ms: Option<u64>,
-    /// Scene that was active before the batch switched away, to restore.
-    previous_scene: Option<String>,
-    /// Profile that was active before the batch switched away, to restore.
-    previous_profile: Option<String>,
+    /// The batch's use of the user's OBS: ending it puts their profile, scene
+    /// and sound back, however the session goes away.
+    loan: Option<Loan>,
     /// `(outputTotalFrames, outputSkippedFrames)` snapshotted at the moment
     /// the current block's recording started — `None` while no block is
     /// active, or if the snapshot itself failed (best-effort, see
@@ -174,19 +174,15 @@ impl ObsSession {
         // Provisioning switches profile before checking the rest of the
         // install, deliberately: a profile bundles Video settings (canvas/
         // output resolution, FPS), so switching it changes exactly what
-        // preflight is about to validate. It also hands back whatever was
-        // active before the switch, captured at the one moment that's
-        // knowable — after this call, "current" already reads back as
-        // dod-studio' own profile/scene.
-        let provision::ProvisionResult {
-            previous_profile,
-            previous_scene,
-        } = provision::ensure_dod_studio_setup(
+        // preflight is about to validate. From here every way out ends the
+        // loan, a failed start's included, and OBS gets the user's setup back.
+        let loan = Loan::take(&cfg.address(), &cfg.password);
+        provision::ensure_dod_studio_setup(
             &mut client,
+            &loan,
             game_width,
             game_height,
             capture_fps,
-            1,
             cfg.recording_quality,
         )?;
 
@@ -219,8 +215,7 @@ impl ObsSession {
                 obs_started: None,
                 active_late_ms: None,
                 active_lead_ms: None,
-                previous_scene,
-                previous_profile,
+                loan: Some(loan),
                 frame_stats_baseline: None,
                 recorded: Vec::new(),
                 skipped: Vec::new(),
@@ -635,8 +630,7 @@ impl ObsSession {
             obs_started: None,
             active_late_ms: None,
             active_lead_ms: None,
-            previous_scene: None,
-            previous_profile: None,
+            loan: None,
             frame_stats_baseline: None,
             recorded: Vec::new(),
             skipped: Vec::new(),
@@ -695,23 +689,12 @@ impl ObsSession {
         ok
     }
 
-    /// Stops anything still recording and restores the previous scene/profile.
+    /// Stops anything still recording and gives the user their own OBS setup
+    /// back ([`Loan`]).
     pub fn finish(&mut self) {
         self.end_block();
-        let mut guard = lock_or_recover(&self.client);
-        if let Some(client) = guard.as_mut() {
-            if let Some(scene) = self.previous_scene.take()
-                && !scene.is_empty()
-            {
-                let _ = client.set_scene(&scene);
-            }
-            if let Some(profile) = self.previous_profile.take()
-                && !profile.is_empty()
-            {
-                let _ = client.set_profile(&profile);
-            }
-        }
-        *guard = None;
+        *lock_or_recover(&self.client) = None;
+        self.loan = None;
     }
 }
 
@@ -748,8 +731,7 @@ impl ObsSession {
             }),
             active_late_ms: None,
             active_lead_ms: None,
-            previous_scene: None,
-            previous_profile: None,
+            loan: None,
             frame_stats_baseline: None,
             recorded: Vec::new(),
             skipped: Vec::new(),

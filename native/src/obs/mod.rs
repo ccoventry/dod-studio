@@ -29,6 +29,7 @@
 
 pub mod audio_sync;
 pub mod bench;
+pub mod borrowed;
 pub mod client;
 pub mod drop_rate;
 pub mod encoder;
@@ -44,6 +45,7 @@ pub mod take_folders;
 pub mod take_state;
 
 pub use audio_sync::GAME_AUDIO_SYNC_OFFSET_MS;
+pub use borrowed::Loan;
 pub use client::{ObsClient, ObsError};
 pub use drop_rate::{DropPoller, FrameCounters, ObsDropReport};
 pub use log_tail::{LogTailer, Marker, MarkerKind};

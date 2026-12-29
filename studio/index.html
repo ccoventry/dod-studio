@@ -497,9 +497,9 @@
 
               <!-- Shown only in OBS mode. Testing the connection provisions
                    dod-studio' own [DoD-Studio] profile/scene (creating or
-                   repairing it as needed) and switches into it — see
-                   obs::provision. It refuses first if OBS is already
-                   recording or streaming under something else, so it can
+                   repairing it as needed), then puts OBS back on the user's
+                   own — see obs::provision and obs::borrowed. It refuses
+                   first if OBS is already recording or streaming under something else, so it can
                    never disturb an unrelated setup, but it is not read-only
                    any more; there is no scene/profile picker here to make
                    that promise moot. Deliberately kept outside .inline-controls
@@ -508,7 +508,7 @@
               <div id="obs-settings-group" style="display: none;">
                 <h4 data-str="CAPTURE_CONFIG.OBS_SECTION_TITLE">OBS Connection</h4>
                 <p class="setting-hint" data-str="CAPTURE_CONFIG.OBS_PROVISION_HINT">
-                  dod-studio manages its own OBS profile/scene ([DoD-Studio]) — your own setup is never touched.
+                  DoD Studio records with its own OBS profile and scene ([DoD-Studio]), with your desktop sound and mic muted, then puts your own setup back.
                 </p>
                 <!-- Spawn-and-forget, same as the standalone "Launch Game
                      (HLAE)" button — no lifecycle tracking, since OBS is

@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use crate::patch::ObsConfig;
 
+use super::borrowed::give_back_leftovers;
 use super::client::{ObsClient, ObsError};
 use super::session::{STREAM_FOLDER, TAKE_FOLDER, fold_into_take};
 
@@ -64,11 +65,14 @@ fn looks_like_ours(dir: &Path) -> bool {
     stream == STREAM_FOLDER && take == TAKE_FOLDER && parts.next().is_some()
 }
 
-/// Asks OBS whether it is still recording one of our takes. Read-only.
+/// Asks OBS whether it is still recording one of our takes. When it isn't
+/// recording, puts back what a Studio that was killed left changed in OBS
+/// (`borrowed`); changes nothing otherwise.
 pub fn check(cfg: &ObsConfig) -> Result<OrphanReport, ObsError> {
     let mut client = ObsClient::connect(&cfg.address(), &cfg.password)?;
     let recording = client.is_recording()?;
     if !recording {
+        give_back_leftovers(&cfg.address(), &cfg.password);
         return Ok(OrphanReport {
             recording: false,
             directory: String::new(),
@@ -84,7 +88,8 @@ pub fn check(cfg: &ObsConfig) -> Result<OrphanReport, ObsError> {
     })
 }
 
-/// Stops an orphaned recording and folds its file into the take folder.
+/// Stops an orphaned recording, folds its file into the take folder and puts
+/// back what the Studio that started it left changed in OBS.
 ///
 /// Refuses anything that does not pass `looks_like_ours`, so a user who
 /// happened to be recording something of their own when they opened dod-studio
@@ -106,6 +111,7 @@ pub fn recover(cfg: &ObsConfig) -> Result<Option<PathBuf>, ObsError> {
         });
     }
     let path = client.stop_record()?;
+    give_back_leftovers(&cfg.address(), &cfg.password);
     let video = fold_into_take(Path::new(&path), &dest).map_err(|detail| ObsError::Request {
         request: "StopRecord".into(),
         detail,

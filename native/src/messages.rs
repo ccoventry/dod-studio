@@ -44,6 +44,7 @@ pub mod menu_scale;
 pub mod moved_demos;
 pub mod movie_copy;
 pub mod obs_bench;
+pub mod obs_setup;
 pub mod overview;
 pub mod player_origins;
 pub mod player_overrides;

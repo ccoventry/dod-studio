@@ -221,7 +221,7 @@ pub struct ObsPreflight {
 
 /// Requests the capture path issues. Checked up front so a batch fails before
 /// it spawns the game rather than half way through.
-const REQUIRED_REQUESTS: &[&str] = &[
+pub(super) const REQUIRED_REQUESTS: &[&str] = &[
     "StartRecord",
     "StopRecord",
     "GetRecordStatus",
@@ -352,9 +352,7 @@ impl ObsClient {
         let scene = self
             .request("GetCurrentProgramScene", json!({}))
             .unwrap_or(json!({}));
-        let collection = self
-            .request("GetSceneCollectionList", json!({}))
-            .unwrap_or(json!({}));
+        let (_, scene_collection) = self.scene_collections().unwrap_or_default();
         let current_profile = self
             .profile_list()
             .map(|(_, current)| current)
@@ -423,10 +421,7 @@ impl ObsClient {
                 .unwrap_or("")
                 .to_string(),
             current_profile,
-            scene_collection: collection["currentSceneCollectionName"]
-                .as_str()
-                .unwrap_or("")
-                .to_string(),
+            scene_collection,
             warnings,
         })
     }
@@ -661,6 +656,26 @@ impl ObsClient {
         Ok((profiles, current))
     }
 
+    /// Scene collection names and the currently active one. Scenes and inputs
+    /// belong to a collection, so the same name in another one is not the
+    /// same scene or input.
+    pub fn scene_collections(&mut self) -> Result<(Vec<String>, String), ObsError> {
+        let list = self.request("GetSceneCollectionList", json!({}))?;
+        let names = list["sceneCollections"]
+            .as_array()
+            .map(|v| {
+                v.iter()
+                    .filter_map(|s| s.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let current = list["currentSceneCollectionName"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        Ok((names, current))
+    }
+
     /// Switches the active scene.
     ///
     /// A live-state change rather than a settings edit: reversible, destroys
@@ -854,6 +869,12 @@ impl ObsClient {
             json!({ "inputName": name, "inputSettings": settings, "overlay": false }),
         )?;
         Ok(())
+    }
+
+    /// Whether an input is muted. Refused when there is no such input.
+    pub fn input_muted(&mut self, name: &str) -> Result<bool, ObsError> {
+        let reply = self.request("GetInputMute", json!({ "inputName": name }))?;
+        Ok(reply["inputMuted"].as_bool().unwrap_or(false))
     }
 
     /// Mutes or unmutes an input by name. Best-effort by design at the call

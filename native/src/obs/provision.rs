@@ -10,6 +10,9 @@
 //! for the game's own `.cfg` files. A profile/scene dod-studio creates and
 //! names itself sidesteps the whole problem: nothing it writes here can ever
 //! touch a setting or source the user actually built for something else.
+//! What it does change of theirs is live state: which profile and scene OBS
+//! is on, and the mute of the two sound inputs OBS makes for itself. That is
+//! written down and put back (`borrowed`).
 //!
 //! **Re-verified and repaired on every connect, not created once.** Nothing
 //! stops a user opening the dod-studio profile/scene in OBS's own UI and
@@ -28,6 +31,7 @@ use std::path::PathBuf;
 
 use serde_json::json;
 
+use super::borrowed::{Books, Loan};
 use super::client::{ObsClient, ObsError};
 use super::encoder::{self, AdvancedEncoder, ObsRecordingQuality};
 use crate::log_markdown;
@@ -53,19 +57,17 @@ const GAME_AUDIO_SOURCE: &str = "[DoD-Studio] Game Audio";
 /// three, this stops matching and needs re-capturing the same way.
 const HL_WINDOW: &str = "Day of Defeat:SDL_app:hl.exe";
 
-/// What was active before provisioning switched it, so a caller running a
-/// real batch (as opposed to just checking the connection) can restore it
-/// once the batch ends. `None` means "already on it" — nothing to restore.
-pub struct ProvisionResult {
-    pub previous_profile: Option<String>,
-    pub previous_scene: Option<String>,
-}
+/// The desktop sound and microphone inputs OBS makes for itself. They are the
+/// user's own, but belong to the whole scene collection, so they are heard in
+/// every scene and would be mixed into the clips: muted while OBS is on loan.
+const USERS_SOUND_INPUTS: [&str; 2] = ["Desktop Audio", "Mic/Aux"];
 
 /// Ensures the dod-studio-owned profile, scene, sources, video settings and
 /// mute state all exist and are correct — creating anything missing,
 /// repairing anything drifted — then switches into the profile and scene.
+/// What it changes of the user's is put back when the last `loan` ends.
 ///
-/// `width`/`height`/`fps_num`/`fps_den` are the game's own capture
+/// `width`/`height`/`fps` are the game's own capture
 /// resolution and the OBS-mode output rate (the same "Capture FPS" field
 /// frame-sequence mode uses) — canvas and output both get set to the game's
 /// resolution, avoiding the double-scale `ObsClient::preflight` otherwise
@@ -76,28 +78,29 @@ pub struct ProvisionResult {
 /// unconditionally.
 pub fn ensure_dod_studio_setup(
     client: &mut ObsClient,
+    loan: &Loan,
     width: i32,
     height: i32,
-    fps_num: i32,
-    fps_den: i32,
+    fps: i32,
     quality: ObsRecordingQuality,
-) -> Result<ProvisionResult, ObsError> {
+) -> Result<(), ObsError> {
     let roots = encoder::config_roots();
-    setup_with_config_roots(client, width, height, fps_num, fps_den, quality, &roots)
+    setup_with_config_roots(client, loan, width, height, fps, quality, &roots)
 }
 
 /// [`ensure_dod_studio_setup`], looking for OBS's profile folders under
 /// `roots` (tests point it at a temporary folder).
 fn setup_with_config_roots(
     client: &mut ObsClient,
+    loan: &Loan,
     width: i32,
     height: i32,
-    fps_num: i32,
-    fps_den: i32,
+    fps: i32,
     quality: ObsRecordingQuality,
     roots: &[PathBuf],
-) -> Result<ProvisionResult, ObsError> {
-    let previous_profile = ensure_profile(client)?;
+) -> Result<(), ObsError> {
+    let mut books = loan.books();
+    let previous_profile = ensure_profile(client, &mut books)?;
     // Before the video settings: rebuilding the outputs (see
     // ensure_recording_settings) switches profiles, which reloads the
     // profile's own canvas and frame rate. Best-effort: OBS still records if
@@ -112,20 +115,31 @@ fn setup_with_config_roots(
         // whichever profile is current.
         ensure_on_own_profile(client)?;
     }
-    client.set_video_settings(width, height, fps_num, fps_den)?;
-    let previous_scene = ensure_scene_and_sources(client, width, height)?;
-    // Best-effort: muting a renamed or removed default input should not fail
-    // provisioning over — see set_input_mute's own doc comment.
-    let _ = client.set_input_mute("Desktop Audio", true);
-    let _ = client.set_input_mute("Mic/Aux", true);
-    Ok(ProvisionResult {
-        previous_profile,
-        previous_scene,
-    })
+    client.set_video_settings(width, height, fps, 1)?;
+    // Only a key for what is put back: an OBS that won't tell gives the same
+    // empty one each time.
+    let (_, collection) = client.scene_collections().unwrap_or_default();
+    ensure_scene_and_sources(client, &mut books, &collection, width, height)?;
+    for input in USERS_SOUND_INPUTS {
+        // One already muted is the user's own doing, or is written down. One
+        // that can't be asked isn't there (renamed or removed).
+        if let Ok(false) = client.input_muted(input) {
+            books.muting(&collection, input);
+            // Best-effort — see set_input_mute's own doc comment.
+            let _ = client.set_input_mute(input, true);
+        }
+    }
+    Ok(())
 }
 
-fn ensure_profile(client: &mut ObsClient) -> Result<Option<String>, ObsError> {
+/// Puts OBS on our profile, made first if it isn't there, and gives the one
+/// it was on when that was another.
+fn ensure_profile(client: &mut ObsClient, books: &mut Books) -> Result<Option<String>, ObsError> {
     let (profiles, current) = client.profile_list()?;
+    // Ahead of the create, which switches OBS to the new profile itself.
+    if current != PROFILE_NAME {
+        books.leaving_profile(&current);
+    }
     if !profiles.iter().any(|p| p == PROFILE_NAME) {
         client.create_profile(PROFILE_NAME)?;
         log_markdown(&crate::messages::obs_profile_created(PROFILE_NAME));
@@ -329,9 +343,11 @@ fn write_encoder_file(
 
 fn ensure_scene_and_sources(
     client: &mut ObsClient,
+    books: &mut Books,
+    collection: &str,
     width: i32,
     height: i32,
-) -> Result<Option<String>, ObsError> {
+) -> Result<(), ObsError> {
     let scenes = client.scene_names()?;
     if !scenes.iter().any(|s| s == SCENE_NAME) {
         client.create_scene(SCENE_NAME)?;
@@ -343,11 +359,12 @@ fn ensure_scene_and_sources(
 
     let current = client.current_scene()?;
     if current == SCENE_NAME {
-        return Ok(None);
+        return Ok(());
     }
+    books.leaving_scene(collection, &current);
     client.set_scene(SCENE_NAME)?;
     log_markdown(&crate::messages::obs_scene_switched(SCENE_NAME));
-    Ok(Some(current))
+    Ok(())
 }
 
 fn ensure_game_capture_source(
@@ -436,20 +453,31 @@ fn ensure_scene_item(client: &mut ObsClient, source: &str, existed: bool) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::obs::borrowed;
     use crate::obs::fake_obs::{FakeObs, Reply, serve};
     use std::sync::{Arc, Mutex};
 
+    /// Provisions `obs` at 1440p120 with `quality`, looking for the profile
+    /// folder under `roots`. Gives the profile OBS is to go back to; the going
+    /// back is `borrowed_tests.rs`'s.
+    fn setup_with(
+        obs: &FakeObs,
+        quality: ObsRecordingQuality,
+        roots: &[PathBuf],
+    ) -> Result<Option<String>, ObsError> {
+        let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
+        let loan = Loan::take(&obs.url, "");
+        let done = setup_with_config_roots(&mut client, &loan, 2560, 1440, 120, quality, roots);
+        let previous_profile = borrowed::owed_profile(&obs.url);
+        // Nothing owed any more, so the loan's end leaves the fake alone.
+        borrowed::remove_files(&obs.url);
+        drop(loan);
+        done.map(|()| previous_profile)
+    }
+
     /// Provisions at 1440p120 Standard, finding no profile folder.
-    fn setup(client: &mut ObsClient) -> Result<ProvisionResult, ObsError> {
-        setup_with_config_roots(
-            client,
-            2560,
-            1440,
-            120,
-            1,
-            ObsRecordingQuality::Standard,
-            &[],
-        )
+    fn setup(obs: &FakeObs) -> Result<Option<String>, ObsError> {
+        setup_with(obs, ObsRecordingQuality::Standard, &[])
     }
 
     fn recording_settings_simple(
@@ -516,13 +544,8 @@ mod tests {
     fn nvenc_records_in_advanced_mode_with_the_fast_settings_file() {
         let root = temp_root("nvenc");
         let (obs, params) = nvenc_obs(Some(root.clone()));
-        let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
-        setup_with_config_roots(
-            &mut client,
-            2560,
-            1440,
-            120,
-            1,
+        setup_with(
+            &obs,
             ObsRecordingQuality::Standard,
             std::slice::from_ref(&root),
         )
@@ -548,8 +571,7 @@ mod tests {
     #[test]
     fn no_profile_folder_keeps_simple_mode() {
         let (obs, params) = nvenc_obs(None);
-        let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
-        setup(&mut client).expect("provisions");
+        setup(&obs).expect("provisions");
         let params = params.lock().unwrap().clone();
         assert!(params.contains(&"Output/Mode=Simple".to_string()));
         assert!(!params.iter().any(|p| p.starts_with("AdvOut/")));
@@ -560,13 +582,8 @@ mod tests {
     fn obs_simple_choice_switches_back_to_simple_mode() {
         let root = temp_root("simple");
         let (obs, params) = nvenc_obs(Some(root.clone()));
-        let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
-        setup_with_config_roots(
-            &mut client,
-            2560,
-            1440,
-            120,
-            1,
+        setup_with(
+            &obs,
             ObsRecordingQuality::ObsSimple,
             std::slice::from_ref(&root),
         )
@@ -633,17 +650,15 @@ mod tests {
     #[test]
     fn a_failed_switch_back_never_writes_the_users_profile() {
         let (obs, video_writes) = obs_whose_switch_back_fails(1);
-        let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
-        let result = setup(&mut client).expect("provisions");
-        assert_eq!(result.previous_profile.as_deref(), Some("Mine"));
+        let previous_profile = setup(&obs).expect("provisions");
+        assert_eq!(previous_profile.as_deref(), Some("Mine"));
         assert_eq!(
             *video_writes.lock().unwrap(),
             vec![PROFILE_NAME.to_string()]
         );
 
         let (obs, video_writes) = obs_whose_switch_back_fails(usize::MAX);
-        let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
-        assert!(setup(&mut client).is_err());
+        assert!(setup(&obs).is_err());
         assert!(video_writes.lock().unwrap().is_empty());
     }
 
@@ -652,8 +667,7 @@ mod tests {
     #[test]
     fn changed_settings_are_written_and_applied_by_a_round_trip() {
         let (obs, video_writes) = obs_whose_switch_back_fails(0);
-        let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
-        setup(&mut client).expect("provisions");
+        setup(&obs).expect("provisions");
         assert_eq!(
             *video_writes.lock().unwrap(),
             vec![PROFILE_NAME.to_string()]
