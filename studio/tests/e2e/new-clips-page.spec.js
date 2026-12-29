@@ -892,12 +892,15 @@ test('the hint over the list is there until the first clip was opened, and never
 
 test('a Maybe with nothing done about it is under Maybe alone, until it is ticked or answered', async ({ page }) => {
   const demos = makeDemos();
-  demos[0].streaks[2].curation = 'Maybe';
+  Object.assign(demos[0].streaks[2], { curation: 'Maybe', notes: 'perhaps' });
   await bootClips(page, { project: makeProject(demos) });
   await expect(tab(page, 'Maybe')).toHaveText('Maybe2');
   await expect(rows(page)).toHaveCount(8);
   await expect(page.locator('.clips-total')).toHaveText('7 clips, 1 skipped with a take, 1 more under Maybe');
   await expect(page.locator('.shell-sidebar .shell-item[data-page="clips"]')).toContainText('7');
+  await page.locator('.clips-search').fill('perhaps');
+  await expect(page.locator('.clips-empty p')).toHaveText('What matches is all under Maybe.');
+  await page.locator('.clips-search').fill('');
   await tab(page, 'Maybe').click();
   await expect(rows(page)).toHaveCount(2);
   await expect(page.locator('.clips-total')).toHaveText('2 clips marked Maybe');

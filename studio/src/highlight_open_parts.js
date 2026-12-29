@@ -55,6 +55,8 @@ export function buildRange(streak, onChange, nextBox) {
   let drawn = '';
   let tabbed = false;
   to.addEventListener('keydown', (e) => { tabbed = e.key === 'Tab' && !e.shiftKey; });
+  // The change that Tab makes comes first.
+  to.addEventListener('blur', () => { tabbed = false; });
   const draw = () => {
     drawn = range();
     from.value = streak.start_index + 1;
@@ -68,7 +70,6 @@ export function buildRange(streak, onChange, nextBox) {
     draw();
     // That Tab was on its way to the reset, which just went.
     if (tabbed && reset.disabled) setTimeout(() => { if (document.activeElement === document.body) nextBox().focus(); });
-    tabbed = false;
     onChange();
   });
   return { node, refresh: () => { if (drawn !== range()) draw(); } };
