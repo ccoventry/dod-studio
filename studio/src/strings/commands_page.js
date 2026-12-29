@@ -169,25 +169,25 @@ const COMMANDS = {
   ds_sound_headshot_pov_louder: { title: 'Louder headshots: POV player only', what: 'With Louder headshots on, only the headshots the POV player makes play louder.', note: POV_PLAYER },
 
   // HD textures
-  ds_hd_enabled: { title: 'HD textures', what: "Uses the HD textures you've built or downloaded.", defaultText: "On if the game has HD textures, off if it doesn't", note: "Walls, detail and sky change from the next map, so in Initial Commands it misses a batch's first demo. Models and sprites already loaded change after a restart." },
+  ds_hd_enabled: { title: 'HD textures', what: "Uses the HD textures you've built or downloaded.", defaultText: "On if the game has HD textures, off if it doesn't, unless you changed it in the game's Settings tab", note: "Walls, detail and sky change from the next map, so in Initial Commands it misses a batch's first demo. Models and sprites already loaded change after a restart." },
   ds_hd_style: { title: 'HD style', what: 'Which HD style to use, by name. The HD Textures page lists the ones you have.', lines: ['The default style'], note: 'Changes at the same times as HD textures.' },
 
   // The game and HLAE
   mirv_fov: {
     title: 'Field of view', what: "HLAE's setting for how wide the view is. Higher shows more and makes everything smaller.",
     values: ['90', '100', '110'], defaultText: "The game's own, 90",
-    lines: ["Back to the game's own", 'Keep a sniper scope zooming in while it is set'], note: 'Any number from 1 to 179 works.',
+    lines: ["Back to the game's own", 'Let a sniper scope zoom in while it is set'], note: "While it's set, even to 90, a sniper scope doesn't zoom in unless you add the second line above. Any number from 1 to 179 works.",
   },
-  hud_draw: { title: 'Draw the HUD', what: "The game's switch for the whole HUD: crosshair, kill feed, ammo, chat and the rest.", note: 'Off still leaves the scoreboard, the spectator bars and the menus.' },
+  hud_draw: { title: 'Draw the HUD', what: "The game's switch for the whole HUD: crosshair, kill feed, ammo, chat and the rest.", note: 'Off still leaves the scoreboard, the spectator bars, the overview map, the hint box and the menus.' },
   r_drawviewmodel: { title: 'Draw the gun', what: "The game's switch for the gun in first person." },
   r_decals: {
     title: 'Decals kept on walls', what: 'How many bullet holes, blood splashes and sprays stay before new ones replace the oldest.',
-    values: ['256', '1024', '4096'], defaultText: '4096, until a demo loads and sets it to your mp_decals',
-    note: "0 keeps none. In a config it lasts only until a demo loads, so use Initial Commands. Lowering it doesn't clear what's on the walls already; ds_map_clear_decals does.",
+    values: ['Clean clips', '1024', '4096'], defaultText: '4096, until a demo loads and sets it to mp_decals: 300 unless you changed it',
+    note: "0 keeps none. Loading a demo undoes a config's value, so use Initial Commands. With Flush Decals Between Clips on, Studio sends your config's value again, or 256. Lowering it doesn't clear what's on the walls already; ds_map_clear_decals does.",
   },
   mirv_movie_sound_volume: {
     title: 'Recording volume', what: 'How loud the sound HLAE records with a clip is, from 0 to 1.',
-    values: ['Quieter', "HLAE's own", 'Full'], defaultText: "0.4, HLAE's own", note: "0.25 keeps gunfire from clipping. It doesn't change clips OBS records.",
+    values: ['Quieter', "HLAE's own", 'Full'], defaultText: "0.4, HLAE's own", note: "About 0.25 keeps gunfire from clipping. It doesn't change clips OBS records.",
   },
 };
 

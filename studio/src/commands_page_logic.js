@@ -17,13 +17,13 @@ export function textOf(command) {
   return S.COMMANDS[command.name];
 }
 
-/** What the search looks in: the command's name, words, notes and example lines,
+/** What the search looks in: the command's name, words, notes, default and example lines,
  *  its sliders' names, lines and captions, its group and where it works. */
 function searchText(command, groupKey) {
-  const { title, what, note = '', values = [], lines = [], dials = {}, caption = {} } = textOf(command);
+  const { title, what, note = '', defaultText: own = '', values = [], lines = [], dials = {}, caption = {} } = textOf(command);
   const sliders = (command.dials ?? []).flatMap((d) => [dials[d.key].name, caption[d.key](d.start), d.line(d.start)]);
   return [
-    command.name, title, what, note, S.GROUPS[groupKey], S.WORKS[command.works] ?? '',
+    command.name, title, what, note, own, S.GROUPS[groupKey], S.WORKS[command.works] ?? '',
     ...values, ...lines, ...(command.lines ?? []), ...sliders,
   ].join(' ').toLowerCase();
 }

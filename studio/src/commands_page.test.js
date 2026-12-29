@@ -91,7 +91,18 @@ describe('the commands on the page (#1325)', () => {
     expect(names.map((n) => `${n.name} ${n.source}`)).toEqual([
       'mirv_fov hlae', 'hud_draw game', 'r_drawviewmodel game', 'r_decals game', 'mirv_movie_sound_volume hlae',
     ]);
+  });
+
+  it('have the game\'s own defaults, and HLAE\'s', () => {
+    const defaultsIn = (file) => Object.fromEntries(read(`native/src/game_config/cvar_defaults/${file}`).split('\n')
+      .filter((line) => line.includes('\t=')).map((line) => line.split(/\t=?/)));
+    expect(command('hud_draw').def).toBe(defaultsIn('client.tsv').hud_draw);
+    const engine = defaultsIn('engine.tsv');
+    expect(command('r_drawviewmodel').def).toBe(engine.r_drawviewmodel);
+    expect(textOf(command('r_decals')).defaultText).toMatch(new RegExp(`mp_decals: ${engine.mp_decals} unless`));
     expect(read('docs/goldsrc_dod_quirks.md')).toContain(`default string \`"${command('r_decals').def}"\``);
+    // HLAE's two have no list in the repo: AfxHookGoldSrc's own.
+    expect([command('mirv_fov').def, command('mirv_movie_sound_volume').def]).toEqual(['90', '0.4']);
   });
 });
 
@@ -346,6 +357,7 @@ describe('the search', () => {
     expect(names('ds_hud_crosshair_outline_color "12 200 7"')).toContain('ds_hud_crosshair_outline_color');
     expect(names('ds_spec_lock 1;')).toEqual(['ds_spec_lock']);
     expect(names('mirv_fov 105')).toEqual(['mirv_fov']);
+    expect(names('mp_decals')).toEqual(['r_decals']);
     // Without a name, a number still counts.
     expect(names('90')).toContain('ds_view_gun_fov');
     expect(names('90').length).toBeLessThan(PAGE_COMMANDS.length);

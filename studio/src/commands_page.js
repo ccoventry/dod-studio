@@ -1,5 +1,5 @@
 // commands_page.js
-// The Commands page (#1325): what each `ds_` command that changes a clip does,
+// The Commands page (#1325): what each command that changes a clip does,
 // with a line to copy. A reference only: it sets and saves nothing. The list is
 // commands_page_data.js's, the words strings/commands_page.js's, the diagrams
 // commands_page_pictures.js's.
