@@ -104,7 +104,10 @@ describe('Look again', () => {
     const { app, look } = setUp(demos, { moved: { 'G:/cloud/a.dem': 'E:/a.dem' } });
     await look.lookAgain();
     const button = { id: 'look-again-btn', isConnected: true, getClientRects: () => [{}] };
-    const table = { id: 'master-demo-table', tabIndex: 0 };
+    const table = {
+      id: 'master-demo-table', tabIndex: 0, isConnected: true, getClientRects: () => [{}],
+      addEventListener: (type, fn) => { table[type] = fn; }, removeEventListener: () => {}, removeAttribute: vi.fn(),
+    };
     const saved = globalThis.document;
     globalThis.document = { querySelector: (sel) => ({ '#look-again-btn': button, '#master-demo-table': table })[sel] ?? null };
     try {
@@ -118,6 +121,8 @@ describe('Look again', () => {
       button.isConnected = false;
       expect(returnTo()).toEqual([table]);
       expect(table.tabIndex).toBe(-1);
+      table.blur();
+      expect(table.removeAttribute).toHaveBeenCalledWith('tabindex');
     } finally {
       globalThis.document = saved;
     }

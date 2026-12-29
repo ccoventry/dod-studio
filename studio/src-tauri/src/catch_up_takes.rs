@@ -513,6 +513,7 @@ mod tests {
                 not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
+                lead_prompt: false,
             },
         );
         take_state::save(
@@ -524,6 +525,7 @@ mod tests {
                 not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
+                lead_prompt: false,
             },
         );
         let mut blocks = verified(&m);
