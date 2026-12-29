@@ -332,6 +332,10 @@ export const CAPTURE_CONFIG_STRINGS = {
     // Demos DoD Studio's own tests made (#2135, test_demos_setting.js).
     SHOW_TEST_DEMOS_LABEL: 'Show Test Demos',
     SHOW_TEST_DEMOS_TITLE: "DoD Studio's own tests name the demos they make dstest_… or keep them in a folder called dstest. Unticked, scans of a folder, Find by Player, the Demo Auditor and the Demo Analyzer's folder list leave those out. A demo you pick or open yourself always works.",
+    // The boxes for the highlight tags (highlight_tag_picker.js); each one's words are in HIGHLIGHT_TAGS.PICKER.
+    HIGHLIGHT_TAGS_LABEL: 'Tags on Highlights:',
+    HIGHLIGHT_TAGS_TITLE: 'The tags along the bottom of a highlight. Untick one to leave it off the cards. No highlight is ever hidden by it.',
+    HIGHLIGHT_TAGS_GROUP: 'Tags on highlights',
     // .dem files in Explorer (#528, file_types_settings.js).
     DEM_OPEN_WITH_LABEL: 'Show DoD Studio in Open With for .dem Files',
     DEM_OPEN_WITH_TITLE: "Adds DoD Studio to the Open With menu when you right-click a demo in Explorer. Whatever opens a demo when you double-click it stays as it is. Untick to take DoD Studio back out.",

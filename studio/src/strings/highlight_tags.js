@@ -10,6 +10,25 @@ const sentenceCase = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 export const HIGHLIGHT_TAGS_STRINGS = {
   HIGHLIGHT_TAGS: {
     LIST_LABEL: 'Tags',
+    // Settings' box for each tag, by id (highlight_tag_picker.js).
+    PICKER: {
+      multi_kill: { label: 'Double and triple kills', title: 'One bullet or one rocket killed two or more players.' },
+      grenade_multi_kill: { label: 'Grenade doubles', title: 'One grenade killed two or more players.' },
+      fast: { label: 'Fast kills', title: 'Kills right after each other, such as Fast 3K.' },
+      headshots: { label: 'Headshots', title: 'How many of the kills were headshots, such as 2 HS.' },
+      wallshot: { label: 'Wallshot', title: 'A kill through a wall, a floor or a closed door.' },
+      corner_shot: { label: 'Corner shot', title: 'A kill through the edge of a wall, a door frame or a window sill.' },
+      noscope: { label: 'Noscope', title: 'A sniper rifle kill without the scope.' },
+      flick: { label: 'Flick (WIP)', title: 'Work in progress: a rifle kill right after a really fast mouse movement. It can still be wrong or missing.' },
+      snipe: { label: 'Snipes', title: 'One bullet from an automatic or a pistol, from a distance, such as BAR snipe.' },
+      grenade: { label: 'Grenade', title: 'A kill with a grenade.' },
+      melee: { label: 'Melee', title: 'A kill with a knife, spade, bayonet or rifle butt.' },
+      pistol: { label: 'Pistol', title: 'A kill with a pistol.' },
+      while_capping: { label: 'Capping', title: 'A kill while standing on a flag to capture it.' },
+      flag_defence: { label: 'Flag defence', title: 'A kill on someone who was capturing a flag.' },
+      cleared_flag: { label: 'Cleared the flag', title: 'A kill that stopped a flag from being captured.' },
+    },
+    pickedLog: (label, shown) => `Highlight tags: ${label} is ${shown ? 'shown on the cards again' : 'off the cards'}.`,
     counted: (label, count) => `${label} ×${count}`,
     multiKill: (n) => sentenceCase(multiKillName(n)),
     multiKillTitle: (n) => `One bullet (or one rocket) killed ${numberWord(n)} players: the demo has their deaths at the same moment. An automatic weapon gets it only when the demo shows a single round leaving its clip, since it can fire twice almost at once.`,

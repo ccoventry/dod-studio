@@ -381,6 +381,22 @@ test('"Show Test Demos" loads into Pipeline and saves a change (#2135)', async (
   })).toEqual([false, 'listed again']);
 });
 
+test('the highlight tags have a box each, which loads and saves (#1132)', async ({ page }) => {
+  await page.addInitScript(() => {
+    const loaded = window.__mockInvokeHandlers.get_settings();
+    window.__mockInvokeHandlers.get_settings = () => ({ ...loaded, hidden_highlight_tags: ['pistol', 'from_a_newer_build'] });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await page.evaluate(() => document.querySelector('[data-tab="tab-pipeline"]').click());
+  const box = (name) => page.locator('#tab-pipeline #config-highlight-tags').getByLabel(name, { exact: true, includeHidden: true });
+  await expect(box('Pistol')).not.toBeChecked();
+  await expect(box('Wallshot')).toBeChecked();
+  await box('Wallshot').evaluate((el) => { el.click(); });
+  await expect.poll(() => page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'save_settings').at(-1)?.args.settings.hidden_highlight_tags))
+    .toEqual(['pistol', 'from_a_newer_build', 'wallshot']);
+});
+
 test('a test demo dropped on the queue is added, though folder scans leave those out (#2135)', async ({ page }) => {
   await page.addInitScript((demo) => {
     Object.assign(window.__mockInvokeHandlers, {

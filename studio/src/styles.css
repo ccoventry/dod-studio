@@ -3829,6 +3829,29 @@ input[type="checkbox"].hd-box-pattern {
   cursor: help;
 }
 
+/* The boxes in Settings that say which tags the cards show (highlight_tag_picker.js). */
+.highlight-tag-boxes {
+  display: grid;
+  flex: 1 1 100%;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 6px 14px;
+  min-width: 0;
+}
+
+.input-row > .highlight-tag-boxes {
+  flex: 1;
+}
+
+.highlight-tag-boxes-row {
+  align-items: flex-start;
+}
+
+/* Off in Settings (highlight_tag_picker.js). */
+.highlight-tags[hidden],
+.highlight-tag[hidden] {
+  display: none !important;
+}
+
 .highlight-tag-flag {
   border-color: var(--warn-border);
 }

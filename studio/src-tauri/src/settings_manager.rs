@@ -384,6 +384,11 @@ pub struct AppSettings {
     /// Studio's own tests made ([`apply_show_test_demos`]).
     #[serde(default)]
     pub show_test_demos: bool,
+    /// The highlight tags unticked in Settings, by id (#1132,
+    /// `studio/src/highlight_tag_picker.js`): the cards leave them out. The ones
+    /// that are off, so a tag added later starts on.
+    #[serde(default)]
+    pub hidden_highlight_tags: Vec<String>,
     /// Configuration > Players (#428): the spray and crosshair each player
     /// gets in a demo, what everyone else gets, and whether the game uses it.
     /// Mirrored for the hook DLL by `players_tab::mirror_table` on load and
@@ -726,6 +731,7 @@ impl Default for AppSettings {
             pinned_folders_reviewed: false,
             scan_include_subfolders: default_scan_include_subfolders(),
             show_test_demos: false,
+            hidden_highlight_tags: Vec::new(),
             players: native::player_overrides::PlayerTable::default(),
             hidden_installs: Vec::new(),
             review_covers: default_review_covers(),

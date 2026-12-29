@@ -55,6 +55,7 @@ const APP = [
   { id: 'updates', field: '#config-update-channel', nodes: [['#config-update-channel', INPUT_ROW], '#update-check-btn'] },
   { id: 'updateChecks', nodes: ['#update-modal .notification-settings-grid'] },
   { id: 'log', nodes: ['#view-logs-btn'] },
+  { id: 'highlightTags', nodes: ['#config-highlight-tags'], leaveOff: ['.highlight-tag-boxes-row > span'] },
   { id: 'clearLogs', field: '#config-auto-clear-logs', nodes: [['#config-auto-clear-logs', GROUP]] },
   { id: 'setupUse', field: '#config-setup-use', nodes: ['#setup-use-row'] },
   { id: 'newLook', field: '#config-new-ui', nodes: ['#new-ui-row'] },

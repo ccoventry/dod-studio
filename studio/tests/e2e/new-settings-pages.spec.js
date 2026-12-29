@@ -86,6 +86,25 @@ test('a setting changed here is saved as it is in today\'s tabs', async ({ page 
   await expect.poll(() => saved('update_channel')).toBe('experimental');
 });
 
+test('unticking a highlight tag in Settings takes it off the clips, with no dot left behind (#1132)', async ({ page }) => {
+  await bootNewLook(page, { demos: 1 });
+  await page.evaluate(() => {
+    // Two made-up tag rows beside today's, drawn the way every page draws one.
+    const row = document.createElement('div');
+    row.id = 'detail-pane-tags';
+    row.innerHTML = '<ul class="highlight-tags"><li class="highlight-tag" data-tag="melee">Melee</li><li class="highlight-tag" data-tag="pistol">Pistol</li></ul>';
+    document.querySelector('#detail-pane').append(row);
+  });
+  await line(page, 'settings').click();
+  await row(page, 'highlightTags').getByLabel('Pistol', { exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.__saved.at(-1)?.hidden_highlight_tags)).toEqual(['pistol']);
+  const chips = page.locator('#detail-pane-tags .highlight-tag');
+  await expect(chips.nth(1)).toHaveAttribute('hidden', '');
+  expect(await chips.first().evaluate((el) => getComputedStyle(el, '::after').content)).toBe('none');
+  await row(page, 'highlightTags').getByLabel('Pistol', { exact: true }).click();
+  expect(await chips.first().evaluate((el) => getComputedStyle(el, '::after').content)).toContain('·');
+});
+
 test('a row comes and goes with the setting it belongs to', async ({ page }) => {
   await openSettings(page, { settings: { capture_mode: 'frame_sequence' } });
   const mode = row(page, 'captureMode').locator('select');

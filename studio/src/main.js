@@ -42,6 +42,7 @@ import { initInfoTooltips } from './info_tooltip.js';
 import { initOsNotifications, updateNotificationSettings } from './os_notifications.js';
 import { initUpdater } from './updater_pane.js';
 import { startWhatsNew } from './whats_new.js';
+import { startHighlightTagPicker } from './highlight_tag_picker.js';
 import { startHelpLinks } from './help_links.js';
 import { startProblemReport } from './report_problem.js';
 import { startCrashNotice } from './crash_notice.js';
@@ -236,6 +237,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     refreshSetup: () => setup?.refresh(),
   });
   startScanWorkers({ persist: () => persistAppSettings() });
+  startHighlightTagPicker({ persist: () => persistAppSettings() });
 
   // Saving the settings file from the form: settings_sync.js.
   const { persistAppSettings, settingsLoadFailed, settingsFillFailed } = createSettingsSync({

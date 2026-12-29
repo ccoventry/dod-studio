@@ -368,8 +368,8 @@ html.new-ui :is(#detail-pane, .clip-details) .highlight-tag {
   font-weight: 500;
 }
 
-/* After a tag, so a second line starts with a word. */
-html.new-ui :is(#detail-pane, .clip-details) .highlight-tag:not(:last-child)::after {
+/* After a tag with another shown after it, so a second line starts with a word. */
+html.new-ui :is(#detail-pane, .clip-details) .highlight-tag:has(~ .highlight-tag:not([hidden]))::after {
   content: '·';
   margin: 0 6px;
 }

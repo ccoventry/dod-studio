@@ -24,6 +24,7 @@ import { getRenderWhileCapturing, setRenderWhileCapturing } from './render_while
 import { readWindowsDriveKeepFree, applyWindowsDriveKeepFree } from './windows_drive_setting.js';
 import { readResumableRenders, applyResumableRenders } from './resumable_renders_setting.js';
 import { readShowTestDemos, applyShowTestDemos } from './test_demos_setting.js';
+import { highlightTagSettings, applyHighlightTagSettings } from './highlight_tag_picker.js';
 import { getGameFolder, setGameFolder } from './game_folder_ui.js';
 import { getPlayers, setPlayers } from './players_ui.js';
 import { refreshHookDllRow } from './hook_dll_row.js';
@@ -247,6 +248,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       windows_drive_keep_free_gb: readWindowsDriveKeepFree(),
       render_resumable: readResumableRenders(),
       show_test_demos: readShowTestDemos(),
+      ...highlightTagSettings(),
       new_ui: readNewUi(),
       ...rescanOfferSettings(),
     };
@@ -484,6 +486,7 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   applyWindowsDriveKeepFree(settings.windows_drive_keep_free_gb);
   applyResumableRenders(settings.render_resumable);
   applyShowTestDemos(settings.show_test_demos);
+  applyHighlightTagSettings(settings);
   applyNewUi(settings.new_ui);
   applySetupUseSettings(settings);
 }
