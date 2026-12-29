@@ -42,6 +42,14 @@ use crate::patch::types::CaptureBlock;
 /// batch whose stops aren't heard here.
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
 
+/// How many looks a second apart, with nothing written, say a take is done.
+const STEADY_LOOKS: u32 = 2;
+
+/// As [`STEADY_LOOKS`] for a take whose AVI isn't closed: its FFmpeg may only
+/// be slow to close it. One that died leaves it open for good, so the wait
+/// ends, and Render While Capturing finds the take cut short.
+const OPEN_VIDEO_LOOKS: u32 = 10;
+
 /// How far past the end of Render While Capturing's own look a take that
 /// never settled is let go.
 const SETTLE_MARGIN: Duration = Duration::from_secs(5);
@@ -221,6 +229,13 @@ fn holds_unfinished_avi(take_folder: &Path) -> bool {
                 .is_some_and(|e| e.eq_ignore_ascii_case("avi"))
                 && !avi_is_whole(&video)
         })
+}
+
+/// Whether the take in `block_folder`, which held the same bytes at `steady`
+/// looks in a row, is done changing. A video still open is looked at for
+/// longer, or a scan would leave out the take just handed over for its render.
+pub fn is_settled(block_folder: &Path, steady: u32) -> bool {
+    steady >= OPEN_VIDEO_LOOKS || (steady >= STEADY_LOOKS && !holds_unfinished_avi(block_folder))
 }
 
 /// Whether one of the take's frame sequences got a frame after `since`. A

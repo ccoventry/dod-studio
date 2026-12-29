@@ -115,6 +115,10 @@ fn the_batch_and_clean_up_ask_and_tell_the_watch() {
     assert!(!never_settled.contains("clip_settled("));
     assert!(settled.contains("takes_recording::clip_settled(&block.folder)"));
 
+    // Or the scan for its render leaves out what was just handed over.
+    let settle = part(room, "fn settle(", "\n}");
+    assert!(settle.contains("take_writing::is_settled(folder, steady)"));
+
     let cleanup = include_str!("take_cleanup_manager.rs");
     let finished = part(cleanup, "fn remove_finished(", "take_out_of_list(");
     assert!(finished.contains("takes_recording::look(&app).may_be_writing(path)"));

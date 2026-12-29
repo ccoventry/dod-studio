@@ -261,6 +261,20 @@ fn a_take_whose_video_is_still_being_closed_is_left_out() {
     }
 }
 
+/// A take whose video FFmpeg is slow to close isn't handed over while a scan
+/// would leave it out, and one it never closes doesn't wait for good.
+#[test]
+fn a_quiet_take_is_settled_once_its_video_is_closed() {
+    let capture = Scratch::new("take_writing_settled");
+    let take = block(&capture, 0, Some(Sound::Finished));
+    let settled = |looks| is_settled(&take.take_folder, looks);
+    assert_eq!([1, 2].map(settled), [false, true], "frames, no video");
+    write_video(&take, "video.avi", &avi(0));
+    assert_eq!([2, 9, 10].map(settled), [false, false, true]);
+    write_video(&take, "video.avi", &avi(WHOLE_RIFF));
+    assert_eq!([1, 2].map(settled), [false, true]);
+}
+
 /// With no capture running, a take whose sound was never finished is a
 /// cut-short one and stays listed; so does one of an older batch while
 /// another captures.

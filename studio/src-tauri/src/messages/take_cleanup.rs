@@ -60,6 +60,7 @@ pub fn take_cleanup_stays_partial(
         PartialTake::NotStopped => "Studio never saw OBS stop this recording".to_string(),
         PartialTake::Unreadable => "its OBS state file can't be read".to_string(),
         PartialTake::SoundUnfinished => "its sound file was never finished".to_string(),
+        PartialTake::Other => "not the whole clip".to_string(),
     };
     format!(
         "[take-cleanup] {take_folder} stays: a partial take ({why}), so it is only deleted by hand (Delete Take)."
