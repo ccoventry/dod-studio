@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import closing_keywords
 import gh_util
 import merge_batch as mb
 import merge_queue
@@ -15,7 +16,7 @@ GREEN = {name: "pass" for name in REQUIRED}
 
 
 def pull(number, **over):
-    return {"number": number, "title": f"PR {number}", "state": "open", "draft": False, "merged": False,
+    return {"number": number, "title": f"PR {number}", "body": None, "state": "open", "draft": False, "merged": False,
             "base": {"ref": "dev"}, "head": {"sha": f"{number:040d}", "ref": f"feat/{number}", "label": f"o:feat/{number}"},
             **over}
 
@@ -55,7 +56,14 @@ class FakeGitHub:
         return self.group
 
     def update_pr(self, number, title, body):
+        self.group["body"] = body
         self.calls.append(("update", number))
+
+    def pr_opened(self, number):
+        return "2026-12-20T00:00:00Z"
+
+    def issue_facts(self, number):
+        return "2026-12-29T00:00:00Z", False, 0, "found in a review"
 
     def merge(self, number, sha):
         self.calls.append(("merge", number, sha))
@@ -68,6 +76,7 @@ class FakeGit:
 
     def __init__(self):
         self.done, self.clashes, self.behind, self.calls, self.commits = {}, {}, 0, [], 0
+        self.hand, self.reviewed, self.inside, self.left = [], set(), set(), None
 
     def fetch(self, prs):
         self.calls.append("fetch")
@@ -85,11 +94,28 @@ class FakeGit:
             return []
         if commit in self.clashes:
             return self.clashes[commit]
-        self.done[int(commit)] = commit
+        if commit not in self.inside:
+            self.done[int(commit)] = commit
         return []
 
-    def joined(self):
-        return {}
+    def by_hand(self, heads):
+        return self.hand
+
+    def holds(self, commit, tip="HEAD"):
+        return commit in self.reviewed
+
+    def open_tree(self):
+        pass
+
+    def known(self, branch):
+        return bool(self.done)
+
+    def pushed(self, branch):
+        return None
+
+    def drop_branch(self, branch):
+        self.done, self.hand = {}, []
+        self.calls.append("drop " + branch)
 
     def has_dev(self):
         return self.behind <= 0
@@ -102,6 +128,7 @@ class FakeGit:
 
     def clean_up(self, branch):
         self.calls.append("clean up")
+        return self.left
 
 
 class Quiet(unittest.TestCase):
@@ -189,6 +216,52 @@ class GroupTests(Quiet):
         git.done = {1: "e" * 40}
         self.assertIn("#1 has new commits", self.stops(self.batch(FakeGitHub(pull(1), pull(2)), git), [1, 2]))
 
+    def test_a_small_row_filed_on_a_new_issue_is_refused(self):
+        github = FakeGitHub(pull(1))
+        table = ("## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n"
+                 "| 1 | A thing | low | Filed #3000 |")
+        github.findings_inputs = lambda n: ([mb.review_findings.Comment(mb.review_findings.NOTICED_LIST_SINCE, table)], set())
+        self.assertIn("Filed #3000", self.stops(self.batch(github), [1]))
+
+    def test_a_hand_made_change_in_code_is_opened_and_waits_for_its_review(self):
+        github, git = FakeGitHub(pull(1), pull(2)), FakeGit()
+        git.hand = [mb.ByHand("a" * 40, "#2", ("src/a.rs",)), mb.ByHand("b" * 40, "a fix", ("docs/a.md",))]
+        said = self.stops(self.batch(github, git), [1, 2])
+        self.assertIn("--joins-reviewed aaaaaaaaa", said)
+        self.assertNotIn("a fix", said)
+        self.assertEqual([c[0] for c in github.calls], ["create"])
+        self.assertIn("- `a fix` in bbbbbbbbb: `docs/a.md`", github.group["body"])
+        git.reviewed.add("a" * 40)
+        self.batch(github, git, joins_reviewed="aaaaaaaaa").run([1, 2])
+        self.assertEqual(github.calls[-1][0], "merge")
+
+    def test_a_pr_already_inside_another_is_refused(self):
+        git = FakeGit()
+        git.inside.add(pull(1)["head"]["sha"])
+        self.assertIn("no merge commit of its own", self.stops(self.batch(FakeGitHub(pull(1), pull(2)), git), [2, 1]))
+
+    def test_rebuild_starts_the_group_again_after_a_new_commit(self):
+        github, git = FakeGitHub(pull(1), pull(2)), FakeGit()
+        git.done, git.hand = {1: "e" * 40}, [mb.ByHand("a" * 40, "#1", ("src/a.rs",))]
+        self.assertIn("--drop-joins", self.stops(self.batch(github, git, rebuild=True), [1, 2]))
+        self.batch(github, git, rebuild=True, drop_joins=True).run([1, 2])
+        self.assertIn("drop batch/1-2", git.calls)
+        self.assertEqual(github.calls[-1][0], "merge")
+
+    def test_a_second_run_keeps_the_note(self):
+        github = FakeGitHub(pull(1), pull(2))
+        github.results["group2"] = [{**GREEN, "Clippy": "fail"}]
+        self.assertIn("close #900", self.stops(self.batch(github, note="Both kept.\nTwice."), [1, 2]))
+        del github.results["group2"]
+        self.batch(github).run([1, 2])
+        self.assertEqual(mb.note_of(github.group["body"]), "Both kept.\nTwice.")
+
+    def test_a_failed_clean_up_does_not_stop_the_run(self):
+        git = FakeGit()
+        git.left = "wt holds files"
+        self.batch(FakeGitHub(pull(1)), git).run([1])
+        self.assertIn("not cleaned up, the group is in all the same: wt holds files", self.said)
+
     def test_a_pr_github_does_not_mark_as_merged_is_reported(self):
         github, git = FakeGitHub(pull(1), pull(2)), FakeGit()
         merge = github.merge
@@ -216,11 +289,67 @@ class TextTests(unittest.TestCase):
 
     def test_the_body_names_the_heads_and_the_files_joined_by_hand(self):
         member = mb.Member(7, "A fix (part of #3)", "abcdef0123", "o/fix")
-        body = mb.pr_body([member], {7: ["docs/a.md"]}, "Kept both.")
+        body = mb.pr_body([member], [mb.ByHand("c" * 40, "#7", ("docs/a.md",))], "Kept both.")
         self.assertTrue(body.startswith("Release note: none\n"))
-        for part in ("- #7: A fix (part of #3) (head abcdef012)", "- #7: `docs/a.md`", "Kept both."):
+        for part in ("- #7: `A fix (part of #3)` (head abcdef012)", "- #7 in ccccccccc: `docs/a.md`", "Kept both."):
             self.assertIn(part, body)
-        self.assertNotIn("Joined by hand", mb.pr_body([member], {}, ""))
+        self.assertNotIn("by hand", mb.pr_body([member]))
+
+    def test_a_waived_pr_is_named_in_the_body(self):
+        members = [mb.Member(n, "A", "a" * 40, "o/a") for n in (7, 8)]
+        self.assertIn("except #8, which the owner let through", mb.pr_body(members, waived={8, 9}))
+
+    def test_a_title_that_says_fixes_closes_nothing_from_the_group_pr(self):
+        body = mb.pr_body([mb.Member(7, "Fixes #12, the `crash`", "a" * 40, "o/a")])
+        self.assertEqual(list(closing_keywords.closed_issues(body, closing_keywords.THIS_REPO)), [])
+
+    def test_the_issue_workflow_leaves_a_groups_commit_titles_alone(self):
+        self.assertTrue(mb.branch_name([1, 2]).startswith("batch/"))
+        workflow = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "close_issues_on_dev.yml"
+        self.assertIn('[ "${HEAD_REF#batch/}" = "$HEAD_REF" ]', workflow.read_text(encoding="utf-8"))
+
+    def test_a_group_of_one_has_a_title_of_its_own(self):
+        self.assertEqual(mb.pr_title([7]), "Merge #7, tested on the newest dev")
+
+
+class GitHubTests(unittest.TestCase):
+    def ask(self, answer, call):
+        """(what `call` gives, the `gh` calls it made)."""
+        asked = []
+
+        def gh_json(args):
+            asked.append(args)
+            return answer(args)
+
+        with mock.patch.object(gh_util, "gh_json", gh_json):
+            return call(mb.GitHub()), asked
+
+    def test_the_merge_names_the_checked_commit(self):
+        _, asked = self.ask(lambda a: {}, lambda g: g.merge(9, "abc"))
+        self.assertEqual(asked, [["api", "-X", "PUT", "repos/{owner}/{repo}/pulls/9/merge", "-f", "merge_method=merge",
+                                  "-f", "sha=abc"]])
+
+    def test_pages_are_read_to_the_end(self):
+        run = {"name": "x", "status": "completed", "conclusion": "success"}
+        pages = {"1": [{**run, "id": n, "name": str(n)} for n in range(100)], "2": [{**run, "id": 100, "name": "last"}]}
+        found, asked = self.ask(lambda a: {"check_runs": pages[a[1][-1]]}, lambda g: g.checks("abc"))
+        self.assertEqual((len(found), found["last"], len(asked)), (101, "pass", 2))
+
+    def test_a_forks_branch_of_the_same_name_is_not_the_group(self):
+        def pr(repo):
+            return {"head": {"ref": "batch/1-2", "repo": repo}, "base": {"repo": {"full_name": "o/r"}}}
+        for repo, found in (({"full_name": "x/r"}, False), (None, False), ({"full_name": "o/r"}, True)):
+            got, _ = self.ask(lambda a, r=repo: [pr(r)], lambda g: g.open_pr("batch/1-2"))
+            self.assertEqual(got is not None, found, repo)
+
+    def test_a_hidden_findings_comment_does_not_count(self):
+        comment = {"body": "## Review findings\n\nnone", "created_at": "2026-12-29T00:00:00Z",
+                   "author_association": "OWNER"}
+        for hidden, counts in (({"minimized": None}, True), ({"minimized": {"reason": "outdated"}}, False), ({}, False)):
+            rows = [{**comment, **hidden}]
+            (comments, _), _ = self.ask(lambda a, r=rows: r if "/comments" in a[1] else [{"sha": "a" * 40}],
+                                        lambda g: g.findings_inputs(1))
+            self.assertEqual(mb.review_findings.findings_problem(comments, set()) is None, counts, hidden)
 
 
 class CommandTests(unittest.TestCase):
@@ -252,6 +381,38 @@ class CommandTests(unittest.TestCase):
             code, said = self.run_main(["2"], github, store)
             self.assertEqual((code, github.calls), (1, []), said)
             store.release.assert_not_called()
+
+    def test_every_group_is_checked_before_the_first_merge(self):
+        for extra in ([], ["--dry-run"]):
+            github = FakeGitHub(*(pull(n) for n in range(1, 8)))
+            github.prs[1]["draft"], github.unfinished = True, {7}
+            code, said = self.run_main([str(n) for n in range(1, 8)] + extra, github, self.store())
+            self.assertEqual((code, github.calls), (1, []), said)
+            self.assertIn("#1 is a draft; #7 ", said)
+
+    def test_a_run_that_ended_before_its_clean_up_is_cleaned_up_by_the_next(self):
+        git, github = FakeGit(), FakeGitHub(pull(1, merged=True, state="closed"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mb.main(["1"], github, git, self.store()), 0)
+        self.assertEqual(git.calls, ["clean up"])
+
+    def test_a_waiver_for_a_pr_not_given_is_named(self):
+        code, said = self.run_main(["1", "--dry-run", "2", "--skip-findings-check", "99"], FakeGitHub(pull(1), pull(2)),
+                                   self.store())
+        self.assertEqual(code, 0, said)
+        self.assertIn("not queued (ignored, not saved): #99", said)
+
+    def test_options_for_one_group_are_refused_with_two(self):
+        for extra in (["--note", "x"], ["--rebuild"], ["--joins-reviewed", "abc"]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                mb.parse(["1", "2", "3", "4", "5", "6", *extra])
+
+    def test_a_title_outside_cp1252_is_printed(self):
+        raw = io.BytesIO()
+        with contextlib.redirect_stdout(io.TextIOWrapper(raw, encoding="cp1252")) as out:
+            code = mb.main(["1", "--dry-run"], FakeGitHub(pull(1, title="a \u2192 b \u2605")), FakeGit(), self.store())
+            out.flush()
+            self.assertEqual((code, "a \u2192 b \u2605" in raw.getvalue().decode("utf-8")), (0, True))
 
     def test_a_dry_run_changes_nothing(self):
         github, store = FakeGitHub(pull(1), pull(2)), self.store()
@@ -308,12 +469,94 @@ class GitTests(unittest.TestCase):
         self.git("commit", "--quiet", "-a", "--no-edit", cwd=self.batch.tree)
         self.batch.open_branch("batch/1-2-3")
         self.assertEqual(self.batch.merged(), self.heads)
-        self.assertEqual(self.batch.joined(), {3: ["a.txt"]})
+        self.assertEqual([(h.what, h.files) for h in self.batch.by_hand(self.heads)], [("#3", ("a.txt",))])
         self.assertTrue(self.batch.has_dev())
         self.batch.push("batch/1-2-3")
         self.assertEqual(self.git("ls-remote", "origin", "refs/heads/batch/1-2-3").split()[0], self.batch.head())
-        self.batch.clean_up("batch/1-2-3")
+        self.assertIn("did not go in", self.batch.clean_up("batch/1-2-3"))
+        self.assertTrue(self.batch.tree.exists())
+        self.land()
+        self.assertIsNone(self.batch.clean_up("batch/1-2-3"))
         self.assertFalse(self.batch.tree.exists())
+        self.assertEqual(self.git("branch", "--list", "batch/*"), "")
+        self.assertIsNone(self.batch.clean_up("batch/1-2-3"), "nothing left to clean")
+
+    def land(self):
+        self.git("push", "--quiet", "origin", "batch/1-2-3:dev")
+
+    def commit_here(self, name, text, title):
+        (self.batch.tree / name).write_text(text, encoding="utf-8")
+        self.git("add", name, cwd=self.batch.tree)
+        self.git("commit", "--quiet", "-m", title, cwd=self.batch.tree)
+
+    def test_the_new_branch_does_not_track_dev(self):
+        self.assertEqual(self.git("for-each-ref", "--format=%(upstream)", "refs/heads/batch"), "")
+
+    def test_a_commit_of_its_own_and_a_dev_merge_solved_by_hand_are_listed(self):
+        self.join(1)
+        self.commit_here("b.md", "x\n", "hand fix")
+        self.git("switch", "--quiet", "-C", "dev", "origin/dev")
+        self.commit("a.txt", "dev's\n")
+        self.git("push", "--quiet", "origin", "dev")
+        self.batch.fetch([])
+        self.assertEqual(self.batch.merge("origin/dev", "Merge dev into the group"), ["a.txt"])
+        (self.batch.tree / "a.txt").write_text("both\n", encoding="utf-8")
+        self.git("commit", "--quiet", "-a", "--no-edit", cwd=self.batch.tree)
+        found = self.batch.by_hand(self.heads)
+        self.assertEqual([(h.what, h.files, h.is_docs()) for h in found],
+                         [("hand fix", ("b.md",), True), ("dev", ("a.txt",), False)])
+        self.assertFalse(self.batch.holds(found[1].commit, found[0].commit))
+        self.assertTrue(self.batch.holds(found[0].commit, found[1].commit))
+
+    def test_a_merge_of_a_pr_outside_the_group_stops(self):
+        self.join(1)
+        self.join(2)
+        with self.assertRaisesRegex(mb.Stop, "not in the group"):
+            self.batch.by_hand({1: self.heads[1]})
+
+    def test_a_pushed_group_is_picked_up_from_another_clone(self):
+        self.join(1)
+        self.batch.push("batch/1-2-3")
+        first = self.batch.head()
+        self.join(2)
+        self.batch.push("batch/1-2-3")
+        newest = self.batch.head()
+        # As after "Update branch" on GitHub: the one here is behind.
+        self.git("reset", "--quiet", "--hard", first, cwd=self.batch.tree)
+        self.batch.open_branch("batch/1-2-3")
+        self.assertEqual(self.batch.head(), newest)
+        # As in a new clone: none here.
+        self.git("switch", "--quiet", "--detach", "origin/dev", cwd=self.batch.tree)
+        self.git("branch", "--quiet", "-D", "batch/1-2-3")
+        self.batch.open_branch("batch/1-2-3")
+        self.assertEqual(self.batch.head(), newest)
+        # The two went apart.
+        self.git("reset", "--quiet", "--hard", first, cwd=self.batch.tree)
+        self.commit_here("c.txt", "x\n", "mine")
+        with self.assertRaisesRegex(mb.Stop, "gone apart"):
+            self.batch.open_branch("batch/1-2-3")
+        self.batch.drop_branch("batch/1-2-3")
+        self.assertEqual(self.git("ls-remote", "origin", "refs/heads/batch/*"), "")
+        self.batch.open_branch("batch/1-2-3")
+        self.assertEqual(self.batch.head(), self.git("rev-parse", "origin/dev"))
+
+    def test_a_folder_that_is_no_worktree_is_named(self):
+        self.git("worktree", "remove", str(self.batch.tree))
+        self.batch.tree.mkdir()
+        with self.assertRaisesRegex(mb.Stop, "is in the way"):
+            self.batch.open_branch("batch/1-2-3")
+        self.assertTrue(self.batch.tree.exists())
+
+    def test_files_and_commits_made_during_the_run_are_kept(self):
+        self.join(1)
+        self.land()
+        (self.batch.tree / "a.txt.orig").write_text("x", encoding="utf-8")
+        self.assertIn("aren't committed", self.batch.clean_up("batch/1-2-3"))
+        self.assertTrue((self.batch.tree / "a.txt.orig").exists())
+        (self.batch.tree / "a.txt.orig").unlink()
+        self.commit_here("late.txt", "x\n", "late hand work")
+        self.assertIn("did not go in", self.batch.clean_up("batch/1-2-3"))
+        self.assertTrue(self.batch.known("batch/1-2-3"))
 
     def test_uncommitted_work_in_the_worktree_is_not_touched(self):
         (self.batch.tree / "a.txt").write_text("mine\n", encoding="utf-8")

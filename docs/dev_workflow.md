@@ -1,6 +1,6 @@
 # Dev workflow: measurements and what was checked
 
-How work gets from an issue into `dev`: CI, the agents that build and review PRs, the review findings, the test steps and the merge train. The rules themselves live in CLAUDE.md (GitHub Issues & PRs, Changing CI), `.github/workflows/ci.yml` (each job's reason), `tools/agent-kit/README.md` (`merge_train.py`, `review_findings.py`) and `tools/agent-kit/REVIEW_BRIEF.template.md`. This file holds the measurements behind them and what the step-back reviews of this area checked (`step_back_reviews.md`), so the next review starts here.
+How work gets from an issue into `dev`: CI, the agents that build and review PRs, the review findings, the test steps and the merge train. The rules themselves live in CLAUDE.md (GitHub Issues & PRs, Changing CI), `.github/workflows/ci.yml` (each job's reason), `tools/agent-kit/README.md` (`merge_batch.py`, `merge_train.py`, `review_findings.py`) and `tools/agent-kit/REVIEW_BRIEF.template.md`. This file holds the measurements behind them and what the step-back reviews of this area checked (`step_back_reviews.md`), so the next review starts here.
 
 ## The path of a PR
 

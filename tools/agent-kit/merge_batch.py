@@ -3,13 +3,16 @@
     python -I tools/agent-kit/merge_batch.py 2538 2539 2546 2487 2308 2387
     python -I tools/agent-kit/merge_batch.py 2538 2539 --dry-run
     python -I tools/agent-kit/merge_batch.py 2538 2539 --note "Both reworded one line; it keeps both."
+    python -I tools/agent-kit/merge_batch.py 2538 2539 --joins-reviewed 1a2b3c4      # see "By hand"
+    python -I tools/agent-kit/merge_batch.py 2538 2539 --rebuild                     # start the group again
     python -I tools/agent-kit/merge_batch.py 2538 2539 --skip-findings-check 2539   # owner's waiver only
 
 merge_train.py gives every PR a full test run of its own, because each merge puts the rest
 behind dev. This puts up to five on one branch, each as its own merge commit, opens one PR for
 that branch, waits for its checks, and merges it. GitHub then marks each PR as merged, and
 close_issues_on_dev.yml and the release notes treat it as if it had been merged alone (they read
-the PR's own events and the "Merge pull request #N from ..." subject). For each group:
+the PR's own events and the "Merge pull request #N from ..." subject). Every PR of every group
+is checked before the first one is built. For each group:
   1. every PR must be open, ready (not a draft), based on dev, green on its own required checks
      and have a finished `## Review findings` comment; its head commit is noted;
   2. the branch `batch/<numbers>` is built in a worktree beside the main checkout;
@@ -18,17 +21,21 @@ the PR's own events and the "Merge pull request #N from ..." subject). For each 
   4. everything in step 1 is checked again, heads included: GitHub marks a PR carried by another
      as merged even when that PR's own rules are not met, so nothing else would catch a late push;
   5. the PR is merged with a merge commit, and every PR in it must then read as merged.
-It stops at the first problem and nothing in that group lands. Run the same command again to go
-on: what is built, pushed or open is found and used.
+It stops at the first problem; up to step 4 nothing in that group has landed then. Run the same
+command again to go on: what is built, pushed or open is found and used, from another clone too.
 
-A clash stops it with the merge open in the worktree. Solve it there, commit, run the same command
-again; the PR text names the files joined by hand, and a join in code gets a review like any other
-change (docs/pr_rules.md, "The review loop"). Or leave that PR out, in a later group.
-A red check: re-run the job once if the test is known to be unsteady. Red again, run the command
-with half the numbers, which finds the PR that breaks it.
+By hand: a clash stops it with the merge open in the worktree. Solve it there, commit with the
+message git offers, run the same command again. Or leave that PR out, in a later group. The PR
+text lists every clash joined by hand and every commit of the branch's own, with their files. When
+one of them touches more than Markdown it is opened but not merged: that change gets a review
+(docs/pr_rules.md, "The review loop"), and `--joins-reviewed <commit>` then names the commit that
+was read. A merge of a PR that isn't in the group is refused.
+A red check: re-run the job once if the test is known to be unsteady. Red again, close the group's
+PR and run the command with half the numbers, which finds the PR that breaks it.
 
-GitHub is reached through `gh api` (REST) only, so it works where `gh pr` does not. It shares
-merge_train.py's lock, so the two never merge at once.
+GitHub is reached through `gh api` (REST) only, so it works where `gh pr` does not. In one clone
+it shares merge_train.py's lock, so the two never merge at once; between clones the ruleset's
+"up to date with dev" keeps an untested mix out.
 """
 import argparse
 import json
@@ -46,13 +53,15 @@ import review_findings  # noqa: E402
 from gh_util import ToolError  # noqa: E402
 from merge_train import (  # noqa: E402
     BASE, CHECKS_TIMEOUT_SECS, FAIL, MAX_UPDATES_PER_PR, MERGED_TIMEOUT_SECS, PASS, POLL_INTERVAL_SECS,
-    SHORT_POLL_SECS, checks_verdict, pr_numbers,
+    SHORT_POLL_SECS, FindingsCheck, Gh, checks_verdict, not_queued, not_queued_line, pr_numbers,
 )
 
 GROUP_SIZE = 5
 SUBJECT = re.compile(r"^Merge pull request #(\d+) from ")
 # What the REST API calls a check's result, in checks_verdict's words.
 BUCKETS = {"success": "pass", "neutral": "pass", "skipped": "skipping", "cancelled": "cancel"}
+TOOL = "merge_batch.py"
+NOTE = re.compile(r"<!-- note -->\n(.*?)\n<!-- /note -->", re.S)
 
 
 class Stop(Exception):
@@ -66,6 +75,18 @@ class Member:
     title: str
     head: str
     branch: str  # owner/branch, as in GitHub's own merge subject
+
+
+@dataclass(frozen=True)
+class ByHand:
+    """A change on the group branch that no PR of it brought: a clash joined by hand, or a
+    commit of the branch's own."""
+    commit: str
+    what: str  # "#12", "dev", or the commit's subject
+    files: tuple
+
+    def is_docs(self):
+        return all(name.endswith(".md") for name in self.files)
 
 
 # --- Decisions (pure) --------------------------------------------------------------
@@ -101,29 +122,49 @@ def branch_name(prs):
 
 
 def pr_title(prs):
+    if len(prs) == 1:
+        return f"Merge #{prs[0]}, tested on the newest dev"
     return f"Merge {len(prs)} approved PRs together, tested in one run: " + ", ".join(f"#{n}" for n in prs)
 
 
-def pr_body(members, joined, note):
-    """The group PR's text. No closing keywords: each PR closes its own issues."""
+def as_code(text):
+    """`text` as inline code, which no reader of closing keywords or @names looks into."""
+    return "`" + text.replace("`", "'") + "`"
+
+
+def note_of(body):
+    """The --note in a group PR's text, so that a later run keeps it."""
+    match = NOTE.search((body or "").replace("\r\n", "\n"))
+    return match.group(1) if match else ""
+
+
+def pr_body(members, by_hand=(), note="", waived=()):
+    """The group PR's text. A title goes in as code: one that says "Fixes #12" would close #12
+    from here, and each PR closes its own issues."""
     lines = ["Release note: none", "",
              "**Before:** each approved PR waited for a full test run of its own.", "",
              "**After:** these PRs share one run and go in together, each as its own merge commit:", ""]
-    lines += [f"- #{m.number}: {m.title} (head {m.head[:9]})" for m in members]
-    if joined:
-        lines += ["", "Joined by hand, where two of them or dev changed the same lines:", ""]
-        lines += [f"- #{n}: " + ", ".join(f"`{f}`" for f in files) for n, files in joined.items()]
+    lines += [f"- #{m.number}: {as_code(m.title)} (head {m.head[:9]})" for m in members]
+    if by_hand:
+        lines += ["", "Changed by hand on this branch (a clash between two of them or with dev, or a commit of its"
+                  " own):", ""]
+        lines += [f"- {h.what if h.what.startswith('#') else as_code(h.what)} in {h.commit[:9]}: "
+                  + (", ".join(as_code(f) for f in h.files) or "no files") for h in by_hand]
     if note:
-        lines += ["", note]
-    lines += ["", "Each PR was reviewed on its own, and its findings comment is there. Their heads are checked again"
-              " right before the merge.", ""]
+        lines += ["", "<!-- note -->", note, "<!-- /note -->"]
+    waived = [m.number for m in members if m.number in waived]
+    lines += ["", "Each PR was reviewed on its own, and its findings comment is there"
+              + (", except " + ", ".join(f"#{n}" for n in waived) + ", which the owner let through without that check"
+                 if waived else "")
+              + ". Their heads are checked again right before the merge.", ""]
     return "\n".join(lines)
 
 
 # --- GitHub and git ------------------------------------------------------------------
 
-class GitHub:
-    """Every GitHub call, so the tests can swap in a fake."""
+class GitHub(Gh):
+    """Every GitHub call, so the tests can swap in a fake. The train's `Gh` has the reads both
+    need (required checks, issue facts), which are `gh api` calls already."""
 
     def _get(self, path):
         return gh_util.gh_json(["api", f"repos/{{owner}}/{{repo}}/{path}"])
@@ -144,14 +185,6 @@ class GitHub:
             args += ["-F" if isinstance(value, bool) else "-f", f"{name}={str(value).lower() if isinstance(value, bool) else value}"]
         return gh_util.gh_json(args)
 
-    def required_checks(self):
-        names = [c["context"] for rule in self._get(f"rules/branches/{BASE}")
-                 if rule["type"] == "required_status_checks"
-                 for c in rule["parameters"]["required_status_checks"]]
-        if not names:
-            raise ToolError(f"the {BASE} ruleset lists no required checks; refusing to merge on nothing")
-        return names
-
     def pull(self, number):
         return self._get(f"pulls/{number}")
 
@@ -159,9 +192,10 @@ class GitHub:
         return newest_checks(self._pages(f"commits/{sha}/check-runs", "check_runs"))
 
     def findings_inputs(self, number):
-        """(comments oldest first, commit hashes): what review_findings reads."""
+        """(comments oldest first, commit hashes): what review_findings reads. REST says null for a
+        comment nobody hid; without that key it can't be told, so it counts as hidden."""
         comments = [{"body": c["body"], "createdAt": c["created_at"], "authorAssociation": c["author_association"],
-                     "isMinimized": False} for c in self._pages(f"issues/{number}/comments")]
+                     "isMinimized": bool(c.get("minimized", True))} for c in self._pages(f"issues/{number}/comments")]
         commits = {c["sha"] for c in self._pages(f"pulls/{number}/commits")}
         return review_findings.comments_from_view({"comments": comments}), commits
 
@@ -195,18 +229,61 @@ class Git:
         refs = [f"+refs/heads/{BASE}:refs/remotes/origin/{BASE}"]
         gh_util.git(["fetch", "--quiet", "origin", *refs, *(f"refs/pull/{n}/head" for n in prs)])
 
-    def open_branch(self, branch):
-        """Checks `branch` out in the worktree: as it is, or new from dev."""
+    def is_worktree(self):
+        """Whether the folder is a worktree of this clone, and not only a folder of that name."""
+        listed = gh_util.git(["worktree", "list", "--porcelain"]).splitlines()
+        return any(Path(line[len("worktree "):]).resolve() == self.tree.resolve()
+                   for line in listed if line.startswith("worktree "))
+
+    def open_tree(self):
+        """The worktree, made when it isn't there, with nothing half-done in it."""
         if not self.tree.exists():
             gh_util.git(["worktree", "prune"])
             gh_util.git(["worktree", "add", "--quiet", "--detach", str(self.tree), f"origin/{BASE}"])
+        elif not self.is_worktree():
+            raise Stop(f"{self.tree} is in the way: it is not a worktree of this clone. Look at what it holds, then"
+                       " move or delete it")
         if self.clash():
             raise Stop(f"a merge is still open in {self.tree} ({', '.join(self.clash())}): solve and commit it,"
                        " or `git merge --abort` there")
         if self._in_tree("status", "--porcelain", "--untracked-files=no"):
             raise Stop(f"{self.tree} holds changes that aren't committed")
-        known = gh_util.git(["branch", "--list", branch]).strip()
-        self._in_tree("switch", "--quiet", *([branch] if known else ["-c", branch, f"origin/{BASE}"]))
+
+    def pushed(self, branch):
+        """The commit GitHub has for `branch`, fetched, or None."""
+        line = gh_util.git(["ls-remote", "origin", f"refs/heads/{branch}"]).split()
+        if not line:
+            return None
+        gh_util.git(["fetch", "--quiet", "origin", f"refs/heads/{branch}"])
+        return line[0]
+
+    def known(self, branch):
+        return bool(gh_util.git(["branch", "--list", branch]).strip())
+
+    def holds(self, commit, tip="HEAD"):
+        """Whether `commit` is in `tip`'s history."""
+        return self._in_tree("rev-list", "--count", f"{tip}..{commit}") == "0"
+
+    def open_branch(self, branch):
+        """Checks `branch` out in the worktree: as it is here or on GitHub, or new from dev."""
+        self.open_tree()
+        pushed = self.pushed(branch)
+        if self.known(branch):
+            self._in_tree("switch", "--quiet", branch)
+        else:
+            self._in_tree("switch", "--quiet", "--no-track", "-c", branch, pushed or f"origin/{BASE}")
+        if pushed and not self.holds(pushed):
+            if not self.holds("HEAD", pushed):
+                raise Stop(f"{branch} here and on GitHub have gone apart: look at both, or start again with --rebuild")
+            self._in_tree("merge", "--quiet", "--ff-only", pushed)
+
+    def drop_branch(self, branch):
+        """Deletes the group branch here and on GitHub, which closes its PR."""
+        self._in_tree("switch", "--quiet", "--detach", f"origin/{BASE}")
+        if self.known(branch):
+            gh_util.git(["branch", "--quiet", "-D", branch])
+        if self.pushed(branch):
+            gh_util.git(["push", "--quiet", "origin", "--delete", branch])
 
     def clash(self):
         """The files a half-done merge still has to join."""
@@ -226,20 +303,30 @@ class Git:
             return files
         return []
 
-    def joined(self):
-        """{PR number: files} of the merges git could not have made by itself."""
-        found = {}
-        log = self._in_tree("log", "--first-parent", "--reverse", "--format=%H%x09%s", f"origin/{BASE}..HEAD")
+    def by_hand(self, heads):
+        """Every ByHand of the branch, oldest first. `heads` is {PR number: head} of the group; a
+        merge of anything else but dev stops the run, as it would land unchecked."""
+        found = []
+        log = self._in_tree("log", "--first-parent", "--reverse", "--format=%H%x09%P%x09%s", f"origin/{BASE}..HEAD")
         for line in log.splitlines():
-            commit, _tab, subject = line.partition("\t")
-            match = SUBJECT.match(subject)
-            files = match and self._in_tree("show", "--remerge-diff", "--format=", "--name-only", commit)
-            if files:
-                found[int(match.group(1))] = files.splitlines()
+            commit, parents, subject = line.split("\t", 2)
+            match, merged = SUBJECT.match(subject), parents.split()[1:]
+            if not merged:
+                what, show = subject, []
+            elif match and merged == [heads.get(int(match.group(1)))]:
+                what, show = f"#{match.group(1)}", ["--remerge-diff"]
+            elif len(merged) == 1 and self.holds(merged[0], f"origin/{BASE}"):
+                what, show = BASE, ["--remerge-diff"]
+            else:
+                raise Stop(f"the branch holds a merge of something that is not in the group ({commit[:9]}, {subject}):"
+                           " take it out, or start again with --rebuild --drop-joins")
+            files = tuple(self._in_tree("show", *show, "--format=", "--name-only", commit).splitlines())
+            if files or not merged:
+                found.append(ByHand(commit, what, files))
         return found
 
     def has_dev(self):
-        return self._in_tree("rev-list", "--count", f"HEAD..origin/{BASE}") == "0"
+        return self.holds(f"origin/{BASE}")
 
     def head(self):
         return self._in_tree("rev-parse", "HEAD")
@@ -248,8 +335,22 @@ class Git:
         self._in_tree("push", "--quiet", "origin", f"HEAD:refs/heads/{branch}")
 
     def clean_up(self, branch):
-        gh_util.git(["worktree", "remove", str(self.tree)])
-        gh_util.git(["branch", "--quiet", "-D", branch])
+        """Removes the worktree and the merged branch. Why it couldn't, or None: the group is in by
+        then, so nothing here stops the run. A commit made while the checks ran is kept."""
+        try:
+            self.fetch([])
+            if not self.known(branch):
+                return None
+            if gh_util.git(["rev-list", "--count", f"origin/{BASE}..{branch}"]).strip() != "0":
+                return f"{branch} holds commits that did not go in: kept, with {self.tree}"
+            if self.tree.exists() and self.is_worktree():
+                if self._in_tree("status", "--porcelain"):
+                    return f"{self.tree} holds files that aren't committed: kept, with {branch}"
+                gh_util.git(["worktree", "remove", str(self.tree)])
+            gh_util.git(["branch", "--quiet", "-D", branch])
+        except ToolError as e:
+            return str(e)
+        return None
 
 
 # --- One group -------------------------------------------------------------------------
@@ -258,6 +359,9 @@ class Git:
 class Options:
     waived: frozenset = frozenset()
     note: str = ""
+    joins_reviewed: str = ""  # the newest commit of the branch whose hand-made changes were read
+    rebuild: bool = False
+    drop_joins: bool = False
     interval_secs: float = POLL_INTERVAL_SECS
     timeout_secs: float = CHECKS_TIMEOUT_SECS
 
@@ -266,9 +370,12 @@ class Batch:
     def __init__(self, github, git, options, clock=time.monotonic, sleep=time.sleep, out=print):
         self.github, self.git, self.opt = github, git, options
         self.clock, self.sleep, self.out = clock, sleep, out
+        self.findings = FindingsCheck(github)
+        self.required = None
 
     def check_members(self, prs):
-        """Every PR of the group as a Member, or Stop naming each one that isn't ready."""
+        """Every PR as a Member, or Stop naming each one that isn't ready."""
+        self.required = self.required or self.github.required_checks()
         members, problems = [], []
         for number in prs:
             pull = self.github.pull(number)
@@ -292,29 +399,39 @@ class Batch:
         if verdict != PASS:
             return f"has no green run of its own ({', '.join(names)})"
         if number in self.opt.waived:
-            self.out(f"#{number}: review-findings check WAIVED by the owner")
             return None
-        findings = review_findings.findings_problem(*self.github.findings_inputs(number))
+        findings = self.findings.problem(number)
         return f"{findings} (docs/pr_rules.md, review findings)" if findings else None
 
-    def dry_run(self, prs):
-        self.required = self.github.required_checks()
-        for member in self.check_members(prs):
-            self.out(f"would merge #{member.number}: {member.title} (head {member.head[:9]})")
+    def preview(self, prs):
+        """Checks every PR of every group, so a problem in the last one shows before the first merge."""
+        members = self.check_members(prs)
+        for number in sorted(self.opt.waived & set(prs)):
+            self.out(f"#{number}: review-findings check WAIVED by the owner")
+        return members
+
+    def dry_run(self, members):
+        for group in groups(members):
+            self.out(pr_title([m.number for m in group]))
+            for member in group:
+                self.out(f"  would merge #{member.number}: {member.title} (head {member.head[:9]})")
 
     def run(self, prs):
-        self.required = self.github.required_checks()
         members = self.check_members(prs)
         branch = branch_name(prs)
         self.git.fetch(prs)
+        if self.opt.rebuild:
+            self.start_again(members, branch)
         self.git.open_branch(branch)
         self.build(members, branch)
         for _update in range(MAX_UPDATES_PER_PR + 1):
             head = self.git.head()
-            number = self.publish(members, branch)
+            by_hand = self.git.by_hand({m.number: m.head for m in members})
+            number = self.publish(members, branch, by_hand)
+            self.stop_unreviewed(number, by_hand)
             self.wait_for_green(number, head)
             if [m.head for m in self.check_members(prs)] != [m.head for m in members]:
-                raise Stop(f"a PR changed while the tests ran: delete the branch {branch} and run this again")
+                raise Stop("a PR changed while the tests ran: run this again with --rebuild")
             self.git.fetch(prs)
             if self.git.has_dev():
                 break
@@ -324,15 +441,38 @@ class Batch:
             raise Stop(f"{BASE} kept moving; updated {MAX_UPDATES_PER_PR} times without a current green run")
         self.github.merge(number, head)
         self.confirm_merged([number, *prs])
-        self.git.clean_up(branch)
         self.out(f"#{number} merged, with " + ", ".join(f"#{n}" for n in prs))
+        self.clean_up(branch)
+
+    def clean_up(self, branch):
+        left = self.git.clean_up(branch)
+        if left:
+            self.out(f"not cleaned up, the group is in all the same: {left}")
+
+    def start_again(self, members, branch):
+        """--rebuild: drops the branch here and on GitHub, unless it holds work done by hand."""
+        self.git.open_tree()
+        if not self.opt.drop_joins and (self.git.known(branch) or self.git.pushed(branch)):
+            self.git.open_branch(branch)
+            by_hand = self.git.by_hand(self.git.merged())
+            if by_hand:
+                raise Stop(f"{branch} holds changes made by hand ({', '.join(h.commit[:9] for h in by_hand)}): add"
+                           " --drop-joins if they may go")
+        self.git.drop_branch(branch)
+
+    def stop_unreviewed(self, number, by_hand):
+        """Stops before the merge while a hand-made change in more than Markdown is unread."""
+        unread = [h for h in by_hand if not h.is_docs()
+                  and not (self.opt.joins_reviewed and self.git.holds(h.commit, self.opt.joins_reviewed))]
+        if unread:
+            raise Stop(f"#{number} holds changes made by hand in code ({', '.join(h.what for h in unread)}): nothing was"
+                       f" merged. Have them reviewed, then run this again with --joins-reviewed {unread[-1].commit[:9]}")
 
     def build(self, members, branch):
         done = self.git.merged()
         for member in members:
             if done.get(member.number, member.head) != member.head:
-                raise Stop(f"#{member.number} has new commits since {branch} was built: delete that branch and"
-                           " run this again")
+                raise Stop(f"#{member.number} has new commits since {branch} was built: run this again with --rebuild")
         for member in members:
             if member.number in done:
                 continue
@@ -340,6 +480,11 @@ class Batch:
             if files:
                 raise Stop(f"#{member.number} clashes in {', '.join(files)}: solve it in {self.git.tree}, commit with"
                            " the message git offers and run this again, or leave that PR out")
+            if self.git.merged().get(member.number) != member.head:
+                raise Stop(f"#{member.number} is on the branch with no merge commit of its own, so the release notes"
+                           " would miss it. Either a PR before it holds its commits: start again with --rebuild and"
+                           " the numbers in the other order. Or its clash was committed under another title: amend"
+                           f" that to \"Merge pull request #{member.number} from {member.branch}\"")
             self.out(f"#{member.number} joined")
         if not self.git.has_dev():
             self.take_in_dev()
@@ -349,12 +494,13 @@ class Batch:
         if files:
             raise Stop(f"{BASE} now clashes in {', '.join(files)}: solve it in {self.git.tree}, commit and run this again")
 
-    def publish(self, members, branch):
+    def publish(self, members, branch, by_hand):
         """Pushes the branch and opens its PR, or brings the open one up to date. Its number."""
         self.git.push(branch)
         numbers = [m.number for m in members]
-        title, body = pr_title(numbers), pr_body(members, self.git.joined(), self.opt.note)
         pr = self.github.open_pr(branch)
+        note = self.opt.note or note_of(pr and pr["body"])
+        title, body = pr_title(numbers), pr_body(members, by_hand, note, self.opt.waived)
         if pr:
             self.github.update_pr(pr["number"], title, body)
         else:
@@ -370,7 +516,7 @@ class Batch:
                 return
             if verdict == FAIL:
                 raise Stop(f"#{number} has a red check ({', '.join(names)}): nothing was merged. Re-run it once if that"
-                           " test is known to be unsteady, else run this with half the numbers")
+                           f" test is known to be unsteady, else close #{number} and run this with half the numbers")
             if names != last:
                 self.out(f"waiting on {', '.join(names)}")
                 last = names
@@ -390,32 +536,61 @@ class Batch:
             self.sleep(SHORT_POLL_SECS)
 
 
-def main(argv=None, github=None, git=None, store=None):
+def parse(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("prs", nargs="+", type=int, help="PR numbers, merged in this order, five to a group")
     ap.add_argument("--dry-run", action="store_true", help="check the PRs and change nothing")
-    ap.add_argument("--note", default="", help="a sentence for the group PR's text, on a clash joined by hand")
+    ap.add_argument("--note", default="", help="a sentence for the group PR's text; one group only, kept by later runs")
+    ap.add_argument("--joins-reviewed", default="", metavar="COMMIT",
+                    help="the changes made by hand on the branch, up to this commit, had their review")
+    ap.add_argument("--rebuild", action="store_true",
+                    help="drop the group's branch, here and on GitHub (its PR closes), and build it again")
+    ap.add_argument("--drop-joins", action="store_true", help="with --rebuild: changes made by hand may go too")
     ap.add_argument("--skip-findings-check", type=pr_numbers, action="extend", default=[], metavar="N[,M]",
                     help="waive the review-findings check for these PRs only; only when the owner says so")
-    args = ap.parse_args(argv)
-    prs = list(dict.fromkeys(args.prs))
-    batch = Batch(github or GitHub(), git or Git(), Options(frozenset(args.skip_findings_check), args.note))
+    # Intermixed, so `1631 --dry-run 1633` works, as with merge_train.py.
+    args = ap.parse_intermixed_args(argv)
+    args.prs = list(dict.fromkeys(args.prs))
+    if len(groups(args.prs)) > 1 and (args.note or args.joins_reviewed or args.rebuild):
+        ap.error("--note, --joins-reviewed and --rebuild are for one group: give at most five PRs")
+    if args.drop_joins and not args.rebuild:
+        ap.error("--drop-joins goes with --rebuild")
+    return args
+
+
+def main(argv=None, github=None, git=None, store=None):
+    args = parse(argv)
+    if hasattr(sys.stdout, "reconfigure"):  # a PR title can hold what a piped Windows console can't
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    batch = Batch(github or GitHub(), git or Git(),
+                  Options(frozenset(args.skip_findings_check), args.note, args.joins_reviewed, args.rebuild,
+                          args.drop_joins))
     store = store or merge_queue.QueueStore(merge_queue.default_dir())
     locked = False
+    unused = not_queued(args.skip_findings_check, args.prs)
+    if unused:
+        print(not_queued_line(unused))
     try:
-        merged = [n for n in prs if batch.github.pull(n).get("merged")]
+        merged = [n for n in args.prs if batch.github.pull(n).get("merged")]
         if merged:
             print("Merged already: " + ", ".join(f"#{n}" for n in merged))
-        prs = [n for n in prs if n not in merged]
         if not args.dry_run:
             if store.peek()["pending"]:
                 raise Stop("merge_train.py still has PRs queued: finish or remove them first (merge_train.py status)")
-            locked = store.acquire([])[0]
+            locked = store.acquire([], tool=TOOL)[0]
             if not locked:
-                raise Stop("a merge train is running: wait for it")
-        for group in groups(prs):
-            print("group: " + ", ".join(f"#{n}" for n in group))
-            batch.dry_run(group) if args.dry_run else batch.run(group)
+                raise Stop("another merge is running (merge_train.py status): wait for it")
+            for group in groups(args.prs):
+                if set(group) <= set(merged):
+                    batch.clean_up(branch_name(group))  # a run that ended between the merge and this
+        prs = [n for n in args.prs if n not in merged]
+        members = batch.preview(prs)
+        if args.dry_run:
+            batch.dry_run(members)
+        else:
+            for group in groups(prs):
+                print("group: " + ", ".join(f"#{n}" for n in group))
+                batch.run(group)
     except (Stop, ToolError, json.JSONDecodeError) as e:
         print(f"STOP: {e}")
         return 1
