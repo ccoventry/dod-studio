@@ -222,8 +222,13 @@ export function createCopySwitch({
   }
 
   /** settleBrought once the user was asked about the saved marks, with the page's part, which
-   *  the scan does otherwise. Both stay when nothing can be taken out by then. */
+   *  the scan does otherwise. Both stay when nothing can be taken out by then, and nothing is
+   *  said in a project that has neither. */
   function settleLate(demo, better, options) {
+    if (![demo, better].some((d) => getDemos().includes(d))) {
+      log(S.switchRefusedLog(demo.path, S.SWITCH_NOTHING));
+      return false;
+    }
     const held = heldBack(demo) ?? heldBack(better);
     if (held) return refuse(demo, held);
     const isSwitched = settleBrought(demo, better, options).replaced.length > 0;

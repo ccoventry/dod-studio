@@ -399,10 +399,22 @@ describe('Switch to a better copy that is not in the project (#1584)', () => {
         expect([t.names(), t.toasts]).toEqual([['other.dem', 'stick.dem', 'whole.dem'], []]);
         meanwhile(t);
         answer();
-        await run;
+        expect(await run).toBe(names.length === 2 && !names.includes('stick.dem'));
         expect([t.names(), t.opened, t.refused]).toEqual([names, opened, []]);
         expect(t.said()).toMatch(said);
       }
+    });
+
+    it('says nothing in another project opened meanwhile', async () => {
+      const stick = stickOf([1]);
+      let answer = null;
+      const t = bring(stick, wholeOf([1, 2]), { lookedUp: async () => ({ answered: new Promise((resolve) => { answer = resolve; }) }) });
+      const run = t.copies.switchCopy(stick);
+      await vi.waitFor(() => expect(t.settled).toBeDefined());
+      t.demos = [demoOf('else', [3])];
+      answer();
+      expect(await run).toBe(false);
+      expect([t.names(), t.toasts, t.opened]).toEqual([['else.dem'], [], []]);
     });
 
     it('takes neither out when the copy left while its marks were looked up', async () => {
