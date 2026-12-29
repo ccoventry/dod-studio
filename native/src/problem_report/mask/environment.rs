@@ -16,10 +16,11 @@
 //!
 //! What can stay of a value:
 //! - what comes after a NUL that other data wrote into it;
-//! - up to seven letters with neither the name nor the `=` next to them;
+//! - all of it where other data overwrote the `=` too, or, where the piece
+//!   starts in the value, up to seven letters;
 //!
-//! and, where other data left fewer than three letters or digits of the name
-//! right before the `=`, or none:
+//! and, where fewer than three letters or digits (A to Z, 0 to 9) stand right
+//! before the `=`:
 //! - up to six letters, when the end is overwritten too, and up to three when
 //!   it isn't (`AB=1`);
 //! - what follows two control characters in a row, one that the piece starts
@@ -71,13 +72,14 @@ const MAX_NAME_UNITS: usize = 128;
 /// The longest value Windows takes.
 const MAX_VALUE_UNITS: usize = 32_767;
 
-/// The fewest letters and digits right before a `=` that are a name by
-/// themselves, or what is left of one (`IER=`): what follows goes up to a NUL,
+/// The fewest letters, digits or marks of a name ([`is_name_unit`]) right
+/// before a `=` that are a name by themselves, or what is left of one
+/// (`IER=`): what follows goes up to a NUL,
 /// whatever it holds, since other data can have overwritten a part of it.
 const MIN_SURE_NAME_UNITS: usize = 3;
 
 /// The fewest units that are a variable on its own, name, `=` and value
-/// together, when a NUL or the piece's end follows (`ABC=1`). Code and numbers
+/// together, when a NUL or the piece's end follows (`AB=12`). Code and numbers
 /// hold the odd shorter one.
 const MIN_ENDED_UNITS: usize = 5;
 
@@ -461,8 +463,7 @@ impl<'u, 'b> Reader<'u, 'b> {
         let units = name + 1 + value.len() / self.step();
         let is_named = (name >= MIN_BLOCK_NAME_UNITS && units >= MIN_ENDED_UNITS)
             || (name > 0 && units >= MIN_TEXT_UNITS);
-        self.has_a_sure_name(variable.name.end)
-            || text >= self.min_text()
+        text >= self.min_text()
             || self.holds_text(value.start)
             || ((is_named || text >= MIN_ENDED_UNITS) && self.is_ended(value))
     }
@@ -541,6 +542,42 @@ pub(super) fn mask_blocks(
     masked
 }
 
+impl Reader<'_, '_> {
+    /// Masks the value of every variable found by its `=` that `counts` takes,
+    /// but for those that stay ([`KEPT_VARIABLES`]), and what is left of one
+    /// before the first of them where the piece starts. Returns how many.
+    fn mask_each_value(
+        &mut self,
+        ticker: &mut Ticker<'_>,
+        counts: impl Fn(&mut Self, &Variable) -> bool,
+    ) -> usize {
+        let mut masked = 0;
+        let mut is_first = true;
+        let mut at = 0;
+        while at < self.units.bytes.len() {
+            ticker.at(at);
+            let found = (self.units.get(at) == Some(u16::from(b'=')))
+                .then(|| self.variable_around(at))
+                .flatten()
+                .filter(|v| counts(self, v));
+            let Some(variable) = found else {
+                at += 1;
+                continue;
+            };
+            let rest = self.rest_before(variable.name.start);
+            if is_first && rest.start < self.step() {
+                masked += usize::from(self.mask(&rest));
+            }
+            if !self.is_kept(&variable) {
+                masked += usize::from(self.mask(&variable.value));
+            }
+            at = variable.value.end;
+            is_first = false;
+        }
+        masked
+    }
+}
+
 /// Masks what follows every `=` in a piece of a dump, whatever stands before
 /// the name, but for the variables that stay ([`KEPT_VARIABLES`]) and what
 /// isn't text ([`Reader::is_text`]); and, in a piece of memory, the end of a
@@ -550,32 +587,11 @@ pub(super) fn mask_values(
     kind: PieceKind,
     ticker: &mut Ticker<'_>,
 ) -> usize {
-    let len = units.bytes.len();
-    let step = units.width.bytes();
     let mut reader = Reader::new(units, kind);
-    let mut masked = 0;
-    let mut is_first = true;
-    let mut at = 0;
-    while at < len {
-        ticker.at(at);
-        let found = (reader.units.get(at) == Some(u16::from(b'=')))
-            .then(|| reader.variable_around(at))
-            .flatten()
-            .filter(|v| reader.is_text(v));
-        if let Some(variable) = found {
-            let rest = reader.rest_before(variable.name.start);
-            if is_first && rest.start < step {
-                masked += usize::from(reader.mask(&rest));
-            }
-            if !reader.is_kept(&variable) {
-                masked += usize::from(reader.mask(&variable.value));
-            }
-            at = variable.value.end;
-            is_first = false;
-        } else {
-            at += 1;
-        }
-    }
+    // Those with a sure name first: another `=` before one (`AB=1`, a line
+    // break, `IER=`) would take it for a part of its own, shorter value.
+    let mut masked = reader.mask_each_value(ticker, |r, v| r.has_a_sure_name(v.name.end));
+    masked += reader.mask_each_value(ticker, Reader::is_text);
     if kind == PieceKind::Memory {
         masked += reader.mask_first_text();
     }

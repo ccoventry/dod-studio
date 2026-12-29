@@ -414,6 +414,17 @@ fn a_piece_of_a_variable_goes_whole_when_three_letters_of_its_name_are_left() {
             assert_eq!(left, want);
         }
     }
+    // Another `=` stands before it, or blanks after it.
+    for before in ["\0AB=on ", "\0AB=1\n", "\x05a=b;"] {
+        for text in [
+            format!("{before}IER=zq\x06\x07 my own words\0"),
+            format!("{before}IER =zq\x06\x07 my own words\0"),
+        ] {
+            for bytes in [text.clone().into_bytes(), wide(&text)] {
+                assert!(!holds(&masked_memory(&bytes), "words"), "{text:?}");
+            }
+        }
+    }
     let left = masked_memory(&wide("\0IER=zq\u{6}\u{7} mine\0after\0"));
     assert_eq!(left, wide("\0IER=xxxxxxxxx\0after\0"));
 }
