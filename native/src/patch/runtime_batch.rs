@@ -13,8 +13,9 @@
 //! - **Most of each fast-forward becomes a seek.** Each `sys_fast_forward`
 //!   jumps to [`SETTLE_SECONDS`] before the next `sys_normal_speed` (the next
 //!   clip's pre-roll) and fast-forwards the rest, as the patched demo does. The
-//!   first one, before clip 1, jumps as soon as the demo has loaded. A gap
-//!   shorter than that is fast-forwarded whole.
+//!   first one, before clip 1, jumps as soon as the demo has loaded; a clip 1
+//!   in the recording's first seconds has none. A gap shorter than that is
+//!   fast-forwarded whole.
 //!
 //!   The fast-forwarded stretch is there because a seek moves the demo's clock
 //!   but not the engine's client clock (`cl.time`: +6.5 s across an 800 s
@@ -95,7 +96,8 @@ fn seconds_text(s: f64) -> String {
 /// The batch file for `jobs` (from `build_batch_queue`, primer included or
 /// not), with `streaks` the highlights the batch was planned from. With
 /// `clear_decals` (the Flush Decals setting), every seek lands on
-/// `ds_map_clear_decals`: the original demo still holds the decals the
+/// `ds_map_clear_decals`, and so does the pre-roll of a clip 1 too near the
+/// demo's start to be seeked to: the original demo still holds the decals the
 /// patched copy's flush strips. `Err` says why this batch can't run from the
 /// hook and has to be patched.
 pub fn batch_file(
@@ -142,13 +144,25 @@ pub fn batch_file_playing(
             .iter()
             .filter(|(_, c)| !c.contains("BREADCRUMB"))
             .collect();
-        // Everything up to the first fast-forward runs as soon as the demo has
-        // loaded: the patched demo only waited there for the game to settle,
-        // which the hook has already waited for.
-        let first_fast = commands
+        // Everything up to the opening fast-forward runs as soon as the demo
+        // has loaded: the patched demo only waited there for the game to
+        // settle, which the hook has already waited for. A demo that opens on
+        // clip 1's speed drop has none (`JobSchedule::start`), and every line
+        // of it keeps its own time.
+        let first_speed = commands
             .iter()
-            .position(|(_, c)| c == "sys_fast_forward")
-            .map(|i| commands[i].0);
+            .find(|(_, c)| c == "sys_fast_forward" || c == "sys_normal_speed");
+        let first_fast = first_speed
+            .filter(|(_, c)| c == "sys_fast_forward")
+            .map(|(tick, _)| *tick);
+        // No seek leads to such a clip 1, so its clear goes on its own.
+        if clear_decals
+            && first_fast.is_none()
+            && let Some((tick, _)) = first_speed
+        {
+            let at = seconds_text(clock.seconds(*tick));
+            out.push(format!("at\t{at}\t{CLEAR_DECALS}"));
+        }
         let pre_roll_after = |from: usize| -> Option<i32> {
             commands[from..]
                 .iter()
@@ -164,7 +178,9 @@ pub fn batch_file_playing(
                 // Nothing after it to seek to: the demo ends here.
                 if let Some(to) = pre_roll_after(i) {
                     let to = clock.seconds(to);
-                    let settle_from = to - SETTLE_SECONDS;
+                    // Not below 0, which the hook refuses the whole file for:
+                    // the server's clock starts at 0 with each map.
+                    let settle_from = (to - SETTLE_SECONDS).max(0.0);
                     // Before clip 1 the clock starts wherever the demo does,
                     // so the first jump is always worth making.
                     if first_fast == Some(*tick) || settle_from > at + 1.0 {
@@ -444,6 +460,22 @@ mod tests {
             text.contains("at\t325.000\tds_map_clear_decals\n"),
             "{text}"
         );
+    }
+
+    /// The hook refuses a whole file for one time below 0 (goldsrc-hooks
+    /// `batch::time`), every other demo's clips with it.
+    #[test]
+    fn a_first_kill_soon_after_the_map_start_seeks_to_no_time_below_zero() {
+        // The recording starts with the map: its first frame is at 0 s of
+        // server time and the pre-roll at 25 s, less than the settle.
+        let streaks = [streak("a.dem", &[(3000, 30.0)], 100.0)];
+        let jobs = [job(
+            "a.dem",
+            &[(200, "sys_fast_forward"), (2500, "sys_normal_speed")],
+        )];
+        let text = batch_file(&jobs, &streaks, false).unwrap();
+        assert!(text.contains("seek\t0.000\t0.000\n"), "{text}");
+        assert!(!text.contains("\t-"), "{text}");
     }
 
     #[test]
