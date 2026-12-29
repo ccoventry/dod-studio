@@ -22,7 +22,7 @@ import { createMovieCopy } from './movie_copy_ui.js';
 import { refreshPathWarnings, refreshHlaeFfmpegStatus, linkHlaeToFfmpeg } from './config_wiring.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { staleIni, overrideIsSet } from './hlae_ffmpeg_status.js';
-import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, folderSpaces } from './setup_checklist.js';
+import { EXE_NAMES, wrongExeName, setupChecklist, shouldOpenSetupAtLaunch, engineBuild, folderSpaces } from './setup_checklist.js';
 import { renderSetupCard } from './setup_card.js';
 import { prefillSingleInstall } from './install_picker.js';
 import { createSetupWindow } from './setup_window.js';
@@ -32,6 +32,7 @@ import { follow } from './follow.js';
 import { renderSetupLine } from './setup_line.js';
 import { applyClipSettings, closeSetup, isSetupClosed, neverAskSetupUse, onSetupUsePicked, readSetupUse, setSetupUse } from './setup_use.js';
 import { isNewUiShown, newUiStarted } from './new_ui_switch.js';
+import { newerHlaeFor, startHlaeChecks } from './hlae_update.js';
 import { STRINGS } from './strings.js';
 
 const value = (sel) => document.querySelector(sel)?.value?.trim() || '';
@@ -122,12 +123,15 @@ export function createSetup({
         ffmpegUsable = false;
       }
     }
+    // Another program's .exe has a version too, but not HLAE's.
+    const isHlae = hlaePath && hlaeState === 'ok' && !wrongExeName(hlaePath, EXE_NAMES.hlae);
+    const newerHlae = isHlae ? await newerHlaeFor(hlaePath) : null;
     const [targetDrives, renderExportDirs] = await Promise.all([
       freeSpace(getTargetDrives()),
       freeSpace(getRenderExportDirs()),
     ]);
     return {
-      hlPath, hlState, hlaePath, hlaeState, hlBuild, ffmpegUsable, ffmpegCanLink,
+      hlPath, hlState, hlaePath, hlaeState, newerHlae, hlBuild, ffmpegUsable, ffmpegCanLink,
       gameFolder: getGameFolder(), gameFolders, gameFolderLanguage,
       appFfmpeg, appFfmpegProblem, hlaeBundledFfmpeg, hlaeStaleIni,
       targetDrives, renderExportDirs,
@@ -279,6 +283,10 @@ export function createSetup({
     pickHlae: () => pickExe('#hlae-path-input', STRINGS.MAIN.SELECT_HLAE_EXE_TITLE),
     linkFfmpeg: async () => { await linkHlaeToFfmpeg(); await refresh(); },
     openHlaePage: () => openUrl(STRINGS.SETUP.HLAE_URL).catch((err) => console.error('Error opening the HLAE page:', err)),
+    openNewerHlaePage: () => {
+      const url = snapshot.newerHlae?.url;
+      if (url) openUrl(url).catch((err) => console.error("Error opening the newer HLAE's page:", err));
+    },
     // Fills Configuration's FFmpeg Override Path, the one setting Render,
     // Finish clips and the HLAE link all read.
     pickFfmpeg: () => pickExe('#ffmpeg-override-path-input', STRINGS.MAIN.SELECT_FFMPEG_EXE_TITLE),
@@ -374,6 +382,8 @@ export function createSetup({
     await newUiStarted();
     const prefilled = await prefillSingleInstall().catch(() => false);
     let checklist = await refresh();
+    // Before anything here that can return: the setting's box is wired by it too.
+    startHlaeChecks({ persist: persistAppSettings, onChange: refresh });
     // Set up already, before there was a question or without Setup: nothing to ask.
     if (readSetupUse() === '' && setupChecklist({ ...snapshot, use: 'capture' }).allRequiredDone) {
       neverAskSetupUse();

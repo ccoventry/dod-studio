@@ -251,6 +251,8 @@ export const SHELL_STRINGS = {
     CHANNEL_STABLE: 'Stable (from main)',
     CHANNEL_EXPERIMENTAL: 'Experimental (from dev, on-demand builds)',
     AUTO_CHECK_LABEL: 'Automatically Check on Startup',
+    HLAE_CHECK_LABEL: 'Look for a Newer HLAE',
+    HLAE_CHECK_TITLE: 'Once a day at most, DoD Studio asks GitHub which HLAE is the newest. If yours is older, the HLAE step in Setup says so. DoD Studio never downloads or updates HLAE.',
     NOTIFY_LABEL: 'OS Notification on Found',
     NOTIFY_TITLE: 'Fires an OS toast when a background or manual check finds a newer version.',
     CHECK_NOW_BUTTON: 'Check for Updates Now',

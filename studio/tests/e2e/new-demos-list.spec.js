@@ -8,7 +8,7 @@ const pane = (page) => page.locator('#master-pane');
 const cards = (page) => page.locator('#master-demo-table-body .demo-card');
 const card = (page, name) => cards(page).filter({ hasText: name });
 const filtersButton = (page) => pane(page).locator('.demos-filters-btn');
-const filterChip = (page, name) => pane(page).getByRole('group', { name: 'Filters', exact: true }).getByRole('button', { name, exact: true });
+const filterTick = (page, name) => pane(page).getByRole('group', { name: 'Filters', exact: true }).getByRole('checkbox', { name, exact: true });
 const filtersOn = (page) => pane(page).getByRole('group', { name: 'Filters on' }).getByRole('button');
 const tickWords = (page) => pane(page).locator('.demos-tick-words');
 const review = (page) => page.locator('#review-highlights-btn');
@@ -29,21 +29,22 @@ for (const [width, height] of [[1440, 900], [1000, 700], [800, 600]]) {
     await bootList(page);
     await expect(cards(page).locator('.demo-card-file')).toHaveText(makeList().map((d) => d.name));
     const first = card(page, NAMES.AVALANCHE);
-    // The name and the length on top, then who recorded it and the map.
+    // The name and the length on top, then who recorded it, the map, its highlights and their marks.
     await expect(first.locator('.demo-card-top')).toHaveText(`${NAMES.AVALANCHE}24:30⋯`);
     await expect(cards(page).locator('.demo-card-who')).toHaveText([
-      'm00cat · dod_avalanche', 'Brain · dod_donner', 'HLTV demo · dod_kalt', 'm00cat · dod_lennon2', 'm00cat · dod_anzio', 'm00cat · dod_flash',
+      'm00cat · dod_avalanche · 5 highlights2 / 2 / 0 / 1', 'Brain · dod_donner · 3 highlights3 / 0 / 0 / 0', 'HLTV demo · dod_kalt · 2 highlights1 / 1 / 0 / 0',
+      'm00cat · dod_lennon2 · 2 highlights2 / 0 / 0 / 0', 'm00cat · dod_anzio · 1 highlight0 / 0 / 0 / 1', 'm00cat · dod_flash · 1 highlight1 / 0 / 0 / 0',
     ]);
-    await expect(first.locator('.demo-card-word')).toHaveText(['5 highlights', '2 / 2 / 0 / 1', 'C 1 / R 1']);
-    await expect(first.locator('.queue-tracked-badge')).toHaveAttribute('title', /^This demo has a Pending\/Captured\/Rendered status/);
+    // What was left off the card is in a tooltip: where its clips are, and why Clear keeps it.
+    await expect(first.locator('.demo-card-highlights')).toHaveAttribute('title', /^On the Clips page: 1 Captured, 1 Rendered\.\nThis demo has a Pending\/Captured\/Rendered status/);
     await expect(card(page, NAMES.HLTV).locator('.demo-card-length')).toHaveText('1:15:00');
-    await expect(card(page, NAMES.LONG).locator('.demo-card-word').last()).toHaveText('Map crashed before');
-    await expect(card(page, NAMES.LONG).locator('.demo-card-ticked')).toHaveText('1 ticked');
-    await expect(card(page, NAMES.LONG).locator('.queue-tracked-badge')).toHaveCount(0);
-    await expect(card(page, NAMES.TWO_MAPS).locator('.demo-card-word')).toHaveText(['1 highlight', '0 / 0 / 0 / 1']);
+    await expect(first.getByRole('img', { name: /^5 highlights\. On the Clips page: 1 Captured/ })).toBeVisible();
+    await expect(card(page, NAMES.LONG).locator('.demo-card-warning')).toHaveText('Map crashed before');
+    await expect(card(page, NAMES.LONG).locator('.demo-card-highlights')).toHaveAttribute('title', '1 ticked for capture.');
+    await expect(cards(page).locator('.queue-tracked-badge')).toHaveCount(0);
     // Both panels open and a filter on: the most the side holds.
     await filtersButton(page).click();
-    await filterChip(page, 'With kills').click();
+    await filterTick(page, 'With kills').check();
     await page.getByRole('button', { name: 'Review options' }).click();
     await page.locator('#review-hltv-select').selectOption({ label: 'Players I pick' });
     await expect(page.locator('#review-hltv-add-team')).toBeVisible();
@@ -55,7 +56,7 @@ for (const [width, height] of [[1440, 900], [1000, 700], [800, 600]]) {
       }).map((node) => node.outerHTML.slice(0, 80));
     });
     expect(outside).toEqual([]);
-    const cut = await pane(page).locator('.demo-card *, .demos-page button, .demos-tick-words *, .demos-foot')
+    const cut = await pane(page).locator('.demo-card *, .demos-page button, .demos-tick-bar *')
       .evaluateAll((nodes) => nodes.filter((n) => n.clientWidth && n.scrollWidth > n.clientWidth).map((n) => n.textContent));
     expect(cut).toEqual([]);
   });
@@ -68,7 +69,7 @@ test('a name with nowhere to wrap, a long player name and no map stay whole on a
   const player = 'xXx<b>AVeryLongPlayerNameIndeed</b>'.repeat(3);
   await bootList(page, { demos: [{ ...demo, name, path: `D:/demos/${name}`, recorder_name: player, map_name: '' }] });
   await expect(cards(page).locator('.demo-card-file')).toHaveText(name);
-  await expect(cards(page).locator('.demo-card-who')).toHaveText(`${player} · Map not known`);
+  await expect(cards(page).locator('.demo-card-who')).toContainText(`${player} · Map not known · 5 highlights`);
   const fits = await cards(page).locator('.demo-card-file, .demo-card-who, .demo-card-top, .queue-name-cell')
     .evaluateAll((nodes) => nodes.every((n) => n.scrollWidth <= n.clientWidth));
   expect(fits).toBe(true);
@@ -84,22 +85,21 @@ test('a card keeps its row\'s warnings and buttons, and opens its demo', async (
   await expect(page.locator('#detail-pane')).toContainText(NAMES.LONG);
 });
 
-test('the key over the cards says what each number is, with the totals of the demos shown', async ({ page }) => {
+test('the line over the cards says what each number is, with the totals of the demos shown', async ({ page }) => {
   await bootList(page);
-  const key = pane(page).locator('.demos-key');
-  await expect(key).toHaveText('Review– 9 / K 3 / M 0 / S 2');
-  await expect(pane(page).locator('.demos-foot')).toHaveText('6 demos · 14 highlights · 1 ticked for captureC 1 / R 1');
+  const key = pane(page).locator('.demos-tick-bar');
+  await expect(key).toHaveText('6 demos · 14 highlights– 9 / K 3 / M 0 / S 2');
   // In words for a screen reader, and for a pointer.
   await expect(key.getByRole('img', { name: 'Review, all the demos shown: 9 not reviewed, 3 Keep, 0 Maybe, 2 Skip', exact: true })).toBeVisible();
   await expect(card(page, NAMES.HLTV).getByRole('img', { name: 'Review: 1 not reviewed, 1 Keep, 0 Maybe, 0 Skip', exact: true }))
     .toHaveAttribute('title', 'Review: 1 not reviewed, 1 Keep, 0 Maybe, 0 Skip');
-  // The marks line up under the key's.
-  const left = (node) => node.locator('[role="img"][aria-label^="Review"]').evaluate((n) => n.getBoundingClientRect().left);
-  expect(Math.abs(await left(key) - await left(card(page, NAMES.AVALANCHE)))).toBeLessThan(1);
+  // The marks end where the cards' do.
+  const right = (node) => node.locator('[role="img"][aria-label^="Review"]').evaluate((n) => n.getBoundingClientRect().right);
+  expect(Math.abs(await right(key) - await right(card(page, NAMES.AVALANCHE)))).toBeLessThan(2);
   await page.locator('#demo-search-input').fill('kalt');
-  await expect(key).toHaveText('Review– 1 / K 1 / M 0 / S 0');
+  await expect(key).toHaveText('1 of 6 demos · 2 highlights– 1 / K 1 / M 0 / S 0');
   await page.locator('#demo-search-input').fill('nothing by this name');
-  await expect(key).toBeHidden();
+  await expect(key).toHaveText('0 of 6 demos · 0 highlights');
 });
 
 test('another copy of a recording is counted once, as in today\'s columns', async ({ page }) => {
@@ -108,40 +108,62 @@ test('another copy of a recording is counted once, as in today\'s columns', asyn
   const streaks = demo.streaks.map((s) => ({ ...s, kills: s.kills.map(([tick, , weapon]) => [tick, tick / 100, weapon]), viewdemo_times: s.kills.map(([tick]) => tick / 100) }));
   const bare = streaks.map((s) => ({ ...s, curation: undefined, status: undefined }));
   await bootList(page, { demos: [{ ...demo, streaks }, { ...demo, name: 'zz_copy.dem', path: 'D:/other/zz_copy.dem', file_key: 'copy', streaks: bare }] });
-  await expect(card(page, NAMES.AVALANCHE).locator('.demo-card-word').nth(1)).toHaveText('2 / 2 / 0 / 1');
-  await expect(card(page, 'zz_copy.dem').locator('.demo-card-word')).toHaveText(['5 highlights', '0 / 0 / 0 / 0']);
-  await expect(pane(page).locator('.demos-key')).toHaveText('Review– 2 / K 2 / M 0 / S 1');
+  await expect(card(page, NAMES.AVALANCHE).locator('.demo-card-who')).toContainText('2 / 2 / 0 / 1');
+  await expect(card(page, 'zz_copy.dem').locator('.demo-card-who')).toContainText('5 highlights0 / 0 / 0 / 0');
+  await expect(pane(page).locator('.demos-tick-marks')).toHaveText('– 2 / K 2 / M 0 / S 1');
 });
 
-test('the filters go on together, each comes off by its own chip, and Done closes the panel', async ({ page }) => {
+test('the filters go on together, each comes off by its own word or its tick, and Done closes the panel', async ({ page }) => {
   await bootList(page);
   await filtersButton(page).click();
-  await filterChip(page, 'Multi-kill').click();
+  await filterTick(page, 'Multi-kill').check();
   await expect(cards(page)).toHaveCount(5);
-  await filterChip(page, 'Headshot').click();
+  await filterTick(page, 'Headshot').check();
   await expect(cards(page)).toHaveCount(1);
   await expect(filtersButton(page)).toHaveText('Filters · 2');
-  await expect(pane(page).locator('.demos-foot')).toHaveText('1 of 6 demos · 5 highlights · 0 ticked for captureC 1 / R 1');
+  await expect(tickWords(page)).toHaveText('1 of 6 demos · 5 highlights');
+  // Plain words, no pill around them.
+  await expect(filtersOn(page).first()).toHaveCSS('border-top-width', '0px');
+  await filtersOn(page).first().hover();
+  await expect(filtersOn(page).first()).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await filtersOn(page).filter({ hasText: 'Headshot' }).click();
   await expect(cards(page)).toHaveCount(5);
-  await expect(filterChip(page, 'Headshot')).toHaveAttribute('aria-pressed', 'false');
+  await expect(filterTick(page, 'Headshot')).not.toBeChecked();
+  await expect(filterTick(page, 'Multi-kill')).toBeChecked();
+  await filterTick(page, 'Headshot').check();
+  await expect(cards(page)).toHaveCount(1);
+  await filterTick(page, 'Headshot').uncheck();
+  await expect(cards(page)).toHaveCount(5);
+  await expect(filterTick(page, 'Headshot')).toBeFocused();
   await page.locator('#master-player-filter').selectOption('2');
   await expect(filtersOn(page)).toHaveText(['Multi-kill×', 'Recorded by Brain×']);
   await expect(cards(page)).toHaveCount(1);
   await pane(page).getByRole('button', { name: 'Clear all' }).click();
   await expect(cards(page)).toHaveCount(6);
   await expect(filtersButton(page)).toHaveText('Filters');
-  await filterChip(page, 'Has my work').click();
-  await expect(cards(page).locator('.queue-tracked-badge')).toHaveCount(await cards(page).count());
+  await filterTick(page, 'Has my work').check();
+  await expect(cards(page).locator('.demo-card-highlights[title*="This demo has"]')).toHaveCount(await cards(page).count());
   await pane(page).getByRole('button', { name: 'Done' }).click();
-  await expect(filterChip(page, 'Has my work')).toBeHidden();
+  await expect(filterTick(page, 'Has my work')).toBeHidden();
   // Still on, and still seen to be.
   await expect(filtersOn(page)).toHaveCount(1);
 });
 
+test('a filter that can\'t be picked looks it, and says why', async ({ page }) => {
+  const bare = (s) => ({ ...s, curation: undefined, status: undefined, notes: undefined, clipName: undefined, start_index: undefined, end_index: undefined });
+  await bootList(page, { demos: makeList().slice(0, 1).map((d) => ({ ...d, streaks: d.streaks.map(bare) })) });
+  await filtersButton(page).click();
+  const mine = filterTick(page, 'Has my work');
+  await expect(mine).toBeDisabled();
+  await expect(mine).toHaveCSS('cursor', 'not-allowed');
+  await expect(mine).toHaveCSS('opacity', '0.5');
+  await expect(mine).toHaveAttribute('title', /./);
+  await expect(filterTick(page, 'Headshot')).toHaveCSS('opacity', '1');
+});
+
 test('ticks outlast a search, and say how many it hides', async ({ page }) => {
   await bootList(page);
-  await expect(tickWords(page)).toHaveText('None ticked');
+  await expect(tickWords(page)).toHaveText('6 demos · 14 highlights');
   const search = page.locator('#demo-search-input');
   await search.fill('avalanche');
   const [box, cross] = [await search.boundingBox(), await pane(page).locator('.clearable-x').boundingBox()];
@@ -162,11 +184,11 @@ test('Review counts again as an HLTV player is picked and taken off', async ({ p
   await bootList(page, { demos });
   await page.getByRole('button', { name: 'Review options' }).click();
   await page.locator('#review-hltv-select').selectOption('picked');
-  await expect(review(page)).toHaveText('Review 0 highlights');
+  await expect(review(page)).toHaveText('Review 0 highlights in the game');
   await page.locator('#review-hltv-add-player').selectOption({ label: 'stealth' });
-  await expect(review(page)).toHaveText('Review 1 highlight');
+  await expect(review(page)).toHaveText('Review 1 highlight in the game');
   await page.locator('.review-hltv-chip-x').click();
-  await expect(review(page)).toHaveText('Review 0 highlights');
+  await expect(review(page)).toHaveText('Review 0 highlights in the game');
 });
 
 test('a project\'s HLTV player shows in the box as the count goes by them', async ({ page }) => {
@@ -203,7 +225,7 @@ test('Review says how many highlights it plays, as its toast then does', async (
   }));
   const toast = page.locator('.toast').last();
   const same = async (label) => {
-    await expect(review(page)).toHaveText(`Review ${label}`);
+    await expect(review(page)).toHaveText(`Review ${label} in the game`);
     await review(page).click();
     await expect(toast).toContainText(`Reviewing ${label} in Day of Defeat.`);
     await expect(review(page)).toBeEnabled();
@@ -223,10 +245,10 @@ test('Review says how many highlights it plays, as its toast then does', async (
   await same('2 highlights');
   // A mark changed on the right, and one no highlight has.
   await card(page, NAMES.AVALANCHE).locator('.demo-card-file').click();
-  await page.locator('#detail-pane .streak-curation-select').nth(3).selectOption('Keep');
+  await page.locator('#detail-pane .highlights-item').nth(3).getByRole('button', { name: 'Keep' }).click();
   await same('3 highlights');
   await covers.selectOption('maybe');
-  await expect(review(page)).toHaveText('Review 0 highlights');
+  await expect(review(page)).toHaveText('Review 0 highlights in the game');
   await review(page).click();
   await expect(toast).not.toContainText('Reviewing');
 });
@@ -237,7 +259,7 @@ test('the review\'s options sit beside it, HLTV\'s only with an HLTV demo in the
   await expect(page.locator('#review-hltv-select')).toBeVisible();
   await expect(page.locator('#review-fast-forward-cb')).toBeVisible();
   await page.locator('#review-covers-select').selectOption('unmarked');
-  await expect(tickWords(page)).toContainText('Review plays: Unmarked');
+  await expect(pane(page).locator('.demos-review-plays')).toHaveText('Review plays: Unmarked');
   await (await cardMenu(page, NAMES.HLTV)).click();
   await menuItem(page, 'Remove from Queue').click();
   await page.locator('#clear-all-confirm-btn').click();
@@ -252,11 +274,11 @@ test('a card names its player once a late look-up finds them', async ({ page }) 
   delete demo.recorder_name;
   await bootList(page, { demos: [demo] });
   const who = cards(page).locator('.demo-card-who');
-  await expect(who).toHaveText('No recording player found · dod_avalanche');
+  await expect(who).toContainText('No recording player found · dod_avalanche');
   await page.evaluate((path) => window.__mockEmit('demo_players', {
     lane: 'queue', path, players: [{ id: '7', name: 'stealth', recorder: true }],
   }), demo.path);
-  await expect(who).toHaveText('stealth · dod_avalanche');
+  await expect(who).toContainText('stealth · dod_avalanche');
 });
 
 test('the list sorts by map and by player, and today\'s look goes back to Order added', async ({ page }) => {
@@ -327,8 +349,8 @@ test('the menus work by key, and leave the open demo open', async ({ page }) => 
   await expect(menuItem(page, 'Launch Preview')).toBeFocused();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'More for the list' }).press('Enter');
-  await expect(menuItem(page, 'Clear demos with no work')).toBeFocused();
-  await page.keyboard.press('ArrowDown');
+  await expect(menuItem(page, 'Teams')).toBeFocused();
+  await page.keyboard.press('End');
   await expect(menuItem(page, 'Clear all demos')).toBeFocused();
   await expect(card(page, NAMES.LONG)).toHaveClass(/table-row-selected/);
   await page.keyboard.press('Escape');
@@ -378,7 +400,7 @@ test('a half in parts names its player when only its second part knows them', as
   await page.locator('#queue-attention-rows').getByRole('button', { name: 'Group', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(cards(page)).toHaveCount(1);
-  await expect(cards(page).locator('.demo-card-who')).toHaveText('m00cat · dod_flash');
+  await expect(cards(page).locator('.demo-card-who')).toContainText('m00cat · dod_flash');
 });
 
 test('a half in parts is one card, its length and counts added up, that opens and ungroups', async ({ page }) => {
@@ -390,7 +412,7 @@ test('a half in parts is one card, its length and counts added up, that opens an
   const group = cards(page).first();
   await expect(group.locator('.demo-card-file')).toContainText('half_part_1.dem + 1 more');
   await expect(group.locator('.demo-card-length')).toHaveText('20:00');
-  await expect(group.locator('.demo-card-word').first()).toHaveText('3 highlights');
+  await expect(group.locator('.demo-card-highlights')).toHaveText('3 highlights');
   await group.getByRole('checkbox').check();
   await expect(tickWords(page)).toHaveText('2 of 2 ticked');
   await group.locator('.demo-group-toggle').click();
@@ -409,8 +431,7 @@ test('an empty list says how to fill it and has nothing else under the header', 
   await expect(review(page)).toHaveText('Review highlights');
   await expect(pane(page).locator('.demos-drop')).toBeVisible();
   await expect(pane(page).locator('.demos-drop')).toHaveText(/^No demos yet/);
-  await expect(pane(page).locator('.demos-foot')).toBeHidden();
-  await expect(pane(page).locator('.demos-key')).toBeHidden();
+  await expect(pane(page).locator('.demos-tick-bar')).toBeHidden();
   await expect(page.locator('#master-demo-table')).toBeHidden();
   await expect(pane(page).locator('.demos-scan')).toBeHidden();
   await page.evaluate(() => {
@@ -462,4 +483,53 @@ test('a long group heading wraps and widens nothing', async ({ page }) => {
     expect(await wrapper.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     expect((await label.boundingBox()).height).toBeGreaterThan(30);
   }
+});
+
+test('the drop box is there while something is dragged over the list, and not before', async ({ page }) => {
+  await bootList(page);
+  await expect(pane(page).locator('.demos-drop')).toBeHidden();
+  await pane(page).evaluate((el) => el.classList.add('drop-zone-hover'));
+  await expect(pane(page).locator('.demos-drop')).toBeVisible();
+  await expect(pane(page).locator('.demos-drop')).toBeInViewport();
+});
+
+test('a demo\'s ⋯ shows on the open one and the one pointed at or tabbed to', async ({ page }) => {
+  await bootList(page);
+  const more = (name) => card(page, name).locator('.demo-card-menu');
+  await card(page, NAMES.AVALANCHE).locator('.demo-card-file').click();
+  await page.mouse.move(0, 0);
+  await expect(more(NAMES.AVALANCHE)).toHaveCSS('opacity', '1');
+  await expect(more(NAMES.LONG)).toHaveCSS('opacity', '0');
+  await card(page, NAMES.LONG).hover();
+  await expect(more(NAMES.LONG)).toHaveCSS('opacity', '1');
+  await page.mouse.move(0, 0);
+  await more(NAMES.LONG).focus();
+  await expect(more(NAMES.LONG)).toHaveCSS('opacity', '1');
+});
+
+test('Teams is in the list\'s menu', async ({ page }) => {
+  await bootList(page);
+  await page.getByRole('button', { name: 'More for the list' }).click();
+  await menuItem(page, 'Teams').click();
+  await expect(page.locator('#teams-modal')).toBeVisible();
+});
+
+test('a damaged demo is said in plain words, and Fix opens what mends it', async ({ page }) => {
+  await bootList(page, { demos: makeList().filter((d) => d.name === NAMES.TWO_MAPS).map((d) => ({ ...d, signon_maps: [d.map_name] })) });
+  await expect(page.locator('#queue-attention-text')).toHaveText('1 demo is damaged');
+  await page.getByRole('button', { name: 'Fix…' }).click();
+  await expect(page.locator('#queue-attention-modal')).toBeVisible();
+});
+
+test('that a project opened is said for a moment, and goes by itself', async ({ page }) => {
+  await page.clock.install();
+  await bootList(page, { demos: [] });
+  await page.evaluate((json) => {
+    Object.assign(window.__mockInvokeHandlers, { 'plugin:dialog|open': () => 'D:/p/a.dodstudio', load_project_session: () => json, files_exist: ({ paths }) => paths.map(() => true) });
+    document.querySelector('#load-project-btn').click();
+  }, JSON.stringify({ version: '1', demos: makeList().slice(0, 2), takeIndex: {} }));
+  const line = pane(page).locator('.demos-scan');
+  await expect(line).toContainText('Opened the project: 2 demos');
+  await page.clock.runFor(8000);
+  await expect(line).toBeHidden();
 });
