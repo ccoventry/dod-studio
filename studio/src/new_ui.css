@@ -331,6 +331,51 @@ html.new-ui .analyzer-warning-banner button.primary-btn:not(:disabled) {
   border-color: var(--button-line);
 }
 
+/* Every bar that fills and wheel that turns while something runs: today's colours for
+   them are nearly the track's here. A page's own colour for its bar (Clips) still wins. */
+html.new-ui :where(.progress-bar-container, .analyzer-progress) {
+  border-radius: 999px;
+  background: var(--panel-raised);
+}
+
+html.new-ui :where(.progress-bar-fill, .analyzer-progress-fill) {
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+html.new-ui :where(.progress-bar-step)::after {
+  background: var(--accent);
+}
+
+html.new-ui .spinner {
+  border-top-color: var(--accent);
+}
+
+html.new-ui progress {
+  appearance: none;
+  height: 6px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--panel-raised);
+}
+
+html.new-ui progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+html.new-ui progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+/* No size yet: with `appearance: none` the browser's own sliding block is gone. */
+html.new-ui progress:indeterminate {
+  background: linear-gradient(var(--accent), var(--accent)) no-repeat var(--panel-raised);
+  background-size: 30% 100%;
+  animation: progress-indeterminate-behind 1.2s ease-in-out infinite;
+}
+
 html.new-ui input[type="checkbox"],
 html.new-ui input[type="radio"] {
   accent-color: var(--accent);

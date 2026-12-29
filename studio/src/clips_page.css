@@ -468,7 +468,8 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   margin: 8px 0 0 !important;
 }
 
-.clips-strip .progress-bar-fill {
+.clips-strip .progress-bar-fill,
+.clips-strip .progress-bar-step::after {
   background: var(--strip-colour);
 }
 

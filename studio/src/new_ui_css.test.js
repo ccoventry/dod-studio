@@ -59,9 +59,15 @@ function contrast(...colours) {
   return (light + 0.05) / (dark + 0.05);
 }
 
-describe('a main button of the new look', () => {
-  const token = (name) => read('tokens.css').match(new RegExp(`--${name}: (#[0-9a-f]{6});`))[1];
+const token = (name) => read('tokens.css').match(new RegExp(`--${name}: (#[0-9a-f]{6});`))[1];
 
+it('a bar that fills stands out from its track, in every colour one has', () => {
+  ['accent', 'status-captured', 'status-rendered'].forEach((fill) => {
+    expect(contrast(token(fill), token('panel-raised')), fill).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('a main button of the new look', () => {
   it.each(['button', 'button-hover'])('--%s: its words can be read, and it and its focus ring stand out', (name) => {
     const fill = token(name);
     expect(contrast(fill, token('button-ink'))).toBeGreaterThanOrEqual(4.5);
