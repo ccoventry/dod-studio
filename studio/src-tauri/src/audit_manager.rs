@@ -157,6 +157,19 @@ fn drop_repeated_files(
     dropped
 }
 
+/// [`audit_rows`] without the repeats ([`drop_repeated_files`]), and how many
+/// those were.
+fn rows_to_show(
+    groups: Vec<DuplicateGroup>,
+    backups: &[Backup],
+    rules: &KeepRules,
+    on_file: impl FnMut(&AuditFile) -> bool,
+) -> (Vec<SerializedDuplicateGroup>, Vec<AuditFile>, usize) {
+    let (mut groups, backed_up) = audit_rows(groups, backups, rules);
+    let repeated = drop_repeated_files(&mut groups, on_file);
+    (groups, backed_up, repeated)
+}
+
 #[derive(Serialize)]
 pub struct AuditOutcome {
     pub groups: Vec<SerializedDuplicateGroup>,
@@ -518,17 +531,6 @@ pub async fn run_demo_audit_impl(
                 native::log_markdown(&line);
             }
         }
-        native::log_markdown(&audit_end_log(&AuditTimes {
-            cancelled,
-            walk_secs,
-            key_secs,
-            demos,
-            groups: audit.groups.len(),
-            copies: audit.copies,
-            wasted_bytes: audit.wasted_bytes,
-            reads: audit.reads,
-            zips: look_in_zips.then_some((audit.zips, audit.zip_demos, audit.backups.len())),
-        }));
         let duplicate_groups = audit.groups;
         if !cancelled {
             cache.prune_unseen_under(&walked, look_in_zips);
@@ -551,14 +553,13 @@ pub async fn run_demo_audit_impl(
                     .chain(audit.backups.iter().map(|b| &b.demo)),
             ));
             let keep_rules = KeepRules::new(&game_folders, &rules.1);
-            let (mut groups, backed_up) = audit_rows(duplicate_groups, &audit.backups, &keep_rules);
             // A question to the drive for each copy: a second round of the bar.
             let mut event = AuditProgressEvent {
-                total: groups.iter().map(|g| g.files.len()).sum(),
+                total: duplicate_groups.iter().map(|g| g.files.len()).sum(),
                 ..AuditProgressEvent::default()
             };
             let (started, last_emit) = (Instant::now(), AtomicU32::new(u32::MAX));
-            let repeated = drop_repeated_files(&mut groups, |file| {
+            let on_file = |file: &AuditFile| {
                 event.done += 1;
                 event.current.clone_from(&file.path);
                 let now_ms = started.elapsed().as_millis().min(u32::MAX as u128 - 1) as u32;
@@ -566,7 +567,9 @@ pub async fn run_demo_audit_impl(
                     let _ = app_handle.emit("audit_progress", event.clone());
                 }
                 !cancel_token.load(Ordering::Relaxed)
-            });
+            };
+            let (groups, backed_up, repeated) =
+                rows_to_show(duplicate_groups, &audit.backups, &keep_rules, on_file);
             if repeated > 0 {
                 native::log_markdown(&crate::messages::audit_delete::repeated_log(repeated));
             }
@@ -579,6 +582,20 @@ pub async fn run_demo_audit_impl(
         } else {
             (groups, backed_up)
         };
+        native::log_markdown(&audit_end_log(&AuditTimes {
+            cancelled,
+            walk_secs,
+            key_secs,
+            demos,
+            groups: groups.len(),
+            copies: groups.iter().map(|g| g.files.len() - 1).sum(),
+            wasted_bytes: groups
+                .iter()
+                .map(|g| g.size * (g.files.len() as u64 - 1))
+                .sum(),
+            reads: audit.reads,
+            zips: look_in_zips.then_some((audit.zips, audit.zip_demos, audit.backups.len())),
+        }));
         Ok(AuditOutcome {
             groups,
             backed_up,

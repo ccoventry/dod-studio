@@ -36,7 +36,7 @@ enum Refusal {
     NotACopy(String),
     /// It is the kept copy itself, or may be.
     MayBeKept(String),
-    /// Anything else: the kept copy is gone, is the same file, can't be read.
+    /// Anything else: the kept copy is gone, is ticked too, can't be read.
     Other(String),
 }
 
@@ -112,7 +112,8 @@ fn check_same_contents(copy: &Path, keep: &Path) -> Result<(), Refusal> {
     if let (Ok(a), Ok(b)) = (std::fs::canonicalize(copy), std::fs::canonicalize(keep))
         && a == b
     {
-        return Err(Refusal::Other(crate::messages::copy_is_the_kept_copy(copy)));
+        let why = crate::messages::copy_is_the_kept_copy(copy);
+        return Err(Refusal::MayBeKept(why));
     }
     // A NAS by its name and by its address: two canonical paths, one file.
     match are_two_files(copy, keep) {
@@ -179,12 +180,13 @@ fn compare_readers(
     }
 }
 
-/// Compares each of `copies` with the one its group keeps: the pairs that may
-/// be deleted, and why each of the others may not. `on_checked` gets how many
-/// are done. What differs is remembered in `cache`.
+/// Compares each of `copies` with the one its group keeps, by `compare`: the
+/// pairs that may be deleted, and why each of the others may not.
+/// `on_checked` gets how many are done. What differs is remembered in `cache`.
 fn check_copies(
     copies: &[DeleteCopy],
     cache: &mut KeyCache,
+    compare: impl Fn(&Path, &Path) -> Result<(), Refusal>,
     on_checked: impl Fn(usize),
 ) -> (Vec<CopyAndKept>, Vec<DeleteFailure>) {
     let pairs: Vec<_> = copies
@@ -203,7 +205,7 @@ fn check_copies(
                     let why = crate::messages::kept_copy_goes_too(path, keep);
                     return Err(Refusal::Other(why));
                 }
-                check_same_contents(path, keep)
+                compare(path, keep)
             });
         match checked {
             Ok(()) => deletable.push(pair),
@@ -222,8 +224,9 @@ fn check_copies(
 /// Deletes the picked copies: to the Recycle Bin, or for good when
 /// `permanent`. Each is first compared byte for byte with the copy its group
 /// keeps, and one that differs is not deleted, nor one that changed, or whose
-/// kept copy did, by the time its turn to be deleted comes. Emits `audit_delete_progress`
-/// (`step` "checking" then "deleting", `done`, `total`), throttled.
+/// kept copy did, by the time its turn to be deleted comes. Emits
+/// `audit_delete_progress` (`step` "checking" then "deleting", `done`,
+/// `total`), throttled.
 pub fn delete_audit_files_impl(
     app_handle: &AppHandle,
     copies: Vec<DeleteCopy>,
@@ -248,7 +251,7 @@ pub fn delete_audit_files_impl(
     let checking = copies.len();
     let cache_file = key_cache_file();
     let mut cache = KeyCache::load(&cache_file);
-    let (deletable, refused) = check_copies(&copies, &mut cache, |done| {
+    let (deletable, refused) = check_copies(&copies, &mut cache, check_same_contents, |done| {
         emit("checking", done, checking);
     });
     outcome.failed = refused;
@@ -258,10 +261,12 @@ pub fn delete_audit_files_impl(
         let before = handled;
         handled += list.len();
         if permanent {
-            let errors = list.iter().map(|path| std::fs::remove_file(path).err());
-            let errors = errors.map(|e| e.map(|e| e.to_string())).collect();
-            emit("deleting", handled, total);
-            errors
+            let remove = |(i, path): (usize, &std::path::PathBuf)| {
+                let error = std::fs::remove_file(path).err();
+                emit("deleting", before + i + 1, total);
+                error.map(|e| e.to_string())
+            };
+            list.iter().enumerate().map(remove).collect()
         } else {
             native::sys::recycle_bin::recycle(list, |done| emit("deleting", before + done, total))
         }

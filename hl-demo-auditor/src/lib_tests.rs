@@ -243,6 +243,8 @@ impl SkipTree {
             "keep/.github",
             "keep/node_modules_old",
             "venv/Lib/site-packages/torch/__pycache__",
+            "nas/#recycle/demos",
+            "nas/@Recently-Snapshot",
         ] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
@@ -257,6 +259,9 @@ impl SkipTree {
             "venv/Lib/site-packages/p.dem",
             "venv/Lib/site-packages/torch/__pycache__/q.dem",
             "venv/v.dem",
+            // Deleted already: a NAS empties these by itself.
+            "nas/#recycle/demos/r.dem",
+            "nas/@Recently-Snapshot/s.dem",
         ] {
             fs::write(root.join(f), b"").unwrap();
         }
@@ -363,9 +368,9 @@ fn the_parallel_walk_finds_what_scan_dir_finds() {
         .try_iter()
         .filter(|m| matches!(m, AuditProgress::Scanning(_)))
         .count();
-    // Every folder but the skipped .git, NODE_MODULES and site-packages
+    // Every folder but the skipped .git, NODE_MODULES, site-packages and bin
     // trees (venv and venv/Lib are read), keep's three twice.
-    assert_eq!(folders, 14);
+    assert_eq!(folders, 15);
     // A cancel ends the walk at once.
     cancel.store(true, Ordering::Relaxed);
     assert!(scan_roots_with(&roots, &pool(4), None, &cancel, &None).is_empty());

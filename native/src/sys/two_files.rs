@@ -7,16 +7,18 @@
 //! and that settles most pairs. A server may number one file differently for
 //! each of its shares, so there each file is held open for this program alone
 //! for a moment: the server then refuses to open the other one if it is the
-//! same. A server that shows one folder in two ways can miss that too, so two
-//! network files that last changed at the same instant are not told apart (nor
-//! are true copies on a FAT or exFAT disk behind a server, which passes on the
-//! copy's old date as that instant).
+//! same. A server that shows one folder in two ways can miss that too, so when
+//! two network files last changed at the same instant, their folders are told
+//! apart by a file made in one and looked for in the other
+//! (`sys/one_folder.rs`). That instant alone proves nothing: Windows gives a
+//! copy its original's.
 
 use std::fmt;
 use std::io;
 use std::path::Path;
 
 use super::file_identity::{FileIdentity, is_same_file};
+use super::one_folder::{self, Folders};
 use crate::messages::two_files as messages;
 
 /// Why it can't be told whether two paths are two files.
@@ -52,11 +54,32 @@ impl std::error::Error for Doubt {
 /// Whether `a` and `b` are two files, so that deleting one leaves the other.
 /// A [`Doubt`] when that can't be told: treat it as no.
 pub fn are_two_files(a: &Path, b: &Path) -> Result<bool, Doubt> {
+    let by_holding = || both_open_beside(a, b, opens_beside);
     match judge(&Side::of(a)?, &Side::of(b)?) {
         Judged::Two => Ok(true),
         Judged::One => Ok(false),
         Judged::MayBeOne => Err(Doubt::MayBeOne),
-        Judged::AskByHolding => both_open_beside(a, b, opens_beside),
+        Judged::AskByHolding => by_holding(),
+        Judged::AskFoldersFirst { must_tell } => match (is_one_in_one_folder(a, b), must_tell) {
+            (Some(true), _) => Ok(false),
+            (None, true) => Err(Doubt::MayBeOne),
+            (Some(false), _) | (None, false) => by_holding(),
+        },
+    }
+}
+
+/// Whether `a` and `b` are one name in one folder, however each is reached.
+/// `None` when their folders can't be told apart. Two names in one folder are
+/// two files, or links to one: a hold tells.
+fn is_one_in_one_folder(a: &Path, b: &Path) -> Option<bool> {
+    // Some drives of other programs can't resolve a path of theirs.
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let (a, b) = (real(a), real(b));
+    let name = |path: &Path| Some(path.file_name()?.to_string_lossy().to_lowercase());
+    match one_folder::compare(a.parent()?, b.parent()?) {
+        Folders::One => Some(name(&a) == name(&b)),
+        Folders::Apart => Some(false),
+        Folders::CantTell => None,
     }
 }
 
@@ -79,12 +102,15 @@ pub fn repeated_files(paths: &[&Path]) -> Vec<bool> {
 enum Place {
     /// A volume of this PC, by its name.
     Disk(String),
-    /// A cloud service's drive, or another program's: two of them can show one
+    /// A volume of Google Drive's: those of two accounts can show one file.
+    Cloud(String),
+    /// Another program's drive, which can show a NAS or a pool of disks.
+    Foreign(String),
+    /// A Windows network folder (SMB), which keeps to one program's hold on a
     /// file.
-    Virtual(String),
-    /// A network folder, which keeps to one program's hold on a file.
     Share,
-    /// A network folder that keeps to no hold: WebDAV, NFS.
+    /// A network folder that keeps to no hold (WebDAV, NFS), or that doesn't
+    /// say what it is.
     Unguarded,
 }
 
@@ -93,8 +119,8 @@ enum Place {
 struct Side {
     place: Place,
     identity: Option<FileIdentity>,
-    /// When anything about the file last changed. A copy gets a time of its
-    /// own; FAT32 keeps none.
+    /// When anything about the file last changed; FAT32 keeps no such time.
+    /// One file has one, but a copy can have its original's.
     changed: Option<i64>,
 }
 
@@ -103,48 +129,66 @@ impl Side {
         Ok(Self {
             place: system::place_of(path).map_err(Doubt::Unreadable)?,
             identity: FileIdentity::of(path),
-            changed: system::changed_at(path),
+            changed: system::changed_at(path).map_err(Doubt::Unreadable)?,
         })
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Judged {
     Two,
     One,
     MayBeOne,
     AskByHolding,
+    /// Whether they are one name in one folder, then by holding. `must_tell`:
+    /// a hold alone is no answer here.
+    AskFoldersFirst {
+        must_tell: bool,
+    },
 }
 
 /// What two paths lead to, going by what the drives say.
 fn judge(a: &Side, b: &Side) -> Judged {
-    use Place::{Disk, Share, Unguarded, Virtual};
+    use Place::{Cloud, Disk, Foreign, Share, Unguarded};
     let numbered = a.identity.is_some() && b.identity.is_some();
     let same_number = numbered && a.identity == b.identity;
-    let changed_together = a.changed.is_some() && a.changed == b.changed;
+    // One file has one such time.
+    let changed_apart = a.changed.is_some() && b.changed.is_some() && a.changed != b.changed;
     match (&a.place, &b.place) {
         // One volume: its numbers settle it.
-        (Disk(one), Disk(other)) | (Virtual(one), Virtual(other)) if one == other => {
+        (Disk(one), Disk(other)) | (Cloud(one), Cloud(other)) | (Foreign(one), Foreign(other))
+            if one == other =>
+        {
             match (numbered, same_number) {
                 (true, true) => Judged::One,
                 (true, false) => Judged::Two,
                 (false, _) => Judged::AskByHolding,
             }
         }
+        (Cloud(_) | Foreign(_), Cloud(_) | Foreign(_)) => Judged::MayBeOne,
         // A pool of disks shows a file that one of its disks has too. A cloned
-        // disk has its original's numbers and times, and passes the hold.
-        (Disk(_), Disk(_) | Virtual(_)) | (Virtual(_), Disk(_)) => match changed_together {
-            true => Judged::AskByHolding,
-            false => Judged::Two,
+        // disk has its original's numbers and times.
+        (Disk(_), Disk(_) | Foreign(_)) | (Foreign(_), Disk(_)) => match changed_apart {
+            true => Judged::Two,
+            false => Judged::AskFoldersFirst { must_tell: false },
         },
-        (Virtual(_), Virtual(_)) => Judged::MayBeOne,
-        _ if same_number => Judged::One,
-        (Unguarded, _) | (_, Unguarded) => Judged::MayBeOne,
-        // A server can show one folder as two, each with holds of its own.
-        (Share, _) | (_, Share) => match changed_together {
-            true => Judged::MayBeOne,
+        // No file is made in someone's cloud for this.
+        (Disk(_), Cloud(_)) | (Cloud(_), Disk(_)) => match changed_apart {
+            true => Judged::Two,
             false => Judged::AskByHolding,
         },
+        _ if same_number => Judged::One,
+        (Unguarded, _) | (_, Unguarded) => Judged::MayBeOne,
+        // It can be the same NAS by another protocol, which knows no holds.
+        (Foreign(_), Share) | (Share, Foreign(_)) => Judged::MayBeOne,
+        // A server can show one folder as two, each with holds of its own.
+        (Share, Share) => match changed_apart {
+            true => Judged::AskByHolding,
+            false => Judged::AskFoldersFirst { must_tell: true },
+        },
+        // One file here means that this PC is the server, and then its hold on
+        // the local one counts.
+        (Share, Disk(_) | Cloud(_)) | (Disk(_) | Cloud(_), Share) => Judged::AskByHolding,
     }
 }
 
@@ -162,25 +206,35 @@ fn both_open_beside(
 /// Whether `b` still opens while nobody else may open `a`.
 #[cfg(windows)]
 fn opens_beside(a: &Path, b: &Path) -> Result<bool, Doubt> {
-    use super::file_in_use::{is_in_use, retry_while_in_use};
+    use super::file_in_use::retry_while_in_use;
     use std::fs::{File, OpenOptions};
     use std::os::windows::fs::OpenOptionsExt;
 
+    // A virus scan may hold it for a moment.
+    let hold = || retry_while_in_use(|| OpenOptions::new().read(true).share_mode(0).open(a));
+    opens_while_held(hold, || File::open(b).map(drop))
+}
+
+/// Whether `open` works while what `hold` gives is there.
+#[cfg(windows)]
+fn opens_while_held<H>(
+    hold: impl Fn() -> io::Result<H>,
+    mut open: impl FnMut() -> io::Result<()>,
+) -> Result<bool, Doubt> {
+    use super::file_in_use::is_in_use;
     let doubt = |e: io::Error| match is_in_use(&e) {
         true => Doubt::InUse(e),
         false => Doubt::Unreadable(e),
     };
-    // A virus scan may hold it for a moment.
-    let hold = || retry_while_in_use(|| OpenOptions::new().read(true).share_mode(0).open(a));
-    // Refused twice, and free in between: another program's hold on `b` for a
-    // moment looks like the first refusal alone.
+    // Refused twice, and free in between: another program's hold on the file
+    // for a moment looks like the first refusal alone.
     for _ in 0..2 {
         let alone = hold().map_err(doubt)?;
-        let beside = File::open(b);
+        let beside = open();
         drop(alone);
         match beside {
-            Ok(_) => return Ok(true),
-            Err(e) if is_in_use(&e) => drop(File::open(b).map_err(doubt)?),
+            Ok(()) => return Ok(true),
+            Err(e) if is_in_use(&e) => open().map_err(doubt)?,
             Err(e) => return Err(doubt(e)),
         }
     }
@@ -204,7 +258,7 @@ mod system {
     use std::sync::OnceLock;
 
     use super::Place;
-    use crate::sys::streaming_drive::StreamingDrives;
+    use crate::sys::streaming_drive::{DriveKind, StreamingDrives};
 
     /// Leaves a file that is only in the cloud there.
     const FILE_FLAG_OPEN_NO_RECALL: u32 = 0x0010_0000;
@@ -255,7 +309,7 @@ mod system {
     ///
     /// # Safety
     /// `T` is the plain structure Windows documents for `class`.
-    unsafe fn ask<T: Default>(file: &File, class: i32) -> Option<T> {
+    unsafe fn ask<T: Default>(file: &File, class: i32) -> io::Result<T> {
         let mut info = T::default();
         // SAFETY: `file` is open for the whole call, and `info` is `class`'s
         // structure, of the size given.
@@ -267,14 +321,17 @@ mod system {
                 size_of::<T>() as u32,
             )
         };
-        (answered != 0).then_some(info)
+        match answered {
+            0 => Err(io::Error::last_os_error()),
+            _ => Ok(info),
+        }
     }
 
-    pub fn changed_at(path: &Path) -> Option<i64> {
-        let file = open_to_ask(path).ok()?;
+    pub fn changed_at(path: &Path) -> io::Result<Option<i64>> {
+        let file = open_to_ask(path)?;
         // SAFETY: `BasicInfo` is `FileBasicInfo`'s structure.
         let info: BasicInfo = unsafe { ask(&file, BASIC_INFO) }?;
-        (info.changed != 0).then_some(info.changed)
+        Ok((info.changed != 0).then_some(info.changed))
     }
 
     pub fn place_of(path: &Path) -> io::Result<Place> {
@@ -286,27 +343,29 @@ mod system {
         let file = open_to_ask(path)?;
         // Some drives of other programs can't resolve a path of theirs.
         let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        // SAFETY: `RemoteProtocol` is `FileRemoteProtocolInfo`'s structure.
-        let remote: Option<RemoteProtocol> = unsafe { ask(&file, REMOTE_PROTOCOL_INFO) };
-        // Not every server's files answer.
-        if remote.is_some() || is_network_path(&real) {
-            let guarded = remote.is_none_or(|r| r.protocol == WNNC_NET_SMB);
-            return Ok(if guarded {
-                Place::Share
-            } else {
-                Place::Unguarded
-            });
+        // SAFETY: `RemoteProtocol` is `FileRemoteProtocolInfo`'s structure. A
+        // local file doesn't answer.
+        let remote = unsafe { ask::<RemoteProtocol>(&file, REMOTE_PROTOCOL_INFO) };
+        if remote.is_ok() || is_network_path(&real) {
+            return Ok(network_place(remote.ok().map(|r| r.protocol)));
         }
         let volume = crate::sys::disk::volume_key(&real).unwrap_or_default();
-        let folder = real.parent().unwrap_or(&real);
-        let is_cloud = cloud.signs(folder).is_some_and(|s| s.is_streaming());
-        // A drive of another program can have a letter and no volume name.
-        let is_disk = volume.starts_with(r"\\?\volume{") && !is_cloud;
-        Ok(if is_disk {
-            Place::Disk(volume)
-        } else {
-            Place::Virtual(volume)
+        // Another program's drive can have a letter and no volume name.
+        let has_volume_name = volume.starts_with(r"\\?\volume{");
+        Ok(match cloud.kind_of(real.parent().unwrap_or(&real)) {
+            Some(DriveKind::GoogleDrive) => Place::Cloud(volume),
+            Some(DriveKind::Disk) if has_volume_name => Place::Disk(volume),
+            Some(DriveKind::Disk | DriveKind::OtherProgram) | None => Place::Foreign(volume),
         })
+    }
+
+    /// A network folder by the protocol it answers with. One that gives no
+    /// answer is another program's (SSHFS), whose files know no holds.
+    pub(super) fn network_place(protocol: Option<u32>) -> Place {
+        match protocol {
+            Some(WNNC_NET_SMB) => Place::Share,
+            Some(_) | None => Place::Unguarded,
+        }
     }
 
     fn is_network_path(real: &Path) -> bool {
@@ -330,8 +389,8 @@ mod system {
         std::fs::metadata(path).map(|_| Place::Disk(String::new()))
     }
 
-    pub fn changed_at(_: &Path) -> Option<i64> {
-        None
+    pub fn changed_at(_: &Path) -> io::Result<Option<i64>> {
+        Ok(None)
     }
 }
 

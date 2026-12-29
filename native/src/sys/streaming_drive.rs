@@ -64,6 +64,16 @@ pub struct VolumeSigns {
     pub streaming_identity: bool,
 }
 
+/// What kind of drive a folder is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DriveKind {
+    Disk,
+    GoogleDrive,
+    /// Another program's virtual drive, which can show anything: a NAS, a
+    /// pool of disks.
+    OtherProgram,
+}
+
 impl VolumeSigns {
     pub fn is_streaming(&self) -> bool {
         self.google_driver.is_some() || self.streaming_identity
@@ -104,6 +114,21 @@ impl StreamingDrives {
                 .find(|d| folder.is_served_by(d))
                 .cloned(),
             streaming_identity: folder.volume_identity().as_ref() == Some(&self.identity),
+        })
+    }
+
+    /// What kind of drive `folder` is on, going by who serves it. `None` when
+    /// it can't be opened. A program built on another library than Google
+    /// Drive's can still pass for a disk.
+    pub fn kind_of(&self, folder: &Path) -> Option<DriveKind> {
+        let signs = self.signs(folder)?;
+        let volume = win::Folder::open(folder)?.volume_identity();
+        Some(if signs.is_streaming() {
+            DriveKind::GoogleDrive
+        } else if volume.is_none_or(|v| v.serial == self.identity.serial) {
+            DriveKind::OtherProgram
+        } else {
+            DriveKind::Disk
         })
     }
 
@@ -350,8 +375,24 @@ mod tests {
             };
             drives.signs(dir.path()).unwrap().is_streaming()
         };
-        assert!(is_streaming(own));
-        assert!(!is_streaming(other));
+        assert!(is_streaming(own.clone()));
+        assert!(!is_streaming(other.clone()));
+        // The library's serial number with another file system: a drive of
+        // another program.
+        let kind = |identity| {
+            let drives = StreamingDrives {
+                drivers: Vec::new(),
+                identity,
+            };
+            drives.kind_of(dir.path()).unwrap()
+        };
+        let same_library = VolumeIdentity {
+            file_system: "FAT32".into(),
+            ..own.clone()
+        };
+        assert_eq!(kind(own), DriveKind::GoogleDrive);
+        assert_eq!(kind(same_library), DriveKind::OtherProgram);
+        assert_eq!(kind(other), DriveKind::Disk);
     }
 
     #[cfg(windows)]

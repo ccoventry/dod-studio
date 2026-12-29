@@ -32,54 +32,89 @@ fn only_a_sure_answer_is_two_files() {
     };
     let (one, other) = (number("one"), number("other"));
     let disk = |name: &str| Place::Disk(name.into());
-    let cloud = |name: &str| Place::Virtual(name.into());
+    let cloud = |name: &str| Place::Cloud(name.into());
+    let program = |name: &str| Place::Foreign(name.into());
     let (share, dav) = (Place::Share, Place::Unguarded);
-    use Judged::{AskByHolding, MayBeOne, One, Two};
+    use Judged::{AskByHolding, AskFoldersFirst, MayBeOne, One, Two};
+    let (folders, folders_or_hold) = (
+        AskFoldersFirst { must_tell: true },
+        AskFoldersFirst { must_tell: false },
+    );
+    // The answer when they last changed at two times, and when that doesn't
+    // tell them apart: a copy can have its original's time, FAT32 keeps none.
     let table = [
-        // Two files of different numbers and times, the common case.
-        (disk("c"), disk("c"), Two),
-        (disk("c"), disk("d"), Two),
-        (disk("c"), cloud("g"), Two),
-        (cloud("g"), cloud("g"), Two),
-        // One cloud file can be in the drives of two accounts.
-        (cloud("g"), cloud("h"), MayBeOne),
-        (share.clone(), share.clone(), AskByHolding),
-        (share.clone(), disk("c"), AskByHolding),
-        (share.clone(), cloud("g"), AskByHolding),
+        (disk("c"), disk("c"), Two, Two),
+        (disk("c"), disk("d"), Two, folders_or_hold),
+        (disk("c"), cloud("g"), Two, AskByHolding),
+        (disk("c"), program("p"), Two, folders_or_hold),
+        (cloud("g"), cloud("g"), Two, Two),
+        (program("p"), program("p"), Two, Two),
+        // One cloud file can be in the drives of two accounts, and one NAS
+        // behind two programs' drives.
+        (cloud("g"), cloud("h"), MayBeOne, MayBeOne),
+        (program("p"), program("q"), MayBeOne, MayBeOne),
+        (cloud("g"), program("p"), MayBeOne, MayBeOne),
+        (share.clone(), program("p"), MayBeOne, MayBeOne),
+        (share.clone(), share.clone(), AskByHolding, folders),
+        (share.clone(), disk("c"), AskByHolding, AskByHolding),
+        (share.clone(), cloud("g"), AskByHolding, AskByHolding),
         // WebDAV and NFS don't know our holds.
-        (dav.clone(), dav.clone(), MayBeOne),
-        (dav.clone(), share.clone(), MayBeOne),
-        (dav.clone(), disk("c"), MayBeOne),
+        (dav.clone(), dav.clone(), MayBeOne, MayBeOne),
+        (dav.clone(), share.clone(), MayBeOne, MayBeOne),
+        (dav.clone(), disk("c"), MayBeOne, MayBeOne),
+        (dav.clone(), program("p"), MayBeOne, MayBeOne),
     ];
-    for (a, b, answer) in &table {
+    for (a, b, apart, otherwise) in &table {
         for (a, b) in [(a, b), (b, a)] {
-            let judged = judge(&side(a, one, Some(1)), &side(b, other, Some(2)));
-            assert_eq!(judged, *answer, "{a:?} {b:?}");
-            // FAT32 keeps no time of the last change: no reason to refuse.
-            let timeless = judge(&side(a, one, None), &side(b, other, None));
-            assert_eq!(timeless, *answer, "{a:?} {b:?}, no times");
+            let at =
+                |one_time, other_time| judge(&side(a, one, one_time), &side(b, other, other_time));
+            assert_eq!(at(Some(1), Some(2)), *apart, "{a:?} {b:?}");
+            for (one_time, other_time) in [
+                (Some(1), Some(1)),
+                (None, None),
+                (Some(1), None),
+                (None, Some(1)),
+            ] {
+                let judged = at(one_time, other_time);
+                assert_eq!(
+                    judged, *otherwise,
+                    "{a:?} {b:?} {one_time:?} {other_time:?}"
+                );
+            }
         }
     }
-    // Different numbers, changed at one instant: a server or a pool of disks
-    // that shows one file as two.
-    let together = |a: &Place, b: &Place| judge(&side(a, one, Some(1)), &side(b, other, Some(1)));
-    assert_eq!(together(&disk("c"), &disk("c")), Two);
-    assert_eq!(together(&disk("c"), &disk("d")), AskByHolding);
-    assert_eq!(together(&disk("c"), &cloud("p")), AskByHolding);
-    assert_eq!(together(&share, &share), MayBeOne);
-    assert_eq!(together(&share, &disk("c")), MayBeOne);
     // One number, by a share and by the disk.
     let same_number = |a: &Place, b: &Place| judge(&side(a, one, Some(1)), &side(b, one, Some(1)));
     assert_eq!(same_number(&disk("c"), &disk("c")), One);
     assert_eq!(same_number(&share, &disk("c")), One);
+    assert_eq!(same_number(&share, &share), One);
     assert_eq!(same_number(&share, &dav), One);
     // A cloned disk has its original's numbers.
-    assert_eq!(same_number(&disk("c"), &disk("d")), AskByHolding);
+    assert_eq!(same_number(&disk("c"), &disk("d")), folders_or_hold);
     let numberless = judge(
         &side(&disk("c"), None, Some(1)),
         &side(&disk("c"), other, Some(2)),
     );
     assert_eq!(numberless, AskByHolding);
+}
+
+/// A server that shows one folder as two, whatever it answers of the files.
+#[test]
+fn one_name_in_one_folder_is_one_file_by_any_way_there() {
+    let dir = Scratch::new("two_files_folders");
+    for folder in ["a", "b"] {
+        fs::create_dir_all(dir.join(folder)).unwrap();
+        fs::write(dir.join(folder).join("x.dem"), b"HLDEMO").unwrap();
+    }
+    fs::write(dir.join("a").join("y.dem"), b"HLDEMO").unwrap();
+    let at = |folder: &str, name: &str| dir.join(folder).join(name);
+    let x = at("a", "x.dem");
+    assert_eq!(is_one_in_one_folder(&x, &at("b/../a", "x.dem")), Some(true));
+    // A server that knows both names has two files; that costs one refusal.
+    assert_eq!(is_one_in_one_folder(&x, &at("a", "X.DEM")), Some(true));
+    assert_eq!(is_one_in_one_folder(&x, &at("a", "y.dem")), Some(false));
+    assert_eq!(is_one_in_one_folder(&x, &at("b", "x.dem")), Some(false));
+    assert_eq!(is_one_in_one_folder(&x, &at("gone", "x.dem")), None);
 }
 
 /// A file of this PC that something else serves: a hold on the copy over
@@ -134,9 +169,12 @@ fn one_file_by_a_name_an_address_and_its_local_path_is_one_file() {
     let dir = Scratch::new("two_files_share");
     let (file, copy) = (dir.join("a.dem"), dir.join("copy.dem"));
     fs::write(&file, b"HLDEMO").unwrap();
-    // Told apart by when they changed, too.
-    std::thread::sleep(std::time::Duration::from_millis(50));
+    // Windows gives it the original's time of the last change.
     fs::copy(&file, &copy).unwrap();
+    let copies = dir.join("copies");
+    fs::create_dir(&copies).unwrap();
+    let same_name = copies.join("a.dem");
+    fs::copy(&file, &same_name).unwrap();
     if !has_own_share(&file) {
         return;
     }
@@ -148,8 +186,8 @@ fn one_file_by_a_name_an_address_and_its_local_path_is_one_file() {
         ]
     };
     // Shown when a pair below fails.
-    for path in ways(&file).iter().chain(&ways(&copy)) {
-        println!("{path:?}: {:?}", Side::of(path));
+    for path in [&file, &copy, &same_name].into_iter().flat_map(|f| ways(f)) {
+        println!("{path:?}: {:?}", Side::of(&path));
     }
     for (i, a) in ways(&file).iter().enumerate() {
         for (j, b) in ways(&file).iter().enumerate() {
@@ -162,17 +200,31 @@ fn one_file_by_a_name_an_address_and_its_local_path_is_one_file() {
             assert!(matches!(answer, Ok(false)), "{i} {j}: {answer:?}");
             // The hold alone, as on a server that numbers its shares apart.
             assert!(!opens_beside(a, b).unwrap(), "{i} {j}");
+            // And the folders alone, as on one that keeps two holds.
+            assert_eq!(is_one_in_one_folder(a, b), Some(true), "{i} {j}");
         }
-        for (j, b) in ways(&copy).iter().enumerate() {
+        for (j, b) in ways(&copy).iter().chain(&ways(&same_name)).enumerate() {
             let answer = are_two_files(a, b);
             assert!(matches!(answer, Ok(true)), "{i} {j}: {answer:?}");
             assert!(opens_beside(a, b).unwrap(), "{i} {j}");
+            assert_eq!(is_one_in_one_folder(a, b), Some(false), "{i} {j}");
         }
     }
-    assert_eq!(
-        system::place_of(&on_own_share(&file, "127.0.0.1")).unwrap(),
-        Place::Share
-    );
+    for host in ["localhost", "127.0.0.1"] {
+        let place = system::place_of(&on_own_share(&file, host)).unwrap();
+        assert_eq!(place, Place::Share, "{host}");
+    }
+}
+
+/// Only an answer that names Windows' own protocol says that holds count.
+#[cfg(windows)]
+#[test]
+fn a_network_folder_that_does_not_answer_is_not_trusted() {
+    let (smb, dav, nfs) = (0x0002_0000, 0x002e_0000, 0x0042_0000);
+    assert_eq!(system::network_place(Some(smb)), Place::Share);
+    for other in [Some(dav), Some(nfs), None] {
+        assert_eq!(system::network_place(other), Place::Unguarded);
+    }
 }
 
 /// Google Drive's letter looks like a disk in every other way.
@@ -186,11 +238,26 @@ fn a_local_file_is_on_a_disk_and_a_streamed_one_is_not() {
     let place = system::place_of(&file).unwrap();
     assert!(matches!(place, Place::Disk(_)), "{place:?}");
     let place = system::place_among(&file, &StreamingDrives::standing_in()).unwrap();
-    assert!(matches!(place, Place::Virtual(_)), "{place:?}");
+    assert!(matches!(place, Place::Cloud(_)), "{place:?}");
 }
 
 /// Another program that looks at the other file for a moment is no sign that
 /// the two are one.
+#[cfg(windows)]
+#[test]
+fn one_refusal_is_no_answer_and_two_are() {
+    let refused = || Err(io::Error::from_raw_os_error(32));
+    let answers = |mut given: Vec<io::Result<()>>| {
+        given.reverse();
+        opens_while_held(|| Ok(()), || given.pop().unwrap())
+    };
+    assert!(answers(vec![refused(), Ok(()), Ok(())]).unwrap());
+    assert!(!answers(vec![refused(), Ok(()), refused(), Ok(())]).unwrap());
+    let in_use = answers(vec![refused(), refused()]);
+    assert!(matches!(in_use, Err(Doubt::InUse(_))), "{in_use:?}");
+}
+
+/// A virus scan that holds the first file for a moment is waited out.
 #[cfg(windows)]
 #[test]
 fn a_file_held_for_a_moment_is_asked_about_again() {

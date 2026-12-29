@@ -95,7 +95,7 @@ fn a_copy_found_different_is_not_grouped_again() {
 fn the_kept_copy_itself_or_a_missing_one_is_never_a_reason_to_delete() {
     let s = Scratch::new("audit_delete_self");
     let keep = file(&s, "keep.dem", b"abc");
-    let Err(Refusal::Other(err)) = check_same_contents(&keep, &keep) else {
+    let Err(Refusal::MayBeKept(err)) = check_same_contents(&keep, &keep) else {
         panic!("the kept file itself must be refused");
     };
     assert!(err.contains("is the copy being kept"), "{err}");
@@ -139,13 +139,32 @@ fn a_copy_whose_kept_one_is_ticked_too_is_refused_and_the_rest_go_on() {
     let copies = [pair(&b, &a_again), pair(&a, &c), pair(&other, &c)];
     let done = std::cell::Cell::new(0);
     let mut cache = KeyCache::default();
-    let (deletable, refused) = check_copies(&copies, &mut cache, |n| done.set(n));
+    let (deletable, refused) =
+        check_copies(&copies, &mut cache, check_same_contents, |n| done.set(n));
     assert_eq!(deletable, [CopyAndKept::look(&a, &c)]);
     assert!(refused[0].error.contains("is ticked to be deleted too"));
     assert!(!refused[0].not_a_copy);
     assert!(refused[1].not_a_copy);
     assert_eq!((refused.len(), done.get()), (2, 3));
     assert!(cache.has_changes(), "what differs is remembered");
+}
+
+/// The game still records one of them while the two are compared.
+#[test]
+fn a_file_written_to_during_the_compare_is_seen_as_changed() {
+    let s = Scratch::new("audit_delete_written");
+    let [copy, keep] = ["copy.dem", "keep.dem"].map(|name| file(&s, name, b"HLDEMO"));
+    let copies = [DeleteCopy {
+        path: copy.to_string_lossy().into_owned(),
+        keep: keep.to_string_lossy().into_owned(),
+    }];
+    let compare = |_: &Path, keep: &Path| {
+        std::fs::write(keep, b"HLDEMO and more").unwrap();
+        Ok(())
+    };
+    let (pairs, _) = check_copies(&copies, &mut KeyCache::default(), compare, |_| {});
+    assert_eq!(pairs.len(), 1);
+    assert!(!pairs[0].is_unchanged());
 }
 
 #[test]

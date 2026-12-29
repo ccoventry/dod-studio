@@ -215,6 +215,16 @@ fn a_file_at_two_paths_is_one_row() {
     assert_eq!(drop_repeated_files(&mut groups, |_| true), 2);
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].files, [row(&keep), row(&copy)]);
+    // As the audit's own groups go to the page.
+    let found = DuplicateGroup {
+        key: hl_demo_auditor::FileKey {
+            size: 3,
+            header_hash: 0,
+        },
+        files: vec![keep.clone(), link.clone(), copy.clone()],
+    };
+    let (rows, _, repeated) = rows_to_show(vec![found], &[], &KeepRules::default(), |_| true);
+    assert_eq!((rows[0].files.len(), repeated), (2, 1));
     // A Cancel is heard before a group is asked about.
     let mut asked = 0;
     let mut groups = vec![group(&[&keep, &link]), group(&[&keep, &link])];

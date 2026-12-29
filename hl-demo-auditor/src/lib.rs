@@ -6,6 +6,7 @@ use std::sync::mpsc::Sender;
 pub mod archive;
 pub mod backup;
 mod duplicates;
+pub mod kept_copy;
 mod key_cache;
 mod keys;
 mod lanes;
@@ -28,8 +29,6 @@ pub use walk::{
 
 use duplicates::find_duplicates_with;
 use lanes::Readers;
-
-pub mod kept_copy;
 
 /// A demo file's identity: its size plus an FNV-1a hash of its first 64 KB.
 ///

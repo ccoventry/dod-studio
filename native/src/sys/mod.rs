@@ -66,6 +66,8 @@ pub mod launcher;
 pub mod minimize;
 /// The DLLs a running process has loaded: which hook DLL a game has (#725).
 pub mod modules;
+/// Whether two folders are one, by a file made in one and looked for in the other.
+pub mod one_folder;
 pub mod packet_limit;
 pub mod pe;
 pub mod process;
