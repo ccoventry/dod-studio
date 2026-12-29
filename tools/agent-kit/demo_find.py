@@ -5,7 +5,7 @@ r"""Find demos, and moments in them, from Studio's analyzer cache instead of par
     demo_find.py --player m00cat --weapon k98 --moments --headshot yes
         Every K98 headshot m00cat made: demo, viewdemo time, victim.
     demo_find.py --map anzio --weapon garand --by-recorder --moments --per-player 1 --limit 3
-        A Garand kill by the recorder himself, from three different recorders: the
+        A Garand kill by the recorder, from three different recorders: the
         "survey across players, not one recorder" (CLAUDE.md) as one call.
     demo_find.py --multi-map | --damaged | --hltv --min-length 20:00 ...
 

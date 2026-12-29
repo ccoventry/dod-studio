@@ -217,8 +217,10 @@ mod tests {
         perms.set_readonly(true);
         std::fs::set_permissions(&json, perms.clone()).unwrap();
         assert_eq!(offer_for(&json), None);
-        // Writable again, or the scratch folder can't be removed.
-        #[allow(clippy::permissions_set_readonly_false)]
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "writable again, so the test's folder can be removed"
+        )]
         perms.set_readonly(false);
         std::fs::set_permissions(&json, perms).unwrap();
     }

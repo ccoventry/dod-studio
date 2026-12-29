@@ -53,6 +53,10 @@ describe('what the library keeps of a highlight', () => {
     const entry = libraryEntry(hl(KILLS_A, { curation: 'Keep', notes: 'nice', start_index: 1 }));
     expect(entry).toMatchObject({ curation: 'Keep', notes: 'nice', start_index: 1, end_index: 2, kills: KILLS_A, steam_id: '76561197972576011' });
     expect(entry.status).toBeUndefined();
+    // Only a scan that kept the tags' facts can say which of them it has.
+    expect(entry.tag_kinds).toBeUndefined();
+    const facts = { headshots: ['no', 'yes', 'no'], through: [null, 'wall', null], shots: [null, null, null] };
+    expect(libraryEntry(hl(KILLS_A, { curation: 'Keep', ...facts })).tag_kinds).toEqual(['wallshot', 'headshot']);
     expect(workSignature(hl(KILLS_A))).toBe('');
   });
 });
