@@ -14,9 +14,20 @@ const CHOICE_LABEL_WIDE: i32 = 104;
 const SCROLL_X: i32 = LEFT + 2 * COLUMN - 2;
 const SCROLL_WIDE: i32 = 20;
 
-/// The note at the top of the tab, on how its values are kept.
-const NOTE: &str = "Kept for the next launch. Studio's Initial Commands still win.";
-const NOTE_HELP: &str = "A change is saved to dodstudio_ui/settings.cfg, never config.cfg, and applied when the game starts. Studio's Initial Commands, and any .cfg they exec, run at every demo load and win for the session.";
+/// The buttons at the right of the two lines at the top.
+const COPY_WIDE: i32 = 130;
+const COPY_X: i32 = LEFT + 2 * COLUMN - GAP - COPY_WIDE;
+
+/// What the help line says over each control that isn't a setting's own.
+pub(super) const NOTE_HELP: &str =
+    "A change lasts until the game closes, or a config or Studio's Initial Commands set it again.";
+pub(super) const COPY_HELP: &str =
+    "Copies your changes here, for autoexec.cfg or your own cfg (the game rewrites config.cfg).";
+pub(super) const SAVED_HELP: &str =
+    "This tab used to save. Your configs decide the look now, so what it saved isn't applied.";
+pub(super) const COPY_SAVED_HELP: &str =
+    "Copies them, for autoexec.cfg or your own cfg. Their file stays, renamed settings_old.cfg.";
+pub(super) const RESET_HELP: &str = "Puts every setting changed here back to what it was before.";
 
 fn control(out: &mut String, name: &str, fields: &[(&str, String)]) {
     out.push_str(&format!("\t\"{name}\"\n\t{{\n"));
@@ -82,17 +93,64 @@ fn heading(out: &mut String, area: &Area, x: i32, y: i32, wide: i32) {
     control(out, &name, &f);
 }
 
-/// `ui/Settings.res`, from [`AREAS`]: the note, then each area's heading
-/// and its rows two to a line (a paired area takes a column each), then
-/// Reset, and the scroll buttons beside it all.
+/// One of the lines at the top: its text, and a button at its right.
+struct TopLine {
+    label: &'static str,
+    text: &'static str,
+    help: &'static str,
+    button: &'static str,
+    button_text: &'static str,
+    command: &'static str,
+    button_help: &'static str,
+}
+
+const TOP_LINES: [TopLine; 2] = [
+    TopLine {
+        label: NOTE_LABEL,
+        text: NOTE,
+        help: NOTE_HELP,
+        button: "CopySettingsButton",
+        button_text: "Copy as commands",
+        command: COPY_COMMAND,
+        button_help: COPY_HELP,
+    },
+    // The hook writes how many there are, and hides the line with none.
+    TopLine {
+        label: SAVED_NOTE,
+        text: "Settings you saved before aren't used any more.",
+        help: SAVED_HELP,
+        button: COPY_SAVED_BUTTON,
+        button_text: "Copy old settings",
+        command: COPY_SAVED_COMMAND,
+        button_help: COPY_SAVED_HELP,
+    },
+];
+
+fn top_line(out: &mut String, line: &TopLine, y: i32) {
+    let mut f = place("Label", line.label, (LEFT, y, COPY_X - GAP - LEFT, LINE));
+    f.push(("labelText", line.text.to_string()));
+    f.push(("textAlignment", "west".to_string()));
+    f.push(("helptext", line.help.to_string()));
+    control(out, line.label, &f);
+    let mut f = place("Button", line.button, (COPY_X, y, COPY_WIDE, LINE));
+    f.push(("labelText", line.button_text.to_string()));
+    f.push(("textAlignment", "center".to_string()));
+    f.push(("Command", line.command.to_string()));
+    f.push(("helptext", line.button_help.to_string()));
+    control(out, line.button, &f);
+}
+
+/// `ui/Settings.res`, from [`AREAS`]: the lines at the top, then each area's
+/// heading and its rows two to a line (a paired area takes a column each),
+/// then Reset, and the scroll buttons beside it all.
 pub(super) fn settings_res() -> String {
     let mut out = String::from("\"dodstudio_ui/Settings.res\"\n{\n");
-    let mut f = place("Label", "Note", (LEFT, 4, 2 * COLUMN - GAP, HEADING_TALL));
-    f.push(("labelText", NOTE.to_string()));
-    f.push(("textAlignment", "west".to_string()));
-    f.push(("helptext", NOTE_HELP.to_string()));
-    control(&mut out, "Note", &f);
-    let mut y = 4 + HEADING_TALL + GAP;
+    let mut y = 4;
+    for line in &TOP_LINES {
+        top_line(&mut out, line, y);
+        y += LINE + 2;
+    }
+    y += GAP - 2;
     let mut areas = AREAS.iter();
     while let Some(area) = areas.next() {
         if area.pair
@@ -123,14 +181,10 @@ pub(super) fn settings_res() -> String {
         y += GAP;
     }
     let mut f = place("Button", "ResetSettingsButton", (LEFT, y, 128, 24));
-    f.push(("labelText", "Reset to defaults".to_string()));
+    f.push(("labelText", "Undo my changes".to_string()));
     f.push(("textAlignment", "center".to_string()));
     f.push(("Command", "reset_settings".to_string()));
-    f.push((
-        "helptext",
-        "Put every setting changed here back to its default, and forget the saved values."
-            .to_string(),
-    ));
+    f.push(("helptext", RESET_HELP.to_string()));
     control(&mut out, "ResetSettingsButton", &f);
     for (name, command, text, at_y) in [
         (SCROLL_UP, SCROLL_UP_COMMAND, "▲", 4),

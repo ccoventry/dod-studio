@@ -76,16 +76,14 @@ pub(super) unsafe fn update(vgui: &Vgui, frame_vp: Vpanel) {
             INSET.store(0, Ordering::Release);
             return;
         };
-        INSET.store(
-            if text.is_some() { LOAD_STRIP_TALL } else { 0 },
-            Ordering::Release,
-        );
+        let tall = tab_layout::enlarged(LOAD_STRIP_TALL);
+        INSET.store(if text.is_some() { tall } else { 0 }, Ordering::Release);
         if let Some(page) = page {
             if vgui.parent_of(strip) != page {
                 vgui.set_parent(strip, page);
             }
             let (_, _, wide, _) = vgui.rect(page);
-            vgui.place(strip, load_strip_bounds(wide));
+            vgui.place(strip, load_strip_bounds(wide, tall));
         }
         if vgui.visible(strip) != text.is_some() {
             vgui.set_visible(strip, text.is_some());

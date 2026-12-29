@@ -48,7 +48,7 @@
 //! `<game>\dod_addon\dodstudio_ui\` (or `dod\dodstudio_ui\` without
 //! `-addons`, or while only that one exists: [`res_dir`]): `DodStudio.res` for the window, then one per
 //! tab in [`PAGES`] (`Playback.res`, `Demos.res`, `Highlights.res`,
-//! `Console.res`, `Settings.res`, `Commands.res`, `Studio.res`), and
+//! `Console.res`, `Settings.res`, `Commands.res`, `Review.res`), and
 //! `ReviewForm.res` for the review's kill range and note form (#1139, its own
 //! small window over the demo, `hook::review_form`). Our own folder beside
 //! `dodstudio_hd` -- never `dod\resource`, which is the user's. Each default
@@ -82,8 +82,22 @@ use crate::names::console_name;
 mod demos_tab;
 /// `viewdemo`, the console key and the main menu opening the window.
 mod panel_toggles;
-/// The Settings tab's changes and the layout files, kept between launches.
+/// The layout files, and what the Settings tab used to save.
 mod saved_settings;
+/// Where a tab's controls go at the tab's size now.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window lays its tabs out")
+)]
+mod tab_fit;
+/// How much bigger its windows are laid out for text that is drawn bigger.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window reads its text's size")
+)]
+mod text_scale;
+/// The Settings tab's changes, for this session only.
+mod tried_settings;
 /// The game's own console and VCR bar kept in use where the window can't open.
 mod unavailable;
 
@@ -94,10 +108,9 @@ pub use panel_toggles::{
     CONSOLE_IN_PANEL, CONSOLE_NAME, VIEWDEMO_IN_PANEL, VIEWDEMO_NAME, after_viewdemo,
     bare_viewdemo, engine_toggleconsole, write_game_menu,
 };
-#[cfg(test)]
-pub(crate) use saved_settings::READ_AT_START;
-pub(crate) use saved_settings::start_value;
 use saved_settings::*;
+pub(crate) use tried_settings::demo_started;
+use tried_settings::*;
 
 pub const NAME: &str = console_name!("ui_panel");
 
@@ -129,7 +142,7 @@ pub struct Page {
 }
 
 /// The tabs, in strip order.
-pub const PAGES: [Page; 8] = [
+pub const PAGES: [Page; 7] = [
     Page {
         name: c"Playback",
         title: c"Playback",
@@ -182,15 +195,6 @@ pub const PAGES: [Page; 8] = [
             c"dodstudio_ui/Commands.res",
             "Commands.res",
             include_str!("../ui/Commands.res"),
-        ),
-    },
-    Page {
-        name: c"Studio",
-        title: c"Studio",
-        res: (
-            c"dodstudio_ui/Studio.res",
-            "Studio.res",
-            include_str!("../ui/Studio.res"),
         ),
     },
     Page {
@@ -615,7 +619,7 @@ const STREAKS_PAGE: usize = 2;
 const CONSOLE_PAGE: usize = 3;
 const SETTINGS_PAGE: usize = 4;
 /// The review mode's tab (#623).
-const REVIEW_PAGE: usize = 7;
+const REVIEW_PAGE: usize = 6;
 /// A check box named `cvar_<name>` on the Settings tab is bound to cvar
 /// `<name>`: it shows the cvar's value and sets it when clicked. Any tab
 /// layout can add more in build mode.
@@ -785,24 +789,15 @@ fn parse_time(text: &str) -> Result<f64, String> {
     Ok(seconds)
 }
 
-/// How far down the Settings tab is scrolled after `lines` (the wheel) and
-/// `pages` (its buttons): a page is the view less one line, so a line stays
-/// in sight across it, and the scroll stays between the top and where the
-/// last row is just in view.
-fn settings_scroll(scroll: i32, lines: i32, pages: i32, line: i32, view: i32, content: i32) -> i32 {
-    let page = (view - line).max(line);
-    let most = (content - view).max(0);
-    scroll
-        .saturating_add(lines.saturating_mul(line))
-        .saturating_add(pages.saturating_mul(page))
-        .clamp(0, most)
-}
-
 /// The cvar a Settings check box is bound to, from its name.
 fn bound_cvar(control: &str) -> Option<&str> {
-    control.strip_prefix(CVAR_BOX_PREFIX).filter(|name| {
-        !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    })
+    plain_cvar_name(control.strip_prefix(CVAR_BOX_PREFIX)?)
+}
+
+/// `name` when it is a plain cvar name: letters, digits and `_`.
+fn plain_cvar_name(name: &str) -> Option<&str> {
+    (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .then_some(name)
 }
 
 /// What a bound check box needs: `Some(value)` to set the cvar to (the user
@@ -839,13 +834,27 @@ pub fn parked_bar() -> u32 {
     PARKED.load(Ordering::Acquire)
 }
 
+/// The size the window's `.res` gives it, once it is built, for #410's saved
+/// sizes.
+pub(crate) fn designed_size() -> Option<(i32, i32)> {
+    *lock_or_recover(&WINDOW_DESIGN)
+}
+
+/// The window's size as its `.res` laid it out, read straight after loading
+/// it: what the tabs' designs are worked back to.
+static WINDOW_DESIGN: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
+
 /// The smallest the window may be: wide enough for every tab, plus the frame's
-/// own border, and [`MIN_TALL`] high.
-fn minimum_size(tabs_right: i32, frame_wide: i32, client_wide: i32) -> (i32, i32) {
-    (
-        tabs_right + 2 * SHEET_MARGIN + (frame_wide - client_wide).max(0) + 8,
-        MIN_TALL,
-    )
+/// own border, and for its layouts (`design_wide`), whose controls near the
+/// right edge would be cut off; and [`MIN_TALL`] high.
+fn minimum_size(
+    tabs_right: i32,
+    frame_wide: i32,
+    client_wide: i32,
+    design_wide: i32,
+) -> (i32, i32) {
+    let tabs = tabs_right + 2 * SHEET_MARGIN + (frame_wide - client_wide).max(0) + 8;
+    (tabs.max(design_wide), MIN_TALL)
 }
 
 /// What a button's command asks for.
@@ -855,8 +864,12 @@ enum Action<'a> {
     Engine(&'a str),
     /// Jump to the time typed in the Playback tab's time box.
     Goto,
-    /// Put every setting saved from the Settings tab back to its default.
+    /// Put every setting changed on the Settings tab back.
     ResetSettings,
+    /// Copy the settings changed on the Settings tab as commands (#1825).
+    CopySettings,
+    /// Copy what the tab saved in an earlier version (#1825).
+    CopySavedSettings,
     /// The Settings tab's scroll buttons: a page up (-1) or down (1).
     ScrollSettings(i32),
     /// Forget the players picked on the Demos tab.
@@ -887,6 +900,12 @@ fn action(command: &str) -> Action<'_> {
     }
     if command.eq_ignore_ascii_case("reset_settings") {
         return Action::ResetSettings;
+    }
+    if command.eq_ignore_ascii_case(crate::settings_tab::COPY_COMMAND) {
+        return Action::CopySettings;
+    }
+    if command.eq_ignore_ascii_case(crate::settings_tab::COPY_SAVED_COMMAND) {
+        return Action::CopySavedSettings;
     }
     if command.eq_ignore_ascii_case(crate::settings_tab::SCROLL_UP_COMMAND) {
         return Action::ScrollSettings(-1);
@@ -919,36 +938,37 @@ fn action_moves_the_demo(action: &Action) -> bool {
 
 /// Where the tab strip goes in a window whose client area is `client`
 /// (x, y, wide, tall): all of it, inset by [`SHEET_MARGIN`], less the help
-/// line along the bottom.
-fn sheet_bounds(client: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+/// line along the bottom, `help_tall`.
+fn sheet_bounds(client: (i32, i32, i32, i32), help_tall: i32) -> (i32, i32, i32, i32) {
     let (x, y, w, h) = client;
     (
         x + SHEET_MARGIN,
         y + SHEET_MARGIN,
         (w - 2 * SHEET_MARGIN).max(1),
-        (h - 2 * SHEET_MARGIN - HELP_TALL).max(1),
+        (h - 2 * SHEET_MARGIN - help_tall).max(1),
     )
 }
 
 /// The help line under the tab strip: what the control under the mouse does.
-fn help_bounds(sheet: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+fn help_bounds(sheet: (i32, i32, i32, i32), help_tall: i32) -> (i32, i32, i32, i32) {
     let (x, y, w, h) = sheet;
-    (x + 2, y + h + 2, (w - 4).max(1), HELP_TALL - 2)
+    (x + 2, y + h + 2, (w - 4).max(1), help_tall - 2)
 }
 
 /// The help line's panel name, in `DodStudio.res`.
 const HELP_LINE: &str = "HelpLine";
-const HELP_TALL: i32 = 22;
+/// Its text is 16 px tall, and in a window laid out bigger, as much bigger.
+const HELP_TALL: i32 = 24;
 
 /// The loading strip's panel name, in `DodStudio.res` (#797).
 const LOAD_STRIP: &str = "LoadStrip";
 /// How far the pages' controls move down while the strip shows.
 const LOAD_STRIP_TALL: i32 = 20;
 
-/// Where the loading strip goes on a page `page_wide` across: along its top,
-/// above the controls, which [`LOAD_STRIP_TALL`] pushes down.
-fn load_strip_bounds(page_wide: i32) -> (i32, i32, i32, i32) {
-    (8, 2, (page_wide - 16).max(1), LOAD_STRIP_TALL - 2)
+/// Where the loading strip goes on a page `page_wide` across: along the top,
+/// above the controls, which its `tall` pixels push down.
+fn load_strip_bounds(page_wide: i32, tall: i32) -> (i32, i32, i32, i32) {
+    (8, 2, (page_wide - 16).max(1), tall - 2)
 }
 
 /// What the loading strip says: how far the demo player has read the demo
@@ -1093,10 +1113,16 @@ mod hook {
     mod review_form;
     /// The Review tab (#623).
     pub(super) mod review_tab;
+    /// The Settings tab's lines that change (#1825).
+    mod settings_notes;
     /// The sort arrow in the lists' headings (#611).
     mod sort_arrows;
     /// The Highlights tab (#565).
     mod streaks_tab;
+    /// Lays each tab out for its size (#899).
+    mod tab_layout;
+    /// How much bigger GameUI's text is than the layouts are made for.
+    mod text_scale;
     /// The hidden VCR bar's slider kept in step with playback (#663).
     mod vcr_sync;
 
@@ -1191,10 +1217,6 @@ mod hook {
         unsafe extern "thiscall" fn(*mut c_void, *const c_char, *const c_char) -> *const c_char;
     type GetActivePageFn = unsafe extern "thiscall" fn(*mut c_void) -> *mut c_void;
     type GetXyFn = unsafe extern "thiscall" fn(*mut c_void, Vpanel, *mut i32, *mut i32);
-
-    /// The window's size as its `.res` laid it out, read straight after
-    /// loading it: what the tabs' designs are worked back to.
-    static WINDOW_DESIGN: std::sync::Mutex<Option<(i32, i32)>> = std::sync::Mutex::new(None);
 
     /// Frames left to keep giving the borrowed console input line the
     /// keyboard after the console key opened the Console tab.
@@ -1794,7 +1816,9 @@ mod hook {
             if vp == 0 {
                 return;
             }
-            let want = sheet_bounds((x, y, w, h));
+            tab_layout::update_size(vgui, vpanel_of(frame));
+            let help_tall = tab_layout::enlarged(HELP_TALL);
+            let want = sheet_bounds((x, y, w, h), help_tall);
             let now = vgui.rect(vp);
             if (now.0, now.1) != (want.0, want.1) {
                 let set_pos: XyFn = slot(vgui.panel, IPANEL_SET_POS);
@@ -1806,7 +1830,7 @@ mod hook {
             }
             let frame_vp = vpanel_of(frame);
             if let Some(line) = vgui.child_named(frame_vp, HELP_LINE) {
-                vgui.place(line, help_bounds(want));
+                vgui.place(line, help_bounds(want, help_tall));
             }
         }
     }
@@ -1841,7 +1865,8 @@ mod hook {
             let (mut x, mut y, mut w, mut h) = (0, 0, 0, 0);
             client_area(frame, &mut x, &mut y, &mut w, &mut h);
             let _ = (x, y, h);
-            let want = minimum_size(tabs_right, vgui.rect(vp).2, w);
+            let design_wide = designed_size().map_or(0, |(wide, _)| wide);
+            let want = minimum_size(tabs_right, vgui.rect(vp).2, w, design_wide);
             if want != lent.minimum {
                 let set_min: XyFn = slot(vgui.panel, IPANEL_SET_MINIMUM_SIZE);
                 set_min(vgui.panel, vp, want.0, want.1);
@@ -1993,98 +2018,6 @@ mod hook {
         }
     }
 
-    /// Keeps each tab's controls fitted to the tab's size, by #410's rule: a
-    /// control spanning at least half the tab stretches with it, one near the
-    /// right or bottom edge keeps its distance from it, the rest stay. The
-    /// empty slots follow too, so what is borrowed into them does -- the
-    /// console's history grows with the window.
-    unsafe fn fit_pages(vgui: &Vgui, lent: &mut Lent) {
-        unsafe {
-            for stored in &PAGE_OBJECTS {
-                let page = vpanel_of(stored.load(Ordering::Acquire) as *mut c_void);
-                if page == 0 {
-                    continue;
-                }
-                let (_, _, w, h) = vgui.rect(page);
-                if w <= 0 || h <= 0 {
-                    continue;
-                }
-                let sheet = vpanel_of(SHEET.load(Ordering::Acquire) as *mut c_void);
-                let window_now = window(vgui).map(|(_, vp)| vgui.rect(vp));
-                let window_design = *lock_or_recover(&WINDOW_DESIGN);
-                let settings_page =
-                    vpanel_of(PAGE_OBJECTS[SETTINGS_PAGE].load(Ordering::Acquire) as *mut c_void);
-                if page == settings_page {
-                    let scroll = lent.settings_scroll;
-                    let Some(design) = lent.designs.iter_mut().find(|d| d.page == page) else {
-                        continue;
-                    };
-                    let (scroll, content) = place_settings(vgui, &design.controls, scroll, w, h);
-                    if design.logged != Some((w, h)) {
-                        design.logged = Some((w, h));
-                        crate::debug::report(&format!(
-                            "studio_panel: tab Settings is {w}x{h}, its rows {content} tall ({})",
-                            if content > h - load_strip::inset() {
-                                "it scrolls"
-                            } else {
-                                "all in view"
-                            }
-                        ));
-                    }
-                    lent.settings_scroll = scroll;
-                    continue;
-                }
-                let Some(design) = lent.designs.iter_mut().find(|d| d.page == page) else {
-                    continue;
-                };
-                if design.size.is_none() {
-                    // Laid out by the sheet: nearly as wide as it, and as tall
-                    // as it less the tab row.
-                    let (_, _, sw, sh) = vgui.rect(sheet);
-                    let (Some((_, _, fw, fh)), Some((dw, dh))) = (window_now, window_design) else {
-                        continue;
-                    };
-                    if w < sw - 24 || h < sh - 64 {
-                        continue;
-                    }
-                    design.size = Some((w - (fw - dw), h - (fh - dh)));
-                }
-                let Some(size) = design.size else { continue };
-                // Measured from where the controls end, so a tab that came out
-                // bigger than drawn still keeps its bottom row at the bottom
-                // (#609).
-                let rects: Vec<_> = design.controls.iter().map(|&(_, at)| at).collect();
-                // The loading strip takes the top of the tab (#797): fit the
-                // controls to the rest and move them down under it.
-                let inset = load_strip::inset();
-                let (fit_design, fit_now) =
-                    crate::window_layout::content_frame(&rects, size, (w, (h - inset).max(1)));
-                if design.logged != Some((w, h)) {
-                    design.logged = Some((w, h));
-                    crate::debug::report(&format!(
-                        "studio_panel: tab {} is {w}x{h}, laid out for {}x{}, fitted as {}x{} of {}x{}",
-                        vgui.name(page),
-                        size.0,
-                        size.1,
-                        fit_now.0,
-                        fit_now.1,
-                        fit_design.0,
-                        fit_design.1
-                    ));
-                }
-                for &(control, at) in &design.controls {
-                    // A tab's list fills whatever height the tab gains (#612).
-                    let want = if FILL_HEIGHT.contains(&vgui.name(control).as_str()) {
-                        crate::window_layout::fit_rect_tall(at, fit_design, fit_now)
-                    } else {
-                        crate::window_layout::fit_rect(at, fit_design, fit_now)
-                    };
-                    vgui.place(control, (want.0, want.1 + inset, want.2, want.3));
-                }
-            }
-        }
-    }
-
     /// A control's place: x, y, width, height.
     type Rect = (i32, i32, i32, i32);
 
@@ -2093,8 +2026,9 @@ mod hook {
     /// those wholly in view show. The scroll buttons stay at the tab's right
     /// edge, top and bottom, greyed out at either end and hidden while every
     /// row fits. The folder boxes that need another one on also stay hidden
-    /// (#787). Returns the scroll, after this frame's wheel and buttons, and
-    /// how tall the rows are.
+    /// (#787), and so does the line about saved settings when there are none.
+    /// Returns the scroll, after this frame's wheel and buttons, and how tall
+    /// the rows are.
     unsafe fn place_settings(
         vgui: &Vgui,
         controls: &[(Vpanel, Rect)],
@@ -2102,7 +2036,9 @@ mod hook {
         w: i32,
         h: i32,
     ) -> (i32, i32) {
-        use crate::settings_tab::{SCROLL_DOWN, SCROLL_UP};
+        use crate::settings_tab::{
+            COPY_SAVED_BUTTON, SAVED_NOTE, SCROLL_DOWN, SCROLL_UP, settings_scroll,
+        };
         let inset = load_strip::inset();
         let named: Vec<(String, Vpanel, Rect)> = controls
             .iter()
@@ -2121,7 +2057,11 @@ mod hook {
         };
         let folders = crate::demo_list_folders::enabled();
         let counts = crate::demo_list_folders::SHOW_COUNTS.on();
+        let saved_waiting = unused_count() > 0;
         let shown = |name: &str| {
+            if [SAVED_NOTE, COPY_SAVED_BUTTON].contains(&name) {
+                return saved_waiting;
+            }
             bound_cvar(name)
                 .and_then(|cvar| {
                     folder_box_shown(&crate::names::current_name(cvar), folders, counts)
@@ -2352,7 +2292,7 @@ mod hook {
     }
 
     /// Keeps every `cvar_<name>` control on the Settings tab and its cvar in
-    /// step: a click or a pick sets the cvar and saves it, and a cvar set
+    /// step: a click or a pick sets the cvar for this session, and a cvar set
     /// elsewhere (the console, a config) moves the control. A check box is
     /// on/off; a dropdown shows its row's choices (#899).
     unsafe fn sync_settings(vgui: &Vgui, lent: &mut Lent) {
@@ -2402,13 +2342,7 @@ mod hook {
                 let (set, redraw) = settle(checked, last, cvar_on);
                 let now = match set {
                     Some(value) => {
-                        let before = cvar_text(&c_name);
-                        if let Ok(line) =
-                            std::ffi::CString::new(format!("{cvar} {}\n", value as u8))
-                        {
-                            crate::engine::client_cmd(&line);
-                        }
-                        save_setting(cvar, if value { "1" } else { "0" }, before);
+                        try_setting(cvar, if value { "1" } else { "0" });
                         value
                     }
                     None if redraw => {
@@ -2475,11 +2409,7 @@ mod hook {
                 // Text that is none of the choices is a value set elsewhere,
                 // shown as itself: nothing to set.
                 if let Some(picked) = crate::settings_tab::choice_value(choices, &shown) {
-                    let before = cvar_text(c_name);
-                    if let Ok(line) = std::ffi::CString::new(format!("{cvar} {picked}\n")) {
-                        crate::engine::client_cmd(&line);
-                    }
-                    save_setting(cvar, picked, before);
+                    try_setting(cvar, picked);
                 }
                 shown
             }
@@ -2855,8 +2785,9 @@ mod hook {
                 hold_minimum(&vgui, frame, vp, &mut lent);
                 if vgui.visible(vp) {
                     load_strip::update(&vgui, vp);
-                    fit_pages(&vgui, &mut lent);
+                    tab_layout::fit_pages(&vgui, &mut lent);
                     sync_settings(&vgui, &mut lent);
+                    settings_notes::update(&vgui);
                     update_help(&vgui, vp, &mut lent);
                     filter_demo_list(&vgui);
                     streaks_tab::update(&vgui);
@@ -3008,7 +2939,15 @@ mod hook {
             Action::DemoForward => unsafe { navigate(crate::demo_list_folders::go_forward) },
             Action::DemoUp => unsafe { navigate(crate::demo_list_folders::go_up) },
             Action::ResetSettings => {
-                crate::commands::console_print(&format!("{NAME}: {}\n", reset_settings()));
+                reset_tried();
+                Ok(())
+            }
+            Action::CopySettings => {
+                copy_tried();
+                Ok(())
+            }
+            Action::CopySavedSettings => {
+                copy_saved_settings();
                 Ok(())
             }
             Action::ScrollSettings(pages) => {
@@ -3385,7 +3324,7 @@ pub(crate) fn close_for_playback() {
 /// the window has been opened.
 pub fn poll() {
     wrap_toggleconsole();
-    apply_saved_settings();
+    tell_about_saved_settings();
     #[cfg(target_arch = "x86")]
     {
         hook::poll();

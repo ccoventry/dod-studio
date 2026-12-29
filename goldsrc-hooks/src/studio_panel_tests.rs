@@ -173,6 +173,8 @@ fn the_command_takes_1_0_or_reset() {
     assert_eq!(request(Some("highlights")), Ok(Request::Tab(STREAKS_PAGE)));
     assert_eq!(request(Some("demos")), Ok(Request::Tab(DEMOS_PAGE)));
     assert!(request(Some("2")).is_err());
+    // The tab removed by #899.
+    assert!(request(Some("studio")).is_err());
 }
 
 #[test]
@@ -189,20 +191,10 @@ fn button_commands_are_sorted_into_what_they_do() {
     assert_eq!(action("Demo_Forward"), Action::DemoForward);
     assert_eq!(action("demo_up"), Action::DemoUp);
     assert_eq!(action("reset_settings"), Action::ResetSettings);
+    assert_eq!(action("copy_settings"), Action::CopySettings);
+    assert_eq!(action("copy_saved_settings"), Action::CopySavedSettings);
     assert_eq!(action("settings_up"), Action::ScrollSettings(-1));
     assert_eq!(action("settings_down"), Action::ScrollSettings(1));
-}
-
-#[test]
-fn the_settings_tab_scrolls_between_its_top_and_its_last_row() {
-    // 22-pixel lines, a 244-pixel view of 800 pixels of rows.
-    assert_eq!(settings_scroll(0, 3, 0, 22, 244, 800), 66);
-    assert_eq!(settings_scroll(0, -3, 0, 22, 244, 800), 0);
-    assert_eq!(settings_scroll(0, 0, 1, 22, 244, 800), 222);
-    assert_eq!(settings_scroll(500, 0, 1, 22, 244, 800), 556);
-    assert_eq!(settings_scroll(556, 3, 0, 22, 244, 800), 556);
-    // A window tall enough for every row doesn't scroll.
-    assert_eq!(settings_scroll(100, 3, 1, 22, 900, 800), 0);
 }
 
 /// Every Playback tab button that moves the demo is refused during a
@@ -255,20 +247,17 @@ fn the_loading_strip_keeps_a_damaged_demos_line() {
 
 #[test]
 fn the_loading_strip_sits_above_the_controls_it_pushes_down() {
-    let (x, y, w, h) = load_strip_bounds(540);
+    let (x, y, w, h) = load_strip_bounds(540, LOAD_STRIP_TALL);
     assert_eq!((x, w), (8, 524));
     assert!(y >= 0 && y + h <= LOAD_STRIP_TALL);
-    assert!(load_strip_bounds(4).2 >= 1);
+    assert!(load_strip_bounds(4, LOAD_STRIP_TALL).2 >= 1);
 }
 
 #[test]
 fn the_tab_strip_fills_the_client_area_inside_a_margin() {
-    assert_eq!(
-        sheet_bounds((2, 28, 516, 210)),
-        (6, 32, 508, 202 - HELP_TALL)
-    );
+    assert_eq!(sheet_bounds((2, 28, 516, 210), 24), (6, 32, 508, 202 - 24));
     // Never inverted, however small the window gets.
-    let tiny = sheet_bounds((0, 0, 3, 3));
+    let tiny = sheet_bounds((0, 0, 3, 3), 24);
     assert!(tiny.2 >= 1 && tiny.3 >= 1);
 }
 
@@ -299,7 +288,12 @@ fn every_default_layout_is_built_in_and_names_its_own_file() {
 fn the_window_is_never_narrower_than_its_tabs() {
     // Tabs ending at 200 inside a sheet, in a frame 8 px wider than its
     // client area: the tabs, both margins, the border and a little slack.
-    assert_eq!(minimum_size(200, 528, 520), (200 + 8 + 8 + 8, MIN_TALL));
+    assert_eq!(
+        minimum_size(700, 528, 520, 560),
+        (700 + 8 + 8 + 8, MIN_TALL)
+    );
+    // Nor than its layouts, which are drawn wider than few or short tabs.
+    assert_eq!(minimum_size(460, 528, 520, 560), (560, MIN_TALL));
 }
 
 #[test]
@@ -314,6 +308,7 @@ fn every_loan_has_its_slot_on_its_tab() {
     assert_eq!(PAGES[CONSOLE_PAGE].name, c"Console");
     assert_eq!(PAGES[SETTINGS_PAGE].name, c"Settings");
     assert_eq!(PAGES[COMMANDS_PAGE].name, c"Commands");
+    assert_eq!(PAGES[REVIEW_PAGE].name, c"Review");
 }
 
 #[test]

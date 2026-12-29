@@ -28,9 +28,11 @@ use std::path::{Path, PathBuf};
 /// app's init commands, is worth telling the user about.
 pub const WATCHED_CVARS: &[&str] = &["r_decals", "mirv_fov", "default_fov"];
 
-/// Configs the engine executes on its own at start-up. Everything else is only
-/// reached by being `exec`'d from one of these.
-const ENTRY_POINTS: &[&str] = &["valve.rc", "config.cfg", "autoexec.cfg", "userconfig.cfg"];
+/// Configs the engine executes on its own at start-up, in that order:
+/// `config.cfg`, and what it execs, runs after `autoexec.cfg` and has the last
+/// word (docs/goldsrc_dod_quirks.md, "Command Precedence"). Everything else is
+/// only reached by being `exec`'d from one of these.
+const ENTRY_POINTS: &[&str] = &["valve.rc", "autoexec.cfg", "config.cfg", "userconfig.cfg"];
 
 /// Bounds on following `exec` chains, so a config that execs itself — or a
 /// folder of hundreds — cannot turn a scan into a hang.
@@ -77,7 +79,9 @@ pub struct CfgScan {
     /// Every watched cvar assignment found, in the order the engine would reach
     /// them — so the last entry for a cvar is the one that wins.
     pub settings: Vec<CvarSetting>,
-    pub files_read: usize,
+    /// The configs read, each as [`normalise`] writes its path: one that two
+    /// others exec is one.
+    pub(crate) read: HashSet<PathBuf>,
     /// Configs present in the folder that nothing execs. Reported separately:
     /// they set nothing today, but a `movie.cfg` is one `exec` away from doing
     /// so, and a user reading a warning deserves to know it is there.
@@ -122,6 +126,11 @@ impl CfgScan {
             .collect()
     }
 
+    /// How many configs were read.
+    pub fn files_read(&self) -> usize {
+        self.read.len()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.settings.is_empty() && self.unreferenced.is_empty() && self.renamed.is_empty()
     }
@@ -140,10 +149,6 @@ pub enum ValueSource {
     /// A line in a file an Initial Command `exec`s (Seek Between Clips only:
     /// the demo filter drops the `exec` in a patched batch).
     Exec { file: PathBuf, line: usize },
-    /// A line of the in-game DoD Studio window's saved settings
-    /// (`dodstudio_ui/settings.cfg`), which the hook applies after the
-    /// configs, at the first frame (#478's values view only).
-    StudioSettings { line: usize },
     /// A Scheduled Command, `offset_seconds` before each highlight.
     ScheduledBefore { offset_seconds: f32 },
     /// A Scheduled Command, `offset_seconds` after each highlight.
@@ -162,13 +167,9 @@ impl ValueSource {
     }
 
     /// Run by every game as it starts, so an open game has certainly run it:
-    /// a config line, or one of the in-game window's saved settings. Every
-    /// other source is a capture batch's.
+    /// a config line. Every other source is a capture batch's.
     pub fn runs_at_start(&self) -> bool {
-        matches!(
-            self,
-            ValueSource::Config { .. } | ValueSource::StudioSettings { .. }
-        )
+        self.is_config()
     }
 
     pub fn is_scheduled(&self) -> bool {
@@ -287,7 +288,7 @@ pub fn value_warnings_with_execs(
     scheduled: &[ScheduledCommand],
     execs: &[InitialExec],
 ) -> ValueWarnings {
-    let pool = stated_values(scan, &[], init_commands, user_count, scheduled, execs);
+    let pool = stated_values(scan, init_commands, user_count, scheduled, execs);
     let mut out = ValueWarnings::default();
     for (cvar, values) in &pool {
         #[expect(
@@ -357,14 +358,11 @@ pub fn value_warnings_with_execs(
 /// the executed configs' lines, then Initial Commands (the user's first
 /// `user_count`, then the pipeline's own), with the settings of each file an
 /// Initial `exec` reaches (`execs`) where it stands, then the Scheduled
-/// `Before` commands in `scheduled`. `studio_settings` (`name, value, line`
-/// of the in-game window's saved settings) go between the configs and
-/// Initial Commands, where the hook applies them. Cvars in first-seen order
+/// `Before` commands in `scheduled`. Cvars in first-seen order
 /// and spelling; a renamed `ds_` name pools under the name it sets. What both
 /// value rules (#216) and the setting values view (#478) read.
 pub fn stated_values(
     scan: &CfgScan,
-    studio_settings: &[(String, String, usize)],
     init_commands: &[String],
     user_count: usize,
     scheduled: &[ScheduledCommand],
@@ -389,13 +387,6 @@ pub fn stated_values(
                 file: setting.file.clone(),
                 line: setting.line,
             },
-        );
-    }
-    for (cvar, value, line) in studio_settings {
-        add(
-            cvar,
-            value.clone(),
-            ValueSource::StudioSettings { line: *line },
         );
     }
     for (index, command) in init_commands.iter().enumerate() {
@@ -1017,12 +1008,16 @@ pub fn scan(game_dir: &Path) -> CfgScan {
         return out;
     }
 
-    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut reached: HashSet<PathBuf> = HashSet::new();
     let dirs = [game_dir.to_path_buf()];
     for entry in ENTRY_POINTS {
         let path = game_dir.join(entry);
         if path.is_file() {
+            // A set of its own: a `movie.cfg` that `autoexec.cfg` and
+            // `config.cfg` both exec counts where it runs last.
+            let mut visited = HashSet::new();
             read_config(&path, &dirs, 0, &mut visited, &mut out, true);
+            reached.extend(visited);
         }
     }
 
@@ -1033,7 +1028,7 @@ pub fn scan(game_dir: &Path) -> CfgScan {
             .filter(|p| {
                 p.is_file()
                     && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cfg"))
-                    && !visited.contains(&normalise(p))
+                    && !reached.contains(&normalise(p))
             })
             .collect();
         loose.sort();
@@ -1179,7 +1174,8 @@ fn resolve_exec(dirs: &[PathBuf], target: &str) -> Option<PathBuf> {
     })
 }
 
-/// `dirs` are the folders an `exec` inside the file is looked for in.
+/// `dirs` are the folders an `exec` inside the file is looked for in. What an
+/// earlier read of the file added to `out` moves to the end.
 fn read_config(
     path: &Path,
     dirs: &[PathBuf],
@@ -1188,10 +1184,11 @@ fn read_config(
     out: &mut CfgScan,
     auto_executed: bool,
 ) {
-    if depth > MAX_DEPTH || out.files_read >= MAX_FILES {
+    if depth > MAX_DEPTH || out.files_read() >= MAX_FILES {
         return;
     }
-    if !visited.insert(normalise(path)) {
+    let key = normalise(path);
+    if !visited.insert(key.clone()) {
         return;
     }
     if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > MAX_FILE_BYTES {
@@ -1200,7 +1197,10 @@ fn read_config(
     let Ok(text) = std::fs::read_to_string(path) else {
         return;
     };
-    out.files_read += 1;
+    if !out.read.insert(key.clone()) {
+        out.settings.retain(|s| normalise(&s.file) != key);
+        out.renamed.retain(|r| normalise(&r.file) != key);
+    }
 
     for (index, raw) in text.lines().enumerate() {
         for command in commands_in(raw) {

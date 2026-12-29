@@ -198,26 +198,6 @@ pub(crate) fn kill_count_text(kills: usize) -> String {
     }
 }
 
-/// The screen height the layout file's sizes are drawn for, at and below which
-/// a GameUI that scales its font with the screen leaves the layout as it is:
-/// its list rows are 22 px there, as on the pre-Anniversary build, and 44 px at
-/// 1440 (#781). Its text box font is taller than the pre-Anniversary one even
-/// there (24 px against 16 px, measured for #1311), which [`fit_boxes`] makes
-/// room for.
-const LAYOUT_SCREEN_TALL: i32 = 720;
-
-/// How much bigger to make the form than its layout file says, as a
-/// fraction: on a build whose font grows with the screen, by as much as the
-/// font, so the text fits its boxes (the form drew its text past them at
-/// 1440 lines); never smaller, and as laid out everywhere else.
-pub(crate) fn layout_scale(screen_tall: i32, font_scales: bool) -> (i32, i32) {
-    if font_scales && screen_tall > LAYOUT_SCREEN_TALL {
-        (screen_tall, LAYOUT_SCREEN_TALL)
-    } else {
-        (1, 1)
-    }
-}
-
 /// A panel's place and size, `(x, y, wide, tall)`.
 pub(crate) type Rect = (i32, i32, i32, i32);
 
@@ -564,7 +544,7 @@ mod tests {
     fn a_layout_scaled_for_1080_lines_grows_by_the_spare_pixels() {
         // The Anniversary build at 1080 lines: the layout scaled by 1080/720,
         // so the boxes are 36 px, as tall as the font.
-        let scale = layout_scale(1080, true);
+        let scale = (1080, 720);
         let scaled: Vec<_> = form(Some(36))
             .into_iter()
             .map(|c| LaidOutControl {
@@ -702,16 +682,9 @@ mod tests {
 
     #[test]
     fn the_form_grows_with_a_font_that_grows_with_the_screen() {
-        let at_1440 = layout_scale(1440, true);
+        let at_1440 = (1440, 720);
         assert_eq!(scaled_rect((10, 34, 36, 24), at_1440), (20, 68, 72, 48));
-        assert_eq!(
-            scaled_rect((0, 0, 520, 130), layout_scale(1080, true)),
-            (0, 0, 780, 195)
-        );
-        // The pre-Anniversary font keeps its size: so does the form.
-        assert_eq!(layout_scale(1440, false), (1, 1));
-        // Never smaller than laid out.
-        assert_eq!(layout_scale(600, true), (1, 1));
+        assert_eq!(scaled_rect((0, 0, 520, 130), (1080, 720)), (0, 0, 780, 195));
     }
 
     #[test]

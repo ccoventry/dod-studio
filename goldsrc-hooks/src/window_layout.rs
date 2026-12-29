@@ -227,70 +227,6 @@ fn fit(child: Rect, design: (i32, i32), now: (i32, i32)) -> Rect {
     Rect { x, y, w, h }
 }
 
-/// [`fit`] for a control given as `(x, y, wide, tall)`, for the DoD Studio
-/// window's tabs, which follow their size by the same rule.
-pub(crate) fn fit_rect(
-    child: (i32, i32, i32, i32),
-    design: (i32, i32),
-    now: (i32, i32),
-) -> (i32, i32, i32, i32) {
-    let (x, y, w, h) = child;
-    let r = fit(Rect { x, y, w, h }, design, now);
-    (r.x, r.y, r.w, r.h)
-}
-
-/// [`fit_rect`], except that the control always takes all the height the
-/// window gains, whatever its share of the design height. For a tab's list:
-/// by the half rule alone, the Demos tab's (114 of a design height a little
-/// over 228) stretched on pre-Anniversary and stayed 5 rows tall on the
-/// Anniversary build, whose tab came out a few pixels taller (#612).
-pub(crate) fn fit_rect_tall(
-    child: (i32, i32, i32, i32),
-    design: (i32, i32),
-    now: (i32, i32),
-) -> (i32, i32, i32, i32) {
-    let (x, y, w, h) = child;
-    let (x, w) = fit_axis(x, w, design.0, now.0);
-    (x, y, w, (h + now.1 - design.1).max(1))
-}
-
-/// Up to this much room past a tab's controls is the tab's own margin, not
-/// space the layout left empty on purpose.
-const MAX_SLACK: i32 = 120;
-/// The margin a tab's `.res` keeps past its last control.
-const LAYOUT_MARGIN: i32 = 8;
-
-/// The design and current tab size to fit a tab's controls against, measured
-/// from where its controls end rather than from the tab's own edge (#609).
-///
-/// A tab can come out taller or wider than its `.res` was drawn for: the
-/// 25th Anniversary build's tabs do (#612). The extra room then sits past the
-/// last control, and [`fit_axis`]'s "near the far edge" test stops seeing the
-/// bottom row as near the bottom: the console's input line stayed put while
-/// its history stretched. Taking that room off both sizes keeps a layout
-/// that fills its tab filling it. A layout that ends well short of its tab
-/// (more than [`MAX_SLACK`] past it, like the Studio tab's two rows) is left
-/// as drawn.
-pub(crate) fn content_frame(
-    controls: &[(i32, i32, i32, i32)],
-    design: (i32, i32),
-    now: (i32, i32),
-) -> ((i32, i32), (i32, i32)) {
-    let right = controls.iter().map(|c| c.0 + c.2).max().unwrap_or(design.0);
-    let bottom = controls.iter().map(|c| c.1 + c.3).max().unwrap_or(design.1);
-    let axis = |extent: i32, design: i32, now: i32| {
-        let slack = design - (extent + LAYOUT_MARGIN);
-        if slack > 0 && slack <= MAX_SLACK {
-            (design - slack, (now - slack).max(1))
-        } else {
-            (design, now)
-        }
-    };
-    let (dw, nw) = axis(right, design.0, now.0);
-    let (dh, nh) = axis(bottom, design.1, now.1);
-    ((dw, dh), (nw, nh))
-}
-
 /// `Frame`'s own pieces -- title bar, caption buttons, resize grips -- which
 /// `Frame::PerformLayout` places itself. In GameUI they have no name at all
 /// (listed live on both builds, 2026-10-01), while every control a `.res`
@@ -312,8 +248,29 @@ fn frame_part(name: &str) -> bool {
 struct Saved {
     at: Rect,
     /// `None` on lines written before #1020, and for windows that lay
-    /// themselves out (the console), whose design isn't recorded.
+    /// themselves out (the console), whose design isn't recorded. DoD
+    /// Studio's window says its own (`studio_panel::designed_size`).
     design: Option<(i32, i32)>,
+}
+
+/// The default size of DoD Studio's window until #899, and
+/// since.
+const STUDIO_SIZES: [(i32, i32); 2] = [(560, 320), (560, 336)];
+
+/// `saved` for DoD Studio's window, which had no design in its line before
+/// #899: it was saved from the default size of then, or from the player's own
+/// layout, which `design` still is.
+fn studio_saved(saved: Saved, design: Option<(i32, i32)>) -> Saved {
+    let [before, now] = STUDIO_SIZES;
+    let from = if design == Some(now) {
+        Some(before)
+    } else {
+        design
+    };
+    Saved {
+        design: saved.design.or(from),
+        ..saved
+    }
 }
 
 /// The size to give a window being put back at `saved`, whose `.res` laid it
@@ -330,6 +287,13 @@ fn restored_size(saved: Saved, design: Option<(i32, i32)>) -> Option<(i32, i32)>
         (None, Some(_)) => None,
         (_, None) => Some((saved.at.w, saved.at.h)),
     }
+}
+
+/// `size` for a window put back at `saved` on a screen `screen_tall` tall: no
+/// taller than it was saved when it would pass the bottom.
+fn above_the_bottom(size: (i32, i32), saved: Rect, screen_tall: i32) -> (i32, i32) {
+    let room = (screen_tall - saved.y).max(saved.h);
+    (size.0, size.1.min(room))
 }
 
 /// `module/name<TAB>x y w h [design_w design_h]`, one window per line.
@@ -743,14 +707,23 @@ mod hook {
                 let Some(saved) = state.saved.as_mut() else {
                     continue;
                 };
+                let ours = (frame as usize == crate::studio_panel::object())
+                    .then(crate::studio_panel::designed_size)
+                    .flatten();
+                let designed = ours.or(window.design.as_ref().map(|d| d.size));
                 if !window.restored {
                     window.restored = true;
                     if let Some(&want) = saved.get(&window.key) {
                         let (mut sw, mut sh) = (0, 0);
                         screen(api.surface, &mut sw, &mut sh);
                         let at = on_screen(want.at, sw, sh);
-                        let size = restored_size(want, window.design.as_ref().map(|d| d.size))
-                            .filter(|_| api.sizeable(frame));
+                        let size = if ours.is_some() {
+                            restored_size(studio_saved(want, ours), designed)
+                                .map(|size| above_the_bottom(size, at, sh))
+                        } else {
+                            restored_size(want, designed)
+                        };
+                        let size = size.filter(|_| api.sizeable(frame));
                         if let Some((w, h)) = size {
                             set_size(api.panel, vp, w, h);
                             if let Some(design) = &window.design {
@@ -771,7 +744,7 @@ mod hook {
                 }
                 let now = Saved {
                     at: api.rect(vp),
-                    design: window.design.as_ref().map(|d| d.size),
+                    design: designed,
                 };
                 if now.at.w > 0 && now.at.h > 0 && saved.get(&window.key) != Some(&now) {
                     saved.insert(window.key.clone(), now);
