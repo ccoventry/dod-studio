@@ -330,7 +330,7 @@
 		"enabled"		"1"
 		"labelText"		"Hide the command and voice menus"
 		"textAlignment"		"west"
-		"helptext"		"ds_hud_hide_command_menus: hide the command menu (X) and voice menus (C, V, B) in POV demos."
+		"helptext"		"ds_hud_hide_command_menus: hide the menus on X, C, V and B in POV demos."
 	}
 	"cvar_ds_hud_hide_mg_hint"
 	{

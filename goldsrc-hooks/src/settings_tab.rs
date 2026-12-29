@@ -251,7 +251,7 @@ pub const AREAS: &[Area] = &[
             check(
                 console_name!("hud_hide_command_menus"),
                 "Hide the command and voice menus",
-                "hide the command menu (X) and voice menus (C, V, B) in POV demos.",
+                "hide the menus on X, C, V and B in POV demos.",
             ),
             check(
                 console_name!("hud_hide_mg_hint"),
