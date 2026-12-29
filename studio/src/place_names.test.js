@@ -31,6 +31,8 @@ describe('where a message says a setting is', () => {
     ['the failed rows', STRINGS.FINISH_NEEDS.toast({ failedRows: true, ffmpeg: true }, 1), 'the failed rows in the Clips page\'s Render list, press'],
     ['the new takes', STRINGS.FINISH_NEEDS.toast({ ffmpeg: true }, 1), 'Start Render Batch in the Clips page\'s Render list.'],
     ['clips to keep as recorded', STRINGS.FINISH_NEEDS.toast({ copy: true, folder: true }, 1), 'Scan for Takes in the Clips page\'s Render list, tick Skip'],
+    // The backend's own (messages.rs, take_not_listed).
+    ['a take that is no longer listed', "D:\\captures\\take0001 isn't in the Render tab's list, so it was not deleted", "isn't in the Clips page's Render list, so it"],
     ['the players', STRINGS.PLAYERS.POV_OWN_SPRAY_RETIRED, 'Change it in Players and sprays.'],
   ])('%s: the Settings page’s section in the new look, as written in today’s', (_, text, part) => {
     look(true);
