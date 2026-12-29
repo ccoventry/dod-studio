@@ -1499,6 +1499,12 @@ button.danger-btn {
   to { transform: translateX(333%); }
 }
 
+/* The same slide for a block that is a 30% wide background (new_ui.css's `<progress>`). */
+@keyframes progress-indeterminate-behind {
+  from { background-position: -43% 0; }
+  to { background-position: 143% 0; }
+}
+
 /* A job's steps so far, with the block sliding over the running step's
    share only (step_bar.js, #956). */
 .progress-bar-container.step-bar {

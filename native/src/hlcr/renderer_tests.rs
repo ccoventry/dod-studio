@@ -350,7 +350,7 @@ async fn a_take_recorded_at_60_fps_is_learned_and_reserved_at_60_with_a_setting_
 
 /// #1918 review: a take rendered while its capture batch still runs has no
 /// take file when its render starts (#2010), so its frames are read at
-/// Render Settings' rate; a file written during the render does not move
+/// the rate the render is given; a file written during the render does not move
 /// what the render's end learns to the recorded rate.
 #[test]
 fn a_take_file_written_during_the_render_leaves_the_rate_it_learns() {
@@ -1124,6 +1124,7 @@ fn describe(updates: &[RenderUpdate]) -> Vec<String> {
             RenderUpdate::StopsShort(id, short) => {
                 format!("{id} stops at {} of {}", short.frames, short.of)
             }
+            RenderUpdate::Frames(id, frames) => format!("{id} frames {frames}"),
             RenderUpdate::Finished(id, ok, err) => {
                 format!("{id} finished {ok} {}", err.as_deref().unwrap_or("-"))
             }

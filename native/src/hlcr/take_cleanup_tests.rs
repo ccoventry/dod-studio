@@ -987,3 +987,45 @@ fn takes_outside_the_destinations_folders_are_never_planned() {
     );
     assert!(matches!(plan, RoomPlan::Short { .. }), "{plan:?}");
 }
+
+/// A sound file HLAE never finished: its header's `data` size is 0 with sound
+/// after it, as while the game still writes it.
+fn write_unfinished_sound(take: &Path) {
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&[1, 0, 2, 0]);
+    wav.extend_from_slice(&22050u32.to_le_bytes());
+    wav.extend_from_slice(&88200u32.to_le_bytes());
+    wav.extend_from_slice(&[4, 0, 16, 0]);
+    wav.extend_from_slice(b"data\0\0\0\0");
+    wav.resize(wav.len() + 88200, 0);
+    std::fs::write(take.join("sound.wav"), wav).unwrap();
+}
+
+/// A take whose sound was never finished is still being recorded, or was cut
+/// short: neither moment of clean-up takes it, whatever its render history
+/// says. It goes once its sound is whole.
+#[test]
+fn a_take_whose_sound_is_unfinished_stays() {
+    let capture = Scratch::new("take_cleanup_unfinished_sound");
+    let a = rendered(&capture, "a.mov");
+    let take = take_with_history(
+        &capture,
+        "chain_01_b0",
+        vec![attempt("all", 100, RenderOutcome::Finished, &a)],
+    );
+    let whole_sound = std::fs::read(take.join("sound.wav")).unwrap();
+    write_unfinished_sound(&take);
+    let dirs = vec![capture.path().to_path_buf()];
+    assert_eq!(
+        kept_after_finish(&take, in_place),
+        Some(KeptAfterFinish::Partial(
+            crate::obs::take_state::PartialTake::SoundUnfinished
+        ))
+    );
+    assert_eq!(finished_takes(&dirs, &HashSet::new()), vec![]);
+
+    std::fs::write(take.join("sound.wav"), whole_sound).unwrap();
+    assert_eq!(kept_after_finish(&take, in_place), None);
+    assert_eq!(finished_takes(&dirs, &HashSet::new()).len(), 1);
+}
