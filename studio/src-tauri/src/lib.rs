@@ -26,6 +26,7 @@ mod crash_maps_manager;
 mod crash_notice_cmd;
 mod damaged_demo_notices;
 mod dem_open_with;
+mod demo_backup_manager;
 mod demo_cache_cmd;
 mod demo_preview;
 mod demo_rename_manager;
@@ -219,6 +220,7 @@ pub fn run() {
         .manage(ScanManager::default())
         .manage(settings_manager)
         .manage(AuditManager::default())
+        .manage(demo_backup_manager::DemoBackupManager::default())
         .manage(demo_split_manager::DemoSplitManager::default())
         .manage(demo_repair_manager::DemoRepairManager::default())
         .manage(protocol47_convert_manager::Protocol47ConvertManager::default())
@@ -442,6 +444,10 @@ pub fn run() {
             audit_cmd::delete_audit_files,
             audit_cmd::list_fixed_drives,
             audit_cmd::cancel_audit,
+            demo_backup_manager::demo_backup_folders,
+            demo_backup_manager::scan_demo_backups,
+            demo_backup_manager::copy_demo_backups,
+            demo_backup_manager::cancel_demo_backup,
             crash_maps_manager::crash_map_warnings,
             report_cmd::report_files,
             report_cmd::report_check_files,

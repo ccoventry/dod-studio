@@ -1,15 +1,13 @@
 use super::*;
+use crate::test_support::Scratch;
 use std::fs;
 
-/// A folder of demos and a backup folder, gone when dropped.
-struct Folders(PathBuf);
+/// A folder of demos and a backup folder.
+struct Folders(Scratch);
 
 impl Folders {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("folder_backup_{tag}_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(Scratch::new(&format!("folder_backup_{tag}")))
     }
 
     fn write(&self, name: &str, contents: &[u8]) -> PathBuf {
@@ -17,12 +15,6 @@ impl Folders {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, contents).unwrap();
         path
-    }
-}
-
-impl Drop for Folders {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

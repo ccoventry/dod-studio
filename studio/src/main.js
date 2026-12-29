@@ -21,6 +21,7 @@ import { initRenderWhileCapturing } from './render_while_capturing.js';
 import { initAuditorPane } from './auditor_pane.js';
 import { initAuditorTabs } from './auditor_tabs.js';
 import { initSplitPane } from './split_pane.js';
+import { createBackupPane } from './backup_pane.js';
 import { createRepairPane } from './repair_pane.js';
 import { createP47ConvertPane } from './p47_convert_pane.js';
 import { createQueueRepair } from './queue_repair.js';
@@ -202,7 +203,8 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Initialize modular UI panes
   initThemedConfirm();
   initAuditorPane({ getDemos: queue.getDemos, onSettingsChange: () => persistAppSettings() });
-  initAuditorTabs();
+  const backupPane = createBackupPane({ onSettingsChange: () => persistAppSettings() }); // Backups (#1331)
+  initAuditorTabs((tab) => { if (tab === 'backups') backupPane?.refresh(); });
   initSplitPane();
   createRepairPane(); // Damaged Demos (#15)
   createP47ConvertPane(); // its old protocol-47 demos (#1553)

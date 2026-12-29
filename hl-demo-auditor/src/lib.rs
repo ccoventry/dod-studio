@@ -12,6 +12,8 @@ mod keys;
 mod lanes;
 pub mod messages;
 pub mod repair;
+#[cfg(test)]
+mod test_support;
 mod walk;
 mod zips;
 /// The demo key's hash, defined once in `analysis` (#1107).

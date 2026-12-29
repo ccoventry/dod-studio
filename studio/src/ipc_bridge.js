@@ -1454,6 +1454,46 @@ export async function cancelAudit() {
     });
 }
 
+// ── Demo Auditor: Backups (#1331) ───────────────────────────────────────────
+
+/** Each backup folder now: `[{ path, exists, free_bytes (null when unknown) }]`. */
+export async function demoBackupFolders(folders) {
+  return invoke("demo_backup_folders", { folders })
+    .catch((err) => {
+      console.error("IPC Execution Error (demo_backup_folders):", err);
+      throw err;
+    });
+}
+
+/** Which demos in `folders` have a copy in one of `backups`: `{ demos: [{ path,
+ *  size_bytes, copies: [{ path, size_only }], in_cloud, unreadable }],
+ *  missing_folders, missing_backups, cancelled }`. */
+export async function scanDemoBackups(folders, backups) {
+  return invoke("scan_demo_backups", { folders, backups })
+    .catch((err) => {
+      console.error("IPC Execution Error (scan_demo_backups):", err);
+      throw err;
+    });
+}
+
+/** Copies `demos`, found in `folders`, to the `backup` folder. Resolves
+ *  `{ copied: [{ from, to, made }], failed: [{ path, why }], cancelled, stopped }`. */
+export async function copyDemoBackups({ demos, folders, backup }) {
+  return invoke("copy_demo_backups", { demos, folders, backup })
+    .catch((err) => {
+      console.error("IPC Execution Error (copy_demo_backups):", err);
+      throw err;
+    });
+}
+
+export async function cancelDemoBackup() {
+  return invoke("cancel_demo_backup")
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_demo_backup):", err);
+      throw err;
+    });
+}
+
 // ── Demo Auditor: Rename Demos (#469) ──────────────────────────────────────
 
 export async function demoRenameList(folder) {

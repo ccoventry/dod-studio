@@ -1226,8 +1226,9 @@
               <h3 data-str="AUDITOR.PANEL_TITLE">Demo Auditor</h3>
             </div>
             <div class="panel-body">
-              <!-- Split Maps and Rename Demos use this folder; Duplicates has its
-                   own list, so auditor_tabs.js hides this row there (#844). -->
+              <!-- Split Maps and Rename Demos use this folder; Duplicates (#844)
+                   and Backups (#1331) have their own lists, so auditor_tabs.js
+                   hides this row there. -->
               <div class="input-row" id="audit-target-row">
                 <label data-str="AUDITOR.TARGET_FOLDER_LABEL">Target Folder:</label>
                 <input type="text" id="audit-target-folder-input" data-str-placeholder="AUDITOR.TARGET_FOLDER_PLACEHOLDER" placeholder="Folder of demos..." style="flex: 1;" />
@@ -1239,6 +1240,7 @@
                 <button type="button" class="auditor-tab-btn" role="tab" aria-selected="false" data-auditor-tab="split" data-str="AUDITOR.TAB_SPLIT">Split Maps</button>
             <button type="button" class="auditor-tab-btn" role="tab" aria-selected="false" data-auditor-tab="rename" data-str="AUDITOR.TAB_RENAME">Rename Demos</button>
                 <button type="button" class="auditor-tab-btn" role="tab" aria-selected="false" data-auditor-tab="repair" data-str="REPAIR.TAB">Damaged Demos</button>
+                <button type="button" class="auditor-tab-btn" role="tab" aria-selected="false" data-auditor-tab="backups" data-str="BACKUPS.TAB">Backups</button>
               </div>
             </div>
           </div>
@@ -1410,6 +1412,55 @@
                   </table>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <!-- Backups (#1331): backup_pane.js. Which demos have a copy in a backup
+               folder, and Back Up, which copies the ones that don't. -->
+          <div class="auditor-tab-panel" data-auditor-panel="backups" hidden>
+            <div class="egui-panel" style="margin-top: 10px;">
+              <div class="panel-header">
+                <h3 data-str="BACKUPS.TITLE">Back Up Demos</h3>
+              </div>
+              <div class="panel-body">
+                <p class="split-hint" data-str="BACKUPS.HINT"></p>
+                <div class="backup-folders">
+                  <div>
+                    <label data-str="BACKUPS.DEMO_FOLDERS_LABEL">Folders with demos:</label>
+                    <ul id="backup-demo-folder-list" class="audit-folder-list"></ul>
+                    <button id="backup-add-demo-folder-btn" type="button" data-str="BACKUPS.ADD_DEMO_FOLDER">Add Folder…</button>
+                  </div>
+                  <div>
+                    <label data-str="BACKUPS.BACKUP_FOLDERS_LABEL">Backup folders:</label>
+                    <ul id="backup-folder-list" class="audit-folder-list"></ul>
+                    <button id="backup-add-folder-btn" type="button" data-str="BACKUPS.ADD_BACKUP_FOLDER">Add Backup Folder…</button>
+                  </div>
+                </div>
+                <div class="row-inputs">
+                  <button id="backup-check-btn" class="primary-btn" disabled data-str="BACKUPS.CHECK_BUTTON">Check Backups</button>
+                  <button id="backup-copy-btn" class="primary-btn" disabled data-str="BACKUPS.COPY_BUTTON">Back Up</button>
+                  <label id="backup-target-wrap" class="backup-target" hidden data-str-title="BACKUPS.TARGET_TITLE"><span data-str="BACKUPS.TARGET_LABEL">to</span> <select id="backup-target"></select></label>
+                  <button id="backup-cancel-btn" disabled data-str="BACKUPS.CANCEL_BUTTON">Cancel</button>
+                </div>
+                <div id="backup-progress" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+                <p class="status-indicator">
+                  <span id="backup-status"></span>
+                  <br><span id="backup-current" class="text-muted audit-status-current"></span>
+                </p>
+              </div>
+            </div>
+            <div class="table-wrapper" style="margin-top: 10px; max-height: max(280px, calc(100vh - 520px));">
+              <table id="backup-table" class="analyzer-table backup-table">
+                <thead>
+                  <tr>
+                    <th data-str="BACKUPS.COL_DEMO">Demo</th>
+                    <th data-str="BACKUPS.COL_SIZE">Size</th>
+                    <th data-str="BACKUPS.COL_STATE">Backed Up</th>
+                    <th data-str="BACKUPS.COL_WHERE">Where</th>
+                  </tr>
+                </thead>
+                <tbody id="backup-body"></tbody>
+              </table>
             </div>
           </div>
 
