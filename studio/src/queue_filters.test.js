@@ -66,6 +66,16 @@ describe('matchesQuickFilters', () => {
     expect(matchesQuickFilters(singles, f)).toBe(false);
   });
 
+  it('a list of kills filters needs every one of them, not in one highlight', () => {
+    const headshots = ['yes'];
+    const both = [KILLS_FILTER.MULTI_KILL, KILLS_FILTER.HEADSHOT];
+    const apart = { local_player_index: 2, streaks: [{ ...streak(2, 1), headshots }, streak(2, 3)] };
+    expect(matchesQuickFilters(apart, { kills: both })).toBe(true);
+    expect(matchesQuickFilters(multi, { kills: both })).toBe(false);
+    expect(matchesQuickFilters({ local_player_index: 2, streaks: [{ ...streak(2, 1), headshots }] }, { kills: both })).toBe(false);
+    expect(matchesQuickFilters(noKills, { kills: [] })).toBe(true);
+  });
+
   it('recorder-only hides demos with no resolvable recording player', () => {
     expect(matchesQuickFilters(ownerless, { ownerOnly: true })).toBe(false);
     expect(matchesQuickFilters(multi, { ownerOnly: true })).toBe(true);

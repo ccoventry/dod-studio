@@ -142,8 +142,8 @@ describe('setup checklist (#599)', () => {
   });
 
   it('the next step is the first required one missing, then the first optional one', () => {
-    expect(setupChecklist({ ...complete, targetDrives: [], ffmpegUsable: false }).nextIndex).toBe(stepIndex('captures'));
-    expect(setupChecklist({ ...complete, ffmpegUsable: false }).nextIndex).toBe(stepIndex('ffmpeg'));
+    expect(setupChecklist({ ...complete, targetDrives: [], ffmpegUsable: false }).nextIndex).toBe(SETUP_STEPS.indexOf('captures'));
+    expect(setupChecklist({ ...complete, ffmpegUsable: false }).nextIndex).toBe(SETUP_STEPS.indexOf('ffmpeg'));
     expect(setupChecklist(complete).nextIndex).toBe(0);
   });
 
@@ -153,8 +153,37 @@ describe('setup checklist (#599)', () => {
   });
 
   it('stepIndex falls back to the first step for an unknown key', () => {
-    expect(stepIndex('hlae')).toBe(1);
-    expect(stepIndex('nope')).toBe(0);
+    const { steps } = setupChecklist(complete);
+    expect(stepIndex(steps, 'hlae')).toBe(1);
+    expect(stepIndex(steps, 'nope')).toBe(0);
+  });
+
+  describe('by what Studio is used for', () => {
+    const stepsOf = (use) => setupChecklist({ use }).steps.map((s) => s.key);
+
+    it('asks each answer for the steps it needs, the question first', () => {
+      for (const use of ['', 'editing', 'sharing']) expect(stepsOf(use)).toEqual(['use', ...SETUP_STEPS]);
+      expect(stepsOf('commands')).toEqual(['use', 'hl', 'hlae']);
+      expect(stepsOf('demos')).toEqual(['use', 'hl', 'hlae', 'demos']);
+    });
+
+    it('never puts the question to someone who already used Studio', () => {
+      expect(stepsOf('capture')).toEqual(SETUP_STEPS);
+      expect(stepsOf(undefined)).toEqual(SETUP_STEPS);
+    });
+
+    it('starts at the question while it has no answer', () => {
+      const open = setupChecklist({ ...complete, use: '' });
+      expect([open.allRequiredDone, open.nextIndex]).toEqual([false, 0]);
+      expect(setupChecklist({ hlPath: complete.hlPath, use: 'commands' }).nextIndex).toBe(2);
+    });
+
+    it('is done without a capture folder for an answer that needs none', () => {
+      const noFolders = { ...complete, targetDrives: [], renderExportDirs: [], demoCount: 0 };
+      expect(setupChecklist({ ...noFolders, use: 'commands' }).allRequiredDone).toBe(true);
+      expect(setupChecklist({ ...noFolders, use: 'demos' }).allRequiredDone).toBe(true);
+      expect(setupChecklist({ ...noFolders, use: 'sharing' }).allRequiredDone).toBe(false);
+    });
   });
 });
 

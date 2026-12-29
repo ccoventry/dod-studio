@@ -22,6 +22,7 @@
 
 import { scanGameConfigs } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { escapeHtml } from './html.js';
 
 const EMPTY = {
@@ -107,7 +108,7 @@ export function describeSource(v, cvar) {
     case 'studioSettings':
       return STRINGS.CFG.sourceStudioSettings(v.line);
     case 'app':
-      return STRINGS.CFG.sourceApp(STRINGS.CFG.SETTING_FOR_CVAR[cvar.toLowerCase()] || STRINGS.CFG.UNKNOWN_SETTING);
+      return STRINGS.CFG.sourceApp(placesNow(STRINGS.CFG.SETTING_FOR_CVAR[cvar.toLowerCase()] || STRINGS.CFG.UNKNOWN_SETTING));
     case 'before':
       return STRINGS.CFG.sourceBefore(v.offsetSeconds);
     case 'after':
@@ -144,7 +145,11 @@ function filteredSection(rows) {
   return section(STRINGS.CFG.FILTERED_TITLE, STRINGS.CFG.FILTERED_ADVICE, items, 'var(--warn-salmon)');
 }
 
-function section(title, advice, rows, accent) {
+/** Why a banned command is, and the setting to use instead. */
+const bannedReason = (banned) => placesNow(STRINGS.CFG.BANNED_REASONS[banned.cvar]);
+
+function section(title, text, rows, accent) {
+  const advice = placesNow(text);
   const style = accent ? ` style="color:${accent}"` : '';
   return `
       <strong${style}>${title}</strong>
@@ -251,7 +256,7 @@ function render() {
   // merely advisory.
   if (bannedInit.length > 0) {
     const rows = bannedInit
-      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, STRINGS.CFG.BANNED_REASONS[b.cvar]))}</code></li>`)
+      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, bannedReason(b)))}</code></li>`)
       .join('');
     initParts.push(section(STRINGS.CFG.BANNED_TITLE, STRINGS.CFG.BANNED_ADVICE, rows, 'var(--danger)'));
   }
@@ -320,7 +325,7 @@ function render() {
   // First of all — this one blocks Start Capture Batch.
   if (bannedScheduled.length > 0) {
     const rows = bannedScheduled
-      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, STRINGS.CFG.BANNED_REASONS[b.cvar]))}</code></li>`)
+      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, bannedReason(b)))}</code></li>`)
       .join('');
     schedParts.push(section(STRINGS.CFG.BANNED_TITLE, STRINGS.CFG.BANNED_ADVICE, rows, 'var(--danger)'));
   }

@@ -14,7 +14,8 @@ pub fn leftovers_removed(
     took: std::time::Duration,
 ) -> String {
     format!(
-        "[update] removed {removed} folder(s) earlier updates left in {} ({failed} could not be removed) in {} ms",
+        "[update] removed {} earlier updates left in {} ({failed} could not be removed) in {} ms",
+        native::utils::plural::counted(removed, "folder", "folders"),
         temp.display(),
         took.as_millis()
     )
