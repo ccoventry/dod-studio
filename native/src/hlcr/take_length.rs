@@ -5,9 +5,10 @@
 //! full of files and Render Studio admits it, so "captured" and "renderable"
 //! both pass; only its length gives it away. HLAE writes the clip's audio
 //! itself, to `sound.wav` beside the video, so the audio runs the whole clip
-//! even when the video stops: a video well short of its audio is a partial
-//! take. Not captured, so never rendered or deleted automatically, the same
-//! as a clip Cancel cut short (#1081).
+//! even when the video stops: a video well short of its audio, whichever of
+//! the take's streams it is, is a partial take. Not captured, so never
+//! rendered or deleted automatically, the same as a clip Cancel cut short
+//! (#1081).
 //!
 //! The audio is the yardstick because it measures what HLAE actually ran.
 //! The batch's planned record span is the fallback: since #1084 it is on
@@ -97,7 +98,11 @@ pub fn short_take(
         return None;
     }
     take_folders(block_folder).into_iter().find_map(|folder| {
-        let frames = super::scanner::take_frame_count(&folder)?;
+        // The shortest stream: HLAE writes each with an FFmpeg of its own, and
+        // a HUD stream that stopped alone freezes the HUD's video.
+        let frames = super::scanner::stream_frame_counts(&folder)
+            .into_iter()
+            .min()?;
         let (expected_secs, against) = expected_length(&folder, plan)?;
         let video_secs = frames as f64 / f64::from(capture_fps);
         is_short(video_secs, expected_secs).then_some(ShortTake {
@@ -365,6 +370,36 @@ mod tests {
         let whole = Scratch::new("take_length_bmp_whole");
         bmp_take(&whole.path().join("take0000"), 30, 3.0);
         assert_eq!(short_take(whole.path(), 10, None), None);
+    }
+
+    /// HLAE writes each stream with an FFmpeg of its own: a HUD stream that
+    /// stopped early leaves the picture whole and the HUD's video frozen.
+    #[test]
+    fn a_take_is_as_long_as_its_shortest_stream() {
+        let block = Scratch::new("take_length_hud_stopped");
+        let take = block.path().join("take0000");
+        bmp_take(&take, 100, 10.0);
+        let hud = |name: &str, frames: usize| {
+            let stream = take.join(name);
+            std::fs::create_dir_all(&stream).unwrap();
+            for i in 0..frames {
+                std::fs::write(stream.join(format!("{i:05}.bmp")), b"bmp").unwrap();
+            }
+        };
+        hud("hudcolor", 100);
+        hud("hudalpha", 97);
+        assert_eq!(short_take(block.path(), 10, None), None);
+        std::fs::remove_dir_all(take.join("hudalpha")).unwrap();
+        hud("hudalpha", 40);
+        assert_eq!(
+            short_take(block.path(), 10, None).map(|s| s.video_secs),
+            Some(4.0)
+        );
+        // A stream that can't be counted says nothing, as before.
+        std::fs::remove_dir_all(take.join("hudalpha")).unwrap();
+        std::fs::create_dir_all(take.join("extra")).unwrap();
+        std::fs::write(take.join("extra").join("video.mp4"), b"not counted").unwrap();
+        assert_eq!(short_take(block.path(), 10, None), None);
     }
 
     /// A plan `secs` long, recorded at real time.
