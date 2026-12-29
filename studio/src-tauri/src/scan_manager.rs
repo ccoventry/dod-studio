@@ -14,6 +14,7 @@ use crate::scan_known::{EndBeforeParse, QueuedDemo, QueuedFile, modified_unix_se
 use hl_demo_auditor::repair::lost_directory_in;
 use hl_demo_auditor::test_demos::TestDemoFilter;
 use native::log_markdown;
+use native::maps::crossing::WallMap;
 use native::maps::wall_check::WallMaps;
 use native::moved_demos::{KnownDemo, same_path_key};
 use native::patch::CaptureStreak;
@@ -226,6 +227,29 @@ struct FileIdentity {
     tail: Option<String>,
 }
 
+/// A highlight as the queue holds it, with what its clip name and its tags
+/// say beyond the streak. `map` is the demo's own (`WallMaps::of`).
+pub(crate) fn with_facts(
+    streak: CaptureStreak,
+    analysis: &::analysis::Analysis,
+    map: Option<&WallMap>,
+) -> SerializedStreak {
+    let first_kill_tick = streak.kills.first().map_or(streak.start_tick, |k| k.0);
+    let facts =
+        native::clip_facts::streak_facts(analysis, map, streak.player_index, first_kill_tick)
+            .unwrap_or_default();
+    SerializedStreak {
+        faction: Some(facts.faction).filter(|f| !f.is_empty()),
+        victims: facts.victims,
+        victim_factions: facts.victim_factions,
+        headshots: facts.headshots,
+        flag_tags: facts.flag_tags,
+        shots: facts.shots,
+        through: facts.through,
+        ..SerializedStreak::from(streak)
+    }
+}
+
 /// One scanned demo as the queue holds it, stamped with the version of
 /// highlight detection that listed its highlights.
 fn serialized_demo(
@@ -252,27 +276,12 @@ fn serialized_demo(
 
     let map = maps.of(file, analysis);
 
-    let serialized_streaks: Vec<SerializedStreak> = streaks
+    let streaks = streaks
         .into_iter()
         .map(|mut s| {
             s.match_start_tick = match_start_tick;
             s.frame_times = frame_times_arc.clone();
-            let facts = native::clip_facts::streak_facts(
-                analysis,
-                map.as_deref(),
-                s.player_index,
-                s.kills.first().map_or(s.start_tick, |k| k.0),
-            )
-            .unwrap_or_default();
-            let mut serialized = SerializedStreak::from(s);
-            serialized.faction = Some(facts.faction).filter(|f| !f.is_empty());
-            serialized.victims = facts.victims;
-            serialized.victim_factions = facts.victim_factions;
-            serialized.headshots = facts.headshots;
-            serialized.flag_tags = facts.flag_tags;
-            serialized.shots = facts.shots;
-            serialized.through = facts.through;
-            serialized
+            with_facts(s, analysis, map.as_deref())
         })
         .collect();
 
@@ -283,7 +292,7 @@ fn serialized_demo(
         is_pov,
         local_player_index,
         playback_frames,
-        streaks: serialized_streaks,
+        streaks,
         file_key: identity.key,
         file_tail: identity.tail,
         map_name: Some(analysis.demo_info.map_name.clone()).filter(|m| !m.is_empty()),

@@ -48,6 +48,23 @@ const detailTried = (tried) => {
 // The offer, or what the last repair came to once one was tried. Only the
 // offer is replaced: 'cannot', 'split' and 'running' say more than the try.
 const detailOffer = (offer, tried) => (tried && offer === 'offered' ? detailTried(tried) : (DETAIL_OFFER[offer] || ''));
+// What follows "Damaged at 5:00". `after` is what a repair tried in memory says of the
+// highlights past the damage (#2299, after_damage_logic.js's afterDamageFacts), or null.
+const afterIt = (offer, tried, after) => {
+  if (after?.count === undefined) {
+    return `: highlights after this aren't listed.${after ? ' Looking for what Repair brings back…' : detailOffer(offer, tried)}`;
+  }
+  const { count, shown, laterMaps } = after;
+  const greyed = shown > 0 ? `, ${shown < count ? `${shown} of them ` : ''}greyed at the end of the list` : '';
+  const allHidden = `the Player box hides ${plural(count, 'it', 'them')}`;
+  const hidden = shown < count ? ` (${shown > 0 ? 'the Player box hides the rest' : allHidden})` : '';
+  const back = count > 0
+    ? `${counted(count, 'highlight', 'highlights')} after this${greyed}${hidden}`
+    : `more of the recording, with no highlights ${laterMaps ? 'on its first map' : 'in it'}`;
+  // Only a demo's first map is listed; a split makes a demo of each.
+  const maps = laterMaps ? ' Repair & Split can list more from its later maps.' : '';
+  return `. Repair brings back ${back}.${maps}${offer === 'running' ? DETAIL_OFFER.running : ''}`;
+};
 // A demo cut off before its end (#1983): nothing follows the cut, so its
 // repair is for the console, whose playdemo refuses the file until then. A
 // tried repair takes the place of the "Repair it if" offer; a saved one did
@@ -298,14 +315,16 @@ export const REPAIR_STRINGS = {
     // answered), 'offered', 'cut_off', 'cannot' (no gap to cut out), 'split'
     // (its repair is already split next to it), 'running' (a repair of it is
     // under way) or 'none'. `tried`: what its last repair came to, or null
-    // (detailTried above). `part` is a group's `{ number, count, name }`.
+    // (detailTried above). `after`: what comes after the damage (afterIt above).
+    // `part` is a group's `{ number, count, name }`.
     // Nothing follows a cut, so a cut-off demo's line has no highlights to miss.
-    detailDamaged: (clock, offer, tried = null) => offer === 'cut_off'
+    detailDamaged: (clock, offer, tried = null, after = null) => offer === 'cut_off'
       ? `Damaged demo: ${cutOffOrTried(clock, tried)}`
-      : `Damaged at ${clock}: highlights after this aren't listed.${detailOffer(offer, tried)}`,
-    detailPartDamaged: ({ number, count, name }, clock, offer, tried = null) => offer === 'cut_off'
+      : `Damaged at ${clock}${afterIt(offer, tried, after)}`,
+    detailPartDamaged: ({ number, count, name }, clock, offer, tried = null, after = null) => offer === 'cut_off'
       ? `Part ${number}/${count} (${name}) is damaged: ${cutOffOrTried(clock, tried)}`
-      : `Part ${number}/${count} (${name}) is damaged at ${clock}: highlights after this aren't listed.${detailOffer(offer, tried)}`,
+      : `Part ${number}/${count} (${name}) is damaged at ${clock}${afterIt(offer, tried, after)}`,
+    detailLooking: (percent) => ` ${percent}%`,
     detailAfterRoll: (count, seconds, repairFirst) => `${count} highlight${count === 1 ? ' ends' : 's end'} within ${seconds} s of the damage: a capture runs that long past its last kill (Stop Trail + Post-roll) and can stop short.${repairFirst ? ' Repair first.' : ''}`,
     // The game's damaged-demo notice (#1373, damaged_demo_toast.js).
     gameDamaged: (name, clock) => (clock

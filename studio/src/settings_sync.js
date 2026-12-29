@@ -121,6 +121,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     const notifyUpdates = document.querySelector('#config-notify-updates')?.checked ?? true;
     const updateChannel = selectValueKeeping(document.querySelector('#config-update-channel'), 'stable');
     const autoCheckUpdates = document.querySelector('#config-auto-check-updates')?.checked ?? true;
+    const autoCheckHlae = document.querySelector('#config-auto-check-hlae')?.checked ?? null;
 
     const recordStartLead = numberField('#config-record-start-lead', 5.0);
     const recordStopTrail = numberField('#config-record-stop-trail', 5.0);
@@ -191,6 +192,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       notify_updates: notifyUpdates,
       update_channel: updateChannel,
       auto_check_updates: autoCheckUpdates,
+      auto_check_hlae: autoCheckHlae,
       clip_name_template: getClipNameTemplate(),
       demo_rename_pov_template: getDemoRenameTemplates().pov,
       demo_rename_hltv_template: getDemoRenameTemplates().hltv,
@@ -402,6 +404,10 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   setSelectKeeping(document.querySelector('#config-update-channel'), settings.update_channel || 'stable', 'stable');
   const autoCheckUpdatesEl = document.querySelector('#config-auto-check-updates');
   if (autoCheckUpdatesEl) autoCheckUpdatesEl.checked = settings.auto_check_updates !== false;
+  // A settings file from before this box follows the one above, so someone
+  // who turned Studio's own checks off isn't given a new one (#1492).
+  const autoCheckHlaeEl = document.querySelector('#config-auto-check-hlae');
+  if (autoCheckHlaeEl) autoCheckHlaeEl.checked = settings.auto_check_hlae ?? settings.auto_check_updates !== false;
   applyDemOpenTarget(settings.dem_open_target);
   setKeptJsonProjects(settings.kept_json_projects);
   setClipNameTemplate(settings.clip_name_template);

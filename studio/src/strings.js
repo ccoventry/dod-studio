@@ -46,6 +46,7 @@ import { POP_UPS_STRINGS } from './strings/pop_ups.js';
 import { FIND_BY_PLAYER_STRINGS } from './strings/find_by_player.js';
 import { WATCH_IN_GAME_STRINGS } from './strings/watch_in_game.js';
 import { QUEUE_ATTENTION_STRINGS } from './strings/queue_attention.js';
+import { AFTER_DAMAGE_STRINGS } from './strings/after_damage.js';
 import { FINISH_NEEDS_STRINGS } from './strings/finish_needs.js';
 
 // One area per file under strings/, so a feature PR edits its own area's file and
@@ -64,6 +65,7 @@ export const STRINGS = {
   ...CAPTURE_CONFIG_STRINGS,
   ...CAPTURE_STRINGS,
   ...RENDER_STRINGS,
+  ...AFTER_DAMAGE_STRINGS,
   ...REPAIR_STRINGS,
   ...AUDITOR_STRINGS,
   ...ANALYZER_STRINGS,
