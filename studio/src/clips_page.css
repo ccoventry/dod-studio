@@ -284,9 +284,14 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 }
 
 .clips-run > .clips-run-btn[aria-disabled="true"] {
-  background: var(--panel-raised);
-  color: var(--muted);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text-faint);
   cursor: not-allowed;
+}
+
+.clips-run > .clips-run-btn[aria-disabled="true"] > .clips-run-count {
+  color: inherit;
 }
 
 /* It stands beside the number it is part of. */
@@ -495,8 +500,10 @@ html.new-ui .modal .clips-needs .page-link:hover:not(:disabled):not(.primary-btn
 }
 
 .clips-strip-again:disabled {
-  background: var(--panel-raised);
-  color: var(--muted);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text-faint);
+  opacity: 1;
 }
 
 .clips-strip-close {
@@ -512,7 +519,8 @@ html.new-ui .modal .clips-needs .page-link:hover:not(:disabled):not(.primary-btn
   margin: 8px 0 0 !important;
 }
 
-.clips-strip .progress-bar-fill {
+.clips-strip .progress-bar-fill,
+.clips-strip .progress-bar-step::after {
   background: var(--strip-colour);
 }
 
