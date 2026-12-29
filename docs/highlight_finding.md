@@ -151,6 +151,47 @@ this leaves open:
   ways: it takes how an entity is drawn from the demo, the app from the map, and it counts any break message
   that fits, also for a brush that had left the snapshot before. In all 28 every breakable missing at the end had been sent before, so "not sent yet" is untested.
 
+## Flicks (#621)
+
+`RecorderShot::turn` (`analysis/src/view_turn.rs`): how far the recording player's view turned into each of
+their kills in a POV demo, over the last 0.25 s and 0.6 s, and its fastest moment, all as seen on the screen (a
+shot fired zoomed in has its whole turn scaled by 90 over the field of view). The **Flick (WIP)** tag is told
+from it, for rifles and sniper rifles only: 16 degrees or more, a peak of 240 degrees a second or more, and at
+least 70% of the 0.6 s turn in the last 0.25 s.
+
+**What a flick is** is a matter of taste, so the cutoffs come from one player's: the mouse moves really fast, in
+one motion, to hit the target. Measured 2026-12-25 with the probe on branch `rnd/flick-automatics-621` (counted
+by `tag_survey.mjs` at `4b26ddd51`) over 155 POV demo files from six recorders at one event,
+a kill that is also in a piece cut from its demo counted once:
+
+| Checked against | Tagged |
+|---|---|
+| Clips the player called a flick, on seeing them | 3 of 3 |
+| Clips they called maybe one | 1 of 2 |
+| Clips they said were none | 1 of 6 |
+| Kills a movie note calls a flick | 12 of 15 |
+| All rifle and sniper rifle kills | 74 of 2,306 (3%) |
+
+The figures are the probe's. The app measures the same way but rounds after scaling where the probe rounded
+before, which can move a kill or two at the cutoffs. A few of the 2,306 are in no highlight Studio lists.
+
+- **Why it says work in progress.** Only five of the tagged kills were judged: three yes, one maybe, one no.
+  That is no rate. The one wrong tag turned 22 degrees at 369 a second, more than one clip that got a yes and
+  faster than another, so no line through turn and speed leaves it out and keeps those two.
+- **Most of the notes and of the tagged kills are one recorder's**, so another player's style is hardly tested.
+- **The zoom is the shot's.** A quickscope's turn from before the scope was up is scaled too, so a slow, small
+  one can pass; and a shot fired before the server's zoom arrived isn't scaled at all.
+- **The peak depends on the demo.** A POV demo's frames are the packets it got, not the player's own frames
+  (25 ms apart in `ci_fixture.dem`), and a longer step averages the speed over more time, so a demo with fewer
+  packets a second misses flicks.
+- **The three notes it misses** are without a scope, at peaks of 176 to 210. The peak could be anywhere from
+  226 to 243 with the same answers on every judged clip.
+- **A looser line** (16 degrees at 200, without the one motion) found 13 of the notes and tagged 116 of 2,303
+  kills in an earlier count of the same demos.
+- **Automatics are left out.** None of the notes is on one. With the same rule 24 of 844 automatic kills are
+  tagged when the turn is measured to the round that killed, 36 to the first round of the burst and 17 both
+  ways: which of the two is a flick isn't settled. Of 141 pistol kills 3 pass.
+
 ## Alternatives checked
 
 | Alternative | Decision | Why |
