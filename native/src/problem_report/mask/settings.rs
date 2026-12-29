@@ -3,9 +3,11 @@
 //! address, `"api_key":"abc"`): the same ones that are hidden in the logs
 //! ([`secrets`](crate::problem_report::secrets)).
 
+use std::ops::Range;
+
 use super::Ticker;
 use super::bare_values::{BareValues, Source};
-use super::units::Units;
+use super::units::{Units, text_of};
 use crate::problem_report::secrets::secret_values;
 
 /// The shortest text that can hold a setting and its value (`pw=a`).
@@ -39,15 +41,13 @@ fn is_text_one_byte_off(units: &Units<'_>, at: usize) -> bool {
     })
 }
 
-/// Masks the value of every password-like setting, and adds it to `values`.
-/// Returns how many.
-pub(super) fn mask_secret_settings(
+/// Calls `visit` with where every password-like setting's value lies.
+fn each_secret_setting(
     units: &mut Units<'_>,
-    values: &mut BareValues,
     ticker: &mut Ticker<'_>,
-) -> usize {
+    mut visit: impl FnMut(&mut Units<'_>, Range<usize>),
+) {
     let step = units.width.bytes();
-    let mut masked = 0;
     let mut line = String::new();
     let mut at = 0;
     while at < units.bytes.len() {
@@ -66,19 +66,37 @@ pub(super) fn mask_secret_settings(
         }
         if line.len() >= MIN_TEXT_UNITS {
             for value in secret_values(&line) {
-                let from = at + value.start * step;
-                if !units.is_masked(from, value.len()) {
-                    // A character that isn't ASCII is not in `line` as itself.
-                    if !line[value.clone()].contains(NOT_ASCII) {
-                        values.add("", &line[value.clone()], None, Source::PasswordSetting);
-                    }
-                    units.mask_run(from, value.len());
-                    masked += 1;
-                }
+                visit(units, at + value.start * step..at + value.end * step);
             }
         }
         // One byte on when there is no text: see [`Units`].
         at = end.max(at + 1);
     }
+}
+
+/// Adds the value of every password-like setting to `values`.
+pub(super) fn learn_secret_settings(
+    units: &mut Units<'_>,
+    values: &mut BareValues,
+    ticker: &mut Ticker<'_>,
+) {
+    each_secret_setting(units, ticker, |units, value| {
+        if let Some(text) = text_of(units, &value) {
+            values.add("", &text, Source::PasswordSetting);
+        }
+    });
+}
+
+/// Masks the value of every password-like setting. Returns how many.
+pub(super) fn mask_secret_settings(units: &mut Units<'_>, ticker: &mut Ticker<'_>) -> usize {
+    let step = units.width.bytes();
+    let mut masked = 0;
+    each_secret_setting(units, ticker, |units, value| {
+        let len = value.len() / step;
+        if !units.is_masked(value.start, len) {
+            units.mask_run(value.start, len);
+            masked += 1;
+        }
+    });
     masked
 }

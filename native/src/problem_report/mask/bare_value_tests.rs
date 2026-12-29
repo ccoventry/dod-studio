@@ -4,7 +4,8 @@
 use super::dump_tests::{holds, masked, masked_memory, masked_piece, wide};
 use super::mask_bytes;
 use super::test_dump::{MemoryList, dump_of};
-use crate::problem_report::identity::{Identity, Variable, Variables};
+use crate::problem_report::code_page::ansi_form;
+use crate::problem_report::identity::Identity;
 
 const TOKEN: &str = "q7Rt2mZx9LbW4vKp";
 
@@ -44,14 +45,14 @@ fn a_value_studio_has_itself_goes_whatever_stands_around_it() {
         ("PROXY", "http://jo:words@proxy.example:80"),
     ]);
     for value in ["private words", TOKEN, "label_of-some/tool_12"] {
-        // What follows a `=` goes by its own rule.
-        for beside in (0..=u8::MAX).filter(|&b| b != b'=') {
+        for beside in 0..=u8::MAX {
             for bytes in [value.as_bytes().to_vec(), wide(value)] {
                 let memory = [&[1, 0, 0, beside], bytes.as_slice(), &[beside, 0, 0]].concat();
                 let left = masked_pieces(&[&memory], &identity).remove(0);
                 assert!(!holds(&left, value), "{value} beside {beside:#x}");
                 assert_eq!(left[..4], memory[..4]);
-                assert_eq!(left[left.len() - 3..], memory[memory.len() - 3..]);
+                // A `=` after it makes it a name with nothing after that.
+                assert_eq!(left[left.len() - 2..], [0, 0]);
             }
         }
     }
@@ -67,19 +68,108 @@ fn a_value_studio_has_itself_goes_whatever_stands_around_it() {
 
 #[test]
 fn a_value_that_is_not_ascii_goes_in_each_form_it_can_have() {
-    let value = "zoé two words";
-    let ansi = b"zo\xE9 two words";
-    let mut identity = identity_with(&[("NOTE", value)]);
-    let variables = identity.variables.iter().map(|v| Variable {
-        ansi_value: Some(ansi.to_vec()),
-        ..v.clone()
-    });
-    identity.variables = Variables::from_iter(variables.collect::<Vec<_>>());
-    for form in [value.as_bytes().to_vec(), wide(value), ansi.to_vec()] {
-        let memory = [b"\x01\0", form.as_slice(), b"\0\0"].concat();
-        let left = masked_pieces(&[&memory], &identity).remove(0);
-        assert!(left[2..left.len() - 2].iter().all(|&b| b == b'x' || b == 0));
+    let value = "mot-de-passe-été-1987";
+    let ansi = ansi_form(value).unwrap_or_else(|| value.into());
+    let forms = [value.as_bytes().to_vec(), wide(value), ansi];
+    let named = ["NOTE=1\0NAME=", "\x05CHAT_TOKEN=", "] rcon_password "];
+    for (name, form) in named.iter().flat_map(|n| forms.iter().map(move |f| (n, f))) {
+        let is_wide = form.len() == wide(value).len();
+        let [name, end] = [name, "\0"].map(|t| if is_wide { wide(t) } else { t.into() });
+        let held = [b"\x01\0".as_slice(), &name, form, &end, &end].concat();
+        for copy in &forms {
+            let copy = [b"\x01\0", copy.as_slice(), b"\0\0"].concat();
+            let left = masked_pieces(&[&copy, &held], &identity_with(&[])).remove(0);
+            assert_all_masked(&left[2..left.len() - 2]);
+        }
     }
+    let own = identity_with(&[("NOTE", value)]);
+    for copy in &forms {
+        let copy = [b"\x01\0", copy.as_slice(), b"\0\0"].concat();
+        let left = masked_pieces(&[&copy], &own).remove(0);
+        assert_all_masked(&left[2..left.len() - 2]);
+    }
+}
+
+fn assert_all_masked(bytes: &[u8]) {
+    assert!(bytes.iter().all(|&b| b == b'x' || b == 0), "{bytes:?}");
+}
+
+#[test]
+fn a_value_that_another_pass_masks_a_part_of_goes_whole() {
+    let values = [
+        "q7Rt2mZx9LbW4vKp==",
+        "q7Rt2mZx9LbW4vKp=rest/ofIt88",
+        r#"{"name":"jo words","token":"q7Rt2mZx9LbW4vKp","city":"some town"}"#,
+        "https://hub.example/x?username=bob&n=5",
+    ];
+    for value in values {
+        let block = format!("\x01\0NOTE={value}\0MODE=1\0\0");
+        for copy in [value.as_bytes().to_vec(), wide(value)] {
+            let copy = [b"\x01\0", copy.as_slice(), b"\0\0"].concat();
+            for (identity, block) in [
+                (identity_with(&[("NOTE", value)]), "\x01"),
+                (identity_with(&[]), block.as_str()),
+            ] {
+                let left = masked_pieces(&[&copy, block.as_bytes()], &identity).remove(0);
+                assert_all_masked(&left[2..left.len() - 2]);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_password_in_a_longer_text_goes_everywhere() {
+    for text in [
+        "GET /x?token=@&map=dod_anzio HTTP/1.1",
+        "password=@; user=jo",
+        "password=\"@\"",
+        "authorization=\"@\", next",
+        "Cookie: session_token=@; path=/",
+        "hl.exe -game=dod +rcon_password @ +connect 1",
+        "PROXY=http://jo:@@proxy.example:80",
+    ] {
+        let named = format!("\x01\0\x05{}\0", text.replacen('@', TOKEN, 1));
+        let copy = format!("\x01\0{TOKEN}\0");
+        for (named, copy) in [
+            (named.clone().into_bytes(), wide(&copy)),
+            (wide(&named), copy.into_bytes()),
+        ] {
+            for pieces in [[&named[..], &copy], [&copy, &named]] {
+                for left in masked_pieces(&pieces, &identity_with(&[])) {
+                    assert!(!holds(&left, TOKEN), "{text}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn two_values_that_overlap_both_go() {
+    let identity = identity_with(&[
+        ("HUB", "https://hub.example/"),
+        ("PLACE", "hub.example/secret-token-12ab"),
+    ]);
+    let copy = b"\x01\0https://hub.example/secret-token-12ab\0";
+    let left = masked_pieces(&[copy], &identity).remove(0);
+    assert_all_masked(&left[2..]);
+}
+
+#[test]
+fn the_dumps_own_tables_name_no_value_and_end_in_none() {
+    let mut bytes = dump_of(
+        &[(0x1000, format!("\x01\0{TOKEN}\0").as_bytes())],
+        MemoryList::Listed,
+    );
+    let memory_at = bytes.len() - TOKEN.len() - 1;
+    // Bytes that no list of memory names are a table's.
+    bytes.extend(format!(" CHAT_TOKEN={TOKEN} ").as_bytes());
+    mask_bytes(&mut bytes, &identity_with(&[]));
+    assert!(holds(&bytes[memory_at..memory_at + TOKEN.len()], TOKEN));
+
+    let mut bytes = dump_of(&[(0x1000, b"\x01")], MemoryList::Listed);
+    bytes.extend(b" q7Rt2mZx");
+    mask_bytes(&mut bytes, &identity_with(&[("CHAT_TOKEN", TOKEN)]));
+    assert!(bytes.ends_with(b" q7Rt2mZx"));
 }
 
 #[test]
@@ -106,8 +196,14 @@ fn a_value_that_stands_once_with_its_name_goes_everywhere() {
 
 #[test]
 fn a_value_whose_end_is_overwritten_is_known_up_to_there() {
-    let text = format!("\x01\0CHAT_NAME={TOKEN}\x07\x08!\0 says {TOKEN}.");
-    assert!(!holds(&masked_memory(text.as_bytes()), TOKEN));
+    for other_data in [b"\x07\x08!".as_slice(), b"\x90\x85\xE2"] {
+        let named = [b"\x01\0CHAT_NAME=", TOKEN.as_bytes(), other_data].concat();
+        let copy = format!("\0 says {TOKEN}.");
+        assert!(!holds(
+            &masked_memory(&[named, copy.into()].concat()),
+            TOKEN
+        ));
+    }
 }
 
 #[test]
@@ -151,6 +247,12 @@ fn what_says_nothing_about_anyone_stays_where_it_stands_alone() {
 }
 
 #[test]
+fn bytes_after_an_equals_sign_that_are_no_text_stay() {
+    let code = b"\x01\0\x05g=\xC8\xD1!\xC8\xE2\xDAX\xDC\xA7e3\xF2\xB3\x19";
+    assert_eq!(masked_memory(code), code);
+}
+
+#[test]
 fn a_copy_cut_by_the_end_of_its_memory_goes() {
     let identity = identity_with(&[("CHAT_TOKEN", TOKEN)]);
     for cut in 0..=TOKEN.len() {
@@ -183,17 +285,21 @@ fn a_value_inside_a_longer_one_leaves_no_rest_of_it() {
 #[test]
 fn a_module_keeps_its_name_whatever_a_variable_holds() {
     let identity = identity_with(&[("A_TOKEN", "goldsrc"), ("B_TOKEN", "physics_api64")]);
-    let memory = b"\x01\0goldsrc.dll\0physics_api64.exe\0my_physics_api64.dll\0";
+    let memory = b"\x01\0goldsrc.dll\0physics_api64.pdb\0my_physics_api64.sys\0";
     assert_eq!(masked_pieces(&[memory], &identity)[0], memory);
     // In the dump's own tables, a part of a name doesn't count either. Bytes
     // that no list of memory names are a table's.
-    let identity = identity_with(&[("B_TOKEN", "physics_api")]);
+    let identity = identity_with(&[
+        ("B_TOKEN", "physics_api"),
+        ("PROFILE_TEXT", "Internet Tools"),
+    ]);
+    let path = r"C:\Game\Internet Tools\physics_api64_x.dll";
     let mut bytes = dump_of(&[(0x1000, b"\x01")], MemoryList::Listed);
-    let table = [wide(r"C:\Game\physics_api64_x.dll"), wide(" physics_api ")].concat();
+    let table = [wide(path), wide(" physics_api ")].concat();
     let table_at = bytes.len();
     bytes.extend(&table);
     mask_bytes(&mut bytes, &identity);
-    let want = [wide(r"C:\Game\physics_api64_x.dll"), wide(" xxxxxxxxxxx ")].concat();
+    let want = [wide(path), wide(" xxxxxxxxxxx ")].concat();
     assert_eq!(bytes[table_at..], want);
 }
 
@@ -202,8 +308,15 @@ fn a_dump_of_values_takes_no_longer_by_its_size() {
     let strings: Vec<u8> = (0..60_000)
         .flat_map(|i| format!("id{i}=q7Rt{i:012}\0q7Rt{i:012}\0").into_bytes())
         .collect();
+    // Each starts with the one before.
+    let nested: Vec<u8> = (1..1_500)
+        .flat_map(|i| format!("id{i}=bcd1{}\0", "a".repeat(i)).into_bytes())
+        .collect();
+    let repeated = format!("NOTE={0}\0MODE=1\0\0{0}{0}{0}", "abc1".repeat(1_000));
     let started = std::time::Instant::now();
-    masked_piece(&strings);
+    for bytes in [strings, nested, repeated.into_bytes()] {
+        masked_piece(&bytes);
+    }
     let secs = started.elapsed().as_secs_f64();
     assert!(secs < 60.0, "{secs}");
 }

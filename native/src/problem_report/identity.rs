@@ -1,6 +1,8 @@
 //! Who a problem report hides (#934): the Windows profile folder and the
 //! other spellings of its name that a log or a crash dump can hold.
 
+use super::code_page::ansi_form;
+
 /// The folder that holds every profile, as a path segment (any case).
 pub const USERS_FOLDER: &str = "users";
 
@@ -31,24 +33,14 @@ pub fn flattened(name: &str) -> String {
         .collect()
 }
 
-/// One of this PC's environment variables.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Variable {
-    pub name: String,
-    pub value: String,
-    /// The value in the 8-bit ANSI code page, when it differs from its UTF-8
-    /// bytes.
-    pub ansi_value: Option<Vec<u8>>,
-}
-
-/// The environment variables Studio has. Any can hold a password, so they are
-/// never printed.
+/// The environment variables Studio has, by name and value. Any can hold a
+/// password, so they are never printed.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct Variables(Vec<Variable>);
+pub struct Variables(Vec<(String, String)>);
 
 impl Variables {
-    pub fn iter(&self) -> impl Iterator<Item = &Variable> {
-        self.0.iter()
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0.iter().map(|(n, v)| (n.as_str(), v.as_str()))
     }
 
     /// Those of this process.
@@ -60,20 +52,9 @@ impl Variables {
     }
 }
 
-impl FromIterator<Variable> for Variables {
-    fn from_iter<T: IntoIterator<Item = Variable>>(variables: T) -> Self {
-        Self(variables.into_iter().collect())
-    }
-}
-
 impl FromIterator<(String, String)> for Variables {
     fn from_iter<T: IntoIterator<Item = (String, String)>>(variables: T) -> Self {
-        let variable = |(name, value): (String, String)| Variable {
-            ansi_value: ansi_form(&value),
-            name,
-            value,
-        };
-        variables.into_iter().map(variable).collect()
+        Self(variables.into_iter().collect())
     }
 }
 
@@ -81,12 +62,6 @@ impl std::fmt::Debug for Variables {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Variables({} hidden)", self.0.len())
     }
-}
-
-/// `text` in the 8-bit ANSI code page, when it has a form there that differs
-/// from its UTF-8 bytes.
-fn ansi_form(text: &str) -> Option<Vec<u8>> {
-    win::ansi_bytes(text).filter(|ansi| ansi != text.as_bytes())
 }
 
 /// The names a report takes out of the files it attaches.
@@ -242,20 +217,8 @@ mod win {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetShortPathNameW(long_path: *const u16, short_path: *mut u16, length: u32) -> u32;
-        fn WideCharToMultiByte(
-            code_page: u32,
-            flags: u32,
-            wide: *const u16,
-            wide_len: i32,
-            multi: *mut u8,
-            multi_len: i32,
-            default_char: *const u8,
-            used_default: *mut i32,
-        ) -> i32;
     }
 
-    /// The ANSI code page (`CP_ACP`).
-    const CP_ACP: u32 = 0;
     const MAX_PATH_CHARS: usize = 1024;
 
     /// `path`'s 8.3 short form, or `None` when Windows can't give one
@@ -270,39 +233,11 @@ mod win {
             .filter(|&n| n > 0 && n < out.len())?;
         Some(String::from_utf16_lossy(&out[..len]))
     }
-
-    /// `name` in the ANSI code page, or `None` when it has no exact form
-    /// there.
-    pub fn ansi_bytes(name: &str) -> Option<Vec<u8>> {
-        let wide: Vec<u16> = name.encode_utf16().collect();
-        let wide_len = i32::try_from(wide.len()).ok().filter(|&n| n > 0)?;
-        let mut out = vec![0u8; wide.len() * 4];
-        let mut used_default = 0i32;
-        // SAFETY: both buffers are valid for the lengths passed.
-        let len = unsafe {
-            WideCharToMultiByte(
-                CP_ACP,
-                0,
-                wide.as_ptr(),
-                wide_len,
-                out.as_mut_ptr(),
-                out.len() as i32,
-                std::ptr::null(),
-                &mut used_default,
-            )
-        };
-        let len = usize::try_from(len).ok().filter(|&n| n > 0)?;
-        (used_default == 0).then(|| out[..len].to_vec())
-    }
 }
 
 #[cfg(not(windows))]
 mod win {
     pub fn short_path(_path: &std::path::Path) -> Option<String> {
-        None
-    }
-
-    pub fn ansi_bytes(_name: &str) -> Option<Vec<u8>> {
         None
     }
 }

@@ -17,8 +17,8 @@
 //! What can stay of a value:
 //! - what comes after a NUL that other data wrote into it;
 //! - all of it where other data overwrote the `=` too, or, where the piece
-//!   starts in the value, up to seven letters, unless [`bare_values`] knows the
-//!   value from elsewhere;
+//!   starts in the value, up to seven letters, unless
+//!   [`bare_values`](super::bare_values) knows the value;
 //!
 //! and, where fewer than three letters (A to Z), digits or marks of a name
 //! stand right before the `=`:
@@ -30,14 +30,12 @@
 //! - text in which such letters leave no eight others in a row.
 //!
 //! None of these can be told from code and numbers.
-//!
-//! [`bare_values`]: super::bare_values
 
 use std::ops::Range;
 
 use super::bare_values::{BareValues, Source};
 use super::memory::PieceKind;
-use super::units::{Units, Width, match_literal, run_end};
+use super::units::{Units, Width, is_text_unit, match_literal, run_end, text_of};
 use super::{PROGRAM_EXTENSIONS, Ticker};
 
 /// Variables whose value stays: Windows' own folders and version, the
@@ -141,14 +139,6 @@ fn is_text_control(unit: u16) -> bool {
 /// Whether `unit` can be in the name of a variable that starts a block.
 fn is_name_unit(unit: u16) -> bool {
     u8::try_from(unit).is_ok_and(|b| b.is_ascii_alphanumeric() || b"_().-:{}#".contains(&b))
-}
-
-/// Whether `unit` is a letter, a digit or a mark of a European alphabet.
-/// Binary data read as UTF-16 is full of letters of the other scripts, and
-/// 8-bit data of bytes that are a letter in some code page, so those say
-/// nothing.
-fn is_text_unit(unit: u16, width: Width) -> bool {
-    (0x20..0x7F).contains(&unit) || (width == Width::Wide && (0xA0..0x590).contains(&unit))
 }
 
 impl<'u, 'b> Reader<'u, 'b> {
@@ -327,45 +317,6 @@ impl<'u, 'b> Reader<'u, 'b> {
         start..end
     }
 
-    /// `range` as text. What is none becomes U+FFFD.
-    fn text(&self, range: &Range<usize>) -> String {
-        match self.units.width {
-            Width::Narrow => String::from_utf8_lossy(&self.units.bytes[range.clone()]).into_owned(),
-            Width::Wide => {
-                let units = range
-                    .clone()
-                    .step_by(self.step())
-                    .map_while(|at| self.units.get(at));
-                char::decode_utf16(units)
-                    .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-                    .collect()
-            }
-        }
-    }
-
-    /// Adds the value of `variable`, which is not masked yet, to those looked
-    /// for without their name. The dump's own tables hold no variable.
-    fn learn(&self, variable: &Variable, source: Source, values: &mut BareValues) {
-        if self.kind == PieceKind::Tables {
-            return;
-        }
-        let value = match source {
-            // One that other data overwrote the end of is looked for up to
-            // there.
-            Source::Text => {
-                let end = run_end(self.units, variable.value.start, MAX_VALUE_UNITS, |u| {
-                    (0x20..0x7F).contains(&u)
-                });
-                variable.value.start..end.min(variable.value.end)
-            }
-            Source::Environment | Source::PasswordSetting => variable.value.clone(),
-        };
-        let bytes = &self.units.bytes[value.clone()];
-        let ansi = (self.units.width == Width::Narrow && std::str::from_utf8(bytes).is_err())
-            .then(|| bytes.to_vec());
-        values.add(&self.text(&variable.name), &self.text(&value), ansi, source);
-    }
-
     /// Whether `variable`'s value stays. A name with no NUL before it can be
     /// the end of a longer one (`MY_OS`), so it says nothing. None of these
     /// values holds a `=` or a control character: with one, the NUL after it
@@ -378,7 +329,7 @@ impl<'u, 'b> Reader<'u, 'b> {
         self.units.before(variable.name.start) == Some(0)
             && plain_end == value.end
             && self.is_ended(value)
-            && is_kept_name(&self.text(&variable.name))
+            && text_of(self.units, &variable.name).is_some_and(|name| is_kept_name(&name))
     }
 
     /// Masks `range`; returns whether it held anything not masked before.
@@ -391,17 +342,15 @@ impl<'u, 'b> Reader<'u, 'b> {
         is_new
     }
 
-    /// Masks the values of `block` and what is left of a variable before it,
-    /// and adds them to `values`. Returns how many it masked.
-    fn mask_block(&mut self, block: &[Variable], values: &mut BareValues) -> usize {
+    /// Masks the values of `block` and what is left of a variable before it.
+    /// Returns how many it masked.
+    fn mask_block(&mut self, block: &[Variable]) -> usize {
         let rest = self.rest_before(block[0].name.start);
         let mut masked = usize::from(self.mask(&rest));
         for variable in block {
-            if self.is_kept(variable) {
-                continue;
+            if !self.is_kept(variable) {
+                masked += usize::from(self.mask(&variable.value));
             }
-            self.learn(variable, Source::Environment, values);
-            masked += usize::from(self.mask(&variable.value));
         }
         masked
     }
@@ -514,45 +463,71 @@ impl<'u, 'b> Reader<'u, 'b> {
     }
 }
 
-/// Masks the values in every block of environment variables in a piece of a
-/// dump, and adds them to `values`: the program can have copied one elsewhere.
-/// Returns how many it masked.
-pub(super) fn mask_blocks(
+impl Reader<'_, '_> {
+    /// Calls `visit` with every block of environment variables in the piece.
+    fn each_block(
+        &mut self,
+        ticker: &mut Ticker<'_>,
+        mut visit: impl FnMut(&mut Self, &[Variable]),
+    ) {
+        let mut at = 0;
+        while at < self.units.bytes.len() {
+            ticker.at(at);
+            let (row, is_block) = if self.starts_a_name(at) {
+                self.row(at)
+            } else {
+                (Vec::new(), false)
+            };
+            if is_block {
+                visit(self, &row);
+            }
+            // Past a row that is no block too: one that starts later in it
+            // isn't one either (in UTF-16, at the same byte of a unit; at the
+            // other one `mask_values` still finds each variable).
+            at = row.last().map_or(at, |v| v.value.end) + 1;
+        }
+    }
+}
+
+/// Adds the values in every block of environment variables in a piece of a
+/// dump to `values`: the program can have copied one elsewhere.
+pub(super) fn learn_blocks(
     units: &mut Units<'_>,
     kind: PieceKind,
     values: &mut BareValues,
     ticker: &mut Ticker<'_>,
-) -> usize {
-    let len = units.bytes.len();
-    let mut reader = Reader::new(units, kind);
-    let mut masked = 0;
-    let mut at = 0;
-    while at < len {
-        ticker.at(at);
-        let (row, is_block) = if reader.starts_a_name(at) {
-            reader.row(at)
-        } else {
-            (Vec::new(), false)
-        };
-        if is_block {
-            masked += reader.mask_block(&row, values);
+) {
+    Reader::new(units, kind).each_block(ticker, |reader, block| {
+        for variable in block {
+            // A name in no alphabet it could be written in still has a value.
+            let name = text_of(reader.units, &variable.name).unwrap_or_default();
+            if let Some(value) = text_of(reader.units, &variable.value) {
+                values.add(&name, &value, Source::Environment);
+            }
         }
-        // Past a row that is no block too: one that starts later in it isn't
-        // one either (in UTF-16, at the same byte of a unit; at the other one
-        // `mask_values` still finds each variable).
-        at = row.last().map_or(at, |v| v.value.end) + 1;
-    }
+    });
+}
+
+/// Masks the values in every block of environment variables in a piece of a
+/// dump. Returns how many it masked.
+pub(super) fn mask_blocks(
+    units: &mut Units<'_>,
+    kind: PieceKind,
+    ticker: &mut Ticker<'_>,
+) -> usize {
+    let mut masked = 0;
+    Reader::new(units, kind).each_block(ticker, |reader, block| {
+        masked += reader.mask_block(block);
+    });
     masked
 }
 
 impl Reader<'_, '_> {
     /// Masks the value of every variable found by its `=` that `counts` takes,
     /// but for those that stay ([`KEPT_VARIABLES`]), and what is left of one
-    /// before the first of them where the piece starts, and adds them to
-    /// `values`. Returns how many.
+    /// before the first of them where the piece starts. Returns how many.
     fn mask_each_value(
         &mut self,
-        values: &mut BareValues,
         ticker: &mut Ticker<'_>,
         counts: impl Fn(&mut Self, &Variable) -> bool,
     ) -> usize {
@@ -574,7 +549,6 @@ impl Reader<'_, '_> {
                 masked += usize::from(self.mask(&rest));
             }
             if !self.is_kept(&variable) {
-                self.learn(&variable, Source::Text, values);
                 masked += usize::from(self.mask(&variable.value));
             }
             at = variable.value.end;
@@ -587,19 +561,17 @@ impl Reader<'_, '_> {
 /// Masks what follows every `=` in a piece of a dump, whatever stands before
 /// the name, but for the variables that stay ([`KEPT_VARIABLES`]) and what
 /// isn't text ([`Reader::is_text`]); and, in a piece of memory, the end of a
-/// value it starts with. Adds those that read like a password to `values`.
-/// Returns how many it masked.
+/// value it starts with. Returns how many it masked.
 pub(super) fn mask_values(
     units: &mut Units<'_>,
     kind: PieceKind,
-    values: &mut BareValues,
     ticker: &mut Ticker<'_>,
 ) -> usize {
     let mut reader = Reader::new(units, kind);
     // Those with a sure name first: another `=` before one (`AB=1`, a line
     // break, `IER=`) would take it for a part of its own, shorter value.
-    let mut masked = reader.mask_each_value(values, ticker, |r, v| r.has_a_sure_name(v.name.end));
-    masked += reader.mask_each_value(values, ticker, Reader::is_text);
+    let mut masked = reader.mask_each_value(ticker, |r, v| r.has_a_sure_name(v.name.end));
+    masked += reader.mask_each_value(ticker, Reader::is_text);
     if kind == PieceKind::Memory {
         masked += reader.mask_first_text();
     }

@@ -13,8 +13,9 @@
 //! - the value of any other setting named like a password ([`settings`]), and
 //!   email addresses ([`emails`]) and sign-in tokens ([`tokens`]) wherever
 //!   they stand;
-//! - the values of those variables and settings, and of the variables Studio
-//!   has itself, where they stand without their name ([`bare_values`]);
+//! - copies without their name of the values of those variables and settings,
+//!   and of the variables Studio has itself, when they are worth looking for
+//!   ([`bare_values`]);
 //! - the profile folder's name (its 8.3 short name, ANSI, case and
 //!   URL-encoded forms) after `Users`, after the folder a profile kept
 //!   elsewhere sits in (`E:\Profiles\<name>`, or its short name), after the
@@ -41,20 +42,23 @@
 mod bare_values;
 mod emails;
 mod environment;
+mod learned;
 mod memory;
 mod own_name;
 mod paths;
 mod settings;
 mod tokens;
 mod units;
+mod value_list;
 mod variables;
 mod words;
 
 use super::identity::Identity;
-use bare_values::{BareValues, mask_bare_values};
+use bare_values::BareValues;
 use memory::{FilePiece, PieceKind};
 use paths::{PathTargets, mask_profile_paths};
 use units::{Units, Width};
+use value_list::mask_bare_values;
 use variables::mask_account_variables;
 use words::{Word, WordList, mask_words};
 
@@ -68,7 +72,7 @@ const PROGRESS_STEP_BYTES: usize = 1024 * 1024;
 
 /// How many passes [`mask_in_mode`] makes over a dump and over a text, each
 /// once per code-unit width.
-const DUMP_PASSES: usize = 10 * WIDTHS.len();
+const DUMP_PASSES: usize = 13 * WIDTHS.len();
 const TEXT_PASSES: usize = 3 * WIDTHS.len();
 
 /// Counts the passes over a dump and reports how far they are, at most every
@@ -199,13 +203,13 @@ fn words_for(identity: &Identity, sign_ins: &[String], width: Width) -> WordList
 
 /// [`mask_bytes`], calling `progress` with the share done (0 to 1) every
 /// [`PROGRESS_STEP_BYTES`] of each pass and at the end, so a report's
-/// progress bar moves meanwhile. Measured 2026-12-28 in a release build: 37 MB
-/// of program code, random bytes and text took 6.5 s, and 2.7 s before the
-/// variables, addresses and tokens were masked too. Each pass skips an offset
-/// on its first unit.
+/// progress bar moves meanwhile. Measured 2026-12-29 in a release build: 46 MB
+/// of program code, random bytes and text took 10 s, 3 s of it for the copies
+/// without a name. Each pass skips an offset on its first unit.
 ///
-/// The variables go first in both widths, so a sign-in or a password one
-/// holds is masked where it stands alone in both. The paths go before the
+/// The copies without a name go first: another pass can mask a part of one,
+/// which hides the rest from the search. The variables go next in both widths,
+/// so a sign-in one holds is masked as a word in both. The paths go before the
 /// words: a PC name or sign-in that is also the folder a name hangs off
 /// (`Users`) would otherwise hide that folder from the path pass.
 pub fn mask_bytes_with_progress(
@@ -252,29 +256,45 @@ impl Pieces<'_> {
         }
         masked
     }
+
+    /// Runs `pass`, which only reads, over every piece in each width but the
+    /// dump's own tables, which hold no variable.
+    fn in_the_memory(&mut self, mut pass: impl FnMut(&mut Units<'_>, PieceKind, &mut Ticker<'_>)) {
+        self.in_each_width_by_kind(|units, kind, ticker| {
+            if kind != PieceKind::Tables {
+                pass(units, kind, ticker);
+            }
+            0
+        });
+    }
+}
+
+/// Masks the copies that stand without their name of the values of Studio's own
+/// variables and of the variables and password settings the dump holds.
+/// Returns how many.
+fn mask_bare_copies(dump: &mut Pieces<'_>, identity: &Identity) -> usize {
+    let mut values = BareValues::of_this_pc(identity);
+    dump.in_the_memory(|units, kind, ticker| {
+        environment::learn_blocks(units, kind, &mut values, ticker);
+    });
+    dump.in_the_memory(|units, _, ticker| learned::learn_texts(units, &mut values, ticker));
+    dump.in_the_memory(|units, _, ticker| {
+        settings::learn_secret_settings(units, &mut values, ticker);
+    });
+    let lists = WIDTHS.map(|width| (width, values.in_width(width)));
+    dump.in_each_width_by_kind(|units, kind, ticker| {
+        let of_width = lists.iter().find(|(width, _)| *width == units.width);
+        of_width.map_or(0, |(_, list)| mask_bare_values(units, kind, list, ticker))
+    })
 }
 
 /// Masks what a dump holds that no name of this PC's leads to: every
-/// environment variable's value and password-like settings, then the copies of
-/// those and of Studio's own variables' values that stand without their name,
-/// then email addresses and tokens. Returns how many.
-fn mask_secrets(dump: &mut Pieces<'_>, identity: &Identity) -> usize {
-    let mut values = BareValues::of_this_pc(identity);
-    let mut masked = dump.in_each_width_by_kind(|units, kind, ticker| {
-        environment::mask_blocks(units, kind, &mut values, ticker)
-    });
-    masked += dump.in_each_width_by_kind(|units, kind, ticker| {
-        environment::mask_values(units, kind, &mut values, ticker)
-    });
-    masked += dump
-        .in_each_width(|units, ticker| settings::mask_secret_settings(units, &mut values, ticker));
-    // Before the addresses and tokens: masking a part of a copy would hide the
-    // rest of it from this.
-    let lists = WIDTHS.map(|width| (width, values.in_width(width)));
-    masked += dump.in_each_width_by_kind(|units, kind, ticker| {
-        let of_width = lists.iter().find(|(width, _)| *width == units.width);
-        of_width.map_or(0, |(_, list)| mask_bare_values(units, kind, list, ticker))
-    });
+/// environment variable's value, password-like settings, email addresses and
+/// tokens. Returns how many.
+fn mask_secrets(dump: &mut Pieces<'_>) -> usize {
+    let mut masked = dump.in_each_width_by_kind(environment::mask_blocks);
+    masked += dump.in_each_width_by_kind(environment::mask_values);
+    masked += dump.in_each_width(settings::mask_secret_settings);
     masked += dump.in_each_width(|units, ticker| emails::mask_emails(units, Mode::Dump, ticker));
     masked += dump.in_each_width(tokens::mask_tokens);
     masked
@@ -296,14 +316,18 @@ fn mask_in_mode(
         bytes,
         pieces,
     };
+    let mut masked = 0;
+    if mode == Mode::Dump {
+        masked += mask_bare_copies(&mut text, identity);
+    }
     let mut sign_ins: Vec<String> = Vec::new();
-    let mut masked = text.in_each_width(|units, ticker| {
+    masked += text.in_each_width(|units, ticker| {
         let found = mask_account_variables(units, mode, ticker);
         sign_ins.extend(found.steam_logins);
         found.count
     });
     if mode == Mode::Dump {
-        masked += mask_secrets(&mut text, identity);
+        masked += mask_secrets(&mut text);
     }
     masked += text.in_each_width(|units, ticker| {
         let targets = PathTargets::new(identity, units.width, mode);

@@ -122,18 +122,21 @@ pub(super) fn mask_account_variables(
             .find_map(|(i, v)| match_literal(units, at, v).map(|start| (i, start)));
         match value_at.map(|(i, at)| (i, value_span(units, at, mode))) {
             Some((i, (start, len))) if len > 0 => {
-                let is_steam = STEAM_VARIABLES.contains(&ACCOUNT_VARIABLES[i]);
-                if is_steam
-                    && let Some(login) = ascii_value(units, start, len)
-                    && !found
-                        .steam_logins
-                        .iter()
-                        .any(|l| l.eq_ignore_ascii_case(&login))
-                {
-                    found.steam_logins.push(login);
+                // One found as a value to look for everywhere is gone already.
+                if !units.is_masked(start, len) {
+                    let is_steam = STEAM_VARIABLES.contains(&ACCOUNT_VARIABLES[i]);
+                    if is_steam
+                        && let Some(login) = ascii_value(units, start, len)
+                        && !found
+                            .steam_logins
+                            .iter()
+                            .any(|l| l.eq_ignore_ascii_case(&login))
+                    {
+                        found.steam_logins.push(login);
+                    }
+                    units.mask_run(start, len);
+                    found.count += 1;
                 }
-                units.mask_run(start, len);
-                found.count += 1;
                 at = start + len * step;
             }
             _ => at += 1,
