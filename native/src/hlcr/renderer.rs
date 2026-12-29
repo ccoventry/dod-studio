@@ -16,6 +16,7 @@ mod ffmpeg_failure;
 mod ffmpeg_run;
 // Also a combine's (#1496).
 pub(crate) mod partial_output;
+mod recount;
 mod segment_board;
 mod segment_plan;
 pub mod segment_runners;
@@ -35,6 +36,7 @@ pub enum RenderUpdate {
     OutputPath(String, String),             // (job_id, absolute path to the encoded file)
     Resumed(String, bool), // (job_id, whether segments an earlier render finished are kept, #2006)
     StopsShort(String, StopsShort), // (job_id, where the video stops), before its Finished
+    Frames(String, usize), // (job_id, the frames its take has now, when not the row's count)
     Finished(String, bool, Option<String>), // (job_id, success, error_log)
 }
 
@@ -88,7 +90,7 @@ fn uncompressed_rgb_extra_bytes(clip: &ClipData, fps: u32) -> u64 {
 /// above, which also caps the learned figure. For the Render footer's
 /// whole-queue "Required (Estimated)" figure (called for every
 /// Queued/Rendering job) and the room made before a batch. `setting_fps` is
-/// Render Settings' Source FPS: the rate is the one the render reads the
+/// the one its render is given: the rate is the one the render reads the
 /// frames at (`take_meta::render_fps`), decided here so no caller decides
 /// it its own way (#1918).
 pub fn job_reservation_estimate(
@@ -416,6 +418,7 @@ pub async fn run_render_job(
     if is_exiting() {
         return;
     }
+    let clip = recount::with_frames_now(clip, &job_id, &tx).await;
     let mut job = RenderJob::new(job_id, clip, config, tx, cancel_rx);
     let fps_used = job.fps_used;
 
@@ -800,7 +803,7 @@ fn log_render_fps(job: &RenderJob, fps_used: u32, fps_from_take: bool) {
         let source = if fps_from_take {
             crate::messages::render::FPS_FROM_TAKE.to_string()
         } else {
-            crate::messages::render::fps_from_render_settings(job.take_folder.display())
+            crate::messages::render::fps_from_row(job.take_folder.display())
         };
         crate::log_markdown(&crate::messages::render::render_fps(
             &job.job_id,

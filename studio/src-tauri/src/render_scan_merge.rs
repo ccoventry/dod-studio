@@ -137,6 +137,10 @@ pub struct ScanMergeSummary {
     /// deleting them now, or a delete of them ended since the walk started
     /// (#2022); a HUD pair counts once.
     pub leaving: usize,
+    /// Takes found but left out because a capture is still writing them
+    /// (`takes_recording`); a HUD pair counts once. Set by the scan, which
+    /// takes them out before the merge.
+    pub recording: usize,
     /// The Clear Queues honoured when these rows went in, so Render While
     /// Capturing's Start can tell that one since took its clip (#2011).
     pub clears: usize,
@@ -166,9 +170,11 @@ fn is_stub(clip: &ClipData) -> bool {
 }
 
 /// Merges a scan into the job list (#772):
-/// - Rendering and Queued rows stay as they are (status, progress, codec,
-///   fps, history, current attempt); a Queued recovered stub gets its
-///   scanned take filled in, which it needs to render.
+/// - Rendering rows stay exactly as they are. A Queued row keeps its place,
+///   codec, fps and name, and takes the scan's reading of its take (the
+///   frames there are now, and the capture rate once it's known): the row
+///   can be from before the take was whole. A Queued recovered stub gets its
+///   history too.
 /// - Finished, Error and Cancelled rows found again are refreshed (take,
 ///   history, output) and keep their status and id, so the Render tab keeps
 ///   their tick.
@@ -241,11 +247,15 @@ pub(super) fn merge_scan(
                 summary.gone_queued += 1;
                 continue;
             }
-            if let Some(take) = found
-                && is_stub(&job.clip)
-            {
-                job.clip = take.clip;
-                job.history = take.history;
+            if let Some(take) = found {
+                if is_stub(&job.clip) {
+                    job.history = take.history;
+                }
+                let clip_name = job.clip.clip_name.take().or(take.clip.clip_name.clone());
+                job.clip = ClipData {
+                    clip_name,
+                    ..take.clip
+                };
                 job.take_fps = take.take_fps.or(job.take_fps);
             }
             summary.kept += 1;
@@ -529,6 +539,24 @@ mod tests {
         assert_eq!(rows[0].codec, RenderCodec::SourceCopy);
         assert_eq!(rows[0].fps, 120);
         assert_eq!(summary.kept, 1);
+    }
+
+    /// A row staged from a shorter take, before its rate was known: the next
+    /// scan brings it up to the take on disk, or it renders cut short or at
+    /// Render Settings' rate.
+    #[test]
+    fn a_queued_row_takes_the_frames_and_rate_a_later_scan_reads() {
+        let mut queued = row("5", "T:/a", "Queued");
+        queued.clip.clip_name = Some("ace".to_string());
+        let mut whole = scanned("T:/a", 9000);
+        whole.take_fps = Some(120);
+        whole.clip.clip_name = Some("another name".to_string());
+        let (rows, summary) = merge(vec![queued], vec![whole], &[]);
+        assert_eq!(rows[0].clip.frame_count, 9000);
+        assert_eq!(rows[0].take_fps, Some(120));
+        assert_eq!(rows[0].clip.clip_name.as_deref(), Some("ace"));
+        assert_eq!(rows[0].codec, RenderCodec::ProRes);
+        assert_eq!((summary.kept, summary.pending), (1, 1));
     }
 
     #[test]

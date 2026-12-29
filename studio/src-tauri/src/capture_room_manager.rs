@@ -773,6 +773,8 @@ impl CaptureRoom {
                 ));
                 return;
             };
+            // Before its render is queued: that scan has to find it.
+            crate::takes_recording::clip_settled(&block.folder);
             if let Some(held) = held {
                 log_markdown(&held.log_line(index + 1, &block.folder));
                 return;
@@ -1190,9 +1192,9 @@ fn settle(folder: &Path, limit: Duration) -> Option<u64> {
         let bytes = folder_bytes(folder);
         if bytes > 0 && Some(bytes) == last {
             steady += 1;
-            // Two looks a second apart with nothing written, and a take the
+            // Looks a second apart with nothing written, and a take the
             // Render tab would admit.
-            if steady >= 2 && take_renderable(folder) {
+            if native::hlcr::take_writing::is_settled(folder, steady) && take_renderable(folder) {
                 return Some(bytes);
             }
         } else {

@@ -108,6 +108,7 @@ mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
 mod take_tidy_manager;
+mod takes_recording;
 mod test_capture;
 mod trimmed_demos;
 mod unreached_clips;
