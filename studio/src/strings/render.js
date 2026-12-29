@@ -318,6 +318,12 @@ export const RENDER_STRINGS = {
     // A take with no sound (#2300): the mark beside its name and its tooltip.
     NO_SOUND_LABEL: 'No sound',
     NO_SOUND_TITLE: "This take has no sound: the game's sound export (mirv_movie_export_sound) was off when it was captured. It renders with a silent sound track.",
+    // A video that ends before its take does (stops_short.js): the mark, its tooltip, and
+    // the render history's line.
+    STOPS_SHORT_LABEL: 'Stops early',
+    stopsShortTitle: ({ frames, of }) => `The video stops at frame ${frames} of ${of}: the take can't be read further.`,
+    STOPS_SHORT_KEPT: 'Take cleanup ("After a clip is finished") never removes the take by itself.',
+    historyStopsShort: ({ frames, of }) => `stops at frame ${frames} of ${of}`,
     // Take checks (#1084): the chip under each take's picture, its tooltip
     // and the list on the contact sheet.
     TAKE_CHECK_OK: 'OK',
@@ -359,6 +365,8 @@ export const RENDER_STRINGS = {
       ? `The FFmpeg picked in Configuration > Paths isn't there (${picked}); using ${using}. Pick it again there.`
       : `The FFmpeg picked in Configuration > Paths isn't there (${picked}) and no other FFmpeg was found. Pick it again there.`,
     recoverFailed: (err) => `Failed to recover render batch: ${err}`,
+    // Discard's file is still there, so the next start asks again.
+    discardFailed: (err) => `Couldn't discard the interrupted render batch, so Studio offers it again at the next start: ${err}`,
     STATUS_RECOVERING: 'Status: Recovering the render batch…',
     recoveredStatus: (queued) => `Status: Render batch recovered — ${counted(queued, 'take', 'takes')} queued`,
     // #954: the batch line counts only this batch's rows.
@@ -538,6 +546,7 @@ export const RENDER_STRINGS = {
     renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
     CLIP_RENDER_CLEARED:
         "A recorded clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",
+    clipLeft: (clip, batchEnded) => `Clip ${clip}${batchEnded ? ' of the batch that just ended' : ''} wasn't rendered: its take was still changing two minutes after the clip ended. The take is kept: Scan for Takes to render it later.`,
   },
   // ── FFmpeg Error Log modal ───────────────────────────────────────────────
   ERROR_LOG_MODAL: {
@@ -547,12 +556,18 @@ export const RENDER_STRINGS = {
   // ── Render batch crash-recovery modal ────────────────────────────────────
   RENDER_RECOVERY_MODAL: {
     TITLE: '🎬 Render Batch Interrupted',
+    // The dialog's name for a screen reader, the title without its emoji.
+    DIALOG_LABEL: 'Render Batch Interrupted',
     BODY: "The last render batch didn't finish cleanly (app closed or crashed mid-batch).",
     SOURCE_LABEL: 'Source:',
     COMPLETED_LABEL: '✅ Completed:',
     PENDING_LABEL: '⏳ Pending:',
+    // Only the two buttons answer it (render_recovery_prompt.js).
+    CHOOSE: 'Recover the batch or discard it to go on. If you close Studio without choosing, it asks again at the next start.',
     RECOVER_BUTTON: '🔄 Recover Render Batch',
+    RECOVER_BUTTON_LABEL: 'Recover Render Batch',
     DISCARD_BUTTON: '🗑 Discard',
+    DISCARD_BUTTON_LABEL: 'Discard the interrupted batch',
   },
   // ── Closing while renders or a combine run (render_close_prompt.js, #1439, #1496) ──
   RENDER_CLOSE_MODAL: {

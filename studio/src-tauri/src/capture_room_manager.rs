@@ -61,9 +61,9 @@ mod room_start;
 #[path = "capture_room_route.rs"]
 pub(crate) mod route;
 
-/// How long a take may keep changing after `STOP_RECORD` before it is handed
-/// over anyway: HLAE's FFmpeg closes the video a moment after the stop.
-const SETTLE_LIMIT: Duration = Duration::from_secs(120);
+/// How long a take may keep changing after `STOP_RECORD` before it is left
+/// on disk: HLAE's FFmpeg closes the video a moment after the stop.
+pub(crate) const SETTLE_LIMIT: Duration = Duration::from_secs(120);
 /// How often a settling take is looked at (`settle` waits twice this).
 const POLL: Duration = Duration::from_millis(500);
 /// How often the hold watcher looks at a held batch's drive
@@ -731,7 +731,7 @@ impl CaptureRoom {
         };
         let room = Arc::clone(self);
         std::thread::spawn(move || {
-            let settled = settle(&block.folder, &room.cancel);
+            let settled = settle(&block.folder, SETTLE_LIMIT);
             // A take that stopped writing early (#1105) is partial: never
             // rendered (and so never deleted) from here, nor learned from.
             // Take verification after the batch calls it out.
@@ -753,10 +753,20 @@ impl CaptureRoom {
             room.lock()
                 .take_settled(index, block.planned_bytes, settled, held.is_some());
             let Some(bytes) = settled else {
-                // Nothing there, still changing, or the batch was cancelled:
-                // the finish step after the batch sees it, as without this
-                // setting. A take still being written is never rendered (and
-                // so never deleted) from here.
+                // Nothing there, or still changing: a take still being
+                // written is never rendered (and so never deleted) from here.
+                // Nothing after the batch renders it either (the finish step
+                // leaves this setting's batches out), so the user is told of
+                // one there is to render.
+                if take_renderable(&block.folder) {
+                    let _ = room.app.emit(
+                        "capture_clip_unsettled",
+                        serde_json::json!({
+                            "clip": index + 1,
+                            "batch_ended": room.lock().finished,
+                        }),
+                    );
+                }
                 log_markdown(&crate::messages::capture::room_clip_did_not_settle(
                     index + 1,
                     block.folder.display(),
@@ -1168,13 +1178,15 @@ fn stop_for_room(
 
 /// Waits for a take to stop changing (HLAE's FFmpeg closes the video a
 /// moment after the stop) and returns what it holds. `None` when it holds
-/// nothing, was still changing at [`SETTLE_LIMIT`], or the batch was
-/// cancelled: a take that may still be written is never handed over.
-fn settle(folder: &Path, cancel: &AtomicBool) -> Option<u64> {
+/// nothing or was still changing after `limit`: a take that may still be
+/// written is never handed over. The batch ending or being cancelled
+/// meanwhile stops no wait: the clip was recorded whole before that, and
+/// nothing after the batch would render it.
+fn settle(folder: &Path, limit: Duration) -> Option<u64> {
     let started = Instant::now();
     let mut last = None;
     let mut steady = 0;
-    while started.elapsed() < SETTLE_LIMIT && !cancel.load(Ordering::Relaxed) {
+    while started.elapsed() < limit {
         let bytes = folder_bytes(folder);
         if bytes > 0 && Some(bytes) == last {
             steady += 1;

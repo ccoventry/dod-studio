@@ -718,6 +718,7 @@ anything survive to send `StopRecord`?** Where nothing does, OBS records until t
 | End Process hl.exe | Identical to `quit` | Same |
 | **`disconnect` in console** | **Nothing — hl.exe is alive and idle at the menu** (a seeking batch moves on to its next clip instead, measured 2026-10-26) | **Marker-silence watchdog**, fired live at 5 min 0 s |
 | Demo fails to load, or ends early | Same as `disconnect` | Same watchdog |
+| The hook refuses the batch file | `BATCH_PROBLEM` with no demo named, then the menu | The batch ends at once, with the hook's words as the reason |
 | hl.exe freezes | Same as `disconnect` | Same watchdog |
 | OBS closed or crashes during a batch | Requests start failing | One reconnect, then abort the batch. A crash when OBS is closed after a batch is OBS's own: see [OBS 32.1.x can crash when it is closed](#obs-321x-can-crash-when-it-is-closed-2351) |
 | dod-studio panics | — | Nothing. `panic = "abort"`, no unwind, no `Drop` |
@@ -735,6 +736,13 @@ minutes with nothing wrong. Hence a five-minute floor plus an adaptive term of t
 longest gap the batch has already survived — a batch that has demonstrated a four-minute gap is not
 stalled at five. Tripping it kills the game and loses the batch, so it is biased towards waiting too
 long.
+
+A seeking batch has no breadcrumbs: the hook echoes nothing between a clip's `START_RECORD` and its
+`STOP_RECORD`. So while a clip records, its planned length (read from the batch file, in the demo's
+own seconds) comes on top of that deadline, and doesn't widen it afterwards. A demo the hook skips
+mid-clip ends that allowance too. The hook's news about the game or a review (`GAME_FROZEN`,
+`DEMO_DAMAGED`, `DEMO_ENTITY_LIMIT`, `KILLFEED_LAYOUT`, `REVIEW_*`) is not counted as a marker here,
+in any mode.
 
 **The last two rows cannot be fixed on the way out.** Release builds set `panic = "abort"`, so a
 panic runs no destructor, and a force-quit or a power cut runs nothing at all. From outside the

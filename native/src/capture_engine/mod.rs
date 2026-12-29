@@ -20,6 +20,7 @@ mod markers;
 mod obs_capture;
 mod preflight;
 mod processes;
+mod stall;
 mod stop;
 mod watch;
 mod workspace;
@@ -312,23 +313,16 @@ fn run_batch(batch: Batch) {
     leftovers.launched();
 
     let drop_poller = feed.drop_poller.take();
+    let obs_session = feed.obs_session.take();
     let mut watch = watch::BatchWatch::new(
-        watch::WatchInputs {
-            tx,
-            cancel_token: &batch.cancel_token,
-            stop_cause: &batch.stop_cause,
-            hold: &batch.hold,
-            batch_start: &batch.batch_start,
-            obs_mode: feed.obs_mode,
-            hook_runs_batch: batch.runtime_batch.is_some(),
-            reuse_game: game.reuse_game,
-            marker_rx: &feed.marker_rx,
-            log_path: &feed.log_path,
-            log_len_before_launch: feed.log_len_before_launch,
-            done_marker: &game.dummy_path,
-            exit_trigger: &workspace.exit_trigger,
-        },
-        feed.obs_session.take(),
+        watch_inputs(
+            &batch,
+            &feed,
+            game.reuse_game,
+            &game.dummy_path,
+            &workspace.exit_trigger,
+        ),
+        obs_session,
         game.child,
         game::BatchGame::new(game.games_before_launch, game.reuse_game),
         game.handoff,
@@ -355,6 +349,32 @@ fn run_batch(batch: Batch) {
     // The game may still be closing, or kept open after the batch: the
     // builds stay until no game runs (`build_placement`).
     map_builds.release_after_game(std::time::Duration::ZERO);
+}
+
+/// What the poll loop is given of the batch and its markers.
+fn watch_inputs<'a>(
+    batch: &'a Batch,
+    feed: &'a MarkerFeed,
+    reuse_game: Option<u32>,
+    done_marker: &'a std::path::Path,
+    exit_trigger: &'a std::path::Path,
+) -> watch::WatchInputs<'a> {
+    watch::WatchInputs {
+        tx: &batch.tx,
+        cancel_token: &batch.cancel_token,
+        stop_cause: &batch.stop_cause,
+        hold: &batch.hold,
+        batch_start: &batch.batch_start,
+        obs_mode: feed.obs_mode,
+        hook_runs_batch: batch.runtime_batch.is_some(),
+        clip_lengths: batch.runtime_batch.as_ref().map(|b| &b.clip_lengths),
+        reuse_game,
+        marker_rx: &feed.marker_rx,
+        log_path: &feed.log_path,
+        log_len_before_launch: feed.log_len_before_launch,
+        done_marker,
+        exit_trigger,
+    }
 }
 
 /// Whether the batch runs in the game that is open already (#725).
@@ -613,6 +633,50 @@ mod tests {
             "dod_x",
         );
         (root, demo, slot)
+    }
+
+    /// The poll loop hears how long each clip of a batch the hook runs
+    /// records, without which a long OBS clip passes for a frozen game. A
+    /// patched batch has breadcrumbs instead.
+    #[test]
+    fn the_poll_loop_is_given_a_hook_batchs_clip_lengths() {
+        use crate::patch::runtime_batch::RuntimeBatch;
+        let text = "demo\ta.dem\n\
+            at\t10.000\techo \"[dod-studio] START_RECORD - Tick 900\"\n\
+            at\t430.000\techo \"[dod-studio] STOP_RECORD - Tick 42900\"\n";
+        let mut batch = Batch {
+            jobs: Vec::new(),
+            hl_path: Arc::default(),
+            tx: std::sync::mpsc::channel().0,
+            cancel_token: Arc::default(),
+            stop_cause: Arc::default(),
+            config: crate::patch::PatcherConfig::default(),
+            drive_headroom: Vec::new(),
+            obs_take_folders: Vec::new(),
+            runtime_batch: Some(RuntimeBatch::new("batch.txt".into(), text)),
+            batch_start: Arc::default(),
+            hold: Arc::default(),
+            map_demos: Vec::new(),
+        };
+        let feed = MarkerFeed {
+            obs_mode: true,
+            obs_session: None,
+            drop_poller: None,
+            marker_rx: std::sync::mpsc::channel().1,
+            tail_cancel: Arc::default(),
+            log_path: PathBuf::new(),
+            log_len_before_launch: 0,
+        };
+        let path = std::path::Path::new("");
+        let inputs = watch_inputs(&batch, &feed, None, path, path);
+        assert!(inputs.hook_runs_batch);
+        let lengths = inputs.clip_lengths.expect("a hook batch's lengths");
+        assert_eq!(lengths[&900], std::time::Duration::from_secs(420));
+
+        batch.runtime_batch = None;
+        let inputs = watch_inputs(&batch, &feed, None, path, path);
+        assert!(!inputs.hook_runs_batch);
+        assert_eq!(inputs.clip_lengths, None);
     }
 
     #[test]
