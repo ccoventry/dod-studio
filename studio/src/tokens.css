@@ -23,7 +23,7 @@
   --button-hover: #2b7555;
   --button-line: #6fb795;
 
-  /* The main colour: ticks, focus rings, the project badge, pop-ups' progress bars and the
+  /* The main colour: ticks, focus rings, the project badge, progress bars and the
      marks of what is open or chosen. The buttons' green is too dark for those. These three
      lines are all of it. */
   --accent: #e5efea;

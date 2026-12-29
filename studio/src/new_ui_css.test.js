@@ -62,8 +62,11 @@ function contrast(...colours) {
 const token = (name) => read('tokens.css').match(new RegExp(`--${name}: (#[0-9a-f]{6});`))[1];
 
 it('a bar that fills stands out from its track, in every colour one has', () => {
-  ['accent', 'status-captured', 'status-rendered'].forEach((fill) => {
-    expect(contrast(token(fill), token('panel-raised')), fill).toBeGreaterThanOrEqual(3);
+  const track = token('panel-raised');
+  // The block sliding over a running step's share is the colour at 0.6 (styles.css).
+  const sliding = (fill) => fill.replace(/[0-9a-f]{2}/gi, (pair, at) => Math.round(parseInt(pair, 16) * 0.6 + parseInt(track.slice(at, at + 2), 16) * 0.4).toString(16).padStart(2, '0'));
+  ['accent', 'status-captured', 'status-rendered'].forEach((name) => {
+    [token(name), sliding(token(name))].forEach((fill) => expect(contrast(fill, track), name).toBeGreaterThanOrEqual(3));
   });
 });
 

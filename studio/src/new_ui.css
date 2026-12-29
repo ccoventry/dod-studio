@@ -376,6 +376,15 @@ html.new-ui progress:indeterminate {
   animation: progress-indeterminate-behind 1.2s ease-in-out infinite;
 }
 
+html.new-ui progress:indeterminate::-webkit-progress-value {
+  background: transparent;
+}
+
+/* Its card is the track's colour. */
+html.new-ui #wad-download-status progress {
+  background-color: var(--bg);
+}
+
 html.new-ui input[type="checkbox"],
 html.new-ui input[type="radio"] {
   accent-color: var(--accent);
