@@ -26,7 +26,7 @@ export function buildReviewRow(parent, { getDemos, reviewMode, persist, undo }) 
   const row = el('div', 'demos-review-row');
   parent.append(row);
   const review = find('#review-highlights-btn');
-  undo.push(borrow(review, row), retext(review, S.reviewButton(0)));
+  undo.push(borrow(review, row), retext(review, S.reviewButton(0)), () => review.classList.remove('is-empty'));
 
   const panel = el('div', 'demos-panel');
   panel.setAttribute('role', 'group');
@@ -65,7 +65,10 @@ export function buildReviewRow(parent, { getDemos, reviewMode, persist, undo }) 
     // them too. Not while it is in use: an open list would close.
     if (!hltvRows.contains(document.activeElement)) reviewMode.fillPlayers();
     plays.textContent = covers.value === REVIEW_COVERS.ALL ? '' : S.reviewPlays(covers.selectedOptions[0]?.textContent ?? '');
-    review.textContent = demos.length ? S.reviewButton(reviewMode.countNow()) : STRINGS.REVIEW.BUTTON;
+    const highlights = demos.length ? reviewMode.countNow() : 0;
+    review.textContent = demos.length ? S.reviewButton(highlights) : STRINGS.REVIEW.BUTTON;
+    // Grey, not disabled: a press says why there is nothing to play.
+    review.classList.toggle('is-empty', highlights === 0);
     hltvRows.hidden = !demos.some(hasHltv);
     // A picked player's names are cut to a line. Over the chip's own tooltip, so with it.
     names().forEach((name) => { name.title = [name.textContent, name.parentElement.title].filter(Boolean).join('\n'); });

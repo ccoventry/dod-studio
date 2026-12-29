@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use super::*;
 use crate::hlcr::config::{RenderCodec, RenderConfig};
 use crate::hlcr::renderer::ffmpeg_args::{FfmpegArgs, encode_settings};
+use crate::hlcr::renderer::recount::with_frames_now;
 use crate::hlcr::renderer::segment_plan::SegmentArgs;
 use crate::hlcr::renderer::segment_runners::Runners;
 use crate::hlcr::renderer::{RenderJob, RenderUpdate, run_render_job};
@@ -133,6 +134,39 @@ async fn a_take_of_three_segments_is_planned_in_three() {
     let (plan, _) = claim(&job, &root).await;
     let spans: Vec<usize> = plan.segments().iter().map(|s| s.frames).collect();
     assert_eq!(spans, [30, 30, 10]);
+}
+
+/// A row staged while its take was still recording carries the frames there
+/// were then: the render plans every frame on disk as it starts, or the clip
+/// would be cut at the old count and still pass its own check.
+#[tokio::test]
+async fn a_take_that_grew_since_its_scan_is_planned_whole() {
+    let root = Scratch::new("segmented_grown");
+    let take = bare_take(&root);
+    for frame in 0..90 {
+        std::fs::write(take.join("all").join(format!("{frame:05}.bmp")), b"").unwrap();
+    }
+    let config = || config_for(&[&root], RenderCodec::ProRes422, "ffmpeg");
+    // Short enough at 20 for one piece, long enough now for segments.
+    for (row_frames, told) in [(70, vec![90]), (20, vec![90]), (90, vec![])] {
+        let clip = ClipData {
+            frame_count: row_frames,
+            ..clip_for(&take, None, false)
+        };
+        let (tx, rx) = mpsc::channel();
+        let clip = with_frames_now(clip, "9", &tx).await;
+        let plan = prepare(&job_for(clip, config()), FPS).map(|p| p.plan.total_frames);
+        assert_eq!(plan, Some(90));
+        // The row hears the new count, for its footage and speed ratio.
+        let heard: Vec<usize> = rx
+            .try_iter()
+            .filter_map(|update| match update {
+                RenderUpdate::Frames(id, frames) if id == "9" => Some(frames),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(heard, told);
+    }
 }
 
 #[tokio::test]
@@ -1585,4 +1619,22 @@ async fn a_stop_nothing_explains_is_an_error_and_keeps_the_segments() {
         )
     );
     assert!(export.join(SEGMENTS_DIR).is_dir(), "the segments stay");
+}
+
+/// The same through FFmpeg: the clip holds the frames recorded after the scan.
+#[tokio::test]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
+async fn a_take_scanned_while_it_recorded_renders_every_frame() {
+    let ffmpeg = real_ffmpeg();
+    let root = Scratch::new("segmented_grown_render");
+    let take = make_take(&ffmpeg, &root, false, false);
+    let out = root.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let stale = ClipData {
+        frame_count: FRAMES - 5,
+        ..clip_for(&take, None, false)
+    };
+    let config = config_for(&[&out], RenderCodec::ProRes422, &ffmpeg);
+    let clip = finished_clip(&render(stale, config).await);
+    assert_eq!(frame_hashes(&ffmpeg, &clip).len(), FRAMES);
 }

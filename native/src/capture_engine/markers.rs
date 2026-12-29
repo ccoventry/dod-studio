@@ -48,6 +48,14 @@ pub(super) fn is_side_news(label: &str) -> bool {
         || head.starts_with("REVIEW_")
 }
 
+/// The demo `label` says the hook's batch skipped (#2025): its number,
+/// 1-based, and how many the batch has.
+pub(crate) fn skipped_demo(label: &str) -> Option<(u32, u32)> {
+    let problem = batch_problem::parse(label)?;
+    let (demo, of, _) = batch_problem::skipped(&problem.line)?;
+    Some((demo, of))
+}
+
 /// The listener's event for one console marker, if it has one: progress,
 /// clip recordings, holds, the kill feed's layout. The hook's per-clip
 /// summary (#1221) goes to the activity log here, since every marker the
