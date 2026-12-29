@@ -9,7 +9,8 @@
 //! highlights share a take. `build_batch_queue` can't be asked for that
 //! itself: it deletes the last batch's cfgs and makes folders.
 //!
-//! Today a batch has one pass per demo and player. Variants (step 11) and
+//! Today a batch has one pass per demo and player, and on an HLTV demo per
+//! slot that player was in (`group_highlights`). Variants (step 11) and
 //! load-only settings (step 13) will add to what tells two passes apart;
 //! whether a variant records in its clip's pass, by seeking back, or in a
 //! pass of its own is still open (Q5), so nothing here assumes either.
@@ -35,7 +36,7 @@ pub(super) struct Pass<'a> {
 const FALLBACK_DEMO_FPS: f32 = 30.0;
 
 /// Plans a batch of `highlights` (as dispatched, so block sources index into
-/// it): one [`Pass`] per demo and player, in the order their first
+/// it): one [`Pass`] per group ([`group_highlights`]), in the order their first
 /// highlights start, each cut into blocks at the pass's demo rate.
 pub(super) fn plan_batch<'a>(
     highlights: &'a [CaptureStreak],

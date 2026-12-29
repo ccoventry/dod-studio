@@ -271,8 +271,8 @@ pub fn plays_primer(hook_dll: bool) -> bool {
     !hook_dll
 }
 
-/// Builds a capture batch: one [`PatchJob`] per demo and player whose
-/// highlights `raw_streaks` lists (plus the primer first when
+/// Builds a capture batch: one [`PatchJob`] per demo and player (and slot, on
+/// an HLTV demo) whose highlights `raw_streaks` lists (plus the primer first when
 /// [`plays_primer`]), each block routed to a capture drive, and the helper
 /// cfg every job's scheduled commands call into. Returns the jobs in play
 /// order and the headroom left on each capture drive the batch records to.
@@ -620,8 +620,8 @@ fn chain_job(
 
     // An HLTV demo's camera follows no one by itself (#247): every clip
     // puts it on the highlight's player, by number (slot + 1), and the
-    // lock keeps it there through their death. A job is one player's
-    // highlights (grouped by demo and player).
+    // lock keeps it there through their death. A job's highlights all come
+    // from one slot (`group_highlights`), so the first one's is every clip's.
     let spectate = first
         .spectated
         .then(|| format!("{SPEC_TARGET} {}", first.player_index + 1));

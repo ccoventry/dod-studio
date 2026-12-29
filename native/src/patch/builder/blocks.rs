@@ -1,6 +1,6 @@
 //! Which highlights a batch records together: one chain job per demo and
-//! player, and inside each job one recording block per run of highlights
-//! close enough to share a take.
+//! player (and slot, on an HLTV demo), and inside each job one recording
+//! block per run of highlights close enough to share a take.
 
 use super::*;
 
@@ -18,9 +18,9 @@ pub(super) fn highlight_order_key(s: &CaptureStreak) -> (i32, i32, usize, usize,
     )
 }
 
-/// One chain job's highlights: every highlight of one demo and one player,
-/// sorted by first recorded kill, each with its index in the batch's
-/// highlight list.
+/// One chain job's highlights: every highlight of one demo and one player
+/// (one slot of them on an HLTV demo), sorted by first recorded kill, each
+/// with its index in the batch's highlight list.
 pub(super) struct HighlightGroup<'a> {
     pub source_demo: &'a str,
     pub target_player: Option<&'a str>,
@@ -30,42 +30,57 @@ pub(super) struct HighlightGroup<'a> {
 
 impl HighlightGroup<'_> {
     /// The group's earliest highlight, which stands for the demo: its fps,
-    /// frame count, match start and spectator flag are the job's.
+    /// frame count, match start, spectator flag and slot are the job's.
     pub fn first(&self) -> &CaptureStreak {
         // `group_highlights` makes a group only from a highlight it pushes.
         self.highlights[0].1
     }
 }
 
-/// Groups a batch's highlights into chain jobs, one per demo and player, in
-/// the order their first highlights start.
+/// What makes two highlights one chain job's: demo, player, and the slot to
+/// spectate on an HLTV demo ([`spectated_slot`]).
+type JobKey<'a> = (&'a str, Option<&'a str>, Option<usize>);
+
+/// The slot the camera has to follow for `streak`, `None` on a POV demo,
+/// which shows its recorder. A name is not a slot: a player who reconnects
+/// can come back in another one, and two players can share a name. The camera
+/// is locked to one slot for a whole job, so each slot gets a job of its own.
+fn spectated_slot(streak: &CaptureStreak) -> Option<usize> {
+    streak.spectated.then_some(streak.player_index)
+}
+
+/// Groups a batch's highlights into chain jobs, one per demo and player (and
+/// slot, [`spectated_slot`]), in the order their first highlights start.
 ///
 /// Each highlight carries its index in `highlights` so the blocks built from
 /// a group can point back at the exact highlights the caller dispatched, even
 /// after [`cut_blocks`] collapses several into one recording.
 pub(super) fn group_highlights(highlights: &[CaptureStreak]) -> Vec<HighlightGroup<'_>> {
-    let mut grouped: std::collections::HashMap<(&str, Option<&str>), Vec<(usize, &CaptureStreak)>> =
+    let mut grouped: std::collections::HashMap<JobKey, Vec<(usize, &CaptureStreak)>> =
         std::collections::HashMap::new();
     for (idx, streak) in highlights.iter().enumerate() {
         grouped
-            .entry((streak.source_demo.as_str(), streak.target_player.as_deref()))
+            .entry((
+                streak.source_demo.as_str(),
+                streak.target_player.as_deref(),
+                spectated_slot(streak),
+            ))
             .or_default()
             .push((idx, streak));
     }
 
     let mut sorted_groups: Vec<_> = grouped.into_iter().collect();
     // The map's order is random per run, so groups whose first highlights
-    // share a tick are told apart by demo and player (#1191).
+    // share a tick are told apart by demo, player and slot (#1191).
     sorted_groups.sort_by_key(|(key, streaks)| {
         (
             streaks.iter().map(|(_, s)| s.start_tick).min().unwrap_or(0),
-            key.0,
-            key.1,
+            *key,
         )
     });
     sorted_groups
         .into_iter()
-        .map(|((source_demo, target_player), mut highlights)| {
+        .map(|((source_demo, target_player, _), mut highlights)| {
             // By first recorded kill, the frame the record start keys off:
             // `cut_blocks` keeps a block's first highlight's start, so a
             // highlight merged in later must not start before it. This is
