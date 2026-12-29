@@ -228,6 +228,22 @@ describe('a project with its own settings', () => {
     expect(lastWritten().settings.picture).toEqual({ width: 2560, height: 1440, captureFps: 300 });
   });
 
+  it('takes a folder added to or removed from Configuration\'s list, which is changed in place', async () => {
+    const session = openSession(projectText({ schema: 3, settings: own }));
+    await session.openProject(PATH);
+    const folders = form.render_export_dirs;
+    const used = () => settings.effectiveSetting('render_export_dirs', []);
+    folders.push('E:/clips');
+    settings.noteFormSaved(form);
+    expect(used()).toEqual(['E:/clips']);
+    expect(session.needsSavePrompt()).toBe(true);
+    folders.push('F:/clips');
+    settings.noteFormSaved(form);
+    folders.splice(0, 1);
+    settings.noteFormSaved(form);
+    expect(used()).toEqual(['F:/clips']);
+  });
+
   it('is unaffected by a settings save that changed none of its settings', async () => {
     const session = openSession(projectText({ schema: 3, settings: own }));
     await session.openProject(PATH);

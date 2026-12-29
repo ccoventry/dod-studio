@@ -168,7 +168,7 @@ export function setOpenProjectSetting(key, value) {
  */
 export function noteFormSaved(payload) {
   const before = formAtLastLook;
-  formAtLastLook = payload;
+  lookAt(payload);
   if (block && before && formIsFollowed) followEdits(before, payload);
 }
 
@@ -186,6 +186,12 @@ export function editFormOnly(edit) {
 /** Tells whether the project open now is the one that was open at an earlier call:
  *  the answers are the same then, however it was renamed since. */
 export const openProjectNumber = () => projectNumber;
+
+/** Keeps `form` as what the form last held. A copy: the folder lists are changed in
+ *  place (list_editor.js), and an edit would otherwise look like no change. */
+function lookAt(form) {
+  formAtLastLook = form && JSON.parse(JSON.stringify(form));
+}
 
 /** The form now, as the settings file's values, or null before settings_sync
  *  has handed its reader over. */
@@ -245,7 +251,7 @@ export function createProjectSettings({ markDirty: mark }) {
     // set here belong to the same moment.
     const snapshot = raw && typeof raw === 'object' ? null : await snapshotInEffect();
     const form = formNow();
-    formAtLastLook = form;
+    lookAt(form);
     if (raw && typeof raw === 'object') {
       block = raw;
       logDiffering(form, path);
@@ -272,7 +278,7 @@ export function createProjectSettings({ markDirty: mark }) {
   function toSave() {
     if (!block) {
       const form = formNow();
-      formAtLastLook = form;
+      lookAt(form);
       block = form ? blockFromForm(form, { pcId, madeWith: madeWithOf(form.hl_path) }) : null;
       projectKey = newId();
       keyIsFile = false;
