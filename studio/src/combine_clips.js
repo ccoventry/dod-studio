@@ -111,7 +111,8 @@ export function initCombineClips({ finishedRenders, ffmpegPath }) {
       plan = result;
       planEl.textContent = result.stream_copy
         ? STRINGS.COMBINE.planCopy(clockRound(result.total_secs))
-        : STRINGS.COMBINE.planEncode(clockRound(result.total_secs), result.clips[0].width, result.clips[0].height, result.clips[0].fps);
+        // Made even, as the backend does (combine.rs): H.264 takes no odd size.
+        : STRINGS.COMBINE.planEncode(clockRound(result.total_secs), result.clips[0].width & ~1, result.clips[0].height & ~1, result.clips[0].fps);
     } catch (err) {
       if (token !== planToken) return;
       planEl.textContent = STRINGS.COMBINE.planFailed(err);

@@ -19,7 +19,7 @@
 //! file at a time) and publishes a [`Timeline`] of 111-192 KB. A POV demo
 //! played with `ds_view_hide_screen_shake` on is read the same way, for the
 //! recorder's own views ([`recorded`], `crate::stair_smoothing`, #1745):
-//! 0.24-0.64 s and 2.6-4.0 MB a demo (38 demos, measured in a 64-bit build;
+//! 0.24-0.64 s and about 4-6 MB a demo (38 demos, measured in a 64-bit build;
 //! the game's 32-bit thread is slower). `anim_fix` asks who made the demo
 //! playing as HLTV ([`recording`], #1755): a POV demo forced to HLTV keeps its
 //! recorder's own weapon animations. Until it answers, and for any demo it
@@ -70,6 +70,9 @@ struct Published {
 /// so a demo changed mid-read doesn't leave a read running for nothing or
 /// publish over the newer one.
 static LATEST_READ: AtomicU64 = AtomicU64::new(0);
+/// The newest read that ended, read or failed. A superseded read ends
+/// nothing: the newer one's ticket is still ahead of this.
+static ENDED: AtomicU64 = AtomicU64::new(0);
 /// What the newest read did, for `ds_debug_status`. Written by the reading
 /// threads only, so the engine thread's per-frame path never waits on it.
 static STATUS: RwLock<String> = RwLock::new(String::new());
@@ -202,6 +205,24 @@ pub fn recording() -> Option<Recording> {
     })
 }
 
+/// Whether the playing demo is still being read: false once this play's read
+/// has an answer (read, failed, or the file not found), and with no demo to
+/// read. Starts the read when nothing has. Engine thread; it checks which
+/// demo plays on every call, for a caller that asks only until it is false
+/// (`batch::recorded_frames`).
+pub(crate) fn reading() -> bool {
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        check_playing(&mut cache);
+        cache.requested.is_some() && still_reading(cache.ticket)
+    })
+}
+
+/// Whether read `ticket` has not ended yet.
+fn still_reading(ticket: u64) -> bool {
+    ENDED.load(Ordering::Acquire) < ticket
+}
+
 /// `timeline`'s recording when read `ticket` made it.
 fn recording_of(timeline: Option<&Published>, ticket: u64) -> Option<Recording> {
     timeline
@@ -288,6 +309,7 @@ fn check_playing(cache: &mut Cache) {
             // No read will land: a replay's old timeline may be of a
             // file since written again.
             cache.timeline = None;
+            ENDED.fetch_max(cache.ticket, Ordering::AcqRel);
         }
     }
 }
@@ -378,8 +400,10 @@ fn ended(ticket: u64, name: String, outcome: Outcome) {
             set_status(ticket, why.clone());
             report(&why);
         }
-        Outcome::Superseded => {}
+        Outcome::Superseded => return,
     }
+    // After the publish, so who sees the read ended finds its timeline.
+    ENDED.fetch_max(ticket, Ordering::AcqRel);
 }
 
 /// The paths a demo was looked for at, for a log line.
@@ -536,11 +560,13 @@ mod tests {
             Some("clinic".into())
         );
         let first = new_ticket();
+        assert!(still_reading(first));
         ended(
             first,
             "clinic".into(),
             Outcome::Read(Timeline::default(), "read".into()),
         );
+        assert!(!still_reading(first), "read: a batch waits no more");
         take(&mut cache);
         assert!(for_demo(cache.timeline.as_ref(), "clinic").is_some());
         // Tagged with its read, which is what `recording` holds it to.
@@ -551,7 +577,10 @@ mod tests {
             Some("clinic".into())
         );
         let again = new_ticket();
+        ended(first, "clinic".into(), Outcome::Superseded);
+        assert!(still_reading(again), "only the older read ended");
         ended(again, "clinic".into(), Outcome::Failed("not a demo".into()));
+        assert!(!still_reading(again), "a failed read is an answer too");
         take(&mut cache);
         assert!(for_demo(cache.timeline.as_ref(), "clinic").is_none());
         // A late read for the first play publishes nothing over it.

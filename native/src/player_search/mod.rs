@@ -330,6 +330,7 @@ impl SearchRun<'_> {
                     key: key.to_string(),
                     size: stamp.size,
                 });
+                self.cache.note_spelling(path);
                 self.reporter.update(|s| s.done += 1);
             } else if !self.read_cloud_only && (self.online_only)(path) {
                 self.outcome.in_cloud += 1;

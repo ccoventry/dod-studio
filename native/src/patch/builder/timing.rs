@@ -341,7 +341,8 @@ pub fn runs_during_fast_forward(
 ///   speed across the gap.
 ///
 /// Public so the `find_overlaps` diagnostic can ask the same questions without
-/// running a capture, and can't drift from the real decision.
+/// running a capture. `cut_blocks` also asks them on the `viewdemo` clock when
+/// the hook runs the batch.
 pub fn blocks_merge(prev_end: i32, next_start: i32, lead_ticks: i32, trail_ticks: i32) -> bool {
     (next_start - lead_ticks).max(0) <= prev_end + trail_ticks
 }
@@ -374,7 +375,7 @@ pub(super) fn last_kill_frame(streak: &CaptureStreak) -> i32 {
 /// Frame indices of the kills a block records: its Kill Range, from the first
 /// recorded kill to the last (a merged block's absorbed highlights add their
 /// last kills, see the merge in `build_batch_queue`).
-pub(super) fn block_kill_frames(streak: &CaptureStreak) -> Vec<i32> {
+pub(crate) fn block_kill_frames(streak: &CaptureStreak) -> Vec<i32> {
     let last = streak.end_index.min(streak.kills.len().saturating_sub(1));
     streak
         .kills
