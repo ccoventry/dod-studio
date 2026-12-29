@@ -24,6 +24,9 @@
 //! holding), and what the game already shows some other way (the review's
 //! own box and tab, a refused `_restart`, which opens the console).
 //!
+//! One about a demo names it ([`Said::of_demo`]), and the same one of two
+//! demos is two problems.
+//!
 //! ## The tab
 //!
 //! `notice/list.rs` keeps the lines, `studio_panel/hook/problems_tab.rs` puts
@@ -55,6 +58,9 @@ mod draw;
 )]
 mod list;
 mod queue;
+mod said;
+
+pub(crate) use said::Said;
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -96,36 +102,38 @@ static TOLD: Mutex<Told> = Mutex::new(Told::new());
 
 /// Says `text`, a problem the hook found on its own, in the console, to a
 /// listening Studio and on the Problems tab. On the engine's thread.
-pub(crate) fn warn(text: &str) {
-    crate::commands::console_notice(&format!("{}\n", text.trim_end()));
-    tell(text);
+pub(crate) fn warn(problem: impl Into<Said>) {
+    let said = problem.into();
+    crate::commands::console_notice(&format!("{}\n", said.text));
+    tell(said);
 }
 
 /// Says `text` to a listening Studio and on the Problems tab: the console line
 /// is the caller's own. On the engine's thread.
-pub(crate) fn tell(text: &str) {
+pub(crate) fn tell(problem: impl Into<Said>) {
+    let said = problem.into();
     let connected = crate::events::studio_connected();
-    let now = Instant::now();
-    let label = lock_or_recover(&TOLD).say(&one_line(text), connected, now);
+    let label = lock_or_recover(&TOLD).say(&said, connected, Instant::now());
     if let Some(label) = label {
         crate::events::send(&label);
     }
-    note(text);
+    note(said);
 }
 
 /// Lists `text` on the Problems tab, and shows it on the screen when that is
 /// on and nothing is being captured. On the engine's thread.
-pub(crate) fn note(text: &str) {
-    note_shown(text);
+pub(crate) fn note(problem: impl Into<Said>) {
+    let said = problem.into();
     if SETTING.on() {
-        lock_or_recover(&QUEUE).add(&one_line(text), Instant::now());
+        lock_or_recover(&QUEUE).add(&said, Instant::now());
     }
+    note_shown(said);
 }
 
 /// Lists `text` on the Problems tab only: the screen has said it already. On
 /// the engine's thread.
-pub(crate) fn note_shown(text: &str) {
-    lock_or_recover(&LIST).add(&one_line(text), crate::debug::clock_text());
+pub(crate) fn note_shown(problem: impl Into<Said>) {
+    lock_or_recover(&LIST).add(problem.into(), crate::debug::clock_text());
 }
 
 /// The Problems tab's text, its version, and how many of its lines are new.
@@ -156,18 +164,13 @@ pub(crate) fn clear_problems() {
     lock_or_recover(&LIST).clear();
 }
 
-/// `text` on one line: a notice has one, and so has the pipe.
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 /// What Studio has been told, and what waits for it to listen.
 #[derive(Debug)]
 struct Told {
     /// Said since the reader connected.
-    sent: Vec<String>,
+    sent: Vec<Said>,
     /// Said with no reader, and when.
-    waiting: Vec<(Instant, String)>,
+    waiting: Vec<(Instant, Said)>,
 }
 
 impl Told {
@@ -178,19 +181,19 @@ impl Told {
         }
     }
 
-    /// The line that tells a `connected` Studio of `text`, the first time
-    /// only; with no reader `text` waits for one.
-    fn say(&mut self, text: &str, connected: bool, now: Instant) -> Option<String> {
+    /// The line that tells a `connected` Studio of `said`, the first time
+    /// only; with no reader it waits for one.
+    fn say(&mut self, said: &Said, connected: bool, now: Instant) -> Option<String> {
         if !connected {
-            self.waiting.retain(|(_, t)| t != text);
-            self.waiting.push((now, text.to_string()));
+            self.waiting.retain(|(_, s)| s != said);
+            self.waiting.push((now, said.clone()));
             return None;
         }
-        if self.sent.iter().any(|t| t == text) {
+        if self.sent.contains(said) {
             return None;
         }
-        self.sent.push(text.to_string());
-        Some(format!("{LABEL}\t{text}"))
+        self.sent.push(said.clone());
+        Some(format!("{LABEL}\t{}", said.text))
     }
 
     /// Each frame: the lines for a reader that has come, of what has waited
@@ -204,7 +207,7 @@ impl Told {
         }
         std::mem::take(&mut self.waiting)
             .into_iter()
-            .filter_map(|(_, text)| self.say(&text, true, now))
+            .filter_map(|(_, said)| self.say(&said, true, now))
             .collect()
     }
 }
@@ -273,28 +276,20 @@ fn status(on: bool, why_not: Option<&str>, waiting: usize) -> Option<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_problem_is_one_line() {
-        assert_eq!(
-            one_line("Refused `connect`:  a\n  b.\n"),
-            "Refused `connect`: a b."
-        );
-    }
-
     /// A batch meets the same `gl_max_size` in every demo: one line in the
     /// log, not one per demo.
     #[test]
     fn studio_is_told_of_a_problem_once() {
         let (mut told, now) = (Told::new(), Instant::now());
         assert_eq!(
-            told.say("a b", true, now).as_deref(),
+            told.say(&"a b".into(), true, now).as_deref(),
             Some("GAME_PROBLEM\ta b")
         );
-        assert_eq!(told.say("a b", true, now), None);
-        assert!(told.say("c", true, now).is_some());
+        assert_eq!(told.say(&"a b".into(), true, now), None);
+        assert!(told.say(&"c".into(), true, now).is_some());
         // The next reader is told again.
         assert!(told.look(false, now).is_empty());
-        assert!(told.say("a b", true, now).is_some());
+        assert!(told.say(&"a b".into(), true, now).is_some());
     }
 
     /// A game Studio starts says its first problems before Studio listens.
@@ -302,14 +297,14 @@ mod tests {
     fn a_problem_said_just_before_studio_listens_reaches_it() {
         let (mut told, now) = (Told::new(), Instant::now());
         let later = now + READER_WAIT / 2;
-        assert_eq!(told.say("old", false, now), None);
-        assert_eq!(told.say("new", false, later), None);
-        assert_eq!(told.say("new", false, later), None);
+        assert_eq!(told.say(&"old".into(), false, now), None);
+        assert_eq!(told.say(&"new".into(), false, later), None);
+        assert_eq!(told.say(&"new".into(), false, later), None);
         assert!(told.look(false, later).is_empty());
         let heard = now + READER_WAIT;
         assert_eq!(told.look(true, heard), ["GAME_PROBLEM\tnew"]);
         assert!(told.look(true, heard).is_empty());
-        assert_eq!(told.say("new", true, heard), None);
+        assert_eq!(told.say(&"new".into(), true, heard), None);
         // Each frame hands them on.
         let own = include_str!("notice.rs").split("mod tests").next().unwrap();
         let (_, poll) = own.split_once("pub fn poll() {").unwrap();
@@ -329,7 +324,7 @@ mod tests {
     #[test]
     fn a_problem_goes_over_the_pipe_whole() {
         let label = Told::new()
-            .say(&one_line("Spray a.png not used\n"), true, Instant::now())
+            .say(&"Spray a.png not used\n".into(), true, Instant::now())
             .unwrap();
         assert_eq!(
             crate::events::wire_line(&label).as_deref(),

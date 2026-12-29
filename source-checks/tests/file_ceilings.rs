@@ -137,9 +137,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 1105 to 1114 by #2297: a notice helper beside its reply
     // helper, so what a batch says on its own is tagged [DoD Studio] and a
     // reply to its command is not (9 lines, on top of #1955's 1105).
-    // Raised from 1114 to 1122 by #1602: `problem` beside `notice`, for what
-    // a batch lost, shown on the screen once it is over (8 lines).
-    ("goldsrc-hooks/src/batch.rs", 1122),
+    // Raised from 1114 to 1129 by #1602: `problem` beside `notice`, for what
+    // a batch lost, listed on the Problems tab with its demo (15 lines).
+    ("goldsrc-hooks/src/batch.rs", 1129),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),

@@ -119,6 +119,7 @@ mod tried_settings;
 /// The game's own console and VCR bar kept in use where the window can't open.
 mod unavailable;
 
+pub(crate) use demo_name::short_demo_name;
 use demos_tab::*;
 use loans::*;
 use panel_toggles::*;

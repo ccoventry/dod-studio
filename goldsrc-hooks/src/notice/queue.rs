@@ -10,6 +10,8 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use super::Said;
+
 /// How many show at once; the rest wait their turn.
 pub(super) const SHOWN_MAX: usize = 3;
 /// How many are kept. Past that the oldest goes: the console has them all.
@@ -28,7 +30,7 @@ const WAITS: Duration = Duration::from_secs(120);
 /// One notice.
 #[derive(Debug, Clone, PartialEq)]
 struct Notice {
-    text: String,
+    said: Said,
     /// How many times it has been said since it was last off the screen.
     count: u32,
     /// How long it has been on screen.
@@ -70,10 +72,10 @@ impl Queue {
         self.notices.len()
     }
 
-    /// Adds `text`. One already here is counted instead, and stands again,
+    /// Adds `said`. One already here is counted instead, and stands again,
     /// as the newest.
-    pub(super) fn add(&mut self, text: &str, now: Instant) {
-        let same = self.notices.iter().position(|n| n.text == text);
+    pub(super) fn add(&mut self, said: &Said, now: Instant) {
+        let same = self.notices.iter().position(|n| n.said == *said);
         let count = same
             .and_then(|at| self.notices.remove(at))
             .map_or(1, |n| n.count.saturating_add(1));
@@ -81,7 +83,7 @@ impl Queue {
             self.notices.pop_front();
         }
         self.notices.push_back(Notice {
-            text: text.to_string(),
+            said: said.clone(),
             count,
             shown: Duration::ZERO,
             since: now,
@@ -127,9 +129,9 @@ impl Queue {
             .filter(|n| !n.shown.is_zero())
             .map(|n| Line {
                 text: if n.count > 1 {
-                    format!("{} (x{})", n.text, n.count)
+                    format!("{} (x{})", n.said.text, n.count)
                 } else {
-                    n.text.clone()
+                    n.said.text.clone()
                 },
                 strength: strength(n.shown),
             })
@@ -168,7 +170,7 @@ mod tests {
     #[test]
     fn a_notice_stands_then_fades_then_goes() {
         let (mut queue, mut now) = (Queue::new(), Instant::now());
-        queue.add("a", now);
+        queue.add(&"a".into(), now);
         assert_eq!(play(&mut queue, &mut now, FRAME)[0].strength, 1.0);
         let fading = play(&mut queue, &mut now, LIFE - FADE / 2);
         assert!((0.1..0.9).contains(&fading[0].strength), "{fading:?}");
@@ -180,7 +182,7 @@ mod tests {
     fn the_newest_is_on_top_and_only_a_few_show_at_once() {
         let (mut queue, mut now) = (Queue::new(), Instant::now());
         for text in ["1", "2", "3", "4", "5"] {
-            queue.add(text, now);
+            queue.add(&text.into(), now);
         }
         assert_eq!(texts(&queue.frame(now, SHOWN_MAX)), ["5", "4", "3"]);
         // The ones that waited show once those have gone, for as long.
@@ -192,11 +194,11 @@ mod tests {
     #[test]
     fn a_repeat_is_counted_and_stands_again_on_top() {
         let (mut queue, mut now) = (Queue::new(), Instant::now());
-        queue.add("a", now);
-        queue.add("b", now);
+        queue.add(&"a".into(), now);
+        queue.add(&"b".into(), now);
         play(&mut queue, &mut now, LIFE - FADE / 2);
-        queue.add("a", now);
-        queue.add("a", now);
+        queue.add(&"a".into(), now);
+        queue.add(&"a".into(), now);
         let lines = queue.frame(now, SHOWN_MAX);
         assert_eq!(texts(&lines), ["a (x3)", "b"]);
         assert_eq!(lines[0].strength, 1.0);
@@ -208,9 +210,9 @@ mod tests {
     #[test]
     fn time_off_the_screen_does_not_age_a_notice() {
         let (mut queue, mut now) = (Queue::new(), Instant::now());
-        queue.add("seen for a moment", now);
+        queue.add(&"seen for a moment".into(), now);
         play(&mut queue, &mut now, Duration::from_secs(2));
-        queue.add("said while recording", now);
+        queue.add(&"said while recording".into(), now);
         for _ in 0..600 {
             now += Duration::from_secs(1);
             queue.wait_on(now);
@@ -226,10 +228,10 @@ mod tests {
     #[test]
     fn a_notice_with_no_screen_to_show_on_is_dropped_after_a_while() {
         let (mut queue, now) = (Queue::new(), Instant::now());
-        queue.add("a", now);
+        queue.add(&"a".into(), now);
         assert_eq!(texts(&queue.frame(now + WAITS / 2, SHOWN_MAX)), ["a"]);
         queue.clear();
-        queue.add("a", now);
+        queue.add(&"a".into(), now);
         assert!(queue.frame(now + WAITS, SHOWN_MAX).is_empty());
     }
 
@@ -237,8 +239,8 @@ mod tests {
     #[test]
     fn a_notice_with_no_room_waits_without_ageing() {
         let (mut queue, mut now) = (Queue::new(), Instant::now());
-        queue.add("a", now);
-        queue.add("b", now);
+        queue.add(&"a".into(), now);
+        queue.add(&"b".into(), now);
         for _ in 0..80 {
             assert_eq!(texts(&queue.frame(now, 1)), ["b"]);
             now += FRAME;
@@ -253,9 +255,9 @@ mod tests {
     fn only_so_many_are_kept() {
         let (mut queue, now) = (Queue::new(), Instant::now());
         for i in 0..KEPT_MAX + 5 {
-            queue.add(&i.to_string(), now);
+            queue.add(&(&i.to_string()).into(), now);
         }
         assert_eq!(queue.notices.len(), KEPT_MAX);
-        assert_eq!(queue.notices[0].text, "5", "the oldest go");
+        assert_eq!(queue.notices[0].said.text, "5", "the oldest go");
     }
 }

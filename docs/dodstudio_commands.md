@@ -923,7 +923,9 @@ The Problems tab (#1602) lists what went wrong in this game, which the console
 says among everything else: a refused command, a setting or feature that can't
 work on this build, a file of the player's that can't be used, a damaged demo,
 what a batch lost. One line each with the PC's time, the newest on top; one
-said again goes back on top with a count (`(x3)`). It keeps the last 100 until
+about a demo starts with the demo's name, cut in the middle when it is long. One
+said again goes back on top with a count (`(x3)`), one demo's apart from
+another's. It keeps the last 100 until
 the game closes, and **Clear** empties it. The tab's name says how many lines
 came since it was last open (`Problems (2)`), and opening it takes the number
 away. Nothing pops up and the window never opens for one;

@@ -405,7 +405,8 @@ impl BlockList {
             let note = format!(
                 "{COMMAND}'s `self` matches nobody here -- an HLTV demo has no recording player"
             );
-            crate::notice::warn(&note);
+            let demo = crate::demo_reload::current_demo();
+            crate::notice::warn(crate::notice::Said::of_demo(demo.as_deref(), &note));
             unsafe { crate::debug::report(&note) };
         }
         self.blocks(&resolve(killer, hltv), &resolve(victim, hltv))

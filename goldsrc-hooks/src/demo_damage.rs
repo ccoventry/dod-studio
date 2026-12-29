@@ -524,7 +524,8 @@ fn report(damage: Damage) {
         .unwrap_or_else(|| UNKNOWN_TIME.to_string());
     let path = damage.demo.as_deref().map(demo_file_path);
     let pre = PRE_ANNIVERSARY.load(Ordering::Relaxed);
-    let line = notice(damage.cause, pre, &at_text);
+    let said =
+        crate::notice::Said::of_demo(damage.demo.as_deref(), &notice(damage.cause, pre, &at_text));
     unsafe {
         crate::debug::report(&format!(
             "demo_damage: {} stopped at {at_text} ({}): \"{}\" ({}) (#1373)",
@@ -536,18 +537,18 @@ fn report(damage: Damage) {
     };
     crate::events::send(&event_label(&damage, path.as_deref()));
     if damage.cause == Cause::EntityLimit {
-        crate::notice::warn(&line);
+        crate::notice::warn(said);
         return;
     }
-    crate::commands::console_notice(&format!("{line}\n"));
+    crate::commands::console_notice(&format!("{}\n", said.text));
     if let Some(demo) = &damage.demo {
         tell::remember_for_window(demo, &at_text);
     }
     // Not `warn`: Studio hears of the damage below, with more to say.
     if tell::on_screen(&at_text) {
-        crate::notice::note_shown(&line);
+        crate::notice::note_shown(said);
     } else {
-        crate::notice::note(&line);
+        crate::notice::note(said);
     }
     tell::tell_studio(damage.at, damage.reason, path);
 }
@@ -589,7 +590,7 @@ fn event_label(damage: &Damage, path: Option<&str>) -> String {
 /// search path, #1474) with `..` worked out without the disk
 /// (`review_ask::demo_path`), so a network share stays `\\server\...`
 /// (`std::fs::canonicalize` gives `\\?\UNC\server\...`).
-fn demo_file_path(name: &str) -> String {
+pub(crate) fn demo_file_path(name: &str) -> String {
     crate::review_ask::demo_path(&crate::demo_locate::playing(name))
         .display()
         .to_string()

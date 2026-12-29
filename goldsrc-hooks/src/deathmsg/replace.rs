@@ -597,9 +597,13 @@ pub(super) fn apply(rules: &[Rule], bytes: [u8; 3]) -> Outcome {
         Outcome::Unresolved(n, who) => {
             let bit = 1u64 << n.min(63);
             if UNRESOLVED_SAID.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
-                crate::notice::warn(&format!(
-                    "{who} isn't in this demo, so the kill feed shows {k} -> {v} as recorded ({COMMAND} replace rule {})",
-                    n + 1
+                let demo = crate::demo_reload::current_demo();
+                crate::notice::warn(crate::notice::Said::of_demo(
+                    demo.as_deref(),
+                    &format!(
+                        "{who} isn't in this demo, so the kill feed shows {k} -> {v} as recorded ({COMMAND} replace rule {})",
+                        n + 1
+                    ),
                 ));
             }
             format!(

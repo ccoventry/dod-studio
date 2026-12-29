@@ -30,6 +30,11 @@ pub(super) fn room(wide: i32, scale: (i32, i32)) -> usize {
     (wide.max(0) * scale.1.max(1) / (CHARACTER_WIDE * scale.0.max(1))) as usize
 }
 
+/// The file name of the demo started as `name`, in at most `room` characters.
+pub(crate) fn short_demo_name(name: &str, room: usize) -> String {
+    shortened(file_name(name), room)
+}
+
 /// `name` without its folders and `.dem`.
 fn file_name(name: &str) -> &str {
     let file = name.trim().rsplit(['/', '\\']).next().unwrap_or_default();

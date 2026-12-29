@@ -435,7 +435,8 @@ replies through `commands::console_print`. A notice of a problem (something
 refused, a setting or feature that can't work, a file or demo that can't be
 used) goes through `notice::warn`, which prints it the same way, lists it on the
 DoD Studio window's Problems tab (#1602), shows it on the screen with
-`ds_ui_show_problems 1`, and tells Studio. News that needs
+`ds_ui_show_problems 1`, and tells Studio. One about a demo is given to it as
+`notice::Said::of_demo`, which puts the demo's name in front. News that needs
 nothing done stays in the console. `source-checks/tests/console_notices.rs`
 fails CI on a raw print in a file whose every line is a notice. The batch
 markers Studio reads (`[dod-studio] ...`, `native/src/obs/log_tail.rs`) are not

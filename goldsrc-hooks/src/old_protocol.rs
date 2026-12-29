@@ -76,6 +76,8 @@ enum Answer {
 #[derive(Debug)]
 struct Pending {
     generation: u64,
+    /// The demo's name as it was typed.
+    name: String,
     answer: Answer,
 }
 
@@ -119,6 +121,7 @@ pub(crate) fn take_over_viewdemo(name: &str) -> bool {
         "{} is protocol 47: asking Studio for a copy",
         demo.display()
     ));
+    let asked = name.to_string();
     let spawned = std::thread::Builder::new()
         .name("old-protocol-convert".into())
         .spawn(move || {
@@ -127,11 +130,16 @@ pub(crate) fn take_over_viewdemo(name: &str) -> bool {
                 "Studio's answer for {}: {answer:?}",
                 demo.display()
             ));
-            store(Pending { generation, answer });
+            store(Pending {
+                generation,
+                name: asked,
+                answer,
+            });
         });
     if let Err(e) = spawned {
         store(Pending {
             generation,
+            name: name.to_string(),
             answer: Answer::Failed(format!("no thread to ask it on ({e})")),
         });
     }
@@ -275,20 +283,20 @@ pub fn poll() {
         return;
     }
     match pending.answer {
-        Answer::Copy(copy) => play_copy(&copy),
-        Answer::Failed(why) => cannot_play(&FAILED.replace("{why}", &why)),
-        Answer::NoStudio => cannot_play(NO_STUDIO),
+        Answer::Copy(copy) => play_copy(&pending.name, &copy),
+        Answer::Failed(why) => cannot_play(&pending.name, &FAILED.replace("{why}", &why)),
+        Answer::NoStudio => cannot_play(&pending.name, NO_STUDIO),
     }
 }
 
-/// Starts `copy` with `viewdemo`, as Review starts a demo by its full path.
-fn play_copy(copy: &Path) {
+/// Starts `copy` of the demo `name` with `viewdemo`, as Review starts a demo by its full path.
+fn play_copy(name: &str, copy: &Path) {
     let dod = crate::texture_hires::game_dir();
     let line =
         match crate::review_load::viewdemo_line(&dod.to_string_lossy(), &copy.to_string_lossy()) {
             Ok(line) => line,
             Err(why) => {
-                cannot_play(&FAILED.replace("{why}", &why));
+                cannot_play(name, &FAILED.replace("{why}", &why));
                 return;
             }
         };
@@ -305,18 +313,19 @@ fn play_copy(copy: &Path) {
     ));
 }
 
-/// Says why the demo didn't play: the console line, the Problems tab and the
+/// Says why the demo `name` didn't play: the console line, the Problems tab and the
 /// centre print, or, when that can't show now (something is being captured),
 /// a notice for when it can.
-fn cannot_play(console_line: &str) {
+fn cannot_play(name: &str, why: &str) {
+    let said = crate::notice::Said::of_demo(Some(name), why);
     match crate::demo_damage::tell::center_print(CENTRE_CANNOT_PLAY) {
         Ok(_) => {
-            crate::commands::console_notice(console_line);
-            crate::notice::note_shown(console_line);
+            crate::commands::console_notice(&format!("{}\n", said.text));
+            crate::notice::note_shown(said);
         }
         Err(why) => {
             log(&format!("no centre print: {why}"));
-            crate::notice::warn(console_line);
+            crate::notice::warn(said);
         }
     }
 }
@@ -401,6 +410,7 @@ mod tests {
         demo_command_started();
         store(Pending {
             generation,
+            name: String::new(),
             answer: Answer::NoStudio,
         });
         // Not the current generation: poll takes it and does nothing else
@@ -417,10 +427,12 @@ mod tests {
         let later = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
         store(Pending {
             generation: later,
+            name: String::new(),
             answer: Answer::Copy(PathBuf::from("later_p48.dem")),
         });
         store(Pending {
             generation: earlier,
+            name: String::new(),
             answer: Answer::Copy(PathBuf::from("earlier_p48.dem")),
         });
         let held = ANSWER.lock().unwrap().take().unwrap();

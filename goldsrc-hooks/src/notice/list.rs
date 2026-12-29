@@ -3,6 +3,8 @@
 
 use std::collections::VecDeque;
 
+use super::Said;
+
 /// How many it keeps. Past that the oldest goes: the console has them all.
 const KEPT_MAX: usize = 100;
 /// What the tab says while it has none.
@@ -11,7 +13,7 @@ const NONE_YET: &str = "No problems.";
 /// One problem.
 #[derive(Debug)]
 struct Problem {
-    text: String,
+    said: Said,
     /// The PC's clock when it was last said, as `20:41`.
     at: String,
     /// How many times it has been said.
@@ -36,10 +38,10 @@ impl List {
         }
     }
 
-    /// Adds `text`, said `at`. One already here is counted instead, and is
-    /// the newest again.
-    pub(super) fn add(&mut self, text: &str, at: String) {
-        let same = self.problems.iter().position(|p| p.text == text);
+    /// Adds `said`, at the time `at`. One already here is counted instead,
+    /// and is the newest again.
+    pub(super) fn add(&mut self, said: Said, at: String) {
+        let same = self.problems.iter().position(|p| p.said == said);
         let count = same
             .and_then(|i| self.problems.remove(i))
             .map_or(1, |p| p.count.saturating_add(1));
@@ -47,7 +49,7 @@ impl List {
             self.problems.pop_front();
         }
         self.problems.push_back(Problem {
-            text: text.to_string(),
+            said,
             at,
             count,
             new: true,
@@ -85,8 +87,8 @@ impl List {
             .iter()
             .rev()
             .map(|p| match p.count {
-                1 => format!("{}  {}", p.at, p.text),
-                times => format!("{}  (x{times}) {}", p.at, p.text),
+                1 => format!("{}  {}", p.at, p.said.text),
+                times => format!("{}  (x{times}) {}", p.at, p.said.text),
             })
             .collect();
         lines.join("\n")
@@ -100,7 +102,7 @@ mod tests {
     fn list(texts: &[&str]) -> List {
         let mut list = List::new();
         for (i, text) in texts.iter().enumerate() {
-            list.add(text, format!("20:{i:02}"));
+            list.add((*text).into(), format!("20:{i:02}"));
         }
         list
     }
@@ -119,6 +121,15 @@ mod tests {
     }
 
     #[test]
+    fn the_same_problem_in_two_demos_is_two_lines() {
+        let mut list = List::new();
+        for (demo, at) in [("a", "20:00"), ("b", "20:01"), ("a", "20:02")] {
+            list.add(Said::of_file(demo, demo, "It broke."), at.to_string());
+        }
+        assert_eq!(list.text(), "20:02  (x2) a: It broke.\n20:01  b: It broke.");
+    }
+
+    #[test]
     fn opening_the_tab_leaves_nothing_new_until_the_next() {
         let mut list = list(&["a", "b"]);
         assert_eq!(list.new_count(), 2);
@@ -127,7 +138,7 @@ mod tests {
         assert_eq!(list.new_count(), 0);
         assert_eq!(list.version(), before, "the text is as it was");
         // One seen before counts again when it comes back.
-        list.add("a", "21:00".to_string());
+        list.add("a".into(), "21:00".to_string());
         assert_eq!(list.new_count(), 1);
         assert_ne!(list.version(), before);
     }
@@ -139,7 +150,7 @@ mod tests {
         list.clear();
         assert_eq!((list.text().as_str(), list.new_count()), (NONE_YET, 0));
         assert_ne!(list.version(), before);
-        list.add("a", "20:09".to_string());
+        list.add("a".into(), "20:09".to_string());
         assert_eq!(list.text(), "20:09  a", "counted afresh");
     }
 

@@ -367,7 +367,8 @@ fn switch_note(plan: &Plan) -> String {
 /// (#1602).
 fn say_problem(line: &str) {
     say(line);
-    crate::notice::tell(line);
+    let demo = crate::demo_reload::current_demo();
+    crate::notice::tell(crate::notice::Said::of_demo(demo.as_deref(), line));
 }
 
 /// Every line here is the hook's own, about the `dem_forcehltv` it took
