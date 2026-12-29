@@ -478,6 +478,24 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   display: none !important;
 }
 
+/* The strip's own × closes it. */
+html.new-ui .clips-strip-takes .batch-results-close {
+  display: none;
+}
+
+html.new-ui .clips-strip-takes .batch-results {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+html.new-ui .clips-strip-takes .batch-results-table button {
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+}
+
 .clips-strip-lines {
   display: flex;
   flex-direction: column;
@@ -645,6 +663,11 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
   content-visibility: auto;
   contain-intrinsic-size: auto 58px;
   border-bottom: 1px solid var(--border-faint);
+}
+
+/* What is brought into sight stops under the column names, which stay on top. */
+.clip-item :is(.clip-row, button, input, select, textarea) {
+  scroll-margin-top: 40px;
 }
 
 .clip-item:hover {
@@ -827,6 +850,10 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
     display: none;
   }
 
+  .clip-item :is(.clip-row, button, input, select, textarea) {
+    scroll-margin-top: 0;
+  }
+
   .clip-row {
     grid-template-columns: 20px minmax(0, 1.4fr) 48px minmax(0, 1fr) auto;
     grid-template-areas:
@@ -906,11 +933,6 @@ html.new-ui[data-page="clips"]:has(#render-batch-progress[style*="display: flex"
 .clip-details :is(input, textarea) {
   min-height: 28px;
   border-radius: 8px;
-}
-
-.clip-details .highlight-tags {
-  padding: 0;
-  border: 0;
 }
 
 .clip-details .same-highlight-slot:empty {

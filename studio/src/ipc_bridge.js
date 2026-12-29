@@ -2327,6 +2327,26 @@ export async function demoRepairable(path) {
     });
 }
 
+// Tries a repair of the damaged demo at `path` in memory (#2299): resolves
+// `{ tickrate, streaks }`, the highlights with a kill after `damageSecs` (the demo's
+// damage.read_up_to_secs), or null when nothing after it can be read or the try was
+// stopped. Progress arrives as `after_damage_progress` events with its `tryId`.
+export async function highlightsAfterDamage({ tryId, path, damageSecs, gamePath = undefined }) {
+  return invoke("highlights_after_damage", { tryId, path, damageSecs, gamePath })
+    .catch((err) => {
+      console.error("IPC Execution Error (highlights_after_damage):", err);
+      throw err;
+    });
+}
+
+export async function cancelHighlightsAfterDamage(tryId) {
+  return invoke("cancel_highlights_after_damage", { tryId })
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_highlights_after_damage):", err);
+      throw err;
+    });
+}
+
 // Of `paths`, the demos cut off before their end (#1983): no directory, so
 // the console's playdemo refuses them until they are repaired (viewdemo
 // plays each up to its cut): `[{ path, missing_end }]`, as above.
