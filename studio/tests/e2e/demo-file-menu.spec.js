@@ -25,6 +25,7 @@ test.beforeEach(async ({ page }) => {
       queue_match_groups: () => ({ demos: [], matches: [], split_halves: [] }),
       scan_demo_folders: () => [],
       files_exist: ({ paths }) => paths.map(() => true),
+      locate_missing_demos: ({ demos }) => demos.map(({ path }) => ({ path, candidate: null })),
       run_demo_audit: () => ({ groups: [{ size: 1048576, header_hash: 1, files: audited }], demos: 2, cancelled: false }),
       find_multi_map_demos_cmd: () => [{ path: LISTED, size_bytes: 1048576, maps: ['dod_anzio', 'dod_flash'], source: 'signon', split_files: [null, null] }],
       demo_map_segments: () => [],
@@ -51,6 +52,8 @@ async function rightClick(page, node, options = {}) {
 
 async function openAuditor(page, tab) {
   await page.locator('.nav-tab-btn[data-nav="demo-auditor"]').click();
+  // Duplicates shows a list of folders in this box's place, and follows it.
+  await page.locator('.auditor-tab-btn[data-auditor-tab="split"]').click();
   await page.locator('#audit-target-folder-input').fill('D:\\demos');
   await page.locator(`.auditor-tab-btn[data-auditor-tab="${tab}"]`).click();
 }
@@ -70,7 +73,8 @@ for (const { tab, start, row } of [
   test(`a right click on a demo in ${row} opens its menu, for that demo`, async ({ page }) => {
     await openAuditor(page, tab);
     await page.locator(start).click();
-    const demo = page.locator(row).first();
+    // Not the row that an empty table has.
+    const demo = page.locator(`${row}[data-demo-path]`);
     await rightClick(page, demo, { position: { x: 60, y: 10 } });
     await expect(menu(page)).toHaveAccessibleName('Actions for listed.dem');
     await expect(menu(page).getByRole('menuitem')).toHaveText([
