@@ -394,8 +394,9 @@ export function initAppMenu() {
 
   document.addEventListener('click', () => closeAll());
   // A right click elsewhere sends no click, and may open a menu of its own. So
-  // may the Menu key and Shift+F10, whose own `contextmenu` event comes late or,
-  // for a row that takes the key, not at all.
+  // may the Menu key and Shift+F10, whose own `contextmenu` event comes as the
+  // key is let go: a row's menu has the focus by then, and the check here
+  // would leave File open under it.
   const closeFromElsewhere = (e) => {
     if (!isInOpenMenu(e.target, openPanel())) closeAll();
   };
