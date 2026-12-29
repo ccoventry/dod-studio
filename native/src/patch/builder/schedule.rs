@@ -405,21 +405,31 @@ impl<'a> JobSchedule<'a> {
         }
     }
 
-    /// Puts the camera on the player again for a patched clip 1 that nothing
+    /// Puts the camera on the player again for a clip 1 that nothing
     /// fast-forwards to. Its other lines may run on the demo's very first
     /// frame, where `ds_spec_target` does nothing while the spectator view or
-    /// the player isn't up yet, and the hook, unlike a patched demo, waits for
-    /// the demo to settle. Once at the Initial Delay, and at the record start
-    /// too unless the delay comes between the speed drop and it: a Scheduled
-    /// Command that moves the camera there is left alone where it can be.
+    /// the player isn't up yet. Once before the kill (at the Initial Delay or
+    /// the record start, else halfway to it), and at an Initial Delay after
+    /// that: a Scheduled Command that moves the camera is left alone where it
+    /// can be.
+    ///
+    /// A seeking batch, where the Initial Delay is hidden, goes without that
+    /// one. Its hook waits for the demo to settle, but such a batch can fall
+    /// back to patching without a new plan.
     fn push_spectate_again(&mut self, window: &ClipWindow) {
-        let delay = initial_delay_ticks(self.config, self.job.demo_fps);
-        let first = if delay > window.speed_drop_tick {
-            delay.min(window.record_start_tick)
+        let delay = if self.config.hook_runs_batch {
+            0
         } else {
-            window.record_start_tick
+            initial_delay_ticks(self.config, self.job.demo_fps)
         };
-        if first > window.speed_drop_tick {
+        let speed_drop = window.speed_drop_tick;
+        let kill = window.first_kill_frame as i32;
+        let first = [delay, window.record_start_tick]
+            .into_iter()
+            .filter(|&tick| tick > speed_drop && tick < kill)
+            .min()
+            .unwrap_or((speed_drop + kill) / 2);
+        if first > speed_drop {
             self.push_spectate(first);
         }
         if delay > first && delay < window.record_stop_tick {
@@ -490,7 +500,10 @@ impl<'a> JobSchedule<'a> {
         if self.is_last_clip(clip_index) && target_tick > self.hand_over_tick(window) {
             let command = crate::game_config::command_mask::masked(&custom.command);
             return Some(if window.cut_at_demo_end {
-                let held = self.hand_over_tick(window) - window.last_kill_frame as i32;
+                // To a tick ahead of the hand-over: a command on the record
+                // stop runs a tick later (`custom_command_tick`), and the
+                // demo's end can put both on one tick.
+                let held = self.hand_over_tick(window) - 1 - window.last_kill_frame as i32;
                 crate::messages::schedule::never_runs_past_the_demos_end(
                     command,
                     custom.offset,
@@ -560,7 +573,7 @@ impl<'a> JobSchedule<'a> {
             self.push(sound_flush, "sys_sound");
         }
 
-        if i == 0 && !self.fast_forwards_to_clip_1 && !self.config.hook_runs_batch {
+        if i == 0 && !self.fast_forwards_to_clip_1 {
             self.push_spectate_again(window);
         }
 

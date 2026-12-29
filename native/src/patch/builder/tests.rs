@@ -3319,6 +3319,16 @@ fn an_after_command_past_a_clip_cut_at_the_demos_end_is_told_when_the_demo_ends(
     assert!(note.contains("keep the offset to 2.9s or less"), "{note}");
     assert!(!note.contains("Post-roll"), "{note}");
     assert_eq!(note_on(after(2.9), cut), None, "the offset it advises runs");
+
+    // The hand-over an exact 2.9 s after the kill: a command there lands on
+    // the record stop, which moves it past the hand-over.
+    let cut = NotedClip {
+        demo_frames: 3295,
+        ..cut
+    };
+    let note = note_on(after(2.9), cut).expect("a note");
+    assert!(note.contains("keep the offset to 2.8s or less"), "{note}");
+    assert_eq!(note_on(after(2.8), cut), None, "the offset it advises runs");
 }
 
 /// What the note tells of is what the schedule does: the hand-over to the

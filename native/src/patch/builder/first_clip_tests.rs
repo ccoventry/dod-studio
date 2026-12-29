@@ -404,19 +404,24 @@ fn camera_ticks(game: &PatcherConfig, first_kill: f32, initial_delay: f32) -> Ve
 fn a_patched_hltv_demos_near_first_clip_gets_its_camera_again_past_the_first_frame() {
     let mut game = mock_config();
     game.hook_runs_batch = false;
-    // Recording from the first frame, so as soon as the Initial Delay.
-    assert_eq!(camera_ticks(&game, 2.0, 3.0), [0, 300]);
+    // Recording from the first frame, with the kill ahead of the Initial
+    // Delay: halfway to the kill.
+    assert_eq!(camera_ticks(&game, 2.0, 3.0), [0, 100, 300]);
+    assert_eq!(camera_ticks(&game, 2.0, 0.0), [0, 100]);
+    assert_eq!(camera_ticks(&game, 2.0, 20.0), [0, 100]);
+    // With the Initial Delay before the kill, that is soon enough.
+    assert_eq!(camera_ticks(&game, 4.0, 3.0), [0, 300]);
     // From 1 s in, ahead of the Initial Delay.
     assert_eq!(camera_ticks(&game, 6.0, 3.0), [0, 100, 300]);
     // From 4 s in: the Initial Delay is soon enough.
     assert_eq!(camera_ticks(&game, 9.0, 3.0), [0, 300]);
     // With no Initial Delay, as the recording starts.
     assert_eq!(camera_ticks(&game, 9.0, 0.0), [0, 400]);
-    // One that comes after the clip is no use to it.
-    assert_eq!(camera_ticks(&game, 2.0, 20.0), [0]);
     // A clip with a run-up has its opening and its speed drop.
     assert_eq!(camera_ticks(&game, 30.0, 3.0), [300, 2000]);
-    // The hook runs its first lines once the demo has settled.
+    // A batch planned for the hook falls back to patching without a new plan,
+    // so it has them too, but for the Initial Delay's, a setting hidden there.
     game.hook_runs_batch = true;
-    assert_eq!(camera_ticks(&game, 9.0, 3.0), [0]);
+    assert_eq!(camera_ticks(&game, 9.0, 3.0), [0, 400]);
+    assert_eq!(camera_ticks(&game, 2.0, 3.0), [0, 100]);
 }
