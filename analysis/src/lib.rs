@@ -1,5 +1,7 @@
 //! Turns a Day of Defeat demo into match analytics: players, kills, rounds, flag captures, chat, scoreboards and highlights.
 #![warn(missing_docs)]
+/// The highlights a damaged demo still holds after the damage (#2299).
+pub mod after_damage;
 mod british;
 /// Every brush entity's spawn baseline, for matching a demo against a map
 /// build (#1540).

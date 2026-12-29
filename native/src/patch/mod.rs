@@ -109,6 +109,6 @@ pub use builder::{
 };
 
 pub use scanner::{
-    check_sources_unchanged, is_hltv_demo, is_hltv_head, scan_demo_for_highlights,
+    check_sources_unchanged, is_hltv_demo, is_hltv_head, rows_to_show, scan_demo_for_highlights,
     scan_demo_for_highlights_with_analysis,
 };

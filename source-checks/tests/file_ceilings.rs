@@ -97,7 +97,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // `shots` and `through` fields' fill and their empty starts, beside
     // `flag_tags`, and the game's maps, passed to each demo's facts
     // (`ScanOptions`).
-    ("studio/src-tauri/src/scan_manager.rs", 1201),
+    // Raised from 1201 by #2299: what a scan adds to a highlight for its tags is a
+    // function of its own (`with_facts`), which the look after a damage also calls.
+    ("studio/src-tauri/src/scan_manager.rs", 1210),
     ("studio/src-tauri/src/audit_manager.rs", 850),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860

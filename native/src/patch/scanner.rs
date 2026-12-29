@@ -186,6 +186,69 @@ fn capture_streaks(
     streaks
 }
 
+/// Frames a second over the whole demo, 100 when its header has garbage.
+fn tickrate_of(analysis: &analysis::Analysis) -> f32 {
+    let info = &analysis.demo_info;
+    let tickrate = if info.playback_time > 0.0 {
+        info.playback_frames as f32 / info.playback_time
+    } else {
+        100.0
+    };
+    if tickrate.is_normal() && (10.0..=1000.0).contains(&tickrate) {
+        tickrate
+    } else {
+        100.0
+    }
+}
+
+/// What every row of the demo at `path` shares, before its kills, its file's
+/// key and its frame times.
+fn empty_row(
+    path: &std::path::Path,
+    analysis: &analysis::Analysis,
+    highlights: &analysis::highlights::Highlights,
+    tickrate: f32,
+) -> CaptureStreak {
+    CaptureStreak {
+        start_tick: 0,
+        end_tick: 0,
+        source_demo: path.to_string_lossy().to_string(),
+        target_player: None,
+        kill_count: 0,
+        timeline_string: String::new(),
+        duration_string: String::new(),
+        player_index: 0,
+        kills: Vec::new(),
+        viewdemo_times: Vec::new(),
+        start_index: 0,
+        end_index: 0,
+        total_demo_frames: analysis.demo_info.playback_frames,
+        demo_fps: tickrate,
+        frame_times: Default::default(),
+        status: HighlightStatus::None,
+        match_start_tick: analysis.state.match_start_tick,
+        source_key: None,
+        spectated: highlights.hltv,
+        steam_id: None,
+        recorded_this_demo: false,
+        headshots: Vec::new(),
+    }
+}
+
+/// The rows of `highlights` that `analysis` holds, and its tickrate, for a
+/// list to show and nothing else: they are of a repair of the demo at `path`
+/// that no file holds (#2299), so they carry no source key or frame times, and
+/// a batch could not find their ticks.
+pub fn rows_to_show(
+    path: &std::path::Path,
+    analysis: &analysis::Analysis,
+    highlights: &analysis::highlights::Highlights,
+) -> (f32, Vec<CaptureStreak>) {
+    let tickrate = tickrate_of(analysis);
+    let demo = empty_row(path, analysis, highlights, tickrate);
+    (tickrate, capture_streaks(highlights, &demo))
+}
+
 pub fn scan_demo_for_highlights(
     path: &std::path::Path,
 ) -> Result<
@@ -258,16 +321,7 @@ pub fn scan_demo_for_highlights_with_analysis(
     };
     let frame_times_arc = std::sync::Arc::new(frame_times);
 
-    let mut tickrate = if analysis.demo_info.playback_time > 0.0 {
-        analysis.demo_info.playback_frames as f32 / analysis.demo_info.playback_time
-    } else {
-        100.0
-    };
-
-    // Fallback if the demo header has garbage values
-    if !tickrate.is_normal() || !(10.0..=1000.0).contains(&tickrate) {
-        tickrate = 100.0;
-    }
+    let tickrate = tickrate_of(&analysis);
 
     let source_key = crate::utils::demo_hasher::key_text(
         crate::utils::demo_hasher::demo_key_of_head(&prefix, file_len as u64),
@@ -277,28 +331,10 @@ pub fn scan_demo_for_highlights_with_analysis(
     let streaks = capture_streaks(
         &highlights,
         &CaptureStreak {
-            start_tick: 0,
-            end_tick: 0,
-            source_demo: path.to_string_lossy().to_string(),
-            target_player: None,
-            kill_count: 0,
-            timeline_string: String::new(),
-            duration_string: String::new(),
-            player_index: 0,
-            kills: Vec::new(),
-            viewdemo_times: Vec::new(),
-            start_index: 0,
-            end_index: 0,
             total_demo_frames: final_demo_frames,
-            demo_fps: tickrate,
             frame_times: frame_times_arc.clone(),
-            status: HighlightStatus::None,
-            match_start_tick: analysis.state.match_start_tick,
             source_key: Some(source_key),
-            spectated: highlights.hltv,
-            steam_id: None,
-            recorded_this_demo: false,
-            headshots: Vec::new(),
+            ..empty_row(path, &analysis, &highlights, tickrate)
         },
     );
 

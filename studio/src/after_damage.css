@@ -1,0 +1,110 @@
+/* after_damage.css: Highlight Details' greyed rows for the highlights after a demo's
+   damage (after_damage_rows.js, #2299), in both looks: its colours are base.css's
+   names, which tokens.css gives the new look's. Every word is in the quiet colour, so
+   nothing here is brighter than a highlight that can be used. */
+
+.after-damage {
+  container: after-damage / inline-size;
+  margin-top: 12px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.after-damage-heading {
+  margin: 0 0 6px;
+}
+
+.after-damage-list {
+  border: 1px dashed var(--border-color);
+  border-radius: 12px;
+}
+
+.after-damage-list + .after-damage-heading {
+  margin-top: 12px;
+}
+
+.after-damage-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 44px;
+  padding: 6px 12px;
+}
+
+.after-damage-row + .after-damage-row {
+  border-top: 1px dashed var(--border-color);
+}
+
+.after-damage-kills {
+  text-align: center;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.after-damage-kills small {
+  font-size: 11px;
+}
+
+.after-damage-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.after-damage-what {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
+.after-damage-player {
+  font-weight: 600;
+}
+
+.after-damage-note,
+.after-damage-tags {
+  font-size: 12px;
+}
+
+.after-damage .highlight-tags {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.after-damage .highlight-tag {
+  color: inherit;
+}
+
+.after-damage-repair {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  background: none;
+  color: var(--text-strong);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.after-damage-repair:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.after-damage-repair:disabled {
+  color: var(--text-muted);
+  cursor: progress;
+}
+
+@container after-damage (max-width: 440px) {
+  .after-damage-row {
+    grid-template-columns: 36px minmax(0, 1fr) auto;
+    column-gap: 8px;
+    padding: 6px 8px;
+  }
+}

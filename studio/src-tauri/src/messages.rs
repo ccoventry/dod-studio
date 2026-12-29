@@ -27,6 +27,7 @@
 // `deleteTakeRefused`) and the demo preview (`previewFailed`). Check the JS
 // caller before wrapping.
 
+pub mod after_damage;
 pub mod audit_delete;
 pub mod batch;
 pub mod blender;
