@@ -357,6 +357,13 @@ fn switch_note(plan: &Plan) -> String {
     )
 }
 
+/// A switch that didn't happen, or not as asked: [`say`], and on the screen
+/// (#1602).
+fn say_problem(line: &str) {
+    say(line);
+    crate::notice::tell(line);
+}
+
 /// Every line here is the hook's own, about the `dem_forcehltv` it took
 /// over: a notice.
 fn say(line: &str) {
@@ -471,7 +478,7 @@ pub fn other_demo_command() {
 /// Says a switch was given up, unless it never went out.
 fn dropped(stage: &Stage, why: &str) {
     if !matches!(stage, Stage::Noticed { .. }) {
-        say(&format!("dem_forcehltv: stopped the switch ({why})"));
+        say_problem(&format!("dem_forcehltv: stopped the switch ({why})"));
     }
 }
 
@@ -515,7 +522,7 @@ unsafe extern "C" fn wrapped() {
                 *stage = None;
             }
         }
-        Decision::Say(line) => say(&line),
+        Decision::Say(line) => say_problem(&line),
         Decision::Switch { to, recorder } => {
             let mut stage = lock_or_recover(&STAGE);
             let carry = stage.as_ref().and_then(Stage::carry);
@@ -582,7 +589,7 @@ pub fn poll() {
 /// One frame of a switch: the stage it is at next, or `None` once done.
 fn step(stage: Stage) -> Option<Stage> {
     if let Some(why) = stop_reason(&stage) {
-        say(&why);
+        say_problem(&why);
         return None;
     }
     match stage {
@@ -594,7 +601,7 @@ fn step(stage: Stage) -> Option<Stage> {
         } => send(to, recorder, carry, since),
         Stage::Sent { plan, since } => {
             if since.elapsed() > SENT_WAIT {
-                say(&format!(
+                say_problem(&format!(
                     "dem_forcehltv {}: stopped the switch (its viewdemo never ran)",
                     u8::from(plan.to)
                 ));
@@ -609,7 +616,7 @@ fn step(stage: Stage) -> Option<Stage> {
         } => {
             let clock = crate::demo_seek::clock().filter(|c| c.active)?;
             if since.elapsed() > LOAD_WAIT {
-                say("dem_forcehltv: stopped the switch (the demo never finished loading)");
+                say_problem("dem_forcehltv: stopped the switch (the demo never finished loading)");
                 return None;
             }
             repaused += u32::from(hold_pause());
@@ -630,7 +637,7 @@ fn step(stage: Stage) -> Option<Stage> {
                 ))
             };
             if let Err(why) = seek {
-                say(&format!("dem_forcehltv: the seek back failed: {why}"));
+                say_problem(&format!("dem_forcehltv: the seek back failed: {why}"));
             }
             Some(Stage::Seeking { plan, repaused })
         }
@@ -680,7 +687,7 @@ fn stop_reason(stage: &Stage) -> Option<String> {
 fn send(to: bool, recorder: Option<i32>, carry: Option<Back>, since: Instant) -> Option<Stage> {
     let value = u8::from(to);
     if crate::review_lock::locked() || crate::batch::running() {
-        say(&busy_note(value, crate::review_lock::locked()));
+        say_problem(&busy_note(value, crate::review_lock::locked()));
         return None;
     }
     if crate::demo_seek::seeking() && since.elapsed() < SEEK_FIRST_WAIT {
@@ -693,7 +700,7 @@ fn send(to: bool, recorder: Option<i32>, carry: Option<Back>, since: Instant) ->
     }
     let clock = crate::demo_seek::clock().filter(|c| c.active)?;
     let Some(viewdemo) = crate::demo_reload::viewdemo_again() else {
-        say(&format!(
+        say_problem(&format!(
             "dem_forcehltv {value} applies to the next viewdemo (the demo playing was not started with a viewdemo DoD Studio can repeat)"
         ));
         return None;
@@ -711,7 +718,7 @@ fn send(to: bool, recorder: Option<i32>, carry: Option<Back>, since: Instant) ->
     say(&switch_note(&plan));
     let sent = std::ffi::CString::new(viewdemo).is_ok_and(|l| crate::engine::client_cmd(&l));
     if !sent {
-        say("dem_forcehltv: the engine's function table is not available");
+        say_problem("dem_forcehltv: the engine's function table is not available");
         return None;
     }
     Some(Stage::Sent {
@@ -729,7 +736,7 @@ fn settle(mut plan: Plan, frames: u32, mut camera: Camera, repaused: u32) -> Opt
     // 1`, 6 of 36 `solifotw-*` demos): the HLTV world has no entity of his,
     // and in-eye on him is a black screen, so the camera stays as it is.
     if plan.back.recorder.is_some() && plan.back.recorder == local_player() {
-        say(&format!(
+        say_problem(&format!(
             "dem_forcehltv 1: the recording player ({}) holds the slot dem_forcehltv gives the viewer, so this demo has no view of him as HLTV; the camera stays where it is",
             plan.back.recorder.unwrap_or_default()
         ));
@@ -802,7 +809,8 @@ fn finish(plan: &Plan, tries: u32, repaused: u32) {
         },
         None => String::new(),
     };
-    say(&format!(
+    let say_it = if landed { say } else { say_problem };
+    say_it(&format!(
         "dem_forcehltv {}: {} {}{camera}; {}, speed {}; held the pause {repaused} time(s) through the load",
         u8::from(plan.to),
         if landed {

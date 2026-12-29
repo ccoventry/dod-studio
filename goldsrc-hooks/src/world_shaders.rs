@@ -178,7 +178,7 @@ pub fn poll() {
         };
         if wanted {
             match turned_on_note(engine_switch(engfuncs), use_shaders(engfuncs)) {
-                Some(Note::Notice(line)) => crate::commands::console_notice(&line),
+                Some(Note::Notice(line)) => crate::notice::warn(&line),
                 Some(Note::Reply(line)) => crate::commands::console_print(&line),
                 None => {}
             }

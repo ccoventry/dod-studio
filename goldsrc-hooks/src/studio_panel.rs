@@ -3044,7 +3044,7 @@ mod hook {
         let outcome = match &result {
             Ok(()) => "done".to_string(),
             Err(why) => {
-                crate::commands::console_print(&format!("{NAME}: {why}\n"));
+                crate::notice::press_failed(NAME, why);
                 why.clone()
             }
         };
@@ -3174,7 +3174,7 @@ mod hook {
         let playback_page = PAGE_OBJECTS[PLAYBACK_PAGE].load(Ordering::Acquire) as *mut c_void;
         if this == playback_page && (code == KEY_ENTER || code == KEY_PAD_ENTER) {
             if let Err(why) = unsafe { goto_typed_time() } {
-                crate::commands::console_print(&format!("{NAME}: {why}\n"));
+                crate::notice::press_failed(NAME, &why);
             }
             return;
         }

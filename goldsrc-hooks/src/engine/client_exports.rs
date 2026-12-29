@@ -307,7 +307,8 @@ pub(super) unsafe extern "C" fn tramp_draw_transparent_triangles() {
 }
 
 /// Runs `client.dll`'s own `HUD_Redraw`, then draws the players' name
-/// plates (#1130) and the review's panel over the HUD (#660).
+/// plates (#1130), the review's panel (#660) and any problem to show (#1602)
+/// over the HUD.
 pub(super) unsafe extern "C" fn tramp_hud_redraw(time: f32, intermission: i32) -> i32 {
     // This screen update's gamma check has run: the map has met its first.
     crate::lightmap_gamma::screen_drawn();
@@ -324,6 +325,7 @@ pub(super) unsafe extern "C" fn tramp_hud_redraw(time: f32, intermission: i32) -
     unsafe {
         crate::nameplates::draw(intermission);
         crate::review_keys::draw();
+        crate::notice::draw();
     }
     result
 }

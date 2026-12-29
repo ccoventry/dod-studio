@@ -13,7 +13,7 @@
 use super::EngineEvent;
 use super::game::{BatchGame, end_game, kill_hl_exe_and_wait, wait_for_hl_exe_to_exit};
 use super::markers::{
-    BATCH_GOING, BATCH_HELD, RecordingGoAhead, console_log_len, is_game_freeze, marker_event,
+    BATCH_GOING, BATCH_HELD, RecordingGoAhead, console_log_len, is_game_news, marker_event,
 };
 use super::processes::Processes;
 use crate::game_handoff::{BatchStart, GameHandoff, StartState, is_early_lines_echo};
@@ -556,13 +556,14 @@ impl<'a> BatchWatch<'a> {
                 }
                 continue;
             }
-            // The hook's word that the game froze or came back (#2388) is
-            // about the game, not the batch's progress: counted by the clock,
-            // a freeze before the first marker would turn off the check for a
-            // demo that never starts (#1214), and in OBS mode it would start
-            // the stall deadline again. Only its warning goes on; the OBS
-            // session and the end checks have nothing to do with it.
-            if is_game_freeze(&marker.label) {
+            // The hook's word that the game froze or came back (#2388), or
+            // that it met a problem (#1602), is about the game, not the
+            // batch's progress: counted by the clock, one before the first
+            // marker would turn off the check for a demo that never starts
+            // (#1214), and in OBS mode it would start the stall deadline
+            // again. Only its warning goes on; the OBS session and the end
+            // checks have nothing to do with it.
+            if is_game_news(&marker.label) {
                 if let Some(event) = marker_event(&marker) {
                     let _ = self.io.tx.send(event);
                 }

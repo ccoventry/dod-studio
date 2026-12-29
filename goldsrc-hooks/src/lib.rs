@@ -81,6 +81,12 @@
 //!   while a demo plays, in-eye with the watched player's rifle (#307).
 //! - `run_in_background`: `ds_capture_run_in_background`, full speed while
 //!   another window has the foreground (capture without the screen).
+//! - `hlae_recording`: whether HLAE is recording a movie, from its own start
+//!   and stop commands, for `capturing`.
+//! - `capturing`: whether anything is being captured, by a batch, by hand or
+//!   at a set `host_framerate`, for whatever would draw over the game.
+//! - `notice`: `ds_ui_show_problems`, which shows a problem on the screen as
+//!   well as in the console, never while something is captured (#1602).
 //! - `hlae_window`: `ds_capture_stay_behind`, the game window stays behind
 //!   the user's windows while a batch records.
 //! - `scoreboard`: the `ds_hud_hide_scoreboard` cvar -- stop a POV demo's
@@ -347,6 +353,7 @@ mod batch;
 mod batch_end;
 mod behind_imports;
 mod build_id;
+mod capturing;
 mod center_text;
 mod chat_position;
 mod clan_text;
@@ -412,6 +419,7 @@ mod hang;
 mod headshot_sound;
 mod hide_asset;
 mod hint_panel;
+mod hlae_recording;
 mod hlae_window;
 mod hltv_fov;
 mod hltv_messages;
@@ -440,6 +448,7 @@ mod missing_shots;
 mod msglog;
 mod nameplates;
 mod names;
+mod notice;
 mod objicons;
 mod old_name_notice;
 mod old_names;

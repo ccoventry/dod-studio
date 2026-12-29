@@ -2124,6 +2124,10 @@ pub async fn start_capture_batch_impl(
                             clip_evidence.note_freeze(freeze, records);
                             let _ = app_emitter.emit("capture_game_freeze", freeze_payload(freeze));
                         }
+                        // Each problem once a batch (#1602): no throttle.
+                        EngineEvent::GameProblem(text) => {
+                            let _ = app_emitter.emit("capture_game_problem", text);
+                        }
                         // Once, before the game starts (#1547): each line a
                         // warning toast (map_builds.js).
                         EngineEvent::MapBuildWarnings(warnings) => {

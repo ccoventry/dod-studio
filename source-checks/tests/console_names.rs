@@ -67,6 +67,7 @@ const NEW_SINCE_555: &[&str] = &[
     "spec_xray_show",
     "ui_review_info",
     "ui_review_keys",
+    "ui_show_problems",
     "view_gun_fov",
     "view_show_own_blood",
 ];

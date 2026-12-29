@@ -516,6 +516,13 @@ fn notice(line: &str) {
     unsafe { crate::debug::report(&format!("batch: {line}")) };
 }
 
+/// Something the batch lost, said on its own as [`notice`] says it, and on
+/// the screen once the batch is over (#1602).
+fn problem(line: &str) {
+    notice(line);
+    crate::notice::on_screen(&format!("Capture batch: {line}"));
+}
+
 /// To the hook's log only, not the console.
 fn trace(line: &str) {
     unsafe { crate::debug::report(&format!("batch: {line}")) };
@@ -579,7 +586,7 @@ fn skip(guard: &mut Option<Batch>, why: String) {
         batch.at + 1,
         batch.plan.demos.len()
     );
-    notice(&line);
+    problem(&line);
     crate::events::send(&format!("BATCH_PROBLEM\t{line}"));
     batch.skipped.push(line);
     // Whatever this demo was recording is not a clip.
@@ -597,7 +604,7 @@ fn skip(guard: &mut Option<Batch>, why: String) {
 /// and lets the game quit as after a batch Studio stopped watching.
 fn end_without_studio(guard: &mut Option<Batch>, why: &str) {
     let _ = crate::demo_seek::set_paused(false);
-    notice(why);
+    problem(why);
     crate::clip_log::batch_stopped();
     finish(guard);
     crate::batch_end::batch_ended();
@@ -844,7 +851,7 @@ pub fn poll() {
                 }
                 RecordingWait::TimedOut => {
                     let _ = crate::demo_seek::set_paused(false);
-                    notice(&format!(
+                    problem(&format!(
                         "no word from Studio that OBS is recording after {} s: playing on (demo {})",
                         RECORDING_WAIT_MAX.as_secs(),
                         batch.at + 1
@@ -1003,6 +1010,7 @@ fn start(path: &str) {
         Ok(plan) => plan,
         Err(why) => {
             say(&why);
+            crate::notice::on_screen(&format!("Capture batch: {why}"));
             crate::events::send(&format!("BATCH_PROBLEM\t{why}"));
             return;
         }

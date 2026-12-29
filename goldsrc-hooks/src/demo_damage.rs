@@ -524,7 +524,7 @@ fn report(damage: Damage) {
         .unwrap_or_else(|| UNKNOWN_TIME.to_string());
     let path = damage.demo.as_deref().map(demo_file_path);
     let pre = PRE_ANNIVERSARY.load(Ordering::Relaxed);
-    crate::commands::console_notice(&format!("{}\n", notice(damage.cause, pre, &at_text)));
+    let line = notice(damage.cause, pre, &at_text);
     unsafe {
         crate::debug::report(&format!(
             "demo_damage: {} stopped at {at_text} ({}): \"{}\" ({}) (#1373)",
@@ -536,12 +536,17 @@ fn report(damage: Damage) {
     };
     crate::events::send(&event_label(&damage, path.as_deref()));
     if damage.cause == Cause::EntityLimit {
+        crate::notice::warn(&line);
         return;
     }
+    crate::commands::console_notice(&format!("{line}\n"));
     if let Some(demo) = &damage.demo {
         tell::remember_for_window(demo, &at_text);
     }
-    tell::on_screen(&at_text);
+    if !tell::on_screen(&at_text) {
+        // Not `warn`: Studio hears of the damage below, with more to say.
+        crate::notice::on_screen(&line);
+    }
     tell::tell_studio(damage.at, damage.reason, path);
 }
 

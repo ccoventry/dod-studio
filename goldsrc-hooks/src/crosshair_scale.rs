@@ -155,19 +155,9 @@ fn refresh_centre() {
     let Some(e) = crate::engine::engfuncs() else {
         return;
     };
-    let mut screen = crate::engine::ScreenInfo {
-        size: size_of::<crate::engine::ScreenInfo>() as i32,
-        width: 0,
-        height: 0,
-        flags: 0,
-        char_height: 0,
-        char_widths: [0; 256],
-    };
-    // Safety: the engine's own call, into a struct whose size it checks.
-    unsafe { (e.pfn_get_screen_info)(&mut screen) };
-    if screen.width > 0 && screen.height > 0 {
-        CENTRE_X.store(screen.width / 2, Ordering::Relaxed);
-        CENTRE_Y.store(screen.height / 2, Ordering::Relaxed);
+    if let Some((width, height)) = crate::engine::screen_size(e) {
+        CENTRE_X.store(width / 2, Ordering::Relaxed);
+        CENTRE_Y.store(height / 2, Ordering::Relaxed);
     }
 }
 

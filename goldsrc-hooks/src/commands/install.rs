@@ -143,6 +143,11 @@ pub fn install() {
     if let Some(cvar) = register(crate::review_keys::INFO.name, "1") {
         crate::review_keys::INFO.set_cvar(cvar);
     }
+    // On by default: a problem said only in the closed console goes unseen,
+    // and none is ever drawn into a capture (#1602).
+    if let Some(cvar) = register(crate::notice::SETTING.name, "1") {
+        crate::notice::SETTING.set_cvar(cvar);
+    }
 
     let bit = |flag: bool| if flag { "1" } else { "0" };
     let spec_match_pov = register(SPEC_MATCH_POV_NAME, &anim_fix::level().to_string());

@@ -324,7 +324,7 @@ pub fn status_line() -> Option<String> {
 
 fn give_up(why: &str) {
     GAVE_UP.store(true, Ordering::Relaxed);
-    crate::commands::console_notice(&format!("{NAME} not applied -- {why}\n"));
+    crate::notice::warn(&format!("{NAME} not applied -- {why}"));
     unsafe { crate::debug::report(&format!("map_wind: {why}")) };
 }
 
@@ -351,9 +351,9 @@ pub fn poll() {
     };
     SEEN_STRING.store(string, Ordering::Relaxed);
     let wind = parse(&text).unwrap_or_else(|why| {
-        crate::commands::console_print(&format!(
-            "{NAME} \"{text}\": {why}; keeping the map's own.\n"
-        ));
+        let line = format!("{NAME} \"{text}\": {why}; keeping the map's own.");
+        crate::commands::console_print(&format!("{line}\n"));
+        crate::notice::tell(&line);
         None
     });
     // The map's own in a game that was never patched: nothing to put back.

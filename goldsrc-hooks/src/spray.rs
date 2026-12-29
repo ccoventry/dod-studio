@@ -444,7 +444,7 @@ pub fn warn_once(path: &Path, why: &str) {
     warned.push(path.to_path_buf());
     let line = format!("Spray {} not used -- {why}", path.display());
     unsafe { crate::debug::report(&format!("{NAME}: {line}")) };
-    crate::commands::console_notice(&format!("{line}\n"));
+    crate::notice::warn(&line);
 }
 
 /// The replacement for a mapped spray: the PNG decoded and fitted to `cap`.

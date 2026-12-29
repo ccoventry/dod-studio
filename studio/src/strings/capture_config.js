@@ -703,6 +703,12 @@ export const CAPTURE_CONFIG_STRINGS = {
     LINE_TITLE: "The hook DLL said so while the batch ran: the clips it had not recorded yet have no takes. The activity log has the hook's own words.",
     MORE: 'More demos were skipped: each is listed under the status line on the Capture page.',
   },
+  // ── game_problems_line.js: problems the hook met in the game (#1602) ───
+  GAME_PROBLEMS: {
+    line: (text) => `In the game: ${text}`,
+    more: (count) => `And ${count} more, in the activity log.`,
+    LINE_TITLE: 'The hook DLL said so while the batch ran. It keeps these off the game\'s screen during a batch, so none is in a clip.',
+  },
   // ── crash_map_warnings.js: maps a session crashed on (#207) ────────────
   CRASH_MAPS: {
     title: (count) => `${count} demo${count === 1 ? ' is' : 's are'} on a map the game crashed on`,

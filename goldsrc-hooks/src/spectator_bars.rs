@@ -313,7 +313,7 @@ pub fn poll() {
         Err(why) => {
             INSTALL_FAILED.store(true, Ordering::Relaxed);
             let line = format!("{NAME} not installed -- {why}; it does nothing this session");
-            crate::commands::console_notice(&format!("{line}\n"));
+            crate::notice::warn(&line);
             format!("spectator_bars: {line}")
         }
     };

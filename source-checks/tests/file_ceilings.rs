@@ -122,7 +122,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("goldsrc-hooks/src/deathmsg/even.rs", 1325),
     // review_keys.rs lowered from 1096 to 928 by #1601, which moved its
     // 32-bit draw to review_keys_draw.rs.
-    ("goldsrc-hooks/src/review_keys.rs", 928),
+    // Raised from 928 to 940 by #1602: the box's top edge and colour, which
+    // the problem notices keep clear of and share (12 lines).
+    ("goldsrc-hooks/src/review_keys.rs", 940),
     // Raised to 1100 by #2265: the notes on the held pause and the lead-in
     // wait say the events pipe can also be missing because another program
     // took its name.
@@ -132,7 +134,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 1105 to 1114 by #2297: a notice helper beside its reply
     // helper, so what a batch says on its own is tagged [DoD Studio] and a
     // reply to its command is not (9 lines, on top of #1955's 1105).
-    ("goldsrc-hooks/src/batch.rs", 1114),
+    // Raised from 1114 to 1122 by #1602: `problem` beside `notice`, for what
+    // a batch lost, shown on the screen once it is over (8 lines).
+    ("goldsrc-hooks/src/batch.rs", 1122),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),

@@ -10,10 +10,13 @@
 //!   its own. That pipe is served while Studio runs, whatever it is doing; the
 //!   events pipe has a reader only during a batch or a review.
 //! - **On screen**: the engine's own centre print (`pfnCenterPrint`), unless
-//!   a capture batch runs or `host_framerate` is set (HLAE sets it every
-//!   frame while it records; a fast-forward sets it too).
+//!   something is being captured ([`crate::capturing`]); then the notice
+//!   waits with the others for the capture's end (`notice.rs`, #1602). A
+//!   recording started by hand while the print is up takes it down
+//!   ([`take_down`]).
 
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// The window's line, the demo it is about (as played), and the line.
 static STRIP: Mutex<Option<(String, String)>> = Mutex::new(None);
@@ -57,35 +60,53 @@ pub fn strip_line() -> Option<String> {
         .map(|(_, line)| line.clone())
 }
 
-/// Whether something is being captured: a capture batch runs, or
-/// `host_framerate` is set. Also asked by `old_protocol` (#1549).
-pub(crate) fn capturing() -> bool {
-    if crate::batch::running() {
-        return true;
+/// Shows the on-screen message, unless something is being captured. Says
+/// in the hook log what it did, and returns whether it is on screen.
+pub(super) fn on_screen(at_text: &str) -> bool {
+    match center_print(&CENTRE_DAMAGED.replace("{at}", at_text)) {
+        Ok(build) => {
+            log(&format!("on screen ({build} centre print)"));
+            true
+        }
+        Err(why) => {
+            log(&format!("no centre print: {why}"));
+            false
+        }
     }
-    crate::engine::engfuncs().is_some_and(|engfuncs| {
-        // Safety: the engine's accessor, on its thread.
-        let rate = unsafe { (engfuncs.pfn_get_cvar_float)(c"host_framerate".as_ptr()) };
-        rate != 0.0
-    })
 }
 
-/// Shows the on-screen message, unless something is being captured. Says
-/// in the hook log what it did.
-pub(super) fn on_screen(at_text: &str) {
-    if capturing() {
-        log("not on screen: a capture runs");
-        return;
+/// When the last centre print went up. Only the engine's thread takes this.
+static PRINTED: Mutex<Option<Instant>> = Mutex::new(None);
+/// How long after a centre print one may still be up: the engine keeps it
+/// for `scr_centertime`, 2 s by default.
+const MAY_BE_UP: Duration = Duration::from_secs(10);
+
+/// Ends a centre print of ours that may still be up, as a recording starts:
+/// the engine would go on drawing it into the clip's first frames (#1602).
+/// On the engine's thread.
+pub(crate) fn take_down() {
+    let printed = lock_recover::lock_or_recover(&PRINTED).take();
+    if printed.is_some_and(|at| at.elapsed() < MAY_BE_UP) {
+        // An empty print takes the last one's place. A failure leaves none
+        // to end: the same check let that one up.
+        let _ = engine_center_print("");
     }
-    match center_print(&CENTRE_DAMAGED.replace("{at}", at_text)) {
-        Ok(build) => log(&format!("on screen ({build} centre print)")),
-        Err(why) => log(&format!("not on screen: {why}")),
+}
+
+/// `text` in the middle of the screen, unless something is being captured:
+/// the engine's name, or why not. Also used by `old_protocol` (#1549).
+pub(crate) fn center_print(text: &str) -> Result<&'static str, String> {
+    if !crate::capturing::clear() {
+        return Err("something is being captured, or was a moment ago".to_string());
     }
+    let build = engine_center_print(text)?;
+    *lock_recover::lock_or_recover(&PRINTED) = Some(Instant::now());
+    Ok(build)
 }
 
 /// `text` through the engine's `pfnCenterPrint`, when the slot points at
-/// the wrapper a known build has. Also used by `old_protocol` (#1549).
-pub(crate) fn center_print(text: &str) -> Result<&'static str, String> {
+/// the wrapper a known build has.
+fn engine_center_print(text: &str) -> Result<&'static str, String> {
     let engfuncs = crate::engine::engfuncs().ok_or("no engine function table yet")?;
     let base = crate::engine::engine_module_base().ok_or("hw.dll is not loaded")?;
     let at = (engfuncs.pfn_center_print as usize).wrapping_sub(base);

@@ -1456,7 +1456,7 @@ fn warn_if_gl_max_size_shrinks(map: &str) {
     };
     let gl_max_size = unsafe { (engfuncs.pfn_get_cvar_float)(c"gl_max_size".as_ptr()) };
     if let Some(line) = gl_max_size_warning(gl_max_size) {
-        crate::commands::console_notice(&format!("{line}\n"));
+        crate::notice::warn(&line);
         unsafe { crate::debug::report(&format!("texture_hires: {map}: {line}")) };
     }
 }

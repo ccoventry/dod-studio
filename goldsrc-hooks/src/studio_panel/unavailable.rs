@@ -63,6 +63,7 @@ pub(super) fn note(way: &str, why: &str, reply: bool) -> Said {
     if let Said::First(line) = &said {
         if !reply {
             crate::commands::console_notice(&first_line(line, false));
+            crate::notice::tell(line);
         }
         // Safety: the hook log's own writer, from the engine's thread.
         unsafe { crate::debug::report(&format!("studio_panel: {line}")) };
@@ -133,7 +134,7 @@ pub(super) fn note_back(why: &str) {
         return;
     }
     let line = back_line(why);
-    crate::commands::console_notice(&format!("{line}\n"));
+    crate::notice::warn(&line);
     // Safety: the hook log's own writer, from the engine's thread.
     unsafe { crate::debug::report(&format!("studio_panel: {line}")) };
 }

@@ -114,6 +114,8 @@ pub enum EngineEvent {
     /// default), or frames come back after such a freeze (#2388). A warning
     /// only: the batch goes on waiting.
     GameFreeze(GameFreeze),
+    /// A problem the hook met in the batch's game, in its words (#1602).
+    GameProblem(String),
 }
 
 /// The hook batch command that asks for `hold` (true) or `go` (false), #861.
