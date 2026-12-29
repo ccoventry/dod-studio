@@ -1,6 +1,7 @@
 //! Activity-log lines of the Demo Auditor's deletes (`audit_manager.rs`, #2142).
 
 use crate::audit_manager::DeleteOutcome;
+use native::utils::plural::counted;
 
 /// Failures the delete's log names one by one; the rest are counted.
 const DELETE_FAILURES_LOGGED: usize = 10;
@@ -12,7 +13,7 @@ pub fn start_log(count: usize, permanent: bool) -> String {
     } else {
         "to the Recycle Bin"
     };
-    format!("[audit] deleting {count} demo(s) {how}")
+    format!("[audit] deleting {} {how}", counted(count, "demo", "demos"))
 }
 
 /// The activity log's lines when a delete ends: the counts and time, then each
@@ -44,9 +45,9 @@ mod tests {
     fn the_delete_log_lines_say_how_many_how_and_what_failed() {
         assert_eq!(
             start_log(3, false),
-            "[audit] deleting 3 demo(s) to the Recycle Bin"
+            "[audit] deleting 3 demos to the Recycle Bin"
         );
-        assert_eq!(start_log(1, true), "[audit] deleting 1 demo(s) for good");
+        assert_eq!(start_log(1, true), "[audit] deleting 1 demo for good");
         let failure = |n: usize, not_a_copy: bool| DeleteFailure {
             path: format!("p{n}"),
             error: format!("e{n}"),

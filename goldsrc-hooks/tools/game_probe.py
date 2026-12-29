@@ -87,13 +87,25 @@ Examples:
     # with a hook DLL built elsewhere.
     python goldsrc-hooks/tools/game_probe.py --install pre --at-launch ^
         --demo ktps8w1-stealth_soul_lenn_h1 --dll <path to dodstudio_goldsrc_hooks.dll> ^
-        --step "waitfor Playing demo from dodstudio_probe" --step "wait 20" --step "shot after"
+        --step "waitfor Playing demo from dstest_probe" --step "wait 20" --step "shot after"
 
     python goldsrc-hooks/tools/game_probe.py --check     # only the refusal checks
 
 A demo started from the menu goes through the remote pipe, since the engine
 cuts its launch command line at every '-'; `--at-launch` plays a copy named
-dodstudio_probe.dem instead, deleted afterwards.
+dstest_probe.dem instead, deleted afterwards. The prefix is every test-made
+demo's (docs/pr_rules.md), so Studio's scans leave out one a crash left behind.
+
+`--quiet` turns the game's own volume and its menu music off over the pipe, before the demo starts,
+and ends the run when the game doesn't confirm it: for a game the user must not hear, such as one
+on a hidden desktop. `+volume 0` on the launch line doesn't hold, since config.cfg sets it again.
+The sound is off about four seconds in; a game that isn't in front sent nothing to the speakers
+before that either (measured on both builds, #2517). For a test that needs no sound at all,
+`--launch-args=-nosound` keeps it off from the start. Never record with it: HLAE crashes the game
+as a recording starts (AfxHookGoldSrc.dll+0x11d86, both builds), so `shot` and `clip` steps do too.
+A game that quits by itself saves its volume in config.cfg: once it has gone, the probe puts those
+two lines back as they were before the launch, and the report says so. The run's folder keeps a
+copy of the file from before the launch.
 
 The report (report.md + report.json) and screenshots go to
 <test folder>/game-probe/<timestamp>/, where the test folder is
@@ -220,6 +232,8 @@ def preflight(args):
     # rather than fail later on a name the Windows-only setup never made.
     if not WINDOWS:
         raise Refused("game_probe drives the game through Win32 and only runs on Windows")
+    if args.quiet and args.at_launch:
+        raise Refused("--quiet can't go with --at-launch: that demo starts before the sound can be turned off")
     args.account_label = check_account()
     if pids_named("hl.exe"):
         raise Refused("hl.exe is already running; the probe never touches a game it didn't start")
@@ -318,6 +332,77 @@ def send_commands(pid, commands, timeout=30):
             if time.time() > deadline:
                 return f"could not open {name}: {e}"
             time.sleep(0.5)
+
+
+# The game's sounds and its menu music, off, then asked for: the console answers `"volume" is "0"`.
+QUIET = ["volume 0", "MP3Volume 0", "volume", "MP3Volume"]
+QUIET_ANSWERS = [re.compile(rf'"{name}" is "([^"]*)"', re.IGNORECASE) for name in ("volume", "mp3volume")]
+
+
+def is_quiet(console_text):
+    """Whether the game's last two answers for each volume are both 0: it held for a second."""
+    for answer in QUIET_ANSWERS:
+        last = answer.findall(console_text)[-2:]
+        if len(last) < 2 or not all(re.fullmatch(r"0(\.0*)?", value) for value in last):
+            return False
+    return True
+
+
+# The run folder's copy of config.cfg from before a quiet run.
+CONFIG_COPY = "config-before.cfg"
+VOLUME_LINE = re.compile(rb"^[ \t]*(volume|mp3volume)[ \t][^\r\n]*(?:\r?\n|\Z)", re.IGNORECASE | re.MULTILINE)
+
+
+def with_volumes_of(before, after):
+    """The config.cfg `after`, with the volume lines it had `before`: one that is new goes,
+    one that is missing comes back at the end. Everything else stays as the game saved it,
+    line ends included."""
+    old = {m[1].lower(): m[0].rstrip(b"\r\n") for m in VOLUME_LINE.finditer(before)}
+
+    def as_before(match):
+        line = old.pop(match[1].lower(), None)
+        return b"" if line is None else line + match[0][len(match[0].rstrip(b"\r\n")):]
+
+    text = VOLUME_LINE.sub(as_before, after)
+    if old and text and not text.endswith(b"\n"):
+        text += b"\r\n"
+    return text + b"".join(line + b"\r\n" for line in old.values())
+
+
+def put_volumes_back(config, before):
+    """Undoes what a quiet game that quit by itself saved in `config`, whose bytes were
+    `before` (none when there was no file). Written beside it first, so the file is never
+    half there. Returns a line for the report, or None when there was nothing to undo."""
+    # The file itself where config.cfg is a link: a link must stay one.
+    config = config.resolve()
+    beside = config.with_name(config.name + ".probe")
+    try:
+        after = config.read_bytes() if config.is_file() else before
+        restored = with_volumes_of(before, after)
+        if after == before or restored == after:
+            return None
+        try:
+            beside.write_bytes(restored)
+            os.replace(beside, config)
+        finally:
+            beside.unlink(missing_ok=True)
+    except OSError as why:
+        return f"the game's volume is off in {config.name} and could not be put back: {why}; the run's folder has the file from before as {CONFIG_COPY}"
+    return f"the game saved its volume as off; put back in {config.name} (the file from before: {CONFIG_COPY} in the run's folder)"
+
+
+def silence(pid, console, timeout=60, clock=time.time, sleep=time.sleep):
+    """Turns the game's own volume off and waits until its console confirms it. Sent
+    again every second: config.cfg, which sets the volume too, may still be to come.
+    Returns an error or None."""
+    err = send_commands(pid, QUIET, timeout=timeout)
+    deadline = clock() + 15
+    while err is None and clock() < deadline:
+        sleep(1)
+        if is_quiet(console.text()):
+            return None
+        err = send_commands(pid, QUIET, timeout=5)
+    return f"could not turn the game's sound off: {err or 'its console never confirmed it'}"
 
 
 DEMO_TIME = re.compile(r"\[demo\s+(\d+\.\d+)\]")
@@ -849,10 +934,15 @@ def run(args):
         source = install / args.game / f"{args.demo}.dem"
         if not source.is_file():
             raise Refused(f"demo not found: {source}")
-        probe_copy = install / args.game / "dodstudio_probe.dem"
+        probe_copy = install / args.game / "dstest_probe.dem"
         import shutil
         shutil.copyfile(source, probe_copy)
-        game_cmd += f" +{args.play} dodstudio_probe"
+        game_cmd += f" +{args.play} dstest_probe"
+    config = install / args.game / "config.cfg"
+    config_before = None
+    if args.quiet:
+        config_before = config.read_bytes() if config.is_file() else b""
+        (out / CONFIG_COPY).write_bytes(config_before)
     before = pids_named("hl.exe")
     # Checked again at the last moment: the account can change while a run is set up.
     check_account()
@@ -882,6 +972,12 @@ def run(args):
             return bool(rx.search(console.text()) or rx.search(hooklog.text())
                         or rx.search("\n".join(events)))
 
+        if args.quiet:
+            err = silence(pid, console)
+            if err:
+                report["error"] = err
+                return report, out
+            report["quiet"] = True
         if args.demo and not args.at_launch:
             # Through the pipe, not `+playdemo` on the command line: the engine
             # splits its command line at every '-', which cuts most demo names.
@@ -1068,6 +1164,8 @@ def run(args):
         if launcher.poll() is None:
             launcher.kill()
         time.sleep(1)
+        if config_before is not None:
+            report["volume_put_back"] = put_volumes_back(config, config_before)
         if probe_copy:
             probe_copy.unlink(missing_ok=True)
         report["console_log"] = console.text()[-20000:]
@@ -1098,6 +1196,10 @@ def write_report(report, out):
     ]
     if report.get("error"):
         lines.append(f"- error: {report['error']}")
+    if report.get("quiet"):
+        lines.append("- quiet: the game's own volume was off")
+    if report.get("volume_put_back"):
+        lines.append(f"- {report['volume_put_back']}")
     if report.get("no_hook_log"):
         lines.append(f"- **{report['no_hook_log']}**")
     for d in report.get("dialogs", []):
@@ -1134,7 +1236,10 @@ def main():
                    help="-full instead of -windowed (Studio always launches windowed)")
     p.add_argument("--launch-args", default="",
                    help="appended to the game's command line as given, e.g. Studio's "
-                        "-dodstudio_start_behind and +ds_capture_stay_behind 1 (#1059)")
+                        "-dodstudio_start_behind and +ds_capture_stay_behind 1 (#1059). One that "
+                        "starts with - on its own needs an =: --launch-args=-nosound")
+    p.add_argument("--quiet", action="store_true",
+                   help="turn the game's own sound off before the demo starts (see above)")
     p.add_argument("--width", type=int, default=1280)
     p.add_argument("--height", type=int, default=720)
     p.add_argument("--owner-data", action="store_true",

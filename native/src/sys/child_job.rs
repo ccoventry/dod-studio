@@ -37,7 +37,10 @@ impl ChildJob {
 
     /// Puts the running process `child` in the job, so it ends with the job.
     /// Fails when the process has already exited or Windows refuses.
-    #[cfg_attr(not(windows), allow(unused_variables))]
+    #[cfg_attr(
+        not(windows),
+        allow(unused_variables, reason = "only Windows has jobs to put `child` in")
+    )]
     pub fn assign(&self, child: &tokio::process::Child) -> std::io::Result<()> {
         #[cfg(windows)]
         {

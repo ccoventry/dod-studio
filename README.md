@@ -226,8 +226,8 @@ filled in. It is posted only when you press Submit there.
 - [`docs/features.md`](docs/features.md): what the app does, page by page.
 - [`docs/dodstudio_commands.md`](docs/dodstudio_commands.md): every in-game
   `ds_*` console command and setting, with its default.
-- [Wiki](https://github.com/ccoventry/dod-studio/wiki): the same commands
-  list, and links back here.
+- [Wiki](https://github.com/ccoventry/dod-studio/wiki): a page for each
+  in-game command and setting, in sections, with a line to copy.
 - [Releases](https://github.com/ccoventry/dod-studio/releases): what changed in
   each version.
 

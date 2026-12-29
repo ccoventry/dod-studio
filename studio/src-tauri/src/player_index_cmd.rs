@@ -58,8 +58,8 @@ pub async fn index_demo_players(
             let _ = app_handle.emit("demo_players", payload);
             done += 1;
         }
-        native::log_markdown(&format!(
-            "[players] read the players of {done} of {total} demo(s) ({lane} lane), {unreadable} unreadable"
+        native::log_markdown(&messages::players::players_read(
+            done, total, &lane, unreadable,
         ));
         Ok(done)
     }))

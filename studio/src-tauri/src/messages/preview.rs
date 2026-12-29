@@ -4,6 +4,7 @@
 // (`hook_batch.rs`) (#237). Each function returns the text only; the caller
 // still writes it to the log.
 
+use native::utils::plural::{counted, plural};
 use std::fmt::{Debug, Display};
 
 // ── preview_in_place.rs ──────────────────────────────────────────────────
@@ -33,7 +34,9 @@ pub const PREVIEW_PIPE_NEVER_OPENED: &str =
 /// A demo read again to fill in the demo-player times of its kills.
 pub fn read_again_filled(name: &str, filled: usize) -> String {
     format!(
-        "🔎 **Read again** — `{name}` had no demo-player times for its kills (a project saved before they existed); {filled} highlight(s) have them now"
+        "🔎 **Read again** — `{name}` had no demo-player times for its kills (a project saved before they existed); {} {} them now",
+        counted(filled, "highlight", "highlights"),
+        plural(filled, "has", "have")
     )
 }
 
@@ -119,6 +122,6 @@ mod tests {
         assert!(
             demo_played_in_place("x.dem").starts_with("💽 **Played in place** — `x.dem` is on")
         );
-        assert!(read_again_filled("a.dem", 2).contains("; 2 highlight(s) have them now"));
+        assert!(read_again_filled("a.dem", 2).contains("; 2 highlights have them now"));
     }
 }

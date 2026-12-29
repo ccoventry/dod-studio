@@ -32,6 +32,12 @@ The rest of its licence (copyright to Alexander Roshal; the UnRAR utility may be
 
 **When building a release:** the release workflows upload the symbols with `sentry-cli` (`.github/sentry_cli/`), which isn't in the installers. Its licence, FSL-1.1-MIT, isn't open source: it allows any use but one that competes with Sentry, and each version turns into MIT after two years.
 
+## Outfit
+
+**Used for:** the font of the unfinished new look (`studio/src/tokens.css`), bundled as `studio/src/fonts/outfit-latin.woff2`: the latin letters of Google Fonts' build, weights 400 to 700.
+
+**Licence:** SIL Open Font License 1.1, copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts). The whole text is beside the font, `studio/src/fonts/outfit-OFL.txt`.
+
 ## HLAE DemoTools (advancedfx.org)
 
 **Used for:** converting protocol-47 demos to protocol 48 (#239, `native/src/patch/protocol47.rs`, `docs/goldsrc_protocol_47.md`). The conversion follows the approach of HLAE's DemoTools wizard, "Try to convert demo version (47 -> 48)": which two fields to rewrite (the header's network version, and the protocol `svc_serverinfo` carries). Our code is written from that description, not copied, and finds the server info its own way; it is listed here because it derives from their work.
