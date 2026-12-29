@@ -419,6 +419,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     HLAE_PATH_EMPTY: 'Set the path to hlae.exe: Start Capture needs it.',
     OUTPUT_DIR_EMPTY: 'Add a Capture Output folder: Start Capture needs somewhere to write.',
     AGR_FPS_EMPTY: 'Set AGR FPS: AGR captures need their own rate.',
+    oddSide: (n) => `Must be even: use ${n - 1} or ${n + 1}.`,
   },
   // ── main.js: sessions, settings dialogs, scan status, Clear actions ─────
   // Map library warnings. A demo names the map it was recorded on and stamps

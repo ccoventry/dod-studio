@@ -52,7 +52,7 @@ import { takeCleanupMakesRoom, onTakesFreedSpace } from './take_cleanup.js';
 import { rendersMakeRoom } from './render_while_capturing.js';
 import { gigabytes } from './byte_size.js';
 import { captureSpace, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
-import { syncCaptureFieldErrors } from './capture_field_errors.js';
+import { hasOddSize, syncCaptureFieldErrors } from './capture_field_errors.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { createBatchUntick } from './batch_untick.js';
 import { isNarrowed, isOneAlone, isPicked, withJust, withOnly } from './capture_pick.js';
@@ -427,12 +427,15 @@ export async function refreshLaunchGuard(state) {
     hlaePath: document.querySelector('#hlae-path-input')?.value,
     driveCount: effectiveDrivePool.length,
     captureMode,
-    agrFps: numberField('#config-agr-fps', 0, { integer: true, positive: true }),
+    agrFps: agrFpsRaw,
+    width: resWidthVal,
+    height: resHeightVal,
   }, !noHighlightsSelected);
   // AGR has no default to fall back on: an AGR batch needs its own rate. The
   // backend refuses a 0 rate too (start_capture_batch_impl).
   const agrFpsMissing = agrMode && agrFpsRaw <= 0;
-  const blocked = bannedCommandsPresent || pathsMissing || agrFpsMissing || noHighlightsSelected || noDrivesConfigured || noUsableSpace || (insufficientSpace && !makesRoom);
+  const oddSize = hasOddSize({ captureMode, width: resWidthVal, height: resHeightVal });
+  const blocked = bannedCommandsPresent || pathsMissing || agrFpsMissing || oddSize || noHighlightsSelected || noDrivesConfigured || noUsableSpace || (insufficientSpace && !makesRoom);
 
   if (!holdsStart()) {
     startBtn.disabled = blocked;
@@ -455,6 +458,10 @@ export async function refreshLaunchGuard(state) {
     } else if (agrFpsMissing) {
       warningEl.style.color = 'var(--danger)';
       warningEl.textContent = STRINGS.CAPTURE.AGR_FPS_REQUIRED_WARNING;
+      warningEl.style.display = 'block';
+    } else if (oddSize) {
+      warningEl.style.color = 'var(--danger)';
+      warningEl.textContent = STRINGS.CAPTURE.ODD_SIZE_WARNING;
       warningEl.style.display = 'block';
     } else if (obsNotReady) {
       warningEl.style.color = 'var(--danger)';
@@ -515,7 +522,7 @@ export async function refreshLaunchGuard(state) {
     footerRequiredEl.style.color = insufficientSpace ? 'var(--danger)' : 'var(--ok)';
   }
 
-  return { requiredBytes, availableBytes, blocked, noHighlightsSelected, bannedCount, pathsMissing, agrFpsMissing, windowsDriveShort };
+  return { requiredBytes, availableBytes, blocked, noHighlightsSelected, bannedCount, pathsMissing, agrFpsMissing, oddSize, windowsDriveShort };
 }
 
 // ── Custom Engine Commands (Init / Before-After) ──────────────────────────────
@@ -731,7 +738,7 @@ export function batchSettingsPayload(state) {
   const autoClearTempDemosVal = document.querySelector("#config-auto-clear-temp-demos")?.checked || false;
 
   // Mark the fields for when the user goes to Configuration; the toast says now.
-  syncCaptureFieldErrors({ hlPath: hlPathVal, hlaePath: hlaePathVal, driveCount: (state.targetDrives || []).filter(Boolean).length });
+  syncCaptureFieldErrors({ hlPath: hlPathVal, hlaePath: hlaePathVal, driveCount: (state.targetDrives || []).filter(Boolean).length, captureMode: captureModeVal, agrFps: agrFpsVal, width: resWidthVal, height: resHeightVal });
   if (!hlaePathVal || !hlPathVal) {
     showToast(STRINGS.CAPTURE.BOTH_PATHS_REQUIRED, 'error');
     return null;
@@ -1315,6 +1322,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
             stopWith(STRINGS.CAPTURE.PATHS_MISSING_WARNING);
           } else if (guard.agrFpsMissing) {
             stopWith(STRINGS.CAPTURE.AGR_FPS_REQUIRED_WARNING);
+          } else if (guard.oddSize) {
+            stopWith(STRINGS.CAPTURE.ODD_SIZE_WARNING);
           } else if (guard.windowsDriveShort) {
             stopWith(guard.windowsDriveShort);
           } else if (guard.availableBytes === 0) {

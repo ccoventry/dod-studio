@@ -10,6 +10,7 @@ export const CAPTURE_STRINGS = {
   CAPTURE: {
     andNMore: (n) => `...and ${n} more`,
     AGR_FPS_REQUIRED_WARNING: 'AGR FPS is empty: set it on Configuration → Output Format (marked in red) before starting an AGR capture.',
+    ODD_SIZE_WARNING: 'Width and Height must be even numbers: clips of an odd size fail to render. Change them on Configuration → Output Format (marked in red).',
     PATHS_MISSING_WARNING: 'Set hl.exe and hlae.exe on Configuration → Paths (marked in red) before starting a capture.',
     NO_HIGHLIGHTS_SELECTED_WARNING: 'No highlights selected — tick at least one in Highlight Details on the Highlights tab before starting a capture.',
     DEMO_OF_ONE_MISSING: "Capture not started: this clip's demo is missing. Use its row's Locate… button in Demos.",
