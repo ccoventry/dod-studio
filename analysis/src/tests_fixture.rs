@@ -186,7 +186,16 @@ const EXPECTED_HIGHLIGHTS: [(&str, usize); 4] = [
 
 #[test]
 fn optimized_matches_unoptimized() {
-    crate::tests::assert_optimized_matches_unoptimized(&fixture());
+    crate::tests::assert_optimized_matches_unoptimized(&fixture()).unwrap();
+}
+
+/// So a folder run can skip it and go on (#2140).
+#[test]
+fn a_demo_that_does_not_parse_is_an_error_not_a_panic() {
+    let mut demo = fixture();
+    demo[540..544].copy_from_slice(&i32::MAX.to_le_bytes());
+    let why = crate::tests::assert_optimized_matches_unoptimized(&demo).unwrap_err();
+    assert!(why.contains("cannot parse demo"), "{why}");
 }
 
 #[test]

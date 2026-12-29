@@ -19,6 +19,7 @@ use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::scanner::ClipData;
 use native::log_markdown;
 use native::shared::paths::take_key;
+use native::sys::cloud_file::CloudCheck;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -53,12 +54,13 @@ pub(super) fn read_scanned(
     clip_names: &HashMap<String, String>,
     batch_capture_fps: Option<u32>,
 ) -> (Vec<ScannedTake>, HashSet<String>) {
+    let mut cloud = CloudCheck::new();
     let scanned: Vec<ScannedTake> = clips
         .into_iter()
         .map(|mut clip| {
             clip.clip_name = take_key(Path::new(&clip.take_folder))
                 .and_then(|key| clip_names.get(&key).cloned());
-            let history = history_for(&clip.take_folder);
+            let history = history_for(&clip.take_folder, &mut cloud);
             // A stream rendered before, with the file still there, comes in
             // as Finished (#70): Start renders what has no render yet, and
             // Retry queues it again.

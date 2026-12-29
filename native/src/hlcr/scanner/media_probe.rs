@@ -202,7 +202,7 @@ pub(super) fn avi_frame_rate(path: &Path) -> Option<(u32, u32)> {
 pub(super) fn read_bmp_dimensions(folder: &Path) -> Option<(u32, u32)> {
     use std::io::Read;
 
-    let mut file = std::fs::File::open(folder.join("00000.bmp")).ok()?;
+    let mut file = std::fs::File::open(folder.join(super::FIRST_FRAME)).ok()?;
     let mut buf = [0u8; 54];
     file.read_exact(&mut buf).ok()?;
 
