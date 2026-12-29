@@ -30,10 +30,11 @@ use crate::player_search::roster_cache::{RecordingFile, RosterCache};
 use crate::sys::cloud_file::CloudCheck;
 use crate::sys::file_presence::FilePresence;
 use crate::sys::junction::plain_canonical;
+use crate::whole_files::{Held, Reads, WholeFiles};
 use hl_demo_auditor::{Stamp, comparable_path};
 use lock_recover::lock_or_recover;
 use std::collections::{HashMap, HashSet};
-use std::io::{ErrorKind, Read};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -90,17 +91,6 @@ pub(crate) struct Known {
     pub(crate) began: Option<Began>,
     /// `None` for one that was opened, but not by this version's scan.
     pub(crate) scan: Option<ScannedAs>,
-    /// The files as large as it that it was compared with, by [`comparable_path`].
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    compared: HashMap<String, Compared>,
-}
-
-/// Whether a demo and another file of its size hold the same bytes.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-struct Compared {
-    /// The other file's modified time then.
-    modified_ns: u64,
-    is_same: bool,
 }
 
 impl Known {
@@ -235,7 +225,7 @@ impl KnownDemos {
 
     fn put(&mut self, demo: Opened) {
         let key = comparable_path(&demo.path);
-        let before = self.at(&demo.path, demo.stamp).cloned();
+        let before = self.at(&demo.path, demo.stamp);
         let known = Known {
             path: demo.path.display().to_string(),
             size: demo.stamp.size,
@@ -243,22 +233,10 @@ impl KnownDemos {
             recording: demo.start.recording,
             began: demo.start.began,
             // A file as it was keeps what an earlier scan said of it.
-            scan: demo
-                .scan
-                .or_else(|| before.as_ref().and_then(|k| k.scan.clone())),
-            compared: before.map_or_else(HashMap::new, |k| k.compared),
+            scan: demo.scan.or_else(|| before.and_then(|k| k.scan.clone())),
         };
         let previous = self.disk.files.insert(key, known.clone());
         self.changed |= previous != Some(known);
-    }
-
-    /// Notes how the demo at `path` compared with the file `other`.
-    fn note_compared(&mut self, path: &Path, stamp: Stamp, other: String, compared: Compared) {
-        let entry = self.disk.files.get_mut(&comparable_path(path));
-        if let Some(entry) = entry.filter(|k| k.has(stamp)) {
-            entry.compared.insert(other, compared);
-            self.changed = true;
-        }
     }
 
     /// Forgets the file `key`, unless it was written again since it was `seen`.
@@ -351,6 +329,8 @@ pub struct Lookup {
     pub copies: Vec<Vec<OtherCopy>>,
     /// Remembered files that were gone or changed, and are forgotten.
     pub forgotten: usize,
+    /// The demos read whole to compare them.
+    pub read_whole: Reads,
     /// The memory couldn't be written.
     pub not_saved: Option<std::io::Error>,
 }
@@ -361,6 +341,8 @@ pub struct Stores {
     pub known: PathBuf,
     /// Find by Player's cache.
     pub rosters: PathBuf,
+    /// What whole files held (`whole_files.rs`).
+    pub whole_files: PathBuf,
     /// Studio's own folders: the working copies in them (a trimmed or converted
     /// demo) are cleaned up by Studio and are nobody's better copy.
     pub own_folders: Vec<PathBuf>,
@@ -371,6 +353,7 @@ impl Stores {
         Self {
             known: store_file(),
             rosters: crate::player_search::roster_cache::cache_file(),
+            whole_files: crate::whole_files::memory_file(),
             own_folders: vec![
                 crate::shared::paths::get_appdata_dir(),
                 crate::shared::paths::get_local_appdata_dir(),
@@ -415,7 +398,7 @@ fn look(
         presence: FilePresence::new(),
         by_recording: HashMap::new(),
         learned: Vec::new(),
-        compared: Vec::new(),
+        whole: WholeFiles::with_cloud(stores.whole_files.clone(), &|| false, Box::new(online_only)),
         gone: Vec::new(),
     };
     let recordings: Vec<Option<String>> = demos.iter().map(|d| finder.recording_of(d)).collect();
@@ -425,23 +408,22 @@ fn look(
         .zip(&recordings)
         .map(|(demo, recording)| finder.beside(demo, recording.as_deref()))
         .collect();
-    let (learned, compared, gone) = (finder.learned, finder.compared, finder.gone);
+    let (learned, gone) = (finder.learned, finder.gone);
+    let read_whole = finder.whole.finish();
     let forgotten = gone.len();
-    let not_saved = if learned.is_empty() && compared.is_empty() && gone.is_empty() {
+    let not_saved = if learned.is_empty() && gone.is_empty() {
         None
     } else {
         change(&stores.known, |now| {
             gone.iter().for_each(|(key, seen)| now.forget(key, seen));
             learned.into_iter().for_each(|demo| now.put(demo));
-            for (path, stamp, other, outcome) in compared {
-                now.note_compared(&path, stamp, other, outcome);
-            }
         })
         .err()
     };
     Lookup {
         copies,
         forgotten,
+        read_whole,
         not_saved,
     }
 }
@@ -458,8 +440,7 @@ struct Finder<'a> {
     by_recording: HashMap<String, Vec<(String, OtherCopy)>>,
     /// Files to remember, with what was learned of them.
     learned: Vec<Opened>,
-    /// Demos that were compared: each one's path and stamp, the other file and how it was.
-    compared: Vec<(PathBuf, Stamp, String, Compared)>,
+    whole: WholeFiles<'a>,
     /// The remembered files that are gone or changed, as they were seen.
     gone: Vec<(String, Known)>,
 }
@@ -586,7 +567,7 @@ impl Finder<'_> {
     /// Whether `copy`, a file no scan read, is or may be a byte for byte copy of the
     /// damaged `demo`, or `demo` itself by another path: as damaged as it is, and no
     /// better. Told by their contents, as a copy damaged in its middle has the size, start
-    /// and end of the whole demo; the memory keeps the answer.
+    /// and end of the whole demo.
     fn may_be_same_file(&mut self, demo: &ProjectDemo, copy: &OtherCopy) -> bool {
         let (own, other) = (Path::new(&demo.path), Path::new(&copy.path));
         if copy.scan.is_some() || copy.drive_gone {
@@ -600,61 +581,12 @@ impl Finder<'_> {
         if demo.scan_of(stamp).is_some_and(|scan| !scan.damaged) {
             return false;
         }
-        // Before the read: a file written meanwhile isn't the one compared.
-        let Some(other_stamp) = hl_demo_auditor::stamp(other) else {
-            return true;
+        let held = match self.opened {
+            true => self.whole.compare(own, other),
+            false => self.whole.compare_remembered(own, other),
         };
-        let other_key = comparable_path(other);
-        let before = self
-            .known
-            .at(own, stamp)
-            .and_then(|k| k.compared.get(&other_key))
-            .filter(|c| c.modified_ns == other_stamp.modified_ns);
-        if let Some(compared) = before {
-            return compared.is_same;
-        }
-        if !self.opened || (self.online_only)(own) || (self.online_only)(other) {
-            return true;
-        }
-        let Ok(is_same) = same_contents(own, other) else {
-            return true;
-        };
-        let outcome = Compared {
-            modified_ns: other_stamp.modified_ns,
-            is_same,
-        };
-        self.compared
-            .push((own.to_path_buf(), stamp, other_key, outcome));
-        is_same
+        matches!(held, None | Some(Held::Same))
     }
-}
-
-/// Whether two files hold the same bytes, read side by side up to the first difference.
-fn same_contents(a: &Path, b: &Path) -> std::io::Result<bool> {
-    const CHUNK: usize = 1024 * 1024;
-    let (mut a, mut b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
-    let (mut from_a, mut from_b) = (vec![0; CHUNK], vec![0; CHUNK]);
-    loop {
-        let read = read_full(&mut a, &mut from_a)?;
-        if read != read_full(&mut b, &mut from_b)? || from_a[..read] != from_b[..read] {
-            return Ok(false);
-        }
-        if read < CHUNK {
-            return Ok(true);
-        }
-    }
-}
-
-/// Fills `into` as far as the file goes; how many bytes that was.
-fn read_full(file: &mut std::fs::File, into: &mut [u8]) -> std::io::Result<usize> {
-    let mut read = 0;
-    while read < into.len() {
-        match file.read(&mut into[read..])? {
-            0 => break,
-            n => read += n,
-        }
-    }
-    Ok(read)
 }
 
 /// Where a remembered file is now.

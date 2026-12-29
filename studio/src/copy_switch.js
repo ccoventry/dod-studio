@@ -6,7 +6,8 @@
 //
 // A better copy that isn't in the project (outside_copies.js) is scanned first. It takes the
 // demo's place only if it is still the better one by its own scan, and otherwise isn't
-// added. Undo takes it out again, unless it was marked or noted since.
+// added. Undo takes it out again, unless it was marked or noted since: the saved marks that
+// came with it (review_library.js) don't count, as they come again with it.
 
 import { betterCopyOf } from './better_copy.js';
 import { copyHolders } from './covered_demos.js';
@@ -34,11 +35,12 @@ const sameShape = (a, b) => a.length === b.length && a.every((x, i) => x === b[i
  * @param {object} steps  createQueueCoveredDemos' own app parts of these names, and of
  *   its steps lookOnDisk(demos), takeOut(plans), giveBackSetAside(gift, added, claimed,
  *   { say }), workTotals(plans), and isKept(demo) whether the user chose to keep it.
- *   Also outside, outside_copies.js's, and scan(paths, options) queue_scan.js's.
+ *   Also outside, outside_copies.js's, scan(paths, options) queue_scan.js's, and
+ *   isBroughtIn(streak) review_library.js's.
  */
 export function createCopySwitch({
   getDemos, replaceDemos, getTakeIndex, isHeld, replaceInGroup, openDemo, checkedRows, onMoved, regroupMatches, toast, log,
-  isKept, lookOnDisk, takeOut, giveBackSetAside, workTotals, outside, scan,
+  isKept, lookOnDisk, takeOut, giveBackSetAside, workTotals, outside, scan, isBroughtIn,
 }) {
   // betterOf's answers and what they went by. Every card of a draw asks, and each mark
   // draws the list again.
@@ -94,7 +96,7 @@ export function createCopySwitch({
     undoWork(before, after, getTakeIndex());
     if (inGroup) replaceInGroup(better, demo);
     onMoved(better.streaks);
-    const goes = brought && !better.streaks.some(hasWork);
+    const goes = brought && !better.streaks.some((streak) => hasWork(streak) && !isBroughtIn(streak));
     replaceDemos(demos.toSpliced(at, 0, demo).filter((d) => !(goes && d === better)));
     if (ticked) rows.add(demo.path);
     if (ticked === ONLY_IT) rows.delete(better.path);
@@ -184,17 +186,29 @@ export function createCopySwitch({
     if (why) return refuse(demo, why);
     let settled = null;
     let isCancelled = false;
+    let row = null;
     await scan([path], {
       besides: demo,
       // With no demo when the file couldn't be read, or the scan was cancelled before it was.
       settle: async ([better], options) => {
         isCancelled = options.cancelled;
+        row = options.copies?.[0]?.sameAs ?? null;
         if (better) settled = settleBrought(demo, better, options);
         return settled ?? { leftOut: [], replaced: [] };
       },
     });
+    if (!settled && row && !isCancelled) return switchToRow(demo, path, row);
     if (!settled) refuse(demo, isCancelled ? S.SWITCH_CANCELLED : S.switchNotScanned(fileNameOf(path)));
     return settled?.replaced.length > 0;
+  }
+
+  /** Switches `demo` to `row`, which the scan found to be the same demo as the file at `path`.
+   *  Its own file is missing, or it would have been the one to switch to: unless the user
+   *  has just pointed it at that one, there is nothing to switch to. */
+  function switchToRow(demo, path, row) {
+    if (betterHere(demo)?.better === row) return switchHere(demo, row);
+    outside.refuse(demo, path);
+    return refuse(demo, S.switchHasItAlready(fileNameOf(path), row.name || fileNameOf(row.path), !!row.missing));
   }
 
   /** Switches to the better copy in the project. */

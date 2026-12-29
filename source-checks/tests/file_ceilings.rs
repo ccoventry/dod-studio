@@ -96,17 +96,23 @@ const CEILINGS: &[(&str, usize)] = &[
     // whether a queued one is unchanged in scan_known.rs. #621's tags add the
     // `shots` and `through` fields' fill and their empty starts, beside
     // `flag_tags`, and the game's maps, passed to each demo's facts
-    // (`ScanOptions`). +12: each demo read goes into the memory of the demos
-    // Studio opened (#1584), whose own code is `known_demos_cmd.rs`.
-    ("studio/src-tauri/src/scan_manager.rs", 1213),
-    ("studio/src-tauri/src/audit_manager.rs", 850),
+    // (`ScanOptions`). Raised to 1230 by #2135: the folder walk leaves
+    // test-made demos out and its count goes to the page and the log (which
+    // demos those are is `hl_demo_auditor::test_demos`'). +8: the demos that
+    // only look like copies go to the page (#1584); telling them is
+    // scan_copies.rs's and native's whole_files.rs's. Raised to its
+    // size with the demos a scan read going into the memory of the demos Studio
+    // opened (#1584), whose own code is known_demos_cmd.rs.
+    ("studio/src-tauri/src/scan_manager.rs", 1248),
+    ("studio/src-tauri/src/audit_manager.rs", 760),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
     // Raised to 865 by the new look's switch (#2454), one more such field, and
     // to 890 by Likely Keeps' ticks (#2463), three more, and to 910 by the answer
-    // to Setup's question and its flag (#2464), two more.
-    ("studio/src-tauri/src/settings_manager.rs", 910),
+    // to Setup's question and its flag (#2464), two more. Raised to 930 by Show
+    // Test Demos (#2135), one more and its hand-over to the folder scans.
+    ("studio/src-tauri/src/settings_manager.rs", 930),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
@@ -162,8 +168,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app. Raised from
     // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
-    // Raised again by #2302: the arguments that pick a word by its count.
-    ("native/src/messages.rs", 2351),
+    // Raised again by #2302: the arguments that pick a word by its count. +1:
+    // two more catalogs in files of their own (#1584) are named here.
+    ("native/src/messages.rs", 2352),
     // Raised to 1957 by #2247, its size (1900) plus 3%: the 188 lines after
     // its `mod tests;` (`CameraView` and the camera pose lookups) went
     // uncounted until the count stopped ending at an out-of-line test module.
@@ -173,7 +180,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
     // Raised to 1212 by #2067: the job carries its take's kill times and logs
     // them (the rules are in kill_times.rs).
-    ("native/src/hlcr/renderer.rs", 1212),
+    // Raised to 1229 by #1680: the job carries its picture's filter (which one
+    // is decided in renderer/chroma_siting.rs), and stops there when it was
+    // cancelled, or Studio closed, while FFmpeg was asked about it.
+    ("native/src/hlcr/renderer.rs", 1229),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

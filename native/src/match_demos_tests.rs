@@ -138,6 +138,7 @@ impl Library {
         let stores = Stores {
             known: app.join("known_demos.json"),
             rosters: app.join("player_search.json"),
+            whole_files: app.join("audit_keys.json"),
             own_folders: vec![self.dir.path().join("own")],
         };
         let memory = serde_json::json!({ "version": 2, "files": self.known });

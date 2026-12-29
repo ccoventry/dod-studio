@@ -129,6 +129,7 @@ export const COVERED_DEMOS_STRINGS = {
     // For a better copy that was outside the project, once it was scanned.
     switchNotBetter: (name, damaged) => `Nothing was switched: ${name} turned out ${damaged ? 'to be damaged too' : 'not to be better than this demo'}, so it wasn't added.`,
     switchNotScanned: (name) => `Nothing was switched: the scan didn't add ${name}.`,
+    switchHasItAlready: (name, row, missing) => `Nothing was switched: ${name} is the same demo as ${row} in the project${missing ? ', whose file is missing' : ''}.`,
     switchDemoGone: (name) => `Nothing was switched: the demo left the project while ${name} was scanned, so ${name} wasn't added.`,
     SWITCH_CANCELLED: 'Nothing was switched: the scan was cancelled.',
     switchLacksWork: (name, better) => `Nothing was switched: ${name} holds marks or notes from an earlier scan on highlights that ${better} doesn't have.`,
