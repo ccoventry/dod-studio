@@ -85,8 +85,9 @@ export async function swapInScanned(app, original, paths, opts = {}) {
   const name = fileNameOf(original.path);
   // `paths` were just written next to it, so an answer from before the job
   // ("not split") no longer holds: the redraw the scan ends with asks again,
-  // and a kept row offers Add its maps at once (#1735).
-  splitStatus.forget(original.path);
+  // and a kept row offers Add its maps at once (#1735). Nobody is told: a
+  // line drawn anew now would leave the job that shows its progress there.
+  splitStatus.drop(original.path);
   const rowNow = () => getDemos().find((d) => d === original)
     ?? getDemos().find((d) => samePath(d.path, original.path))
     ?? null;

@@ -316,7 +316,11 @@ export function runRepairJob(demo, run, hint = null, kind = 'repair') {
     logFrontendEvent(R.queueRepairBusySplitLog(fileNameOf(demo.path)));
     return Promise.resolve(false);
   }
-  const job = { hints: new Set(), last: undefined, promise: null, kind };
+  // The promise is there before `run` starts: what its first step sets off may
+  // ask for the job (repairJobFor) and wait on it.
+  let follow;
+  const promise = new Promise((resolve) => { follow = resolve; });
+  const job = { hints: new Set(), last: undefined, promise, kind };
   jobs.set(key, job);
   lastEnded.delete(key);
   // The clicked hint is always in its own job, whatever the path's other
@@ -329,7 +333,7 @@ export function runRepairJob(demo, run, hint = null, kind = 'repair') {
     job.last = p;
     job.hints.forEach((h) => showProgress(h, p));
   };
-  job.promise = (async () => {
+  follow((async () => {
     let result = null;
     try {
       result = await run(demo, update);
@@ -345,8 +349,8 @@ export function runRepairJob(demo, run, hint = null, kind = 'repair') {
       liveHints(key);
       refreshSplitHints(demo.path);
     }
-  })();
-  return job.promise;
+  })());
+  return promise;
 }
 
 /** The repair job running for `path`, `{ promise, kind }` (runRepairJob), or

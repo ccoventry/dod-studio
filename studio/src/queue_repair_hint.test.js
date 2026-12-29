@@ -311,6 +311,16 @@ describe('startRepair, Repair all over the row job runner (#2065 on #1983)', () 
     await rowJob;
   });
 
+  it('has its promise to wait on from its first step, which can ask for the job itself', async () => {
+    let waited = null;
+    const all = runRepairJob({ path: 'C:/d/first.dem' }, async () => {
+      waited = repairJobFor('C:/d/first.dem').promise.then((copy) => `after ${copy}`);
+      return 'C:/d/first_repaired.dem';
+    });
+    expect(await all).toBe('C:/d/first_repaired.dem');
+    expect(await waited).toBe('after C:/d/first_repaired.dem');
+  });
+
   it('is the job Repair first finds and waits on: kind repair, resolving to the copy', async () => {
     let open;
     const gate = new Promise((r) => { open = r; });

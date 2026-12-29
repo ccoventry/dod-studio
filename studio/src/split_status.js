@@ -20,13 +20,14 @@ export const RECHECK_AFTER_MS = 3000;
  * @param {object} deps
  *   ask(path, maps) resolves native's `{ split, files }`;
  *   now() the clock in ms (tests pass their own).
- * @returns {{ last(path): object|null, check(path, maps): Promise<object|null>, forget(path): void, onForgotten(listener): void }}
+ * @returns {{ last(path): object|null, check(path, maps): Promise<object|null>, drop(path): void, forget(path): void, onForgotten(listener): void }}
  *   `last` is the answer already known for `path`, or null; `check` resolves
  *   a fresh one (or the last, while it is under RECHECK_AFTER_MS old), and
  *   null when the backend could not tell: the caller then keeps suggesting
  *   a split, which is harmless. Two checks of one demo at once share a call.
  *   `forget`, once a split ended, drops an answer from before it, and
- *   `onForgotten` calls `listener(path)` then (cached_check.js).
+ *   `onForgotten` calls `listener(path)` then; `drop` tells nobody
+ *   (cached_check.js).
  */
 export function createSplitStatusCheck({ ask, now = () => Date.now() }) {
   return createCachedCheck({ ask, keepMs: RECHECK_AFTER_MS, now });
