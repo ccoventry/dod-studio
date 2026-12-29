@@ -88,12 +88,12 @@ mod saved_settings;
 mod unavailable;
 
 use demos_tab::*;
-pub(crate) use panel_toggles::viewdemo_in_panel;
 use panel_toggles::*;
 pub use panel_toggles::{
     CONSOLE_IN_PANEL, CONSOLE_NAME, VIEWDEMO_IN_PANEL, VIEWDEMO_NAME, after_viewdemo,
     bare_viewdemo, engine_toggleconsole, write_game_menu,
 };
+pub(crate) use panel_toggles::{show_console, viewdemo_in_panel};
 #[cfg(test)]
 pub(crate) use saved_settings::READ_AT_START;
 pub(crate) use saved_settings::start_value;
@@ -1095,6 +1095,8 @@ mod hook {
     pub(super) mod review_tab;
     /// The sort arrow in the lists' headings (#611).
     mod sort_arrows;
+    /// Whether the game's own console window is open (#2354).
+    mod stock_console;
     /// The Highlights tab (#565).
     mod streaks_tab;
     /// The hidden VCR bar's slider kept in step with playback (#663).
@@ -1103,6 +1105,7 @@ mod hook {
     use demos_tab::*;
     use gameui_build::gameui;
     pub(super) use gameui_build::lasting_reason;
+    pub(super) use stock_console::stock_console;
 
     type Vpanel = u32;
     type CreateInterfaceFn = unsafe extern "C" fn(*const c_char, *mut i32) -> *mut c_void;
