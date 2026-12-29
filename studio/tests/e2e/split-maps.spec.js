@@ -199,6 +199,22 @@ test.describe('Split Maps', () => {
     await expect(page.locator('#split-find-btn')).toBeEnabled();
   });
 
+  test('Cancel while the demos are found never speaks for the whole folder', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => {
+      window.__mockInvokeHandlers.cancel_multi_map_scan = () => null;
+      window.__mockInvokeHandlers.find_multi_map_demos_cmd = () => new Promise((r) => { window.__finishFind = r; });
+    });
+    await page.locator('#audit-target-folder-input').fill('C:\\demos');
+    await page.locator('.auditor-tab-btn[data-auditor-tab="split"]').click();
+    await page.locator('#split-find-btn').click();
+    await page.evaluate(() => window.__mockEmit('split_scan_progress', { done: 40, total: 900, demo: 'a.dem' }));
+    await page.locator('#split-cancel-btn').click();
+    await page.evaluate(() => window.__mockEmit('split_scan_progress', { done: 900, total: 900, demo: null }));
+    await page.evaluate(() => window.__finishFind({ demos: [], unread: [] }));
+    await expect(page.locator('#split-status')).toHaveText('Cancelled: 40 of 900 demos checked. None of them has more than one map.');
+  });
+
   test('Cancel while lengths are read keeps the demos already listed', async ({ page }) => {
     await findHeld(page);
     await expect(page.locator('#split-status')).toHaveText('Reading map lengths: 1 of 2 demos (two.dem)');

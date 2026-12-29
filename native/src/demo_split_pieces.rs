@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use hl_demo_auditor::repair::{holds_demo_header, lost_directory_in};
 
 use crate::demo_split::{MapSegment, Written, segments_in, split_name};
-use crate::demo_split_check::{could_be_piece, directory_seconds, is_piece_length};
+use crate::demo_split_check::{is_piece_length, piece_label};
 use crate::messages::demo_split as messages;
 
 /// A file under a piece's name that an earlier split didn't finish: it does
@@ -157,29 +157,34 @@ fn holds_its_directory(bytes: &[u8]) -> bool {
 
 /// The whole piece in `dir` for the one found there as `name`: that file, or
 /// when it is cut short the first whole `name (2).dem` and on, which
-/// [`write_piece`] writes when the Recycle Bin can't take it. `None` when all
-/// of them are cut short.
-pub(crate) fn whole_piece(dir: &Path, name: String) -> Option<String> {
-    if !is_cut_short(&dir.join(&name)) {
-        return Some(name);
-    }
-    numbered_beside(dir, &name).find(|name| !is_cut_short(&dir.join(name)))
+/// [`write_piece`] writes when the Recycle Bin can't take it. One whose header
+/// names another map than `map` is no piece of it. `None` when none is left.
+pub(crate) fn whole_piece(dir: &Path, name: String, map: &str) -> Option<String> {
+    let is_piece = |name: &String| {
+        let path = dir.join(name);
+        !is_cut_short(&path) && piece_label(&path).is_none_or(|label| label.is_of(map))
+    };
+    std::iter::once(name.clone())
+        .chain(numbered_beside(dir, &name))
+        .find(is_piece)
 }
 
-/// [`whole_piece`], of the map `index` that plays `map_seconds`: not another
-/// recording that has the piece's name, told by the length its directory
-/// gives. One whose directory gives none counts.
+/// [`whole_piece`], of the map `seg` that plays `map_seconds`: not another
+/// recording of the map that has the piece's name, or a piece split off
+/// before the demo was whole, both told by their length
+/// ([`PieceLabel`](crate::demo_split_check::PieceLabel)).
 pub(crate) fn whole_piece_of(
     dir: &Path,
     name: String,
-    index: usize,
+    seg: &MapSegment,
     map_seconds: f32,
 ) -> Option<String> {
     let is_piece = |name: &String| {
         let path = dir.join(name);
         !is_cut_short(&path)
-            && directory_seconds(&path)
-                .is_none_or(|piece| could_be_piece(piece, map_seconds, index))
+            && piece_label(&path).is_none_or(|label| {
+                label.is_of(&seg.map) && label.is_as_long(map_seconds, seg.index)
+            })
     };
     std::iter::once(name.clone())
         .chain(numbered_beside(dir, &name))

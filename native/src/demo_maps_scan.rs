@@ -12,7 +12,7 @@
 //! 3. **The demo itself**, byte-scanned for `SvcServerInfo`
 //!    (`demo_split::quick_maps`), about 30 ms for an 85 MB demo once read.
 //!
-//! What 2 and 3 find goes into 1.
+//! What 2 and 3 find goes into 1, but for a demo that lost its directory.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -67,12 +67,14 @@ pub fn split_files(demo: &Path, maps: &[String]) -> Vec<Option<String>> {
 /// [`split_files`] with only the pieces that are whole. One a split left cut
 /// short (an older build that failed while writing it) is written again by the
 /// next split, so its map is not split yet, unless the whole piece is beside
-/// it as `name (2).dem` ([`whole_piece`]).
+/// it as `name (2).dem`; nor is one that another map's recording has the
+/// piece's name of ([`whole_piece`]).
 pub fn whole_split_files(demo: &Path, maps: &[String]) -> Vec<Option<String>> {
     let dir = demo.parent().unwrap_or_else(|| Path::new(""));
     split_files(demo, maps)
         .into_iter()
-        .map(|found| found.and_then(|name| whole_piece(dir, name)))
+        .zip(maps)
+        .map(|(found, map)| found.and_then(|name| whole_piece(dir, name, map)))
         .collect()
 }
 
@@ -260,16 +262,21 @@ fn find_remembering(
                         )
                     }
                 };
-                remembered.insert(
-                    key,
-                    Remembered {
-                        size_bytes: size,
-                        modified,
-                        maps: maps.clone(),
-                        rules: RULES,
-                    },
-                );
-                changed = true;
+                // Not of a demo without its directory: a copy that stopped at
+                // full size keeps the size and date of the whole one that is
+                // put in its place.
+                if !lost_directory_in(demo).unwrap_or(true) {
+                    remembered.insert(
+                        key,
+                        Remembered {
+                            size_bytes: size,
+                            modified,
+                            maps: maps.clone(),
+                            rules: RULES,
+                        },
+                    );
+                    changed = true;
+                }
                 (maps, source)
             }
         };
@@ -411,6 +418,24 @@ mod tests {
         std::fs::write(&demo, &bytes[..bytes.len() / 2]).unwrap();
         write_entry(root.path(), &demo, &["dod_a"], "null");
         assert_eq!(from_analyzer_cache(root.path(), &demo), None);
+    }
+
+    /// A copy that stopped has its full size, and the good copy put in its
+    /// place its date: the answer for the first is none for the second.
+    #[test]
+    fn a_demo_without_its_directory_is_not_remembered() {
+        let bytes = crate::test_support::two_map_demo(20.0, false);
+        let mut stopped = bytes.clone();
+        let half = stopped.len() / 2;
+        stopped[half..].fill(0);
+        let (dir, demo) = crate::test_support::demo_in_own_folder("maps_scan_stopped", &stopped);
+        let root = crate::test_support::Scratch::new("maps_scan_stopped_cache");
+        let recorded = std::fs::metadata(&demo).unwrap().modified().unwrap();
+        assert!(find(dir.path(), root.path()).demos.is_empty());
+        std::fs::write(&demo, &bytes).unwrap();
+        let file = std::fs::File::options().write(true).open(&demo).unwrap();
+        file.set_modified(recorded).unwrap();
+        assert_eq!(find(dir.path(), root.path()).demos.len(), 1);
     }
 
     /// A demo another program holds is named, not passed over as one with a

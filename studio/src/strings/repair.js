@@ -99,7 +99,7 @@ export const REPAIR_STRINGS = {
     COL_DONE: 'Already split',
     ALREADY_SPLIT_CHIP: 'Already split',
     ALREADY_SPLIT_TITLE: 'A split already wrote this map next to the demo, so it starts unticked. Tick it to write it again (as a new file beside the old one).',
-    ALREADY_SPLIT_DEMO_TITLE: 'A split already wrote every map it keeps next to the demo.',
+    ALREADY_SPLIT_DEMO_TITLE: 'Each map a split keeps has a file next to the demo, with its name, map and length. What is in the file is not checked here.',
     footer: (demos, split) => `Multi-map demos: ${demos} | Already split: ${split}`,
     // split_progress.js: a split's progress line (#217).
     progressReading: (pct) => `Reading the demo… ${pct}%`,
@@ -113,11 +113,15 @@ export const REPAIR_STRINGS = {
     CHOOSE_FOLDER_FIRST: 'Choose a folder first.',
     scanning: (done, total, demo) => `Finding demos: ${done} of ${total} checked${demo ? ` (${demo})` : ''}`,
     readingLengths: (n, total, demo) => `Reading map lengths: ${n} of ${counted(total, 'demo', 'demos')} (${demo})`,
+    // Cancelled while looking for them: said before what was found.
+    cancelledFinding: (done, total) => `Cancelled: ${done} of ${counted(total, 'demo', 'demos')} checked.`,
     cancelledListed: (listed, total) => `Cancelled: ${listed} of ${counted(total, 'demo', 'demos')} with more than one map listed.`,
     CANCELLING: 'Cancelling...',
-    found: (n, total) => n === 0
-      ? 'No demo here has more than one map.'
-      : `${n} demo${n === 1 ? '' : 's'} with more than one map${total ? ` (of the ones checked)` : ''}.`,
+    // `partly`: of the demos checked before a Cancel, not of the folder.
+    found: (n, partly) => {
+      if (n === 0) return partly ? 'None of them has more than one map.' : 'No demo here has more than one map.';
+      return `${n} demo${n === 1 ? '' : 's'} with more than one map.`;
+    },
     // None found, and some files couldn't be read (unchecked_files.js).
     NONE_AMONG_READ: 'No demo among the files that could be read has more than one map.',
     scanFailed: (e) => `Couldn't check the folder: ${e}`,

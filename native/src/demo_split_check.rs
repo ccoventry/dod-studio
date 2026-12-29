@@ -8,7 +8,9 @@ use std::time::{Duration, SystemTime};
 use analysis::fnv1a::Fnv1a;
 use dem::types::{Demo, Frame, FrameData};
 
-use crate::demo_split::{MapSegment, PLAYBACK_ENTRY, extract, segments, starts};
+use crate::demo_split::{
+    MapSegment, PLAYBACK_ENTRY, extract, header_map, map_stem, segments, starts,
+};
 
 /// How far a piece's length may be from its map's and still be that map's: an
 /// older build's piece can close a frame or two off.
@@ -16,13 +18,12 @@ const SAME_LENGTH_SECS: f32 = 1.0;
 
 /// Where a directory entry keeps its length in seconds.
 const TRACK_TIME_POS: usize = 76;
+/// Where it keeps the offset of its frames, and their length.
+const ENTRY_OFFSET_POS: usize = 84;
+const ENTRY_LENGTH_POS: usize = 88;
 
 /// The longest that can be recorded after a map in one demo.
 const LONGEST_REST: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// The longest a map's signon takes of its length, which its piece leaves
-/// out. Loading a map takes seconds; a slow connection's can take many.
-const LONGEST_SIGNON_SECS: f32 = 60.0;
 
 /// What a map's frames hold, for telling a piece that has them all from one
 /// that lost some: how many there are, and a hash of every network message.
@@ -90,6 +91,38 @@ pub(crate) fn content_of_map(demo: &Demo, bytes: &[u8], index: usize) -> Option<
     Some(content_of(frames, bytes))
 }
 
+/// Refuses a demo that lost its directory (the game crashed while recording)
+/// and is damaged too. Its frames are read up to the first that doesn't, and
+/// that place passes for the end of the recording: the split wrote the maps
+/// before it and called the demo split, with the rest in no piece. Where only
+/// the last frame is cut short, that is where the recording ends. `demo` is
+/// what `bytes` parsed to.
+///
+/// # Errors
+/// That the demo needs a repair first, and where it breaks.
+pub(crate) fn refuse_damage_taken_for_the_end(demo: &Demo, bytes: &[u8]) -> Result<(), String> {
+    if !analysis::repair::lost_directory(bytes) {
+        return Ok(());
+    }
+    // Where the frames stop by their headers; the parse can stop earlier.
+    let hole = analysis::repair::find_first_hole(bytes);
+    let read_to = dem::open_demo_from_bytes_tolerant_with_progress(bytes, &mut |_, _| {})
+        .ok()
+        .and_then(|(_, damage)| damage.map(|d| d.byte_offset as u64));
+    let cut_at_its_end =
+        hole.is_some_and(|h| h.cut_at_hole && read_to.is_none_or(|at| at >= h.byte_offset));
+    if cut_at_its_end {
+        return Ok(());
+    }
+    let last = demo.directory.entries.iter().rev().find_map(|e| {
+        let frame = |f: &&Frame| !matches!(f.frame_data, FrameData::NextSection);
+        e.frames.iter().rfind(frame)
+    });
+    Err(crate::messages::repair::split_needs_repair(
+        &analysis::integrity::clock(last.map_or(0.0, |f| f.time)),
+    ))
+}
+
 /// How long the piece of map `index` is: cut out as the split does, so the two
 /// can't disagree on where a map ends. The map's own length isn't it: a piece
 /// leaves out a closing frame that came late, and holds its signon as its
@@ -106,36 +139,74 @@ pub(crate) fn is_piece_length(seconds: f32, expected: f32) -> bool {
     (seconds - expected).abs() <= SAME_LENGTH_SECS
 }
 
-/// How long the demo at `path` plays by its directory: the end time a split
-/// writes for its playback entry. Reads only that. `None` when it can't be
-/// read, or holds no time.
-pub(crate) fn directory_seconds(path: &Path) -> Option<f32> {
+/// What a file under a piece's name says of itself in its header, its
+/// directory and its loading entry: a few hundred bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PieceLabel {
+    /// The map its header names, empty when it names none.
+    map: String,
+    /// The end time a split writes for its playback entry.
+    plays: Option<f32>,
+    /// How long its loading entry runs: the signon, which a later map's piece
+    /// holds apart from its play.
+    signon: Option<f32>,
+}
+
+/// Reads the [`PieceLabel`] of the file at `path`, `None` when it can't be
+/// read.
+pub(crate) fn piece_label(path: &Path) -> Option<PieceLabel> {
     use std::io::{Read, Seek, SeekFrom};
+    /// A frame's header: its type, its time, its ordinal.
+    const FRAME_HEADER: u64 = 9;
     let mut file = std::fs::File::open(path).ok()?;
     let mut read_at = |at: u64, buf: &mut [u8]| {
         file.seek(SeekFrom::Start(at)).ok()?;
         file.read_exact(buf).ok()
     };
-    let mut offset = [0u8; 4];
-    read_at(crate::patch::DIRECTORY_OFFSET_POS as u64, &mut offset)?;
-    let second_entry = u64::from(u32::from_le_bytes(offset))
-        .checked_add((4 + crate::patch::DIR_ENTRY_SIZE) as u64)?;
-    let mut entry = [0u8; crate::patch::DIR_ENTRY_SIZE];
-    read_at(second_entry, &mut entry)?;
-    let seconds = dod::le::f32_at(&entry, TRACK_TIME_POS)?;
-    (dod::le::i32_at(&entry, 0)? == PLAYBACK_ENTRY && seconds.is_finite() && seconds > 0.0)
-        .then_some(seconds)
+    let mut header = [0u8; crate::patch::DEMO_HEADER_SIZE];
+    read_at(0, &mut header)?;
+    let directory = dod::le::u32_at(&header, crate::patch::DIRECTORY_OFFSET_POS)?;
+    let mut entries = [0u8; 2 * crate::patch::DIR_ENTRY_SIZE];
+    read_at(u64::from(directory) + 4, &mut entries)?;
+    let (loading, playback) = entries.split_at(crate::patch::DIR_ENTRY_SIZE);
+    let seconds = |bytes: &[u8], at: usize| dod::le::f32_at(bytes, at).filter(|s| s.is_finite());
+    let plays = seconds(playback, TRACK_TIME_POS)
+        .filter(|s| *s > 0.0 && dod::le::i32_at(playback, 0) == Some(PLAYBACK_ENTRY));
+    let mut time_at = |at: u64| {
+        let mut frame = [0u8; FRAME_HEADER as usize];
+        read_at(at, &mut frame)?;
+        seconds(&frame, 1)
+    };
+    let from = u64::from(dod::le::u32_at(loading, ENTRY_OFFSET_POS)?);
+    let length = u64::from(dod::le::u32_at(loading, ENTRY_LENGTH_POS)?);
+    // The entry closes on a frame at its last one's time.
+    let closing = (from + length).checked_sub(FRAME_HEADER);
+    let signon = closing.and_then(|at| Some(time_at(at)? - time_at(from)?));
+    Some(PieceLabel {
+        map: header_map(&header[16..276]),
+        plays,
+        signon: signon.filter(|s| *s >= 0.0),
+    })
 }
 
-/// Whether a file that plays `piece` seconds can be the piece of the map
-/// `index`, which plays `map` seconds in its demo
-/// ([`quick_lengths`](crate::demo_split_quick::quick_lengths)). For
-/// showing which maps are split, where the demo isn't parsed and a later
-/// map's signon can't be told from the play after it: the split itself asks
-/// [`is_piece_length`].
-pub(crate) fn could_be_piece(piece: f32, map: f32, index: usize) -> bool {
-    let signon = if index == 0 { 0.0 } else { LONGEST_SIGNON_SECS };
-    piece <= map + SAME_LENGTH_SECS && piece >= map - signon - SAME_LENGTH_SECS
+impl PieceLabel {
+    /// Whether the file is of the map `map`, as far as its header says.
+    pub fn is_of(&self, map: &str) -> bool {
+        self.map.is_empty() || map_stem(&self.map) == map_stem(map)
+    }
+
+    /// Whether the file can be the piece of the map `index`, which plays
+    /// `seconds` in its demo
+    /// ([`quick_lengths`](crate::demo_split_quick::quick_lengths)). For
+    /// showing which maps are split, where the demo isn't parsed: the split
+    /// itself asks [`is_piece_length`]. One that doesn't say how long it
+    /// plays counts.
+    pub fn is_as_long(&self, seconds: f32, index: usize) -> bool {
+        let signon = if index == 0 { Some(0.0) } else { self.signon };
+        self.plays
+            .zip(signon)
+            .is_none_or(|(plays, signon)| is_piece_length(plays + signon, seconds))
+    }
 }
 
 /// When map `index` ended, for a demo that ended at `recorded`: its modified

@@ -114,7 +114,7 @@ fn pieces_of(demo: &Path, segs: &[MapSegment], played: Option<&[f32]>) -> Vec<Op
         .zip(segs)
         .map(|(found, seg)| {
             let seconds = played.and_then(|p| p.get(seg.index).copied());
-            whole_piece_of(dir, found?, seg.index, seconds.unwrap_or(seg.seconds()))
+            whole_piece_of(dir, found?, seg, seconds.unwrap_or(seg.seconds()))
         })
         .collect()
 }

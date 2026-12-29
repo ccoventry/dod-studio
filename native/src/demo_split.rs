@@ -33,7 +33,9 @@ use dem::types::{
     NetworkMessageType,
 };
 
-use crate::demo_split_check::{content_of_map, date_piece, map_ended, piece_seconds};
+use crate::demo_split_check::{
+    content_of_map, date_piece, map_ended, piece_seconds, refuse_damage_taken_for_the_end,
+};
 pub use crate::demo_split_pieces::CutShort;
 use crate::demo_split_pieces::{Pieces, already_split, to_recycle_bin, write_piece};
 pub use crate::demo_split_quick::quick_segments;
@@ -483,6 +485,7 @@ pub(crate) fn segments_in(bytes: &[u8]) -> Result<Vec<MapSegment>, String> {
         Some(segs) => Ok(segs),
         None => {
             let demo = dem::open_demo_from_bytes(bytes).map_err(|e| read_error(bytes, e))?;
+            refuse_damage_taken_for_the_end(&demo, bytes)?;
             Ok(segments(&demo))
         }
     }
@@ -493,6 +496,7 @@ pub fn demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, String> 
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
+    refuse_damage_taken_for_the_end(&demo, &bytes)?;
     Ok(segments(&demo))
 }
 
@@ -664,6 +668,7 @@ fn split_file_recycling(
         })
     })
     .map_err(|e| read_error(&bytes, e))?;
+    refuse_damage_taken_for_the_end(&demo, &bytes)?;
     let segs = segments(&demo);
     let auto = matches!(keep, Keep::AtLeast(_));
     let keep: Vec<usize> = match keep {

@@ -195,10 +195,6 @@ fn assert_split_once(name: &str, bytes: &[u8], maps: &[usize]) {
 fn a_piece_a_frame_off_is_still_the_piece() {
     assert!(is_piece_length(300.4, 300.0) && is_piece_length(299.6, 300.0));
     assert!(!is_piece_length(302.0, 300.0) && !is_piece_length(20.0, 300.0));
-    // Where the map's length has its signon in it.
-    assert!(could_be_piece(280.0, 300.0, 1) && could_be_piece(300.5, 300.0, 1));
-    assert!(!could_be_piece(200.0, 300.0, 1) && !could_be_piece(320.0, 300.0, 1));
-    assert!(could_be_piece(299.5, 300.0, 0) && !could_be_piece(280.0, 300.0, 0));
 }
 
 /// A piece can have the name, size and date of one deleted before, so the
@@ -320,4 +316,104 @@ fn real_demos_split_whole() {
         demos.len()
     );
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A piece's label tells it from what else can have its name: a piece of the
+/// same map split off while the demo was still being written, and the
+/// player's own recording of another map.
+#[test]
+fn a_file_with_a_pieces_name_is_told_by_its_map_and_its_whole_length() {
+    let bytes = two_map_demo(200.0, false);
+    let (_dir, path) = demo_in_own_folder("split_label", &bytes);
+    let done = split(&path, Keep::AtLeast(60.0)).unwrap();
+    let listed = crate::demo_split_status::map_lengths(&path).unwrap();
+    assert!(listed.split_files.iter().all(Option::is_some), "{listed:?}");
+    let label = piece_label(Path::new(&done.written[1].path)).unwrap();
+    assert!(label.is_of(&done.written[1].map) && !label.is_of("dod_other"));
+    // The signon it holds apart counts, and nothing else makes up for a
+    // piece that is short.
+    let slow = PieceLabel {
+        map: String::new(),
+        plays: Some(170.0),
+        signon: Some(30.0),
+    };
+    assert!(slow.is_of("dod_anzio"));
+    assert!(slow.is_as_long(200.0, 1) && !slow.is_as_long(200.0, 0));
+    assert!(!slow.is_as_long(205.0, 1) && !slow.is_as_long(195.0, 1));
+    let unsaid = PieceLabel {
+        plays: None,
+        ..slow
+    };
+    assert!(unsaid.is_as_long(5.0, 0));
+
+    let second = Path::new(&done.written[1].path);
+    let short = two_map_demo(164.0, false);
+    let (_other, short_demo) = demo_in_own_folder("split_label_short", &short);
+    let short_done = split(&short_demo, Keep::AtLeast(60.0)).unwrap();
+    let maps: Vec<String> = listed.segments.iter().map(|s| s.map.clone()).collect();
+    let is_split = || {
+        let status = crate::demo_split_status::split_status(&path, &maps, 60.0);
+        status.unwrap().split
+    };
+    assert!(is_split());
+    std::fs::copy(&short_done.written[1].path, second).unwrap();
+    assert!(!is_split(), "a piece 36 s short");
+    // Another map's, as long as the piece.
+    let mut other = std::fs::read(&short_done.written[1].path).unwrap();
+    other[16..276].fill(0);
+    other[16..25].copy_from_slice(b"dod_flash");
+    std::fs::write(second, other).unwrap();
+    assert!(!is_split(), "another map's");
+    assert_eq!(
+        crate::demo_maps_scan::whole_split_files(&path, &maps)[1],
+        None
+    );
+}
+
+/// The game crashed while recording, so the demo has no directory, and bytes
+/// of it went bad since: the maps were written up to the damage, and the demo
+/// was called split.
+#[test]
+fn a_damaged_demo_without_a_directory_is_repaired_first() {
+    let mut bytes = two_map_demo(200.0, false);
+    let directory = dod::le::u32_at(&bytes, crate::patch::DIRECTORY_OFFSET_POS).unwrap();
+    bytes.truncate(directory as usize - 9);
+    bytes[crate::patch::DIRECTORY_OFFSET_POS..][..4].fill(0);
+    // Cut off in its last frame too, as a crash leaves it.
+    bytes.truncate(bytes.len() - 3);
+    let demo = dem::open_demo_from_bytes(&bytes).unwrap();
+    assert_eq!(refuse_damage_taken_for_the_end(&demo, &bytes), Ok(()));
+    // The message of a packet in the second map.
+    let last = &demo.directory.entries[1].frames;
+    let packet = |f: &&Frame| matches!(f.frame_data, FrameData::NetworkMessage(_));
+    let spans: Vec<std::ops::Range<usize>> = last[last.len() * 4 / 5..]
+        .iter()
+        .filter(packet)
+        .filter_map(|f| match &f.frame_data {
+            FrameData::NetworkMessage(n) => n.1.source_span.clone(),
+            _ => None,
+        })
+        .filter(|span| span.len() > 40)
+        .collect();
+    let whole = bytes.clone();
+    bytes[spans[0].clone()].fill(0xEE);
+    let (dir, path) = demo_in_own_folder("split_crashed_damaged", &bytes);
+    for refused in [
+        split(&path, Keep::AtLeast(60.0)).map(|_| ()),
+        crate::demo_split_status::map_lengths(&path).map(|_| ()),
+        demo_segments(&path).map(|_| ()),
+    ] {
+        let why = refused.unwrap_err();
+        assert!(why.contains("epair"), "{why}");
+    }
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    // A gap, whose frames stop reading.
+    bytes = whole.clone();
+    let gap = bytes.len() / 4;
+    bytes[gap..gap + 8192].fill(0xEE);
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(split(&path, Keep::AtLeast(60.0)).is_err());
+    // Undamaged, it splits as far as it was recorded.
+    std::fs::write(&path, &whole).unwrap();
+    assert_eq!(split(&path, Keep::AtLeast(60.0)).unwrap().written.len(), 2);
 }
