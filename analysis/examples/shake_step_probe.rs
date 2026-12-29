@@ -47,7 +47,8 @@
 //! with the body and eye blended 0.02 s behind the clock, each view stamped
 //! with the clock of the render that read it (measured, see
 //! `stair_smoothing.rs`); it also counts how often the source of the smoothing
-//! changes inside a shake (#1765).
+//! changes inside a shake, and how many renders the lookup placed by the body
+//! alone (#1765).
 //!
 //! With `--log <hook log>` it reads the `shake` lines `ds_debug_log_view_bob
 //! 1` wrote while the demo played, and says for each render where on the
@@ -60,8 +61,9 @@
 //! says how long the body is behind its frame. Add `--playdemo` for a demo
 //! played that way (#1765): that is then less than 20 ms plus one rendered
 //! frame (36.7 ms at 60 a second, 28.3 at 120). Renders drawn from the
-//! recorded frames (`recorded`) and from the fallback (`rendered`) are summed
-//! up apart. `SHOW=1` prints every render.
+//! recorded frames (`recorded`, or `body` when the eye was on no line there)
+//! and from the fallback (`rendered`) are summed up apart. `SHOW=1` prints
+//! every render.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -94,7 +96,8 @@ struct Row {
     time: f32,
     sim: [f32; 3],
     vh_z: f32,
-    org_z: f32,
+    /// Where the eye is (`vieworg`).
+    org: [f32; 3],
     eye_h: f32,
     eye_up: f32,
     onground: i32,
@@ -121,6 +124,7 @@ impl Row {
         Sample {
             time: self.rtime,
             body: self.sim,
+            eye: self.org,
             eye_below: self.eye_up,
             onground: self.onground != 0,
             own_eye: self.health > 0 && self.spectator == 0 && self.intermission == 0,
@@ -229,7 +233,7 @@ fn rows(path: &str) -> (Vec<Row>, Vec<(f32, f32)>) {
                 time: frame.time,
                 sim: [p.sim_org[0], p.sim_org[1], p.sim_org[2]],
                 vh_z: p.view_height[2],
-                org_z: p.view_origin[2],
+                org: [0, 1, 2].map(|i| p.view_origin[i]),
                 eye_h: eye[0].hypot(eye[1]),
                 eye_up: eye[2],
                 onground: p.on_ground,
@@ -335,8 +339,8 @@ fn model(path: &str, rows: &[Row]) {
             continue;
         }
         if frames
-            .at(r.rtime, r.sim, Player::Viewdemo)
-            .is_none_or(|got| got != *up)
+            .at(r.rtime, r.sim, r.org, Player::Viewdemo)
+            .is_none_or(|got| got.stair != *up)
         {
             unmatched += 1;
         }
@@ -415,6 +419,8 @@ struct HookRun {
     respawns: usize,
     /// Rendered frames `RecordedFrames::at` found nothing for.
     unmatched: usize,
+    /// Rendered frames it placed by the body alone.
+    by_body: usize,
     /// `old`, `rendered`, `recorded`.
     misses: [Misses; 3],
     /// Times two renders in a row took the smoothing from different sources.
@@ -520,6 +526,7 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32, player: Player) -> HookR
         let sample = Sample {
             time: rn.rtime,
             body,
+            eye: [0, 1, 2].map(|i| lerp(ra.org[i], rb.org[i])),
             eye_below: lerp(ra.eye_up, rb.eye_up),
             onground: rn.onground != 0,
             own_eye: rn.sample().own_eye,
@@ -550,7 +557,9 @@ fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32, player: Player) -> HookR
             last_found = None;
             continue;
         }
-        let looked_up = frames.at(rn.rtime, body, player);
+        let found = frames.at(rn.rtime, body, sample.eye, player);
+        run.by_body += usize::from(found.is_some_and(|f| !f.by_eye));
+        let looked_up = found.map(|f| f.stair);
         run.unmatched += usize::from(looked_up.is_none());
         run.switches += usize::from(last_found.is_some_and(|l| l != looked_up.is_some()));
         last_found = Some(looked_up.is_some());
@@ -592,6 +601,7 @@ fn hook_survey(paths: &[&String], fps_list: &[f32], player: Player) {
             total.frames += run.frames;
             total.respawns += run.respawns;
             total.unmatched += run.unmatched;
+            total.by_body += run.by_body;
             total.switches += run.switches;
             for i in 0..3 {
                 total.misses[i].sum(run.misses[i]);
@@ -610,11 +620,12 @@ fn hook_survey(paths: &[&String], fps_list: &[f32], player: Player) {
             }
         }
         println!(
-            "{fps} fps, {} demos: {} rendered frames in shake windows, {} respawns in them, lookups missed {}, source switches {}",
+            "{fps} fps, {} demos: {} rendered frames in shake windows, {} respawns in them, lookups missed {}, by the body alone {}, source switches {}",
             demos.len(),
             total.frames,
             total.respawns,
             total.unmatched,
+            total.by_body,
             total.switches
         );
         for (name, (m, hit)) in ["old", "rendered", "recorded"]
@@ -633,6 +644,8 @@ fn hook_survey(paths: &[&String], fps_list: &[f32], player: Player) {
 struct Logged {
     time: f32,
     body: [f32; 3],
+    /// The recorded eye; not a number in a log from before it was written.
+    eye: [f32; 3],
     drawn: f32,
     source: String,
 }
@@ -643,12 +656,16 @@ fn after<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn logged(line: &str) -> Option<Logged> {
-    let mut numbers = line.split_once(" body ")?.1.split_whitespace();
-    let mut next = || numbers.next()?.parse::<f32>().ok();
-    let body = [next()?, next()?, next()?];
+    let three = |key: &str| {
+        let mut numbers = line.split_once(key)?.1.split_whitespace();
+        let mut next = || numbers.next()?.parse::<f32>().ok();
+        Some([next()?, next()?, next()?])
+    };
+    let body = three(" body ")?;
     Some(Logged {
         time: after(line, "shake t ")?.parse().ok()?,
         body,
+        eye: three(" seen ").unwrap_or([f32::NAN; 3]),
         drawn: after(line, " stair ")?.parse().ok()?,
         source: line.split_once('(')?.1.split_once(')')?.0.to_string(),
     })
@@ -760,7 +777,9 @@ fn log_places(demo: &str, log: &str, player: Player) {
             unknown += 1;
             continue;
         };
-        let stair = frames.at(rows[at].rtime, render.body, player);
+        let stair = frames
+            .at(rows[at].rtime, render.body, render.eye, player)
+            .map(|found| found.stair);
         let moving = (place.moves >= MOVES).then(|| {
             let behind = rows[at].time - place.blend(|i| rows[i].time);
             let error = (render.drawn - place.blend(|i| each[i])).abs();
@@ -888,7 +907,7 @@ fn main() {
             r.sim[1],
             r.sim[2],
             r.vh_z,
-            r.org_z,
+            r.org[2],
             r.eye_h,
             r.eye_up,
             r.onground,

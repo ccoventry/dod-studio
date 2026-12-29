@@ -1,5 +1,17 @@
 use super::*;
 
+/// An eye on no line, so only the body tells the place.
+const NO_EYE: [f32; 3] = [f32::NAN; 3];
+
+impl RecordedFrames {
+    /// [`Self::at`] by the body alone.
+    fn at_body(&self, time: f32, body: [f32; 3], player: Player) -> Option<f32> {
+        let found = self.at(time, body, NO_EYE, player)?;
+        assert!(!found.by_eye);
+        Some(found.stair)
+    }
+}
+
 /// [`carry`] under `viewdemo`.
 fn carried(was: Carried, sample: &Sample, same_demo: bool, shaking: bool) -> (Carried, f32) {
     let player = Player::Viewdemo;
@@ -20,6 +32,7 @@ fn at(z: f32, below: f32, time: f32) -> Sample {
     Sample {
         time,
         body: [0.0, 0.0, z],
+        eye: NO_EYE,
         eye_below: below,
         onground: true,
         own_eye: true,
@@ -327,14 +340,14 @@ fn a_rendered_frame_between_the_drop_and_the_step_blends_them() {
     // third of the way up from the low point.
     let frames = crouch_then_step();
     let stair = frames
-        .at(316.0239, [0.0, 0.0, -124.97], Player::Viewdemo)
+        .at_body(316.0239, [0.0, 0.0, -124.97], Player::Viewdemo)
         .unwrap();
     close(stair, -10.32 / 3.0, 0.02);
     // On the step frame itself, all of it: what 60 rendered frames a
     // second miss when they work it out from the blended body alone.
     close(
         frames
-            .at(316.0239, [0.0, 0.0, -116.97], Player::Viewdemo)
+            .at_body(316.0239, [0.0, 0.0, -116.97], Player::Viewdemo)
             .unwrap(),
         -10.32,
         0.02,
@@ -343,13 +356,13 @@ fn a_rendered_frame_between_the_drop_and_the_step_blends_them() {
     // through it is not this moment.
     assert!(
         frames
-            .at(316.0239, [0.0, 0.0, -90.0], Player::Viewdemo)
+            .at_body(316.0239, [0.0, 0.0, -90.0], Player::Viewdemo)
             .is_none()
     );
     // A time no recorded frame has.
     assert!(
         frames
-            .at(316.024, [0.0, 0.0, -116.97], Player::Viewdemo)
+            .at_body(316.024, [0.0, 0.0, -116.97], Player::Viewdemo)
             .is_none()
     );
 }
@@ -397,8 +410,12 @@ fn a_playdemo_body_behind_its_time_is_found() {
     for render in 0..30 {
         let clock = 5.1 + render as f32 / 60.0;
         let (time, body, want) = playdemo_view(&frames, clock, 1.0 / 60.0);
-        close(frames.at(time, body, Player::Playdemo).unwrap(), want, 0.05);
-        missed_beside += usize::from(frames.at(time, body, Player::Viewdemo).is_none());
+        close(
+            frames.at_body(time, body, Player::Playdemo).unwrap(),
+            want,
+            0.05,
+        );
+        missed_beside += usize::from(frames.at_body(time, body, Player::Viewdemo).is_none());
     }
     // Next to the time alone, about half are not found: the flicker.
     assert!(missed_beside > 10, "{missed_beside}");
@@ -412,7 +429,11 @@ fn a_playdemo_body_that_stands_is_placed_by_its_time() {
     let frames = crouch_then_step();
     for clock in [316.056, 316.066, 316.072, 316.083] {
         let (time, body, want) = playdemo_view(&frames, clock, 1.0 / 300.0);
-        close(frames.at(time, body, Player::Playdemo).unwrap(), want, 1.0);
+        close(
+            frames.at_body(time, body, Player::Playdemo).unwrap(),
+            want,
+            1.0,
+        );
     }
 }
 
@@ -434,9 +455,88 @@ fn a_repeated_time_gives_one_answer_whatever_the_rounding() {
         frames.push(&at(z, 0.0, time));
     }
     frames.finish();
-    let there = |z| frames.at(1.04, [0.0, 0.0, z], Player::Playdemo).unwrap();
+    let there = |z| {
+        frames
+            .at_body(1.04, [0.0, 0.0, z], Player::Playdemo)
+            .unwrap()
+    };
     close(there(16.000_03), there(16.0), 0.05);
     close(there(15.999_5), there(16.000_5), 0.05);
+}
+
+/// A 12-unit step up onto which the body stands while the eye climbs, with a
+/// shake that moves the eye on every frame, two frames sharing a client time
+/// and the body off by a rounding step: the eye is where the recorder's
+/// client put it.
+fn shaken_climb() -> RecordedFrames {
+    let mut frames = RecordedFrames::default();
+    let mut state: Option<Stair> = None;
+    let mut time = 5.0;
+    for i in 0..60_u8 {
+        let n = f32::from(i);
+        let z = match i {
+            0..20 => 0.0,
+            20..24 => 12.000_03,
+            _ => 12.0,
+        };
+        let mut sample = at(z, 0.0, time);
+        let (next, below) = state.map_or((read(&sample), 0.0), |s| step(s, &sample));
+        state = Some(next);
+        let shake = [
+            (n * 1.7).sin() * 4.0,
+            (n * 2.3).cos() * 3.0,
+            (n * 0.9).sin() * 5.0,
+        ];
+        sample.eye = [shake[0], shake[1], z + 28.0 + below + shake[2]];
+        frames.push(&sample);
+        // The 27th carries the 26th's time.
+        if i != 25 {
+            time += [0.006, 0.014, 0.011][usize::from(i % 3)];
+        }
+    }
+    frames.finish();
+    frames
+}
+
+#[test]
+fn a_standing_body_is_placed_by_the_recorded_eye() {
+    let frames = shaken_climb();
+    let mut climbing = 0;
+    // Every line, the way each player may hand it over.
+    for a in 1..frames.len() - 1 {
+        let (from, to) = (frames.frames[a], frames.frames[a + 1]);
+        for f in [0.0, 0.3, 0.5, 0.8, 1.0] {
+            let lerp = |x: f32, y: f32| x + (y - x) * f;
+            let body = [0, 1, 2].map(|i| lerp(from.body[i], to.body[i]));
+            let eye = [0, 1, 2].map(|i| lerp(from.eye[i], to.eye[i]));
+            let want = lerp(from.stair, to.stair);
+            climbing += usize::from(want < -0.5);
+            let newest = |later: usize| frames.frames.get(a + 1 + later).map(|f| f.time);
+            let named = [
+                (Some(to.time), Player::Viewdemo),
+                (newest(0), Player::Playdemo),
+                (newest(1), Player::Playdemo),
+                (newest(4), Player::Playdemo),
+            ];
+            for (time, player) in named {
+                let Some(time) = time else { continue };
+                let found = frames.at(time, body, eye, player).unwrap();
+                assert!(found.by_eye, "{a} {f} {player:?}");
+                close(found.stair, want, 0.02);
+            }
+        }
+    }
+    assert!(climbing > 20, "{climbing}");
+}
+
+#[test]
+fn an_eye_on_no_line_leaves_the_place_to_the_body() {
+    let frames = shaken_climb();
+    let (time, body) = (frames.frames[30].time, frames.frames[30].body);
+    let elsewhere = [100.0, 0.0, 40.0];
+    let found = frames.at(time, body, elsewhere, Player::Viewdemo).unwrap();
+    let by_body = frames.at_body(time, body, Player::Viewdemo).unwrap();
+    assert_eq!((found.by_eye, found.stair), (false, by_body));
 }
 
 #[test]
@@ -450,7 +550,7 @@ fn a_playdemo_body_too_far_from_its_time_is_not_found() {
     }
     frames.finish();
     let newest = frames.frames[60].time;
-    let there = |i: f32| frames.at(newest, [i * 4.0, 0.0, 0.0], Player::Playdemo);
+    let there = |i: f32| frames.at_body(newest, [i * 4.0, 0.0, 0.0], Player::Playdemo);
     assert!(there(30.0).is_some() && there(60.0).is_some());
     // Older than the views `playdemo` keeps, or not read yet.
     assert!(there(28.0).is_none() && there(62.0).is_none());
@@ -466,8 +566,12 @@ fn the_glide_moves_on_every_rendered_frame() {
     frames.push(&at(16.0, 0.0, 1.02));
     frames.push(&in_the_air(26.0, 1.03));
     frames.finish();
-    let a = frames.at(1.03, [0.0, 0.0, 18.0], Player::Viewdemo).unwrap();
-    let b = frames.at(1.03, [0.0, 0.0, 22.0], Player::Viewdemo).unwrap();
+    let a = frames
+        .at_body(1.03, [0.0, 0.0, 18.0], Player::Viewdemo)
+        .unwrap();
+    let b = frames
+        .at_body(1.03, [0.0, 0.0, 22.0], Player::Viewdemo)
+        .unwrap();
     assert!(b > a, "{a} {b}");
 }
 
@@ -492,7 +596,7 @@ fn a_respawn_in_the_recorded_frames_is_not_smoothed() {
     frames.push(&at(116.03, 0.0, 12.007));
     frames.finish();
     assert_eq!(
-        frames.at(12.007, [0.0, 0.0, 116.03], Player::Viewdemo),
+        frames.at_body(12.007, [0.0, 0.0, 116.03], Player::Viewdemo),
         Some(0.0)
     );
     assert_eq!(frames.len(), 201);
@@ -512,13 +616,13 @@ fn a_clock_that_starts_over_is_still_found() {
     let unsorted = frames.clone();
     assert!(
         frames
-            .at(50.01, [0.0, 0.0, 16.0], Player::Viewdemo)
+            .at_body(50.01, [0.0, 0.0, 16.0], Player::Viewdemo)
             .is_none()
     );
     frames.finish();
     close(
         frames
-            .at(50.01, [0.0, 0.0, 16.0], Player::Viewdemo)
+            .at_body(50.01, [0.0, 0.0, 16.0], Player::Viewdemo)
             .unwrap(),
         -16.0 + 0.01 * SPEED,
         1e-3,
@@ -527,7 +631,7 @@ fn a_clock_that_starts_over_is_still_found() {
     // client clamps it): the 184-unit rise trails by 18, then climbs.
     close(
         frames
-            .at(10.01, [0.0, 0.0, 200.0], Player::Viewdemo)
+            .at_body(10.01, [0.0, 0.0, 200.0], Player::Viewdemo)
             .unwrap(),
         -18.0 + 0.01 * SPEED,
         1e-3,
@@ -535,12 +639,12 @@ fn a_clock_that_starts_over_is_still_found() {
     // The same time later in the file, at the body there.
     assert!(
         frames
-            .at(50.01, [0.0, 0.0, 300.0], Player::Viewdemo)
+            .at_body(50.01, [0.0, 0.0, 300.0], Player::Viewdemo)
             .is_some()
     );
     assert!(
         unsorted
-            .at(10.01, [0.0, 0.0, 200.0], Player::Viewdemo)
+            .at_body(10.01, [0.0, 0.0, 200.0], Player::Viewdemo)
             .is_none()
     );
 }
@@ -556,7 +660,7 @@ fn a_new_segment_starts_from_its_own_recorded_eye() {
     frames.push(&at(52.0, -7.0, 1.01));
     frames.finish();
     assert_eq!(
-        frames.at(1.0, [0.0, 0.0, 52.0], Player::Viewdemo),
+        frames.at_body(1.0, [0.0, 0.0, 52.0], Player::Viewdemo),
         Some(0.0)
     );
 }
@@ -570,13 +674,15 @@ fn a_frame_with_no_moving_neighbour_gives_its_own() {
     frames.push(&at(16.0, 0.0, 1.03));
     frames.finish();
     close(
-        frames.at(1.02, [0.0, 0.0, 16.0], Player::Viewdemo).unwrap(),
+        frames
+            .at_body(1.02, [0.0, 0.0, 16.0], Player::Viewdemo)
+            .unwrap(),
         -16.0 + 0.02 * SPEED,
         1e-3,
     );
     assert!(
         frames
-            .at(f32::NAN, [0.0, 0.0, 16.0], Player::Viewdemo)
+            .at_body(f32::NAN, [0.0, 0.0, 16.0], Player::Viewdemo)
             .is_none()
     );
 }
@@ -591,18 +697,20 @@ fn a_table_past_its_ceiling_keeps_no_more_frames() {
     frames.finish();
     // The kept frames are still found, the ones past them are not.
     close(
-        frames.at(1.01, [0.0, 0.0, 16.0], Player::Viewdemo).unwrap(),
+        frames
+            .at_body(1.01, [0.0, 0.0, 16.0], Player::Viewdemo)
+            .unwrap(),
         -16.0 + 0.01 * SPEED,
         1e-3,
     );
     assert!(
         frames
-            .at(1.04, [0.0, 0.0, 64.0], Player::Viewdemo)
+            .at_body(1.04, [0.0, 0.0, 64.0], Player::Viewdemo)
             .is_none()
     );
     // The default ceiling is the one the module documents.
     assert_eq!(RecordedFrames::default().ceiling, MAX_FRAMES);
-    assert_eq!(MAX_FRAMES, 2_000_000);
+    assert_eq!(MAX_FRAMES, 1_500_000);
 }
 
 #[test]
@@ -645,7 +753,9 @@ fn of_two_equally_near_frames_with_one_time_the_earlier_in_the_file_wins() {
     }
     frames.finish();
     close(
-        frames.at(1.01, [0.0, 0.0, 16.0], Player::Viewdemo).unwrap(),
+        frames
+            .at_body(1.01, [0.0, 0.0, 16.0], Player::Viewdemo)
+            .unwrap(),
         -16.0 + 0.01 * SPEED,
         1e-3,
     );
@@ -663,7 +773,9 @@ fn a_frame_with_no_time_is_not_kept_and_hides_no_other() {
         frames.finish();
         for (time, z) in [(1.0, 0.0), (1.01, 16.0), (1.02, 16.0)] {
             assert!(
-                frames.at(time, [0.0, 0.0, z], Player::Viewdemo).is_some(),
+                frames
+                    .at_body(time, [0.0, 0.0, z], Player::Viewdemo)
+                    .is_some(),
                 "{nan} {time}"
             );
         }
@@ -681,7 +793,7 @@ fn a_short_death_then_a_spawn_higher_up_is_smoothed_in_the_recorded_frames() {
     frames.finish();
     close(
         frames
-            .at(20.05, [0.0, 0.0, 30.0], Player::Viewdemo)
+            .at_body(20.05, [0.0, 0.0, 30.0], Player::Viewdemo)
             .unwrap(),
         -18.0,
         1e-4,
@@ -700,14 +812,16 @@ fn the_first_living_frame_draws_its_own_recorded_eye() {
     frames.finish();
     // With no frame before it, found through the pair with the next.
     close(
-        frames.at(1.0, [0.0, 0.0, 50.0], Player::Viewdemo).unwrap(),
+        frames
+            .at_body(1.0, [0.0, 0.0, 50.0], Player::Viewdemo)
+            .unwrap(),
         -7.0,
         1e-4,
     );
     // And the next climbs on from there.
     close(
         frames
-            .at(1.01, [10.0, 0.0, 50.0], Player::Viewdemo)
+            .at_body(1.01, [10.0, 0.0, 50.0], Player::Viewdemo)
             .unwrap(),
         -7.0 + 0.01 * SPEED,
         1e-3,
@@ -720,7 +834,11 @@ fn a_lone_frame_gives_nothing() {
     let mut frames = RecordedFrames::default();
     frames.push(&at(0.0, -5.0, 1.0));
     frames.finish();
-    assert!(frames.at(1.0, [0.0, 0.0, 0.0], Player::Viewdemo).is_none());
+    assert!(
+        frames
+            .at_body(1.0, [0.0, 0.0, 0.0], Player::Viewdemo)
+            .is_none()
+    );
 }
 
 #[test]
@@ -739,12 +857,14 @@ fn of_two_frames_with_one_time_the_nearer_line_wins() {
     // 0.5 off the first stretch's lines, 0.1 off the second's: the
     // second's level 0, not the first's step.
     assert_eq!(
-        frames.at(1.01, [0.0, 0.0, 16.5], Player::Viewdemo),
+        frames.at_body(1.01, [0.0, 0.0, 16.5], Player::Viewdemo),
         Some(0.0)
     );
     // Half a unit off the only line through it is still that moment.
     close(
-        frames.at(1.02, [0.5, 0.0, 16.0], Player::Viewdemo).unwrap(),
+        frames
+            .at_body(1.02, [0.5, 0.0, 16.0], Player::Viewdemo)
+            .unwrap(),
         -16.0 + 0.02 * SPEED,
         1e-3,
     );

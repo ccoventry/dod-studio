@@ -78,7 +78,7 @@ use crate::engine::{self, UserMsgHookFn};
 use crate::names::console_name;
 use crate::pov_live_bob::{NUDGE, View};
 use crate::setting::Cvar;
-use crate::stair_smoothing::{self, Carried, Player, RecordedFrames, Render, Sample, Stair};
+use crate::stair_smoothing::{self, Carried, Found, Player, RecordedFrames, Render, Sample, Stair};
 
 pub const FLASH_NAME: &str = console_name!("view_hide_headshot_red_screen");
 pub const SHAKE_NAME: &str = console_name!("view_hide_screen_shake");
@@ -351,6 +351,7 @@ fn stair_sample(recorded: &View, own_eye: bool) -> Sample {
     Sample {
         time: recorded.time,
         body: recorded.simorg,
+        eye: recorded.vieworg,
         eye_below: recorded.vieworg[2] - recorded.simorg[2] - recorded.viewheight[2] - NUDGE,
         onground: recorded.onground != 0,
         own_eye,
@@ -380,8 +381,8 @@ struct StairFrame<'a> {
 /// The stair part of [`unshake`]: the rendered frames' state carried on by
 /// one frame, and, on a frame whose shake is taken out, the smoothing to
 /// draw and where it came from. The recorded frames are looked up by the
-/// recorded view's own time and body, which are what the demo player handed
-/// over.
+/// recorded view's own time, body and eye, which are what the demo player
+/// handed over.
 fn stair_at(state: Carried, frame: StairFrame) -> (Carried, Option<(f32, StairSource)>) {
     let own_eye = alive(frame.view) && frame.eye != Eye::Camera;
     let sample = stair_sample(frame.view, own_eye);
@@ -396,7 +397,7 @@ fn stair_at(state: Carried, frame: StairFrame) -> (Carried, Option<(f32, StairSo
     }
     let recorded = frame
         .frames
-        .and_then(|f| f.at(frame.view.time, frame.view.simorg, frame.player));
+        .and_then(|f| f.at(sample.time, sample.body, sample.eye, frame.player));
     (state, Some(pick_stair(recorded, rendered)))
 }
 
@@ -410,8 +411,11 @@ fn carry_recorders_stair(frame: StairFrame) -> Option<(f32, StairSource)> {
 /// Where a frame's stair smoothing came from, for the log line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StairSource {
-    /// The demo's recorded frames (`stair_smoothing::RecordedFrames`).
+    /// The demo's recorded frames (`stair_smoothing::RecordedFrames`), at the
+    /// place of the body and the eye.
     Recorded,
+    /// The same, at the place of the body alone: the eye was on no line there.
+    Body,
     /// Worked out on the rendered frames ([`carry_recorders_stair`]).
     Rendered,
 }
@@ -419,9 +423,10 @@ enum StairSource {
 /// The recorder's stair smoothing at this rendered frame: from the demo's
 /// recorded frames when they have it, else as worked out on the rendered
 /// frames.
-fn pick_stair(recorded: Option<f32>, rendered: f32) -> (f32, StairSource) {
+fn pick_stair(recorded: Option<Found>, rendered: f32) -> (f32, StairSource) {
     match recorded {
-        Some(stair) => (stair, StairSource::Recorded),
+        Some(found) if found.by_eye => (found.stair, StairSource::Recorded),
+        Some(found) => (found.stair, StairSource::Body),
         None => (rendered, StairSource::Rendered),
     }
 }
@@ -600,11 +605,12 @@ fn log_left_alone(live: &View, recorded: &View, mode: Option<i32>) {
 }
 
 /// `ds_debug_log_view_bob`'s line for a frame inside a shake: the recorded
-/// time and body, exact enough to find the frame in the demo file
+/// time, body and eye (`seen`), exact enough to find the frame in the demo file
 /// (`analysis/examples/shake_step_probe.rs --log`), the eye's height over
 /// `simorg + viewheight` as recorded (shaken), as the live view has it (a
 /// frame off the recorded body, #1745), the recorder's stair smoothing and
-/// where it came from (`recorded` frames or `rendered` ones), and the rebuilt
+/// where it came from (`recorded` frames, the same by the `body` alone, or
+/// `rendered` ones), and the rebuilt
 /// height (`none` when the frame was left alone). `eye` is whose it is, and
 /// `across` how far the live eye is from the live body sideways.
 fn log_frame(
@@ -619,16 +625,20 @@ fn log_frame(
     let drawn = fixed.map_or("none".to_string(), |v| format!("{:+.2}", height(v[2])));
     let source = match source {
         StairSource::Recorded => "recorded",
+        StairSource::Body => "body",
         StairSource::Rendered => "rendered",
     };
     crate::pov_live_bob::log(&format!(
-        "{}: shake t {:.6} clock {:.6} body {:.3} {:.3} {:.3} eye {eye:?} viewheight {:.2} onground {} health {} live {} eye recorded {:+.2} live {:+.2} across {:.1} stair {stair:+.2} ({source}) drawn {drawn}",
+        "{}: shake t {:.6} clock {:.6} body {:.3} {:.3} {:.3} seen {:.3} {:.3} {:.3} eye {eye:?} viewheight {:.2} onground {} health {} live {} eye recorded {:+.2} live {:+.2} across {:.1} stair {stair:+.2} ({source}) drawn {drawn}",
         crate::pov_live_bob::LOG_NAME,
         recorded.time,
         live.time,
         recorded.simorg[0],
         recorded.simorg[1],
         recorded.simorg[2],
+        recorded.vieworg[0],
+        recorded.vieworg[1],
+        recorded.vieworg[2],
         recorded.viewheight[2],
         recorded.onground,
         recorded.health,

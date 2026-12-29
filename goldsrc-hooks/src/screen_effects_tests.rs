@@ -117,6 +117,7 @@ fn recorded_step() -> RecordedFrames {
         frames.push(&Sample {
             time,
             body: [0.0, 0.0, z],
+            eye: [0.0, 0.0, z + 22.0 + NUDGE],
             eye_below: 0.0,
             onground: true,
             own_eye: true,
@@ -217,7 +218,13 @@ fn in_water_the_live_height_stays() {
 
 #[test]
 fn the_recorded_frames_win_over_the_rendered_ones() {
-    assert_eq!(pick_stair(Some(-9.0), -2.0), (-9.0, StairSource::Recorded));
+    let found = |by_eye| Found {
+        stair: -9.0,
+        by_eye,
+    };
+    let picked = |by_eye| pick_stair(Some(found(by_eye)), -2.0);
+    assert_eq!(picked(true), (-9.0, StairSource::Recorded));
+    assert_eq!(picked(false), (-9.0, StairSource::Body));
     assert_eq!(pick_stair(None, -2.0), (-2.0, StairSource::Rendered));
 }
 

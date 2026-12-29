@@ -340,15 +340,17 @@ fn a_stair_frame_of_the_fixture_is_found_and_blended() {
         .expect("a stair step in the fixture");
     let found = t
         .recorder
-        .at(*time, *body, Player::Viewdemo)
-        .expect("its own frame");
+        .at(*time, *body, [f32::NAN; 3], Player::Viewdemo)
+        .expect("its own frame")
+        .stair;
     assert!((found - stair).abs() < 1e-4, "{found} {stair}");
     let (_, before, before_stair) = kept[i - 1];
     let half = [0, 1, 2].map(|k| (before[k] + body[k]) / 2.0);
     let blended = t
         .recorder
-        .at(*time, half, Player::Viewdemo)
-        .expect("half way");
+        .at(*time, half, [f32::NAN; 3], Player::Viewdemo)
+        .expect("half way")
+        .stair;
     let want = (before_stair + stair) / 2.0;
     assert!((blended - want).abs() < 1e-3, "{blended} {want}");
 }

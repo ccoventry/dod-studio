@@ -68,17 +68,18 @@
 //! 120. The gaps between that demo's frames around 5:16, played through this
 //! rule, give 33.6 and 24.7; by the views' own times it would be 19.5 at both.
 //!
-//! What is left under `playdemo`: a body that stands still doesn't tell where
-//! on its path it is, and [`RecordedFrames`] takes 0.02 s behind for it. With
-//! the eye still climbing, that is off for a render or two. Over
-//! `test-fixtures/`' two whole demos, each counted as one shake
-//! (`shake_step_probe --hook --playdemo`, `ALWAYS=1`), 5 of 11,998 renders at
-//! 30 frames a second were more than 2 units off (at most 3.7), 4 of 23,995
-//! at 60 (at most 2.9), 1 of 47,994 at 120 and none at 300. `viewdemo` isn't
-//! exact there either: it takes the later frame's offset, and the same count
-//! gives at most 5.9 units (28 renders over 2 units at 300 a second, in
-//! `ci_fixture.dem`). Inside the real shakes of the 38 demos below it is never
-//! over 4.
+//! Either way a body that stands doesn't tell where on its path it is, and
+//! the eye may still be climbing: guessed from the time alone, the smoothing
+//! was up to 5.9 units off for a render or two and could dip
+//! (`ktps9w9-m00cat-clinic-m2-harr-allies`, 5:16.95). The recorded eye is
+//! blended by the same factor as the body, and it moves with the climb and the
+//! shake itself, so the two are looked up together ([`RecordedFrames::at`]).
+//! That is read in the code for `playdemo` and taken to hold for `viewdemo`; a
+//! render whose eye fits no line goes by the body alone, and
+//! `ds_debug_log_view_bob 1` marks it `(body)`. Over `test-fixtures/`' two whole demos, each
+//! counted as one shake (`shake_step_probe --hook`, with and without
+//! `--playdemo`, `ALWAYS=1`), that leaves no render more than 0.02 units off
+//! at 30, 60, 120 or 300 frames a second.
 //!
 //! Checked over 38 POV demos from 25 players (the 36 `solifotw-*` demos,
 //! `ktps9w9-m00cat-clinic-m2-harr-allies` and `wsod25_grp2_h1_stealth`,
@@ -113,6 +114,10 @@ const MAX: f32 = 18.0;
 /// recorded frames and still be blended from them, in units: further is
 /// another moment of the demo with the same time.
 const OFF_THE_LINE: f32 = 1.0;
+/// The furthest a rendered body and eye may sit off the line together and
+/// still tell the place, in units. Both are blended by one factor, so what is
+/// left is rounding.
+const TOGETHER: f32 = 0.05;
 /// Two recorded bodies closer than this tell no blend.
 const STILL: f32 = 1e-3;
 /// How far `playdemo` draws behind its clock, in seconds (pre-Anniversary
@@ -129,13 +134,13 @@ const PLAYDEMO_KEEPS: usize = 31;
 /// Two places whose distances from the body are this close, in units, are
 /// told apart by their time instead.
 const AS_NEAR: f32 = 0.02;
-/// The most recorded frames [`RecordedFrames`] keeps: 2 million is 48 MB at
-/// 24 bytes a frame, over 6 hours of demo at the 88 frames a second the 38
+/// The most recorded frames [`RecordedFrames`] keeps: 1.5 million is 54 MB
+/// at 36 bytes a frame, over 4 hours of demo at the 88 frames a second the 38
 /// demos below average (they keep 107,893 to 149,791 each). Past it the
 /// later frames are not kept and their lookups draw [`carry`]'s answer, so
 /// a demo of days at 250 frames a second can't ask the 32-bit game for one
 /// block of hundreds of MB.
-const MAX_FRAMES: usize = 2_000_000;
+const MAX_FRAMES: usize = 1_500_000;
 
 /// One recorded view, as the smoothing reads it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -144,6 +149,8 @@ pub(crate) struct Sample {
     pub time: f32,
     /// Where the body is (`simorg`).
     pub body: [f32; 3],
+    /// Where the eye is (`vieworg`), shake and all.
+    pub eye: [f32; 3],
     /// The recorded eye's height under where it would stand (`vieworg -
     /// simorg - viewheight - 1/32`, z): the smoothing, plus any shake.
     pub eye_below: f32,
@@ -310,11 +317,22 @@ pub(crate) enum Player {
     Playdemo,
 }
 
+/// What [`RecordedFrames::at`] found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Found {
+    /// The offset the recorder's client drew.
+    pub stair: f32,
+    /// Whether the body and the eye were both on the recorded path, not the
+    /// body alone.
+    pub by_eye: bool,
+}
+
 /// One recorded frame and the offset the recorder's client drew on it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Drawn {
     time: f32,
     body: [f32; 3],
+    eye: [f32; 3],
     stair: f32,
 }
 
@@ -361,7 +379,7 @@ impl RecordedFrames {
     ///
     /// Frames before the first living one are not kept: nothing is drawn
     /// from them, and an HLTV demo, whose views are never a living
-    /// recorder's, keeps none (60,810 frames, 1.4 MB, in a 33-minute half).
+    /// recorder's, keeps none (60,810 frames in a 33-minute half).
     /// Nor is a frame whose time is not a number, which no lookup can find
     /// and which would sort among the others unpredictably.
     pub(crate) fn push(&mut self, sample: &Sample) {
@@ -398,6 +416,7 @@ impl RecordedFrames {
         self.frames.push(Drawn {
             time: sample.time,
             body: sample.body,
+            eye: sample.eye,
             stair,
         });
     }
@@ -417,7 +436,7 @@ impl RecordedFrames {
     /// every lookup draws [`carry`]'s answer.
     ///
     /// The frames keep the room they were read into (at most twice what
-    /// they use, about 2 MB for the 38 demos above): giving it back
+    /// they use, about 4 MB more for the 38 demos above): giving it back
     /// (`shrink_to_fit`) may move them, and that allocation can't be asked
     /// for first, so a failure would end the game.
     pub(crate) fn finish(&mut self) {
@@ -455,32 +474,80 @@ impl RecordedFrames {
 
     /// The offset the recorder's client drew at a rendered frame: `time` is
     /// the client time `player` handed over (one recorded frame's), `body`
-    /// the body it blended between two recorded frames near that one. Blends
-    /// the two frames' offsets by how far along the body is, as the demo
-    /// player blends the eye. `None` when no recorded frame has that time or
-    /// the body is on no line near it, so the caller works it out itself.
-    /// Of several frames with that time, the first the body is as near to:
+    /// and `eye` the ones it blended between two recorded frames near that
+    /// one. Blends the two frames' offsets by how far along both are. `None`
+    /// when no recorded frame has that time or the body is on no line near
+    /// it, so the caller works it out itself.
+    ///
+    /// The body alone doesn't tell the place when it stands, and the eye may
+    /// still be climbing: the recorded eye does, as it moves with the climb
+    /// and with the shake itself. Where the two are on no line together the
+    /// body's own place counts, the time deciding for one that stands.
+    ///
+    /// Of several frames with that time, the first that is as near counts:
     /// only rounding tells them apart then.
-    pub(crate) fn at(&self, time: f32, body: [f32; 3], player: Player) -> Option<f32> {
+    pub(crate) fn at(
+        &self,
+        time: f32,
+        body: [f32; 3],
+        eye: [f32; 3],
+        player: Player,
+    ) -> Option<Found> {
         let first = self.by_time.partition_point(|i| self.time_of(*i) < time);
-        let mut best: Option<Place> = None;
-        for index in self.by_time.get(first..)? {
-            // A NaN time ends the loop too.
-            if self.time_of(*index) != time {
-                break;
-            }
-            let i = usize::try_from(*index).ok()?;
-            let found = match player {
-                Player::Viewdemo => self.beside(i, body),
-                Player::Playdemo => self.behind(i, body),
+        // A NaN time matches nothing.
+        let same_time = || {
+            self.by_time
+                .iter()
+                .skip(first)
+                .take_while(|i| self.time_of(**i) == time)
+                .filter_map(|i| usize::try_from(*i).ok())
+        };
+        let first_nearest = |places: &mut dyn Iterator<Item = Place>| {
+            let nearer = |best: Place, place: Place| {
+                if place.off + AS_NEAR < best.off {
+                    place
+                } else {
+                    best
+                }
             };
-            if let Some(place) = found
-                && best.is_none_or(|b| place.off + AS_NEAR < b.off)
-            {
-                best = Some(place);
-            }
+            places.reduce(nearer).map(|place| place.stair)
+        };
+        let seen = &mut same_time().filter_map(|i| self.seen(i, body, eye, player));
+        if let Some(stair) = first_nearest(seen) {
+            return Some(Found {
+                stair,
+                by_eye: true,
+            });
         }
-        best.map(|place| place.stair)
+        let stood = &mut same_time().filter_map(|i| match player {
+            Player::Viewdemo => self.beside(i, body),
+            Player::Playdemo => self.behind(i, body),
+        });
+        let stair = first_nearest(stood)?;
+        Some(Found {
+            stair,
+            by_eye: false,
+        })
+    }
+
+    /// The place on the recorded path near frame `i` where the body and the
+    /// eye both are.
+    fn seen(&self, i: usize, body: [f32; 3], eye: [f32; 3], player: Player) -> Option<Place> {
+        let (lines, expected) = match player {
+            Player::Viewdemo => (i.saturating_sub(1)..i + 1, self.frames.get(i)?.time),
+            Player::Playdemo => (
+                i.saturating_sub(PLAYDEMO_KEEPS - 1)..i,
+                self.playdemo_draws_at(i)?,
+            ),
+        };
+        let places = || {
+            lines
+                .clone()
+                .filter_map(|p| self.pair(p))
+                .map(|(a, b)| blend_at(a, b, body, Some(eye), expected))
+                .filter(|place| place.off <= TOGETHER)
+        };
+        nearest_in_time(places)
     }
 
     /// `body`'s place on the line to frame `i` or from it.
@@ -503,13 +570,10 @@ impl RecordedFrames {
         let places = || {
             (i.saturating_sub(PLAYDEMO_KEEPS - 1)..i)
                 .filter_map(|p| self.pair(p))
-                .map(|(a, b)| blend_at(a, b, body, drawn_at))
+                .map(|(a, b)| blend_at(a, b, body, None, drawn_at))
                 .filter(|place| place.off <= OFF_THE_LINE)
         };
-        let nearest = places().map(|place| place.off).min_by(f32::total_cmp)?;
-        places()
-            .filter(|place| place.off <= nearest + AS_NEAR)
-            .min_by(|x, y| x.away.total_cmp(&y.away))
+        nearest_in_time(places)
     }
 
     /// The client time `playdemo` draws at while frame `i` is the newest it
@@ -551,29 +615,45 @@ struct Place {
 /// Where `body` sits on the line from `a` to `b`. Two bodies at one place
 /// give `b`'s offset, the frame the demo player is moving to.
 fn blend(a: &Drawn, b: &Drawn, body: [f32; 3]) -> Place {
-    blend_at(a, b, body, b.time)
+    blend_at(a, b, body, None, b.time)
 }
 
-/// [`blend`], with `time` deciding between two bodies at one place.
-fn blend_at(a: &Drawn, b: &Drawn, body: [f32; 3], time: f32) -> Place {
-    let along = [0, 1, 2].map(|i| b.body[i] - a.body[i]);
-    let length = dot(along, along);
+/// [`blend`], with `time` deciding where nothing moves. With an `eye`, both
+/// are on the line at one place, and `off` is how far the two are off it.
+fn blend_at(a: &Drawn, b: &Drawn, body: [f32; 3], eye: Option<[f32; 3]>, time: f32) -> Place {
+    let minus = |x: [f32; 3], y: [f32; 3]| [0, 1, 2].map(|i| x[i] - y[i]);
+    // Each as (where on the line it starts, how it moves, where it is).
+    let of_body = (a.body, minus(b.body, a.body), body);
+    let of_eye = eye.map_or(([0.0; 3], [0.0; 3], [0.0; 3]), |eye| {
+        (a.eye, minus(b.eye, a.eye), eye)
+    });
+    let both = [of_body, of_eye];
+    let length: f32 = both.iter().map(|(_, moves, _)| dot(*moves, *moves)).sum();
     let took = b.time - a.time;
     let f = if length > STILL * STILL {
-        let rel = [0, 1, 2].map(|i| body[i] - a.body[i]);
-        dot(rel, along) / length
+        let along =
+            |(from, moves, at): &([f32; 3], [f32; 3], [f32; 3])| dot(minus(*at, *from), *moves);
+        both.iter().map(along).sum::<f32>() / length
     } else if took > 0.0 {
         (time - a.time) / took
     } else {
         1.0
     };
     let f = f.clamp(0.0, 1.0);
-    let on_line = [0, 1, 2].map(|i| a.body[i] + along[i] * f);
+    let off = both.map(|(from, moves, at)| distance([0, 1, 2].map(|i| from[i] + moves[i] * f), at));
     Place {
-        off: distance(on_line, body),
+        off: off[0].hypot(off[1]),
         away: (a.time + took * f - time).abs(),
         stair: a.stair + (b.stair - a.stair) * f,
     }
+}
+
+/// Of the places the body is as near to, the one nearest the time asked for.
+fn nearest_in_time<I: Iterator<Item = Place>>(places: impl Fn() -> I) -> Option<Place> {
+    let nearest = places().map(|place| place.off).min_by(f32::total_cmp)?;
+    places()
+        .filter(|place| place.off <= nearest + AS_NEAR)
+        .min_by(|x, y| x.away.total_cmp(&y.away))
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
