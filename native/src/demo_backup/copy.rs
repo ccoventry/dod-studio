@@ -272,7 +272,7 @@ pub(super) fn copy_demos_with(
         roots,
         layout: Layout::new(&outermost_listed(&request.folders)),
         tools,
-        made: Vec::new(),
+        copies: Vec::new(),
         checked_folders: Vec::new(),
         tidied: Vec::new(),
         made_folders: Vec::new(),
@@ -287,6 +287,14 @@ pub(super) fn copy_demos_with(
     report
 }
 
+/// A copy whose contents this job knows.
+struct KnownCopy {
+    hashes: ContentHashes,
+    to: PathBuf,
+    /// This job made it, so it is none of the demos.
+    made: bool,
+}
+
 /// One copy job under way.
 struct CopyJob<'a, 't> {
     backup: &'a Path,
@@ -294,8 +302,8 @@ struct CopyJob<'a, 't> {
     roots: &'a [Root],
     layout: Layout,
     tools: &'a mut CopyTools<'t>,
-    /// The copies this job made or found, by contents.
-    made: Vec<(ContentHashes, PathBuf)>,
+    /// The copies this job made or found.
+    copies: Vec<KnownCopy>,
     /// The folders known not to lead back to the demos.
     checked_folders: Vec<PathBuf>,
     /// The folders cleared of left-behind partial copies.
@@ -387,11 +395,11 @@ impl CopyJob<'_, '_> {
 
         // The original's hashes, once something needed them.
         let mut known: Option<ReadWhole> = None;
-        if self.made.iter().any(|(hashes, _)| hashes.size == size) {
-            let demo = known.insert(self.compare_hashes(source)?);
-            if let Some((_, to)) = self.made.iter().find(|(made, _)| *made == demo.hashes) {
+        if self.copies.iter().any(|copy| copy.hashes.size == size) {
+            let demo = *known.insert(self.compare_hashes(source)?);
+            if let Some(to) = self.copy_with(demo.hashes, source) {
                 demo.remember(source, self.tools.cache);
-                return Ok(copied(source, to, false));
+                return Ok(copied(source, &to, false));
             }
         }
 
@@ -420,7 +428,11 @@ impl CopyJob<'_, '_> {
                             }
                             demo.remember(source, self.tools.cache);
                             there.remember(&to, self.tools.cache);
-                            self.made.push((there.hashes, to.clone()));
+                            self.copies.push(KnownCopy {
+                                hashes: there.hashes,
+                                to: to.clone(),
+                                made: false,
+                            });
                             return Ok(copied(source, &to, false));
                         }
                         Err(e @ ReadError::Cancelled) => return Err(e.into()),
@@ -440,7 +452,11 @@ impl CopyJob<'_, '_> {
                     // Closed before its date is read back.
                     drop(partial);
                     self.remember_copy(&to, hashes, source);
-                    self.made.push((hashes, to.clone()));
+                    self.copies.push(KnownCopy {
+                        hashes,
+                        to: to.clone(),
+                        made: true,
+                    });
                     return Ok(copied(source, &to, true));
                 }
                 // Made there since it was looked for: the next name.
@@ -585,6 +601,17 @@ impl CopyJob<'_, '_> {
         }
         self.checked_folders.push(folder.to_path_buf());
         Ok(())
+    }
+
+    /// A copy this job knows with `hashes`, `source`'s contents. One that was
+    /// there already can be `source` itself, whatever demo it was found for.
+    fn copy_with(&mut self, hashes: ContentHashes, source: &Path) -> Option<PathBuf> {
+        let same = self.copies.iter().filter(|copy| copy.hashes == hashes);
+        let same: Vec<_> = same.map(|copy| (copy.to.clone(), copy.made)).collect();
+        let is_another = |(to, made): &(PathBuf, bool)| {
+            *made || (!is_same_file(source, to) && self.check_not_the_demo(source, to).is_ok())
+        };
+        same.into_iter().find(is_another).map(|(to, _)| to)
     }
 
     /// Refuses `to`, a file of `source`'s size and name, when it is or may be

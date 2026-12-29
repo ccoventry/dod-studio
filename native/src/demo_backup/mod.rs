@@ -139,8 +139,8 @@ pub struct BackupCopy {
     pub likeness: Likeness,
     /// When all of it was last read, in seconds since 1970, if it was.
     pub read_whole_at: Option<u64>,
-    /// It may be the demo itself, in a folder that a server shows in two ways or
-    /// shared between two Google accounts: the drives don't tell.
+    /// It may be the demo itself, shown a second time by a server, another Google
+    /// account or another program's drive: the drives don't tell.
     pub may_be_demo: bool,
 }
 
@@ -361,7 +361,8 @@ fn judge_copies(
         }
         for copy in &mut demo.copies {
             let is_own_copy = own_copies.contains(&(demo.path.clone(), copy.path.clone()));
-            copy.may_be_demo = !is_own_copy && own.is_in_doubt(Path::new(&copy.path));
+            copy.may_be_demo =
+                !is_own_copy && own.is_in_doubt(Path::new(&demo.path), Path::new(&copy.path));
         }
         let is_sure = |c: &BackupCopy| c.likeness != Likeness::SizeOnly && !c.may_be_demo;
         demo.in_cloud =

@@ -241,6 +241,7 @@ fn one_file_by_a_name_an_address_and_its_local_path_is_one_file() {
         let kind = StreamingDrives::installed().kind_of(served.parent().unwrap());
         assert_eq!(kind, Some(DriveKind::OtherProgram), "{host}");
         assert_eq!(system::place_of(&served).unwrap(), Place::Share, "{host}");
+        assert!(is_on_windows_share(served.parent().unwrap()), "{host}");
     }
 }
 

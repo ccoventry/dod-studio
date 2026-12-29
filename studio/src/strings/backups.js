@@ -72,7 +72,7 @@ export const BACKUPS_STRINGS = {
     STATE_TITLE: {
       missing: 'No .dem file in the backup folders Studio could look in is this demo. A copy inside a .zip is not looked for.',
       unreadable: "Studio couldn't read this demo, so it can't tell whether it has a backup.",
-      doubt: "The file found may be this demo itself: a network drive can show one folder under two names, and two Google accounts can show one shared file. Back it up to another folder to be sure of a copy.",
+      doubt: "The file found may be this demo itself: some drives can show one file in two places, like a network drive, another program's drive or two Google accounts. Back it up to another folder to be sure of a copy.",
       size: 'Matched by size only: the demo or the backup is only in the cloud, and Studio downloads nothing to compare them.',
       ends: 'Matched by size and by how the file starts and ends. The middle was not compared: Compare in Full does that.',
     },

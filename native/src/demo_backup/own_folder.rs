@@ -16,26 +16,29 @@
 //! Two accounts of Google Drive's can show one file that is shared between them,
 //! each by a number and even a name of its own (a second file of one name gets
 //! a number added). Nothing is asked there, since a file made to tell would be
-//! uploaded: any match may be the demo, but for a copy that Studio made.
+//! uploaded: any match may be the demo, but for a copy that Studio made. So it
+//! is between Google Drive and another program's drive, and between two drives
+//! of other programs, whose lists of a folder can be old: there only "one
+//! folder" is an answer.
 //!
 //! Not told: two folders that a program keeps the same, such as a folder of
 //! this PC's that a cloud program syncs and a drive that shows that cloud, of
 //! one account or of two that share it. Their files are two, but a delete in
-//! one deletes in the other. Nor a copy of Studio's own
+//! one deletes in the other. Nor a server that shows such a cloud as a share. Nor a copy of Studio's own
 //! that a NAS has since made one file with the demo, under both names, to save
 //! room: a delete of one name leaves the other. Nor every one of Studio's own
 //! copies where the demos' folder was since set to one that joins their disk and
 //! the backup's: the first copy asked about answers for its folder.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Path, PathBuf};
 
 use hl_demo_auditor::{KeyCache, canonical_unopened, stamp_unopened};
 
 use super::layout::Root;
 use crate::sys::one_folder::{Folders, KnownFolders, TRIES};
 use crate::sys::streaming_drive::{DriveKind, StreamingDrives};
-use crate::sys::two_files::are_two_files;
+use crate::sys::two_files::{are_two_files, is_on_windows_share};
 
 /// What may be one thing with two names.
 #[derive(Clone, Copy, Debug)]
@@ -69,8 +72,18 @@ impl<'a> Pair<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Told {
     pub(super) folders: Folders,
-    /// It holds for every file of the two folder trees, not just for this one.
-    pub(super) of_trees: bool,
+    pub(super) holds: Holds,
+}
+
+/// What else an answer about two files holds for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Holds {
+    /// Every file of the two folder trees.
+    BothTrees,
+    /// A doubt goes for the files beside it too: the folder may be the demos'.
+    ItsFolder,
+    /// Nothing: any other match is asked about itself.
+    ThisPair,
 }
 
 /// What a folder is on, as far as that says how to ask about it.
@@ -81,10 +94,13 @@ enum Place {
     /// Google Drive's streaming drive, with the name of its volume: each
     /// account has one.
     GoogleDrive(String),
-    /// A network folder.
+    /// A Windows network folder (SMB).
     Share,
-    /// Another program's drive, which can show anything.
-    Other,
+    /// Another program's drive or network, which can show anything, with the
+    /// name of its volume.
+    Other(String),
+    /// It can't be reached now.
+    NoAnswer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,14 +115,19 @@ enum Question {
     OfEachFile,
     /// They can show one file, by any name, and there is no way to ask.
     NoneToAsk,
+    /// As [`Self::NoneToAsk`], but a file made in one folder and seen in the
+    /// other says that they are one.
+    OnlyIfOne,
 }
 
 fn question(demos: &Place, backups: &Place) -> Question {
-    use Place::{Disk, GoogleDrive, Other, Share};
+    use Place::{Disk, GoogleDrive, NoAnswer, Other, Share};
     match (demos, backups) {
+        (NoAnswer, _) | (_, NoAnswer) => Question::NoneToAsk,
         (GoogleDrive(one), GoogleDrive(other)) if one != other => Question::NoneToAsk,
         // Another program's drive can show that very cloud.
-        (GoogleDrive(_), Other) | (Other, GoogleDrive(_)) => Question::NoneToAsk,
+        (GoogleDrive(_), Other(_)) | (Other(_), GoogleDrive(_)) => Question::NoneToAsk,
+        (Other(one), Other(other)) if one != other => Question::OnlyIfOne,
         (GoogleDrive(_), _) | (_, GoogleDrive(_)) | (Disk, Disk) => Question::Settled,
         (Disk, Share) | (Share, Disk) => Question::OfTrees,
         _ => Question::OfEachFile,
@@ -144,8 +165,9 @@ impl Drives {
         let place = match kind {
             Some(DriveKind::Disk) => Place::Disk,
             Some(DriveKind::GoogleDrive) => Place::GoogleDrive(volume_of(folder)),
-            _ if is_share(folder) => Place::Share,
-            Some(DriveKind::OtherProgram) | None => Place::Other,
+            None if !folder.is_dir() => Place::NoAnswer,
+            _ if is_on_windows_share(folder) => Place::Share,
+            Some(DriveKind::OtherProgram) | None => Place::Other(volume_of(folder)),
         };
         // One that didn't answer may do so later.
         if kind.is_some() {
@@ -175,14 +197,23 @@ impl Asked for KnownFolders {
 /// What the answers to `question` say of `pair`.
 fn judge(question: Question, pair: &Pair<'_>, asked: &mut impl Asked) -> Told {
     let (demos, backups) = pair.folders();
-    let told = |folders, of_trees| Told { folders, of_trees };
-    let of_trees = question == Question::OfTrees;
+    let told = |folders, holds| Told { folders, holds };
+    // Once a file was asked about.
+    let holds = match question {
+        Question::OfTrees => Holds::BothTrees,
+        _ => Holds::ItsFolder,
+    };
     match (question, *pair) {
-        (Question::Settled, _) => told(Folders::Apart, true),
-        (Question::NoneToAsk, _) => told(Folders::CantTell, true),
+        (Question::Settled, _) => told(Folders::Apart, Holds::BothTrees),
+        (Question::NoneToAsk, _) => told(Folders::CantTell, Holds::ThisPair),
+        (Question::OnlyIfOne, Pair::Renamed { .. }) => told(Folders::CantTell, Holds::ThisPair),
+        (Question::OnlyIfOne, _) => match asked.compare_folders(demos, backups) {
+            Folders::One => told(Folders::One, Holds::ThisPair),
+            Folders::Apart | Folders::CantTell => told(Folders::CantTell, Holds::ThisPair),
+        },
         // If its folder were the demo's, the demo's own name would be there
         // too, and is asked about.
-        (_, Pair::Renamed { .. }) => told(Folders::Apart, false),
+        (_, Pair::Renamed { .. }) => told(Folders::Apart, Holds::ThisPair),
         // A share of this PC's own disk has that disk's numbers, so the two
         // were told apart by those; a file that can be asked about says more.
         (
@@ -191,22 +222,22 @@ fn judge(question: Question, pair: &Pair<'_>, asked: &mut impl Asked) -> Told {
             | Pair::Files {
                 may_open: false, ..
             },
-        ) => told(Folders::Apart, false),
+        ) => told(Folders::Apart, Holds::ItsFolder),
         (
             Question::OfEachFile,
             Pair::Folders(..)
             | Pair::Files {
                 may_open: false, ..
             },
-        ) => told(asked.compare_folders(demos, backups), false),
+        ) => told(asked.compare_folders(demos, backups), Holds::ItsFolder),
         (_, Pair::Files { demo, copy, .. }) => match asked.are_two(demo, copy) {
-            Some(true) => told(Folders::Apart, of_trees),
+            Some(true) => told(Folders::Apart, holds),
             Some(false) => match asked.compare_folders(demos, backups) {
                 // A link to the one file, and no word on what else is there.
-                Folders::Apart => told(Folders::CantTell, false),
-                Folders::One | Folders::CantTell => told(Folders::One, of_trees),
+                Folders::Apart => told(Folders::CantTell, Holds::ItsFolder),
+                Folders::One | Folders::CantTell => told(Folders::One, holds),
             },
-            None => told(asked.compare_folders(demos, backups), of_trees),
+            None => told(asked.compare_folders(demos, backups), holds),
         },
     }
 }
@@ -215,16 +246,7 @@ fn judge(question: Question, pair: &Pair<'_>, asked: &mut impl Asked) -> Told {
 /// program can resolve a path of its own.
 fn volume_of(folder: &Path) -> String {
     let real = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-    crate::sys::disk::volume_key(&real).unwrap_or_else(|| real.to_string_lossy().into_owned())
-}
-
-/// Whether `folder` is on the network, links and mapped letters followed.
-fn is_share(folder: &Path) -> bool {
-    let real = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-    let Some(Component::Prefix(prefix)) = real.components().next() else {
-        return false;
-    };
-    matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..))
+    crate::sys::disk::volume_key(&real).unwrap_or_default()
 }
 
 /// What is known of the pairs of one scan or copy job.
@@ -240,6 +262,8 @@ pub(super) struct OwnFolders<'a> {
     sure: HashSet<PathBuf>,
     /// The folders of those in doubt.
     folders_in_doubt: HashSet<PathBuf>,
+    /// A demo and a copy of which the one may be the other.
+    pairs_in_doubt: HashSet<(PathBuf, PathBuf)>,
 }
 
 impl<'a> OwnFolders<'a> {
@@ -250,6 +274,7 @@ impl<'a> OwnFolders<'a> {
             in_doubt: HashSet::new(),
             sure: HashSet::new(),
             folders_in_doubt: HashSet::new(),
+            pairs_in_doubt: HashSet::new(),
             own_copies: HashMap::new(),
         }
     }
@@ -269,6 +294,11 @@ impl<'a> OwnFolders<'a> {
         })
     }
 
+    fn doubt_pair(&mut self, demo: &Path, copy: &Path) {
+        let pair = (demo.to_path_buf(), copy.to_path_buf());
+        self.pairs_in_doubt.insert(pair);
+    }
+
     /// Whether `demo`, found in `root`, and `copy`, found in `backup`, are one
     /// file. A copy under another name mostly can't be: what is said of the
     /// demo's own name is said of its folder ([`Self::is_in_doubt`]).
@@ -281,7 +311,7 @@ impl<'a> OwnFolders<'a> {
         if !is_one_name(demo, copy) {
             let told = (self.ask)(&Pair::Renamed { demo, copy }).folders;
             if told == Folders::CantTell {
-                self.in_doubt.insert(copy.to_path_buf());
+                self.doubt_pair(demo, copy);
             }
             return told;
         }
@@ -296,7 +326,9 @@ impl<'a> OwnFolders<'a> {
             copy,
             may_open: !in_cloud(demo) && !in_cloud(copy),
         });
-        if told.of_trees {
+        if told.holds == Holds::ThisPair && told.folders == Folders::CantTell {
+            self.doubt_pair(demo, copy);
+        } else if told.holds == Holds::BothTrees {
             let tries = self.trees.get(&key).map_or(0, |(_, tries)| *tries);
             self.trees.insert(key, (told.folders, tries + 1));
         } else if told.folders == Folders::CantTell {
@@ -366,15 +398,19 @@ impl<'a> OwnFolders<'a> {
         }
     }
 
-    /// Whether `copy` may be a demo, once every demo was asked about.
-    pub(super) fn is_in_doubt(&self, copy: &Path) -> bool {
+    /// Whether `copy` may be `demo`, once every demo was asked about.
+    pub(super) fn is_in_doubt(&self, demo: &Path, copy: &Path) -> bool {
         let of_trees = self.trees.iter().any(|((_, backups), (told, _))| {
             *told == Folders::CantTell && copy.starts_with(backups)
         });
         let is_beside_one = copy
             .parent()
             .is_some_and(|f| self.folders_in_doubt.contains(f));
-        of_trees || self.in_doubt.contains(copy) || (is_beside_one && !self.sure.contains(copy))
+        let pair = (demo.to_path_buf(), copy.to_path_buf());
+        of_trees
+            || self.pairs_in_doubt.contains(&pair)
+            || self.in_doubt.contains(copy)
+            || (is_beside_one && !self.sure.contains(copy))
     }
 }
 
@@ -438,8 +474,18 @@ mod tests {
 
     /// Answers to [`OwnFolders`], by the copy asked about.
     fn told(folders: Folders, of_trees: bool) -> Told {
-        Told { folders, of_trees }
+        let holds = match of_trees {
+            true => Holds::BothTrees,
+            false => Holds::ItsFolder,
+        };
+        Told { folders, holds }
     }
+
+    /// Where no drive can be asked.
+    const MAY_BE_IT: Told = Told {
+        folders: Folders::CantTell,
+        holds: Holds::ThisPair,
+    };
 
     /// Tells of `demos` and `copies` below `/demos` and `/usb`, and which of
     /// the copies stay in doubt.
@@ -455,7 +501,10 @@ mod tests {
             let found = (demo.as_path(), Path::new("/demos"));
             answers.push(own.tell(found, (&copy, Path::new("/usb")), &mut |_| false));
         }
-        let in_doubt = |(_, copy): &(&str, &str)| own.is_in_doubt(&Path::new("/usb").join(copy));
+        let in_doubt = |(demo, copy): &(&str, &str)| {
+            let (demos, backup) = (Path::new("/demos"), Path::new("/usb"));
+            own.is_in_doubt(&demos.join(demo), &backup.join(copy))
+        };
         (answers, files.iter().map(in_doubt).collect())
     }
 
@@ -545,7 +594,7 @@ mod tests {
             let copy = Path::new("/usb").join(copy);
             let found = (demo.as_path(), Path::new("/demos"));
             answers.push(own.is_the_demo_now(found, (&copy, Path::new("/usb")), in_cloud));
-            assert!(!own.is_in_doubt(&copy));
+            assert!(!own.is_in_doubt(&demo, &copy));
         }
         (answers, asked)
     }
@@ -673,6 +722,7 @@ mod tests {
     #[test]
     fn what_the_drives_say_of_two_folders() {
         use Folders::{Apart, CantTell, One};
+        use Holds::{BothTrees, ItsFolder, ThisPair};
         let files = |may_open| Pair::Files {
             demo: Path::new("/demos/a.dem"),
             copy: Path::new("/usb/a.dem"),
@@ -685,56 +735,81 @@ mod tests {
                 files_asked: 0,
             };
             let told = judge(question, &pair, &mut says);
-            (told.folders, told.of_trees, says.files_asked)
+            (told.folders, told.holds, says.files_asked)
         };
         let of_file = |two, folders| judged(Question::OfEachFile, files(true), two, folders);
         for folders in [Apart, One, CantTell] {
-            assert_eq!(of_file(Some(true), folders), (Apart, false, 1));
-            assert_eq!(of_file(None, folders), (folders, false, 1));
+            assert_eq!(of_file(Some(true), folders), (Apart, ItsFolder, 1));
+            assert_eq!(of_file(None, folders), (folders, ItsFolder, 1));
             // Unopened, only the folders tell, and never for the whole tree.
             let closed = judged(Question::OfEachFile, files(false), Some(true), folders);
-            assert_eq!(closed, (folders, false, 0));
+            assert_eq!(closed, (folders, ItsFolder, 0));
             let closed = judged(Question::OfTrees, files(false), Some(true), folders);
-            assert_eq!(closed, (Apart, false, 0));
+            assert_eq!(closed, (Apart, ItsFolder, 0));
         }
-        assert_eq!(of_file(Some(false), One), (One, false, 1));
-        assert_eq!(of_file(Some(false), CantTell), (One, false, 1));
+        assert_eq!(of_file(Some(false), One), (One, ItsFolder, 1));
+        assert_eq!(of_file(Some(false), CantTell), (One, ItsFolder, 1));
         // One file that is linked from two folders.
-        assert_eq!(of_file(Some(false), Apart), (CantTell, false, 1));
+        assert_eq!(of_file(Some(false), Apart), (CantTell, ItsFolder, 1));
         let of_trees = |two| judged(Question::OfTrees, files(true), two, CantTell);
-        assert_eq!(of_trees(Some(true)), (Apart, true, 1));
-        assert_eq!(of_trees(None), (CantTell, true, 1));
+        assert_eq!(of_trees(Some(true)), (Apart, BothTrees, 1));
+        assert_eq!(of_trees(None), (CantTell, BothTrees, 1));
         let folders = Pair::Folders(Path::new("/demos"), Path::new("/usb"));
         let of_folders = |question| judged(question, folders, None, One);
-        assert_eq!(of_folders(Question::Settled), (Apart, true, 0));
-        assert_eq!(of_folders(Question::OfTrees), (Apart, false, 0));
-        assert_eq!(of_folders(Question::OfEachFile), (One, false, 0));
+        assert_eq!(of_folders(Question::Settled), (Apart, BothTrees, 0));
+        assert_eq!(of_folders(Question::OfTrees), (Apart, ItsFolder, 0));
+        assert_eq!(of_folders(Question::OfEachFile), (One, ItsFolder, 0));
         // Another name is asked about only by the drives' kinds.
         let renamed = Pair::Renamed {
             demo: Path::new("/demos/a.dem"),
             copy: Path::new("/usb/a (1).dem"),
         };
         for question in [Question::OfTrees, Question::OfEachFile] {
-            assert_eq!(judged(question, renamed, None, One), (Apart, false, 0));
+            assert_eq!(judged(question, renamed, None, One), (Apart, ThisPair, 0));
         }
         for pair in [files(true), files(false), renamed, folders] {
             let told = judged(Question::NoneToAsk, pair, Some(true), Apart);
-            assert_eq!(told, (CantTell, true, 0));
+            assert_eq!(told, (CantTell, ThisPair, 0));
         }
+        // Of two drives of other programs only "one folder" is believed.
+        let only_if_one = |pair, folders| judged(Question::OnlyIfOne, pair, Some(true), folders);
+        for pair in [files(true), files(false), folders] {
+            assert_eq!(only_if_one(pair, One), (One, ThisPair, 0));
+            assert_eq!(only_if_one(pair, Apart), (CantTell, ThisPair, 0));
+        }
+        assert_eq!(only_if_one(renamed, One), (CantTell, ThisPair, 0));
     }
 
     /// Two accounts of Google Drive's: one shared demo can have two names.
     #[test]
     fn a_match_by_any_name_is_in_doubt_where_no_drive_can_be_asked() {
         let files = [("a.dem", "a (1).dem"), ("b.dem", "x/b.dem")];
-        let (answers, in_doubt) = doubts(&files, &mut |_| told(Folders::CantTell, true));
+        let (answers, in_doubt) = doubts(&files, &mut |_| MAY_BE_IT);
         assert_eq!(answers, [Folders::CantTell; 2]);
         assert_eq!(in_doubt, [true, true]);
     }
 
+    /// Demos in a Google account and on a disk, backed up in another account.
+    #[test]
+    fn a_google_demo_in_doubt_leaves_the_disks_demos_sure() {
+        let files = [
+            ("google/a.dem", "x/a.dem"),
+            ("disk/b.dem", "x/b.dem"),
+            // The Google demo's match is a copy of the disk's all the same.
+            ("disk/a.dem", "x/a.dem"),
+            ("disk/a.dem", "x/a (1).dem"),
+        ];
+        let (answers, in_doubt) = doubts(&files, &mut |pair| match pair.folders().0 {
+            folder if folder.ends_with("google") => MAY_BE_IT,
+            _ => told(Folders::Apart, true),
+        });
+        assert_eq!(answers[1..], [Folders::Apart; 3]);
+        assert_eq!(in_doubt, [true, false, false, false]);
+    }
+
     #[test]
     fn studios_own_copy_is_one_where_no_drive_can_be_asked() {
-        let cant_tell = |_: &Pair<'_>| told(Folders::CantTell, true);
+        let cant_tell = |_: &Pair<'_>| MAY_BE_IT;
         let files = [("a.dem", "a.dem"), ("a.dem", "a (2).dem")];
         let (is_the_demo, _) = own_copies(&files, &mut |_| false, cant_tell);
         assert_eq!(is_the_demo, [false, false]);
@@ -783,8 +858,9 @@ mod tests {
 
     #[test]
     fn only_drives_that_can_show_one_folder_twice_are_asked() {
-        use Place::{Disk, GoogleDrive, Other, Share};
+        use Place::{Disk, GoogleDrive, NoAnswer, Other, Share};
         let account = |name: &str| GoogleDrive(name.to_string());
+        let program = |name: &str| Other(name.to_string());
         for (demos, backups) in [
             (Disk, Disk),
             (Disk, account("one")),
@@ -795,20 +871,44 @@ mod tests {
         }
         for (demos, backups) in [
             (account("one"), account("two")),
-            (account("one"), Other),
-            (Other, account("one")),
+            (account("one"), program("pool")),
+            (program("pool"), account("one")),
+            (NoAnswer, Disk),
+            (Share, NoAnswer),
         ] {
             assert_eq!(question(&demos, &backups), Question::NoneToAsk);
         }
+        let two_programs = question(&program("dav"), &program("pool"));
+        assert_eq!(two_programs, Question::OnlyIfOne);
         assert_eq!(question(&Disk, &Share), Question::OfTrees);
         assert_eq!(question(&Share, &Disk), Question::OfTrees);
         for each in [
             (Share, Share),
-            (Disk, Other),
-            (Other, Share),
-            (Other, Other),
+            (Disk, program("pool")),
+            (program("pool"), Share),
+            (program("pool"), program("pool")),
         ] {
             assert_eq!(question(&each.0, &each.1), Question::OfEachFile);
         }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn a_google_account_is_one_place_by_any_path() {
+        let dir = crate::test_support::Scratch::new("own_folder_account");
+        for folder in ["demos", "backup"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        let link = dir.join("link");
+        crate::sys::junction::create(&link, &dir.join("backup")).unwrap();
+        let mut drives = Drives {
+            streaming: StreamingDrives::standing_in(),
+            ..Drives::new()
+        };
+        let place = drives.place_of(&dir.join("demos"));
+        assert!(matches!(&place, Place::GoogleDrive(name) if name.contains("volume{")));
+        assert_eq!(drives.place_of(&dir.join("backup")), place);
+        assert_eq!(drives.place_of(&link), place);
+        assert_eq!(drives.place_of(&dir.join("gone")), Place::NoAnswer);
+        crate::sys::junction::remove(&link).unwrap();
     }
 }

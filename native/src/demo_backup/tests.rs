@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 use hl_demo_auditor::KeyCache;
 
 use super::copy::{CopyTools, copy_demos_with};
-use super::own_folder::OwnFolders;
+use super::own_folder::{Holds, OwnFolders};
 use super::whole_read::ReadWhole;
 use super::*;
 use crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
@@ -148,12 +148,21 @@ impl Folders {
 
     /// Copies `demos` on drives that say `told` of any two files.
     fn copy_told(&self, demos: &[&Path], told: Answer, cache: &mut KeyCache) -> CopyReport {
+        self.copy_asking(demos, &mut |_| of_trees(told), cache)
+    }
+
+    /// Copies `demos` on drives that answer as `ask`.
+    fn copy_asking(
+        &self,
+        demos: &[&Path],
+        ask: &mut dyn FnMut(&Pair<'_>) -> Told,
+        cache: &mut KeyCache,
+    ) -> CopyReport {
         let request = self.request(demos);
-        let mut ask = |_: &Pair<'_>| of_trees(told);
         let mut tools = CopyTools {
             free: &|_| None,
             in_cloud: &mut |_| false,
-            own: OwnFolders::new(&mut ask),
+            own: OwnFolders::new(ask),
             cache,
             cache_file: &self.cache_file(),
             cancel: &AtomicBool::new(false),
@@ -198,7 +207,7 @@ impl Folders {
 fn of_trees(folders: Answer) -> Told {
     Told {
         folders,
-        of_trees: true,
+        holds: Holds::BothTrees,
     }
 }
 
@@ -922,6 +931,33 @@ fn a_file_in_the_way_that_is_or_may_be_the_demo_is_no_copy() {
         assert!(report.failed[0].why.contains(why), "{report:?}");
     }
     assert_eq!(f.backup_files(), ["backup/demos/a.dem"]);
+}
+
+/// `a.dem` is on a disk, and `b.dem` in a Google account whose files the backup
+/// folder may show.
+#[test]
+fn a_file_found_for_one_demo_is_no_copy_of_the_one_it_may_be() {
+    let f = Folders::new("own_twin");
+    let a = f.write("demos/a.dem", &long_demo(1));
+    let b = f.write("demos/team/b.dem", &long_demo(1));
+    f.write("backup/demos/a.dem", &long_demo(1));
+    let mut ask = |pair: &Pair<'_>| match pair {
+        Pair::Files { demo, .. } | Pair::Renamed { demo, .. } if demo.ends_with("b.dem") => Told {
+            folders: Answer::CantTell,
+            holds: Holds::ThisPair,
+        },
+        _ => Told {
+            folders: Answer::Apart,
+            holds: Holds::ThisPair,
+        },
+    };
+    let report = f.copy_asking(&[&a, &b], &mut ask, &mut KeyCache::default());
+    let made: Vec<_> = report.copied.iter().map(|c| c.made).collect();
+    assert_eq!(made, [false, true], "{report:?}");
+    assert_eq!(
+        f.backup_files(),
+        ["backup/demos/a.dem", "backup/demos/team/b.dem"]
+    );
 }
 
 #[test]

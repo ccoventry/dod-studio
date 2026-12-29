@@ -85,6 +85,13 @@ fn is_one_in_one_folder(a: &Path, b: &Path, folders: &mut KnownFolders) -> Optio
     }
 }
 
+/// Whether `folder` is on a Windows network folder (SMB), links and mapped
+/// letters followed. Not for one on another program's network (WebDAV, NFS, a
+/// cloud), nor for one that doesn't say.
+pub fn is_on_windows_share(folder: &Path) -> bool {
+    matches!(system::network_place_of(folder), Some(Place::Share))
+}
+
 /// Which of `paths` lead to a file that an earlier one leads to: a hard link,
 /// or one share under two names. Each file is asked about once.
 pub fn repeated_files(paths: &[&Path]) -> Vec<bool> {
@@ -264,6 +271,8 @@ mod system {
     use super::Place;
     use crate::sys::streaming_drive::{DriveKind, StreamingDrives};
 
+    /// Needed to open a folder.
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
     /// Leaves a file that is only in the cloud there.
     const FILE_FLAG_OPEN_NO_RECALL: u32 = 0x0010_0000;
     /// `FileBasicInfo` and `FileRemoteProtocolInfo`.
@@ -350,7 +359,7 @@ mod system {
         // Opened to ask about, not to read.
         let file = OpenOptions::new()
             .access_mode(0)
-            .custom_flags(FILE_FLAG_OPEN_NO_RECALL)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_NO_RECALL)
             .open(path)?;
         // SAFETY: `file` is open for the whole call; the rest is the caller's.
         match unsafe {
@@ -396,15 +405,25 @@ mod system {
 
     pub(super) fn place_among(path: &Path, cloud: &StreamingDrives) -> io::Result<Place> {
         std::fs::symlink_metadata(path)?;
-        // Some drives of other programs can't resolve a path of theirs.
-        let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        if let Some(share) = share_of(&real) {
-            let by_file = network_of_file(path).ok();
-            return Ok(network_place(by_file, || network_type(&share).ok()));
+        if let Some(place) = network_place_of(path) {
+            return Ok(place);
         }
+        let real = real_path(path);
         let volume = crate::sys::disk::volume_key(&real).unwrap_or_default();
         let kind = cloud.kind_of(real.parent().unwrap_or(&real));
         Ok(drive_place(kind, volume))
+    }
+
+    /// Some drives of other programs can't resolve a path of theirs.
+    fn real_path(path: &Path) -> std::path::PathBuf {
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    }
+
+    /// What a file or folder is on when that is a network folder.
+    pub(super) fn network_place_of(path: &Path) -> Option<Place> {
+        let share = share_of(&real_path(path))?;
+        let by_file = network_of_file(path).ok();
+        Some(network_place(by_file, || network_type(&share).ok()))
     }
 
     /// A drive of this PC by its kind; one that doesn't answer is no disk.
@@ -499,6 +518,10 @@ mod system {
 
     pub fn place_of(path: &Path) -> io::Result<Place> {
         std::fs::metadata(path).map(|_| Place::Disk(String::new()))
+    }
+
+    pub fn network_place_of(_: &Path) -> Option<Place> {
+        None
     }
 
     pub fn changed_at(_: &Path) -> io::Result<Option<i64>> {
