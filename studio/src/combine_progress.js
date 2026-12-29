@@ -1,6 +1,7 @@
 // combine_progress.js — what Combine Clips' bar and step line say (#955),
-// with no DOM: the clips being re-read, then FFmpeg joining them, then the
-// end. combine_clips.js puts it on the window.
+// with no DOM: the clips being re-read, then FFmpeg joining them (and the clips
+// again when the video may lack one), then the end. combine_clips.js puts it on
+// the window.
 import { STRINGS } from './strings.js';
 import { clockRound, durationTextMs } from './time_format.js';
 

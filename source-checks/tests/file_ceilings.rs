@@ -186,8 +186,11 @@ const CEILINGS: &[(&str, usize)] = &[
     // catalog for every `native` area, so it grows with the app. Raised from
     // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
     // Raised again by #2302: the arguments that pick a word by its count, and
-    // to its size with two more catalogs in files of their own named here (#1584).
-    ("native/src/messages.rs", 2355), // +2: one text each from #2387 (the rule for Captured) and #2474 (several maps)
+    // to its size with two more catalogs in files of their own named here
+    // (#1584), and one text each from #2387 (the rule for Captured) and #2474
+    // (several maps). Raised from 2355 to 2400 by Combine Clips' line on a video
+    // that came out short.
+    ("native/src/messages.rs", 2400),
     // Raised to 1957 by #2247, its size (1900) plus 3%: the 188 lines after
     // its `mod tests;` (`CameraView` and the camera pose lookups) went
     // uncounted until the count stopped ending at an out-of-line test module.

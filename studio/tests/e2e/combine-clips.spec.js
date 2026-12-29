@@ -9,21 +9,21 @@ const A = 'C:\\renders\\anzio_krod_4k.mp4';
 const B = 'C:\\renders\\harrington_krod_3k.mp4';
 const C = 'C:\\clips\\extra.mov';
 
-async function loadHarness(page, { finished = [A, B], streamCopy = true } = {}) {
-  await page.addInitScript(({ finished, streamCopy, picked }) => {
+async function loadHarness(page, { finished = [A, B], streamCopy = true, width = 1920 } = {}) {
+  await page.addInitScript(({ finished, streamCopy, width, picked }) => {
     window.__finished = finished;
     window.__mockInvokeHandlers = {
       combine_plan: ({ clips }) => ({
         stream_copy: streamCopy,
         total_secs: clips.length * 7,
-        clips: clips.map((path) => ({ path, width: 1920, height: 1080, fps: '60' })),
+        clips: clips.map((path) => ({ path, width, height: 1080, fps: '60' })),
       }),
       combine_clips: () => new Promise((resolve, reject) => { window.__finishCombine = { resolve, reject }; }),
       combine_cancel: () => { window.__finishCombine?.reject('cancelled'); },
       'plugin:dialog|open': () => picked,
       'plugin:dialog|save': (args) => { window.__saveDefault = args?.options?.defaultPath; return 'C:\\renders\\reel.mp4'; },
     };
-  }, { finished, streamCopy, picked: [C, A] });
+  }, { finished, streamCopy, width, picked: [C, A] });
   await page.goto('/tests/e2e/combine-clips.html');
   await page.waitForFunction(() => window.__harnessReady === true);
 }
@@ -59,6 +59,12 @@ test('mixed clips say they are re-encoded at the first clip\'s size', async ({ p
   await loadHarness(page, { streamCopy: false });
   await page.click('#combine-open-btn');
   await expect(page.locator('#combine-plan')).toContainText('re-encoded to MP4 at 1920×1080, 60 fps');
+});
+
+test('a first clip of an odd size is re-encoded at the even one below it', async ({ page }) => {
+  await loadHarness(page, { streamCopy: false, width: 853 });
+  await page.click('#combine-open-btn');
+  await expect(page.locator('#combine-plan')).toContainText('re-encoded to MP4 at 852×1080');
 });
 
 test('Combine saves where chosen, sends the clips in order, shows progress, and can be cancelled', async ({ page }) => {
