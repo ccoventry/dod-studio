@@ -10,6 +10,7 @@ import { renderPlaceholderChips } from './placeholder_chips.js';
 import {
   DEFAULT_POV_TEMPLATE, DEFAULT_HLTV_TEMPLATE, DEMO_PLACEHOLDERS, DEMO_PLACEHOLDER_GROUPS, WITH_FALLBACK, placeholdersFor,
   parseDemoTemplate, demoValues, planRenames, renamePairs, listProgressView, renameProgressView, renameDoneLine,
+  needsWholeList, noUndoFor,
 } from './demo_rename.js';
 import { showBar, hideBar } from './progress_view.js';
 import { durationTextMs } from './time_format.js';
@@ -55,6 +56,10 @@ let listing = false;
 // Whether List Demos has run, so an empty table says "no demos" rather than
 // how to start.
 let listedOnce = false;
+// The Target Folder the listed demos are in.
+let listedFolder = '';
+// Why the last Rename or Undo left a demo as it is, by its path.
+let failures = new Map();
 let cancelRequested = false;
 let busy = false;
 let getProjectTeams = () => null;
@@ -104,8 +109,10 @@ async function runRenames(kind, count, run, toast) {
   try {
     const outcome = await run();
     doneLine = renameDoneLine(kind, outcome, durationTextMs(Date.now() - started));
+    failures = new Map(outcome.failed.map((f) => [f.from, f.error]));
     followRenames(outcome.renamed);
     if (outcome.renamed.length) showToast(toast(outcome.renamed.length), 'success');
+    if (kind === 'apply' && noUndoFor(outcome)) showToast(STRINGS.DEMO_RENAME.NO_UNDO, 'warning', 10000);
     reportFailures(outcome.failed);
     reportGivenUp(outcome.given_up ?? []);
   } catch {
@@ -117,6 +124,7 @@ async function runRenames(kind, count, run, toast) {
     refresh();
     if (doneLine) setStatus(doneLine);
     refreshUndo();
+    forgetOtherFolder();
   }
 }
 
@@ -236,6 +244,17 @@ function renderTable() {
       next.classList.add('rename-numbered');
       next.title = STRINGS.DEMO_RENAME.NUMBERED_TITLE;
     }
+    if (row.scoreBefore && renamed) {
+      next.textContent += ' *';
+      next.title = [row.numbered ? STRINGS.DEMO_RENAME.NUMBERED_TITLE : '', STRINGS.DEMO_RENAME.SCORE_BEFORE_TITLE].join(' ').trim();
+    }
+    const failed = failures.get(row.path);
+    if (failed) {
+      const why = document.createElement('div');
+      why.className = 'rename-note';
+      why.textContent = STRINGS.DEMO_RENAME.keptItsName(failed);
+      next.append(why);
+    }
     const type = cell('', 'rename-center');
     const chip = document.createElement('span');
     chip.className = `rename-type rename-type-${row.demoType.toLowerCase()}`;
@@ -301,6 +320,8 @@ async function listDemos() {
   }
   listing = true;
   facts = [];
+  failures = new Map();
+  listedFolder = folder;
   refresh();
   showListProgress(null);
   let cancelled = false;
@@ -315,10 +336,28 @@ async function listDemos() {
     cancelRequested = false;
     hideListProgress();
   }
-  selected = new Set(facts.map((f) => f.path));
+  // A match's number and half are told over the whole folder, so part of it
+  // starts unticked under a template that uses them.
+  const { pov, hltv } = getDemoRenameTemplates();
+  const guessed = cancelled && (needsWholeList(pov) || needsWholeList(hltv));
+  selected = new Set(guessed ? [] : facts.map((f) => f.path));
   listedOnce = true;
   refresh();
-  if (cancelled) setStatus(STRINGS.DEMO_RENAME.CANCELLED);
+  if (cancelled) setStatus(guessed ? STRINGS.DEMO_RENAME.CANCELLED_UNTICKED : STRINGS.DEMO_RENAME.CANCELLED);
+  forgetOtherFolder();
+}
+
+/** Empties the list once the Target Folder is another one: the page showed
+ *  the new folder over the old one's demos, and Rename renamed those. */
+function forgetOtherFolder() {
+  if (listing || busy || !listedOnce || $('#audit-target-folder-input')?.value?.trim() === listedFolder) return;
+  facts = [];
+  selected = new Set();
+  failures = new Map();
+  listedOnce = false;
+  refresh();
+  setStatus('');
+  setAuditorFooter('rename', STRINGS.DEMO_RENAME.footer(0, 0));
 }
 
 function showListed() {
@@ -357,7 +396,7 @@ function reportGivenUp(givenUp) {
 async function applyRenames() {
   const pairs = renamePairs(rows);
   if (!pairs.length) return;
-  const ok = await themedConfirm(STRINGS.DEMO_RENAME.CONFIRM_MESSAGE, {
+  const ok = await themedConfirm(STRINGS.DEMO_RENAME.confirmMessage(listedFolder), {
     title: STRINGS.DEMO_RENAME.confirmTitle(pairs.length),
     confirmLabel: STRINGS.DEMO_RENAME.CONFIRM_OK,
   });
@@ -410,6 +449,7 @@ export function initDemoRenamePane({ projectTeams, onChange } = {}) {
     refresh();
   });
   $('#rename-list-btn')?.addEventListener('click', listDemos);
+  $('#audit-target-folder-input')?.addEventListener('input', forgetOtherFolder);
   $('#rename-cancel-btn')?.addEventListener('click', () => {
     cancelRequested = true;
     demoRenameCancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add

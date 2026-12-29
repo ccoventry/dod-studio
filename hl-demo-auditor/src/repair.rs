@@ -769,8 +769,8 @@ mod tests {
         fs::write(dir.join("dstest_broken.dem"), damaged_fixture()).unwrap();
         let cancel = AtomicBool::new(false);
         let found = find_damaged_demos(&dir, false, &cancel, &mut |_, _, _| {});
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].path, dir.join("broken.dem"));
+        assert_eq!(found.damaged.len(), 1, "{found:?}");
+        assert_eq!(found.damaged[0].path, dir.join("broken.dem"));
         let _ = fs::remove_dir_all(&dir);
     }
 

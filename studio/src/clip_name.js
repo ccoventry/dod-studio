@@ -248,18 +248,21 @@ function firstWord(value) {
  * Builds a name from a parsed template. Each placeholder's value is cleaned
  * for a file name; a missing one gives its fallback word, else `unknown`.
  * With `maxLength`, long parts are cut (victims, demo, weapons first) until
- * it fits; `{row}`, `{time}` and literal text are never cut.
+ * it fits; `{row}`, `{time}` and literal text are never cut. `plain` cleans
+ * a value further, and one it leaves nothing of counts as missing.
  */
-export function buildName(parsed, values, { maxLength } = {}) {
+export function buildName(parsed, values, { maxLength, plain } = {}) {
   const pieces = parsed.parts.map((p) => {
     if (p.text !== undefined) return { text: p.text, name: null };
     // Shown as typed, so the preview points at it (the error says why).
     if (!(parsed.placeholders || PLACEHOLDERS).includes(p.name)) return { text: p.raw, name: null };
-    const value = values[p.name];
+    const wordOf = (value) => (p.modifier === 'first' ? firstWord(value) : value);
+    let value = values[p.name];
+    if (plain && value !== null && value !== undefined) value = plain(wordOf(value));
     const raw = value === null || value === undefined || value === ''
       ? (p.fallback ?? STRINGS.CLIP_NAME.MISSING_VALUE)
       : value;
-    const text = cleanValue(p.modifier === 'first' ? firstWord(raw) : raw);
+    const text = cleanValue(wordOf(raw));
     return { text: applyModifier(text, p.modifier), name: p.name };
   });
   const joined = () => pieces.map((p) => p.text).join('').replace(/[. ]+$/, '');

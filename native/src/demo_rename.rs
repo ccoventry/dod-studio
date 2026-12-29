@@ -36,6 +36,9 @@ pub struct DemoFacts {
     pub file_name: String,
     pub map: Option<String>,
     pub modified_unix_secs: Option<u64>,
+    /// With the date, what tells it from another recording put in its place
+    /// before Rename is pressed ([`ListedRename`]).
+    pub size_bytes: Option<u64>,
     /// `"pov"` or `"hltv"`.
     pub demo_type: String,
     /// The recording player, in a POV demo whose recorder was found.
@@ -45,6 +48,9 @@ pub struct DemoFacts {
     pub steam_id: Option<String>,
     pub kills: Option<i32>,
     pub deaths: Option<i32>,
+    /// The recording player had a score when the recording started, which
+    /// `kills` and `deaths` hold too.
+    pub score_from_before: bool,
     /// The recording player's side: "Allies", "British" or "Axis".
     pub side: Option<String>,
     /// Each playing side's clan tag (#445).
@@ -73,7 +79,7 @@ pub fn facts_for_grouping(path: &Path) -> (DemoFacts, Option<Analysis>) {
             DemoFacts {
                 path: path.to_string_lossy().to_string(),
                 file_name: file_name(path),
-                modified_unix_secs: modified_unix_secs(path),
+                modified_unix_secs: size_and_date(path).1,
                 error: Some(error),
                 ..DemoFacts::default()
             },
@@ -113,6 +119,7 @@ struct PlayerFacts<'a> {
     team: Option<Team>,
     kills: i32,
     deaths: i32,
+    score_from_before: bool,
 }
 
 /// The recording player: the one in the POV slot. `None` in an HLTV demo,
@@ -151,6 +158,7 @@ pub fn facts_from(path: &Path, analysis: &Analysis) -> DemoFacts {
             team: p.team.clone(),
             kills: p.stats.1,
             deaths: p.stats.2,
+            score_from_before: p.has_pre_demo_activity,
         })
         .collect();
     let hltv = analysis.demo_info.demo_type.eq_ignore_ascii_case("HLTV");
@@ -160,16 +168,19 @@ pub fn facts_from(path: &Path, analysis: &Analysis) -> DemoFacts {
         recorder(state.pov_player_index, &players)
     };
     let map = Some(analysis.demo_info.map_name.clone()).filter(|m| !m.is_empty());
+    let (size_bytes, modified_unix_secs) = size_and_date(path);
     DemoFacts {
         path: path.to_string_lossy().to_string(),
         file_name: file_name(path),
         map,
-        modified_unix_secs: modified_unix_secs(path),
+        modified_unix_secs,
+        size_bytes,
         demo_type: if hltv { "hltv" } else { "pov" }.to_string(),
         name: own.map(|p| p.name.to_string()).filter(|n| !n.is_empty()),
         steam_id: own.and_then(|p| p.steam_id.clone()),
         kills: own.map(|p| p.kills),
         deaths: own.map(|p| p.deaths),
+        score_from_before: own.is_some_and(|p| p.score_from_before),
         side: own
             .and_then(|p| p.team.as_ref())
             .and_then(|t| side_name(t, state.allies_are_british))
@@ -188,7 +199,7 @@ pub fn facts(path: &Path) -> DemoFacts {
         Err(error) => DemoFacts {
             path: path.to_string_lossy().to_string(),
             file_name: file_name(path),
-            modified_unix_secs: modified_unix_secs(path),
+            modified_unix_secs: size_and_date(path).1,
             error: Some(error),
             ..DemoFacts::default()
         },
@@ -201,26 +212,21 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn modified_unix_secs(path: &Path) -> Option<u64> {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-}
-
 /// Every `.dem` under `folder`, subfolders too, sorted by path. Never the
 /// Recycle Bin's: renaming a deleted demo there would be wrong (#843). Never
 /// the original an in-place convert kept beside its converted demo
 /// (`protocol47_files::kept`, #1553): it is that recording again, and its
 /// `_p47` name is what ties it to the converted one, so it is renamed with
 /// that one instead. Never a test-made demo (`test_demos`): a new name would
-/// lose the prefix that tells it from a player's.
+/// lose the prefix that tells it from a player's. Nor one Studio writes for a
+/// batch or a preview: a batch still plays it, and the clean-up knows it by
+/// its name.
 pub fn demos_in(folder: &Path) -> Vec<PathBuf> {
     let mut demos = crate::sys::folder_walk::Walker::new()
         .skip_system_folders()
         .demos(folder);
     crate::test_demos::leave_out(folder, &mut demos);
+    demos.retain(|demo| !crate::shared::paths::is_studio_demo_filename(&file_name(demo)));
     crate::patch::protocol47_files::kept::without_kept_originals(demos).0
 }
 
@@ -295,6 +301,7 @@ fn refusal(pair: &RenamePair) -> Option<String> {
         || new_name.trim_end_matches(['.', ' ']) != new_name
         || !new_name.to_ascii_lowercase().ends_with(".dem")
         || new_name.len() <= ".dem".len()
+        || crate::shared::paths::is_reserved_name(&new_name)
     {
         return Some(crate::messages::rename_bad_name(&new_name));
     }
@@ -909,6 +916,7 @@ pub fn undo_last_reporting(
         {
             Ok(()) => outcome.renamed.push(back),
             Err(not_done) => {
+                let not_done = once_more_if_taken(not_done);
                 let retry = retry_with_later_rename(&again, pair, &back, not_done.retry);
                 if retry != Retry::Never {
                     again.push((logged.clone(), retry));
@@ -936,6 +944,21 @@ pub fn undo_last_reporting(
     }
     outcome.log = Some(path.to_string_lossy().to_string());
     outcome
+}
+
+/// An undo refused because a file has the demo's old name is tried once more
+/// on the next Undo: the reason says so, and the user can move that file. Given
+/// up at once, the next press put an older batch back instead.
+fn once_more_if_taken(not_done: NotDone) -> NotDone {
+    let taken = not_done.why == crate::messages::RENAME_TARGET_EXISTS;
+    NotDone {
+        retry: if taken {
+            Retry::Unknown
+        } else {
+            not_done.retry
+        },
+        ..not_done
+    }
 }
 
 /// The retry for an undo of `pair` (`back` is its reverse) that was refused
@@ -999,6 +1022,11 @@ fn keep_for_next_undo(
     }
     given_up
 }
+
+#[path = "demo_rename_listed.rs"]
+mod listed;
+use listed::size_and_date;
+pub use listed::{ListedRename, apply_listed};
 
 #[path = "demo_rename_move.rs"]
 mod moving;

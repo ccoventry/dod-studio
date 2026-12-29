@@ -675,6 +675,9 @@ pub fn take_frames_stalled(secs: u64) -> String {
 pub const RENAME_NOT_IN_PLACE: &str =
     "a demo is only renamed within its own folder, never moved to another";
 pub const RENAME_SOURCE_GONE: &str = "the demo is no longer there";
+/// Rename Demos: `record` or a copy put another demo under a listed one's name.
+pub const RENAME_CHANGED_SINCE_LISTED: &str =
+    "the file changed since it was listed; click List Demos again";
 pub const RENAME_TARGET_EXISTS: &str = "a file with the new name is already there";
 /// Why each demo of an Undo stayed put when another program held the
 /// batch's undo log open (#1945); the activity log gets the error itself

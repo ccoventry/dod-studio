@@ -3,7 +3,7 @@
 //! the analyzer cache when it has one and by parsing it (about a second)
 //! when it doesn't, on a few threads, with progress and Cancel.
 
-use native::demo_rename::{self, DemoFacts, RenameOutcome, RenamePair, UndoableBatch};
+use native::demo_rename::{self, DemoFacts, ListedRename, RenameOutcome, UndoableBatch};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -174,16 +174,17 @@ fn rename_counter(app: &AppHandle) -> impl FnMut(usize, usize) + '_ {
 #[tauri::command]
 pub async fn demo_rename_apply(
     app_handle: AppHandle,
-    renames: Vec<RenamePair>,
+    renames: Vec<ListedRename>,
 ) -> Result<RenameOutcome, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let outcome = demo_rename::apply_reporting(
+        let outcome = demo_rename::apply_listed(
             &renames,
             &log_dir(),
             &convert_records(),
             &mut rename_counter(&app_handle),
         );
         native::log_markdown(&outcome_log("renamed", renames.len(), &outcome));
+        log_failures(&outcome);
         Ok(outcome)
     }))
     .await
@@ -209,6 +210,17 @@ fn outcome_log(what: &str, asked: usize, outcome: &RenameOutcome) -> String {
     line
 }
 
+/// A line in the activity log for each demo that kept its name, and why: the
+/// page names the first only.
+fn log_failures(outcome: &RenameOutcome) {
+    for failed in &outcome.failed {
+        native::log_markdown(&crate::messages::demo_not_renamed(
+            std::path::Path::new(&failed.from).display(),
+            &failed.error,
+        ));
+    }
+}
+
 /// Puts the newest batch back.
 #[tauri::command]
 pub async fn demo_rename_undo(app_handle: AppHandle) -> Result<RenameOutcome, String> {
@@ -223,6 +235,7 @@ pub async fn demo_rename_undo(app_handle: AppHandle) -> Result<RenameOutcome, St
             outcome.renamed.len() + outcome.failed.len(),
             &outcome,
         ));
+        log_failures(&outcome);
         Ok(outcome)
     }))
     .await

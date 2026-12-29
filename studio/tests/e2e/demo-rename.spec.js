@@ -9,7 +9,7 @@ import { test, expect } from './fixtures.js';
 // native::demo_rename::DemoFacts, as serde sends it.
 const MODIFIED = new Date(2026, 8, 28, 12).getTime() / 1000;
 const facts = (fileName, extra = {}) => ({
-  path: `C:\\demos\\${fileName}`, file_name: fileName, map: 'dod_anzio', modified_unix_secs: MODIFIED,
+  path: `C:\\demos\\${fileName}`, file_name: fileName, map: 'dod_anzio', modified_unix_secs: MODIFIED, size_bytes: 9,
   demo_type: 'pov', name: 'krod', kills: 31, deaths: 12, side: 'Axis',
   teams: [{ side: 'Allies', tag: 'dicE' }, { side: 'Axis', tag: 'gskiLL' }], error: null, ...extra,
 });
@@ -137,12 +137,13 @@ test('Rename confirms, sends only the renames, follows them, and Undo puts them 
   await page.click('#rename-list-btn');
   await page.click('#rename-apply-btn');
   await expect(page.locator('#themed-confirm-title')).toHaveText('Rename 2 demos?');
+  await expect(page.locator('#themed-confirm-message')).toContainText('They are in C:\\demos.');
   await page.click('#themed-confirm-ok-btn');
 
   const sent = await page.evaluate(() => window.__mockInvocations.find((c) => c.cmd === 'demo_rename_apply').args.renames);
   expect(sent).toEqual([
-    { from: 'C:\\demos\\pov1.dem', to: 'C:\\demos\\krod_31k_v_dicE_anzio.dem' },
-    { from: 'C:\\demos\\hltv1.dem', to: 'C:\\demos\\dicE_v_gskiLL_anzio_2026-09-28.dem' },
+    { from: 'C:\\demos\\pov1.dem', to: 'C:\\demos\\krod_31k_v_dicE_anzio.dem', size_bytes: 9, modified_unix_secs: MODIFIED },
+    { from: 'C:\\demos\\hltv1.dem', to: 'C:\\demos\\dicE_v_gskiLL_anzio_2026-09-28.dem', size_bytes: 9, modified_unix_secs: MODIFIED },
   ]);
   // The list now holds the new names, which the templates already give.
   await expect(page.locator('#rename-body tr td:nth-child(2)')).toHaveText(
@@ -224,4 +225,42 @@ test('Rename and Undo count the files on a bar, and end with how many and how lo
   await page.evaluate(() => window.__finishUndo());
   await expect(page.locator('#rename-status')).toHaveText(/^Put back 1 demo in \d+\.\d s\.$/);
   await expect(bar).toHaveJSProperty('hidden', true);
+});
+
+test('another Target Folder empties the list, which was of the folder before it', async ({ page }) => {
+  await loadHarness(page);
+  await page.click('#rename-list-btn');
+  await expect(page.locator('#rename-apply-btn')).toBeEnabled();
+  await page.fill('#audit-target-folder-input', 'E:\\new');
+  await expect(page.locator('#rename-body td')).toHaveText('Choose a Target Folder above and click List Demos.');
+  await expect(page.locator('#rename-apply-btn')).toBeDisabled();
+});
+
+test('a demo that kept its name says why on its row, and a Rename without an Undo says so', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.demo_rename_apply = ({ renames }) => ({
+      renamed: [renames[1]], failed: [{ from: renames[0].from, to: renames[0].to, error: 'the file changed since it was listed' }], log: null,
+    });
+  });
+  await page.click('#rename-list-btn');
+  await page.click('#rename-apply-btn');
+  await page.click('#themed-confirm-ok-btn');
+  await expect(newNames(page).nth(0)).toContainText('kept its name: the file changed since it was listed');
+  await expect(page.locator('#rename-status')).toContainText("These can't be undone: the list of their old names couldn't be saved.");
+});
+
+test('a cancelled list starts unticked when the names need the whole folder', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate((list) => {
+    window.__mockInvokeHandlers.demo_rename_cancel = () => null;
+    window.__mockInvokeHandlers.demo_rename_list = () => new Promise((resolve) => { window.__finishList = () => resolve(list); });
+  }, FACTS);
+  await page.fill('#rename-pov-template', '{match}_{name}');
+  await page.click('#rename-list-btn');
+  await page.click('#rename-cancel-btn');
+  await page.evaluate(() => window.__finishList());
+  await expect(page.locator('#rename-status')).toContainText('unticked: {match} and {half} need every demo of the folder');
+  await expect(page.locator('#rename-body tr').nth(0).locator('input')).not.toBeChecked();
+  await expect(page.locator('#rename-apply-btn')).toBeDisabled();
 });

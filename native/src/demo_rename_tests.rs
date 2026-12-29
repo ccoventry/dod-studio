@@ -9,6 +9,7 @@ fn player(client_id: Option<u8>, name: &str, team: Option<Team>) -> PlayerFacts<
         team,
         kills: 7,
         deaths: 3,
+        score_from_before: false,
     }
 }
 
@@ -1479,4 +1480,113 @@ fn a_link_is_not_renamed_over_the_demo_it_points_at() {
     assert_eq!(outcome.failed.len(), 1);
     assert!(move_with_cache(&dir.join("a.dem"), &dir.join("b.dem")).is_err());
     assert_eq!(text_of(dir.path(), "b.dem").as_deref(), Some("mine"));
+}
+
+/// A name taken for now (a copy put back under the old name) keeps the batch
+/// for one more Undo: given up at once, the next press put back an older one.
+#[test]
+fn an_undo_blocked_by_a_taken_name_is_tried_once_more() {
+    let dir = Scratch::new("rename_undo_taken");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("a.dem"), b"mine").unwrap();
+    std::fs::write(dir.join("c.dem"), b"older").unwrap();
+    assert_eq!(
+        apply(&[pair(&dir, "c.dem", "d.dem")], &logs, &records)
+            .renamed
+            .len(),
+        1
+    );
+    assert_eq!(
+        apply(&[pair(&dir, "a.dem", "b.dem")], &logs, &records)
+            .renamed
+            .len(),
+        1
+    );
+    std::fs::write(dir.join("a.dem"), b"a copy").unwrap();
+    let blocked = undo_last(&logs, &records);
+    assert_eq!(
+        blocked.failed[0].error,
+        crate::messages::RENAME_TARGET_EXISTS
+    );
+    assert!(blocked.given_up.is_empty(), "{blocked:?}");
+    std::fs::remove_file(dir.join("a.dem")).unwrap();
+    assert_eq!(undo_last(&logs, &records).renamed.len(), 1);
+    assert_eq!(text_of(dir.path(), "a.dem").as_deref(), Some("mine"));
+    assert_eq!(text_of(dir.path(), "d.dem").as_deref(), Some("older"));
+}
+
+/// The list's names are of the demos that were listed: another recording under
+/// a listed name since keeps its own.
+#[test]
+fn a_demo_changed_since_it_was_listed_keeps_its_name() {
+    let dir = Scratch::new("rename_changed");
+    let logs = dir.join("logs");
+    for name in ["a.dem", "b.dem", "c.dem"] {
+        std::fs::write(dir.join(name), b"listed").unwrap();
+    }
+    let listed = |from: &str, to: &str| {
+        let pair = pair(&dir, from, to);
+        let (size_bytes, modified_unix_secs) = size_and_date(Path::new(&pair.from));
+        ListedRename {
+            pair,
+            size_bytes,
+            modified_unix_secs,
+        }
+    };
+    let mut renames = vec![listed("a.dem", "a2.dem"), listed("b.dem", "b2.dem")];
+    // One the list knew nothing of is not held back for it.
+    renames.push(ListedRename {
+        size_bytes: None,
+        modified_unix_secs: None,
+        ..listed("c.dem", "c2.dem")
+    });
+    std::fs::write(dir.join("a.dem"), b"recorded over it").unwrap();
+    let outcome = apply_listed(&renames, &logs, &dir.join("p47"), &mut |_, _| {});
+    assert_eq!(outcome.renamed.len(), 2, "{outcome:?}");
+    assert_eq!(outcome.failed.len(), 1);
+    assert_eq!(
+        outcome.failed[0].error,
+        crate::messages::RENAME_CHANGED_SINCE_LISTED
+    );
+    assert_eq!(
+        text_of(dir.path(), "a.dem").as_deref(),
+        Some("recorded over it")
+    );
+    // As the page sends one.
+    let sent = r#"{"from":"x","to":"y","size_bytes":1,"modified_unix_secs":null}"#;
+    let sent: ListedRename = serde_json::from_str(sent).unwrap();
+    assert_eq!((sent.pair.from.as_str(), sent.size_bytes), ("x", Some(1)));
+}
+
+/// A file made as `aux.dem` through a verbatim path can't be opened or renamed
+/// by its normal one, by the game, Explorer or an Undo.
+#[test]
+fn a_name_windows_keeps_for_a_device_is_refused() {
+    let dir = Scratch::new("rename_reserved");
+    std::fs::write(dir.join("a.dem"), b"a").unwrap();
+    for name in ["aux.dem", "CON.dem", "nul.dem", "com1.dem", "Lpt9.x.dem"] {
+        let why = refusal(&pair(&dir, "a.dem", name));
+        assert_eq!(why, Some(crate::messages::rename_bad_name(name)));
+    }
+    for name in ["auxx.dem", "a_con.dem", "com10.dem"] {
+        assert_eq!(refusal(&pair(&dir, "a.dem", name)), None, "{name}");
+    }
+}
+
+/// A batch's own demos look like nobody's recording once renamed: the
+/// clean-up no longer knows them, and a running batch loses its next one.
+#[test]
+fn a_batchs_own_demos_are_not_listed() {
+    let dir = Scratch::new("rename_chain");
+    for name in [
+        "dodstudio_chain_01.dem",
+        "Dodstudio_Chain_02.DEM",
+        "dodstudio_primer.dem",
+        "dodstudio_chain_x.dem",
+        "mine.dem",
+    ] {
+        std::fs::write(dir.join(name), b"x").unwrap();
+    }
+    let names: Vec<String> = demos_in(dir.path()).iter().map(|p| file_name(p)).collect();
+    assert_eq!(names, ["dodstudio_chain_x.dem", "mine.dem"]);
 }

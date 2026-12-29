@@ -161,6 +161,11 @@ pub fn demo_file_not_found(demo_path: &str) -> String {
     format!("Demo file not found: {}", demo_path)
 }
 
+/// A demo Rename Demos or its Undo left with the name it had, and why.
+pub fn demo_not_renamed(path: impl Display, why: &str) -> String {
+    format!("[rename] {path} kept its name: {why}")
+}
+
 /// The Demo Auditor's renamer was given a folder that isn't there (#469).
 pub fn rename_folder_not_found(folder: &str) -> String {
     format!("Folder not found: {folder}")

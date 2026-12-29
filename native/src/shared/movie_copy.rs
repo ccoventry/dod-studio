@@ -18,6 +18,8 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::paths::is_reserved_name;
+
 /// The name Setup suggests.
 pub const DEFAULT_COPY_NAME: &str = "dod_movies";
 
@@ -31,12 +33,6 @@ pub const FREE_SPACE_HEADROOM_BYTES: u64 = 1024 * 1024 * 1024;
 /// Bytes read and written at a time; the cancel flag is checked between
 /// chunks, so Cancel stops a multi-GB demo within a few milliseconds.
 const CHUNK_BYTES: usize = 1024 * 1024;
-
-/// Windows device names: a folder can't carry them.
-const RESERVED_NAMES: &[&str] = &[
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
-];
 
 /// Why a copy can't take the name, for the name box to say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -59,7 +55,7 @@ pub fn copy_name_problem(game_root: &Path, name: &str) -> Option<NameProblem> {
     if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Some(NameProblem::BadChar);
     }
-    if RESERVED_NAMES.contains(&name.to_ascii_lowercase().as_str()) {
+    if is_reserved_name(name) {
         return Some(NameProblem::Reserved);
     }
     if existing_names(game_root)
