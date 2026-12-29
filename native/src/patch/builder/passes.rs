@@ -187,7 +187,7 @@ mod tests {
 
     /// HLAE writes `hudcolor` and `hudalpha` beside the picture with
     /// `mirv_movie_separate_hud 1`: whole raw frames, or lossless video at half
-    /// the picture's bill each. OBS captures one picture, and an AGR take keeps
+    /// the picture's bill for the two. OBS captures one picture, and an AGR take keeps
     /// none.
     #[test]
     fn a_take_is_billed_for_its_separate_hud_streams_where_hlae_writes_them() {
@@ -201,17 +201,17 @@ mod tests {
             plan_batch(&highlights, &config).swap_remove(0).block_bytes
         };
         for (mode, codec, factor) in [
-            (Mode::FrameSequence, CaptureCodec::UtVideo, 3),
-            (Mode::DirectToVideo, CaptureCodec::RawVideo, 3),
-            (Mode::DirectToVideo, CaptureCodec::UtVideo, 2),
-            (Mode::Obs, CaptureCodec::UtVideo, 1),
-            (Mode::Agr, CaptureCodec::UtVideo, 1),
+            (Mode::FrameSequence, CaptureCodec::UtVideo, 3.0),
+            (Mode::DirectToVideo, CaptureCodec::RawVideo, 3.0),
+            (Mode::DirectToVideo, CaptureCodec::UtVideo, 1.5),
+            (Mode::Obs, CaptureCodec::UtVideo, 1.0),
+            (Mode::Agr, CaptureCodec::UtVideo, 1.0),
         ] {
             let one = bill(mode, codec, "mirv_movie_separate_hud 0");
             assert!(one[0] > 0, "{mode:?}");
             assert_eq!(
                 bill(mode, codec, "mirv_movie_separate_hud 1"),
-                [one[0] * factor],
+                [(one[0] as f64 * factor) as u64],
                 "{mode:?} {codec:?}"
             );
         }

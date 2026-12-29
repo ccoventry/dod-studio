@@ -363,7 +363,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
     let Some(dir) = game_mod_dir(&request.game_path) else {
         return CfgReport::default();
     };
-    let scan = crate::game_config::cfg_scan::scan(&dir);
+    let scan = crate::game_config::init_stated::scan_for_report(&dir);
     let config_cfg_writable = config_cfg_is_writable(&dir);
     let cfg = pipeline_config(&request);
     let effective_commands = crate::game_config::final_init_commands(&cfg);

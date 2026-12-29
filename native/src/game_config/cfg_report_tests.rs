@@ -1544,3 +1544,27 @@ fn separate_hud_is_reported_wherever_it_is_typed() {
     assert!(cfg_report(request(vec![hud], vec![])).separate_hud);
     assert!(cfg_report(request(vec![], vec![scheduled])).separate_hud);
 }
+
+/// A config saved while Studio is open counts in the next report, the HUD
+/// streams and the ring as much as the rows the report lists itself.
+#[test]
+fn a_report_follows_a_start_up_config_edited_since_the_last_one() {
+    let (root, game_path) = fake_game("edited_since");
+    let movie = root.join("dod").join("movie.cfg");
+    let report = || {
+        cfg_report(CfgReportRequest {
+            game_path: game_path.clone(),
+            decal_flush: Some(true),
+            ..Default::default()
+        })
+    };
+    let before = report();
+    assert!(!before.separate_hud);
+    assert!(before.decal_flush_is_noop, "movie.cfg states r_decals 0");
+    std::fs::write(&movie, "r_decals 512\nmirv_movie_separate_hud 1\n").unwrap();
+    let after = report();
+    assert!(after.separate_hud);
+    assert!(!after.decal_flush_is_noop);
+    std::fs::write(&movie, "r_decals 512\n").unwrap();
+    assert!(!report().separate_hud);
+}

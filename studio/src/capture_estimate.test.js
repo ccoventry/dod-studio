@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
-import { streakSeconds, streakKillSeconds, rampSavedSeconds, computeRequiredCaptureBytes, AGR_BYTES_PER_FRAME, bytesPerFrameFor, separateHudFactor, obsBytesPerSecond } from './capture_estimate.js';
+import { streakSeconds, streakKillSeconds, rampSavedSeconds, computeRequiredCaptureBytes, AGR_BYTES_PER_FRAME, bytesPerFrameFor, separateHudFactor, RAW_SEPARATE_HUD_FACTOR, LOSSLESS_SEPARATE_HUD_FACTOR, obsBytesPerSecond } from './capture_estimate.js';
 
 const opts = {
   preRollSeconds: 2, postRollSeconds: 0.6,
@@ -55,9 +56,16 @@ describe('separateHudFactor', () => {
   it('counts the HUD streams where HLAE writes them to disk', () => {
     expect(separateHudFactor('frame_sequence', 'utvideo', true)).toBe(3);
     expect(separateHudFactor('direct_to_video', 'rawvideo', true)).toBe(3);
-    expect(separateHudFactor('direct_to_video', 'utvideo', true)).toBe(2);
+    expect(separateHudFactor('direct_to_video', 'utvideo', true)).toBe(1.5);
     expect(separateHudFactor('obs', 'utvideo', true)).toBe(1);
     expect(separateHudFactor('agr', 'utvideo', true)).toBe(1);
+  });
+
+  it('has the factors the batch bills by', () => {
+    const disk = readFileSync(new URL('../../native/src/sys/disk.rs', import.meta.url), 'utf8');
+    const rust = (name) => Number(disk.match(new RegExp(`const ${name}: f64 = ([\\d.]+);`))?.[1]);
+    expect(rust('RAW_SEPARATE_HUD_FACTOR')).toBe(RAW_SEPARATE_HUD_FACTOR);
+    expect(rust('LOSSLESS_SEPARATE_HUD_FACTOR')).toBe(LOSSLESS_SEPARATE_HUD_FACTOR);
   });
 
   it('leaves a take with the HUD in its picture as it is', () => {

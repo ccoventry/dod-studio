@@ -155,17 +155,20 @@ export function bytesPerFrameFor(mode, codec, width, height) {
   return undefined;
 }
 
+/** Three raw streams, or a lossless video with both HUD streams at half of it.
+ *  Mirror `sys::disk`'s constants of these names (a test checks they agree). */
+export const RAW_SEPARATE_HUD_FACTOR = 3;
+export const LOSSLESS_SEPARATE_HUD_FACTOR = 1.5;
+
 /**
  * How many times its picture a take is billed at when HLAE writes the HUD as
  * two streams of its own (`mirv_movie_separate_hud`, the config report's
- * `separateHud`): three raw streams, or a lossless video with each HUD stream
- * at half of it. OBS captures one picture and AGR keeps none, so neither
- * grows. Mirrors `sys::disk::RAW_SEPARATE_HUD_FACTOR` and
- * `LOSSLESS_SEPARATE_HUD_FACTOR`, as `block_byte_estimate` uses them.
+ * `separateHud`). OBS captures one picture and AGR keeps none, so neither
+ * grows. As `block_byte_estimate` has it.
  */
 export function separateHudFactor(mode, codec, separateHud) {
   if (!separateHud || mode === 'obs' || mode === 'agr') return 1;
-  return mode === 'direct_to_video' && codec !== 'rawvideo' ? 2 : 3;
+  return mode === 'direct_to_video' && codec !== 'rawvideo' ? LOSSLESS_SEPARATE_HUD_FACTOR : RAW_SEPARATE_HUD_FACTOR;
 }
 
 /**

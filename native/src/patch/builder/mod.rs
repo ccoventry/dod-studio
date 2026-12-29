@@ -234,9 +234,9 @@ fn block_byte_estimate(config: &PatcherConfig, streak: &CaptureStreak, demo_fps:
 
 /// `picture_bytes` for a take whose HUD stays in the picture, `factor` times
 /// that when HLAE writes it as streams of its own.
-fn with_hud_streams(config: &PatcherConfig, picture_bytes: u64, factor: u64) -> u64 {
+fn with_hud_streams(config: &PatcherConfig, picture_bytes: u64, factor: f64) -> u64 {
     if crate::game_config::separate_hud(config) {
-        picture_bytes.saturating_mul(factor)
+        (picture_bytes as f64 * factor) as u64
     } else {
         picture_bytes
     }

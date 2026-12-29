@@ -32,6 +32,15 @@ fn stated_by_init(config: &PatcherConfig) -> Option<bool> {
         .map(|(_, value)| is_on(value))
 }
 
+/// The console line that gives a game that is already open the value it would
+/// have had at a launch: what the configs it runs then set, else off. The open
+/// game keeps what an earlier batch, a config edited since or the console left
+/// on, and HLAE would then write streams the batch planned no room for, with
+/// the HUD missing from the picture. The batch's own commands run after it.
+pub fn at_launch_line(config: &PatcherConfig) -> String {
+    format!("{SEPARATE_HUD} {}", u8::from(on_in_game_config(config)))
+}
+
 fn on_in_game_config(config: &PatcherConfig) -> bool {
     game_dir_for(config).is_some_and(|dir| {
         cfg_scan::scan_cached(&dir)
@@ -94,6 +103,29 @@ mod tests {
         )));
     }
 
+    /// A Seek Between Clips batch runs both lists through the console, so an
+    /// `exec` there runs its config; a patched batch's demo filter drops it.
+    #[test]
+    fn a_config_a_command_execs_counts_only_when_the_batch_runs_it() {
+        let (root, exe) = fake_game("separate_hud_exec", "echo hi\n", None);
+        std::fs::write(
+            root.join("dod").join("hud.cfg"),
+            "mirv_movie_separate_hud 1\n",
+        )
+        .unwrap();
+        for (init, scheduled) in [
+            (&["exec hud.cfg"][..], &[][..]),
+            (&[][..], &["exec hud.cfg"][..]),
+        ] {
+            let mut config = typed(init, scheduled);
+            config.game_path = exe.to_string_lossy().to_string();
+            config.hook_runs_batch = true;
+            assert!(separate_hud(&config), "{init:?} {scheduled:?}");
+            config.hook_runs_batch = false;
+            assert!(!separate_hud(&config), "{init:?} {scheduled:?}");
+        }
+    }
+
     #[test]
     fn a_config_the_game_runs_turns_it_on_until_initial_commands_say_otherwise() {
         let (_root, exe) = fake_game(
@@ -108,5 +140,6 @@ mod tests {
         assert!(separate_hud(&config));
         config.init_commands = vec!["mirv_movie_separate_hud 0".to_string()];
         assert!(!separate_hud(&config));
+        assert_eq!(at_launch_line(&config), "mirv_movie_separate_hud 1");
     }
 }

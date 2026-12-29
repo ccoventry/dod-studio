@@ -27,14 +27,17 @@ pub fn calculate_lossless_video_bytes(w: i32, h: i32, fps: i32, duration_secs: f
 /// `hudalpha` are whole frames, 3 bytes a pixel like `all`. A 17-block batch
 /// took about 300 GB for the 309 s it captured at 1280x720 and 120 fps, three
 /// times the 102 GB one stream is.
-pub const RAW_SEPARATE_HUD_FACTOR: u64 = 3;
+pub const RAW_SEPARATE_HUD_FACTOR: f64 = 3.0;
 
 /// The same for a lossless video take, where the mostly flat HUD streams
-/// compress far better than the picture: each is billed at half of it, 1 byte
-/// a pixel. Measured with Ut Video at 1280x720: 428 MB for `hudcolor` over
-/// 1,218 frames, 0.38 bytes a pixel (`docs/direct_to_video_capture.md`). One
-/// clip's figure, so the bound leaves room for a busier HUD.
-pub const LOSSLESS_SEPARATE_HUD_FACTOR: u64 = 2;
+/// compress far better than the picture: both together are billed at half of
+/// it, 1 byte a pixel. Rests on one Ut Video clip at 1280x720, 1,218 frames:
+/// 428 MB for `hudcolor`, 0.38 bytes a pixel beside the picture's 1.06
+/// (`docs/direct_to_video_capture.md`, "Separate HUD does not survive").
+/// `hudalpha` was only measured as a flat white frame (0.12); a real matte is
+/// the same HUD in one shade, so it is taken to need no more than `hudcolor`.
+/// That makes 0.76 at most, and the bill leaves about 30% for a busier HUD.
+pub const LOSSLESS_SEPARATE_HUD_FACTOR: f64 = 1.5;
 
 /// What an OBS take is billed at, in MB (10^6 bytes) per minute, for each
 /// OBS Quality setting (#1096): the largest take measured in #1060 at

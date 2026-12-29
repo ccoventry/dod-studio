@@ -1124,6 +1124,14 @@ pub fn hlae_reusing_open_game(pid: u32) -> String {
     )
 }
 
+/// The value a batch gives the open game's HUD streams, `line`: a value typed
+/// in its console ends there, so the log says what replaced it.
+pub fn open_game_hud_streams(line: impl Display) -> String {
+    format!(
+        "[HLAE] The open game gets `{line}`, as a launch would leave it, before the batch's own commands"
+    )
+}
+
 pub fn hlae_spawned(pid: u32) -> String {
     format!("[HLAE] Spawned (PID {pid})")
 }
