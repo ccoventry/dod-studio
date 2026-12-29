@@ -22,6 +22,7 @@ use hl_demo_auditor::{
     AuditProgress, Backup, DuplicateGroup, KeyCache, ZipRef, find_duplicates_in, scan_roots,
     scan_roots_and_zips,
 };
+use native::sys::file_identity::is_same_file;
 use native::utils::plural::{counted, plural};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -132,6 +133,29 @@ fn audit_rows(
         })
         .collect();
     (groups, backed_up)
+}
+
+/// Takes the rows out of `groups` that lead to a file listed above them in
+/// their group: a NAS listed by its name and by its address, or a hard link.
+/// Deleting one would free nothing, or delete the kept copy. How many rows
+/// went; a group left with one file goes too.
+fn drop_repeated_files(groups: &mut Vec<SerializedDuplicateGroup>) -> usize {
+    let mut dropped = 0;
+    for group in groups.iter_mut() {
+        let mut files: Vec<AuditFile> = Vec::new();
+        for file in std::mem::take(&mut group.files) {
+            let path = Path::new(&file.path);
+            let is_same = |other: &AuditFile| is_same_file(Path::new(&other.path), path);
+            if files.iter().any(is_same) {
+                dropped += 1;
+            } else {
+                files.push(file);
+            }
+        }
+        group.files = files;
+    }
+    groups.retain(|group| group.files.len() > 1);
+    dropped
 }
 
 #[derive(Serialize)]
@@ -528,7 +552,12 @@ pub async fn run_demo_audit_impl(
                     .chain(audit.backups.iter().map(|b| &b.demo)),
             ));
             let keep_rules = KeepRules::new(&game_folders, &rules.1);
-            audit_rows(duplicate_groups, &audit.backups, &keep_rules)
+            let (mut groups, backed_up) = audit_rows(duplicate_groups, &audit.backups, &keep_rules);
+            let repeated = drop_repeated_files(&mut groups);
+            if repeated > 0 {
+                native::log_markdown(&crate::messages::audit_delete::repeated_log(repeated));
+            }
+            (groups, backed_up)
         };
         Ok(AuditOutcome {
             groups,
@@ -643,8 +672,8 @@ fn check_same_contents(copy: &Path, keep: &Path) -> Result<(), Refusal> {
         Ok(false) => {
             return Err(Refusal::Other(crate::messages::copy_is_the_kept_copy(copy)));
         }
-        Err(e) => {
-            let why = crate::messages::copy_may_be_the_kept_copy(copy, keep, e);
+        Err(doubt) => {
+            let why = crate::messages::copy_may_be_the_kept_copy(copy, keep, doubt);
             return Err(Refusal::Other(why));
         }
     }
@@ -698,6 +727,48 @@ fn compare_readers(
     }
 }
 
+/// Compares each of `copies` with the one its group keeps: the pairs that may
+/// be deleted, and why each of the others may not. `on_checked` gets how many
+/// are done. What differs is remembered in `cache`.
+fn check_copies(
+    copies: &[DeleteCopy],
+    cache: &mut KeyCache,
+    on_checked: impl Fn(usize),
+) -> (Vec<CopyAndKept>, Vec<DeleteFailure>) {
+    // By where they lead, so a kept copy ticked by another path is found.
+    let real: Vec<(PathBuf, PathBuf)> = copies
+        .iter()
+        .map(|c| (resolved(Path::new(&c.path)), resolved(Path::new(&c.keep))))
+        .collect();
+    let goes_too = kept_goes_too(&real);
+    let mut deletable = vec![];
+    let mut refused = vec![];
+    for (i, copy) in copies.iter().enumerate() {
+        let (path, keep) = (Path::new(&copy.path), Path::new(&copy.keep));
+        let pair = CopyAndKept::look(path, keep);
+        let checked = check_deletable(path)
+            .map_err(Refusal::Other)
+            .and_then(|()| {
+                if goes_too[i] {
+                    let why = crate::messages::kept_copy_goes_too(path, keep);
+                    return Err(Refusal::Other(why));
+                }
+                check_same_contents(path, keep)
+            });
+        match checked {
+            Ok(()) => deletable.push(pair),
+            Err(refusal) => {
+                if matches!(refusal, Refusal::NotACopy(_)) {
+                    remember_differing(cache, path, keep);
+                }
+                refused.push(refusal.into_failure(copy.path.clone()));
+            }
+        }
+        on_checked(i + 1);
+    }
+    (deletable, refused)
+}
+
 /// Deletes the picked copies: to the Recycle Bin, or for good when
 /// `permanent`. Each is first compared byte for byte with the copy its group
 /// keeps, and one that differs is not deleted, nor one that changed, or whose
@@ -727,36 +798,10 @@ pub fn delete_audit_files_impl(
     let checking = copies.len();
     let cache_file = key_cache_file();
     let mut cache = KeyCache::load(&cache_file);
-    let pairs: Vec<_> = copies
-        .iter()
-        .map(|c| (Path::new(&c.path), Path::new(&c.keep)))
-        .collect();
-    let kept_goes_too = kept_goes_too(&pairs);
-    let mut deletable = vec![];
-    for (i, (path, keep)) in pairs.into_iter().enumerate() {
-        let pair = CopyAndKept::look(path, keep);
-        let checked = check_deletable(path)
-            .map_err(Refusal::Other)
-            .and_then(|()| {
-                if kept_goes_too[i] {
-                    let why = crate::messages::kept_copy_goes_too(path, keep);
-                    return Err(Refusal::Other(why));
-                }
-                check_same_contents(path, keep)
-            });
-        match checked {
-            Ok(()) => deletable.push(pair),
-            Err(refusal) => {
-                if matches!(refusal, Refusal::NotACopy(_)) {
-                    remember_differing(&mut cache, path, keep);
-                }
-                outcome
-                    .failed
-                    .push(refusal.into_failure(copies[i].path.clone()))
-            }
-        }
-        emit("checking", i + 1, checking);
-    }
+    let (deletable, refused) = check_copies(&copies, &mut cache, |done| {
+        emit("checking", done, checking);
+    });
+    outcome.failed = refused;
     let total = deletable.len();
     let mut handled = 0;
     let deleted = delete_unchanged(deletable, DELETED_AT_ONCE, |list| {
@@ -771,7 +816,9 @@ pub fn delete_audit_files_impl(
             native::sys::recycle_bin::recycle(list, |done| emit("deleting", before + done, total))
         }
     });
-    emit("deleting", total, total);
+    if total > 0 {
+        emit("deleting", total, total);
+    }
     for (pair, what) in deleted {
         let path = pair.copy().to_string_lossy().into_owned();
         let error = match what {

@@ -6,6 +6,15 @@ use native::utils::plural::counted;
 /// Failures the delete's log names one by one; the rest are counted.
 const DELETE_FAILURES_LOGGED: usize = 10;
 
+/// The activity log's line for rows an audit left out: paths that lead to a
+/// file its group lists already.
+pub fn repeated_log(count: usize) -> String {
+    format!(
+        "[audit] left out {} to a file that is listed already",
+        counted(count, "more path", "more paths")
+    )
+}
+
 /// The activity log's line when a delete starts.
 pub fn start_log(count: usize, permanent: bool) -> String {
     let how = if permanent {

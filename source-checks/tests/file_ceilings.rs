@@ -98,10 +98,11 @@ const CEILINGS: &[(&str, usize)] = &[
     // `flag_tags`, and the game's maps, passed to each demo's facts
     // (`ScanOptions`).
     ("studio/src-tauri/src/scan_manager.rs", 1201),
-    // Raised from 850: the delete asks whether a copy and its kept one are two
-    // files and still as they were compared, one message each (the rules are
-    // `hl_demo_auditor::kept_copy` and `native::sys::two_files`).
-    ("studio/src-tauri/src/audit_manager.rs", 895),
+    // Raised from 850 to 945 by #2522: the delete's check is a function of its
+    // own with tests, asks whether a copy and its kept one are two files, and
+    // the audit lists a file at two paths once. The rules themselves are
+    // `hl_demo_auditor::kept_copy` and `native::sys::two_files`.
+    ("studio/src-tauri/src/audit_manager.rs", 945),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.

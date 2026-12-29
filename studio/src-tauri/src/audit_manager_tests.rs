@@ -297,6 +297,55 @@ fn the_kept_copy_by_another_path_is_never_deleted() {
     assert!(err.contains("is the copy being kept"), "{err}");
 }
 
+/// The audit lists such a file once, so nothing of it is ticked or counted.
+#[test]
+fn a_file_at_two_paths_is_one_row() {
+    let s = Scratch::new("one_row");
+    let keep = s.file("a.dem", b"abc");
+    let copy = s.file("copy.dem", b"abc");
+    let link = s.0.join("link.dem");
+    std::fs::hard_link(&keep, &link).unwrap();
+    let row = |path: &Path| AuditFile {
+        path: path.to_string_lossy().into_owned(),
+        in_use: None,
+        backups: Vec::new(),
+    };
+    let group = |files: &[&PathBuf]| SerializedDuplicateGroup {
+        size: 3,
+        header_hash: 0,
+        files: files.iter().map(|f| row(f)).collect(),
+    };
+    let mut groups = vec![group(&[&keep, &link, &copy]), group(&[&keep, &link])];
+    assert_eq!(drop_repeated_files(&mut groups), 2);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].files, [row(&keep), row(&copy)]);
+}
+
+#[test]
+fn a_copy_whose_kept_one_is_ticked_too_is_refused_and_the_rest_go_on() {
+    let s = Scratch::new("check_copies");
+    let [a, b, c, other] = ["a.dem", "b.dem", "c.dem", "other.dem"].map(|name| {
+        let last = u8::from(name == "other.dem");
+        s.file(name, &demo_bytes(last))
+    });
+    let pair = |path: &Path, keep: &Path| DeleteCopy {
+        path: path.to_string_lossy().into_owned(),
+        keep: keep.to_string_lossy().into_owned(),
+    };
+    // `a` is kept for `b` and is to go itself, by another spelling.
+    let a_again = s.0.join(".").join("a.dem");
+    let copies = [pair(&b, &a_again), pair(&a, &c), pair(&other, &c)];
+    let done = std::cell::Cell::new(0);
+    let mut cache = KeyCache::default();
+    let (deletable, refused) = check_copies(&copies, &mut cache, |n| done.set(n));
+    assert_eq!(deletable, [CopyAndKept::look(&a, &c)]);
+    assert!(refused[0].error.contains("is ticked to be deleted too"));
+    assert!(!refused[0].not_a_copy);
+    assert!(refused[1].not_a_copy);
+    assert_eq!((refused.len(), done.get()), (2, 3));
+    assert!(cache.has_changes(), "what differs is remembered");
+}
+
 fn kept_order(files: &[&str], rules: &KeepRules) -> Vec<String> {
     order_for_keeping(paths(files), rules)
         .into_iter()

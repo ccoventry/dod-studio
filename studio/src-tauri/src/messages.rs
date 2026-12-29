@@ -751,13 +751,13 @@ pub fn copy_is_the_kept_copy(copy: &Path) -> String {
     format!("Not deleted: {} is the copy being kept", shown(copy))
 }
 
-/// The copy and the kept one can't be told to be two files (#844).
-pub fn copy_may_be_the_kept_copy(copy: &Path, keep: &Path, err: impl Display) -> String {
+/// `why` is a `native::sys::two_files::Doubt` (#844).
+pub fn copy_may_be_the_kept_copy(copy: &Path, keep: &Path, why: impl Display) -> String {
     format!(
-        "Not deleted: {} may be the same file as the copy being kept, {}, by another path: {}",
+        "Not deleted: {} could not be told apart from the copy being kept, {}: {}",
         shown(copy),
         shown(keep),
-        err
+        why
     )
 }
 
