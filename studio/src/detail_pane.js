@@ -26,7 +26,10 @@ import { updateStreakVisuals } from './streak_visuals.js';
 import { partChipHtml, groupName } from './queue_group_row.js';
 import { previewPartOf } from './demo_groups_logic.js';
 import { shiftTickStreaks } from './streak_range_tick.js';
+import { noHighlightsText } from './after_damage_logic.js';
+import { afterDamageRows } from './after_damage_rows.js';
 import { detailDamageWarning } from './detail_damage_warning.js';
+import { escapeHtml } from './html.js';
 import { wireTryButtons } from './watch_in_game_cell.js';
 
 let currentDemo = null;
@@ -457,7 +460,7 @@ function readyToList(streak) {
 
 /** Fills `container` with the look's list of `rows`, under the demo's warning and an HLTV
  *  demo's Player box (look_list.js). */
-function drawLookList(container, rows, { groupView, showPlayer, damageWarning }) {
+function drawLookList(container, rows, { groupView, showPlayer, damageWarning, after }) {
   const shown = rows.filter(({ part, streak }) => isVisibleStreak(part, streak));
   const list = currentLook.list(shown.map(({ part, partIdx, streak }, i) => {
     readyToList(streak);
@@ -467,7 +470,7 @@ function drawLookList(container, rows, { groupView, showPlayer, damageWarning })
     };
   }));
   const hltvDemo = showPlayer ? currentParts.find(listsEveryPlayer) : null;
-  lookList.fill(container, { list, warning: damageWarning, hltvDemo, picked: detailPlayer });
+  lookList.fill(container, { list, warning: damageWarning, after, hltvDemo, picked: detailPlayer });
 }
 
 function drawDetailView(demo, selectedDemoIdx) {
@@ -475,6 +478,10 @@ function drawDetailView(demo, selectedDemoIdx) {
   currentDemoIdx = selectedDemoIdx;
   const groupView = demo ? currentViewOf(demo) : null;
   currentParts = groupView?.parts || (demo ? [demo] : []);
+  // A demo with no single recorder (an HLTV demo) lists every player's
+  // highlights, so each card says whose it is (#247, D18).
+  const showPlayer = currentParts.some(listsEveryPlayer);
+  const after = afterDamageRows(currentParts, { numbers: groupView?.numbers, count: groupView?.count, showPlayer, isVisible: isVisibleStreak });
   updatePreviewButtonStates();
 
   const titleEl = document.querySelector('#detail-demo-title');
@@ -520,18 +527,16 @@ function drawDetailView(demo, selectedDemoIdx) {
   // working on the part it comes from (its clip name, uid and capture).
   const rows = currentParts.flatMap((part, partIdx) =>
     (part.streaks || []).map((streak, streakIdx) => ({ part, partIdx, streak, streakIdx })));
-  // A demo with no single recorder (an HLTV demo) lists every player's
-  // highlights, so each card says whose it is (#247, D18).
-  const showPlayer = currentParts.some(listsEveryPlayer);
   if (currentLook && rows.length) {
-    drawLookList(container, rows, { groupView, showPlayer, damageWarning });
+    drawLookList(container, rows, { groupView, showPlayer, damageWarning, after });
     return;
   }
 
   container.innerHTML = '';
   if (damageWarning) container.append(damageWarning);
   if (rows.length === 0) {
-    container.insertAdjacentHTML('beforeend', `<p style="color: var(--text-muted);">${STRINGS.HIGHLIGHTS.EMPTY_NO_STREAKS}</p>`);
+    container.insertAdjacentHTML('beforeend', `<p style="color: var(--text-muted);">${escapeHtml(noHighlightsText(currentParts))}</p>`);
+    if (after) container.append(after);
     return;
   }
 
@@ -652,6 +657,7 @@ function drawDetailView(demo, selectedDemoIdx) {
   const hltvDemo = showPlayer ? currentParts.find(listsEveryPlayer) : null;
   container.append(listBar(selectAllBox, hltvDemo));
   container.append(list);
+  if (after) container.append(after);
 }
 
 /** The bar over the cards: Select All (`selectAllBox`, null for none), and for an HLTV
