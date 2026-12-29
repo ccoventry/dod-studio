@@ -10,7 +10,6 @@ import { renderPlaceholderChips } from './placeholder_chips.js';
 import {
   DEFAULT_POV_TEMPLATE, DEFAULT_HLTV_TEMPLATE, DEMO_PLACEHOLDERS, DEMO_PLACEHOLDER_GROUPS, WITH_FALLBACK, placeholdersFor,
   parseDemoTemplate, demoValues, planRenames, renamePairs, listProgressView, renameProgressView, renameDoneLine,
-  needsWholeList, noUndoFor,
 } from './demo_rename.js';
 import { showBar, hideBar } from './progress_view.js';
 import { durationTextMs } from './time_format.js';
@@ -58,7 +57,10 @@ let listing = false;
 let listedOnce = false;
 // The Target Folder the listed demos are in.
 let listedFolder = '';
-// Why the last Rename or Undo left a demo as it is, by its path.
+// Whether that list was cancelled, so it holds part of the folder.
+let partial = false;
+// Why the last Rename or Undo left a demo as it is, by its path: `{ error, to }`,
+// `to` the new path that was refused (none for an Undo).
 let failures = new Map();
 let cancelRequested = false;
 let busy = false;
@@ -109,10 +111,10 @@ async function runRenames(kind, count, run, toast) {
   try {
     const outcome = await run();
     doneLine = renameDoneLine(kind, outcome, durationTextMs(Date.now() - started));
-    failures = new Map(outcome.failed.map((f) => [f.from, f.error]));
+    failures = new Map(outcome.failed.map((f) => [f.from, { error: f.error, to: kind === 'undo' ? null : f.to }]));
     followRenames(outcome.renamed);
     if (outcome.renamed.length) showToast(toast(outcome.renamed.length), 'success');
-    if (kind === 'apply' && noUndoFor(outcome)) showToast(STRINGS.DEMO_RENAME.NO_UNDO, 'warning', 10000);
+    if (outcome.without_undo) showToast(STRINGS.DEMO_RENAME.noUndo(outcome.without_undo, outcome.renamed.length), 'warning', 10000);
     reportFailures(outcome.failed);
     reportGivenUp(outcome.given_up ?? []);
   } catch {
@@ -122,9 +124,9 @@ async function runRenames(kind, count, run, toast) {
     hideBar($('#rename-progress'));
     busy = false;
     refresh();
+    forgetOtherFolder();
     if (doneLine) setStatus(doneLine);
     refreshUndo();
-    forgetOtherFolder();
   }
 }
 
@@ -199,8 +201,19 @@ function statusNote(row) {
     case 'skipped': return D.STATUS_SKIPPED;
     case 'unreadable': return D.statusUnreadable(row.error);
     case 'template': return D.STATUS_TEMPLATE;
+    case 'partial': return D.STATUS_PARTIAL;
+    case 'toolong': return D.STATUS_TOO_LONG;
     default: return '';
   }
+}
+
+/** Why the last Rename or Undo left `row`'s demo, while its new name is still
+ *  the one that was refused; '' for none. */
+function failureNote(row) {
+  const failed = failures.get(row.path);
+  if (!failed) return '';
+  if (failed.to === null) return STRINGS.DEMO_RENAME.notPutBack(failed.error);
+  return row.folder + row.to === failed.to ? STRINGS.DEMO_RENAME.keptItsName(failed.error) : '';
 }
 
 function renderTable() {
@@ -248,11 +261,11 @@ function renderTable() {
       next.textContent += ' *';
       next.title = [row.numbered ? STRINGS.DEMO_RENAME.NUMBERED_TITLE : '', STRINGS.DEMO_RENAME.SCORE_BEFORE_TITLE].join(' ').trim();
     }
-    const failed = failures.get(row.path);
+    const failed = failureNote(row);
     if (failed) {
       const why = document.createElement('div');
       why.className = 'rename-note';
-      why.textContent = STRINGS.DEMO_RENAME.keptItsName(failed);
+      why.textContent = failed;
       next.append(why);
     }
     const type = cell('', 'rename-center');
@@ -294,6 +307,7 @@ function refresh() {
     lowercase: templates.lowercase,
     projectTeams: getProjectTeams(),
     selected,
+    partial,
   });
   renderChips();
   renderTable();
@@ -321,6 +335,7 @@ async function listDemos() {
   listing = true;
   facts = [];
   failures = new Map();
+  partial = false;
   listedFolder = folder;
   refresh();
   showListProgress(null);
@@ -336,14 +351,11 @@ async function listDemos() {
     cancelRequested = false;
     hideListProgress();
   }
-  // A match's number and half are told over the whole folder, so part of it
-  // starts unticked under a template that uses them.
-  const { pov, hltv } = getDemoRenameTemplates();
-  const guessed = cancelled && (needsWholeList(pov) || needsWholeList(hltv));
-  selected = new Set(guessed ? [] : facts.map((f) => f.path));
+  partial = cancelled;
+  selected = new Set(facts.map((f) => f.path));
   listedOnce = true;
   refresh();
-  if (cancelled) setStatus(guessed ? STRINGS.DEMO_RENAME.CANCELLED_UNTICKED : STRINGS.DEMO_RENAME.CANCELLED);
+  if (cancelled) setStatus(STRINGS.DEMO_RENAME.CANCELLED);
   forgetOtherFolder();
 }
 

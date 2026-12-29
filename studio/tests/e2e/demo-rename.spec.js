@@ -240,7 +240,7 @@ test('a demo that kept its name says why on its row, and a Rename without an Und
   await loadHarness(page);
   await page.evaluate(() => {
     window.__mockInvokeHandlers.demo_rename_apply = ({ renames }) => ({
-      renamed: [renames[1]], failed: [{ from: renames[0].from, to: renames[0].to, error: 'the file changed since it was listed' }], log: null,
+      renamed: [renames[1]], failed: [{ from: renames[0].from, to: renames[0].to, error: 'the file changed since it was listed' }], log: null, without_undo: 1,
     });
   });
   await page.click('#rename-list-btn');
@@ -248,19 +248,52 @@ test('a demo that kept its name says why on its row, and a Rename without an Und
   await page.click('#themed-confirm-ok-btn');
   await expect(newNames(page).nth(0)).toContainText('kept its name: the file changed since it was listed');
   await expect(page.locator('#rename-status')).toContainText("These can't be undone: the list of their old names couldn't be saved.");
+  // Another new name: the reason was about the one before.
+  await page.fill('#rename-pov-template', '{map}');
+  await expect(newNames(page).nth(0)).toHaveText('anzio.dem');
 });
 
-test('a cancelled list starts unticked when the names need the whole folder', async ({ page }) => {
+test('a cancelled list gives no match numbers, also once {match} is typed after it', async ({ page }) => {
   await loadHarness(page);
   await page.evaluate((list) => {
     window.__mockInvokeHandlers.demo_rename_cancel = () => null;
     window.__mockInvokeHandlers.demo_rename_list = () => new Promise((resolve) => { window.__finishList = () => resolve(list); });
   }, FACTS);
-  await page.fill('#rename-pov-template', '{match}_{name}');
   await page.click('#rename-list-btn');
   await page.click('#rename-cancel-btn');
   await page.evaluate(() => window.__finishList());
-  await expect(page.locator('#rename-status')).toContainText('unticked: {match} and {half} need every demo of the folder');
-  await expect(page.locator('#rename-body tr').nth(0).locator('input')).not.toBeChecked();
+  await expect(page.locator('#rename-status')).toHaveText('Stopped. The demos read so far are listed.');
+  await expect(page.locator('#rename-apply-btn')).toBeEnabled();
+  await page.fill('#rename-pov-template', '{match}_{name}');
+  await page.fill('#rename-hltv-template', '{match}_{map}');
+  await expect(newNames(page).nth(0)).toHaveText('{match} and {half} need the whole folder: click List Demos and let it finish');
   await expect(page.locator('#rename-apply-btn')).toBeDisabled();
+});
+
+test('the last line of a Rename stays when the folder changed meanwhile', async ({ page }) => {
+  await loadHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.demo_rename_apply = ({ renames }) => new Promise((resolve) => {
+      window.__finishRename = () => resolve({ renamed: renames, failed: [], log: null, without_undo: renames.length });
+    });
+  });
+  await page.click('#rename-list-btn');
+  await page.click('#rename-apply-btn');
+  await page.click('#themed-confirm-ok-btn');
+  await page.fill('#audit-target-folder-input', 'E:\\new');
+  await page.evaluate(() => window.__finishRename());
+  await expect(page.locator('#rename-status')).toContainText("These can't be undone");
+  await expect(page.locator('#rename-body td')).toHaveText('Choose a Target Folder above and click List Demos.');
+});
+
+test('a demo an Undo could not put back says why, and names the file in the way', async ({ page }) => {
+  await loadHarness(page, { undoable: { log: 'l', count: 1, created_unix_secs: 1 } });
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.demo_rename_undo = () => ({
+      renamed: [], failed: [{ from: 'C:\\demos\\pov1.dem', to: 'C:\\demos\\old.dem', error: 'a file named old.dem is there now' }], log: 'l', without_undo: 0,
+    });
+  });
+  await page.click('#rename-list-btn');
+  await page.click('#rename-undo-btn');
+  await expect(newNames(page).nth(0)).toContainText('not put back: a file named old.dem is there now');
 });

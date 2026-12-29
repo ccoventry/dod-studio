@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use super::{RenameFailure, RenameOutcome, RenamePair, apply_reporting};
+use super::{BatchLog, LoggedRename, RenameFailure, RenameOutcome, RenamePair, rename_one};
 
 /// One rename, with the demo's size and date when it was listed.
 #[derive(Debug, Clone, Deserialize)]
@@ -29,23 +29,55 @@ impl ListedRename {
     }
 }
 
-/// [`apply_reporting`] for the demos that are still the ones listed; the
-/// others are reported, and keep their names.
+impl From<RenamePair> for ListedRename {
+    /// A rename whatever demo has the name now.
+    fn from(pair: RenamePair) -> Self {
+        Self {
+            pair,
+            size_bytes: None,
+            modified_unix_secs: None,
+        }
+    }
+}
+
+/// [`apply_reporting`](super::apply_reporting) for the demos that are still
+/// the ones listed; the others are reported, and keep their names. Each is
+/// checked right before its own rename: a batch on a slow drive takes a while,
+/// and the game can record over a demo further down it.
 pub fn apply_listed(
     renames: &[ListedRename],
     log_dir: &Path,
     convert_records: &Path,
     on_done: &mut dyn FnMut(usize, usize),
 ) -> RenameOutcome {
-    let (changed, same): (Vec<&ListedRename>, Vec<&ListedRename>) =
-        renames.iter().partition(|r| r.is_another_now());
-    let pairs: Vec<RenamePair> = same.iter().map(|r| r.pair.clone()).collect();
-    let mut outcome = apply_reporting(&pairs, log_dir, convert_records, on_done);
-    outcome.failed.extend(changed.iter().map(|r| RenameFailure {
-        from: r.pair.from.clone(),
-        to: r.pair.to.clone(),
-        error: crate::messages::RENAME_CHANGED_SINCE_LISTED.to_string(),
-    }));
+    let mut outcome = RenameOutcome::default();
+    let todo: Vec<&ListedRename> = (renames.iter())
+        .filter(|r| r.pair.from != r.pair.to)
+        .collect();
+    let mut log = BatchLog::new(log_dir);
+    for (i, listed) in todo.iter().enumerate() {
+        let pair = &listed.pair;
+        let renamed = if listed.is_another_now() {
+            Err(crate::messages::RENAME_CHANGED_SINCE_LISTED.to_string())
+        } else {
+            rename_one(pair, convert_records).map_err(|not_done| not_done.why)
+        };
+        match renamed {
+            Ok(()) => {
+                outcome.renamed.push(pair.clone());
+                log.renamed(LoggedRename::of(pair.clone()));
+            }
+            Err(error) => outcome.failed.push(RenameFailure {
+                from: pair.from.clone(),
+                to: pair.to.clone(),
+                error,
+            }),
+        }
+        on_done(i + 1, todo.len());
+    }
+    let (path, without_undo) = log.finish();
+    outcome.log = path.map(|p| p.to_string_lossy().to_string());
+    outcome.without_undo = without_undo;
     outcome
 }
 

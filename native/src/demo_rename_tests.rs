@@ -29,6 +29,14 @@ fn listed_demos_get_their_match_and_an_unread_one_gets_none() {
             ..DemoFacts::default()
         },
     ];
+    let size = std::fs::metadata(fixture).unwrap().len();
+    assert_eq!(facts[0].size_bytes, Some(size));
+    assert!(!facts[0].score_from_before);
+    // The recorder had kills when the recording started.
+    for player in &mut analysis.state.players {
+        player.has_pre_demo_activity = true;
+    }
+    assert!(facts_from(Path::new(fixture), &analysis).score_from_before);
     analysis::trim_for_grouping(&mut analysis);
     apply_grouping(&mut facts, &[Some(analysis), None]);
     assert_eq!(facts[0].match_number, Some(1));
@@ -341,7 +349,7 @@ fn a_batch_end_that_cannot_take_the_journal_aside_counts_each_rename_once() {
         .share_mode(1)
         .open(journal_of(&log))
         .unwrap();
-    assert_eq!(batch.finish(), Some(log));
+    assert_eq!(batch.finish(), (Some(log), 0));
     assert_eq!(undoable(&logs).map(|b| b.count), Some(renames.len()));
     drop(held);
     assert_eq!(undoable(&logs).map(|b| b.count), Some(renames.len()));
@@ -376,7 +384,7 @@ fn a_journal_held_across_the_last_rename_keeps_its_undo_in_a_log_of_its_own() {
         std::fs::rename(dir.join(from), dir.join(to)).unwrap();
         batch.renamed(logged(&dir, from, to));
     }
-    assert!(batch.finish().is_some());
+    assert_eq!(batch.finish().1, 0);
     drop(held);
     let first = undo_last(&logs, &records);
     let second = undo_last(&logs, &records);
@@ -1506,7 +1514,7 @@ fn an_undo_blocked_by_a_taken_name_is_tried_once_more() {
     let blocked = undo_last(&logs, &records);
     assert_eq!(
         blocked.failed[0].error,
-        crate::messages::RENAME_TARGET_EXISTS
+        crate::messages::rename_undo::name_taken("a.dem")
     );
     assert!(blocked.given_up.is_empty(), "{blocked:?}");
     std::fs::remove_file(dir.join("a.dem")).unwrap();
@@ -1541,9 +1549,19 @@ fn a_demo_changed_since_it_was_listed_keeps_its_name() {
         ..listed("c.dem", "c2.dem")
     });
     std::fs::write(dir.join("a.dem"), b"recorded over it").unwrap();
-    let outcome = apply_listed(&renames, &logs, &dir.join("p47"), &mut |_, _| {});
+    // One of the same size, recorded at another time.
+    std::fs::write(dir.join("d.dem"), b"listed").unwrap();
+    renames.push(listed("d.dem", "d2.dem"));
+    let date = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_100_000_000);
+    let again = std::fs::File::options().write(true).open(dir.join("d.dem"));
+    again.unwrap().set_modified(date).unwrap();
+    let mut counts = Vec::new();
+    let mut on_done = |done, total| counts.push((done, total));
+    let outcome = apply_listed(&renames, &logs, &dir.join("p47"), &mut on_done);
+    assert_eq!(counts, [(1, 4), (2, 4), (3, 4), (4, 4)]);
     assert_eq!(outcome.renamed.len(), 2, "{outcome:?}");
-    assert_eq!(outcome.failed.len(), 1);
+    assert_eq!(outcome.failed.len(), 2);
+    assert!(dir.join("d.dem").exists());
     assert_eq!(
         outcome.failed[0].error,
         crate::messages::RENAME_CHANGED_SINCE_LISTED
@@ -1589,4 +1607,109 @@ fn a_batchs_own_demos_are_not_listed() {
     }
     let names: Vec<String> = demos_in(dir.path()).iter().map(|p| file_name(p)).collect();
     assert_eq!(names, ["dodstudio_chain_x.dem", "mine.dem"]);
+}
+
+/// A batch on a slow drive takes a while, and the game records over a demo
+/// further down it.
+#[test]
+fn a_demo_recorded_over_during_the_batch_keeps_its_name() {
+    let dir = Scratch::new("rename_over_meanwhile");
+    for name in ["a.dem", "b.dem"] {
+        std::fs::write(dir.join(name), b"listed").unwrap();
+    }
+    let renames = [("a.dem", "a2.dem"), ("b.dem", "b2.dem")].map(|(from, to)| {
+        let pair = pair(&dir, from, to);
+        let (size_bytes, modified_unix_secs) = size_and_date(Path::new(&pair.from));
+        ListedRename {
+            pair,
+            size_bytes,
+            modified_unix_secs,
+        }
+    });
+    let mut on_done = |done, _| {
+        if done == 1 {
+            std::fs::write(dir.join("b.dem"), b"recorded over it").unwrap();
+        }
+    };
+    let outcome = apply_listed(&renames, &dir.join("logs"), &dir.join("p47"), &mut on_done);
+    assert_eq!(outcome.renamed.len(), 1, "{outcome:?}");
+    assert!(dir.join("a2.dem").exists() && dir.join("b.dem").exists());
+}
+
+/// The taken name's second refusal lets the batch go, so the older one can be
+/// put back.
+#[test]
+fn an_undo_whose_name_stays_taken_is_given_up_on_the_second_press() {
+    let dir = Scratch::new("rename_undo_stays_taken");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("a.dem"), b"mine").unwrap();
+    apply(&[pair(&dir, "a.dem", "b.dem")], &logs, &records);
+    std::fs::write(dir.join("a.dem"), b"a copy").unwrap();
+    assert!(undo_last(&logs, &records).given_up.is_empty());
+    assert_eq!(undo_last(&logs, &records).given_up.len(), 1);
+    assert_eq!(undoable(&logs), None);
+    assert_eq!(text_of(dir.path(), "a.dem").as_deref(), Some("a copy"));
+    assert_eq!(text_of(dir.path(), "b.dem").as_deref(), Some("mine"));
+}
+
+/// The mirror of a chain (B to C, then A to B) while a convert runs: neither
+/// goes back, and both wait for as long as it takes.
+#[test]
+fn a_mirrored_chain_waits_together_for_a_running_convert() {
+    let dir = Scratch::new("rename_undo_mirror_lock");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("a.dem"), b"a").unwrap();
+    std::fs::write(dir.join("b.dem"), b"b").unwrap();
+    let pairs = [pair(&dir, "b.dem", "c.dem"), pair(&dir, "a.dem", "b.dem")];
+    assert!(apply(&pairs, &logs, &records).failed.is_empty());
+    let held = crate::patch::protocol47_files::lock::try_hold(&records).unwrap();
+    for _ in 0..3 {
+        let undone = undo_last(&logs, &records);
+        assert!(undone.given_up.is_empty(), "{undone:?}");
+        assert_eq!(undoable(&logs).map(|b| b.count), Some(2), "{undone:?}");
+    }
+    drop(held);
+    assert_eq!(undo_last(&logs, &records).renamed.len(), 2);
+    assert_eq!(text_of(dir.path(), "a.dem").as_deref(), Some("a"));
+    assert_eq!(text_of(dir.path(), "b.dem").as_deref(), Some("b"));
+}
+
+/// The drive fills after the first rename: the page has to say how many have
+/// no Undo, not only when none has one.
+#[test]
+fn a_batch_whose_log_could_only_be_partly_saved_says_how_many_have_no_undo() {
+    let dir = Scratch::new("rename_partly_saved");
+    let logs = dir.join("logs");
+    for name in ["a.dem", "b.dem", "c.dem"] {
+        std::fs::write(dir.join(name), b"x").unwrap();
+    }
+    let pairs = [
+        pair(&dir, "a.dem", "a2.dem"),
+        pair(&dir, "b.dem", "b2.dem"),
+        pair(&dir, "c.dem", "c2.dem"),
+    ];
+    // Folders where the journal and the log's temporary file go.
+    let mut on_done = |done, _| {
+        if done == 1 {
+            let log = undoable(&logs).unwrap().log;
+            let tmp = format!("json.{}.tmp", std::process::id());
+            for blocked in [
+                journal_of(Path::new(&log)),
+                Path::new(&log).with_extension(tmp),
+            ] {
+                std::fs::create_dir(blocked).unwrap();
+            }
+        }
+    };
+    let outcome = apply_reporting(&pairs, &logs, &dir.join("p47"), &mut on_done);
+    assert_eq!((outcome.renamed.len(), outcome.without_undo), (3, 2));
+    assert_eq!(undoable(&logs).unwrap().count, 1);
+    // Saved whole, all of them have one.
+    std::fs::write(dir.join("d.dem"), b"x").unwrap();
+    let whole = apply(
+        &[pair(&dir, "d.dem", "d2.dem")],
+        &dir.join("l2"),
+        &dir.join("p47"),
+    );
+    assert_eq!(whole.without_undo, 0);
 }

@@ -10,3 +10,8 @@ pub const OTHER_DRIVE: &str = "another drive has that letter now, not the one th
 /// An Undo that found another demo under the name it gave.
 pub const OTHER_DEMO: &str =
     "another demo has that name now (its size is different), so it was left alone";
+
+/// An Undo whose demo's old name, `name`, a file has now.
+pub fn name_taken(name: &str) -> String {
+    format!("a file named {name} is there now; move it and click Undo Last Rename again")
+}
