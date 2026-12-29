@@ -1,114 +1,59 @@
 //! "Open Folder" and "Show in folder" all over Studio: the system's file
 //! manager, with the file or folder picked.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// Reveals a file or folder in the OS file explorer, selecting it if the
-/// platform supports that. Explorer never says that it couldn't: it opens
-/// Documents instead, so `path`, which may be as the user typed it, is put
-/// the way Explorer reads it first.
+/// Shows a file or folder in the system's file manager, picked. `path` may be
+/// as the user typed it.
+///
+/// Through the shell's own call, never `explorer /select,<path>`: Explorer
+/// reads that line its own way, and what it can't find it answers with the
+/// Documents folder and no error.
 pub fn reveal(path: &str) -> Result<(), String> {
-    let file = Path::new(path);
-
-    if !file.exists() {
+    if !Path::new(path).exists() {
         return Err(crate::messages::path_no_longer_exists(path));
     }
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-
-        // `..`, doubled separators and a folder relative to Studio's own.
-        let whole = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
-        std::process::Command::new("explorer")
-            .raw_arg(select_argument(&hl_demo_auditor::shown_path(&whole)))
-            .spawn()
-            .map_err(crate::messages::failed_to_open_explorer)?;
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg("-R")
-            .arg(file)
-            .spawn()
-            .map_err(crate::messages::failed_to_open_finder)?;
-    }
-
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        // Linux fallback: no universal "select this file" behavior, so just
-        // open the parent directory via the desktop's default file manager.
-        let parent = file
-            .parent()
-            .ok_or(crate::messages::NO_PARENT_DIRECTORY_FOR_PATH)?;
-        std::process::Command::new("xdg-open")
-            .arg(parent)
-            .spawn()
-            .map_err(crate::messages::failed_to_open_folder)?;
-    }
-
-    Ok(())
+    tauri_plugin_opener::reveal_item_in_dir(as_shell_reads_it(path))
+        .map_err(crate::messages::failed_to_open_explorer)
 }
 
-/// What follows `explorer` to have it pick `path`. Quoted here, not by
-/// `Command`, whose quoting is for programs that read their arguments as C
-/// does. Explorer reads its own way: a `\` doubled before the closing quote is
-/// lost on it, and an unquoted comma ends the path. No Windows path holds a
-/// quote.
-#[cfg_attr(not(windows), allow(dead_code, reason = "called only on Windows"))]
-fn select_argument(path: &str) -> String {
-    let path = path.replace('/', "\\");
-    let folder = path.trim_end_matches('\\');
-    // A drive is `C:\`; `C:` alone is the folder the program is in there. It
-    // needs no quotes, and one after its `\` could read as part of the path.
-    if folder.len() == 2 && folder.ends_with(':') {
-        return format!("/select,{folder}\\");
-    }
-    format!("/select,\"{folder}\"")
+/// `path` with the system's own separators, and none after the last name.
+fn as_shell_reads_it(path: &str) -> PathBuf {
+    Path::new(path).components().collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// As typed into a capture folder's box. In the real app the first and
-    /// `X:/caps` opened Documents (2026-12-29).
+    /// Compared as text: two paths that differ in a last separator are equal.
+    fn read(path: &str) -> String {
+        as_shell_reads_it(path).display().to_string()
+    }
+
+    /// As typed into a capture folder's box. Given to `explorer /select,` as
+    /// they are, `X:\my caps\` and `X:/caps` opened Documents.
+    #[cfg(windows)]
     #[test]
-    fn a_folder_as_typed_is_put_as_explorer_reads_it() {
+    fn a_folder_as_typed_is_put_as_the_shell_reads_it() {
         for typed in [r"X:\my caps\", "X:/my caps", "X:/my caps/", r"X:\my caps"] {
-            assert_eq!(select_argument(typed), r#"/select,"X:\my caps""#, "{typed}");
+            assert_eq!(read(typed), r"X:\my caps", "{typed}");
         }
-        for typed in ["X:/caps", r"X:\caps\"] {
-            assert_eq!(select_argument(typed), r#"/select,"X:\caps""#, "{typed}");
-        }
+        assert_eq!(read("X:/"), r"X:\");
+        assert_eq!(read(r"\\nas\d\my caps\"), r"\\nas\d\my caps");
     }
 
+    #[cfg(not(windows))]
     #[test]
-    fn a_comma_stays_in_the_path() {
-        assert_eq!(
-            select_argument(r"X:\caps,old\a.dem"),
-            r#"/select,"X:\caps,old\a.dem""#
-        );
-    }
-
-    #[test]
-    fn a_drive_keeps_its_separator_and_a_share_loses_it() {
-        for drive in [r"X:\", "X:/"] {
-            assert_eq!(select_argument(drive), r"/select,X:\", "{drive}");
-        }
-        assert_eq!(
-            select_argument(r"\\nas\my caps\"),
-            r#"/select,"\\nas\my caps""#
-        );
+    fn a_folder_loses_its_last_separator() {
+        assert_eq!(read("/x/my caps/"), "/x/my caps");
+        assert_eq!(read("/"), "/");
     }
 
     #[test]
     fn what_is_gone_is_said_and_nothing_opens() {
-        let gone = crate::test_support::Scratch::new("reveal")
-            .path()
-            .join("gone");
-        let path = gone.display().to_string();
+        let scratch = crate::test_support::Scratch::new("reveal");
+        let path = scratch.path().join("gone").display().to_string();
         assert_eq!(
             reveal(&path),
             Err(crate::messages::path_no_longer_exists(&path))

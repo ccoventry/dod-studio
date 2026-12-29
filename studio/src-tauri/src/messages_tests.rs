@@ -237,15 +237,6 @@ fn audit_manager_messages_match_their_original_inline_text() {
         failed_to_open_explorer("not found"),
         format!("Failed to open Explorer: {}", "not found")
     );
-    assert_eq!(
-        failed_to_open_finder("not found"),
-        format!("Failed to open Finder: {}", "not found")
-    );
-    assert_eq!(NO_PARENT_DIRECTORY_FOR_PATH, "No parent directory for path");
-    assert_eq!(
-        failed_to_open_folder("not found"),
-        format!("Failed to open folder: {}", "not found")
-    );
 }
 
 #[test]
