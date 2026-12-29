@@ -132,7 +132,7 @@ mod tests {
             cancelled: false,
             walk_secs: 5.0,
             key_secs: 1.55,
-            ask_secs: 0.04,
+            ask_secs: 0.25,
             demos: 3217,
             groups: 1007,
             copies: 1909,
@@ -148,7 +148,7 @@ mod tests {
         };
         assert_eq!(
             end_log(&times),
-            "[audit] finished after 6.6 s (walk 5.0 s, keys 1.6 s): 3217 demos checked, \
+            "[audit] finished after 6.8 s (walk 5.0 s, keys 1.6 s): 3217 demos checked, \
              1007 groups with copies, 1909 copies, 129.00 GB; opened 2930 starts, 2919 ends, \
              0 whole files, the rest remembered"
         );
@@ -163,7 +163,7 @@ mod tests {
             end_log(&times)
         );
         times.cancelled = true;
-        assert_eq!(end_log(&times), "[audit] cancelled after 6.6 s");
+        assert_eq!(end_log(&times), "[audit] cancelled after 6.8 s");
     }
 
     #[test]
