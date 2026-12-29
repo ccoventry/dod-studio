@@ -37,6 +37,7 @@ pub mod game_requests;
 pub mod game_reuse;
 pub mod hd;
 pub mod headshot_louder;
+pub mod hlae_release;
 pub mod hook_dll;
 pub mod kill_gaps;
 pub mod killfeed_layout;
@@ -697,16 +698,6 @@ pub fn rename_undo_waiting(count: usize, log: impl Display) -> String {
         "[Rename Demos] {} could not be undone for now and {} tried again on the next Undo (log {log})",
         counted(count, "rename", "renames"),
         plural(count, "is", "are")
-    )
-}
-
-/// A second Undo put none of these waiting renames back, so they were given
-/// up. Once none waits, the next Undo reaches the batch before.
-pub fn rename_undo_given_up(count: usize, log: impl Display) -> String {
-    format!(
-        "[Rename Demos] {} still could not be undone and {} given up (log {log})",
-        counted(count, "rename", "renames"),
-        plural(count, "was", "were")
     )
 }
 

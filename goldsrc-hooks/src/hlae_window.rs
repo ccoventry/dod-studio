@@ -906,6 +906,7 @@ mod tests {
     /// which nothing else would end (#2168).
     #[test]
     fn a_start_up_watch_that_did_not_start_lifts_the_hold() {
+        let _turn = crate::other_desktop::testing::my_turn();
         crate::behind_imports::STARTING_BEHIND.store(true, Ordering::Release);
         let ((), refused) = crate::threads::failing(|| start_watch(|| {}));
         assert_eq!(refused, 1);

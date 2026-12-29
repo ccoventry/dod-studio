@@ -1,6 +1,6 @@
 // queue_tracked_badge.js
-// The bookmark beside a demo with work on it, in the queue's rows (master_pane.js) and
-// on the new look's cards (demo_card.js).
+// The bookmark beside a demo with work on it, in the queue's rows (master_pane.js). The
+// new look's cards say it with their number of highlights instead (demo_card.js).
 
 // Feather "bookmark" icon, same stroke="currentColor" pattern as
 // list_editor.js's trash icon — WebView2 renders emoji as a flat monochrome

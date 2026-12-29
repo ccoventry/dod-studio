@@ -1,4 +1,5 @@
 mod activity_log_cmd;
+mod after_damage_cmd;
 mod analyzer_cmd;
 mod audit_cmd;
 mod audit_manager;
@@ -43,6 +44,7 @@ mod game_folder;
 mod game_process_manager;
 mod hand_over;
 mod hd_manager;
+mod hlae_release_cmd;
 mod hook_batch;
 mod hook_dll_list;
 mod installs_manager;
@@ -204,6 +206,7 @@ pub fn run() {
         .manage(AuditManager::default())
         .manage(demo_split_manager::DemoSplitManager::default())
         .manage(demo_repair_manager::DemoRepairManager::default())
+        .manage(after_damage_cmd::AfterDamageTries::default())
         .manage(protocol47_convert_manager::Protocol47ConvertManager::default())
         .manage(movie_copy_manager::MovieCopyManager::default())
         .manage(local_copies_manager::LocalCopiesManager::default())
@@ -413,6 +416,8 @@ pub fn run() {
             demo_repair_manager::cancel_demo_repair,
             demo_repair_manager::demo_repairable,
             demo_repair_manager::demos_without_directory,
+            after_damage_cmd::highlights_after_damage,
+            after_damage_cmd::cancel_highlights_after_damage,
             protocol47_convert_manager::find_protocol47_demos_cmd,
             protocol47_convert_manager::cancel_protocol47_scan,
             protocol47_convert_manager::cancel_protocol47_run,
@@ -505,6 +510,8 @@ pub fn run() {
             blender_manager::blender_cancel,
             vegas_manager::vegas_install_script,
             updater_manager::check_for_update,
+            hlae_release_cmd::look_for_newer_hlae,
+            hlae_release_cmd::newer_hlae,
             updater_manager::download_and_install_update,
             updater_manager::restart_app,
             updater_manager::release_history,

@@ -999,7 +999,7 @@ fn keep_for_next_undo(
         .partition(|(l, retry)| none_back && (l.tried || retrying) && *retry == Retry::Unknown);
     let given_up: Vec<RenamePair> = given_up.into_iter().map(|(l, _)| l.pair).collect();
     if !given_up.is_empty() {
-        crate::log_markdown(&m::rename_undo_given_up(given_up.len(), path.display()));
+        crate::log_markdown(&m::rename_undo::given_up(given_up.len(), path.display()));
     }
     if waiting.is_empty() {
         log.undone = true;

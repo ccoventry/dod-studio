@@ -1,6 +1,10 @@
 //! Why Rename Demos leaves a demo as it is (`demo_rename_listed.rs`), or its
 //! Undo does (`demo_rename_logged.rs`).
 
+use std::fmt::Display;
+
+use crate::utils::plural::{counted, plural};
+
 /// `record` or a copy put another demo under a listed one's name.
 pub const CHANGED_SINCE_LISTED: &str =
     "the file changed since it was listed; click List Demos again";
@@ -37,4 +41,14 @@ pub fn name_taken_by_batch(name: &str) -> String {
 /// The same once the Undo has given both up.
 pub fn name_kept_by_batch(name: &str) -> String {
     format!("another demo of this batch keeps the name {name}, so it keeps its new name")
+}
+
+/// A second Undo put none of these waiting renames back, so they were given
+/// up. Once none waits, the next Undo reaches the batch before.
+pub fn given_up(count: usize, log: impl Display) -> String {
+    format!(
+        "[Rename Demos] {} still could not be undone and {} given up (log {log})",
+        counted(count, "rename", "renames"),
+        plural(count, "was", "were")
+    )
 }
