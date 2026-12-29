@@ -87,6 +87,10 @@ function buildRange(streak, onChange) {
   return { node, refresh: () => { if (drawn !== range()) draw(); } };
 }
 
+/** Scrolls the whole of a focused box into sight. The browser does so for its caret alone,
+ *  which can leave its lower edge under the page's bottom line. */
+const bringIntoSight = (box) => box.scrollIntoView({ block: 'nearest' });
+
 /** The note's box, `onTyped()` shortly after typing stops, and `refresh()` for a note
  *  written elsewhere, in the game's own form or for both copies. */
 function buildNote(streak, onTyped) {
@@ -176,9 +180,8 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
       },
     });
     node.append(kills, fields, slot, clip.node);
-    // Tab brings a box's caret into sight, which can leave its lower edge under the page's bottom line.
     node.addEventListener('keyup', ({ key, target }) => {
-      if (key === 'Tab' && target.matches('input, textarea')) target.scrollIntoView({ block: 'nearest' });
+      if (key === 'Tab' && target.matches('input, textarea')) bringIntoSight(target);
     });
     let noted = { words: '', other: null };
     return {
@@ -321,7 +324,10 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
       if (String(window.getSelection())) return;
       const note = words.note.contains(e.target);
       setOpen(!opened.has(streak));
-      if (note) open?.node.querySelector('.streak-notes-input').focus();
+      const box = note && open?.node.querySelector('.streak-notes-input');
+      if (!box) return;
+      box.focus({ preventScroll: true });
+      bringIntoSight(box);
     }));
     setOpen(opened.has(streak));
     return { item, refresh };
