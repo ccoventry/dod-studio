@@ -210,17 +210,16 @@ describe('projectRenderedVideos (the whole-project export list)', () => {
     const other = video('old', 5, 'D:/v/other.mov');
     const newest = video('new', 30, 'd:\\v\\CLIP.mov');
     // `old` was rendered at 1 and again at 2 to a name its video had left, and
-    // then `new` got that name: only `new`'s file is there.
+    // then `new` got that name: a file with no tag there is `new`'s.
     expect(withoutTakenNames([
       video('old', 1, 'D:/v/clip.mov'), video('old', 2, 'D:/v/clip.mov'), other, newest,
     ])).toEqual([
-      video('old', 2, ''), other, newest,
+      { ...video('old', 2, 'D:/v/clip.mov'), name_taken: true }, other, newest,
     ]);
     // The one take rendered again: its older video was replaced, not lost.
     expect(withoutTakenNames([
       video('a', 1, 'D:/v/clip.mov'), video('a', 2, 'D:/v/clip.mov'),
     ])).toEqual([video('a', 2, 'D:/v/clip.mov')]);
-    expect(withoutTakenNames([video('a', 1, ''), video('b', 2, '')])).toHaveLength(2);
   });
 
   it('existingVideos keeps the found ones at their current paths', () => {

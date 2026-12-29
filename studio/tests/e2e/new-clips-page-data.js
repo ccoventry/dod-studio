@@ -96,7 +96,7 @@ export async function bootClips(page, { project = makeProject(), jobs = [], game
       changed_demos: () => [],
       locate_missing_demos: () => [],
       steam_state: () => 'ready',
-      locate_rendered_videos: ({ paths }) => paths,
+      locate_rendered_videos: ({ videos }) => videos.map((video) => video.path),
       get_render_jobs: () => list,
       queue_render_batch: ({ payload }) => {
         payload.render_directories.forEach((folder) => {

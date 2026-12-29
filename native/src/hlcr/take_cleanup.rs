@@ -28,6 +28,7 @@ use crate::hlcr::scanner::{ClipData, ClipType, scan_folder_background};
 use crate::hlcr::take_delete::{TakeDeletion, plan_take_deletion};
 use crate::hlcr::take_meta::{self, RenderAttempt, RenderOutcome};
 use crate::obs::take_state::{PartialTake, partial_take};
+use crate::sys::cloud_file::CloudCheck;
 
 /// The "After a clip is finished" setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +98,7 @@ pub fn attempt_stream(clip: &ClipData) -> String {
 pub fn finished_at(
     history: &[RenderAttempt],
     streams: &[String],
-    output_exists: impl Fn(&RenderAttempt) -> bool,
+    mut output_exists: impl FnMut(&RenderAttempt) -> bool,
 ) -> Option<u64> {
     if streams.is_empty() {
         return None;
@@ -127,7 +128,7 @@ pub fn finished_at(
 pub fn clip_moved(
     history: &[RenderAttempt],
     streams: &[String],
-    output_exists: impl Fn(&RenderAttempt) -> bool,
+    mut output_exists: impl FnMut(&RenderAttempt) -> bool,
 ) -> bool {
     let mut missing = false;
     for stream in streams {
@@ -178,7 +179,7 @@ pub enum KeptAfterFinish {
 /// its render history and its streams from the disk.
 pub fn kept_after_finish(
     take_folder: &Path,
-    output_exists: impl Fn(&RenderAttempt) -> bool,
+    output_exists: impl FnMut(&RenderAttempt) -> bool,
 ) -> Option<KeptAfterFinish> {
     if let Some(partial) = partial_take(take_folder) {
         return Some(KeptAfterFinish::Partial(partial));
@@ -443,17 +444,18 @@ fn scan_takes(
 
     let mut takes: Vec<FinishedTake> = Vec::new();
     let mut moved: Vec<PathBuf> = Vec::new();
+    let mut cloud = CloudCheck::new();
     for (folder, streams) in streams_by_take {
         if busy.contains(&folder_key(&folder)) || partial.contains(&folder) {
             continue;
         }
         let history = take_meta::read_history(Path::new(&folder));
-        if let Some(at) = finished_at(&history, &streams, own_video_in_place) {
+        if let Some(at) = finished_at(&history, &streams, |r| own_video_in_place(r, &mut cloud)) {
             takes.push(FinishedTake {
                 take_folder: PathBuf::from(folder),
                 finished_unix_ms: at,
             });
-        } else if clip_moved(&history, &streams, own_video_in_place) {
+        } else if clip_moved(&history, &streams, |r| own_video_in_place(r, &mut cloud)) {
             moved.push(PathBuf::from(folder));
         }
     }

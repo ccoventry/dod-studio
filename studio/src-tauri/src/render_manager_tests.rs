@@ -125,19 +125,55 @@ fn take_rendered_to(scratch: &crate::test_support::Scratch, video: &str) -> (Str
     (take.to_string_lossy().into_owned(), video)
 }
 
+/// What a scan of `take` stages as its finished video.
+fn staged_video(take: &str) -> Option<(String, Option<u64>)> {
+    let history = history_for(take, &mut CloudCheck::new());
+    assert_eq!(history.len(), 1);
+    last_finished_output(&history, "all")
+}
+
 #[test]
 fn a_video_that_took_an_old_ones_name_does_not_stage_the_old_take_as_finished() {
+    use native::hlcr::clip_id::stream_tag::write_stream_tag;
     let scratch = crate::test_support::Scratch::new("render_name_taken");
     let (take, video) = take_rendered_to(&scratch, "clip.mov");
     std::fs::write(&video, b"another video").unwrap();
-    let history = history_for(&take);
-    assert_eq!(history.len(), 1);
-    assert_eq!(last_finished_output(&history, "all"), None);
+    assert_eq!(staged_video(&take), None);
     std::fs::write(&video, b"7 bytes").unwrap();
+    let there = Some((video.to_string_lossy().into_owned(), Some(7)));
+    assert_eq!(staged_video(&take), there);
+    // The size alone can't tell two uncompressed videos of one length apart.
+    write_stream_tag(&video, "v1/s/other/99/all").unwrap();
+    assert_eq!(staged_video(&take), None);
+}
+
+#[test]
+fn a_recovered_row_whose_name_was_taken_has_no_video() {
+    let scratch = crate::test_support::Scratch::new("render_recover_name_taken");
+    let (take, video) = take_rendered_to(&scratch, "clip.mov");
+    let mut saved = autosave_job("old", AutosaveJobStatus::Completed, true);
+    saved.take_folder = take;
+    saved.output_path = video.to_string_lossy().into_owned();
+    let mut no_history = saved.clone();
+    no_history.take_folder = "Z:/no-such-takes/gone".to_string();
+    let session = session(vec![saved, no_history]);
+    let recovered = || -> Vec<_> {
+        recovered_jobs(&session)
+            .into_iter()
+            .map(|job| (job.status, job.output_path, job.output_size_bytes))
+            .collect()
+    };
+    let row = |path: &Path, size| {
+        let path = path.to_string_lossy().into_owned();
+        ("Finished".to_string(), path, size)
+    };
+    std::fs::write(&video, b"another video").unwrap();
     assert_eq!(
-        last_finished_output(&history_for(&take), "all"),
-        Some((video.to_string_lossy().into_owned(), Some(7)))
+        recovered(),
+        [row(Path::new(""), None), row(&video, Some(13))]
     );
+    std::fs::write(&video, b"7 bytes").unwrap();
+    assert_eq!(recovered(), [row(&video, Some(7)), row(&video, Some(7))]);
 }
 
 #[test]
@@ -152,22 +188,32 @@ fn a_finished_row_loses_the_name_a_new_render_took() {
         job.history = vec![past];
         job
     };
+    // Row 1 is rendered again, after its own video went; row 3's path is the
+    // same one from an export folder saved with the other slash.
     let mut jobs = vec![
         row("0", "E:/out/clip.mov", 1),
         row("1", "E:/out/CLIP.mov", 2),
         row("2", "E:/out/other.mov", 3),
+        row("3", "E:\\out/clip.mov", 4),
     ];
-    take_name_from_older_renders(&mut jobs, "1", "E:/out/CLIP.mov");
-    let paths: Vec<_> = jobs.iter().map(|j| j.output_path.as_str()).collect();
-    assert_eq!(paths, ["", "E:/out/CLIP.mov", "E:/out/other.mov"]);
-    assert_eq!(jobs[0].output_size_bytes, None);
-    assert_eq!(jobs[0].status, "Finished");
-    let there: Vec<_> = jobs.iter().map(|j| j.history[0].output_exists).collect();
+    give_video(&mut jobs, "1", "E:/out/CLIP.mov".to_string(), Some(20));
+    let videos: Vec<_> = jobs
+        .iter()
+        .map(|j| (j.output_path.as_str(), j.output_size_bytes))
+        .collect();
+    let other_size = ended_job(10, None, false).output_size_bytes;
     assert_eq!(
-        there,
-        [false, false, true],
-        "row 1 rendered again after its own went"
+        videos,
+        [
+            ("", None),
+            ("E:/out/CLIP.mov", Some(20)),
+            ("E:/out/other.mov", other_size),
+            ("", None)
+        ]
     );
+    assert!(jobs.iter().all(|j| j.status == "Finished"));
+    let there: Vec<_> = jobs.iter().map(|j| j.history[0].output_exists).collect();
+    assert_eq!(there, [false, false, true, false]);
 }
 
 #[test]

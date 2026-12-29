@@ -104,14 +104,16 @@ export function takeFolderOf(takeIndex, keys, byTake) {
   return null;
 }
 
-/** The newest finished video of a clip's takes, or ''. The HUD's own is not the clip's. */
+/** The newest finished render of a clip's takes, for its video, or null. The HUD's own is
+ *  not the clip's. A listed one that is in no history has only its path. */
 export function videoOf(takeIndex, keys, byTake) {
   for (const key of keys) {
     const listed = byTake.get(key)?.find((job) => job.status === JOB_STATUS.FINISHED && job.output_path && job.stream !== HUD_STREAM);
-    const path = listed?.output_path || rendersOf(takeIndex, key).findLast((render) => !render.forgotten && !isHudRender(render))?.output_path;
-    if (path) return path;
+    if (listed) return listed.history?.findLast((render) => render.output_path === listed.output_path) ?? { output_path: listed.output_path };
+    const recorded = rendersOf(takeIndex, key).findLast((render) => !render.forgotten && !isHudRender(render));
+    if (recorded) return recorded;
   }
-  return '';
+  return null;
 }
 
 /** Whether a take is one for Blender (AGR), which has no picture to render here. */

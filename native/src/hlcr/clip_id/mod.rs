@@ -94,6 +94,19 @@ impl fmt::Display for ClipTag {
     }
 }
 
+/// Whether a file is one render's own video: the one rule for every reader. A
+/// render can take the name of an older video that was moved or deleted, so the
+/// file's name says nothing. Its tag decides (`is_own`), also for a video edited
+/// in place since; a file with no tag goes by `same_size`, whether it has the
+/// size the render was recorded with (true when none was).
+pub fn is_own_video(
+    tag: Option<&ClipTag>,
+    is_own: impl FnOnce(&ClipTag) -> bool,
+    same_size: bool,
+) -> bool {
+    tag.map_or(same_size, is_own)
+}
+
 /// What tagging a finished render did.
 #[derive(Debug)]
 pub struct RenderStamp {

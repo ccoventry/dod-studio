@@ -47,13 +47,25 @@ describe('createProjectVegasExport', () => {
   });
   it('puts a video whose name an older one had in once, and counts the older as missing', async () => {
     const { io, exporter, index } = setUp({ lengths: { 'D:/v/a.mov': 3, 'D:/v/b.mov': 4, 'D:/v/b_hud.mov': 4 } });
-    // Every path is a file: t1's video was moved away, and t2's third render got its name.
-    io.locate = vi.fn(async (paths) => paths.map((p) => p || null));
+    // Every path is a file with no tag: t1's video was moved away, and t2's third render got its name.
+    io.locate = vi.fn(async (videos) => videos.map((video) => (video.name_taken ? null : video.path)));
     recordRender(index, 't2', render(40, 'all', 'D:/v/a.mov'));
     expect(await exporter.run()).toBe(true);
     const videoRows = io.write.mock.calls[0][1].split('\r\n').filter((line) => line.includes('VIDEO') && line.includes('a.mov'));
     expect(videoRows).toHaveLength(1);
     expect(io.toast).toHaveBeenLastCalledWith(expect.stringContaining('3 videos, 1 missing'), 'success');
+  });
+  it("gives a name to the older render whose tag its file has, in that take's place", async () => {
+    const { io, exporter, index } = setUp({ lengths: { 'D:/v/a.mov': 3, 'D:/v/b.mov': 4, 'D:/v/b_hud.mov': 4 } });
+    recordRender(index, 't2', { ...render(40, 'all', 'D:/v/a.mov'), output_size_bytes: 9 });
+    // t2's newer video was deleted and t1's moved back.
+    io.locate = vi.fn(async (videos) => videos.map((video) => (video.started_unix_ms === 40 ? null : video.path)));
+    expect(await exporter.run()).toBe(true);
+    // By tag, never by size: a video edited in place is still exported.
+    const asked = (started_unix_ms, name_taken) => ({ path: 'D:/v/a.mov', started_unix_ms, stream: 'all', size_bytes: null, name_taken });
+    expect(io.locate.mock.calls[0][0]).toEqual(expect.arrayContaining([asked(10, true), asked(40, false)]));
+    const clips = io.saveManifest.mock.calls[0][1];
+    expect(clips.filter((clip) => clip.path === 'D:/v/a.mov').map((clip) => clip.take_key)).toEqual(['t1']);
   });
   it('says so when no recorded video is on disk', async () => {
     const { io, exporter } = setUp({ located: [null, null, null], lengths: {} });

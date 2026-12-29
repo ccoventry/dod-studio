@@ -4,7 +4,7 @@ import {
   capturedBefore, countPageClips, isBlenderTake, roomTexts, sortClips, tabCounts, takeFolderOf, tickWords, videoOf, waitingText,
 } from './clips_page_logic.js';
 import { recordTake } from './take_index.js';
-import { forgetRender, recordRender } from './take_renders.js';
+import { forgetRender, recordRender, videoToLocate } from './take_renders.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.CLIPS_PAGE;
@@ -73,12 +73,12 @@ describe('what a take is doing', () => {
     recordRender(takeIndex, 'old', { started_unix_ms: 5, stream: 'main', output_path: 'E:/old.mov' });
     const keys = ['new', 'old'];
     expect(takeFolderOf(takeIndex, keys, new Map())).toEqual({ key: 'old', folder: 'D:/old' });
-    expect(videoOf(takeIndex, keys, new Map())).toBe('E:/old.mov');
+    expect(videoOf(takeIndex, keys, new Map())).toMatchObject({ output_path: 'E:/old.mov', started_unix_ms: 5, stream: 'main' });
     const listed = jobsByTake([job('Finished', { take_key: 'new', take_folder: 'D:/new', output_path: 'E:/new.mov' }), { id: 'x' }]);
     expect(takeFolderOf(takeIndex, keys, listed)).toEqual({ key: 'new', folder: 'D:/new' });
-    expect(videoOf(takeIndex, keys, listed)).toBe('E:/new.mov');
+    expect(videoOf(takeIndex, keys, listed)).toEqual({ output_path: 'E:/new.mov' });
     expect(takeFolderOf(takeIndex, [], listed)).toBe(null);
-    expect(videoOf(takeIndex, [], listed)).toBe('');
+    expect(videoOf(takeIndex, [], listed)).toBe(null);
   });
 
   it("a HUD's own video is not the clip's, listed or recorded, and a forgotten video is not either", () => {
@@ -86,13 +86,29 @@ describe('what a take is doing', () => {
     recordTake(takeIndex, 'a', ['u'], { captured_at: 1 });
     recordRender(takeIndex, 'a', { started_unix_ms: 6, stream: 'hud:hudcolor', output_path: 'E:/a_hud.mov' });
     const hud = job('Finished', { take_key: 'a', output_path: 'E:/a_hud.mov', stream: 'HUD ONLY' });
-    expect(videoOf(takeIndex, ['a'], new Map())).toBe('');
-    expect(videoOf(takeIndex, ['a'], jobsByTake([hud]))).toBe('');
+    expect(videoOf(takeIndex, ['a'], new Map())).toBe(null);
+    expect(videoOf(takeIndex, ['a'], jobsByTake([hud]))).toBe(null);
     recordRender(takeIndex, 'a', { started_unix_ms: 5, stream: 'all', output_path: 'E:/a.mov' });
     recordRender(takeIndex, 'a', { started_unix_ms: 7, stream: 'all', output_path: 'E:/gone.mov' });
     forgetRender(takeIndex, 'a', { started_unix_ms: 7, stream: 'all' });
-    expect(videoOf(takeIndex, ['a'], new Map())).toBe('E:/a.mov');
-    expect(videoOf(takeIndex, ['a'], jobsByTake([hud, job('Finished', { take_key: 'a', output_path: 'E:/a2.mov', stream: 'all' })]))).toBe('E:/a2.mov');
+    expect(videoOf(takeIndex, ['a'], new Map())).toMatchObject({ output_path: 'E:/a.mov' });
+    expect(videoOf(takeIndex, ['a'], jobsByTake([hud, job('Finished', { take_key: 'a', output_path: 'E:/a2.mov', stream: 'all' })]))).toMatchObject({ output_path: 'E:/a2.mov' });
+  });
+
+  it("a video is asked for with the render it is of, so another's of that name isn't shown for it", () => {
+    const takeIndex = {};
+    recordTake(takeIndex, 'a', ['u'], { captured_at: 1 });
+    recordRender(takeIndex, 'a', { started_unix_ms: 5, stream: 'all', output_path: 'E:/a.mov', output_size_bytes: 9 });
+    const asked = { path: 'E:/a.mov', started_unix_ms: 5, stream: 'all', size_bytes: 9, name_taken: false };
+    // The list's row lost its video to a newer render of that name.
+    const taken = jobsByTake([job('Finished', { take_key: 'a', output_path: '', stream: 'all' })]);
+    expect(videoToLocate(videoOf(takeIndex, ['a'], taken), { bySize: true })).toEqual(asked);
+    const history = [
+      { started_unix_ms: 5, stream: 'all', outcome: 'finished', output_path: 'E:/a.mov', output_size_bytes: 9 },
+      { started_unix_ms: 6, stream: 'all', outcome: 'failed' },
+    ];
+    const listed = jobsByTake([job('Finished', { take_key: 'a', output_path: 'E:/a.mov', stream: 'NORMAL', history })]);
+    expect(videoToLocate(videoOf({}, ['a'], listed), { bySize: true })).toEqual(asked);
   });
 
   it('lets Render take only a captured clip with a take that nothing renders yet', () => {

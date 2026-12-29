@@ -195,12 +195,11 @@ export function projectRenderedVideos(takeIndex) {
 }
 
 /**
- * `videos` (`projectRenderedVideos`) with each file name left to the newest
- * render that has it. A render only gets a free name, so the older video was
- * moved or deleted before, and the file there now is the newest's. An older one
- * of the same take and stream was rendered again, so it is left out; one of
- * another take keeps its place with no path, so it is looked for nowhere and
- * counts as missing.
+ * `videos` (`projectRenderedVideos`) told apart where several had one file name.
+ * A render only gets a free name, so the older video was moved or deleted
+ * before. An older one of the same take and stream was rendered again, so it is
+ * left out; one of another take stays, marked `name_taken`: the file is the
+ * newest render's unless its tag says it is that older one, moved back.
  */
 export function withoutTakenNames(videos) {
   const newestBy = (keyOf) => {
@@ -214,8 +213,23 @@ export function withoutTakenNames(videos) {
   const isNewestThere = newestBy((video) => pathKey(video.output_path));
   const isTakesNewestThere = newestBy((video) => `${video.takeKey}|${video.stream}|${pathKey(video.output_path)}`);
   return videos
-    .filter((video) => !video.output_path || isTakesNewestThere(video))
-    .map((video) => (isNewestThere(video) ? video : { ...video, output_path: '' }));
+    .filter(isTakesNewestThere)
+    .map((video) => (isNewestThere(video) ? video : { ...video, name_taken: true }));
+}
+
+/**
+ * What `locateRenderedVideos` asks about a finished render: a file tagged as
+ * another render is never it. With `bySize`, nor is a file with no tag and
+ * another size than recorded.
+ */
+export function videoToLocate(render, { bySize = false } = {}) {
+  return {
+    path: render.output_path,
+    started_unix_ms: render.started_unix_ms ?? null,
+    stream: render.stream || '',
+    size_bytes: (bySize && render.output_size_bytes) || null,
+    name_taken: render.name_taken === true,
+  };
 }
 
 /** The videos of `videos` that `located` (same order, the path each is at

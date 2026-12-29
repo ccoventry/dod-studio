@@ -46,6 +46,7 @@ use native::hlcr::take_delete::{
     remove_emptied_session,
 };
 use native::log_markdown;
+use native::sys::cloud_file::CloudCheck;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -439,6 +440,7 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             "deleting"
         };
         let total = going.len();
+        let mut cloud = CloudCheck::new();
         for (i, (_deleting, folder)) in going.into_iter().enumerate() {
             if report {
                 progress.report(step, i, total);
@@ -447,7 +449,7 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             if !all_jobs_finished(&render.take_statuses(&folder)) {
                 continue;
             }
-            match kept_after_finish(path, own_video_in_place) {
+            match kept_after_finish(path, |r| own_video_in_place(r, &mut cloud)) {
                 None => {}
                 Some(KeptAfterFinish::Unfinished) => {
                     log_markdown(

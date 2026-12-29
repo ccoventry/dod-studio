@@ -20,6 +20,11 @@ fn streams(names: &[&str]) -> Vec<String> {
     names.iter().map(|s| s.to_string()).collect()
 }
 
+/// Whether a render's own video is there, asked for one render alone.
+fn in_place(render: &RenderAttempt) -> bool {
+    own_video_in_place(render, &mut CloudCheck::new())
+}
+
 const EVERY_FILE_EXISTS: fn(&RenderAttempt) -> bool = |_| true;
 
 #[test]
@@ -379,22 +384,22 @@ fn a_partial_obs_take_is_kept_however_its_render_went() {
     );
 
     assert_eq!(
-        kept_after_finish(&salvaged, own_video_in_place),
+        kept_after_finish(&salvaged, in_place),
         Some(KeptAfterFinish::Partial(PartialTake::Salvaged))
     );
     assert_eq!(
-        kept_after_finish(&late, own_video_in_place),
+        kept_after_finish(&late, in_place),
         Some(KeptAfterFinish::Partial(PartialTake::StartedLate {
             ms: 605
         }))
     );
     assert_eq!(
-        kept_after_finish(&not_stopped, own_video_in_place),
+        kept_after_finish(&not_stopped, in_place),
         Some(KeptAfterFinish::Partial(PartialTake::NotStopped))
     );
-    assert_eq!(kept_after_finish(&whole, own_video_in_place), None);
+    assert_eq!(kept_after_finish(&whole, in_place), None);
     assert_eq!(
-        kept_after_finish(&unrendered, own_video_in_place),
+        kept_after_finish(&unrendered, in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 
@@ -475,7 +480,7 @@ fn a_takes_streams_are_read_from_its_folder() {
     let a = rendered(&capture, "a.mov");
     let main_only = vec![attempt("all", 10, RenderOutcome::Finished, &a)];
     assert_eq!(
-        finished_at(&main_only, &on_disk, own_video_in_place),
+        finished_at(&main_only, &on_disk, in_place),
         None,
         "the HUD half was never rendered"
     );
