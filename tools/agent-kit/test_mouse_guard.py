@@ -366,6 +366,18 @@ class WatchTests(GuardCase):
         self.assertEqual(guard.verdict()[0], mg.TOOK_THE_MOUSE)
         self.assertIn("disk full", said.getvalue())
 
+    def test_a_disk_that_fills_up_during_the_watch_does_not_either(self):
+        system = FakeSystem(games=[WINDOW], clip=GAME_AREA)
+        log = mock.Mock(side_effect=[None] + [OSError("disk full")] * 50)
+        args = SimpleNamespace(desktop="dod-r2", strict=False, after=0, minutes=1, log=mock.MagicMock())
+        with mock.patch.object(mg, "Windows", return_value=system), \
+                mock.patch.object(mg, "log_to", return_value=log), \
+                contextlib.redirect_stdout(io.StringIO()) as said:
+            code, line = mg.guarded(args)
+        self.assertEqual(system.done, ["free", "end 42"])
+        self.assertEqual(code, mg.TOOK_THE_MOUSE)
+        self.assertIn(f"disk full): {line}", said.getvalue())
+
     def test_a_watch_that_breaks_after_a_lock_still_says_so(self):
         system = FakeSystem(games=[WINDOW], clip=GAME_AREA)
         system.end_game = lambda pid: 1 / 0

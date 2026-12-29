@@ -101,7 +101,7 @@ and ends the run when the game doesn't confirm it: for a game the user must not 
 on a hidden desktop. `+volume 0` on the launch line doesn't hold, since config.cfg sets it again.
 The sound is off about four seconds in; a game that isn't in front sent nothing to the speakers
 before that either (measured on both builds, #2517). For a test that needs no sound at all,
-`--launch-args -nosound` keeps it off from the start. Never record with it: HLAE crashes the game
+`--launch-args=-nosound` keeps it off from the start. Never record with it: HLAE crashes the game
 as a recording starts (AfxHookGoldSrc.dll+0x11d86, both builds), so `shot` and `clip` steps do too.
 A game that quits by itself saves its volume in config.cfg: once it has gone, the probe puts those
 two lines back as they were before the launch, and the report says so. The run's folder keeps a
@@ -1236,7 +1236,8 @@ def main():
                    help="-full instead of -windowed (Studio always launches windowed)")
     p.add_argument("--launch-args", default="",
                    help="appended to the game's command line as given, e.g. Studio's "
-                        "-dodstudio_start_behind and +ds_capture_stay_behind 1 (#1059)")
+                        "-dodstudio_start_behind and +ds_capture_stay_behind 1 (#1059). One that "
+                        "starts with - on its own needs an =: --launch-args=-nosound")
     p.add_argument("--quiet", action="store_true",
                    help="turn the game's own sound off before the demo starts (see above)")
     p.add_argument("--width", type=int, default=1280)

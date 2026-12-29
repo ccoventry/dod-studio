@@ -24,10 +24,10 @@
 //! whichever window it takes for the front one. It never confines the pointer
 //! at all, so there is never a confinement of its own left to lift, also when
 //! the user looks at its desktop and leaves again. There `client.dll` is hooked
-//! too: it changes Windows' own mouse acceleration
-//! (`SystemParametersInfo(SPI_SETMOUSE)`, called in every hidden run on both
-//! builds, #2517) and, going by Valve's public `inputw32.cpp`, only puts it
-//! back when the game lets go of the mouse.
+//! too: it sets Windows' own mouse acceleration
+//! (`SystemParametersInfo(SPI_SETMOUSE)`, a call held back in every hidden run
+//! on both builds, #2517) and, going by Valve's public `inputw32.cpp`, only
+//! puts it back when the game lets go of the mouse.
 //! On the ordinary desktop `client.dll` is left alone.
 //!
 //! Each module's import slot is pointed at a function here
