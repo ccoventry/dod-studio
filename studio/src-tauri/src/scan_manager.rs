@@ -353,27 +353,6 @@ fn scan_status_line(done: u32, total: u32, cached: u32, current: Option<&str>) -
     line
 }
 
-/// The activity log's line when a folder scan hit its bounds (#531).
-fn scan_cap_log_line(cap: &ScanCap) -> String {
-    let mut parts = Vec::new();
-    if cap.depth {
-        parts.push(format!(
-            "folders more than {} levels down were not read",
-            cap.max_depth
-        ));
-    }
-    if cap.entries {
-        parts.push(format!(
-            "the folder walk stopped after {} files and folders",
-            cap.max_entries
-        ));
-    }
-    format!(
-        "Scan: some demos may be missing: {}. Pick a folder further down to scan the rest.",
-        parts.join("; ")
-    )
-}
-
 /// The scan's step line while it lists folders, before any demo is parsed.
 fn listing_status_line(folders: u32, demos: u32) -> String {
     format!(
@@ -930,7 +909,7 @@ pub async fn scan_directory_impl(
         );
         let cap = listing.cap;
         if cap.hit() {
-            log_markdown(&scan_cap_log_line(&cap));
+            log_markdown(&crate::messages::scan::stopped_short(&cap));
         }
         if listing.test_demos > 0 {
             log_markdown(&native::messages::test_demos::left_out(

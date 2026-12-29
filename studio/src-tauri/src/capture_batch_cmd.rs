@@ -20,9 +20,8 @@ pub async fn start_capture_batch(
 /// Cancel a running capture batch.
 #[tauri::command]
 pub async fn cancel_capture_batch(state: tauri::State<'_, CaptureManager>) -> Result<(), String> {
-    native::log_markdown(&format!(
-        "[capture] Cancel requested (is_running={})",
-        state.is_running()
+    native::log_markdown(&crate::messages::capture::cancel_requested(
+        state.is_running(),
     ));
     state
         .cancel_token

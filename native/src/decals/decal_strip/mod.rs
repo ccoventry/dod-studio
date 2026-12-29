@@ -539,10 +539,7 @@ pub fn clean_demo_decals(
                 stats.atlas_map = Some(format!("{} ({:08x})", key.name, key.checksum));
                 atlas = merged;
             }
-            None => crate::log_markdown(
-                "⚠️ **Decal atlas skipped** — the demo header carries no usable map name, so \
-                 there is nothing to key a coordinate store on.",
-            ),
+            None => crate::log_markdown(crate::messages::decal_atlas::SKIPPED_NO_MAP_NAME),
         }
     }
 
