@@ -30,6 +30,7 @@ import { clockRound } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
 import { STRINGS } from './strings.js';
+import { isPicked } from './capture_pick.js';
 
 /** Seconds a kill's gap from the first kill may differ by between scans. */
 const KILL_GAP_TOLERANCE = 0.5;
@@ -130,6 +131,18 @@ function rangeTarget(original, place) {
 }
 
 /**
+ * Of a split's `written` pieces, the one written for map 0 as it is among
+ * `demos`, or undefined when there is none (a first map under a minute) or
+ * `demos` doesn't hold it. The original stood for its first map only, so that
+ * piece is the same part and takes the original's place in its demo group
+ * (#2263); Split and Repair & Split both use this rule.
+ */
+export function firstMapPieceIn(written, demos) {
+  const first = written.find((w) => w.index === 0);
+  return first && demos.find((d) => samePath(d.path, first.path));
+}
+
+/**
  * Matches the original demo's worked-on highlights to the pieces' highlights.
  * `pieces` are the scanned demos, each with `splitIndex` (the split's
  * `Written.index`) when known. The highlights an earlier rescan set aside
@@ -141,17 +154,20 @@ function rangeTarget(original, place) {
  * joined, uncarried: [{ from, reason }], setAside, holder, withWork }`:
  * addSetAside's lists, and the piece to keep `setAside` with, the one that
  * holds the original's highlights. With no such piece (`holder` null) every
- * worked-on highlight is `uncarried` and nothing is set aside.
+ * worked-on highlight is `uncarried` and nothing is set aside. `pick` is where the
+ * clip being captured alone went when it has no work on it, so no count names it.
  */
 export function matchSplitHighlights(original, pieces) {
   const own = (original?.streaks || []).filter(hasWork);
+  // The clip a batch is being checked for alone may have no work on it.
+  const pick = (original?.streaks || []).filter((s) => isPicked(s) && !hasWork(s));
   const aside = highlightsSetAside(original);
   const candidates = candidatePieces(original, pieces || []);
   if (candidates.length === 0) {
     const uncarried = [...own, ...aside].map((from) => ({ from, reason: UNCARRIED_REASON.NO_PIECE }));
     return { carried: [], joined: [], uncarried, setAside: [], holder: null, withWork: uncarried.length };
   }
-  const all = { streaks: own.length + aside.length > 0 ? allHighlights(original) : [] };
+  const all = { streaks: own.length + aside.length + pick.length > 0 ? allHighlights(original) : [] };
   const result = { carried: [], uncarried: [], holder: candidates[0] };
   const found = { carried: [], uncarried: [] };
   const taken = new Set();
@@ -160,7 +176,9 @@ export function matchSplitHighlights(original, pieces) {
   // By the original's key, as the pieces have their own.
   const { carried, uncarried } = withinRecording(found, original.file_key);
   result.uncarried.push(...uncarried.map((u) => ({ reason: UNCARRIED_REASON.OTHER_MOMENT, ...u })));
-  return addSetAside(result, { carried, uncarried: [] }, taken);
+  const picked = { carried: [], uncarried: [] };
+  matchByKills(all, candidates, pick, null, picked);
+  return Object.assign(addSetAside(result, { carried, uncarried: [] }, taken), { pick: picked.carried });
 }
 
 /**

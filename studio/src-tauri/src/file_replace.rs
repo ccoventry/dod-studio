@@ -119,7 +119,10 @@ mod tests {
         assert!(std::fs::metadata(&path).unwrap().permissions().readonly());
         assert_eq!(dir.names(), ["a.dodstudio"]);
 
-        #[allow(clippy::permissions_set_readonly_false)]
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "writable again, so the test's folder can be removed"
+        )]
         perms.set_readonly(false);
         std::fs::set_permissions(&path, perms).unwrap();
     }

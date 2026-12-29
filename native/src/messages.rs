@@ -14,11 +14,14 @@
 // `native/examples/`, whose output is for the developer running them
 // (#237, D19). Issue #33.
 
+pub mod activity_log;
 pub mod batch_links;
 pub mod batch_problems;
 pub mod bsp;
 pub mod capture_folders;
+pub mod clip_summary;
 pub mod cloud;
+pub mod decal_atlas;
 pub mod decal_probe;
 pub mod demo_bar_res;
 pub mod demo_files;
@@ -35,6 +38,7 @@ pub mod game_reuse;
 pub mod hd;
 pub mod headshot_louder;
 pub mod hook_dll;
+pub mod kill_gaps;
 pub mod killfeed_layout;
 pub mod local_copies;
 pub mod map_builds;
@@ -44,6 +48,7 @@ pub mod menu_scale;
 pub mod moved_demos;
 pub mod movie_copy;
 pub mod obs_bench;
+pub mod obs_preflight;
 pub mod overview;
 pub mod player_origins;
 pub mod player_overrides;
@@ -58,6 +63,7 @@ pub mod schedule;
 pub mod source_copies;
 pub mod take_delete;
 pub mod take_tidy;
+pub mod test_demos;
 pub mod tool_versions;
 pub mod trimmed_copies;
 pub mod viewdemo_clock;
@@ -900,6 +906,10 @@ pub fn stopped_for_room(after: impl Display, clip: usize) -> String {
     format!("[HLAE] Stopped for lack of room before clip {clip} after {after}")
 }
 
+pub fn stopped_after_clip(after: impl Display) -> String {
+    format!("[HLAE] Stopped after a clip, as asked, after {after}")
+}
+
 pub const LAUNCHER_CLOSED_TOO: &str =
     "[HLAE] Closed the launcher too: it had not handed off to hl.exe yet";
 
@@ -1689,7 +1699,10 @@ pub const DECAL_FLUSH_EXPERIMENT_MAP_GEOMETRY_ONLY: &str = "🧪 **EXPERIMENT: `
      captured yet gets watched on a map somebody can watch. Unset the variable for a \
      normal capture.";
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one sentence whose every number is its own argument"
+)]
 pub fn decal_flush_summary(
     demo: impl Display,
     wall_stripped: impl Display,
@@ -2118,20 +2131,6 @@ pub fn post_roll_too_short(
         "⚠️ **Post-roll is shorter than this capture needs** — {post_roll:.1}s, against a {floor:.1}s floor \
          set by {set_by}. Anything past the post-roll fires while playback is fast-forwarding again."
     )
-}
-
-pub fn cleanup_session_junction_failed(
-    path: impl std::fmt::Display,
-    why: impl std::fmt::Display,
-) -> String {
-    format!("[cleanup] Failed to remove session_junction {path}: {why}")
-}
-
-pub fn cleanup_exit_trigger_failed(
-    path: impl std::fmt::Display,
-    why: impl std::fmt::Display,
-) -> String {
-    format!("[cleanup] Failed to remove exit_trigger {path}: {why}")
 }
 
 pub fn decal_flush_map_other_build(map: impl std::fmt::Display, wanted: u32, found: u32) -> String {
