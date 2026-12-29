@@ -320,13 +320,19 @@ mod tests {
         let voice = with(&[&["-f", "lavfi", "-i", "sine=duration=3"], &tracks[..]].concat());
         let text = "data:text/plain,1\n00:00:00,100 --> 00:00:05,000\nhi\n";
         let text = with(&[&["-f", "srt", "-i", text], &tracks[..]].concat());
+        // A longer first track, and more channels in the one after it.
+        let wide = ["-map", "0", "-map", "2", "-map", "1", "-ac:a:1", "6"];
+        let wide = with(&[&["-f", "lavfi", "-i", "sine=duration=4"], &wide[..]].concat());
         let sound = Some(2.0);
+        let c = make(&ffmpeg, &dir, "c.mp4", (2.0, sound), &wide);
+        let d = make(&ffmpeg, &dir, "d.mp4", (2.0, sound), &wide);
         let a = make(&ffmpeg, &dir, "a.mp4", (2.0, sound), &voice);
         let b = make(&ffmpeg, &dir, "b.mp4", (2.0, sound), &voice);
         let subbed = make(&ffmpeg, &dir, "subbed.mkv", (2.0, sound), &text);
         let plain = make(&ffmpeg, &dir, "plain.mov", (2.0, sound), H264);
         for (clips, expect_copy) in [
             (vec![a.clone(), b.clone()], true),
+            (vec![c, d], true),
             (vec![plain.clone(), a.clone()], false),
             (vec![plain.clone(), a, plain.clone()], false),
             (vec![plain, subbed], false),

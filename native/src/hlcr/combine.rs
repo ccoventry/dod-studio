@@ -280,7 +280,9 @@ pub fn combine_args(plan: &CombinePlan, list: &Path, output: &Path) -> Vec<Strin
     if plan.stream_copy {
         args.extend(["-f", "concat", "-safe", "0", "-i"].map(String::from));
         args.push(list.to_string_lossy().into_owned());
-        args.extend(["-c", "copy"].map(String::from));
+        // The first picture and sound, which the plan compares: FFmpeg itself
+        // would pick the sound track with the most channels.
+        args.extend(["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy"].map(String::from));
     } else {
         let first = &plan.clips[0];
         let fps = if first.fps.is_empty() {

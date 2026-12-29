@@ -546,7 +546,7 @@ pub fn combine_failed(log: &str) -> String {
     }
 }
 
-/// FFmpeg reported no error, but only `read_secs` of a clip's `its_secs` can be read.
+/// FFmpeg exited as if all went well, but only `read_secs` of a clip's `its_secs` can be read.
 pub fn combine_clip_cut_short(clip: &str, read_secs: f64, its_secs: f64, log: &str) -> String {
     let length = crate::utils::duration_text::duration_text;
     let (read, its) = (length(read_secs), length(its_secs));
@@ -556,7 +556,7 @@ pub fn combine_clip_cut_short(clip: &str, read_secs: f64, its_secs: f64, log: &s
     )
 }
 
-/// FFmpeg reported no error, but only `written_secs` of the clips' `total_secs` are there.
+/// FFmpeg exited as if all went well, but only `written_secs` of the clips' `total_secs` are there.
 pub fn combine_came_out_short(written_secs: f64, total_secs: f64, log: &str) -> String {
     let length = crate::utils::duration_text::duration_text;
     let (written, total) = (length(written_secs), length(total_secs));
