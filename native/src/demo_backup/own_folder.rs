@@ -15,7 +15,9 @@
 //!
 //! Not told: two folders that a program keeps the same, such as a cloud folder
 //! of this PC and another program's drive of the same account. Their files are
-//! two, but a delete in one deletes in the other.
+//! two, but a delete in one deletes in the other. Nor a copy of Studio's own
+//! that a NAS has since made one file with the demo, under both names, to save
+//! room: a delete of one name leaves the other.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -192,9 +194,8 @@ pub(super) struct OwnFolders<'a> {
     sure: HashSet<PathBuf>,
     /// The folders of those in doubt.
     folders_in_doubt: HashSet<PathBuf>,
-    /// The folders of a demo and of Studio's own copy of it that were asked
-    /// about.
-    own_copies: HashSet<(PathBuf, PathBuf)>,
+    /// The same for the folders of a demo and of Studio's own copy of it.
+    own_copies: HashMap<(PathBuf, PathBuf), (Folders, usize)>,
 }
 
 impl<'a> OwnFolders<'a> {
@@ -205,7 +206,7 @@ impl<'a> OwnFolders<'a> {
             in_doubt: HashSet::new(),
             sure: HashSet::new(),
             folders_in_doubt: HashSet::new(),
-            own_copies: HashSet::new(),
+            own_copies: HashMap::new(),
         }
     }
 
@@ -261,9 +262,9 @@ impl<'a> OwnFolders<'a> {
         told.folders
     }
 
-    /// Whether `copy`, which Studio made from `demo`, is that demo by now. Asked
-    /// about one copy for each two folders: a path that leads elsewhere does so
-    /// for all that is in it.
+    /// Whether `copy`, which Studio made from `demo`, is that demo by now. The
+    /// first answer holds for all of Studio's copies in its folder: a path that
+    /// leads elsewhere does so for all that is in it.
     pub(super) fn is_the_demo_now(
         &mut self,
         (demo, root): (&Path, &Path),
@@ -279,14 +280,25 @@ impl<'a> OwnFolders<'a> {
         {
             return told == Folders::One;
         }
-        let pair = Pair::Files {
+        let folder_of = |file: &Path| file.parent().unwrap_or(file).to_path_buf();
+        let folders = (folder_of(demo), folder_of(copy));
+        let known = self.own_copies.get(&folders).copied();
+        let (told, tries) = known.unwrap_or((Folders::CantTell, 0));
+        if told != Folders::CantTell || tries == TRIES {
+            return told == Folders::One;
+        }
+        let may_open = !in_cloud(demo) && !in_cloud(copy);
+        let told = (self.ask)(&Pair::Files {
             demo,
             copy,
-            may_open: !in_cloud(demo) && !in_cloud(copy),
-        };
-        let (demos, backups) = pair.folders();
-        let folders = (demos.to_path_buf(), backups.to_path_buf());
-        self.own_copies.insert(folders) && (self.ask)(&pair).folders == Folders::One
+            may_open,
+        })
+        .folders;
+        // One that can't be opened says little of the files beside it.
+        if may_open || told == Folders::One {
+            self.own_copies.insert(folders, (told, tries + 1));
+        }
+        told == Folders::One
     }
 
     /// Whether `copy` may be a demo, once every demo was asked about.
@@ -441,31 +453,86 @@ mod tests {
         assert_eq!(in_doubt, [true, false]);
     }
 
+    /// Tells of `files`, a demo and Studio's own copy of it each, whether they
+    /// are one by now; and whether each question let the two be opened.
+    fn own_copies(
+        files: &[(&str, &str)],
+        in_cloud: &mut dyn FnMut(&Path) -> bool,
+        says: impl Fn(&Pair<'_>) -> Told,
+    ) -> (Vec<bool>, Vec<bool>) {
+        let mut asked = Vec::new();
+        let mut ask = |pair: &Pair<'_>| {
+            asked.push(matches!(pair, Pair::Files { may_open: true, .. }));
+            says(pair)
+        };
+        let mut own = OwnFolders::new(&mut ask);
+        let mut answers = Vec::new();
+        for (demo, copy) in files {
+            let demo = Path::new("/demos").join(demo);
+            let copy = Path::new("/usb").join(copy);
+            let found = (demo.as_path(), Path::new("/demos"));
+            answers.push(own.is_the_demo_now(found, (&copy, Path::new("/usb")), in_cloud));
+            assert!(!own.is_in_doubt(&copy));
+        }
+        (answers, asked)
+    }
+
     #[test]
-    fn one_of_studios_own_copies_is_asked_about_for_each_two_folders() {
+    fn studios_own_copies_in_a_folder_share_one_answer() {
+        let names = [
+            "a.dem", "b.dem", "c.dem", "d.dem", "x/a.dem", "x/b.dem", "x/c.dem", "x/d.dem",
+        ];
+        let files = names.map(|name| (name, name));
         for (folders, asks) in [
-            (Folders::CantTell, 2),
             (Folders::Apart, 2),
-            (Folders::One, 1),
+            (Folders::One, 2),
+            // Out of reach for a moment, or for good.
+            (Folders::CantTell, 2 * TRIES),
         ] {
+            let (answers, asked) = own_copies(&files, &mut |_| false, |_| told(folders, false));
+            assert_eq!(answers, [folders == Folders::One; 8]);
+            assert_eq!(asked.len(), asks);
+        }
+    }
+
+    #[test]
+    fn an_answer_for_the_folder_trees_holds_for_studios_own_copies() {
+        for folders in [Folders::One, Folders::Apart] {
             let mut asked = 0;
             let mut ask = |_: &Pair<'_>| {
                 asked += 1;
-                told(folders, false)
+                told(folders, true)
             };
             let mut own = OwnFolders::new(&mut ask);
-            let mut is_one = false;
-            for name in ["a.dem", "b.dem", "x/a.dem", "x/b.dem"] {
-                let demo = Path::new("/demos").join(name);
-                let copy = Path::new("/usb").join(name);
-                let found = (demo.as_path(), Path::new("/demos"));
-                is_one = own.is_the_demo_now(found, (&copy, Path::new("/usb")), &mut |_| false);
-                if is_one {
-                    break;
-                }
-                assert!(!own.is_in_doubt(&copy));
-            }
-            assert_eq!((is_one, asked), (folders == Folders::One, asks));
+            let demo = |name| (Path::new(name), Path::new("/demos"));
+            let copy = |name| (Path::new(name), Path::new("/usb"));
+            own.tell(demo("/demos/a.dem"), copy("/usb/a.dem"), &mut |_| false);
+            let of_own = (demo("/demos/x/b.dem"), copy("/usb/x/b.dem"));
+            let is_one = own.is_the_demo_now(of_own.0, of_own.1, &mut |_| false);
+            assert_eq!((is_one, asked), (folders == Folders::One, 1));
+        }
+    }
+
+    #[test]
+    fn studios_own_copy_under_another_name_is_not_asked_about() {
+        let one = |_: &Pair<'_>| told(Folders::One, false);
+        let (answers, asked) = own_copies(&[("a.dem", "a (2).dem")], &mut |_| false, one);
+        assert_eq!((answers, asked), (vec![false], vec![]));
+    }
+
+    /// Between a disk and a share, only a file that may be opened tells.
+    #[test]
+    fn studios_own_copy_only_in_the_cloud_does_not_answer_for_its_folder() {
+        for cloud in ["/demos/a.dem", "/usb/a.dem"] {
+            let (answers, asked) = own_copies(
+                &[("a.dem", "a.dem"), ("b.dem", "b.dem")],
+                &mut |path| path == Path::new(cloud),
+                |pair| match is_copy(pair, "a.dem") {
+                    true => told(Folders::Apart, false),
+                    false => told(Folders::One, true),
+                },
+            );
+            assert_eq!((answers, asked), (vec![false, true], vec![false, true]));
         }
     }
 

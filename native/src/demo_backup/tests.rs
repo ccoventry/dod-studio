@@ -931,7 +931,8 @@ fn a_copy_studio_made_is_sure_where_the_drives_do_not_tell() {
 fn a_copy_studio_made_that_is_the_demo_by_now_is_refused() {
     let f = Folders::new("own_by_now");
     let demo = f.write("demos/a.dem", &long_demo(1));
-    assert!(f.copy(&[&demo]).copied[0].made);
+    let beside = f.write("demos/b.dem", &long_demo(2));
+    assert_eq!(f.copy(&[&demo, &beside]).copied.len(), 2);
     let one = |pair: &Pair<'_>| match pair {
         Pair::Files { .. } => Answer::One,
         Pair::Folders(..) => Answer::Apart,
@@ -945,8 +946,9 @@ fn a_copy_studio_made_that_is_the_demo_by_now_is_refused() {
         })
     );
     let mut cache = audit_keys::load(&f.cache_file());
-    let report = f.copy_told(&[&demo], Answer::One, &mut cache);
-    assert!(report.failed[0].why.contains("another path"), "{report:?}");
+    let report = f.copy_told(&[&demo, &beside], Answer::One, &mut cache);
+    assert_eq!((report.copied.len(), report.failed.len()), (0, 2));
+    assert!(report.failed[1].why.contains("another path"), "{report:?}");
 }
 
 #[test]
@@ -1032,6 +1034,9 @@ fn a_test_demo_is_no_backup_of_a_players() {
     // Of demos in a picked test folder it is one.
     f.write("dstest/a.dem", b"HLDEMO one");
     let scan = f.scan_of(&["dstest"], &["backup"]).unwrap();
+    assert_eq!(scan.demos[0].copies.len(), 1);
+    // As in a picked test folder of backups.
+    let scan = f.scan_of(&["demos"], &["backup/dod/dstest"]).unwrap();
     assert_eq!(scan.demos[0].copies.len(), 1);
 }
 
