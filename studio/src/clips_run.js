@@ -10,6 +10,7 @@ import { capturedBefore, RUN, runState, waitingText } from './clips_page_logic.j
 import { hasExportDir, isRenderBatchRunning, renderJobs } from './render_pane.js';
 import { JOB_STATUS } from './render_jobs.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 
 const S = STRINGS.CLIPS_PAGE;
 const DOWN_ICON = 'M7 10l5 5 5-5';
@@ -110,7 +111,7 @@ export function buildClipsRun(parent, { getTicked, viewOf, render, undo }) {
       renderOnly, rendersAfter: rendersAfter(), ticked, toRender: renders,
       needsScan: getTicked().some((clip) => viewOf(clip).needsScan),
       captureReason: captureReason(),
-      renderReason: hasExportDir() ? '' : STRINGS.RENDER.START_RENDER_NO_EXPORT_DIR_TITLE,
+      renderReason: hasExportDir() ? '' : placesNow(STRINGS.RENDER.START_RENDER_NO_EXPORT_DIR_TITLE),
     });
     holder.dataset.mode = state.mode;
     label.textContent = MODES[state.mode].label;
