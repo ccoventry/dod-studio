@@ -372,6 +372,7 @@ describe('createBatchCatchUp', () => {
     last.selected = true;
     await c.applyBatches([batch(d, { ...waits, blocks: [], others_checked: true })]);
     expect([first.status, first.selected]).toEqual(['Pending', true]);
+    expect(io.toast).toHaveBeenLastCalledWith(expect.stringMatching(/its clip could not be checked: .* Its other clips were checked at an earlier start\.$/), 'info');
     await c.applyBatches([batch(d, { blocks: [{ ...waited, captured: true }], others_checked: true })]);
     expect([first.status, first.selected]).toEqual(['Pending', true]);
     expect([last.status, last.selected]).toEqual([HIGHLIGHT_STATUS.CAPTURED, false]);
@@ -399,6 +400,19 @@ describe('createBatchCatchUp', () => {
     await c.applyBatches([none]);
     expect(io.readProject).not.toHaveBeenCalled();
     expect(io.toast.mock.calls).toEqual([[expect.stringContaining('0 of 2 clips'), 'info']]);
+  });
+
+  it('waits for a project being opened when no clip was captured too, so Last Batch and the offer go by its queue', async () => {
+    const d = demos();
+    const none = batch(d);
+    none.blocks = none.blocks.map((b) => ({ ...b, captured: false }));
+    let queue = [];
+    const drawnFrom = [];
+    const resume = { offer: vi.fn(async () => { drawnFrom.push(['offer', queue]); }) };
+    const io = fakeIo({ wait: async () => { queue = d; }, showResult: (_batch, shown) => { drawnFrom.push(['result', shown]); } });
+    const c = createBatchCatchUp({ resume, getDemos: () => queue, getTakeIndex: () => ({}), getSessionPath: () => null, isLoading: () => queue !== d, onStatusChange: vi.fn(), io });
+    await c.applyBatches([none]);
+    expect(drawnFrom).toEqual([['result', d], ['offer', d]]);
   });
 
   it('offers nothing when every clip is on disk', async () => {

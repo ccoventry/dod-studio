@@ -11,6 +11,11 @@
 use native::log_markdown;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How long a lock file is left alone by [`sweep`]: [`claim`] makes it first
+/// and locks it after, so one nobody holds may be about to be locked.
+const JUST_MADE: Duration = Duration::from_secs(60);
 
 /// A batch this Studio has in hand, until dropped.
 pub(crate) struct BatchOwner {
@@ -54,11 +59,16 @@ pub(crate) fn sweep(dir: &Path) {
     let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
     let locks = entries
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "lock"));
+        .filter(|p| p.extension().is_some_and(|x| x == "lock") && !just_made(p));
     for path in locks {
         // Dropped at once, which removes the file.
         let _ = path.file_stem().and_then(|id| claim(dir, id.to_str()?));
     }
+}
+
+fn just_made(lock: &Path) -> bool {
+    let modified = lock.metadata().and_then(|m| m.modified());
+    modified.is_ok_and(|at| at.elapsed().is_ok_and(|age| age < JUST_MADE))
 }
 
 impl Drop for BatchOwner {
@@ -90,8 +100,13 @@ mod tests {
     fn a_sweep_removes_only_the_locks_nobody_holds() {
         let dir = Scratch::new("batch_owner_sweep");
         let _held = claim(&dir, "session_a").expect("nobody has it");
-        std::fs::write(dir.path().join("session_b.lock"), b"").unwrap();
         std::fs::write(dir.path().join("session_b.json"), b"{}").unwrap();
+        // One a crash left, and one another window has made and not locked yet.
+        let left_behind = File::create(dir.path().join("session_b.lock")).unwrap();
+        let old = std::time::SystemTime::now() - 2 * JUST_MADE;
+        left_behind.set_modified(old).unwrap();
+        drop(left_behind);
+        std::fs::write(dir.path().join("session_c.lock"), b"").unwrap();
         sweep(&dir);
         let mut left: Vec<String> = std::fs::read_dir(dir.path())
             .unwrap()
@@ -99,7 +114,7 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         left.sort();
-        assert_eq!(left, ["session_a.lock", "session_b.json"]);
+        assert_eq!(left, ["session_a.lock", "session_b.json", "session_c.lock"]);
         assert!(claim(&dir, "session_a").is_none(), "still held");
     }
 

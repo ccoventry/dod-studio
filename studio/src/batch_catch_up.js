@@ -195,7 +195,7 @@ function toastKind(batch, result) {
 function caughtUpText(batch, result) {
   const S = STRINGS.BATCH_CATCH_UP;
   const { unchecked = 0, missing_folders: folders = [], others_checked: othersChecked } = batch;
-  if (unchecked > 0 && result.total === 0) return S.noneChecked(unchecked, folders);
+  if (unchecked > 0 && result.total === 0) return S.noneChecked(unchecked, folders) + (othersChecked ? S.OTHERS_CHECKED : '');
   return S.caughtUp(result.captured, result.total, result.marked, result.markedRendered)
     + (result.noVideo > 0 ? S.noVideo(result.noVideo) : '')
     + (result.obsSalvaged > 0 ? S.obsSalvaged(result.obsSalvaged) : '')
@@ -286,6 +286,8 @@ export function createBatchCatchUp({
   /** Marks `batch` and toasts what it found. Resolves its counts, or null
    *  when its project file could not be updated. */
   async function applyBatch(batch) {
+    // Last Batch and the offer to capture the rest go by the open queue too.
+    await projectLoaded();
     // Nothing to mark: the project's file, if it can be read at all, and the
     // open queue stay as they are.
     if (!(batch.blocks || []).some((block) => block.captured)) {
@@ -295,7 +297,6 @@ export function createBatchCatchUp({
       return result;
     }
     const project = batch.project_path;
-    await projectLoaded();
     let inFile = null;
     if (project && project !== getSessionPath()) {
       inFile = await applyToProjectFile(batch, project);
