@@ -9,15 +9,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::capture_manager::SerializedStreak;
+use crate::known_demos_cmd::{remember_scanned, scanned_as};
+use crate::scan_copies::DifferingDemos;
 use crate::scan_known::{EndBeforeParse, QueuedDemo, QueuedFile, modified_unix_secs};
 use hl_demo_auditor::repair::lost_directory_in;
 use hl_demo_auditor::test_demos::TestDemoFilter;
+use native::known_demos::{KnownDemos, Opened};
 use native::log_markdown;
 use native::maps::crossing::WallMap;
 use native::maps::wall_check::WallMaps;
 use native::moved_demos::{KnownDemo, same_path_key};
 use native::patch::CaptureStreak;
 use native::sys::folder_walk::{Kind, Step, Walker};
+use native::whole_files::WholeFiles;
 use serde::{Deserialize, Serialize};
 
 /// Same shape as `capture_manager`'s `PATCH_CONCURRENCY`, for
@@ -144,6 +148,11 @@ pub struct ScanOutcome {
     pub unchanged: u32,
     #[serde(default)]
     pub copies: Vec<ScanCopy>,
+    /// Of the demos parsed, those with the key and end of a queued demo or of
+    /// another file of the scan that aren't copies of it: read whole, the two
+    /// differ (#1584). The page has only keys and ends to go by.
+    #[serde(default)]
+    pub differing: Vec<DifferingDemos>,
     /// Of the unchanged demos, those whose row lacks its `file_tail`, each
     /// with it (`scan_known::QueuedDemo::look_at`, #1972).
     #[serde(default)]
@@ -185,8 +194,8 @@ pub struct ScanOutcome {
     pub cap: ScanCap,
 }
 
-/// A scanned file with the same key and end as a queued demo at another path,
-/// or as another file in the same scan: the same demo under another name.
+/// A scanned file that is a queued demo at another path, or another file in
+/// the same scan, under another name (`scan_copies`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanCopy {
     pub path: String,
@@ -623,6 +632,8 @@ struct SortedFiles {
     /// Those of them whose rows lack the end (`QueuedFile`), with it.
     file_tails: Vec<KnownDemo>,
     copies: Vec<ScanCopy>,
+    /// Of `to_scan`, those that only look like copies.
+    differing: Vec<DifferingDemos>,
     /// Of `to_scan`, the queued demos whose file is another of the same size
     /// now, which the analyzer cache may not tell from the one it read.
     replaced: Vec<PathBuf>,
@@ -634,14 +645,16 @@ struct SortedFiles {
 /// or another file in this scan (`scan_copies`). A whole demo over or beside a
 /// copy of it cut off before its end is neither (#2059). Only a file's key
 /// (size and first 64 KB) is read and, where it fits, its last 64 KB, or more of
-/// one that ends in zeros. That still takes seconds over hundreds of demos on a
-/// cold disk, so `on_key(done, total)` reports each file once both were read.
+/// one that ends in zeros, and where that fits too the demo, once (`whole`).
+/// That still takes seconds over a folder of hundreds of demos on a cold disk,
+/// so `on_key(done, total)` reports each file once all of it was read.
 /// `cancelled` is asked before each file is looked at (#1992): a stop ends the
 /// step after the file being read and returns `None`, so a Cancel Scan click
 /// never waits for the whole folder.
 fn skip_known(
     list: Vec<PathBuf>,
     known: &[QueuedDemo],
+    whole: &mut WholeFiles<'_>,
     cancelled: &dyn Fn() -> bool,
     on_key: &mut dyn FnMut(u32, u32),
 ) -> Option<SortedFiles> {
@@ -661,10 +674,10 @@ fn skip_known(
     // A row an older Studio scanned, whose end nothing says, may be of a file
     // it misread (`scan_version.js`): one with its key is read, and the page
     // tells whether it is a copy (demo_copies.js).
-    let comparable = known
+    let rows = known
         .iter()
-        .filter(|k| !k.outdated || k.demo.file_tail.is_some());
-    let mut files = crate::scan_copies::ScannedFiles::beside(comparable);
+        .map(|k| (k, k.outdated && k.demo.file_tail.is_none()));
+    let mut files = crate::scan_copies::ScannedFiles::beside(rows, whole);
     for (i, path) in list.into_iter().enumerate() {
         if cancelled() {
             return None;
@@ -685,9 +698,17 @@ fn skip_known(
         on_key(i as u32 + 1, total);
         entries.push((path, key, queued));
     }
-    let mut identical = files.into_copies();
+    // Stopped in the last file, which then tells nothing.
+    if cancelled() {
+        return None;
+    }
+    let found = files.into_copies();
+    let mut identical = found.of;
 
-    let mut sorted = SortedFiles::default();
+    let mut sorted = SortedFiles {
+        differing: found.differing,
+        ..SortedFiles::default()
+    };
     for (path, key, queued) in entries {
         match queued {
             Some(QueuedFile::Unchanged { end_to_save }) => {
@@ -757,6 +778,7 @@ fn end_cancelled_before_parse(
         demos: Vec::new(),
         unchanged: 0,
         copies: Vec::new(),
+        differing: Vec::new(),
         file_tails: Vec::new(),
         cancelled: true,
         cached: 0,
@@ -937,24 +959,43 @@ pub async fn scan_directory_impl(
         // every demo in it, 5-10 s each.
         let keying_started = std::time::Instant::now();
         let last_keying_emit = std::sync::atomic::AtomicU32::new(u32::MAX);
-        let Some(sorted) = skip_known(list, &known, &cancel_token, &mut |done, total| {
-            let now_ms = keying_started
-                .elapsed()
-                .as_millis()
-                .min(u32::MAX as u128 - 1) as u32;
-            if done < total && !progress_emit_due(&last_keying_emit, now_ms) {
-                return;
-            }
+        let total = list.len() as u32;
+        let keyed = std::cell::Cell::new(0);
+        // `whole`: the demo being read whole, which takes seconds on a slow drive.
+        let emit_keying = |whole: Option<&Path>| {
             events.emit(serde_json::json!({
                 "scanned": 0,
                 "found": 0,
-                "status": keying_status_line(done, total),
+                "status": keying_status_line(keyed.get(), total),
                 "cancelled": false,
                 "keying": true,
-                "keyed": done,
+                "reading_whole": whole.and_then(Path::file_name).map(|name| name.to_string_lossy()),
+                "keyed": keyed.get(),
                 "total": total,
             }));
-        }) else {
+        };
+        // Not throttled: one line for each demo read whole.
+        let mut whole = WholeFiles::new(crate::audit_manager::key_cache_file(), &cancel_token)
+            .telling(Box::new(|path| emit_keying(Some(path))));
+        let sorted = skip_known(
+            list,
+            &known,
+            &mut whole,
+            &cancel_token,
+            &mut |done, total| {
+                keyed.set(done);
+                let now_ms = keying_started
+                    .elapsed()
+                    .as_millis()
+                    .min(u32::MAX as u128 - 1) as u32;
+                if done < total && !progress_emit_due(&last_keying_emit, now_ms) {
+                    return;
+                }
+                emit_keying(None);
+            },
+        );
+        whole.finish();
+        let Some(sorted) = sorted else {
             // Cancelled while checking which demos are queued (#1992).
             log_markdown(crate::messages::scan::CANCELLED_WHILE_CHECKING_NEW);
             return Ok(end_cancelled_before_parse(&events, cap));
@@ -965,6 +1006,7 @@ pub async fn scan_directory_impl(
             unchanged,
             file_tails,
             copies,
+            differing,
             replaced,
         } = sorted;
         let cache_root = native::analyzer_cache_root();
@@ -1011,6 +1053,9 @@ pub async fn scan_directory_impl(
         // Demos that could not be read, as (index, file name, reason). They
         // used to vanish from the queue with no explanation (#23).
         let skipped: Mutex<Vec<(usize, String, String)>> = Mutex::new(Vec::new());
+        // The demos read, for the memory of the ones Studio has opened (#1584).
+        let known_before = KnownDemos::load(&native::known_demos::store_file());
+        let opened: Mutex<Vec<Opened>> = Mutex::new(Vec::new());
         // Indices being parsed right now, so every progress line names a demo
         // still in flight rather than one that just finished (#433).
         let in_flight: Mutex<Vec<usize>> = Mutex::new(Vec::new());
@@ -1050,6 +1095,7 @@ pub async fn scan_directory_impl(
                 let completed = &completed;
                 let found = &found;
                 let skipped = &skipped;
+                let (known_before, opened) = (&known_before, &opened);
                 let in_flight = &in_flight;
                 let emit_progress = &emit_progress;
                 let plan = &plan;
@@ -1141,7 +1187,10 @@ pub async fn scan_directory_impl(
                             )
                         });
 
-                        if serialized.is_some() {
+                        if let Some(demo) = &serialized {
+                            // Read before the lock: the workers share it.
+                            let read = known_before.opened(file, scanned_as(demo));
+                            lock_or_recover(opened).extend(read);
                             found.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         }
                         lock_or_recover(slots)[idx] = serialized;
@@ -1168,6 +1217,7 @@ pub async fn scan_directory_impl(
             }
         });
 
+        remember_scanned(opened.into_inner().unwrap_or_else(|p| p.into_inner()));
         let results: Vec<SerializedDemo> = slots
             .into_inner()
             .unwrap_or_else(|p| p.into_inner())
@@ -1192,6 +1242,7 @@ pub async fn scan_directory_impl(
             demos: results,
             unchanged,
             copies,
+            differing,
             file_tails,
             cancelled: was_cancelled,
             cached,

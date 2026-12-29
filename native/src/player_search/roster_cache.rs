@@ -52,6 +52,16 @@ struct FileEntry {
     /// read.
     #[serde(default)]
     end: Option<FileEnd>,
+    /// The path as it was found; missing in a file an older version saved.
+    #[serde(default)]
+    path: Option<String>,
+}
+
+impl FileEntry {
+    /// What its demo's roster is kept under ([`roster_key`]).
+    fn roster_key(&self) -> String {
+        roster_key(&self.key, self.end.as_ref().map(|end| end.text.as_str()))
+    }
 }
 
 /// What is remembered of how a file ends (`DemoEnd`).
@@ -97,6 +107,17 @@ struct OnDisk {
     files: HashMap<String, FileEntry>,
     /// By [`roster_key`].
     rosters: HashMap<String, Roster>,
+}
+
+/// A file of a recording, as a search found it ([`RosterCache::recording_files`]).
+pub struct RecordingFile<'a> {
+    /// Its [`hl_demo_auditor::comparable_path`].
+    pub key: &'a str,
+    /// Its path as it was found, unless an older version found it.
+    pub path: Option<&'a str>,
+    pub stamp: Stamp,
+    pub recording: &'a str,
+    pub roster: &'a Roster,
 }
 
 /// The cache in memory; [`RosterCache::save`] writes it back.
@@ -146,6 +167,7 @@ impl RosterCache {
             modified_ns: stamp.modified_ns,
             key: key.to_string(),
             end,
+            path: Some(path.display().to_string()),
         };
         let previous = self
             .disk
@@ -172,9 +194,43 @@ impl RosterCache {
         }
     }
 
+    /// Notes how `path`, whose key is known, is spelled, for an older entry.
+    pub fn note_spelling(&mut self, path: &Path) {
+        let key = hl_demo_auditor::comparable_path(path);
+        if let Some(entry) = self.disk.files.get_mut(&key).filter(|e| e.path.is_none()) {
+            entry.path = Some(path.display().to_string());
+            self.changed = true;
+        }
+    }
+
     /// The roster read for the demo with `key`.
     pub fn roster(&self, key: &str) -> Option<&Roster> {
         self.disk.rosters.get(key)
+    }
+
+    /// The roster of the file at `path` by the key and end it had when it last had `stamp`, with
+    /// its start read; `None` when no search has looked.
+    pub fn roster_at(&self, path: &Path, stamp: Stamp) -> Option<&Roster> {
+        self.key_of(path, stamp)
+            .and_then(|(key, end)| self.roster(&roster_key(key, end.map(|end| end.text.as_str()))))
+            .filter(|roster| roster.recording_read)
+    }
+
+    /// Every remembered file whose recording is known, with its roster.
+    pub fn recording_files(&self) -> impl Iterator<Item = RecordingFile<'_>> {
+        self.disk.files.iter().filter_map(|(key, entry)| {
+            let roster = self.roster(&entry.roster_key())?;
+            Some(RecordingFile {
+                key,
+                path: entry.path.as_deref(),
+                stamp: Stamp {
+                    size: entry.size,
+                    modified_ns: entry.modified_ns,
+                },
+                recording: roster.recording.as_deref()?,
+                roster,
+            })
+        })
     }
 
     /// Whether the roster for `key` is missing or lacks the map list: the
@@ -274,9 +330,7 @@ impl RosterCache {
             return Ok(());
         }
         let files = self.disk.files.values();
-        let keys: HashSet<String> = files
-            .map(|e| roster_key(&e.key, e.end.as_ref().map(|end| end.text.as_str())))
-            .collect();
+        let keys: HashSet<String> = files.map(FileEntry::roster_key).collect();
         let mut rosters = std::mem::take(&mut self.disk.rosters);
         rosters.retain(|key, _| keys.contains(key));
         self.disk.rosters = rosters;

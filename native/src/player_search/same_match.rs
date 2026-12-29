@@ -110,6 +110,7 @@
 //! than [`MIN_IDS`] SteamIDs, is never put with another.
 
 use super::DemoMatch;
+use super::recording::ServerStart;
 use super::roster::{DemoType, Roster};
 use analysis::{MIN_SHARE, name_key};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -288,6 +289,71 @@ impl<'a> Facts<'a> {
             (false, _) => Relation::Unrelated,
             (true, 0) => Relation::SameHalf,
             (true, gap) => Relation::OtherHalf(gap),
+        }
+    }
+}
+
+/// A recording as [`Recorded::same_time`] compares it with another, from its roster or
+/// from its start alone.
+pub struct Recorded<'a> {
+    facts: Facts<'a>,
+    /// How many map loads it goes through, its first one counted.
+    loads: u32,
+}
+
+impl<'a> Recorded<'a> {
+    /// `None` for a roster that is never put with another (the module doc).
+    pub fn of_roster(roster: &'a Roster) -> Option<Self> {
+        Facts::of(roster).map(|facts| Self::through(facts, roster.maps.len()))
+    }
+
+    /// From what [`super::recording::read_start`] gives. It names no players, so only
+    /// their user ids can tell that another recording is of the same server run.
+    pub fn of_start(map: &str, server: &'a ServerStart, loads: usize) -> Option<Self> {
+        let ids: HashMap<&str, HashSet<String>> = server
+            .user_ids
+            .keys()
+            .map(|id| (id.as_str(), HashSet::new()))
+            .collect();
+        (ids.len() >= MIN_IDS).then(|| {
+            let facts = Facts {
+                map: map.to_lowercase(),
+                server: server_parts(&server.name),
+                spawn: server.spawn_count,
+                ids,
+                user_ids: &server.user_ids,
+            };
+            Self::through(facts, loads)
+        })
+    }
+
+    fn through(facts: Facts<'a>, loads: usize) -> Self {
+        Self {
+            facts,
+            loads: u32::try_from(loads).unwrap_or(u32::MAX).max(1),
+        }
+    }
+
+    /// Whether it begins on an earlier map load of one server than `other`.
+    pub fn begins_before(&self, other: &Self) -> bool {
+        self.facts.spawn < other.facts.spawn
+    }
+
+    /// Whether the two recorded the same half: they begin on one map load, or the earlier
+    /// one goes on through the load the other begins on, as an HLTV demo of a whole match
+    /// does.
+    pub fn same_time(&self, other: &Self) -> bool {
+        match self.facts.relation(&other.facts) {
+            Relation::SameHalf => true,
+            Relation::OtherHalf(gap) => {
+                let earlier = if self.facts.spawn < other.facts.spawn {
+                    self
+                } else {
+                    other
+                };
+                gap < earlier.loads
+            }
+            Relation::Unrelated => false,
         }
     }
 }

@@ -51,7 +51,9 @@
 //! than 1 s into the playback in 85 of the survey's 1,559 distinct files,
 //! more than 5 s in 21 (9 recordings, all HLTV), at most 10.0 s.
 
-use super::roster::{SVC_UPDATE_USER_INFO, UserInfo, is_steam_id64, server_info_len};
+use super::roster::{
+    SVC_UPDATE_USER_INFO, UserInfo, is_steam_id64, server_info_len, server_info_map,
+};
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 
@@ -121,6 +123,8 @@ pub struct ServerStart {
 pub struct RecordingStart {
     pub key: String,
     pub server: Option<ServerStart>,
+    /// The map it begins on, by its name alone.
+    pub map: String,
 }
 
 /// [`recording_key`]'s read, with the server the start names.
@@ -128,6 +132,7 @@ pub fn read_start<R: Read + Seek>(reader: &mut R) -> std::io::Result<Option<Reco
     match find_start(reader) {
         Ok(start) => Ok(Some(RecordingStart {
             key: key_text(&start.server_info, &start.messages),
+            map: server_info_map(&start.server_info).unwrap_or_default(),
             server: server_of(&start.server_info).map(|server| ServerStart {
                 user_ids: start.user_ids,
                 ..server

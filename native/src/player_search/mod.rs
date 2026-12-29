@@ -359,7 +359,10 @@ impl SearchRun<'_> {
                 continue;
             }
             match known {
-                Some(known) => keyed.push(known),
+                Some(known) => {
+                    keyed.push(known);
+                    self.cache.note_spelling(path);
+                }
                 None => self.outcome.in_cloud += 1,
             }
             self.reporter.update(|s| s.done += 1);

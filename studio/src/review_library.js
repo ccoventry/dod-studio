@@ -9,7 +9,8 @@
 // that changed, a demo at a time, a moment after the last change. Marks made
 // inside a project are saved too, so the library holds everything marked
 // since it began (a loaded project's marks are not written, see noteLoaded());
-// the latest mark of a highlight wins.
+// the latest mark of a highlight wins. Two queued copies of one file share
+// their saved marks: one cleared on a copy goes once no other copy has one there.
 //
 // Bringing in: a demo sync() hasn't seen before (one a scan just added) is
 // looked up by its contents (`source_key`, size + head hash), so a moved,
@@ -172,6 +173,15 @@ export function createReviewLibrary({
     pending.get(key).changes.set(id, streak);
   }
 
+  /** `streak`, or, once it has nothing to save, the same highlight in another queued copy
+   *  of `demo`'s file that has: the two share one saved mark, and a switch between copies
+   *  or its Undo (copy_switch.js) empties one of them and leaves the other as it was. */
+  function workOfCopy(demo, id, streak) {
+    if (hasLibraryWork(streak)) return streak;
+    const copies = getDemos().filter((d) => d !== demo && demoKey(d) === demoKey(demo));
+    return copies.flatMap((d) => d.streaks || []).find((s) => highlightId(s) === id && hasLibraryWork(s)) ?? streak;
+  }
+
   /** Writes what changed now, after any write already under way. Resolves
    *  once it is on disk (or failed). */
   function flush() {
@@ -217,7 +227,8 @@ export function createReviewLibrary({
         }
         if (signatures.get(streak) === signature) continue;
         signatures.set(streak, signature);
-        queueChange(key, fileNameOf(demo.path), highlightId(streak), streak);
+        const id = highlightId(streak);
+        queueChange(key, fileNameOf(demo.path), id, workOfCopy(demo, id, streak));
       }
     }
     rememberQueue();
