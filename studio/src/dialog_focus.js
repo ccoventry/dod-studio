@@ -18,8 +18,8 @@ const boxOf = (modal) => modal?.querySelector?.('.modal-content') ?? null;
 
 const drawnAt = (modal) => Number(globalThis.getComputedStyle?.(modal).zIndex) || 0;
 
-/** The open dialog drawn over the others (styles.css: a themed confirm is over
- *  the unsaved-changes prompt whichever opened first), or null with none. */
+/** The open dialog drawn over the others (styles.css: of a themed confirm and
+ *  the unsaved-changes prompt, the one that opened last), or null with none. */
 function topDialog() {
   return openDialogs.reduce((top, dialog) => (top && drawnAt(top.modal) > drawnAt(dialog.modal) ? top : dialog), null);
 }

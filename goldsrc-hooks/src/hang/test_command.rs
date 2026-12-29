@@ -198,7 +198,10 @@ pub unsafe extern "C" fn command() {
         // Safety: no arguments.
         let debugger =
             unsafe { windows_sys::Win32::System::Diagnostics::Debug::IsDebuggerPresent() } != 0;
-        plan(stall, super::threshold(super::CVAR.value()), debugger).map(|()| stall)
+        // This runs before the frame's `beat`, and the watchdog must count
+        // with the threshold `plan` checks, one set on the line before too.
+        super::copy_seconds(&super::CVAR, &super::SECONDS);
+        plan(stall, super::watched_threshold(&super::SECONDS), debugger).map(|()| stall)
     });
     let stall = match checked {
         Ok(stall) => stall,

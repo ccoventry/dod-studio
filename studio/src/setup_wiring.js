@@ -26,6 +26,8 @@ import { EXE_NAMES, setupChecklist, shouldOpenSetupAtLaunch, engineBuild, folder
 import { renderSetupCard } from './setup_card.js';
 import { prefillSingleInstall } from './install_picker.js';
 import { createSetupWindow, exeProblem } from './setup_window.js';
+import { isAnyDialogOpen } from './themed_confirm.js';
+import { TURN_POLL_MS, waitMs } from './themed_confirm_turn.js';
 import { follow } from './follow.js';
 import { renderSetupLine } from './setup_line.js';
 import { setupWasRead, shareSetup } from './setup_shared.js';
@@ -391,7 +393,14 @@ export function createSetup({
         return;
       }
     }
-    if (!shouldOpenSetupAtLaunch(checklist, setupDismissed)) return;
+    // Not when it was opened from the menu meanwhile, or is done, skipped or left since.
+    const wanted = () => !win.isOpen() && !(isNewUiShown() && isSetupClosed())
+      && shouldOpenSetupAtLaunch(setupChecklist(current()), setupDismissed);
+    // One start-up window at a time: a question that came first (OBS left recording,
+    // interrupted renders) is answered first, and Setup would open beneath or over it.
+    while (wanted() && isAnyDialogOpen()) await waitMs(TURN_POLL_MS);
+    if (!wanted()) return;
+    checklist = setupChecklist(current());
     openWindow(prefilled && checklist.steps[checklist.nextIndex].key !== 'use' ? 'hl' : checklist.nextIndex);
   }
 
