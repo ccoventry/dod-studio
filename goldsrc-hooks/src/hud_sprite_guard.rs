@@ -142,7 +142,9 @@ pub fn status_line() -> Option<String> {
 /// A stand-in engine for a test: `get` as its `GetSpritePointer`, taken out
 /// again when dropped. One at a time, since the state is the process's.
 #[cfg(test)]
-pub(crate) struct TestEngine(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+pub(crate) struct TestEngine(
+    #[allow(dead_code, reason = "held for its Drop")] std::sync::MutexGuard<'static, ()>,
+);
 
 #[cfg(test)]
 impl TestEngine {

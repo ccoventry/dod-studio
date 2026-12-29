@@ -681,7 +681,9 @@ mod tests {
     }
 
     /// Stand-ins behind the real hooks, taken out again when dropped.
-    struct Engine(#[allow(dead_code)] crate::hud_sprite_guard::TestEngine);
+    struct Engine(
+        #[allow(dead_code, reason = "held for its Drop")] crate::hud_sprite_guard::TestEngine,
+    );
 
     impl Engine {
         /// `guard`: whether the hook can ask which sprites have a model.
