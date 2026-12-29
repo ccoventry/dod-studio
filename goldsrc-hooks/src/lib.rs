@@ -268,8 +268,8 @@
 //!   loaded is a ban risk (issue #451). `connect local` (`map`) still works;
 //!   `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off.
 //! - `map_name_guard`: answer the spectator panel's question for the map's
-//!   name while there is none, which crashes the game in `client.dll` around a
-//!   demo load (issue #1965).
+//!   name with no map loaded, which crashes the game in `client.dll` when a
+//!   demo ends by itself (issue #1965).
 //! - `restart_guard`: refuse `_restart`, as a change of video mode ends in it:
 //!   the engine would come back in the same process without this DLL and HLAE,
 //!   or crash (issues #2353, #2354).
@@ -808,7 +808,8 @@ fn install_fixes() {
     hltv_print_fix::install();
     // hw.dll, once; before the first demo, which is the one it may catch.
     demo_damage::install();
-    // Before any map loads: the panel can ask during the first load.
+    // Before any map loads; asks the entry itself, so a reloaded client.dll
+    // gets it again.
     map_name_guard::install();
     // Before any map loads, so before the first demo's InitHUD.
     pmove_guard::install();

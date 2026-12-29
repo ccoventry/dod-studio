@@ -12,9 +12,14 @@ can prove:
      and ends in a plain `ret`.
   3. The spectator panel calls the entry through the table's register
      (`call [reg+0x58]`, returning to the address the crashes logged), after
-     the entry that gives the level's name.
-  4. Nothing else calls `COM_FileBase` but the jump and one function that
-     tests for an empty name first.
+     the entry that jumps to the engine's `pfnGetLevelName`.
+  4. Nothing else calls `COM_FileBase` directly but the jump and one function
+     that tests for an empty name first; nothing calls the jump directly, and
+     its address is kept nowhere but in the entry.
+
+A call through the table's register from another function can't be told from
+any other `call [reg+0x58]`, so those are not looked for: they would get the
+guard's answer too.
 
 Constants are read out of `map_name_guard.rs` rather than restated.
 
@@ -29,6 +34,10 @@ import struct
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from survey_client_dll import GENGFUNCS  # noqa: E402
+
 try:
     import pefile
 except ImportError:  # pragma: no cover - developer tooling
@@ -42,6 +51,8 @@ DEFAULT_DLLS = [
 RUST = Path(__file__).resolve().parent.parent / "src" / "map_name_guard.rs"
 TABLE = 0xC1AA0
 LEVEL_NAME_ENTRY = 0x44
+# `pfnGetLevelName`'s index in `cl_enginefunc_t` (`engine/sdk.rs`).
+LEVEL_NAME_SLOT = 74
 PANEL_RETURNS_TO = 0x7F8EA
 OTHER_CALL = 0x220DB
 
@@ -85,15 +96,25 @@ def check(path, c):
     before = img[PANEL_RETURNS_TO - 0x60 : PANEL_RETURNS_TO - 3]
     if not re.search(rb"\xff[\x50-\x57]" + re.escape(bytes([LEVEL_NAME_ENTRY])), before):
         problems.append("the panel does not ask for the level's name just before")
-    sites = []
+    level_name = word(TABLE + LEVEL_NAME_ENTRY) - base
+    slot_at = struct.pack("<I", base + GENGFUNCS + LEVEL_NAME_SLOT * 4)
+    if not 0 < level_name < len(img) or slot_at not in img[level_name : level_name + 0x10]:
+        problems.append(f"the entry at +{TABLE + LEVEL_NAME_ENTRY:#x} does not go to pfnGetLevelName")
+    sites, jump_sites = [], []
     for s in pe.sections:
         if not s.Characteristics & 0x20000000:
             continue
         for at in range(s.VirtualAddress, s.VirtualAddress + s.Misc_VirtualSize - 5):
-            if img[at] in (0xE8, 0xE9) and target(at) == start:
-                sites.append(at)
+            if img[at] in (0xE8, 0xE9) and target(at) in (start, thunk):
+                (sites if target(at) == start else jump_sites).append(at)
     if sites != [thunk, OTHER_CALL]:
         problems.append("COM_FileBase is also reached from " + ", ".join(f"+{s:#x}" for s in sites))
+    if jump_sites:
+        problems.append("the jump is called directly from " + ", ".join(f"+{s:#x}" for s in jump_sites))
+    for what, value, known in (("the jump's address", base + thunk, [slot]), ("the entry's address", base + slot, [])):
+        kept = [m.start() for m in re.finditer(re.escape(struct.pack("<I", value)), img)]
+        if kept != known:
+            problems.append(f"{what} is kept at " + (", ".join(f"+{k:#x}" for k in kept) or "no place"))
     if b"\x80\x38\x00\x74" not in img[OTHER_CALL - 0x18 : OTHER_CALL]:
         problems.append("the other caller does not test for an empty name first")
     return problems

@@ -75,9 +75,11 @@ KNOWN = {
                              "on a second viewdemo -- demoplayer_dict_cache guards this; check its log line",
     # #1965: client.dll's spectator panel asks for the map's name and hands it
     # to COM_FileBase (+0x22040), which never checks for an empty one, so with
-    # no map (at the menu, or around a demo load) strncpy writes past the stack.
-    "client.dll+0x888a9": "#1965: DoD's spectator panel asked for the map's name while there was none and wrote past "
-                          "the stack; not the map's fault -- map_name_guard guards this; check its log line",
+    # no map loaded (a demo the engine ended, or the menu) strncpy can write
+    # past the stack.
+    "client.dll+0x888a9": "#1965: DoD's spectator panel asked for the map's name with no map loaded and wrote past "
+                          "the stack; not the map's fault -- map_name_guard guards this; check its log line, and "
+                          "the last demo_damage line, which says why the demo ended",
 }
 # The hook DLL's own offsets move with every build, so its known crashes are
 # matched by the address they read instead: `reading 0x...` -> what it most
