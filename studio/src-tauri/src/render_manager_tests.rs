@@ -108,6 +108,68 @@ fn a_stream_rendered_before_is_staged_from_its_newest_surviving_output() {
     assert_eq!(last_finished_output(&history, "other"), None);
 }
 
+/// A take whose finished render's video had 7 bytes (`attempt`), and that
+/// video's path.
+fn take_rendered_to(scratch: &crate::test_support::Scratch, video: &str) -> (String, PathBuf) {
+    use native::hlcr::take_meta::{self, SessionMeta};
+    let take = scratch.path().join("take");
+    std::fs::create_dir_all(&take).unwrap();
+    let video = scratch.path().join(video);
+    let mut meta = SessionMeta::new("s", 300);
+    meta.renders = vec![attempt(
+        "all",
+        RenderOutcome::Finished,
+        &video.to_string_lossy(),
+    )];
+    take_meta::write(&take, &meta).unwrap();
+    (take.to_string_lossy().into_owned(), video)
+}
+
+#[test]
+fn a_video_that_took_an_old_ones_name_does_not_stage_the_old_take_as_finished() {
+    let scratch = crate::test_support::Scratch::new("render_name_taken");
+    let (take, video) = take_rendered_to(&scratch, "clip.mov");
+    std::fs::write(&video, b"another video").unwrap();
+    let history = history_for(&take);
+    assert_eq!(history.len(), 1);
+    assert_eq!(last_finished_output(&history, "all"), None);
+    std::fs::write(&video, b"7 bytes").unwrap();
+    assert_eq!(
+        last_finished_output(&history_for(&take), "all"),
+        Some((video.to_string_lossy().into_owned(), Some(7)))
+    );
+}
+
+#[test]
+fn a_finished_row_loses_the_name_a_new_render_took() {
+    let row = |id: &str, path: &str, start: u64| {
+        let mut job = ended_job(10, None, false);
+        job.id = id.to_string();
+        job.status = "Finished".to_string();
+        job.output_path = path.to_string();
+        let mut past = entry("all", RenderOutcome::Finished, path, true);
+        past.attempt.started_unix_ms = start;
+        job.history = vec![past];
+        job
+    };
+    let mut jobs = vec![
+        row("0", "E:/out/clip.mov", 1),
+        row("1", "E:/out/CLIP.mov", 2),
+        row("2", "E:/out/other.mov", 3),
+    ];
+    take_name_from_older_renders(&mut jobs, "1", "E:/out/CLIP.mov");
+    let paths: Vec<_> = jobs.iter().map(|j| j.output_path.as_str()).collect();
+    assert_eq!(paths, ["", "E:/out/CLIP.mov", "E:/out/other.mov"]);
+    assert_eq!(jobs[0].output_size_bytes, None);
+    assert_eq!(jobs[0].status, "Finished");
+    let there: Vec<_> = jobs.iter().map(|j| j.history[0].output_exists).collect();
+    assert_eq!(
+        there,
+        [false, false, true],
+        "row 1 rendered again after its own went"
+    );
+}
+
 #[test]
 fn a_deleted_or_failed_render_does_not_count() {
     let history = vec![

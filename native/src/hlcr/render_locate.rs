@@ -5,11 +5,18 @@
 //! name in the render export folders (Settings' `render_export_dirs`); one
 //! still not found is reported missing.
 //!
+//! A new render can take an old one's file name once the old video was moved
+//! or deleted, so a file at a render's path isn't that render's by itself:
+//! [`video_in_place`] and [`own_video_in_place`] tell.
+//!
 //! Cheap by construction: a path still on disk costs one `stat`, and only
 //! when something is missing are the export folders walked, once for every
 //! missing name together, a few levels deep and with an entry budget, so a
 //! folder pointed at a drive root cannot hang the lookup.
 
+use crate::hlcr::clip_id::{ClipTag, stream_tag::read_stream_tag};
+use crate::hlcr::take_meta::RenderAttempt;
+use crate::sys::cloud_file::CloudCheck;
 use crate::sys::folder_walk::{Kind, Step, Walker};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,6 +28,29 @@ pub const SEARCH_DEPTH: usize = 3;
 
 /// Entries read across all export folders before the search gives up.
 pub const SEARCH_ENTRY_BUDGET: usize = 50_000;
+
+/// Whether the video `render` made is where it was rendered: a file there with
+/// the size it was recorded with. A render recorded with no size goes by the
+/// file being there. One `stat`, so a file in the cloud is never downloaded
+/// for it. A video edited in place has another size too, so it doesn't count.
+pub fn video_in_place(render: &RenderAttempt) -> bool {
+    !render.output_path.is_empty()
+        && std::fs::metadata(&render.output_path).is_ok_and(|m| {
+            m.is_file() && render.output_size_bytes.is_none_or(|size| m.len() == size)
+        })
+}
+
+/// [`video_in_place`] for a caller about to delete the take: a file that
+/// carries another render's tag isn't it either, as two uncompressed videos of
+/// one length have one size. A file in the cloud goes by its size alone.
+pub fn own_video_in_place(render: &RenderAttempt) -> bool {
+    let path = Path::new(&render.output_path);
+    video_in_place(render)
+        && (CloudCheck::new().is_online_only(path)
+            || read_stream_tag(path)
+                .and_then(|text| ClipTag::parse(&text))
+                .is_none_or(|tag| tag.started_unix_ms() == render.started_unix_ms))
+}
 
 /// Where each of `paths` is now, in order: the path itself while it is a
 /// file, else the file of the same name (in any case) found under
@@ -135,6 +165,31 @@ mod tests {
         let located = locate_videos(&[s(&video)], &[]);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(located, vec![Some(video)]);
+    }
+
+    fn render_to(video: &Path, size: Option<u64>) -> RenderAttempt {
+        serde_json::from_value(serde_json::json!({
+            "started_unix_ms": 1, "stream": "all", "codec": "prores", "fps": 300,
+            "outcome": "finished", "output_path": s(video), "output_size_bytes": size,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_renders_video_is_in_place_only_at_the_size_it_was_recorded_with() {
+        let dir = temp_dir("own_size");
+        let video = dir.join("clip.mov");
+        std::fs::write(&video, b"video").unwrap();
+        let in_place = |path: &Path, size| video_in_place(&render_to(path, size));
+        let own = in_place(&video, Some(5));
+        let another = in_place(&video, Some(6));
+        let no_size_recorded = in_place(&video, None);
+        let a_folder = in_place(&dir, None);
+        let gone = in_place(&dir.join("gone.mov"), None);
+        let no_path = in_place(Path::new(""), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(own && no_size_recorded);
+        assert!(!another && !a_folder && !gone && !no_path);
     }
 
     #[test]

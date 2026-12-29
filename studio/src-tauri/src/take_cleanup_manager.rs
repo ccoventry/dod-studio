@@ -35,6 +35,7 @@ use crate::take_leaving::leave_then;
 use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::capture_room::FREEING_BYTES;
+use native::hlcr::render_locate::own_video_in_place;
 use native::hlcr::take_cleanup::{
     AfterFinish, CleanupPolicy, FAILED_TRIED_LAST_FOR, FailedDeletes, KeptAfterFinish, RoomPlan,
     RoomStep, SpaceNeed, TakesAside, folder_key, format_gb, kept_after_finish, plan_room,
@@ -456,7 +457,7 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             if !all_jobs_finished(&render.take_statuses(&folder)) {
                 continue;
             }
-            match kept_after_finish(path, |p| Path::new(p).is_file()) {
+            match kept_after_finish(path, own_video_in_place) {
                 None => {}
                 Some(KeptAfterFinish::Unfinished) => {
                     log_markdown(

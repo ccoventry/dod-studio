@@ -112,6 +112,14 @@ describe('the renders the project recorded (#1264)', () => {
     expect(renders[1]).toMatchObject({ videoPath: 'E:/sorted/1700000100000.mov', missing: false });
   });
 
+  it("a file at a video's path that the disk check says is another video is not it", () => {
+    const path = 'D:/out/1700000100000.mov';
+    const state = { exists: true, renders: [recorded(1_700_000_100_000, { output_exists: false })] };
+    const here = (where) => describeCapture(capture, ME, state, { ...context, located: new Map([[path, where]]) }).renders.at(-1);
+    expect(here(path)).toMatchObject({ videoPath: null, missing: true });
+    expect(here('E:/sorted/1700000100000.mov')).toMatchObject({ videoPath: 'E:/sorted/1700000100000.mov', missing: false });
+  });
+
   it('before the lookup answers, a recorded video has no button and is not called missing', () => {
     const { renders } = describeCapture(capture, ME, undefined, context);
     expect(renders.every((r) => r.videoPath === null && !r.missing)).toBe(true);

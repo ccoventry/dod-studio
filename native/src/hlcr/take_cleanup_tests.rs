@@ -1,4 +1,5 @@
 use super::*;
+use crate::hlcr::clip_id::stream_tag::write_stream_tag;
 use crate::test_support::Scratch;
 
 fn attempt(stream: &str, started: u64, outcome: RenderOutcome, output: &str) -> RenderAttempt {
@@ -19,7 +20,7 @@ fn streams(names: &[&str]) -> Vec<String> {
     names.iter().map(|s| s.to_string()).collect()
 }
 
-const EVERY_FILE_EXISTS: fn(&str) -> bool = |_| true;
+const EVERY_FILE_EXISTS: fn(&RenderAttempt) -> bool = |_| true;
 
 #[test]
 fn the_setting_maps_to_what_happens_after_finish_and_before_a_job() {
@@ -376,25 +377,24 @@ fn a_partial_obs_take_is_kept_however_its_render_went() {
             ..ObsTakeState::default()
         },
     );
-    let is_file = |p: &str| Path::new(p).is_file();
 
     assert_eq!(
-        kept_after_finish(&salvaged, is_file),
+        kept_after_finish(&salvaged, own_video_in_place),
         Some(KeptAfterFinish::Partial(PartialTake::Salvaged))
     );
     assert_eq!(
-        kept_after_finish(&late, is_file),
+        kept_after_finish(&late, own_video_in_place),
         Some(KeptAfterFinish::Partial(PartialTake::StartedLate {
             ms: 605
         }))
     );
     assert_eq!(
-        kept_after_finish(&not_stopped, is_file),
+        kept_after_finish(&not_stopped, own_video_in_place),
         Some(KeptAfterFinish::Partial(PartialTake::NotStopped))
     );
-    assert_eq!(kept_after_finish(&whole, is_file), None);
+    assert_eq!(kept_after_finish(&whole, own_video_in_place), None);
     assert_eq!(
-        kept_after_finish(&unrendered, is_file),
+        kept_after_finish(&unrendered, own_video_in_place),
         Some(KeptAfterFinish::Unfinished)
     );
 
@@ -475,7 +475,7 @@ fn a_takes_streams_are_read_from_its_folder() {
     let a = rendered(&capture, "a.mov");
     let main_only = vec![attempt("all", 10, RenderOutcome::Finished, &a)];
     assert_eq!(
-        finished_at(&main_only, &on_disk, |p| Path::new(p).is_file()),
+        finished_at(&main_only, &on_disk, own_video_in_place),
         None,
         "the HUD half was never rendered"
     );
@@ -765,6 +765,45 @@ fn nothing_is_planned_when_every_finished_take_is_still_not_enough() {
     assert_eq!((needed_bytes, available_bytes), (10_000, freed_by(&take)));
     assert_eq!(moved_takes, 0);
     assert!(take.join("sound.wav").is_file(), "planning deletes nothing");
+}
+
+/// A finished take whose video had `size` bytes, rendered to `video`.
+fn take_of_video(capture: &Scratch, block: &str, video: &str, size: u64) -> PathBuf {
+    let mut render = attempt("all", 100, RenderOutcome::Finished, video);
+    render.output_size_bytes = Some(size);
+    take_with_history(capture, block, vec![render])
+}
+
+#[test]
+fn a_take_whose_video_name_was_taken_by_another_video_is_kept() {
+    let capture = Scratch::new("take_cleanup_name_taken");
+    let video = rendered(&capture, "clip.mov");
+    let size = std::fs::metadata(&video).unwrap().len();
+    let old = take_of_video(&capture, "chain_01_b0", &video, size + 10);
+    let own = take_of_video(&capture, "chain_01_b1", &video, size);
+    let found: Vec<_> = finished_takes(&[capture.path().to_path_buf()], &HashSet::new())
+        .into_iter()
+        .map(|t| t.take_folder)
+        .collect();
+    assert_eq!(found, vec![own]);
+    assert!(old.is_dir());
+}
+
+/// Two uncompressed videos of one length have one size, so the size alone
+/// can't tell them apart.
+#[test]
+fn a_take_whose_video_name_went_to_a_video_of_the_same_size_is_kept() {
+    let capture = Scratch::new("take_cleanup_name_taken_same_size");
+    let video = rendered(&capture, "clip.avi");
+    let size = std::fs::metadata(&video).unwrap().len();
+    take_of_video(&capture, "chain_01_b0", &video, size);
+    let finished = || finished_takes(&[capture.path().to_path_buf()], &HashSet::new()).len();
+    assert_eq!(finished(), 1, "a video with no tag goes by its size");
+    let tag = |started| crate::hlcr::clip_id::ClipTag::new("s/t", started, "all").to_string();
+    write_stream_tag(Path::new(&video), &tag(100)).unwrap();
+    assert_eq!(finished(), 1, "its own tag");
+    write_stream_tag(Path::new(&video), &tag(200)).unwrap();
+    assert_eq!(finished(), 0, "another render's tag");
 }
 
 #[test]

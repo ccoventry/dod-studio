@@ -13,7 +13,7 @@
 // non-enumerable property, so JSON.stringify of the index never includes it.
 
 import { capturedAtOf } from './take_record.js';
-import { samePath } from './path_display.js';
+import { pathKey, samePath } from './path_display.js';
 
 const RENDERS = 'takeRenders';
 
@@ -192,6 +192,30 @@ export function projectRenderedVideos(takeIndex) {
   return keys.flatMap((takeKey) => rendersOf(takeIndex, takeKey)
     .filter((render) => render.forgotten !== true)
     .map((render) => ({ takeKey, uids: takeIndex[takeKey], ...render })));
+}
+
+/**
+ * `videos` (`projectRenderedVideos`) with each file name left to the newest
+ * render that has it. A render only gets a free name, so the older video was
+ * moved or deleted before, and the file there now is the newest's. An older one
+ * of the same take and stream was rendered again, so it is left out; one of
+ * another take keeps its place with no path, so it is looked for nowhere and
+ * counts as missing.
+ */
+export function withoutTakenNames(videos) {
+  const newestBy = (keyOf) => {
+    const newest = new Map();
+    videos.forEach((video) => {
+      const known = newest.get(keyOf(video));
+      if (!known || video.started_unix_ms > known.started_unix_ms) newest.set(keyOf(video), video);
+    });
+    return (video) => newest.get(keyOf(video)) === video;
+  };
+  const isNewestThere = newestBy((video) => pathKey(video.output_path));
+  const isTakesNewestThere = newestBy((video) => `${video.takeKey}|${video.stream}|${pathKey(video.output_path)}`);
+  return videos
+    .filter((video) => !video.output_path || isTakesNewestThere(video))
+    .map((video) => (isNewestThere(video) ? video : { ...video, output_path: '' }));
 }
 
 /** The videos of `videos` that `located` (same order, the path each is at

@@ -4,7 +4,7 @@ import { pruneTakeIndex, markBlockCaptured, resolveTake } from './take_index.js'
 import { attachCaptures, capturesToSave, recordCapture } from './take_record.js';
 import {
   rendersOf, recordRender, recordTakeFolderRenders, attachRenders, rendersToSave, carryRenders,
-  projectRenderedVideos, existingVideos, relocateRender, movedFromOf, forgetRender, unforgetRender,
+  projectRenderedVideos, withoutTakenNames, existingVideos, relocateRender, movedFromOf, forgetRender, unforgetRender,
 } from './take_renders.js';
 import * as before1085Renders from './test_fixtures/take_renders_before_1085.js';
 import * as before1264Index from './test_fixtures/take_index_before_1264.js';
@@ -203,6 +203,24 @@ describe('projectRenderedVideos (the whole-project export list)', () => {
     recordRender(index, 'a', finished(2));
     recordRender(index, 'dated', finished(3));
     expect(projectRenderedVideos(index).map((v) => v.takeKey)).toEqual(['dated', 'a', 'b']);
+  });
+
+  it('withoutTakenNames leaves a file name two renders share to the newest one', () => {
+    const video = (takeKey, started, output_path, stream = 'all') => ({ takeKey, started_unix_ms: started, stream, output_path });
+    const other = video('old', 5, 'D:/v/other.mov');
+    const newest = video('new', 30, 'd:\\v\\CLIP.mov');
+    // `old` was rendered at 1 and again at 2 to a name its video had left, and
+    // then `new` got that name: only `new`'s file is there.
+    expect(withoutTakenNames([
+      video('old', 1, 'D:/v/clip.mov'), video('old', 2, 'D:/v/clip.mov'), other, newest,
+    ])).toEqual([
+      video('old', 2, ''), other, newest,
+    ]);
+    // The one take rendered again: its older video was replaced, not lost.
+    expect(withoutTakenNames([
+      video('a', 1, 'D:/v/clip.mov'), video('a', 2, 'D:/v/clip.mov'),
+    ])).toEqual([video('a', 2, 'D:/v/clip.mov')]);
+    expect(withoutTakenNames([video('a', 1, ''), video('b', 2, '')])).toHaveLength(2);
   });
 
   it('existingVideos keeps the found ones at their current paths', () => {

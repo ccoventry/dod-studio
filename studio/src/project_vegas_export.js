@@ -3,13 +3,14 @@
 // every video rendered for the loaded project that is still on disk, taken
 // from the project's own record (take_renders.js), so a take that was deleted
 // still has its videos in the movie. Moved videos are found again by name in
-// the render export folders; missing ones are counted in the toast.
+// the render export folders; missing ones are counted in the toast. A name a
+// newer render took since is that render's video only (`withoutTakenNames`).
 
 import { writeTextFile, logFrontendEvent, locateRenderedVideos } from './ipc_bridge.js';
 import { pickSaveFile } from './pick_path.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
-import { projectRenderedVideos, existingVideos } from './take_renders.js';
+import { projectRenderedVideos, withoutTakenNames, existingVideos } from './take_renders.js';
 import { videosToExport, clipsOfVideos } from './project_vegas_logic.js';
 import { vegasEdl, edlDefaultPath, EDL_SAVE_FILTER } from './vegas_edl.js';
 import { probeLengths, saveManifest } from './vegas_edl_export.js';
@@ -57,7 +58,7 @@ export function createProjectVegasExport({
   async function exportProject() {
     const takeIndex = getTakeIndex() || {};
     const demos = getAllDemos() || [];
-    const recorded = projectRenderedVideos(takeIndex);
+    const recorded = withoutTakenNames(projectRenderedVideos(takeIndex));
     if (recorded.length === 0) {
       io.toast(STRINGS.RENDER.exportProjectNone(0), 'info');
       return false;

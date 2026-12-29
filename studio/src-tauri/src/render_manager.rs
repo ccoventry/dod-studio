@@ -19,6 +19,7 @@ use native::hlcr::autosave::RenderSessionData;
 use native::hlcr::clip_id::{ClipTag, StreamTagFailures, stamp_new_render};
 use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::kill_list;
+use native::hlcr::render_locate::video_in_place;
 use native::hlcr::renderer::segment_runners::SegmentRunners;
 use native::hlcr::renderer::thread_share::{Game, LiveThreadShare};
 use native::hlcr::renderer::{
@@ -157,7 +158,8 @@ struct RenderJobRuntime {
 }
 
 /// One past attempt as the job table shows it: the recorded attempt, and
-/// whether its output file was still there when last looked at.
+/// whether its own video was still there when last looked at
+/// (`render_locate::video_in_place`).
 #[derive(Clone, Serialize)]
 pub struct HistoryEntry {
     #[serde(flatten)]
@@ -169,8 +171,7 @@ pub(crate) fn history_for(take_folder: &str) -> Vec<HistoryEntry> {
     native::hlcr::take_meta::read_history(std::path::Path::new(take_folder))
         .into_iter()
         .map(|attempt| HistoryEntry {
-            output_exists: !attempt.output_path.is_empty()
-                && std::path::Path::new(&attempt.output_path).is_file(),
+            output_exists: video_in_place(&attempt),
             attempt,
         })
         .collect()
@@ -746,6 +747,27 @@ fn unix_now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// The row `id` just rendered its video to `path`. A render only gets a free
+/// name, so an earlier video of that name was moved or deleted before: no
+/// earlier attempt has it any more, and another row that had it keeps its
+/// status but no video, or Export VEGAS EDL and Combine Clips would put the
+/// new one in twice. The attempt in progress has no path in its row's
+/// history yet.
+fn take_name_from_older_renders(jobs: &mut [RenderJobRuntime], id: &str, path: &str) {
+    let name = path.to_lowercase();
+    for job in jobs {
+        if job.id != id && job.output_path.to_lowercase() == name {
+            job.output_path = String::new();
+            job.output_size_bytes = None;
+        }
+        for h in &mut job.history {
+            if h.attempt.output_path.to_lowercase() == name {
+                h.output_exists = false;
+            }
+        }
+    }
+}
+
 /// Applies one update from a running job. Returns the take folder of a job
 /// that just finished successfully, for the automatic take cleanup (#644).
 fn apply_render_update(
@@ -786,8 +808,9 @@ fn apply_render_update(
                 // both the one moment the size is knowable and the only
                 // moment it needs computing.
                 job.output_size_bytes = std::fs::metadata(&path).ok().map(|m| m.len());
-                job.output_path = path;
+                job.output_path = path.clone();
             }
+            take_name_from_older_renders(&mut lock_or_recover(jobs), &id, &path);
             None
         }
         RenderUpdate::Finished(id, success, err_log) => {

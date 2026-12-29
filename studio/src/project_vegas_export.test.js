@@ -29,7 +29,7 @@ function setUp({ located, lengths, path = 'D:/out/movie.txt' }) {
     now: () => 0,
   };
   const exporter = createProjectVegasExport({ getTakeIndex: () => index, getAllDemos: () => [], io });
-  return { io, exporter };
+  return { io, exporter, index };
 }
 
 describe('createProjectVegasExport', () => {
@@ -44,6 +44,16 @@ describe('createProjectVegasExport', () => {
     expect(text).toContain('D:/v/b.mov');
     expect(text).not.toContain('b_hud');
     expect(io.toast).toHaveBeenLastCalledWith(expect.stringContaining('1 missing'), 'success');
+  });
+  it('puts a video whose name an older one had in once, and counts the older as missing', async () => {
+    const { io, exporter, index } = setUp({ lengths: { 'D:/v/a.mov': 3, 'D:/v/b.mov': 4, 'D:/v/b_hud.mov': 4 } });
+    // Every path is a file: t1's video was moved away, and t2's third render got its name.
+    io.locate = vi.fn(async (paths) => paths.map((p) => p || null));
+    recordRender(index, 't2', render(40, 'all', 'D:/v/a.mov'));
+    expect(await exporter.run()).toBe(true);
+    const videoRows = io.write.mock.calls[0][1].split('\r\n').filter((line) => line.includes('VIDEO') && line.includes('a.mov'));
+    expect(videoRows).toHaveLength(1);
+    expect(io.toast).toHaveBeenLastCalledWith(expect.stringContaining('3 videos, 1 missing'), 'success');
   });
   it('says so when no recorded video is on disk', async () => {
     const { io, exporter } = setUp({ located: [null, null, null], lengths: {} });
