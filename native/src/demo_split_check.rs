@@ -129,7 +129,7 @@ pub(crate) fn directory_seconds(path: &Path) -> Option<f32> {
 
 /// Whether a file that plays `piece` seconds can be the piece of the map
 /// `index`, which plays `map` seconds in its demo
-/// ([`quick_played_seconds`](crate::demo_split_quick::quick_played_seconds)). For
+/// ([`quick_played_seconds`](crate::demo_split_quick::quick_lengths)). For
 /// showing which maps are split, where the demo isn't parsed and a later
 /// map's signon can't be told from the play after it: the split itself asks
 /// [`is_piece_length`].

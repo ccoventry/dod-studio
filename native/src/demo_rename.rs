@@ -18,10 +18,13 @@
 //! finds them.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use analysis::Team;
 use analysis::{Analysis, TeamTag};
 use serde::{Deserialize, Serialize};
+
+use crate::sys::file_presence::FilePresence;
 
 /// Where the logs go under the app's data folder.
 pub const LOG_FOLDER: &str = "demo_rename_logs";
@@ -826,41 +829,19 @@ fn logs(log_dir: &Path) -> Vec<(PathBuf, RenameLog)> {
         .collect()
 }
 
-/// The batch an Undo is for: the newest not undone yet. One whose every demo
-/// is on a drive that isn't there (`waits`) steps aside for the next older,
-/// which it has no file in common with, and has its turn again once its drive
-/// is back: a stick lost for good can't hold back the batches before it. With
-/// only such batches left it is the newest of them, whose Undo says why.
-fn next_to_undo(
-    logs: Vec<(PathBuf, RenameLog)>,
-    waits: impl Fn(&RenameLog) -> bool,
-) -> Option<(PathBuf, RenameLog)> {
-    let mut waiting = None;
-    for batch in logs.into_iter().filter(|(_, log)| !log.undone) {
-        if !waits(&batch.1) {
-            return Some(batch);
-        }
-        waiting.get_or_insert(batch);
-    }
-    waiting
-}
-
-/// Whether every rename left in `log` waits for its drive.
-fn waits_for_its_drive(log: &RenameLog) -> bool {
-    !log.renames.is_empty() && log.renames.iter().all(LoggedRename::waits_for_its_drive)
-}
-
-/// The batch the next Undo puts back ([`next_to_undo`]).
+/// The newest batch not undone yet.
 pub fn undoable(log_dir: &Path) -> Option<UndoableBatch> {
-    next_to_undo(logs(log_dir), waits_for_its_drive).map(|(path, log)| UndoableBatch {
-        log: path.to_string_lossy().to_string(),
-        count: log.renames.len(),
-        created_unix_secs: log.created_unix_secs,
-    })
+    logs(log_dir)
+        .into_iter()
+        .find(|(_, log)| !log.undone)
+        .map(|(path, log)| UndoableBatch {
+            log: path.to_string_lossy().to_string(),
+            count: log.renames.len(),
+            created_unix_secs: log.created_unix_secs,
+        })
 }
 
-/// Puts the newest batch not undone yet back ([`next_to_undo`]), last rename
-/// first. A demo that
+/// Puts the newest batch not undone yet back, last rename first. A demo that
 /// has since moved or been renamed again is reported and left alone, and so
 /// is another demo that has its name now ([`LoggedRename::undo_refusal`]).
 /// The log then keeps only the renames refused for now (a convert holding the
@@ -877,7 +858,7 @@ pub fn undo_last_reporting(
     convert_records: &Path,
     on_done: &mut dyn FnMut(usize, usize),
 ) -> RenameOutcome {
-    let Some((path, listed)) = next_to_undo(logs(log_dir), waits_for_its_drive) else {
+    let Some((path, listed)) = logs(log_dir).into_iter().find(|(_, log)| !log.undone) else {
         return RenameOutcome::default();
     };
     // The batch's journal is taken aside first, so a batch still running in
@@ -912,6 +893,9 @@ pub fn undo_last_reporting(
     let mut outcome = RenameOutcome::default();
     let total = log.renames.len();
     let mut again: Vec<(LoggedRename, Retry)> = Vec::new();
+    // One for the pass, so a drive that is gone is asked once.
+    let mut drives = FilePresence::new();
+    let missing_drive = logged::missing_drive_retry(log.created_unix_secs, SystemTime::now());
     for (i, logged) in log.renames.iter().rev().enumerate() {
         let pair = &logged.pair;
         let back = RenamePair {
@@ -919,7 +903,7 @@ pub fn undo_last_reporting(
             to: pair.from.clone(),
         };
         match logged
-            .undo_refusal()
+            .undo_refusal(&mut drives, missing_drive)
             .map_or_else(|| rename_one(&back, convert_records), Err)
         {
             Ok(()) => outcome.renamed.push(back),

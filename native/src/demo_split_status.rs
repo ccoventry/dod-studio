@@ -19,7 +19,7 @@ use hl_demo_auditor::repair::repairs_beside;
 use crate::demo_maps_scan::{split_files, whole_split_files};
 use crate::demo_split::{MapSegment, keep_at_least, segments_in};
 use crate::demo_split_pieces::whole_piece_of;
-use crate::demo_split_quick::quick_played_seconds;
+use crate::demo_split_quick::quick_lengths;
 
 /// What [`split_status`] found.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -92,8 +92,10 @@ pub struct MapLengths {
 pub fn map_lengths(path: &Path) -> Result<MapLengths, String> {
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
-    let segments = segments_in(&bytes)?;
-    let played = quick_played_seconds(&bytes);
+    let (segments, played) = match quick_lengths(&bytes) {
+        Some((segments, played)) => (segments, Some(played)),
+        None => (segments_in(&bytes)?, None),
+    };
     Ok(MapLengths {
         split_files: pieces_of(path, &segments, played.as_deref()),
         segments,

@@ -121,7 +121,7 @@ export function createQueueSplit({
     } finally {
       unlisten();
     }
-    const swap = beginDemoSwap(demo, written, { getDemos, replaceDemos });
+    const endSwap = beginDemoSwap(demo, written, { getDemos, replaceDemos });
     removeDemo(demo);
     // A piece may be in the queue already, with work of its own: one that was
     // there, or one written again under the name of a cut-short file, whose
@@ -147,9 +147,8 @@ export function createQueueSplit({
         // (queue_repair.js); later maps' pieces are rows of their own.
         beforeGrouping: keepInGroup,
       });
-      if (swap.cameIn()) carryWork(demo, written, queued);
     } finally {
-      swap.end();
+      endSwap(() => carryWork(demo, written, queued));
       progress.end(job, STRINGS.MAIN.queueSplitDoneLine(durationTextMs(progress.ms(job)), leftOut.length, already.length));
     }
     return true;

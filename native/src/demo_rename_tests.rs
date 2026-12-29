@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::*;
 use crate::test_support::Scratch;
 
@@ -1360,7 +1362,10 @@ fn an_undo_waits_for_the_drive_the_demo_is_on() {
         volume: Some(7),
         ..logged(&dir, "a.dem", "b.dem")
     };
-    let refused = |l: &LoggedRename, there, volume| l.refusal_on(there, volume).map(|n| n.retry);
+    let refused = |l: &LoggedRename, there, volume| {
+        let refusal = l.refusal_on(there, volume, Retry::WhenItEnds);
+        refusal.map(|n| n.retry)
+    };
     assert_eq!(refused(&on_stick, true, Some(7)), None);
     assert_eq!(
         refused(&on_stick, true, None),
@@ -1373,37 +1378,18 @@ fn an_undo_waits_for_the_drive_the_demo_is_on() {
     assert_eq!(refused(&gone, true, None), Some(Retry::Unknown));
 }
 
-/// A batch that waits for its drive lets the older ones go first, and is
-/// offered again once nothing else is left.
+/// A stick that is out for a month may be lost: it no longer holds back the
+/// batches before it.
 #[test]
-fn a_batch_waiting_for_its_drive_does_not_hold_back_an_older_one() {
-    let batch = |name: &str, undone| {
-        let log = RenameLog {
-            created_unix_secs: 1,
-            undone,
-            retrying: false,
-            renames: vec![logged(Path::new(name), "a.dem", "b.dem")],
-            folded: Vec::new(),
-        };
-        (PathBuf::from(name), log)
-    };
-    let on_stick = |log: &RenameLog| log.renames[0].pair.from.starts_with("stick");
-    let next = |batches| next_to_undo(batches, on_stick).map(|(path, _)| path);
-    let (stick, disk) = (Path::new("stick").to_path_buf(), PathBuf::from("disk"));
-    let newest_first = vec![
-        batch("done", true),
-        batch("stick", false),
-        batch("disk", false),
-    ];
-    assert_eq!(next(newest_first), Some(disk));
-    let only_waiting = vec![batch("stick", false), batch("stick2", false)];
-    assert_eq!(next(only_waiting), Some(stick));
-    assert_eq!(next(vec![batch("done", true)]), None);
-    let empty = RenameLog {
-        renames: Vec::new(),
-        ..batch("disk", false).1
-    };
-    assert!(!waits_for_its_drive(&empty));
+fn an_undo_waits_a_month_for_a_drive() {
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let day = 24 * 60 * 60;
+    let retry = |days: u64| logged::missing_drive_retry(1_000_000_000 - days * day, now);
+    assert_eq!(retry(0), Retry::WhenItEnds);
+    assert_eq!(retry(29), Retry::WhenItEnds);
+    assert_eq!(retry(31), Retry::Unknown);
+    let tomorrow = logged::missing_drive_retry(1_000_000_000 + day, now);
+    assert_eq!(tomorrow, Retry::WhenItEnds, "the clock was set back");
 }
 
 /// The log keeps the drive's own number, which tells another stick at its
@@ -1418,6 +1404,12 @@ fn a_rename_logs_the_volume_it_is_on() {
     assert_eq!(logged(&dir, "a.dem", "b.dem").volume, volume);
 }
 
+#[cfg(windows)]
+fn unix_now() -> u64 {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    since.unwrap().as_secs()
+}
+
 /// Undo pressed twice with the drive out still offers it.
 #[cfg(windows)]
 #[test]
@@ -1430,7 +1422,7 @@ fn an_undo_pressed_twice_with_the_drive_out_is_still_offered() {
     let (logs, records) = (dir.join("logs"), dir.join("records"));
     std::fs::create_dir(&logs).unwrap();
     let log = RenameLog {
-        created_unix_secs: 1,
+        created_unix_secs: unix_now(),
         undone: false,
         retrying: false,
         renames: vec![logged(Path::new(&letter), "a.dem", "b.dem")],
@@ -1442,17 +1434,6 @@ fn an_undo_pressed_twice_with_the_drive_out_is_still_offered() {
         assert!(undone.given_up.is_empty(), "{undone:?}");
         assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
     }
-    // An older batch on a drive that is there goes back meanwhile.
-    std::fs::write(dir.join("d.dem"), b"mine").unwrap();
-    let older = RenameLog {
-        created_unix_secs: 0,
-        renames: vec![logged(&dir, "c.dem", "d.dem")],
-        ..log
-    };
-    save_log(&logs.join("rename_0.json"), &older).unwrap();
-    assert_eq!(undo_last(&logs, &records).renamed.len(), 1);
-    assert_eq!(text_of(dir.path(), "c.dem").as_deref(), Some("mine"));
-    assert_eq!(undoable(&logs).map(|b| b.created_unix_secs), Some(1));
 }
 
 /// A link and the demo it points at are one file, but not one name: the

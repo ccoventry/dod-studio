@@ -41,21 +41,22 @@ export function withSwappedDemos(demos) {
 
 /**
  * Notes that `demo` is out of the queue until `written`, what stands for it,
- * is scanned in. Returns `{ cameIn, end }`: `cameIn()` whether it has been, and
- * `end()`, for a `finally`, which puts the demo back when it hasn't (the scan
- * was cancelled, couldn't read the file or threw) and says so. `getDemos()` is
- * the queue and `replaceDemos(demos)` makes `demos` the queue.
+ * is scanned in. Returns the function that ends the swap, for a `finally`, so
+ * it does so when the scan threw too: it calls `carry()`, which moves the
+ * demo's work, when `written` came in, and otherwise (the scan was cancelled or
+ * couldn't read the file) puts the demo back and says so. `getDemos()` is the
+ * queue and `replaceDemos(demos)` makes `demos` the queue.
  */
 export function beginDemoSwap(demo, written, { getDemos, replaceDemos }) {
   out.push(demo);
-  const cameIn = () => swapCameIn(written, getDemos());
-  const end = () => {
+  return (carry) => {
+    const cameIn = swapCameIn(written, getDemos());
     out = out.filter((d) => d !== demo);
-    if (cameIn() || getDemos().includes(demo)) return;
+    if (cameIn) carry();
+    if (cameIn || getDemos().includes(demo)) return;
     const name = demo.name || fileNameOf(demo.path);
     replaceDemos(withBack(getDemos(), [demo]));
     logFrontendEvent(STRINGS.WORKSPACE.swapPutBackLog(name));
     showToast(STRINGS.WORKSPACE.swapPutBack(name), 'warning', 10000);
   };
-  return { cameIn, end };
 }

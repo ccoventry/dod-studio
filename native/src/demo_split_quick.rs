@@ -17,61 +17,80 @@ struct QuickFrame {
     closing: bool,
 }
 
-/// [`segments`] from the file's bytes: each directory entry's frames walked
-/// by their headers to the `NextSection`, a network frame's message checked
-/// for a `SvcServerInfo` as [`quick_maps`] recognises one. `None` when a
+/// [`segments`](crate::demo_split::segments) from the file's bytes: each
+/// directory entry's frames walked by their headers to the `NextSection`, a
+/// network frame's message checked for a `SvcServerInfo` as
+/// [`quick_maps`](crate::demo_split::quick_maps) recognises one. `None` when a
 /// frame can't be walked.
 pub fn quick_segments(bytes: &[u8]) -> Option<Vec<MapSegment>> {
+    quick_lengths(bytes).map(|(segments, _)| segments)
+}
+
+/// [`quick_segments`], and how many seconds of play each of them has: from
+/// the start of the map to where its piece ends. A map's own length ends
+/// elsewhere when the recording closed long after its last frame, and in a
+/// demo joined from two, where the next map starts in an entry on another
+/// clock.
+pub(crate) fn quick_lengths(bytes: &[u8]) -> Option<(Vec<MapSegment>, Vec<f32>)> {
     let demo = quick_walk(bytes)?;
+    let starts = starts_of(&demo.entries);
+    let played = (0..starts.len())
+        .map(|i| played_seconds(&demo, &starts, i))
+        .collect::<Option<_>>()?;
     let last = last_playback_entry(demo.types.iter().copied());
-    Some(segments_from_frames(
+    let segments = segments_from_frames(
         &demo.entries,
+        &starts,
         last,
         demo.header_map,
         demo.header_crc,
-    ))
+    );
+    Some((segments, played))
 }
 
-/// How many seconds of play each map has that [`quick_segments`] lists: from
-/// the start of the map to its last frame, which is where its piece ends. A
-/// map's own length ends elsewhere when the recording closed long after its
-/// last frame, and in a demo joined from two, where the next map starts in an
-/// entry on another clock.
-pub(crate) fn quick_played_seconds(bytes: &[u8]) -> Option<Vec<f32>> {
-    let demo = quick_walk(bytes)?;
-    let mut starts = vec![(0, 0)];
-    for (ei, frames) in demo.entries.iter().enumerate().skip(1) {
-        let signons = frames
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| f.signon.is_some());
-        starts.extend(signons.map(|(fi, _)| (ei, fi)));
+/// Where each map starts: the first at entry 0, frame 0, a later one at each
+/// signon past entry 0.
+fn starts_of(entries: &[Vec<QuickFrame>]) -> Vec<(usize, usize)> {
+    let mut starts = vec![(0usize, 0usize)];
+    for (ei, frames) in entries.iter().enumerate().skip(1) {
+        for (fi, f) in frames.iter().enumerate() {
+            if f.signon.is_some() {
+                starts.push((ei, fi));
+            }
+        }
     }
-    let is_playback = |ei: usize| demo.types.get(ei) == Some(&PLAYBACK_ENTRY);
-    let played = |i: usize, &(ei, fi): &(usize, usize)| {
-        let next = starts
-            .get(i + 1)
-            .copied()
-            .unwrap_or((demo.entries.len(), 0));
-        // The last playback entry with a frame of this map.
-        let last = (0..demo.entries.len().min(next.0 + 1))
-            .rev()
-            .find(|&e| is_playback(e) && (e < next.0 || next.1 > 0))?;
-        let frames = demo.entries.get(last)?;
-        let until = if last == next.0 { next.1 } else { frames.len() };
-        let end = frames[..until].iter().rfind(|f| !f.closing)?.time;
-        let start = if i == 0 {
-            0.0
-        } else {
-            demo.entries[ei][fi].time
-        };
-        Some((end - start).max(0.0))
-    };
     starts
-        .iter()
-        .enumerate()
-        .map(|(i, at)| played(i, at))
-        .collect()
+}
+
+/// How many seconds of play map `i` of `starts` has, or 0 without a playback
+/// frame.
+fn played_seconds(demo: &QuickDemo, starts: &[(usize, usize)], i: usize) -> Option<f32> {
+    let &(ei, fi) = starts.get(i)?;
+    let next = starts.get(i + 1).copied();
+    let (next_e, next_f) = next.unwrap_or((demo.entries.len(), 0));
+    // The last playback entry with a frame of this map.
+    let last = (0..demo.entries.len().min(next_e + 1))
+        .rev()
+        .find(|&e| demo.types.get(e) == Some(&PLAYBACK_ENTRY) && (e < next_e || next_f > 0));
+    let Some(frames) = last.and_then(|e| demo.entries.get(e)) else {
+        return Some(0.0);
+    };
+    let whole = last != Some(next_e);
+    let frames = if whole {
+        &frames[..]
+    } else {
+        &frames[..next_f]
+    };
+    // A first map whose entry the next one doesn't start in keeps that entry
+    // as it is, closing frame included; any other piece closes on its last.
+    let keeps_closing = i == 0 && whole && next.is_some();
+    let end = frames.iter().rfind(|f| keeps_closing || !f.closing);
+    let start = if i == 0 {
+        0.0
+    } else {
+        demo.entries[ei][fi].time
+    };
+    Some(end.map_or(0.0, |f| (f.time - start).max(0.0)))
 }
 
 /// A demo's directory entries as [`quick_walk`] reads them.
@@ -182,18 +201,11 @@ fn signon_in(msg: &[u8], needle: &[u8]) -> Option<(String, u32)> {
 /// The last map ends with entry `last` ([`last_playback_entry`]).
 fn segments_from_frames(
     entries: &[Vec<QuickFrame>],
+    starts: &[(usize, usize)],
     last: usize,
     header_map: String,
     header_crc: u32,
 ) -> Vec<MapSegment> {
-    let mut starts = vec![(0usize, 0usize)];
-    for (ei, frames) in entries.iter().enumerate().skip(1) {
-        for (fi, f) in frames.iter().enumerate() {
-            if f.signon.is_some() {
-                starts.push((ei, fi));
-            }
-        }
-    }
     let end_of = |i: usize| -> (usize, usize) {
         starts
             .get(i + 1)

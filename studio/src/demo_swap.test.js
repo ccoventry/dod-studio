@@ -107,6 +107,16 @@ describe.each(Object.keys(JOBS))('%s of a queued demo', (kind) => {
     expect(queue.demos).toEqual([demo]);
     expect(withSwappedDemos(queue.demos)).toBe(queue.demos);
   });
+
+  it('carries the marks when the scan throws after the new file came in', async () => {
+    const { demo, queue, wiring } = app(async (q) => {
+      q.demos.push({ path: FIRST.path, map_name: 'dod_armory', streaks: [{ ...player, kills }] });
+      throw new Error('test');
+    });
+    await expect(JOBS[kind](wiring, demo)).rejects.toThrow('test');
+    expect(queue.demos.map((d) => d.path)).toEqual([FIRST.path]);
+    expect(queue.demos[0].streaks[0]).toMatchObject({ curation: 'Keep', notes: 'mine' });
+  });
 });
 
 describe('a demo scanned in again during its swap', () => {

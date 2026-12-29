@@ -126,6 +126,11 @@ fn a_piece_is_known_again_when_the_demo_closed_late() {
 fn a_joined_demos_first_map_is_not_written_twice() {
     let bytes = joined_demo();
     let mut demo = dem::open_demo_from_bytes(&bytes).unwrap();
+    // The first recording closed late, and its piece keeps that entry whole.
+    let first = &mut demo.directory.entries[1];
+    let closing = first.frames.last_mut().unwrap();
+    closing.time += 5.0;
+    first.track_time = closing.time;
     // Another server's clock: past the first recording's.
     for frame in &mut demo.directory.entries[2].frames {
         frame.time += 900.0;
