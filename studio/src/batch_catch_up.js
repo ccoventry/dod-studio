@@ -17,6 +17,9 @@
 //
 // A batch that is caught up on in the open queue also has its captured
 // highlights unticked there (batch_untick.js), as at the end of a watched one.
+//
+// The new look shows the wait for the game and what came of the batch as it does a
+// watched one's: onGameWait() for its Clips page, batch_results.js for its Last Batch.
 
 import { listen } from '@tauri-apps/api/event';
 import { catchUpUnwatchedBatches, filesExist, logFrontendEvent, readProjectFile, writeTextFile } from './ipc_bridge.js';
@@ -31,6 +34,7 @@ import { STRINGS } from './strings.js';
 import { fileNameOf } from './path_display.js';
 import { createBatchResume } from './batch_resume.js';
 import { createBatchUntick } from './batch_untick.js';
+import { batchCaughtUp } from './batch_results.js';
 import { allHighlights } from './set_aside.js';
 
 /** The event the backend sends once a running game has closed. */
@@ -42,6 +46,18 @@ const WAITING_TOAST_MS = 10000;
 // Set while the backend waits for a running game to close before checking a
 // batch from before Studio closed. Module state: capture_pane.js reads it.
 let waitingForGame = false;
+const waitWatchers = []; // onGameWait()'s
+
+function setWaiting(waiting) {
+  if (waiting === waitingForGame) return;
+  waitingForGame = waiting;
+  waitWatchers.forEach((watcher) => watcher());
+}
+
+/** Calls `watcher` when isBatchStillRunningInGame() changed. */
+export function onGameWait(watcher) {
+  waitWatchers.push(watcher);
+}
 
 /** Whether a batch from before Studio closed may still be capturing in an
  *  open game, unchecked: Start Capture Batch refuses until it has been. */
@@ -180,6 +196,7 @@ const defaultIo = {
   listen,
   toast: showToast,
   log: logFrontendEvent,
+  showResult: batchCaughtUp,
 };
 
 /**
@@ -189,7 +206,8 @@ const defaultIo = {
  *   offer to capture the rest (batch_resume.js) openProject(path) and
  *   startCapture(). saveIfOnlyChange(change) from project_session.js saves
  *   the open project when the marks are its only change. `io` swaps the IPC,
- *   the toasts and the activity log (`io.log`) out in tests, `resume` the offer.
+ *   the toasts, the activity log (`io.log`) and Last Batch (`io.showResult`) out in
+ *   tests, `resume` the offer.
  *   `untick`'s own callback must not mark the project: applyBatch marks it once
  *   for the marks and the unticks together, and a second mark stops the save
  *   (#1984).
@@ -201,7 +219,7 @@ export function createBatchCatchUp({
   // saveIfOnlyChange saves only when it was marked exactly once (#1984).
   untick = createBatchUntick({ getDemos, onSelectionChange: () => {} }),
   resumeIo, // the offer's dialog and toasts, for tests
-  resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: () => startRest(startCapture), io: resumeIo }),
+  resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: (one) => startRest(() => startCapture(one)), io: resumeIo }),
 }) {
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
   async function applyToProjectFile(batch, path) {
@@ -243,7 +261,8 @@ export function createBatchCatchUp({
     const { result, saved } = await saveIfOnlyChange(() => {
       const marks = applyCaughtUpBatch(batch, getDemos(), getTakeIndex());
       // Its captured highlights are done: untick them when they are in the open queue.
-      if (untick.apply(batch) > 0) marks.changed = true;
+      // One captured alone was not taken for its tick.
+      if (!batch.one_alone && untick.apply(batch) > 0) marks.changed = true;
       if (marks.changed) onStatusChange();
       return marks;
     }, { madeChange: (marks) => marks.changed });
@@ -269,6 +288,7 @@ export function createBatchCatchUp({
       let unfinished = null;
       for (const batch of batches || []) {
         const result = await applyBatch(batch);
+        io.showResult?.(batch, getDemos());
         if (result && result.captured < result.total) unfinished = { batch, result };
       }
       if (unfinished) await resume.offer(unfinished.batch, unfinished.result);
@@ -288,7 +308,7 @@ export function createBatchCatchUp({
     // is only held while the event can arrive.
     const listening = await io.listen(CATCH_UP_EVENT, (event) => {
       checkedAfterGame = true;
-      waitingForGame = false;
+      setWaiting(false);
       return applyBatches(event.payload);
     }).then(() => true, (err) => {
       console.error(`Failed to register ${CATCH_UP_EVENT} listener:`, err);
@@ -297,7 +317,7 @@ export function createBatchCatchUp({
     try {
       const found = await io.catchUp();
       if (found?.waiting_for_game && listening && !checkedAfterGame) {
-        waitingForGame = true;
+        setWaiting(true);
         io.toast(STRINGS.BATCH_CATCH_UP.WAITING_FOR_GAME, 'info', WAITING_TOAST_MS);
       }
       await applyBatches(found?.batches);

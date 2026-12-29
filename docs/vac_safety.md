@@ -142,12 +142,21 @@ What is still allowed:
 - **`reconnect` while a demo plays.** There it joins nothing, so it is left as
   the engine has it.
 
+**The engine can't restart itself either** (#2354): a change of video mode ends
+in `_restart`, which starts the engine again inside the same `hl.exe`. On the
+pre-Anniversary build that game came back with none of our commands, so most
+likely without this refusal, while both DLLs were still loaded.
+`src/restart_guard.rs` makes `_restart` do nothing and says what to do instead.
+
 Limits:
 
 - A `+connect` on the game's launch line runs before the DLL has wrapped
   anything. DoD Studio never puts one there.
 - If the DLL can't find `connect` in the engine's command list, nothing is
   refused, and it says so in the console and the log.
+- The same goes for `_restart`: not found, the engine still restarts, and the
+  console and the log say to start the game again yourself after a change of
+  video mode.
 - `GOLDSRC_HOOKS_ALLOW_CONNECT=1`, set before the game starts, turns it off,
   for someone who knowingly tests on their own server. The log says so.
 
@@ -158,8 +167,10 @@ Limits:
   game server from a game DoD Studio started. Setup opens by itself on a new
   install, before the first launch of the game.
 - **Configuration → Paths:** a warning under *Half-Life Executable* when the
-  chosen `hl.exe` is in Steam's own `steamapps\common\Half-Life` folder, which
-  is normally the copy people play online with.
+  chosen `hl.exe` is in Steam's own `steamapps\common\Half-Life` folder and the
+  Game Folder is `dod` (or blank, which means `dod`), normally the pair people
+  play online with. Another Game Folder beside it, such as `dod_movies`, shows
+  no warning.
 - **`goldsrc-hooks/README.md`, manual testing:** never load the DLL into a
   game you play online with, and load it only through HLAE's launch line.
 - **`goldsrc-hooks/tools/hd/README.md`:** the HD images are plain files, but

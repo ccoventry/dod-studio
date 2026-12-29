@@ -11,6 +11,13 @@
 // In OBS mode, `batchObsClip(report)` from obs_drop_rate.js adds what each
 // take lost to OBS's frame drops.
 //
+// The new look's Clips page says the same in its own list: `lastBatch()` is what it
+// reads, and `onLastBatch()` tells it when that changed.
+//
+// A batch that ran while Studio was closed comes in whole, from the catch-up
+// (`batchCaughtUp()`). Only the new look shows that one: styles.css hides the
+// panel that says so in today's.
+//
 // The rows are a snapshot from the take check, so a take Studio deletes later
 // (take cleanup, Render While Capturing, Delete Take) comes in through the
 // backend's `takes_deleted` event (`startLastBatchDeletes`) and its row stops
@@ -22,13 +29,22 @@ import { revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { clockFloor } from './time_format.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { gbOrMbText } from './byte_size.js';
+import { allHighlights } from './set_aside.js';
+import { streakUid } from './take_index.js';
+
+/** `kind` of a batch that ran while Studio was closed: how it ended isn't known. */
+const UNWATCHED = 'unwatched';
 
 let state = null; // { endedAt, kind, text, noTakeCheck, rows, totals } once a batch ends
+// This Studio ran a batch, or was refused one: its line is what the panel shows.
+let own = false;
 let obsClips = []; // OBS mode: each clip's closing drop-rate report, in order
 // Takes Studio deleted since the batch started (`folderKey` -> rendered), kept
 // for a take check that ends after its take went (#2272).
 let deletedTakes = new Map();
+const watchers = []; // onLastBatch()'s
 
 /** A take folder as either spelling of it compares. */
 function folderKey(path) {
@@ -68,11 +84,20 @@ export function takeLabel(block, dispatch) {
   return label;
 }
 
+/** The uids (take_index.js) of the highlights a take covers: the batch's own
+ *  record of them when `dispatch` has one (`uids`). */
+function uidsOf(block, dispatch) {
+  if (dispatch?.uids) return (block.source_streak_indices || []).map((i) => dispatch.uids[i]).filter(Boolean);
+  const covered = (block.source_streak_indices || []).filter((i) => dispatch?.streaks?.[i]);
+  return covered.map((i) => streakUid(dispatch.demoPaths?.[i], dispatch.streaks[i]));
+}
+
 /** The panel's rows and totals from a capture_takes_verified payload. */
 export function resultsOf(payload, dispatch) {
   const blocks = payload?.blocks || [];
   const rows = blocks.map((b) => ({
     label: takeLabel(b, dispatch),
+    uids: uidsOf(b, dispatch),
     // cut_short: a partial take the batch's end left on disk (#1081), not a
     // clip, with what ended it (`cut_by`); short: one FFmpeg stopped writing
     // mid-clip (#1105).
@@ -210,6 +235,72 @@ export function preGameLine(kind, text) {
   return `${text}.` === STRINGS.BATCH_RESULTS.outcome(kind) ? '' : text;
 }
 
+/** What a row says of its take. */
+function rowText(row) {
+  const S = STRINGS.BATCH_RESULTS;
+  const text = row.lateMs
+    ? S.startedLate(row.lateMs)
+    : row.short
+    ? S.shortTake(row.short.video_secs, row.short.audio_secs)
+    : row.status === 'cut_short' ? S.cutShortBy(row.cutBy)
+      : row.status === 'not_reached' ? S.notReachedBy(row.endedBy)
+      : row.status === 'skipped' ? S.skippedByGame(row.skippedWhy)
+      : row.status === 'failed' ? S.clipFailed(row.verdict.failed)
+        : row.status === 'frozen' ? S.recordedAcrossFreeze(row.freezeSecs)
+        : row.status === 'short_plan'
+          ? S.clipShort(row.verdict.short.recorded_secs, row.verdict.short.planned_secs, row.verdict.short.kills_outside)
+          : S.STATUS[row.status];
+  // A partial take Studio deleted since the check (#2272).
+  return row.deleted && !['rendered', 'deleted', ...KEEPS_WARNING].includes(row.status) ? S.deletedSince(text) : text;
+}
+
+/** OBS mode: each row's report or null, and the line on those that lost frames, or ''. */
+function obsOf(rows) {
+  const obs = obsForRows(rows || [], obsClips);
+  const measured = obs.filter(Boolean);
+  const lagging = measured.filter((o) => o.lagging);
+  const line = lagging.length
+    ? STRINGS.BATCH_RESULTS.obsSummary(lagging.length, measured.length, placesNow(STRINGS.OBS_DROP_RATE.fix(lagging[0].capture_fps)))
+    : '';
+  return { obs, measured, line };
+}
+
+/**
+ * The last batch in the words of the panel, or null while there is none to show: when
+ * it `ended`, which tells one batch from the next, `outcome`, `noTakeCheck` with its
+ * `line`, `obsLine`, and `rows` (null until the take check). Each row has its
+ * highlights' `uids`, its `status`, what it says (`text`), its `folder` while a take is
+ * there to open, and what OBS lost (`obs`: `{ text, title }`) or null.
+ */
+export function lastBatch() {
+  if (!state) return null;
+  const S = STRINGS.BATCH_RESULTS;
+  const { obs, line } = obsOf(state.rows);
+  return {
+    ended: state.endedAt, kind: state.kind,
+    outcome: state.kind ? placesNow(S.outcome(state.kind, state.text)) : '',
+    noTakeCheck: !!state.noTakeCheck,
+    line: preGameLine(state.kind, state.text),
+    obsLine: line,
+    rows: state.rows?.map((row, i) => ({
+      uids: row.uids, status: row.status, captured: row.captured, endedBy: row.endedBy, text: rowText(row),
+      folder: showsTake(row) ? row.folder : '',
+      obs: obs[i]?.lagging ? { text: S.obsCell(obs[i].skipped_pct, obs[i].missed_pct), title: S.obsCellTitle(obs[i].skipped, obs[i].frames, obs[i].missed, obs[i].rendered) } : null,
+    })) ?? null,
+  };
+}
+
+/** Calls `watcher` each time the last batch changed, but not when its panel is closed. */
+export function onLastBatch(watcher) {
+  watchers.push(watcher);
+}
+
+/** Draws a change to the last batch, and says so. */
+function changed() {
+  render();
+  watchers.forEach((watcher) => watcher());
+}
+
 function render() {
   const el = panel();
   if (!el) return;
@@ -223,7 +314,8 @@ function render() {
   const head = document.createElement('div');
   head.className = 'batch-results-head';
   const title = document.createElement('strong');
-  title.textContent = S.title(state.endedAt.toLocaleTimeString());
+  // When an unwatched one ended isn't known, only when it was checked.
+  title.textContent = (state.kind === UNWATCHED ? S.titleChecked : S.title)(state.endedAt.toLocaleTimeString());
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'batch-results-close';
@@ -237,16 +329,11 @@ function render() {
 
   const summary = document.createElement('p');
   summary.className = `batch-results-summary batch-results-${state.kind}`;
-  const outcome = state.kind ? S.outcome(state.kind, state.text) : '';
+  const outcome = state.kind ? placesNow(S.outcome(state.kind, state.text)) : '';
   const totals = state.totals
     ? S.totals(state.totals.onDisk, state.totals.takes, gbOrMbText(state.totals.bytes), state.totals.captured - state.totals.renderable)
     : state.noTakeCheck ? preGameLine(state.kind, state.text) : S.CHECKING;
-  const obs = obsForRows(state.rows || [], obsClips);
-  const obsMeasured = obs.filter(Boolean);
-  const obsLagging = obsMeasured.filter((o) => o.lagging);
-  const obsLine = obsLagging.length
-    ? S.obsSummary(obsLagging.length, obsMeasured.length, STRINGS.OBS_DROP_RATE.fix(obsLagging[0].capture_fps))
-    : '';
+  const { obs, measured: obsMeasured, line: obsLine } = obsOf(state.rows);
   summary.textContent = [outcome, totals, obsLine].filter(Boolean).join(' ');
 
   const children = [head, summary];
@@ -258,20 +345,7 @@ function render() {
       const tr = document.createElement('tr');
       tr.className = `batch-results-row-${row.status}`;
       const status = document.createElement('td');
-      const text = row.lateMs
-        ? S.startedLate(row.lateMs)
-        : row.short
-        ? S.shortTake(row.short.video_secs, row.short.audio_secs)
-        : row.status === 'cut_short' ? S.cutShortBy(row.cutBy)
-          : row.status === 'not_reached' ? S.notReachedBy(row.endedBy)
-          : row.status === 'skipped' ? S.skippedByGame(row.skippedWhy)
-          : row.status === 'failed' ? S.clipFailed(row.verdict.failed)
-            : row.status === 'frozen' ? S.recordedAcrossFreeze(row.freezeSecs)
-            : row.status === 'short_plan'
-              ? S.clipShort(row.verdict.short.recorded_secs, row.verdict.short.planned_secs, row.verdict.short.kills_outside)
-              : S.STATUS[row.status];
-      // A partial take Studio deleted since the check (#2272).
-      status.textContent = row.deleted && !['rendered', 'deleted', ...KEEPS_WARNING].includes(row.status) ? S.deletedSince(text) : text;
+      status.textContent = rowText(row);
       const label = document.createElement('td');
       label.textContent = row.label;
       const size = document.createElement('td');
@@ -310,27 +384,42 @@ function render() {
 
 /** A new batch: the last one's results go. */
 export function batchStarted() {
+  own = true;
   state = null;
   obsClips = [];
   deletedTakes = new Map();
-  render();
+  changed();
 }
 
-/** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop' or 'error'.
+/** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop', 'clip_stop' or 'error'.
  *  `noTakeCheck`: no take check follows (it ended before the game started, or
  *  nothing was left to check, #1899), so the panel shows the footer's line
  *  instead of waiting for one. */
 export function batchEnded(kind, text, { noTakeCheck = false } = {}) {
+  own = true;
   // No take check: nothing of an earlier batch's rows or totals belongs here,
   // a start refused before any batch began included (deliberate, #1899).
   state = { ...(noTakeCheck ? {} : state || {}), endedAt: new Date(), kind, text: text || '', noTakeCheck };
-  render();
+  changed();
 }
 
 /** What landed on disk, from capture_takes_verified. */
 export function batchVerified(payload, dispatch) {
   state = { endedAt: new Date(), ...(state || {}), ...applyDeletes(resultsOf(payload, dispatch)) };
-  render();
+  changed();
+}
+
+/** A batch that ran while Studio was closed (batch_catch_up.js), its takes checked now.
+ *  `demos`: the queue, for the words of the highlights in it. The check can take a while
+ *  on a slow drive: a batch started meanwhile is the newer one, and keeps its place. */
+export function batchCaughtUp(batch, demos) {
+  if (own) return;
+  const uids = batch.streak_uids || [];
+  const listed = new Map((demos || []).flatMap((demo) => allHighlights(demo).map((streak) => [streakUid(demo.path, streak), streak])));
+  obsClips = [];
+  const results = resultsOf({ blocks: batch.blocks }, { uids, streaks: uids.map((uid) => listed.get(uid)) });
+  state = { endedAt: new Date(), kind: UNWATCHED, text: '', noTakeCheck: false, ...applyDeletes(results) };
+  changed();
 }
 
 /** Takes Studio just deleted, from `takes_deleted` (#2272). */
@@ -339,7 +428,7 @@ function takesDeleted(takes) {
   if (!state?.rows?.length) return;
   const before = state.rows;
   state = { ...state, ...applyDeletes({ rows: state.rows, totals: state.totals }) };
-  if (state.rows.some((row, i) => row !== before[i])) render();
+  if (state.rows.some((row, i) => row !== before[i])) changed();
 }
 
 /** Listens for the takes Studio deletes, so Last Batch keeps up (#2272). */
@@ -351,5 +440,5 @@ export function startLastBatchDeletes() {
 /** OBS mode: one clip's totals, from its closing drop-rate report. */
 export function batchObsClip(report) {
   obsClips.push(report);
-  if (state) render();
+  if (state) changed();
 }

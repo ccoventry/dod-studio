@@ -107,7 +107,7 @@ Code that drives FFmpeg, HLAE, OBS, Blender or VEGAS runs on whatever version th
 ## Checked by tools
 
 Today, all in CI (#1179):
-- `cargo fmt --check` and Clippy with `-D warnings`, which includes `too_many_arguments` at threshold 7 (`clippy.toml`). A function that still needs more carries `#[allow(clippy::too_many_arguments)]` with a one-line reason above it; there is no workspace-wide allow. Not tool-checked: every other `#[allow(...)]` carries a one-line reason above it too (review checks it).
+- `cargo fmt --check` and Clippy with `-D warnings`, which includes `too_many_arguments` at threshold 7 (`clippy.toml`). A function that still needs more carries `#[expect(clippy::too_many_arguments, reason = "...")]`; there is no workspace-wide allow. Every other `#[allow(...)]` and `#[expect(...)]` carries its reason in the attribute too, tests and examples included (`clippy::allow_attributes_without_reason` in the root `Cargo.toml`, #2034).
 - Clippy `unwrap_used` and `expect_used` outside tests (section 4).
 - `source-checks/tests/test_attribute_scan.rs` (CLAUDE.md, #743): a `fn` in a `#[cfg(test)] mod` with no `#[test]` that nothing calls fails the build, and so does an `#[ignore]` with no reason (`#[ignore = "needs ..."]`, #2159). The heuristic is written at the top of the file.
 - `source-checks/tests/plural_brackets_rs.rs` (#2302): a word followed by `(s)`, `(es)` or `(ies)` in a string literal of `native`, `studio/src-tauri`, `hl-demo-auditor` or `analysis` (tests included, comments not) fails; the text picks the word by its count with `plural` / `counted` (`native::utils::plural`).
@@ -120,7 +120,7 @@ Today, all in CI (#1179):
 - `source-checks/tests/hook_tool_reads.rs` (#1798): a string that ends in the file name of one of the hook's Python tools (`goldsrc-hooks/tools/*.py`) in any Rust file outside `source-checks/` fails, and so does one naming a script in `tools/hd/` in the hook or a crate it is built from. A change to that file alone skips the CI job that would test the read.
 - `studio/src/inner_html_escape.test.js` (#2157): every `${...}` that reaches `innerHTML`, `outerHTML` or `insertAdjacentHTML` is escaped with `escapeHtml` (`html.js`), is a text catalog constant, or is on the test's allow list with the reason it can't carry markup. It reads a sink's whole right-hand side, the body of every function that returns HTML, the arguments of the helpers its allow list marks, and the local variables these put in; not a parameter, an array filled by `push`, or text another module sets. The e2e specs that boot `index.html` serve it with Studio's content security policy (`studio/src-tauri/tauri.conf.json`) and fail on anything the policy refuses (`tests/e2e/fixtures.js`), the built bundle included (`built-shell.spec.js`).
 - `studio/src/unused_exports.test.js` (#1809, #1828): a JS export no other module imports fails the unit tests. It matches names as words, so a local variable of the same name elsewhere can hide one.
-- ESLint on `studio/src` (`npm run lint`, CI job "Frontend lint"): `no-unused-vars` is an error, `max-params` (5) a warning. A leading underscore marks a name taken only to be left out.
+- ESLint on `studio/src` (`npm run lint`, CI job "Frontend lint"): `no-unused-vars` and `no-undef` are errors, `max-params` (5) a warning. A leading underscore marks a name taken only to be left out.
 
 Measured, not gated (a warning would fail `-D warnings`): `cognitive_complexity` at Clippy's default threshold of 25 (`clippy.toml`). Run it when touching a long function, or before a refactor PR:
 

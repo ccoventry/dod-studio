@@ -29,8 +29,8 @@ pub struct KeptFields {
     raw: Map<String, Value>,
     unread: Vec<Unread>,
     /// The settings file couldn't be read at all, so these are a fresh
-    /// install's settings, finishing clips aside, until the player has been
-    /// told (#1820).
+    /// install's settings (`defaults_for_existing_install`), until the player
+    /// has been told (#1820).
     reset: bool,
 }
 
