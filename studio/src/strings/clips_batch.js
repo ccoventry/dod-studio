@@ -68,6 +68,8 @@ export const CLIPS_BATCH_STRINGS = {
     // No count when the takes counted beside it cover more clips than that.
     showThese: (n) => (n ? plural(n, 'Show just this one', `Show just these ${n}`) : 'Show just these'),
     SHOW_ALL: 'Show all clips',
+    SHOW_TAKES: 'Takes',
+    SHOW_TAKES_TITLE: 'Each take of the batch with its size and folder',
     // `left`: none of them was tried yet.
     captureAgain: (n, left) => (left
       ? plural(n, 'Capture the one left', `Capture the ${n} left`)

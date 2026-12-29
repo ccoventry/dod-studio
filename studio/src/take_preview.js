@@ -10,6 +10,7 @@
 // (`stream_folder`). Delete Take pauses the pass, so FFmpeg isn't reading a
 // take that is moving to the Recycle Bin.
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 
 export const PREVIEW_STATE = { WAITING: 'waiting', MAKING: 'making', DONE: 'done', FAILED: 'failed' };
 
@@ -201,7 +202,7 @@ export function createTakePreview({ thumb, sheet, cancel, listen, getFps, onChan
     box.className = 'rj-thumb rj-thumb-empty';
     if (status === PREVIEW_STATE.FAILED) {
       box.textContent = '—';
-      cell.title = STRINGS.RENDER.takeThumbFailed(state.error);
+      cell.title = placesNow(STRINGS.RENDER.takeThumbFailed(state.error));
     } else {
       box.textContent = '…';
       cell.title = status === PREVIEW_STATE.MAKING ? STRINGS.RENDER.TAKE_THUMB_MAKING : STRINGS.RENDER.TAKE_THUMB_WAITING;
@@ -293,7 +294,7 @@ function wireTakePreviewViews({ table, preview, getJob, hover, modal }) {
       }
       if (status) status.textContent = '';
     } catch (err) {
-      if (status) status.textContent = sheetFailedText(err);
+      if (status) status.textContent = placesNow(sheetFailedText(err));
     }
   });
 
