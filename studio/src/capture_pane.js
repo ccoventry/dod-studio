@@ -13,6 +13,8 @@ import { leaveOutDemosWithNoMap } from './no_map_demos.js';
 import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
 import { bumpBatchSerial, batchStopped, batchChecked } from './batch_serial.js';
 import { showToast } from './toast.js';
+import { placesNow } from './place_names.js';
+import { showBrokenPath } from './broken_path.js';
 import { requestProcessGuardedLaunch } from './detail_pane.js';
 import { createListEditor } from './list_editor.js';
 import { attachCommandSuggest } from './command_suggest.js';
@@ -503,6 +505,7 @@ export async function refreshLaunchGuard(state) {
       warningEl.style.display = 'none';
       warningEl.textContent = '';
     }
+    warningEl.textContent = placesNow(warningEl.textContent);
   }
 
   const footerRequiredEl = document.querySelector('#footer-required-space');
@@ -1029,7 +1032,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           // Without the engine's pointers at the log (#534); the log has them.
           const errorBody = STRINGS.CAPTURE.captureErrorToast(uiStatusText(payload.status) || STRINGS.CAPTURE.CAPTURE_ERROR_STATUS_DEFAULT);
           showToast(errorBody, "error");
-          notify('error', STRINGS.NOTIFICATIONS.CAPTURES_ERROR_TITLE, errorBody);
+          notify('error', STRINGS.NOTIFICATIONS.CAPTURES_ERROR_TITLE, placesNow(errorBody));
         } else if (kind !== 'completed') {
           const t = stopToast(kind, payload); showToast(t.text, t.type, t.ms);
           if (t.notifyTitle) notify('error', t.notifyTitle, t.text);
@@ -1390,8 +1393,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       try {
         await validatePaths(activePayload.hlae_path, activePayload.game_path);
       } catch (err) {
-        console.error("Executable path validation failed:", err);
-        stopWith(String(err));
+        await showBrokenPath(String(err), activePayload.hlae_path);
+        precheck.stop(String(err));
         return;
       }
       // A map missing a WAD file stops the game as it loads (#1592).

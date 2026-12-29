@@ -25,9 +25,11 @@ export const NEW_UI_STRINGS = {
       AUDITOR: 'Auditor',
       OVERVIEWS: 'Overviews',
       SETTINGS: 'Settings',
+      HELP: 'Help',
+      SETUP: 'Set up DoD Studio',
     },
     // Beside a page's title while it opens a page of today's under another name.
-    SETTINGS_NOTE: "Today's Configuration, until the Settings page is built",
+    SETUP_NOTE: 'Studio finds what it can and only asks for the rest.',
     OPEN_GAME: 'Open the game',
     PROJECT_BADGE: 'ds',
     UNTITLED_PROJECT: 'Untitled project',
