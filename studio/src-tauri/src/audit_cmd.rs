@@ -71,10 +71,10 @@ pub fn cancel_audit(state: tauri::State<'_, AuditManager>) -> Result<(), String>
 /// On a thread of its own: Explorer, or a drive that sleeps, can take seconds.
 #[tauri::command]
 pub async fn reveal_in_explorer(path: String) -> Result<(), String> {
-    crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
+    crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         crate::reveal_file::reveal(&path)
     }))
-    .await?
+    .await
 }
 
 /// Opens Windows' Recycle Bin (the Demo Auditor's deletes go there).

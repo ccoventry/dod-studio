@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// Through the shell's own call, never `explorer /select,<path>`: Explorer
 /// reads that line its own way, and what it can't find it answers with the
 /// Documents folder and no error. A path that the shell can't read is an error
-/// here; a window that then fails to open is not (the plugin drops that one).
+/// here; a window that then fails to open mostly is not (the plugin drops it).
 pub fn reveal(path: &str) -> Result<(), String> {
     if !Path::new(path).exists() {
         return Err(crate::messages::path_no_longer_exists(path));
