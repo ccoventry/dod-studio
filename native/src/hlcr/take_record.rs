@@ -62,12 +62,13 @@ pub fn read_for_take(take_folder: &Path) -> Option<SessionMeta> {
     read(block)
 }
 
-/// Whether the take folder or its block folder holds a `dodstudio_take.json`.
+/// Whether the take folder or its block folder holds a `dodstudio_take.json`
+/// (`take_meta::holds_file`).
 pub fn holds_take_file(take_folder: &Path) -> bool {
     let block = block_folder_of(take_folder).unwrap_or(take_folder);
     [take_folder, block]
         .iter()
-        .any(|dir| dir.join(super::take_meta::TAKE_FILE).exists())
+        .any(|dir| super::take_meta::holds_file(dir))
 }
 
 /// Whether two paths name the same folder, spelled as records key them
@@ -131,9 +132,10 @@ fn read_kept_checked(block_folder: &Path) -> std::io::Result<Option<KeptRecord>>
     Ok(is_this_one.then_some(kept))
 }
 
-/// Where a record is written before it is renamed into place.
-fn partial_path(record: &Path) -> PathBuf {
-    record.with_extension("json.partial")
+/// Where a record, or a take's own file, is written before it is renamed
+/// into place.
+pub(super) fn partial_path(json_file: &Path) -> PathBuf {
+    json_file.with_extension("json.partial")
 }
 
 /// Keeps `meta` as the record of `block_folder`, replacing any earlier one
@@ -159,7 +161,6 @@ fn write_kept(
     meta: &SessionMeta,
     original: Option<serde_json::Value>,
 ) -> std::io::Result<()> {
-    use std::io::Write;
     let path = record_path(block_folder).ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -176,20 +177,32 @@ fn write_kept(
     };
     let json = serde_json::to_vec_pretty(&kept)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    // Written beside and renamed over, so a crash mid-write never leaves half
-    // a record where a whole one was. Flushed to the disk before the rename:
-    // a caller may delete the only other copy straight after (#1527), and a
-    // rename can reach the disk before the data does.
-    let partial = partial_path(&path);
-    let mut file = std::fs::File::create(&partial)?;
-    file.write_all(&json)?;
-    file.sync_all()?;
-    drop(file);
-    rename_to_disk(&partial, &path).inspect_err(|_| {
-        // The old record (or none) stands; a partial left here would only
-        // read as the record if the old one went.
-        let _ = std::fs::remove_file(&partial);
-    })
+    replace_whole(&path, &json, rename_to_disk)
+}
+
+/// Writes `json` beside `path` and puts it in place with `rename`, so a full
+/// disk or a crash mid-write never leaves half a file where a whole one was.
+/// Flushed to the disk before the rename: a caller may delete the only other
+/// copy straight after (#1527), and a rename can reach the disk before the
+/// data does. On a failure what was at `path` stands, and the partial goes.
+pub(super) fn replace_whole(
+    path: &Path,
+    json: &[u8],
+    rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let partial = partial_path(path);
+    let written = std::fs::File::create(&partial).and_then(|mut file| {
+        file.write_all(json)?;
+        file.sync_all()
+    });
+    written
+        .and_then(|()| rename(&partial, path))
+        .inspect_err(|_| {
+            // A partial left here would only read as the file if the old one
+            // went.
+            let _ = std::fs::remove_file(&partial);
+        })
 }
 
 /// Renames `from` over `to` and returns once the rename is on the disk, not

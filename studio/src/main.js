@@ -7,6 +7,7 @@ import { resetMapWarnings, keepMapWarningsFor, renameMapWarningPath } from './ma
 import { initRollFloors } from './roll_floors.js';
 
 import { renderDetailView, initDetailPane, shownDemos, updateStreakVisuals } from './detail_pane.js';
+import { startAfterDamage } from './after_damage_rows.js';
 import { createDetailDamageWarning, setDetailDamageWarning } from './detail_damage_warning.js';
 import { initCaptureUI, getCommandsState, hydrateCommandsState, applyCommandsState, refreshLaunchGuard, refreshInitCommandWarnings, startCaptureFromOffer, isCaptureStarting, configCheckRequest } from './capture_pane.js';
 import { createBatchGuard } from './batch_guard.js';
@@ -41,6 +42,7 @@ import { initInfoTooltips } from './info_tooltip.js';
 import { initOsNotifications, updateNotificationSettings } from './os_notifications.js';
 import { initUpdater } from './updater_pane.js';
 import { startWhatsNew } from './whats_new.js';
+import { startHelpLinks } from './help_links.js';
 import { startProblemReport } from './report_problem.js';
 import { startCrashNotice } from './crash_notice.js';
 import { initAppMenu } from './app_menu.js';
@@ -283,6 +285,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // present. Not awaited: a background check shouldn't block startup.
   initUpdater(settings, persistAppSettings, batchGuard);
   startWhatsNew();
+  startHelpLinks();
   startCrashNotice(startProblemReport());
   initAppMenu();
   if (pinnedListCleaned) persistAppSettings();
@@ -340,7 +343,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     repairSplit: (demo, update) => repairAndSplitQueuedDemo(demo, { update }),
   };
   setRepairDemoHandlers(repairHandlers);
-  setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => repairHandlers, redraw: () => queue.redrawSelected() })); // Highlight Details' warning (#1668)
+  setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => repairHandlers, redraw: () => queue.redrawSelected(), tries: startAfterDamage({ getRepair: () => repairHandlers.repair, getGamePath: readHlPath, isBusy: () => batchGuard.isHeld() || isScanning() }) })); // Highlight Details' warning (#1668) and the highlights after the damage (#2299)
 
   // Configuration's paths, capture mode, OBS and HLAE FFmpeg: config_wiring.js.
   initConfigWiring({ persistAppSettings });

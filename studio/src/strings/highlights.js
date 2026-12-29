@@ -72,6 +72,8 @@ export const HIGHLIGHTS_STRINGS = {
     LAUNCH_STANDALONE_TITLE: "Starts the game with DoD Studio, no demo loaded. Previews, reviews and capture batches use this game while it's open. Only close it when Studio asks.",
     EMPTY_SELECT_DEMO: 'Select a demo in the Master List to view its highlights.',
     EMPTY_NO_STREAKS: 'No highlights detected in this demo.',
+    // A damaged demo is scanned up to the damage, and what comes after it is listed below.
+    EMPTY_BEFORE_DAMAGE: 'No highlights detected before the damage.',
     // The bar over the cards.
     SELECT_ALL_LABEL: 'Select All',
     // The card's own fields.
@@ -203,6 +205,16 @@ export const HIGHLIGHTS_STRINGS = {
     // `names`: the demos they went to, a single one said by name.
     libraryBroughtInToast: (names, highlights) =>
       `Brought in your saved Review marks: ${highlights} highlight${highlights === 1 ? '' : 's'} in ${names.length === 1 ? names[0] : `${names.length} demos`}.`,
+    // The last save as Studio closes kept failing (#2439). The error is listed under the message.
+    LIBRARY_UNSAVED_TITLE: 'Review marks not saved',
+    libraryUnsavedMessage: (highlights) =>
+      `The latest changes to ${counted(highlights, 'highlight', 'highlights')} couldn't be added to your saved Review marks. If you go on, they are lost, unless they are in a project you saved. To keep them, try again, or keep Studio open and save them in a project.`,
+    LIBRARY_KEEP_OPEN: 'Keep Studio open',
+    LIBRARY_TRY_AGAIN: 'Try again',
+    LIBRARY_GO_ON_UNSAVED: 'Go on without saving',
+    LIBRARY_SAVING_TOAST: 'Saving your Review marks…',
+    libraryLeftUnsavedLog: (highlights, err) =>
+      `[review library] went on without saving the latest changes to ${counted(highlights, 'highlight', 'highlights')}: ${err?.message ?? err}`,
     TICK_YES_LABEL: 'Tick Yes for capture',
     TICK_YES_TITLE: 'Also tick each highlight you answer Yes, ready for a capture batch. Off: Yes only marks it Keep. Maybe never ticks a highlight.',
     FAST_FORWARD_LABEL: 'Fast-forward gaps over',

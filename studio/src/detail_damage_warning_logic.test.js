@@ -125,6 +125,13 @@ describe('captureTail (#1668)', () => {
 describe('afterRollsHittingDamage (#1668)', () => {
   const demo = { damage: damage(300), streaks: [streak(100), streak(298), streak(297.5), streak(299.9)] };
 
+  it('counts none of the first map, which is whole, when a later map is damaged (#2299)', () => {
+    const streaks = [{ kills: [[100, 590, 'K98']], viewdemo_times: [590] }];
+    const at81s = { damage: damage(81), streaks };
+    expect(afterRollsHittingDamage({ ...at81s, signon_maps: ['dod_anzio'] }, 6)).toBe(1);
+    expect(afterRollsHittingDamage({ ...at81s, signon_maps: ['dod_anzio', 'dod_kalt'] }, 6)).toBe(0);
+  });
+
   it('counts highlights whose capture tail reaches the damage point', () => {
     expect(afterRollsHittingDamage(demo, 1)).toBe(1); // only 299.9 + 1 passes 300
     expect(afterRollsHittingDamage(demo, 2.6)).toBe(3); // 298 and 297.5 reach it too

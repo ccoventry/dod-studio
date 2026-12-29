@@ -143,6 +143,10 @@ pub fn clip_is_skip_eligible(clip: &ClipData) -> bool {
 /// cannot drift apart.
 pub const VIDEO_FILE: &str = "video.avi";
 
+/// The first frame of an HLAE frame sequence, which a stream folder is known
+/// by, and so the folder above it as a take.
+pub(crate) const FIRST_FRAME: &str = "00000.bmp";
+
 /// `.wav` files sitting directly in a take folder, sorted case-insensitively
 /// so take selection is deterministic.
 fn collect_wav_files(take_folder: &Path) -> Vec<String> {
@@ -181,7 +185,7 @@ fn collect_image_folders(take_folder: &Path) -> Vec<PathBuf> {
             if let Ok(file_type) = sub_entry.file_type() {
                 let path = sub_entry.path();
                 if file_type.is_dir()
-                    && (path.join("00000.bmp").exists() || stream_video_path(&path).is_some())
+                    && (path.join(FIRST_FRAME).exists() || stream_video_path(&path).is_some())
                 {
                     image_folders.push(path);
                 }
@@ -461,7 +465,7 @@ fn is_hlae_take_folder(folder: &Path) -> bool {
 /// MP4, MKV or MOV, but its Custom Output (FFmpeg) can write an AVI too, so
 /// [`sound_without_wav`] also asks what the take recorded.
 fn is_hlae_stream(stream: &Path) -> bool {
-    stream.join("00000.bmp").exists()
+    stream.join(FIRST_FRAME).exists()
         || stream_video_path(stream)
             .is_some_and(|v| v.extension().is_some_and(|e| e.eq_ignore_ascii_case("avi")))
 }
@@ -470,7 +474,7 @@ fn is_hlae_stream(stream: &Path) -> bool {
 /// the scan doesn't descend into it: listing its thousands of frames as
 /// candidate takes was two of the three times each one was read.
 fn is_bmp_stream_folder(entry: &walkdir::DirEntry) -> bool {
-    entry.file_type().is_dir() && entry.path().join("00000.bmp").exists()
+    entry.file_type().is_dir() && entry.path().join(FIRST_FRAME).exists()
 }
 
 pub fn scan_folder_background(
@@ -791,7 +795,7 @@ fn count_bmps(folder: &Path) -> usize {
 }
 
 fn get_clip_date(img_folder_path: &Path) -> String {
-    let bmp_path = img_folder_path.join("00000.bmp");
+    let bmp_path = img_folder_path.join(FIRST_FRAME);
     if let Ok(metadata) =
         std::fs::metadata(&bmp_path).or_else(|_| std::fs::metadata(img_folder_path))
         && let Ok(created) = metadata.created().or_else(|_| metadata.modified())

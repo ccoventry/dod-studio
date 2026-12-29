@@ -17,6 +17,14 @@ async function openSettings(page, options) {
   await expect(section(page, 'game')).toBeVisible();
 }
 
+/** Ticks a highlight of the first demo for the next capture. */
+async function tickForCapture(page) {
+  await page.locator('#master-demo-table-body .demo-card-file').first().click();
+  const item = page.locator('#detail-streaks-list .highlights-item').nth(1);
+  await item.locator('.highlights-arrow').click();
+  await item.getByRole('button', { name: 'Tick for capture' }).click();
+}
+
 /** The Half-Life list holds `names`; before the boot. */
 const mockInstalls = (page, names) => page.addInitScript((all) => {
   document.addEventListener('DOMContentLoaded', () => {
@@ -38,8 +46,8 @@ test('Settings holds every control of today\'s Configuration but Players', async
     .filter((node) => !node.closest('.settings-page')).map((node) => node.id));
   expect(left).toEqual(['obs-settings-group']);
   expect(await page.locator('#update-modal :is(input, select)').count()).toBe(0);
-  // The three update settings came from the update window, two items from the Help menu.
-  for (const id of ['#config-update-channel', '#config-auto-check-updates', '#config-notify-updates', '#update-check-btn', '#view-logs-btn']) {
+  // The four update settings came from the update window, two items from the Help menu.
+  for (const id of ['#config-update-channel', '#config-auto-check-updates', '#config-notify-updates', '#config-auto-check-hlae', '#update-check-btn', '#view-logs-btn']) {
     await expect(section(page, 'app').locator(id)).toHaveCount(1);
   }
 });
@@ -97,8 +105,7 @@ test('a row comes and goes with the setting it belongs to', async ({ page }) => 
 test('a field\'s error shows on its row, and is on the field\'s own line again with the look off', async ({ page }) => {
   // With a highlight ticked and no HLAE, Start Capture's reason is on the field.
   await bootNewLook(page, { settings: { hlae_path: '' }, demos: 1 });
-  await page.locator('#master-demo-table-body tr').first().click();
-  await page.locator('#detail-streaks-list .streak-select-cb').first().check();
+  await tickForCapture(page);
   await line(page, 'settings').click();
   const error = row(page, 'hlae').locator('.field-error-line');
   await expect(error).toBeVisible();
@@ -107,6 +114,17 @@ test('a field\'s error shows on its row, and is on the field\'s own line again w
   await row(page, 'newLook').locator('.setting-switch').click();
   await expect(page.locator('.settings-page')).toHaveCount(0);
   await expect(page.locator('#tab-path-routing .input-row:has(#hlae-path-input) + .field-error-line')).toHaveText(text);
+});
+
+test('the line under what happens to a finished take names the Clips page, also once it was changed', async ({ page }) => {
+  await openSettings(page);
+  const takes = row(page, 'afterFinish');
+  await expect(takes).toContainText('Delete them from the Clips page when you are done.');
+  const choice = takes.locator('#config-take-after-finish');
+  await choice.selectOption('recycle');
+  await expect(takes).not.toContainText('from the Clips page');
+  await choice.selectOption('keep');
+  await expect(takes).toContainText('Delete them from the Clips page when you are done.');
 });
 
 test('the section list goes to a section and marks the one being read', async ({ page }) => {
@@ -126,7 +144,7 @@ test('the section list goes to a section and marks the one being read', async ({
 
 test('Studio\'s own jumps to a setting land on it, from any page', async ({ page }) => {
   await openSettings(page, { demos: 1 });
-  await line(page, 'demos').click();
+  await line(page, 'clips').click();
   // The line over Start Capture Batch: each part opens its setting.
   await page.locator('#capture-summary-strip [data-part="mode"]').click();
   await expect(title(page)).toHaveText('Settings');
@@ -141,7 +159,7 @@ test('each page is where it was after another, though they share a scrolling pan
   const pane = page.locator('#pane-details-config');
   const scrolled = () => pane.evaluate((el) => el.scrollTop);
   await line(page, 'demos').click();
-  await expect(page.locator('#detail-streaks-list .highlight-card')).toHaveCount(6);
+  await expect(page.locator('#detail-streaks-list .highlights-item')).toHaveCount(6);
   expect(await scrolled()).toBe(0);
   await pane.evaluate((el) => { el.scrollTop = 40; });
   await line(page, 'settings').click();
@@ -172,7 +190,7 @@ test('the Commands section checks the game\'s config files again when Settings o
 test('keys on Settings, Help and Setup stay off the page beneath', async ({ page }) => {
   await bootNewLook(page, { demos: 3 });
   const picked = () => page.evaluate(() => [...document.querySelectorAll('#master-demo-table-body tr')].findIndex((tr) => tr.classList.contains('table-row-selected')));
-  await page.locator('#master-demo-table-body tr').nth(1).click();
+  await page.locator('#master-demo-table-body .demo-card-file').nth(1).click();
   const before = await picked();
   expect(before).toBe(1);
   await line(page, 'settings').click();
@@ -283,9 +301,9 @@ test('a batch refused for a wrong HLAE path offers its setting', async ({ page }
     h.validate_paths = () => { throw new Error('HLAE executable not found at the specified path.'); };
     h.diagnose_executable_paths = ({ paths }) => paths.map((p) => (/hlae/i.test(p) ? 'not_found' : 'ok'));
   });
-  await page.locator('#master-demo-table-body tr').first().click();
-  await page.locator('.streak-select-cb').first().check();
-  await page.locator('#start-capture-btn').click();
+  await tickForCapture(page);
+  await line(page, 'clips').click();
+  await page.locator('.clips-run-btn').click();
   const toast = page.locator('#toast-container .toast', { hasText: 'HLAE executable not found' });
   await expect(toast).toHaveCount(1);
   await toast.getByRole('button', { name: 'Open the setting' }).click();
@@ -301,9 +319,9 @@ test('Help is a page: what the Help menu holds, by its line or Alt + H', async (
   await expect(line(page, 'help')).toHaveAttribute('aria-current', 'page');
   // A menu item added later needs a row here, or a place on Settings.
   const items = await page.evaluate(() => [...document.querySelectorAll('.menu-dropdown[data-menu="help"] .menu-dropdown-item')].map((item) => item.id));
-  expect(items.sort()).toEqual(['about-menu-btn', 'report-menu-btn', 'setup-menu-btn', 'whats-new-menu-btn']);
+  expect(items.sort()).toEqual(['about-menu-btn', 'commands-menu-btn', 'guide-menu-btn', 'report-menu-btn', 'setup-menu-btn', 'whats-new-menu-btn']);
   await expect(page.locator('.help-page .page-row-label')).toHaveText([
-    'Set up DoD Studio', "What's new", 'Report a problem or suggest something', 'About DoD Studio',
+    'Set up DoD Studio', 'Guide', 'Console commands', "What's new", 'Report a problem or suggest something', 'About DoD Studio',
   ]);
   for (const [id, modal] of [['whats-new', '#whats-new-modal'], ['report', '#report-modal'], ['about', '#about-modal']]) {
     await page.locator(`.help-page .page-row[data-row="${id}"] button`).click();
@@ -311,6 +329,11 @@ test('Help is a page: what the Help menu holds, by its line or Alt + H', async (
     await page.locator(`${modal} button:text-is("Close")`).click();
     await expect(page.locator(modal)).toBeHidden();
   }
+  // The online pages open in the browser (help-links.spec.js has the rest).
+  await page.locator('.help-page .page-row[data-row="guide"] button').click();
+  await page.locator('.help-page .page-row[data-row="commands"] button').click();
+  await expect.poll(() => page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'plugin:opener|open_url').map((c) => c.args.url)))
+    .toEqual(['https://github.com/ccoventry/dod-studio/wiki/Guide', 'https://github.com/ccoventry/dod-studio/wiki/Commands']);
   // Another page, the one beneath too, takes its place.
   await line(page, 'demos').click();
   await expect(title(page)).not.toHaveText('Help');
