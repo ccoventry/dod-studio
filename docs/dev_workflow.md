@@ -7,7 +7,7 @@ How work gets from an issue into `dev`: CI, the agents that build and review PRs
 1. An agent builds the change in its own worktree and opens a PR into `dev` (`.github/pull_request_template.md`).
 2. CI runs (`ci.yml`): a `changes` job picks the areas the PR touches, then Rust tests in three parts (`native`, `studio`, `rest`), Clippy, Hooks 32-bit, three Playwright e2e shards, Web analyzer and Python, HD texture tools tests (not required, #1797), FFmpeg tests on three FFmpeg versions (not required, #1687), Source checks, Frontend lint and Relay tests, side by side.
 3. The review loop: one full review by a separate reviewer, then re-checks of only the fixes, at most two fix rounds (docs/pr_rules.md, "The review loop"); each finding gets an outcome in a `## Review findings` comment, and every test step runs before merge, the ones that need the owner, or the game in front when the machine isn't free, through #1909's in-front list.
-4. `merge_train.py` merges one PR at a time: update the branch, wait for CI, check the findings comment, merge.
+4. `merge_batch.py` merges approved PRs in groups of five on one branch with one CI run; `merge_train.py` merges one PR at a time: update the branch, wait for CI, check the findings comment, merge. By hand on 2026-12-29, the first group of five took 10 minutes from opening its PR to the merge.
 
 ## Measurements (2026-12-17)
 
