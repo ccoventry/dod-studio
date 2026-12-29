@@ -43,7 +43,14 @@ class CiTests(unittest.TestCase):
         new = {**run("Clippy"), "startedAt": "2026-12-29T10:05:00Z"}
         self.assertEqual(pb.ci_state([old, new]), "pass")
         self.assertEqual(pb.ci_state([new, old]), "pass")
-        self.assertEqual(pb.ci_state([new, {**run("Clippy", "", "QUEUED"), "startedAt": None}]), "running")
+        for none in (None, "0001-01-01T00:00:00Z"):
+            self.assertEqual(pb.ci_state([new, {**run("Clippy", "", "QUEUED"), "startedAt": none}]), "running")
+
+    def test_a_quick_run_cancelled_by_the_full_one_is_not_a_failure(self):
+        cancelled = [run("Rust tests wait until ready for review", "FAILURE"),
+                     run("Page tests wait until ready for review", "FAILURE")]
+        self.assertEqual(pb.ci_state(cancelled + [run("Rust workspace tests"), run("Frontend e2e tests")]), "pass")
+        self.assertIn("FAIL", pb.ci_state(cancelled))
 
     def test_no_checks_is_none(self):
         self.assertEqual(pb.ci_state([]), "none")

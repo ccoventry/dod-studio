@@ -56,8 +56,10 @@ def newest_checks(rollup):
     newest = {}
     for check in rollup or []:
         name = check.get("name") or check.get("context")
-        # Not started yet has no time: newer than any that has.
+        # Not started yet has no time (gh prints year 1 for none): newer than any that has.
         when = check.get("startedAt") or "9999"
+        if when.startswith("0001"):
+            when = "9999"
         if name not in newest or when >= newest[name][0]:
             newest[name] = (when, check)
     return {name: check for name, (_when, check) in newest.items()}
@@ -73,6 +75,9 @@ def ci_state(rollup):
     """The PR's CI in one word: FAIL beats running beats quick only beats pass; none
     without checks."""
     checks = newest_checks(rollup)
+    if all(name in checks for name in SUMMARY_CHECKS):
+        # The full run is there. A quick run cancelled for it leaves its own names red.
+        checks = {name: c for name, c in checks.items() if not str(name).endswith(WAITS)}
     if not checks:
         return "none"
     results = {name: check_result(c) for name, c in checks.items()}

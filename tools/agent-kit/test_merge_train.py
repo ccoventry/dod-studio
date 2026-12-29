@@ -239,6 +239,9 @@ class TrainTests(unittest.TestCase):
         gh, result, _ = run_train({1: pr([(quick, "")])}, [1])
         self.assertEqual((result.stopped_at, gh.calls), (1, []))
         self.assertIn("quick checks", result.reason)
+        going = json.dumps([*json.loads(quick), {"name": "Rust tests (native)", "bucket": "pending"}])
+        _, result, _ = run_train({1: pr([(going, "")] * 12 + [(GREEN, "")])}, [1])
+        self.assertEqual(result.merged, [1], "the full run is going, so it is waited for")
         # The full run shows a moment after the PR was marked ready.
         _, result, _ = run_train({1: pr([(quick, ""), (quick, ""), (GREEN, "")])}, [1])
         self.assertEqual(result.merged, [1])

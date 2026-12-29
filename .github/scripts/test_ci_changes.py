@@ -240,10 +240,22 @@ class SummaryJobTests(unittest.TestCase):
                                             "HOOKS": "success", "RUST_NEEDED": "true", "HOOKS_NEEDED": "true",
                                             **changed})
 
+    def test_the_summaries_always_run_and_read_every_job_they_answer_for(self):
+        # One skipped because a job it needs is red would count as passed.
+        for name, needs, env in (
+                ("rust-tests", "changes, rust-tests-part, clippy, hooks-32bit",
+                 {"CHANGES": "changes.result", "PARTS": "rust-tests-part.result", "CLIPPY": "clippy.result",
+                  "HOOKS": "hooks-32bit.result", "RUST_NEEDED": "changes.outputs.rust",
+                  "HOOKS_NEEDED": "changes.outputs.hooks"}),
+                ("frontend-tests", "changes, frontend-tests-shard",
+                 {"SHARDS": "frontend-tests-shard.result", "CHANGES": "changes.result",
+                  "NEEDED": "changes.outputs.frontend"})):
+            text = job(name)
+            self.assertIn(f"    needs: [{needs}]\n    if: always()\n", text)
+            for key, value in env.items():
+                self.assertIn(f"          {key}: ${{{{ needs.{value} }}}}\n", text)
+
     def test_the_rust_summary_answers_for_clippy_and_hooks_too(self):
-        self.assertIn("    needs: [changes, rust-tests-part, clippy, hooks-32bit]\n", job("rust-tests"))
-        for line in ("CLIPPY: ${{ needs.clippy.result }}", "HOOKS: ${{ needs.hooks-32bit.result }}"):
-            self.assertIn(line, job("rust-tests"))
         self.assertTrue(self.rust())
         for name in ("PARTS", "CLIPPY", "HOOKS"):
             for result in ("failure", "cancelled", "skipped"):

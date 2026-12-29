@@ -38,9 +38,9 @@ permissions:
   contents: read
 
 # A new push to a PR, or marking it ready, cancels that PR's older run, which
-# nobody reads any more (#2155). Pushes to dev each get a group of their own (the commit), so a dev
-# run is never cancelled or held back: each one saves the Rust cache PRs
-# restore.
+# nobody reads any more (#2155). Pushes to dev each get a group of their own
+# (the commit), so a dev run is never cancelled or held back: each one saves the
+# Rust cache PRs restore.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
