@@ -642,7 +642,7 @@ impl<D: RoomDrive, E: RouteEffects> Router<'_, D, E> {
                     }
                 }
                 // Enough to send the clip there, with none to spare, is all a
-                // hold for this drive waits for and asks clean-up for.
+                // hold for this drive waits for.
                 check.resume_bytes = check
                     .needed_bytes
                     .saturating_add(self.drive.exports_reserved_on(&drive.volume));

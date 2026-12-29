@@ -579,7 +579,7 @@ export function createProjectDemos({
       const move = relocateDemo(demo, newPath);
       // The user's word stands from here on: with its old end saved, Start
       // Capture Batch would call the file changed every time.
-      if (otherEnd) delete demo.file_tail;
+      if (otherEnd) ['file_tail', 'file_full'].forEach((key) => delete demo[key]);
       refreshQueue(true);
       followMoves([move]);
       showToast(STRINGS.MAIN.relocatedDemosToast(1), 'success');

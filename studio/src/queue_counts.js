@@ -79,12 +79,6 @@ export function countsSpan(parts, { label, letters = false }) {
   return span;
 }
 
-/** Which statuses the highlights have, "C 1 / R 1", as a list of one span; empty for none. */
-export function statusSpans(status) {
-  const some = status.filter((part) => part.count > 0);
-  return some.length ? [countsSpan(some, { label: STRINGS.WORKSPACE.TABLE_HEADER_STATUS, letters: true })] : [];
-}
-
 /**
  * Fills a header's legend (`.count-legend` inside the th) with the parts'
  * short letters in their colours, never greyed: P / C / R, – / K / M / S.
