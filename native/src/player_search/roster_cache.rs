@@ -152,11 +152,16 @@ impl RosterCache {
 
     /// The key `path` had when it last had `stamp`, and its end if known.
     pub fn key_of(&self, path: &Path, stamp: Stamp) -> Option<(&str, Option<&FileEnd>)> {
+        self.entry_at(path, stamp)
+            .map(|e| (e.key.as_str(), e.end.as_ref()))
+    }
+
+    /// What is remembered of `path`, when it still has `stamp`.
+    fn entry_at(&self, path: &Path, stamp: Stamp) -> Option<&FileEntry> {
         self.disk
             .files
             .get(&hl_demo_auditor::comparable_path(path))
             .filter(|e| e.size == stamp.size && e.modified_ns == stamp.modified_ns)
-            .map(|e| (e.key.as_str(), e.end.as_ref()))
     }
 
     /// Remembers `path`'s key and end at `stamp`. The roster kept under the
@@ -211,15 +216,35 @@ impl RosterCache {
     /// The roster of the file at `path` by the key and end it had when it last had `stamp`, with
     /// its start read; `None` when no search has looked.
     pub fn roster_at(&self, path: &Path, stamp: Stamp) -> Option<&Roster> {
-        self.key_of(path, stamp)
-            .and_then(|(key, end)| self.roster(&roster_key(key, end.map(|end| end.text.as_str()))))
+        self.entry_at(path, stamp)
+            .and_then(|entry| self.roster_of(entry))
             .filter(|roster| roster.recording_read)
+    }
+
+    /// `entry`'s roster. One with no end (only in the cloud, say) counts as a
+    /// copy of the first demo with its key, as a search has it
+    /// (`SearchRun::settle_unknown_ends`), where the roster an older cache left
+    /// under the key alone is missing or lacks what its start gives.
+    fn roster_of(&self, entry: &FileEntry) -> Option<&Roster> {
+        let own = self.roster(&entry.roster_key());
+        if entry.end.is_some() || own.is_some_and(|roster| roster.recording_read) {
+            return own;
+        }
+        let rosters = self.disk.rosters.iter();
+        rosters
+            .filter(|(key, _)| {
+                let end = key.strip_prefix(&entry.key);
+                end.is_some_and(|end| end.starts_with('-'))
+            })
+            .min_by_key(|(key, _)| *key)
+            .map(|(_, roster)| roster)
+            .or(own)
     }
 
     /// Every remembered file whose recording is known, with its roster.
     pub fn recording_files(&self) -> impl Iterator<Item = RecordingFile<'_>> {
         self.disk.files.iter().filter_map(|(key, entry)| {
-            let roster = self.roster(&entry.roster_key())?;
+            let roster = self.roster_of(entry)?;
             Some(RecordingFile {
                 key,
                 path: entry.path.as_deref(),
@@ -402,6 +427,30 @@ mod tests {
             Some(("100-abc", end("e1").as_ref()))
         );
         assert_eq!(back.roster("100-abc-e1"), Some(&roster("m00cat")));
+    }
+
+    #[test]
+    fn a_file_with_no_end_goes_by_the_roster_of_its_demo_read_since() {
+        let mut cache = RosterCache::default();
+        let (local, cloud) = (Path::new(r"C:\demos\a.dem"), Path::new(r"G:\demos\a.dem"));
+        let older = Roster {
+            recording_read: false,
+            ..roster("older")
+        };
+        let recorded = Roster {
+            recording: Some("r1".into()),
+            ..roster("m00cat")
+        };
+        cache.put_key(cloud, STAMP, "100-abc", None);
+        cache.put_roster("100-abc", older);
+        assert_eq!(cache.roster_at(cloud, STAMP), None);
+        cache.put_key(local, STAMP, "100-abc", end("e1"));
+        cache.put_roster("100-abc-e1", recorded.clone());
+        assert_eq!(cache.roster_at(cloud, STAMP), Some(&recorded));
+        assert_eq!(cache.recording_files().count(), 2);
+        // Never another file's whose own end is known.
+        cache.put_key(local, STAMP, "100-abc", end("e2"));
+        assert_eq!(cache.roster_at(local, STAMP), None);
     }
 
     #[test]
