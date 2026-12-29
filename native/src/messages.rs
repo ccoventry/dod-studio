@@ -901,6 +901,10 @@ pub fn stopped_for_room(after: impl Display, clip: usize) -> String {
     format!("[HLAE] Stopped for lack of room before clip {clip} after {after}")
 }
 
+pub fn stopped_after_clip(after: impl Display) -> String {
+    format!("[HLAE] Stopped after a clip, as asked, after {after}")
+}
+
 pub const LAUNCHER_CLOSED_TOO: &str =
     "[HLAE] Closed the launcher too: it had not handed off to hl.exe yet";
 
