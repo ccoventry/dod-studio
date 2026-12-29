@@ -7,6 +7,7 @@ pub mod archive;
 pub mod backup;
 mod duplicates;
 mod folder_backup;
+pub mod kept_copy;
 mod key_cache;
 mod keys;
 mod lanes;

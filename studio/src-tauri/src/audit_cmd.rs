@@ -2,7 +2,8 @@
 //! it finds, and the two Explorer shortcuts beside its results. The audit
 //! itself is `audit_manager.rs`.
 
-use crate::audit_manager::{self, AuditManager, AuditOutcome, DeleteOutcome};
+use crate::audit_delete::{self, DeleteOutcome};
+use crate::audit_manager::{self, AuditManager, AuditOutcome};
 use crate::settings_manager::SettingsManager;
 use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
@@ -53,11 +54,11 @@ pub async fn list_fixed_drives() -> Result<Vec<String>, String> {
 #[tauri::command]
 pub async fn delete_audit_files(
     app_handle: tauri::AppHandle,
-    copies: Vec<audit_manager::DeleteCopy>,
+    copies: Vec<audit_delete::DeleteCopy>,
     permanent: bool,
 ) -> Result<DeleteOutcome, String> {
     crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
-        audit_manager::delete_audit_files_impl(&app_handle, copies, permanent)
+        audit_delete::delete_audit_files_impl(&app_handle, copies, permanent)
     }))
     .await
 }

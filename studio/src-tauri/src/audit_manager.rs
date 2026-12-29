@@ -1,9 +1,7 @@
 //! Demo Auditor › Duplicates: one key pass over several folders, or every
 //! fixed drive, so a copy on one drive pairs with its original on another
 //! (#844). Groups list the copy to keep first; deletes go to the Recycle Bin
-//! unless permanent deletion is asked for. A group is keyed by size and the
-//! first 64 KiB only, so each copy is compared byte for byte with the kept
-//! one before it is deleted.
+//! unless permanent deletion is asked for (`audit_delete.rs`).
 //!
 //! Each demo's key is remembered between scans (`audit_keys.json`, #888), so
 //! a second scan costs the folder walk and opens only new or changed demos.
@@ -21,10 +19,10 @@ use hl_demo_auditor::{
     AuditProgress, Backup, DuplicateGroup, KeyCache, ZipRef, find_duplicates_in, scan_roots,
     scan_roots_and_zips,
 };
+use native::sys::two_files::repeated_files;
 use native::utils::plural::{counted, plural};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
@@ -131,6 +129,45 @@ fn audit_rows(
         })
         .collect();
     (groups, backed_up)
+}
+
+/// Takes the rows out of `groups` that lead to a file listed above them in
+/// their group: a NAS listed by its name and by its address, or a hard link.
+/// Deleting one would free nothing, or delete the kept copy. How many rows
+/// went; a group left with one file goes too. `on_file` gets each file asked
+/// about, and says whether to go on.
+fn drop_repeated_files(
+    groups: &mut Vec<SerializedDuplicateGroup>,
+    mut on_file: impl FnMut(&AuditFile) -> bool,
+) -> usize {
+    let mut dropped = 0;
+    for group in groups.iter_mut() {
+        if !group.files.iter().all(&mut on_file) {
+            break;
+        }
+        let paths: Vec<&Path> = group.files.iter().map(|f| Path::new(&f.path)).collect();
+        let mut repeats = repeated_files(&paths).into_iter();
+        let before = group.files.len();
+        group
+            .files
+            .retain(|_| !repeats.next().is_some_and(|repeat| repeat));
+        dropped += before - group.files.len();
+    }
+    groups.retain(|group| group.files.len() > 1);
+    dropped
+}
+
+/// [`audit_rows`] without the repeats ([`drop_repeated_files`]), and how many
+/// those were.
+fn rows_to_show(
+    groups: Vec<DuplicateGroup>,
+    backups: &[Backup],
+    rules: &KeepRules,
+    on_file: impl FnMut(&AuditFile) -> bool,
+) -> (Vec<SerializedDuplicateGroup>, Vec<AuditFile>, usize) {
+    let (mut groups, backed_up) = audit_rows(groups, backups, rules);
+    let repeated = drop_repeated_files(&mut groups, on_file);
+    (groups, backed_up, repeated)
 }
 
 #[derive(Serialize)]
@@ -309,6 +346,8 @@ struct AuditTimes {
     cancelled: bool,
     walk_secs: f64,
     key_secs: f64,
+    /// Asking the drives about the copies found.
+    ask_secs: f64,
     demos: usize,
     groups: usize,
     copies: usize,
@@ -323,7 +362,7 @@ struct AuditTimes {
 /// the key pass took, what it found, and how many files it had to open (the
 /// rest were remembered from an earlier scan, #888).
 fn audit_end_log(t: &AuditTimes) -> String {
-    let total = t.walk_secs + t.key_secs;
+    let total = t.walk_secs + t.key_secs + t.ask_secs;
     if t.cancelled {
         return format!(
             "[audit] cancelled after {}",
@@ -487,6 +526,7 @@ pub async fn run_demo_audit_impl(
         let archive_demos = audit.zip_demos;
         let demos = loose_demos + archive_demos;
         let key_secs = key_started.elapsed().as_secs_f64();
+        let ask_started = Instant::now();
         let last = progress_handle.join().unwrap_or_default();
         let cancelled = cancel_token.load(Ordering::Relaxed);
         if !cancelled {
@@ -494,17 +534,6 @@ pub async fn run_demo_audit_impl(
                 native::log_markdown(&line);
             }
         }
-        native::log_markdown(&audit_end_log(&AuditTimes {
-            cancelled,
-            walk_secs,
-            key_secs,
-            demos,
-            groups: audit.groups.len(),
-            copies: audit.copies,
-            wasted_bytes: audit.wasted_bytes,
-            reads: audit.reads,
-            zips: look_in_zips.then_some((audit.zips, audit.zip_demos, audit.backups.len())),
-        }));
         let duplicate_groups = audit.groups;
         if !cancelled {
             cache.prune_unseen_under(&walked, look_in_zips);
@@ -527,8 +556,50 @@ pub async fn run_demo_audit_impl(
                     .chain(audit.backups.iter().map(|b| &b.demo)),
             ));
             let keep_rules = KeepRules::new(&game_folders, &rules.1);
-            audit_rows(duplicate_groups, &audit.backups, &keep_rules)
+            // A question to the drive for each copy: a second round of the bar.
+            let mut event = AuditProgressEvent {
+                total: duplicate_groups.iter().map(|g| g.files.len()).sum(),
+                ..AuditProgressEvent::default()
+            };
+            let (started, last_emit) = (Instant::now(), AtomicU32::new(u32::MAX));
+            let on_file = |file: &AuditFile| {
+                event.done += 1;
+                event.current.clone_from(&file.path);
+                let now_ms = started.elapsed().as_millis().min(u32::MAX as u128 - 1) as u32;
+                if crate::scan_manager::progress_emit_due(&last_emit, now_ms) {
+                    let _ = app_handle.emit("audit_progress", event.clone());
+                }
+                !cancel_token.load(Ordering::Relaxed)
+            };
+            let (groups, backed_up, repeated) =
+                rows_to_show(duplicate_groups, &audit.backups, &keep_rules, on_file);
+            if repeated > 0 {
+                native::log_markdown(&crate::messages::audit_delete::repeated_log(repeated));
+            }
+            (groups, backed_up)
         };
+        // Cancelled since: a group not asked about could list one file twice.
+        let cancelled = cancelled || cancel_token.load(Ordering::Relaxed);
+        let (groups, backed_up) = if cancelled {
+            (Vec::new(), Vec::new())
+        } else {
+            (groups, backed_up)
+        };
+        native::log_markdown(&audit_end_log(&AuditTimes {
+            cancelled,
+            walk_secs,
+            key_secs,
+            ask_secs: ask_started.elapsed().as_secs_f64(),
+            demos,
+            groups: groups.len(),
+            copies: groups.iter().map(|g| g.files.len() - 1).sum(),
+            wasted_bytes: groups
+                .iter()
+                .map(|g| g.size * (g.files.len() as u64 - 1))
+                .sum(),
+            reads: audit.reads,
+            zips: look_in_zips.then_some((audit.zips, audit.zip_demos, audit.backups.len())),
+        }));
         Ok(AuditOutcome {
             groups,
             backed_up,
@@ -541,255 +612,6 @@ pub async fn run_demo_audit_impl(
 
     is_running_end.store(false, Ordering::SeqCst);
     result
-}
-
-/// One file the delete could not remove, and why.
-#[derive(Serialize, Debug, PartialEq)]
-pub struct DeleteFailure {
-    pub path: String,
-    pub error: String,
-    /// It differs from the copy its group keeps: not a duplicate, so the
-    /// table marks it rather than leaving it ticked.
-    pub not_a_copy: bool,
-}
-
-/// Why [`check_same_contents`] refused a copy.
-#[derive(Debug, PartialEq)]
-enum Refusal {
-    /// The bytes differ: a different demo.
-    NotACopy(String),
-    /// Anything else: the kept copy is gone, is the same file, can't be read.
-    Other(String),
-}
-
-impl Refusal {
-    fn into_failure(self, path: String) -> DeleteFailure {
-        let (error, not_a_copy) = match self {
-            Refusal::NotACopy(e) => (e, true),
-            Refusal::Other(e) => (e, false),
-        };
-        DeleteFailure {
-            path,
-            error,
-            not_a_copy,
-        }
-    }
-}
-
-#[derive(Serialize, Debug, Default)]
-pub struct DeleteOutcome {
-    pub deleted: Vec<String>,
-    pub failed: Vec<DeleteFailure>,
-}
-
-/// Only a demo file is ever deleted: the paths come from the frontend.
-fn check_deletable(path: &Path) -> Result<(), String> {
-    let is_demo = path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("dem"));
-    let is_file = path.symlink_metadata().is_ok_and(|m| m.is_file());
-    if is_demo && is_file {
-        Ok(())
-    } else {
-        Err(crate::messages::not_a_demo_file(path))
-    }
-}
-
-/// One copy to delete, and the copy its group keeps.
-#[derive(Deserialize, Debug, Clone)]
-pub struct DeleteCopy {
-    pub path: String,
-    pub keep: String,
-}
-
-/// Bytes read from each file per comparison step.
-const COMPARE_CHUNK: usize = 1 << 20;
-
-/// Fills `buf` from `file` until it is full or the file ends; how many bytes.
-fn read_chunk(file: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
-    let mut filled = 0;
-    while filled < buf.len() {
-        match file.read(&mut buf[filled..])? {
-            0 => break,
-            n => filled += n,
-        }
-    }
-    Ok(filled)
-}
-
-/// Whether `copy` is a true copy of `keep`: another file with every byte
-/// the same. The audit's key reads only the first 64 KiB, so two different
-/// demos can share a group; this keeps the delete from trusting that.
-fn check_same_contents(copy: &Path, keep: &Path) -> Result<(), Refusal> {
-    let kept_is_there = keep.symlink_metadata().is_ok_and(|m| m.is_file());
-    if !kept_is_there {
-        return Err(Refusal::Other(crate::messages::kept_copy_missing(
-            copy, keep,
-        )));
-    }
-    if let (Ok(a), Ok(b)) = (std::fs::canonicalize(copy), std::fs::canonicalize(keep))
-        && a == b
-    {
-        return Err(Refusal::Other(crate::messages::copy_is_the_kept_copy(copy)));
-    }
-    let unreadable =
-        |e: std::io::Error| Refusal::Other(crate::messages::copy_compare_failed(copy, keep, e));
-    let mut a = std::fs::File::open(copy).map_err(unreadable)?;
-    let mut b = std::fs::File::open(keep).map_err(unreadable)?;
-    let (len_a, len_b) = (
-        a.metadata().map_err(unreadable)?.len(),
-        b.metadata().map_err(unreadable)?.len(),
-    );
-    compare_readers(copy, keep, (&mut a, len_a), (&mut b, len_b))
-}
-
-/// Whether `a` (the copy, `len_a` bytes) and `b` (the kept copy) hold the
-/// same bytes; `copy` and `keep` only name them in the refusal.
-fn compare_readers(
-    copy: &Path,
-    keep: &Path,
-    (a, len_a): (&mut dyn Read, u64),
-    (b, len_b): (&mut dyn Read, u64),
-) -> Result<(), Refusal> {
-    let unreadable =
-        |e: std::io::Error| Refusal::Other(crate::messages::copy_compare_failed(copy, keep, e));
-    let differs =
-        |at: u64| Refusal::NotACopy(crate::messages::copy_differs_from_kept(copy, keep, at));
-    if len_a != len_b {
-        return Err(differs(len_a.min(len_b)));
-    }
-    let mut buf_a = vec![0u8; COMPARE_CHUNK];
-    let mut buf_b = vec![0u8; COMPARE_CHUNK];
-    let mut offset: u64 = 0;
-    loop {
-        let n_a = read_chunk(a, &mut buf_a).map_err(unreadable)?;
-        let n_b = read_chunk(b, &mut buf_b).map_err(unreadable)?;
-        if let Some(i) = buf_a[..n_a.min(n_b)]
-            .iter()
-            .zip(&buf_b[..n_a.min(n_b)])
-            .position(|(x, y)| x != y)
-        {
-            return Err(differs(offset + i as u64));
-        }
-        if n_a != n_b {
-            // The file changed size while it was read.
-            return Err(differs(offset + n_a.min(n_b) as u64));
-        }
-        if n_a == 0 {
-            return Ok(());
-        }
-        offset += n_a as u64;
-    }
-}
-
-/// Deletes the picked copies: to the Recycle Bin, or for good when
-/// `permanent`. Each is first compared byte for byte with the copy its group
-/// keeps, and one that differs is not deleted. Emits `audit_delete_progress`
-/// (`step` "checking" then "deleting", `done`, `total`), throttled.
-pub fn delete_audit_files_impl(
-    app_handle: &AppHandle,
-    copies: Vec<DeleteCopy>,
-    permanent: bool,
-) -> DeleteOutcome {
-    let mut outcome = DeleteOutcome::default();
-    let started = Instant::now();
-    native::log_markdown(&crate::messages::audit_delete::start_log(
-        copies.len(),
-        permanent,
-    ));
-    let last_emit = AtomicU32::new(u32::MAX);
-    let emit = |step: &str, done: usize, total: usize| {
-        let now_ms = started.elapsed().as_millis().min(u32::MAX as u128 - 1) as u32;
-        if done == total || crate::scan_manager::progress_emit_due(&last_emit, now_ms) {
-            let _ = app_handle.emit(
-                "audit_delete_progress",
-                serde_json::json!({ "step": step, "done": done, "total": total }),
-            );
-        }
-    };
-    let checking = copies.len();
-    let cache_file = key_cache_file();
-    let mut cache = KeyCache::load(&cache_file);
-    let mut deletable = vec![];
-    for (i, copy) in copies.into_iter().enumerate() {
-        let path = Path::new(&copy.path);
-        let keep = Path::new(&copy.keep);
-        match check_deletable(path)
-            .map_err(Refusal::Other)
-            .and_then(|()| check_same_contents(path, keep))
-        {
-            Ok(()) => deletable.push(copy.path),
-            Err(refusal) => {
-                if matches!(refusal, Refusal::NotACopy(_)) {
-                    remember_differing(&mut cache, path, keep);
-                }
-                outcome.failed.push(refusal.into_failure(copy.path))
-            }
-        }
-        emit("checking", i + 1, checking);
-    }
-    let total = deletable.len();
-    let mut report = |done: usize| emit("deleting", done, total);
-
-    let errors: Vec<Option<String>> = if permanent {
-        let mut errors = Vec::with_capacity(total);
-        for (i, path) in deletable.iter().enumerate() {
-            errors.push(std::fs::remove_file(path).err().map(|e| e.to_string()));
-            report(i + 1);
-        }
-        errors
-    } else {
-        let list = deletable.iter().map(PathBuf::from).collect();
-        native::sys::recycle_bin::recycle(list, &mut report)
-    };
-    for (path, error) in deletable.into_iter().zip(errors) {
-        match error {
-            None => {
-                cache.forget(Path::new(&path));
-                outcome.deleted.push(path)
-            }
-            Some(e) => outcome.failed.push(DeleteFailure {
-                error: crate::messages::failed_to_delete_audit_file(Path::new(&path), e),
-                path,
-                not_a_copy: false,
-            }),
-        }
-    }
-    let _ = cache.save(&cache_file);
-    for line in crate::messages::audit_delete::end_logs(&outcome, started.elapsed().as_secs_f64()) {
-        native::log_markdown(&line);
-    }
-    outcome
-}
-
-/// After the check found `copy` and `keep` differ: both files' whole-file
-/// hashes into `cache`, so the next scan no longer groups them (#888). The
-/// check stops at the first difference, so this reads both again, but only
-/// for a copy that turned out not to be one; the common case, a true copy,
-/// costs nothing extra. Files of two sizes are never grouped, so they are
-/// not read; a file that changes while it is read is not remembered.
-fn remember_differing(cache: &mut KeyCache, copy: &Path, keep: &Path) {
-    use hl_demo_auditor::stamp;
-    let sizes = (stamp(copy).map(|s| s.size), stamp(keep).map(|s| s.size));
-    if sizes.0.is_none() || sizes.0 != sizes.1 {
-        return;
-    }
-    for path in [copy, keep] {
-        remember_contents_of(cache, path);
-    }
-}
-
-/// `path`'s whole-file hash into `cache`, unless it changes while read.
-fn remember_contents_of(cache: &mut KeyCache, path: &Path) {
-    use hl_demo_auditor::{content_hashes, stamp};
-    let Ok(canonical) = std::fs::canonicalize(path) else {
-        return;
-    };
-    if let (Some(before), Ok(hashes)) = (stamp(&canonical), content_hashes(&canonical))
-        && stamp(&canonical) == Some(before)
-    {
-        cache.remember_contents(&canonical, before, hashes);
-    }
 }
 
 /// Reveals a file in the OS file explorer, selecting it if the platform

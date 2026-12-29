@@ -27,19 +27,32 @@ pub fn scan_dir(
 const SCAN_MAX_DEPTH: usize = 32;
 
 /// Folders [`scan_dir`] never enters, by name at any depth: a demo in the
-/// Recycle Bin is a deleted copy, not a duplicate to clean up (#843), System
+/// Recycle Bin is a deleted copy, not a duplicate to clean up (#843), nor one
+/// to keep: a NAS empties its own bins and snapshots by itself (#2522); System
 /// Volume Information is usually unreadable, and `node_modules`, `.git`,
 /// `__pycache__` and `site-packages` (Python's own) are tens of thousands of
 /// folders that never hold a demo (#888). The same list as
 /// `native::sys::folder_walk::SYSTEM_FOLDERS`, which can't be used here
 /// (`native` depends on this crate); a test there checks they agree.
-pub const SYSTEM_FOLDERS: [&str; 6] = [
+pub const SYSTEM_FOLDERS: [&str; 16] = [
     "$RECYCLE.BIN",
     "System Volume Information",
     "node_modules",
     ".git",
     "__pycache__",
     "site-packages",
+    // Bins and snapshots of a NAS, and what a sync program keeps of deleted
+    // files: they empty these by themselves (#2522).
+    "#recycle",
+    "@Recycle",
+    ".Recycle.Bin",
+    ".recycle",
+    ".Trash-1000",
+    ".Trashes",
+    "#snapshot",
+    "@Recently-Snapshot",
+    ".snapshot",
+    ".dropbox.cache",
 ];
 
 fn is_system_folder(path: &Path) -> bool {

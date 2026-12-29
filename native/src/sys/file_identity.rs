@@ -14,10 +14,17 @@ pub struct FileIdentity {
 impl FileIdentity {
     /// `path`'s identity, links followed. Reads none of its data, so a file
     /// only in the cloud stays there. `None` when it isn't there or its drive
-    /// gives no answer to go by (a zero, as some virtual drives do).
+    /// gives no answer to go by.
     pub fn of(path: &Path) -> Option<Self> {
         let (volume, file) = system::volume_and_file(path)?;
-        (volume != 0 && file != 0).then_some(Self { volume, file })
+        Self::from_numbers(volume, file)
+    }
+
+    /// A drive with no number to give a file says 0, or all ones (a file of
+    /// ReFS whose own number is longer).
+    fn from_numbers(volume: u64, file: u64) -> Option<Self> {
+        let is_number = |n: u64| n != 0 && n != u64::MAX;
+        (is_number(volume) && is_number(file)).then_some(Self { volume, file })
     }
 
     /// The drive it is on; two files on different drives are never one.
@@ -138,6 +145,14 @@ mod tests {
         assert!(is_same_file(&file, &dir.join("link.dem")));
         assert!(!is_same_file(&file, &dir.join("copy.dem")));
         assert!(!is_same_file(&dir.join("gone"), &dir.join("gone")));
+    }
+
+    #[test]
+    fn a_number_that_means_none_is_no_identity() {
+        assert!(FileIdentity::from_numbers(1, 2).is_some());
+        for (volume, file) in [(0, 2), (1, 0), (1, u64::MAX)] {
+            assert_eq!(FileIdentity::from_numbers(volume, file), None);
+        }
     }
 
     #[test]
