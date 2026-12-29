@@ -117,6 +117,15 @@ describe('a scan and copies of one recording', () => {
     t.selected = 1;
     await t.scan.triggerAutoScan([added.path], { leaveOutCopies: true, staysOpen: true });
     expect(t.selected).toBe(0);
+    // One whose place the added demo takes hands it on.
+    const taken = make([first, reading], async (app) => {
+      app.demos = [first, added];
+      app.selected = 0;
+      return { leftOut: [], replaced: [{ demo: reading, keepers: [added] }] };
+    });
+    taken.selected = 1;
+    await taken.scan.triggerAutoScan([added.path], { leaveOutCopies: true, staysOpen: true });
+    expect(taken.selected).toBe(1);
   });
 
   it('tells the settler too when nothing could be read, and leaves open what was', async () => {

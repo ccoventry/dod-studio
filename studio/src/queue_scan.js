@@ -372,7 +372,8 @@ export function createQueueScan({
       // open stays.
       // As it is now, for one that the user opened while the copies were settled.
       const openNow = getDemos()[getSelectedDemoIdx()];
-      const toOpen = staysOpen ? [openNow, openBefore, firstScanned] : [firstScanned, settle && openBefore];
+      const standsIn = replaced.find((plan) => plan.demo === openBefore)?.keepers[0];
+      const toOpen = staysOpen ? [standsIn, openNow, firstScanned] : [firstScanned, settle && openBefore];
       const selectedDemoIdx = toOpen
         .map((demo) => getDemos().indexOf(demo)).find((idx) => idx >= 0) ?? fallbackIdx;
       setSelectedDemoIdx(selectedDemoIdx);

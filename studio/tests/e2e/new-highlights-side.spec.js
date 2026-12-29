@@ -845,7 +845,7 @@ test('the HLTV demo of the match on this PC is one quiet line, and Add it brings
 
 test('a demo with no highlights has the match\'s line at its foot, and nothing else there', async ({ page }) => {
   const [damaged, whole] = makeCopies();
-  await bootSide(page, { demos: [{ ...damaged, damage: null, streaks: [] }], name: NAMES.DAMAGED, scanned: true, match: { ...whole, is_pov: false } });
+  await bootSide(page, { demos: [{ ...damaged, damage: null, streaks: [] }], name: NAMES.DAMAGED, scanned: true, match: { ...whole, is_pov: false, file_key: '300000000-9' } });
   await expect(foot(page).getByRole('button', { name: 'Add it' })).toBeVisible();
   await expect(foot(page).getByRole('button', { name: 'Open Clips' })).toBeHidden();
   await expect(foot(page).locator('p')).toBeHidden();

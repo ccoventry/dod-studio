@@ -208,13 +208,15 @@ fn the_piece_of_a_whole_match_stands_for_it_in_its_own_half() {
     let first = library.scanned("pov_h1.dem", FIRST_HALF, scan(false, 1));
     let second = library.scanned("pov_h2.dem", SECOND_HALF, scan(false, 1));
     library.scanned("hltv.dem", FIRST_HALF, scan(true, 2));
-    library.scanned("hltv_split2_anzio.dem", SECOND_HALF, scan(true, 1));
+    let piece = library.scanned("hltv_split2_anzio.dem", SECOND_HALF, scan(true, 1));
 
     assert_eq!(library.names(&first, false), ["hltv.dem"]);
     let demos = library.beside(&second, false);
     assert_eq!(offered(&demos), ["hltv_split2_anzio.dem"]);
     // The whole one is told too, as it may be the one in the project.
     assert_eq!(demos.len(), 2);
+    std::fs::remove_file(piece).unwrap();
+    assert_eq!(library.names(&second, false), ["hltv.dem"]);
 }
 
 #[test]
