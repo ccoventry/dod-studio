@@ -183,38 +183,22 @@ pub async fn demo_rename_apply(
             &convert_records(),
             &mut rename_counter(&app_handle),
         );
-        native::log_markdown(&outcome_log("renamed", renames.len(), &outcome));
+        native::log_markdown(&crate::messages::demo_rename::outcome_log(
+            "renamed",
+            renames.len(),
+            &outcome,
+        ));
         log_failures(&outcome);
         Ok(outcome)
     }))
     .await
 }
 
-/// The activity log's line for a rename batch or its undo: how many were
-/// asked for, how many went through, and where the undo log is.
-fn outcome_log(what: &str, asked: usize, outcome: &RenameOutcome) -> String {
-    let mut line = format!(
-        "[rename] {what} {} of {asked} {}",
-        outcome.renamed.len(),
-        native::utils::plural::plural(asked, "demo", "demos")
-    );
-    if !outcome.failed.is_empty() {
-        line.push_str(&format!(", {} failed", outcome.failed.len()));
-    }
-    if let Some(log) = &outcome.log {
-        line.push_str(&format!(
-            ", undo log {}",
-            std::path::Path::new(log).display()
-        ));
-    }
-    line
-}
-
 /// A line in the activity log for each demo that kept its name, and why: the
 /// page names the first only.
 fn log_failures(outcome: &RenameOutcome) {
     for failed in &outcome.failed {
-        native::log_markdown(&crate::messages::demo_not_renamed(
+        native::log_markdown(&crate::messages::demo_rename::demo_not_renamed(
             std::path::Path::new(&failed.from).display(),
             &failed.error,
         ));
@@ -230,7 +214,7 @@ pub async fn demo_rename_undo(app_handle: AppHandle) -> Result<RenameOutcome, St
             &convert_records(),
             &mut rename_counter(&app_handle),
         );
-        native::log_markdown(&outcome_log(
+        native::log_markdown(&crate::messages::demo_rename::outcome_log(
             "undid the rename of",
             outcome.renamed.len() + outcome.failed.len(),
             &outcome,
@@ -255,20 +239,6 @@ pub async fn demo_rename_undoable() -> Result<Option<UndoableBatch>, String> {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
-
-    #[test]
-    fn the_rename_line_counts_what_went_through() {
-        let outcome = RenameOutcome {
-            renamed: vec![],
-            failed: vec![],
-            log: Some("logs/1.json".into()),
-            ..RenameOutcome::default()
-        };
-        assert_eq!(
-            outcome_log("renamed", 0, &outcome),
-            "[rename] renamed 0 of 0 demos, undo log logs/1.json"
-        );
-    }
 
     #[test]
     fn rename_counts_are_throttled_but_the_first_and_last_always_go() {

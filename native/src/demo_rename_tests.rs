@@ -1564,7 +1564,7 @@ fn a_demo_changed_since_it_was_listed_keeps_its_name() {
     assert!(dir.join("d.dem").exists());
     assert_eq!(
         outcome.failed[0].error,
-        crate::messages::RENAME_CHANGED_SINCE_LISTED
+        crate::messages::rename_undo::CHANGED_SINCE_LISTED
     );
     assert_eq!(
         text_of(dir.path(), "a.dem").as_deref(),

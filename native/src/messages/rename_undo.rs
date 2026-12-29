@@ -1,4 +1,9 @@
-//! Why Rename Demos' Undo leaves a demo as it is (`demo_rename_logged.rs`).
+//! Why Rename Demos leaves a demo as it is (`demo_rename_listed.rs`), or its
+//! Undo does (`demo_rename_logged.rs`).
+
+/// `record` or a copy put another demo under a listed one's name.
+pub const CHANGED_SINCE_LISTED: &str =
+    "the file changed since it was listed; click List Demos again";
 
 /// An Undo whose demo's folder isn't there now, such as on a stick not
 /// plugged in.

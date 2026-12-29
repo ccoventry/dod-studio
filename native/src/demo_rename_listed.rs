@@ -58,7 +58,7 @@ pub fn apply_listed(
     for (i, listed) in todo.iter().enumerate() {
         let pair = &listed.pair;
         let renamed = if listed.is_another_now() {
-            Err(crate::messages::RENAME_CHANGED_SINCE_LISTED.to_string())
+            Err(crate::messages::rename_undo::CHANGED_SINCE_LISTED.to_string())
         } else {
             rename_one(pair, convert_records).map_err(|not_done| not_done.why)
         };

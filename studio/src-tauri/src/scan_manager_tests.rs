@@ -287,7 +287,7 @@ fn the_depth_cap_stops_the_walk_and_says_so() {
     assert!(!listing.cap.entries);
     assert_eq!(listing.cap.max_depth, 6);
     assert_eq!(
-        scan_cap_log_line(&listing.cap),
+        crate::messages::scan::stopped_short(&listing.cap),
         "Scan: some demos may be missing: folders more than 6 levels down were not read. Pick a folder further down to scan the rest."
     );
 }
