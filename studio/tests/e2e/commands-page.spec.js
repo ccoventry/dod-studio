@@ -77,7 +77,7 @@ test('the spectator bars compare off and on, and Off changes the line', async ({
 
 test('the search narrows the list, and a refused command says where it goes', async ({ page }) => {
   const rows = page.locator('#commands-list .cp-row');
-  await expect(rows).toHaveCount(73);
+  await expect(rows).toHaveCount(78);
   await page.locator('#commands-search').fill('spray logos');
   await expect(rows).toHaveCount(1);
   await rows.first().click();
@@ -115,9 +115,9 @@ test('the list is one Tab stop, and the arrow keys move in it', async ({ page })
   await page.keyboard.press('ArrowUp');
   await expect(row('Crosshair size')).toBeFocused();
   await page.keyboard.press('End');
-  await expect(row('HD style')).toBeFocused();
+  await expect(row('Recording volume')).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(row('HD style')).toBeFocused();
+  await expect(row('Recording volume')).toBeFocused();
   await page.keyboard.press('Home');
   await expect(row("Match the player's own view")).toBeFocused();
   await row('Pixel-perfect crosshair').focus();
@@ -139,7 +139,7 @@ test('another tab hides the page, and the smallest window has no sideways scroll
 });
 
 test('every command draws', async ({ page }) => {
-  // In one call: 73 rows at four round trips each take a slow machine past the
+  // In one call: 78 rows at four round trips each take a slow machine past the
   // test's 30 seconds.
   const drawn = await page.evaluate(() => [...document.querySelectorAll('#commands-list .cp-row')].map((row) => {
     row.click();
@@ -150,9 +150,9 @@ test('every command draws', async ({ page }) => {
       line: shown.querySelector('.cp-copy code').textContent,
     };
   }));
-  expect(drawn).toHaveLength(73);
+  expect(drawn).toHaveLength(78);
   drawn.forEach(({ row, title, line: text }) => {
     expect(title).toBe(row);
-    expect(text, title).toMatch(/^ds_/);
+    expect(text, title).toMatch(/^(ds|mirv|hud|r)_/);
   });
 });

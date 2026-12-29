@@ -28,11 +28,12 @@ function searchText(command, groupKey) {
   ].join(' ').toLowerCase();
 }
 
-/** The words to look for. In a pasted console line (one with a `ds_` name) the
- *  numbers don't count, so any number finds its command. */
+/** The words to look for. In a pasted console line (one with a command's name)
+ *  the numbers don't count, so any number finds its command. */
 function searchWords(query) {
   const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  return words.some((word) => word.startsWith('ds_')) ? words.filter((word) => !/^"?-?[\d.]+[";]*$/.test(word)) : words;
+  const isName = (word) => word.startsWith('ds_') || PAGE_COMMANDS.some((c) => c.name === word);
+  return words.some(isName) ? words.filter((word) => !/^"?-?[\d.]+[";]*$/.test(word)) : words;
 }
 
 /** The groups holding a command with every word of `query`; all of them for an
@@ -79,9 +80,11 @@ const NOT_BY_INITIAL_COMMANDS = ['ds_spec_lock', 'ds_view_fix_dark_sprites', 'ds
 /** Where the line can go (Studio refuses a few in its own command lists) and,
  *  for a setting, which line wins. */
 export function whereToPaste({ name, kind, def }) {
-  if (tierNote(name, { scheduled: true })?.level === 'refused') return S.PASTE_CONSOLE_ONLY;
+  const refused = (scheduled) => tierNote(name, { scheduled })?.level === 'refused';
+  if (refused(false)) return S.PASTE_CONSOLE_ONLY;
+  const where = refused(true) ? S.PASTE_NOT_SCHEDULED : S.PASTE_ANYWHERE;
   const action = kind === 'lines' && def === null;
-  return action || NOT_BY_INITIAL_COMMANDS.includes(name) ? S.PASTE_ANYWHERE : `${S.PASTE_ANYWHERE} ${S.PASTE_ORDER}`;
+  return action || NOT_BY_INITIAL_COMMANDS.includes(name) ? where : `${where} ${S.PASTE_ORDER}`;
 }
 
 /** The default as the page words it, or null for a command that has none. A

@@ -14,6 +14,8 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const read = (file) => fs.readFileSync(path.join(repo, file), 'utf8').replace(/\r\n/g, '\n');
 const S = STRINGS.COMMANDS_PAGE;
 const command = (name) => PAGE_COMMANDS.find((c) => c.name === name);
+/** The page's own commands of DoD Studio: all but the last group's. */
+const OURS = PAGE_COMMANDS.filter((c) => c.name.startsWith('ds_'));
 
 // The headings of the in-game list whose commands change how a clip looks or
 // sounds. The rest (DEMO PLAYBACK, CAPTURE, DOD STUDIO WINDOW, DEBUG) don't.
@@ -42,18 +44,18 @@ describe('the commands on the page (#1325)', () => {
 
   it('are the in-game list\'s that change a clip, each once', () => {
     const wanted = [...new Set(list.filter((c) => LOOK_GROUPS.includes(c.group)).map((c) => c.name))].sort();
-    expect(PAGE_COMMANDS.map((c) => c.name).sort()).toEqual(wanted);
+    expect(OURS.map((c) => c.name).sort()).toEqual(wanted);
   });
 
   it('sit under the heading the in-game list has them under', () => {
-    const misplaced = COMMAND_GROUPS.flatMap(({ key, commands }) => commands
+    const misplaced = COMMAND_GROUPS.filter((g) => g.key !== 'PLAIN').flatMap(({ key, commands }) => commands
       .filter((c) => !list.some((l) => l.name === c.name && l.group === key))
       .map((c) => c.name));
     expect(misplaced).toEqual([]);
   });
 
   it('are on/off exactly when the in-game list says 0/1', () => {
-    const wrong = PAGE_COMMANDS.filter((c) => {
+    const wrong = OURS.filter((c) => {
       const hint = list.find((l) => l.name === c.name).hint;
       return (c.kind === 'onoff') !== (hint === '0/1');
     });
@@ -61,7 +63,7 @@ describe('the commands on the page (#1325)', () => {
   });
 
   it('offer only values inside the in-game list\'s range', () => {
-    const picks = PAGE_COMMANDS.filter((c) => c.kind === 'pick');
+    const picks = OURS.filter((c) => c.kind === 'pick');
     expect(picks.length).toBeGreaterThan(5);
     picks.forEach((c) => {
       const [, min, max] = /^(\d+)-(\d+)$/.exec(list.find((l) => l.name === c.name).hint);
@@ -77,8 +79,19 @@ describe('the commands on the page (#1325)', () => {
   it('have the hook\'s own defaults', () => {
     const defaults = Object.fromEntries(read('goldsrc-hooks/cvar_defaults.tsv').split('\n')
       .filter((line) => line.startsWith('ds_')).map((line) => line.split('\t=')));
-    const wrong = PAGE_COMMANDS.filter((c) => c.def !== (defaults[c.name] ?? null));
+    const wrong = OURS.filter((c) => c.def !== (defaults[c.name] ?? null));
     expect(wrong.map((c) => `${c.name}: ${c.def}, the hook has ${defaults[c.name]}`)).toEqual([]);
+  });
+
+  it('end with five of the game\'s and HLAE\'s own (#1390)', () => {
+    const plain = PAGE_COMMANDS.filter((c) => !OURS.includes(c)).map((c) => c.name);
+    expect(plain).toEqual(['mirv_fov', 'hud_draw', 'r_drawviewmodel', 'r_decals', 'mirv_movie_sound_volume']);
+    expect(COMMAND_GROUPS.at(-1).commands.map((c) => c.name)).toEqual(plain);
+    const names = plain.map((name) => suggestions(name, { limit: 1 })[0]);
+    expect(names.map((n) => `${n.name} ${n.source}`)).toEqual([
+      'mirv_fov hlae', 'hud_draw game', 'r_drawviewmodel game', 'r_decals game', 'mirv_movie_sound_volume hlae',
+    ]);
+    expect(read('docs/goldsrc_dod_quirks.md')).toContain(`default string \`"${command('r_decals').def}"\``);
   });
 });
 
@@ -256,6 +269,12 @@ describe('the lines to copy', () => {
     expect(whereToPaste(command('ds_hud_crosshair_scale'))).toContain(S.PASTE_ANYWHERE);
   });
 
+  it('say when only Scheduled Commands refuse it', () => {
+    const refused = PAGE_COMMANDS.filter((c) => whereToPaste(c).startsWith(S.PASTE_NOT_SCHEDULED)).map((c) => c.name);
+    expect(refused).toEqual(['mirv_fov', 'r_decals']);
+    refused.forEach((name) => expect(whereToPaste(command(name))).toContain(S.PASTE_ORDER));
+  });
+
   it('say Initial Commands win only where they do', () => {
     const wins = (name) => whereToPaste(command(name)).includes(S.PASTE_ORDER);
     ['ds_hud_crosshair_scale', 'ds_hud_deathmsg', 'ds_map_weather', 'ds_hd_enabled', 'ds_map_wind'].forEach((name) => expect(wins(name), name).toBe(true));
@@ -326,6 +345,7 @@ describe('the search', () => {
     });
     expect(names('ds_hud_crosshair_outline_color "12 200 7"')).toContain('ds_hud_crosshair_outline_color');
     expect(names('ds_spec_lock 1;')).toEqual(['ds_spec_lock']);
+    expect(names('mirv_fov 105')).toEqual(['mirv_fov']);
     // Without a name, a number still counts.
     expect(names('90')).toContain('ds_view_gun_fov');
     expect(names('90').length).toBeLessThan(PAGE_COMMANDS.length);

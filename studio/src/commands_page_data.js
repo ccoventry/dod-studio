@@ -3,7 +3,8 @@
 // a clip looks or sounds: its group, its default, and the values, sliders or
 // example lines it offers. The words are strings/commands_page.js's, by the
 // same names, and commands_page.test.js holds both to the hook's own list
-// (goldsrc-hooks/ui/Commands.txt) and defaults (cvar_defaults.tsv).
+// (goldsrc-hooks/ui/Commands.txt) and defaults (cvar_defaults.tsv). The last
+// group is the game's and HLAE's own settings movie makers change most.
 //
 // `kind` says how a command is tried on the page:
 //   onoff   0 or 1
@@ -26,7 +27,7 @@ const setting = (name) => (v) => `${name} ${v}`;
 const deathmsg = (sub) => (v) => `ds_hud_deathmsg ${sub} ${v}`;
 const objectives = (sub) => (v) => `ds_hud_objectives ${sub} ${v}`;
 
-/** The groups and their order are Commands.txt's. */
+/** The groups and their order are Commands.txt's, less the last. */
 export const COMMAND_GROUPS = [
   {
     key: 'SPECTATING',
@@ -166,6 +167,16 @@ export const COMMAND_GROUPS = [
       // Its default depends on the install (cvar_defaults.tsv leaves it out).
       onOff('ds_hd_enabled', null),
       lines('ds_hd_style', ['ds_hd_style ultrasharp'], { def: 'ultrasharp' }),
+    ],
+  },
+  {
+    key: 'PLAIN',
+    commands: [
+      pick('mirv_fov', ['90', '100', '110'], { def: '90', lines: ['mirv_fov default', 'mirv_fov handleZoom enabled 1'] }),
+      onOff('hud_draw', '1'),
+      onOff('r_drawviewmodel', '1'),
+      pick('r_decals', ['256', '1024', '4096'], { def: '4096' }),
+      pick('mirv_movie_sound_volume', ['0.25', '0.4', '1'], { def: '0.4' }),
     ],
   },
 ];
