@@ -332,6 +332,9 @@ export const CAPTURE_CONFIG_STRINGS = {
     DESTINATIONS_HELP_TEXT: 'Captures are written here, and Render Studio scans these same locations for takes to render.',
     AUTO_CLEAR_LOGS_LABEL: 'Auto-clear Logs',
     AUTO_CLEAR_TEMP_DEMOS_LABEL: 'Auto-clear Temp Demos',
+    // Demos DoD Studio's own tests made (#2135, test_demos_setting.js).
+    SHOW_TEST_DEMOS_LABEL: 'Show Test Demos',
+    SHOW_TEST_DEMOS_TITLE: "DoD Studio's own tests name the demos they make dstest_… or keep them in a folder called dstest. Unticked, scans of a folder, Find by Player, the Demo Auditor and the Demo Analyzer's folder list leave those out. A demo you pick or open yourself always works.",
     // .dem files in Explorer (#528, file_types_settings.js).
     DEM_OPEN_WITH_LABEL: 'Show DoD Studio in Open With for .dem Files',
     DEM_OPEN_WITH_TITLE: "Adds DoD Studio to the Open With menu when you right-click a demo in Explorer. Whatever opens a demo when you double-click it stays as it is. Untick to take DoD Studio back out.",

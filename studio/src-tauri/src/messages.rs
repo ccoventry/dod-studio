@@ -27,6 +27,8 @@
 // `deleteTakeRefused`) and the demo preview (`previewFailed`). Check the JS
 // caller before wrapping.
 
+pub mod analyzer;
+pub mod audit;
 pub mod audit_delete;
 pub mod batch;
 pub mod blender;
@@ -34,6 +36,7 @@ pub mod capture;
 pub mod catch_up;
 pub mod clip_relink;
 pub mod combine;
+pub mod demo_rename;
 pub mod game_process;
 pub mod game_setup;
 pub mod hd;
@@ -42,6 +45,7 @@ pub mod movie_copy;
 pub mod obs_test;
 pub mod open_with;
 pub mod overview;
+pub mod players;
 pub mod preview;
 pub mod preview_start;
 pub mod project_convert;
