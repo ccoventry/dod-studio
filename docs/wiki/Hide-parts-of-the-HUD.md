@@ -19,7 +19,7 @@ The game saves the `cl_hud_` settings and `hud_deathnotice_time` when it closes,
 - **Scoreboard:** [`ds_hud_hide_scoreboard 1`](ds_hud_hide_scoreboard)
 - **Teammate's name and health:** [`ds_hud_hide_teammate_info 1`](ds_hud_hide_teammate_info)
 - **Weapon list:** [`ds_hud_hide_weapon_list 1`](ds_hud_hide_weapon_list)
-- **Voice-command menus:** [`ds_hud_hide_voice_menus 1`](ds_hud_hide_voice_menus)
+- **Command and voice menus:** [`ds_hud_hide_command_menus 1`](ds_hud_hide_command_menus)
 - **MG reload prompt:** [`ds_hud_hide_mg_hint 1`](ds_hud_hide_mg_hint)
 - **Hint box, top left:** [`ds_hud_hints_follow_ah 1`](ds_hud_hints_follow_ah), then `_ah 0`
 - **One icon or sprite:** [`ds_map_hide_asset add icon_bandage`](ds_map_hide_asset)

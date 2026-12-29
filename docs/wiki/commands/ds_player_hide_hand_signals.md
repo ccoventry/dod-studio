@@ -11,5 +11,5 @@ ds_player_hide_hand_signals 1
 
 ## Related
 
-- [`ds_hud_hide_voice_menus`](ds_hud_hide_voice_menus.md)
+- [`ds_hud_hide_command_menus`](ds_hud_hide_command_menus.md)
 - [`ds_sound_mute_voice_commands`](ds_sound_mute_voice_commands.md)

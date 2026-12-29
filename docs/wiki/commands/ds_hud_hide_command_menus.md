@@ -1,9 +1,9 @@
-# Hide the voice-command menus
+# Hide the command and voice menus
 
-Hides the numbered voice-command and hand-signal menus the recorder opened.
+Hides the four menus the recorder gave commands from: the command menu, and the three voice-command menus. By default their keys are X, and C, V and B.
 
 ```
-ds_hud_hide_voice_menus 1
+ds_hud_hide_command_menus 1
 ```
 
 - **Values:** `1` on, `0` off

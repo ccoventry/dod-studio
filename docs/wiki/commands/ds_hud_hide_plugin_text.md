@@ -18,4 +18,4 @@ ds_hud_hide_plugin_text 1
 
 - [`ds_hud_hide_map_text`](ds_hud_hide_map_text.md)
 - [`ds_hud_hide_clan_text`](ds_hud_hide_clan_text.md)
-- [`ds_hud_hide_voice_menus`](ds_hud_hide_voice_menus.md)
+- [`ds_hud_hide_command_menus`](ds_hud_hide_command_menus.md)
