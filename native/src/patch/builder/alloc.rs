@@ -213,7 +213,7 @@ impl DriveBudget {
 
     /// The room left beside this batch's blocks on each drive in `drives`
     /// that is a configured capture directory, handed back so the pre-launch
-    /// abort in `capture_engine.rs` re-validates the exact numbers this
+    /// abort in `capture_engine/preflight.rs` re-validates the exact numbers this
     /// allocation pass already computed instead of recomputing a third,
     /// narrower (primary-drive-only) answer. A drive planned one block at a
     /// time reports the least room the plan left beside a block there, the

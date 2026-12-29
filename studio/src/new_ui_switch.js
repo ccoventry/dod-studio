@@ -5,13 +5,15 @@
 // whatever is saved. Off by default.
 
 import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
+import { createClipsPage } from './clips_page.js';
+import { countPageClips } from './clips_page_logic.js';
+import { createDemosPage } from './demos_page.js';
 import { createHelpPage } from './help_page.js';
 import { createPageShell } from './page_shell.js';
 import { renamePlaces } from './place_names.js';
 import { createSettingsPage } from './settings_page.js';
 import { createSetupPage } from './setup_page.js';
 import { STRINGS } from './strings.js';
-import { countClips } from './take_index.js';
 
 const BOX = '#config-new-ui';
 
@@ -46,26 +48,28 @@ export function projectSummary({ session, demos, takeIndex }) {
     unsaved: session.needsSavePrompt(),
     newer: session.newerProjectNote(),
     demos: demos.length,
-    clips: countClips(demos, takeIndex),
+    clips: countPageClips(demos, takeIndex),
   };
 }
 
 /**
  * Shows the switch where it applies and the new look while it is on.
  * @param {object} app  session from project_session.js, getDemos(),
- *   getTakeIndex(), and persist() to save the settings file.
+ *   getTakeIndex(), reviewMode (review_mode.js's, for its count), `clips` with what
+ *   else clips_page.js needs of the project, and persist() to save the settings file.
  */
 export function startNewUi(app) {
   started = start(app);
   return started;
 }
 
-async function start({ session, getDemos, getTakeIndex, persist }) {
+async function start({ session, getDemos, getTakeIndex, reviewMode, clips, persist }) {
   if (!await hookDllOverrideAllowed()) return;
   const box = document.querySelector(BOX);
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
-  const pages = [shell, createSettingsPage(), createHelpPage(), createSetupPage(shell)];
+  const demosPage = createDemosPage({ getDemos, reviewMode, persist });
+  const pages = [shell, demosPage, createClipsPage({ getDemos, getTakeIndex, ...clips }), createSettingsPage(), createHelpPage(), createSetupPage(shell)];
   const show = () => {
     pages.forEach((page) => page.show());
     renamePlaces();

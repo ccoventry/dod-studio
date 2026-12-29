@@ -398,6 +398,15 @@ pub struct AppSettings {
     pub review_fast_forward: bool,
     #[serde(default = "default_review_fast_forward_gap")]
     pub review_fast_forward_gap: i32,
+    /// What Likely Keeps plays (`studio/src/likely_keeps.js`): the kinds
+    /// ticked by id, the fewest kills the first of them takes, and the weapon
+    /// the last one is for.
+    #[serde(default = "default_review_likely_kinds")]
+    pub review_likely_kinds: Vec<String>,
+    #[serde(default = "default_review_likely_min_kills")]
+    pub review_likely_min_kills: u32,
+    #[serde(default = "default_review_likely_weapon")]
+    pub review_likely_weapon: String,
     /// This PC's full-read rate in bytes per second, learned from its own
     /// scans (`studio/src/rescan_estimate.js`, #937); 0 until a scan has read
     /// a demo in full, and the rescan prompt then assumes 3 s per demo.
@@ -441,6 +450,17 @@ fn default_review_order() -> String {
 /// Keep in step with `index.html`'s `#review-fast-forward-gap`.
 fn default_review_fast_forward_gap() -> i32 {
     8
+}
+
+/// The next three keep in step with `studio/src/likely_keeps.js`'s `DEFAULT_LIKELY`.
+fn default_review_likely_kinds() -> Vec<String> {
+    ["kills", "melee", "noscope"].map(String::from).to_vec()
+}
+fn default_review_likely_min_kills() -> u32 {
+    3
+}
+fn default_review_likely_weapon() -> String {
+    "BAR".to_string()
 }
 
 fn default_game_folder() -> String {
@@ -701,6 +721,9 @@ impl Default for AppSettings {
             review_tick_yes: true,
             review_fast_forward: true,
             review_fast_forward_gap: default_review_fast_forward_gap(),
+            review_likely_kinds: default_review_likely_kinds(),
+            review_likely_min_kills: default_review_likely_min_kills(),
+            review_likely_weapon: default_review_likely_weapon(),
             scan_read_bytes_per_sec: 0.0,
             pick_folders: BTreeMap::new(),
             local_copy_folder: String::new(),

@@ -161,6 +161,7 @@ export const SHELL_STRINGS = {
     matchGroupsFailed: (err) => `Grouping the demos by match failed: ${err}`,
     deletionFailed: (err) => `Deletion failed: ${err}`,
     cancelAuditError: (err) => `Cancel audit error: ${err}`,
+    videoPlayFailed: (err) => `Could not play the video: ${err}`,
     folderOpenFailed: (err) => `Could not open folder: ${err}`,
     logFileOpenFailed: (err) => `Could not open the log file: ${err}`,
     updateCheckFailed: (err) => `Update check failed: ${err}`,

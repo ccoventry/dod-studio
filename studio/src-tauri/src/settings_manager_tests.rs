@@ -376,6 +376,9 @@ fn fresh_install_defaults_and_missing_fields_match() {
         assert!(s.review_tick_yes);
         assert!(s.review_fast_forward);
         assert_eq!(s.review_fast_forward_gap, 8);
+        assert_eq!(s.review_likely_kinds, ["kills", "melee", "noscope"]);
+        assert_eq!(s.review_likely_min_kills, 3);
+        assert_eq!(s.review_likely_weapon, "BAR");
         assert!(s.pick_folders.is_empty());
         assert_eq!(s.local_copy_folder, "");
     }
