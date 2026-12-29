@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ci_changes import OUTPUTS, decide, main  # noqa: E402
+from ci_changes import FFMPEG, HELD_ON_DRAFT, HOOKS, OUTPUTS, WAITS, decide, main  # noqa: E402
 
 
 def on(paths, event="pull_request", base="dev"):
@@ -116,18 +116,68 @@ class AreaTests(unittest.TestCase):
         self.assertEqual(on(["studio\\src\\main.js"]), {"frontend", "web_python"})
 
 
+class DraftTests(unittest.TestCase):
+    MIXED = ["native/src/sys/studio_pipe.rs", "studio/src/main.js"]
+
+    def test_a_draft_runs_only_the_linux_jobs_and_owes_the_rest(self):
+        got = decide("pull_request", "dev", self.MIXED, draft=True)
+        self.assertEqual({n for n, on_ in got.items() if on_}, {"web_python", "rust_waits", "frontend_waits"})
+
+    def test_a_drafts_build_input_change_waits_too(self):
+        got = decide("pull_request", "dev", ["Cargo.lock"], draft=True)
+        self.assertEqual({n for n, on_ in got.items() if on_},
+                         {"web_python", "hd_tools", "rust_waits", "frontend_waits"})
+
+    def test_a_draft_owes_only_what_it_changes(self):
+        for paths, waits in ((["docs/a.md"], set()), (["studio/index.html"], {"frontend_waits"}),
+                             (["native/src/lib.rs"], {"rust_waits"})):
+            got = decide("pull_request", "dev", paths, draft=True)
+            self.assertEqual({n for n in WAITS if got[n]}, waits, paths)
+
+    def test_a_ready_pr_a_push_and_a_pr_into_main_never_wait(self):
+        for event, base, draft in (("pull_request", "dev", False), ("push", "", False), ("push", "", True),
+                                   ("pull_request", "main", True)):
+            got = decide(event, base, self.MIXED, draft=draft)
+            self.assertFalse(any(got[n] for n in WAITS), (event, base, draft))
+            self.assertTrue(all(got[n] for n in HELD_ON_DRAFT), (event, base, draft))
+
+    def test_a_commit_that_had_its_full_tests_skips_them_and_owes_nothing(self):
+        got = decide("pull_request", "dev", self.MIXED, tested=True)
+        self.assertEqual({n for n, on_ in got.items() if on_}, {"web_python"})
+        self.assertTrue(decide("pull_request", "main", self.MIXED, tested=True)["rust"])
+
+    def test_hooks_and_ffmpeg_never_wait_without_rust(self):
+        # Only the Rust and page-test aggregators hold a merge back, so a draft
+        # that owes only a hooks or FFmpeg run would look finished.
+        for pattern in HOOKS + FFMPEG:
+            path = pattern + "x" if pattern.endswith("/") else pattern
+            got = decide("pull_request", "dev", [path], draft=True)
+            self.assertTrue(got["rust_waits"], path)
+
+    def test_ci_holds_the_required_names_back_while_a_draft_owes_them(self):
+        ci = (Path(__file__).resolve().parent.parent / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        for output, required in (("rust_waits", "Rust workspace tests"), ("frontend_waits", "Frontend e2e tests")):
+            self.assertRegex(ci, rf"(?m)^    name: \${{{{ needs\.changes\.outputs\.{output} == 'true' && '[^']+' \|\| '{required}' }}}}$")
+        self.assertRegex(ci, r"(?m)^    types: \[opened, synchronize, reopened, ready_for_review\]$")
+
+
 class LogLineTests(unittest.TestCase):
-    def log_line(self, paths):
+    def log_line(self, paths, *more):
         with tempfile.TemporaryDirectory() as tmp:
             files = Path(tmp) / "changed.txt"
             files.write_text("".join(p + "\n" for p in paths), encoding="utf-8")
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                self.assertEqual(main(["--event", "pull_request", "--base", "dev", "--files", str(files)]), 0)
+                self.assertEqual(main(["--event", "pull_request", "--base", "dev", "--files", str(files), *more]), 0)
         return err.getvalue().strip()
 
     def test_a_docs_only_pr_logs_none(self):
         self.assertEqual(self.log_line(["docs/README.md"]), "1 changed files: none")
+
+    def test_the_log_says_a_draft_waits_and_a_tested_commit_is_skipped(self):
+        self.assertIn("a draft: the Windows tests wait", self.log_line(["studio/src/main.js"], "--draft", "true"))
+        self.assertNotIn("a draft", self.log_line(["docs/a.md"], "--draft", "true"))
+        self.assertIn("had its full tests already", self.log_line(["studio/src/main.js"], "--tested", "true"))
 
     def test_the_log_lists_the_areas_that_run(self):
         self.assertEqual(self.log_line(["studio/src/main.js"]), "1 changed files: frontend, web_python")

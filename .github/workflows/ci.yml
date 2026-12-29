@@ -11,6 +11,11 @@ name: CI
 on:
   pull_request:
     branches: [dev, main]
+    # The default three, and "ready for review": a draft's pushes run only the
+    # quick Linux checks (ci_changes.py, HELD_ON_DRAFT), and marking it ready
+    # starts the full run. Labels are not a trigger: every label event would
+    # start a run that cancels the PR's own.
+    types: [opened, synchronize, reopened, ready_for_review]
     # Deliberately no paths-ignore for **.md/docs/**: dev-protection's
     # ruleset requires these three checks by name on every PR, and GitHub
     # only skips a workflow when *every* changed file matches
@@ -54,7 +59,7 @@ jobs:
   # required checks "expected" for ever. Fails open: if this job fails, every
   # job runs (`needs.changes.result != 'success'` in each `if:`). Everything
   # runs on the push to dev, on PRs into main, and when a build input or CI
-  # itself changes. Source checks, Frontend lint and Relay tests
+  # itself changes. A draft into dev runs only the Linux ones. Source checks, Frontend lint and Relay tests
   # always run.
   #
   # The PR's merge commit has the base as its first parent, so a two-commit
@@ -64,6 +69,10 @@ jobs:
     name: Changed areas
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Reads the commit's earlier check runs (full_run_done.py).
+    permissions:
+      contents: read
+      checks: read
     outputs:
       rust: ${{ steps.areas.outputs.rust }}
       hooks: ${{ steps.areas.outputs.hooks }}
@@ -71,6 +80,8 @@ jobs:
       web_python: ${{ steps.areas.outputs.web_python }}
       hd_tools: ${{ steps.areas.outputs.hd_tools }}
       ffmpeg: ${{ steps.areas.outputs.ffmpeg }}
+      rust_waits: ${{ steps.areas.outputs.rust_waits }}
+      frontend_waits: ${{ steps.areas.outputs.frontend_waits }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -82,13 +93,25 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          ACTION: ${{ github.event.action }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$EVENT" = "pull_request" ]; then
             git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
           else
             : > "$RUNNER_TEMP/changed.txt"
           fi
-          python3 .github/scripts/ci_changes.py --event "$EVENT" --base "$BASE" \
+          # Marked ready with no new push: the commit may have had its full
+          # tests. A failed lookup gives no "true", so the tests run.
+          tested=false
+          if [ "$ACTION" = "ready_for_review" ]; then
+            tested="$(gh api "repos/$REPO/commits/$HEAD/check-runs?per_page=100" \
+              | python3 .github/scripts/full_run_done.py)" || tested=false
+          fi
+          python3 .github/scripts/ci_changes.py --event "$EVENT" --base "$BASE" --draft "$DRAFT" --tested "$tested" \
             --files "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
 
   # The workspace's tests in three jobs side by side. As one job they took
@@ -253,9 +276,12 @@ jobs:
   # The check the rulesets require by this name: green only when every part
   # passed, or when the parts were skipped because `changes` succeeded and found
   # no Rust change. Keeping the name means no ruleset change; a part that failed
-  # or was cancelled turns it red.
+  # or was cancelled turns it red. On a draft that owes these tests it reports
+  # under another name, so the required one stays missing: that blocks a merge
+  # without a red check on every draft, which a skipped Clippy or Hooks 32-bit
+  # (both count as passed) would not.
   rust-tests:
-    name: Rust workspace tests
+    name: ${{ needs.changes.outputs.rust_waits == 'true' && 'Rust tests wait until ready for review' || 'Rust workspace tests' }}
     needs: [changes, rust-tests-part]
     if: always()
     runs-on: ubuntu-latest
@@ -372,9 +398,9 @@ jobs:
 
   # The check the rulesets require by this name: green only when every shard
   # passed, or were skipped with no frontend change (the same pattern as
-  # `rust-tests`).
+  # `rust-tests`, a draft's other name included).
   frontend-tests:
-    name: Frontend e2e tests
+    name: ${{ needs.changes.outputs.frontend_waits == 'true' && 'Page tests wait until ready for review' || 'Frontend e2e tests' }}
     needs: [changes, frontend-tests-shard]
     if: always()
     runs-on: ubuntu-latest
