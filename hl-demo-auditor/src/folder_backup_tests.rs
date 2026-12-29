@@ -1,0 +1,228 @@
+use super::*;
+use std::fs;
+
+/// A folder of demos and a backup folder, gone when dropped.
+struct Folders(PathBuf);
+
+impl Folders {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("folder_backup_{tag}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn write(&self, name: &str, contents: &[u8]) -> PathBuf {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, contents).unwrap();
+        path
+    }
+}
+
+impl Drop for Folders {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Longer than the first and last 64 KiB together, all of one byte.
+fn demo_of(byte: u8) -> Vec<u8> {
+    vec![byte; 200 * 1024]
+}
+
+/// The search with the files in `cloud` only in the cloud.
+fn find(
+    demos: &[PathBuf],
+    backups: &[PathBuf],
+    cloud: &[PathBuf],
+    cache: &mut KeyCache,
+) -> FolderBackups {
+    find_folder_backups(
+        demos,
+        backups,
+        &mut |path| cloud.iter().any(|c| c == path),
+        &AtomicBool::new(false),
+        &None,
+        cache,
+    )
+    .unwrap()
+}
+
+fn copies(status: &DemoStatus) -> Vec<(&Path, Likeness)> {
+    let copies = status.copies.iter();
+    copies.map(|c| (c.path.as_path(), c.likeness)).collect()
+}
+
+#[test]
+fn a_renamed_copy_in_another_folder_counts_and_a_demo_with_none_does_not() {
+    let f = Folders::new("renamed");
+    let backed_up = f.write("demos/a.dem", &demo_of(1));
+    let missing = f.write("demos/b.dem", &demo_of(2)[1..]);
+    let copy = f.write("backup/2026/renamed.dem", &demo_of(1));
+    let found = find(
+        &[backed_up.clone(), missing.clone()],
+        std::slice::from_ref(&copy),
+        &[],
+        &mut KeyCache::default(),
+    );
+    assert_eq!(copies(&found.demos[0]), [(&*copy, Likeness::Contents)]);
+    assert_eq!(found.demos[1].path, missing);
+    assert_eq!(found.demos[1].copies, []);
+    // The demo whose size no backup has is not opened.
+    assert_eq!(found.reads, 2);
+}
+
+#[test]
+fn every_folder_holding_the_demo_is_listed_by_path() {
+    let f = Folders::new("every_folder");
+    let demo = f.write("demos/a.dem", &demo_of(1));
+    let usb = f.write("usb/a.dem", &demo_of(1));
+    let nas = f.write("nas/a.dem", &demo_of(1));
+    let found = find(
+        &[demo],
+        &[usb.clone(), nas.clone()],
+        &[],
+        &mut KeyCache::default(),
+    );
+    assert_eq!(
+        copies(&found.demos[0]),
+        [(&*nas, Likeness::Contents), (&*usb, Likeness::Contents)]
+    );
+}
+
+/// A copy that stopped partway can have the full size and zeros at its end
+/// (#2059), and a cut of the same recording shares its start.
+#[test]
+fn a_file_of_the_same_size_that_ends_differently_is_no_copy() {
+    let f = Folders::new("cut_off");
+    let demo = f.write("demos/a.dem", &demo_of(1));
+    let mut cut = demo_of(1);
+    cut[100 * 1024..].fill(0);
+    let copy = f.write("backup/a.dem", &cut);
+    let found = find(&[demo], &[copy], &[], &mut KeyCache::default());
+    assert_eq!(found.demos[0].copies, []);
+}
+
+#[test]
+fn a_copy_only_in_the_cloud_is_matched_by_its_size_and_not_opened() {
+    let f = Folders::new("cloud");
+    let demo = f.write("demos/a.dem", &demo_of(1));
+    // Other bytes: opening it would show it is no copy.
+    let copy = f.write("backup/other-name.dem", &demo_of(9));
+    let cloud = std::slice::from_ref(&copy);
+    let found = find(&[demo], cloud, cloud, &mut KeyCache::default());
+    assert_eq!(copies(&found.demos[0]), [(&*copy, Likeness::SizeOnly)]);
+    assert_eq!(found.reads, 1);
+}
+
+/// Studio's own copies are remembered when they are made, so one that only
+/// stayed in the cloud since is still matched by its contents.
+#[test]
+fn a_remembered_file_in_the_cloud_is_matched_by_what_it_held() {
+    let f = Folders::new("remembered");
+    let demo = f.write("demos/a.dem", &demo_of(1));
+    let same = f.write("backup/a.dem", &demo_of(1));
+    let other = f.write("backup/b.dem", &demo_of(2));
+    let backups = [same.clone(), other];
+    let mut cache = KeyCache::default();
+    find(std::slice::from_ref(&demo), &backups, &[], &mut cache);
+    let found = find(&[demo], &backups, &backups, &mut cache);
+    assert_eq!(copies(&found.demos[0]), [(&*same, Likeness::Contents)]);
+    assert_eq!(found.reads, 0);
+}
+
+#[test]
+fn where_different_demos_share_a_size_a_file_in_the_cloud_needs_the_name_too() {
+    let f = Folders::new("crowded");
+    let a = f.write("demos/a.dem", &demo_of(1));
+    let b = f.write("demos/b.dem", &demo_of(2));
+    let copy = f.write("backup/B.dem", &demo_of(2));
+    let cloud = std::slice::from_ref(&copy);
+    let found = find(&[a, b], cloud, cloud, &mut KeyCache::default());
+    assert_eq!(found.demos[0].copies, []);
+    assert_eq!(copies(&found.demos[1]), [(&*copy, Likeness::SizeOnly)]);
+}
+
+#[test]
+fn two_copies_of_one_demo_do_not_crowd_its_size() {
+    let f = Folders::new("twins");
+    let a = f.write("demos/a.dem", &demo_of(1));
+    let twin = f.write("demos/old/a2.dem", &demo_of(1));
+    let copy = f.write("backup/x.dem", &demo_of(1));
+    let cloud = std::slice::from_ref(&copy);
+    let found = find(&[a, twin], cloud, cloud, &mut KeyCache::default());
+    for demo in &found.demos {
+        assert_eq!(copies(demo), [(&*copy, Likeness::SizeOnly)]);
+    }
+}
+
+#[test]
+fn a_second_look_opens_nothing() {
+    let f = Folders::new("second");
+    let demo = [f.write("demos/a.dem", &demo_of(1))];
+    let copy = [f.write("backup/a.dem", &demo_of(1))];
+    let mut cache = KeyCache::default();
+    let first = find(&demo, &copy, &[], &mut cache);
+    assert_eq!(first.reads, 2);
+    let second = find(&demo, &copy, &[], &mut cache);
+    assert_eq!(second.reads, 0);
+    assert_eq!(second.demos, first.demos);
+}
+
+#[test]
+fn whole_files_known_to_differ_are_no_copies() {
+    let f = Folders::new("full");
+    let mut other = demo_of(1);
+    other[100 * 1024] = 7;
+    let demo = f.write("demos/a.dem", &demo_of(1));
+    let copy = f.write("backup/a.dem", &other);
+    let mut cache = KeyCache::default();
+    let (demo, copy) = ([demo], [copy]);
+    // The ends agree, so without the whole-file hashes they match.
+    assert_eq!(find(&demo, &copy, &[], &mut cache).demos[0].copies.len(), 1);
+    for path in [&demo[0], &copy[0]] {
+        let (canonical, stamp) = (canonical_unopened(path), stamp_unopened(path).unwrap());
+        cache.remember_contents(&canonical, stamp, crate::content_hashes(path).unwrap());
+    }
+    assert_eq!(find(&demo, &copy, &[], &mut cache).demos[0].copies, []);
+}
+
+#[test]
+fn a_demo_that_is_gone_is_unreadable_not_missing_from_the_backup() {
+    let f = Folders::new("gone");
+    let gone = f.0.join("demos/gone.dem");
+    let found = find(
+        std::slice::from_ref(&gone),
+        &[],
+        &[],
+        &mut KeyCache::default(),
+    );
+    assert!(found.demos[0].unreadable);
+    assert_eq!(found.demos[0].path, gone);
+}
+
+#[test]
+fn a_cancel_gives_no_answer() {
+    let f = Folders::new("cancel");
+    let demo = [f.write("demos/a.dem", &demo_of(1))];
+    let found = find_folder_backups(
+        &demo,
+        &demo,
+        &mut |_| false,
+        &AtomicBool::new(true),
+        &None,
+        &mut KeyCache::default(),
+    );
+    assert_eq!(found, None);
+}
+
+/// The cache is shared with Duplicates, which names a file by its canonical
+/// path.
+#[test]
+fn a_file_has_the_name_the_duplicates_check_gives_it() {
+    let f = Folders::new("canonical");
+    let demo = f.write("demos/a.dem", &demo_of(1));
+    assert_eq!(canonical_unopened(&demo), fs::canonicalize(&demo).unwrap());
+    assert_eq!(stamp_unopened(&demo), crate::stamp(&demo));
+}

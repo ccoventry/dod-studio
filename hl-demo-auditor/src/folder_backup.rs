@@ -1,0 +1,326 @@
+//! Which demos a backup folder already holds a copy of (#1331): the Demo
+//! Auditor's Backups tab. A copy counts under any name and in any folder, by
+//! the duplicate check's own rule: the same size, first 64 KiB and last
+//! 64 KiB, and the same whole-file hash where both are remembered.
+//!
+//! A file whose data is only in the cloud (OneDrive's online-only files,
+//! Google Drive's streaming drive) is never opened, since that would download
+//! it. It is compared by what an earlier read of it left in the [`KeyCache`],
+//! as Studio's own copies do, and otherwise by its size alone, which the
+//! answer says ([`Likeness::SizeOnly`]).
+//!
+//! The archives a demo can be backed up in are `backup.rs`'s.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+
+use crate::keys::head_hash;
+use crate::lanes::{Readers, drive_of};
+use crate::{AuditProgress, KeyCache, Stamp, canonical_unopened, stamp_unopened, tail_hash};
+
+/// How a backup file was matched with a demo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Likeness {
+    /// The same size, first 64 KiB and last 64 KiB.
+    Contents,
+    /// The same size, and one of the two is only in the cloud, unread.
+    SizeOnly,
+}
+
+/// A file in a backup folder that is a copy of a demo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderCopy {
+    pub path: PathBuf,
+    pub likeness: Likeness,
+}
+
+/// One demo and where it is backed up: nowhere when `copies` is empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DemoStatus {
+    pub path: PathBuf,
+    pub size: u64,
+    /// The copies matched by contents first, then by path.
+    pub copies: Vec<FolderCopy>,
+    /// The demo can't be read, so whether it is backed up can't be told.
+    pub unreadable: bool,
+}
+
+/// What [`find_folder_backups`] found, one entry per demo in their order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FolderBackups {
+    pub demos: Vec<DemoStatus>,
+    /// Files opened; the rest were remembered, in the cloud, or have a size
+    /// nothing on the other side has.
+    pub reads: usize,
+}
+
+/// What is known of a file's contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Contents {
+    Known {
+        head: u64,
+        tail: u64,
+        full: Option<u64>,
+    },
+    /// Only in the cloud, and never read before.
+    InCloud,
+    Unreadable,
+    /// No file on the other side has its size.
+    NotNeeded,
+}
+
+/// One file of either side.
+struct Side {
+    path: PathBuf,
+    canonical: PathBuf,
+    stamp: Option<Stamp>,
+    contents: Contents,
+}
+
+impl Side {
+    fn size(&self) -> Option<u64> {
+        self.stamp.map(|s| s.size)
+    }
+}
+
+/// Finds each of `demos`' copies among `backups`, the demo files in the
+/// backup folders. `in_cloud` says whether reading a file would download it;
+/// such a file is not opened. Reads the first and last 64 KiB of the files
+/// that share a size across the two sides and that `cache` doesn't remember,
+/// several at a time, and remembers them. Sends one `Keying` with the number
+/// of files, then one `Hashing` for each. `None` when cancelled.
+pub fn find_folder_backups(
+    demos: &[PathBuf],
+    backups: &[PathBuf],
+    in_cloud: &mut dyn FnMut(&Path) -> bool,
+    cancel: &AtomicBool,
+    progress: &Option<Sender<AuditProgress>>,
+    cache: &mut KeyCache,
+) -> Option<FolderBackups> {
+    let readers = Readers::system();
+    let mut demos = look_at(demos, &readers, cancel)?;
+    let mut backups = look_at(backups, &readers, cancel)?;
+    for file in demos.iter().chain(&backups) {
+        cache.mark_seen(&file.canonical);
+    }
+    send(progress, AuditProgress::Keying(demos.len() + backups.len()));
+
+    let demo_sizes: HashSet<u64> = demos.iter().filter_map(Side::size).collect();
+    let backup_sizes: HashSet<u64> = backups.iter().filter_map(Side::size).collect();
+    let mut reads = 0;
+    for (files, other_sizes) in [(&mut demos, &backup_sizes), (&mut backups, &demo_sizes)] {
+        reads += learn_contents(
+            files,
+            other_sizes,
+            in_cloud,
+            &readers,
+            cancel,
+            progress,
+            cache,
+        )?;
+    }
+
+    let mut by_size: HashMap<u64, Vec<&Side>> = HashMap::new();
+    for file in &backups {
+        if let Some(size) = file.size() {
+            by_size.entry(size).or_default().push(file);
+        }
+    }
+    let crowded = sizes_of_different_demos(&demos);
+    let demos = demos
+        .iter()
+        .map(|demo| {
+            let size = demo.size().unwrap_or(0);
+            let same_size = by_size.get(&size).map(Vec::as_slice).unwrap_or_default();
+            DemoStatus {
+                path: demo.path.clone(),
+                size,
+                copies: copies_among(demo, same_size, crowded.contains(&size)),
+                unreadable: demo.stamp.is_none() || demo.contents == Contents::Unreadable,
+            }
+        })
+        .collect();
+    Some(FolderBackups { demos, reads })
+}
+
+fn send(progress: &Option<Sender<AuditProgress>>, msg: AuditProgress) {
+    if let Some(tx) = progress {
+        let _ = tx.send(msg);
+    }
+}
+
+/// Each path with its canonical form and stamp, opening none of the files.
+/// `None` when cancelled.
+fn look_at(paths: &[PathBuf], readers: &Readers, cancel: &AtomicBool) -> Option<Vec<Side>> {
+    let looked = readers.map(
+        paths,
+        |path| drive_of(path),
+        cancel,
+        |path| Side {
+            path: path.clone(),
+            canonical: canonical_unopened(path),
+            stamp: stamp_unopened(path),
+            contents: Contents::NotNeeded,
+        },
+    );
+    // A file is missing only when the cancel came first.
+    looked.into_iter().collect()
+}
+
+/// Fills in the contents of the `files` whose size is in `other_sizes`; how
+/// many had to be opened. `None` when cancelled.
+fn learn_contents(
+    files: &mut [Side],
+    other_sizes: &HashSet<u64>,
+    in_cloud: &mut dyn FnMut(&Path) -> bool,
+    readers: &Readers,
+    cancel: &AtomicBool,
+    progress: &Option<Sender<AuditProgress>>,
+    cache: &mut KeyCache,
+) -> Option<usize> {
+    let hashing = |path: &Path| {
+        let path = path.to_string_lossy().into_owned();
+        send(progress, AuditProgress::Hashing(path));
+    };
+    let mut to_read = Vec::new();
+    for (i, file) in files.iter_mut().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let needed = file.stamp.filter(|s| other_sizes.contains(&s.size));
+        let Some(stamp) = needed else {
+            hashing(&file.path);
+            continue;
+        };
+        let remembered = cache.entry(&file.canonical, stamp);
+        if let Some((entry, tail)) = remembered.and_then(|e| Some((e, e.tail?))) {
+            file.contents = Contents::Known {
+                head: entry.head,
+                tail,
+                full: entry.full,
+            };
+            hashing(&file.path);
+        } else if in_cloud(&file.path) {
+            file.contents = Contents::InCloud;
+            hashing(&file.path);
+        } else {
+            to_read.push((i, stamp));
+        }
+    }
+    let files_read: &[Side] = files;
+    let ends = readers.map(
+        &to_read,
+        |&(i, _)| drive_of(&files_read[i].path),
+        cancel,
+        |&(i, stamp)| {
+            let path = &files_read[i].path;
+            hashing(path);
+            let head = head_hash(path, stamp.size).ok()?;
+            let tail = tail_hash(path, stamp.size).ok()?;
+            Some((head, tail))
+        },
+    );
+    let mut reads = 0;
+    for (&(i, stamp), ends) in to_read.iter().zip(ends) {
+        // Not reached: cancelled. What was read is remembered all the same.
+        let Some(ends) = ends else { continue };
+        reads += 1;
+        let file = &mut files[i];
+        file.contents = match ends {
+            Some((head, tail)) => {
+                // An entry without its tail keeps its place and what else it
+                // holds.
+                if cache.entry(&file.canonical, stamp).is_none() {
+                    cache.put(&file.canonical, stamp, head);
+                }
+                cache.set_tail(&file.canonical, stamp, tail);
+                Contents::Known {
+                    head,
+                    tail,
+                    full: None,
+                }
+            }
+            None => Contents::Unreadable,
+        };
+    }
+    (!cancel.load(Ordering::Relaxed)).then_some(reads)
+}
+
+/// The sizes that more than one different demo has: there a file in the cloud
+/// of that size could be a copy of any of them.
+fn sizes_of_different_demos(demos: &[Side]) -> HashSet<u64> {
+    let mut first: HashMap<u64, Contents> = HashMap::new();
+    let mut crowded = HashSet::new();
+    for demo in demos {
+        let (Some(size), contents) = (demo.size(), demo.contents) else {
+            continue;
+        };
+        match first.get(&size) {
+            None => {
+                first.insert(size, contents);
+            }
+            Some(other) if surely_same(other, &contents) => {}
+            Some(_) => {
+                crowded.insert(size);
+            }
+        }
+    }
+    crowded
+}
+
+/// Whether two files of one size hold the same demo, as far as both are read.
+fn surely_same(a: &Contents, b: &Contents) -> bool {
+    let (
+        Contents::Known { head, tail, full },
+        Contents::Known {
+            head: other_head,
+            tail: other_tail,
+            full: other_full,
+        },
+    ) = (a, b)
+    else {
+        return false;
+    };
+    let whole_files_differ = matches!((full, other_full), (Some(a), Some(b)) if a != b);
+    head == other_head && tail == other_tail && !whole_files_differ
+}
+
+/// The copies of `demo` among `same_size`, the backup files of its size.
+/// Where different demos share that size (`crowded`), a file in the cloud
+/// counts only for the demo it shares its name with: calling a demo backed up
+/// that isn't is the one mistake to avoid, and an extra copy costs only room.
+fn copies_among(demo: &Side, same_size: &[&Side], crowded: bool) -> Vec<FolderCopy> {
+    let same_name = |file: &Side| {
+        let name = |path: &Path| path.file_name().map(|n| n.to_string_lossy().to_lowercase());
+        name(&demo.path) == name(&file.path)
+    };
+    let mut copies: Vec<FolderCopy> = same_size
+        .iter()
+        // A link in a scanned folder to the backup itself is no second copy.
+        .filter(|file| file.canonical != demo.canonical)
+        .filter_map(|file| {
+            let likeness = match (&demo.contents, &file.contents) {
+                (a, b) if surely_same(a, b) => Likeness::Contents,
+                (Contents::InCloud, Contents::InCloud | Contents::Known { .. })
+                | (Contents::Known { .. }, Contents::InCloud)
+                    if !crowded || same_name(file) =>
+                {
+                    Likeness::SizeOnly
+                }
+                _ => return None,
+            };
+            Some(FolderCopy {
+                path: file.path.clone(),
+                likeness,
+            })
+        })
+        .collect();
+    copies.sort_by(|a, b| (a.likeness, &a.path).cmp(&(b.likeness, &b.path)));
+    copies
+}
+
+#[cfg(test)]
+#[path = "folder_backup_tests.rs"]
+mod tests;

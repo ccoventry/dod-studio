@@ -1,0 +1,514 @@
+//! Copying demos to a backup folder (#1331).
+//!
+//! A copy is written beside its final name (`shared/partial_copy.rs`), read
+//! back and compared with what was read from the original, and only then given
+//! its name. So a cancel, a crash, a full drive or a drive pulled out leaves
+//! no half demo that could pass for a backup.
+//!
+//! Nothing is replaced: another demo of the same name keeps it, and the copy
+//! gets the next free `name (2).dem`. A file already there with the demo's
+//! contents is used as it is, and of two demos with the same contents in one
+//! job only the first is copied.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use hl_demo_auditor::{ContentHasher, ContentHashes, KeyCache, canonical_unopened, stamp_unopened};
+use serde::Serialize;
+
+use super::layout::{Layout, Root};
+use super::{BackupError, check_folders, text};
+use crate::log_markdown;
+use crate::messages::demo_backup as messages;
+use crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES;
+use crate::shared::partial_copy::{
+    CHUNK_BYTES, PARTIAL_SUFFIX, PartialCopy, file_name_of, names_for, remove_left_behind, stamp_of,
+};
+use crate::sys::cloud_file::CloudCheck;
+use crate::sys::file_move::move_no_replace;
+
+/// The names tried for one copy before giving up on its folder.
+const MAX_NAMES: usize = 1000;
+
+/// What a copy job is asked for: `demos` from a scan of `folders`, and the
+/// backup folder they go to.
+#[derive(Debug, Clone)]
+pub struct CopyRequest {
+    pub demos: Vec<String>,
+    pub folders: Vec<String>,
+    pub backup: String,
+}
+
+/// A demo with a checked copy at `to`. `made` is false when the same demo was
+/// already there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CopiedDemo {
+    pub from: String,
+    pub to: String,
+    pub made: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FailedDemo {
+    pub path: String,
+    pub why: String,
+}
+
+/// How a copy job ended. The copies it finished stay, however it ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct CopyReport {
+    pub copied: Vec<CopiedDemo>,
+    pub failed: Vec<FailedDemo>,
+    pub cancelled: bool,
+    /// Why the job stopped before its last demo: the backup folder is gone.
+    pub stopped: Option<String>,
+}
+
+/// What a job does with a demo right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyStep {
+    /// Comparing it with a file already in the backup folder.
+    Comparing,
+    Copying,
+    /// Reading the copy back.
+    Checking,
+}
+
+/// Where a copy job is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CopyProgress {
+    pub step: CopyStep,
+    /// The demo's file name, its number from 1, and how many there are.
+    pub file: String,
+    pub demo: usize,
+    pub demos: usize,
+    /// Of the demos' sizes: writing a demo is its first half, reading the copy
+    /// back its second.
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+}
+
+/// Why a demo has no copy.
+#[derive(Debug)]
+enum CopyError {
+    Cancelled,
+    /// Not in one of the scanned folders, or not a demo.
+    NotFromScan(PathBuf),
+    Read {
+        path: PathBuf,
+        source: io::Error,
+    },
+    Write {
+        path: PathBuf,
+        source: io::Error,
+    },
+    NoRoom {
+        folder: PathBuf,
+        needed: u64,
+        free: u64,
+    },
+    /// The original was written to while it was copied.
+    Changed(PathBuf),
+    /// The copy doesn't read back as what was written.
+    CopyDiffers(PathBuf),
+}
+
+impl std::fmt::Display for CopyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            // Told by the report's `cancelled`, never shown.
+            Self::Cancelled => "cancelled".to_string(),
+            Self::NotFromScan(path) => messages::not_from_scan(path.display()),
+            Self::Read { path, source } => messages::could_not_read(path.display(), source),
+            Self::Write { path, source } => messages::could_not_write(path.display(), source),
+            Self::NoRoom {
+                folder,
+                needed,
+                free,
+            } => messages::no_room(folder.display(), *needed, FREE_SPACE_HEADROOM_BYTES, *free),
+            Self::Changed(path) => messages::changed_while_copied(path.display()),
+            Self::CopyDiffers(path) => messages::copy_differs(path.display()),
+        };
+        f.write_str(&text)
+    }
+}
+
+impl std::error::Error for CopyError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Read { source, .. } | Self::Write { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+/// Copies `request`'s demos to its backup folder (see the module docs), one
+/// after another. A demo that fails is reported and the rest go on, unless the
+/// backup folder itself is gone; `cancel` ends the job at the next chunk. Each
+/// copy's key goes in `cache_file`, so the next scan knows it without opening
+/// it, in the cloud or not. Every chunk goes to `progress`; throttle it at the
+/// caller. Logs the start, the end and the failures.
+pub fn copy_demos(
+    request: &CopyRequest,
+    cache_file: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(&CopyProgress),
+) -> Result<CopyReport, BackupError> {
+    let started = Instant::now();
+    let backups = std::slice::from_ref(&request.backup);
+    let (roots, _) = check_folders(&request.folders, backups)
+        .inspect_err(|e| log_markdown(&messages::copy_not_started(e)))?;
+    let bytes = request.demos.iter().map(|d| size_of(Path::new(d))).sum();
+    log_markdown(&messages::copy_started(
+        request.demos.len(),
+        bytes,
+        &request.backup,
+    ));
+    let free = |folder: &Path| {
+        crate::sys::disk::forget_free_space();
+        crate::sys::disk::get_available_bytes(folder)
+    };
+    let mut cache = KeyCache::load(cache_file);
+    let report = copy_demos_with(request, &roots, &free, &mut cache, cancel, progress);
+    // Only a memory: without it the next scan opens the copies.
+    let _ = cache.save(cache_file);
+    for line in messages::copy_ended(&report, started.elapsed().as_secs_f64()) {
+        log_markdown(&line);
+    }
+    Ok(report)
+}
+
+fn size_of(path: &Path) -> u64 {
+    fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
+/// [`copy_demos`] with the drive's free space asked of `free`, and no log.
+pub(super) fn copy_demos_with(
+    request: &CopyRequest,
+    roots: &[Root],
+    free: &dyn Fn(&Path) -> Option<u64>,
+    cache: &mut KeyCache,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(&CopyProgress),
+) -> CopyReport {
+    let sizes: Vec<u64> = request
+        .demos
+        .iter()
+        .map(|d| size_of(Path::new(d)))
+        .collect();
+    let backup = Path::new(&request.backup);
+    let mut job = CopyJob {
+        backup,
+        layout: Layout::new(roots),
+        free,
+        cache,
+        cloud: CloudCheck::new(),
+        cancel,
+        progress,
+        made: Vec::new(),
+        tidied: Vec::new(),
+        finished_bytes: 0,
+        at: CopyProgress {
+            step: CopyStep::Copying,
+            file: String::new(),
+            demo: 0,
+            demos: request.demos.len(),
+            done_bytes: 0,
+            total_bytes: sizes.iter().sum(),
+        },
+    };
+    let mut report = CopyReport::default();
+    for (i, (demo, size)) in request.demos.iter().zip(sizes).enumerate() {
+        job.at.demo = i + 1;
+        job.at.file = file_name_of(Path::new(demo));
+        job.at.done_bytes = job.finished_bytes;
+        match job.copy_one(Path::new(demo)) {
+            Ok(copy) => report.copied.push(copy),
+            Err(CopyError::Cancelled) => {
+                report.cancelled = true;
+                return report;
+            }
+            // A drive pulled out fails this demo and every one after it.
+            Err(_) if !backup.is_dir() => {
+                report.stopped = Some(messages::backup_folder_gone(&request.backup));
+                return report;
+            }
+            Err(e) => report.failed.push(FailedDemo {
+                path: demo.clone(),
+                why: e.to_string(),
+            }),
+        }
+        job.finished_bytes += size;
+    }
+    job.at.done_bytes = job.at.total_bytes;
+    (job.progress)(&job.at);
+    report
+}
+
+/// One copy job under way.
+struct CopyJob<'a> {
+    backup: &'a Path,
+    layout: Layout,
+    free: &'a dyn Fn(&Path) -> Option<u64>,
+    cache: &'a mut KeyCache,
+    cloud: CloudCheck,
+    cancel: &'a AtomicBool,
+    progress: &'a mut dyn FnMut(&CopyProgress),
+    /// The copies this job made or found, by contents.
+    made: Vec<(ContentHashes, PathBuf)>,
+    /// The folders cleared of left-behind partial copies.
+    tidied: Vec<PathBuf>,
+    /// The sizes of the demos before this one.
+    finished_bytes: u64,
+    at: CopyProgress,
+}
+
+/// A copy written and read back, not yet under its own name.
+struct CheckedCopy {
+    partial: PartialCopy,
+    hashes: ContentHashes,
+}
+
+impl CopyJob<'_> {
+    fn copy_one(&mut self, source: &Path) -> Result<CopiedDemo, CopyError> {
+        let is_demo = source
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("dem"));
+        let place = self
+            .layout
+            .place_of(source)
+            .filter(|_| is_demo)
+            .ok_or_else(|| CopyError::NotFromScan(source.to_path_buf()))?;
+        let wanted = self.backup.join(place);
+        let folder = wanted.parent().unwrap_or(self.backup).to_path_buf();
+        let (size, _) = stamp_of(source).map_err(read_error(source))?;
+
+        // The original's hashes, once something needed them.
+        let mut known: Option<ContentHashes> = None;
+        if self.made.iter().any(|(hashes, _)| hashes.size == size) {
+            let hashes = self.compare_hashes(source)?;
+            known = Some(hashes);
+            if let Some((_, to)) = self.made.iter().find(|(made, _)| *made == hashes) {
+                return Ok(copied(source, to, false));
+            }
+        }
+
+        let mut checked: Option<CheckedCopy> = None;
+        for name in names_for(source).take(MAX_NAMES) {
+            let to = folder.join(name);
+            if let Ok(there) = fs::symlink_metadata(&to) {
+                // One only in the cloud isn't opened: another name is free.
+                if there.is_file() && there.len() == size && !self.cloud.is_online_only(&to) {
+                    let hashes = match known {
+                        Some(hashes) => hashes,
+                        None => *known.insert(self.compare_hashes(source)?),
+                    };
+                    // A file that can't be read is no copy to use.
+                    match self.compare_hashes(&to) {
+                        Ok(there) if there == hashes => {
+                            self.made.push((hashes, to.clone()));
+                            return Ok(copied(source, &to, false));
+                        }
+                        Err(CopyError::Cancelled) => return Err(CopyError::Cancelled),
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            let whole = match checked.take() {
+                Some(whole) => whole,
+                None => self.write_checked(source, &folder)?,
+            };
+            match move_no_replace(&whole.partial.path, &to) {
+                Ok(()) => {
+                    let CheckedCopy { partial, hashes } = whole;
+                    partial.keep_date();
+                    // Closed before its date is read back.
+                    drop(partial);
+                    self.remember(&to, hashes);
+                    self.made.push((hashes, to.clone()));
+                    return Ok(copied(source, &to, true));
+                }
+                // Made there since it was looked for: the next name.
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => checked = Some(whole),
+                Err(e) => {
+                    return Err(CopyError::Write {
+                        path: to,
+                        source: e,
+                    });
+                }
+            }
+        }
+        Err(CopyError::Write {
+            path: folder,
+            source: io::ErrorKind::AlreadyExists.into(),
+        })
+    }
+
+    fn check_cancel(&self) -> Result<(), CopyError> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(CopyError::Cancelled);
+        }
+        Ok(())
+    }
+
+    fn step(&mut self, step: CopyStep) {
+        self.at.step = step;
+        (self.progress)(&self.at);
+    }
+
+    /// Writes `source`'s copy under a partial name in `folder`, making the
+    /// folder when it isn't there, and reads it back.
+    fn write_checked(&mut self, source: &Path, folder: &Path) -> Result<CheckedCopy, CopyError> {
+        self.at.done_bytes = self.finished_bytes;
+        self.step(CopyStep::Copying);
+        let before = stamp_of(source).map_err(read_error(source))?;
+        let (size, modified) = before;
+        let room_needed = size.saturating_add(FREE_SPACE_HEADROOM_BYTES);
+        if let Some(free) = (self.free)(self.backup).filter(|&free| free < room_needed) {
+            return Err(CopyError::NoRoom {
+                folder: self.backup.to_path_buf(),
+                needed: size,
+                free,
+            });
+        }
+        let name = file_name_of(source);
+        // Under the name the copy gets, not the partial one, which is gone by
+        // the time this is read.
+        let named = folder.join(&name);
+        self.make_folder(folder)?;
+        let mut input = File::open(source).map_err(read_error(source))?;
+        let path = folder.join(format!("{name}.{}{PARTIAL_SUFFIX}", std::process::id()));
+        let mut partial = PartialCopy {
+            file: OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&path)
+                .map_err(write_error(&named))?,
+            path,
+            modified,
+        };
+        let mut hasher = ContentHasher::new(size);
+        let mut chunk = vec![0; CHUNK_BYTES];
+        let mut copied_bytes = 0;
+        loop {
+            self.check_cancel()?;
+            let n = input.read(&mut chunk).map_err(read_error(source))?;
+            if n == 0 {
+                break;
+            }
+            partial
+                .file
+                .write_all(&chunk[..n])
+                .map_err(write_error(&named))?;
+            hasher.update(&chunk[..n]);
+            copied_bytes += n as u64;
+            self.at.done_bytes = self.finished_bytes + copied_bytes / 2;
+            (self.progress)(&self.at);
+        }
+        // On the disk before it is read back and gets a demo's name.
+        partial.file.sync_all().map_err(write_error(&named))?;
+        self.check_cancel()?;
+        let changed = || CopyError::Changed(source.to_path_buf());
+        let hashes = hasher.finish().map_err(|_| changed())?;
+        if stamp_of(source).map_err(read_error(source))? != before {
+            return Err(changed());
+        }
+        self.step(CopyStep::Checking);
+        let half_done = self.finished_bytes + size / 2;
+        let read_back = self
+            .hash_file(&partial.path, |bytes| half_done + bytes / 2)
+            .map_err(|e| match e {
+                CopyError::Read { source, .. } => write_error(&named)(source),
+                other => other,
+            })?;
+        if read_back != hashes {
+            return Err(CopyError::CopyDiffers(named));
+        }
+        self.remember(source, hashes);
+        Ok(CheckedCopy { partial, hashes })
+    }
+
+    /// Makes `folder` and, the first time, clears it of partial copies that a
+    /// Studio that ended mid-copy left there.
+    fn make_folder(&mut self, folder: &Path) -> Result<(), CopyError> {
+        fs::create_dir_all(folder).map_err(write_error(folder))?;
+        if !self.tidied.iter().any(|done| done == folder) {
+            remove_left_behind(folder);
+            self.tidied.push(folder.to_path_buf());
+        }
+        Ok(())
+    }
+
+    /// `path`'s hashes, to compare it with another file. The bar stays where
+    /// it is: how much there is to compare isn't known ahead.
+    fn compare_hashes(&mut self, path: &Path) -> Result<ContentHashes, CopyError> {
+        self.step(CopyStep::Comparing);
+        let done = self.at.done_bytes;
+        self.hash_file(path, |_| done)
+    }
+
+    /// `path`'s hashes, all of it read; `done_bytes` turns the bytes read so
+    /// far into the job's progress.
+    fn hash_file(
+        &mut self,
+        path: &Path,
+        done_bytes: impl Fn(u64) -> u64,
+    ) -> Result<ContentHashes, CopyError> {
+        let mut file = File::open(path).map_err(read_error(path))?;
+        let size = file.metadata().map_err(read_error(path))?.len();
+        let mut hasher = ContentHasher::new(size);
+        let mut chunk = vec![0; CHUNK_BYTES];
+        let mut read_bytes = 0;
+        loop {
+            self.check_cancel()?;
+            let n = file.read(&mut chunk).map_err(read_error(path))?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&chunk[..n]);
+            read_bytes += n as u64;
+            self.at.done_bytes = done_bytes(read_bytes);
+            (self.progress)(&self.at);
+        }
+        hasher.finish().map_err(read_error(path))
+    }
+
+    /// Keeps `path`'s hashes for the next scan, under the name and stamp the
+    /// scan looks them up by.
+    fn remember(&mut self, path: &Path, hashes: ContentHashes) {
+        if let Some(stamp) = stamp_unopened(path) {
+            self.cache
+                .remember_contents(&canonical_unopened(path), stamp, hashes);
+        }
+    }
+}
+
+fn copied(from: &Path, to: &Path, made: bool) -> CopiedDemo {
+    CopiedDemo {
+        from: text(from),
+        to: text(to),
+        made,
+    }
+}
+
+fn read_error(path: &Path) -> impl Fn(io::Error) -> CopyError {
+    let path = path.to_path_buf();
+    move |source| CopyError::Read {
+        path: path.clone(),
+        source,
+    }
+}
+
+fn write_error(path: &Path) -> impl Fn(io::Error) -> CopyError {
+    let path = path.to_path_buf();
+    move |source| CopyError::Write {
+        path: path.clone(),
+        source,
+    }
+}

@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use crate::{FileKey, KEY_BYTES, archive, fnv1a_hash};
@@ -51,17 +51,47 @@ pub struct Stamp {
 
 /// `path`'s [`Stamp`], or `None` when it can't be read.
 pub fn stamp(path: &Path) -> Option<Stamp> {
-    let meta = fs::metadata(path).ok()?;
+    Some(stamp_of(&fs::metadata(path).ok()?))
+}
+
+/// [`stamp`] for a file whose data may be in the cloud: asks about the file
+/// itself, never following it, so a placeholder that downloads when it is
+/// opened stays where it is (#1331). A symbolic link is followed, since the
+/// link itself has no size.
+pub fn stamp_unopened(path: &Path) -> Option<Stamp> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if meta.is_symlink() {
+        return stamp(path);
+    }
+    Some(stamp_of(&meta))
+}
+
+/// `path`'s canonical form, the one [`crate::KeyCache`] names files by, from
+/// its folder's: the file itself is not opened (see [`stamp_unopened`]). A
+/// symbolic link is named by where it leads. A folder that can't be resolved
+/// leaves the path as it is.
+pub fn canonical_unopened(path: &Path) -> PathBuf {
+    let is_link = fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+    if is_link && let Ok(target) = fs::canonicalize(path) {
+        return target;
+    }
+    match (path.parent().map(fs::canonicalize), path.file_name()) {
+        (Some(Ok(folder)), Some(name)) => folder.join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
+fn stamp_of(meta: &fs::Metadata) -> Stamp {
     let modified_ns = meta
         .modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_nanos().min(u64::MAX as u128) as u64)
         .unwrap_or(0);
-    Some(Stamp {
+    Stamp {
         size: meta.len(),
         modified_ns,
-    })
+    }
 }
 
 /// Everything the audit hashes in a file, from one read of all of it.

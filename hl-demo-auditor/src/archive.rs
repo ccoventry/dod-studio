@@ -220,8 +220,9 @@ fn with_zip_entry<T>(
 }
 
 /// [`ContentHashes`] built up from an entry's bytes as they arrive, for
-/// readers that hand over chunks rather than a [`Read`] (rar).
-pub(crate) struct ContentHasher {
+/// readers that hand over chunks rather than a [`Read`] (rar), and for a copy
+/// hashed as it is written (`native`'s demo backups, #1331).
+pub struct ContentHasher {
     size: u64,
     head_end: u64,
     tail_start: u64,
@@ -232,8 +233,8 @@ pub(crate) struct ContentHasher {
 }
 
 impl ContentHasher {
-    /// For an entry of `size` bytes.
-    pub(crate) fn new(size: u64) -> Self {
+    /// For an entry or file of `size` bytes.
+    pub fn new(size: u64) -> Self {
         ContentHasher {
             size,
             head_end: size.min(KEY_BYTES),
@@ -249,7 +250,8 @@ impl ContentHasher {
         }
     }
 
-    pub(crate) fn update(&mut self, chunk: &[u8]) {
+    /// Adds the next `chunk`, in order.
+    pub fn update(&mut self, chunk: &[u8]) {
         let offset = self.offset;
         let end = offset + chunk.len() as u64;
         if offset < self.head_end {
@@ -266,7 +268,7 @@ impl ContentHasher {
 
     /// The hashes, or an error when the entry gave more or fewer bytes than
     /// its size.
-    pub(crate) fn finish(self) -> std::io::Result<ContentHashes> {
+    pub fn finish(self) -> std::io::Result<ContentHashes> {
         if self.offset != self.size {
             return Err(std::io::Error::other(format!(
                 "it holds {} bytes, not the {} it should",

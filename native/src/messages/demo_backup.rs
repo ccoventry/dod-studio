@@ -1,0 +1,245 @@
+//! What goes wrong with a demo backup, and the activity log's lines about the
+//! Backups tab's scans and copies (`demo_backup`, #1331).
+
+use std::fmt::Display;
+
+use crate::demo_backup::{CopyReport, Scan};
+use crate::utils::duration_text::duration_text;
+use crate::utils::plural::counted;
+
+const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
+const BYTES_PER_GB: f64 = 1024.0 * BYTES_PER_MB;
+
+/// The most demos the activity log names as failed in one job; the rest are
+/// counted.
+const FAILED_LINES: usize = 20;
+
+fn demos(count: usize) -> String {
+    counted(count, "demo", "demos")
+}
+
+fn listed(folders: &[String]) -> String {
+    folders.join(", ")
+}
+
+/// None of the folders to back up is there.
+pub fn no_demo_folder(folders: &[String]) -> String {
+    if folders.is_empty() {
+        return "Add a folder with demos first.".to_string();
+    }
+    format!("There is no such folder now: {}", listed(folders))
+}
+
+/// None of the backup folders is there.
+pub fn no_backup_folder(folders: &[String]) -> String {
+    if folders.is_empty() {
+        return "Add a backup folder first.".to_string();
+    }
+    format!(
+        "The backup folder can't be reached: {}. If it is on a USB drive or a network drive, connect that first.",
+        listed(folders)
+    )
+}
+
+/// The demos to back up are in the backup folder already.
+pub fn inside_backup(folder: impl Display, backup: impl Display) -> String {
+    format!(
+        "{folder} is inside the backup folder {backup}, so its demos would count as their own backups. Pick another folder."
+    )
+}
+
+pub fn not_from_scan(path: impl Display) -> String {
+    format!("{path} is not a demo in one of the scanned folders")
+}
+
+/// The original can't be read, or a copy can't be compared with it.
+pub fn could_not_read(path: impl Display, err: impl Display) -> String {
+    format!("{path} could not be read: {err}")
+}
+
+pub fn could_not_write(path: impl Display, err: impl Display) -> String {
+    format!("{path} could not be written: {err}")
+}
+
+/// The backup folder's drive has no room for the demo and the space Studio
+/// keeps free.
+pub fn no_room(folder: impl Display, needed: u64, headroom: u64, free: u64) -> String {
+    format!(
+        "{folder} has {:.2} GB free, and the copy needs {:.2} GB with {:.0} GB to spare",
+        free as f64 / BYTES_PER_GB,
+        needed as f64 / BYTES_PER_GB,
+        headroom as f64 / BYTES_PER_GB,
+    )
+}
+
+/// The original was written to while it was copied.
+pub fn changed_while_copied(path: impl Display) -> String {
+    format!("{path} changed while it was being copied. Try again in a moment.")
+}
+
+/// The copy read back isn't what was written; it was removed again.
+pub fn copy_differs(path: impl Display) -> String {
+    format!(
+        "{path} did not read back as it was written, so that copy was not kept. The drive may be failing."
+    )
+}
+
+/// The backup folder went away while demos were copied to it.
+pub fn backup_folder_gone(folder: impl Display) -> String {
+    format!("{folder} can't be reached any more, so the backup stopped.")
+}
+
+pub fn scan_started(folders: usize, backups: usize) -> String {
+    format!(
+        "[demo backup] comparing the demos in {} with {}",
+        counted(folders, "folder", "folders"),
+        counted(backups, "backup folder", "backup folders")
+    )
+}
+
+pub fn scan_failed(why: impl Display) -> String {
+    format!("[demo backup] nothing compared: {why}")
+}
+
+pub fn scan_cancelled(secs: f64) -> String {
+    format!(
+        "[demo backup] comparing cancelled after {}",
+        duration_text(secs)
+    )
+}
+
+/// How a scan ended; `reads` files had to be opened.
+pub fn scan_ended(scan: &Scan, reads: usize, secs: f64) -> String {
+    let count = |which: fn(&crate::demo_backup::ScannedDemo) -> bool| {
+        scan.demos.iter().filter(|d| which(d)).count()
+    };
+    let backed_up = count(|d| !d.copies.is_empty());
+    let size_only = count(|d| !d.copies.is_empty() && d.copies.iter().all(|c| c.size_only));
+    let unreadable = count(|d| d.unreadable);
+    let not_there = if scan.missing_backups.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; not connected, so not looked in: {}",
+            listed(&scan.missing_backups)
+        )
+    };
+    format!(
+        "[demo backup] compared in {}: {}, {backed_up} backed up ({size_only} by size only), {} not, {unreadable} unreadable; opened {}, the rest remembered{not_there}",
+        duration_text(secs),
+        demos(scan.demos.len()),
+        scan.demos.len() - backed_up - unreadable,
+        counted(reads, "file", "files"),
+    )
+}
+
+pub fn copy_started(count: usize, bytes: u64, folder: impl Display) -> String {
+    format!(
+        "[demo backup] copying {} to {folder} ({:.1} MB)",
+        demos(count),
+        bytes as f64 / BYTES_PER_MB
+    )
+}
+
+pub fn copy_not_started(why: impl Display) -> String {
+    format!("[demo backup] nothing copied: {why}")
+}
+
+/// How a copy job ended: a line for each failure, up to [`FAILED_LINES`], then
+/// what it came to.
+pub fn copy_ended(report: &CopyReport, secs: f64) -> Vec<String> {
+    let mut lines: Vec<String> = report
+        .failed
+        .iter()
+        .take(FAILED_LINES)
+        .map(|failed| format!("[demo backup] not copied: {}", failed.why))
+        .collect();
+    if report.failed.len() > FAILED_LINES {
+        lines.push(format!(
+            "[demo backup] and {} more not copied",
+            report.failed.len() - FAILED_LINES
+        ));
+    }
+    let made = report.copied.iter().filter(|c| c.made).count();
+    let ended = match (&report.stopped, report.cancelled) {
+        (Some(why), _) => format!("stopped ({why})"),
+        (None, true) => "cancelled".to_string(),
+        (None, false) => "done".to_string(),
+    };
+    lines.push(format!(
+        "[demo backup] {ended} after {}: {made} copied and checked, {} already there, {} failed",
+        duration_text(secs),
+        report.copied.len() - made,
+        report.failed.len()
+    ));
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo_backup::{BackupCopy, CopiedDemo, FailedDemo, ScannedDemo};
+
+    #[test]
+    fn a_scan_counts_what_is_backed_up_and_names_what_it_could_not_look_in() {
+        let demo = |copies: &[bool]| ScannedDemo {
+            path: "D:/a.dem".into(),
+            size_bytes: 1,
+            copies: copies
+                .iter()
+                .map(|&size_only| BackupCopy {
+                    path: "E:/a.dem".into(),
+                    size_only,
+                })
+                .collect(),
+            in_cloud: false,
+            unreadable: false,
+        };
+        let mut scan = Scan {
+            demos: vec![demo(&[false, true]), demo(&[true]), demo(&[])],
+            ..Scan::default()
+        };
+        assert_eq!(
+            scan_ended(&scan, 4, 2.1),
+            "[demo backup] compared in 2.1 s: 3 demos, 2 backed up (1 by size only), 1 not, 0 unreadable; opened 4 files, the rest remembered"
+        );
+        scan.missing_backups = vec!["E:/backup".into()];
+        assert!(scan_ended(&scan, 4, 2.1).ends_with("not looked in: E:/backup"));
+    }
+
+    #[test]
+    fn a_job_names_its_first_failures_and_counts_the_rest() {
+        let copy = |made| CopiedDemo {
+            from: "D:/a.dem".into(),
+            to: "E:/a.dem".into(),
+            made,
+        };
+        let failed = |i: usize| FailedDemo {
+            path: format!("D:/{i}.dem"),
+            why: format!("why {i}"),
+        };
+        let mut report = CopyReport {
+            copied: vec![copy(true), copy(false), copy(true)],
+            failed: (0..22).map(failed).collect(),
+            ..CopyReport::default()
+        };
+        let lines = copy_ended(&report, 2.1);
+        assert_eq!(lines.len(), 22);
+        assert_eq!(lines[0], "[demo backup] not copied: why 0");
+        assert_eq!(lines[20], "[demo backup] and 2 more not copied");
+        assert_eq!(
+            lines[21],
+            "[demo backup] done after 2.1 s: 2 copied and checked, 1 already there, 22 failed"
+        );
+        report.failed.clear();
+        report.stopped = Some("it is gone".into());
+        assert!(copy_ended(&report, 2.1)[0].contains("stopped (it is gone) after 2.1 s"));
+    }
+
+    #[test]
+    fn an_empty_list_asks_for_a_folder_and_a_gone_one_is_named() {
+        assert_eq!(no_backup_folder(&[]), "Add a backup folder first.");
+        assert!(no_backup_folder(&["E:/x".into()]).contains("E:/x"));
+        assert!(no_demo_folder(&["D:/x".into()]).contains("D:/x"));
+    }
+}

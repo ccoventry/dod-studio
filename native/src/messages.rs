@@ -20,6 +20,7 @@ pub mod bsp;
 pub mod capture_folders;
 pub mod cloud;
 pub mod decal_probe;
+pub mod demo_backup;
 pub mod demo_bar_res;
 pub mod demo_files;
 pub mod demo_groups;
