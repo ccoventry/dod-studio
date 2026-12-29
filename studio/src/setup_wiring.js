@@ -26,6 +26,8 @@ import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, stepIndex, folder
 import { renderSetupCard } from './setup_card.js';
 import { prefillSingleInstall } from './install_picker.js';
 import { createSetupWindow } from './setup_window.js';
+import { isAnyDialogOpen } from './themed_confirm.js';
+import { TURN_POLL_MS, waitMs } from './themed_confirm_turn.js';
 import { STRINGS } from './strings.js';
 
 const value = (sel) => document.querySelector(sel)?.value?.trim() || '';
@@ -308,7 +310,11 @@ export function createSetup({
   async function start() {
     const prefilled = await prefillSingleInstall().catch(() => false);
     const checklist = await refresh();
-    if (shouldOpenSetupAtLaunch(checklist, setupDismissed)) openWindow(prefilled ? stepIndex('hl') : checklist.nextIndex);
+    if (!shouldOpenSetupAtLaunch(checklist, setupDismissed)) return;
+    // One start-up window at a time: a question that came first (OBS left recording,
+    // interrupted renders) is answered first, and Setup would open beneath or over it.
+    while (isAnyDialogOpen()) await waitMs(TURN_POLL_MS);
+    openWindow(prefilled ? stepIndex('hl') : checklist.nextIndex);
   }
 
   return { refresh, start, isDismissed: () => setupDismissed, isOpen: () => win.isOpen() };

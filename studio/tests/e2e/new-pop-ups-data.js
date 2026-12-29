@@ -45,7 +45,8 @@ const SETTING_VALUES = {
   ],
 };
 
-/** Boots the shell with three demos queued. `on` is the new look's switch. */
+/** Boots the shell with three demos queued. `on` is the new look's switch; `orphan.after`
+ *  is how many ms Studio takes to hear from OBS. */
 export async function bootPopUps(page, { on = true, settings = {}, recovery = null, orphan = null } = {}) {
   await page.addInitScript(([list, options, reportFiles, notes, values, found]) => {
     window.__mockInvokeHandlers = {
@@ -74,7 +75,7 @@ export async function bootPopUps(page, { on = true, settings = {}, recovery = nu
       discard_ready_report: () => null,
       release_history: () => ({ releases: [{ tag: 'v0.2.0', name: 'DoD Studio v0.2.0', prerelease: false, published_at: '2026-10-22T07:55:25Z', body: notes }], from_cache: false, error: null }),
       ...(options.recovery ? { check_render_autosave: () => options.recovery } : {}),
-      ...(options.orphan ? { obs_check_orphan: () => options.orphan } : {}),
+      ...(options.orphan ? { obs_check_orphan: () => new Promise((resolve) => { setTimeout(() => resolve(options.orphan), options.orphan.after ?? 0); }) } : {}),
     };
   }, [demos(), { on, settings, recovery, orphan }, REPORT_FILES, NOTES, SETTING_VALUES, FOUND]);
   await page.route('**/release_notes.md', (route) => route.fulfill({ status: 200, contentType: 'text/markdown', body: NOTES }));
