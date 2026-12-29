@@ -1920,6 +1920,9 @@ pub async fn start_capture_batch_impl(
                 };
                 // When the engine started, for the time left (#643).
                 let mut started: Option<std::time::Instant> = None;
+                let secs = |started: Option<std::time::Instant>| {
+                    started.map_or(0.0, |s| s.elapsed().as_secs_f64())
+                };
                 // Every line from here on counts clips (#952): the bar is one
                 // bar for the whole batch, and the frontend places these on
                 // the share after getting the demos ready. `stage` says which
@@ -1974,7 +1977,7 @@ pub async fn start_capture_batch_impl(
                                 "loading",
                                 clips.done,
                                 crate::messages::loading_demo(&current_demo),
-                                clips.seconds_left(started),
+                                clips.seconds_left(secs(started)),
                             );
                             let _ = app_emitter.emit(
                                 "capture_demo_loading",
@@ -2004,7 +2007,7 @@ pub async fn start_capture_batch_impl(
                                         total_batch_clips,
                                         &current_demo,
                                     ),
-                                    clips.seconds_left(started),
+                                    clips.seconds_left(secs(started)),
                                 );
                             }
                             let _ = app_emitter.emit(
@@ -2035,6 +2038,7 @@ pub async fn start_capture_batch_impl(
                         }
                         EngineEvent::ClipRecorded(tick) => {
                             records.clip_stopped();
+                            clips.clip_recorded(secs(started));
                             if let Some(room) = &room {
                                 room.clip_recorded(tick);
                             }
@@ -2091,7 +2095,7 @@ pub async fn start_capture_batch_impl(
                         // activity log's line is native's (markers.rs).
                         EngineEvent::BatchProblem(problem) => {
                             if let Some(demo) = problem.demo {
-                                clips.demo_skipped(demo);
+                                clips.demo_skipped(demo, secs(started));
                             }
                             let payload = clip_evidence.note_skipped(&problem, &demo_names);
                             let _ = app_emitter.emit("capture_demo_skipped", payload);

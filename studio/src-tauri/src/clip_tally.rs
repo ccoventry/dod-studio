@@ -8,13 +8,14 @@
 //! for the rest of the batch.
 
 use std::ops::Range;
-use std::time::Instant;
 
 use crate::batch_eta::BatchEta;
 
 /// How many of a capture batch's clips are behind it. The progress bar used
 /// to count game sessions, and a chained batch is often a single session, so
 /// it sat at one end for the whole capture.
+///
+/// Every `at` is in seconds since the batch's engine started.
 #[derive(Debug, Default)]
 pub(crate) struct ClipTally {
     /// Each demo's clips by their place in the batch, from 0. Holds the demos
@@ -26,6 +27,13 @@ pub(crate) struct ClipTally {
     pub(crate) through_current_demo: u32,
     /// Clips recorded, or left out with a skipped demo.
     pub(crate) done: u32,
+    /// The place after the last clip whose recording ended. Ahead of `done`
+    /// from there until the next clip or demo.
+    recorded: usize,
+    /// When a clip last ended or a demo was last skipped.
+    settled_at: f64,
+    /// Seconds spent on demos up to their skip, which priced no clip.
+    lost: f64,
 }
 
 impl ClipTally {
@@ -46,6 +54,9 @@ impl ClipTally {
             eta: BatchEta::new(clip_frames.iter().flatten().copied()),
             through_current_demo: 0,
             done: 0,
+            recorded: 0,
+            settled_at: 0.0,
+            lost: 0.0,
         }
     }
 
@@ -69,12 +80,21 @@ impl ClipTally {
         self.done = before_this_demo + clip_idx.saturating_sub(1);
     }
 
+    /// The current clip's recording ended.
+    pub(crate) fn clip_recorded(&mut self, at: f64) {
+        self.recorded = self.done as usize + 1;
+        self.settled_at = at;
+    }
+
     /// The hook gave up on demo `demo` (1-based): the clips it hadn't
-    /// recorded there are left out of the time left.
-    pub(crate) fn demo_skipped(&mut self, demo: u32) {
+    /// recorded there are left out of the time left, and so is the time spent
+    /// since the last clip (a load that timed out takes three minutes).
+    pub(crate) fn demo_skipped(&mut self, demo: u32, at: f64) {
         if let Some(clips) = self.clips_of(demo) {
-            self.eta
-                .leave_out(clips.start.max(self.done as usize)..clips.end);
+            let recorded = self.recorded.max(self.done as usize);
+            self.eta.leave_out(clips.start.max(recorded)..clips.end);
+            self.lost += at - self.settled_at;
+            self.settled_at = at;
         }
     }
 
@@ -83,10 +103,8 @@ impl ClipTally {
         self.done = self.through_current_demo;
     }
 
-    /// Seconds left, for a batch whose engine started at `started`.
-    pub(crate) fn seconds_left(&self, started: Option<Instant>) -> Option<u64> {
-        self.eta
-            .seconds_left(self.done, started?.elapsed().as_secs_f64())
+    pub(crate) fn seconds_left(&self, at: f64) -> Option<u64> {
+        self.eta.seconds_left(self.done, at - self.lost)
     }
 
     fn clips_of(&self, demo: u32) -> Option<Range<usize>> {
@@ -144,9 +162,54 @@ mod tests {
     fn a_skipped_demos_clips_are_not_in_the_pace() {
         let mut clips = tally(&[10, 10, 10]);
         clips.demo_loading(2, 10);
-        assert_eq!(clips.eta.seconds_left(clips.done, 30.0), None);
+        assert_eq!(clips.seconds_left(30.0), None);
         clips.fast_forward_to(6, 10);
-        assert_eq!(clips.eta.seconds_left(clips.done, 100.0), Some(300));
+        assert_eq!(clips.seconds_left(100.0), Some(300));
+    }
+
+    /// The commonest skip: the first of three demos doesn't load in three
+    /// minutes. Those say nothing about the clips, 20 s each here.
+    #[test]
+    fn the_time_a_skipped_demo_took_to_time_out_is_not_in_the_pace() {
+        let mut clips = tally(&[10, 10, 10]);
+        clips.demo_skipped(1, 180.0);
+        clips.demo_loading(2, 10);
+        for (recorded, left) in [(1, 380), (2, 360), (5, 300)] {
+            let at = 180.0 + 20.0 * f64::from(recorded);
+            clips.clip_recorded(at);
+            clips.fast_forward_to(recorded + 1, 10);
+            assert_eq!(clips.seconds_left(at), Some(left), "after {recorded}");
+        }
+
+        // The middle one: only the time after the first demo's last clip.
+        let mut clips = tally(&[10, 10, 10]);
+        clips.demo_loading(1, 10);
+        clips.fast_forward_to(10, 10);
+        clips.clip_recorded(200.0);
+        clips.demo_skipped(2, 380.0);
+        clips.demo_loading(3, 10);
+        assert_eq!(clips.seconds_left(380.0), Some(200));
+    }
+
+    /// A demo can end after its last clip but before the lines that follow
+    /// it have run, which the hook reports as a skip.
+    #[test]
+    fn a_demo_that_ends_after_its_last_clip_keeps_that_clip_in_the_pace() {
+        let mut clips = tally(&[2, 2]);
+        clips.demo_loading(1, 2);
+        clips.clip_recorded(20.0);
+        clips.fast_forward_to(2, 2);
+        clips.clip_recorded(40.0);
+        clips.demo_skipped(1, 40.0);
+        clips.demo_loading(2, 2);
+        assert_eq!(clips.seconds_left(40.0), Some(40));
+
+        let mut clips = tally(&[1, 1, 1, 1]);
+        clips.demo_loading(1, 1);
+        clips.clip_recorded(20.0);
+        clips.demo_skipped(1, 20.0);
+        clips.demo_loading(2, 1);
+        assert_eq!(clips.seconds_left(20.0), Some(60));
     }
 
     /// A demo that stops part way: only the clips after its last recorded one
@@ -155,21 +218,24 @@ mod tests {
     fn a_demo_skipped_part_way_keeps_the_clips_it_recorded() {
         let mut clips = tally(&[4, 4]);
         clips.demo_loading(1, 4);
+        clips.fast_forward_to(2, 4);
+        clips.clip_recorded(100.0);
         clips.fast_forward_to(3, 4);
-        clips.demo_skipped(1);
+        clips.demo_skipped(1, 130.0);
         clips.demo_loading(2, 4);
         assert_eq!(clips.done, 4);
-        // Two clips in 100 s, four to go.
-        assert_eq!(clips.eta.seconds_left(clips.done, 100.0), Some(200));
+        // Two clips in 100 s, then 30 s on the third; four to go.
+        assert_eq!(clips.seconds_left(130.0), Some(200));
 
         // One skipped before it started takes none of the last demo's clips.
         let mut clips = tally(&[2, 2, 2]);
         clips.demo_loading(1, 2);
         clips.fast_forward_to(2, 2);
-        clips.demo_skipped(2);
+        clips.clip_recorded(100.0);
+        clips.demo_skipped(2, 100.0);
         clips.demo_loading(3, 2);
         assert_eq!(clips.done, 4);
-        assert_eq!(clips.eta.seconds_left(clips.done, 100.0), Some(100));
+        assert_eq!(clips.seconds_left(100.0), Some(100));
     }
 
     #[test]
@@ -178,7 +244,7 @@ mod tests {
         clips.demo_loading(1, 2);
         clips.demo_loading(5, 3);
         assert_eq!((clips.done, clips.through_current_demo), (2, 5));
-        clips.demo_skipped(0);
-        clips.demo_skipped(9);
+        clips.demo_skipped(0, 10.0);
+        clips.demo_skipped(9, 10.0);
     }
 }

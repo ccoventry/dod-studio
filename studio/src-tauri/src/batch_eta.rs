@@ -11,8 +11,9 @@
 //! that error around (measured 2026-10-10: "about 2 min left" with 33 s to
 //! go), so it isn't used.
 //!
-//! A clip that is never recorded, its demo skipped, is left out: it costs no
-//! time, so counting its frames as done would make the rest look quick.
+//! A clip that is never recorded, its demo skipped, is left out: counting its
+//! frames as done would make the rest look quick. The time its demo took to
+//! be skipped is not in `elapsed_secs` either (`clip_tally`).
 
 use std::ops::Range;
 
@@ -42,9 +43,9 @@ impl BatchEta {
         }
     }
 
-    /// Seconds left once the first `done` clips are recorded or left out,
-    /// `elapsed_secs` after the batch started. `None` until the first clip is done (nothing to price
-    /// the rest by), and once every clip is.
+    /// Seconds left once the first `done` clips are recorded or left out, with
+    /// `elapsed_secs` spent on them. `None` until the first clip is done
+    /// (nothing to price the rest by), and once every clip is.
     pub fn seconds_left(&self, done: u32, elapsed_secs: f64) -> Option<u64> {
         let done = (done as usize).min(self.weights.len());
         let done_weight: u64 = self.weights[..done].iter().sum();
