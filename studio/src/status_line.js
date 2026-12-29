@@ -27,8 +27,9 @@ export function saidElsewhere(el) {
   if (el?.dataset) el.dataset.saidElsewhere = el.textContent;
 }
 
-/** Whether `el` says nothing but what it was marked with. */
-export const isSaidElsewhere = (el) => !el.textContent || el.dataset.saidElsewhere === el.textContent;
+/** Whether `el` says nothing but what it was marked with, which may have been before the
+ *  new look came on and renamed the places in it. */
+export const isSaidElsewhere = (el) => !el.textContent || placesNow(el.dataset.saidElsewhere) === el.textContent;
 
 /** Shows `text` in `el`, with the whole of it on hover in case it's clamped. */
 export function setStatusLine(el, text) {
