@@ -588,7 +588,7 @@ pub fn segments_fit_under(export_dir: &Path) -> bool {
 /// (#1451), the clip otherwise (`job_reservation_estimate`). For the take
 /// cleanup that makes room before a batch starts, so a long take gets the
 /// room to render in segments. Reads the take's wav header and, for an AVI
-/// take, its video header.
+/// take, its video header; lists the folder of a frame sequence.
 pub fn job_peak_reservation_estimate(
     clip: &ClipData,
     codec: RenderCodec,

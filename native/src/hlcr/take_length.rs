@@ -100,7 +100,7 @@ pub fn short_take(
     }
     take_folders(block_folder).into_iter().find_map(|folder| {
         // The shortest stream: HLAE writes each with an FFmpeg of its own, and
-        // a HUD stream that stopped alone freezes the HUD's video.
+        // a HUD stream that stopped alone ends the HUD's video early.
         let frames = super::scanner::stream_frame_counts(&folder)
             .into_iter()
             .min()?;
@@ -428,7 +428,7 @@ mod tests {
     }
 
     /// HLAE writes each stream with an FFmpeg of its own: a HUD stream that
-    /// stopped early leaves the picture whole and the HUD's video frozen.
+    /// stopped early leaves the picture whole and ends the HUD's video early.
     #[test]
     fn a_take_is_as_long_as_its_shortest_stream() {
         let block = Scratch::new("take_length_hud_stopped");
@@ -476,32 +476,27 @@ mod tests {
         }
         let video = take.join("all").join("video.avi");
         let judge = |_| short_take(block.path(), 10, None);
-        let bytes = |_| std::fs::metadata(&video).unwrap().len();
-        let every = Duration::from_millis(500);
-        let look = |limit: Duration| {
+        // Each look at its size finds the next of `steps` written: the frames
+        // in the header and the bytes after it.
+        let look = |steps: &[(u32, usize)], limit: Duration| {
+            std::fs::write(&video, avi(0, 9)).unwrap();
+            let steps = std::cell::RefCell::new(steps.iter());
+            let bytes = |_| {
+                if let Some(&(frames, size)) = steps.borrow_mut().next() {
+                    std::fs::write(&video, avi(frames, size)).unwrap();
+                }
+                std::fs::metadata(&video).unwrap().len()
+            };
             let short = vec![(0, judge(0).expect("0 frames in its header"))];
-            still_short(short, judge, bytes, every, limit)
+            still_short(short, judge, bytes, Duration::from_millis(1), limit)
         };
-        let grow = |closed: bool| {
-            for step in 1..60 {
-                std::fs::write(&video, avi(0, step * 1000)).unwrap();
-                std::thread::sleep(every / 25);
-            }
-            if closed {
-                std::fs::write(&video, avi(30, 60_000)).unwrap();
-            }
-        };
+        let long = Duration::from_secs(60);
+        let closing = [(0, 1000), (0, 2000), (0, 3000), (0, 4000), (30, 5000)];
         // Still growing at the limit: what it is then counts.
-        std::thread::scope(|scope| {
-            scope.spawn(|| grow(false));
-            assert_eq!(look(Duration::ZERO).len(), 1);
-        });
+        assert_eq!(look(&closing, Duration::ZERO).len(), 1);
         // Its writer is gone: short as soon as its files stand still.
-        assert_eq!(look(Duration::from_secs(60)).len(), 1);
-        std::thread::scope(|scope| {
-            scope.spawn(|| grow(true));
-            assert_eq!(look(Duration::from_secs(60)), []);
-        });
+        assert_eq!(look(&closing[..4], long).len(), 1);
+        assert_eq!(look(&closing, long), []);
     }
 
     /// A plan `secs` long, recorded at real time.
