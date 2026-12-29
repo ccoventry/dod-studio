@@ -675,25 +675,6 @@ fn test_read_cfg_commands_preserves_whitespace_inside_quotes() {
     );
 }
 
-#[test]
-fn the_clip_tally_counts_recorded_clips_across_demos() {
-    let mut clips = ClipTally::default();
-    clips.demo_loading(3);
-    clips.fast_forward_to(1, 3);
-    assert_eq!((clips.done, clips.through_current_demo), (0, 3));
-    clips.fast_forward_to(3, 3);
-    assert_eq!(clips.done, 2);
-
-    // The next demo: all three of the first are recorded.
-    clips.demo_loading(2);
-    assert_eq!((clips.done, clips.through_current_demo), (3, 5));
-    clips.fast_forward_to(2, 2);
-    assert_eq!(clips.done, 4);
-
-    clips.session_finished();
-    assert_eq!(clips.done, 5);
-}
-
 fn cut_short_manifest(order: &[(&str, usize)]) -> CaptureManifest {
     CaptureManifest {
         session_id: "s".into(),

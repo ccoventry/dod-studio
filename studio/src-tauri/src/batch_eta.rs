@@ -10,6 +10,11 @@
 //! launch and the fast-forward to it. A plain average of the estimates kept
 //! that error around (measured 2026-10-10: "about 2 min left" with 33 s to
 //! go), so it isn't used.
+//!
+//! A clip that is never recorded, its demo skipped, is left out: it costs no
+//! time, so counting its frames as done would make the rest look quick.
+
+use std::ops::Range;
 
 /// The batch's clips in the order the engine records them.
 #[derive(Debug, Clone, Default)]
@@ -27,8 +32,18 @@ impl BatchEta {
         Self { weights, total }
     }
 
-    /// Seconds left once `done` clips are recorded, `elapsed_secs` after the
-    /// batch started. `None` until the first clip is done (nothing to price
+    /// Takes `clips` (places from 0) out of the pace and of what is left: they
+    /// won't be recorded. Taking one out twice changes nothing.
+    pub fn leave_out(&mut self, clips: Range<usize>) {
+        for clip in clips {
+            if let Some(weight) = self.weights.get_mut(clip) {
+                self.total -= std::mem::take(weight);
+            }
+        }
+    }
+
+    /// Seconds left once the first `done` clips are recorded or left out,
+    /// `elapsed_secs` after the batch started. `None` until the first clip is done (nothing to price
     /// the rest by), and once every clip is.
     pub fn seconds_left(&self, done: u32, elapsed_secs: f64) -> Option<u64> {
         let done = (done as usize).min(self.weights.len());
@@ -91,6 +106,19 @@ mod tests {
     fn clips_without_a_frame_range_still_count() {
         let eta = BatchEta::new([0, -5, 0]);
         assert_eq!(eta.seconds_left(1, 10.0), Some(20));
+    }
+
+    #[test]
+    fn clips_left_out_are_neither_paced_nor_still_to_come() {
+        let mut eta = BatchEta::new([100, 100, 100, 100]);
+        eta.leave_out(0..1);
+        eta.leave_out(0..1);
+        assert_eq!(eta.seconds_left(1, 30.0), None);
+        // One clip recorded in 60 s, two to go.
+        assert_eq!(eta.seconds_left(2, 60.0), Some(120));
+        eta.leave_out(3..9);
+        assert_eq!(eta.seconds_left(2, 60.0), Some(60));
+        assert_eq!(eta.seconds_left(3, 90.0), None);
     }
 
     #[test]

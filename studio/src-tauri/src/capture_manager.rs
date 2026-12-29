@@ -401,41 +401,6 @@ impl From<SerializedStreak> for CaptureStreak {
 
 // ── Managed state ──────────────────────────────────────────────────────────────
 
-/// How many of a capture batch's clips are recorded, from the engine's own
-/// console markers (#76). The progress bar used to count game sessions, and a
-/// chained batch is often a single session, so it sat at one end for the
-/// whole capture.
-#[derive(Debug, Default)]
-struct ClipTally {
-    /// Clips on every demo loaded so far, the current one included. This is
-    /// the "X of Y clips total" the notifications show.
-    through_current_demo: u32,
-    /// Clips recorded.
-    done: u32,
-}
-
-impl ClipTally {
-    /// A demo starts: every clip of the demos before it is recorded.
-    fn demo_loading(&mut self, clip_count: u32) {
-        self.done = self.through_current_demo;
-        self.through_current_demo += clip_count;
-    }
-
-    /// Clip `clip_idx` (1-based) of the current demo is next, so the ones
-    /// before it are recorded.
-    fn fast_forward_to(&mut self, clip_idx: u32, clip_count_this_demo: u32) {
-        let before_this_demo = self
-            .through_current_demo
-            .saturating_sub(clip_count_this_demo);
-        self.done = before_this_demo + clip_idx.saturating_sub(1);
-    }
-
-    /// The game session ended: every clip it loaded is recorded.
-    fn session_finished(&mut self) {
-        self.done = self.through_current_demo;
-    }
-}
-
 /// Tauri managed state for the capture subsystem.
 pub struct CaptureManager {
     /// Guards against duplicate batch launches.
@@ -1662,11 +1627,16 @@ pub async fn start_capture_batch_impl(
             "capture_batch_planned",
             batch_plan.event(&patcher_config.session_id, runtime_batch.is_some()),
         );
-        // What each clip records, in batch order, for the time left (#643).
-        let clip_frames: Vec<i64> = patch_jobs
+        // What each clip records, for each of those demos (`clip_tally`).
+        let clip_frames: Vec<Vec<i64>> = patch_jobs
             .iter()
-            .flat_map(|j| j.blocks.iter())
-            .map(|b| i64::from(b.record_stop_tick) - i64::from(b.record_start_tick))
+            .filter(|j| !j.blocks.is_empty())
+            .map(|j| {
+                j.blocks
+                    .iter()
+                    .map(|b| i64::from(b.record_stop_tick) - i64::from(b.record_start_tick))
+                    .collect()
+            })
             .collect();
         // Render While Capturing (#861): follows the batch clip by clip.
         let capture_room = render_while_capturing.then(|| {
@@ -1933,7 +1903,7 @@ pub async fn start_capture_batch_impl(
                 // FastForwardToClip), so every fast-forward-to-clip notification
                 // within a demo reports the same "X of Y clips total" the
                 // demo-loading toast itself would have shown. See issue #98.
-                let mut clips = ClipTally::default();
+                let mut clips = crate::clip_tally::ClipTally::new(&clip_frames);
                 // Clip recordings, for a Cancel (#1081).
                 let mut records = Records::default();
                 // The game went away by itself before the batch's end.
@@ -1948,14 +1918,8 @@ pub async fn start_capture_batch_impl(
                         .cloned()
                         .unwrap_or_default()
                 };
-                // Time left (#643): from when the engine starts, priced by
-                // the clips done so far.
-                let eta = crate::batch_eta::BatchEta::new(clip_frames);
+                // When the engine started, for the time left (#643).
                 let mut started: Option<std::time::Instant> = None;
-                let seconds_left = |started: Option<std::time::Instant>, done: u32| {
-                    let elapsed = started?.elapsed().as_secs_f64();
-                    eta.seconds_left(done, elapsed)
-                };
                 // Every line from here on counts clips (#952): the bar is one
                 // bar for the whole batch, and the frontend places these on
                 // the share after getting the demos ready. `stage` says which
@@ -2002,7 +1966,7 @@ pub async fn start_capture_batch_impl(
                             clips.session_finished();
                         }
                         EngineEvent::DemoLoading(job_idx, total, clip_count) => {
-                            clips.demo_loading(clip_count);
+                            clips.demo_loading(job_idx, clip_count);
                             records.demo_started(job_idx);
                             after_clip.demo_started(job_idx);
                             let current_demo = demo_name(job_idx);
@@ -2010,7 +1974,7 @@ pub async fn start_capture_batch_impl(
                                 "loading",
                                 clips.done,
                                 crate::messages::loading_demo(&current_demo),
-                                seconds_left(started, clips.done),
+                                clips.seconds_left(started),
                             );
                             let _ = app_emitter.emit(
                                 "capture_demo_loading",
@@ -2040,7 +2004,7 @@ pub async fn start_capture_batch_impl(
                                         total_batch_clips,
                                         &current_demo,
                                     ),
-                                    seconds_left(started, clips.done),
+                                    clips.seconds_left(started),
                                 );
                             }
                             let _ = app_emitter.emit(
@@ -2126,6 +2090,9 @@ pub async fn start_capture_batch_impl(
                         // Once per skipped demo (#2025): no throttle. The
                         // activity log's line is native's (markers.rs).
                         EngineEvent::BatchProblem(problem) => {
+                            if let Some(demo) = problem.demo {
+                                clips.demo_skipped(demo);
+                            }
                             let payload = clip_evidence.note_skipped(&problem, &demo_names);
                             let _ = app_emitter.emit("capture_demo_skipped", payload);
                         }
