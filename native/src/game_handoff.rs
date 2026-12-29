@@ -416,19 +416,20 @@ impl GameHandoff {
     /// The hook's word that the game froze or came back (#2388), or that it
     /// met a problem (#1602, [`crate::capture_engine::is_game_news`]), is no
     /// line of the command order: a freeze comes from its watchdog thread
-    /// whenever the game stops or starts drawing, to the live reader only,
-    /// and a problem whenever it is met, to the live reader or one that comes
+    /// whenever the game stops or starts drawing, to the live reader only, and
+    /// a problem whenever it is met, to the live reader or one that comes
     /// within 30 s. So it is never counted as left out, dropped or the start
     /// of a source's grace (a `GAME_FROZEN` while the game is frozen past the
-    /// start would otherwise let the earlier batch's summary back in). It goes on in the place it arrived among the lines
-    /// that go on, where Last Batch's freeze mark (#2406) reads which clip it
-    /// fell in: at once when its source has held nothing since the start
-    /// went; behind a line held since then it waits in its place, so a
-    /// give-up lets it go after it, and the echo lets it go ahead of itself
-    /// while it drops the rest. That line started the source's grace, so the
-    /// warning waits for the grace at most, and only while it runs. Lines
-    /// held from before the start hold it back not at all: the game says
-    /// nothing of this batch's clips before the start reaches it.
+    /// start would otherwise let the earlier batch's summary back in). It goes
+    /// on in the place it arrived among the lines that go on, where Last
+    /// Batch's freeze mark (#2406) reads which clip it fell in: at once when
+    /// its source has held nothing since the start went; behind a line held
+    /// since then it waits in its place, so a give-up lets it go after it, and
+    /// the echo lets it go ahead of itself while it drops the rest. That line
+    /// started the source's grace, so the warning waits for the grace at most,
+    /// and only while it runs. Lines held from before the start hold it back
+    /// not at all: the game says nothing of this batch's clips before the
+    /// start reaches it.
     pub fn sort(&mut self, read: impl IntoIterator<Item = Marker>) -> Sorted {
         let mut sorted = Sorted::default();
         let after_start = self.sent.map(|_| Instant::now());

@@ -22,6 +22,8 @@
 //! the queue to it one line at a time. Lines queued before Studio connects
 //! are kept and sent on connect, and a line that fails to write is sent again
 //! after the next connect, so a slow or reconnecting Studio misses nothing.
+//! The exception is a problem (`GAME_PROBLEM`, #1602): it is dropped when its
+//! reader goes, since the next reader's batch has nothing to do with it.
 //! While nothing is being written the thread checks every half second whether
 //! the reader has gone, and lets it go, so the next reader (the next batch's,
 //! in a game left open, #725) connects at once.
