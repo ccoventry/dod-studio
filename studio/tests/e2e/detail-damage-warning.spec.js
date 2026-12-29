@@ -65,7 +65,7 @@ test('the count leaves out highlights the Player filter hides', async ({ page })
 test('a damaged demo with no highlights still warns', async ({ page }) => {
   await show(page, 'empty');
   await expect(warning(page)).toContainText('Damaged at 0:20');
-  await expect(page.locator('#detail-streaks-container')).toContainText('No highlights detected in this demo.');
+  await expect(page.locator('#detail-streaks-container')).toContainText('No highlights detected before the damage.');
 });
 
 test('damage Repair cannot fix does not tell the user to repair', async ({ page }) => {
