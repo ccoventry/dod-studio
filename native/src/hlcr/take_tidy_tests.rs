@@ -131,6 +131,19 @@ fn the_obs_state_file_beside_the_json_keeps_the_folder() {
 }
 
 #[test]
+fn a_partial_a_crash_left_goes_with_the_json() {
+    let setup = Setup::new("partial");
+    let block = setup.json_only("session_1", "dodstudio_chain_01_b0", 120);
+    std::fs::write(block.join(TAKE_FILE_PARTIAL), b"{\"form").unwrap();
+    let plan = find(&setup.root());
+    assert_eq!(plan.folders, vec![block.clone()]);
+    let run = tidy(&plan.folders, &setup.root());
+    assert!(run.failed.is_empty(), "{:?}", run.failed);
+    assert!(!block.exists());
+    assert_eq!(take_record::read(&block).unwrap().capture_fps, 120);
+}
+
+#[test]
 fn a_broken_json_is_left_alone_and_listed() {
     let setup = Setup::new("broken");
     let block = setup

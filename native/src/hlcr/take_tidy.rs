@@ -10,7 +10,8 @@
 //!
 //! What may go is narrow on purpose: a real folder strictly inside the folder
 //! the user picked, holding exactly one entry, a `dodstudio_take.json` this
-//! build can read. A folder holding anything else is never touched; one whose
+//! build can read (and at most the partial of it that a crash left, which
+//! goes with it). A folder holding anything else is never touched; one whose
 //! file or folder is read-only, whose file can't be read, whose record would
 //! replace another, or a `take*` folder whose block holds anything else is
 //! left alone and listed, so the user sees why. Never a Destinations folder
@@ -27,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::take_delete::{Tidied, is_link, remove_emptied_folder, strictly_inside};
-use super::take_meta::{self, SessionMeta, TAKE_FILE};
+use super::take_meta::{self, SessionMeta, TAKE_FILE, TAKE_FILE_PARTIAL};
 use super::take_record;
 use crate::messages::take_tidy as msg;
 
@@ -395,10 +396,12 @@ fn tidy_folder(folder: &Path, root: &Path, protected: &[PathBuf]) -> Result<bool
         if !read_back {
             return Err(TidyError::RecordNotReadBack(folder.to_path_buf()));
         }
-        std::fs::remove_file(&file).map_err(|source| TidyError::RemoveFile {
-            folder: folder.to_path_buf(),
-            source,
-        })?;
+        for path in listing.partial.iter().chain([&file]) {
+            std::fs::remove_file(path).map_err(|source| TidyError::RemoveFile {
+                folder: folder.to_path_buf(),
+                source,
+            })?;
+        }
         Ok(true)
     })?;
     std::fs::remove_dir(folder).map_err(|source| TidyError::RemoveFolder {
@@ -464,8 +467,10 @@ struct Listing {
     /// Real subfolders, links, junctions and the system folders left out.
     subfolders: Vec<PathBuf>,
     /// The folder's `dodstudio_take.json`, when that regular file is the
-    /// only entry in it.
+    /// only entry in it, `partial` aside.
     only_take_file: Option<PathBuf>,
+    /// A partial `dodstudio_take.json` a crash mid-write left.
+    partial: Option<PathBuf>,
     /// The folder holds nothing at all.
     is_empty: bool,
 }
@@ -474,6 +479,7 @@ fn list(dir: &Path) -> std::io::Result<Listing> {
     let mut subfolders = Vec::new();
     let mut entries = 0usize;
     let mut take_file = None;
+    let mut partial = None;
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         entries += 1;
@@ -486,11 +492,14 @@ fn list(dir: &Path) -> std::io::Result<Listing> {
             }
         } else if file_type.is_file() && name.eq_ignore_ascii_case(TAKE_FILE) {
             take_file = Some(entry.path());
+        } else if file_type.is_file() && name.eq_ignore_ascii_case(TAKE_FILE_PARTIAL) {
+            partial = Some(entry.path());
         }
     }
     Ok(Listing {
         subfolders,
-        only_take_file: take_file.filter(|_| entries == 1),
+        only_take_file: take_file.filter(|_| entries == 1 + usize::from(partial.is_some())),
+        partial,
         is_empty: entries == 0,
     })
 }

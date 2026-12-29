@@ -1,0 +1,148 @@
+//! How a take's file is saved: whole or not at all, through a partial beside
+//! it (`save`, `read_file`).
+
+use super::*;
+use crate::test_support::Scratch;
+
+/// `<capture>/<session>/<block>/take0000`: the guard to hold, the block
+/// folder (where the file goes) and the take folder.
+fn block_with_take(name: &str) -> (Scratch, PathBuf, PathBuf) {
+    let root = Scratch::new(format_args!("take_meta_save_{name}"));
+    let block = root.join("session_x").join("dodstudio_chain_01_b0");
+    let take = block.join("take0000");
+    std::fs::create_dir_all(&take).expect("take dirs");
+    (root, block, take)
+}
+
+fn attempt_at(started_unix_ms: u64, stream: &str) -> RenderAttempt {
+    // Read, not built, so a field added to an attempt needs no change here.
+    serde_json::from_value(serde_json::json!({
+        "started_unix_ms": started_unix_ms,
+        "stream": stream,
+        "codec": "prores",
+        "fps": 300,
+        "outcome": "started",
+    }))
+    .expect("an attempt")
+}
+
+#[test]
+fn the_partial_is_one_of_our_own_files() {
+    // The name the partial really has, not only the constant's.
+    let partial = super::super::take_record::partial_path(Path::new(TAKE_FILE));
+    assert_eq!(partial, Path::new(TAKE_FILE_PARTIAL));
+    assert!(is_metadata(partial.as_os_str()));
+}
+
+/// Another name for the bytes on disk: a save that writes into the file
+/// changes them too, one that puts a new file in its place doesn't.
+fn same_bytes(block: &Path) -> PathBuf {
+    let other_name = block.join("same_bytes.txt");
+    std::fs::hard_link(block.join(TAKE_FILE), &other_name).expect("hard link");
+    other_name
+}
+
+#[test]
+fn a_render_s_history_goes_into_a_new_file_so_a_cut_off_write_loses_nothing() {
+    let (_root, block, take) = block_with_take("whole");
+    write(&block, &SessionMeta::new("session_x", 120)).expect("write");
+    let before = std::fs::read(block.join(TAKE_FILE)).unwrap();
+    let other_name = same_bytes(&block);
+    record_render_start(&take, &attempt_at(1, "all")).expect("start");
+    assert_eq!(std::fs::read(other_name).unwrap(), before);
+    assert_eq!(read_history(&take).len(), 1);
+}
+
+#[test]
+fn the_batchs_end_goes_into_a_new_file_so_a_cut_off_write_loses_nothing() {
+    let (_root, block, take) = block_with_take("whole_end");
+    record_render_start(&take, &attempt_at(1, "all")).expect("start");
+    let before = std::fs::read(block.join(TAKE_FILE)).unwrap();
+    let other_name = same_bytes(&block);
+    write_keeping_renders(&block, SessionMeta::new("session_x", 120)).expect("write");
+    assert_eq!(std::fs::read(other_name).unwrap(), before);
+    assert_eq!(recorded_fps(&take), Some(120));
+}
+
+/// The partial's name is taken by a folder, so the new file can't be
+/// written, as on a full disk.
+#[test]
+fn a_save_that_fails_leaves_the_file_as_it_was() {
+    let (_root, block, take) = block_with_take("save_fails");
+    write(&block, &SessionMeta::new("session_x", 120)).expect("write");
+    std::fs::create_dir(block.join(TAKE_FILE_PARTIAL)).unwrap();
+    assert!(record_render_start(&take, &attempt_at(1, "all")).is_err());
+    assert_eq!(recorded_fps(&take), Some(120));
+}
+
+#[test]
+fn a_save_leaves_no_partial_and_replaces_one_a_crash_left() {
+    let (_root, block, take) = block_with_take("partial");
+    std::fs::write(block.join(TAKE_FILE_PARTIAL), b"{\"form").unwrap();
+    record_render_start(&take, &attempt_at(1, "all")).expect("start");
+    assert_eq!(read_history(&take).len(), 1);
+    assert!(!block.join(TAKE_FILE_PARTIAL).exists());
+}
+
+/// A power cut between losing the old file and naming the new one.
+#[test]
+fn a_whole_partial_answers_for_a_missing_file_and_half_of_one_does_not() {
+    let (_root, block, take) = block_with_take("partial_only");
+    let whole = serde_json::to_vec(&SessionMeta::new("session_x", 120)).unwrap();
+    std::fs::write(block.join(TAKE_FILE_PARTIAL), &whole).unwrap();
+    assert_eq!(recorded_fps(&take), Some(120));
+    assert_eq!(
+        read_exact(&[&take, &block]).map(|m| m.map(|m| m.capture_fps)),
+        Ok(Some(120))
+    );
+    std::fs::write(block.join(TAKE_FILE_PARTIAL), &whole[..whole.len() / 2]).unwrap();
+    assert_eq!(read_for_take(&take), None);
+    assert_eq!(read_exact(&[&take, &block]), Ok(None));
+}
+
+#[test]
+fn a_read_only_file_is_refused_and_keeps_what_it_says() {
+    let (_root, block, take) = block_with_take("read_only");
+    write(&block, &SessionMeta::new("session_x", 120)).expect("write");
+    let set_read_only = |yes| {
+        let mut permissions = std::fs::metadata(block.join(TAKE_FILE))
+            .unwrap()
+            .permissions();
+        permissions.set_readonly(yes);
+        std::fs::set_permissions(block.join(TAKE_FILE), permissions).unwrap();
+    };
+    set_read_only(true);
+    let refused = record_render_start(&take, &attempt_at(1, "all"));
+    set_read_only(false);
+    assert_eq!(
+        refused.map_err(|e| e.kind()),
+        Err(std::io::ErrorKind::PermissionDenied)
+    );
+    assert_eq!(read_history(&take), []);
+    assert_eq!(recorded_fps(&take), Some(120));
+}
+
+/// A program that opened the file without delete sharing (a virus scan)
+/// for a moment: the save waits for it rather than losing the render.
+#[cfg(windows)]
+#[test]
+fn a_save_waits_for_a_reader_that_lets_go() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 0x1;
+    let (_root, block, take) = block_with_take("held");
+    write(&block, &SessionMeta::new("session_x", 120)).expect("write");
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(block.join(TAKE_FILE))
+        .unwrap();
+    let letting_go = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        drop(held);
+    });
+    let saved = record_render_start(&take, &attempt_at(1, "all"));
+    letting_go.join().unwrap();
+    assert!(saved.is_ok(), "{saved:?}");
+    assert_eq!(read_history(&take).len(), 1);
+    assert!(!block.join(TAKE_FILE_PARTIAL).exists());
+}

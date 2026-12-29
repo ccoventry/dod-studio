@@ -1,9 +1,13 @@
 //! A remove refused because another program has the file open, and trying it
 //! again for a moment (#2013): a virus scan or a thumbnail reader opens a new
 //! video briefly, and a take delete should wait that out rather than fail.
+//! A file replaced by a rename (`rename_over`) waits the same way.
 
+use std::path::Path;
 use std::time::Duration;
 
+/// Windows' "access is denied".
+const ERROR_ACCESS_DENIED: i32 = 5;
 /// Windows' "the process cannot access the file because it is being used by
 /// another process".
 pub const ERROR_SHARING_VIOLATION: i32 = 32;
@@ -37,11 +41,29 @@ pub fn is_in_use(error: &std::io::Error) -> bool {
 /// Runs `remove` again, up to [`IN_USE_TRIES`] times [`IN_USE_PAUSE`] apart,
 /// while it fails with [`is_in_use`]. Blocking. `remove` must pick up where it
 /// stopped (`remove_dir_all` does); its last result is returned.
-pub fn retry_while_in_use<T>(mut remove: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+pub fn retry_while_in_use<T>(remove: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    retry_while(is_in_use, remove)
+}
+
+/// Renames `from` over `to`, tried again like [`retry_while_in_use`] while
+/// another program has either of them open. Windows mostly answers that with
+/// [`ERROR_ACCESS_DENIED`], so that counts too here; a read-only `to` answers
+/// the same, so check for one first or it is waited on for nothing. Blocking.
+pub fn rename_over(from: &Path, to: &Path) -> std::io::Result<()> {
+    retry_while(
+        |e| is_in_use(e) || (cfg!(windows) && e.raw_os_error() == Some(ERROR_ACCESS_DENIED)),
+        || std::fs::rename(from, to),
+    )
+}
+
+fn retry_while<T>(
+    refused_for_now: impl Fn(&std::io::Error) -> bool,
+    mut op: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
     let mut tries = 1;
     loop {
-        match remove() {
-            Err(e) if is_in_use(&e) && tries < IN_USE_TRIES => {
+        match op() {
+            Err(e) if refused_for_now(&e) && tries < IN_USE_TRIES => {
                 tries += 1;
                 std::thread::sleep(IN_USE_PAUSE);
             }
