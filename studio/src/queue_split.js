@@ -16,7 +16,7 @@ import { SHORT_MAP_SECONDS } from './split_pane.js';
 import { splitProgressView } from './split_progress.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
 import { durationTextMs } from './time_format.js';
-import { carryReport, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
+import { carryReport, firstMapPieceIn, keepQueuedPieceWork, matchSplitHighlights } from './split_carry.js';
 import { highlightsSetAside, keepSetAside } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { renameUidsInTakeIndex } from './take_index.js';
@@ -24,7 +24,7 @@ import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { alreadySentence, cutShortSentence, leftOutSentence, splitDoneToastType, splitPieces } from './split_left_out.js';
-import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
+import { DEMO_JOB, beginDemoJob, isDemoJobRunning, refuseDemoJobDuringRescan } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 /**
@@ -32,10 +32,13 @@ import { STRINGS } from './strings.js';
  *   getDemos() the queue, removeDemo(demo) take one row out of it,
  *   scan(paths, opts) main.js's triggerAutoScan, getTakeIndex() the
  *   project's take index, refreshQueue() redraw the queue and the selected
- *   demo and mark the project changed, and pickedDemosPresent()
- *   project_demos.js's missing/changed check.
+ *   demo and mark the project changed, pickedDemosPresent()
+ *   project_demos.js's missing/changed check, and replaceInGroup(gone,
+ *   replacement) demo_groups.js's replacePart.
  */
-export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, refreshQueue, pickedDemosPresent }) {
+export function createQueueSplit({
+  getDemos, removeDemo, scan, getTakeIndex, refreshQueue, pickedDemosPresent, replaceInGroup = () => {},
+}) {
   // The queue's line and bar (queue_progress.js) say how the split is going,
   // the scan of the maps it writes included (#951); `update(SplitProgress)`,
   // when given, also feeds the row's own bar.
@@ -72,6 +75,8 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   // job registry is the one record of both, matched by pathKey.
   async function splitQueuedDemo(demo, { update } = {}) {
     if (isDemoJobRunning(demo, DEMO_JOB.SPLIT)) return false;
+    // Rescan Recent Sessions would open another session before it ended (#2262).
+    if (refuseDemoJobDuringRescan(demo.path)) return false;
     // Its events name the file it started on, whatever the row points at since.
     const startedOn = demo.path;
     const endJob = beginDemoJob(startedOn, DEMO_JOB.SPLIT);
@@ -119,12 +124,25 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     // there, or one written again under the name of a cut-short file, whose
     // row the scan reads again and keeps the work of.
     const queued = written.filter((w) => getDemos().some((d) => samePath(d.path, w.path))).map((w) => w.path);
+    const keepInGroup = (demos) => {
+      const piece = firstMapPieceIn(written, demos);
+      if (piece) replaceInGroup(demo, piece);
+    };
+    // The scan doesn't add a piece that is in the queue already (#2368), so
+    // that one takes the original's place in its group here.
+    keepInGroup(getDemos());
     showToast(STRINGS.MAIN.queueSplitDone(name, written.map((w) => fileNameOf(w.path))) + alreadySentence(already)
       + cutShortSentence(cutShort) + leftOutSentence(leftOut, name), splitDoneToastType(leftOut), 6000);
     try {
       await scan(written.map((w) => w.path), {
         pickedFiles: true,
         within: nest(place, [SPLIT_SHARE, 100], `${line}: ${STRINGS.MAIN.QUEUE_SPLIT_ADDING}`),
+        // The original stood for its first map only, so the piece written
+        // for map 0 is the same part: it takes the original's place in its
+        // demo group inside the scan, before the scan's match grouping would
+        // ask to group the parts again (#2263), as Repair & Split's does
+        // (queue_repair.js); later maps' pieces are rows of their own.
+        beforeGrouping: keepInGroup,
       });
       carryWork(demo, written, queued);
     } finally {

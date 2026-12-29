@@ -11,8 +11,9 @@ html.new-ui[data-page="demos"] #pane-details-config {
   padding: 0;
   background: var(--bg);
   /* Under an HLTV demo's Player box, which stays on top, and the outline's own room at
-     both ends; highlights_foot.js adds the bottom line's height. */
-  scroll-padding: 48px 0 calc(var(--highlights-foot, 0px) + 6px);
+     both ends; highlights_foot.js adds the bottom line's height. At that end also what a
+     box has under its caret, which is all a browser brings into sight of it. */
+  scroll-padding: 48px 0 calc(var(--highlights-foot, 0px) + 10px);
 }
 
 /* Its last line stays at the bottom of the window, however few highlights there are. */

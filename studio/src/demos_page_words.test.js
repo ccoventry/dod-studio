@@ -64,6 +64,8 @@ describe('the Demos page\'s words, said from the catalog', () => {
       removedUntracked: MAIN.removedUntrackedToast(n, '', ''),
       kept: MAIN.keptWithTrackedWork(n),
       older: REVIEW.startedToast(5, false, n),
+      noLikely: REVIEW.noLikelyLeft(n),
+      keptTitle: STRINGS.LIKELY_KEEPS.keptTitle(n, n),
       loaded: MAIN.loadedDemosToast(n),
       attention: QUEUE_ATTENTION.barText(n, { damaged: n }),
       removeFromAttention: QUEUE_ATTENTION.removeAllConfirm(n, n),

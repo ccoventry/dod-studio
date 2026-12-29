@@ -8,8 +8,13 @@ import { hookDllOverrideAllowed, logFrontendEvent } from './ipc_bridge.js';
 import { createClipsPage } from './clips_page.js';
 import { countPageClips } from './clips_page_logic.js';
 import { createDemosPage } from './demos_page.js';
+import { createHelpPage } from './help_page.js';
 import { createHighlightsSide } from './highlights_side.js';
 import { createPageShell } from './page_shell.js';
+import { renamePlaces } from './place_names.js';
+import { createSettingsPage } from './settings_page.js';
+import { createSetupPage } from './setup_page.js';
+import { createPopUps } from './pop_ups.js';
 import { STRINGS } from './strings.js';
 
 const BOX = '#config-new-ui';
@@ -28,6 +33,13 @@ export function applyNewUi(value) {
   const box = document.querySelector(BOX);
   if (box) box.checked = saved;
 }
+
+/** Settles once start-up has shown the new look, or left it off. */
+let started = Promise.resolve();
+export const newUiStarted = () => started;
+
+/** Whether the new look shows now, whatever is saved. */
+export const isNewUiShown = () => document.documentElement.classList.contains('new-ui');
 
 /** What the sidebar shows of the project: `{ path, unsaved, newer, clips, demos }`,
  *  `newer` being what to know when a newer build saved it. */
@@ -51,23 +63,37 @@ export function projectSummary({ session, demos, takeIndex }) {
  *   `clips` with what else clips_page.js needs of the project, and persist() to
  *   save the settings file.
  */
-export async function startNewUi({ session, getDemos, getTakeIndex, reviewMode, copies, addDemos, clips, persist }) {
+export function startNewUi(app) {
+  started = start(app);
+  return started;
+}
+
+async function start({ session, getDemos, getTakeIndex, reviewMode, copies, addDemos, clips, persist }) {
   if (!await hookDllOverrideAllowed()) return;
   const box = document.querySelector(BOX);
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
-  const demosPage = createDemosPage({ getDemos, reviewMode, copies });
+  const demosPage = createDemosPage({ getDemos, reviewMode, copies, persist });
   const clipsPage = createClipsPage({ getDemos, getTakeIndex, ...clips });
   const highlightsSide = createHighlightsSide({ getDemos, reviewMode, getTakeIndex, copies, addDemos, batch: clipsPage.batch, openClips: clipsPage.openOn });
-  const pages = [shell, demosPage, highlightsSide, clipsPage];
-  const show = () => pages.forEach((page) => page.show());
+  const pages = [shell, demosPage, highlightsSide, clipsPage, createSettingsPage(), createHelpPage(), createSetupPage(shell), createPopUps()];
+  const show = () => {
+    pages.forEach((page) => page.show());
+    renamePlaces();
+  };
   // The frame last: the pages stand in it.
-  const hide = () => pages.toReversed().forEach((page) => page.hide());
+  const hide = () => {
+    pages.toReversed().forEach((page) => page.hide());
+    renamePlaces();
+  };
   if (box.checked) show();
   box.addEventListener('change', () => {
     saved = box.checked;
+    // The switch itself moves, and takes the keyboard along.
+    const focused = document.activeElement === box;
     if (saved) show();
     else hide();
+    if (focused) box.focus();
     logFrontendEvent(saved ? STRINGS.NEW_UI.onLog : STRINGS.NEW_UI.offLog);
     persist();
   });

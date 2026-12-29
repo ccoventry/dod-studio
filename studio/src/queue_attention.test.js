@@ -18,7 +18,7 @@ vi.mock('./repair_status.js', () => ({ mapsToSplit: vi.fn(async () => []), offer
 vi.mock('./split_status.js', () => ({ isAlreadySplit: () => false, splitStatus: { last: () => null, check: vi.fn() } }));
 vi.mock('./themed_confirm.js', () => ({ isDialogOpenBesides: vi.fn(() => false), themedConfirm: vi.fn() }));
 vi.mock('./take_index.js', () => ({ isDemoTracked: () => true }));
-vi.mock('./queue_demo_jobs.js', () => ({ refuseBusyDemos: (demos) => demos }));
+vi.mock('./queue_demo_jobs.js', async (orig) => ({ ...(await orig()), refuseBusyDemos: (demos) => demos }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('./map_warnings.js', () => ({ onMapProblemsChange: vi.fn(), visibleMapProblems: () => [] }));
 vi.mock('./list_editor.js', () => ({ TRASH_ICON_SVG: '<svg></svg>' }));
