@@ -6,6 +6,7 @@
 // (detail_pane.js); its header stays in the page, hidden, where the ⋯ and the sidebar's
 // Open the game press them.
 
+import { noHighlightsText } from './after_damage_logic.js';
 import { button, el, find, retext } from './shell_nodes.js';
 import { collectClips } from './clips_page_logic.js';
 import { createContextMenu } from './context_menu.js';
@@ -125,7 +126,7 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, batch
         pressed('#btn-launch-preview', STRINGS.HIGHLIGHTS.LAUNCH_PREVIEW_BUTTON),
         pressed('#view-telemetry-btn', STRINGS.CONTEXT_MENU.OPEN_IN_ANALYZER),
         { separator: true },
-        { label: S.TICK_ALL, title: S.TICK_ALL_TITLE, disabled: !shown.demos.some((demo) => demo.streaks?.length) && STRINGS.HIGHLIGHTS.EMPTY_NO_STREAKS, onSelect: tickAll },
+        { label: S.TICK_ALL, title: S.TICK_ALL_TITLE, disabled: !shown.demos.some((demo) => demo.streaks?.length) && noHighlightsText(shown.demos), onSelect: tickAll },
       ],
     });
   }
