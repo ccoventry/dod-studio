@@ -3,7 +3,7 @@
 //! chains to the client's real function.
 
 use std::ffi::{c_char, c_void};
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
 use super::client_cmd::watch_client_commands;
 use super::frame::tramp_hud_frame;
@@ -142,6 +142,7 @@ pub(super) unsafe extern "C" fn tramp_initialize(
     engfuncs: *mut ClEngineFuncsPartial,
     version: i32,
 ) -> i32 {
+    client_starts();
     if !engfuncs.is_null() {
         ENGFUNCS.store(engfuncs, Ordering::Release);
         unsafe {
@@ -401,22 +402,44 @@ pub(super) unsafe extern "C" fn tramp_hud_add_entity(
     drawn
 }
 
-/// Set once `client.dll`'s `HUD_Shutdown` has run: the game is quitting.
-static CLIENT_SHUT_DOWN: AtomicBool = AtomicBool::new(false);
+/// Which client is running: even while one is (0 for the session's first),
+/// odd from its `HUD_Shutdown` until another one is initialised, which only
+/// an engine restart does (#2353).
+static CLIENT_LIFE: AtomicU32 = AtomicU32::new(0);
 
-/// Whether the client has shut down. Once it has, the engine frees every
+/// The running client's number, or `None` once it has shut down: the game is
+/// quitting, or the engine is restarting. From then on the engine frees every
 /// cvar the client side registered, ours included, before SDL takes the
 /// window down, so a cvar pointer must not be read any more: `ShowWindow`
 /// reaching `behind_imports` read a freed `ds_capture_stay_behind` and
-/// crashed the game as it quit (#1080).
-pub fn client_shut_down() -> bool {
-    CLIENT_SHUT_DOWN.load(Ordering::Acquire)
+/// crashed the game as it quit (#1080), and so did the hang reporter's thread
+/// (#2358). `setting::Cvar` checks this on every read.
+#[inline]
+pub fn client_life() -> Option<u32> {
+    let life = CLIENT_LIFE.load(Ordering::Acquire);
+    life.is_multiple_of(2).then_some(life)
+}
+
+/// Notes that a client is being initialised. Says so when another one has shut
+/// down before it.
+fn client_starts() {
+    if client_life().is_some() {
+        return;
+    }
+    CLIENT_LIFE.fetch_add(1, Ordering::AcqRel);
+    unsafe {
+        crate::debug::report(
+            "Initialize: the engine started the client again; our settings are read again once they are registered",
+        )
+    };
 }
 
 /// Marks the client shut down before `client.dll`'s own `HUD_Shutdown` runs,
-/// so nothing reads our cvars past this point.
+/// so nothing reads the cvars registered with it past this point.
 pub(super) unsafe extern "C" fn tramp_hud_shutdown() {
-    if !CLIENT_SHUT_DOWN.swap(true, Ordering::AcqRel) {
+    if client_life().is_some() {
+        super::loader::note_engine_at_shutdown();
+        CLIENT_LIFE.fetch_add(1, Ordering::AcqRel);
         unsafe {
             crate::debug::report("HUD_Shutdown: the game is quitting; our cvars are no longer read")
         };
@@ -626,6 +649,60 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
+    use crate::engine::CvarSPartial;
+    use crate::setting::{Cvar, Setting};
+
+    fn engine_cvar(value: f32) -> *mut CvarSPartial {
+        Box::leak(Box::new(CvarSPartial {
+            name: std::ptr::null(),
+            string: std::ptr::null(),
+            flags: 0,
+            value,
+            next: std::ptr::null_mut(),
+        }))
+    }
+
+    /// The engine frees the cvars after `HUD_Shutdown` (#1080, #2358). A
+    /// client that starts after that registers its own; a pointer kept from
+    /// the one before it stays unread.
+    fn a_cvar_is_read_only_while_its_client_runs() {
+        let (kept, registered_again) = (Cvar::new(), Cvar::new());
+        let setting = Setting::new("ds_test_setting", true);
+        for cvar in [&kept, &registered_again, &setting.cvar] {
+            cvar.set(engine_cvar(0.0));
+            assert_eq!(cvar.value(), Some(0.0));
+        }
+
+        // Safety: no real export is stored, so it only marks the shutdown.
+        unsafe { super::tramp_hud_shutdown() };
+        assert_eq!(super::client_life(), None);
+        for cvar in [&kept, &registered_again, &setting.cvar] {
+            assert_eq!(cvar.value(), None);
+            assert!(cvar.ptr().is_null());
+        }
+        assert!(setting.on(), "its default, not the user's 0");
+        registered_again.set(engine_cvar(1.0));
+        assert_eq!(registered_again.value(), None, "no client to own it");
+
+        assert!(super::REAL_INITIALIZE.load(Ordering::Acquire).is_null());
+        // Safety: a null engine table and no real export: nothing is read.
+        unsafe { super::tramp_initialize(std::ptr::null_mut(), 7) };
+        assert_eq!(super::client_life(), Some(2));
+        registered_again.set(engine_cvar(2.0));
+        assert_eq!(registered_again.value(), Some(2.0));
+        assert_eq!(kept.value(), None, "freed with the client before");
+    }
+
+    #[test]
+    fn a_shutdown_ends_every_cvar_registered_before_it() {
+        crate::own_process::in_own_process(
+            "engine::client_exports::tests::a_shutdown_ends_every_cvar_registered_before_it",
+            a_cvar_is_read_only_while_its_client_runs,
+        );
+    }
+
     /// After the client's own code, the view would be worked out from the
     /// leftover for one frame each time the game writes one (#1958).
     #[test]

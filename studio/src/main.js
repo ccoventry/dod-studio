@@ -418,7 +418,6 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Top nav, Configuration tabs and Capture Studio subtabs: nav_tabs.js.
   startNavTabs();
-  startNewUi({ session: projectSession, getDemos: queue.getDemos, getTakeIndex: () => takeIndex, persist: () => persistAppSettings() }); // the new look's switch
 
   // Initialize Capture Batch UI
   // Shared by both auto-status paths (a verified capture, a finished render):
@@ -445,6 +444,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       confirmTrackedRemove: (demo) => requestTrackedDeleteConfirm(demo), removeDemo: removeQueuedDemo })),
     sameHighlights,
   });
+  startNewUi({ session: projectSession, getDemos: queue.getDemos, getTakeIndex: () => takeIndex, reviewMode, clips: { queue, sameHighlights, getProjectTeams: () => projectTeams, markDirty: () => markProjectDirty() }, persist: () => persistAppSettings() }); // the new look's switch
   // Right-click menu on the queue's rows: demo_context_menu.js.
   startDemoContextMenu({ startReview: reviewMode.startReview, ensureDemoFiles, demoGroupActions: demoGroups.menuActions });
   // The in-game Review tab's From the start / From here (#1142).
@@ -496,11 +496,12 @@ window.addEventListener("DOMContentLoaded", async () => {
     ),
     onSettingsChange: persistAppSettings,
   });
-  // "After a clip is finished" (#644): the setting, and the backend's reports.
-  initTakeCleanup({ onSettingsChange: persistAppSettings });
+  // "After a clip is finished" (#644): the setting, and the backend's reports. It and the
+  // next one decide whether a batch bigger than the drive may start.
+  initTakeCleanup({ onSettingsChange: () => { persistAppSettings(); refreshLaunchGuard(); } });
   startLastBatchDeletes(); // Last Batch hears the takes Studio deletes (#2272)
   // "Render while capturing" (#861): queues each take as the batch records it.
-  initRenderWhileCapturing({ onSettingsChange: persistAppSettings });
+  initRenderWhileCapturing({ onSettingsChange: () => { persistAppSettings(); refreshLaunchGuard(); } });
 
   // Render-batch crash-recovery prompt — checked once on startup, same
   // pattern as dev's StartupState::PendingRenderRecovery. Render is now a

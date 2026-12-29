@@ -69,6 +69,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // the warning freeze_warning.js). Raised to 2341 by #621's tags: the `shots`
     // and `through` fields a highlight carries to the page.
     ("studio/src-tauri/src/capture_manager.rs", 2341),
+    // The batch's poll loop and nothing else. Over the prompt with "Stop after
+    // this clip": which marker starts and ends a clip, and the end of a hold
+    // the hook could not report (the ask itself is in stop.rs).
+    ("native/src/capture_engine/watch.rs", 1048),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
@@ -98,11 +102,15 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
-    // Raised to 865 by the new look's switch (#2454), one more such field.
-    ("studio/src-tauri/src/settings_manager.rs", 865),
+    // Raised to 865 by the new look's switch (#2454), one more such field, and
+    // to 890 by Likely Keeps' ticks (#2463), three more, and to 910 by the answer
+    // to Setup's question and its flag (#2464), two more.
+    ("studio/src-tauri/src/settings_manager.rs", 910),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
-    // capture fits on the drive (Continue / Hold / CannotFit).
-    ("studio/src-tauri/src/capture_room_manager.rs", 1245),
+    // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
+    // Clips page's "Stop after this clip": it asks whether a take is still
+    // settling (its logic is in stop_after_clip.rs).
+    ("studio/src-tauri/src/capture_room_manager.rs", 1250),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),

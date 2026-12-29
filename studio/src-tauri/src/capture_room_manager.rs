@@ -820,6 +820,11 @@ impl CaptureRoom {
         self.lock().reports.push(clip.clone());
     }
 
+    /// A recorded take is still settling, to be handed to its render.
+    pub(crate) fn settling(&self) -> bool {
+        self.lock().settling > 0
+    }
+
     /// The game held (`BATCH_HELD`) or went on (`BATCH_GOING`). The hook
     /// repeats `BATCH_HELD` while it holds, to notice a Studio that has gone,
     /// so only a change is logged.
