@@ -12,7 +12,7 @@ pub(crate) struct BatchEnd<'a> {
     /// The footer's last line.
     pub(crate) status: &'a str,
     /// The manifest file's outcome (#19): "complete", "cancelled", "stopped"
-    /// (the app stopped it, #1685) or "error". Anything but "planned" keeps the next start's catch-up
+    /// (the app stopped it, #1685, or the user did between two clips) or "error". Anything but "planned" keeps the next start's catch-up
     /// (#545) from checking the batch again.
     pub(crate) outcome: &'a str,
     /// The batch failed: the line and toasts say so.
@@ -67,6 +67,20 @@ impl<'a> BatchEnd<'a> {
         }
     }
 
+    /// The user pressed "Stop after this clip": every clip up to there is
+    /// whole, so it is no Cancel, and nothing went wrong.
+    pub(crate) fn stopped_after_clip(records: Records) -> Self {
+        BatchEnd {
+            status: "Stopped after a clip",
+            outcome: "stopped",
+            error: false,
+            records,
+            cut_by: CutBy::AfterClip,
+            clips: ClipEvidence::default(),
+            stopped_for: None,
+        }
+    }
+
     /// The footer's last `capture_status` event, with how many clips landed
     /// (`None` when no takes were checked). A stop for room adds its keys
     /// (#1685); the frontend reads them to say it was not a Cancel.
@@ -98,6 +112,8 @@ impl<'a> BatchEnd<'a> {
             status["stopped_for"] = "room".into();
             status["stopped_clip"] = (*clip).into();
             status["stopped_why"] = why.as_str().into();
+        } else if self.cut_by == CutBy::AfterClip {
+            status["stopped_for"] = "after_clip".into();
         }
         status
     }

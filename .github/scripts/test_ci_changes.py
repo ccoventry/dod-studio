@@ -83,17 +83,23 @@ class AreaTests(unittest.TestCase):
     def test_python_tools_run_only_the_python_job(self):
         self.assertEqual(on(["tools/agent-kit/merge_train.py"]), {"web_python"})
 
-    def test_hook_tools_python_runs_the_python_job(self):
+    def test_hook_tools_python_runs_only_the_python_job(self):
         # Its Hook tools tests step runs goldsrc-hooks/tools/'s tests (#1780);
-        # rust and hooks come from the goldsrc-hooks/ prefix (#1798).
-        self.assertIn("web_python", on(["goldsrc-hooks/tools/game_probe.py"]))
-        self.assertIn("web_python", on(["goldsrc-hooks/tools/test_name_hw_dll.py"]))
-        self.assertNotIn("hd_tools", on(["goldsrc-hooks/tools/game_probe.py"]))
+        # no Rust or 32-bit hook job reads these files (#1798).
+        for path in ("goldsrc-hooks/tools/game_probe.py", "goldsrc-hooks/tools/test_name_hw_dll.py",
+                     "goldsrc-hooks/tools/crash_report.py"):
+            self.assertEqual(on([path]), {"web_python"}, path)
+
+    def test_a_hook_source_beside_a_hook_tool_still_runs_rust_and_hooks(self):
+        self.assertEqual(on(["goldsrc-hooks/tools/game_probe.py", "goldsrc-hooks/src/lib.rs"]),
+                         {"rust", "hooks", "web_python"})
+        self.assertEqual(on(["goldsrc-hooks/ui/Commands.txt"]), {"rust", "hooks"})
 
     def test_hd_scripts_run_the_hd_tools_job(self):
         # Their tests need numpy, Pillow and SciPy, so they have a job of their
-        # own (#1797); every .py also runs the Python job's compile step.
-        self.assertEqual(on(["goldsrc-hooks/tools/hd/models_hd.py"]), {"rust", "hooks", "web_python", "hd_tools"})
+        # own (#1797); every .py also runs the Python job's compile step. Rust
+        # too: tests in native/src/hd/ read them and the app ships them (#1798).
+        self.assertEqual(on(["goldsrc-hooks/tools/hd/models_hd.py"]), {"rust", "web_python", "hd_tools"})
         self.assertIn("hd_tools", on(["goldsrc-hooks/tools/hd/requirements.txt"]))
 
     def test_the_apps_wheel_list_runs_the_hd_tools_job(self):

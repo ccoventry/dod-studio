@@ -21,8 +21,8 @@ fn an_unlocked_file_is_removed_on_the_first_attempt() {
 // already includes FILE_SHARE_DELETE, so holding a plain handle open
 // would not actually block a delete and this test would pass without the
 // retry loop doing anything. `share_mode(1)` (FILE_SHARE_READ only,
-// matching the pattern already used in `capture_engine.rs`'s demo-copy
-// path) withholds delete sharing, which is what reproduces a file hl.exe
+// matching the pattern already used in `capture_engine/workspace.rs`'s
+// demo-copy path) withholds delete sharing, which is what reproduces a file hl.exe
 // still has open the way this function exists to wait out.
 #[cfg(target_os = "windows")]
 #[test]

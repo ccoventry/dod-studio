@@ -147,6 +147,10 @@ html {
   --warn-cancelled: #ffeb3b;
   --warn-mark: #ffd54f;
   --system-tag: #c89650;
+  /* A highlight's status (status_colors.js) */
+  --status-pending: var(--warn-orange);
+  --status-captured: var(--info-bright);
+  --status-rendered: var(--ok);
   /* Translucent overlays */
   --shade-30: rgba(0, 0, 0, 0.3);
   --shade-40: rgba(0, 0, 0, 0.4);
