@@ -20,12 +20,12 @@ const COMMANDS = {
   // Spectating
   ds_spec_match_pov: { title: "Match the player's own view", what: "Makes a spectated first-person view look like the player's own recording: the gun's animations, the crosshair, and the camera as they crouch, go prone or crawl." },
   ds_spec_skip_recorded_gun_resets: { title: "Skip the demo's gun resets", what: "With Match the player's own view on, the gun no longer snaps back to idle in the middle of a draw, shot or reload." },
-  ds_spec_lock: { title: 'Stay on the player who died', what: "Keeps the camera on the player you're watching when they die. Without it, the game moves to the next player four seconds later." },
+  ds_spec_lock: { title: 'Stay on the player who died', what: "Keeps the camera on the player you're watching when they die. Without it, the game moves to the next player four seconds later.", note: "Studio turns this on itself when it captures an HLTV demo." },
   ds_spec_deathcam: { title: "Show the player's death cam", what: "When the player you're watching dies, shows the death cam their own recording shows, then their eyes again." },
   ds_spec_target: {
     title: 'Watch a player', what: 'Puts the camera on a player by their number, 1 to 32.',
     lines: ['Watch player 5', "List every player's number, in the console"],
-    note: 'Works while a demo plays, so a config that runs before the demo is too early.',
+    note: 'Works while a demo plays, so a config that runs before the demo is too early. When Studio captures an HLTV demo, it does this itself at every clip.',
   },
   ds_spec_hide_bars: {
     title: 'Hide the spectator bars', what: 'Takes away the two dark bars and everything on them while spectating.',
@@ -93,7 +93,7 @@ const COMMANDS = {
       BACKGROUND: { name: 'Box', value: (v) => `${v} of 255` },
     },
     caption: {
-      MAX: () => "The dashed box is the game's own four lines. The first time you go above 4 in a game, the feed empties until new kills come.",
+      MAX: () => "The dashed box is the game's own four lines. Going from 4 to more swaps in a longer list, so the kills on screen go until new ones come.",
       OFFSET: () => 'The dashed box is where the game has it in a POV demo.',
       SCALE: () => "Bigger weapon icons. The names keep their own size.",
       GAP: () => "The space between each name and the icon. It works only with HD textures on and Studio's kill-feed icons built. The line also turns on the even layout, which it needs.",
@@ -216,7 +216,8 @@ export const COMMANDS_PAGE_STRINGS = {
     copied: (line) => `Copied: ${line}`,
     COPY_FAILED: "Couldn't copy. Select the line and press Ctrl+C.",
     copyFailedLog: (line, err) => `[commands] Copying "${line}" failed: ${err}`,
-    PASTE_ANYWHERE: "Nothing is set or saved here. Paste the line into the game's console, a config, or Initial or Scheduled Commands. Initial Commands run after your configs, so a line there wins.",
+    PASTE_ANYWHERE: "Nothing is set or saved here. Paste the line into the game's console, a config, or Initial or Scheduled Commands.",
+    PASTE_ORDER: 'In a batch, Initial Commands run after your configs, so a line there wins.',
     PASTE_CONSOLE_ONLY: "Nothing is set or saved here. Type the line in the game's console: Studio refuses it in Initial and Scheduled Commands.",
     DEFAULT_LABEL: 'Default',
     RANGE_LABEL: 'Range',

@@ -252,8 +252,21 @@ describe('the lines to copy', () => {
   });
 
   it('say where a refused one goes', () => {
-    expect(whereToPaste('ds_player_spray')).toBe(S.PASTE_CONSOLE_ONLY);
-    expect(whereToPaste('ds_hud_crosshair_scale')).toBe(S.PASTE_ANYWHERE);
+    expect(whereToPaste(command('ds_player_spray'))).toBe(S.PASTE_CONSOLE_ONLY);
+    expect(whereToPaste(command('ds_hud_crosshair_scale'))).toContain(S.PASTE_ANYWHERE);
+  });
+
+  it('say Initial Commands win only where they do', () => {
+    const wins = (name) => whereToPaste(command(name)).includes(S.PASTE_ORDER);
+    ['ds_hud_crosshair_scale', 'ds_hud_deathmsg', 'ds_map_weather', 'ds_hd_enabled', 'ds_map_wind'].forEach((name) => expect(wins(name), name).toBe(true));
+    // One that does something once has nothing to win.
+    ['ds_map_clear_decals', 'ds_spec_target', 'ds_player_change_name'].forEach((name) => expect(wins(name), name).toBe(false));
+    // A capture sets this one itself (native patch::builder's SPEC_LOCK), and a
+    // note that says to set it before the demo can't stand beside it.
+    expect(wins('ds_spec_lock')).toBe(false);
+    const early = PAGE_COMMANDS.filter((c) => /Set it before/.test(textOf(c).note));
+    expect(early.length).toBe(3);
+    early.forEach((c) => expect(wins(c.name), c.name).toBe(false));
   });
 });
 
@@ -421,6 +434,8 @@ describe('the diagrams', () => {
     };
     const stock = first('MAX', 4);
     expect([stock.icon.y, stock.name.y, stock.name['font-size']]).toEqual([20, 39, 20]);
+    // A border or a box leaves the names where they are.
+    ['OUTLINE', 'BACKGROUND'].forEach((key) => expect(first(key, 4).name.y, key).toBe(39));
     // The even layout has the barrel on row 8, and a scale grows both ways.
     expect(first('GAP', 16).icon.y).toBe(28);
     const twice = first('SCALE', 2).icon;

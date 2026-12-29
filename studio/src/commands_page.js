@@ -199,7 +199,7 @@ function drawCommand(root, command, state) {
     ...(copyLine(command, state) === null ? [] : [line.node]),
     ...(controls.length > 0 && examples.length > 0 ? [el('h3', 'cp-subtitle', S.EXAMPLES_TITLE)] : []),
     ...examples,
-    el('p', 'cp-hint', whereToPaste(command.name)),
+    el('p', 'cp-hint', whereToPaste(command)),
     facts,
   );
   root.scrollTop = 0;

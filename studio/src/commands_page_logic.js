@@ -72,10 +72,16 @@ export function copyLine(command, state) {
   return state.value === null ? null : `${command.name} ${state.value}`;
 }
 
-/** Where the line can go: Studio refuses a few in its own command lists. */
-export function whereToPaste(name) {
-  const refused = tierNote(name, { scheduled: true })?.level === 'refused';
-  return refused ? S.PASTE_CONSOLE_ONLY : S.PASTE_ANYWHERE;
+/** The settings Initial Commands don't decide: Studio sets the first itself
+ *  after them, and the others are read before they run. */
+const NOT_BY_INITIAL_COMMANDS = ['ds_spec_lock', 'ds_view_fix_dark_sprites', 'ds_map_run_cfgs', 'ds_map_fix_dark_first_load'];
+
+/** Where the line can go (Studio refuses a few in its own command lists) and,
+ *  for a setting, which line wins. */
+export function whereToPaste({ name, kind, def }) {
+  if (tierNote(name, { scheduled: true })?.level === 'refused') return S.PASTE_CONSOLE_ONLY;
+  const action = kind === 'lines' && def === null;
+  return action || NOT_BY_INITIAL_COMMANDS.includes(name) ? S.PASTE_ANYWHERE : `${S.PASTE_ANYWHERE} ${S.PASTE_ORDER}`;
 }
 
 /** The default as the page words it, or null for a command that has none. A

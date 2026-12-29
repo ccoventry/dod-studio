@@ -210,7 +210,7 @@ HLAE's own
 | subcommand | does |
 | --- | --- |
 | `ds_hud_deathmsg` | status + usage |
-| `ds_hud_deathmsg max <4..127>` | lines of kill feed shown at once (default 4). The first time you go above 4 in a game, the feed on screen empties until new kills come, since the lines are then kept in a longer list; back at 4 the game's own list shows again, and above 4 once more the longer list as you left it |
+| `ds_hud_deathmsg max <4..127>` | lines of kill feed shown at once (default 4). The first time you go above 4 in a game, the feed on screen empties until new kills come, since the lines are then kept in a longer list; back at 4 the game's own list shows again, and above 4 once more the longer list as you left it, less the lines whose time ran out |
 | `ds_hud_deathmsg offset <-4096..4096>` | y the feed starts at (default 20); negative pulls it above the top of the screen |
 | `ds_hud_deathmsg offset default` | hand y back to the default layout: the game's, or with `ds_spec_hud_below_bar 1`, while spectating, just below the spectator bar (at the top while it's hidden, under the minimap while `_cl_minimap 2` shows it) |
 | `ds_hud_deathmsg block <id>...` | hide frags involving these players (replaces the set) |
@@ -233,7 +233,7 @@ HLAE's own
 | `ds_hud_deathmsg gap default` | the game's spacing: 5 px between the killer's name and the icon, none between the icon and the victim's name (the default); with the trimmed atlas that is how far every icon now sits, as a rifle always did |
 | `ds_hud_deathmsg outline <0..4> [colour] [alpha]` | outline every name that many px (default black, alpha 255), drawn as the name repeated around itself before the coloured pass; works with the game's font (always opaque there: the engine's text call takes no alpha) and with `font`. `0` is off |
 | `ds_hud_deathmsg outline default` | no outline (the default) |
-| `ds_hud_deathmsg background <alpha> [colour] [padding]` | one translucent box behind each line, from the killer's name to the victim's, `alpha` 0..255, colour default black, `padding` 0..64 px sideways (default 4); the box is the line's height, 2 px short so two lines' boxes don't overlap |
+| `ds_hud_deathmsg background <alpha> [colour] [padding]` | one translucent box behind each line, from the killer's name to the victim's, `alpha` 0..255, colour default black, `padding` 0..64 px sideways (default 4); the box is the line's height, 2 px short. A name taller than its icon makes the box taller than the step to the next line, so on rifles' lines the boxes overlap: 23 px on a 16 px step in the engine's font at 1440p |
 | `ds_hud_deathmsg background team <alpha> [padding]` | a box behind each name instead, in a dark shade (a quarter) of that name's team colour; the icon gets none |
 | `ds_hud_deathmsg background allies <colour>` / `background axis <colour>` | that team's box colour for `background team` (`allies` covers the British, who are team 1 on a British map); `background allies default` goes back to the shade |
 | `ds_hud_deathmsg background default` | no boxes (the default), and `allies`/`axis` back to the shade |
