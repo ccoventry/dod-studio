@@ -3,15 +3,21 @@
     python -m unittest discover -s .github/scripts -p "test_*.py"
 """
 
+import contextlib
+import io
+import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from e2e_shard import share, tests  # noqa: E402
+from e2e_shard import check, lost, share, tests  # noqa: E402
 
+SCRIPT = Path(__file__).resolve().parent / "e2e_shard.py"
 CI = Path(__file__).resolve().parent.parent / "workflows" / "ci.yml"
 
 
@@ -43,6 +49,38 @@ class E2eShardTests(unittest.TestCase):
         for number in (0, 6):
             with self.assertRaises(ValueError):
                 share(["a"], number, 5)
+
+    def test_a_lost_test_is_named_even_when_an_extra_one_makes_up_the_count(self):
+        mine = ["  a.spec.js:1:1 › Repair", "  a.spec.js:9:1 › Render › Retry"]
+        found = ["  a.spec.js:1:1 › Repair", "  a.spec.js:4:3 › Repair › inner one"]
+        self.assertEqual(lost(mine, found), [mine[1]])
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(out):
+            paths = [Path(tmp) / "mine.txt", Path(tmp) / "found.txt"]
+            paths[0].write_text("\n".join(mine) + "\n", encoding="utf-8")
+            paths[1].write_text("\n".join(["Listing tests:", *found, "Total: 2 tests in 1 file"]), encoding="utf-8")
+            self.assertEqual(check(*paths), 1)
+        self.assertIn("a.spec.js:9:1 › Render › Retry", out.getvalue())
+        self.assertIn("A title can't hold", out.getvalue())
+
+    def test_extra_tests_are_fine(self):
+        self.assertEqual(lost(["  a:1:1 › b"], ["  a:1:1 › b", "  a:2:1 › b › c"]), [])
+
+    def test_the_script_writes_utf8_lines_whatever_the_console(self):
+        text = "Listing tests:\n  a.spec.js:1:1 › Été\n  a.spec.js:2:1 › two\nTotal: 2 tests in 1 file\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "all.txt"
+            path.write_text(text, encoding="utf-8")
+            done = subprocess.run([sys.executable, str(SCRIPT), str(path), "1/2"], capture_output=True, check=True,
+                                  env={**os.environ, "PYTHONIOENCODING": "cp1252"})
+        self.assertEqual(done.stdout, "  a.spec.js:1:1 › Été\n".encode())
+
+    def test_ci_checks_the_shard_between_the_cut_and_the_run(self):
+        ci = CI.read_text(encoding="utf-8")
+        cut, checked = ci.index("e2e_shard.py \"$RUNNER_TEMP/all.txt"), ci.index("e2e_shard.py --check")
+        run = ci.index('playwright test --test-list "$RUNNER_TEMP/mine.txt"\n')
+        self.assertLess(cut, checked)
+        self.assertLess(checked, run)
 
     def test_ci_runs_every_shard_it_cuts(self):
         job = CI.read_text(encoding="utf-8").split("\n  frontend-tests-shard:\n", 1)[1].split("\n  frontend-tests:\n", 1)[0]

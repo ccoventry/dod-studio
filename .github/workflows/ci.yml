@@ -373,15 +373,9 @@ jobs:
         run: |
           npx playwright test --list > "$RUNNER_TEMP/all.txt"
           python ../.github/scripts/e2e_shard.py "$RUNNER_TEMP/all.txt" "${{ matrix.shard }}/5" > "$RUNNER_TEMP/mine.txt"
-          # Playwright finds a listed test by its title and says nothing of one
-          # it can't find (a title with a "›" of its own), so count them first.
+          # Playwright says nothing of a listed test it can't find.
           npx playwright test --test-list "$RUNNER_TEMP/mine.txt" --list > "$RUNNER_TEMP/found.txt"
-          asked="$(wc -l < "$RUNNER_TEMP/mine.txt")"
-          found="$(sed -n 's/^Total: \([0-9]*\) tests\{0,1\} in .*/\1/p' "$RUNNER_TEMP/found.txt")"
-          if [ "${found:-0}" -lt "$asked" ]; then
-            echo "::error::Playwright found $found of this shard's $asked tests"
-            exit 1
-          fi
+          python ../.github/scripts/e2e_shard.py --check "$RUNNER_TEMP/mine.txt" "$RUNNER_TEMP/found.txt"
           npx playwright test --test-list "$RUNNER_TEMP/mine.txt"
 
   # The check the rulesets require by this name: green only when every shard
