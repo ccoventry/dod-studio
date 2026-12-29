@@ -13,6 +13,8 @@ const S = STRINGS.HELP_PAGE;
 
 const ROWS = [
   { id: 'setup', text: S.SETUP, item: '#setup-menu-btn' },
+  { id: 'guide', text: S.GUIDE, item: '#guide-menu-btn' },
+  { id: 'commands', text: S.COMMANDS, item: '#commands-menu-btn' },
   { id: 'whats-new', text: S.WHATS_NEW, item: '#whats-new-menu-btn' },
   { id: 'report', text: S.REPORT, item: '#report-menu-btn' },
   { id: 'about', text: S.ABOUT, item: '#about-menu-btn' },
