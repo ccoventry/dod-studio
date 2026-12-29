@@ -88,7 +88,11 @@ describe('the Demos page\'s words in the new look', () => {
   });
 
   it('ask about a group by its name, cut, and its count with commas', () => {
-    expect(INSTEAD.MAIN.removeGroupConfirm(1204, 'an old name / '.repeat(20))).toMatch(/^Remove 1,204 demos under "an old name .{60,80}…" from the /);
+    // While the look is on, when each stands in the catalog for the one it calls.
+    const back = sayInstead(INSTEAD);
+    expect(STRINGS.MAIN.removeGroupConfirm(1204, 'an old name / '.repeat(20))).toMatch(/^Remove 1,204 demos under "an old name .{60,80}…" from the /);
+    expect(STRINGS.MISSING_DEMOS.result({ name: 'a.dem', missing: 1 })).toBe('a.dem is still missing.');
+    back();
     expect(STRINGS.WORKSPACE.headingRemove(1204)).toBe('Remove these 1,204 demos from Queue...');
   });
 

@@ -1,6 +1,6 @@
 // demo_menu_actions.js
-// What a right-click menu does with a demo's file, on a demo's row
-// (demo_context_menu.js) and on a highlight's line (highlight_menu.js) alike.
+// What a right-click menu does with a demo's file, wherever one is shown: on its
+// row in the queue (demo_context_menu.js), on another page, on its highlights.
 
 import { openAnalyzerDemo } from './analyzer_pane.js';
 import { logFrontendEvent, revealInExplorer } from './ipc_bridge.js';

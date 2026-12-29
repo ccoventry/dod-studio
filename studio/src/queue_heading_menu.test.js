@@ -34,11 +34,6 @@ describe('a queue heading\'s menu', () => {
     expect(menuOf({}).items.filter((i) => i.label).map((i) => i.label)).toEqual(['Review this demo', 'Remove this demo from Queue...']);
   });
 
-  it('has none with nothing drawn under it', () => {
-    under.paths = [];
-    expect(menuOf({})).toBeNull();
-  });
-
   it('dims Remove during a batch, and removes nothing when one started since', () => {
     held = 'A batch is running';
     expect(menuOf({}).items.at(-1).disabled).toBe('A batch is running');

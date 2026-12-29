@@ -248,12 +248,17 @@ export function demosInRowOrder(arranged, { hiddenParts = false } = {}) {
   return [...new Set(arranged.flatMap((row) => (row.group ? partsOf(row) : row.demo ? [row.demo] : [])))];
 }
 
-/** The demos drawn under each heading of `arrangeQueueRows`' rows, a Map by header. A
- *  group's are all under its row, which may not be where a part's own date or
- *  folder has its heading. */
-export function demosUnderHeadings(arranged) {
+/** `arrangeQueueRows`' rows with each heading about the demos drawn under it, and
+ *  without one that has none. A group's parts are all under its row, which may not
+ *  be where a part's own date or folder has its heading. */
+export function headingsOfDrawn(arranged) {
   const starts = arranged.flatMap((row, i) => (row.header ? [i] : []));
-  return new Map(starts.map((start, n) => [arranged[start].header, demosInRowOrder(arranged.slice(start + 1, starts[n + 1]))]));
+  const drawn = new Map(starts.map((start, n) => [start, demosInRowOrder(arranged.slice(start + 1, starts[n + 1]))]));
+  return arranged.flatMap((row, i) => {
+    if (!row.header) return [row];
+    const demos = drawn.get(i);
+    return demos.length ? [{ header: { ...row.header, demos, text: row.header.textFor(demos) } }] : [];
+  });
 }
 
 /** The part of a group Launch Preview plays (a preview plays one demo

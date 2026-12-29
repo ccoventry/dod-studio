@@ -2,7 +2,7 @@
 // queue_heading_menu.js), in the real shell: the new look's ⋯, the keyboard,
 // and Remove, which always asks first.
 import { test, expect } from './fixtures.js';
-import { bootList } from './new-demos-list-data.js';
+import { bootList, makeHalf } from './new-demos-list-data.js';
 
 const headings = (page) => page.locator('#master-demo-table .queue-match-header');
 const cards = (page) => page.locator('#master-demo-table-body .demo-card');
@@ -62,12 +62,14 @@ test('today\'s look has the menu and no ⋯', async ({ page }) => {
   const heading = headings(page).first();
   await expect(heading.locator('.demo-card-menu')).toBeHidden();
   // The menu's arrows are not the list's, which opens the next demo.
-  const opened = await page.locator('#master-demo-table-body tr.selected').count();
+  const opened = page.locator('#master-demo-table-body tr.table-row-selected td:nth-child(2)');
+  await page.locator('#master-demo-table-body tr:not(.queue-match-header) td:nth-child(2)').first().click();
+  const name = await opened.textContent();
   await heading.getByRole('checkbox').focus();
   await page.keyboard.press('Shift+F10');
   await page.keyboard.press('ArrowDown');
   await expect(page.locator('.context-menu-item.active')).toHaveText(/^Remove/);
-  await expect(page.locator('#master-demo-table-body tr.selected')).toHaveCount(opened);
+  await expect(opened).toHaveText(name);
   await page.keyboard.press('Escape');
   await expect(heading.getByRole('checkbox')).toBeFocused();
   await still(page, heading);
@@ -98,4 +100,15 @@ test('Remove is dimmed with the reason during a batch', async ({ page }) => {
   await heading.click({ button: 'right' });
   await expect(item(page, 'Remove')).toHaveAttribute('aria-disabled', 'true');
   await expect(item(page, 'Remove')).toHaveAttribute('title', /batch/i);
+});
+
+test('a group none of which has work on it is asked about plainly, and goes on a Yes', async ({ page }) => {
+  await bootList(page, { demos: makeHalf() });
+  await page.locator('#master-group-by-select').selectOption({ label: 'Map' });
+  await still(page, headings(page).first());
+  await headings(page).first().click({ button: 'right' });
+  await item(page, 'Remove these 2 demos').click();
+  await expect(page.locator('#themed-confirm-message')).toHaveText(/^Remove 2 demos under "dod_flash" from the (queue|list)\? The files stay on disk\.$/);
+  await page.locator('#themed-confirm-ok-btn').click();
+  await expect(cards(page)).toHaveCount(0);
 });

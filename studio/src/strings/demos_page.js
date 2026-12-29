@@ -22,6 +22,9 @@ const withBigNumbers = (area, keys) => Object.fromEntries(keys.map((key) => {
   return [key, (...args) => say(...args).replace(/\d{4,}/g, withCommas)];
 }));
 const { MISSING_DEMOS } = MISSING_DEMOS_STRINGS;
+// Today's own, kept: while the look is on, the catalog's are the ones below, which call these.
+const resultToday = MISSING_DEMOS.result;
+const { removeGroupConfirm } = WORKSPACE_STRINGS.MAIN;
 const missingCounts = withBigNumbers(MISSING_DEMOS, [
   'line', 'checking', 'searching', 'samePlace', 'searchingNear', 'checkingFound', 'onlineOnlyNote', 'damagedFoundNote',
   'result', 'foundNote', 'othersOnlineOnly', 'othersStillOnlineOnly', 'othersSkipped', 'movedMessage', 'useLabel',
@@ -119,7 +122,7 @@ export const DEMOS_PAGE_STRINGS = {
           `${headingName(label)} · ${counted(demos, 'demo', 'demos')}, ${counted(highlights, 'highlight', 'highlights')}`,
       },
       MAIN: {
-        removeGroupConfirm: (count, heading) => WORKSPACE_STRINGS.MAIN.removeGroupConfirm(count, headingName(heading)),
+        removeGroupConfirm: (count, heading) => removeGroupConfirm(count, headingName(heading)),
         ...withBigNumbers(WORKSPACE_STRINGS.MAIN, [
           'scanDoneLine', 'scanCancelledLine', 'skippedStatusSuffix', 'testDemosStatusSuffix', 'projectOpenedLine', 'loadedDemosToast', 'lookingForMissingDemos',
           'scanCompleteToast', 'scanCancelledToast', 'removedSelectedToast', 'removeAllConfirm', 'clearedAllToast',
@@ -147,7 +150,7 @@ export const DEMOS_PAGE_STRINGS = {
       MISSING_DEMOS: {
         ...missingCounts,
         // One row's own look says its demo's name and no count.
-        result: (found) => (found.name ? MISSING_DEMOS : missingCounts).result(found),
+        result: (found) => (found.name ? resultToday : missingCounts.result)(found),
       },
       QUEUE_ATTENTION: withBigNumbers(QUEUE_ATTENTION_STRINGS.QUEUE_ATTENTION, ['barText', 'removeAllConfirm']),
     },

@@ -24,10 +24,9 @@ function setState(cb, state) {
  * The heading's `<tr>`. `header` is queue_group_by.js's `{ text, label, title, demos }`;
  * `index` its place among the headings (to find it again after a redraw);
  * `isChecked(path)` whether a demo is ticked; `onTick(paths, ticked)` runs
- * on a click of the box with the paths it covers. `drawn` are the paths of the demos
- * drawn under it, which its menu is about.
+ * on a click of the box with the paths it covers.
  */
-export function headingRow(header, { index, drawn, isChecked, onTick }) {
+export function headingRow(header, { index, isChecked, onTick }) {
   const W = STRINGS.WORKSPACE;
   const tr = document.createElement('tr');
   tr.className = 'queue-match-header';
@@ -52,11 +51,11 @@ export function headingRow(header, { index, drawn, isChecked, onTick }) {
   label.className = 'queue-heading-text';
   td.append(cb, label, rowMenuButton(tr, W.headingMenuButton(header.text)));
   tr.appendChild(td);
-  menuFacts.set(tr, { paths: drawn, label: header.label });
+  menuFacts.set(tr, { paths, label: header.label });
   return tr;
 }
 
-/** The paths of the demos drawn under the heading `tr`, and what it calls the group. */
+/** The paths of the shown demos under the heading `tr`, and what it calls the group. */
 export const underHeading = (tr) => menuFacts.get(tr);
 
 /** Works every heading checkbox's state out again from the row ticks. */

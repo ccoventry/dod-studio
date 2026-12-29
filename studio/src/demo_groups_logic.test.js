@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  DECISION, arrangeQueueRows, decisionsToSave, demosInRowOrder, demosUnderHeadings, foundSetOf, groupOf, groupView, isSetWhole,
+  DECISION, arrangeQueueRows, decisionsToSave, demosInRowOrder, headingsOfDrawn, foundSetOf, groupOf, groupView, isSetWhole,
   normalizeDemoGroups, previewPartOf, reconcile, setId, setsToOffer, splitSets, withDecision, withPartReplaced,
 } from './demo_groups_logic.js';
 
@@ -336,15 +336,14 @@ describe('previewPartOf (#1646 part 2)', () => {
   });
 });
 
-describe('demosUnderHeadings (#1111)', () => {
-  it('has a group\'s parts all where its row is, and none where only a part of it would be', () => {
+describe('headingsOfDrawn (#1111)', () => {
+  it('counts a group\'s parts all where its row is, and drops a heading left with none', () => {
     const [one, two, other] = [{ path: 'p1' }, { path: 'p2' }, { path: 'x' }];
-    const day1 = { text: 'day 1' };
-    const day2 = { text: 'day 2' };
+    const day = (n) => ({ label: `day ${n}`, textFor: (demos) => `day ${n} · ${demos.length}` });
     const view = { id: 'g', parts: [one, two], numbers: [1, 2] };
-    const rows = [{ header: day1 }, { demo: one }, { demo: other }, { header: day2 }, { demo: two }];
-    const under = demosUnderHeadings(arrangeQueueRows(rows, (d) => (d === other ? null : view), () => false));
-    expect(under.get(day1)).toEqual([one, two, other]);
-    expect(under.get(day2)).toEqual([]);
+    const rows = [{ header: day(1) }, { demo: one }, { demo: other }, { header: day(2) }, { demo: two }];
+    const drawn = headingsOfDrawn(arrangeQueueRows(rows, (d) => (d === other ? null : view), () => false));
+    expect(drawn.filter((r) => r.header).map(({ header }) => [header.text, header.demos])).toEqual([['day 1 · 3', [one, two, other]]]);
+    expect(drawn).toHaveLength(3);
   });
 });

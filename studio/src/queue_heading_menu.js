@@ -19,8 +19,6 @@ export function startQueueHeadingMenu(tableBody, { startReview, inQueueOrder, re
   const S = STRINGS.WORKSPACE;
   startRowMenu(tableBody, '.queue-match-header', (row) => {
     const { paths, label } = underHeading(row);
-    // Every demo of it is a part of a group drawn under another heading.
-    if (paths.length === 0) return null;
     return {
       label: STRINGS.CONTEXT_MENU.label(label),
       items: [
