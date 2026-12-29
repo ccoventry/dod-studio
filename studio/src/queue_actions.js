@@ -151,6 +151,57 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
     });
   }
 
+  /**
+   * Asks to remove `demos` and does it: through the shared modal when any has
+   * tracked work, else a plain `question(count)`. One being split or repaired
+   * stays, and a toast says so (#2137): looked for again after the answer, as
+   * Split all or Repair all may have started one meanwhile.
+   * @returns {Promise<{ removed: Array, savedFirst: boolean } | null>}  null when nothing was removed
+   */
+  async function removeAfterAsking(demos, { title, note = '', anyway, question }) {
+    let targets = refuseBusyDemos(demos);
+    if (targets.length === 0) return null;
+    let savedFirst = false;
+    if (targets.some(isDemoTracked)) {
+      const outcome = await requestTrackedClearConfirmation(targets, { title, verb: STRINGS.MAIN.VERB_REMOVES, filterNote: note, confirmLabel: anyway });
+      if (!outcome) return null;
+      savedFirst = outcome === 'save-first';
+    } else if (!(await themedConfirm(question(targets.length), { title, destructive: true }))) {
+      return null;
+    }
+    targets = refuseBusyDemos(targets);
+    if (targets.length === 0) return null;
+    const gone = new Set(targets.map((d) => d.path));
+    replaceDemos(getDemos().filter((d) => !gone.has(d.path)));
+    return { removed: targets, savedFirst };
+  }
+
+  const savedNoteOf = (savedFirst) => (savedFirst ? STRINGS.MAIN.SAVED_SESSION_FIRST_NOTE : '');
+  const namesOf = (demos) => demos.map((d) => d.name || d.path).join(', ');
+
+  /** Ticks again what a removal left of `ticked`: replaceDemos() unticks everything. */
+  function keepTicks(ticked, removed) {
+    const gone = new Set(removed.map((d) => d.path));
+    const left = [...ticked].filter((path) => !gone.has(path));
+    if (left.length > 0) setCheckedDemoPaths(left);
+  }
+
+  /** Removes the demos at `paths`, those under a group's `heading`, once asked (queue_heading_menu.js). */
+  async function removeUnderHeading(paths, heading) {
+    const under = new Set(paths);
+    const ticked = getCheckedDemoPaths();
+    const outcome = await removeAfterAsking(getDemos().filter((d) => under.has(d.path)), {
+      title: STRINGS.MAIN.REMOVE_GROUP_TITLE,
+      anyway: STRINGS.MAIN.REMOVE_GROUP_ANYWAY,
+      question: (count) => STRINGS.MAIN.removeGroupConfirm(count, heading),
+    });
+    if (!outcome) return;
+    const { removed, savedFirst } = outcome;
+    keepTicks(ticked, removed);
+    showToast(STRINGS.MAIN.removedSelectedToast(savedFirst, removed.length, ''), 'success');
+    logFrontendEvent(STRINGS.MAIN.removeGroupLog(removed.length, savedNoteOf(savedFirst), heading, namesOf(removed)));
+  }
+
   // Clear Selected — removes checked rows regardless of status, same in
   // both modes (the user explicitly checked them). Whenever any checked
   // demo is tracked, escalate from a plain confirm() to the shared modal.
@@ -175,34 +226,22 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
       // Counted before the busy ones are held back: those are visible, and
       // the refusal's toast names them, not the search filter's note (#2137).
       const hiddenCheckedCount = checkedPaths.size - visibleTicked.length;
-      // A demo being split or repaired stays, ticked, and a toast says so (#2137).
-      let targets = refuseBusyDemos(visibleTicked);
-      if (targets.length === 0) return;
       const hiddenNote = hiddenCheckedCount > 0
         ? STRINGS.MAIN.hiddenCheckedNote(hiddenCheckedCount)
         : '';
-      let savedFirst = false;
-      if (targets.some(isDemoTracked)) {
-        const outcome = await requestTrackedClearConfirmation(targets, { title: STRINGS.MAIN.CLEAR_SELECTED_TITLE, verb: STRINGS.MAIN.VERB_REMOVES, filterNote: hiddenNote, confirmLabel: STRINGS.MAIN.CLEAR_SELECTED_ANYWAY });
-        if (!outcome) return;
-        savedFirst = outcome === 'save-first';
-      } else if (!(await themedConfirm(STRINGS.MAIN.removeSelectedConfirm(targets.length, hiddenNote), { title: STRINGS.MAIN.CLEAR_SELECTED_TITLE, destructive: true }))) {
-        return;
-      }
-      // Split all or Repair all may have started one during the confirm.
-      targets = refuseBusyDemos(targets);
-      if (targets.length === 0) return;
-      const removePaths = new Set(targets.map((d) => d.path));
-      const removedNames = targets.map((d) => d.name || d.path);
-      // Preserve checkboxes on rows the action never touched (checked, but
-      // hidden by the search filter, or kept while a Split or Repair of them
-      // runs) — captured before replaceScannedDemos
-      // wipes the whole checked set via clearCheckedPaths().
-      const survivingHiddenChecked = Array.from(checkedPaths).filter((p) => !removePaths.has(p));
-      replaceDemos(getDemos().filter(d => !removePaths.has(d.path)));
-      if (survivingHiddenChecked.length > 0) setCheckedDemoPaths(survivingHiddenChecked);
-      showToast(STRINGS.MAIN.removedSelectedToast(savedFirst, targets.length, hiddenNote), 'success');
-      logFrontendEvent(STRINGS.MAIN.clearSelectedLog(targets.length, savedFirst ? STRINGS.MAIN.SAVED_SESSION_FIRST_NOTE : '', hiddenNote, removedNames.join(', ')));
+      const outcome = await removeAfterAsking(visibleTicked, {
+        title: STRINGS.MAIN.CLEAR_SELECTED_TITLE,
+        note: hiddenNote,
+        anyway: STRINGS.MAIN.CLEAR_SELECTED_ANYWAY,
+        question: (count) => STRINGS.MAIN.removeSelectedConfirm(count, hiddenNote),
+      });
+      if (!outcome) return;
+      const { removed, savedFirst } = outcome;
+      // Rows the action never touched keep their ticks: checked, but hidden by
+      // the search filter, or kept while a Split or Repair of them runs.
+      keepTicks(checkedPaths, removed);
+      showToast(STRINGS.MAIN.removedSelectedToast(savedFirst, removed.length, hiddenNote), 'success');
+      logFrontendEvent(STRINGS.MAIN.clearSelectedLog(removed.length, savedNoteOf(savedFirst), hiddenNote, namesOf(removed)));
     });
   }
 
@@ -225,25 +264,16 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
         return;
       }
       const note = filterScopeNote(visible.length, getDemos().length);
-      // A demo being split or repaired stays, and a toast says so (#2137).
-      let targets = refuseBusyDemos(visible);
-      if (targets.length === 0) return;
-      let savedFirst = false;
-      if (targets.some(isDemoTracked)) {
-        const outcome = await requestTrackedClearConfirmation(targets, { title: STRINGS.MAIN.CLEAR_ALL_TITLE, verb: STRINGS.MAIN.VERB_REMOVES, filterNote: note, confirmLabel: STRINGS.MAIN.CLEAR_ALL_ANYWAY });
-        if (!outcome) return;
-        savedFirst = outcome === 'save-first';
-      } else if (!(await themedConfirm(STRINGS.MAIN.removeAllConfirm(targets.length, note), { title: STRINGS.MAIN.CLEAR_ALL_TITLE, destructive: true }))) {
-        return;
-      }
-      // Split all or Repair all may have started one during the confirm.
-      targets = refuseBusyDemos(targets);
-      if (targets.length === 0) return;
-      const removePaths = new Set(targets.map((d) => d.path));
-      const removedNames = targets.map((d) => d.name || d.path);
-      replaceDemos(getDemos().filter((d) => !removePaths.has(d.path)));
-      showToast(STRINGS.MAIN.clearedAllToast(savedFirst, targets.length, note), 'success');
-      logFrontendEvent(STRINGS.MAIN.clearAllLog(targets.length, savedFirst ? STRINGS.MAIN.SAVED_SESSION_FIRST_NOTE : '', note, removedNames.join(', ')));
+      const outcome = await removeAfterAsking(visible, {
+        title: STRINGS.MAIN.CLEAR_ALL_TITLE,
+        note,
+        anyway: STRINGS.MAIN.CLEAR_ALL_ANYWAY,
+        question: (count) => STRINGS.MAIN.removeAllConfirm(count, note),
+      });
+      if (!outcome) return;
+      const { removed, savedFirst } = outcome;
+      showToast(STRINGS.MAIN.clearedAllToast(savedFirst, removed.length, note), 'success');
+      logFrontendEvent(STRINGS.MAIN.clearAllLog(removed.length, savedNoteOf(savedFirst), note, namesOf(removed)));
     });
   }
 
@@ -258,5 +288,5 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
     return !!outcome;
   }
 
-  return { requestTrackedClearConfirmation, requestTrackedDeleteConfirm };
+  return { requestTrackedClearConfirmation, requestTrackedDeleteConfirm, removeUnderHeading };
 }

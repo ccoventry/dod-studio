@@ -8,6 +8,7 @@
 
 import { STRINGS } from './strings.js';
 import { checkState } from './queue_group_row.js';
+import { rowMenuButton } from './row_menu_button.js';
 
 // Each heading checkbox's demo paths, to work its state out again.
 const pathsOf = new WeakMap();
@@ -45,9 +46,15 @@ export function headingRow(header, { index, isChecked, onTick }) {
   cb.addEventListener('change', () => onTick(paths, cb.checked));
   const label = document.createElement('span');
   label.textContent = header.text;
-  td.append(cb, label);
+  label.className = 'queue-heading-text';
+  td.append(cb, label, rowMenuButton(tr, W.headingMenuButton(header.text)));
   tr.appendChild(td);
   return tr;
+}
+
+/** The shown demos' paths under the heading `tr`, and what it says. */
+export function underHeading(tr) {
+  return { paths: pathsOf.get(tr.querySelector('.queue-heading-cb')) ?? [], text: tr.querySelector('.queue-heading-text').textContent };
 }
 
 /** Works every heading checkbox's state out again from the row ticks. */

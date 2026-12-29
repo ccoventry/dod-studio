@@ -4014,6 +4014,11 @@ input[type="checkbox"].hd-box-pattern {
   cursor: default;
 }
 
+/* The heading's ⋯ is the new look's (demos_page.css); its menu is a right click here. */
+html:not(.new-ui) .queue-match-header .demo-card-menu {
+  display: none;
+}
+
 /* The list: the shared .analyzer-table look, with fixed columns so the two
    names share the width evenly and a long one ends in … (full on hover). */
 .rename-table {

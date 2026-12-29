@@ -6,34 +6,17 @@
 // cells, the bin and the group's own name stay in the row, hidden (demos_page.css);
 // the row's menu presses the bin.
 
-import { button, el } from './shell_nodes.js';
+import { el } from './shell_nodes.js';
 import { lengthSecs, recorderText } from './demos_page_logic.js';
 import { describeTrackedReasons, queueRecorderOf } from './master_pane.js';
 import { countsSpan, statusSpans } from './queue_counts.js';
 import { queueTotals } from './queue_totals.js';
+import { rowMenuButton } from './row_menu_button.js';
 import { trackedBadge } from './queue_tracked_badge.js';
 import { clockLong } from './time_format.js';
 import { STRINGS } from './strings.js';
 
 const S = STRINGS.DEMOS_PAGE;
-
-/** The ⋯ that opens the row's own right-click menu, under itself. */
-function menuButton(tr, name) {
-  const more = button('demo-card-menu', '⋯', { title: S.moreFor(name) });
-  more.setAttribute('aria-label', S.moreFor(name));
-  more.setAttribute('aria-haspopup', 'menu');
-  more.addEventListener('click', (e) => {
-    e.stopPropagation(); // do not select the row
-    // Pressed by key: the row's own Menu key, which starts on the first item.
-    if (e.detail === 0) {
-      tr.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true }));
-      return;
-    }
-    const box = more.getBoundingClientRect();
-    tr.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left, clientY: box.bottom }));
-  });
-  return more;
-}
 
 /** `file` holds the file's name; `name` is what the ⋯ calls the demo; `secs`: how long it
  *  plays, or null for no length. */
@@ -45,7 +28,7 @@ function topLine(tr, file, { name, secs }) {
     length.title = S.LENGTH_TITLE;
     top.append(length);
   }
-  top.append(menuButton(tr, name));
+  top.append(rowMenuButton(tr, S.moreFor(name)));
   return top;
 }
 

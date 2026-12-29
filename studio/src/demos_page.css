@@ -647,6 +647,11 @@ html.new-ui #master-demo-table .queue-match-header {
   align-items: center;
 }
 
+html.new-ui .queue-match-header .demo-card-menu {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
 .demo-card-top {
   display: flex;
   align-items: baseline;
