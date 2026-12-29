@@ -1700,6 +1700,14 @@ pub async fn start_capture_batch_impl(
             .unwrap_or_default();
         // Every way out before the engine starts ends it too.
         let mut room_guard = RoomGuard(capture_room.clone());
+        // Dropped before each end below, while the running flag is up: the
+        // next batch's demos get the same names.
+        let prepared_demos = native::patch::prepared_demos::PreparedDemos::new(
+            runtime_batch
+                .as_ref()
+                .map(|batch| batch.source_copies.clone())
+                .unwrap_or_default(),
+        );
         // The hook plays the original demos: nothing to patch or copy.
         let mut patch_jobs = if runtime_batch.is_some() {
             Vec::new()
@@ -1771,6 +1779,7 @@ pub async fn start_capture_batch_impl(
                 let in_flight = &in_flight;
                 let first_error = &first_error;
                 let patch_jobs = &patch_jobs;
+                let prepared_demos = &prepared_demos;
                 let patcher_config = &patcher_config;
                 let cancel_token_arc = &cancel_token_arc;
                 let progress = &progress;
@@ -1786,6 +1795,7 @@ pub async fn start_capture_batch_impl(
                         }
                         let job = &patch_jobs[idx];
                         in_flight.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        prepared_demos.writing(&job.output_demo);
                         // Each stage change, and each percent written (throttled
                         // across the batch), updates the one status line.
                         let result = StreamPatcher::new(&job.source_demo, &job.output_demo)
@@ -1816,9 +1826,7 @@ pub async fn start_capture_batch_impl(
                             }
                             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {
                                 // Either a real user Cancel, or fallout from a
-                                // peer job's failure just below -- either way
-                                // this job's own output is incomplete.
-                                let _ = std::fs::remove_file(&job.output_demo);
+                                // peer job's failure just below.
                                 break;
                             }
                             Err(e) => {
@@ -1851,6 +1859,7 @@ pub async fn start_capture_batch_impl(
                 &source_demo,
                 &e,
             ));
+            drop(prepared_demos);
             return end_before_game(
                 &app_handle_clone,
                 &is_running_arc,
@@ -1862,6 +1871,7 @@ pub async fn start_capture_batch_impl(
             );
         }
         if was_cancelled {
+            drop(prepared_demos);
             return end_before_game(
                 &app_handle_clone,
                 &is_running_arc,
@@ -1875,6 +1885,7 @@ pub async fn start_capture_batch_impl(
         let capture_jobs = match copies.capture_jobs(patch_jobs) {
             Ok(jobs) => jobs,
             Err(end) => {
+                drop(prepared_demos);
                 return end_before_game(
                     &app_handle_clone,
                     &is_running_arc,
@@ -2236,6 +2247,8 @@ pub async fn start_capture_batch_impl(
             }
         });
 
+        // The engine cleans the demos up from here.
+        prepared_demos.hand_over();
         // Delegate to the promoted library engine
         spawn_capture_engine(
             capture_jobs,

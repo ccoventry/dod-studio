@@ -1,5 +1,6 @@
 //! Why the copies of source demos next to the game can't be made
-//! (`patch/source_copies.rs`).
+//! (`patch/source_copies.rs`), and the batch's demos there removed again
+//! before its game started (`patch/prepared_demos.rs`).
 
 use std::fmt::Display;
 
@@ -18,4 +19,13 @@ pub fn drive_too_full(free_gb: f64, needed_gb: f64, headroom_gb: f64) -> String 
 /// One demo could not be copied.
 pub fn could_not_copy(from: impl Display, to: impl Display, err: impl Display) -> String {
     format!("could not copy {from} to {to}: {err}")
+}
+
+/// A batch ended before its game started, and the demos it had written into
+/// the game's folder went with it.
+pub fn unplayed_demos_removed(count: usize) -> String {
+    let demos = if count == 1 { "demo" } else { "demos" };
+    format!(
+        "🧹 **Batch ended before the game started** — removed {count} {demos} it had written into the game folder"
+    )
 }
