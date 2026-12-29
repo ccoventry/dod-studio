@@ -2,22 +2,15 @@
 //!
 //! `spec_mode` is a command of `client.dll`. With no map loaded it crashes
 //! the game: `access violation at client.dll+0x888a9`, writing past the top
-//! of the stack. The client's handler calls the helper at `+0x22040`, which
-//! takes the map's base name with `COM_FileBase` (`+0x887c0`) and never
-//! checks for an empty one, so its length goes wrong and the clear runs off
-//! the stack. The hook DLL is not on the stack. Seen with the command typed
-//! at the menu after a demo stopped loading (#1958). The same address came up
-//! three times in a row in a capture batch, before its first clip (#2259's
-//! test run); `spec_mode` is the likely cause there too, not yet confirmed.
+//! of the stack. The command updates the spectator panel, which takes the
+//! map's base name without checking for an empty one (`map_name_guard`, which
+//! stops that crash for every way in). The hook DLL is not on the stack. Seen
+//! with the command typed at the menu after a demo stopped loading (#1958).
 //!
 //! So this wraps the command's node through [`cmd_list`] and hands it on
 //! only while the engine has a level name ([`crate::map_text::level_name`]).
 //! Without one the command does nothing, with a console line and a hook log
-//! line saying why. Whether the client's helper reads that same name, or a
-//! copy of its own that could still be empty while the engine's is set during
-//! a load, is not read from the disassembly yet. A crash at this address with
-//! `wrapped spec_mode` in the log and no `dropped` line before it would point
-//! to the latter, or to another command reaching the same helper.
+//! line saying why: a camera has nothing to look at then.
 //!
 //! Every route goes through the node: typed, bound, a `.cfg`, a demo's own
 //! commands, and the hook's and Studio's own camera lines. Those only run

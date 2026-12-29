@@ -68,7 +68,7 @@ pub const KNOWN_CRASHES: &[(&str, &str)] = &[
     ),
     (
         "client.dll+0x888a9",
-        "DoD's client ran `spec_mode` with no map loaded and wrote past the stack (#1965). Not the map's fault. The hook guards this; its spec_mode_guard log line says why it didn't.",
+        "DoD's spectator panel asked for the map's name while there was none, around a demo load or at the menu, and wrote past the stack (#1965). Not the map's fault. The hook guards this; its map_name_guard log line says why it didn't.",
     ),
 ];
 
