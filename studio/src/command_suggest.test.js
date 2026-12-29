@@ -47,6 +47,7 @@ describe('suggestions (#215)', () => {
     // #1847: the old bob name, whole or begun, lists only its new name.
     expect(suggestions('ds_view_use').map((s) => s.name)).toEqual(['ds_view_follow_cl_bob']);
     expect(acceptSuggestion('ds_view_use_cl_bob 1', 'ds_view_follow_cl_bob')).toBe('ds_view_follow_cl_bob 1');
+    expect(suggestions('ds_hud_hide_vo').map((s) => s.name)).toEqual(['ds_hud_hide_command_menus']);
   });
 
   it('stops at the limit', () => {

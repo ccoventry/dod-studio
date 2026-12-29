@@ -49,8 +49,8 @@ HUD
       Draw a border this many pixels thick around the crosshair (default 0, off; at most 8).
   ds_hud_crosshair_outline_color "R G B"
       The crosshair border's colour, three whole numbers 0-255 (default "0 0 0", black).
-  ds_hud_hide_voice_menus 0/1
-      Hide the numbered voice-command and hand-signal menus a POV demo's player opened.
+  ds_hud_hide_command_menus 0/1
+      Hide the four menus a POV demo's player gave commands from: the command menu (X by default, built from commandmenu.txt) and the three voice-command menus (C, V and B by default).
   ds_hud_hide_mg_hint 0/1
       Hide the machine gun's 'Deploy... to Reload!' prompt.
   ds_hud_hints_follow_ah 0/1

@@ -195,7 +195,7 @@ VGUI2. `dod.dll` sends no `ShowMenu` but the nine voice menus, so every other
 one is a plugin's. Both are hidden by clearing `HUD_ACTIVE` on the element
 after the game handles the message, not by stubbing `Draw`, so a recorded
 number press still goes to the menu rather than to weapon selection:
-`ds_hud_hide_voice_menus` the voice menus, `ds_hud_hide_plugin_text` the rest
+`ds_hud_hide_command_menus` the voice menus, `ds_hud_hide_plugin_text` the rest
 (`goldsrc-hooks/src/voice_menus.rs`).
 
 ### Where each element went (#342)
@@ -208,7 +208,7 @@ number press still goes to the menu rather than to weapon selection:
 | `icons` | MG deploy, capture area, blood, bandage, TNT, marker arrow (`CHudDodIcons`, one 1507-byte `Draw`, which is why #288 and #289 were one switch) | `ds_map_hide_asset add icon_mg_deploy` / `icon_blood` / `icon_bandage` / `hud_mapmarker`, `sprites/tnt.spr`, and the capture area's sprite by path |
 | `message` | every `HudText` message | `ds_hud_hide_map_text`, `ds_hud_hide_plugin_text`, `ds_hud_hide_clan_text`, `ds_spec_hide_text`, `ds_spec_hide_hltv_messages` |
 | `statusbar` | the aimed-at teammate's name and health | `ds_hud_hide_teammate_info` (this mechanism). `CHudStatusBar::Draw` (`+0x477a0`) returns at once while spectating (`+0xe88d4`) or dead, so the line only ever shows for a living POV player's teammate |
-| `menu` | `ShowMenu` text menus | `ds_hud_hide_voice_menus`, `ds_hud_hide_plugin_text` (above) |
+| `menu` | `ShowMenu` text menus | `ds_hud_hide_command_menus`, `ds_hud_hide_plugin_text` (above) |
 | `train` | tram controls | nothing: no map in use has trams |
 | `vgui2print` | queued centre text and the MG reload prompt | `ds_hud_hide_center_text`, `ds_spec_hide_text`, `ds_hud_hide_mg_hint` (above) |
 

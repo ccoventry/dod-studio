@@ -302,7 +302,7 @@ unsafe extern "C" fn hooked_msg(name: *const c_char, size: i32, buf: *mut c_void
     {
         return result;
     }
-    // And for ds_hud_hide_voice_menus' ShowMenu.
+    // And for ds_hud_hide_command_menus' ShowMenu.
     if let Some(result) = name_str
         .as_deref()
         .and_then(|n| crate::voice_menus::filter(n, size, buf))

@@ -249,9 +249,9 @@ pub const AREAS: &[Area] = &[
                 "POV demos: the red crosshair opens while the recorder runs.",
             ),
             check(
-                console_name!("hud_hide_voice_menus"),
-                "Hide the voice-command menus",
-                "hide the numbered voice-command and hand-signal menus a POV demo's player opened.",
+                console_name!("hud_hide_command_menus"),
+                "Hide the command menus",
+                "hide the command menu (X) and the three voice-command menus a POV demo's player opened.",
             ),
             check(
                 console_name!("hud_hide_mg_hint"),

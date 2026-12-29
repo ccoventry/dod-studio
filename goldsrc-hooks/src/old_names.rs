@@ -88,7 +88,7 @@ pub const OLD_NAMES: &[(&str, &str)] = &[
     ("dodstudio_hide_scoreboard", "ds_hud_hide_scoreboard"),
     ("dodstudio_hide_screen_shake", "ds_view_hide_screen_shake"),
     ("dodstudio_hide_spectator_bars", "ds_spec_hide_bars"),
-    ("dodstudio_hide_voice_menus", "ds_hud_hide_voice_menus"),
+    ("dodstudio_hide_voice_menus", "ds_hud_hide_command_menus"),
     ("dodstudio_hud_map_players", "ds_hud_overview_players"),
     (
         "dodstudio_hud_map_team_marker",
@@ -128,6 +128,7 @@ pub const OLD_NAMES: &[(&str, &str)] = &[
     ("dodstudio_viewdemo_in_panel", "ds_ui_viewdemo_in_panel"),
     ("ds_hud_hide_hints", "ds_hud_hide_mg_hint"),
     ("ds_view_use_cl_bob", "ds_view_follow_cl_bob"),
+    ("ds_hud_hide_voice_menus", "ds_hud_hide_command_menus"),
 ];
 
 /// The `ds_` old names whose meaning changed with the rename, so a line with

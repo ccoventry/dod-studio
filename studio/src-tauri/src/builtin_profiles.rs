@@ -42,7 +42,7 @@ const CLEAN_CLIPS: &[&str] = &[
     "ds_spec_deathcam 0",
     "ds_spec_hide_text 1",
     "ds_hud_hide_scoreboard 1",
-    "ds_hud_hide_voice_menus 1",
+    "ds_hud_hide_command_menus 1",
     "ds_hud_hide_mg_hint 1",
     "ds_hud_hide_crosshair 0",
     // A POV demo's red crosshair opens while the recorder runs, as it did

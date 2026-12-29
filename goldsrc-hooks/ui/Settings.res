@@ -318,19 +318,19 @@
 		"textAlignment"		"west"
 		"helptext"		"ds_hud_crosshair_follow_dynamic: POV demos: the red crosshair opens while the recorder runs."
 	}
-	"cvar_ds_hud_hide_voice_menus"
+	"cvar_ds_hud_hide_command_menus"
 	{
 		"ControlName"		"CheckButton"
-		"fieldName"		"cvar_ds_hud_hide_voice_menus"
+		"fieldName"		"cvar_ds_hud_hide_command_menus"
 		"xpos"		"262"
 		"ypos"		"274"
 		"wide"		"246"
 		"tall"		"22"
 		"visible"		"1"
 		"enabled"		"1"
-		"labelText"		"Hide the voice-command menus"
+		"labelText"		"Hide the command menus"
 		"textAlignment"		"west"
-		"helptext"		"ds_hud_hide_voice_menus: hide the numbered voice-command and hand-signal menus a POV demo's player opened."
+		"helptext"		"ds_hud_hide_command_menus: hide the command menu (X) and the three voice-command menus a POV demo's player opened."
 	}
 	"cvar_ds_hud_hide_mg_hint"
 	{

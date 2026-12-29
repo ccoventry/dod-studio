@@ -646,7 +646,8 @@ export const CAPTURE_CONFIG_STRINGS = {
       return isPlainSource ? `${command} — ${reason}` : `${command} — ${reason} (${source})`;
     },
     // #555: the hook's console names went from dodstudio_ to ds_; #1819
-    // renamed ds_hud_hide_hints and #1847 ds_view_use_cl_bob. The ds_ ones
+    // renamed ds_hud_hide_hints and #1847 ds_view_use_cl_bob, and
+    // ds_hud_hide_voice_menus was renamed after them. The ds_ ones
     // still work but are deprecated (#1877), except the MEANING_CHANGED rows
     // of goldsrc-hooks/src/old_names.rs, which this text names (a test checks).
     RENAMED_TITLE: 'These DoD Studio commands have new names:',
