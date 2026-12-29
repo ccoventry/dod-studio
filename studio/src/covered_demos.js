@@ -27,7 +27,7 @@
 // (#2425): Repair & Split writes them from it, and they are held to the same
 // tests. A damaged demo with a part Repair can read past still never leaves
 // beside them, as above: they hold what one repair brought back, and nothing
-// proves that is all the original holds (#2008: a repair can still fail).
+// proves that is all the original holds (a repair can still be refused, #2297).
 //
 // Which copy is worst: one that isn't a Split Maps piece of another here, then
 // one that doesn't play, then one whose kill clock is stuck, then the shorter

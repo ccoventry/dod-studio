@@ -109,6 +109,7 @@ pub async fn save_settings(
         settings.save()?;
         settings_manager::apply_game_folder(&settings);
         settings_manager::apply_windows_drive_keep_free(&settings);
+        settings_manager::apply_show_test_demos(&settings);
         export_dirs.saved(&settings.render_export_dirs);
         if resumable.saved(settings.render_resumable) {
             native::log_markdown(&messages::render::resumable_turned(
@@ -117,7 +118,7 @@ pub async fn save_settings(
         }
         players_tab::mirror_table(&settings);
         *guard = settings;
-        native::log_markdown("[settings] saved");
+        native::log_markdown(messages::settings::SAVED);
         Ok(())
     }))
     .await
