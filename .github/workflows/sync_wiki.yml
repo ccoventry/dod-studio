@@ -34,8 +34,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git clone --depth 1 "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" "$RUNNER_TEMP/wiki"
-          # Into the clone: the build also removes its own pages for commands
-          # that are gone. Any other page on the wiki is left as it is.
+          # Into the clone: the build also removes the pages it wrote before for
+          # what's gone or renamed. A page made by hand is left as it is.
           python3 .github/scripts/build_wiki.py "$RUNNER_TEMP/wiki"
           cd "$RUNNER_TEMP/wiki"
           git add -A

@@ -3,7 +3,7 @@
 Usage: python .github/scripts/build_wiki.py <out-dir>
 
 <out-dir> can be an empty folder or a clone of the wiki: a page an earlier build
-wrote for a command that's gone is removed, and any other page is left alone.
+wrote that this one doesn't is removed, and a page made by hand is left alone.
 
 - Every page in docs/wiki/ is copied as it is, except README.md, which explains
   the folder to people reading the repo.
@@ -238,7 +238,7 @@ def remove_stale(wiki_dir: Path, written: dict[str, str]) -> list[str]:
     stale = [
         page
         for page in sorted(wiki_dir.glob("*.md"))
-        if page.name not in written and MARKER in page.read_text(encoding="utf-8")
+        if page.name not in written and MARKER in page.read_text(encoding="utf-8", errors="replace")
     ]
     for page in stale:
         page.unlink()

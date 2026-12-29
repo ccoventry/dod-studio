@@ -8,7 +8,7 @@ Raise the limit:
 ds_demo_ex_interp_max 200
 ```
 
-Then, on a line of its own, use it:
+Then type:
 
 ```
 ex_interp 0.2
