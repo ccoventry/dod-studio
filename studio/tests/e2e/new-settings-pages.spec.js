@@ -464,6 +464,8 @@ test('with the look off again every setting is back in its tab', async ({ page }
   await page.locator('[data-capture-subtab="configuration"]').click();
   // The scan's message is part of the page while it shows.
   await expect(page.locator('#toast-container .toast')).toHaveCount(0, { timeout: 15000 });
+  // Today's review list lists its players once it is reached, and the Demos page at once.
+  await page.evaluate(() => document.querySelector('#review-hltv-select').dispatchEvent(new Event('focus')));
   const body = () => page.evaluate(() => document.body.innerHTML);
   const before = await body();
   const toggle = page.locator('#new-ui-row .setting-switch');
