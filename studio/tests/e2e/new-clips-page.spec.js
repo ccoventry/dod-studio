@@ -708,11 +708,36 @@ test('an out of date VEGAS script is marked beside Export, and beside its own bu
   await bootClips(page, { vegasScripts: [vegasScript('nameplates', 'different')] });
   const mark = page.locator('#vegas-script-install-mark');
   await expect(mark).toBeVisible();
-  await expect(page.locator('.clips-control:text-is("Export") + #vegas-script-install-mark')).toHaveText('⚠ 1');
+  await expect(page.locator('.clips-control:text-is("Export") ~ #vegas-script-install-mark')).toHaveText('⚠ 1');
   await expect(page.getByRole('button', { name: 'Export', exact: true })).toHaveAccessibleDescription(/1 of your VEGAS scripts is out of date/);
   await page.evaluate(() => document.querySelector('#config-new-ui').click());
   await page.locator('[data-capture-subtab="render"]').click();
-  await expect(page.locator('#vegas-script-install-btn + #vegas-script-install-mark')).toBeVisible();
+  await expect(page.locator('#vegas-script-install-btn ~ #vegas-script-install-mark')).toBeVisible();
+});
+
+test('a VEGAS script an update added is marked New beside Export until its window closes (#2067)', async ({ page }) => {
+  await bootClips(page, { vegasScripts: [vegasScript('nameplates', 'different'), vegasScript('kill_markers', 'missing')] });
+  const exports = page.getByRole('button', { name: 'Export', exact: true });
+  const added = page.locator('#vegas-script-install-new');
+  // New first, then the ⚠ count, as beside today's button.
+  await expect(page.locator('.clips-control:text-is("Export") + #vegas-script-install-new')).toHaveText('New');
+  await expect(added).toBeVisible();
+  await expect(page.locator('#vegas-script-install-new + #vegas-script-install-mark')).toHaveText('⚠ 1');
+  await expect(exports).toHaveAccessibleDescription(/^1 new VEGAS script you don't have yet\..* 1 of your VEGAS scripts is out of date/);
+  // Back beside their own button with the look off, and here again with it on.
+  await page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await page.locator('[data-capture-subtab="render"]').click();
+  await expect(page.locator('#vegas-script-install-btn + #vegas-script-install-new + #vegas-script-install-mark')).toBeVisible();
+  await expect(added).toBeVisible();
+  await page.evaluate(() => document.querySelector('#config-new-ui').click());
+  await page.locator('.shell-sidebar .shell-item[data-page="clips"]').click();
+  await exports.click();
+  await menuItem(page, 'Add Scripts to VEGAS…').click();
+  await expect(page.locator('li[data-script-id="kill_markers"] .vegas-script-new')).toHaveText('New');
+  await page.keyboard.press('Escape');
+  await expect(added).toBeHidden();
+  await expect(page.locator('#vegas-script-install-mark')).toBeVisible();
+  await expect(exports).toBeFocused();
 });
 
 test('the VEGAS scripts window opens from Export and gives the focus back to it', async ({ page }) => {

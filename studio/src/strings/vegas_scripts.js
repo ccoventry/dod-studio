@@ -54,5 +54,12 @@ export const VEGAS_SCRIPTS_STRINGS = {
     // The mark on the Render tab's button when a copy needs the user.
     buttonMark: (n) => `⚠ ${n}`,
     buttonMarkTitle: (n) => `${n} of your VEGAS scripts ${plural(n, 'is', 'are')} out of date or ${plural(n, 'has an old copy', 'have old copies')} beside ${plural(n, 'it', 'them')}. Open Add Scripts to VEGAS… to update.`,
+    // The mark on a script an update added that the user doesn't have, on its
+    // row and beside the Render tab's button.
+    NEW_MARK: 'New',
+    NEW_MARK_TITLE: "An update added this script, and you don't have it yet.",
+    // The row's tick box to a screen reader, in place of the title alone.
+    newScriptLabel: (title) => `${title}, new`,
+    buttonNewTitle: (n) => `${n} new VEGAS ${plural(n, 'script', 'scripts')} you don't have yet. Open Add Scripts to VEGAS… to see ${plural(n, 'it', 'them')}.`,
   },
 };
