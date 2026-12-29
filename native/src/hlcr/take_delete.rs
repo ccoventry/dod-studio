@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use crate::hlcr::take_meta::{self, SessionMeta};
 use crate::hlcr::{scanner, take_record};
 use crate::shared::paths::take_key;
-use crate::sys::file_in_use::{IN_USE_PAUSE, IN_USE_TRIES, retry_while_in_use};
+use crate::sys::file_in_use::{IN_USE_PAUSE, IN_USE_TRIES, open_to_delete, retry_while_in_use};
 
 /// One take, checked and measured, ready to go to the Recycle Bin.
 #[derive(Debug, Clone, PartialEq)]
@@ -406,25 +406,27 @@ pub fn delete_take_permanently(
 ) -> Result<TakeDeletion, String> {
     let plan = plan_take_deletion(take_folder, capture_dirs)?;
     keep_record(&plan)?;
-    remove_leaving_a_take_if_stopped(&plan.recycle)
+    contents_in_delete_order(&plan.recycle)
+        .and_then(|contents| {
+            check_none_held(&contents)?;
+            remove_contents(&contents)
+        })
         .map_err(|(path, e)| crate::messages::take_delete::could_not_delete(path.display(), e))?;
     Ok(plan)
 }
 
-/// The first frame of a frame sequence: what makes a folder a stream to the
-/// scanner, and so the folder above it a take.
-const FIRST_FRAME: &str = "00000.bmp";
+/// A path of a take that couldn't be listed or removed, and why.
+type Refused = (PathBuf, std::io::Error);
 
-/// Removes everything in `paths` for good (`TakeDeletion::recycle`: a take's
-/// block folder, its take folder, or that one's entries), so that a file
-/// another program holds, which stops it partway, leaves a take: the scan
-/// lists it, its history and rate still hold, and it can be deleted again.
-/// The files go in `removal_turn`'s order, each folder from its last file
-/// back, so the frames left are the clip's start with no gap and `all`
-/// outlasts the HUD streams. A block's `dodstudio_take.json` goes last, so
-/// a retry keeps a record of the real file, not a blank one. Links are
-/// removed as links, never followed. Fails with the path that couldn't go.
-fn remove_leaving_a_take_if_stopped(paths: &[PathBuf]) -> Result<(), (PathBuf, std::io::Error)> {
+/// Every file and link in `paths` (`TakeDeletion::recycle`: a take's block
+/// folder, its take folder, or that one's entries), then every folder, each
+/// after what it holds. The files are in `removal_turn`'s order, from the
+/// last name back across the streams: a delete that stops partway (a file
+/// opened after `check_none_held`, Studio closing) then leaves a take the
+/// scan lists and a delete accepts, its streams cut at the same frame with
+/// no gap. The `dodstudio_take.json` of a block goes last, so a retry keeps
+/// a record of the real file, not a blank one.
+fn contents_in_delete_order(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Refused> {
     let mut files = Vec::new();
     let mut folders = Vec::new();
     for path in paths {
@@ -435,22 +437,35 @@ fn remove_leaving_a_take_if_stopped(paths: &[PathBuf]) -> Result<(), (PathBuf, s
             let entry = entry.map_err(|e| (path.clone(), e.into()))?;
             if entry.file_type().is_dir() {
                 folders.push(entry.into_path());
-            } else if entry.file_type().is_symlink()
-                || !entry.file_name().eq_ignore_ascii_case(take_meta::TAKE_FILE)
-            {
+            } else {
                 files.push(entry.into_path());
             }
         }
     }
-    files.sort_by(|a, b| removal_turn(a).cmp(&removal_turn(b)).then(b.cmp(a)));
-    for file in files {
-        remove_path(&file).map_err(|e| (file, e))?;
+    files.sort_by(|a, b| {
+        let turns = removal_turn(a).cmp(&removal_turn(b));
+        turns.then_with(|| (b.file_name(), b).cmp(&(a.file_name(), a)))
+    });
+    files.extend(folders);
+    Ok(files)
+}
+
+/// Fails with the first of `contents` another program holds, before any is
+/// removed: a take cut down to some of its frames would still pass for a
+/// whole one, to render or to judge a finished clip by.
+fn check_none_held(contents: &[PathBuf]) -> Result<(), Refused> {
+    for path in contents {
+        #[cfg(test)]
+        held_for_test(path).map_err(|e| (path.clone(), e))?;
+        retry_while_in_use(|| open_to_delete(path)).map_err(|e| (path.clone(), e))?;
     }
-    for folder in folders {
-        // One still holding a take file can't go yet: that goes last, below.
-        let _ = std::fs::remove_dir(folder);
-    }
-    for path in paths {
+    Ok(())
+}
+
+/// Removes `contents` for good, in order. Fails with the path that couldn't
+/// go.
+fn remove_contents(contents: &[PathBuf]) -> Result<(), Refused> {
+    for path in contents {
         remove_path(path).map_err(|e| (path.clone(), e))?;
     }
     Ok(())
@@ -458,13 +473,16 @@ fn remove_leaving_a_take_if_stopped(paths: &[PathBuf]) -> Result<(), (PathBuf, s
 
 /// Which turn a take's file goes in: its pictures and all else first, then
 /// the sound, while every stream still has the first frame it is known by,
-/// then those frames, then Studio's own files. A video goes with the
-/// pictures: it is the bulk of its take, and one that stays keeps its sound.
+/// then those frames, then Studio's own files, the take file last. A video
+/// goes with the pictures: it is the bulk of its take, and one that stays
+/// keeps its sound.
 fn removal_turn(file: &Path) -> u8 {
     let name = file.file_name().unwrap_or_default();
-    if take_meta::is_metadata(name) {
+    if name.eq_ignore_ascii_case(take_meta::TAKE_FILE) {
+        4
+    } else if take_meta::is_metadata(name) {
         3
-    } else if name.eq_ignore_ascii_case(FIRST_FRAME) {
+    } else if name.eq_ignore_ascii_case(scanner::FIRST_FRAME) {
         2
     } else if file
         .extension()
@@ -482,9 +500,7 @@ fn removal_turn(file: &Path) -> u8 {
 /// walked.
 fn remove_path(path: &Path) -> std::io::Result<()> {
     #[cfg(test)]
-    if HELD.with(|held| held.borrow().as_deref() == Some(path)) {
-        return Err(std::io::Error::other("held open for a test"));
-    }
+    held_for_test(path)?;
     let file_type = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta.file_type(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -506,6 +522,18 @@ thread_local! {
     /// A file this test thread can't delete, as one another program has open.
     static HELD: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
+
+#[cfg(test)]
+fn held_for_test(path: &Path) -> std::io::Result<()> {
+    if HELD.with(|held| held.borrow().as_deref() == Some(path)) {
+        return Err(std::io::Error::other("held open for a test"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "take_delete_stopped_tests.rs"]
+mod stopped_tests;
 
 #[cfg(test)]
 mod tests {
@@ -777,105 +805,6 @@ mod tests {
         assert_eq!(take_meta::recorded_fps(&take), Some(120));
         drop(held);
         assert_eq!(take_record::read(&block).map(|m| m.capture_fps), Some(120));
-        delete_take_permanently(&take, &dirs(&capture)).expect("what is left is still a take");
-        assert!(!block.exists());
-    }
-
-    /// Runs a permanent delete that stops at `held`, checks it said so, and
-    /// lets the file go again.
-    fn delete_stopped_at(held: &Path, take: &Path, capture: &Scratch) {
-        HELD.with(|h| *h.borrow_mut() = Some(held.to_path_buf()));
-        let stopped = delete_take_permanently(take, &dirs(capture));
-        HELD.with(|h| *h.borrow_mut() = None);
-        assert!(stopped.is_err(), "{stopped:?}");
-    }
-
-    /// Adds HLAE's separate HUD streams, and frames to every stream.
-    fn add_hud_and_frames(take: &Path) {
-        for stream in ["all", "hudalpha", "hudcolor"] {
-            std::fs::create_dir_all(take.join(stream)).unwrap();
-            for frame in 0..20 {
-                std::fs::write(take.join(stream).join(format!("{frame:05}.bmp")), b"b").unwrap();
-            }
-        }
-    }
-
-    fn frames_left(stream: &Path) -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(stream)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        names
-    }
-
-    /// Whichever file stops it, what is left is a take with every stream it
-    /// had, so its rows still match its history and it can be deleted again.
-    #[test]
-    fn a_delete_stopped_by_any_frame_leaves_a_take_that_can_be_deleted_again() {
-        let _records = records("stopped");
-        for held in [
-            "all/00010.bmp",
-            "all/00019.bmp",
-            "hudalpha/00010.bmp",
-            "hudcolor/00001.bmp",
-            "sound.wav",
-        ] {
-            let (capture, take) = capture_with_take("stopped");
-            add_hud_and_frames(&take);
-            let block = take.parent().unwrap().to_path_buf();
-            take_meta::write(&block, &take_meta::SessionMeta::new("s", 120)).unwrap();
-            delete_stopped_at(&take.join(held), &take, &capture);
-            let mut streams = crate::hlcr::take_cleanup::streams_on_disk(&take);
-            streams.sort();
-            assert_eq!(streams, ["all", "hud:hudcolor"], "stopped at {held}");
-            let again = delete_take_permanently(&take, &dirs(&capture));
-            assert!(again.is_ok(), "stopped at {held}: {again:?}");
-            assert!(!block.exists(), "stopped at {held}");
-        }
-    }
-
-    /// A stream's first frame goes with the last few files. Held, it leaves
-    /// a take too, if not every stream of it.
-    #[test]
-    fn a_delete_stopped_by_a_first_frame_can_be_done_again() {
-        let _records = records("stopped_first");
-        for stream in ["all", "hudalpha", "hudcolor"] {
-            let (capture, take) = capture_with_take("stopped_first");
-            add_hud_and_frames(&take);
-            let block = take.parent().unwrap().to_path_buf();
-            delete_stopped_at(&take.join(stream).join("00000.bmp"), &take, &capture);
-            assert_eq!(frames_left(&take.join(stream)), ["00000.bmp"]);
-            delete_take_permanently(&take, &dirs(&capture)).expect("a take still");
-            assert!(!block.exists());
-        }
-    }
-
-    /// The same for a take whose block folder stays (a file of the user's is
-    /// in it).
-    #[test]
-    fn a_stopped_delete_in_a_block_that_stays_leaves_a_take_too() {
-        let (capture, take) = capture_with_take("stopped_stays");
-        add_hud_and_frames(&take);
-        let block = take.parent().unwrap().to_path_buf();
-        add_user_file(&block);
-        delete_stopped_at(&take.join("all").join("00010.bmp"), &take, &capture);
-        delete_take_permanently(&take, &dirs(&capture)).expect("a take still");
-        assert!(!take.exists());
-        assert_eq!(frames_left(&block), ["notes.txt"]);
-    }
-
-    /// Frames go from the last one back, so the ones left are the clip's
-    /// start with no gap: a render of them doesn't stop at a missing frame.
-    #[test]
-    fn the_frames_a_stopped_delete_leaves_have_no_gap() {
-        let (capture, take) = capture_with_take("no_gap");
-        add_hud_and_frames(&take);
-        delete_stopped_at(&take.join("all").join("00002.bmp"), &take, &capture);
-        assert_eq!(
-            frames_left(&take.join("all")),
-            ["00000.bmp", "00001.bmp", "00002.bmp"]
-        );
     }
 
     /// #2013: a frame another program has open for a moment (a virus scan,
@@ -1064,23 +993,6 @@ mod tests {
         delete_take_permanently(&take, &dirs(&capture)).unwrap();
         assert!(!block.exists());
         assert_eq!(take_record::read(&block).map(|m| m.capture_fps), Some(120));
-    }
-
-    /// A direct-to-video take: a held picture leaves it with its sound.
-    #[test]
-    fn a_delete_stopped_by_the_video_keeps_the_sound() {
-        let _records = records("stopped_video");
-        let (capture, take) = capture_with_take("stopped_video");
-        std::fs::remove_dir_all(take.join("all")).unwrap();
-        for stream in ["all", "hudalpha", "hudcolor"] {
-            std::fs::create_dir_all(take.join(stream)).unwrap();
-            std::fs::write(take.join(stream).join("video.avi"), b"avi").unwrap();
-        }
-        delete_stopped_at(&take.join("all").join("video.avi"), &take, &capture);
-        assert!(take.join("sound.wav").is_file());
-        assert_eq!(crate::hlcr::take_cleanup::streams_on_disk(&take), ["all"]);
-        delete_take_permanently(&take, &dirs(&capture)).expect("a take still");
-        assert!(!take.exists());
     }
 
     #[test]

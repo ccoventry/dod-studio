@@ -733,6 +733,9 @@ fn mark_short_takes(
         .enumerate()
         .filter(|(_, v)| v.captured && !v.rendered)
         .filter_map(|(i, _)| judge(i).map(|s| (i, s)))
+        // Render While Capturing renders only a whole take: a short one it
+        // finished is what a delete that stopped partway left.
+        .filter(|(i, _)| !rendered_while_capturing(&manifest.blocks[*i].take_folder))
         .collect();
     if let Some(settle) = settle
         && !short.is_empty()

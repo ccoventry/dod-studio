@@ -45,6 +45,32 @@ pub fn retry_while_in_use<T>(remove: impl FnMut() -> std::io::Result<T>) -> std:
     retry_while(is_in_use, remove)
 }
 
+/// Opens `path` the way deleting it would, and lets it go again: an error is
+/// why it can't be deleted now ([`is_in_use`] when another program holds it).
+/// A link is opened itself, never what it points to; a path already gone is
+/// no error. Elsewhere than on Windows an open file doesn't stop a delete.
+pub fn open_to_delete(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const DELETE: u32 = 0x0001_0000;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        // What opening a folder takes.
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let opened = std::fs::OpenOptions::new()
+            .access_mode(DELETE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path);
+        match opened {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    Ok(())
+}
+
 /// Renames `from` over `to`, tried again like [`retry_while_in_use`] while
 /// another program has either of them open. Windows mostly answers that with
 /// [`ERROR_ACCESS_DENIED`], so that counts too here; a read-only `to` answers
