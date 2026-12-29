@@ -8,22 +8,26 @@
 //! anything else (in the air, level, going down, `ref_params_s.smoothing`
 //! set) puts it back on the body. It keeps `oldz` and the time it last ran
 //! (`client.dll+0x197574`, `+0x196cc0`) only while it runs, which is only on
-//! the player's own living view: while he is dead or spectates, both stand
+//! the player's own living view: while dead or spectating, both stand
 //! still, so the first frame after a respawn sees seconds gone by and draws
 //! no smoothing.
 //!
-//! "His own living view" is read two ways, because the two paths below have
-//! different facts to hand. The recorded frames ([`RecordedFrames`], read
-//! out of the file) count a frame as his when `health > 0`, not spectating
-//! and no intermission: the file holds no `g_iUser1`, which only
-//! `svc_clientdata` carries. The rendered frames ([`carry`]) also leave out
-//! a first-person view of a teammate (`g_iUser1` set, read live). The two
+//! First person on a teammate (`g_iUser1` 4) counts as a living view of the
+//! recorder's own here: the client runs the same code on the body it follows, so
+//! `ref_params_s` holds the watched player's body, health and view height,
+//! and the eye stands on that body with this smoothing. Measured on 969
+//! recorded frames of `solifotw-m00cat1` and `solifotw-bud` watched that way
+//! outside shakes: the smoothing worked out on the watched body is a median 0
+//! and at most 0.32 units off the recorded eye (#2456). The recorded frames
+//! ([`RecordedFrames`], read out of the file) take a frame with `health > 0`,
+//! not spectating and no intermission; the rendered frames ([`carry`]) also
+//! leave out the other spectator cameras, whose mode is read live. The two
 //! differ on real frames: 121,406 recorded frames outside shakes in the 38
-//! demos below have `health > 0` with the eye more than 8 units off the
-//! body. Measured at the 1,055 respawns outside shakes, the recorded path
-//! draws what the recorder's eye shows at 1,053; at 2 (`solifotw-gaul1`
-//! 6:30:02, `solifotw-purdy2` 21:40:10) it draws 7.7 under an eye that does
-//! not dip, most likely the client following a watched teammate.
+//! demos below have `health > 0` with the eye more than 8 units off the body.
+//! Measured at the 1,055 changes to a living view outside shakes, the
+//! recorded path draws what the recorder's eye shows at 1,053; at 2
+//! (`solifotw-gaul1` 6:30:02, `solifotw-purdy2` 21:40:10) it draws 7.7 under
+//! an eye that does not dip.
 //!
 //! While a shake runs, `screen_effects::unshake` rebuilds the recorded eye
 //! from the recorded body, and the height it needs is this smoothing. The
@@ -47,8 +51,36 @@
 //! bar). Until the demo has been read, or where it can't be, [`carry`] runs
 //! the same code on the rendered frames instead.
 //!
-//! The lookup finds every rendered frame under `viewdemo`. Under `playdemo`
-//! many renders miss it and draw [`carry`]'s answer (#1765).
+//! The two players hand over the frame differently ([`Player`]). Under
+//! `viewdemo` the body is on the line to the frame whose time comes with it.
+//! Under `playdemo` it trails: the engine (pre-Anniversary `hw.dll+0xd340`,
+//! 25th Anniversary `+0x198eb0`) copies the newest view it has read, its time
+//! and `onground` included, then blends the eye, the body and the view height
+//! between the two views around its clock less 0.02 s, out of the last 31. So
+//! the body is a few recorded frames behind the time beside it, and a lookup
+//! next to that time alone missed many of the renders of a moving recorder
+//! (#1765). It goes by the clock of the render that read each view, not by
+//! the view's own time, so how far behind follows the frame rate: less
+//! than 0.02 s plus one rendered frame (36.7 ms at 60 a second, 28.3 at 120).
+//! That is from measuring, not read in the code that keeps the views: on both
+//! builds, in `ktps9w9-m00cat-clinic-m2-harr-allies`, 95 % of the renders
+//! of a moving body were at most 32.8 ms behind at 60 frames a second and
+//! 23.1-24.5 ms at 120. The gaps between that demo's frames around 5:16,
+//! played through this rule, give 33.6 and 24.7; by the views' own times it
+//! would be 19.5 at both.
+//!
+//! Either way a body that stands doesn't tell where on its path it is, and
+//! the eye may still be climbing: guessed from the time alone, the smoothing
+//! was up to 5.9 units off for a render or two and could dip
+//! (`ktps9w9-m00cat-clinic-m2-harr-allies`, 5:16.95). The recorded eye is
+//! blended by the same factor as the body, and it moves with the climb and the
+//! shake itself, so the two are looked up together ([`RecordedFrames::at`]).
+//! That is read in the code for `playdemo` and taken to hold for `viewdemo`; a
+//! render whose eye fits no line goes by the body alone, and
+//! `ds_debug_log_view_bob 1` marks it `(body)`. Over `test-fixtures/`' two
+//! whole demos, each counted as one shake (`shake_step_probe --hook`, with and
+//! without `--playdemo`, `ALWAYS=1`), that leaves no render more than 0.02
+//! units off at 30, 60, 120 or 300 frames a second.
 //!
 //! Checked over 38 POV demos from 25 players (the 36 `solifotw-*` demos,
 //! `ktps9w9-m00cat-clinic-m2-harr-allies` and `wsod25_grp2_h1_stealth`,
@@ -61,11 +93,12 @@
 //!   body than the last recorded one);
 //! - as the hook draws it (`--hook`, rendered frames inside shake windows at
 //!   30, 60, 120 and 300 a second, the body blended as the demo player
-//!   blends it), against this same code run on the recorded frames: 0
-//!   misses of more than 4 units at any rate from [`RecordedFrames`], which
-//!   shows the lookup and the blend are right (the bullet above is what
-//!   shows the code matches the recorder). [`carry`] on the rendered frames
-//!   misses 66, 18, 19 and 23 times (in 9-12 demos), the respawns among them.
+//!   blends it under `viewdemo`), against this same code run on the recorded
+//!   frames: 0 misses of more than 4 units at any rate from
+//!   [`RecordedFrames`], which shows the lookup and the blend are right (the
+//!   bullet above is what shows the code matches the recorder). [`carry`] on the rendered frames
+//!   missed 66, 18, 19 and 23 times (in 9-12 demos), 1, 3, 6 and 7 respawns
+//!   among them, before it drew the way into a spawn on the body (#1760).
 //!
 //! In water (`waterlevel` 2 or more) the client also moves the eye by a
 //! water offset (`client.dll+0x4f545`..`+0x4f6a6`), which is not worked out
@@ -82,15 +115,37 @@ const MAX: f32 = 18.0;
 /// recorded frames and still be blended from them, in units: further is
 /// another moment of the demo with the same time.
 const OFF_THE_LINE: f32 = 1.0;
-/// Two recorded bodies closer than this tell no blend.
+/// The furthest a rendered body and eye may sit off the line together and
+/// still tell the place, in units. Both are blended by one factor, so what is
+/// left is rounding.
+const TOGETHER: f32 = 0.05;
+/// Two recorded views closer than this, body and eye, tell no blend.
 const STILL: f32 = 1e-3;
-/// The most recorded frames [`RecordedFrames`] keeps: 2 million is 48 MB at
-/// 24 bytes a frame, over 6 hours of demo at the 88 frames a second the 38
-/// demos below average (they keep 107,893 to 149,791 each). Past it the
+/// How far `playdemo` draws behind its clock, in seconds (pre-Anniversary
+/// `hw.dll+0xd43a`, 25th Anniversary `+0x199025`). The body is up to one
+/// rendered frame further behind the time it names.
+const PLAYDEMO_TRAILS_BY: f32 = 0.02;
+/// How far the client time between two recorded frames may be from the demo's
+/// own, in seconds. `playdemo` blends on the demo's clock and names the
+/// client's; at seven recorded respawns the two were up to 3 ms apart.
+const CLOCKS_APART: f32 = 0.008;
+/// How many of the views it has read `playdemo` keeps to blend between
+/// (`hw.dll+0xd45c`, `+0x199059`).
+const PLAYDEMO_KEEPS: usize = 31;
+/// Two places whose distances from the body are this close, in units, are
+/// told apart by their time instead.
+const AS_NEAR: f32 = 0.02;
+/// [`AS_NEAR`] for the body and the eye together: rounding leaves about 0.001,
+/// and a shaken eye's path can pass this close to itself.
+const AS_NEAR_SEEN: f32 = 0.005;
+/// The most recorded frames [`RecordedFrames`] keeps: 1,048,576 is 38 MB at
+/// 36 bytes a frame, over 3 hours of demo at the 88 frames a second the 38
+/// demos above average (they keep 107,893 to 149,791 each). A power of two,
+/// so the doubling room of the list ends right there. Past it the
 /// later frames are not kept and their lookups draw [`carry`]'s answer, so
 /// a demo of days at 250 frames a second can't ask the 32-bit game for one
 /// block of hundreds of MB.
-const MAX_FRAMES: usize = 2_000_000;
+const MAX_FRAMES: usize = 1 << 20;
 
 /// One recorded view, as the smoothing reads it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -99,6 +154,8 @@ pub(crate) struct Sample {
     pub time: f32,
     /// Where the body is (`simorg`).
     pub body: [f32; 3],
+    /// Where the eye is (`vieworg`), shake and all.
+    pub eye: [f32; 3],
     /// The recorded eye's height under where it would stand (`vieworg -
     /// simorg - viewheight - 1/32`, z): the smoothing, plus any shake.
     pub eye_below: f32,
@@ -149,28 +206,130 @@ pub(crate) fn step(state: Stair, sample: &Sample) -> (Stair, f32) {
     }
 }
 
+/// Where a rendered frame stands against the recorder's last respawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Life {
+    /// Alive, with the way into the respawn over.
+    Settled,
+    /// Not the recorder's own living eye.
+    Away,
+    /// On the way into the first living recorded frame, whose client time
+    /// this is ([`on_the_way`]).
+    Spawning(f32),
+}
+
+/// The smoothing as [`carry`] keeps it from one rendered frame to the next.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Carried {
+    pub stair: Stair,
+    life: Life,
+}
+
+impl Carried {
+    /// The smoothing at `stair`, with no respawn on its way.
+    pub(crate) const fn new(stair: Stair) -> Self {
+        let life = Life::Settled;
+        Self { stair, life }
+    }
+}
+
+impl Life {
+    /// Whether this frame's body is still on its way to the spawn, and where
+    /// the next frame stands. Either player blends the body from the last
+    /// dead frame to the first living one. `viewdemo` hands it over with the
+    /// living one's time, so every render with that time is on the way;
+    /// `playdemo` draws behind the time it names, so its renders are on the
+    /// way for longer ([`on_the_way`]). The first render past the way has the
+    /// spawn's height, and the state is still at the last blend's, so it
+    /// counts as on it too.
+    fn next(self, time: f32, player: Player) -> (bool, Self) {
+        match self {
+            Self::Settled => (false, Self::Settled),
+            Self::Away => (true, Self::Spawning(time)),
+            Self::Spawning(at) if on_the_way(at, time, player) => (true, self),
+            Self::Spawning(_) => (true, Self::Settled),
+        }
+    }
+}
+
+/// Whether a render that names `time` may still be blended into the spawn at
+/// client time `spawn`.
+fn on_the_way(spawn: f32, time: f32, player: Player) -> bool {
+    match player {
+        Player::Viewdemo => time == spawn,
+        // The last render on the way is less than that far past the render
+        // that read the spawn, and the next one less than that again.
+        Player::Playdemo => time - spawn < 2.0 * PLAYDEMO_TRAILS_BY + CLOCKS_APART,
+    }
+}
+
+/// What [`carry`] is told about a rendered frame besides its view.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Render {
+    pub player: Player,
+    /// The clock carries on from the last frame: no seek, restart or other
+    /// demo between.
+    pub same_demo: bool,
+    /// A shake is being taken out, so the recorded eye is shaken.
+    pub shaking: bool,
+}
+
 /// What a rendered frame does with the state when the recorded frames are
-/// not to hand: the new state and the offset to draw. `same_demo` is false
-/// after a seek, a restart or another demo; `shaking` is true while a shake
-/// is being taken out (so the recorded eye is shaken).
+/// not to hand: the new state and the offset to draw.
 ///
 /// Outside a shake the state is read off the recorded eye, which is the
 /// recorder's; inside one it is carried on as the client carries it. A view
 /// that is not the recorder's own living eye leaves it alone, as the
-/// client's own smoothing stands still then: a respawn inside a shake then
-/// sees the time since the death and draws no dip.
-pub(crate) fn carry(state: Stair, sample: &Sample, same_demo: bool, shaking: bool) -> (Stair, f32) {
-    if !same_demo {
-        return (read(sample), 0.0);
-    }
+/// client's own smoothing stands still then, and the way into the spawn
+/// ([`Life::next`]) counts as on the body: worked out from there, a respawn
+/// inside a shake started up to 18 units low (#1760).
+pub(crate) fn carry(was: Carried, sample: &Sample, render: Render) -> (Carried, f32) {
+    let Render {
+        player,
+        same_demo,
+        shaking,
+    } = render;
     if !sample.own_eye {
-        return (state, 0.0);
+        let stair = if same_demo { was.stair } else { read(sample) };
+        let life = Life::Away;
+        return (Carried { stair, life }, 0.0);
     }
-    if shaking {
-        step(state, sample)
+    if !same_demo {
+        return (Carried::new(read(sample)), 0.0);
+    }
+    let (into_the_spawn, life) = was.life.next(sample.time, player);
+    let (stair, drawn) = if into_the_spawn {
+        let on_the_body = Stair {
+            oldz: sample.body[2],
+            time: sample.time,
+        };
+        (on_the_body, 0.0)
+    } else if shaking {
+        step(was.stair, sample)
     } else {
         (read(sample), 0.0)
-    }
+    };
+    (Carried { stair, life }, drawn)
+}
+
+/// Which of the engine's two demo players hands over the recorded view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Player {
+    /// `viewdemo`: the body is between the frame its time names and a
+    /// neighbour.
+    Viewdemo,
+    /// `playdemo`: the body trails that frame ([`PLAYDEMO_TRAILS_BY`]).
+    Playdemo,
+}
+
+/// What [`RecordedFrames::at`] found.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Found {
+    /// The offset the recorder's client drew.
+    pub stair: f32,
+    /// Whether the body and the eye were both on the recorded path, not the
+    /// body alone.
+    pub by_eye: bool,
 }
 
 /// One recorded frame and the offset the recorder's client drew on it.
@@ -178,6 +337,7 @@ pub(crate) fn carry(state: Stair, sample: &Sample, same_demo: bool, shaking: boo
 struct Drawn {
     time: f32,
     body: [f32; 3],
+    eye: [f32; 3],
     stair: f32,
 }
 
@@ -224,7 +384,7 @@ impl RecordedFrames {
     ///
     /// Frames before the first living one are not kept: nothing is drawn
     /// from them, and an HLTV demo, whose views are never a living
-    /// recorder's, keeps none (60,810 frames, 1.4 MB, in a 33-minute half).
+    /// recorder's, keeps none (60,810 frames in a 33-minute half).
     /// Nor is a frame whose time is not a number, which no lookup can find
     /// and which would sort among the others unpredictably.
     pub(crate) fn push(&mut self, sample: &Sample) {
@@ -261,6 +421,7 @@ impl RecordedFrames {
         self.frames.push(Drawn {
             time: sample.time,
             body: sample.body,
+            eye: sample.eye,
             stair,
         });
     }
@@ -280,7 +441,7 @@ impl RecordedFrames {
     /// every lookup draws [`carry`]'s answer.
     ///
     /// The frames keep the room they were read into (at most twice what
-    /// they use, about 2 MB for the 38 demos above): giving it back
+    /// they use, about 4 MB more for the 38 demos above): giving it back
     /// (`shrink_to_fit`) may move them, and that allocation can't be asked
     /// for first, so a failure would end the game.
     pub(crate) fn finish(&mut self) {
@@ -317,35 +478,114 @@ impl RecordedFrames {
     }
 
     /// The offset the recorder's client drew at a rendered frame: `time` is
-    /// the client time the demo player handed over (one recorded frame's),
-    /// `body` the body it blended between that frame and a neighbour. Blends
-    /// the two frames' offsets by how far along the body is, as the demo
-    /// player blends the eye. `None` when no recorded frame has that time or
-    /// the body is on no line from it, so the caller works it out itself.
-    pub(crate) fn at(&self, time: f32, body: [f32; 3]) -> Option<f32> {
+    /// the client time `player` handed over (one recorded frame's), `body`
+    /// and `eye` the ones it blended between two recorded frames near that
+    /// one. Blends the two frames' offsets by how far along both are. `None`
+    /// when no recorded frame has that time or the body is on no line near
+    /// it, so the caller works it out itself.
+    ///
+    /// The body alone doesn't tell the place when it stands, and the eye may
+    /// still be climbing: the recorded eye does, as it moves with the climb
+    /// and with the shake itself. Where the two are on no line together the
+    /// body's own place counts, the time deciding for one that stands.
+    ///
+    /// Of several frames with that time, the first that is as near counts:
+    /// only rounding tells them apart then.
+    pub(crate) fn at(
+        &self,
+        time: f32,
+        body: [f32; 3],
+        eye: [f32; 3],
+        player: Player,
+    ) -> Option<Found> {
         let first = self.by_time.partition_point(|i| self.time_of(*i) < time);
-        let mut best: Option<(f32, f32)> = None;
-        for index in self.by_time.get(first..)? {
-            let frame = self.frame(*index)?;
-            // A NaN time ends the loop too.
-            if frame.time != time {
-                break;
-            }
-            let i = usize::try_from(*index).ok()?;
-            let pairs = [
-                i.checked_sub(1)
-                    .and_then(|p| self.frames.get(p))
-                    .map(|p| (p, frame)),
-                self.frames.get(i + 1).map(|n| (frame, n)),
-            ];
-            for (a, b) in pairs.into_iter().flatten() {
-                let (offset, stair) = blend(a, b, body);
-                if offset <= OFF_THE_LINE && best.is_none_or(|(o, _)| offset < o) {
-                    best = Some((offset, stair));
-                }
-            }
+        // A NaN time matches nothing.
+        let same_time = || {
+            self.by_time
+                .iter()
+                .skip(first)
+                .take_while(|i| self.time_of(**i) == time)
+                .filter_map(|i| usize::try_from(*i).ok())
+        };
+        let seen = same_time().filter_map(|i| self.seen(i, body, eye, player));
+        if let Some(place) = first_nearest(seen, AS_NEAR_SEEN) {
+            return Some(Found {
+                stair: place.stair,
+                by_eye: true,
+            });
         }
-        best.map(|(_, stair)| stair)
+        let stood = same_time().filter_map(|i| match player {
+            Player::Viewdemo => self.beside(i, body),
+            Player::Playdemo => self.behind(i, body),
+        });
+        Some(Found {
+            stair: first_nearest(stood, AS_NEAR)?.stair,
+            by_eye: false,
+        })
+    }
+
+    /// The place on the recorded path near frame `i` where the body and the
+    /// eye both are.
+    fn seen(&self, i: usize, body: [f32; 3], eye: [f32; 3], player: Player) -> Option<Place> {
+        let (lines, expected) = match player {
+            Player::Viewdemo => (i.saturating_sub(1)..i, self.frames.get(i)?.time),
+            Player::Playdemo => (
+                i.saturating_sub(PLAYDEMO_KEEPS - 1)..i,
+                self.playdemo_draws_at(i)?,
+            ),
+        };
+        let places = || {
+            lines
+                .clone()
+                .filter_map(|p| self.pair(p))
+                .map(|(a, b)| blend_at(a, b, body, Some(eye), expected))
+                .filter(|place| place.off <= TOGETHER)
+        };
+        nearest_in_time(places, AS_NEAR_SEEN)
+    }
+
+    /// `body`'s place on the line to frame `i` or from it.
+    fn beside(&self, i: usize, body: [f32; 3]) -> Option<Place> {
+        let to = i.checked_sub(1).and_then(|p| self.pair(p));
+        [to, self.pair(i)]
+            .into_iter()
+            .flatten()
+            .map(|(a, b)| blend(a, b, body))
+            .filter(|place| place.off <= OFF_THE_LINE)
+            .min_by(|x, y| x.off.total_cmp(&y.off))
+    }
+
+    /// `body`'s place on the recorded path up to frame `i`, the newest one
+    /// `playdemo` had read. A body that stands still is on many lines at
+    /// once, while the eye may still be climbing: then it is the place whose
+    /// time is where `playdemo`'s clock draws.
+    fn behind(&self, i: usize, body: [f32; 3]) -> Option<Place> {
+        let drawn_at = self.playdemo_draws_at(i)?;
+        let places = || {
+            (i.saturating_sub(PLAYDEMO_KEEPS - 1)..i)
+                .filter_map(|p| self.pair(p))
+                .map(|(a, b)| blend_at(a, b, body, None, drawn_at))
+                .filter(|place| place.off <= OFF_THE_LINE)
+        };
+        nearest_in_time(places, AS_NEAR)
+    }
+
+    /// The client time `playdemo` draws at while frame `i` is the newest it
+    /// has read. Its clock is somewhere between that frame and the next,
+    /// taken as half way.
+    fn playdemo_draws_at(&self, i: usize) -> Option<f32> {
+        let newest = self.frames.get(i)?.time;
+        let gap = self
+            .frames
+            .get(i + 1)
+            .map_or(0.0, |next| next.time - newest)
+            .clamp(0.0, PLAYDEMO_TRAILS_BY);
+        Some(newest + gap / 2.0 - PLAYDEMO_TRAILS_BY)
+    }
+
+    /// Frame `p` and the one after it.
+    fn pair(&self, p: usize) -> Option<(&Drawn, &Drawn)> {
+        Some((self.frames.get(p)?, self.frames.get(p + 1)?))
     }
 
     /// Every kept frame as (time, body, offset drawn), in file order.
@@ -355,19 +595,75 @@ impl RecordedFrames {
     }
 }
 
-/// How far `body` sits off the line from `a` to `b`, and the offset blended
-/// by how far along it is. Two bodies at one place give `b`'s, the frame the
-/// demo player is moving to.
-fn blend(a: &Drawn, b: &Drawn, body: [f32; 3]) -> (f32, f32) {
-    let along = [0, 1, 2].map(|i| b.body[i] - a.body[i]);
-    let length = dot(along, along);
-    if !(length > STILL * STILL) {
-        return (distance(b.body, body), b.stair);
+/// A place on the recorded path a rendered body may be at.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    /// How far the body, with the eye where it is asked about, sits off the
+    /// path there, in units.
+    off: f32,
+    /// How far its time is from the one asked for, in seconds.
+    away: f32,
+    /// The offset the recorder's client drew there.
+    stair: f32,
+}
+
+/// Where `body` sits on the line from `a` to `b`. Two bodies at one place
+/// give `b`'s offset, the frame the demo player is moving to.
+fn blend(a: &Drawn, b: &Drawn, body: [f32; 3]) -> Place {
+    blend_at(a, b, body, None, b.time)
+}
+
+/// [`blend`], with `time` deciding where nothing moves. With an `eye`, both
+/// are on the line at one place, and `off` is how far the two are off it.
+fn blend_at(a: &Drawn, b: &Drawn, body: [f32; 3], eye: Option<[f32; 3]>, time: f32) -> Place {
+    let minus = |x: [f32; 3], y: [f32; 3]| [0, 1, 2].map(|i| x[i] - y[i]);
+    // Each as (where on the line it starts, how it moves, where it is).
+    let of_body = (a.body, minus(b.body, a.body), body);
+    let of_eye = eye.map_or(([0.0; 3], [0.0; 3], [0.0; 3]), |eye| {
+        (a.eye, minus(b.eye, a.eye), eye)
+    });
+    let both = [of_body, of_eye];
+    let length: f32 = both.iter().map(|(_, moves, _)| dot(*moves, *moves)).sum();
+    let took = b.time - a.time;
+    let f = if length > STILL * STILL {
+        let along =
+            |(from, moves, at): &([f32; 3], [f32; 3], [f32; 3])| dot(minus(*at, *from), *moves);
+        both.iter().map(along).sum::<f32>() / length
+    } else if took > 0.0 {
+        (time - a.time) / took
+    } else {
+        1.0
+    };
+    let f = f.clamp(0.0, 1.0);
+    let off = both.map(|(from, moves, at)| distance([0, 1, 2].map(|i| from[i] + moves[i] * f), at));
+    Place {
+        off: off[0].hypot(off[1]),
+        away: (a.time + took * f - time).abs(),
+        stair: a.stair + (b.stair - a.stair) * f,
     }
-    let rel = [0, 1, 2].map(|i| body[i] - a.body[i]);
-    let f = (dot(rel, along) / length).clamp(0.0, 1.0);
-    let on_line = [0, 1, 2].map(|i| a.body[i] + along[i] * f);
-    (distance(on_line, body), a.stair + (b.stair - a.stair) * f)
+}
+
+/// Of the places as near as the nearest, give or take `as_near`, the one
+/// nearest the time asked for.
+fn nearest_in_time<I: Iterator<Item = Place>>(
+    places: impl Fn() -> I,
+    as_near: f32,
+) -> Option<Place> {
+    let nearest = places().map(|place| place.off).min_by(f32::total_cmp)?;
+    places()
+        .filter(|place| place.off <= nearest + as_near)
+        .min_by(|x, y| x.away.total_cmp(&y.away))
+}
+
+/// The first of the places as near as the nearest, give or take `as_near`.
+fn first_nearest(places: impl Iterator<Item = Place>, as_near: f32) -> Option<Place> {
+    places.reduce(|best, place| {
+        if place.off + as_near < best.off {
+            place
+        } else {
+            best
+        }
+    })
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -380,491 +676,5 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A living recorder on the ground with the body at height `z` and the
-    /// eye `below` under where it would stand, at client time `time`.
-    fn at(z: f32, below: f32, time: f32) -> Sample {
-        Sample {
-            time,
-            body: [0.0, 0.0, z],
-            eye_below: below,
-            onground: true,
-            own_eye: true,
-            smoothing: false,
-        }
-    }
-
-    fn in_the_air(z: f32, time: f32) -> Sample {
-        Sample {
-            onground: false,
-            ..at(z, 0.0, time)
-        }
-    }
-
-    fn dead(z: f32, time: f32) -> Sample {
-        Sample {
-            own_eye: false,
-            onground: false,
-            ..at(z, 0.0, time)
-        }
-    }
-
-    fn close(got: f32, want: f32, within: f32) {
-        assert!((got - want).abs() <= within, "{got} {want}");
-    }
-
-    #[test]
-    fn a_step_up_is_smoothed_as_the_recorders_client_smoothed_it() {
-        // ktps9w9-m00cat-clinic-m2-harr-allies, 5:13:35 on the viewdemo bar:
-        // level at -347.97, then a 16-unit step; the recorded client times
-        // and the recorded eye under the body on each frame after the step.
-        let times = [
-            313.3286, 313.3427, 313.3549, 313.365, 313.3711, 313.3862, 313.3973, 313.4074,
-            313.4135, 313.4276, 313.4398,
-        ];
-        let recorded = [
-            -13.69, -12.12, -10.56, -9.69, -7.43, -5.69, -4.12, -3.31, -1.15, 0.0,
-        ];
-        let mut state = read(&at(-347.97, 0.0, times[0]));
-        for (time, want) in times[1..].iter().zip(recorded) {
-            let (next, below) = step(state, &at(-331.97, 0.0, *time));
-            close(below, want, 0.25);
-            state = next;
-        }
-    }
-
-    #[test]
-    fn a_big_step_trails_by_at_most_18() {
-        let state = read(&at(0.0, 0.0, 1.0));
-        let (_, below) = step(state, &at(30.0, 0.0, 1.01));
-        close(below, -18.0, 1e-4);
-    }
-
-    #[test]
-    fn a_hop_off_the_ground_is_not_smoothed() {
-        // A duck tap: the body goes up 18 and leaves the ground the same
-        // frame (wsod25_grp2_h1_stealth, 30:48:43), so the eye goes with it.
-        let state = read(&at(244.0, 0.0, 5.0));
-        let (state, below) = step(state, &in_the_air(262.0, 5.02));
-        assert_eq!(below, 0.0);
-        // And lands without any either: going down is never smoothed.
-        let (_, below) = step(state, &at(244.0, 0.0, 5.3));
-        assert_eq!(below, 0.0);
-    }
-
-    #[test]
-    fn the_smoothing_flag_turns_it_off() {
-        let state = read(&at(0.0, 0.0, 1.0));
-        let flagged = Sample {
-            smoothing: true,
-            ..at(16.0, 0.0, 1.01)
-        };
-        let (state, below) = step(state, &flagged);
-        assert!(below == 0.0 && state.oldz == 16.0, "{below} {state:?}");
-    }
-
-    #[test]
-    fn a_step_after_standing_still_counts_only_the_last_frame() {
-        // Level for 5 s: every frame stores its time, so the step a frame
-        // later trails by the full step less one frame's climb, not by 0.
-        let mut state = read(&at(0.0, 0.0, 0.0));
-        for i in 1..=500 {
-            (state, _) = step(state, &at(0.0, 0.0, i as f32 * 0.01));
-        }
-        let (_, below) = step(state, &at(16.0, 0.0, 5.01));
-        close(below, -16.0 + 0.01 * SPEED, 1e-3);
-    }
-
-    #[test]
-    fn the_state_is_read_off_a_recorded_step() {
-        let state = read(&at(-332.0, -9.69, 7.0));
-        close(state.oldz, -341.69, 1e-3);
-        assert_eq!(state.time, 7.0);
-        // Carries on from there.
-        let (_, below) = step(state, &at(-332.0, 0.0, 7.03));
-        close(below, -5.19, 1e-3);
-        // An eye above the body, or further under it than a step leaves it,
-        // is something else: the body.
-        assert_eq!(read(&at(10.0, 5.0, 1.0)).oldz, 10.0);
-        assert_eq!(read(&at(10.0, -22.0, 1.0)).oldz, 10.0);
-    }
-
-    #[test]
-    fn a_clock_that_steps_back_or_a_nan_does_no_harm() {
-        // The client clock settles back a little now and then.
-        let state = Stair {
-            oldz: -16.0,
-            time: 3.0,
-        };
-        let (state, below) = step(state, &at(0.0, 0.0, 2.9));
-        close(below, -16.0, 1e-4);
-        assert_eq!(state.time, 2.9);
-        let mut broken = at(0.0, 0.0, 3.0);
-        broken.body[2] = f32::NAN;
-        let (_, below) = step(state, &broken);
-        assert_eq!(below, 0.0);
-        let nan = Stair {
-            oldz: f32::NAN,
-            time: 2.99,
-        };
-        let (state, below) = step(nan, &at(0.0, 0.0, 3.0));
-        assert!(below == 0.0 && state.oldz == 0.0);
-    }
-
-    #[test]
-    fn carry_follows_the_recorded_eye_outside_a_shake_and_works_it_out_inside() {
-        let start = read(&at(0.0, 0.0, 1.0));
-        // Outside: read off the recorded eye, nothing drawn.
-        let (state, drawn) = carry(start, &at(16.0, -14.0, 1.01), true, false);
-        assert_eq!(drawn, 0.0);
-        close(state.oldz, 2.0, 1e-4);
-        // Inside: carried on from there.
-        let (state, drawn) = carry(state, &at(16.0, 0.0, 1.03), true, true);
-        close(drawn, -14.0 + 0.02 * SPEED, 1e-3);
-        close(state.oldz, 16.0 - 14.0 + 0.02 * SPEED, 1e-3);
-        assert_eq!(state.time, 1.03);
-    }
-
-    #[test]
-    fn carry_reads_the_frame_again_after_a_seek() {
-        let old = Stair {
-            oldz: -500.0,
-            time: 90.0,
-        };
-        let (state, drawn) = carry(old, &at(40.0, -6.0, 3.0), false, true);
-        assert_eq!(drawn, 0.0);
-        close(state.oldz, 34.0, 1e-4);
-        assert_eq!(state.time, 3.0);
-    }
-
-    #[test]
-    fn a_respawn_inside_a_shake_is_not_smoothed() {
-        // solifotw-m00cat1, 24:01:88: alive, dead for 2 s at -43.97 off the
-        // ground inside a shake, then the spawn at 116.03 on the ground.
-        let (mut state, _) = carry(
-            read(&at(100.0, 0.0, 10.0)),
-            &at(100.0, 0.0, 10.0),
-            true,
-            true,
-        );
-        for i in 1..200 {
-            let (next, drawn) = carry(state, &dead(-43.97, 10.0 + i as f32 * 0.01), true, true);
-            assert_eq!(drawn, 0.0);
-            state = next;
-        }
-        let (_, drawn) = carry(state, &at(116.03, 0.0, 12.007), true, true);
-        assert_eq!(drawn, 0.0, "the client's smoothing stood still for 2 s");
-        // A death of 0.05 s and a spawn 30 higher is smoothed, as the client
-        // does (35 of 1,081 respawns outside shakes start that low).
-        let (state, _) = carry(read(&at(0.0, 0.0, 20.0)), &at(0.0, 0.0, 20.0), true, true);
-        let (state, _) = carry(state, &dead(-40.0, 20.03), true, true);
-        let (_, drawn) = carry(state, &at(30.0, 0.0, 20.05), true, true);
-        close(drawn, -18.0, 1e-4);
-    }
-
-    /// The crouch that ends on a step (ktps9w9-m00cat-clinic-m2-harr-allies,
-    /// 5:16:02 on the viewdemo bar): the body drops 18 as the crouch ends,
-    /// then steps up 12 on the next recorded frame, then stands.
-    fn crouch_then_step() -> RecordedFrames {
-        let mut frames = RecordedFrames::default();
-        for (time, z) in [
-            (315.9926, -110.97),
-            (315.9986, -110.97),
-            (316.0127, -128.97),
-            (316.0239, -116.97),
-            (316.035, -116.97),
-            (316.041, -116.97),
-            (316.0552, -116.97),
-            (316.0663, -116.97),
-            (316.0775, -116.97),
-            (316.0836, -116.97),
-            (316.0977, -116.97),
-            (316.1088, -116.97),
-        ] {
-            frames.push(&at(z, 0.0, time));
-        }
-        frames.finish();
-        frames
-    }
-
-    #[test]
-    fn every_recorded_frame_gets_the_clients_smoothing() {
-        let frames = crouch_then_step();
-        let drawn: Vec<f32> = frames.frames.iter().map(|f| f.stair).collect();
-        let want = [
-            0.0, 0.0, 0.0, -10.32, -8.655, -7.755, -5.625, -3.96, -2.28, -1.365, 0.0, 0.0,
-        ];
-        for (got, want) in drawn.iter().zip(want) {
-            close(*got, want, 0.02);
-        }
-    }
-
-    #[test]
-    fn a_rendered_frame_between_the_drop_and_the_step_blends_them() {
-        // The demo player hands over the step frame's time with the body a
-        // third of the way up from the low point.
-        let frames = crouch_then_step();
-        let stair = frames.at(316.0239, [0.0, 0.0, -124.97]).unwrap();
-        close(stair, -10.32 / 3.0, 0.02);
-        // On the step frame itself, all of it: what 60 rendered frames a
-        // second miss when they work it out from the blended body alone.
-        close(
-            frames.at(316.0239, [0.0, 0.0, -116.97]).unwrap(),
-            -10.32,
-            0.02,
-        );
-        // A render that has the frame's time but sits on neither line
-        // through it is not this moment.
-        assert!(frames.at(316.0239, [0.0, 0.0, -90.0]).is_none());
-        // A time no recorded frame has.
-        assert!(frames.at(316.024, [0.0, 0.0, -116.97]).is_none());
-    }
-
-    #[test]
-    fn the_glide_moves_on_every_rendered_frame() {
-        // Two renders handed the same recorded time, the body blended a
-        // little further along each: two offsets, not one.
-        let mut frames = RecordedFrames::default();
-        frames.push(&at(0.0, 0.0, 1.0));
-        frames.push(&at(16.0, 0.0, 1.01));
-        frames.push(&at(16.0, 0.0, 1.02));
-        frames.push(&in_the_air(26.0, 1.03));
-        frames.finish();
-        let a = frames.at(1.03, [0.0, 0.0, 18.0]).unwrap();
-        let b = frames.at(1.03, [0.0, 0.0, 22.0]).unwrap();
-        assert!(b > a, "{a} {b}");
-    }
-
-    #[test]
-    fn frames_before_the_first_living_one_are_not_kept() {
-        let mut frames = RecordedFrames::default();
-        frames.push(&dead(0.0, 1.0));
-        frames.push(&dead(0.0, 1.01));
-        assert_eq!(frames.len(), 0);
-        frames.push(&at(0.0, 0.0, 1.02));
-        frames.push(&dead(0.0, 1.03));
-        assert_eq!(frames.len(), 2);
-    }
-
-    #[test]
-    fn a_respawn_in_the_recorded_frames_is_not_smoothed() {
-        let mut frames = RecordedFrames::default();
-        frames.push(&at(100.0, 0.0, 10.0));
-        for i in 1..200 {
-            frames.push(&dead(-43.97, 10.0 + i as f32 * 0.01));
-        }
-        frames.push(&at(116.03, 0.0, 12.007));
-        frames.finish();
-        assert_eq!(frames.at(12.007, [0.0, 0.0, 116.03]), Some(0.0));
-        assert_eq!(frames.len(), 201);
-    }
-
-    #[test]
-    fn a_clock_that_starts_over_is_still_found() {
-        // Two stretches whose clocks overlap, as in solifotw-bewton.
-        let mut frames = RecordedFrames::default();
-        for (time, z) in [(50.0, 0.0), (50.01, 16.0), (50.02, 16.0)] {
-            frames.push(&at(z, 0.0, time));
-        }
-        for (time, z) in [(10.0, 200.0), (10.01, 200.0), (50.01, 300.0)] {
-            frames.push(&at(z, 0.0, time));
-        }
-        // Before `finish`, nothing: the caller works it out itself.
-        let unsorted = frames.clone();
-        assert!(frames.at(50.01, [0.0, 0.0, 16.0]).is_none());
-        frames.finish();
-        close(
-            frames.at(50.01, [0.0, 0.0, 16.0]).unwrap(),
-            -16.0 + 0.01 * SPEED,
-            1e-3,
-        );
-        // The clock went back, so no time passed for the climb (as the
-        // client clamps it): the 184-unit rise trails by 18, then climbs.
-        close(
-            frames.at(10.01, [0.0, 0.0, 200.0]).unwrap(),
-            -18.0 + 0.01 * SPEED,
-            1e-3,
-        );
-        // The same time later in the file, at the body there.
-        assert!(frames.at(50.01, [0.0, 0.0, 300.0]).is_some());
-        assert!(unsorted.at(10.01, [0.0, 0.0, 200.0]).is_none());
-    }
-
-    #[test]
-    fn a_new_segment_starts_from_its_own_recorded_eye() {
-        let mut frames = RecordedFrames::default();
-        frames.push(&at(0.0, 0.0, 1.0));
-        frames.new_segment();
-        // The next entry's clock starts where the last one's ended: carried
-        // on, the 52-unit rise with no time passed would trail by 18.
-        frames.push(&at(52.0, 0.0, 1.0));
-        frames.push(&at(52.0, -7.0, 1.01));
-        frames.finish();
-        assert_eq!(frames.at(1.0, [0.0, 0.0, 52.0]), Some(0.0));
-    }
-
-    #[test]
-    fn a_frame_with_no_moving_neighbour_gives_its_own() {
-        let mut frames = RecordedFrames::default();
-        frames.push(&at(0.0, 0.0, 1.0));
-        frames.push(&at(16.0, 0.0, 1.01));
-        frames.push(&at(16.0, 0.0, 1.02));
-        frames.push(&at(16.0, 0.0, 1.03));
-        frames.finish();
-        close(
-            frames.at(1.02, [0.0, 0.0, 16.0]).unwrap(),
-            -16.0 + 0.02 * SPEED,
-            1e-3,
-        );
-        assert!(frames.at(f32::NAN, [0.0, 0.0, 16.0]).is_none());
-    }
-
-    #[test]
-    fn a_table_past_its_ceiling_keeps_no_more_frames() {
-        let mut frames = RecordedFrames::with_ceiling(3);
-        for i in 0..6 {
-            frames.push(&at(i as f32 * 16.0, 0.0, 1.0 + i as f32 * 0.01));
-        }
-        assert_eq!(frames.len(), 3);
-        frames.finish();
-        // The kept frames are still found, the ones past them are not.
-        close(
-            frames.at(1.01, [0.0, 0.0, 16.0]).unwrap(),
-            -16.0 + 0.01 * SPEED,
-            1e-3,
-        );
-        assert!(frames.at(1.04, [0.0, 0.0, 64.0]).is_none());
-        // The default ceiling is the one the module documents.
-        assert_eq!(RecordedFrames::default().ceiling, MAX_FRAMES);
-        assert_eq!(MAX_FRAMES, 2_000_000);
-    }
-
-    #[test]
-    fn after_one_frame_could_not_be_kept_no_later_one_is() {
-        let mut frames = RecordedFrames::default();
-        for i in 0..3 {
-            frames.push(&at(0.0, 0.0, 1.0 + i as f32 * 0.01));
-        }
-        // The room for the fourth could not be had; for the fifth it could.
-        frames.keep(&at(0.0, 0.0, 1.03), false);
-        frames.push(&at(0.0, 0.0, 1.04));
-        assert_eq!(frames.len(), 3);
-    }
-
-    #[test]
-    fn finish_does_not_move_the_frames() {
-        let mut frames = RecordedFrames::default();
-        for i in 0..5 {
-            frames.push(&at(0.0, 0.0, 1.0 + i as f32 * 0.01));
-        }
-        let room = frames.frames.capacity();
-        assert!(room > frames.len(), "the test needs room to spare");
-        frames.finish();
-        assert_eq!(frames.frames.capacity(), room);
-    }
-
-    #[test]
-    fn of_two_equally_near_frames_with_one_time_the_earlier_in_the_file_wins() {
-        // Stretches whose clocks all repeat 1.01 on a 16-unit step: the
-        // first climbed for 0.01 s to it, every later one's clock went back,
-        // so it trails by the whole step. Enough of them that an unstable
-        // sort without the file-order tie-break mixes them up.
-        let mut frames = RecordedFrames::default();
-        frames.push(&at(0.0, 0.0, 1.0));
-        frames.push(&at(16.0, 0.0, 1.01));
-        for k in 0..60 {
-            frames.new_segment();
-            frames.push(&at(0.0, 0.0, 2.0 + k as f32));
-            frames.push(&at(16.0, 0.0, 1.01));
-        }
-        frames.finish();
-        close(
-            frames.at(1.01, [0.0, 0.0, 16.0]).unwrap(),
-            -16.0 + 0.01 * SPEED,
-            1e-3,
-        );
-    }
-
-    #[test]
-    fn a_frame_with_no_time_is_not_kept_and_hides_no_other() {
-        for nan in [f32::NAN, -f32::NAN] {
-            let mut frames = RecordedFrames::default();
-            frames.push(&at(0.0, 0.0, 1.0));
-            frames.push(&at(0.0, 0.0, nan));
-            frames.push(&at(16.0, 0.0, 1.01));
-            frames.push(&at(16.0, 0.0, 1.02));
-            assert_eq!(frames.len(), 3);
-            frames.finish();
-            for (time, z) in [(1.0, 0.0), (1.01, 16.0), (1.02, 16.0)] {
-                assert!(frames.at(time, [0.0, 0.0, z]).is_some(), "{nan} {time}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_short_death_then_a_spawn_higher_up_is_smoothed_in_the_recorded_frames() {
-        // As `carry` does: dead for 0.05 s, the state stands still, and the
-        // spawn 30 higher trails by the most.
-        let mut frames = RecordedFrames::default();
-        frames.push(&at(0.0, 0.0, 20.0));
-        frames.push(&dead(-40.0, 20.03));
-        frames.push(&at(30.0, 0.0, 20.05));
-        frames.finish();
-        close(frames.at(20.05, [0.0, 0.0, 30.0]).unwrap(), -18.0, 1e-4);
-    }
-
-    #[test]
-    fn the_first_living_frame_draws_its_own_recorded_eye() {
-        let mut frames = RecordedFrames::default();
-        frames.push(&dead(0.0, 0.99));
-        frames.push(&at(50.0, -7.0, 1.0));
-        // The next a step sideways, so the two lines through it differ.
-        let mut next = at(50.0, 0.0, 1.01);
-        next.body[0] = 10.0;
-        frames.push(&next);
-        frames.finish();
-        // With no frame before it, found through the pair with the next.
-        close(frames.at(1.0, [0.0, 0.0, 50.0]).unwrap(), -7.0, 1e-4);
-        // And the next climbs on from there.
-        close(
-            frames.at(1.01, [10.0, 0.0, 50.0]).unwrap(),
-            -7.0 + 0.01 * SPEED,
-            1e-3,
-        );
-    }
-
-    #[test]
-    fn a_lone_frame_gives_nothing() {
-        // No neighbour to blend with: the caller works it out itself.
-        let mut frames = RecordedFrames::default();
-        frames.push(&at(0.0, -5.0, 1.0));
-        frames.finish();
-        assert!(frames.at(1.0, [0.0, 0.0, 0.0]).is_none());
-    }
-
-    #[test]
-    fn of_two_frames_with_one_time_the_nearer_line_wins() {
-        let mut frames = RecordedFrames::default();
-        // The first stretch: a 16-unit step at 1.01.
-        for (time, z) in [(1.0, 0.0), (1.01, 16.0), (1.02, 16.0)] {
-            frames.push(&at(z, 0.0, time));
-        }
-        // A later stretch whose clock repeats 1.01 standing at 16.6, level.
-        frames.new_segment();
-        for (time, z) in [(2.0, 16.6), (1.01, 16.6)] {
-            frames.push(&at(z, 0.0, time));
-        }
-        frames.finish();
-        // 0.5 off the first stretch's lines, 0.1 off the second's: the
-        // second's level 0, not the first's step.
-        assert_eq!(frames.at(1.01, [0.0, 0.0, 16.5]), Some(0.0));
-        // Half a unit off the only line through it is still that moment.
-        close(
-            frames.at(1.02, [0.5, 0.0, 16.0]).unwrap(),
-            -16.0 + 0.02 * SPEED,
-            1e-3,
-        );
-    }
-}
+#[path = "stair_smoothing_tests.rs"]
+mod tests;

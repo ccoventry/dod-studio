@@ -158,8 +158,10 @@ pub fn brush_baselines(demo: &Demo) -> Vec<BrushBaseline> {
 #[cfg(test)]
 mod tests {
     //! The hook's rule on real demos. None is in the tree (community demos
-    //! are not ours to commit); paths come from env vars, else the PRE
-    //! install's `dod\`:
+    //! are not ours to commit); paths come from env vars, else the demos
+    //! are looked for by name as every library demo is (`library_demo`: the
+    //! `DOD_ANALYSIS_DEMOS` folder, then the installs' `dod\`), and the map
+    //! is the PRE install's:
     //!
     //!     DOD_OLD_CHEMILLE_DEMO=<chemille-gamewyze-fx-1.dem>
     //!     DOD_CURRENT_CHEMILLE_DEMO=<a demo on today's dod_chemille>
@@ -168,33 +170,31 @@ mod tests {
 
     use super::*;
     use dod::brush_pieces::{self, Counts};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
-    const PRE_DOD: &str =
-        r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod";
+    /// The file at `path`, which `var` can name instead.
+    fn read(path: &Path, var: &str) -> Vec<u8> {
+        std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e} (set {var})", path.display()))
+    }
 
-    fn path(var: &str, fallback: &str) -> PathBuf {
-        std::env::var_os(var)
+    /// The counts for the demo `demo_var` names, else the library's `name`.
+    fn counts_on_chemille(demo_var: &str, name: &str) -> Counts {
+        let demo = std::env::var_os(demo_var)
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(PRE_DOD).join(fallback))
-    }
-
-    fn read(var: &str, fallback: &str) -> Vec<u8> {
-        let path = path(var, fallback);
-        std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e} (set {var})", path.display()))
-    }
-
-    fn counts_on_chemille(demo_var: &str, demo_fallback: &str) -> Counts {
-        let demo = dem::open_demo_from_bytes(&read(demo_var, demo_fallback)).unwrap();
-        let pieces =
-            brush_pieces::pieces_from_bsp(&read("DOD_CHEMILLE_BSP", r"maps\dod_chemille.bsp"))
-                .unwrap();
+            .unwrap_or_else(|| crate::tests::library_demo(name));
+        let map = std::env::var_os("DOD_CHEMILLE_BSP")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                Path::new(crate::tests::PRE_DOD_FOLDER).join(r"maps\dod_chemille.bsp")
+            });
+        let demo = dem::open_demo_from_bytes(&read(&demo, demo_var)).unwrap();
+        let pieces = brush_pieces::pieces_from_bsp(&read(&map, "DOD_CHEMILLE_BSP")).unwrap();
         let spawned: Vec<Spawned> = brush_baselines(&demo).iter().map(|b| b.spawned).collect();
         brush_pieces::plan(&spawned, &pieces).counts
     }
 
     #[test]
-    #[ignore = "needs chemille-gamewyze-fx-1.dem (2004) and dod_chemille.bsp: DOD_OLD_CHEMILLE_DEMO and DOD_CHEMILLE_BSP, or the PRE install's dod folder"]
+    #[ignore = "needs chemille-gamewyze-fx-1.dem (2004) and dod_chemille.bsp: DOD_OLD_CHEMILLE_DEMO and DOD_CHEMILLE_BSP, or the demo from any install's dod folder and the map from the PRE install's"]
     fn an_old_chemille_demo_moves_58_pieces_and_hides_14() {
         let counts = counts_on_chemille("DOD_OLD_CHEMILLE_DEMO", "chemille-gamewyze-fx-1.dem");
         assert_eq!(
@@ -210,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a demo on today's dod_chemille and dod_chemille.bsp: DOD_CURRENT_CHEMILLE_DEMO and DOD_CHEMILLE_BSP, or the PRE install's dod folder"]
+    #[ignore = "needs a demo on today's dod_chemille and dod_chemille.bsp: DOD_CURRENT_CHEMILLE_DEMO and DOD_CHEMILLE_BSP, or the demo from any install's dod folder and the map from the PRE install's"]
     fn a_demo_on_todays_chemille_fits_every_piece() {
         let counts = counts_on_chemille(
             "DOD_CURRENT_CHEMILLE_DEMO",

@@ -2,6 +2,7 @@
 // plays, its ticks, how often each kind was kept and the change it offers. Every
 // highlight and mark here is made up.
 import { test, expect } from './fixtures.js';
+import { pressMenuButton } from './menu_press.js';
 import { bootList } from './new-demos-list-data.js';
 import { makeKinds, makeSavedMarks } from './likely-keeps-data.js';
 
@@ -34,13 +35,9 @@ async function bootLikely(page, { demos = makeKinds(), saved = {}, change = true
   if (change) await page.getByRole('button', { name: 'Change what counts as a likely Keep' }).click();
 }
 
-/** Takes one of the three demos out of the queue. Its menu opens once the list is still: a scroll closes it.
- *  Studio asks first only when the demo `hasWork`. */
+/** Takes one of the three demos out of the queue. Studio asks first only when the demo `hasWork`. */
 async function removeDemo(page, name, { hasWork }) {
-  const more = page.locator('.demo-card', { hasText: name }).locator('.demo-card-menu');
-  await more.scrollIntoViewIfNeeded();
-  await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
-  await more.click();
+  await pressMenuButton(page.locator('.demo-card', { hasText: name }).locator('.demo-card-menu'));
   await page.locator('.context-menu-item', { hasText: 'Remove from List' }).click();
   if (hasWork) await page.locator('#clear-all-confirm-btn').click();
   await expect(page.locator('#master-demo-table-body tr')).toHaveCount(2);

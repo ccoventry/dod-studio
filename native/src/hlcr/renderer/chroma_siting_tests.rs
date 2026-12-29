@@ -230,14 +230,40 @@ fn frame_hashes(exe: &Path, video: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Renders `take` as the app does and returns the finished clip's frames.
-async fn rendered_frames(exe: &Path, take: &Path, codec: RenderCodec) -> Vec<String> {
+/// Of each plane, the largest mean difference between two 4:2:0 videos'
+/// frames, 0 to 255: `[Y, U, V]`.
+fn plane_differences(exe: &Path, one: &Path, other: &Path) -> [f64; 3] {
+    let raw = |video: &Path| {
+        let input = video.to_string_lossy();
+        let out = ["-map", "0:v", "-pix_fmt", "yuv420p", "-f", "rawvideo", "-"];
+        ffmpeg(exe, &[&["-i", &input][..], &out[..]].concat())
+    };
+    let (one, other) = (raw(one), raw(other));
+    let luma = 64 * 48;
+    let frame = luma * 3 / 2;
+    assert_eq!(one.len(), FRAMES * frame);
+    assert_eq!(other.len(), FRAMES * frame);
+    let planes = [0..luma, luma..luma * 5 / 4, luma * 5 / 4..frame];
+    planes.map(|plane| {
+        let mean = |(a, b): (&[u8], &[u8])| {
+            let pairs = a[plane.clone()].iter().zip(&b[plane.clone()]);
+            let sum: u32 = pairs.map(|(a, b)| u32::from(a.abs_diff(*b))).sum();
+            f64::from(sum) / plane.len() as f64
+        };
+        let frames = one.chunks_exact(frame).zip(other.chunks_exact(frame));
+        frames.map(mean).fold(0.0, f64::max)
+    })
+}
+
+/// Renders `take` as the app does and returns the finished clip. `custom` is
+/// what a Custom render is told.
+async fn rendered(exe: &Path, take: &Path, codec: RenderCodec, custom: &str) -> PathBuf {
     let export = take.join(format!("export_{}", codec.to_str_id()));
     std::fs::create_dir_all(&export).unwrap();
     let config = RenderConfig {
         ffmpeg_path: exe.to_string_lossy().into_owned(),
         export_directories: vec![export],
-        ..config(codec, "")
+        ..config(codec, custom)
     };
     let (tx, rx) = mpsc::channel();
     run_render_job(
@@ -254,14 +280,20 @@ async fn rendered_frames(exe: &Path, take: &Path, codec: RenderCodec) -> Vec<Str
         RenderUpdate::OutputPath(_, path) => Some(PathBuf::from(path)),
         _ => None,
     });
-    let output = output.unwrap_or_else(|| panic!("{codec:?} did not render: {updates:?}"));
-    frame_hashes(exe, &output)
+    output.unwrap_or_else(|| panic!("{codec:?} did not render: {updates:?}"))
 }
 
 /// The same RGB frames captured with Ut Video and with x264 lossless render
 /// to the same frames, in one piece and in segments, to 4:2:2 and 4:2:0. The
 /// Ut Video take has no tag, so its render is what every FFmpeg made of
 /// either take before 9.1 followed the tag.
+///
+/// The app's own H.264 render is held to "nearly the same" and a lossless one
+/// to "the same": x264 at a CRF doesn't always write the same file twice. On a
+/// CPU with AVX-512, a picture this small makes its choices depend on memory it
+/// never set (its own program does it too, and glibc's `MALLOC_PERTURB_`
+/// changes which of several files comes out), so two renders of one take can
+/// differ though both are as close to the take.
 #[tokio::test]
 #[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn an_x264_take_renders_to_the_same_frames_as_a_ut_video_one() {
@@ -282,14 +314,24 @@ async fn an_x264_take_renders_to_the_same_frames_as_a_ut_video_one() {
     let utvideo = take_from(&exe, root.path(), "utvideo", &source, utvideo);
     let x264 = "-c:v libx264rgb -preset ultrafast -qp 0 -pix_fmt bgr24";
     let x264 = take_from(&exe, root.path(), "x264", &source, x264);
-    for codec in [
-        RenderCodec::ProRes422,
-        RenderCodec::HuffYuv,
-        RenderCodec::H264Software,
+    let lossless = "-c:v libx264 -preset ultrafast -qp 0 -pix_fmt yuv420p";
+    for (codec, custom) in [
+        (RenderCodec::ProRes422, ""),
+        (RenderCodec::HuffYuv, ""),
+        (RenderCodec::Custom, lossless),
     ] {
-        let expected = rendered_frames(&exe, &utvideo, codec).await;
+        let expected = rendered(&exe, &utvideo, codec, custom).await;
+        let expected = frame_hashes(&exe, &expected);
         assert_eq!(expected.len(), FRAMES, "{codec:?}");
-        let rendered = rendered_frames(&exe, &x264, codec).await;
-        assert_eq!(rendered, expected, "{codec:?}");
+        let rendered = rendered(&exe, &x264, codec, custom).await;
+        assert_eq!(frame_hashes(&exe, &rendered), expected, "{codec:?}");
     }
+    let codec = RenderCodec::H264Software;
+    let expected = rendered(&exe, &utvideo, codec, "").await;
+    let rendered = rendered(&exe, &x264, codec, "").await;
+    let differences = plane_differences(&exe, &rendered, &expected);
+    // Measured: x264's files are up to 1.7 apart in Y and 1.4 in U and V.
+    // Following the tag moves U and V by 3.5 or more in every frame, and the
+    // next frame in place of this one moves every plane by 6 or more.
+    assert!(differences.iter().all(|d| *d < 2.5), "{differences:?}");
 }

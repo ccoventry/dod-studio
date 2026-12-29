@@ -58,7 +58,8 @@ export function placed(place, view) {
 /// event (complete or cancelled), which says nothing the scan's end doesn't.
 /// While folders are listed (`listing`) the bar measures against the last
 /// scan of the same folders, `expectedFolders`, or slides; while each listed
-/// demo's key is read (`keying`) it counts those; then it counts demos read
+/// demo's key is read (`keying`) it counts those, and names one it reads whole
+/// (`reading_whole`); then it counts demos read
 /// of the total, with the time left `timeLeft` (scan_progress.js).
 export function scanStepView(p, { expectedFolders = 0, timeLeft = '' } = {}) {
   if (!p || p.cancelled || p.status === 'Complete') return null;
@@ -76,7 +77,7 @@ export function scanStepView(p, { expectedFolders = 0, timeLeft = '' } = {}) {
     const done = Math.min(p.keyed ?? 0, total);
     return {
       step: 'keying',
-      text: STRINGS.MAIN.keyingLine(done, total),
+      text: STRINGS.MAIN.keyingLine(done, total, p.reading_whole),
       pct: total > 0 ? (100 * done) / total : 0,
       indeterminate: false,
     };

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { lengthSecs, recorderText, tickText, totalsText, workTitle } from './demos_page_logic.js';
+import { betterCopyText, lengthSecs, recorderText, tickText, totalsText, workTitle } from './demos_page_logic.js';
 import { queueTotals } from './queue_totals.js';
 
 const demo = (streaks) => ({ path: 'a.dem', streaks });
@@ -53,5 +53,18 @@ describe('the demos shown, and a card\'s tooltip', () => {
       'On the Clips page: 1 Pending.', '1 ticked for capture.', 'This demo has a note. "Clear demos with no work" keeps it.',
     ]);
     expect(workTitle({ totals: queueTotals([demo([{}])]), reasons: [] })).toBe('');
+  });
+});
+
+describe('betterCopyText', () => {
+  const said = (found) => betterCopyText({ better: { path: 'E:\\old\\whole.dem' }, ...found });
+  const outside = (extra) => said({ outside: true, better: { path: 'E:\\old\\whole.dem', scan: null, driveGone: false, ...extra } });
+
+  it('says where the better copy is, and calls none better that nobody scanned', () => {
+    const title = 'whole.dem is a better copy of this demo. Open this one to switch to it.';
+    expect(said({})).toEqual({ text: 'Better copy in the project', title });
+    expect(outside({ scan: {} })).toEqual({ text: 'Better copy on this PC', title });
+    expect(outside({})).toEqual({ text: 'Another copy on this PC', title: title.replace('is a', 'may be a') });
+    expect(outside({ scan: {}, driveGone: true }).text).toBe("Another copy, on a drive that isn't connected");
   });
 });
