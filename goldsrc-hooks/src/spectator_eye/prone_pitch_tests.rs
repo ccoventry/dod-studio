@@ -1,3 +1,4 @@
+use super::super::history::{Entry, Pushed};
 use super::*;
 use std::ops::Range;
 
@@ -6,7 +7,17 @@ const TARGET: i32 = 3;
 const LOOKING_DOWN: f32 = 357.13;
 const SNAPSHOT_SECONDS: f32 = 0.065;
 const INTERP: f64 = 0.1;
-const OUT_OF_SIGHT: [f32; 3] = [0.0, 0.0, -500.0];
+
+/// The engine's position history once `snapshots` have arrived.
+pub(super) fn history_of(snapshots: &[Snapshot]) -> History {
+    History::new(snapshots.iter().rev().map(|s| Pushed {
+        entry: Entry {
+            time: s.time,
+            origin: [s.origin[0], s.origin[1], 0.0],
+        },
+        pitch: wrap(s.pitch),
+    }))
+}
 
 /// A snapshot of a player moving across the ground a unit a snapshot;
 /// a prone one crawls (`prone_forward`).
@@ -18,7 +29,7 @@ fn snapshot(index: u32, pitch: f32, prone: bool) -> Snapshot {
         pitch,
         prone,
         crawl_body: prone,
-        origin: [index as f32, 0.0, 0.0],
+        origin: [index as f32, 0.0],
     }
 }
 
@@ -27,7 +38,7 @@ fn snapshot(index: u32, pitch: f32, prone: bool) -> Snapshot {
 fn lying_still(index: u32, pitch: f32, getting_down: bool) -> Snapshot {
     Snapshot {
         crawl_body: getting_down,
-        origin: [0.0; 3],
+        origin: [0.0; 2],
         ..snapshot(index, pitch, true)
     }
 }
@@ -45,8 +56,9 @@ fn frame_at(newest: Snapshot, drawn: f32) -> Frame {
         newest,
         resume: None,
         drawn,
-        // Nowhere near the snapshots' origins, so the draw time is the clock's.
-        drawn_origin: OUT_OF_SIGHT,
+        drawn_origin: [0.0; 3],
+        // With none the draw time is the clock's.
+        history: history_of(&[]),
         clock_offset: None,
     }
 }
@@ -358,6 +370,21 @@ fn a_new_load_turning_the_clock_back_forgets_the_held_pitch() {
     assert_eq!(hold.body_pitch(&frame), None);
 }
 
+#[test]
+fn a_history_clock_that_goes_far_back_starts_over() {
+    // The held pitch goes with it: the next zeroed snapshot, a hundredth back
+    // or half a second, is filled in only in the first case.
+    for (back, filled_in) in [(0.01, true), (0.5, false)] {
+        let mut hold = PronePitch::new();
+        hold.body_pitch(&frame_at(snapshot(20, LOOKING_DOWN, true), LOOKING_DOWN));
+        let mut zeroed = snapshot(20, 0.0, true);
+        zeroed.time -= back;
+        zeroed.msg_time += 0.01;
+        let pitch = hold.body_pitch(&frame_at(zeroed, 0.0));
+        assert_eq!(pitch.is_some(), filled_in, "{back} s back: {pitch:?}");
+    }
+}
+
 /// A seek under `viewdemo`: `msg_time` runs on, the demo jumps.
 fn seek_lands_mid_crawl(signal: impl Fn(&mut Frame), resume: Option<Resume>) -> Option<f32> {
     let mut hold = PronePitch::new();
@@ -482,11 +509,12 @@ fn a_hundred_updates_a_second_and_a_long_interp_keep_enough() {
                 pitch,
                 prone: true,
                 crawl_body: true,
-                origin: [i as f32, 0.0, 0.0],
+                origin: [i as f32, 0.0],
             },
             resume: None,
             drawn,
-            drawn_origin: OUT_OF_SIGHT,
+            drawn_origin: [0.0; 3],
+            history: history_of(&[]),
             clock_offset: None,
         }
     };
@@ -890,7 +918,7 @@ impl Scene {
                     pitch,
                     prone: true,
                     crawl_body: !real,
-                    origin: [origin, 0.0, 0.0],
+                    origin: [origin, 0.0],
                 }
             })
             .collect();
@@ -916,9 +944,8 @@ impl Scene {
                 1.0
             };
             let drawn = wrap(older.pitch) + (wrap(newer.pitch) - wrap(older.pitch)) * fraction;
-            let drawn_origin = std::array::from_fn(|k| {
-                older.origin[k] + (newer.origin[k] - older.origin[k]) * fraction
-            });
+            let across =
+                |k: usize| older.origin[k] + (newer.origin[k] - older.origin[k]) * fraction;
             let resume = (self.end)(newest as u32).map(|end| Resume {
                 time: f64::from(snapshots[end as usize].msg_time) + self.end_late,
                 pitch: snapshots[end as usize].pitch,
@@ -927,7 +954,8 @@ impl Scene {
                 time,
                 resume,
                 drawn,
-                drawn_origin,
+                drawn_origin: [across(0), across(1), 0.0],
+                history: history_of(history),
                 interp: self.interp,
                 ..frame_at(snapshots[newest], drawn)
             };

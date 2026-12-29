@@ -51,3 +51,37 @@ fn a_place_passed_twice_is_told_apart_by_the_clock() {
 fn one_entry_is_not_a_pair() {
     assert!(between(1, |_| (1.0, [0.0; 3]), 1.0, [0.0; 3]).is_none());
 }
+
+/// At 100 updates a second the history's clock steps back, so two entries can
+/// have one time (`dodstudio_benchmark_anzio.dem`, at 128.49 s).
+#[test]
+fn the_snapshots_hidden_are_told_by_more_than_their_time() {
+    let at = |time: f32, z: f32| Entry {
+        time,
+        origin: [0.0, 0.0, z],
+    };
+    let entries = [
+        at(1.47, 100.0),
+        at(1.46, 100.0),
+        at(1.47, 82.0),
+        at(1.50, 94.0),
+        at(1.51, 94.0),
+    ];
+    let pushed = entries.map(|entry| Pushed { entry, pitch: 0.0 });
+    let history = History::new(pushed.into_iter().rev());
+    assert_eq!(history.hidden(entries[0], entries[4]), &pushed[1..4]);
+    assert_eq!(history.hidden(entries[1], entries[4]), &pushed[2..4]);
+    // One whose animtime did not change has no entry: its time stands for it.
+    assert_eq!(history.hidden(entries[1], at(1.51, 95.0)), &pushed[2..4]);
+    // Nothing between, or nothing known.
+    assert!(history.hidden(entries[3], entries[4]).is_empty());
+    assert!(history.hidden(at(0.5, 100.0), entries[4]).is_empty());
+}
+
+#[test]
+fn a_pair_whose_time_steps_back_is_never_drawn_between() {
+    let entries = [(1.00, [0.0]), (1.02, [2.0]), (1.01, [3.0]), (1.03, [4.0])];
+    let found = between(4, |i| entries[i], 1.015, [2.5]).unwrap();
+    assert_ne!(found.older, 1, "{found:?}");
+    assert!(between(2, |i| entries[i + 1], 1.015, [2.5]).is_none());
+}

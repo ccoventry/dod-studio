@@ -443,7 +443,7 @@ fn crawl_frame(
         pitch: history_angles.x,
         prone: labels.as_ref().is_some_and(|l| l.prone),
         crawl_body: labels.as_ref().is_some_and(|l| l.crawl_body),
-        origin: [history_origin.x, history_origin.y, history_origin.z],
+        origin: [history_origin.x, history_origin.y],
     };
     // Only a snapshot sent as 0 needs the end of its run.
     let resume = view
@@ -461,6 +461,7 @@ fn crawl_frame(
         resume,
         drawn: entity.angles.x,
         drawn_origin,
+        history: position_history(entity),
         clock_offset,
     };
     (frame, is_new)
@@ -644,6 +645,22 @@ fn crouch_frame(time: f64) -> Option<f32> {
     })
 }
 
+/// The engine's position history of `player`, for the cameras that follow how
+/// it draws them.
+fn position_history(player: &ClEntityS) -> history::History {
+    let positions = (0..ClEntityS::POSITIONS)
+        .map(|back| player.position(back))
+        .map(|(time, origin, angles)| history::Pushed {
+            entry: history::Entry {
+                time,
+                origin: [origin.x, origin.y, origin.z],
+            },
+            pitch: prone_pitch::wrap(angles.x),
+        })
+        .take_while(|pushed| pushed.entry.time > 0.0);
+    history::History::new(positions)
+}
+
 /// What the ease needs from the watched player's entity this frame.
 fn watched_frame(time: f64, target: i32) -> Option<crouch::Frame> {
     let player = watched_entity(target)?;
@@ -660,13 +677,6 @@ fn watched_frame(time: f64, target: i32) -> Option<crouch::Frame> {
             origin: [state.origin.x, state.origin.y, state.origin.z],
         },
     };
-    let positions = (0..ClEntityS::POSITIONS)
-        .map(|back| player.position(back))
-        .map(|(time, origin, _)| history::Entry {
-            time,
-            origin: [origin.x, origin.y, origin.z],
-        })
-        .take_while(|entry| entry.time > 0.0);
     let newest = player.curstate.msg_time;
     let upcoming_down = crate::lookahead::timeline(f64::from(newest))
         .and_then(|t| t.next_crouch_down(target, newest, crouch::LOOK_AHEAD_SECONDS));
@@ -677,7 +687,7 @@ fn watched_frame(time: f64, target: i32) -> Option<crouch::Frame> {
         drawn: [player.origin.x, player.origin.y, player.origin.z],
         newest: seen(&player.curstate),
         previous: seen(&player.prevstate),
-        history: crouch::History::new(positions),
+        history: position_history(player),
         upcoming_down,
     })
 }

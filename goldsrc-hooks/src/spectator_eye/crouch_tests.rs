@@ -30,6 +30,11 @@ struct Sim {
 const SNAP: f32 = 1.0 / 30.0;
 const INTERP: f32 = 0.1;
 
+/// An entry of the position history; the crouch doesn't look at its pitch.
+pub(super) fn pushed(entry: Entry) -> Pushed {
+    Pushed { entry, pitch: 0.0 }
+}
+
 impl Sim {
     fn new() -> Self {
         Self {
@@ -135,7 +140,7 @@ impl Sim {
             drawn,
             newest,
             previous: self.seen(n.saturating_sub(1)),
-            history: History::new((0..=n).rev().map(|k| self.seen(k).entry)),
+            history: History::new((0..=n).rev().map(|k| pushed(self.seen(k).entry))),
             upcoming_down,
         };
         drawn[2] + self.ease.eye_height(&frame) - 64.0
@@ -1422,32 +1427,6 @@ fn a_hitch_over_a_crouch_on_flat_ground_still_eases_it() {
             assert_step_shown_as_drawn(&mut sim, (from, to), 300.0, 0.01, &case);
         }
     }
-}
-
-/// The history names no hull, and at 100 updates a second its clock steps
-/// back, so two snapshots can have entries at one time: the crouch is in the
-/// first of them here (`dodstudio_benchmark_anzio.dem`, at 128.49 s).
-#[test]
-fn the_snapshots_hidden_are_told_by_more_than_their_time() {
-    let at = |time: f32, z: f32| Entry {
-        time,
-        origin: [0.0, 0.0, z],
-    };
-    let entries = [
-        at(1.47, 100.0),
-        at(1.46, 100.0),
-        at(1.47, 82.0),
-        at(1.50, 94.0),
-        at(1.51, 94.0),
-    ];
-    let history = History::new(entries.into_iter().rev());
-    assert_eq!(history.hidden(entries[0], entries[4]), &entries[1..4]);
-    assert_eq!(history.hidden(entries[1], entries[4]), &entries[2..4]);
-    // One whose animtime did not change has no entry: its time stands for it.
-    assert_eq!(history.hidden(entries[1], at(1.51, 95.0)), &entries[2..4]);
-    // Nothing between, or nothing known.
-    assert!(history.hidden(entries[3], entries[4]).is_empty());
-    assert!(history.hidden(at(0.5, 100.0), entries[4]).is_empty());
 }
 
 /// Another player's entries say nothing of this one's, even where the two

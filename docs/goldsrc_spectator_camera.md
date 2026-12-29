@@ -597,18 +597,20 @@ pitches (a crawl's first or last snapshot), how far along is read off the
 engine's own drawn pitch; two sent alike hold a drawn pitch equal to what
 they sent, and go by the draw time.
 
-The draw time itself is read off the drawn origin, which the engine moves by
-the same part of the way between the same two entries as the pitch
-(`goldsrc-hooks/src/spectator_eye/history.rs`): the clock less `ex_interp` has
-been up to a snapshot off in game. Where the player lies still the origin only
-says between which two, and the clock, as far off as the engine last was, says
-the rest.
+The draw time itself is read off where the player is drawn: the engine moves
+the origin and the pitch by the same part of the way between the same two
+entries (`goldsrc-hooks/src/spectator_eye/history.rs`), and the clock less
+`ex_interp` has been up to a snapshot off in game. Where the player lies still
+that only says between which two, and the clock, as far off as the engine last
+was, says the rest.
 
 At 100 updates a second an entry often comes out before the last one, the
-animtimes being on a 0.01 s grid a few hundredths before the messages. It takes
-the place of those it is before, and the crawl goes on along its line. Before
-that was handled each one started the crawl over, and the camera jumped to the
-pitch the crawl would end on.
+animtimes being on a 0.01 s grid a few hundredths before the messages. For the
+pitches to show, it takes the place of those it is before, and the crawl goes
+on along its line; before that was handled each one started the crawl over, and
+the camera jumped to the pitch the crawl would end on. For the draw time the
+engine's own entries are used as they were pushed, since it still draws through
+the ones stepped back past.
 
 The line is on the history's clock from end to end, the one the engine draws
 on. With its ends on the messages' clock the camera had that much less time
@@ -682,16 +684,19 @@ made-up crawls: 200 for each of five lengths from 2 to 61 snapshots, the end
 known to within 0.02 s, the engine drawing from 0.03 s behind the clock less
 `ex_interp` to 0.03 s ahead. The fastest frame against the crawl's own slope:
 
-| `ex_interp` | crawls | median | most |
-| --- | --- | --- | --- |
-| 0.1, any draw time | all | 1.00 to 1.11 | 1.5 |
-| 0.02, drawn on the clock | 7 snapshots or more | 1.03 to 1.25 | 2.6 |
-| 0.02, drawn on the clock | 2 or 3 snapshots | 1.4 to 1.6 | 5.4 |
+| `ex_interp` | drawn | crawls | median | most |
+| --- | --- | --- | --- | --- |
+| 0.1 | at any of those | all | 1.00 to 1.11 | 1.5 |
+| 0.05 | on the clock or behind it | 7 snapshots or more | 1.02 to 1.13 | 1.5 |
+| 0.05 | on the clock or behind it | 2 or 3 snapshots | 1.05 to 1.13 | 2.3 |
+| 0.05 | ahead of it | all | 1.02 to 1.70 | 5.5 |
+| 0.02 | on the clock or behind it | 7 snapshots or more | 1.02 to 1.25 | 2.6 |
+| 0.02 | on the clock or behind it | 2 or 3 snapshots | 1.1 to 1.6 | 5.5 |
+| 0.02 | ahead of it | all | 1.04 to 2.8 | 9.3 |
 
 At `ex_interp 0.1` with the engine on the clock it was up to 5.6 before #1921.
-A crawl of 2 or 3 snapshots at 0.02 is mostly drawn before its end has arrived,
-so what the look-ahead had wrong about the end is turned through in the little
-that is left.
+At 100 updates a second with the history's clock stepping back (`ex_interp
+0.1`), the median is 1.0 to 1.2 and the most 7.0.
 
 A drawn pitch that the clock's pair doesn't hold but the pair before or after
 does is taken as drawn from that pair: the engine's draw time runs up to a
@@ -735,6 +740,13 @@ and the one put in its place.
 
 ### Not covered
 
+- **A short `ex_interp`.** The snapshot that ends a crawl then arrives just
+  before it is drawn, or after, so what the look-ahead had wrong about the end
+  is turned through in the little that is left: several times the crawl's slope
+  for a frame (the table above). It is worst for a crawl of 2 or 3 snapshots,
+  and where the engine draws ahead of its clock.
+- **An end whose own entry steps back** (100 updates a second): the same, up to
+  7 times the slope.
 - **The pitch between the two ends.** The straight line is a guess: a
   player who looks down and back up mid-crawl shows neither (the p99 and
   max above; `solifotw-hopper2` crawls looking far down and turns, 12.02

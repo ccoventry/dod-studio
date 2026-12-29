@@ -20,6 +20,7 @@
 //! [`the_fixture_demos_players_keep_the_step_out_of_the_camera`] is a short
 //! run over the tracked ones that needs no installs.
 
+use super::tests::pushed;
 use super::*;
 use dem::open_demo_from_bytes;
 use dem::types::{Delta, EngineMessage, FrameData, MessageData, NetMessage};
@@ -360,7 +361,7 @@ impl<'a> Engine<'a> {
 
     fn history(&self) -> History {
         let entries = self.pushed.iter().rev();
-        History::new(entries.map(|&k| self.snaps[k].seen().entry))
+        History::new(entries.map(|&k| pushed(self.snaps[k].seen().entry)))
     }
 }
 

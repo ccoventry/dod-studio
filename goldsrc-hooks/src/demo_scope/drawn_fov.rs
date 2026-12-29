@@ -150,10 +150,10 @@ fn drawn_tans() -> Option<(f32, f32)> {
 
 /// The FOV the HUD's is compared with for a frame whose projection reaches
 /// `drawn`, `tan` of half its FOV across and up, on a screen the engine
-/// `widens` for ([`crate::gun_fov::widens`]): the HUD's own when the frame is drawn zoomed, 0 when it
-/// isn't. A frame that can't be measured is compared with `in_fov`, as the
-/// stock test does, or passes where `in_fov` is no guide (`None`: HLTV, where
-/// it stays at the spectator's 90).
+/// `widens` for ([`crate::gun_fov::widens`]): the HUD's own when the frame is
+/// drawn zoomed, 0 when it isn't. A frame that can't be measured is compared
+/// with `in_fov`, as the stock test does, or passes where `in_fov` is no guide
+/// (`None`: HLTV, where it stays at the spectator's 90).
 fn compared_fov(
     hud_fov: i32,
     drawn: Option<(f32, f32)>,

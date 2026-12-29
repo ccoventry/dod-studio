@@ -8,6 +8,8 @@
 //! pair further from that time counting as further away
 //! ([`CLOCK_UNITS_PER_SECOND`]).
 
+use crate::engine::ClEntityS;
+
 /// Past its newest history entry the engine does not hold it: it carries on
 /// along the newest two, to this many times their step, then stops.
 ///
@@ -41,6 +43,70 @@ pub(crate) struct Entry {
     pub origin: [f32; 3],
 }
 
+/// An entry with its angles' pitch, -180..180 as sent (`cl_entity_t::ph` has
+/// it 0..360).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Pushed {
+    pub entry: Entry,
+    pub pitch: f32,
+}
+
+/// The engine's position history of the watched player, in the order its
+/// entries were pushed. At 100 updates a second its times can step back: they
+/// are on a 0.01 s grid, a few hundredths before the messages.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct History {
+    pushed: [Pushed; ClEntityS::POSITIONS],
+    /// How many are in use, from the first.
+    count: usize,
+}
+
+impl History {
+    /// From the engine's entries, newest first; those past
+    /// [`ClEntityS::POSITIONS`] are left out.
+    pub(crate) fn new(newest_first: impl Iterator<Item = Pushed>) -> Self {
+        let mut history = Self {
+            pushed: [Pushed {
+                entry: Entry {
+                    time: 0.0,
+                    origin: [0.0; 3],
+                },
+                pitch: 0.0,
+            }; ClEntityS::POSITIONS],
+            count: 0,
+        };
+        for (slot, pushed) in history.pushed.iter_mut().zip(newest_first) {
+            *slot = pushed;
+            history.count += 1;
+        }
+        history.pushed[..history.count].reverse();
+        history
+    }
+
+    pub(super) fn entries(&self) -> &[Pushed] {
+        &self.pushed[..self.count]
+    }
+
+    /// The entries pushed after `noted`'s and before `previous`'s. A snapshot
+    /// whose animtime did not change has no entry of its own: the one with its
+    /// time stands for it. A time alone doesn't name an entry, since the
+    /// history's clock steps back.
+    pub(super) fn hidden(&self, noted: Entry, previous: Entry) -> &[Pushed] {
+        let find = |pushed: &[Pushed], wanted: Entry| {
+            let same = pushed.iter().rposition(|p| p.entry == wanted);
+            same.or_else(|| pushed.iter().rposition(|p| p.entry.time == wanted.time))
+        };
+        let pushed = self.entries();
+        let Some(end) = find(pushed, previous) else {
+            return &[];
+        };
+        match find(&pushed[..end], noted) {
+            Some(start) => &pushed[start + 1..end],
+            None => &[],
+        }
+    }
+}
+
 /// The two entries the engine draws between, and how far.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Between {
@@ -49,21 +115,24 @@ pub(super) struct Between {
     /// How far from the older to the newer: 0..=1, or up to [`PAST_NEWEST`]
     /// past the newest entry.
     pub along: f64,
-    /// How far the drawn origin is from the point `along` says.
+    /// How far what is drawn is from the point `along` says.
     pub misses: f64,
 }
 
-/// The pair of `count` entries (oldest first, their times rising) that the
-/// engine's `drawn` origin lies between, with the draw time worked out as
-/// `at`. `None` with fewer than two entries.
-pub(super) fn between(
+/// The pair of `count` entries (in the order pushed) that what the engine has
+/// `drawn` lies between, with the draw time worked out as `at`: each entry is
+/// its time and where it is, an origin or an origin and a pitch, which the
+/// engine moves by the same part of the way. A pair whose time does not rise
+/// is never drawn between. `None` without a pair.
+pub(super) fn between<const N: usize>(
     count: usize,
-    entry: impl Fn(usize) -> (f64, [f32; 3]),
+    entry: impl Fn(usize) -> (f64, [f32; N]),
     at: f64,
-    drawn: [f32; 3],
+    drawn: [f32; N],
 ) -> Option<Between> {
     let last_pair = count.checked_sub(2)?;
     (0..=last_pair)
+        .filter(|&older| entry(older).0 < entry(older + 1).0)
         .map(|older| {
             let most = if older == last_pair { PAST_NEWEST } else { 1.0 };
             fit(older, entry(older), entry(older + 1), most, at, drawn)
@@ -74,19 +143,19 @@ pub(super) fn between(
 
 /// How badly the engine drawing between two entries fits (units), and how far
 /// between them it would be, up to `most` times the way.
-fn fit(
+fn fit<const N: usize>(
     index: usize,
-    older: (f64, [f32; 3]),
-    newer: (f64, [f32; 3]),
+    older: (f64, [f32; N]),
+    newer: (f64, [f32; N]),
     most: f64,
     at: f64,
-    drawn: [f32; 3],
+    drawn: [f32; N],
 ) -> (f64, Between) {
     let span = newer.0 - older.0;
     let from_older =
-        |point: [f32; 3]| -> [f64; 3] { std::array::from_fn(|k| f64::from(point[k] - older.1[k])) };
+        |point: [f32; N]| -> [f64; N] { std::array::from_fn(|k| f64::from(point[k] - older.1[k])) };
     let (step, gone) = (from_older(newer.1), from_older(drawn));
-    let dot = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let dot = |a: [f64; N], b: [f64; N]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
     let length = dot(step, step).sqrt();
     let along = if length > STILL_UNITS {
         dot(gone, step) / (length * length)
@@ -94,7 +163,7 @@ fn fit(
         (at - older.0) / span
     }
     .clamp(0.0, most);
-    let off: [f64; 3] = std::array::from_fn(|k| gone[k] - step[k] * along);
+    let off: [f64; N] = std::array::from_fn(|k| gone[k] - step[k] * along);
     let misses = dot(off, off).sqrt();
     let off_the_clock = (older.0 + along * span - at).abs();
     (

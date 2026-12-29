@@ -6,6 +6,7 @@
 //!
 //!     cargo test -p goldsrc-hooks --lib made_up_crawls -- --nocapture
 
+use super::tests::history_of;
 use super::*;
 
 const TARGET: i32 = 3;
@@ -106,7 +107,7 @@ fn crawl(seed: u64, zeroed: usize, clock: Clock) -> Crawl {
                 },
                 prone: true,
                 crawl_body: crawls,
-                origin: [x, 0.0, 0.0],
+                origin: [x, 0.0],
             }
         })
         .collect();
@@ -166,9 +167,12 @@ fn fastest(crawl: &Crawl, setting: Setting) -> (f64, f64) {
             },
             resume: sent_as_zero.then_some(crawl.end),
             drawn,
-            drawn_origin: std::array::from_fn(|k| {
-                older.origin[k] + (newer.origin[k] - older.origin[k]) * along
-            }),
+            drawn_origin: [
+                older.origin[0] + (newer.origin[0] - older.origin[0]) * along,
+                0.0,
+                0.0,
+            ],
+            history: history_of(&history),
             clock_offset: None,
         };
         let pitch = hold.body_pitch(&frame).unwrap_or(drawn);
@@ -236,14 +240,68 @@ fn made_up_crawls_are_turned_through_without_a_jump() {
 /// ends on.
 #[test]
 fn a_history_clock_that_steps_back_keeps_a_crawl_on_its_line() {
-    for zeroed in [16, 61] {
+    println!("zeroed\tdraws off (s)\tmedian\tmost\tback");
+    for zeroed in [7, 16, 61] {
+        for draws_off in [-0.02, 0.0, 0.02] {
+            let setting = Setting {
+                interp: 0.1,
+                draws_off,
+            };
+            let (most, back) = play(zeroed, Clock::StepsBack, setting);
+            let (median, most) = (most[most.len() / 2], most[most.len() - 1]);
+            println!("{zeroed}\t{draws_off}\t{median:.2}\t{most:.2}\t{back:.2}");
+            // The end's own entry can be the one that steps back.
+            assert!(
+                median <= 1.3 && most <= 8.0 && back > -0.1,
+                "{zeroed} zeroed, {draws_off} off: {median}, {most} and {back}"
+            );
+        }
+    }
+}
+
+/// The camera comes onto a player (a switch, a seek) who lies still, and who
+/// then goes prone on the spot from a crouch: sent as 0 with an origin that
+/// doesn't move, so nothing drawn has said when the engine draws.
+#[test]
+fn going_prone_after_the_camera_came_onto_a_still_player_has_no_jump() {
+    const SNAPSHOTS: usize = 60;
+    for (interval, interp) in [(0.033, 0.1), (0.033, 0.05), (0.01, 0.1)] {
+        let (start, end) = (30, 50);
+        let snapshots: Vec<Snapshot> = (0..SNAPSHOTS)
+            .map(|i| {
+                let zeroed = (start..end).contains(&i);
+                let time = (100.0 + i as f64 * interval) as f32;
+                Snapshot {
+                    time,
+                    msg_time: time,
+                    pitch: match i {
+                        _ if zeroed => 0.0,
+                        i if i < start => -4.0,
+                        _ => 3.0,
+                    },
+                    prone: i >= start,
+                    crawl_body: zeroed,
+                    origin: [0.0; 2],
+                }
+            })
+            .collect();
+        let crawl = Crawl {
+            end: Resume {
+                time: f64::from(snapshots[end].msg_time),
+                pitch: 3.0,
+            },
+            slope: 7.0 / ((end - start + 1) as f64 * interval),
+            // What the engine has of a player just come into view.
+            snapshots: snapshots[10..].to_vec(),
+        };
         let setting = Setting {
-            interp: 0.1,
+            interp,
             draws_off: 0.0,
         };
-        let (most, back) = play(zeroed, Clock::StepsBack, setting);
-        let most = most[most.len() - 1];
-        // The end's own entry can be the one that steps back.
-        assert!(most <= 8.0 && back > -0.1, "{zeroed}: {most} and {back}");
+        let (most, back) = fastest(&crawl, setting);
+        assert!(
+            most <= 1.2 && back > -0.01,
+            "{interval} s apart, ex_interp {interp}: {most} and {back}"
+        );
     }
 }

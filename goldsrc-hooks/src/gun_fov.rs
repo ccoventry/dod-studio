@@ -624,12 +624,12 @@ mod tests {
         assert!(step_for(110.0, 70.0).apply);
     }
 
-    /// `m[0]` for a horizontal FOV of `fov`.
     /// The scales of a square view, which nothing widens.
     fn square(sx: f32) -> (f32, f32) {
         (sx, sx)
     }
 
+    /// `m[0]` for a horizontal FOV of `fov`.
     fn sx_of(fov: f32) -> f32 {
         1.0 / (fov.to_radians() / 2.0).tan()
     }

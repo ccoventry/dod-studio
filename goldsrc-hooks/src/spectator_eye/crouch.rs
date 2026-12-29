@@ -43,9 +43,8 @@
 //! ([`super::hull_shown`]). `docs/goldsrc_spectator_camera.md` has how often
 //! that is wrong over real demos.
 
-use super::history::Entry;
+use super::history::{Entry, History, Pushed};
 use super::hull_shown::HullShown;
-use crate::engine::ClEntityS;
 
 /// The standing eye, above the origin.
 const STAND_EYE: f32 = 22.0;
@@ -147,54 +146,6 @@ pub(crate) struct Frame {
     /// [`LOOK_AHEAD_SECONDS`] of the newest snapshot (`crate::lookahead`);
     /// `None` without a timeline.
     pub upcoming_down: Option<f64>,
-}
-
-/// The engine's position history of the watched player, oldest first.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct History {
-    entries: [Entry; ClEntityS::POSITIONS],
-    /// How many are in use, from the first.
-    count: usize,
-}
-
-impl History {
-    /// From the engine's entries, newest first; those past
-    /// [`ClEntityS::POSITIONS`] are left out.
-    pub(crate) fn new(newest_first: impl Iterator<Item = Entry>) -> Self {
-        let unused = Entry {
-            time: 0.0,
-            origin: [0.0; 3],
-        };
-        let mut history = Self {
-            entries: [unused; ClEntityS::POSITIONS],
-            count: 0,
-        };
-        for (slot, entry) in history.entries.iter_mut().zip(newest_first) {
-            *slot = entry;
-            history.count += 1;
-        }
-        history.entries[..history.count].reverse();
-        history
-    }
-
-    /// The entries pushed after `noted`'s and before `previous`'s. A snapshot
-    /// whose animtime did not change has no entry of its own: the one with its
-    /// time stands for it. A time alone doesn't name an entry, since the
-    /// history's clock steps back at 100 updates a second.
-    fn hidden(&self, noted: Entry, previous: Entry) -> &[Entry] {
-        let find = |entries: &[Entry], wanted: Entry| {
-            let same = entries.iter().rposition(|entry| *entry == wanted);
-            same.or_else(|| entries.iter().rposition(|entry| entry.time == wanted.time))
-        };
-        let entries = &self.entries[..self.count];
-        let Some(end) = find(entries, previous) else {
-            return &[];
-        };
-        match find(&entries[..end], noted) {
-            Some(start) => &entries[start + 1..end],
-            None => &[],
-        }
-    }
 }
 
 /// A snapshot as the game holds it, and its entry in the engine's position
@@ -406,7 +357,7 @@ impl CrouchEase {
         }
         let height = |i: usize| match i.checked_sub(1) {
             None => from.z,
-            Some(i) => hidden.get(i).map_or(to.z, |entry| entry.origin[2]),
+            Some(i) => hidden.get(i).map_or(to.z, |pushed| pushed.entry.origin[2]),
         };
         let step = if to.small_hull { -HULL_STEP } else { HULL_STEP };
         let unlike_the_step = |i: usize| (height(i) - height(i - 1) - step).abs();
@@ -414,7 +365,7 @@ impl CrouchEase {
             .min_by(|&a, &b| unlike_the_step(a).total_cmp(&unlike_the_step(b)))
             .unwrap_or(1);
         let apart = (to.msg_time - from.msg_time) / (hidden.len() + 1) as f32;
-        for (i, &entry) in (1..).zip(hidden) {
+        for (i, &Pushed { entry, .. }) in (1..).zip(hidden) {
             let snapshot = Snapshot {
                 msg_time: from.msg_time + apart * i as f32,
                 z: entry.origin[2],
