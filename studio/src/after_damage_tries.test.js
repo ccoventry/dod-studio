@@ -32,6 +32,7 @@ describe('what a repair of a damaged demo would bring back', () => {
   it('is looked for once Repair is offered, and kept', async () => {
     const { tries, answers, look, heard, open } = setUp();
     const demo = damagedDemo();
+    expect(tries.of(demo)).toBeNull();
     tries.show([demo]);
     tries.hear(demo, 'checking', null);
     expect(look).not.toHaveBeenCalled();
@@ -93,6 +94,20 @@ describe('what a repair of a damaged demo would bring back', () => {
     expect(tries.isRepairing(b)).toBe(true);
     tries.hear(b, 'offered', { verdict: 'failed', error: 'x' });
     expect(tries.of(b)).toBeNull();
+  });
+
+  it('a repair run elsewhere, which ends with Repair offered as before, takes away what was found and says so', async () => {
+    const { tries, answers, heard, open } = setUp();
+    const demo = damagedDemo();
+    open(demo);
+    answers[0].resolve(FOUND);
+    await wait();
+    heard.mockClear();
+    tries.hear(demo, 'offered', null); // asked again, nothing new
+    expect(heard).not.toHaveBeenCalled();
+    tries.hear(demo, 'offered', { verdict: 'refused', reasons: [] });
+    expect(tries.of(demo)).toBeNull();
+    expect(heard).toHaveBeenCalledTimes(1);
   });
 
   it('waits for a batch or a scan', async () => {
