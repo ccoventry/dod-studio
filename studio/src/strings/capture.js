@@ -9,6 +9,13 @@ const NO_MAP_NAMES_MAX = 5;
 /** Why clips of a batch from before Studio closed were not looked for, and when they will be. */
 const clipsOutOfReach = (n, folders) => `${plural(folders.length, 'the folder', 'the folders')} ${folders.join(', ')} can't be reached. `
   + `Studio checks ${plural(n, 'it', 'them')} the next time it starts with the drive connected.`;
+/** "drive E: comes back", by the letters `folders` start with; no letter is named when one has none (a network folder). */
+const drivesComeBack = (folders) => {
+  const letters = [...new Set(folders.map((folder) => /^[a-z]:/i.exec(folder)?.[0].toUpperCase()))];
+  if (!letters.length || !letters.every(Boolean)) return 'the drive comes back';
+  return plural(letters.length, `drive ${letters[0]} comes back`, `drives ${letters.join(' and ')} come back`);
+};
+const clipsOfBatches = (n, batches) => `${counted(n, 'clip', 'clips')} of ${plural(batches, 'a capture batch', `${batches} capture batches`)}`;
 
 export const CAPTURE_STRINGS = {
   CAPTURE: {
@@ -144,17 +151,22 @@ export const CAPTURE_STRINGS = {
     // Its OBS takes salvaged after OBS's stop failed (#2066), not marked Captured.
     obsSalvaged: (n) => ` ${n} not marked Captured: OBS's stop failed at the clip's end, so the take may be cut off.`,
     // Its clips left for a later start, as their drive or the project's isn't there.
-    noneChecked: (n, folders) => `A capture batch ran while DoD Studio was closed, but its ${plural(n, 'clip', `${n} clips`)} could not be checked: ${clipsOutOfReach(n, folders)}`,
-    someNotChecked: (n, folders) => ` ${n} more could not be checked: ${clipsOutOfReach(n, folders)}`,
+    // One message for all of them, whatever their batches; each batch's own says only that some wait.
+    notChecked: (n, batches, folders) => `${clipsOfBatches(n, batches)} that ran while DoD Studio was closed could not be checked: ${clipsOutOfReach(n, folders)}`,
+    someNotChecked: (n) => ` ${n} more could not be checked.`,
     OTHERS_CHECKED: ' Its other clips were checked at an earlier start.',
     // Giving up those clips, from that message (catch_up_forget.js).
+    LOOKING_AGAIN: 'Looking whether the drive is connected now…',
+    // Then each batch's own message says what was found.
+    driveBack: (n) => `The drive is connected again, so DoD Studio checked ${plural(n, 'the clip', `${n} clips`)} instead of forgetting ${plural(n, 'it', 'them')}.`,
     forgetButton: (n) => `Forget ${plural(n, 'this clip', 'these clips')}`,
     forgetTitle: (n) => `Forget ${counted(n, 'clip', 'clips')}?`,
-    forgetMessage: (n, folders) => `DoD Studio stops waiting for ${plural(folders.length, 'the folder', 'the folders')} ${folders.join(', ')} to check ${plural(n, 'this clip', 'these clips')}, and stops saying so at each start. No video is deleted.\n\n`
-      + `If the drive comes back, the highlights in ${plural(n, 'it', 'them')} are not marked Captured: you would set their Status yourself.`,
+    forgetMessage: (n, batches, folders) => `${clipsOfBatches(n, batches)} ${plural(n, 'waits', 'wait')} for ${plural(folders.length, 'the folder', 'the folders')} ${folders.join(', ')}. `
+      + `DoD Studio stops waiting for ${plural(n, 'it', 'them')}, and stops saying so at each start. No video is deleted.\n\n`
+      + `This can't be undone: if ${drivesComeBack(folders)}, DoD Studio does not check ${plural(n, 'this clip', 'these clips')} and does not mark ${plural(n, 'its', 'their')} highlights Captured. You would look at ${plural(n, 'it', 'them')} and set the highlights' Status yourself.`,
     forgotten: (n) => `Forgot ${counted(n, 'clip', 'clips')}: DoD Studio won't look for ${plural(n, 'it', 'them')} again. No video was deleted.`,
-    FORGET_NONE_LEFT: 'Nothing to forget: these clips no longer wait for a drive. Another DoD Studio window has checked or forgotten them.',
-    notForgotten: (err) => `The clips were not forgotten: ${err}`,
+    FORGET_NONE_LEFT: 'Nothing to forget: DoD Studio no longer waits for these clips, or another window of it is checking them now.',
+    notForgotten: (n, err) => `${counted(n, 'clip was', 'clips were')} not forgotten: ${err}`,
     NOTHING_TO_MARK: 'Nothing was marked: none of its highlights are in the open queue, or they are already marked.',
     nothingToMarkIn: (name) => `Nothing was marked: none of its highlights are in the project ${name}, or they are already marked.`,
     NOTHING_CAPTURED_LOG: 'Batch catch-up: no clip of the batch was captured, so nothing was marked.',

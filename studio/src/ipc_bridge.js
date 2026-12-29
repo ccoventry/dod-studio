@@ -1799,6 +1799,16 @@ export async function catchUpUnwatchedBatches() {
     });
 }
 
+/** Looks again for the clips of the batches `sessionIds` that wait for a
+ *  drive. Resolves to those batches, as catchUpUnwatchedBatches() does. */
+export async function checkWaitingClips(sessionIds) {
+  return invoke("check_waiting_clips", { sessionIds })
+    .catch((err) => {
+      console.error("IPC Execution Error (check_waiting_clips):", err);
+      throw err;
+    });
+}
+
 /** Gives up the clips of the batch `sessionId` that wait for a drive
  *  (catch_up_forget.js). Resolves to how many did. */
 export async function forgetWaitingClips(sessionId) {

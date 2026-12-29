@@ -3,9 +3,15 @@
 //
 // They wait for as long as the drive is away, and each start says so. For a
 // drive that never comes back the user can end that: the batch's manifest gets
-// the outcome "forgotten", which no start reads back. Nothing else changes.
-// The manifest keeps the clips, their takes stay where they are, and no
-// highlight is marked. A drive that comes back later is not looked at for them.
+// the outcome "forgotten", which no start reads back. No other file changes:
+// the manifest keeps the clips, and their takes stay where they are.
+//
+// What the user gives up is what the check would have done once the drive is
+// back (`batch_catch_up`): mark the highlights Captured or Rendered and untick
+// them, note each take in the project and its capture settings beside it, put
+// an AGR take's sound beside its `.agr`, tell a clip cut off as the game
+// closed from a whole one, and offer to capture the missing ones. So the page
+// looks for the drive once more before it asks (`catch_up_forget.js`).
 
 use crate::messages::catch_up as msg;
 use native::log_markdown;
