@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use hl_demo_auditor::{ContentHasher, ContentHashes, KeyCache, canonical_unopened, stamp_unopened};
+use hl_demo_auditor::{
+    ContentHasher, ContentHashes, KeyCache, Stamp, canonical_unopened, stamp_unopened,
+};
 use serde::Serialize;
 
 use super::layout::{Layout, Root, outermost_listed};
@@ -76,6 +78,9 @@ pub struct FailedDemo {
 pub struct CopyReport {
     pub copied: Vec<CopiedDemo>,
     pub failed: Vec<FailedDemo>,
+    /// The copied demos that aren't what they were at an earlier read, so the
+    /// copy is of a damaged or changed one.
+    pub went_bad: Vec<String>,
     pub cancelled: bool,
     /// Why the job stopped before its last demo: the backup folder is gone.
     pub stopped: Option<String>,
@@ -336,6 +341,9 @@ impl CopyJob<'_, '_> {
             match self.copy_one(Path::new(demo)) {
                 Ok(copy) => {
                     report.copied.push(copy);
+                    if self.went_bad(Path::new(demo)) {
+                        report.went_bad.push(demo.clone());
+                    }
                     if report.copied.len() % COPIES_PER_SAVE == 0 {
                         self.save_cache();
                     }
@@ -390,6 +398,27 @@ impl CopyJob<'_, '_> {
         }
     }
 
+    /// Keeps what a demo and its copy hold as what a later read has to find,
+    /// unless the demo went bad: the copy is of that then.
+    fn found_good(&mut self, files: [(&Path, Stamp); 2]) {
+        if !self.went_bad(files[0].0) {
+            for (path, stamp) in files {
+                let path = canonical_unopened(path);
+                self.tools.cache.found_good(&path, stamp);
+            }
+        }
+    }
+
+    /// Whether this job or an earlier one found `demo` to be another than before.
+    fn went_bad(&self, demo: &Path) -> bool {
+        let stamp = stamp_unopened(demo);
+        let entry = |stamp| {
+            let cache = &self.tools.cache;
+            cache.sure_entry(&canonical_unopened(demo), stamp)
+        };
+        stamp.and_then(entry).is_some_and(|entry| entry.went_bad)
+    }
+
     fn copy_one(&mut self, source: &Path) -> Result<CopiedDemo, CopyError> {
         let is_demo = source
             .extension()
@@ -442,6 +471,7 @@ impl CopyJob<'_, '_> {
                             }
                             demo.remember(source, self.tools.cache);
                             there.remember(&to, self.tools.cache);
+                            self.found_good([(source, demo.stamp), (&to, there.stamp)]);
                             self.copies.push(KnownCopy {
                                 hashes: there.hashes,
                                 to: to.clone(),
@@ -703,6 +733,9 @@ impl CopyJob<'_, '_> {
         if let Some(stamp) = stamp_unopened(to) {
             let (to, demo) = (canonical_unopened(to), canonical_unopened(source));
             self.tools.cache.remember_copy_of(&to, stamp, hashes, &demo);
+            if let Some(of_demo) = stamp_unopened(source) {
+                self.found_good([(source, of_demo), (&to, stamp)]);
+            }
         }
     }
 }

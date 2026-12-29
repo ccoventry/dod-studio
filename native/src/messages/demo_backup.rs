@@ -383,6 +383,11 @@ pub fn compare_ended(report: &CompareReport, secs: f64) -> Vec<String> {
 /// what it came to.
 pub fn copy_ended(report: &CopyReport, secs: f64) -> Vec<String> {
     let mut lines = failed(&report.failed, "copied");
+    lines.extend(named(
+        &report.went_bad,
+        "damaged, or changed with its old date, before it was copied",
+        String::clone,
+    ));
     let made = report.copied.iter().filter(|c| c.made).count();
     if report.read_from_drive < made {
         lines.push(
@@ -426,7 +431,6 @@ mod tests {
                 .collect(),
             no_backup: Vec::new(),
             went_bad: false,
-            has_good_copy: false,
             in_cloud: false,
             unreadable: false,
         };

@@ -179,14 +179,7 @@ pub fn find_folder_backups(
 
     let demo_sizes: HashSet<u64> = demos.iter().filter_map(Side::size).collect();
     let backup_sizes: HashSet<u64> = backups.iter().filter_map(Side::size).collect();
-    for file in demos.iter_mut().chain(&mut backups) {
-        let entry = file
-            .stamp
-            .and_then(|stamp| search.cache.sure_entry(&file.canonical, stamp));
-        if let Some(entry) = entry {
-            (file.was, file.went_bad) = (entry.was, entry.went_bad);
-        }
-    }
+    note_marks(demos.iter_mut().chain(&mut backups), search.cache);
     let of_demos = Learn {
         other_sizes: &backup_sizes,
         reads_bad_anew: true,
@@ -197,6 +190,8 @@ pub fn find_folder_backups(
     };
     let mut reads = learn_contents(&mut demos, &of_demos, &readers, search)?;
     reads += learn_contents(&mut backups, &of_backups, &readers, search)?;
+    // A start or an end that isn't what it was tells of the rest too.
+    note_marks(demos.iter_mut().chain(&mut backups), search.cache);
 
     let mut by_size: HashMap<u64, Vec<&Side>> = HashMap::new();
     for file in &backups {
@@ -209,6 +204,7 @@ pub fn find_folder_backups(
         .filter(|file| file.stamp.is_none() || file.contents == Contents::Unreadable)
         .map(|file| file.path.clone())
         .collect();
+    remember_the_same(&demos, &by_size, search.cache);
     let crowded = sizes_of_different_demos(&demos);
     let demos = demos
         .iter()
@@ -270,6 +266,37 @@ fn look_at(paths: &[PathBuf], readers: &Readers, cancel: &AtomicBool) -> Option<
     );
     // A file is missing only when the cancel came first.
     looked.into_iter().collect()
+}
+
+/// Fills in what `cache` knows of the `files` before what they hold now.
+fn note_marks<'a>(files: impl Iterator<Item = &'a mut Side>, cache: &KeyCache) {
+    for file in files {
+        let entry = file
+            .stamp
+            .and_then(|stamp| cache.sure_entry(&file.canonical, stamp));
+        if let Some(entry) = entry {
+            (file.was, file.went_bad) = (entry.was, entry.went_bad);
+        }
+    }
+}
+
+/// Has `cache` know the demos and the files of which all was read, and the same
+/// found, as good, whatever read them: what they hold later is held against
+/// that. What a demo that went bad holds isn't known here ([`Learn`]).
+fn remember_the_same(demos: &[Side], by_size: &HashMap<u64, Vec<&Side>>, cache: &mut KeyCache) {
+    let hash = |side: &Side| side.contents.whole_file().map(|whole| whole.hash);
+    for demo in demos {
+        let same_size = demo.size().and_then(|size| by_size.get(&size));
+        let is_same = |file: &&&Side| file.canonical != demo.canonical && hash(file) == hash(demo);
+        let copies = same_size.into_iter().flatten().filter(is_same);
+        for file in copies.filter(|_| hash(demo).is_some()) {
+            for side in [demo, *file] {
+                if let Some(stamp) = side.stamp {
+                    cache.found_good(&side.canonical, stamp);
+                }
+            }
+        }
+    }
 }
 
 /// Which files' contents a check has to know, and what it goes by.
@@ -417,7 +444,7 @@ fn different(demo: &Side, file: &Side) -> Option<DifferentFile> {
         Damaged::Demo
     } else if of_demo.is_none_or(|of_demo| of_demo == held) {
         return None;
-    } else if file.went_bad && file.was == of_demo {
+    } else if file.was == of_demo {
         Damaged::File
     } else if starts_and_ends_alike {
         Damaged::Either

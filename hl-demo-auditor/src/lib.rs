@@ -27,7 +27,7 @@ pub use folder_backup::{
     BackupSearch, Damaged, DemoStatus, DifferentFile, FolderBackups, FolderCopy, Likeness,
     find_folder_backups,
 };
-pub use key_cache::{ArchiveEntry, Changes, KeyCache, KeyEntry};
+pub use key_cache::{ArchiveEntry, Changes, KeyCache, KeyEntry, new_id};
 pub use keys::{
     ContentHashes, Stamp, canonical_unopened, content_hashes, get_file_key, stamp, stamp_unopened,
     tail_hash,

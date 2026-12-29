@@ -318,9 +318,9 @@ test('a copy that an earlier compare found different is still named after a new 
 test('a demo that went bad is named after a new check, and backed up only when asked', async ({ page }) => {
   await openTab(page);
   const copy = { path: `${USB}\\flash.dem`, likeness: 'ends' };
-  const told = { path: copy.path, why: 'Keep that copy.' };
+  const told = { path: copy.path, why: 'Keep that copy.', is_good: true };
   await check(page, found([
-    demo('flash.dem', [copy], { went_bad: true, has_good_copy: true, no_backup: [told] }),
+    demo('flash.dem', [copy], { went_bad: true, no_backup: [told] }),
     demo('kalt.dem', [], { went_bad: true }),
   ]));
   await expect(status(page)).toContainText('2 demos: 0 backed up, 2 not backed up (2 went bad).');

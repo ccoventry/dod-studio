@@ -50,8 +50,11 @@ export function stateTitle(demo) {
 
 /// What to say of a demo that went bad where no line of a copy does, or ''.
 export function wentBadNote(demo) {
-  return demo.went_bad && !demo.has_good_copy ? S.DEMO_WENT_BAD : '';
+  return demo.went_bad && !hasGoodCopy(demo) ? S.DEMO_WENT_BAD : '';
 }
+
+/** Whether a file was found that holds what a demo did before that went bad. */
+const hasGoodCopy = (demo) => (demo.no_backup ?? []).some((c) => c.is_good);
 
 /// A demo's state by its copies alone: one that went bad can be repaired by now.
 const stateOfCopies = (demo) => demoState({ ...demo, went_bad: false });
@@ -63,7 +66,7 @@ const stateOfCopies = (demo) => demoState({ ...demo, went_bad: false });
 /// it, and copyQuestion asks.
 export function demosToCopy(demos, sizeToo = false) {
   const states = ['missing', 'doubt', ...(sizeToo ? ['size'] : [])];
-  return demos.filter((d) => states.includes(stateOfCopies(d)) && !(d.went_bad && d.has_good_copy));
+  return demos.filter((d) => states.includes(stateOfCopies(d)) && !(d.went_bad && hasGoodCopy(d)));
 }
 
 /// The demos Compare in Full compares, each with the copies it tries: the ones
@@ -228,11 +231,11 @@ export function afterCompare(demos, report) {
     copies.push(...compared.filter(isNew).map((c) => wholeCopy(c.copy, c.read_whole_at)));
     copies.sort((a, b) => (b.likeness === 'whole') - (a.likeness === 'whole'));
     const no_backup = [
-      ...(demo.no_backup ?? []).filter((c) => !found.has(c.path)),
-      ...compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => ({ path: c.copy, why: c.why, found: c.found })),
+      ...(demo.no_backup ?? []).filter((c) => !found.has(c.path) && (went_bad || !c.is_good)),
+      ...compared.filter((c) => NO_BACKUP.includes(c.found)).map((c) => ({ path: c.copy, why: c.why, found: c.found, is_good: c.found === WENT_BAD })),
     ];
     return {
-      ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad, has_good_copy: went_bad && (!!demo.has_good_copy || has(WENT_BAD)), failed, copies, no_backup,
+      ...demo, in_cloud: demo.in_cloud || inCloud.has(demo.path), went_bad, failed, copies, no_backup,
     };
   });
 }
@@ -260,8 +263,13 @@ function compareEnd(report, elapsed) {
   if (report.stopped) return S.compareStopped(report.stopped);
   if (report.cancelled) return S.COMPARE_CANCELLED;
   const count = (found) => report.compared.filter((c) => found.includes(c.found)).length;
-  const failed = new Set(report.failed.map((f) => f.path)).size;
-  return S.comparedAll({ same: count(['same']), noBackup: count(NO_BACKUP), inDoubt: count(['may_be_demo']), failed, elapsed });
+  const demosOf = (list) => new Set(list).size;
+  // Its copy can be of the damaged file.
+  const wentBad = new Set(report.went_bad ?? []);
+  const same = demosOf(report.compared.filter((c) => c.found === 'same' && !wentBad.has(c.demo)).map((c) => c.demo));
+  const noBackup = count(NO_BACKUP.filter((found) => found !== WENT_BAD));
+  const failed = demosOf(report.failed.map((f) => f.path));
+  return S.comparedAll({ same, wentBad: wentBad.size, noBackup, inDoubt: count(['may_be_demo']), failed, elapsed });
 }
 
 /** The lines of a job that read the backups again. What it found bad is in them
@@ -288,14 +296,16 @@ export function copyNote(demo, copy) {
 const copyState = (copy) => (copy.may_be_demo ? 'doubt' : { size_only: 'size' }[copy.likeness] ?? copy.likeness);
 
 /// The demos after a copy job, ended at `now` (ms): each copied one has its
-/// copy, each failed one says why.
+/// copy, each failed one says why, and one that the job found to be another than
+/// it was says so: that is what its copy is of.
 export function afterCopy(demos, report, now = Date.now()) {
   const copies = new Map(report.copied.map((c) => [c.from, c.to]));
   const failures = new Map(report.failed.map((f) => [f.path, f.why]));
+  const wentBad = new Set(report.went_bad);
   return demos.map((demo) => {
     const to = copies.get(demo.path);
     if (to) {
-      return { ...demo, in_cloud: false, failed: '', copies: [wholeCopy(to, Math.floor(now / 1000)), ...demo.copies] };
+      return { ...demo, in_cloud: false, went_bad: demo.went_bad || wentBad.has(demo.path), failed: '', copies: [wholeCopy(to, Math.floor(now / 1000)), ...demo.copies] };
     }
     return failures.has(demo.path) ? { ...demo, failed: S.notCopied(failures.get(demo.path)) } : demo;
   });
@@ -307,7 +317,7 @@ export function copyResultLine(report, elapsed) {
   if (report.stopped) return S.copyStopped(report.stopped, made);
   if (report.cancelled) return S.copyCancelled(made);
   return S.copied({
-    made, already: report.copied.length - made, failed: report.failed.length, elapsed,
+    made, already: report.copied.length - made, wentBad: (report.went_bad ?? []).length, failed: report.failed.length, elapsed,
   });
 }
 

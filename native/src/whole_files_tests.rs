@@ -171,7 +171,7 @@ fn what_a_job_could_not_save_outlives_the_save_here() {
         let mut job = audit_keys::load(&keys);
         std::fs::remove_file(&keys).unwrap();
         std::fs::create_dir_all(keys.join("in the way")).unwrap();
-        job.forget_contents(&hl_demo_auditor::canonical_unopened(&bad));
+        job.forget_contents(&hl_demo_auditor::canonical_unopened(&bad), None);
         audit_keys::save(&mut job, &keys);
         std::fs::remove_dir_all(&keys).unwrap();
         std::fs::write(&keys, good).unwrap();

@@ -150,6 +150,8 @@ pub struct BackupCopy {
 pub struct NoBackup {
     pub path: String,
     pub why: String,
+    /// It holds what the demo did before that went bad.
+    pub is_good: bool,
 }
 
 impl From<DifferentFile> for NoBackup {
@@ -163,6 +165,7 @@ impl From<DifferentFile> for NoBackup {
         Self {
             path: text(&file.path),
             why,
+            is_good: file.damaged == Damaged::Demo,
         }
     }
 }
@@ -179,8 +182,6 @@ pub struct ScannedDemo {
     /// The demo isn't what it was at an earlier read, and wasn't found the same as
     /// a backup since.
     pub went_bad: bool,
-    /// One of `no_backup` holds what the demo did then.
-    pub has_good_copy: bool,
     /// Not surely backed up, and copying it downloads it from the cloud first.
     pub in_cloud: bool,
     /// It couldn't be read, so it can't be compared.
@@ -382,7 +383,6 @@ fn judge_copies(
             path: text(&demo.path),
             size_bytes: demo.size,
             copies,
-            has_good_copy: demo.different.iter().any(|d| d.damaged == Damaged::Demo),
             no_backup: demo.different.into_iter().map(NoBackup::from).collect(),
             went_bad: demo.went_bad,
             in_cloud: false,

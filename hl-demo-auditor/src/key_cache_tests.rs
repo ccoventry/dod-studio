@@ -537,7 +537,9 @@ fn a_delete_stays_a_delete_after_a_save_that_failed() {
 #[test]
 fn what_was_forgotten_is_not_learned_back() {
     let demo = Path::new("a.dem");
-    let forget: [fn(&mut KeyCache, &Path); 2] = [KeyCache::forget, KeyCache::forget_contents];
+    let forget: [fn(&mut KeyCache, &Path); 2] = [KeyCache::forget, |job, demo| {
+        job.forget_contents(demo, None)
+    }];
     for (i, forget) in forget.into_iter().enumerate() {
         let saved = |name: &str| {
             let file = scratch(&format!("{name}_{i}")).join("audit_keys.json");
@@ -567,6 +569,8 @@ fn what_was_forgotten_is_not_learned_back() {
         // The next job had begun before the save failed.
         let (mut next, file) = saved("overlapping");
         next.put(demo, STAMP, 1);
+        let mut failed = KeyCache::load(&file);
+        forget(&mut failed, demo);
         next.take_in(failed.unsaved());
         check(next, &file);
     }
@@ -584,7 +588,7 @@ fn a_prune_leaves_nothing_of_what_was_forgotten() {
     let mut job = KeyCache::default();
     job.remember_contents(&demos[0], STAMP, WHOLE);
     job.save(&file).unwrap();
-    job.forget_contents(&demos[0]);
+    job.forget_contents(&demos[0], None);
     job.mark_seen(&demos[1]);
     job.prune_unseen_under(std::slice::from_ref(&dir), &[], false);
     job.save(&file).unwrap();
@@ -615,7 +619,7 @@ fn a_copy_whose_contents_are_forgotten_is_still_the_one_studio_made() {
     let copy = Path::new("a.dem");
     let mut job = KeyCache::default();
     job.remember_copy_of(copy, STAMP, WHOLE, Path::new("of.dem"));
-    job.forget_contents(copy);
+    job.forget_contents(copy, None);
     let entry = job.entry(copy, STAMP).unwrap();
     assert_eq!(
         (entry.head, entry.tail, entry.full),
@@ -630,41 +634,41 @@ fn a_copy_whose_contents_are_forgotten_is_still_the_one_studio_made() {
 /// What a file holds that isn't [`WHOLE`] any more, though it starts and ends so.
 const SPOILT: ContentHashes = ContentHashes { full: 4, ..WHOLE };
 
+fn a() -> &'static Path {
+    Path::new("a.dem")
+}
+
 /// What `job` knows of a.dem: its hash, the one before, and whether it went bad.
 fn known(job: &KeyCache) -> (Option<u64>, Option<u64>, bool) {
-    let entry = job.entry(Path::new("a.dem"), STAMP).unwrap();
+    let entry = job.entry(a(), STAMP).unwrap();
     (entry.full, entry.was, entry.went_bad)
 }
 
-/// Another job than `KeyCache::load(file)` that found a.dem to be `hashes` at
-/// `at`, knowing nothing of it before.
-fn found_at(hashes: ContentHashes, at: Option<u64>) -> KeyCache {
-    let mut job = KeyCache::default();
-    job.remember_contents(Path::new("a.dem"), STAMP, hashes);
-    let mut changes = job.unsaved();
-    let Some(Change::Set(entry)) = changes.entries.get_mut(&text(Path::new("a.dem"))) else {
-        panic!("it was read");
-    };
-    entry.full_at = at;
-    let mut job = KeyCache::default();
-    job.take_in(changes);
-    job
+/// Has `job` find what a.dem holds, and that it is the same as its copy.
+fn read_good(job: &mut KeyCache, hashes: ContentHashes) {
+    job.remember_contents(a(), STAMP, hashes);
+    job.found_good(a(), STAMP);
 }
 
-/// `other` saved after a job that read [`WHOLE`], and then `then`, at second 100.
+/// Makes what `job` found last of a.dem a finding of the second `at`.
+fn found_at(job: &mut KeyCache, at: Option<u64>) {
+    let key = text(a());
+    if let Some(entry) = job.entries.get_mut(&key) {
+        entry.full_at = at;
+    }
+    if let Some(Change::Set(own) | Change::Replaced(own)) = job.changes.entries.get_mut(&key) {
+        own.full_at = at;
+    }
+}
+
+/// What the file has after a job that found a.dem good, and then `then`, at
+/// second 100, and `other`, which knew nothing of that.
 fn saved_after(name: &str, then: ContentHashes, other: &mut KeyCache) -> KeyCache {
     let file = scratch(name).join("audit_keys.json");
     let mut job = KeyCache::default();
-    job.remember_contents(Path::new("a.dem"), STAMP, WHOLE);
-    job.remember_contents(Path::new("a.dem"), STAMP, then);
-    let mut changes = job.unsaved();
-    for change in changes.entries.values_mut() {
-        if let Change::Set(entry) = change {
-            entry.full_at = Some(100);
-        }
-    }
-    let mut job = KeyCache::default();
-    job.take_in(changes);
+    read_good(&mut job, WHOLE);
+    job.remember_contents(a(), STAMP, then);
+    found_at(&mut job, Some(100));
     job.save(&file).unwrap();
     other.save(&file).unwrap();
     KeyCache::load(&file)
@@ -675,16 +679,11 @@ fn saved_after(name: &str, then: ContentHashes, other: &mut KeyCache) -> KeyCach
 #[test]
 fn of_two_jobs_the_last_read_counts() {
     let spoilt = (Some(4), Some(3), true);
+    let good = (Some(3), None, false);
     let ahead = seconds_now().map(|now| now + 10_000);
     for (name, then, other, at, expected) in [
         ("older_good", SPOILT, WHOLE, Some(99), spoilt),
-        (
-            "later_good",
-            SPOILT,
-            WHOLE,
-            Some(101),
-            (Some(3), None, false),
-        ),
+        ("later_good", SPOILT, WHOLE, Some(101), good),
         (
             "same_second",
             SPOILT,
@@ -693,9 +692,9 @@ fn of_two_jobs_the_last_read_counts() {
             (None, Some(3), true),
         ),
         ("ahead", SPOILT, WHOLE, ahead, (None, Some(3), true)),
-        ("no_time", WHOLE, WHOLE, ahead, (Some(3), None, false)),
+        ("no_time", WHOLE, WHOLE, ahead, good),
         ("later_bad", WHOLE, SPOILT, Some(101), spoilt),
-        ("older_bad", WHOLE, SPOILT, Some(99), (Some(3), None, false)),
+        ("older_bad", WHOLE, SPOILT, Some(99), good),
         (
             "bad_same_second",
             WHOLE,
@@ -704,103 +703,215 @@ fn of_two_jobs_the_last_read_counts() {
             (None, Some(3), false),
         ),
     ] {
-        let saved = saved_after(name, then, &mut found_at(other, at));
+        let mut job = KeyCache::default();
+        job.remember_contents(a(), STAMP, other);
+        found_at(&mut job, at);
+        let saved = saved_after(name, then, &mut job);
         assert_eq!(known(&saved), expected, "{name}");
+        // What was good stays the measure of the next read.
+        let mut next = saved;
+        next.remember_contents(a(), STAMP, ContentHashes { full: 5, ..WHOLE });
+        assert_eq!(known(&next), (Some(5), Some(3), true), "{name}");
     }
+}
+
+/// A job that found more of the file than the other one, and all of it before.
+#[test]
+fn two_older_findings_do_not_go_over_a_later_one() {
+    let mut job = KeyCache::default();
+    job.remember_contents(a(), STAMP, SPOILT);
+    read_good(&mut job, WHOLE);
+    found_at(&mut job, Some(99));
+    let saved = saved_after("two_older", SPOILT, &mut job);
+    assert_eq!(known(&saved), (Some(4), Some(3), true));
+    // Nor where it forgot what it knew first.
+    let mut job = KeyCache::default();
+    job.remember_contents(a(), STAMP, SPOILT);
+    job.forget_contents(a(), None);
+    read_good(&mut job, WHOLE);
+    found_at(&mut job, Some(99));
+    let saved = saved_after("older_replaced", SPOILT, &mut job);
+    assert_eq!(known(&saved), (Some(4), Some(3), true));
+}
+
+/// A copy that can't be read, of which nothing was known.
+#[test]
+fn a_file_that_can_not_be_read_is_not_good_by_an_older_read() {
+    let file = scratch("unreadable").join("audit_keys.json");
+    let mut older = KeyCache::default();
+    read_good(&mut older, WHOLE);
+    found_at(&mut older, Some(99));
+    let mut job = KeyCache::default();
+    job.forget_contents(a(), Some(STAMP));
+    job.save(&file).unwrap();
+    older.save(&file).unwrap();
+    let mut scan = KeyCache::load(&file);
+    assert_eq!(known(&scan), (None, None, false));
+    // Its start isn't known either, which says nothing of what it holds.
+    scan.put(a(), STAMP, 1);
+    scan.set_tail(a(), STAMP, 2);
+    assert_eq!(known(&scan), (None, None, false));
+    read_good(&mut scan, WHOLE);
+    assert_eq!(known(&scan), (Some(3), None, false));
 }
 
 /// A scan that reads only the ends has nothing to say against a whole read,
 /// unless they aren't what they were.
 #[test]
 fn a_scan_that_began_before_a_read_leaves_what_that_found() {
-    let demo = Path::new("a.dem");
+    let scan = |head, tail| {
+        let mut scan = KeyCache::default();
+        scan.put(a(), STAMP, head);
+        scan.set_tail(a(), STAMP, tail);
+        scan
+    };
     for (name, then, expected) in [
         ("ends_bad", SPOILT, (Some(4), Some(3), true)),
         ("ends_good", WHOLE, (Some(3), None, false)),
     ] {
-        let mut scan = KeyCache::default();
-        scan.put(demo, STAMP, 1);
-        scan.set_tail(demo, STAMP, 2);
-        assert_eq!(known(&saved_after(name, then, &mut scan)), expected);
+        assert_eq!(known(&saved_after(name, then, &mut scan(1, 2))), expected);
     }
     for (name, head, tail) in [("other_head", 9, 2), ("other_tail", 1, 9)] {
-        let mut scan = KeyCache::default();
-        scan.put(demo, STAMP, head);
-        scan.set_tail(demo, STAMP, tail);
-        let saved = saved_after(name, WHOLE, &mut scan);
-        assert_eq!(known(&saved), (None, Some(3), false), "{name}");
-        assert_eq!(saved.entry(demo, STAMP).unwrap().head, head);
+        let saved = saved_after(name, WHOLE, &mut scan(head, tail));
+        assert_eq!(known(&saved), (None, Some(3), true), "{name}");
+        let entry = saved.entry(a(), STAMP).unwrap();
+        assert_eq!((entry.head, entry.tail), (head, Some(tail)));
     }
 }
 
 /// The end goes with the read it is of.
 #[test]
 fn the_later_of_two_reads_counts_whole() {
-    let other_end = ContentHashes { tail: 9, ..SPOILT };
     for (name, at, tail) in [("tail_older", 99, 2), ("tail_later", 101, 9)] {
-        let saved = saved_after(name, WHOLE, &mut found_at(other_end, Some(at)));
-        let entry = saved.entry(Path::new("a.dem"), STAMP).unwrap();
-        assert_eq!(entry.tail, Some(tail), "{name}");
+        let mut job = KeyCache::default();
+        job.remember_contents(a(), STAMP, ContentHashes { tail: 9, ..SPOILT });
+        found_at(&mut job, Some(at));
+        let saved = saved_after(name, WHOLE, &mut job);
+        assert_eq!(saved.entry(a(), STAMP).unwrap().tail, Some(tail), "{name}");
     }
 }
 
 /// The clock doesn't matter to a job that knew what was found before.
 #[test]
 fn a_job_that_knew_of_a_read_goes_over_it() {
-    let demo = Path::new("a.dem");
     let file = scratch("knew").join("audit_keys.json");
-    let ahead = seconds_now().map(|now| now + 10_000);
-    let mut first = found_at(WHOLE, ahead);
+    let mut first = KeyCache::default();
+    read_good(&mut first, WHOLE);
+    found_at(&mut first, seconds_now().map(|now| now + 10_000));
     first.save(&file).unwrap();
     let mut job = KeyCache::load(&file);
-    job.remember_contents(demo, STAMP, SPOILT);
+    job.remember_contents(a(), STAMP, SPOILT);
     job.save(&file).unwrap();
     assert_eq!(known(&KeyCache::load(&file)), (Some(4), Some(3), true));
-    // A scan of the same files that began before leaves it, and learns of it.
-    let mut scan = KeyCache::load(&file);
-    let mut job = KeyCache::load(&file);
-    job.remember_contents(demo, STAMP, WHOLE);
+    let names = std::fs::read_to_string(&file).unwrap();
+    assert!(!names.contains("knew"), "the file has no use for it");
+    // And one that saves twice.
+    read_good(&mut job, WHOLE);
     job.save(&file).unwrap();
-    scan.set_tail(demo, STAMP, 2);
-    scan.put(Path::new("b.dem"), STAMP, 1);
-    scan.save(&file).unwrap();
     assert_eq!(known(&KeyCache::load(&file)), (Some(3), None, false));
+}
+
+/// Any order of loads, reads and saves by three jobs, on one file that is good
+/// at some reads and spoilt at others: once all have saved, it is what the last
+/// read found, or has no proof.
+#[test]
+fn whatever_the_order_a_later_bad_read_is_never_a_good_one() {
+    let mut random = 7_u64;
+    let mut pick = |of: u64| {
+        random = random
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (random >> 33) % of
+    };
+    let file = scratch("any_order").join("audit_keys.json");
+    for run in 0..1_000 {
+        let _ = std::fs::remove_file(&file);
+        let mut jobs = [(); 3].map(|()| KeyCache::default());
+        let mut last = [None; 3];
+        let mut saved = None;
+        for second in 1..=12 {
+            let one = usize::try_from(pick(3)).unwrap();
+            let job = &mut jobs[one];
+            match pick(6) {
+                0 => {
+                    (*job, last[one]) = (KeyCache::load(&file), None);
+                    continue;
+                }
+                1 => {
+                    job.save(&file).unwrap();
+                    saved = saved.max(last[one].take());
+                    continue;
+                }
+                2 => {
+                    job.put(a(), STAMP, 1);
+                    job.set_tail(a(), STAMP, 2);
+                    continue;
+                }
+                3 => job.forget_contents(a(), Some(STAMP)),
+                4 => job.remember_contents(a(), STAMP, SPOILT),
+                _ => read_good(job, WHOLE),
+            }
+            let is_good = job.entry(a(), STAMP).is_some_and(|e| e.full == Some(3));
+            found_at(job, Some(second));
+            last[one] = Some((second, is_good));
+        }
+        for (job, last) in jobs.iter_mut().zip(&mut last) {
+            job.save(&file).unwrap();
+            saved = saved.max(last.take());
+        }
+        let is_good = KeyCache::load(&file)
+            .entry(a(), STAMP)
+            .is_some_and(|e| e.full == Some(3));
+        assert!(!is_good || saved.is_some_and(|(_, good)| good), "run {run}");
+    }
 }
 
 /// Repaired, compared the same, and spoilt again: it is the last good contents
 /// that count, not the first ones.
 #[test]
-fn a_file_found_good_forgets_what_it_was_before() {
-    let file = Path::new("a.dem");
+fn only_what_was_found_good_is_what_a_later_read_has_to_find() {
     let mut job = KeyCache::default();
-    job.remember_contents(file, STAMP, SPOILT);
-    job.remember_contents(file, STAMP, WHOLE);
-    assert_eq!(known(&job), (Some(3), Some(4), true));
-    job.found_good(file, STAMP);
+    // Read once, spoilt, which nothing says yet, and repaired.
+    job.remember_contents(a(), STAMP, SPOILT);
+    read_good(&mut job, WHOLE);
     assert_eq!(known(&job), (Some(3), None, false));
-    job.remember_contents(file, STAMP, SPOILT);
+    job.remember_contents(a(), STAMP, SPOILT);
+    assert_eq!(known(&job), (Some(4), Some(3), true));
+    job.remember_contents(a(), STAMP, ContentHashes { full: 5, ..WHOLE });
+    assert_eq!(known(&job), (Some(5), Some(3), true));
+    job.remember_contents(a(), STAMP, WHOLE);
+    assert_eq!(known(&job), (Some(3), None, false));
+    job.remember_contents(a(), STAMP, SPOILT);
     assert_eq!(known(&job), (Some(4), Some(3), true));
     // One that Studio made anew under its name never was another.
-    job.remember_copy_of(file, STAMP, WHOLE, Path::new("of.dem"));
+    job.remember_copy_of(a(), STAMP, WHOLE, Path::new("of.dem"));
     assert_eq!(known(&job), (Some(3), None, false));
+    job.remember_contents(a(), STAMP, SPOILT);
+    assert_eq!(known(&job), (Some(4), Some(3), true));
     // Nothing is good that no read is known of.
-    job.remember_contents(file, STAMP, SPOILT);
-    job.forget_contents(file);
-    job.found_good(file, STAMP);
+    job.forget_contents(a(), None);
+    job.found_good(a(), STAMP);
     assert_eq!(known(&job), (None, Some(3), true));
+    // Another file under its name says nothing of it.
+    let other = Stamp {
+        modified_ns: 2_000,
+        ..STAMP
+    };
+    job.remember_contents(a(), other, SPOILT);
+    let entry = job.entry(a(), other).unwrap();
+    assert_eq!((entry.was, entry.went_bad), (None, false));
 }
 
 #[test]
 fn a_new_key_of_a_file_that_was_read_keeps_what_it_was() {
-    let file = Path::new("a.dem");
     let mut job = KeyCache::default();
-    job.remember_contents(file, STAMP, WHOLE);
-    job.remember_contents(file, STAMP, SPOILT);
-    job.put(file, STAMP, 1);
+    read_good(&mut job, WHOLE);
+    job.remember_contents(a(), STAMP, SPOILT);
+    job.put(a(), STAMP, 1);
     assert_eq!(known(&job), (Some(4), Some(3), true));
-    job.put(file, STAMP, 9);
+    job.put(a(), STAMP, 9);
     assert_eq!(known(&job), (None, Some(3), true));
-    assert!(job.entry(file, STAMP).unwrap().full_at.is_some());
+    assert!(job.entry(a(), STAMP).unwrap().full_at.is_some());
 }
 
 /// A drive that lists half its files: the mark must not go with the walk.
@@ -813,8 +924,9 @@ fn a_prune_keeps_a_file_that_went_bad() {
     });
     let mut job = KeyCache::default().by_drive(|_| Some(7));
     job.remember_contents(&gone, STAMP, WHOLE);
+    job.found_good(&gone, STAMP);
     job.remember_contents(&gone, STAMP, SPOILT);
-    job.forget_contents(&gone);
+    job.forget_contents(&gone, None);
     job.mark_seen(&there);
     job.prune_unseen_under(&[dir], &[], false);
     assert!(job.entry(&gone, STAMP).unwrap().went_bad);
@@ -833,7 +945,7 @@ fn a_prune_does_not_bring_back_what_another_job_forgot() {
         let mut other = KeyCache::load(&file);
         match deleted {
             true => other.forget(demo),
-            false => other.forget_contents(demo),
+            false => other.forget_contents(demo, None),
         }
         let seen = other.entry(demo, STAMP);
         let mut job = KeyCache::load(&file);
@@ -864,47 +976,31 @@ fn a_file_says_what_it_has_taken_in() {
     save(&[], 3);
     let kept = |id| KeyCache::load(&file).has_taken_in(id);
     assert_eq!([5, 6, 7].map(kept), [true, true, false]);
-    save(&[11, 12, 13, 14, 15, 16, 17], 4);
-    assert_eq!([5, 6, 17].map(kept), [false, true, true]);
-}
-
-#[test]
-fn a_file_read_again_says_what_it_was_until_it_is_that_again() {
-    let file = Path::new("a.dem");
-    let mut job = KeyCache::default();
-    let mut read = |full| {
-        job.remember_contents(file, STAMP, ContentHashes { full, ..WHOLE });
-        job.entry(file, STAMP).unwrap().was
-    };
-    assert_eq!(
-        [read(3), read(4), read(5), read(3), read(3)],
-        [None, Some(3), Some(3), None, None]
-    );
-    // Another file under its name says nothing of it.
-    let other = Stamp {
-        modified_ns: 2_000,
-        ..STAMP
-    };
-    job.forget_contents(file);
-    job.remember_contents(file, other, WHOLE);
-    assert_eq!(job.entry(file, other).unwrap().was, None);
+    // One that is named again takes no other one's place.
+    for head in 4..20 {
+        save(&[7, 7], head);
+    }
+    assert_eq!([5, 6, 7].map(kept), [true; 3]);
+    save(&[11, 12, 13, 14, 15, 16], 20);
+    assert_eq!([5, 6, 16].map(kept), [false, true, true]);
 }
 
 #[test]
 fn a_prune_does_not_drop_what_could_not_be_saved_meanwhile() {
     let demo = Path::new("a.dem");
+    let unsaved = unsaved_read(demo);
     let pruned = |entry: KeyEntry| {
         let mut job = KeyCache::default();
         let change = Change::Pruned(entry);
         job.changes.entries.insert(text(demo), change);
-        job.take_in(unsaved_read(demo));
+        job.take_in(unsaved.clone());
         job.entry(demo, STAMP).and_then(|e| e.full)
     };
     let mut only_head = KeyCache::default();
     only_head.put(demo, STAMP, 1);
     assert_eq!(pruned(only_head.entry(demo, STAMP).unwrap()), Some(3));
     let mut whole = KeyCache::default();
-    whole.take_in(unsaved_read(demo));
+    whole.take_in(unsaved.clone());
     assert_eq!(pruned(whole.entry(demo, STAMP).unwrap()), None);
 }
 

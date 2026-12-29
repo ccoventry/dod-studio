@@ -12,7 +12,7 @@ const wentBadPart = (n) => (n ? ` (${n} went bad)` : '');
 // What Read Backups Again found that is no good, for the status line.
 function badParts(wentBad, noBackup) {
   const parts = [];
-  if (wentBad) parts.push(`${demos(wentBad)} went bad, so keep ${plural(wentBad, 'its backup', 'their backups')} (see the list)`);
+  if (wentBad) parts.push(`${demos(wentBad)} went bad, so keep any backup of ${plural(wentBad, 'it', 'them')} (see the list)`);
   if (noBackup) parts.push(`${counted(noBackup, 'copy', 'copies')} can't be counted on (see the list)`);
   return parts;
 }
@@ -51,7 +51,7 @@ export const BACKUPS_STRINGS = {
     copyButton: (n) => `Back Up ${counted(n, 'Demo', 'Demos')}`,
     COPY_NEEDS_CHECK: 'Check the backups first.',
     copyNothing: ({ sizeOnly, looks, wentBad }) => {
-      if (wentBad) return `${demos(wentBad)} went bad, so ${plural(wentBad, 'it isn\'t', 'they aren\'t')} copied (see the list).`;
+      if (wentBad) return `Nothing else to copy. ${demos(wentBad)} went bad (see the list).`;
       if (sizeOnly) return `Every demo that could be read has a match, but ${counted(sizeOnly, 'is', 'are')} matched by size only and may be ${plural(sizeOnly, 'another demo', 'other demos')}. Tick the box beside this to copy ${plural(sizeOnly, 'it', 'them')} too.`;
       return looks
         ? `Every demo that could be read has a match, but ${counted(looks, 'only looks', 'only look')} backed up. Compare ${plural(looks, 'it', 'them')} in full to be sure.`
@@ -91,14 +91,14 @@ export const BACKUPS_STRINGS = {
       size: 'Matched by size only: the demo or the backup is only in the cloud, and Studio downloads nothing to compare them.',
       ends: 'Matched by size and by how the file starts and ends. The middle was not compared: Compare in Full does that.',
     },
-    WENT_BAD_TITLE: 'This demo is not what it was when Studio read it before, so what was a copy of it is none of it as it is now. The line beside it says what to do.',
+    WENT_BAD_TITLE: 'This demo is not what it was when Studio compared it before, so its old copies don\'t match it any more. The line beside it says what to do.',
     // `on` is the day the copy was last read, or '' when that isn't known.
     comparedWhole: (on) => `Compared in full${on ? ` on ${on}` : ''}: every byte of the copy was the same.`,
     // Under "Backed up".
     readOn: (on) => `read in full ${on}`,
     IN_CLOUD_NOTE: 'Only in the cloud: backing it up downloads it first',
     notCopied: (why) => `Not copied: ${why}`,
-    DEMO_WENT_BAD: 'This demo is not what it was when Studio read it before: it was damaged on its drive, or changed. If you have a backup of it from before, keep that and copy it over the demo. Then check the backups again and compare it in full.',
+    DEMO_WENT_BAD: 'This demo is not what it was when Studio compared it before: it was damaged on its drive, or changed. If you have a backup of it from before, keep that and copy it over the demo. Then check the backups again and compare it in full.',
     notCompared: (why) => `Not compared: ${why}`,
     // Under a copy's path, where the row's state doesn't say it.
     COPY_NOTE: {
@@ -141,8 +141,9 @@ export const BACKUPS_STRINGS = {
     goneSince: (folders) => `Not connected any more: ${folders.join(', ')}.`,
 
     // The status line after a full compare.
-    comparedAll: ({ same, noBackup, inDoubt, failed, elapsed }) => {
+    comparedAll: ({ same, wentBad, noBackup, inDoubt, failed, elapsed }) => {
       const parts = [`${counted(same, 'demo is', 'demos are')} backed up`];
+      parts.push(...badParts(wentBad, 0));
       if (noBackup) parts.push(`${counted(noBackup, 'copy is', 'copies are')} no backup (see the list)`);
       if (inDoubt) parts.push(`${inDoubt} not sure`);
       if (failed) parts.push(`${demos(failed)} not compared (see the list)`);
@@ -165,9 +166,10 @@ export const BACKUPS_STRINGS = {
     COMPARE_NOT_SAVED: "Studio couldn't save what it found. Check the backups again before you close it.",
 
     // The status line after a copy.
-    copied: ({ made, already, failed, elapsed }) => {
+    copied: ({ made, already, wentBad, failed, elapsed }) => {
       const parts = [`${demos(made)} copied and checked in ${elapsed}`];
       if (already) parts.push(`${already} already there`);
+      if (wentBad) parts.push(`${demos(wentBad)} went bad before that (see the list)`);
       if (failed) parts.push(`${failed} not copied (see the list)`);
       return `${parts.join(', ')}.`;
     },
@@ -179,7 +181,7 @@ export const BACKUPS_STRINGS = {
     CONFIRM_OK: 'Back Up',
     confirmCloud: (n, size) => `${demos(n)} (${size}) ${plural(n, 'is', 'are')} only in the cloud, so backing ${plural(n, 'it', 'them')} up downloads ${plural(n, 'it', 'them')} first.`,
     confirmNotLookedIn: (folders) => `The check didn't look in ${folders.join(', ')}, which ${plural(folders.length, 'wasn\'t', 'weren\'t')} connected, so demos that are only backed up there get another copy.`,
-    confirmWentBad: (n) => `${demos(n)} went bad: ${plural(n, 'it isn\'t what it was', 'they aren\'t what they were')} when Studio read ${plural(n, 'it', 'them')} before, and no good copy was found. If there is one on a drive that isn't connected, connect that and check again first.`,
+    confirmWentBad: (n) => `${demos(n)} went bad: ${plural(n, 'it isn\'t what it was', 'they aren\'t what they were')} when Studio compared ${plural(n, 'it', 'them')} before, and no good copy was found. If there is one on a drive that isn't connected, connect that and check again first.`,
     CONFIRM_QUESTION: 'Back up anyway?',
 
     footer: ({ total, backedUp, looks, sizeOnly, inDoubt, missing, unreadable, wentBad }) => [

@@ -376,15 +376,21 @@ impl CompareJob<'_, '_> {
     /// Compares `demo` with its copies, and says so of a demo that went bad, also
     /// when the job ended before a copy was read.
     fn compare_one(&mut self, demo: &DemoAndCopies, size: u64) -> Result<(), Ended> {
-        let compared = self.report.compared.len();
+        let (compared, failed) = (self.report.compared.len(), self.report.failed.len());
         self.reading.clear();
         let ended = self.compare_copies(demo, size);
         let results = &self.report.compared[compared..];
         let path = Path::new(&demo.demo);
-        let same = results.iter().filter(|c| c.found == Found::Same);
-        let same: Vec<PathBuf> = same.map(|c| PathBuf::from(&c.copy)).collect();
-        let has_good_copy = results.iter().any(|c| c.found == Found::DemoWentBad);
-        if has_good_copy || (same.is_empty() && self.has_changed(path)) {
+        let copies = |found: Found| -> Vec<PathBuf> {
+            let found = results.iter().filter(|c| c.found == found);
+            found.map(|c| PathBuf::from(&c.copy)).collect()
+        };
+        let same = copies(Found::Same);
+        let has_good_copy = !copies(Found::DemoWentBad).is_empty();
+        // One that is the same can have gone bad with it, or be made since.
+        let are_all_read = ended.is_ok() && self.report.failed.len() == failed;
+        let is_repaired = !same.is_empty() && are_all_read;
+        if has_good_copy || (self.has_changed(path) && !is_repaired) {
             self.report.went_bad.push(demo.demo.clone());
         } else if !same.is_empty() {
             same.iter().for_each(|copy| self.found_good(copy));
@@ -393,7 +399,7 @@ impl CompareJob<'_, '_> {
         ended
     }
 
-    /// Has the next scan take `path` for what it is now.
+    /// What `path` holds now is what a later read has to find.
     fn found_good(&mut self, path: &Path) {
         if let Some(stamp) = stamp_unopened(path) {
             let path = canonical_unopened(path);
@@ -408,7 +414,7 @@ impl CompareJob<'_, '_> {
     }
 
     fn compare_copies(&mut self, demo: &DemoAndCopies, size: u64) -> Result<(), Ended> {
-        let all = self.tools.again || self.is_known_bad(Path::new(&demo.demo));
+        let mut all = self.tools.again || self.is_known_bad(Path::new(&demo.demo));
         let mut failures = Vec::new();
         let mut is_backed_up = false;
         // A second copy is read only where the first one isn't the same.
@@ -458,6 +464,7 @@ impl CompareJob<'_, '_> {
                 why,
             });
             is_backed_up |= found == Found::Same;
+            all |= self.has_changed(Path::new(&demo.demo));
             if is_backed_up && !all {
                 return Ok(());
             }
@@ -527,7 +534,9 @@ impl CompareJob<'_, '_> {
         let there = match self.read(copy, of_copy) {
             Err(ReadError::Failed { source, .. }) if backup.is_dir() => {
                 // An earlier read of it is no proof any more.
-                self.tools.cache.forget_contents(&canonical_unopened(copy));
+                let stamp = stamp_unopened(copy);
+                let name = canonical_unopened(copy);
+                self.tools.cache.forget_contents(&name, stamp);
                 return Ok(Err(unreadable(copy, source)));
             }
             read => read.map_err(|e| gone_or(e, backup))?,

@@ -23,6 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Where a file that can't be made out is kept, beside the new one.
@@ -59,33 +60,65 @@ pub struct KeyEntry {
     /// another file then ([`KeyCache::remember_copy_of`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_of: Option<PathBuf>,
-    /// What `full` was before this file's contents changed under the same size
-    /// and time, as a failing drive does, or before they were forgotten.
+    /// It was the same as its backup, or as the demo it is one of, when all of
+    /// both was last read: `full` is what a later read has to find.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_good: bool,
+    /// `full` from when it `is_good`, once this file holds something else under
+    /// the same size and time, as on a failing drive, or that was forgotten.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<u64>,
     /// A read of all of it found something else than `was`, and nothing since
     /// found it good again ([`KeyCache::found_good`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub went_bad: bool,
-    /// How often what is known of all of it changed: of two jobs, the one that
-    /// knew what the other found has the higher number.
+    /// Names what was found of its contents last ([`new_id`]); 0 where nothing
+    /// was, or by a version that gave no names.
     #[serde(default, skip_serializing_if = "is_zero")]
-    findings: u32,
+    finding: u64,
+    /// The last [`KNEW_KEPT`] findings that the job which made this entry knew
+    /// of, or [`KNEW_ALL`]: this one is newer. Not kept in the file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    knew: Vec<u64>,
 }
 
-fn is_zero(n: &u32) -> bool {
+fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
+/// [`KeyEntry::knew`] of a new file at a name whose old one is gone.
+const KNEW_ALL: u64 = u64::MAX;
+const KNEW_KEPT: usize = 8;
+
+/// A number that no other call answers, nor one of a Studio before this one.
+pub fn new_id() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let now = now.map_or(0, |now| u64::try_from(now.as_nanos()).unwrap_or(0));
+    let last = LAST.fetch_max(now, Ordering::Relaxed);
+    if now > last {
+        return now;
+    }
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 impl KeyEntry {
-    /// The whole-file hash it had when it last was as it should be.
+    /// The whole-file hash it had when it last was good.
     pub fn held_before(&self) -> Option<u64> {
-        self.was.or(self.full)
+        self.was.or(self.full.filter(|_| self.is_good))
     }
 
-    /// An entry from before [`Self::findings`] was kept can have been read too.
-    fn findings(&self) -> u32 {
-        self.findings.max(u32::from(self.full.is_some()))
+    /// Whether anything was found of its contents.
+    fn has_finding(&self) -> bool {
+        self.finding != 0 || self.full.is_some()
+    }
+
+    /// [`Self::knew`] of what is found of this file next.
+    fn known_by_next(&self) -> Vec<u64> {
+        let mut knew = self.knew.clone();
+        knew.push(self.finding);
+        knew.drain(..knew.len().saturating_sub(KNEW_KEPT));
+        knew
     }
 
     /// Without what a read of all of it found, but for what that was.
@@ -95,7 +128,9 @@ impl KeyEntry {
             full: None,
             full_at: None,
             was: self.held_before(),
-            findings: self.findings() + 1,
+            is_good: false,
+            finding: new_id(),
+            knew: self.known_by_next(),
             ..self.clone()
         }
     }
@@ -118,28 +153,37 @@ impl KeyEntry {
         let has_other_ends = self.head != old.head || differs;
         let copy_of = self.copy_of.take().or_else(|| old.copy_of.clone());
         let tail = self.tail.or(old.tail).filter(|_| !has_other_ends);
-        if self.findings() == 0 && has_other_ends {
-            if old.findings() > 0 {
+        if !self.has_finding() && has_other_ends {
+            if old.has_finding() {
                 self.replace_contents_of(old);
             }
-        } else if self.findings() == 0 || self.is_older_finding(old) {
+        } else if !self.has_finding() || self.is_older_finding(old) {
             *self = Self {
                 tail: tail.or(old.tail),
                 ..old.clone()
             };
         } else {
-            if self.findings() <= old.findings() {
+            if !self.knew_of(old) {
                 self.settle_with(old);
             }
-            self.tail = self.tail.or(tail);
+            // The end goes with the contents, also when they were forgotten.
+            if self.full.is_some() {
+                self.tail = self.tail.or(tail);
+            }
         }
         self.copy_of = copy_of;
     }
 
-    /// Whether `old`, by a job that didn't know of this one, was found later.
+    fn knew_of(&self, old: &Self) -> bool {
+        let is_same = self.finding == old.finding;
+        let has = |id| self.knew.contains(&id);
+        old.finding != 0 && (is_same || has(old.finding) || has(KNEW_ALL))
+    }
+
+    /// Whether `old`, by a job that this one's didn't know of, was found later.
     fn is_older_finding(&self, old: &Self) -> bool {
         let times = self.found_at().zip(old.found_at());
-        self.findings() <= old.findings() && times.is_some_and(|(own, old)| own < old)
+        !self.knew_of(old) && times.is_some_and(|(own, old)| own < old)
     }
 
     /// When its contents were read or forgotten. `None` for a time to come: the
@@ -149,39 +193,42 @@ impl KeyEntry {
         (Some(at) <= seconds_now()).then_some(at)
     }
 
-    /// Its start or end isn't what it was when all of it was read.
+    /// Its start or end isn't what it was when all of it was read, so its
+    /// contents aren't either.
     fn replace_contents_of(&mut self, old: &Self) {
+        let was = old.held_before();
+        let is_news = was.is_some() || old.full.is_some();
         *self = Self {
-            was: old.held_before(),
-            went_bad: old.went_bad,
-            full_at: seconds_now(),
-            findings: old.findings() + 1,
+            was,
+            went_bad: was.is_some(),
+            full_at: if is_news { seconds_now() } else { old.full_at },
+            finding: if is_news { new_id() } else { old.finding },
             ..self.clone()
         };
     }
 
-    /// Takes the place of `old`, which another job found and this one's didn't
+    /// Takes the place of `old`, which another job found that this one's didn't
     /// know of, and not later.
     fn settle_with(&mut self, old: &Self) {
-        self.findings = old.findings() + 1;
+        let times = self.found_at().zip(old.found_at());
+        let is_later = times.is_some_and(|(own, old)| own > old);
+        self.finding = new_id();
         if self.full == old.full && self.went_bad == old.went_bad {
+            self.is_good |= old.is_good;
             return;
         }
-        if self
-            .found_at()
-            .zip(old.found_at())
-            .is_none_or(|(a, b)| a == b)
-        {
-            (self.full, self.full_at) = (None, seconds_now());
-            self.was = old.was.or(self.was).or(old.full);
+        let was = match is_later {
+            true => self.held_before().or(old.held_before()),
+            false => old.held_before().or(self.held_before()),
+        };
+        if !is_later {
+            (self.tail, self.full, self.full_at) = (None, None, seconds_now());
             self.went_bad |= old.went_bad;
-        } else if self.full.is_some() && self.full != old.full {
-            self.was = self
-                .was
-                .or(old.held_before())
-                .filter(|&was| self.full != Some(was));
-            self.went_bad = self.was.is_some();
+        } else if self.full.is_some() {
+            self.went_bad = was.is_some_and(|was| self.full != Some(was));
         }
+        self.is_good = self.full.is_some() && self.full == was;
+        self.was = was.filter(|_| !self.is_good);
     }
 }
 
@@ -189,6 +236,17 @@ impl KeyEntry {
 fn seconds_now() -> Option<u64> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
     Some(now.as_secs())
+}
+
+/// The hashes of a file as `stamp` says that nothing was read of. A scan reads
+/// its start and end anew where it has no `tail`.
+fn nothing_of(stamp: Stamp) -> ContentHashes {
+    ContentHashes {
+        size: stamp.size,
+        head: 0,
+        tail: 0,
+        full: 0,
+    }
 }
 
 /// One zip as the audit last saw it: its `.dem` entries, or why it could
@@ -316,7 +374,11 @@ impl Changes {
                     }
                     entries.insert(key, entry);
                 }
-                Change::Replaced(entry) => {
+                Change::Replaced(mut entry) => {
+                    let later = entries.get(&key).filter(|old| !entry.knew_of(old));
+                    if let Some(old) = later.filter(|_| entry.has_finding()) {
+                        entry.learn_from(old);
+                    }
                     entries.insert(key, entry);
                 }
                 Change::Pruned(entry) if entries.get(&key) != Some(&entry) => {}
@@ -452,7 +514,9 @@ impl KeyCache {
     /// that can't be taken away then need not be taken in again. The file keeps
     /// the last [`TAKEN_IN_KEPT`].
     pub fn mark_taken_in(&mut self, id: u64) {
-        self.taken_in.push(id);
+        if !self.taken_in.contains(&id) {
+            self.taken_in.push(id);
+        }
     }
 
     /// Whether a [`Self::mark_taken_in`] of `id`, which is never 0, is in the
@@ -561,15 +625,28 @@ impl KeyCache {
             .filter(|e| e.volume.is_some() || self.volumes.of(path).is_none())
     }
 
-    fn set(&mut self, key: String, entry: KeyEntry) {
-        if self.entries.get(&key) != Some(&entry) {
-            self.entries.insert(key.clone(), entry.clone());
-            let change = match self.changes.entries.get(&key) {
-                Some(Change::Forgot | Change::Replaced(_)) => Change::Replaced(entry),
-                _ => Change::Set(entry),
-            };
-            self.changes.entries.insert(key, change);
+    fn set(&mut self, key: String, mut entry: KeyEntry) {
+        let known = self.entries.get(&key);
+        entry.knew = known.map(|known| known.knew.clone()).unwrap_or_default();
+        if known == Some(&entry) {
+            return;
         }
+        entry.knew = self.knew_before(&key);
+        self.entries.insert(key.clone(), entry.clone());
+        let change = match self.changes.entries.get(&key) {
+            Some(Change::Forgot | Change::Replaced(_)) => Change::Replaced(entry),
+            _ => Change::Set(entry),
+        };
+        self.changes.entries.insert(key, change);
+    }
+
+    /// [`KeyEntry::knew`] of what this job finds of the demo at `key` next.
+    fn knew_before(&self, key: &str) -> Vec<u64> {
+        if let Some(Change::Forgot) = self.changes.entries.get(key) {
+            return vec![KNEW_ALL];
+        }
+        let known = self.entries.get(key);
+        known.map(KeyEntry::known_by_next).unwrap_or_default()
     }
 
     /// A fresh key for `path`: what was remembered under an older stamp goes.
@@ -588,7 +665,9 @@ impl KeyCache {
             copy_of: None,
             was: None,
             went_bad: false,
-            findings: 0,
+            is_good: false,
+            finding: 0,
+            knew: Vec::new(),
         };
         if let Some(old) = self.sure_entry(path, stamp) {
             entry.learn_from(&old);
@@ -611,20 +690,19 @@ impl KeyCache {
 
     /// Everything a read of all of `path` found, stamped as it was read.
     /// `path` is its canonical form, as the key pass names files. Where it isn't
-    /// what an earlier read found, the file went bad.
+    /// what it was when it was good, the file went bad.
     pub fn remember_contents(&mut self, path: &Path, stamp: Stamp, hashes: ContentHashes) {
         let old = self.sure_entry(path, stamp);
-        let findings = old.as_ref().map_or(0, KeyEntry::findings);
         // Read again, it is still the file Studio made.
         let copy_of = old.as_ref().and_then(|e| e.copy_of.clone());
-        let was = old.as_ref().and_then(KeyEntry::held_before);
-        let was = was.filter(|&was| was != hashes.full);
+        let held = old.as_ref().and_then(KeyEntry::held_before);
+        let is_good = held == Some(hashes.full);
+        let was = held.filter(|_| !is_good);
         let went_bad = was.is_some();
-        let is_known = old.is_some_and(|e| e.full == Some(hashes.full) && e.went_bad == went_bad);
         let read = KeyEntry {
+            is_good,
             was,
             went_bad,
-            findings: findings + u32::from(!is_known),
             copy_of,
             ..self.just_read(path, stamp, hashes)
         };
@@ -644,10 +722,8 @@ impl KeyCache {
     ) {
         // A path that is no text can't be saved, and would fail the whole save.
         let copy_of = demo.to_str().map(PathBuf::from);
-        // Not for what it holds: that is of a file that had its name.
-        let old = self.sure_entry(path, stamp);
         let made = KeyEntry {
-            findings: old.map_or(0, |e| e.findings()) + 1,
+            is_good: true,
             copy_of,
             ..self.just_read(path, stamp, hashes)
         };
@@ -667,7 +743,9 @@ impl KeyCache {
             copy_of: None,
             was: None,
             went_bad: false,
-            findings: 1,
+            is_good: false,
+            finding: new_id(),
+            knew: Vec::new(),
         }
     }
 
@@ -680,13 +758,16 @@ impl KeyCache {
     /// The file at `path`, read whole, is the same as the one it is a copy of, or
     /// that is a copy of it: what it was before is of no matter any more.
     pub fn found_good(&mut self, path: &Path, stamp: Stamp) {
-        let entry = self.sure_entry(path, stamp);
-        if let Some(entry) = entry.filter(|e| e.full.is_some() && e.was.is_some()) {
+        let Some(known) = self.sure_entry(path, stamp).filter(|e| e.full.is_some()) else {
+            return;
+        };
+        if !known.is_good {
             let good = KeyEntry {
+                is_good: true,
                 was: None,
                 went_bad: false,
-                findings: entry.findings() + 1,
-                ..entry
+                finding: new_id(),
+                ..known
             };
             self.set(text(path), good);
         }
@@ -700,18 +781,26 @@ impl KeyCache {
     }
 
     /// Drops what an earlier read of all of `path` found, also as proof of the
-    /// next save, and keeps what tells which file it is. One it knows nothing of
-    /// is forgotten there.
-    pub fn forget_contents(&mut self, path: &Path) {
+    /// next save, and keeps what tells which file it is. Of one it knows nothing
+    /// of it keeps, with its `stamp`, that no earlier read is a proof.
+    pub fn forget_contents(&mut self, path: &Path, stamp: Option<Stamp>) {
         let key = text(path);
-        let Some(entry) = self.entries.get_mut(&key) else {
-            return self.forget(path);
+        let forgotten = match (self.entries.get(&key), stamp) {
+            (Some(entry), _) => entry.without_contents(),
+            (None, Some(stamp)) if !is_unnameable(path, stamp) => KeyEntry {
+                tail: None,
+                full: None,
+                ..self.just_read(path, stamp, nothing_of(stamp))
+            },
+            (None, _) => return self.forget(path),
         };
-        *entry = KeyEntry {
+        let forgotten = KeyEntry {
             full_at: seconds_now(),
-            ..entry.without_contents()
+            knew: self.knew_before(&key),
+            ..forgotten
         };
-        let change = Change::Replaced(entry.clone());
+        self.entries.insert(key.clone(), forgotten.clone());
+        let change = Change::Replaced(forgotten);
         self.changes.entries.insert(key, change);
     }
 
@@ -764,7 +853,7 @@ impl KeyCache {
         let mut only_ends = self
             .entries
             .iter()
-            .filter(|(_, e)| e.findings() == 0 || e.volume.is_none())
+            .filter(|(_, e)| !e.has_finding() || e.volume.is_none())
             .map(|(key, _)| key);
         let gone_demos = gone(&mut only_ends);
         let gone_zips = if listed_zips {
@@ -841,7 +930,9 @@ impl KeyCache {
         let mut entries = saved.entries;
         let mut archives = saved.archives;
         self.changes.clone().put_in(&mut entries, &mut archives);
+        entries.values_mut().for_each(|entry| entry.knew.clear());
         let mut taken_in = saved.taken_in;
+        taken_in.retain(|id| !self.taken_in.contains(id));
         taken_in.extend(&self.taken_in);
         taken_in.drain(..taken_in.len().saturating_sub(TAKEN_IN_KEPT));
         let json = serde_json::to_vec(&CacheFile {
@@ -869,7 +960,6 @@ impl KeyCache {
         }
         rename(&tmp, file)?;
         self.saved_taken_in = taken_in;
-        self.taken_in.clear();
         self.changes = Changes::default();
         Ok(self.set_aside.take())
     }

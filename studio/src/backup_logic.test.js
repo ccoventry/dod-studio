@@ -44,7 +44,7 @@ describe('a demo\'s state (#1331)', () => {
     expect(S.copyNothing({ sizeOnly: 1, looks: 2 })).toMatch(/1 is matched by size only/);
     expect(S.copyNothing({ sizeOnly: 0, looks: 2 })).toMatch(/2 only look backed up\. Compare them in full/);
     expect(S.copyNothing({ sizeOnly: 0, looks: 0 })).toBe('Every demo that could be read has a backup.');
-    expect(S.copyNothing({ sizeOnly: 0, looks: 2, wentBad: 1 })).toBe("1 demo went bad, so it isn't copied (see the list).");
+    expect(S.copyNothing({ sizeOnly: 0, looks: 2, wentBad: 1 })).toBe("Nothing else to copy. 1 demo went bad (see the list).");
   });
 
   it('says which copies were compared whole', () => {
@@ -260,7 +260,7 @@ describe('Read Backups Again', () => {
     expect(backupTotals([a]).wentBad).toBe(1);
     expect([wentBadNote(a), stateTitle(a)]).toEqual(['', STRINGS.BACKUPS.WENT_BAD_TITLE]);
     const report = { compared: ['x', 'y'].map((copy) => ({ demo: 'a', copy, found: 'demo_went_bad' })), went_bad: ['a'], failed: [] };
-    expect(compareResultLine(report, '1.0 s', true)).toBe('Read again in 1.0 s: 0 backups are still good, 1 demo went bad, so keep its backup (see the list).');
+    expect(compareResultLine(report, '1.0 s', true)).toBe('Read again in 1.0 s: 0 backups are still good, 1 demo went bad, so keep any backup of it (see the list).');
   });
 
   it('names a demo that went bad also when no backup was read after it', () => {
@@ -281,7 +281,7 @@ describe('Read Backups Again', () => {
     const [both] = afterCompare([demo('a', [early, late])], { compared: mixed, failed: [], in_cloud: [], went_bad: ['a'] });
     expect([both.went_bad, whys(both)]).toEqual([true, ['Keep that copy.']]);
     expect(compareResultLine({ ...report, went_bad: [], from_memory: 2 }, '1.0 s', true)).toMatch(/^Cancelled\. .* 2 files were read from Windows' memory/);
-    expect(compareResultLine(report, '1.0 s', true)).toBe('Cancelled. What was read by then counts. 1 demo went bad, so keep its backup (see the list).');
+    expect(compareResultLine(report, '1.0 s', true)).toBe('Cancelled. What was read by then counts. 1 demo went bad, so keep any backup of it (see the list).');
     const [unread] = afterCompare([demo('a', [early])], { ...report, compared: [{ demo: 'a', copy: early.path, found: 'unreadable', why: 'x' }] });
     expect([demoState(unread), demosToCopy([unread]).length]).toEqual(['missing', 1]);
     expect(copyQuestion([unread], [])).toContain('no good copy was found');
@@ -298,7 +298,7 @@ describe('Read Backups Again', () => {
 
   it('copies a demo that went bad only when no good copy was found, and asks first', () => {
     const left = demo('a', [], { went_bad: true });
-    const known = demo('b', [], { went_bad: true, has_good_copy: true });
+    const known = demo('b', [], { went_bad: true, no_backup: [{ path: 'x', why: 'Keep that copy.', is_good: true }] });
     expect(demosToCopy([left, known, demo('c')]).map((d) => d.path)).toEqual(['a', 'c']);
     expect(copyQuestion([left, demo('c')], [])).toMatch(/^1 demo went bad: it isn't what it was .* no good copy was found\. .* Back up anyway\?$/);
     expect(copyQuestion([demo('c')], [])).toBe('');
@@ -333,11 +333,33 @@ describe('Read Backups Again', () => {
   });
 
   it('goes on naming the good copy after a job that read nothing', () => {
-    const told = demo('a', [ends], { went_bad: true, has_good_copy: true, no_backup: [{ path: ends.path, why: 'Keep that copy.' }] });
-    const [later] = afterCompare([told], { compared: [], failed: [], in_cloud: [], went_bad: [] });
-    expect([later.has_good_copy, wentBadNote(later), copyNote(later, ends)]).toEqual([true, '', '']);
-    const other = { demo: 'a', copy: 'x', found: 'unreadable', why: 'gone' };
-    expect(afterCompare([told], { compared: [other], failed: [], in_cloud: [], went_bad: [] })[0].has_good_copy).toBe(true);
+    const good = { path: ends.path, why: 'Keep that copy.', is_good: true };
+    const told = demo('a', [ends], { went_bad: true, no_backup: [good] });
+    const after = (found) => afterCompare([told], { compared: found.map(([copy, f]) => ({ demo: 'a', copy, found: f, why: f })), failed: [], in_cloud: [], went_bad: [] })[0];
+    expect([whys(after([])), wentBadNote(after([])), copyNote(after([]), ends)]).toEqual([['Keep that copy.'], '', '']);
+    expect(whys(after([['x', 'unreadable']]))).toEqual(['Keep that copy.', 'unreadable']);
+    // Unless that one is no good any more either, or the demo is repaired.
+    expect([whys(after([[ends.path, 'unreadable']])), wentBadNote(after([[ends.path, 'unreadable']]))]).toEqual([['unreadable'], STRINGS.BACKUPS.DEMO_WENT_BAD]);
+    expect([whys(after([['x', 'same']])), wentBadNote(after([['x', 'same']]))]).toEqual([[], '']);
+  });
+
+  it('does not read the copy of a damaged demo again as a good one', () => {
+    expect(demosToReadAgain([demo('a', [early], { went_bad: true })])).toEqual([]);
+  });
+
+  it('names a demo that a backup found to be another than it was', () => {
+    const report = { copied: [{ from: 'a', to: 'E:\\b\\a.dem', made: true }], failed: [], went_bad: ['a'] };
+    const [a, b] = afterCopy([demo('a'), demo('b')], report);
+    expect([demoState(a), wentBadNote(a), wentBadNote(b)]).toEqual(['missing', STRINGS.BACKUPS.DEMO_WENT_BAD, '']);
+    expect(copyResultLine(report, '1.0 s')).toBe('1 demo copied and checked in 1.0 s, 1 demo went bad before that (see the list).');
+  });
+
+  it('counts demos, not their copies, in the line of a compare', () => {
+    const result = (copy, found) => ({ demo: 'a', copy, found });
+    const line = (compared, went_bad) => compareResultLine({ compared, failed: [], went_bad }, '1.0 s');
+    expect(line([result('x', 'same'), result('y', 'same')], [])).toBe('Compared in full in 1.0 s: 1 demo is backed up.');
+    expect(line([result('x', 'same'), result('y', 'demo_went_bad')], ['a']))
+      .toBe('Compared in full in 1.0 s: 0 demos are backed up, 1 demo went bad, so keep any backup of it (see the list).');
   });
 
   it('names each file that was not read', () => {
