@@ -2,7 +2,7 @@
 // for each, the one main button, and today's render list behind it. The real app shell,
 // with a project open.
 import { test, expect } from './fixtures.js';
-import { bootClips, job, makeDemos, makeProject, sendJobs } from './new-clips-page-data.js';
+import { bootClips, job, makeDemos, makeProject, sendJobs, openMenu } from './new-clips-page-data.js';
 
 const rows = (page) => page.locator('.clip-item');
 const row = (page, name) => rows(page).filter({ hasText: name });
@@ -11,13 +11,6 @@ const filters = (page) => page.locator('.clips-find');
 const run = (page) => page.locator('.clips-run-btn');
 const tickWords = (page) => page.locator('.clips-tick-words');
 const tab = (page, name) => page.locator('.clips-tab').filter({ hasText: name });
-/** Presses a clip's ⋯ once the list stopped scrolling to it: a scroll closes the menu. */
-const openMenu = async (clip) => {
-  const more = clip.locator('.clip-more');
-  await more.scrollIntoViewIfNeeded();
-  await more.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
-  await more.click();
-};
 const menuItem = (page, name) => page.locator('.context-menu-item').filter({ hasText: name });
 const toast = (page, text) => page.locator('#toast-container').getByText(text);
 const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c).map((i) => i.args), cmd);
@@ -299,6 +292,11 @@ test('what the button does is today\'s setting, and Render renders the captured 
   await expect(run(page)).toHaveAttribute('title', /captured and not rendered/);
   await tick(page, 'Through the window').check();
   await expect(run(page)).toHaveText('Render1');
+  // Where the missing folder is set is said as this look's Settings page names it.
+  await page.evaluate(() => document.querySelector('#render-export-dir-list .list-editor-remove-btn').click());
+  await tick(page, 'Through the window').uncheck();
+  await tick(page, 'Through the window').check();
+  await expect(run(page)).toHaveAttribute('title', 'Add an export folder in Settings, under Where files go first.');
 });
 
 test('a row\'s Render sends its own take and follows it to the video', async ({ page }) => {

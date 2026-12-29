@@ -5,6 +5,7 @@
 // is a Keep, which goes to the Clips page ticked (highlights_side.js).
 
 import { borrow, button, el, find, icon, panelOf, retext } from './shell_nodes.js';
+import { buildLikelyKeeps } from './likely_keeps_panel.js';
 import { isHltvHighlight, REVIEW_COVERS } from './review_queue.js';
 import { STRINGS } from './strings.js';
 
@@ -16,12 +17,12 @@ const hasHltv = (demo) => demo.is_pov === false || (demo.streaks || []).some((s)
 
 /**
  * Builds the row and its panel into `parent`, which is in the page. `getDemos()` is the queue,
- * `reviewMode` is review_mode.js's, whose count the Review button says; `undo` collects what puts
- * today's controls back.
+ * `reviewMode` is review_mode.js's, whose count the Review button says; `persist()` saves the
+ * settings file; `undo` collects what puts today's controls back.
  * @returns {{ refresh: () => void }}  refresh() after each draw of the list and
  *   each change of the ticks.
  */
-export function buildReviewRow(parent, { getDemos, reviewMode, undo }) {
+export function buildReviewRow(parent, { getDemos, reviewMode, persist, undo }) {
   const row = el('div', 'demos-review-row');
   parent.append(row);
   const review = find('#review-highlights-btn');
@@ -48,7 +49,10 @@ export function buildReviewRow(parent, { getDemos, reviewMode, undo }) {
     const control = find(id);
     undo.push(borrow(control.closest('label') ?? control, hltvRows));
   });
-  panel.append(coversRow, hltvRows);
+  panel.append(coversRow);
+  const likely = buildLikelyKeeps(panel, { covers, getDemos, persist, onChange: refresh, undo });
+  toggle.addEventListener('click', likely.comeIntoView);
+  panel.append(hltvRows);
   undo.push(borrow(find('#review-fast-forward-cb').closest('label'), panel));
   parent.append(panel);
 
@@ -65,6 +69,7 @@ export function buildReviewRow(parent, { getDemos, reviewMode, undo }) {
     hltvRows.hidden = !demos.some(hasHltv);
     // A picked player's names are cut to a line. Over the chip's own tooltip, so with it.
     names().forEach((name) => { name.title = [name.textContent, name.parentElement.title].filter(Boolean).join('\n'); });
+    likely.refresh();
   }
   // The marks and HLTV boxes there change what a review plays, and none of them draws the list. The
   // picker's own listeners are on the boxes, so they have run by the time it gets here.

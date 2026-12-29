@@ -143,6 +143,7 @@ export const HIGHLIGHTS_STRINGS = {
     COVERS_TITLE: 'Which highlights the review plays, by their Review mark, always from the first. All plays every highlight, answered or not; Unmarked picks up where an earlier review left off; Keep, Maybe or Skip go back over those; Ticked plays only the highlights ticked for capture, a last look before a batch.',
     COVERS_ALL: 'All',
     COVERS_UNMARKED: 'Unmarked',
+    COVERS_LIKELY: 'Likely Keeps',
     COVERS_KEEP: 'Keep',
     COVERS_MAYBE: 'Maybe',
     COVERS_SKIP: 'Skip',
@@ -180,6 +181,11 @@ export const HIGHLIGHTS_STRINGS = {
       }
       return `Nothing to review: the ${n} belong to players the HLTV box didn't pick. Set HLTV to Everyone to see them all.`;
     },
+    // Likely Keeps has nothing to play: no tick, or none of its kinds left. `unmarked`: what Unmarked would play.
+    NO_LIKELY_TICKS: 'Likely Keeps has nothing ticked. Pick another choice for what the review plays, or tick a kind in the new look\'s review options.',
+    noLikelyLeft: (unmarked) => (unmarked > 0
+      ? `No likely Keeps left. Pick Unmarked for the other ${counted(unmarked, 'highlight', 'highlights')}.`
+      : 'No likely Keeps left, and no unmarked highlights either.'),
     nothingCovered: (covers, ticked) => {
       const which = { unmarked: 'with no Review mark', keep: 'marked Keep', maybe: 'marked Maybe', skip: 'marked Skip', ticked: 'ticked for capture' }[covers] || 'to review';
       return `${ticked ? 'The ticked demos have' : 'The demos in the list have'} no highlights ${which}.`;
@@ -279,8 +285,8 @@ export const HIGHLIGHTS_STRINGS = {
     // The clip name's own meaning of a placeholder, where it isn't the one
     // in PLACEHOLDERS.DESCRIPTIONS.
     DESCRIPTIONS: {
-      name: "The highlight player's name without their team's tag, or their Use as name from the Players tab ({player} still works: the name as it is)",
-      full_name: "The highlight player's name as it is, tag included, or their Use as name from the Players tab",
+      name: "The highlight player's name without their team's tag, or their Use as name from Players ({player} still works: the name as it is)",
+      full_name: "The highlight player's name as it is, tag included, or their Use as name from Players",
       faction: 'Their side: Allies, British, Axis',
       enemy_faction: 'The side of the players they killed',
       kills: "Kills in the chosen Kill Range (Rename Demos' {kills} is the player's kills in the whole demo instead)",
