@@ -776,7 +776,11 @@ fn schedule_clips(
 ) -> Vec<(i32, String)> {
     let config = batch.config;
     let demo_fps = job.demo_fps;
-    let mut schedule = JobSchedule::start(config, job);
+    let clip_1_speed_drop = cut.streaks.first().map_or(0, |streak| {
+        let frame_times = frame_times_for(streak, batch.global_arrays);
+        clip_window(streak, frame_times, config, demo_fps).speed_drop_tick
+    });
+    let mut schedule = JobSchedule::start(config, job, clip_1_speed_drop);
     let ramp_speed = config.kill_gaps.ramp_speed();
 
     for (i, streak) in cut.streaks.iter().enumerate() {
@@ -820,7 +824,7 @@ fn schedule_clips(
                 .map(|plan| with_kills(plan, batch, &cut.sources[i], &timeline, &window));
         }
 
-        schedule.push_custom_commands(&window, frame_times, streak);
+        schedule.push_custom_commands(i, &window, frame_times, streak);
         schedule.push_clip_stages(i, &window, &cut.chained_to_previous, &ramps);
     }
 
@@ -927,6 +931,9 @@ mod grouping_tests;
 
 #[cfg(test)]
 mod blocks_tests;
+
+#[cfg(test)]
+mod first_clip_tests;
 
 #[cfg(test)]
 mod golden_tests;
