@@ -278,7 +278,7 @@ pub unsafe fn before_player_drawn(real: DrawPlayerFn, flags: i32, pplayer: *mut 
     let look = gl::Look {
         colour,
         outline_in_view: outlines_in_view(XRAY.value()),
-        solid: engfuncs.is_some_and(hlae_matte::in_key_matte_entity_view),
+        solid: engfuncs.is_some_and(hlae_matte::draws_solid),
     };
     let shadows = engfuncs.map_or(std::ptr::null_mut(), shadows_cvar);
     // Safety: the entity being drawn, valid for this call, and `r_shadows`'
@@ -434,8 +434,8 @@ pub fn before_calc_refdef() {
 /// Safety: on the engine's thread, from `HUD_DrawNormalTriangles`, with its
 /// GL context current.
 pub unsafe fn before_normal_triangles() {
-    hlae_matte::view_drawn();
-    unsafe { defer::flush() };
+    // Safety: as the function's.
+    hlae_matte::draw_held_in_view(|| unsafe { defer::flush() });
 }
 
 /// The engine's `StudioDrawPoints`, as the client calls it. During our pass

@@ -358,9 +358,9 @@ The silhouette is drawn into the frame like any model, so HLAE records it: the
 probe's `shot`/`clip` steps are HLAE recordings (`mirv_streams`), and show
 it on both builds. With HLAE 2.192.4's split streams (`mirv_movie_splitstreams
 3`) and its key matte (`mirv_matte_method 1`, the default) the silhouettes
-land in the entity stream and not the world stream.
+land in the entity stream and not the world stream (with a
+`mirv_matte_entities` list the world stream has the players not on it).
 
-(With a `mirv_matte_entities` list the world stream has the players not on it.)
 What follows was read in HLAE 2.194.0's source; without HLAE's cvars nothing
 here applies and silhouettes are see-through.
 
@@ -370,11 +370,11 @@ the Axis red came out about 130-147 of 255 in red there, measured on both
 builds, and keyed over the world stream it was a darker shape than in the main
 picture. So in that stream silhouettes are drawn solid, in the team colour's
 own shades. HLAE has no cvar for which stream it is drawing
-(`spec_xray/hlae_matte.rs`): the world stream is the engine's own view, and
-for the entity stream HLAE calls `R_RenderView` a second time at the buffer
-swap, without a new `V_CalcRefdef`. So the views are counted from
-`V_CalcRefdef`, with one more in front when the HUD is recorded separately
-(`mirv_movie_separate_hud`), and the second is solid when
+(`spec_xray/hlae_matte.rs`): it calls `R_RenderView` once more for the entity
+stream at the buffer swap, without a new `V_CalcRefdef`. So the views are
+counted from `V_CalcRefdef`: the first is the world stream and the second the
+entity stream, or the second and the third when the HUD is recorded separately
+(`mirv_movie_separate_hud`). In the entity stream's, silhouettes are solid when
 `mirv_movie_splitstreams` is 2 or 3 and `mirv_matte_method` is not 2. Outside a
 recording there is no second view, so the preview is as see-through as ever.
 

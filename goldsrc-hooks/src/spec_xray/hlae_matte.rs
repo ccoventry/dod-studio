@@ -9,19 +9,24 @@
 //! ## Telling the entity view
 //!
 //! HLAE has no cvar for it. While it records split streams it draws each
-//! frame several times: the engine's own view is the world stream, then at the
-//! buffer swap HLAE calls the engine's `R_RenderView` again for the entity
-//! stream (`Filming::recordBuffers`, read in HLAE 2.194.0). Only the engine's
-//! own view goes through `V_CalcRefdef`, so counting the views since then tells
-//! which one this is. Outside a recording there is only ever the first, so the
-//! preview stays see-through.
+//! frame several times: the engine's own view is the world stream (or, with a
+//! separate HUD, the one the HUD is taken from, and the world comes next), then
+//! at the buffer swap HLAE calls the engine's `R_RenderView` again for the
+//! entity stream (`Filming::recordBuffers`, read in HLAE 2.194.0). Only the
+//! engine's own view goes through `V_CalcRefdef`, so counting the views since
+//! then tells which one this is. Outside a recording there is only ever the
+//! first, so the preview stays see-through.
+//!
+//! A view is counted where the held-back players are drawn (`defer.rs`), and
+//! only those can be solid: a player drawn in place (a transparent render mode,
+//! or x-ray gave up holding players back) is always see-through.
 //!
 //! The world stream isn't always without players: with a
 //! `mirv_matte_entities` list it has those not on the list, over real walls,
 //! where they stay see-through.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::engine::{ClEngineFuncsPartial, CvarSPartial};
 
@@ -30,6 +35,9 @@ static VIEWS: AtomicU32 = AtomicU32::new(NEVER_SET_UP);
 /// [`VIEWS`] until `V_CalcRefdef`'s hook first ran: without it nothing would
 /// ever start the count again.
 const NEVER_SET_UP: u32 = u32::MAX;
+/// Whether the held-back players of the view [`VIEWS`] counted last are being
+/// drawn.
+static DRAWING_HELD: AtomicBool = AtomicBool::new(false);
 
 /// HLAE's settings, `None` without HLAE.
 static CVARS: OnceLock<Option<Cvars>> = OnceLock::new();
@@ -97,6 +105,11 @@ impl Settings {
         let hud_views = u32::from(self.separate_hud != 0.0);
         view > hud_views && (view - hud_views).is_multiple_of(2)
     }
+
+    /// Whether held-back players drawn in the `view`th view are solid.
+    fn solid_in(self, view: u32) -> bool {
+        view != NEVER_SET_UP && self.key_matte_entity_stream() && self.is_entity_view(view)
+    }
 }
 
 /// Called as the engine sets up a view (`V_CalcRefdef`).
@@ -104,29 +117,33 @@ pub(super) fn view_set_up() {
     VIEWS.store(0, Ordering::Relaxed);
 }
 
-/// Called once in each view, before the held-back players are drawn. A player
-/// drawn in place before it (x-ray gave up holding them back) counts as in the
-/// view before: see-through in the entity stream, as without this.
-pub(super) fn view_drawn() {
+/// Counts a view and draws its held-back players with `draw`: called once in
+/// each view.
+pub(super) fn draw_held_in_view(draw: impl FnOnce()) {
     let views = VIEWS.load(Ordering::Relaxed);
     if views != NEVER_SET_UP {
         VIEWS.store(views + 1, Ordering::Relaxed);
     }
+    DRAWING_HELD.store(true, Ordering::Relaxed);
+    draw();
+    DRAWING_HELD.store(false, Ordering::Relaxed);
 }
 
-/// Whether the view being drawn is the entity stream of HLAE's key matte.
+/// Whether the player being drawn is drawn solid: held back, and in the entity
+/// stream of HLAE's key matte.
 ///
 /// The cvars are looked up once: HLAE registers its own as the client starts,
 /// long before a demo draws a player.
-pub(super) fn in_key_matte_entity_view(engfuncs: &ClEngineFuncsPartial) -> bool {
+pub(super) fn draws_solid(engfuncs: &ClEngineFuncsPartial) -> bool {
     // Safety: called from a player's draw, on the engine's thread.
     let cvars = CVARS.get_or_init(|| unsafe { Cvars::look_up(engfuncs) });
-    let view = VIEWS.load(Ordering::Relaxed);
-    view != NEVER_SET_UP
-        && cvars.as_ref().is_some_and(|cvars| {
-            let now = cvars.settings();
-            now.key_matte_entity_stream() && now.is_entity_view(view)
-        })
+    solid_now(cvars.as_ref().map(Cvars::settings))
+}
+
+/// [`draws_solid`] with HLAE's `settings` (`None` without HLAE).
+fn solid_now(settings: Option<Settings>) -> bool {
+    DRAWING_HELD.load(Ordering::Relaxed)
+        && settings.is_some_and(|now| now.solid_in(VIEWS.load(Ordering::Relaxed)))
 }
 
 /// For `ds_debug_status`: how silhouettes are laid over the picture.
@@ -175,18 +192,36 @@ mod tests {
         };
         assert_eq!(entity_views(0.0), [2, 4], "world, entity, and in stereo");
         assert_eq!(entity_views(1.0), [3, 5], "the HUD, world, entity");
+        assert_eq!(entity_views(2.0), [3, 5], "the HUD without its alpha");
     }
 
     #[test]
-    fn the_views_count_from_the_engines_own_and_only_once_one_was_set_up() {
-        view_drawn();
-        assert_eq!(VIEWS.load(Ordering::Relaxed), NEVER_SET_UP);
+    fn held_players_are_solid_in_hlaes_second_view_of_a_frame_and_nowhere_else() {
+        let key = Some(settings(3.0, 1.0, 0.0));
+        let held_in_next_view = |settings| {
+            let mut solid = false;
+            draw_held_in_view(|| solid = solid_now(settings));
+            solid
+        };
+        assert!(
+            !held_in_next_view(key) && !held_in_next_view(key),
+            "no count before the engine set a view up"
+        );
         for _ in 0..2 {
             view_set_up();
-            view_drawn();
-            assert_eq!(VIEWS.load(Ordering::Relaxed), 1, "the engine's own");
-            view_drawn();
-            assert_eq!(VIEWS.load(Ordering::Relaxed), 2, "HLAE's");
+            assert!(!held_in_next_view(key), "the engine's own view");
+            assert!(!solid_now(key), "drawn in place before the count");
+            assert!(held_in_next_view(key), "HLAE's");
+            assert!(!solid_now(key), "drawn in place after the held ones");
+        }
+        for (other, what) in [
+            (Some(settings(3.0, 2.0, 0.0)), "the alpha matte"),
+            (Some(settings(0.0, 1.0, 0.0)), "one stream"),
+            (None, "no HLAE"),
+        ] {
+            view_set_up();
+            assert!(!held_in_next_view(other), "{what}");
+            assert!(!held_in_next_view(other), "{what}");
         }
         VIEWS.store(NEVER_SET_UP, Ordering::Relaxed);
     }
