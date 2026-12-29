@@ -17,7 +17,9 @@
 //! of this PC and another program's drive of the same account. Their files are
 //! two, but a delete in one deletes in the other. Nor a copy of Studio's own
 //! that a NAS has since made one file with the demo, under both names, to save
-//! room: a delete of one name leaves the other.
+//! room: a delete of one name leaves the other. Nor every one of Studio's own
+//! copies where the demos' folder was since set to one that joins their disk and
+//! the backup's: the first copy asked about answers for its folder.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -189,13 +191,13 @@ pub(super) struct OwnFolders<'a> {
     /// Each pair of folder trees' answer and how often it was asked for: up to
     /// [`TRIES`] files, since another program can have one open for a moment.
     trees: HashMap<(PathBuf, PathBuf), (Folders, usize)>,
+    /// As `trees`, for the folders of a demo and of Studio's own copy of it.
+    own_copies: HashMap<(PathBuf, PathBuf), (Folders, usize)>,
     /// The files that may be the demo, and those that surely aren't.
     in_doubt: HashSet<PathBuf>,
     sure: HashSet<PathBuf>,
     /// The folders of those in doubt.
     folders_in_doubt: HashSet<PathBuf>,
-    /// The same for the folders of a demo and of Studio's own copy of it.
-    own_copies: HashMap<(PathBuf, PathBuf), (Folders, usize)>,
 }
 
 impl<'a> OwnFolders<'a> {
@@ -264,7 +266,7 @@ impl<'a> OwnFolders<'a> {
 
     /// Whether `copy`, which Studio made from `demo`, is that demo by now. The
     /// first answer holds for all of Studio's copies in its folder: a path that
-    /// leads elsewhere does so for all that is in it.
+    /// leads elsewhere mostly does so for all that is in it.
     pub(super) fn is_the_demo_now(
         &mut self,
         (demo, root): (&Path, &Path),
@@ -511,6 +513,33 @@ mod tests {
             let is_one = own.is_the_demo_now(of_own.0, of_own.1, &mut |_| false);
             assert_eq!((is_one, asked), (folders == Folders::One, 1));
         }
+        // Trees that didn't tell say nothing of them.
+        let mut ask = |pair: &Pair<'_>| match is_copy(pair, "a.dem") {
+            true => told(Folders::CantTell, true),
+            false => told(Folders::One, false),
+        };
+        let mut own = OwnFolders::new(&mut ask);
+        let (demos, backup) = (Path::new("/demos"), Path::new("/usb"));
+        let files = |name| (demos.join(name), backup.join(name));
+        let (a, b) = (files("a.dem"), files("b.dem"));
+        own.tell((&a.0, demos), (&a.1, backup), &mut |_| false);
+        assert!(own.is_the_demo_now((&b.0, demos), (&b.1, backup), &mut |_| false));
+    }
+
+    #[test]
+    fn an_answer_holds_for_its_two_folders_only() {
+        let files = [
+            ("a.dem", "one/a.dem"),
+            ("b.dem", "two/b.dem"),
+            ("x/c.dem", "one/c.dem"),
+        ];
+        let (answers, asked) = own_copies(&files, &mut |_| false, |pair| {
+            match is_copy(pair, "one/a.dem") {
+                true => told(Folders::Apart, false),
+                false => told(Folders::One, false),
+            }
+        });
+        assert_eq!((answers, asked.len()), (vec![false, true, true], 3));
     }
 
     #[test]
