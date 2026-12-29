@@ -1,6 +1,6 @@
 // messages/schedule.rs
-// Activity-log note of the schedule builder (`patch/builder/schedule.rs`,
-// #237). The function returns the line only; the caller writes it to the log.
+// Activity-log notes of the schedule builder (`patch/builder/schedule.rs`,
+// #237). Each function returns the line only; the caller writes it to the log.
 
 use std::fmt::Display;
 
@@ -30,9 +30,32 @@ pub fn runs_during_fast_forward(
     )
 }
 
+/// A Scheduled Command later than a demo's last clip holds the demo:
+/// `held` seconds after the last kill (Stop Trail plus Post-roll) the batch
+/// is on its way to the next demo.
+pub fn never_runs_after_the_last_clip(command: impl Display, offset: f32, held: f32) -> String {
+    format!(
+        "⚠️ **Scheduled command never runs after a demo's last clip** — `{command}` is set \
+         {offset:.1}s after the highlight, but the batch leaves the demo {held:.1}s after the last \
+         kill, once the Stop Trail and the Post-roll have played. To have it run, keep the offset \
+         to {held:.1}s or less, or raise the Post-roll."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_never_runs_note_keeps_its_wording() {
+        assert_eq!(
+            never_runs_after_the_last_clip("r_drawviewmodel 1", 8.0, 6.0),
+            "⚠️ **Scheduled command never runs after a demo's last clip** — `r_drawviewmodel 1` \
+             is set 8.0s after the highlight, but the batch leaves the demo 6.0s after the last \
+             kill, once the Stop Trail and the Post-roll have played. To have it run, keep the \
+             offset to 6.0s or less, or raise the Post-roll."
+        );
+    }
 
     #[test]
     fn the_fast_forward_note_keeps_its_wording() {

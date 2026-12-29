@@ -406,13 +406,14 @@ impl<'a> JobSchedule<'a> {
         self.push_echos(tick, &text);
     }
 
-    /// Every Scheduled Command for one block, each after its CUSTOM_CMD
-    /// marker, logging a note for any that runs during fast-forward.
+    /// Every Scheduled Command for block `clip_index`, each after its CUSTOM_CMD
+    /// marker, logging [`Self::off_speed_note`]'s note for any that has one.
     ///
     /// One that lands past the demo's last frame is left out, with its marker,
     /// and logged: the patcher could not write it anyway (#1192).
     pub fn push_custom_commands(
         &mut self,
+        clip_index: usize,
         window: &ClipWindow,
         frame_times: &[f32],
         streak: &CaptureStreak,
@@ -431,11 +432,42 @@ impl<'a> JobSchedule<'a> {
                 target_tick
             );
             self.push_echos(target_tick, &marker);
-            if let Some(note) = fast_forward_note(config, custom, target_tick, window) {
+            if let Some(note) = self.off_speed_note(custom, target_tick, clip_index, window) {
                 crate::log_markdown(&note);
             }
             self.push(target_tick, custom.command.clone());
         }
+    }
+
+    /// The note to log when block `clip_index`'s Scheduled Command at
+    /// `target_tick` doesn't run in the clip's normal-speed stretch: that it
+    /// never runs, once the demo's last block has handed over (the hook reads
+    /// no line after its `next`, and a patched demo has made way for the next),
+    /// else [`fast_forward_note`]'s. `None` when there is nothing to say, as
+    /// ahead of a clip 1 that nothing fast-forwards to.
+    pub(super) fn off_speed_note(
+        &self,
+        custom: &crate::patch::CustomCommand,
+        target_tick: i32,
+        clip_index: usize,
+        window: &ClipWindow,
+    ) -> Option<String> {
+        if self.is_last_clip(clip_index) && target_tick > self.hand_over_tick(window) {
+            return Some(crate::messages::schedule::never_runs_after_the_last_clip(
+                crate::game_config::command_mask::masked(&custom.command),
+                custom.offset,
+                self.config.record_stop_trail + self.config.post_roll_seconds,
+            ));
+        }
+        if clip_index == 0 && !self.fast_forwards_to_clip_1 && target_tick < window.speed_drop_tick
+        {
+            return None;
+        }
+        fast_forward_note(self.config, custom, target_tick, window)
+    }
+
+    fn is_last_clip(&self, clip_index: usize) -> bool {
+        clip_index + 1 == self.job.clip_count
     }
 
     /// Block `clip_index`'s stages, from the drop out of fast-forward to the
@@ -527,8 +559,28 @@ impl<'a> JobSchedule<'a> {
             }
         }
 
-        if i == self.job.clip_count - 1 {
+        if self.is_last_clip(i) {
             self.push_hand_over(window);
+        }
+    }
+
+    /// The echoes announcing the batch's end, after its last job's post-roll;
+    /// empty for every other job.
+    fn batch_complete_echos(&self, window: &ClipWindow) -> Vec<(i32, String)> {
+        if self.job.index + 1 == self.job.total {
+            build_safe_echos(window.post_roll_end_tick, "BATCH_COMPLETE")
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Where the job's last block hands over to the next demo: its
+    /// post-roll's end, once any BATCH_COMPLETE echoes have run.
+    fn hand_over_tick(&self, window: &ClipWindow) -> i32 {
+        if window.cut_at_demo_end {
+            window.exit_frame
+        } else {
+            window.post_roll_end_tick + self.batch_complete_echos(window).len() as i32
         }
     }
 
@@ -536,27 +588,13 @@ impl<'a> JobSchedule<'a> {
     /// next chain demo or ends the batch. The batch's last job announces
     /// BATCH_COMPLETE first and hands over once those echoes have run.
     fn push_hand_over(&mut self, window: &ClipWindow) {
-        let post_roll_end = window.post_roll_end_tick;
-        let next_alias = format!("{}_next", self.job.demo_name);
+        let echos = self.batch_complete_echos(window);
+        self.commands.extend(echos);
         // At Absolute EOF
-        if self.job.index == self.job.total - 1 {
-            let echos = build_safe_echos(post_roll_end, "BATCH_COMPLETE");
-            let echos_len = echos.len() as i32;
-            self.commands.extend(echos);
-            let final_tick = if window.cut_at_demo_end {
-                window.exit_frame
-            } else {
-                post_roll_end + echos_len
-            };
-            self.push(final_tick, next_alias);
-        } else {
-            let final_tick = if window.cut_at_demo_end {
-                window.exit_frame
-            } else {
-                post_roll_end
-            };
-            self.push(final_tick, next_alias);
-        }
+        self.push(
+            self.hand_over_tick(window),
+            format!("{}_next", self.job.demo_name),
+        );
     }
 
     /// A BREADCRUMB echo every [`crate::patch::BREADCRUMB_INTERVAL_TICKS`]

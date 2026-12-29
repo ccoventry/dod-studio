@@ -3213,6 +3213,86 @@ fn a_scheduled_command_landing_on_a_stage_tick_runs_one_tick_after_it() {
     }
 }
 
+/// The activity-log note on `command` for the clip of a kill at `kill`, the
+/// first or the last (`clip_index`) of its demo's two, with the shipped
+/// rolls: Start Lead, Stop Trail and Pre-roll 5 s, Post-roll 1 s.
+fn note_on(
+    (command, offset, relation): (&str, f32, CommandRelation),
+    kill: i32,
+    clip_index: usize,
+) -> Option<String> {
+    let mut config = mock_config();
+    config.initial_delay = 3.0;
+    config.pre_roll_seconds = 5.0;
+    config.record_start_lead = 5.0;
+    config.record_stop_trail = 5.0;
+    config.post_roll_seconds = 1.0;
+    let window = clip_window(&streak_with_kills(kill, kill, &[kill]), &[], &config, 100.0);
+    let custom = crate::patch::CustomCommand {
+        command: command.to_string(),
+        offset,
+        relation,
+    };
+    let job = ChainJob {
+        demo_name: "dodstudio_chain_01",
+        index: 0,
+        total: 2,
+        clip_count: 2,
+        demo_fps: 100.0,
+        spectate: None,
+    };
+    let tick = schedule::custom_command_tick(&custom, &window, &[], 100.0);
+    JobSchedule::start(&config, job, window.speed_drop_tick)
+        .off_speed_note(&custom, tick, clip_index, &window)
+}
+
+#[test]
+fn an_after_command_past_a_demos_last_clip_is_noted_as_never_running() {
+    let after = |offset| ("r_drawviewmodel 1", offset, CommandRelation::After);
+    let note = note_on(after(8.0), 3000, 1).expect("a note");
+    assert!(note.contains("never runs"), "{note}");
+    assert!(note.contains("`r_drawviewmodel 1`"), "{note}");
+    // The Stop Trail and the Post-roll both hold the demo.
+    assert!(note.contains("6.0s"), "{note}");
+    assert_eq!(note_on(after(6.0), 3000, 1), None, "the last that runs");
+
+    // Between two clips the demo plays on, in fast-forward.
+    let note = note_on(after(8.0), 3000, 0).expect("a note");
+    assert!(note.contains("runs during fast-forward"), "{note}");
+}
+
+/// What the note tells of is what the schedule does: the hand-over to the
+/// next demo comes first, and the hook reads no line after it.
+#[test]
+fn an_after_command_past_a_demos_last_clip_comes_after_the_hand_over() {
+    let mut config = mock_config();
+    config.record_stop_trail = 5.0;
+    config.post_roll_seconds = 1.0;
+    config.custom_commands = vec![crate::patch::CustomCommand {
+        command: "r_drawviewmodel 1".to_string(),
+        offset: 8.0,
+        relation: CommandRelation::After,
+    }];
+    let (jobs, _) = build_batch_queue(
+        vec![streak_with_kills(3000, 3200, &[3000, 3200])],
+        &config,
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    let command = ticks_for(&jobs[1], "r_drawviewmodel 1")[0];
+    assert!(command > ticks_for(&jobs[1], "dodstudio_chain_01_next")[0]);
+}
+
+#[test]
+fn a_before_command_ahead_of_a_clip_nothing_fast_forwards_to_gets_no_note() {
+    let early = ("echo early", 10.5, CommandRelation::Before);
+    // A kill 11 s in: the pre-roll starts at 1 s, and the demo plays at
+    // normal speed from its first frame.
+    assert_eq!(note_on(early, 1100, 0), None);
+    let note = note_on(early, 3000, 0).expect("a note");
+    assert!(note.contains("runs during fast-forward"), "{note}");
+}
+
 #[test]
 fn demos_play_in_the_order_of_their_first_highlight() {
     let config = mock_config();
