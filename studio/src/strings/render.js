@@ -318,6 +318,12 @@ export const RENDER_STRINGS = {
     // A take with no sound (#2300): the mark beside its name and its tooltip.
     NO_SOUND_LABEL: 'No sound',
     NO_SOUND_TITLE: "This take has no sound: the game's sound export (mirv_movie_export_sound) was off when it was captured. It renders with a silent sound track.",
+    // A video that ends before its take does (stops_short.js): the mark, its tooltip, and
+    // the render history's line.
+    STOPS_SHORT_LABEL: 'Stops early',
+    stopsShortTitle: ({ frames, of }) => `The video stops at frame ${frames} of ${of}: the take can't be read further.`,
+    STOPS_SHORT_KEPT: 'Take cleanup ("After a clip is finished") never removes the take by itself.',
+    historyStopsShort: ({ frames, of }) => `stops at frame ${frames} of ${of}`,
     // Take checks (#1084): the chip under each take's picture, its tooltip
     // and the list on the contact sheet.
     TAKE_CHECK_OK: 'OK',

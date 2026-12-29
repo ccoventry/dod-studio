@@ -736,6 +736,25 @@ fn note_resumed(jobs: &Mutex<Vec<RenderJobRuntime>>, id: &str, kept: bool) {
     }
 }
 
+/// Notes in row `id`'s history that the video of its render in progress stops
+/// before its take does; the row shows it from there.
+fn note_stops_short(
+    jobs: &Mutex<Vec<RenderJobRuntime>>,
+    id: &str,
+    short: native::hlcr::take_meta::StopsShort,
+) {
+    if let Some(job) = lock_or_recover(jobs).iter_mut().find(|j| j.id == id)
+        && let Some(started) = job.current_attempt
+        && let Some(entry) = job
+            .history
+            .iter_mut()
+            .rev()
+            .find(|h| h.attempt.started_unix_ms == started)
+    {
+        entry.attempt.stops_short = Some(short);
+    }
+}
+
 impl RenderJobRuntime {
     /// Records that an attempt started at `started` (Unix ms): what the next
     /// update finds it by, its monotonic clock, and no kept segments yet, so
@@ -818,6 +837,10 @@ fn apply_render_update(
             note_resumed(jobs, &id, kept);
             None
         }
+        RenderUpdate::StopsShort(id, short) => {
+            note_stops_short(jobs, &id, short);
+            None
+        }
         RenderUpdate::Status(id, status) => {
             if let Some(job) = lock_or_recover(jobs).iter_mut().find(|j| j.id == id) {
                 job.status = status;
@@ -898,23 +921,16 @@ fn apply_render_update(
                             .find(|h| h.attempt.started_unix_ms == started)
                         {
                             entry.attempt.outcome = outcome;
-                            entry.attempt.output_path = path.clone();
+                            entry.attempt.output_path = path;
                             entry.attempt.output_size_bytes = size;
-                            entry.attempt.error = error.clone();
+                            entry.attempt.error = error;
                             entry.output_exists = success;
                             if success {
                                 finished_attempt = Some(entry.attempt.clone());
                             }
+                            attempt_ended =
+                                Some((job.clip.take_folder.clone(), entry.attempt.clone()));
                         }
-                        attempt_ended = Some((
-                            job.clip.take_folder.clone(),
-                            started,
-                            attempt_stream(&job.clip),
-                            outcome,
-                            path,
-                            size,
-                            error,
-                        ));
                     }
                     if job.status == "Rendering" {
                         job.status = if err_log.is_some() {
@@ -942,15 +958,10 @@ fn apply_render_update(
             if let Some(outcome) = outcome_seen {
                 totals.add(outcome, &stats);
             }
-            if let Some((take_folder, started, stream, outcome, path, size, error)) = attempt_ended
+            if let Some((take_folder, ended)) = attempt_ended
                 && let Err(e) = native::hlcr::take_meta::record_render_end(
                     std::path::Path::new(&take_folder),
-                    started,
-                    &stream,
-                    outcome,
-                    &path,
-                    size,
-                    error,
+                    &ended,
                 )
             {
                 log_markdown(&crate::messages::render::history_end_not_recorded(
@@ -1176,6 +1187,7 @@ fn spawn_scheduler(
                                 outcome: RenderOutcome::Started,
                                 output_path: String::new(),
                                 output_size_bytes: None,
+                                stops_short: None,
                                 error: None,
                             };
                             job.begin_attempt(attempt.started_unix_ms);

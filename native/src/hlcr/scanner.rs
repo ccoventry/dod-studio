@@ -305,12 +305,18 @@ pub fn is_take_folder(folder: &Path) -> bool {
 }
 
 /// Frames the longest stream directly inside `folder` holds (one take
-/// folder, not a block folder with HLAE's `take*` inside): an AVI's from its
-/// header, a frame sequence's by its files. `None` when no stream there can
-/// be counted this cheaply (an OBS MP4/MKV, an AGR take, no stream at all),
-/// so an unknown length is never taken for a short one (#1105). An AVI whose
-/// header says 0 frames was never finalised and counts as 0.
+/// folder, not a block folder with HLAE's `take*` inside). `None` when no
+/// stream there can be counted ([`stream_frame_counts`]).
 pub fn take_frame_count(folder: &Path) -> Option<usize> {
+    stream_frame_counts(folder).into_iter().max()
+}
+
+/// Frames of each stream directly inside `folder` that can be counted
+/// cheaply: an AVI's from its header, a frame sequence's by its files. An OBS
+/// MP4/MKV can't, and is left out, so an unknown length is never taken for a
+/// short one (#1105). An AVI whose header says 0 frames was never finalised
+/// and counts as 0.
+pub(super) fn stream_frame_counts(folder: &Path) -> Vec<usize> {
     collect_image_folders(folder)
         .iter()
         .filter_map(|stream| match stream_video_path(stream) {
@@ -324,7 +330,7 @@ pub fn take_frame_count(folder: &Path) -> Option<usize> {
             Some(_) => None,
             None => Some(count_bmps(stream)),
         })
-        .max()
+        .collect()
 }
 
 /// The audio HLAE wrote beside the streams in one take folder (#1105): the
@@ -775,19 +781,24 @@ pub fn scan_folder_background(
     count
 }
 
+/// The number of a frame file FFmpeg reads as part of HLAE's sequence
+/// (`00012.bmp`); `None` for any other file, like a copy or a picture put
+/// beside them.
+pub(super) fn bmp_frame_number(path: &Path) -> Option<usize> {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("bmp"))
+        .then(|| path.file_stem()?.to_str()?.parse().ok())?
+}
+
 fn count_bmps(folder: &Path) -> usize {
     let mut count = 0;
     if let Ok(read_dir) = std::fs::read_dir(folder) {
         for entry in read_dir.flatten() {
             if let Ok(file_type) = entry.file_type()
                 && file_type.is_file()
+                && bmp_frame_number(&entry.path()).is_some()
             {
-                let path = entry.path();
-                if let Some(ext) = path.extension()
-                    && ext.to_string_lossy().to_lowercase() == "bmp"
-                {
-                    count += 1;
-                }
+                count += 1;
             }
         }
     }

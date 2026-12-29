@@ -192,7 +192,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised to 1229 by #1680: the job carries its picture's filter (which one
     // is decided in renderer/chroma_siting.rs), and stops there when it was
     // cancelled, or Studio closed, while FFmpeg was asked about it.
-    ("native/src/hlcr/renderer.rs", 1229),
+    // Raised to 1233 for the update that
+    // says a video stops short of its take (the count is in stops_short.rs).
+    ("native/src/hlcr/renderer.rs", 1233),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one
