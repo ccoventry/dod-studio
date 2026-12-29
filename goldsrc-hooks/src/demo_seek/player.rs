@@ -252,6 +252,7 @@ pub(super) fn step(seek: &mut Pending) -> Result<bool, String> {
             }
         };
         crate::deathmsg::seek_restamp::step_to(t);
+        bodies::step_to(t);
         set_world_time(player, t, 0);
         seek.last_set = t;
     }
@@ -339,6 +340,7 @@ pub(super) fn seek(
             let mut seek = Pending::new(to, then, base);
             seek.rewind_from = Some(from);
             seek.feed.at = Some(feed_clear_at(to, crate::deathmsg::notice_lifetime()));
+            bodies::rewind(base);
             *pending = Some(seek);
             let from_where = if recording.is_some() {
                 "the first recorded frame"
@@ -369,11 +371,13 @@ pub(super) fn seek(
             // Each frame from here moves the clock one step (`step`).
             let lifetime = crate::deathmsg::notice_lifetime();
             *pending = Some(stepped_seek(to, then, now, chain, lifetime));
+            bodies::forward(now);
             return Ok(format!(
                 "{now:.2} -> {to:.2} s in steps of {STEP_SECONDS} s, emptying the kill feed on the way (demo runs {start:.2} to {end:.2})"
             ));
         }
         set_world_time(player, to, 0);
+        bodies::cancel(); // one it replaces left its bodies half way
         // A follow-up still waits a frame, for the landing frame to reach
         // the client; a seek that was stepping is replaced by this one.
         *pending = then.map(|then| {

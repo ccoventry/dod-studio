@@ -425,6 +425,20 @@ order. A plain forward stepped seek shorter than a lifetime keeps the kills
 already up and re-dates them too, rather than emptying the feed. A capture batch goes back with its
 `back` line (`goldsrc-hooks/src/batch.rs`).
 
+The dead bodies have the same trouble (#1601). A body is a temporary effect
+that `client.dll` makes from a `ClCorpse` message (2 to 3.5 s after the kill)
+and keeps on the client's clock: it lies for `cl_corpsestay` seconds, then
+sinks for 5 s. The steps replay every body of the demo so far in a second or
+two, so after a jump they all lay there as new and sank together. Now a rewind
+frees the later position's bodies, a body that would have sunk by the demo time
+reached is freed on the way, and the landing gives each one left the age it
+would have there, in the client's seconds, counted from the middle of the step
+it arrived in (`goldsrc-hooks/src/demo_seek/bodies.rs`; what the game keeps of
+a body, `demo_seek/body_clock.rs`, checked by `tools/verify_body_offsets.py`).
+So a body is right to a quarter second once the kill feed has been emptied and
+to 2.5 s before that. A forward stepped seek keeps the bodies already there and
+ages them by the time it skips.
+
 ### The replayed console commands (#702)
 
 A POV demo's type-3 frames (`+forward`, `-moveleft`, `+speed`...) are

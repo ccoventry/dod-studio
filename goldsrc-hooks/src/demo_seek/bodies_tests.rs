@@ -1,0 +1,354 @@
+use super::*;
+
+const BODY: usize = 0x4a30;
+const SHELL: usize = 0x1234;
+
+/// The engine's two lists over a pool of its own, and the client's part of a
+/// frame.
+struct Effects {
+    pool: Vec<*mut TempEntS>,
+    free: *mut TempEntS,
+    active: *mut TempEntS,
+    now: f32,
+    stay: f32,
+    scale: f64,
+}
+
+impl Effects {
+    fn new(size: usize) -> Effects {
+        let pool: Vec<*mut TempEntS> = (0..size)
+            // Safety: every field is a number or a pointer.
+            .map(|_| Box::into_raw(Box::new(unsafe { std::mem::zeroed::<TempEntS>() })))
+            .collect();
+        let mut free = std::ptr::null_mut();
+        for &effect in pool.iter().rev() {
+            unsafe { (*effect).next = free };
+            free = effect;
+        }
+        Effects {
+            pool,
+            free,
+            active: std::ptr::null_mut(),
+            now: 50.0,
+            stay: 10.0,
+            scale: 1.0,
+        }
+    }
+
+    /// The engine hands out an effect, as `client.dll` fills in a body.
+    fn make(&mut self, callback: usize) -> *mut TempEntS {
+        let effect = self.free;
+        assert!(!effect.is_null(), "the pool is empty");
+        unsafe {
+            self.free = (*effect).next;
+            (*effect).next = self.active;
+            (*effect).callback = callback as *mut _;
+            (*effect).entity.origin.z = 100.0;
+            (*effect).entity.curstate.fuser2 = self.now + 1.0;
+            (*effect).die = self.now + 1.0 + self.stay + 5.0;
+        }
+        self.active = effect;
+        effect
+    }
+
+    fn body(&mut self) -> *mut TempEntS {
+        self.make(BODY)
+    }
+
+    /// One frame of `seconds`: ours, then the client's own update.
+    fn frame(&mut self, seeking: &mut Seeking, seconds: f32) {
+        self.now += seconds;
+        let frame = Frame {
+            now: self.now,
+            scale: self.scale,
+            stay: self.stay,
+        };
+        unsafe { seeking.update(frame, &mut self.free, &mut self.active) };
+        self.client_update(seconds);
+    }
+
+    /// What `HUD_TempEntUpdate` and the body callback do.
+    fn client_update(&mut self, seconds: f32) {
+        let mut link: *mut *mut TempEntS = &mut self.active;
+        unsafe {
+            while let Some(effect) = (*link).as_mut() {
+                if effect.die < self.now {
+                    free_effect(link, &mut self.free);
+                    continue;
+                }
+                let sinks_from = effect.entity.curstate.fuser2 + self.stay;
+                if effect.callback as usize == BODY && sinks_from <= self.now {
+                    effect.entity.origin.z -= seconds * 5.0;
+                }
+                link = &mut effect.next;
+            }
+        }
+    }
+
+    fn is_active(&self, wanted: *mut TempEntS) -> bool {
+        let mut at = self.active;
+        while !at.is_null() {
+            if at == wanted {
+                return true;
+            }
+            at = unsafe { (*at).next };
+        }
+        false
+    }
+
+    fn count(&self) -> usize {
+        let length = |mut at: *mut TempEntS| {
+            let mut n = 0;
+            while !at.is_null() {
+                n += 1;
+                at = unsafe { (*at).next };
+            }
+            n
+        };
+        let active = length(self.active);
+        assert_eq!(active + length(self.free), self.pool.len(), "one is lost");
+        active
+    }
+
+    fn land(&mut self, seeking: &mut Seeking) {
+        seeking.landed = true;
+        self.frame(seeking, 0.0);
+    }
+
+    /// Seconds from now until `effect` starts to sink.
+    fn sinks_in(&self, effect: *mut TempEntS) -> f32 {
+        unsafe { (*effect).entity.curstate.fuser2 + self.stay - self.now }
+    }
+
+    fn ends_in(&self, effect: *mut TempEntS) -> f32 {
+        unsafe { (*effect).die - self.now }
+    }
+
+    fn z(&self, effect: *mut TempEntS) -> f32 {
+        unsafe { (*effect).entity.origin.z }
+    }
+}
+
+impl Drop for Effects {
+    fn drop(&mut self) {
+        for &effect in &self.pool {
+            drop(unsafe { Box::from_raw(effect) });
+        }
+    }
+}
+
+fn near(got: f32, want: f32) {
+    assert!((got - want).abs() < 0.01, "got {got}, want {want}");
+}
+
+/// The issue's case: two players die 6 s apart, and Back replays both within a
+/// few frames.
+#[test]
+fn bodies_replayed_together_sink_as_far_apart_as_they_came() {
+    let mut effects = Effects::new(8);
+    let mut seek = Seeking::new(BODY, 992.0, false);
+    seek.step_to(992.5);
+    let first = effects.body();
+    effects.frame(&mut seek, 0.01);
+    for i in 1..=12 {
+        seek.step_to(992.5 + f64::from(i) * 0.5);
+        effects.frame(&mut seek, 0.01);
+    }
+    let second = effects.body();
+    effects.frame(&mut seek, 0.01);
+    seek.step_to(1000.0);
+    effects.frame(&mut seek, 0.01);
+    effects.land(&mut seek);
+    // Came at 992.25 and 998.25; a body lies 1 + 10 s.
+    near(effects.sinks_in(first), 11.0 - 7.75);
+    near(effects.sinks_in(second), 11.0 - 1.75);
+    near(effects.ends_in(first), 16.0 - 7.75);
+    near(effects.ends_in(second), 16.0 - 1.75);
+    near(effects.z(first), 100.0);
+}
+
+#[test]
+fn a_body_due_to_be_sinking_at_the_landing_is_as_deep_as_it_would_be() {
+    let mut effects = Effects::new(8);
+    let mut seek = Seeking::new(BODY, 986.0, false);
+    seek.step_to(988.0); // 987, 13 s before the landing: sinking for 2 s
+    let body = effects.body();
+    effects.frame(&mut seek, 0.01);
+    seek.step_to(1000.0);
+    effects.frame(&mut seek, 0.01);
+    near(effects.z(body), 100.0);
+    effects.land(&mut seek);
+    near(effects.z(body), 90.0);
+    near(effects.ends_in(body), 3.0);
+}
+
+#[test]
+fn a_body_that_would_have_sunk_is_gone_before_the_landing() {
+    let mut effects = Effects::new(8);
+    let mut seek = Seeking::new(BODY, 900.0, false);
+    seek.step_to(905.0);
+    let old = effects.body();
+    effects.frame(&mut seek, 0.01);
+    assert!(effects.is_active(old));
+    for to in [910.0, 915.0, 920.0] {
+        seek.step_to(to);
+        effects.frame(&mut seek, 0.01);
+    }
+    assert!(!effects.is_active(old), "17.5 s old");
+    // The game's table of bodies takes a place whose effect has ended.
+    assert!(unsafe { (*old).die } < 0.0);
+    assert_eq!(effects.count(), 0);
+}
+
+/// More deaths than the pool holds, replayed within a second of real time.
+#[test]
+fn a_whole_demo_of_bodies_never_fills_the_pool() {
+    let mut effects = Effects::new(20);
+    let mut seek = Seeking::new(BODY, 0.0, false);
+    for i in 1..=360 {
+        seek.step_to(f64::from(i) * 5.0);
+        effects.body();
+        effects.body();
+        effects.frame(&mut seek, 0.003);
+    }
+    effects.land(&mut seek);
+    // Those of the last four steps: 2.5, 7.5 and 12.5 s old; 17.5 is past 16.
+    assert_eq!(effects.count(), 6);
+    assert_eq!(seek.noted.len(), 6);
+}
+
+#[test]
+fn a_rewind_frees_the_later_positions_bodies_and_nothing_else() {
+    let mut effects = Effects::new(8);
+    let shell = effects.make(SHELL);
+    let later = effects.body();
+    let another = effects.make(SHELL);
+    let mut seek = Seeking::new(BODY, 30.0, true);
+    effects.frame(&mut seek, 0.01);
+    assert!(!effects.is_active(later));
+    assert!(effects.is_active(shell) && effects.is_active(another));
+    assert_eq!(effects.count(), 2);
+    // One the steps bring stays, in the same place of the pool.
+    seek.step_to(35.0);
+    let new = effects.body();
+    assert_eq!(new, later);
+    effects.frame(&mut seek, 0.01);
+    assert!(effects.is_active(new));
+}
+
+/// A forward seek of 7 s with a body 6 s old and one already sinking.
+#[test]
+fn a_forward_seek_ages_the_bodies_already_there() {
+    let mut effects = Effects::new(8);
+    let sinking = effects.body();
+    effects.now += 6.0;
+    let lying = effects.body();
+    for _ in 0..60 {
+        effects.now += 0.1;
+        effects.client_update(0.1);
+    }
+    // 12 s old: sinking for 1 s. The other is 6 s old.
+    let depth = 100.0 - effects.z(sinking);
+    assert!((4.4..=5.6).contains(&depth), "{depth}");
+    let mut seek = Seeking::new(BODY, 1000.0, false);
+    effects.frame(&mut seek, 0.0);
+    seek.step_to(1002.0);
+    effects.frame(&mut seek, 0.01);
+    effects.land(&mut seek);
+    // Sunk by the 2 s it skipped, not by the depth it had once more.
+    near(effects.z(sinking), 100.0 - depth - 10.0);
+    near(effects.sinks_in(lying), 11.0 - 8.0);
+}
+
+#[test]
+fn at_another_speed_the_age_is_in_the_clients_seconds() {
+    let mut effects = Effects::new(8);
+    effects.scale = 0.5;
+    let mut seek = Seeking::new(BODY, 997.0, false);
+    seek.step_to(999.0);
+    let body = effects.body();
+    effects.frame(&mut seek, 0.01);
+    seek.step_to(1000.0);
+    effects.frame(&mut seek, 0.01);
+    effects.land(&mut seek);
+    // 2 demo seconds at half speed are 4 of the client's.
+    near(effects.sinks_in(body), 11.0 - 4.0);
+}
+
+/// `client.dll` ends every body when a new round starts, by a `die` of 0.
+#[test]
+fn a_body_the_new_round_took_stays_gone() {
+    let mut effects = Effects::new(8);
+    let mut seek = Seeking::new(BODY, 995.0, false);
+    seek.step_to(996.0);
+    let body = effects.body();
+    effects.frame(&mut seek, 0.01);
+    unsafe { (*body).die = 0.0 };
+    seek.step_to(997.0);
+    effects.frame(&mut seek, 0.01);
+    assert!(!effects.is_active(body));
+    // Its place used again is a new body's.
+    seek.step_to(998.0);
+    let new = effects.body();
+    assert_eq!(new, body);
+    effects.frame(&mut seek, 0.01);
+    seek.step_to(1000.0);
+    effects.land(&mut seek);
+    near(effects.sinks_in(new), 11.0 - 2.5);
+}
+
+/// The game gives a body that finds its table of 64 full 6 s at most, and one
+/// made while the console holds the HUD's clock still an end in the past.
+#[test]
+fn a_replayed_body_gets_its_whole_time_whatever_the_game_gave_it() {
+    let mut effects = Effects::new(8);
+    let mut seek = Seeking::new(BODY, 999.0, false);
+    seek.step_to(1000.0);
+    let crowded = effects.body();
+    let behind = effects.body();
+    unsafe {
+        (*crowded).die = effects.now + 6.0;
+        (*behind).entity.curstate.fuser2 = effects.now - 39.0;
+        (*behind).die = effects.now - 24.0;
+    }
+    effects.frame(&mut seek, 0.01);
+    effects.land(&mut seek);
+    for body in [crowded, behind] {
+        near(effects.sinks_in(body), 11.0 - 0.5);
+        near(effects.ends_in(body), 16.0 - 0.5);
+    }
+}
+
+/// Steps that take a second of real time each age no body.
+#[test]
+fn slow_steps_do_not_age_a_body() {
+    let mut effects = Effects::new(8);
+    let mut seek = Seeking::new(BODY, 999.0, false);
+    seek.step_to(999.5);
+    let body = effects.body();
+    for _ in 0..20 {
+        effects.frame(&mut seek, 1.0);
+    }
+    seek.step_to(1000.0);
+    effects.land(&mut seek);
+    near(effects.sinks_in(body), 11.0 - 0.75);
+}
+
+/// A second forward seek before the first one's bodies were set: both seeks'
+/// bodies get their age at the second landing.
+#[test]
+fn a_seek_that_replaces_another_keeps_its_notes() {
+    let mut effects = Effects::new(8);
+    let mut seek = Seeking::new(BODY, 992.0, false);
+    seek.step_to(994.0);
+    let first = effects.body();
+    effects.frame(&mut seek, 0.01);
+    seek.landed = true;
+    seek.carry_on();
+    seek.step_to(1000.0);
+    let second = effects.body();
+    effects.frame(&mut seek, 0.01);
+    effects.land(&mut seek);
+    near(effects.sinks_in(first), 11.0 - 7.0);
+    near(effects.sinks_in(second), 11.0 - 3.0);
+}

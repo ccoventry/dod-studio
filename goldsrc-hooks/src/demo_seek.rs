@@ -76,7 +76,8 @@
 //! steps forward to the target; `rewind.rs` says why, where it starts over
 //! and how it empties the kill feed on the way, as every stepped seek does. A
 //! seek made while another is on its way counts from that one's target
-//! (`chain.rs`).
+//! (`chain.rs`). The dead bodies the steps replay get their own age at the
+//! landing (`bodies.rs`).
 //!
 //! A command after the time (`ds_demo_seek_to <seconds> <command ...>`) runs
 //! one frame after the seek lands, once the landing frame has reached the
@@ -163,6 +164,8 @@ use crate::engine::{self};
 use crate::names::console_name;
 use crate::setting::Setting;
 
+pub(crate) mod bodies;
+mod body_clock;
 mod chain;
 mod rewind;
 
@@ -222,6 +225,7 @@ static PENDING: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
 /// a seek starting hold it, both on this thread and never across this call.
 fn cancel_pending() -> Option<f64> {
     crate::deathmsg::seek_restamp::cancel();
+    bodies::cancel();
     PENDING
         .try_lock()
         .ok()
@@ -817,6 +821,7 @@ fn poll_pending() {
                 engine::client_cmd(&line);
             }
             let redated = crate::deathmsg::seek_restamp::land(seek.target);
+            bodies::land();
             format!(
                 "{SEEK_TO_NAME}: at {:.2} s{} after {} step(s), {} ms, {} bytes of replayed commands dropped; client clock {:.2}",
                 seek.target,
@@ -827,7 +832,10 @@ fn poll_pending() {
                 engine::engine_client_time().unwrap_or(-1.0)
             )
         }
-        Err(why) => format!("{SEEK_TO_NAME}: stopped stepping: {why}"),
+        Err(why) => {
+            bodies::cancel();
+            format!("{SEEK_TO_NAME}: stopped stepping: {why}")
+        }
     };
     *pending = None;
     crate::deathmsg::seek_restamp::cancel();
@@ -920,6 +928,15 @@ pub fn clock() -> Option<Clock> {
     return player::clock();
     #[cfg(not(target_arch = "x86"))]
     None
+}
+
+/// The demo seconds a second of the client's clock covers (`dem_speed`), or 1
+/// when the player has none worth dividing by.
+pub(crate) fn time_scale() -> f64 {
+    clock()
+        .map(|c| f64::from(c.time_scale))
+        .filter(|s| s.is_finite() && *s > 0.01)
+        .unwrap_or(1.0)
 }
 
 /// Where a POV demo's recording starts, past the gap after its LOADING frames
