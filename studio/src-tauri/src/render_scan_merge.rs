@@ -901,9 +901,14 @@ mod tests {
             };
             take_meta::write(&folder, &meta).expect("write history");
             let folder = take.to_string_lossy().into_owned();
-            let (scanned, _) =
-                read_scanned(vec![clip(&folder, "all")], vec![], &HashMap::new(), None);
+            let (scanned, _) = read_scanned(
+                vec![clip(&folder, "all")],
+                vec![folder.clone()],
+                &HashMap::new(),
+                None,
+            );
             assert_eq!(scanned.len(), 1);
+            assert_eq!(scanned[0].recorded_unix_ms, Some(recorded), "listed");
             assert_eq!(scanned[0].history.len(), 1, "its row still lists it");
             // What the page's "Select finished" goes by.
             let counts = scanned[0].history[0].may_be_its_render;
