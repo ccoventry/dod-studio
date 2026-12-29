@@ -9,6 +9,7 @@ import { STRINGS } from './strings.js';
 
 const { SECTIONS } = STRINGS.SETTINGS_PAGE;
 const { CLIPS } = STRINGS.NEW_UI.PAGES;
+const { RENDER_LIST } = STRINGS.CLIPS_PAGE;
 
 /** Each tab as the messages name it, and the section (or page) its setting is in now.
  *  Two tabs' settings went to more than one section, so the message itself tells which. */
@@ -97,6 +98,7 @@ function inNewLook(text) {
     .replace('(Configuration)', '(Settings)')
     .replace("Output Format's own", `${SECTIONS.picture.title}'s own`)
     .replace(/\bin Render tab\b/g, `in ${CLIPS}`)
-    .replace(/\bin the Render tab\b/g, `on the ${CLIPS} page`)
+    // What is in it (its rows, Retry, Start Render Batch) is behind that page's own link.
+    .replace(/\bin the Render tab\b/g, `in the ${CLIPS} page's ${RENDER_LIST}`)
     .replace(/\bthe Render tab\b/g, `the ${CLIPS} page`);
 }

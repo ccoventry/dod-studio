@@ -28,7 +28,9 @@ describe('where a message says a setting is', () => {
     ['the button to the renders', FINISH.VIEW_IN_RENDER_TAB, 'View in Clips'],
     ['the clips that failed', FINISH.doneSummary(3, 1, 0), 'see the Clips page.'],
     ['the takes to render by hand', FINISH.SKIPPED_CANCELLED, 'Render the takes from the Clips page if'],
-    ['the failed rows', STRINGS.FINISH_NEEDS.toast({ failedRows: true, ffmpeg: true }, 1), 'the failed rows on the Clips page, press'],
+    ['the failed rows', STRINGS.FINISH_NEEDS.toast({ failedRows: true, ffmpeg: true }, 1), 'the failed rows in the Clips page\'s Render list, press'],
+    ['the new takes', STRINGS.FINISH_NEEDS.toast({ ffmpeg: true }, 1), 'Start Render Batch in the Clips page\'s Render list.'],
+    ['clips to keep as recorded', STRINGS.FINISH_NEEDS.toast({ copy: true, folder: true }, 1), 'Scan for Takes in the Clips page\'s Render list, tick Skip'],
     ['the players', STRINGS.PLAYERS.POV_OWN_SPRAY_RETIRED, 'Change it in Players and sprays.'],
   ])('%s: the Settings page’s section in the new look, as written in today’s', (_, text, part) => {
     look(true);
