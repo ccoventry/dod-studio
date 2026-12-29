@@ -18,6 +18,8 @@ import { localDate, writeProjectBackup } from './project_file.js';
 import { fileNameOf } from './path_display.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import { isAnyDialogOpen } from './themed_confirm.js';
+import { TURN_POLL_MS, waitMs } from './themed_confirm_turn.js';
 import { durationTextMs } from './time_format.js';
 
 /** Over this many seconds in all, each session can be skipped for now. */
@@ -215,6 +217,8 @@ export function createRescanRecent({
   appVersion = getAppVersion,
   log = logFrontendEvent,
   now = Date.now,
+  dialogOpen = () => isAnyDialogOpen(),
+  wait = waitMs,
 }) {
   const S = STRINGS.RESCAN_RECENT;
   const modal = document.querySelector('#rescan-recent-modal');
@@ -417,9 +421,15 @@ export function createRescanRecent({
     return result;
   }
 
+  /** Resolves once no other window or question is open. */
+  async function screenFree() {
+    while (dialogOpen()) await wait(TURN_POLL_MS);
+  }
+
   /** The offer, then the run. `startup`: only when enough sessions need it,
-   *  and silent when none do. Resolves the run's result, or null. */
-  async function offer({ startup = false } = {}) {
+   *  and silent when none do. `spend` saves that the start-up offer was made,
+   *  as it shows. Resolves the run's result, or null. */
+  async function offer({ startup = false, spend = async () => {} } = {}) {
     if (busy) {
       if (!startup) showToast(S.BUSY_TOAST, 'info');
       return null;
@@ -443,9 +453,18 @@ export function createRescanRecent({
       const wanted = startup ? worthOfferingAtStartup(rows) : sessionsToRescan(rows).length > 0;
       if (!wanted) {
         if (!startup) showToast(S.ALL_CURRENT_TOAST, 'info');
+        await spend();
         return null;
       }
-      const yes = await askToStart(rows);
+      // One start-up window at a time; from the menu the dialog is this one's own.
+      if (startup) {
+        await screenFree();
+        if (isSetupOpen() || isScanning()) return null;
+      }
+      // Shown before it is saved: another window could open while that is written.
+      const asked = askToStart(rows);
+      await spend();
+      const yes = await asked;
       if (!yes) return null;
       // The open session is replaced: its unsaved changes are asked about
       // first, with the dialog out of the way.
@@ -467,17 +486,25 @@ export function createRescanRecent({
   }
 
   /** The start-up check: once per update (offerStamp), with two or more
-   *  recent sessions. The stamp is saved before asking, so Not now isn't
-   *  asked again until the next update. Not over the Setup window or a
-   *  running scan: then it waits for the next start, stamp unspent. */
+   *  recent sessions. The stamp is saved as it asks, so Not now isn't
+   *  asked again until the next update. It waits until the screen is free. Not
+   *  over the Setup window or a running scan: then it waits for the next
+   *  start, stamp unspent. */
   async function offerAfterUpdate() {
+    if (isSetupOpen() || isScanning()) return null;
+    await screenFree();
     if (isSetupOpen() || isScanning()) return null;
     const stamp = offerStamp(await appVersion());
     if (!stamp || stamp === offeredFor) return null;
-    offeredFor = stamp;
-    await persistAppSettings();
-    if ((getRecent() || []).length < MIN_SESSIONS_AT_STARTUP) return null;
-    return offer({ startup: true });
+    const spend = async () => {
+      offeredFor = stamp;
+      await persistAppSettings();
+    };
+    if ((getRecent() || []).length < MIN_SESSIONS_AT_STARTUP) {
+      await spend();
+      return null;
+    }
+    return offer({ startup: true, spend });
   }
 
   document.querySelector('#rescan-recent-btn')?.addEventListener('click', () => offer());
