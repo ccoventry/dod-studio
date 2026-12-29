@@ -71,7 +71,8 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   let notConnected = [];
   let notLookedIn = []; // the backup folders among them
   let leftOut = [];
-  let folderStates = [];
+  // Each backup folder's last answer, `{ state, question }`, by its path.
+  const answers = new Map();
   let asked = 0; // counts askFolders' questions: an older answer is dropped
   let opened = false; // the drives are asked only once the tab is shown
   let pickedTarget = '';
@@ -81,8 +82,9 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   let view = null;
   const clock = createClock({ redraw: () => { if (view) draw(view); } });
 
-  const stateOf = (folder) => folderStates.find((s) => s.path === folder);
-  const target = () => targetFolder(folderStates, pickedTarget);
+  const stateOf = (folder) => answers.get(folder)?.state;
+  const folderStates = () => getBackupFolders().backupFolders.map(stateOf).filter(Boolean);
+  const target = () => targetFolder(folderStates(), pickedTarget);
   const toCopy = () => demosToCopy(demos ?? [], sizeBox.checked);
 
   const listText = (EMPTY) => ({ EMPTY, REMOVE: S.REMOVE, REMOVE_TITLE: S.REMOVE_TITLE, removeLabel: S.removeLabel });
@@ -127,20 +129,20 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     render();
   }
 
-  /** Asks each backup folder's drive whether it is there and how full it is. */
-  async function askFolders() {
+  /** Asks each backup folder's drive whether it is there and how full it is,
+   *  each on its own, so a network drive that is off holds up no other. */
+  function askFolders() {
     if (!opened) return;
     asked += 1;
     const question = asked;
-    const { backupFolders } = getBackupFolders();
-    let states = [];
-    try {
-      if (backupFolders.length) states = (await demoBackupFolders(backupFolders)) ?? [];
-    } catch {
-      // Logged by ipc_bridge; the check itself says what is wrong.
-    }
-    if (question !== asked) return;
-    folderStates = states;
+    getBackupFolders().backupFolders.forEach((folder) => askFolder(folder, question));
+  }
+
+  async function askFolder(folder, question) {
+    // Logged by ipc_bridge; the check itself says what is wrong.
+    const [state] = (await demoBackupFolders([folder]).catch(() => null)) ?? [];
+    if (!state || (answers.get(folder)?.question ?? 0) > question) return;
+    answers.set(folder, { state, question });
     renderControls();
     if (aboutCheck) sayChecked();
   }
@@ -187,12 +189,15 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
   function whyNoCopy(missing) {
     if (!demos) return S.COPY_NEEDS_CHECK;
     if (!missing) return S.copyNothing(backupTotals(demos).sizeOnly);
-    return target() ? '' : S.COPY_NO_FOLDER;
+    if (target()) return '';
+    return folderStates().length < getBackupFolders().backupFolders.length ? S.COPY_ASKING : S.COPY_NO_FOLDER;
   }
 
   /** The choice of folder, shown only when there is one to make. */
   function renderTarget() {
-    const connected = folderStates.filter((s) => s.exists);
+    const connected = folderStates().filter((s) => s.exists);
+    // The choice stays when a folder listed before it answers later.
+    pickedTarget = target()?.path ?? pickedTarget;
     targetWrap.hidden = connected.length < 2;
     targetSelect.disabled = !!job;
     targetSelect.replaceChildren(...connected.map(({ path }) => new Option(path, path)));
@@ -346,10 +351,9 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     copying = running;
     const done = await running;
     copying = null;
-    if (!done) return;
-    demos = afterCopy(demos, done.answer);
+    if (done) demos = afterCopy(demos, done.answer);
     render();
-    say(copyResultLine(done.answer, done.elapsed));
+    if (done) say(copyResultLine(done.answer, done.elapsed));
   });
 
   cancelBtn.addEventListener('click', async () => {

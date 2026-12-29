@@ -197,10 +197,18 @@ fn list_dir(
         }
         return;
     };
-    for entry in entries.flatten() {
+    for entry in entries {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
+        let Ok(entry) = entry else {
+            // A drive that went away partway: what is left of the folder is
+            // not in this listing.
+            if want.left_out && found.left_out.last().is_none_or(|last| last != dir) {
+                found.left_out.push(dir.to_path_buf());
+            }
+            continue;
+        };
         let path = entry.path();
         let kind = entry.file_type();
         if kind.as_ref().is_ok_and(|t| t.is_dir()) {

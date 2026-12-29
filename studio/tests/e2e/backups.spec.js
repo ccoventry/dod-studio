@@ -20,9 +20,10 @@ const FOUND = [
 const connected = (path, gb = 200) => ({ path, exists: true, free_bytes: gb * 1024 * MB, kept_free_bytes: 1024 * MB });
 
 /** Opens the tab with saved folders and a backend that answers at once, but
- *  for the check and the copy, which the test ends. */
-async function openTab(page, { folders = [DEMOS], backups = [USB, CLOUD], states = [connected(USB), connected(CLOUD, 41)], picked = null } = {}) {
-  await page.addInitScript(({ folders, backups, states, picked }) => {
+ *  for the check and the copy, which the test ends, and the backup folders in
+ *  `silent`, which never answer. */
+async function openTab(page, { folders = [DEMOS], backups = [USB, CLOUD], states = [connected(USB), connected(CLOUD, 41)], picked = null, silent = [] } = {}) {
+  await page.addInitScript(({ folders, backups, states, picked, silent }) => {
     const held = (name) => () => new Promise((resolve, reject) => {
       window[`__finish${name}`] = resolve;
       window[`__fail${name}`] = reject;
@@ -30,11 +31,11 @@ async function openTab(page, { folders = [DEMOS], backups = [USB, CLOUD], states
     window.__mockInvokeHandlers = {
       get_settings: () => ({ setup_dismissed: true, pinned_folders: [], backup_demo_folders: folders, backup_folders: backups }),
       'plugin:dialog|open': () => picked,
-      demo_backup_folders: ({ folders: asked }) => asked.map((path) => states.find((s) => s.path === path) ?? { path, exists: false, free_bytes: null }),
+      demo_backup_folders: ({ folders: asked }) => (asked.some((f) => silent.includes(f)) ? new Promise(() => {}) : asked.map((path) => states.find((s) => s.path === path) ?? { path, exists: false, free_bytes: null })),
       scan_demo_backups: held('Check'),
       copy_demo_backups: held('Copy'),
     };
-  }, { folders, backups, states, picked });
+  }, { folders, backups, states, picked, silent });
   await page.goto('/index.html');
   await waitForBoot(page);
   // The drives are left alone until the tab is shown.
@@ -143,8 +144,22 @@ test('the result shows while a backup folder is still being asked', async ({ pag
   await expect(rows(page)).toHaveCount(4);
   await expect(status(page)).toContainText('4 demos: 1 backed up');
   await expect(page.locator('#backup-cancel-btn')).toBeDisabled();
-  await answerFolders(page, 0, [connected(USB, 7), connected(CLOUD)]);
+  await answerFolders(page, 0, [connected(USB, 7)]);
   await expect(status(page)).toContainText('160.0 MB to copy, 7.00 GB free.');
+});
+
+test('a network drive that is off holds up no other folder', async ({ page }) => {
+  await openTab(page, { silent: [CLOUD] });
+  await check(page);
+  await expect(page.locator('#backup-copy-btn')).toBeEnabled();
+  await expect(page.locator('#backup-folder-list')).toContainText('200.00 GB free');
+});
+
+test('while no drive has answered, Back Up says Studio is still looking', async ({ page }) => {
+  await openTab(page, { silent: [USB, CLOUD] });
+  await check(page);
+  await expect(page.locator('#backup-copy-btn')).toBeDisabled();
+  await expect(page.locator('#backup-copy-btn')).toHaveAttribute('title', 'Still looking for the backup folders…');
 });
 
 test('an older answer about the folders never replaces a newer one', async ({ page }) => {
@@ -166,7 +181,7 @@ test('a folder list keeps the focus when its drives answer, and names each Remov
   for (const tab of ['split', 'backups']) await page.locator(`[data-auditor-tab="${tab}"]`).click();
   const remove = page.getByRole('button', { name: `Remove ${CLOUD}` });
   await remove.focus();
-  await answerFolders(page, 0, [connected(USB), connected(CLOUD, 3)]);
+  await answerFolders(page, 1, [connected(CLOUD, 3)]);
   await expect(page.locator('#backup-folder-list')).toContainText('3.00 GB free');
   await expect(remove).toBeFocused();
 });
@@ -200,7 +215,7 @@ test('size matches are copied too once their box is ticked', async ({ page }) =>
 test('folders the check left out are named', async ({ page }) => {
   await openTab(page);
   await check(page, found(FOUND, { left_out: ['a', 'b', 'c', 'd', 'e'].map((n) => `${DEMOS}\\${n}`) }));
-  await expect(status(page)).toContainText('Not looked in, being links or closed to Studio: D:\\Demos\\a, D:\\Demos\\b, D:\\Demos\\c and 2 more.');
+  await expect(status(page)).toContainText('Not looked in (links, or folders Studio can\'t open): D:\\Demos\\a, D:\\Demos\\b, D:\\Demos\\c and 2 more.');
 });
 
 // The folder is connected by the time Back Up is pressed: it was still never

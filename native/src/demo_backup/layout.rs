@@ -8,6 +8,8 @@
 
 use std::path::{Component, Path, PathBuf, Prefix};
 
+use hl_demo_auditor::comparable_path;
+
 use crate::sys::file_identity::FileIdentity;
 
 /// A folder the user picked, as given and as its canonical path. Files are
@@ -31,11 +33,16 @@ impl Root {
     }
 
     /// `other`'s path below this folder, empty when they are one folder, and
-    /// `None` when it is elsewhere.
+    /// `None` when it is elsewhere. Some network servers give one folder
+    /// another identity in each share; seen through two of those it counts as
+    /// two folders.
     pub(super) fn place_of(&self, other: &Root) -> Option<PathBuf> {
+        let own = comparable_path(&self.canonical);
         let is_this = |folder: &Path| {
-            folder == self.canonical
-                || (self.identity.is_some() && FileIdentity::of(folder) == self.identity)
+            comparable_path(folder) == own
+                || self
+                    .identity
+                    .is_some_and(|id| id.is_at(&self.canonical, folder))
         };
         let here = other.canonical.ancestors().find(|folder| is_this(folder))?;
         other

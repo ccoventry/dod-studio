@@ -6,7 +6,7 @@
 import { STRINGS } from './strings.js';
 import { fileNameOf } from './path_display.js';
 
-const { GROUPS, PAGES, SETTINGS_NOTE, MAP_LIGHTING_NOT_BUILT } = STRINGS.NEW_UI;
+const { GROUPS, PAGES, SETUP_NOTE, MAP_LIGHTING_NOT_BUILT } = STRINGS.NEW_UI;
 
 /** Configuration's tab that is a page of its own in the new look. */
 const PLAYERS_TAB = 'tab-players';
@@ -15,10 +15,25 @@ const PLAYERS_TAB = 'tab-players';
 const SETTINGS_PAGE = {
   id: 'settings',
   label: PAGES.SETTINGS,
-  note: SETTINGS_NOTE,
   opens: { nav: 'workspace', subtab: 'configuration' },
   icon: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M16 4v4M8 10v4M16 16v4',
 };
+
+/**
+ * The frame's own pages, which none of today's buttons open (page_shell.js's
+ * openOwn). Setup has no line of its own: it is opened from Help, whose line is
+ * marked meanwhile (`under`).
+ */
+const HELP_PAGE = {
+  id: 'help',
+  label: PAGES.HELP,
+  own: true,
+  icon: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5M12 17h.01',
+};
+const SETUP_PAGE = { id: 'setup', label: PAGES.SETUP, note: SETUP_NOTE, own: true, under: HELP_PAGE.id };
+
+/** The own page called `id`. */
+export const ownPage = (id) => [HELP_PAGE, SETUP_PAGE].find((page) => page.id === id);
 
 /**
  * The sidebar's groups in order. `opens` is where a page is today; a page
@@ -66,7 +81,7 @@ export function shellPages(tabs) {
     .filter((tab) => !known.has(tab.nav))
     .map((tab) => ({ id: tab.nav, label: tab.label, opens: { nav: tab.nav }, icon: NEW_TAB_ICON }));
   const groups = PAGE_GROUPS.map((g) => (g.label === GROUPS.TOOLS ? { ...g, pages: [...g.pages, ...extra] } : g));
-  return { groups, foot: [SETTINGS_PAGE] };
+  return { groups, foot: [HELP_PAGE, SETTINGS_PAGE] };
 }
 
 /** Whether a page is open while the window is at `place`: every part of the
@@ -91,6 +106,10 @@ export function configTabFor(page, configTab, lastSettingsTab) {
   if (page.opens.configTab) return page.opens.configTab;
   return page.id === SETTINGS_PAGE.id && configTab === PLAYERS_TAB ? lastSettingsTab : null;
 }
+
+/** Whether a page hides the one whose keys today's bars leave on: the frame's own do,
+ *  and the Studio tab's pages other than Demos hide the queue. */
+export const coversToday = (page) => !!page?.own || (page?.opens?.nav === 'workspace' && page.opens.subtab !== 'highlights');
 
 /** Whether a Configuration tab is one of Settings' own. */
 export const isSettingsTab = (configTab) => configTab !== PLAYERS_TAB;

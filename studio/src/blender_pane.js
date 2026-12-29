@@ -9,6 +9,7 @@ import { pickPath } from './pick_path.js';
 import { blenderStatus, blenderSetExe, blenderRun, blenderCancel, revealInExplorer } from './ipc_bridge.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import { placesNow } from './place_names.js';
 import { durationText } from './time_format.js';
 import { blenderStartView, blenderFramesView } from './blender_progress.js';
 import { drawBar } from './step_bar.js';
@@ -106,7 +107,7 @@ export function initBlenderPane() {
   async function refresh() {
     const game = gamePath();
     if (!game) {
-      statusText.textContent = STRINGS.BLENDER.NEEDS_GAME_PATH;
+      statusText.textContent = placesNow(STRINGS.BLENDER.NEEDS_GAME_PATH);
       haveBlender = false;
       render();
       return;

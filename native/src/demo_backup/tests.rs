@@ -509,7 +509,10 @@ fn a_folder_that_leads_back_to_the_demos_is_no_backup() {
     assert_eq!(scan.demos[0].copies, []);
     assert_eq!(scan.left_out, [text(&f.path("backup/demos"))]);
     let report = f.copy(&[&demo]);
-    assert!(report.failed[0].why.contains("link back"), "{report:?}");
+    assert!(
+        report.failed[0].why.contains("by another path"),
+        "{report:?}"
+    );
     let there: Vec<_> = fs::read_dir(f.path("demos")).unwrap().collect();
     assert_eq!(there.len(), 1, "nothing was put among the demos");
 }
@@ -546,6 +549,76 @@ fn a_linked_folder_is_named_not_skipped_silently() {
     let scan = f.scan();
     assert_eq!(scan.demos.len(), 1);
     assert_eq!(scan.left_out, [text(&f.path("demos/more"))]);
+    // One that leads to a listed folder was looked in there.
+    let scan = f.scan_of(&["demos", "elsewhere"], &["backup"]).unwrap();
+    assert_eq!(scan.demos.len(), 2);
+    assert_eq!(scan.left_out, Vec::<String>::new());
+}
+
+#[test]
+fn a_link_whose_drive_is_off_stays() {
+    let f = Folders::new("link_off");
+    let demo = f.write("demos/a.dem", b"HLDEMO one");
+    fs::create_dir_all(f.path("off")).unwrap();
+    f.link_folder("backup/demos", "off");
+    fs::remove_dir(f.path("off")).unwrap();
+    let report = f.copy(&[&demo]);
+    assert_eq!(report.failed.len(), 1, "{report:?}");
+    assert!(fs::symlink_metadata(f.path("backup/demos")).is_ok());
+}
+
+/// `\\srv\media` can hold the folder that `\\srv\demos` shares.
+#[test]
+fn a_place_that_is_the_demos_folder_in_another_share_is_refused() {
+    let f = Folders::new("two_shares");
+    let demo = f.write("media/demos/a.dem", &long_demo(1));
+    f.link_folder("share", "media/demos");
+    // As a second share would name it: no canonical path leads to the first.
+    let share = Root {
+        canonical: f.path("share"),
+        ..Root::new(&f.path("share"))
+    };
+    let seen = f.path("share/a.dem");
+    let request = CopyRequest {
+        demos: vec![text(&seen)],
+        folders: vec![text(&f.path("share"))],
+        backup: text(&f.path("media")),
+    };
+    let mut tools = CopyTools {
+        free: &|_| None,
+        in_cloud: &mut |_| false,
+        cache: &mut KeyCache::default(),
+        cache_file: &f.cache_file(),
+        cancel: &AtomicBool::new(false),
+        progress: &mut |_| {},
+    };
+    // The copy goes to `media/share`; make that the demos' folder too.
+    f.link_folder("media/share", "media/demos");
+    let backup = [Root::new(&f.path("media"))];
+    let report = copy_demos_with(&request, &[share], &backup, &mut tools);
+    assert!(report.failed[0].why.contains("another path"), "{report:?}");
+    let there: Vec<_> = fs::read_dir(demo.parent().unwrap()).unwrap().collect();
+    assert_eq!(there.len(), 1);
+}
+
+#[test]
+fn a_cancel_is_heard_to_the_end_of_a_scan() {
+    let f = Folders::new("late_cancel");
+    f.write("demos/a.dem", b"HLDEMO one");
+    f.write("demos/b.dem", b"HLDEMO second");
+    let request = ScanRequest {
+        folders: vec![text(&f.path("demos"))],
+        backups: vec![text(&f.path("backup"))],
+    };
+    // Asked about the first demo once everything is compared.
+    let cancel = AtomicBool::new(false);
+    let mut in_cloud = |_: &Path| {
+        cancel.store(true, Ordering::Relaxed);
+        false
+    };
+    let scan = scan_with(&request, &f.cache_file(), &mut in_cloud, &cancel, None).unwrap();
+    assert!(scan.cancelled);
+    assert_eq!(scan.demos, []);
 }
 
 #[test]

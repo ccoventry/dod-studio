@@ -24,11 +24,33 @@ impl FileIdentity {
     pub fn volume(self) -> u64 {
         self.volume
     }
+
+    /// Whether `path` leads to this file or folder too, which is at `known`.
+    pub fn is_at(self, known: &Path, path: &Path) -> bool {
+        // The numbers of a cloned drive are its original's.
+        Self::of(path) == Some(self) && !are_two_volumes(volume_of(known), volume_of(path))
+    }
 }
 
 /// Whether `a` and `b` are one file or folder. False when that can't be told.
 pub fn is_same_file(a: &Path, b: &Path) -> bool {
-    FileIdentity::of(a).is_some_and(|id| FileIdentity::of(b) == Some(id))
+    FileIdentity::of(a).is_some_and(|id| id.is_at(a, b))
+}
+
+/// The volume `path` is on, by Windows' name for it, links followed.
+fn volume_of(path: &Path) -> Option<String> {
+    let path = std::fs::canonicalize(path).ok()?;
+    crate::sys::disk::volume_key(&path)
+}
+
+/// Whether two volume keys name two volumes. A share, or a letter mapped to
+/// one, has no volume name, and can be any volume.
+fn are_two_volumes(a: Option<String>, b: Option<String>) -> bool {
+    let is_name = |key: &String| key.starts_with(r"\\?\volume{");
+    match (a.filter(is_name), b.filter(is_name)) {
+        (Some(a), Some(b)) => a != b,
+        _ => false,
+    }
 }
 
 #[cfg(windows)]
@@ -116,6 +138,17 @@ mod tests {
         assert!(is_same_file(&file, &dir.join("link.dem")));
         assert!(!is_same_file(&file, &dir.join("copy.dem")));
         assert!(!is_same_file(&dir.join("gone"), &dir.join("gone")));
+    }
+
+    #[test]
+    fn a_cloned_drive_is_a_drive_of_its_own() {
+        let name = |id: &str| Some(format!(r"\\?\volume{{{id}}}\"));
+        assert!(are_two_volumes(name("1"), name("2")));
+        assert!(!are_two_volumes(name("1"), name("1")));
+        // A mapped drive or a share can be a folder of a local one.
+        for share in [Some("z:".to_string()), Some(r"\\nas\demos".into()), None] {
+            assert!(!are_two_volumes(name("1"), share));
+        }
     }
 
     #[test]

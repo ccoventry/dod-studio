@@ -64,9 +64,11 @@ pub fn folder_gone(folder: impl Display) -> String {
     )
 }
 
-/// The place for a copy is a link back to the demos.
+/// The place for a copy is among the demos.
 pub fn leads_back(folder: impl Display) -> String {
-    format!("{folder} is a link back to the demos themselves, so a copy there would be no backup")
+    format!(
+        "{folder} is the folder of the demos themselves by another path, so a copy there would be no backup"
+    )
 }
 
 /// Another program has the demo open to write.
@@ -170,7 +172,7 @@ fn left_out(folders: &[String]) -> String {
         more => format!(" and {more} more"),
     };
     format!(
-        "; {} left out, being links or closed to Studio: {}{more}",
+        "; {} left out (links, or folders Studio can't open): {}{more}",
         counted(folders.len(), "folder", "folders"),
         listed(named)
     )
@@ -254,7 +256,7 @@ mod tests {
         assert!(scan_ended(&scan, 4, 2.1).ends_with("not looked in: E:/backup"));
         scan.left_out = (1..8).map(|i| format!("D:/{i}")).collect();
         assert!(scan_ended(&scan, 4, 2.1).ends_with(
-            "E:/backup; 7 folders left out, being links or closed to Studio: D:/1, D:/2, D:/3, D:/4, D:/5 and 2 more"
+            "E:/backup; 7 folders left out (links, or folders Studio can't open): D:/1, D:/2, D:/3, D:/4, D:/5 and 2 more"
         ));
     }
 

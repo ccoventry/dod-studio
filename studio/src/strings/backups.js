@@ -41,7 +41,8 @@ export const BACKUPS_STRINGS = {
       ? `Every demo that could be read has a copy, but ${counted(sizeOnly, 'is', 'are')} matched by size only. Tick the box beside this to copy ${plural(sizeOnly, 'it', 'them')} too.`
       : 'Every demo that could be read has a backup.'),
     SIZE_TOO: 'Also copy size matches',
-    SIZE_TOO_TITLE: 'Copies the demos whose only backup is a file of the same size in the cloud, which Studio could not compare',
+    SIZE_TOO_TITLE: 'Copies the demos whose only backup was matched by its size: the demo or the backup is only in the cloud, so Studio could not compare them',
+    COPY_ASKING: 'Still looking for the backup folders…',
     COPY_NO_FOLDER: 'No backup folder is connected.',
     TARGET_LABEL: 'to',
     TARGET_TITLE: "Which backup folder gets the demos that aren't in any of them",
@@ -61,7 +62,7 @@ export const BACKUPS_STRINGS = {
     STATE_TITLE: {
       missing: 'None of the connected backup folders has this demo.',
       unreadable: "Studio couldn't read this demo, so it can't tell whether it has a backup.",
-      size: 'Matched by size only: the file is only in the cloud, and Studio downloads nothing to compare it.',
+      size: 'Matched by size only: the demo or the backup is only in the cloud, and Studio downloads nothing to compare them.',
       contents: 'Matched by size and by how the file starts and ends, so a renamed copy counts. The middle was not compared.',
       whole: 'Compared whole: every byte of the copy is the same.',
     },
@@ -90,7 +91,7 @@ export const BACKUPS_STRINGS = {
     noRoomForAll: (size, free, kept) => `${size} to copy, and only ${free} free: Studio copies what fits and leaves ${kept} free.`,
     notConnected: (folders) => `Not connected, so not checked: ${folders.join(', ')}.`,
     // Folders inside the listed ones: the first `shown`, and how many more.
-    leftOut: (shown, more) => `Not looked in, being links or closed to Studio: ${shown.join(', ')}${more ? ` and ${more} more` : ''}.`,
+    leftOut: (shown, more) => `Not looked in (links, or folders Studio can't open): ${shown.join(', ')}${more ? ` and ${more} more` : ''}.`,
 
     // The status line after a copy.
     copied: ({ made, already, failed, elapsed }) => {

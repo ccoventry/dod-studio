@@ -508,17 +508,25 @@ impl CopyJob<'_, '_> {
         Ok(CheckedCopy { partial, hashes })
     }
 
-    /// Refuses a `folder` in the backup folder that is a link back to the
-    /// scanned demos: a copy there would land among them, and the demos
-    /// themselves would pass for their copies.
+    /// Refuses a `folder` in the backup folder that is one of the scanned
+    /// folders by another path (a link back, a second share of one server): a
+    /// copy there would land among the demos and pass for a backup. A backup
+    /// folder inside a scanned one is fine, and so is what is in it.
     fn check_folder(&mut self, folder: &Path) -> Result<(), CopyError> {
         if self.checked_folders.iter().any(|done| done == folder) {
             return Ok(());
         }
         if let Some(there) = folder.ancestors().find(|f| f.is_dir()) {
             let there = Root::new(there);
-            let has = |roots: &[Root]| roots.iter().any(|root| root.place_of(&there).is_some());
-            if !has(self.backup_root) && has(self.roots) {
+            let among_the_demos = self.roots.iter().any(|root| {
+                let in_backup = |place: &Path| {
+                    let mut backups = self.backup_root.iter().filter_map(|b| root.place_of(b));
+                    backups.any(|backup| place.starts_with(backup))
+                };
+                root.place_of(&there)
+                    .is_some_and(|place| !in_backup(&place))
+            });
+            if among_the_demos {
                 return Err(CopyError::LeadsBack(folder.to_path_buf()));
             }
         }
@@ -529,9 +537,18 @@ impl CopyJob<'_, '_> {
     /// Makes `folder` and, the first time, clears it of partial copies that a
     /// Studio that ended mid-copy left there.
     fn make_folder(&mut self, folder: &Path) -> Result<(), CopyError> {
-        let new = folder.ancestors().take_while(|f| !f.exists());
-        self.made_folders.extend(new.map(Path::to_path_buf));
+        // A link whose drive is off is there, and not this job's to remove.
+        let is_new = |f: &&Path| {
+            let there = fs::symlink_metadata(f);
+            there.is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        };
+        let new: Vec<PathBuf> = folder
+            .ancestors()
+            .take_while(is_new)
+            .map(Path::to_path_buf)
+            .collect();
         fs::create_dir_all(folder).map_err(write_error(folder))?;
+        self.made_folders.extend(new);
         if !self.tidied.iter().any(|done| done == folder) {
             remove_left_behind(folder);
             self.tidied.push(folder.to_path_buf());

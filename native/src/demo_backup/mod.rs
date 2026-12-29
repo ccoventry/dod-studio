@@ -217,6 +217,13 @@ fn scan_with(
     scan.left_out = left_out;
     let links_possible = share_a_drive(&roots, &backups);
     for demo in found.demos {
+        // Each pair can be two questions to a slow drive.
+        if cancel.load(Ordering::Relaxed) {
+            scan.demos.clear();
+            scan.cancelled = true;
+            log_markdown(&messages::scan_cancelled(started.elapsed().as_secs_f64()));
+            return Ok(scan);
+        }
         // A hard link to the demo is the demo, not a second copy.
         let copies: Vec<BackupCopy> = demo
             .copies
@@ -311,7 +318,21 @@ fn list_files(
     let mut found = walk(roots);
     let in_backup = |path: &Path| of_backups.iter().any(|backup| path.starts_with(backup));
     found.demos.retain(|demo| !in_backup(demo));
-    let copies = walk(backups);
+    let mut copies = walk(backups);
+    // A link to a folder that is listed itself was looked in there. One in a
+    // backup folder that leads to the demos stays named: no backup is there.
+    let is_listed = |folder: &Path, listed: &[&[Root]]| {
+        let is_link = std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_symlink());
+        let there = Root::new(folder);
+        let mut roots = listed.iter().copied().flatten();
+        is_link && roots.any(|root| root.place_of(&there).is_some())
+    };
+    found
+        .left_out
+        .retain(|folder| !is_listed(folder, &[roots, backups]));
+    copies
+        .left_out
+        .retain(|folder| !is_listed(folder, &[backups]));
     let mut left_out = found.left_out;
     left_out.extend(copies.left_out);
     left_out.sort();
