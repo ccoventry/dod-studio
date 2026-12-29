@@ -234,6 +234,10 @@ fn audit_manager_messages_match_their_original_inline_text() {
         "There is nothing at demo.dem: it was moved, deleted or not made yet."
     );
     assert_eq!(
+        explorer_cannot_show("demo.dem", "no access"),
+        "Explorer can't show demo.dem: no access"
+    );
+    assert_eq!(
         failed_to_open_explorer("not found"),
         format!("Failed to open Explorer: {}", "not found")
     );

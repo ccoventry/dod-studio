@@ -8,13 +8,14 @@ use std::path::{Path, PathBuf};
 ///
 /// Through the shell's own call, never `explorer /select,<path>`: Explorer
 /// reads that line its own way, and what it can't find it answers with the
-/// Documents folder and no error.
+/// Documents folder and no error. A path that the shell can't read is an error
+/// here; a window that then fails to open is not (the plugin drops that one).
 pub fn reveal(path: &str) -> Result<(), String> {
     if !Path::new(path).exists() {
         return Err(crate::messages::path_no_longer_exists(path));
     }
     tauri_plugin_opener::reveal_item_in_dir(as_shell_reads_it(path))
-        .map_err(crate::messages::failed_to_open_explorer)
+        .map_err(|err| crate::messages::explorer_cannot_show(path, err))
 }
 
 /// `path` with the system's own separators, and none after the last name.

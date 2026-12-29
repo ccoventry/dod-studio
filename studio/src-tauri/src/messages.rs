@@ -782,6 +782,10 @@ pub fn path_no_longer_exists(path: &str) -> String {
     format!("There is nothing at {path}: it was moved, deleted or not made yet.")
 }
 
+pub fn explorer_cannot_show(path: &str, err: impl Display) -> String {
+    format!("Explorer can't show {path}: {err}")
+}
+
 pub fn failed_to_open_explorer(err: impl Display) -> String {
     format!("Failed to open Explorer: {}", err)
 }
