@@ -15,6 +15,7 @@ import { setDetailLook, tickShownForCapture, untickAgain } from './detail_pane.j
 import { refreshLaunchGuard } from './capture_pane.js';
 import { follow } from './follow.js';
 import { createHighlightLines } from './highlight_line.js';
+import { createHighlightMenu } from './highlight_menu.js';
 import { createHighlightsFoot } from './highlights_foot.js';
 import { sayInstead } from './instead_words.js';
 import { logFrontendEvent } from './ipc_bridge.js';
@@ -70,13 +71,13 @@ function greyWhileSending(review) {
 }
 
 /**
- * @param {object} app  getDemos(), reviewMode (review_mode.js), getTakeIndex(), and
- *   the Clips page's openClips(pick) and what it knows of the capture batch, `batch`
- *   (clips_page.js).
+ * @param {object} app  getDemos(), reviewMode (review_mode.js), getTakeIndex(),
+ *   ensureDemoFiles (demo_file_recheck.js's ensurePresent), and the Clips page's
+ *   openClips(pick) and what it knows of the capture batch, `batch` (clips_page.js).
  * @returns {{ show: () => void, hide: () => void }}  Each does nothing when the
  *   side is already that way.
  */
-export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, batch, openClips }) {
+export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, ensureDemoFiles, batch, openClips }) {
   // What hide() undoes, last first; null while hidden.
   let undo = null;
   // The demos listed and what their list is called.
@@ -84,6 +85,7 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, batch
   // streak -> its clip, per demo, for those the Clips page lists; read again before
   // each draw and after each change, as a take or a mark may have come since.
   let clips = new Map();
+  const openLineMenu = createHighlightMenu(ensureDemoFiles);
   const foot = createHighlightsFoot({ getDemos, batch, openClips: showClips });
 
   const clipsOf = (demo) => {
@@ -187,6 +189,7 @@ export function createHighlightsSide({ getDemos, reviewMode, getTakeIndex, batch
     const lines = createHighlightLines({
       clipOf: (demo, streak) => clipsOf(demo).get(streak) ?? null,
       openInClips: showClips,
+      openMenu: openLineMenu,
       onChange() {
         clips = new Map();
         refreshFoot();

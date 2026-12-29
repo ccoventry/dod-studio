@@ -165,6 +165,13 @@ html.new-ui #detail-pane #detail-streaks-list:has(> .highlights-item) {
   border-top: 1px solid var(--line);
 }
 
+/* The one a right-click menu is open on. */
+.highlights-item.context-target {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+  border-radius: 12px;
+}
+
 .highlights-line {
   display: grid;
   grid-template-columns: 20px 44px minmax(0, 1fr) 90px auto auto 28px;
@@ -249,8 +256,10 @@ html.new-ui #detail-pane .highlights-is-dim .highlights-watch {
   display: none;
 }
 
+/* Can be selected to copy: the menu's Copy Time isn't the only way to it. */
 .highlights-what {
   display: flex;
+  user-select: text;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 8px;

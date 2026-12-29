@@ -5,6 +5,7 @@
 // clip after that (its name, its status, its takes, its capture) is on the Clips page.
 
 import { button, el, icon } from './shell_nodes.js';
+import { onMenuAsked } from './context_menu.js';
 import { wireKillRange, wireNote } from './highlight_fields.js';
 import { clipWord, cutText, killRows, tickOffer, weaponsText } from './highlight_line_logic.js';
 import { highlightTagsHtml } from './highlight_tags.js';
@@ -138,21 +139,22 @@ function buildClipLine({ streak, same }, { clipOf, on }) {
 
 /**
  * @param {object} app  clipOf(demo, streak) clips_page_logic.js's clip, or null while the
- *   Clips page doesn't list the highlight; openInClips(streak); and onChange() once one
- *   was changed here, before the rest of the app hears of it.
+ *   Clips page doesn't list the highlight; openInClips(streak); openMenu(row, opts), a
+ *   line's right-click menu (highlight_menu.js); and onChange() once one was changed here,
+ *   before the rest of the app hears of it.
  * @returns {{ list: (rows) => HTMLElement }}  the list of detail_pane.js's `rows`. The same
  *   rows as the last time give the same list, brought up to date where it stands: takes,
  *   renders and answers from the game come while a note is typed. A line that was opened is
  *   drawn open the next time too.
  */
-export function createHighlightLines({ clipOf, openInClips, onChange }) {
+export function createHighlightLines({ clipOf, openInClips, openMenu, onChange }) {
   const opened = new WeakSet();
   // The last list and what it was made of.
   let last = { rows: [], lines: [], node: null };
 
-  /** What is under an open line. `edited()` after a press in it, `typed()` after a change
-   *  in one of its boxes. */
-  function buildOpen(row, { edited, typed }) {
+  /** What is under an open line. `setTick(on)` ticks it for the next capture, `typed()`
+   *  comes after a change in one of its boxes. */
+  function buildOpen(row, { setTick, typed }) {
     const { part, streak, same } = row;
     const node = el('div', 'highlights-open');
     node.setAttribute('role', 'group');
@@ -166,14 +168,7 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
     const slot = el('div', 'same-highlight-slot');
     const clip = buildClipLine(row, {
       clipOf: () => clipOf(part, streak),
-      on: {
-        open: () => openInClips(streak),
-        setTick(on) {
-          streak.selected = on;
-          logFrontendEvent(S.tickLog(on));
-          edited();
-        },
-      },
+      on: { open: () => openInClips(streak), setTick },
     });
     node.append(kills, fields, slot, clip.node);
     // Tab brings a box's caret into sight, which can leave its lower edge under the page's bottom line.
@@ -304,6 +299,12 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
      *  may move, or go, with the change. */
     const typed = () => afterMove(edited);
 
+    function setTick(on) {
+      streak.selected = on;
+      logFrontendEvent(S.tickLog(on));
+      edited();
+    }
+
     function setOpen(on) {
       if (on) opened.add(streak);
       else opened.delete(streak);
@@ -311,11 +312,19 @@ export function createHighlightLines({ clipOf, openInClips, onChange }) {
       arrow.setAttribute('aria-expanded', String(on));
       arrow.title = on ? S.LESS_TITLE : S.MORE_TITLE;
       open?.node.remove();
-      open = on ? buildOpen(row, { edited, typed }) : null;
+      open = on ? buildOpen(row, { setTick, typed }) : null;
       if (open) item.append(open.node);
       refresh();
     }
 
+    function openNote() {
+      if (!opened.has(streak)) setOpen(true);
+      open.node.querySelector('.streak-notes-input').focus();
+    }
+
+    onMenuAsked(item, (where) => openMenu(row, {
+      ...where, node: item, clip: clipOf(part, streak), on: { openInClips: () => openInClips(streak), setTick, openNote },
+    }));
     // The words open it too, unless that press selected some of them to copy.
     [number, kills, words.node].forEach((node) => node.addEventListener('click', (e) => {
       if (String(window.getSelection())) return;
