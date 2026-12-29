@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::messages::obs_setup;
+
 /// How long a single request waits for its reply.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -132,6 +134,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the websocket upgrade handshake may wait for OBS's answer.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// obs-websocket's `NotReady` status.
+const NOT_READY_CODE: i64 = 207;
+
 /// Socket read timeout. Nothing waits on a single read; the timeout only makes
 /// the read loop interruptible so an overall deadline can be enforced.
 const SOCKET_READ_TIMEOUT: Duration = Duration::from_millis(200);
@@ -162,6 +167,9 @@ pub enum ObsError {
     Cancelled,
     /// Another use of this OBS hasn't ended (`borrowed::Loan`).
     InUse,
+    /// Setting OBS up failed, and it couldn't be put back either: the text
+    /// says both (`borrowed::Loan::give_back_after`).
+    NotGivenBack(String),
 }
 
 impl std::fmt::Display for ObsError {
@@ -184,7 +192,8 @@ impl std::fmt::Display for ObsError {
             Self::Request { request, detail } => write!(f, "OBS refused {request}: {detail}"),
             Self::Transport(d) => write!(f, "lost contact with OBS: {d}"),
             Self::Cancelled => f.write_str(crate::messages::OBS_START_CANCELLED),
-            Self::InUse => f.write_str(crate::messages::obs_setup::IN_USE),
+            Self::InUse => f.write_str(obs_setup::IN_USE),
+            Self::NotGivenBack(d) => f.write_str(d),
         }
     }
 }
@@ -199,6 +208,11 @@ impl ObsError {
     /// fresh socket would just be refused again.
     pub fn is_transport(&self) -> bool {
         matches!(self, Self::Transport(_) | Self::Connect(_))
+    }
+
+    /// Whether OBS put the request off rather than refusing it.
+    pub(super) fn is_not_ready(&self) -> bool {
+        matches!(self, Self::Request { detail, .. } if detail == obs_setup::NOT_READY)
     }
 }
 
@@ -1212,6 +1226,7 @@ impl ObsClient {
             "d": { "requestType": request_type, "requestId": id, "requestData": data }
         }))?;
 
+        let give_up_at = Instant::now() + until(self.give_up_at, REQUEST_TIMEOUT);
         let response = self
             .read_until(REQUEST_TIMEOUT, |m| {
                 if m["op"].as_u64() != Some(7) {
@@ -1222,21 +1237,28 @@ impl ObsClient {
                 }
                 Some(m["d"].clone())
             })
-            .ok_or_else(|| ObsError::Transport(format!("{request_type}: no response")))?;
+            .ok_or_else(|| {
+                // Earlier than that, the connection went.
+                let still_there = Instant::now() >= give_up_at;
+                ObsError::Transport(obs_setup::no_answer(request_type, still_there))
+            })?;
 
         let status = &response["requestStatus"];
         if status["result"].as_bool() == Some(true) {
-            Ok(response["responseData"].clone())
-        } else {
-            Err(ObsError::Request {
-                request: request_type.to_string(),
-                detail: format!(
-                    "{} (code {})",
-                    status["comment"].as_str().unwrap_or("refused"),
-                    status["code"]
-                ),
-            })
+            return Ok(response["responseData"].clone());
         }
+        let detail = match status["code"].as_i64() {
+            Some(NOT_READY_CODE) => obs_setup::NOT_READY.to_string(),
+            _ => format!(
+                "{} (code {})",
+                status["comment"].as_str().unwrap_or("refused"),
+                status["code"]
+            ),
+        };
+        Err(ObsError::Request {
+            request: request_type.to_string(),
+            detail,
+        })
     }
 
     fn wait_for_record_state(&mut self, state: &str, timeout: Duration) -> Option<Value> {
@@ -1686,6 +1708,31 @@ mod tests {
             .refuse_if_busy_within(&AtomicBool::new(false), Duration::from_millis(300))
             .expect_err("still recording");
         assert!(err.to_string().contains("already recording"), "got: {err}");
+    }
+
+    /// OBS holds a request up while a question box of its own is open, which
+    /// the user may not see. An OBS that went away asks nothing.
+    #[test]
+    fn a_request_nobody_answers_points_at_a_box_in_obs() {
+        use super::super::fake_obs::{Reply, serve_all};
+
+        for closed in [false, true] {
+            let obs = serve_all(move |_, _| {
+                if !closed {
+                    std::thread::sleep(Duration::from_secs(5));
+                }
+                (!closed).then(|| Reply::ok(json!({})))
+            });
+            let give_up_at = Some(Instant::now() + Duration::from_secs(1));
+            let mut client = ObsClient::connect_until(&obs.url, "", give_up_at).expect("connects");
+            let err = client.set_profile("Mine").expect_err("no answer");
+            assert!(err.is_transport());
+            assert_eq!(
+                !closed,
+                err.to_string().contains("a box of its own"),
+                "{err}"
+            );
+        }
     }
 
     /// The wait for the last recording plus a first-try start must leave

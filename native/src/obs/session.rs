@@ -162,40 +162,25 @@ impl ObsSession {
         // Before anything below switches profile/scene — see
         // ObsClient::refuse_if_busy's own doc comment for why the ordering
         // matters.
-        if let Some(waited) = client
-            .refuse_if_busy(&cancel)?
-            .filter(|w| *w >= SETTLE_WAIT_WORTH_LOGGING)
-        {
-            log_markdown(&crate::messages::obs_waited_before_batch(
-                waited.as_millis(),
-            ));
-        }
+        provision::refuse_if_busy(&mut client, &cfg.address(), &cancel)?;
 
-        // Provisioning switches profile before checking the rest of the
-        // install, deliberately: a profile bundles Video settings (canvas/
-        // output resolution, FPS), so switching it changes exactly what
-        // preflight is about to validate. From here every way out ends the
-        // loan, a failed start's included, and OBS gets the user's setup back.
-        let mut loan = Loan::take(&cfg.address(), &cfg.password).ok_or(ObsError::InUse)?;
-        provision::ensure_dod_studio_setup(
+        // From here every way out ends the loan, a failed start's included,
+        // and OBS gets the user's setup back.
+        let (loan, preflight) = provision::set_up(
             &mut client,
-            &mut loan,
-            game_width,
-            game_height,
-            capture_fps,
+            (&cfg.address(), &cfg.password),
+            (game_width, game_height, capture_fps),
             cfg.recording_quality,
         )?;
 
-        let preflight = client.preflight(game_width, game_height)?;
-
         if !preflight.missing_requests.is_empty() {
-            return Err(ObsError::Request {
+            return Err(loan.give_back_after(ObsError::Request {
                 request: preflight.missing_requests.join(", "),
                 detail: format!(
                     "this OBS ({}) does not expose the requests the capture needs",
                     preflight.obs_version
                 ),
-            });
+            }));
         }
 
         for warning in &preflight.warnings {

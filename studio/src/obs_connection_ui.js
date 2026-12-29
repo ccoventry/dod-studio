@@ -90,7 +90,8 @@ function renderObsReport(report, setUp) {
 
   setObsConnected(!!report?.connected);
 
-  if (!report?.connected) {
+  // Also with OBS reachable: another use has it, so nothing was checked.
+  if (!report?.connected || report.error) {
     status.textContent = report?.error || STRINGS.CAPTURE_CONFIG.OBS_UNREACHABLE;
     return;
   }

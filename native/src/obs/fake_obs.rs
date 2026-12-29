@@ -10,7 +10,8 @@ use tungstenite::Message;
 
 /// OBS's answer to one request, and the events it sends right after it.
 pub struct Reply {
-    ok: bool,
+    /// obs-websocket's status code: 100 is done.
+    code: u16,
     comment: String,
     data: Value,
     events: Vec<Value>,
@@ -19,7 +20,7 @@ pub struct Reply {
 impl Reply {
     pub fn ok(data: Value) -> Self {
         Self {
-            ok: true,
+            code: 100,
             comment: String::new(),
             data,
             events: Vec::new(),
@@ -28,10 +29,18 @@ impl Reply {
 
     pub fn err(comment: &str) -> Self {
         Self {
-            ok: false,
+            code: 500,
             comment: comment.to_string(),
             data: json!({}),
             events: Vec::new(),
+        }
+    }
+
+    /// What OBS answers to everything while it closes (measured, OBS 33.0.3).
+    pub fn not_ready() -> Self {
+        Self {
+            code: 207,
+            ..Self::err("OBS is not ready to perform the request.")
         }
     }
 
@@ -138,8 +147,8 @@ fn answer(
                         "requestType": kind,
                         "requestId": d["requestId"],
                         "requestStatus": {
-                            "result": reply.ok,
-                            "code": if reply.ok { 100 } else { 500 },
+                            "result": reply.code == 100,
+                            "code": reply.code,
                             "comment": reply.comment,
                         },
                         "responseData": reply.data,

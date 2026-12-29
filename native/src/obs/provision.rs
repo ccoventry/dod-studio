@@ -28,11 +28,12 @@
 //! keep finding the game across every later relaunch.
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
 use serde_json::json;
 
-use super::borrowed::Loan;
-use super::client::{ObsClient, ObsError, ObsPreflight};
+use super::borrowed::{Loan, in_use};
+use super::client::{ObsClient, ObsError, ObsPreflight, SETTLE_WAIT_WORTH_LOGGING};
 use super::encoder::{self, AdvancedEncoder, ObsRecordingQuality};
 use crate::log_markdown;
 
@@ -63,28 +64,64 @@ const HL_WINDOW: &str = "Day of Defeat:SDL_app:hl.exe";
 const USERS_SOUND_INPUTS: [&str; 2] = ["Desktop Audio", "Mic/Aux"];
 
 /// The profile settings OBS asks for a restart over when it switches between
-/// two profiles that differ in them (known from OBS, not measured here).
+/// two profiles that differ in them (measured, OBS 33.0.3).
 const SOUND_SETTINGS: [&str; 2] = ["SampleRate", "ChannelSetup"];
 
-/// Test Connection: sets OBS up as a batch does, says what it found, and puts
-/// OBS back. While another [`Loan`] has OBS (a batch is running), it only
-/// says what it finds.
+/// [`ObsClient::refuse_if_busy`] for the OBS at `address`, with a long wait
+/// logged. One that another [`Loan`] has is in use, and asked nothing: its
+/// recording is not the user's to stop.
+pub fn refuse_if_busy(
+    client: &mut ObsClient,
+    address: &str,
+    cancel: &AtomicBool,
+) -> Result<(), ObsError> {
+    if in_use(address) {
+        return Err(ObsError::InUse);
+    }
+    let waited = client.refuse_if_busy(cancel)?;
+    if let Some(waited) = waited.filter(|w| *w >= SETTLE_WAIT_WORTH_LOGGING) {
+        log_markdown(&crate::messages::obs_waited_before_batch(
+            waited.as_millis(),
+        ));
+    }
+    Ok(())
+}
+
+/// Test Connection: [`set_up`] as for a batch, and OBS put back.
 ///
-/// Callers must call `ObsClient::refuse_if_busy` first, as for
+/// Callers must call [`refuse_if_busy`] first, as for
 /// [`ensure_dod_studio_setup`].
 pub fn try_setup(
+    client: &mut ObsClient,
+    address: (&str, &str),
+    size: (i32, i32, i32),
+    quality: ObsRecordingQuality,
+) -> Result<ObsPreflight, ObsError> {
+    let (loan, mut found) = set_up(client, address, size, quality)?;
+    found.warnings.extend(loan.give_back());
+    Ok(found)
+}
+
+/// Takes the OBS at `address` (with its password), sets it up for recording
+/// and checks it, for as long as the [`Loan`] is held. While another loan has
+/// OBS it fails: what is there may be the user's own, and not to be judged.
+/// When the set-up fails, OBS is put back first, and the error says so if
+/// that has to wait.
+pub(super) fn set_up(
     client: &mut ObsClient,
     (address, password): (&str, &str),
     (width, height, fps): (i32, i32, i32),
     quality: ObsRecordingQuality,
-) -> Result<ObsPreflight, ObsError> {
-    let Some(mut loan) = Loan::take(address, password) else {
-        return client.preflight(width, height);
-    };
-    ensure_dod_studio_setup(client, &mut loan, width, height, fps, quality)?;
-    let mut found = client.preflight(width, height)?;
-    found.warnings.extend(loan.give_back());
-    Ok(found)
+) -> Result<(Loan, ObsPreflight), ObsError> {
+    let mut loan = Loan::take(address, password).ok_or(ObsError::InUse)?;
+    // A profile bundles the video settings, so switching it changes what the
+    // check is about to look at.
+    let found = ensure_dod_studio_setup(client, &mut loan, width, height, fps, quality)
+        .and_then(|()| client.preflight(width, height));
+    match found {
+        Ok(found) => Ok((loan, found)),
+        Err(e) => Err(loan.give_back_after(e)),
+    }
 }
 
 /// Ensures the dod-studio-owned profile, scene, sources, video settings and
@@ -98,10 +135,10 @@ pub fn try_setup(
 /// resolution, avoiding the double-scale `ObsClient::preflight` otherwise
 /// warns about.
 ///
-/// Callers must call `ObsClient::refuse_if_busy` first — this function
+/// Callers must call [`refuse_if_busy`] first — this function
 /// assumes that's already been checked and switches live state
 /// unconditionally.
-pub fn ensure_dod_studio_setup(
+fn ensure_dod_studio_setup(
     client: &mut ObsClient,
     loan: &mut Loan,
     width: i32,

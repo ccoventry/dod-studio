@@ -7,8 +7,22 @@ use std::fmt::Display;
 pub const BUSY: &str = "OBS is recording or streaming";
 
 /// `ObsError::InUse`.
-pub const IN_USE: &str = "DoD Studio is still using this OBS (a Test Connection, or another DoD \
-     Studio). Wait until it is done";
+pub const IN_USE: &str = "DoD Studio is still using this OBS (a Test Connection or a batch, or \
+     another DoD Studio). Wait until it is done";
+
+/// OBS's status code 207: it answers, but does nothing.
+pub const NOT_READY: &str =
+    "OBS isn't ready: it is starting, closing or changing its scene collection";
+
+/// `still_there`: the request ran out of time with OBS still connected.
+pub fn no_answer(request: &str, still_there: bool) -> String {
+    let why = if still_there {
+        ". OBS may be waiting for an answer in a box of its own"
+    } else {
+        ""
+    };
+    format!("{request}: no response{why}")
+}
 
 pub const LEFT_TO_OTHER_LOAN: &str = "🎬 **OBS** — DoD Studio is still using this OBS (a Test \
      Connection or a batch, or another DoD Studio), and puts your own profile, scene and sound \
@@ -30,7 +44,8 @@ pub fn given_sound(input: &str) -> String {
     format!("`{input}` unmuted")
 }
 
-/// The log's line for the warnings below, which the window shows too.
+/// The log's line for the warnings below and a failed Test Connection, which
+/// the window shows too.
 pub fn warning_line(warning: &str) -> String {
     format!("⚠️ **OBS** — {warning}")
 }
@@ -41,6 +56,11 @@ pub fn not_given_back_yet(why: impl Display) -> String {
          the next time it uses OBS. Before you stream or record with OBS, check that it is on \
          your profile and scene and that your sound isn't muted."
     )
+}
+
+/// The set-up `failed`, and `warning` is why OBS isn't put back either.
+pub fn failed_and_waits(failed: impl Display, warning: &str) -> String {
+    format!("{failed}. {warning}")
 }
 
 pub fn waits_for_collection(collection: &str) -> String {

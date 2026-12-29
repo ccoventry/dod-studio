@@ -18,9 +18,10 @@ use tauri::Manager;
 #[derive(Debug, Serialize)]
 pub struct ObsConnectionReport {
     pub connected: bool,
-    /// Populated when `connected` is false. Already phrased for the user —
-    /// `ObsError`'s `Display` distinguishes a wrong password from a version
-    /// problem, and the two want different actions.
+    /// Why there is nothing below: `connected` is false, or another use has
+    /// OBS. Already phrased for the user — `ObsError`'s `Display`
+    /// distinguishes a wrong password from a version problem, and the two
+    /// want different actions.
     pub error: Option<String>,
     pub obs_version: String,
     pub websocket_version: String,
@@ -55,6 +56,16 @@ impl ObsConnectionReport {
             current_profile: String::new(),
             scene_collection: String::new(),
             warnings: Vec::new(),
+        }
+    }
+
+    /// [`Self::failed`] once OBS has answered, logged: one that another use
+    /// has is connected all the same.
+    fn refused(e: native::obs::ObsError) -> Self {
+        native::log_markdown(&native::messages::obs_setup::warning_line(&e.to_string()));
+        Self {
+            connected: matches!(e, native::obs::ObsError::InUse),
+            ..Self::failed(e)
         }
     }
 }
@@ -121,14 +132,8 @@ pub async fn obs_test_connection(
         // Nothing cancels a connection check; it waits out a recording OBS
         // is still finishing like a batch's start does (#2027).
         let never = std::sync::atomic::AtomicBool::new(false);
-        match client.refuse_if_busy(&never) {
-            Ok(Some(waited)) if waited >= native::obs::client::SETTLE_WAIT_WORTH_LOGGING => {
-                native::log_markdown(&native::messages::obs_waited_before_batch(
-                    waited.as_millis(),
-                ));
-            }
-            Ok(_) => {}
-            Err(e) => return ObsConnectionReport::failed(e),
+        if let Err(e) = native::obs::provision::refuse_if_busy(&mut client, &url, &never) {
+            return ObsConnectionReport::refused(e);
         }
         let checked = if set_up {
             native::obs::provision::try_setup(
@@ -142,7 +147,7 @@ pub async fn obs_test_connection(
         };
         let preflight = match checked {
             Ok(p) => p,
-            Err(e) => return ObsConnectionReport::failed(e),
+            Err(e) => return ObsConnectionReport::refused(e),
         };
         ObsConnectionReport {
             connected: true,

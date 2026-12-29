@@ -28,6 +28,13 @@ describe('the OBS check', () => {
     expect(status.textContent).toContain('OBS canvas is');
   });
 
+  it('says that another use has OBS, judges nothing, and still counts OBS as reachable', async () => {
+    obsTestConnection.mockResolvedValue({ ...REPORT, error: 'DoD Studio is still using this OBS' });
+    await runObsConnectionTest();
+    expect(status.textContent).toBe('DoD Studio is still using this OBS');
+    expect(isObsConnected()).toBe(true);
+  });
+
   it("only asks whether OBS is there before a batch, and leaves the user's own settings out", async () => {
     await runObsConnectionTest({ setUp: false });
     expect(obsTestConnection.mock.calls[0][0].setUp).toBe(false);

@@ -174,6 +174,15 @@ impl Loan {
         self.give_back_within(GIVE_BACK_LIMIT)
     }
 
+    /// [`Self::give_back`] after setting OBS up `failed`: the error to show,
+    /// which has the warning too when there is one.
+    pub(super) fn give_back_after(self, failed: ObsError) -> ObsError {
+        match self.give_back() {
+            Some(warning) => ObsError::NotGivenBack(obs_setup::failed_and_waits(failed, &warning)),
+            None => failed,
+        }
+    }
+
     fn give_back_within(&mut self, limit: Duration) -> Option<String> {
         let mut owed = std::mem::take(&mut self.owed);
         if owed == Owed::default() {
@@ -207,6 +216,17 @@ impl Drop for Loan {
     }
 }
 
+/// Whether a [`Loan`] has the OBS at `address` now.
+pub(super) fn in_use(address: &str) -> bool {
+    let Ok(lock) = lock_file(address) else {
+        return false;
+    };
+    let taken = matches!(lock.try_lock(), Err(TryLockError::WouldBlock));
+    // By name, as in the loan's own end.
+    let _ = lock.unlock();
+    taken
+}
+
 /// Puts back what a Studio that was killed left changed, if anything: asked
 /// at start-up, once OBS is known not to be recording.
 pub(super) fn give_back_leftovers(client: &mut ObsClient, address: &str, password: &str) {
@@ -235,7 +255,10 @@ fn give_back(
     // cancelled batch gives OBS back too.
     if let Err(e) = client.refuse_if_busy(&AtomicBool::new(false)) {
         return Err(match e {
-            ObsError::Request { .. } => obs_setup::BUSY.to_string(),
+            // Its own refusal, not OBS's to one of its questions.
+            ObsError::Request { request, .. } if request == "StartRecord" => {
+                obs_setup::BUSY.to_string()
+            }
             e => e.to_string(),
         });
     }
@@ -282,7 +305,7 @@ fn give_back_parts(
 }
 
 /// Whether OBS did it. A refusal is an answer, logged; only a lost
-/// connection is an error.
+/// connection, or an OBS that isn't ready (it is closing), is an error.
 fn settled(done: Result<(), ObsError>) -> Result<bool, ObsError> {
     done.map(|()| true).or_else(refused_as(false))
 }
@@ -290,7 +313,7 @@ fn settled(done: Result<(), ObsError>) -> Result<bool, ObsError> {
 /// `answer` in place of a request OBS refused, which is logged.
 fn refused_as<T>(answer: T) -> impl FnOnce(ObsError) -> Result<T, ObsError> {
     move |e| {
-        if e.is_transport() {
+        if e.is_transport() || e.is_not_ready() {
             return Err(e);
         }
         log_markdown(&obs_setup::part_refused(e));
