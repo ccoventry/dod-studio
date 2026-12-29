@@ -4776,10 +4776,6 @@ button.setup-skip:hover:not(:disabled) {
 }
 
 .backup-state {
-  font-size: 0.85em;
-  padding: 1px 8px;
-  border: 1px solid currentColor;
-  border-radius: 10px;
   white-space: nowrap;
 }
 

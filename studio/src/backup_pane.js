@@ -231,11 +231,11 @@ export function createBackupPane({ onSettingsChange = () => {} } = {}) {
     size.textContent = gbOrMbText(demo.size_bytes);
 
     const stateCell = document.createElement('td');
-    const chip = document.createElement('span');
-    chip.className = `backup-state backup-state-${state}`;
-    chip.textContent = S.STATE[state];
-    chip.title = stateTitle(demo);
-    stateCell.append(chip);
+    const stateText = document.createElement('span');
+    stateText.className = `backup-state backup-state-${state}`;
+    stateText.textContent = S.STATE[state];
+    stateText.title = stateTitle(demo);
+    stateCell.append(stateText);
 
     const where = document.createElement('td');
     where.append(...demo.copies.map(copyLine));
