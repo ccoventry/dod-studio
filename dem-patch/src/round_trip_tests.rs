@@ -28,15 +28,22 @@ pub(crate) fn first_difference(written: &[u8], source: &[u8]) -> Option<(usize, 
 /// spread of six from the PRE install's `dod` folder. Ignored because CI
 /// has neither: `cargo test -p dem --release -- --ignored many_real_recordings`.
 ///
-/// Two differences are allowed, and printed. A demo DoD Studio wrote
-/// before the writer kept the engine's frame counts (one with a nonzero
-/// LOADING count, #1271) keeps its old counts, so they are not compared.
-/// And an entry whose bytes run on past its first `NextSection` (a second
-/// `NextSection`, in `ktps8w7-warchyld_over_harr_h1.dem`'s LOADING) loses
-/// that tail: the parser ends an entry at its first `NextSection`, as the
-/// engine does when it jumps to the next entry's offset there, so the
-/// engine never reads it either (`docs/goldsrc_viewdemo.md` §2). Every
-/// other byte must come back as it was.
+/// Three differences are allowed, and printed:
+/// - A demo DoD Studio wrote before the writer kept the engine's frame counts
+///   (one with a nonzero LOADING count, #1271) keeps its old counts, so they
+///   are not compared.
+/// - A copy DoD Studio patched for a capture (`primer_test.dem`, by its
+///   numbers) counts the command frames that the patcher added, which the
+///   engine never counts: `native`'s `StreamPatcher` adds them to the count it
+///   found. So a count may be too high by as many command frames as the entry
+///   holds, and wrong in no other way ([`counts_added_commands`]).
+/// - An entry whose bytes run on past its first `NextSection` (a second
+///   `NextSection`, in `ktps8w7-warchyld_over_harr_h1.dem`'s LOADING) loses
+///   that tail: the parser ends an entry at its first `NextSection`, as the
+///   engine does when it jumps to the next entry's offset there, so the
+///   engine never reads it either (`docs/goldsrc_viewdemo.md` §2).
+///
+/// Every other byte must come back as it was.
 ///
 /// One odd file never hides the demos after it (#2140): the test goes through
 /// the whole folder, then names every demo that came back changed and every
@@ -59,27 +66,31 @@ fn many_real_recordings_re_encode_byte_for_byte() {
         source.display()
     );
 
-    let (mut same, mut skipped, mut changed) = (0, vec![], vec![]);
+    let (mut same, mut skipped, mut changed, mut counts) = (0, vec![], vec![], vec![]);
     for path in &demos {
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         match round_trip(&bytes) {
             RoundTrip::Same(notes) => {
                 same += 1;
                 println!("{}: {} bytes, the same{notes}", path.display(), bytes.len());
+                if notes.contains("too high") {
+                    counts.push(format!("{}:{notes}", path.display()));
+                }
             }
             RoundTrip::Unreadable(why) => skipped.push(format!("{}: {why}", path.display())),
             RoundTrip::Changed(why) => changed.push(format!("{}: {why}", path.display())),
         }
     }
     let summary = format!(
-        "{same} demos came back the same, {} changed, {} don't parse.\nChanged:\n{}\nDon't parse:\n{}\n",
+        "{same} demos came back the same, {} changed, {} don't parse.\nChanged:\n{}\nDon't parse:\n{}\nThe same, but for a frame count:\n{}\n",
         changed.len(),
         skipped.len(),
         changed.join("\n"),
-        skipped.join("\n")
+        skipped.join("\n"),
+        counts.join("\n")
     );
     // Straight to stderr: the test runner hides what `println!` says when a
-    // test passes, and the skipped demos are to be seen then too.
+    // test passes, and what was let through is to be seen then too.
     std::io::stderr().write_all(summary.as_bytes()).unwrap();
     assert!(changed.is_empty(), "re-encoding changed demos:\n{summary}");
     assert!(
@@ -115,13 +126,8 @@ fn round_trip(source: &[u8]) -> RoundTrip {
         Ok(demo) => demo,
         Err(e) => return RoundTrip::Unreadable(e.to_string()),
     };
-    let engine_counts = demo
-        .directory
-        .entries
-        .first()
-        .is_none_or(|e| e.frame_count == 0);
     outcome(&demo, |written| {
-        assert_same_but_allowed(written, source, engine_counts)
+        assert_same_but_allowed(written, source, &demo)
     })
 }
 
@@ -214,14 +220,23 @@ fn assert_same_unfinished(
     }
 }
 
+/// Whether an entry's `stored` frame count is the engine's own (`engine`, its
+/// network frames) plus command frames that a patch added, of the `commands`
+/// it holds. A recording has commands of its own too, which nothing tells
+/// apart from the added ones, so any number up to all of them will do.
+fn counts_added_commands(stored: i32, engine: i32, commands: usize) -> bool {
+    stored
+        .checked_sub(engine)
+        .and_then(|more| usize::try_from(more).ok())
+        .is_some_and(|more| more <= commands)
+}
+
 /// `written` against `source` entry by entry, allowing only what
 /// [`many_real_recordings_re_encode_byte_for_byte`] allows. `Ok` carries
 /// what was allowed, for the listing; `Err` says what differs.
-fn assert_same_but_allowed(
-    written: &[u8],
-    source: &[u8],
-    compare_counts: bool,
-) -> Result<String, String> {
+fn assert_same_but_allowed(written: &[u8], source: &[u8], demo: &Demo) -> Result<String, String> {
+    let entries = &demo.directory.entries;
+    let compare_counts = entries.first().is_none_or(|e| e.frame_count == 0);
     let i32_at = |b: &[u8], at: usize| i32::from_le_bytes(b[at..at + 4].try_into().unwrap());
     if written[..540] != source[..540] {
         return Err(format!(
@@ -241,13 +256,6 @@ fn assert_same_but_allowed(
         // type, description, flags, CD track, track time; then frames.
         if written[ew..ew + 80] != source[es..es + 80] {
             return Err(format!("directory entry {k}'s fields"));
-        }
-        if compare_counts && written[ew + 80..ew + 84] != source[es + 80..es + 84] {
-            return Err(format!(
-                "directory entry {k}'s frame count: {} for {}",
-                i32_at(written, ew + 80),
-                i32_at(source, es + 80)
-            ));
         }
         let span = |b: &[u8], e: usize| {
             let start = i32_at(b, e + 84) as usize;
@@ -270,6 +278,22 @@ fn assert_same_but_allowed(
             notes += &format!(
                 " (entry {k}: {} bytes past its NextSection dropped)",
                 s.len() - w.len()
+            );
+        }
+        // Last, so a wrong count is never reported for frames that differ.
+        let (engine, stored) = (i32_at(written, ew + 80), i32_at(source, es + 80));
+        if compare_counts && stored != engine {
+            let is_command = |f: &&Frame| matches!(f.frame_data, FrameData::ConsoleCommand(_));
+            let commands = entries[k].frames.iter().filter(is_command).count();
+            // With a tail dropped, the frames missing from the count could be in it.
+            if s.len() != w.len() || !counts_added_commands(stored, engine, commands) {
+                return Err(format!(
+                    "directory entry {k}'s frame count: {engine} for {stored}, with {commands} command frames in it"
+                ));
+            }
+            notes += &format!(
+                " (entry {k}'s count is {} too high, and it holds {commands} command frames)",
+                stored - engine
             );
         }
     }
@@ -461,6 +485,85 @@ mod outcomes {
         let mut source = ci_fixture();
         source[540..544].copy_from_slice(&i32::MAX.to_le_bytes());
         assert!(matches!(round_trip(&source), RoundTrip::Unreadable(_)));
+    }
+
+    /// The fixture as DoD Studio's patcher leaves a demo: `added` commands
+    /// after the playback's first frame, and `more` on top of its frame count.
+    fn patched(added: usize, more: i32) -> Vec<u8> {
+        let mut demo = open_demo_from_bytes(&ci_fixture()).unwrap();
+        let playback = demo.directory.entries.last_mut().unwrap();
+        let is_command = |f: &Frame| matches!(f.frame_data, FrameData::ConsoleCommand(_));
+        let at = playback.frames.iter().position(is_command).unwrap();
+        let command = playback.frames[at].clone();
+        // Only the added ones, so how many there are is known.
+        playback.frames.retain(|f| !is_command(f));
+        playback
+            .frames
+            .splice(1..1, std::iter::repeat_n(command, added));
+        let mut bytes = demo.write_to_bytes().unwrap();
+        let count_at = directory_offset(&bytes) + 4 + 92 + 80;
+        let count = i32::from_le_bytes(bytes[count_at..count_at + 4].try_into().unwrap());
+        bytes[count_at..count_at + 4].copy_from_slice(&(count + more).to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn a_count_that_includes_added_commands_is_the_same() {
+        assert_eq!(same(&patched(6, 0)), "");
+        for more in [1, 6] {
+            let notes = same(&patched(6, more));
+            assert!(
+                notes.contains(&format!("is {more} too high, and it holds 6 command")),
+                "{notes}"
+            );
+        }
+    }
+
+    #[test]
+    fn any_other_wrong_count_is_a_difference() {
+        for (added, more) in [(6, 7), (6, -1), (0, 1), (6, -20_000)] {
+            let source = patched(added, more);
+            let RoundTrip::Changed(why) = round_trip(&source) else {
+                panic!("{more} more with {added} commands was allowed");
+            };
+            assert!(
+                why.starts_with("directory entry 1's frame count:")
+                    && why.contains(&format!("with {added} command frames")),
+                "{why}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_allowed_count_does_not_hide_a_changed_frame() {
+        let source = patched(6, 6);
+        let demo = open_demo_from_bytes(&source).unwrap();
+        let mut written = demo.write_to_bytes().unwrap();
+        let directory = directory_offset(&written);
+        written[directory - 30] ^= 1;
+        let why = assert_same_but_allowed(&written, &source, &demo).unwrap_err();
+        assert!(why.starts_with("entry 1's frames:"), "{why}");
+    }
+
+    /// A second `NextSection` ends the playback: its bytes aren't read, so a
+    /// count that is too high may mean frames that weren't read either.
+    #[test]
+    fn a_count_too_high_with_a_tail_dropped_is_a_difference() {
+        let with_tail = |more| {
+            let mut source = patched(6, more);
+            let directory = directory_offset(&source);
+            let tail = source[directory - NEXT_SECTION..directory].to_vec();
+            source.splice(directory..directory, tail);
+            let moved = directory + NEXT_SECTION;
+            source[540..544].copy_from_slice(&(moved as i32).to_le_bytes());
+            let length_at = moved + 4 + 92 + 88;
+            let length = i32::from_le_bytes(source[length_at..length_at + 4].try_into().unwrap());
+            let longer = length + NEXT_SECTION as i32;
+            source[length_at..length_at + 4].copy_from_slice(&longer.to_le_bytes());
+            round_trip(&source)
+        };
+        assert!(matches!(with_tail(0), RoundTrip::Same(_)));
+        assert!(matches!(with_tail(6), RoundTrip::Changed(_)));
     }
 
     #[test]
