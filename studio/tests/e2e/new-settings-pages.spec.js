@@ -17,6 +17,14 @@ async function openSettings(page, options) {
   await expect(section(page, 'game')).toBeVisible();
 }
 
+/** Ticks a highlight of the first demo for the next capture. */
+async function tickForCapture(page) {
+  await page.locator('#master-demo-table-body .demo-card-file').first().click();
+  const item = page.locator('#detail-streaks-list .highlights-item').nth(1);
+  await item.locator('.highlights-arrow').click();
+  await item.getByRole('button', { name: 'Tick for capture' }).click();
+}
+
 /** The Half-Life list holds `names`; before the boot. */
 const mockInstalls = (page, names) => page.addInitScript((all) => {
   document.addEventListener('DOMContentLoaded', () => {
@@ -97,8 +105,7 @@ test('a row comes and goes with the setting it belongs to', async ({ page }) => 
 test('a field\'s error shows on its row, and is on the field\'s own line again with the look off', async ({ page }) => {
   // With a highlight ticked and no HLAE, Start Capture's reason is on the field.
   await bootNewLook(page, { settings: { hlae_path: '' }, demos: 1 });
-  await page.locator('#master-demo-table-body tr').first().click();
-  await page.locator('#detail-streaks-list .streak-select-cb').first().check();
+  await tickForCapture(page);
   await line(page, 'settings').click();
   const error = row(page, 'hlae').locator('.field-error-line');
   await expect(error).toBeVisible();
@@ -107,6 +114,17 @@ test('a field\'s error shows on its row, and is on the field\'s own line again w
   await row(page, 'newLook').locator('.setting-switch').click();
   await expect(page.locator('.settings-page')).toHaveCount(0);
   await expect(page.locator('#tab-path-routing .input-row:has(#hlae-path-input) + .field-error-line')).toHaveText(text);
+});
+
+test('the line under what happens to a finished take names the Clips page, also once it was changed', async ({ page }) => {
+  await openSettings(page);
+  const takes = row(page, 'afterFinish');
+  await expect(takes).toContainText('Delete them from the Clips page when you are done.');
+  const choice = takes.locator('#config-take-after-finish');
+  await choice.selectOption('recycle');
+  await expect(takes).not.toContainText('from the Clips page');
+  await choice.selectOption('keep');
+  await expect(takes).toContainText('Delete them from the Clips page when you are done.');
 });
 
 test('the section list goes to a section and marks the one being read', async ({ page }) => {
@@ -126,7 +144,7 @@ test('the section list goes to a section and marks the one being read', async ({
 
 test('Studio\'s own jumps to a setting land on it, from any page', async ({ page }) => {
   await openSettings(page, { demos: 1 });
-  await line(page, 'demos').click();
+  await line(page, 'clips').click();
   // The line over Start Capture Batch: each part opens its setting.
   await page.locator('#capture-summary-strip [data-part="mode"]').click();
   await expect(title(page)).toHaveText('Settings');
@@ -141,7 +159,7 @@ test('each page is where it was after another, though they share a scrolling pan
   const pane = page.locator('#pane-details-config');
   const scrolled = () => pane.evaluate((el) => el.scrollTop);
   await line(page, 'demos').click();
-  await expect(page.locator('#detail-streaks-list .highlight-card')).toHaveCount(6);
+  await expect(page.locator('#detail-streaks-list .highlights-item')).toHaveCount(6);
   expect(await scrolled()).toBe(0);
   await pane.evaluate((el) => { el.scrollTop = 40; });
   await line(page, 'settings').click();
@@ -172,7 +190,7 @@ test('the Commands section checks the game\'s config files again when Settings o
 test('keys on Settings, Help and Setup stay off the page beneath', async ({ page }) => {
   await bootNewLook(page, { demos: 3 });
   const picked = () => page.evaluate(() => [...document.querySelectorAll('#master-demo-table-body tr')].findIndex((tr) => tr.classList.contains('table-row-selected')));
-  await page.locator('#master-demo-table-body tr').nth(1).click();
+  await page.locator('#master-demo-table-body .demo-card-file').nth(1).click();
   const before = await picked();
   expect(before).toBe(1);
   await line(page, 'settings').click();
@@ -283,9 +301,9 @@ test('a batch refused for a wrong HLAE path offers its setting', async ({ page }
     h.validate_paths = () => { throw new Error('HLAE executable not found at the specified path.'); };
     h.diagnose_executable_paths = ({ paths }) => paths.map((p) => (/hlae/i.test(p) ? 'not_found' : 'ok'));
   });
-  await page.locator('#master-demo-table-body tr').first().click();
-  await page.locator('.streak-select-cb').first().check();
-  await page.locator('#start-capture-btn').click();
+  await tickForCapture(page);
+  await line(page, 'clips').click();
+  await page.locator('.clips-run-btn').click();
   const toast = page.locator('#toast-container .toast', { hasText: 'HLAE executable not found' });
   await expect(toast).toHaveCount(1);
   await toast.getByRole('button', { name: 'Open the setting' }).click();
