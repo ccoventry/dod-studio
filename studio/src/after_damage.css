@@ -70,6 +70,11 @@
   font-size: 12px;
 }
 
+/* Every tag of it is off in Settings. */
+.after-damage-tags:has(> .highlight-tags[hidden]) {
+  display: none;
+}
+
 .after-damage .highlight-tags {
   margin: 0;
   padding: 0;

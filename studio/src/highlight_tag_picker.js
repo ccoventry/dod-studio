@@ -25,7 +25,7 @@ let off = new Set();
 /** Whether the cards show the tag with this id. */
 export const isTagShown = (id) => !off.has(id);
 
-/** What settings_sync.js saves. */
+/** What settings_sync.js saves; clip_details.js draws a kept clip again once it changed. */
 export const highlightTagSettings = () => ({ hidden_highlight_tags: [...off] });
 
 /** Takes the loaded settings; anything but a list of ids leaves every tag on. */

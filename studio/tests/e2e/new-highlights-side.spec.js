@@ -109,6 +109,19 @@ test('a highlight is one line: what it is, Watch, three marks and an arrow', asy
   await expect(lines(page).last()).toBeInViewport();
 });
 
+test('a line whose tags are all off in Settings is as low as one with none (#1132)', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await bootSide(page);
+  const last = lines(page).nth(5);
+  const tags = last.locator('.highlights-words > div:has(> .highlight-tags)');
+  await expect(tags).toHaveText('Pistol');
+  await page.evaluate(async () => {
+    (await import('/src/highlight_tag_picker.js')).applyHighlightTagSettings({ hidden_highlight_tags: ['pistol'] });
+  });
+  await expect(tags).toBeHidden();
+  expect((await last.boundingBox()).height).toBe((await lines(page).nth(4).boundingBox()).height);
+});
+
 test('a damaged demo with a whole copy in the project says so, and Switch brings the work to it, with Undo (#1584)', async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 600 });
   await bootSide(page, { demos: makeCopies(), name: NAMES.DAMAGED, scanned: true });

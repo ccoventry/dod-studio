@@ -9,9 +9,10 @@
 //
 // To add a tag: a rule in `highlightTags`, its label and tooltip in
 // STRINGS.HIGHLIGHT_TAGS, and its box in Settings: its id in HIGHLIGHT_TAG_IDS
-// (highlight_tag_picker.js) with words in STRINGS.HIGHLIGHT_TAGS.PICKER. A tag that can be wrong stays out until its
-// detection is reliable (docs/highlight_finding.md, #621), or says that it is a
-// work in progress, as the flick does.
+// (highlight_tag_picker.js) with words in STRINGS.HIGHLIGHT_TAGS.PICKER. A tag
+// that can be wrong stays out until its detection is reliable
+// (docs/highlight_finding.md, #621), or says that it is a work in progress, as
+// the flick does.
 
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';

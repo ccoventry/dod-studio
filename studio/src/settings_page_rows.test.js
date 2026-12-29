@@ -25,6 +25,10 @@ describe('the Settings page', () => {
     expect([tabOfSection('commands'), tabOfSection('names')]).toEqual(['tab-custom-commands', null]);
   });
 
+  it('keeps the words of a row whose controls each have their own (#1132)', () => {
+    expect(rows.find((r) => r.id === 'highlightTags').keepLabels).toBe(true);
+  });
+
   it('shows no control twice', () => {
     const nodes = rows.flatMap((r) => r.nodes).map((n) => (Array.isArray(n) ? n[0] : n));
     expect(new Set(nodes).size).toBe(nodes.length);

@@ -297,7 +297,8 @@ html.new-ui #detail-pane .highlights-is-dim .highlights-watch {
   line-height: 1.35;
 }
 
-.highlights-words > div:empty {
+.highlights-words > div:empty,
+.highlights-words > div:has(> .highlight-tags[hidden]) {
   display: none;
 }
 

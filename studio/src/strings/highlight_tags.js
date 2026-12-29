@@ -19,7 +19,7 @@ export const HIGHLIGHT_TAGS_STRINGS = {
       wallshot: { label: 'Wallshot', title: 'A kill through a wall, a floor or a closed door.' },
       corner_shot: { label: 'Corner shot', title: 'A kill through the edge of a wall, a door frame or a window sill.' },
       noscope: { label: 'Noscope', title: 'A sniper rifle kill without the scope.' },
-      flick: { label: 'Flick (WIP)', title: 'Work in progress: a rifle kill right after a really fast mouse movement. It can still be wrong or missing.' },
+      flick: { label: 'Flick (WIP)', title: 'Work in progress: a kill with a rifle or a sniper rifle right after a really fast mouse movement. It can still be wrong or missing.' },
       snipe: { label: 'Snipes', title: 'One bullet from an automatic or a pistol, from a distance, such as BAR snipe.' },
       grenade: { label: 'Grenade', title: 'A kill with a grenade.' },
       melee: { label: 'Melee', title: 'A kill with a knife, spade, bayonet or rifle butt.' },

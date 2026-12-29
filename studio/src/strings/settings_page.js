@@ -53,7 +53,7 @@ export const SETTINGS_PAGE_STRINGS = {
       updateChecks: { label: 'Look for updates' },
       log: { label: 'Activity log', hint: 'What Studio did today, for when something went wrong' },
       clearLogs: { label: 'Clear old logs automatically' },
-      highlightTags: { label: 'Tags on highlights', hint: 'Untick one to leave it off the cards. No highlight is ever hidden by it.' },
+      highlightTags: { label: 'Tags on highlights', hint: 'Off: that tag is left out. The highlight itself always stays.' },
       setupUse: { label: 'What you use Studio for', hint: 'Decides what Setup asks for. Nothing is hidden or switched off.' },
       newLook: { label: 'New look (unfinished)' },
 

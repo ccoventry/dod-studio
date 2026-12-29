@@ -89,13 +89,22 @@ test('a setting changed here is saved as it is in today\'s tabs', async ({ page 
 test('unticking a highlight tag in Settings takes it off the clips, with no dot left behind (#1132)', async ({ page }) => {
   await bootNewLook(page, { demos: 1 });
   await page.evaluate(() => {
-    // Two made-up tag rows beside today's, drawn the way every page draws one.
+    // A made-up row of two tags, drawn the way every page draws one.
     const row = document.createElement('div');
     row.id = 'detail-pane-tags';
     row.innerHTML = '<ul class="highlight-tags"><li class="highlight-tag" data-tag="melee">Melee</li><li class="highlight-tag" data-tag="pistol">Pistol</li></ul>';
     document.querySelector('#detail-pane').append(row);
   });
   await line(page, 'settings').click();
+  await expect(row(page, 'highlightTags').getByRole('group')).toHaveCount(0);
+  for (const width of [1000, 1400]) {
+    await page.setViewportSize({ width, height: 800 });
+    // Each name is beside its switch, not under it.
+    const under = await row(page, 'highlightTags').locator('.control-group').evaluateAll((lines) => lines
+      .filter((node) => node.querySelector('label').getBoundingClientRect().left < node.querySelector('input').getBoundingClientRect().right)
+      .map((node) => node.textContent));
+    expect(under).toEqual([]);
+  }
   await row(page, 'highlightTags').getByLabel('Pistol', { exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.__saved.at(-1)?.hidden_highlight_tags)).toEqual(['pistol']);
   const chips = page.locator('#detail-pane-tags .highlight-tag');

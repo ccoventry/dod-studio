@@ -3833,9 +3833,14 @@ input[type="checkbox"].hd-box-pattern {
 .highlight-tag-boxes {
   display: grid;
   flex: 1 1 100%;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 6px 14px;
   min-width: 0;
+}
+
+/* A long name wraps in itself, never under its box. */
+.highlight-tag-boxes > .control-group {
+  flex-wrap: nowrap;
 }
 
 .input-row > .highlight-tag-boxes {
@@ -3849,7 +3854,7 @@ input[type="checkbox"].hd-box-pattern {
 /* Off in Settings (highlight_tag_picker.js). */
 .highlight-tags[hidden],
 .highlight-tag[hidden] {
-  display: none !important;
+  display: none;
 }
 
 .highlight-tag-flag {

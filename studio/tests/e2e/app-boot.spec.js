@@ -389,7 +389,7 @@ test('the highlight tags have a box each, which loads and saves (#1132)', async 
   await page.goto('/index.html');
   await waitForBoot(page);
   await page.evaluate(() => document.querySelector('[data-tab="tab-pipeline"]').click());
-  const box = (name) => page.locator('#tab-pipeline #config-highlight-tags').getByLabel(name, { exact: true, includeHidden: true });
+  const box = (name) => page.locator('#tab-pipeline #config-highlight-tags').getByLabel(name, { exact: true });
   await expect(box('Pistol')).not.toBeChecked();
   await expect(box('Wallshot')).toBeChecked();
   await box('Wallshot').evaluate((el) => { el.click(); });
