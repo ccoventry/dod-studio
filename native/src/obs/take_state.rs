@@ -20,6 +20,9 @@
 //!   of it, so the clip is whole but its video holds less or more ahead of
 //!   it than planned, or may do ([`lead_ms`](ObsTakeState::lead_ms)): its
 //!   kill times would be off.
+//! - **ran on**: the connection to OBS dropped as the clip ended, and the
+//!   recording was stopped once it was back (`stop_retry`): the clip is
+//!   whole, and its video runs on past it.
 //! - **not recorded**: OBS's recording of the clip did not start (#2271),
 //!   so whatever its folder holds is not the clip's recording.
 //! - **cut by the batch's end**: the batch ended (Cancel, the game closing,
@@ -73,6 +76,11 @@ pub struct ObsTakeState {
     /// where the batch did, not at the clip's end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut_by_batch_end: bool,
+    /// The most the video runs on past the clip's end, in ms, when its stop
+    /// came late (`stop_retry::StoppedClip::ran_on`). Longer than planned
+    /// for that reason, it is no worse a take (`hlcr::take_checks`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran_on_ms: Option<u64>,
 }
 
 /// The lead-in a clip's recording has: the second from its `AUDIO_SYNC`, on
@@ -333,6 +341,7 @@ mod tests {
                 cut_by_batch_end: false,
                 lead_ms: None,
                 lead_prompt: false,
+                ran_on_ms: None,
             },
         );
         assert_eq!(read(block.path()).map(|s| s.recording), Some(true));
@@ -345,6 +354,7 @@ mod tests {
             cut_by_batch_end: false,
             lead_ms: None,
             lead_prompt: false,
+            ran_on_ms: None,
         };
         save(block.path(), late);
         assert_eq!(read(block.path()), Some(late));
@@ -392,6 +402,7 @@ mod tests {
             cut_by_batch_end: false,
             lead_ms: None,
             lead_prompt: false,
+            ran_on_ms: None,
         };
         assert_eq!(state(false, None, false).partial(), None);
         assert_eq!(
@@ -548,6 +559,7 @@ mod tests {
                 cut_by_batch_end: false,
                 lead_ms: None,
                 lead_prompt: false,
+                ran_on_ms: None,
             },
         );
         note_salvaged(&late);
@@ -562,6 +574,7 @@ mod tests {
                 cut_by_batch_end: false,
                 lead_ms: None,
                 lead_prompt: false,
+                ran_on_ms: None,
             })
         );
     }

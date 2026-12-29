@@ -365,6 +365,43 @@ fn nothing_measured_means_no_plan_findings() {
     assert!(plan_findings(Some(&plan(19.0, &[30.0])), None, None, None).is_empty());
 }
 
+/// An OBS take whose stop came 6 s late, after a dropped connection: longer
+/// than planned, with the game waiting on the next clip at its end.
+#[test]
+fn a_take_that_ran_on_past_its_clip_is_not_a_bad_one() {
+    let block = Scratch::new("take_ran_on");
+    let plan = plan(20.0, &[5.0]);
+    let still_at = |at_secs| Finding {
+        at_secs: Some(at_secs),
+        secs: Some(3.0),
+        ..Finding::new(Check::Frozen, Cause::Demo, true)
+    };
+    let left = |frames, still| {
+        let mut found = plan_findings(Some(&plan), Some(60.0), Some(frames), None);
+        found.push(still);
+        kinds(&without_ran_on(found, Some(&plan), block.path()))
+    };
+    let long = [Check::Length, Check::Frozen];
+    assert_eq!(left(26 * 60, still_at(22.0)), long, "no reason known");
+    let state = take_state::ObsTakeState {
+        ran_on_ms: Some(6000),
+        ..Default::default()
+    };
+    take_state::save(block.path(), state);
+    assert_eq!(left(26 * 60, still_at(22.0)), []);
+    assert_eq!(
+        left(26 * 60, still_at(10.0)),
+        [Check::Frozen],
+        "in the clip"
+    );
+    assert_eq!(
+        left(30 * 60, still_at(22.0)),
+        [Check::Length],
+        "longer still"
+    );
+    assert_eq!(left(15 * 60, still_at(22.0)), [Check::Length], "too short");
+}
+
 #[test]
 fn results_made_for_another_plan_are_not_reused() {
     let take = Scratch::new("take_checks_plan_cache");

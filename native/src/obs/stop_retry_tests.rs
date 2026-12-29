@@ -18,6 +18,9 @@ struct AfterTheDrop {
     /// The first stop did arrive: OBS finishes after it has been asked this
     /// often whether it records.
     finishes_after_asks: Option<usize>,
+    /// The first stop did arrive, and OBS takes a while to finish: it refuses
+    /// the second stop, and has finished once it has been asked twice more.
+    refuses_second_stop: bool,
     /// The connection drops at the second stop too.
     drops_again: bool,
 }
@@ -50,6 +53,10 @@ fn dropped_at_the_stop(name: &str, after: impl FnOnce(&Path) -> AfterTheDrop) ->
                 stops += 1;
                 if stops == 1 || now.drops_again {
                     return None;
+                }
+                if now.refuses_second_stop {
+                    now.finishes_after_asks = Some(asks + 2);
+                    return Some(Reply::err("not recording"));
                 }
                 now.recording_into = None;
                 Reply::ok(json!({ "outputPath": file }))
@@ -99,14 +106,19 @@ impl Clip {
         assert!(!self.session.recorded[0].salvaged);
         assert_eq!(self.session.recorded[0].video, self.dest.join("video.mp4"));
         assert_eq!(self.session.take_salvaged(), Vec::<PathBuf>::new());
-        assert_eq!(take_state::read(&self.block), None);
         assert!(!self.session.is_dead());
+        assert_eq!(take_state::partial_take(&self.block), None);
+    }
+
+    /// The take's state on disk, ms its video runs on past the clip.
+    fn ran_on_ms(&self) -> Option<u64> {
+        take_state::read(&self.block).and_then(|state| state.ran_on_ms)
     }
 
     /// What OBS left is kept as a partial take.
     #[track_caller]
     fn assert_partial(&mut self) {
-        assert_eq!(self.session.take_salvaged(), [self.block.clone()]);
+        assert_eq!(self.session.take_salvaged(), vec![self.block.clone()]);
         assert!(take_state::is_salvaged(&self.block));
         assert!(self.session.recorded.iter().all(|r| r.salvaged));
         assert!(self.dest.join("video.mp4").is_file());
@@ -128,6 +140,8 @@ fn a_clip_obs_still_records_after_the_drop_is_stopped_and_whole() {
     clip.stop();
     clip.assert_whole();
     assert_eq!(clip.obs.sent("StopRecord"), 2);
+    let ran_on = clip.ran_on_ms().expect("its length has a reason");
+    assert!(ran_on >= FIRST_STOP_FINISHES_WITHIN.as_millis() as u64);
 
     clip.session.on_marker(&marker("AUDIO_SYNC - Tick 1800"));
     assert_eq!(clip.obs.sent("StartRecord"), 1);
@@ -146,6 +160,32 @@ fn a_clip_obs_is_already_finishing_is_whole_without_a_second_stop() {
     clip.stop();
     clip.assert_whole();
     assert_eq!(clip.obs.sent("StopRecord"), 1);
+    assert_eq!(take_state::read(&clip.block), None, "it ends with the clip");
+}
+
+/// OBS far behind on encoding (#2027) refuses the second stop, since it is
+/// still finishing the first.
+#[test]
+fn a_stop_refused_because_obs_is_already_finishing_is_whole() {
+    let mut clip = dropped_at_the_stop("refused", |dest| AfterTheDrop {
+        recording_into: Some(dest.to_path_buf()),
+        refuses_second_stop: true,
+        ..Default::default()
+    });
+    clip.stop();
+    clip.assert_whole();
+    assert_eq!(clip.obs.sent("StopRecord"), 2);
+    assert_eq!(take_state::read(&clip.block), None, "it ends with the clip");
+}
+
+/// Long enough for the slowest stop measured (4.5 s, #2027), and short enough
+/// that the next clip's start is still inside the game's wait for it.
+#[test]
+fn the_first_stop_gets_its_time_within_the_games_wait() {
+    use super::super::client::{GAME_RECORDING_WAIT_MAX, RECORD_START_FIRST_WAIT};
+    assert!(FIRST_STOP_FINISHES_WITHIN > Duration::from_millis(4500));
+    let next_start = FIRST_STOP_FINISHES_WITHIN + RECORD_SETTLE_TIMEOUT + RECORD_START_FIRST_WAIT;
+    assert!(next_start < GAME_RECORDING_WAIT_MAX);
 }
 
 /// OBS closed and was opened again: nobody knows when the clip's recording

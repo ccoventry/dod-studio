@@ -44,6 +44,17 @@ pub fn scene_switched(scene: &str) -> String {
     format!("🎬 **OBS** — switched to scene `{scene}` (restored afterwards).")
 }
 
+pub const SET_UP_AGAIN: &str = "🎬 **OBS** — checked after the dropped connection: on DoD Studio's \
+     profile and scene, with your own sound muted, for the clips that follow.";
+
+/// `ObsError::NotSetUpAgain`.
+pub fn not_set_up_again(why: impl Display) -> String {
+    format!(
+        "the connection to OBS dropped and came back, but DoD Studio couldn't make sure that OBS \
+         records the game again ({why})"
+    )
+}
+
 pub fn given_back(what: impl Display) -> String {
     format!("🎬 **OBS** — put your own setup back: {what}.")
 }
