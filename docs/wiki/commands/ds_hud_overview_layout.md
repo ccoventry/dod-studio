@@ -21,6 +21,8 @@ ds_hud_overview_layout default
 
 ## Good to know
 
+- It moves the map but doesn't open it: `_cl_minimap 1` shows the full one, `_cl_minimap 2` the small one, and `_cl_minimap 0` none.
+- While you're spectating, the game draws the small map lower than you ask, by about a ninth of the screen's height: 162 pixels at 1440p. Take that off the second number, which can go below 0.
 - Type it alone to see where both maps are now.
 - The map closes while the player you're watching looks through a scope. The game does that, not this command.
 

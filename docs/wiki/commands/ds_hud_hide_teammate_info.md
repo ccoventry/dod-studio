@@ -8,7 +8,7 @@ ds_hud_hide_teammate_info 1
 
 - **Values:** `1` on, `0` off
 - **Default:** `0`, off
-- **Works in:** POV demos
+- **Works in:** POV demos and live play
 
 ## Good to know
 

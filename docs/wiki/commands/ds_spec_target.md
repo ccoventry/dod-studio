@@ -20,6 +20,7 @@ ds_hud_deathmsg players
 ## Good to know
 
 - Works while a demo plays, so a config that runs before the demo is too early. When Studio captures an HLTV demo, it does this itself at every clip.
+- It doesn't change the camera mode. For their first-person view, type `spec_mode 4` too.
 - The numbers belong to one demo: the same player has another number in the next one.
 
 ## Related

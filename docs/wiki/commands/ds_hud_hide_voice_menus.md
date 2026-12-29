@@ -12,7 +12,7 @@ ds_hud_hide_voice_menus 1
 
 ## Good to know
 
-- While it's on, +commandmenu doesn't open in live play either.
+- While it's on, these menus don't show in live play either.
 - The recorded number presses still work, so weapons switch as they did.
 - Server plugins' menus and votes are `ds_hud_hide_plugin_text`.
 

@@ -13,7 +13,7 @@ ds_view_show_own_blood 2
   - `3`: Nearly all
   - `4`: All, blocky up close
 - **Default:** `0`, the game's own
-- **Works in:** POV demos
+- **Works in:** POV demos and live play
 
 ## Good to know
 

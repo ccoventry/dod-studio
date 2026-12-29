@@ -8,7 +8,7 @@ ds_spec_hide_text 1
 
 - **Values:** `1` on, `0` off
 - **Default:** `0`, off
-- **Works in:** POV and HLTV demos
+- **Works in:** POV and HLTV demos, and live play
 
 ## Good to know
 

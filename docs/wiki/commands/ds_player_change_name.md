@@ -18,7 +18,7 @@ A player by SteamID, in every demo:
 
 ## Good to know
 
-- Put a name with spaces in quotes. It can be up to 63 characters.
+- Put the name in quotes if it has spaces or any of `: , ( ) { } '`. It can be up to 63 characters, and can't have a `%`.
 - `self` or a number is a different player in each demo, so add `in` or use a SteamID.
 - `ds_hud_deathmsg players` lists every player's number and SteamID.
 

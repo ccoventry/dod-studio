@@ -66,13 +66,17 @@ class Build(unittest.TestCase):
     def test_only_its_own_stale_pages_are_removed(self):
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)
-            for name in ("ds_gone.md", "Commands-Gone.md", "By-hand.md", "Commands.md"):
+            build_wiki.build(out)
+            (out / "ds_spec_lock.md").rename(out / "ds_gone.md")
+            (out / "Home.md").rename(out / "Old-guide.md")
+            for name in ("ds_by_hand.md", "Commands.md"):
                 (out / name).write_text("old", encoding="utf-8")
             build_wiki.build(out)
             self.assertFalse((out / "ds_gone.md").exists())
-            self.assertFalse((out / "Commands-Gone.md").exists())
-            self.assertEqual((out / "By-hand.md").read_text(encoding="utf-8"), "old")
+            self.assertFalse((out / "Old-guide.md").exists())
+            self.assertEqual((out / "ds_by_hand.md").read_text(encoding="utf-8"), "old")
             self.assertNotEqual((out / "Commands.md").read_text(encoding="utf-8"), "old")
+            self.assertTrue((out / "ds_spec_lock.md").exists())
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ ds_hd_enabled 0
 ## Good to know
 
 - Walls, detail and sky change from the next map, so in Initial Commands it misses a batch's first demo. Models and sprites already loaded change after a restart.
+- The game shows textures at its own `gl_max_size` at most, and its default of 256 shrinks them. Studio's HD Textures page gives the line to raise it.
 
 ## Related
 

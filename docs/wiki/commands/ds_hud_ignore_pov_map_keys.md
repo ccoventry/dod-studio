@@ -12,7 +12,7 @@ ds_hud_ignore_pov_map_keys 1
 
 ## Good to know
 
-- The map itself never draws in a POV demo. The key presses still switch your own `_cl_minimap`, which is what hides the crosshair and the flags.
+- The map itself never draws in a POV demo. Without this setting, the key presses switch your own `_cl_minimap`, which hides the crosshair and the flags.
 - If they're already hidden, type `_cl_minimap 0`.
 
 ## Related

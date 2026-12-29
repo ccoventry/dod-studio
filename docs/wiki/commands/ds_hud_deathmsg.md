@@ -10,11 +10,11 @@ ds_hud_deathmsg max 8
 
 - **Works in:** POV and HLTV demos, and live play
 
-Type `ds_hud_deathmsg` alone to see what's set now and everything it can do. `default` in place of a value puts that part back to the game's own, like `ds_hud_deathmsg offset default`.
+Type `ds_hud_deathmsg` alone to see what's set now and everything it can do. `default` in place of a value puts most parts back to the game's own, like `ds_hud_deathmsg offset default`.
 
 ## Size and place
 
-- `ds_hud_deathmsg max 8`: how many lines show at once, 4 to 127. The game's own is 4.
+- `ds_hud_deathmsg max 8`: how many lines show at once, 4 to 127. The game's own is 4, and `max 4` puts it back.
 - `ds_hud_deathmsg offset 200`: how far down the feed starts, in pixels.
 - `ds_hud_deathmsg scale 2`: weapon icons this many times bigger, 1 to 8. The names keep their size.
 
@@ -50,7 +50,7 @@ A player can be a number, a SteamID or `self`, the recorder of a POV demo. A num
 - `ds_hud_deathmsg replace killer 5 at 7:42 with killer 9`: show it as player 9's kill.
 - `ds_hud_deathmsg replace list`, `ds_hud_deathmsg replace remove 1`, `ds_hud_deathmsg replace clear`: see your changes, drop one, or drop them all.
 
-Before `with`, say which kill: `killer`, `victim`, `at` and `in` (a demo's file name), in any order. It needs a killer or a victim. After `with`, say what changes: `killer`, `victim`, `weapon`, or `hide` alone. Only the kill feed changes, not the scoreboard or the demo.
+Before `with`, say which kill: `killer`, `victim`, `at` and `in` (a demo's file name), in any order. It needs a killer or a victim. `at` is the time on the demo bar, not the round clock, and matches within 2 seconds. After `with`, say what changes: `killer`, `victim`, `weapon`, or `hide` alone. Only the kill feed changes, not the scoreboard or the demo.
 
 - `ds_hud_deathmsg fake 5 9 garand`: add a line that never happened.
 

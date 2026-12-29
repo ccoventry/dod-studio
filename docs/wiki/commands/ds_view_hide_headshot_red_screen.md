@@ -8,7 +8,7 @@ ds_view_hide_headshot_red_screen 1
 
 - **Values:** `1` on, `0` off
 - **Default:** `0`, off
-- **Works in:** POV demos
+- **Works in:** POV demos and live play
 
 ## Good to know
 

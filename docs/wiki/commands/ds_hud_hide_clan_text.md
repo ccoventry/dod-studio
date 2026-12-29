@@ -11,7 +11,7 @@ ds_hud_hide_clan_text 1
 
 ## Good to know
 
-- Set it before the match starts. A countdown that's already showing stays.
+- You can turn it on in the middle of a countdown: it goes at once.
 
 ## Related
 

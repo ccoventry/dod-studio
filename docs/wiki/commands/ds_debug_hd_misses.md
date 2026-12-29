@@ -20,6 +20,10 @@ Forget the list:
 ds_debug_hd_misses clear
 ```
 
+## Good to know
+
+- Needs HD textures on, with `ds_hd_enabled 1`.
+
 ## Related
 
 - [`ds_hd_enabled`](ds_hd_enabled.md)

@@ -67,11 +67,14 @@ SECTIONS = [
     Section("debug", "Debug", "See what DoD Studio is doing, and log it when something's wrong."),
 ]
 
-# Studio's Help and the README link to this name; renaming it breaks them.
+# Links from outside the wiki, Studio's Help among them, use this name.
 INDEX = "Commands"
 A_TO_Z = "Commands-A-to-Z"
 # The pages in docs/wiki/ the sidebar lists first; any others follow by name.
 FIRST_PAGES = ["Home", "Guide"]
+
+# The last line of every page this script writes. GitHub doesn't show it.
+MARKER = "<!-- Written by .github/scripts/build_wiki.py -->"
 
 RELATED = re.compile(r"^- \[`(ds_[a-z0-9_]+)`\]\(\1\.md\)$", re.MULTILINE)
 # A link to another page of the wiki: no address, no in-page anchor.
@@ -229,12 +232,13 @@ def dead_links(written: dict[str, str]) -> list[str]:
 
 
 def remove_stale(wiki_dir: Path, written: dict[str, str]) -> list[str]:
-    """Deletes the pages an earlier build wrote for a name or section that's
-    gone or renamed. Only names this script writes: any other page is left."""
+    """Deletes the pages an earlier build wrote that this one doesn't, for a
+    command or page that's gone or renamed. They carry MARKER; a page made by
+    hand on the wiki doesn't, and is left."""
     stale = [
         page
         for page in sorted(wiki_dir.glob("*.md"))
-        if page.name not in written and page.name.startswith(("ds_", f"{INDEX}-"))
+        if page.name not in written and MARKER in page.read_text(encoding="utf-8")
     ]
     for page in stale:
         page.unlink()
@@ -247,7 +251,7 @@ def build(out_dir: Path) -> list[str]:
     if dead := dead_links(written):
         sys.exit("\n".join(dead))
     for name, text in written.items():
-        (out_dir / name).write_text(text, encoding="utf-8", newline="\n")
+        (out_dir / name).write_text(f"{text.rstrip()}\n\n{MARKER}\n", encoding="utf-8", newline="\n")
     for name in remove_stale(out_dir, written):
         print(f"removed {name}")
     return sorted(written)

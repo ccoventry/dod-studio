@@ -18,7 +18,7 @@ ds_demo_seek_by -0:30
 
 ## Good to know
 
-- Works with demos you open with `viewdemo`, not `playdemo`.
+- Works with demos you open with `viewdemo`, not `playdemo`, once the demo has loaded.
 - Good on a key: `bind f5 "ds_demo_seek_by -10"`. Pressed twice, it goes back 20 seconds.
 
 ## Related

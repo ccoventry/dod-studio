@@ -22,4 +22,5 @@ ds_debug_msglog clear
 
 ## Good to know
 
+- The hook log is a text file in `%APPDATA%\dod-studio\logs`, named `dodstudio_goldsrc_hooks_` and the date.
 - Type it alone to see what's being logged.

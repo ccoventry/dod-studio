@@ -13,7 +13,7 @@ ds_spec_lock 1
 ## Good to know
 
 - Studio turns this on itself when it captures an HLTV demo.
-- Your own keys still change player.
+- Your own keys still change player, except during Review highlights.
 
 ## Related
 

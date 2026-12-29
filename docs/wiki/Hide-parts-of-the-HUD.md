@@ -10,7 +10,7 @@ The game has settings of its own for much of the HUD, and DoD Studio adds one on
 - **Reinforcement clock:** `cl_hud_reinforcements 0`
 - **Icon over teammates' heads:** `cl_identiconmode 0`
 
-The game saves the `cl_hud_` settings and `hud_deathnotice_time` when it closes, so they carry over into live play. Set them back afterwards, or keep them in Studio's Initial Commands.
+The game saves the `cl_hud_` settings and `hud_deathnotice_time` when it closes, so they carry over into live play, also when Studio's Initial Commands set them. Set them back afterwards.
 
 ## With DoD Studio's
 

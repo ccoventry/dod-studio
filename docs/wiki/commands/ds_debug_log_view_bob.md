@@ -1,6 +1,6 @@
 # Log the view bob
 
-Logs the live bob and the recorded bob every frame.
+Writes to the hook log the live bob and the recorded bob every frame.
 
 ```
 ds_debug_log_view_bob 1
@@ -11,6 +11,8 @@ ds_debug_log_view_bob 1
 
 ## Good to know
 
+- In a POV demo it needs `ds_view_follow_cl_bob 1`. An HLTV demo has only the live bob.
+- The hook log is a text file in `%APPDATA%\dod-studio\logs`, named `dodstudio_goldsrc_hooks_` and the date.
 - It's a line for every frame, so turn it off again soon.
 
 ## Related

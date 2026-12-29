@@ -11,6 +11,8 @@ ds_ui_review_keys 0
 - **Values:** `1` on, `0` off
 - **Default:** `1`, on
 
+The keys:
+
 - **Y**, **M**, **N**: Yes, Maybe, No.
 - **R**: play it again.
 - **B**, **Space**: back, or on without an answer.

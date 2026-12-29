@@ -8,7 +8,7 @@ ds_view_gun_fov 90
 
 - **Values:** `0` for the view's own, or 10 to 170
 - **Default:** `0`, the view's own, as the game draws it
-- **Works in:** POV and HLTV demos
+- **Works in:** POV and HLTV demos, and live play
 
 ## Good to know
 

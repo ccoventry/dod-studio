@@ -1,6 +1,6 @@
 # Hide a minimised game another way
 
-A test. While the game runs in the background, a minimised one is hidden in place, not moved off the screen.
+A test. While the game stays behind your other windows, a minimised one is hidden in place, not moved off the screen.
 
 ```
 ds_debug_cloak_instead 1
@@ -11,9 +11,8 @@ ds_debug_cloak_instead 1
 
 ## Good to know
 
-- Needs `ds_capture_run_in_background 1`.
+- Needs `ds_capture_stay_behind 1`.
 
 ## Related
 
 - [`ds_capture_stay_behind`](ds_capture_stay_behind.md)
-- [`ds_capture_run_in_background`](ds_capture_run_in_background.md)

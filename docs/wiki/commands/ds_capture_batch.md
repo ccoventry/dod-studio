@@ -13,7 +13,7 @@ These words go after `ds_capture_batch`:
 - `stop`: end the batch.
 - `hold`: pause at the next clip, once this one is recorded.
 - `go`: carry on after a hold.
-- `away`: put the game behind your other windows.
+- `away`: put the game behind your other windows. Needs `ds_capture_stay_behind 1`.
 - `start "<file>"` and `recording`: Studio's own.
 
 Type `ds_capture_batch` alone to see where the batch is.

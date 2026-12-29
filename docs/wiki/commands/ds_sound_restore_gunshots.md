@@ -9,7 +9,7 @@ ds_sound_restore_gunshots 1
 - **Values:**
   - `0`: Off
   - `1`: On
-  - `2`: On, and writes each one to the hook log
+  - `2`: On, and writes each one to the hook log in `%APPDATA%\dod-studio\logs`
 - **Default:** `0`, off
 - **Works in:** POV and HLTV demos
 

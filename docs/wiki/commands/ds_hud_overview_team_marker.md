@@ -13,6 +13,10 @@ ds_hud_overview_team_marker 1
 - **Default:** `0`, the game's own
 - **Works in:** HLTV demos
 
+## Good to know
+
+- With the game's own files, the team's icon is the same picture as the players', drawn bigger.
+
 ## Related
 
 - [`ds_hud_overview_layout`](ds_hud_overview_layout.md)

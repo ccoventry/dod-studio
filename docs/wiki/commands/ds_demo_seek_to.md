@@ -15,9 +15,9 @@ Jump, then watch player 5:
 ## Good to know
 
 - Works with demos you open with `viewdemo`, not `playdemo`.
-- On the same line as `viewdemo`, it waits until the demo has loaded: `viewdemo mydemo; ds_demo_seek_to 10:05`.
+- While a demo is still loading, a jump is refused. On the same line as `viewdemo`, it waits instead: `viewdemo mydemo; ds_demo_seek_to 10:05`.
 - A command after the time runs once it's there. Put quotes around several: `"spec_mode 4; ds_spec_target 5"`.
-- A long jump takes a second or two. Names, scores and flags are right where it lands.
+- A long jump takes a second or two. Names, scores and flags are right where it lands, unless `ds_demo_seek_skip_between` is on.
 
 ## Related
 

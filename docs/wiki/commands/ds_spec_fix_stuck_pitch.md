@@ -14,7 +14,7 @@ ds_spec_fix_stuck_pitch 0
 
 ## Good to know
 
-- It happens after a POV demo that ended while its player was dead.
+- It can happen after a POV demo that ended while its player was dead.
 - A POV demo played with `dem_forcehltv 1` counts as an HLTV demo here.
 
 ## Related
