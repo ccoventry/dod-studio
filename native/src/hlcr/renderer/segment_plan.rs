@@ -835,6 +835,7 @@ mod tests {
         let tags = FileTags {
             clip: Some("v1/s/t/1/all"),
             kills: Some("v1/9.000/4.510,,"),
+            colours: None,
         };
         let args = join_args(&list, &out, ".mov", tags);
         assert_eq!(

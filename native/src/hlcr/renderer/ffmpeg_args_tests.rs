@@ -132,7 +132,10 @@ fn each_codec_has_its_encoder_and_container() {
         ),
         (HuffYuv, "-c:v huffyuv -pix_fmt yuv422p .avi"),
         (Uncompressed, "-c:v rawvideo -pix_fmt yuyv422 .avi"),
-        (UncompressedRgb, "-c:v rawvideo -pix_fmt bgr24 .avi"),
+        (
+            UncompressedRgb,
+            "-c:v rawvideo -pix_fmt bgr24 -flipped_raw_rgb 1 .avi",
+        ),
     ];
     for (codec, expected) in cases {
         assert_eq!(encode_line(false, codec, ""), expected, "{codec:?}");
@@ -669,6 +672,7 @@ fn a_tagged_mov_render_writes_the_tag_as_a_kept_custom_key_before_the_output() {
         tags: FileTags {
             clip: Some("v1/s/t/1/all"),
             kills: Some("v1/9.000/4.510,hs,K98"),
+            colours: None,
         },
     }
     .to_args();
@@ -801,10 +805,28 @@ fn only_mov_and_mp4_get_the_movflags() {
     let tags = FileTags {
         clip: Some("t"),
         kills: None,
+        colours: None,
     };
     assert_eq!(tag_args(tags, ".mp4").len(), 4);
     assert_eq!(tag_args(tags, ".mkv"), ["-metadata", "dodstudio_clip=t"]);
     assert_eq!(tag_args(tags, ".avi").len(), 2);
+}
+
+/// An AVI has no field for its colours, so a comment says them (#2128); the
+/// other containers' own tags do.
+#[test]
+fn only_an_avi_gets_its_colours_as_a_comment() {
+    let tags = FileTags {
+        colours: Some("BT.709 colours"),
+        ..FileTags::default()
+    };
+    assert_eq!(
+        tag_args(tags, ".avi"),
+        ["-metadata", "comment=BT.709 colours"]
+    );
+    for other in [".mov", ".mp4", ".mkv"] {
+        assert!(tag_args(tags, other).is_empty(), "{other}");
+    }
 }
 
 #[test]
@@ -833,6 +855,7 @@ fn a_real_ffmpeg_render_keeps_the_tag_where_studio_reads_it() {
         let tags = FileTags {
             clip: Some(&tag),
             kills: Some(kills),
+            colours: None,
         };
         let status = std::process::Command::new(&ffmpeg)
             .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])

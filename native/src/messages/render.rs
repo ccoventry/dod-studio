@@ -133,17 +133,6 @@ pub fn colours_name(colours: RenderColours) -> &'static str {
     }
 }
 
-/// Why an AVI's height can't be corrected (#2068).
-pub const NO_AVI_HEIGHT: &str = "no video header found in the file";
-
-/// An Uncompressed RGB video was written, but the height in its header could
-/// not be corrected, so it would play upside down and is not kept (#2068).
-pub fn avi_height_not_corrected(video: impl Display, error: impl Display) -> String {
-    format!(
-        "The render finished, but the picture height in {video} could not be corrected, so it would play upside down: {error}. The file was removed; render the clip again."
-    )
-}
-
 /// FFmpeg couldn't be asked whether it can take the chroma location tag off
 /// the take's frames, so the render runs without that step (#1680).
 pub fn chroma_tag_not_checked(job_id: impl Display, why: impl Display) -> String {

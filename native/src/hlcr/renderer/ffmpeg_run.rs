@@ -14,8 +14,7 @@ use tokio::time::Interval;
 use super::partial_output::{self, Reserved};
 use super::segment_board::CombinedProgress;
 use super::{
-    RenderJob, RenderUpdate, bottom_up_rows, is_exiting, rate_key, record_output_size,
-    remove_partial_output,
+    RenderJob, RenderUpdate, is_exiting, rate_key, record_output_size, remove_partial_output,
 };
 
 /// Runs FFmpeg with `args` for `job` and sends every update up to its
@@ -54,23 +53,12 @@ pub(super) fn finish_render(job: &RenderJob, output: &Reserved<'_>) {
     send_named(job, name_output(job, output));
 }
 
-/// Corrects a finished Uncompressed RGB render's height (`bottom_up_rows`),
-/// learns the render's size for later reservations and gives it its real
-/// name: where it is, or the error to finish the job with. On a failed rename
-/// the render itself is good: it stays under its partial name for the user to
-/// rename, and the error says where.
+/// Learns a finished render's size for later reservations and gives it its
+/// real name: where it is, or the error to finish the job with. The render
+/// itself is good either way: on a failed rename it stays under its partial
+/// name for the user to rename, and the error says where.
 pub(super) fn name_output(job: &RenderJob, output: &Reserved<'_>) -> Result<String, String> {
     let partial = output.partial.as_path();
-    if bottom_up_rows::applies_to(job.is_hud, job.config.target_codec)
-        && let Err(e) = bottom_up_rows::mark_bottom_up(partial)
-    {
-        // Upside down as it is, so nothing worth keeping.
-        let _ = std::fs::remove_file(partial);
-        return Err(crate::messages::render::avi_height_not_corrected(
-            partial.display(),
-            e,
-        ));
-    }
     if let Ok(meta) = std::fs::metadata(partial)
         // The rate `run_render_job` read the frames at, so the key matches
         // the one later jobs' reservations look up (#1918).

@@ -1,7 +1,8 @@
 //! Reading the settings file at start-up: missing (a fresh install), read,
 //! or there but unreadable, which starts Studio with a fresh install's
-//! settings (finishing clips and render colours aside, `defaults_for_existing_install`) and says
-//! so in the activity log and a toast (#1820).
+//! settings (finishing clips and render colours aside,
+//! `defaults_for_existing_install`) and says so in the activity log and a
+//! toast (#1820).
 //! `AppSettings::load_or_default` acts on what this finds.
 
 use crate::messages::settings as msg;

@@ -94,51 +94,43 @@ pub(super) fn avi_frame_count(path: &Path) -> Option<usize> {
 /// An AVI's frame resolution, read from the video stream's `strf`
 /// (`BITMAPINFOHEADER`) chunk — a separate chunk walk from `avi_frame_count`
 /// rather than folding into it, so that function's existing return shape and
-/// tests stay untouched. `biHeight` is signed and negative for a top-down
-/// bitmap, hence the `.abs()`.
+/// tests stay untouched.
 pub(super) fn avi_dimensions(path: &Path) -> Option<(u32, u32)> {
-    let header = avi_header(path)?;
-    let at = video_format_at(&header)?;
-    let width = u32_at(&header, at + 4)?;
-    Some((width, u32_at(&header, at + 8)?.cast_signed().unsigned_abs()))
+    let (width, height) = avi_stored_dimensions(path)?;
+    Some((width, height.unsigned_abs()))
 }
 
-/// The height an AVI's video header gives and where in the file it stands:
-/// positive for a picture stored bottom row first, negative for top row
-/// first. `None` as [`avi_dimensions`].
-pub(super) fn avi_stored_height(path: &Path) -> Option<(u64, i32)> {
-    let header = avi_header(path)?;
-    let at = video_format_at(&header)? + 8;
-    Some((at as u64, u32_at(&header, at)?.cast_signed()))
-}
-
-/// The first [`AVI_HEADER_SCAN_BYTES`] of an AVI file, `None` for any other.
-fn avi_header(path: &Path) -> Option<Vec<u8>> {
+/// An AVI's width and height as its header gives them: the height is positive
+/// for a picture stored bottom row first, and negative for top row first.
+pub(super) fn avi_stored_dimensions(path: &Path) -> Option<(u32, i32)> {
     use std::io::Read;
 
     let mut file = std::fs::File::open(path).ok()?;
     let mut buf = vec![0u8; AVI_HEADER_SCAN_BYTES];
     let read = file.read(&mut buf).ok()?;
     buf.truncate(read);
-    (buf.len() >= 12 && &buf[0..4] == b"RIFF" && &buf[8..12] == b"AVI ").then_some(buf)
-}
 
-/// The little-endian `u32` at `at`, if `bytes` reaches that far.
-fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    let four = bytes.get(at..at.checked_add(4)?)?;
-    Some(u32::from_le_bytes([four[0], four[1], four[2], four[3]]))
-}
+    if buf.len() < 12 || &buf[0..4] != b"RIFF" || &buf[8..12] != b"AVI " {
+        return None;
+    }
 
-/// Where the video stream's `BITMAPINFOHEADER` starts in an AVI's `header`.
-fn video_format_at(header: &[u8]) -> Option<usize> {
+    let u32_at = |b: &[u8], at: usize| -> Option<u32> {
+        b.get(at..at + 4)
+            .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    };
+    let i32_at = |b: &[u8], at: usize| -> Option<i32> {
+        b.get(at..at + 4)
+            .map(|s| i32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    };
+
     let mut pos = 12usize;
     // `strf` describes whatever `strl`/`strh` it follows — this is only ever
     // set true right after a video `strh`, so the very next `strf` this
     // walk sees is guaranteed to be the video stream's, not audio's.
     let mut awaiting_video_strf = false;
-    while pos + 8 <= header.len() {
-        let id = &header[pos..pos + 4];
-        let size = u32_at(header, pos + 4)? as usize;
+    while pos + 8 <= buf.len() {
+        let id = &buf[pos..pos + 4];
+        let size = u32_at(&buf, pos + 4)? as usize;
         let body = pos + 8;
 
         match id {
@@ -147,9 +139,13 @@ fn video_format_at(header: &[u8]) -> Option<usize> {
                 continue;
             }
             b"strh" => {
-                awaiting_video_strf = header.get(body..body + 4) == Some(b"vids");
+                awaiting_video_strf = buf.get(body..body + 4) == Some(b"vids");
             }
-            b"strf" if awaiting_video_strf => return Some(body),
+            b"strf" if awaiting_video_strf => {
+                let width = u32_at(&buf, body + 4)?;
+                let height = i32_at(&buf, body + 8)?;
+                return Some((width, height));
+            }
             _ => {}
         }
 

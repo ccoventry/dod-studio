@@ -8,8 +8,7 @@ use super::kill_times::{self, NoKillTimes};
 use super::scanner::{ClipData, ClipType};
 use lock_recover::lock_or_recover;
 
-// Also what a combine's test makes its clips with (#2068).
-pub(crate) mod bottom_up_rows;
+mod bottom_up_rows;
 mod chroma_siting;
 mod clip_frames;
 // Also a combine's, for clips of both colours (#2128).

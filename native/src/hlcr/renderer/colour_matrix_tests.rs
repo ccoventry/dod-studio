@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use super::*;
+use crate::hlcr::combine::{self, ClipColours};
 use crate::hlcr::renderer::real_render_tests::{ONE_PIECE, SEGMENTED, SIZE, TestTake, ffmpeg};
 use crate::test_support::{Scratch, ffmpeg_has_encoder, required_test_ffmpeg};
 
@@ -92,9 +93,8 @@ fn picture_line(exe: &Path, video: &Path) -> String {
 
 /// A red take rendered with `codec` holds BT.709 red and says so, and with the
 /// old choice what FFmpeg makes of it alone. FFmpeg prints `bt709` once when
-/// matrix, primaries and transfer all say it, and `a/b/c` when they differ; of
-/// DNxHR it names only the matrix, though the MOV has all three. An AVI holds
-/// no tags.
+/// matrix, primaries and transfer all say it, and `a/b/c` when they differ. An
+/// AVI holds no tags. Combine Clips reads both rightly from either.
 async fn check_red(take: &TestTake<'_>, codec: RenderCodec) {
     let close = |stored: [u8; 3], expected: [u8; 3]| {
         let near = |(s, e): (&u8, &u8)| s.abs_diff(*e) <= 1;
@@ -107,17 +107,22 @@ async fn check_red(take: &TestTake<'_>, codec: RenderCodec) {
     if new.extension().is_some_and(|e| e != "avi") {
         assert!(line.contains("bt709"), "{codec:?}: {line}");
         let all_three = !line.contains("bt709/") && !line.contains("/bt709");
-        assert!(
-            all_three || codec == RenderCodec::DnxHr,
-            "{codec:?}: {line}"
-        );
+        assert!(all_three, "{codec:?}: {line}");
     }
+    assert_eq!(colours_of(take.ffmpeg, &new).await, ClipColours::Bt709);
     let old = take.render(codec, RenderColours::Untagged).await;
     close(stored_yuv(take.ffmpeg, &old), RED_BT601);
     let line = picture_line(take.ffmpeg, &old);
-    // FFmpeg calls every DNxHR picture BT.709, the old ones too.
-    let untagged = !line.contains("bt709");
-    assert!(untagged || codec == RenderCodec::DnxHr, "{codec:?}: {line}");
+    // FFmpeg calls the matrix of every DNxHR picture BT.709, but this one's
+    // primaries and transfer unknown.
+    let untagged = !line.contains("bt709") || line.contains("bt709/unknown/unknown");
+    assert!(untagged, "{codec:?}: {line}");
+    let read = colours_of(take.ffmpeg, &old).await;
+    assert_eq!(read, ClipColours::FfmpegDefault, "{codec:?}");
+}
+
+async fn colours_of(exe: &Path, video: &Path) -> ClipColours {
+    combine::probe(exe, video).await.expect("a clip").colours
 }
 
 #[tokio::test]
@@ -142,7 +147,7 @@ async fn a_red_take_renders_to_bt709_red_in_every_software_codec() {
     }
 }
 
-/// The join of a long take's segments keeps their tags.
+/// The join of a long take's segments keeps their tags, and marks an AVI.
 #[tokio::test]
 #[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn a_red_take_rendered_in_segments_is_bt709_too() {
@@ -155,7 +160,9 @@ async fn a_red_take_rendered_in_segments_is_bt709_too() {
         is_hud: false,
     };
     take.write("color=0xff0000");
-    check_red(&take, RenderCodec::ProRes422).await;
+    for codec in [RenderCodec::ProRes422, RenderCodec::HuffYuv] {
+        check_red(&take, codec).await;
+    }
 }
 
 #[tokio::test]

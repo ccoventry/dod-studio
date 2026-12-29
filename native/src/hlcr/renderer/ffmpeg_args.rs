@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use super::{bottom_up_rows, colour_matrix};
 use crate::hlcr::config::{RenderCodec, RenderConfig};
 use crate::hlcr::scanner::{ClipData, ClipType};
 
@@ -120,6 +121,7 @@ pub(super) fn encode_settings(is_hud: bool, config: &RenderConfig) -> Result<Enc
             }
             RenderCodec::UncompressedRgb => {
                 codec_args.extend_from_slice(&["-c:v", "rawvideo", "-pix_fmt", "bgr24"]);
+                codec_args.extend_from_slice(&bottom_up_rows::STORED);
                 ".avi"
             }
             // No allow-list, no parsing beyond the whitespace split --
@@ -443,6 +445,8 @@ pub(super) struct FileTags<'a> {
     pub(super) clip: Option<&'a str>,
     /// Where the kills are in the video (`kill_times`), when the take says.
     pub(super) kills: Option<&'a str>,
+    /// The mark of BT.709 colours, for an AVI (`colour_matrix::avi_mark`).
+    pub(super) colours: Option<&'a str>,
 }
 
 impl<'a> FileTags<'a> {
@@ -450,6 +454,7 @@ impl<'a> FileTags<'a> {
         Self {
             clip: job.config.clip_tag.as_deref(),
             kills: job.kill_times.as_deref().ok(),
+            colours: colour_matrix::avi_mark(job.is_hud, &job.config),
         }
     }
 }
@@ -458,13 +463,15 @@ impl<'a> FileTags<'a> {
 /// MOV and MP4 keep a custom key only with `use_metadata_tags` (without it
 /// FFmpeg drops the key); MKV keeps any key as it is. AVI keeps no custom key
 /// at all, so an AVI render is found by its stream tag or fingerprint
-/// instead, and its kill times are in `kill_list`. `-movflags` is left off
+/// instead, and its kill times are in `kill_list`; it does keep a comment,
+/// which says what only its colours need said (#2128). `-movflags` is left off
 /// every other container so a Custom render's own `-movflags` stays the only
 /// one.
 pub(super) fn tag_args(tags: FileTags, file_ext: &str) -> Vec<String> {
     let mut args: Vec<String> = [
         (crate::hlcr::clip_id::METADATA_KEY, tags.clip),
         (crate::hlcr::kill_times::METADATA_KEY, tags.kills),
+        ("comment", tags.colours.filter(|_| file_ext == ".avi")),
     ]
     .iter()
     .filter_map(|(key, value)| Some(format!("{key}={}", (*value)?)))
