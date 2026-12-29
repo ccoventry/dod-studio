@@ -303,6 +303,7 @@ pub(super) async fn render_segment(
         clip: &job.clip,
         plan: render.plan,
         segment,
+        picture_filter: job.picture_filter,
         encode: render.encode,
         threads,
         out_file: &held.partial,

@@ -390,6 +390,10 @@ pub(super) struct FfmpegArgs<'a> {
     pub(super) clip: &'a ClipData,
     /// The rate the BMP frames are read at (`take_meta::render_fps`).
     pub(super) fps: u32,
+    /// A filter for the main picture, before its encoder
+    /// (`chroma_siting::filter_for`). Never one for the HUD pass, whose
+    /// merge is a `-filter_complex`.
+    pub(super) picture_filter: Option<&'a str>,
     pub(super) encode: &'a Encode<'a>,
     pub(super) threads: usize,
     pub(super) out_file: &'a Path,
@@ -400,6 +404,9 @@ impl FfmpegArgs<'_> {
     pub(super) fn to_args(&self) -> Vec<String> {
         let mut args: Vec<String> = vec!["-y".to_string(), "-hide_banner".to_string()];
         args.extend(input_args(self.clip, self.fps));
+        if let Some(filter) = self.picture_filter {
+            args.extend(["-vf", filter].map(str::to_string));
+        }
         args.extend(self.encode.video_args.iter().map(|s| s.to_string()));
         args.extend(["-threads".to_string(), self.threads.to_string()]);
         args.extend(

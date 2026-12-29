@@ -42,6 +42,11 @@ class AreaTests(unittest.TestCase):
     def test_docs_only_runs_nothing(self):
         self.assertEqual(on(["docs/README.md", "CLAUDE.md", "tools/agent-kit/README.md"]), set())
 
+    def test_the_wiki_and_the_lists_it_is_built_from_run_its_tests(self):
+        self.assertEqual(on(["docs/wiki/commands/ds_spec_lock.md"]), {"web_python"})
+        for path in ("goldsrc-hooks/ui/Commands.txt", "goldsrc-hooks/src/old_names.rs"):
+            self.assertIn("web_python", on([path]), path)
+
     def test_a_readme_inside_a_crate_still_counts_for_the_crate(self):
         self.assertEqual(on(["goldsrc-hooks/README.md"]), {"rust", "hooks"})
 
@@ -67,8 +72,8 @@ class AreaTests(unittest.TestCase):
         self.assertEqual(on(["studio/src-tauri/tauri.conf.json"]), {"rust", "frontend"})
 
     def test_native_runs_rust_and_hooks_only_for_the_files_hook_tests_read(self):
-        self.assertEqual(on(["native/src/capture_engine.rs"]), {"rust"})
-        self.assertEqual(on(["native/src/sys/studio_pipe.rs"]), {"rust", "hooks"})
+        self.assertEqual(on(["native/src/capture_engine.rs"]), {"rust", "ffmpeg"})
+        self.assertEqual(on(["native/src/sys/studio_pipe.rs"]), {"rust", "hooks", "ffmpeg"})
 
     def test_parser_crates_run_rust_hooks_and_wasm(self):
         self.assertEqual(on(["analysis/src/kill.rs"]), {"rust", "hooks", "web_python"})
@@ -93,7 +98,7 @@ class AreaTests(unittest.TestCase):
     def test_a_hook_source_beside_a_hook_tool_still_runs_rust_and_hooks(self):
         self.assertEqual(on(["goldsrc-hooks/tools/game_probe.py", "goldsrc-hooks/src/lib.rs"]),
                          {"rust", "hooks", "web_python"})
-        self.assertEqual(on(["goldsrc-hooks/ui/Commands.txt"]), {"rust", "hooks"})
+        self.assertEqual(on(["goldsrc-hooks/ui/Commands.txt"]), {"rust", "hooks", "web_python"})
 
     def test_hd_scripts_run_the_hd_tools_job(self):
         # Their tests need numpy, Pillow and SciPy, so they have a job of their
@@ -104,7 +109,7 @@ class AreaTests(unittest.TestCase):
 
     def test_the_apps_wheel_list_runs_the_hd_tools_job(self):
         # The job installs the versions python.rs downloads (hd_tools_pins.py).
-        self.assertEqual(on(["native/src/hd/python.rs"]), {"rust", "hd_tools"})
+        self.assertEqual(on(["native/src/hd/python.rs"]), {"rust", "hd_tools", "ffmpeg"})
         self.assertNotIn("hd_tools", on(["native/src/hd/build.rs"]))
 
     def test_windows_separators_are_normalised(self):

@@ -203,7 +203,8 @@ fn with_twins(
     rows
 }
 
-/// Every `.dem` in `folder`, or under it when `recursive`.
+/// Every `.dem` in `folder`, or under it when `recursive`, less the test-made
+/// ones (`test_demos`).
 fn demos_in(folder: &Path, recursive: bool, cancel: &AtomicBool) -> Vec<PathBuf> {
     let mut demos = Vec::new();
     if recursive {
@@ -218,6 +219,7 @@ fn demos_in(folder: &Path, recursive: bool, cancel: &AtomicBool) -> Vec<PathBuf>
                 }),
         );
     }
+    crate::test_demos::leave_out(folder, &mut demos);
     demos
 }
 
@@ -362,6 +364,14 @@ mod tests {
 
     fn row<'a>(found: &'a Listing, name: &str) -> &'a OldDemo {
         found.old.iter().find(|d| d.path.ends_with(name)).unwrap()
+    }
+
+    #[test]
+    fn a_test_made_demo_is_left_out() {
+        let dir = Scratch::new("p47_find_test_made");
+        std::fs::write(dir.join("old.dem"), as_protocol_47(&recording(1))).unwrap();
+        std::fs::write(dir.join("dstest_old.dem"), as_protocol_47(&recording(2))).unwrap();
+        assert_eq!(names(&find(&dir).old), vec!["old.dem"]);
     }
 
     #[test]
