@@ -75,10 +75,14 @@ class FakeGitHub:
 
 class FakeGit:
     tree = "wt"
+    runs_from_it = False
 
     def __init__(self):
         self.done, self.clashes, self.behind, self.calls, self.commits = {}, {}, 0, [], 0
         self.hand, self.reviewed, self.inside, self.left = [], set(), set(), None
+
+    def holds_file(self, file):
+        return self.runs_from_it
 
     def fetch(self, prs):
         self.calls.append("fetch")
@@ -405,6 +409,14 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(mb.main(["1"], github, git, self.store()), 0)
         self.assertEqual(git.calls, ["clean up"])
 
+    def test_the_copy_in_the_folder_it_deletes_refuses_to_run(self):
+        git, github, out = FakeGit(), FakeGitHub(pull(1)), io.StringIO()
+        git.runs_from_it = True
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(mb.main(["1"], github, git, self.store()), 1)
+        self.assertIn("run it from the main checkout", out.getvalue())
+        self.assertEqual((git.calls, github.calls), ([], []))
+
     def test_a_waiver_for_a_pr_not_given_is_named(self):
         code, said = self.run_main(["1", "--dry-run", "2", "--skip-findings-check", "99"], FakeGitHub(pull(1), pull(2)),
                                    self.store())
@@ -664,7 +676,9 @@ class GitTests(unittest.TestCase):
         self.land()
         self.git("worktree", "lock", str(self.batch.tree))
         self.assertIn("lock", self.batch.clean_up("batch/1-2-3"))
-        self.assertTrue(self.batch.known("batch/1-2-3"))
+        self.assertTrue(self.batch.is_worktree())
+        self.assertTrue(self.batch.holds_file(self.batch.tree / "a.txt"))
+        self.assertFalse(self.batch.holds_file(mb.__file__))
 
     def failing(self, *words):
         """`git <words...>` fails from here on, as when Windows refuses it."""
@@ -683,13 +697,37 @@ class GitTests(unittest.TestCase):
         with self.failing("worktree", "move"):
             self.assertIn("open in another program", self.batch.clean_up("batch/1-2-3"))
         self.assertTrue(self.batch.is_worktree())
-        self.assertTrue(self.batch.known("batch/1-2-3"))
+        self.assertFalse(self.batch.known("batch/1-2-3"))
+        self.batch.open_branch("batch/7")
+        self.assertIsNone(self.batch.clean_up("batch/7"))
+        self.assertFalse(self.batch.tree.exists())
+
+    def test_the_folder_of_the_next_group_is_not_the_merged_ones_to_delete(self):
+        self.join(1)
+        self.land()
         self.batch.open_branch("batch/7")
         self.assertIsNone(self.batch.clean_up("batch/1-2-3"))
         self.assertFalse(self.batch.known("batch/1-2-3"))
-        self.assertTrue(self.batch.is_worktree(), "the next group's folder is not the merged one's to delete")
+        self.assertTrue(self.batch.is_worktree())
+
+    def test_files_git_is_told_not_to_list_are_kept_too(self):
+        self.join(1)
+        self.land()
+        self.git("config", "status.showUntrackedFiles", "no")
+        (self.batch.tree / "notes.txt").write_text("mine", encoding="utf-8")
+        self.assertIn("aren't committed", self.batch.clean_up("batch/1-2-3"))
+        self.assertTrue((self.batch.tree / "notes.txt").exists())
+
+    def test_a_leftover_deleted_by_hand_blocks_no_later_clean_up(self):
+        self.join(1)
+        self.land()
+        aside = self.batch.tree.with_name("wt-old-1")
+        with self.failing("worktree", "remove"):
+            self.batch.clean_up("batch/1-2-3")
+        shutil.rmtree(aside)
+        self.batch.open_branch("batch/7")
         self.assertIsNone(self.batch.clean_up("batch/7"))
-        self.assertFalse(self.batch.tree.exists())
+        self.assertFalse(self.batch.tree.exists() or aside.exists())
 
     def test_a_program_standing_in_the_folder_blocks_nothing_for_good(self):
         # On Windows the first clean-up is refused; elsewhere it goes through.
@@ -701,11 +739,11 @@ class GitTests(unittest.TestCase):
             inside.stdout.readline()
             said = self.batch.clean_up("batch/1-2-3")
             self.assertEqual(said is None, not self.batch.tree.exists(), said)
+            self.assertFalse(self.batch.known("batch/1-2-3"), said)
             self.batch.open_branch("batch/7")
         finally:
             inside.communicate(b"\n")
-        for branch in ("batch/1-2-3", "batch/7"):
-            self.assertIsNone(self.batch.clean_up(branch))
+        self.assertIsNone(self.batch.clean_up("batch/7"))
         self.assertFalse(self.batch.tree.exists())
         self.assertEqual(self.git("branch", "--list", "batch/*"), "")
 
@@ -713,7 +751,7 @@ class GitTests(unittest.TestCase):
         self.join(1)
         self.land()
         with self.failing("worktree", "remove"):
-            self.assertRegex(self.batch.clean_up("batch/1-2-3"), "delete what is left of .*wt-old-1 by hand")
+            self.assertRegex(self.batch.clean_up("batch/1-2-3"), "wt-old-1 is left: look at what it holds")
         self.batch.open_branch("batch/7")
         self.assertIsNone(self.batch.clean_up("batch/7"))
         self.assertTrue(self.batch.tree.with_name("wt-old-1").exists(), "never deleted without git's word")

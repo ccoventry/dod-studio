@@ -22,7 +22,8 @@ is checked before the first one is built. For each group:
      as merged even when that PR's own rules are not met, so nothing else would catch a late push;
   5. the PR is merged with a merge commit, and every PR in it must then read as merged.
 It stops at the first problem; up to step 4 nothing in that group has landed then. Run the same
-command again to go on: what is built, pushed or open is found and used, from another clone too.
+command again, from the main checkout, to go on: what is built, pushed or open is found and used,
+from another clone too.
 
 By hand: a clash stops it with the merge open in the worktree. Solve it there, commit with the
 message git offers, run the same command again. Or leave that PR out, in a later group. The PR
@@ -38,6 +39,7 @@ it shares merge_train.py's lock, so the two never merge at once; between clones 
 "up to date with dev" keeps an untested mix out.
 """
 import argparse
+import itertools
 import json
 import re
 import subprocess
@@ -237,6 +239,10 @@ class Git:
         return (self.tree / ".git").is_file() and any(Path(line[len("worktree "):]).resolve() == self.tree.resolve()
                    for line in listed if line.startswith("worktree "))
 
+    def holds_file(self, file):
+        """Whether `file` is in the folder. The script can't delete the folder it runs from."""
+        return Path(file).resolve().is_relative_to(self.tree.resolve())
+
     def open_tree(self):
         """The worktree, made when it isn't there, with nothing half-done in it."""
         if not self.tree.exists():
@@ -355,18 +361,16 @@ class Git:
         then emptied it and dropped its link: a folder nobody owns, in the next group's way. A rename is
         refused whole, so the folder is moved aside first and stays a working one when that fails. Only
         git deletes here, and only a folder it lists as this clone's worktree."""
-        aside = next(p for n in range(1, 100)
+        aside = next(p for n in itertools.count(1)
                      if not (p := self.tree.with_name(f"{self.tree.name}-old-{n}")).exists())
         try:
             gh_util.git(["worktree", "move", str(self.tree), str(aside)])
         except ToolError as e:
-            raise ToolError(f"{self.tree} is open in another program, or locked. Close that and run this again; the"
-                            f" next group can use the folder all the same ({e})") from e
+            return f"{self.tree} stays, for the next group to use: is it open in another program, or locked? ({e})"
         try:
-            gh_util.run(["git", "switch", "--quiet", "--detach"], cwd=aside)  # what stays doesn't hold the branch
             gh_util.git(["worktree", "remove", str(aside)])
         except ToolError as e:
-            return f"delete what is left of {aside} by hand, nothing needs it ({e})"
+            return f"{aside} is left: look at what it holds, then delete it by hand ({e})"
         return None
 
     def clean_up(self, branch):
@@ -380,13 +384,14 @@ class Git:
                 return None
             if gh_util.git(["rev-list", "--count", f"origin/{BASE}..{branch}"]).strip() != "0":
                 return f"{branch} holds commits that did not go in: kept, with {self.tree}"
+            gh_util.git(["worktree", "prune"])  # a folder deleted by hand still holds the branch, and its name
             if self.tree.exists() and not self.is_worktree():
                 left = f"{self.tree} is not a worktree of this clone: look at what it holds, then move or delete it"
             elif self.tree.exists() and self._in_tree("branch", "--show-current") == branch:
-                if self._in_tree("status", "--porcelain"):
+                if self._in_tree("status", "--porcelain", "--untracked-files=normal"):
                     return f"{self.tree} holds files that aren't committed: kept, with {branch}"
+                self._in_tree("switch", "--quiet", "--detach")  # a folder that stays doesn't hold the branch
                 left = self.remove_tree()
-            gh_util.git(["worktree", "prune"])  # a folder deleted by hand still holds the branch
             gh_util.git(["branch", "--quiet", "-D", branch])
         except ToolError as e:
             return str(e)
@@ -623,6 +628,9 @@ def main(argv=None, github=None, git=None, store=None):
             locked = store.acquire([], tool=TOOL)[0]
             if not locked:
                 raise Stop("another merge is running (merge_train.py status): wait for it")
+            if batch.git.holds_file(__file__):
+                raise Stop(f"this copy of the script is in {batch.git.tree}, the folder it works in and deletes: run"
+                           " it from the main checkout")
             for group in groups(args.prs):
                 if set(group) <= set(merged):
                     batch.clean_up(branch_name(group))  # a run that ended between the merge and this
