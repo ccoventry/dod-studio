@@ -52,7 +52,7 @@ export async function startNewUi({ session, getDemos, getTakeIndex, reviewMode, 
   const box = document.querySelector(BOX);
   document.querySelector('#new-ui-row').style.display = '';
   const shell = createPageShell({ getProject: () => projectSummary({ session, demos: getDemos(), takeIndex: getTakeIndex() }) });
-  const demosPage = createDemosPage({ getDemos, reviewMode });
+  const demosPage = createDemosPage({ getDemos, reviewMode, persist });
   const pages = [shell, demosPage, createClipsPage({ getDemos, getTakeIndex, ...clips })];
   const show = () => pages.forEach((page) => page.show());
   // The frame last: the pages stand in it.

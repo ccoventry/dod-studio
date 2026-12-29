@@ -35,6 +35,7 @@ import { SETUP_STRINGS } from './strings/setup.js';
 import { REPORT_STRINGS } from './strings/report.js';
 import { NEW_UI_STRINGS } from './strings/new_ui.js';
 import { DEMOS_PAGE_STRINGS } from './strings/demos_page.js';
+import { LIKELY_KEEPS_STRINGS } from './strings/likely_keeps.js';
 import { CLIPS_BATCH_STRINGS } from './strings/clips_batch.js';
 import { CLIPS_PAGE_STRINGS } from './strings/clips_page.js';
 import { FIND_BY_PLAYER_STRINGS } from './strings/find_by_player.js';
@@ -67,6 +68,7 @@ export const STRINGS = {
   ...REPORT_STRINGS,
   ...NEW_UI_STRINGS,
   ...DEMOS_PAGE_STRINGS,
+  ...LIKELY_KEEPS_STRINGS,
   ...CLIPS_BATCH_STRINGS,
   ...CLIPS_PAGE_STRINGS,
   ...FIND_BY_PLAYER_STRINGS,

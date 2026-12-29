@@ -841,6 +841,16 @@ export async function reviewLibraryGet(keys) {
     });
 }
 
+/** Every mark in the review library, as reviewLibraryGet gives a demo's. */
+export async function reviewLibraryAll() {
+  return invoke("review_library_all")
+    .catch((err) => {
+      console.error("IPC Execution Error (review_library_all):", err);
+      showToast(STRINGS.IPC.reviewLibraryFailed(err), 'error', 8000);
+      throw err;
+    });
+}
+
 /** Saves one demo's changed highlights to the review library (#848):
  *  `changes` maps a highlight id to its entry, or null to remove it. */
 export async function reviewLibraryUpdate(key, name, changes) {

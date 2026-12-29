@@ -102,8 +102,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
-    // Raised to 865 by the new look's switch (#2454), one more such field.
-    ("studio/src-tauri/src/settings_manager.rs", 865),
+    // Raised to 865 by the new look's switch (#2454), one more such field, and
+    // to 890 by Likely Keeps' ticks (#2463), three more.
+    ("studio/src-tauri/src/settings_manager.rs", 890),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit). Raised by the
     // Clips page's "Stop after this clip": it asks whether a take is still
