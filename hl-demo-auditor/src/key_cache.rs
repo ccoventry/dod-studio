@@ -13,8 +13,8 @@
 //! missing or from another version starts it empty, and that costs the next
 //! scan time. For a backup that is only in the cloud by now it is the only
 //! proof there is (#1331), so what is remembered of a whole file stays until
-//! that file is known to be gone, or not to be that any more, and a file of this cache that can't be read
-//! is never written over.
+//! that file is known to be gone, to have changed or to be unreadable, and a
+//! file of this cache that can't be read is never written over.
 
 use crate::volumes::Volumes;
 use crate::{ContentHashes, Stamp, ZipDemoEntry, canonical_unopened};

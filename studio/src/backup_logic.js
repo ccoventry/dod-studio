@@ -194,7 +194,7 @@ export function afterCompare(demos, report) {
   return demos.map((demo) => {
     const compared = byDemo.get(demo.path) ?? [];
     const has = (found) => compared.some((c) => c.found === found);
-    const isRepaired = has('same');
+    const isRepaired = has('same') && !wentBad.has(demo.path);
     const went_bad = !isRepaired && (demo.went_bad || wentBad.has(demo.path));
     const isUntold = wentBad.has(demo.path) && !has(WENT_BAD);
     const went_bad_note = isRepaired ? '' : (isUntold && S.DEMO_WENT_BAD) || demo.went_bad_note;

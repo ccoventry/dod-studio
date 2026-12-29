@@ -1089,3 +1089,13 @@ fn a_copy_studio_made_that_can_not_be_read_stays_its_own() {
     let report = compare_with(&f, &pair, Answer::CantTell, on_disk, &cancel, &mut |_| {});
     assert_eq!(found(&report), [Found::Same]);
 }
+
+#[test]
+fn a_demo_whose_folder_is_gone_is_named_once_for_all_its_backups() {
+    let f = Folders::new("again_demo_folder_gone");
+    let demo = f.write("demos/a.dem", &long_demo(1));
+    let copies = ["1", "2"].map(|n| f.write(&format!("backup/{n}.dem"), &long_demo(1)));
+    let pair = [with_copies(&demo, &[&copies[0], &copies[1]])];
+    fs::remove_dir_all(f.path("demos")).unwrap();
+    assert_eq!(read_again(&f, &pair).failed.len(), 1);
+}

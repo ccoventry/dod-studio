@@ -273,6 +273,11 @@ describe('Read Backups Again', () => {
     const same = { demo: 'a', copy: early.path, found: 'same', read_whole_at: 9, why: null };
     const [good] = afterCompare([cut], { compared: [same], failed: [], in_cloud: [], went_bad: [] });
     expect([good.went_bad, good.went_bad_note, backupTotals([good]).wentBad]).toEqual([false, '', 0]);
+    // One copy went the same way as the demo: the other one is still the good one.
+    const mixed = [same, { ...same, copy: late.path, found: 'demo_went_bad', why: 'Keep that copy.' }];
+    const [both] = afterCompare([demo('a', [early, late])], { compared: mixed, failed: [], in_cloud: [], went_bad: ['a'] });
+    expect([both.went_bad, both.no_backup]).toEqual([true, ['Keep that copy.']]);
+    expect(compareResultLine({ ...report, went_bad: [], from_memory: 2 }, '1.0 s', true)).toMatch(/^Cancelled\. .* 2 files were read from Windows' memory/);
     expect(compareResultLine(report, '1.0 s', true)).toBe('Cancelled. What was read by then counts. 1 demo went bad, so keep its backup (see the list).');
     const [unread] = afterCompare([demo('a', [early])], { ...report, compared: [{ demo: 'a', copy: early.path, found: 'unreadable', why: 'x' }] });
     expect([demoState(unread), demosToCopy([unread])]).toEqual(['missing', []]);
