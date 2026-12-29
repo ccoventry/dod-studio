@@ -62,6 +62,8 @@ fn test_deserialize_ignores_legacy_allocation_strategy_field() {
     assert!(!settings.pinned_folders_reviewed);
     // Settings saved before #531 keep walking into subfolders.
     assert!(settings.scan_include_subfolders);
+    // Settings saved before #2135 leave test-made demos out of scans.
+    assert!(!settings.show_test_demos);
 }
 
 #[test]
@@ -469,6 +471,33 @@ fn the_new_look_roundtrips_and_an_older_file_has_it_off() {
     )
     .expect("a settings file");
     assert!(!older.new_ui);
+}
+
+#[test]
+fn only_a_fresh_install_is_asked_what_studio_is_for() {
+    assert_eq!(AppSettings::default().setup_use, "");
+    assert_eq!(
+        crate::settings_load::defaults_for_existing_install().setup_use,
+        "capture"
+    );
+    let older: AppSettings = serde_json::from_str(
+        r#"{"hlae_path": "", "hl_path": "", "ffmpeg_path": null, "pinned_folders": [],
+            "language": "en", "pre_roll_seconds": 2.0, "post_roll_seconds": 0.6}"#,
+    )
+    .expect("a settings file");
+    assert_eq!(older.setup_use, "capture");
+    // The question still open, or answered, is kept over a restart.
+    for answer in ["", "commands"] {
+        let original = AppSettings {
+            setup_use: answer.into(),
+            setup_closed: true,
+            ..AppSettings::default()
+        };
+        let json = serde_json::to_string(&original).unwrap();
+        let restored: AppSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.setup_use, answer);
+        assert!(restored.setup_closed);
+    }
 }
 
 /// A settings file from before migration 3, with this Players table.

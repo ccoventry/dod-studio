@@ -274,6 +274,13 @@ describe('a batch that ran while Studio was closed', () => {
     expect(last.rows[1].text).toContain('the game closed');
   });
 
+  it('says where a setting is as the look that shows does', () => {
+    vi.stubGlobal('document', { querySelector: () => null, documentElement: { classList: { contains: () => true } } });
+    batchStarted();
+    batchEnded('error', 'Change the list in Configuration → Destinations.');
+    expect(lastBatch().outcome).toContain('in Settings, under Where files go');
+  });
+
   it("never takes the place of this Studio's own, running or ended", () => {
     vi.stubGlobal('document', { querySelector: () => null });
     const caught = { streak_uids: ['a'], blocks: [block({ captured: true })] };

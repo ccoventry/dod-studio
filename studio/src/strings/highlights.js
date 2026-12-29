@@ -285,8 +285,8 @@ export const HIGHLIGHTS_STRINGS = {
     // The clip name's own meaning of a placeholder, where it isn't the one
     // in PLACEHOLDERS.DESCRIPTIONS.
     DESCRIPTIONS: {
-      name: "The highlight player's name without their team's tag, or their Use as name from the Players tab ({player} still works: the name as it is)",
-      full_name: "The highlight player's name as it is, tag included, or their Use as name from the Players tab",
+      name: "The highlight player's name without their team's tag, or their Use as name from Players ({player} still works: the name as it is)",
+      full_name: "The highlight player's name as it is, tag included, or their Use as name from Players",
       faction: 'Their side: Allies, British, Axis',
       enemy_faction: 'The side of the players they killed',
       kills: "Kills in the chosen Kill Range (Rename Demos' {kills} is the player's kills in the whole demo instead)",

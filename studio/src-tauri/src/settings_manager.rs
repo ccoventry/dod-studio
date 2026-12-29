@@ -354,6 +354,17 @@ pub struct AppSettings {
     /// goes missing later opens the window again.
     #[serde(default)]
     pub setup_dismissed: bool,
+    /// What Studio is used for, Setup's first question in the new look
+    /// (`studio/src/setup_use.js`): "" until it is answered, which only a
+    /// fresh install is. A file from before it reads as "capture": someone
+    /// who already uses Studio is never asked. A string because Rust never
+    /// reads it, and an answer a newer build adds still loads.
+    #[serde(default = "setup_use_of_existing_install")]
+    pub setup_use: String,
+    /// Setup was finished, skipped or left in the new look, which then never
+    /// opens it by itself again. `setup_dismissed` stays today's look's.
+    #[serde(default)]
+    pub setup_closed: bool,
     /// The one-time look at the pinned folders ran (#533): older builds
     /// pinned every folder + Add Folder scanned, and Studio lists them once
     /// so the user can unpin the ones they never chose.
@@ -363,6 +374,10 @@ pub struct AppSettings {
     /// reads its subfolders' demos. On by default, today's behaviour.
     #[serde(default = "default_scan_include_subfolders")]
     pub scan_include_subfolders: bool,
+    /// "Show Test Demos" (#2135): folder scans also list the demos DoD
+    /// Studio's own tests made ([`apply_show_test_demos`]).
+    #[serde(default)]
+    pub show_test_demos: bool,
     /// Configuration > Players (#428): the spray and crosshair each player
     /// gets in a demo, what everyone else gets, and whether the game uses it.
     /// Mirrored for the hook DLL by `players_tab::mirror_table` on load and
@@ -591,6 +606,10 @@ fn default_renders_while_capturing() -> usize {
 fn default_windows_drive_keep_free_gb() -> u64 {
     native::sys::windows_drive::DEFAULT_KEEP_FREE_GB
 }
+pub(crate) fn setup_use_of_existing_install() -> String {
+    "capture".to_string()
+}
+
 fn default_dem_open_target() -> String {
     "analyzer".to_string()
 }
@@ -695,8 +714,11 @@ impl Default for AppSettings {
             demo_rename_lowercase: false,
             audit_look_in_zips: false,
             setup_dismissed: false,
+            setup_use: String::new(),
+            setup_closed: false,
             pinned_folders_reviewed: false,
             scan_include_subfolders: default_scan_include_subfolders(),
+            show_test_demos: false,
             players: native::player_overrides::PlayerTable::default(),
             hidden_installs: Vec::new(),
             review_covers: default_review_covers(),
@@ -816,6 +838,7 @@ impl SettingsManager {
         let settings = AppSettings::load_or_default();
         apply_game_folder(&settings);
         apply_windows_drive_keep_free(&settings);
+        apply_show_test_demos(&settings);
         // At start too, so the hook's copy follows a settings.json edited or
         // restored while Studio was closed.
         crate::players_tab::mirror_table(&settings);
@@ -848,6 +871,19 @@ pub fn apply_windows_drive_keep_free(settings: &AppSettings) {
     if native::sys::windows_drive::keep_free_bytes() != before {
         native::log_markdown(&crate::messages::settings::windows_drive_keep_free(
             native::sys::windows_drive::keep_free_bytes(),
+        ));
+    }
+}
+
+/// Hands "Show Test Demos" to the folder scans (#2135), on load and on every
+/// save. Logged only when it changes.
+pub fn apply_show_test_demos(settings: &AppSettings) {
+    use hl_demo_auditor::test_demos;
+    let before = test_demos::shown();
+    test_demos::set_shown(settings.show_test_demos);
+    if settings.show_test_demos != before {
+        native::log_markdown(native::messages::test_demos::shown_turned(
+            settings.show_test_demos,
         ));
     }
 }

@@ -1,8 +1,10 @@
 // status_line.js
 // The capture footer's status line (#534). It sits beside the batch buttons
 // and is clamped to two lines by CSS (#batch-status in styles.css), with the
-// whole message in its tooltip. Kept free of anything else so it can be
-// unit tested.
+// whole message in its tooltip. Kept free of anything that needs the page so
+// it can be unit tested.
+
+import { placesNow } from './place_names.js';
 
 // Pointers at the log that the capture engine appends to its error text.
 // They're right in the log (which gets its own copy of the message), and
@@ -31,7 +33,7 @@ export const isSaidElsewhere = (el) => !el.textContent || el.dataset.saidElsewhe
 /** Shows `text` in `el`, with the whole of it on hover in case it's clamped. */
 export function setStatusLine(el, text) {
   if (!el) return;
-  const shown = uiStatusText(text);
+  const shown = placesNow(uiStatusText(text));
   el.textContent = shown;
   el.title = shown;
 }
