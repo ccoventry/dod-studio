@@ -235,3 +235,10 @@ test('today\'s look keeps the Explorer\'s limit at 500px short of the window', a
   await page.locator('.nav-tab-btn[data-nav="demo-analyzer"]').click();
   expect(await widestExplorer(page)).toBe(700);
 });
+
+test('a command that names a place of Configuration names the new look\'s', async ({ page }) => {
+  await boot(page, { on: true });
+  await line(page, 'commands').click();
+  await page.locator('#commands-list .cp-row[title="ds_player_overrides"]').click();
+  await expect(page.locator('#commands-page .cp-what')).toContainText('(Players and sprays)');
+});

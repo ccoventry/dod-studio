@@ -221,15 +221,17 @@ describe('their words', () => {
   it('say where the ones that need a kind of demo work', () => {
     const works = (name) => command(name).works;
     expect(works('ds_hud_hide_scoreboard')).toBe('POV');
+    expect(works('ds_view_hide_screen_shake')).toBe('POV_LIVE');
     expect(works('ds_spec_lock')).toBe('HLTV');
     expect(works('ds_hud_overview_layout')).toBe('HLTV_LIVE');
     expect(works('ds_spec_hide_bars')).toBe('SPEC');
     expect(works('ds_spec_xray_show')).toBe('BOTH');
     // In a row of the docs' table that starts "POV demos:", the page says so too.
+    // (Some of those act in live play as well.)
     const docs = read('docs/dodstudio_commands.md');
     const povRows = [...docs.matchAll(/^\| `(ds_\w+)` \| `[^`]*` \| POV demos: /gm)].map((m) => m[1]);
     expect(povRows).toContain('ds_hud_crosshair_follow_dynamic');
-    povRows.filter((name) => command(name)).forEach((name) => expect(works(name), name).toBe('POV'));
+    povRows.filter((name) => command(name)).forEach((name) => expect(works(name), name).toMatch(/^POV(_LIVE)?$/));
   });
 });
 

@@ -2,7 +2,7 @@ The game has settings of its own for much of the HUD, and DoD Studio adds one on
 
 ## With the game's own settings
 
-- **Everything:** `hud_draw 0`. The scoreboard, the spectator bars, the overview map, the hint box and the menus still show.
+- **Everything:** `hud_draw 0`. The scoreboard, the spectator bars, the overview map, the hint box and the command menu still show.
 - **Chat:** `hud_saytext_internal 0`
 - **Kill feed:** `hud_deathnotice_time 0`. Lines already up stay until their time runs out.
 - **Objective icons:** `cl_hud_objectives 0`

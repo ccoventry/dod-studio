@@ -7,6 +7,7 @@
 import { currentDial, copyLine, defaultText, findCommands, PAGE_COMMANDS, rangeText, startState, textOf, whereToPaste } from './commands_page_logic.js';
 import { comparePicture, dialPicture } from './commands_page_pictures.js';
 import { logFrontendEvent } from './ipc_bridge.js';
+import { placesNow } from './place_names.js';
 import { STRINGS } from './strings.js';
 import { showToast } from './toast.js';
 
@@ -194,7 +195,7 @@ function drawCommand(root, command, state) {
   const examples = (command.lines ?? []).flatMap((text, i) => [el('p', 'cp-hint', words.lines[i]), lineBox(text).node]);
   root.replaceChildren(
     el('h2', 'cp-title', words.title),
-    el('p', 'cp-what', words.what),
+    el('p', 'cp-what', placesNow(words.what)),
     ...controls,
     ...(copyLine(command, state) === null ? [] : [line.node]),
     ...(controls.length > 0 && examples.length > 0 ? [el('h3', 'cp-subtitle', S.EXAMPLES_TITLE)] : []),

@@ -69,7 +69,7 @@ const COMMANDS = {
     sample: 'The crosshair is a sample, 27 px across.',
   },
   ds_hud_crosshair_outline_color: { title: "Crosshair border's colour", what: 'Three numbers, 0 to 255 each: red, green and blue. Shows once the border has a thickness.', lines: ['Black, the default', 'White'] },
-  ds_hud_hide_command_menus: { title: 'Hide the command and voice menus', what: "Hides the menus the recorder opened: the command menu (on X by default, built from commandmenu.txt) and the voice menus (C, V and B).", note: "While it's on, these menus don't show in live play either." },
+  ds_hud_hide_command_menus: { title: 'Hide the command and voice menus', what: "Hides the menus the recorder opened: the command menu (X by default, built from commandmenu.txt) and the voice menus (C, V and B by default).", note: "While it's on, these menus don't show in live play either." },
   ds_hud_hide_mg_hint: { title: 'Hide the MG reload prompt', what: 'Hides the machine gun\'s "Deploy your machine gun to Reload!" prompt.' },
   ds_hud_hints_follow_ah: { title: 'Demo hints follow my _ah', what: "Lets your own _ah decide whether a demo shows its hint box, top left. With this on, _ah 0 hides it.", note: 'The game saves _ah and tells servers about it, so _ah 0 turns off hints in live play too.' },
   ds_hud_chat_move_up: {
@@ -141,7 +141,7 @@ const COMMANDS = {
   ds_player_change_name: { title: 'Rename a player', what: 'Changes a name everywhere it shows: the kill feed, the scoreboard and the chat.', lines: ['The recorder of a POV demo', 'A player by SteamID, in every demo', 'List the renames, in the console', 'Drop every rename'] },
   ds_player_hide_hand_signals: { title: 'Hide hand signals', what: "Players keep their ordinary pose instead of nodding, pointing or waving." },
   ds_player_fix_model_flicker: { title: 'Stop models flickering', what: 'Strafing players no longer flicker round for a frame.' },
-  ds_player_overrides: { title: "Use Studio's sprays and crosshairs", what: "Sprays and crosshairs in demos follow Studio's Players table (Configuration > Players).", note: 'Studio sets this itself when it starts the game, from "Use in the game" on that tab.' },
+  ds_player_overrides: { title: "Use Studio's sprays and crosshairs", what: "Sprays and crosshairs in demos follow Studio's Players table (Configuration > Players).", note: 'Studio sets this itself when it starts the game, from "Use in the game" there.' },
   ds_player_spray: { title: 'Pick your spray', what: "Makes a PNG from the game's logos folder your own spray for live play, from the next connect.", lines: ['Use logos\\myspray.png', 'List the PNGs, in the console', 'List what each player in the demo gets, in the console'] },
 
   // Map
@@ -212,6 +212,7 @@ export const COMMANDS_PAGE_STRINGS = {
     KINDS: { onoff: 'on/off', pick: 'pick one', dial: 'slider', lines: 'type it' },
     WORKS: {
       POV: 'POV demos',
+      POV_LIVE: 'POV demos and live play',
       HLTV: 'HLTV demos',
       BOTH: 'POV and HLTV demos',
       HLTV_LIVE: 'HLTV demos and live play',

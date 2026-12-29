@@ -321,7 +321,7 @@ DoD Studio adds a `ds_` setting only for what no stock cvar reaches.
 | --- | --- |
 | chat | `hud_saytext_internal 0`: the chat element draws nothing while it is 0, exactly what `ds_hud_hide_element saytext 1` did. The `hud_saytext` command toggles it. Not saved to `config.cfg` |
 | objective icons and capture bars, the objective timer, the reinforcement clock | `cl_hud_objectives 0`, `cl_hud_objtimer 0`, `cl_hud_reinforcements 0` (one each; the reinforcement clock never shows while spectating). "Warmup Mode" is `ds_hud_hide_clan_text`'s |
-| the kill feed | `hud_deathnotice_time 0`: each new kill expires as it arrives; a line already up stays until its own time runs out. `ds_hud_deathmsg block` hides chosen players' kills. `hud_draw 0` hides the whole HUD (not the scoreboard, the spectator bars or menus) |
+| the kill feed | `hud_deathnotice_time 0`: each new kill expires as it arrives; a line already up stays until its own time runs out. `ds_hud_deathmsg block` hides chosen players' kills. `hud_draw 0` hides the whole HUD (not the scoreboard, the spectator bars or the command menu) |
 | HUD icons: MG deploy, blood, bandage, the marker arrow | `ds_map_hide_asset add icon_mg_deploy` (`icon_blood`, `icon_bandage`, `hud_mapmarker`); the TNT icon is `sprites/tnt.spr`, and a map's capture-area icon is the sprite its `dod_capture_area` names (`ds_map_hide_asset list` shows the sheets drawn so far) |
 | the teammate name and health under the crosshair | `ds_hud_hide_teammate_info 1` |
 | HUD messages | `ds_hud_hide_map_text`, `ds_hud_hide_plugin_text`, `ds_hud_hide_clan_text`, `ds_spec_hide_text`, `ds_spec_hide_hltv_messages` |

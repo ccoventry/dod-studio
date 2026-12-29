@@ -65,7 +65,7 @@ A number after either `1` waits that many seconds first, up to 600.
 ## Good to know
 
 - A colour is three numbers, like `10 40 110`, or a hex colour, like `#0a286e`.
-- Each time you go from 4 lines to more, the feed on screen empties until new kills come.
+- Going from 4 lines to more swaps in a longer list, so the kills on screen go until new ones come.
 - To hide the kill feed altogether, use the game's own `hud_deathnotice_time 0`.
 
 ## Related
