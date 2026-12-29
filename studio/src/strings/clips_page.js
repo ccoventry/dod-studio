@@ -165,7 +165,7 @@ export const CLIPS_PAGE_STRINGS = {
     renderEndLog: (n, ms) => `Clips page: ${counted(n, 'take', 'takes')} queued to render in ${ms} ms.`,
     RENDER_CALLED_OFF_LOG: 'Clips page: the render was called off at the question about the other takes.',
     renderFailedLog: (err) => `Clips page: the renders were not started: ${err}`,
-    SKIP_LOST: "A take set to Skip can't be kept as captured any more, so it renders like the others.",
+    SKIP_LOST: "A take set to Skip can't be kept as captured any more, so Skip is off for it.",
     skipLostLog: (takeKey, err) => `Clips page: Skip could not be set again on ${takeKey}: ${err}`,
     tickLog: (n) => `Clips page: ${clipCount(n)} ticked with the Tick menu.`,
     untickLog: (n) => `Clips page: ${clipCount(n)} unticked with Untick all.`,

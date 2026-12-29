@@ -109,6 +109,7 @@ export function createTakeRenders({
     const keys = new Set(takes.map((take) => take.key));
     const began = Date.now();
     const mine = (jobs) => jobs.filter((job) => keys.has(job.take_key));
+    const isSameRow = (was, job) => was.take_key === job.take_key && was.stream === job.stream;
     // Not one a batch has rendered since the press: that is the render asked for. A row's
     // history is its own video's (the HUD's has another).
     const ended = (jobs) => mine(jobs).filter((job) => ENDED.includes(job.status)
@@ -140,7 +141,7 @@ export function createTakeRenders({
     const skipAgain = async (rows) => {
       if (!rows.length) return;
       const now = mine(await jobsNow()).filter((job) => job.status === JOB_STATUS.QUEUED
-        && rows.some((was) => was.take_key === job.take_key && was.stream === job.stream));
+        && rows.some((was) => isSameRow(was, job)));
       await Promise.all(now.map((job) => ipc.setRenderJobCodec(job.id, SKIP_CODEC).catch((err) => {
         logFrontendEvent(S.skipLostLog(job.take_key, err));
         showToast(S.SKIP_LOST, 'warning', 8000);
@@ -162,7 +163,7 @@ export function createTakeRenders({
     // that wait in hand.
     const old = batch.running() ? [] : mine(jobs).filter((job) => job.status === JOB_STATUS.QUEUED
       && known.has(job.id));
-
+    const skipped = old.filter((job) => job.codec_id === SKIP_CODEC);
     old.forEach((job) => waited.add(job.take_key));
     const again = [...ended(jobs), ...old.map((job) => job.id)];
     if (again.length) {
@@ -171,14 +172,20 @@ export function createTakeRenders({
       // A scan may have added others meanwhile.
       if (!anyFound(await jobsNow())) return false;
       jobs = await others.settle();
-      if (!jobs) return callOff();
+      if (!jobs) {
+        // One with a video came back as Finished, though it waited.
+        const back = ended((await jobsNow()).filter((job) => old.some((was) => isSameRow(was, job))));
+        if (back.length) await ipc.resetRenderJobs(back);
+        await skipAgain(skipped);
+        return callOff();
+      }
     }
     const leftOut = others.answered(jobs, ANSWER.ONLY);
     if (leftOut.length) await ipc.cancelRenderJobs(leftOut);
     const reset = ended(jobs);
     if (reset.length) await ipc.resetRenderJobs(reset);
     // Only once all of them are Queued: the backend takes it for no other row.
-    await skipAgain(old.filter((job) => job.codec_id === SKIP_CODEC));
+    await skipAgain(skipped);
     const waiting = mine(jobs).filter((job) => job.status === JOB_STATUS.QUEUED).map((job) => job.id);
     endLog(takes.length - missing);
     const toStart = [...reset, ...waiting, ...others.answered(jobs, ANSWER.ALL)];
