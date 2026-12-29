@@ -856,7 +856,7 @@ pub fn undoable(log_dir: &Path) -> Option<UndoableBatch> {
 /// is another demo that has its name now ([`LoggedRename::undo_refusal`]).
 /// The log then keeps only the renames refused for now (a convert holding the
 /// record, a file in use), so the next Undo tries them again (#1561). Once
-/// none is left, or that next Undo puts none of them back either, it is
+/// none is left, all of them back or given up ([`keep_for_next_undo`]), it is
 /// marked undone, so the Undo after reaches the batch before it.
 pub fn undo_last(log_dir: &Path, convert_records: &Path) -> RenameOutcome {
     undo_last_reporting(log_dir, convert_records, &mut |_, _| {})

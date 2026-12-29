@@ -1919,3 +1919,37 @@ fn an_older_logs_retrying_counts_as_tried() {
         assert_eq!(undo_last(&logs, &records).given_up.len(), 1);
     }
 }
+
+/// One demo's second try fails while another's first does: the batch is still
+/// the one the next Undo is for.
+#[test]
+fn a_demo_given_up_beside_one_that_waits_leaves_the_batch_offered() {
+    let dir = Scratch::new("rename_undo_one_given_up");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    for name in ["a.dem", "b.dem", "old.dem"] {
+        std::fs::write(dir.join(name), name).unwrap();
+    }
+    apply(&[pair(&dir, "old.dem", "old2.dem")], &logs, &records);
+    std::fs::create_dir_all(&logs).unwrap();
+    let tried = LoggedRename {
+        tried: true,
+        ..logged(&dir, "a.dem", "a2.dem")
+    };
+    let log = RenameLog {
+        created_unix_secs: now_unix_secs() + 60,
+        undone: false,
+        retrying: false,
+        renames: vec![tried, logged(&dir, "b.dem", "b2.dem")],
+        folded: Vec::new(),
+    };
+    for name in ["a2.dem", "b2.dem"] {
+        std::fs::write(dir.join(name), b"mine").unwrap();
+    }
+    write_log(&logs, &log).unwrap();
+    let undone = undo_last(&logs, &records);
+    assert_eq!(undone.given_up, vec![pair(&dir, "a.dem", "a2.dem")]);
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
+    std::fs::remove_file(dir.join("b.dem")).unwrap();
+    assert_eq!(undo_last(&logs, &records).renamed.len(), 1);
+    assert_eq!(text_of(dir.path(), "old2.dem").as_deref(), Some("old.dem"));
+}
