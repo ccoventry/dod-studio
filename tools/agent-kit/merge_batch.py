@@ -256,6 +256,8 @@ class Git:
                        " or `git merge --abort` there")
         if self._in_tree("status", "--porcelain", "--untracked-files=no"):
             raise Stop(f"{self.tree} holds changes that aren't committed")
+        if self._in_tree("rev-list", "--count", "HEAD", "--not", "--branches", "--remotes") != "0":
+            raise Stop(f"{self.tree} holds commits that are on no branch: keep them with `git branch <name>` there")
 
     def pushed(self, branch):
         """The commit GitHub has for `branch`, fetched, or None."""

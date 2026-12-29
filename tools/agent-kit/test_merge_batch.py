@@ -702,6 +702,19 @@ class GitTests(unittest.TestCase):
         self.assertIsNone(self.batch.clean_up("batch/7"))
         self.assertFalse(self.batch.tree.exists())
 
+    def test_a_commit_made_in_a_folder_that_stayed_is_kept(self):
+        self.join(1)
+        self.land()
+        with self.failing("worktree", "move"):
+            self.batch.clean_up("batch/1-2-3")
+        (self.batch.tree / "notes.txt").write_text("mine", encoding="utf-8")
+        self.batch._in_tree("add", "notes.txt")
+        self.batch._in_tree("commit", "--quiet", "-m", "mine")
+        with self.assertRaisesRegex(mb.Stop, "on no branch"):
+            self.batch.open_branch("batch/7")
+        self.batch._in_tree("branch", "mine")
+        self.batch.open_branch("batch/7")
+
     def test_the_folder_of_the_next_group_is_not_the_merged_ones_to_delete(self):
         self.join(1)
         self.land()
@@ -724,8 +737,8 @@ class GitTests(unittest.TestCase):
         aside = self.batch.tree.with_name("wt-old-1")
         with self.failing("worktree", "remove"):
             self.batch.clean_up("batch/1-2-3")
-        shutil.rmtree(aside)
         self.batch.open_branch("batch/7")
+        shutil.rmtree(aside)
         self.assertIsNone(self.batch.clean_up("batch/7"))
         self.assertFalse(self.batch.tree.exists() or aside.exists())
 
