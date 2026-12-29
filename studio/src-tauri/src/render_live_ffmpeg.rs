@@ -239,7 +239,17 @@ impl LiveFfmpegPath {
     /// Settings load, when the queued path stands).
     pub(crate) fn start_blocking(
         &self,
+        config: RenderConfig,
+    ) -> (RenderConfig, FfmpegInUse, Option<Choice>) {
+        self.start_with(config, choose)
+    }
+
+    /// [`start_blocking`](Self::start_blocking) with a stand-in for
+    /// [`choose`] in the tests: what it finds is the machine's.
+    fn start_with(
+        &self,
         mut config: RenderConfig,
+        choose: fn(&Option<String>) -> Choice,
     ) -> (RenderConfig, FfmpegInUse, Option<Choice>) {
         let mut slow = None;
         let choice = self.snapshot().map(|setting| {
@@ -319,6 +329,12 @@ impl SlowMiss {
         ));
     }
 
+    /// Whether this is worth a log line after `kept`: not while that one
+    /// stands for the same pick, as when renders waited side by side.
+    fn is_news_after(&self, kept: Option<&Self>) -> bool {
+        kept.is_none_or(|kept| kept.answer(&self.setting).is_none())
+    }
+
     /// The kept answer, while it stands and is about `setting`.
     fn answer(&self, setting: &Option<String>) -> Option<Choice> {
         (self.setting == *setting && Instant::now() < self.until).then(|| self.choice.clone())
@@ -343,8 +359,17 @@ struct LastUsed {
 
 /// An FFmpeg change a render took.
 struct Change {
-    old: String,
+    old: Choice,
     now: Choice,
+}
+
+impl Change {
+    /// The activity log's line, when another FFmpeg runs than before.
+    fn line(&self) -> Option<String> {
+        (self.old.path != self.now.path).then(|| {
+            crate::messages::render::ffmpeg_path_refreshed(self.old.shown(), self.now.shown())
+        })
+    }
 }
 
 /// The FFmpeg one render batch runs, following [`LiveFfmpegPath`] and the
@@ -413,11 +438,8 @@ impl FfmpegInUse {
         if self.live.take_announce(&change.now) {
             say(&change.now);
         }
-        if change.old != change.now.path {
-            native::log_markdown(&crate::messages::render::ffmpeg_path_refreshed(
-                &change.old,
-                change.now.shown(),
-            ));
+        if let Some(line) = change.line() {
+            native::log_markdown(&line);
             let now = change.now.path;
             let resumable = config.resumable_renders;
             tokio::task::spawn_blocking(move || {
@@ -460,28 +482,35 @@ impl FfmpegInUse {
             return last.path.clone();
         }
         last.taken = number;
-        let was_slow = last
-            .slow
-            .as_ref()
-            .is_some_and(|s| s.answer(&s.setting).is_some());
-        last.slow = slow.clone();
-        let differs = match last.known.replace(now.clone()) {
-            Some(before) => before != now,
+        // A quick look that finds the same doesn't end a kept answer: Windows
+        // answers at once for a while after a drive has failed to.
+        let news = slow
+            .clone()
+            .filter(|slow| slow.is_news_after(last.slow.as_ref()));
+        if slow.is_some() || last.slow.as_ref().is_some_and(|kept| kept.choice != now) {
+            last.slow = slow;
+        }
+        // Before Settings were read only the queued path is known.
+        let before = last.known.replace(now.clone());
+        let differs = match &before {
+            Some(before) => *before != now,
             None => now.path != last.path,
         };
         if differs {
-            let old = std::mem::replace(&mut last.path, now.path.clone());
-            // From the path last said, when a cancelled render left one unsaid.
-            let old = last.unsaid.take().map_or(old, |unsaid| unsaid.old);
+            let queued = std::mem::replace(&mut last.path, now.path.clone());
+            let before = before.unwrap_or_else(|| Choice {
+                path: queued,
+                ..Default::default()
+            });
+            // From the FFmpeg last said, when a cancelled render left one unsaid.
+            let old = last.unsaid.take().map_or(before, |unsaid| unsaid.old);
             last.unsaid = Some(Change {
                 old,
                 now: now.clone(),
             });
         }
-        // Renders that waited side by side found the same: said by the first.
-        let newly_slow = !was_slow && last.slow.is_some();
         drop(last);
-        if newly_slow && let Some(slow) = &slow {
+        if let Some(slow) = news {
             slow.log();
         }
         now.path
@@ -731,7 +760,7 @@ mod tests {
             batch.look();
         }
         let change = lock_or_recover(&batch.last).unsaid.take().expect("one");
-        assert_eq!(change.old, config.ffmpeg_path);
+        assert_eq!(change.old.path, config.ffmpeg_path);
         assert!(change.now.path.contains("ffmpeg_second_change"));
     }
 
@@ -776,6 +805,56 @@ mod tests {
         }
         assert_eq!(LOOKS.load(Ordering::SeqCst), 1);
         assert_eq!(said.load(Ordering::SeqCst), 1);
+    }
+
+    /// Start waits for the drive once; its renders don't wait again.
+    #[test]
+    fn a_slow_miss_at_start_is_kept_for_the_batchs_renders() {
+        static LOOKS: AtomicUsize = AtomicUsize::new(0);
+        let live = LiveFfmpegPath::default();
+        live.saved(&Some(GONE.to_string()));
+        let (_, batch, _) = live.start_with(RenderConfig::default(), |setting| {
+            LOOKS.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(SLOW_LOOK);
+            choose_with(setting, "C:/bundled/ffmpeg.exe", &none_on_path)
+        });
+        assert_eq!(batch.look(), "C:/bundled/ffmpeg.exe");
+        assert_eq!(LOOKS.load(Ordering::SeqCst), 1);
+    }
+
+    /// Two renders wait for the same drive and a third gets a quick answer
+    /// beside them: it stays kept, and it is news once; another dead address
+    /// is news again.
+    #[test]
+    fn a_kept_miss_is_news_once_and_a_quick_look_does_not_end_it() {
+        let setting = Some(GONE.to_string());
+        let miss = choose_with(&setting, "C:/bundled/ffmpeg.exe", &none_on_path);
+        let kept = SlowMiss::of(&setting, &miss, SLOW_LOOK).unwrap();
+        assert!(kept.is_news_after(None));
+        assert!(!kept.is_news_after(Some(&kept)));
+        let over = SlowMiss {
+            until: Instant::now(),
+            ..kept.clone()
+        };
+        assert!(kept.is_news_after(Some(&over)));
+        let other = Some("Z:/another/ffmpeg.exe".to_string());
+        let miss = choose_with(&other, "C:/bundled/ffmpeg.exe", &none_on_path);
+        let another = SlowMiss::of(&other, &miss, SLOW_LOOK).unwrap();
+        assert!(another.is_news_after(Some(&kept)));
+
+        // The slow look ends while a quick one runs.
+        static BATCH: std::sync::OnceLock<FfmpegInUse> = std::sync::OnceLock::new();
+        let (_, _, mut batch) = started(Some(setting), "ffmpeg");
+        BATCH.set(batch.clone()).ok().unwrap();
+        lock_or_recover(&batch.last).slow = None;
+        batch.choose = |setting| {
+            let choice = choose_with(setting, "C:/bundled/ffmpeg.exe", &none_on_path);
+            lock_or_recover(&BATCH.get().unwrap().last).slow =
+                SlowMiss::of(setting, &choice, SLOW_LOOK);
+            choice
+        };
+        batch.look();
+        assert!(lock_or_recover(&batch.last).slow.is_some());
     }
 
     /// Only a slow miss with another FFmpeg to run is kept: not a quick one,
@@ -828,6 +907,18 @@ mod tests {
         let fallback = choose_with(&Some(GONE.into()), "ffmpeg", &found);
         assert_eq!(fallback.shown(), "C:/tools/ffmpeg.exe");
         assert_eq!(choose_with(&None, "ffmpeg", &found).shown(), "ffmpeg");
+        let picked = choose_with(&Some(existing_file()), "ffmpeg", &found);
+        let back = Change {
+            old: fallback.clone(),
+            now: picked.clone(),
+        };
+        let line = back.line().expect("another FFmpeg");
+        assert!(line.contains("C:/tools/ffmpeg.exe") && line.contains(&existing_file()));
+        let same = Change {
+            old: picked.clone(),
+            now: picked,
+        };
+        assert!(same.line().is_none());
     }
 
     /// Every render asks, so PATH is not walked for an answer nothing uses.
