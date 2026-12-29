@@ -50,8 +50,7 @@
 //! setting): its cvar, `ds_spec_skip_recorded_gun_resets`, is on by default
 //! and read only while match POV drives the view, so the resets are dropped
 //! whenever match POV drives it. The cvar stays so `0` can bring the
-//! recorded resets back, to tell a gun problem from this rule, and so a
-//! saved `0` is kept.
+//! recorded resets back, to tell a gun problem from this rule.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};

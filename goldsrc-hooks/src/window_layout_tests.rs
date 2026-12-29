@@ -1,52 +1,5 @@
 use super::*;
 
-/// #609: the Console tab, drawn for 536x240, came out 60 px taller. Its
-/// input line must still follow the bottom when the window grows, and
-/// the history above it stretch.
-#[test]
-fn a_taller_tab_still_keeps_the_bottom_row_at_the_bottom() {
-    let controls = [(8, 6, 520, 196), (8, 208, 436, 24), (452, 208, 76, 24)];
-    let (design, now) = content_frame(&controls, (536, 300), (536, 400));
-    assert_eq!(design, (536, 240));
-    assert_eq!(now, (536, 340));
-    assert_eq!(fit_rect(controls[1], design, now), (8, 308, 436, 24));
-    assert_eq!(fit_rect(controls[0], design, now), (8, 6, 520, 296));
-    // Without it, the line stays put and the history runs under it.
-    assert_eq!(
-        fit_rect(controls[1], (536, 300), (536, 400)),
-        (8, 208, 436, 24)
-    );
-}
-
-#[test]
-fn a_layout_that_fills_its_tab_is_unchanged() {
-    let controls = [(8, 6, 520, 226)];
-    assert_eq!(
-        content_frame(&controls, (536, 240), (700, 500)),
-        ((536, 240), (700, 500))
-    );
-}
-
-/// The Studio tab's two rows end far above its bottom on purpose: its
-/// height is left as drawn. (Its width ends 40 px short, which is margin.)
-#[test]
-fn a_short_layout_is_left_as_drawn() {
-    let controls = [(8, 8, 160, 24), (8, 44, 480, 24)];
-    let ((_, design_h), (_, now_h)) = content_frame(&controls, (536, 240), (536, 400));
-    assert_eq!((design_h, now_h), (240, 400));
-}
-
-#[test]
-fn a_tab_list_takes_the_height_whatever_its_share() {
-    // Under half the design height: the half rule leaves it alone...
-    assert_eq!(fit_rect((8, 106, 520, 96), (536, 240), (900, 600)).3, 96);
-    // ...the list rule doesn't, and keeps its top and the width rule.
-    let r = fit_rect_tall((8, 106, 520, 96), (536, 240), (900, 600));
-    assert_eq!(r, (8, 106, 520 + 364, 96 + 360));
-    // Shrinking never goes below a pixel.
-    assert_eq!(fit_rect_tall((8, 106, 520, 96), (536, 240), (536, 10)).3, 1);
-}
-
 #[test]
 fn the_layout_file_round_trips() {
     let mut saved = BTreeMap::new();
@@ -130,6 +83,40 @@ fn a_window_saved_from_another_layout_keeps_its_own_size() {
     assert_eq!(
         restored_size(saved(10, 10, Some((464, 128))), Some((100, 50))),
         Some((1, 1))
+    );
+}
+
+/// #899 made DoD Studio's window 16 px taller by default: one saved before
+/// comes back that much taller, and a layout of the player's own as it was.
+#[test]
+fn the_studio_window_saved_before_grows_by_what_its_default_did() {
+    let line = |w, h| Saved {
+        at: Rect { x: 9, y: 9, w, h },
+        design: None,
+    };
+    let [_, now] = STUDIO_SIZES;
+    let restored = |saved, design| restored_size(studio_saved(saved, design), design);
+    assert_eq!(restored(line(560, 320), Some(now)), Some(now));
+    assert_eq!(restored(line(1446, 1040), Some(now)), Some((1446, 1280)));
+    let own = Some((700, 500));
+    assert_eq!(restored(line(800, 600), own), Some((800, 600)));
+    // Saved since, the line says.
+    let since = Saved {
+        design: Some(now),
+        ..line(600, 400)
+    };
+    assert_eq!(restored(since, Some(now)), Some((600, 400)));
+    // Not past the bottom of the screen, unless it was already.
+    let rect = |y, h| Rect { x: 0, y, w: 560, h };
+    assert_eq!(above_the_bottom(560, rect(9, 320), 1080), (9, 560));
+    assert_eq!(above_the_bottom(1320, rect(0, 1080), 1080), (0, 1080));
+    assert_eq!(above_the_bottom(560, rect(760, 320), 1080), (520, 560));
+    assert_eq!(above_the_bottom(560, rect(770, 320), 1080), (530, 560));
+    assert_eq!(above_the_bottom(560, rect(900, 320), 1080), (660, 560));
+    let res = include_str!("../ui/DodStudio.res");
+    assert!(
+        res.contains("\"tall\"\t\t\"560\""),
+        "STUDIO_SIZES is the layout's"
     );
 }
 

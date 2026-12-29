@@ -67,10 +67,9 @@
 //! choose, and the Anniversary engine already relights (#2042, CLAUDE.md
 //! "Stock look by default"). [`install`] only finds both calls (before `lightmap_gamma`'s
 //! detour changes the bytes the signature starts with); [`poll`] writes them,
-//! guard first, on the engine's thread the first time the cvar is on. The
-//! cvar is registered at its saved value (`studio_panel::READ_AT_START`), so
-//! with a saved `0` the engine stays stock until the player turns it on.
-//! Once in they stay:
+//! guard first, on the engine's thread the first time the cvar is on. With
+//! a `0` in `autoexec.cfg` the engine stays stock until the player turns it
+//! on. Once in they stay:
 //! [`rebuild_lightmaps`] reads the cvar each time the flush runs and does
 //! nothing while it is off, as the stock `ret` did, so it can be switched
 //! mid-demo and takes effect at the next `brightness`, `gamma` or

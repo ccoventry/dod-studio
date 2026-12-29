@@ -48,7 +48,7 @@
 //! The dialog's fields are per GameUI build ([`BUILDS`]); before writing, the
 //! dialog's player pointer must be the demo player's own interface, and the
 //! slider pointer must be the bar's `TimeSlider` (or the one lent to the
-//! Playback tab).
+//! playback strip).
 //! `tools/verify_vcr_sync_offsets.py` checks the table against both builds.
 
 use std::ffi::c_void;
@@ -179,7 +179,7 @@ pub(super) unsafe fn update(vgui: &Vgui) {
 }
 
 /// Whether `slider` is the bar's `TimeSlider`: still on the bar, or lent to
-/// our Playback tab.
+/// our playback strip.
 unsafe fn is_time_slider(vgui: &Vgui, bar: Vpanel, slider: *mut c_void) -> bool {
     unsafe {
         if let Some(child) = vgui.child_named(bar, "TimeSlider") {

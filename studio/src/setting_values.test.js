@@ -329,15 +329,6 @@ describe("a row", () => {
     expect(html).not.toContain('a"b&c');
   });
 
-  it("names DoD Studio's in-game settings as a source", () => {
-    const html = rowHtml({
-      ...rows[0],
-      stated: [{ value: "1", kind: "studioSettings", line: 4 }],
-      applies: { value: "1", kind: "studioSettings", line: 4 },
-    });
-    expect(html).toContain("1 (DoD Studio's in-game settings, line 4)");
-  });
-
   it("says a setting nobody states keeps its default", () => {
     expect(rowHtml(rows[0])).toContain(S.NOT_STATED);
   });

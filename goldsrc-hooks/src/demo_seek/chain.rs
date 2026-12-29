@@ -3,7 +3,7 @@
 //!
 //! A rewind (`rewind.rs`) or a forward stepped seek moves the clock 5 s a
 //! frame, so for a second or two the clock is nowhere near where the seek is
-//! heading. Two quick presses of the in-game Playback tab's -10
+//! heading. Two quick presses of the in-game playback strip's -10
 //! (`ds_demo_seek_by -10`) at 23:00 in a POV demo found the clock near 10:00
 //! on the second press and went to 9:50. So a relative seek counts from the
 //! target of the seek in progress ([`counted_from`]): the second -10 goes to

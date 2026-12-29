@@ -52,8 +52,8 @@
 //! so it is a function fix under docs/hook_setting_rules.md's "Stock look by default", not one
 //! of the opt-in changes to a demo's picture (#1822). The detour
 //! is in either way and reads the cvar at each map load, so the cvar must be
-//! on before the map loads to reach it (the Settings tab saves it for the
-//! next start); a change mid-demo shows from the next map load. At `0`
+//! on before the map loads to reach it (in `autoexec.cfg` for a demo named at
+//! launch); a change mid-demo shows from the next map load. At `0`
 //! `lightmap_rebuild`'s relight leaves the first gamma check after a build
 //! alone too ([`first_check_left_stock`]), so `0` gives the stock first map.
 //! `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` installs nothing for the session, whatever

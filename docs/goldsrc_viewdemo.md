@@ -407,7 +407,7 @@ shows only the kills of that last notice lifetime, not the last few the steps
 replayed from earlier (`demo_seek/rewind.rs`). A forward stepped seek does the
 same: without it, a jump from 878.7 to 978.6 s in `solifotw-pb2` landed with three
 kills from before the last 10 s still up, on PRE and POST. A seek made while
-another is still stepping (two quick presses of the Playback tab's -10, Review's
+another is still stepping (two quick presses of the in-game window's -10, Review's
 Next twice) counts a relative time from that seek's target, not from the clock
 mid-steps, and steps even when short, so the feed is emptied of what the first
 one's steps replayed (`demo_seek/chain.rs`). The kills replayed after the

@@ -1,6 +1,6 @@
 //! Greys out the demo controls while a review runs (#826, `review_lock`):
 //! the VCR bar's buttons and slider, the game's Load Demo window's Load, and
-//! DoD Studio's Playback tab and the Demos and Highlights tabs' Load / Go,
+//! DoD Studio's playback strip and the Demos and Highlights tabs' Load / Go,
 //! wherever each lives this frame (a lent control moves between its own
 //! window and our tab). The game's own Load Demo window is closed while
 //! locked, since its list loads on a double-click whether or not it is

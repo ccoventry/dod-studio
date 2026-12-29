@@ -1,240 +1,242 @@
-//! What the window keeps between launches: the Settings tab's changes
-//! (`settings.cfg`) and the layout files it writes (`defaults.txt`).
+//! What the window keeps in its folder, `dodstudio_ui`: the layout files it
+//! writes (`defaults.txt` notes them), and `settings.cfg`, what the Settings
+//! tab saved until #1825.
+//!
+//! The tab only tries settings now (`tried_settings`), so nothing in
+//! `settings.cfg` is applied any more. It holds choices the player made, so
+//! it is never deleted either: the player is told, and can copy the settings
+//! as commands for a config. Once that is done, or there is nothing in it to
+//! tell, the file is renamed, so that neither the game nor Studio
+//! (`native::game_config::saved_in_game`) brings it up again.
 
 use lock_recover::lock_or_recover;
-use std::ffi::CStr;
-use std::sync::atomic::Ordering;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use super::*;
+use crate::setting_commands::{SettingValue, is_plain_value};
+use crate::settings_tab::same_value;
 
 /// One line of the saved settings file: `name value`, `name` a plain cvar
-/// name and `value` a number or one plain word (an HD style, #899), so the
-/// file can never run anything else. A
-/// renamed name an older DLL saved (#555's `dodstudio_*` and the `ds_`
-/// renames since, `old_names.rs`) reads as the name that replaced it: the
-/// file is ours, so it moves to the new names rather than losing the user's
-/// settings.
-fn settings_line(line: &str) -> Option<(std::borrow::Cow<'_, str>, &str)> {
+/// name and `value` a plain value, so that a copied line can never run
+/// anything else. A renamed name an older DLL saved (#555's `dodstudio_*` and
+/// the `ds_` renames since, `old_names.rs`) reads as the name that replaced
+/// it.
+fn settings_line(line: &str) -> Option<SettingValue> {
     let (name, value) = line.trim().split_once(' ')?;
     let value = value.trim();
-    let word = !value.is_empty()
-        && value.len() <= 32
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    (bound_cvar(&format!("{CVAR_BOX_PREFIX}{name}")).is_some()
-        && (value.parse::<f64>().is_ok() || word))
-        .then(|| (crate::names::current_name(name), value))
+    let name = plain_cvar_name(name)?;
+    is_plain_value(value).then(|| (crate::names::current_name(name).into_owned(), value.into()))
 }
 
-/// The saved settings, `name value` per line, with `name` set to `value`.
-fn settings_with(text: &str, name: &str, value: &str) -> String {
-    let mut lines: Vec<String> = text
+/// The settings in the saved file `text` that the game isn't at (`live` gives
+/// the text it has for a name, `None` for a name it doesn't know), each once,
+/// at its last line's value. One the game already has, or no longer knows, is
+/// nothing the player lost.
+fn unused_settings(text: &str, live: impl Fn(&str) -> Option<String>) -> Vec<SettingValue> {
+    let lines: Vec<SettingValue> = text.lines().filter_map(settings_line).collect();
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(i, (name, _))| !lines[i + 1..].iter().any(|(later, _)| later == name))
+        .filter(|(_, (name, value))| live(name).is_some_and(|now| !same_value(&now, value)))
+        .map(|(_, setting)| setting.clone())
+        .collect()
+}
+
+/// What the log adds about the settings in the file `text` that the game
+/// doesn't know, since nothing else names them; empty when it knows them all.
+fn unknown_text(text: &str, live: impl Fn(&str) -> Option<String>) -> String {
+    let unknown: Vec<String> = text
         .lines()
         .filter_map(settings_line)
-        .filter(|(n, _)| n != name)
-        .map(|(n, v)| format!("{n} {v}"))
+        .filter(|(name, _)| live(name).is_none())
+        .map(|(name, value)| format!("{name} {value}"))
         .collect();
-    lines.push(format!("{name} {value}"));
-    lines.join("\n") + "\n"
+    if unknown.is_empty() {
+        String::new()
+    } else {
+        format!("; the game doesn't know {}", unknown.join(", "))
+    }
 }
 
-/// The saved settings with every renamed name (`old_names.rs`: #555's and
-/// the `ds_` renames since) moved to its new name, or
-/// `None` when no line has one, so the file is rewritten once at most. A
-/// file holding both an old and a new name keeps the later line, the one
-/// [`saved_value_in`] and the game (which runs them in order) end on.
-fn migrated_settings(text: &str) -> Option<String> {
-    text.lines()
-        .any(|l| {
-            settings_line(l).is_some_and(|(name, _)| !l.trim_start().starts_with(name.as_ref()))
-        })
-        .then(|| {
-            let lines: Vec<_> = text.lines().filter_map(settings_line).collect();
-            lines
-                .iter()
-                .enumerate()
-                .filter(|(i, (n, _))| !lines[i + 1..].iter().any(|(later, _)| later == n))
-                .map(|(_, (n, v))| format!("{n} {v}\n"))
-                .collect()
-        })
-}
-
-/// Where Settings-tab changes are kept between launches: our own file, never
-/// the user's `config.cfg`.
-fn settings_path() -> std::path::PathBuf {
+/// Where the Settings tab used to save.
+fn settings_path() -> PathBuf {
     res_dir().join("settings.cfg")
 }
 
-/// The fault fixes, on by default with a switch each (#1933, #2042): their
-/// cvars are registered with the saved value, so a saved `0` is in force
-/// from the first frame on. [`apply_saved_settings`] runs through the
-/// command buffer at the first frame, too late for a map load of a demo
-/// named at launch (#1837 review) and after that frame's own reads (the
-/// relight's calls in `hw.dll`, #2043 review). Each with the default it is
-/// registered at without one, which Reset puts back.
-pub(crate) const READ_AT_START: [(&str, &str); 8] = [
-    (crate::lightmap_gamma::NAME, "1"),
-    (crate::sprite_blend::NAME, "1"),
-    (crate::lightmap_rebuild::NAME, "1"),
-    (crate::env_models::NAME, "1"),
-    (crate::spectator_chase_pvs::NAME, "1"),
-    (crate::map_old_build::NAME, "1"),
-    (crate::strafe_twitch::NAME, "1"),
-    (crate::anim_fix::RECORDED_RESETS_NAME, "1"),
-];
+/// The saved settings no longer in use, until the player copies them.
+static UNUSED: std::sync::Mutex<Vec<SettingValue>> = std::sync::Mutex::new(Vec::new());
+/// How many [`UNUSED`] holds, for the tab to read every frame.
+static UNUSED_COUNT: AtomicUsize = AtomicUsize::new(0);
+static LOOKED: AtomicBool = AtomicBool::new(false);
+/// How long the game has drawn frames for, and when the last one was.
+static DRAWN: std::sync::Mutex<(Duration, Option<Instant>)> =
+    std::sync::Mutex::new((Duration::ZERO, None));
+/// How long it has to have drawn before looking. The game runs `config.cfg`,
+/// and the configs it execs, only once it is done with its command line
+/// (docs/goldsrc_dod_quirks.md, "Command Precedence"), which can be after the
+/// first frames when a demo is named there.
+const LOOK_AFTER: Duration = Duration::from_secs(5);
+/// The most one frame counts for, so that a long map load, one frame to the
+/// hook, can't use the wait up before the configs run.
+const LONGEST_FRAME: Duration = Duration::from_millis(100);
 
-/// The value to register a [`READ_AT_START`] cvar at: the one saved in
-/// `settings.cfg`, else its default. Runs at start-up, before any frame.
-pub(crate) fn start_value(name: &str) -> String {
-    let default = READ_AT_START
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map_or("0", |(_, d)| d);
-    std::fs::read_to_string(settings_path())
-        .ok()
-        .and_then(|text| saved_value_in(&text, name))
-        .unwrap_or_else(|| default.to_string())
+/// Counts a frame drawn at `now` into `drawn`; whether that makes
+/// [`LOOK_AFTER`].
+fn drawn_long_enough(drawn: &mut (Duration, Option<Instant>), now: Instant) -> bool {
+    if let Some(last) = drawn.1.replace(now) {
+        drawn.0 += now.duration_since(last).min(LONGEST_FRAME);
+    }
+    drawn.0 >= LOOK_AFTER
 }
 
-/// `name`'s value in the saved settings `text`, the last line for it winning
-/// as it does when they are applied.
-fn saved_value_in(text: &str, name: &str) -> Option<String> {
-    text.lines()
-        .filter_map(settings_line)
-        .rfind(|(n, _)| n == name)
-        .map(|(_, v)| v.to_string())
+/// How many saved settings wait to be copied.
+pub(super) fn unused_count() -> usize {
+    UNUSED_COUNT.load(Ordering::Relaxed)
 }
 
-/// Each cvar's value before the saved settings were applied, so Reset can
-/// put it back.
-static DEFAULTS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
-static SETTINGS_APPLIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Applies the saved settings once, as soon as the engine can run commands
-/// and our cvars exist, noting each cvar's value first.
-pub(super) fn apply_saved_settings() {
-    if SETTINGS_APPLIED.load(Ordering::Relaxed) {
+/// Looks once, after [`LOOK_AFTER`] of frames with our cvars there, when the
+/// game's configs have run, for settings an earlier version's Settings tab
+/// saved, and tells the player that they aren't used any more.
+pub(super) fn tell_about_saved_settings() {
+    if LOOKED.load(Ordering::Relaxed) || live_value(VIEWDEMO_NAME).is_none() {
         return;
     }
-    let Some(engfuncs) = crate::engine::engfuncs() else {
-        return;
-    };
-    // The cvars are registered with the rest of the hook's surface; wait
-    // until ours is there.
-    let Ok(probe) = std::ffi::CString::new(VIEWDEMO_NAME) else {
-        return;
-    };
-    if unsafe { (engfuncs.pfn_get_cvar_pointer)(probe.as_ptr()) }.is_null() {
+    if !drawn_long_enough(&mut lock_or_recover(&DRAWN), Instant::now()) {
         return;
     }
-    SETTINGS_APPLIED.store(true, Ordering::Relaxed);
+    LOOKED.store(true, Ordering::Relaxed);
+    // No file: nothing was ever saved, or it was copied since.
     let Ok(text) = std::fs::read_to_string(settings_path()) else {
         return;
     };
-    if let Some(migrated) = migrated_settings(&text) {
-        let done = std::fs::write(settings_path(), migrated).is_ok();
-        unsafe {
-            crate::debug::report(&format!(
-                "studio_panel: {} the renamed names ({}* and later renames) in {} to their new names",
-                if done { "moved" } else { "could not move" },
-                crate::names::OLD_PREFIX,
-                settings_path().display()
-            ))
-        };
+    let unused = unused_settings(&text, live_text);
+    let unknown = unknown_text(&text, live_text);
+    if unused.is_empty() {
+        retire_file(&format!("the game is at every one it knows{unknown}"));
+        return;
     }
-    let mut defaults = lock_or_recover(&DEFAULTS);
-    let mut applied = Vec::new();
-    for (name, value) in text.lines().filter_map(settings_line) {
-        let Ok(c_name) = std::ffi::CString::new(name.as_ref()) else {
-            continue;
-        };
-        // A READ_AT_START cvar already holds the saved value: its default
-        // is the one it is registered at without one.
-        let registered = READ_AT_START
-            .iter()
-            .find(|(n, _)| *n == name)
-            .map(|(_, d)| d.to_string());
-        if !defaults.iter().any(|(n, _)| *n == name)
-            && let Some(before) = registered.or_else(|| cvar_text(&c_name))
-        {
-            defaults.push((name.to_string(), before));
-        }
-        if let Ok(line) = std::ffi::CString::new(format!("{name} {value}\n")) {
-            crate::engine::client_cmd(&line);
-        }
-        applied.push(format!("{name} {value}"));
-    }
-    if !applied.is_empty() {
-        unsafe {
-            crate::debug::report(&format!(
-                "studio_panel: applied saved settings from {}: {}",
-                settings_path().display(),
-                applied.join(", ")
-            ))
-        };
-    }
-}
-
-/// A cvar's value as text (an HD style is a word, not a number), or `None`
-/// while it doesn't exist or isn't one [`settings_line`] would keep.
-pub(super) fn cvar_text(name: &CStr) -> Option<String> {
-    let engfuncs = crate::engine::engfuncs()?;
-    // Safety: the engine's own cvar record, kept for the session; its
-    // `string` is a valid C string while the cvar exists.
-    let text = unsafe {
-        let cvar = (engfuncs.pfn_get_cvar_pointer)(name.as_ptr());
-        if cvar.is_null() || (*cvar).string.is_null() {
-            return None;
-        }
-        CStr::from_ptr((*cvar).string)
-            .to_string_lossy()
-            .trim()
-            .to_string()
-    };
-    settings_line(&format!("{} {text}", name.to_string_lossy()))
-        .is_some()
-        .then_some(text)
-}
-
-/// Remembers a Settings-tab change for the next launch. `default_before` is
-/// the value before DoD Studio first changed it, for Reset.
-pub(super) fn save_setting(name: &str, value: &str, default_before: Option<String>) {
-    if let Some(before) = default_before {
-        let mut defaults = lock_or_recover(&DEFAULTS);
-        if !defaults.iter().any(|(n, _)| n == name) {
-            defaults.push((name.to_string(), before));
-        }
-    }
-    let path = settings_path();
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let _ = std::fs::create_dir_all(res_dir());
-    let saved = std::fs::write(&path, settings_with(&text, name, value)).is_ok();
+    let list = unused
+        .iter()
+        .map(|(name, value)| format!("{name} {value}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     unsafe {
         crate::debug::report(&format!(
-            "studio_panel: Settings tab set {name} {value}, {} {}",
-            if saved { "saved to" } else { "could not save" },
-            path.display()
+            "studio_panel: not applied, saved by an earlier version in {}: {list}{unknown}",
+            settings_path().display()
         ))
     };
+    crate::commands::console_notice(&format!("{}: {list}\n", unused_text(unused.len())));
+    crate::commands::console_notice(&copy_hint(settings_layout_is_edited()));
+    UNUSED_COUNT.store(unused.len(), Ordering::Relaxed);
+    *lock_or_recover(&UNUSED) = unused;
 }
 
-/// Puts every saved setting back to its value before DoD Studio changed it,
-/// and forgets them.
-pub(super) fn reset_settings() -> String {
-    let defaults = std::mem::take(&mut *lock_or_recover(&DEFAULTS));
-    for (name, value) in &defaults {
-        if let Ok(line) = std::ffi::CString::new(format!("{name} {value}\n")) {
-            crate::engine::client_cmd(&line);
-        }
+/// The line about them, on the tab and in the console.
+pub(super) fn unused_text(count: usize) -> String {
+    match count {
+        1 => "1 setting you saved before isn't used any more".to_string(),
+        n => format!("{n} settings you saved before aren't used any more"),
     }
-    let _ = std::fs::remove_file(settings_path());
-    format!("{} setting(s) back to their defaults", defaults.len())
+}
+
+/// How to keep them. `edited`: the player's own `Settings.res`, from before
+/// the button existed, stands.
+fn copy_hint(edited: bool) -> String {
+    let reset = if edited {
+        format!(
+            " Your edited layout of the tab doesn't have the button: \"{NAME} reset\" puts every tab's own layout back."
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "The Settings tab only tries settings now. Its \"Copy old settings\" button copies them as commands, for autoexec.cfg or a cfg of your own. If config.cfg or a cfg it runs sets one too, change it there: they run after autoexec.cfg.{reset}\n"
+    )
+}
+
+/// Whether the tab keeps a `Settings.res` the player edited, without the
+/// button. An unedited older one is replaced as the window opens.
+fn settings_layout_is_edited() -> bool {
+    let (_, file, default) = PAGES[SETTINGS_PAGE].res;
+    let on_disk = std::fs::read_to_string(res_dir().join(file)).ok();
+    let noted = noted_layouts().into_iter().find(|(f, _)| f == file);
+    lacks_the_button(on_disk.as_deref(), noted.map(|(_, hash)| hash), default)
+}
+
+fn lacks_the_button(on_disk: Option<&str>, noted: Option<u32>, default: &str) -> bool {
+    on_disk.is_some_and(|text| !text.contains(crate::settings_tab::COPY_SAVED_COMMAND))
+        && !res_to_write(false, on_disk, noted, default)
+}
+
+/// Copies the saved settings no longer in use to the clipboard as commands,
+/// and retires their file once they are there.
+pub(super) fn copy_saved_settings() {
+    let mut unused = lock_or_recover(&UNUSED);
+    if unused.is_empty() || !copy(&unused, copied_old_text(unused.len())) {
+        return;
+    }
+    if !retire_file("copied") {
+        tell(RENAME_FAILED.to_string());
+    }
+    unused.clear();
+    UNUSED_COUNT.store(0, Ordering::Relaxed);
+}
+
+/// Renames the saved settings file, never deleting it, so that the player
+/// isn't told about it again; logs `why`. Returns whether it was renamed.
+fn retire_file(why: &str) -> bool {
+    let from = settings_path();
+    let to = kept_name(|name| res_dir().join(name).exists()).map(|name| res_dir().join(name));
+    let (renamed, outcome) = match to {
+        Some(to) => match std::fs::rename(&from, &to) {
+            Ok(()) => (true, format!("{} is {} now", from.display(), to.display())),
+            Err(e) => (false, format!("could not rename {}: {e}", from.display())),
+        },
+        None => (
+            false,
+            format!("too many old ones beside {}", from.display()),
+        ),
+    };
+    unsafe { crate::debug::report(&format!("studio_panel: old settings: {why}; {outcome}")) };
+    renamed
+}
+
+const RENAME_FAILED: &str = "Copied. Rename settings.cfg yourself: DoD Studio couldn't.";
+
+fn copied_old_text(count: usize) -> String {
+    match count {
+        1 => "Copied 1 old setting, for autoexec.cfg or your own cfg.".to_string(),
+        n => format!("Copied {n} old settings, for autoexec.cfg or your own cfg."),
+    }
+}
+
+/// What to call the copied file: `settings_old.cfg`, or the first numbered
+/// one after it that isn't `taken`, so that no earlier one is replaced.
+fn kept_name(taken: impl Fn(&str) -> bool) -> Option<String> {
+    std::iter::once("settings_old.cfg".to_string())
+        .chain((2..100).map(|n| format!("settings_old_{n}.cfg")))
+        .find(|name| !taken(name))
 }
 
 /// What each layout file held when this DLL (or an earlier one) wrote it:
 /// `<file> <fnv1a>` per line, in `dodstudio_ui/defaults.txt`.
 const DEFAULTS_FILE: &str = "defaults.txt";
+
+/// What [`DEFAULTS_FILE`] notes: each layout file and its hash as written.
+fn noted_layouts() -> Vec<(String, u32)> {
+    std::fs::read_to_string(res_dir().join(DEFAULTS_FILE))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let (file, hash) = l.split_once(' ')?;
+            Some((file.to_string(), u32::from_str_radix(hash.trim(), 16).ok()?))
+        })
+        .collect()
+}
 
 /// FNV-1a 32 of `text` with its `\r`s left out, so a layout file whose line
 /// endings changed still matches what was written.
@@ -267,15 +269,7 @@ pub(super) fn ensure_res(reset: bool) -> Result<Option<String>, String> {
     let dir = res_dir();
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
-    let stamps_path = dir.join(DEFAULTS_FILE);
-    let mut stamps: Vec<(String, u32)> = std::fs::read_to_string(&stamps_path)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| {
-            let (file, hash) = l.split_once(' ')?;
-            Some((file.to_string(), u32::from_str_radix(hash.trim(), 16).ok()?))
-        })
-        .collect();
+    let mut stamps = noted_layouts();
     let mut written = Vec::new();
     let layouts = [WINDOW_RES, FORM_RES]
         .into_iter()
@@ -305,7 +299,7 @@ pub(super) fn ensure_res(reset: bool) -> Result<Option<String>, String> {
         .iter()
         .map(|(f, h)| format!("{f} {h:08x}\n"))
         .collect();
-    let _ = std::fs::write(&stamps_path, text);
+    let _ = std::fs::write(dir.join(DEFAULTS_FILE), text);
     Ok((!written.is_empty()).then(|| format!("wrote {} to {}", written.join(", "), dir.display())))
 }
 
@@ -313,95 +307,125 @@ pub(super) fn ensure_res(reset: bool) -> Result<Option<String>, String> {
 mod tests {
     use super::*;
 
+    fn setting(name: &str, value: &str) -> SettingValue {
+        (name.to_string(), value.to_string())
+    }
+
     #[test]
-    fn the_settings_file_only_holds_cvar_number_lines() {
-        assert_eq!(settings_line("hud_draw 0"), Some(("hud_draw".into(), "0")));
+    fn the_settings_file_only_holds_cvar_value_lines() {
+        assert_eq!(settings_line("hud_draw 0"), Some(setting("hud_draw", "0")));
         assert_eq!(settings_line("hud_draw 0;quit"), None);
+        assert_eq!(settings_line("hud_draw;quit 0"), None);
         assert_eq!(settings_line("quit"), None);
-        let text = settings_with("hud_draw 0\njunk\nr_drawviewmodel 1\n", "hud_draw", "1");
-        assert_eq!(text, "r_drawviewmodel 1\nhud_draw 1\n");
     }
 
-    /// #555 renamed every name. The settings file is ours, so a line an older
-    /// DLL saved still applies, under the new name, and is written back that
-    /// way.
-    /// The saved value a load-time fix starts at: the last line for it;
-    /// nothing saved or a line that isn't a plain value, nothing read (#1837
-    /// review).
+    /// #555 and later renames: a line an older DLL saved is copied under the
+    /// name the game knows now.
     #[test]
-    fn a_saved_value_is_read_by_its_name() {
-        let name = crate::lightmap_gamma::NAME;
-        let text = format!("{name} 0\nhud_draw 1\n{name} 1\n");
-        assert_eq!(saved_value_in(&text, name).as_deref(), Some("1"));
-        assert_eq!(saved_value_in("hud_draw 1\n", name), None);
-        assert_eq!(saved_value_in("", name), None);
-        let sprites = crate::sprite_blend::NAME;
-        assert_eq!(
-            saved_value_in(&format!("{sprites} 1;quit\n"), sprites),
-            None
-        );
-    }
-
-    #[test]
-    fn saved_settings_with_the_old_prefix_read_as_the_new_names() {
+    fn an_old_name_reads_as_the_one_that_replaced_it() {
         let old = format!("{}hide_scoreboard 1", crate::names::OLD_PREFIX);
         assert_eq!(
             settings_line(&old),
-            Some((console_name!("hud_hide_scoreboard").into(), "1"))
+            Some(setting(console_name!("hud_hide_scoreboard"), "1"))
         );
         assert_eq!(
-            settings_line(&format!("{}spec_lock 1;quit", crate::names::OLD_PREFIX)),
-            None
+            settings_line("ds_view_use_cl_bob 1"),
+            Some(setting(console_name!("view_follow_cl_bob"), "1"))
         );
-        // The bare old prefix is no name at all, and other names pass as is.
-        assert_eq!(
-            settings_line(&format!("{} 1", crate::names::OLD_PREFIX)),
-            Some((crate::names::OLD_PREFIX.into(), "1"))
-        );
-        assert_eq!(settings_line("hud_draw 0"), Some(("hud_draw".into(), "0")));
+    }
 
-        let file = format!(
-            "{old}\nhud_draw 0\n{}viewdemo_in_panel 0\njunk\n",
-            crate::names::OLD_PREFIX
-        );
+    #[test]
+    fn only_saved_settings_the_game_is_not_at_are_unused() {
+        let live = |name: &str| {
+            let value = match name {
+                "hud_draw" => "1.000000",
+                "r_drawviewmodel" => "1",
+                "ds_view_follow_cl_bob" => "0",
+                "con_color" => "255 155 50",
+                _ => return None,
+            };
+            Some(value.to_string())
+        };
+        // The game already has the first; the last, no version knows.
+        let text = "hud_draw 1\njunk\nr_drawviewmodel 0\nds_gone 1\n";
         assert_eq!(
-            migrated_settings(&file).as_deref(),
-            Some("ds_hud_hide_scoreboard 1\nhud_draw 0\nds_ui_viewdemo_in_panel 0\n")
+            unused_settings(text, live),
+            [setting("r_drawviewmodel", "0")]
         );
+        // The game's value needn't be a plain one to differ.
         assert_eq!(
-            migrated_settings("ds_hud_hide_scoreboard 1\nhud_draw 0\n"),
-            None
+            unused_settings("con_color 1\n", live),
+            [setting("con_color", "1")]
         );
-        // A `ds_` name renamed since #555 (#1847).
+        // One setting under both its names: the later line is the one that
+        // applied, and it is listed once.
+        let both = "ds_view_follow_cl_bob 0\nds_view_use_cl_bob 1\n";
         assert_eq!(
-            migrated_settings("ds_view_use_cl_bob 1\nhud_draw 0\n").as_deref(),
-            Some("ds_view_follow_cl_bob 1\nhud_draw 0\n")
+            unused_settings(both, live),
+            [setting("ds_view_follow_cl_bob", "1")]
         );
-        // Both names: the later line wins, read and rewritten alike, and the
-        // file keeps one line for it.
-        for (file, value) in [
-            ("ds_view_follow_cl_bob 0\nds_view_use_cl_bob 1\n", "1"),
-            (
-                "ds_view_use_cl_bob 1\nhud_draw 0\nds_view_follow_cl_bob 0\n",
-                "0",
-            ),
+        let both = "ds_view_use_cl_bob 1\nds_view_follow_cl_bob 0\n";
+        assert_eq!(unused_settings(both, live), []);
+    }
+
+    #[test]
+    fn only_a_player_with_an_edited_layout_is_told_to_reset() {
+        let (old, ours) = ("an old layout", include_str!("../../ui/Settings.res"));
+        assert!(!lacks_the_button(None, None, ours));
+        assert!(!lacks_the_button(Some(ours), Some(fnv1a(ours)), ours));
+        // As an earlier version wrote it: replaced as the window opens.
+        assert!(!lacks_the_button(Some(old), Some(fnv1a(old)), ours));
+        assert!(lacks_the_button(Some("edited"), Some(fnv1a(old)), ours));
+        assert!(copy_hint(true).contains("ds_ui_panel reset"));
+        assert!(!copy_hint(false).contains("reset"));
+    }
+
+    #[test]
+    fn a_long_load_does_not_use_the_wait_up() {
+        let start = Instant::now();
+        let mut drawn = (Duration::ZERO, None);
+        assert!(!drawn_long_enough(&mut drawn, start));
+        let loaded = start + Duration::from_secs(30);
+        assert!(!drawn_long_enough(&mut drawn, loaded));
+        // The load counted as 0.1 s: 4.9 s of 10 ms frames to go.
+        let frame = Duration::from_millis(10);
+        let wait = (1..).find(|n| drawn_long_enough(&mut drawn, loaded + frame * *n));
+        assert_eq!(wait, Some(490));
+    }
+
+    #[test]
+    fn the_log_names_the_settings_the_game_does_not_know() {
+        let live = |name: &str| (name == "hud_draw").then(|| "1".to_string());
+        assert_eq!(unknown_text("hud_draw 0\n", live), "");
+        assert_eq!(
+            unknown_text("hud_draw 0\nds_gone 1\n", live),
+            "; the game doesn't know ds_gone 1"
+        );
+    }
+
+    #[test]
+    fn copying_twice_never_replaces_an_earlier_old_file() {
+        assert_eq!(kept_name(|_| false).as_deref(), Some("settings_old.cfg"));
+        assert_eq!(
+            kept_name(|n| n == "settings_old.cfg").as_deref(),
+            Some("settings_old_2.cfg")
+        );
+        assert_eq!(kept_name(|_| true), None);
+    }
+
+    #[test]
+    fn the_lines_about_old_settings_fit_theirs() {
+        assert!(unused_text(1).starts_with("1 setting you saved before isn't"));
+        for text in [
+            unused_text(99),
+            copied_old_text(99),
+            RENAME_FAILED.to_string(),
         ] {
-            let name = console_name!("view_follow_cl_bob");
-            assert_eq!(saved_value_in(file, name).as_deref(), Some(value), "{file}");
-            let moved = migrated_settings(file).expect("an old name");
-            assert_eq!(
-                saved_value_in(&moved, name).as_deref(),
-                Some(value),
-                "{moved}"
+            assert!(
+                text.chars().count() <= crate::settings_tab::NOTE_FITS,
+                "{text}"
             );
-            assert_eq!(moved.matches(name).count(), 1, "{moved}");
         }
-
-        // Saving a setting over an old line replaces it instead of keeping both.
-        assert_eq!(
-            settings_with(&file, console_name!("hud_hide_scoreboard"), "0"),
-            "hud_draw 0\nds_ui_viewdemo_in_panel 0\nds_hud_hide_scoreboard 0\n"
-        );
     }
 
     #[test]

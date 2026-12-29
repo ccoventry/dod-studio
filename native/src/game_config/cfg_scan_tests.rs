@@ -45,6 +45,48 @@ fn an_exec_chain_is_followed_and_the_last_value_wins() {
     assert_eq!(scan.effective("mirv_fov").unwrap().value, "105");
 }
 
+/// The game runs `autoexec.cfg` as it starts, and `config.cfg` once it is done
+/// with its command line (docs/goldsrc_dod_quirks.md, "Command Precedence").
+#[test]
+fn config_cfg_has_the_last_word_over_autoexec_cfg() {
+    let dir = scratch("config_after_autoexec");
+    std::fs::write(dir.join("autoexec.cfg"), "mirv_fov 100\nexec movie.cfg\n").unwrap();
+    std::fs::write(
+        dir.join("config.cfg"),
+        "mirv_fov 90\nr_decals 300\nexec movie.cfg\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("movie.cfg"), "r_decals 0\n").unwrap();
+    let scan = scan(&dir);
+    assert_eq!(scan.effective("mirv_fov").unwrap().value, "90");
+    // Both exec movie.cfg, and it runs last from config.cfg.
+    assert_eq!(scan.effective("r_decals").unwrap().value, "0");
+    let from_movie = |s: &&CvarSetting| s.file_name() == "movie.cfg";
+    assert_eq!(scan.settings.iter().filter(from_movie).count(), 1);
+    assert_eq!(scan.files_read(), 3);
+}
+
+/// Windows opens one file for both spellings.
+#[cfg(windows)]
+#[test]
+fn a_config_run_under_two_spellings_is_listed_once() {
+    let dir = scratch("two_spellings");
+    std::fs::write(dir.join("autoexec.cfg"), "exec Movie.cfg\n").unwrap();
+    std::fs::write(dir.join("config.cfg"), "exec movie.cfg\n").unwrap();
+    std::fs::write(dir.join("movie.cfg"), "r_decals 0\n").unwrap();
+    let scan = scan(&dir);
+    let decals = scan.settings.iter().filter(|s| s.cvar == "r_decals");
+    assert_eq!(decals.count(), 1);
+    assert_eq!(scan.files_read(), 3);
+}
+
+#[test]
+fn a_config_that_is_not_text_does_not_count_as_read() {
+    let dir = scratch("not_text");
+    std::fs::write(dir.join("config.cfg"), b"name \"\xe9\"\n").unwrap();
+    assert_eq!(scan(&dir).files_read(), 0);
+}
+
 #[test]
 fn a_bound_key_is_not_a_setting() {
     // `bind "F7" "r_decals 4000"` changes nothing until F7 is pressed.
@@ -1206,7 +1248,7 @@ fn an_exec_cannot_climb_out_of_the_mod_folder() {
 
     // Nothing to assert about the outcome beyond it not being read: the
     // point is that the traversal is refused rather than attempted.
-    assert_eq!(scan(&dir).files_read, 1);
+    assert_eq!(scan(&dir).files_read(), 1);
 }
 
 #[test]
